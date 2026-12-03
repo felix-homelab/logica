@@ -53,6 +53,8 @@
 .lg-field { display: flex; flex-direction: column; gap: var(--space-1); align-items: flex-start; }
 .lg-input { height: 30px; width: 140px; padding: 0 var(--space-2); border: 1px solid var(--outline); border-radius: var(--radius-2); background: var(--bg-0); color: var(--text);
   font: var(--size-2) var(--font-mono); outline: none; }
+.lg-input--text { width: 220px; font-family: var(--font-ui); }
+.lg-input::placeholder { color: var(--text-3); }
 .lg-input[data-focused] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 
 .lg-select { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }

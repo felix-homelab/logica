@@ -3,12 +3,13 @@
 import { useCallback } from 'react';
 import { IconButton, Button } from '@logica/ui';
 import { hz, tick, time } from '../format.ts';
-import { notify, run, setView, useStore, type CaptureInfo, type ViewState } from '../store.ts';
+import { inspect, notify, run, setView, useStore, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
 import { zoomAt } from '../viewmath.ts';
 import { Boundary } from '../Boundary.tsx';
 import { Waveform } from './Waveform.tsx';
 import { LiveWaveform } from './Live.tsx';
 import { Decoded } from './Decoded.tsx';
+import { Inspector } from './Inspector.tsx';
 
 /** Looks for protocols in the signals and adds a decoder for each one found. */
 async function findProtocols(capture: CaptureInfo): Promise<void> {
@@ -62,6 +63,8 @@ function Readout({ capture, view }: { capture: CaptureInfo; view: ViewState }) {
 
 export function Workbench({ capture }: { capture: CaptureInfo }) {
   const view = useStore((s) => s.views[capture.id]);
+  const inspected = useStore((s) => (s.inspected?.capture === capture.id ? s.inspected.what : null));
+  const toggle = (what: Inspected) => inspect(inspected?.kind === what.kind ? null : what);
   const onView = useCallback((v: ViewState) => setView(capture.id, v), [capture.id]);
   if (!view) return null;
   const zoom = (factor: number) => onView({ ...view, ...zoomAt(view, factor, 0.5, capture.sampleCount) });
@@ -77,15 +80,30 @@ export function Workbench({ capture }: { capture: CaptureInfo }) {
         <Button size="sm" variant="quiet" icon="decoders" onPress={() => void findProtocols(capture)}>
           Find protocols
         </Button>
+        <Button size="sm" variant="quiet" icon="plus" onPress={() => toggle({ kind: 'add-decoder' })}>
+          Add decoder
+        </Button>
+        <span className="bench__sep" />
+        <IconButton label="Channels" icon="channels" isSelected={inspected?.kind === 'channels'} onPress={() => toggle({ kind: 'channels' })} />
+        <IconButton label="Markers" icon="marker" isSelected={inspected?.kind === 'markers'} onPress={() => toggle({ kind: 'markers' })} />
         <span className="grow" />
         <Readout capture={capture} view={view} />
       </div>
-      <Boundary name="waveform">
-        {capture.state === 'capturing' ? <LiveWaveform capture={capture} view={view} onView={onView} /> : <Waveform capture={capture} view={view} onView={onView} />}
-      </Boundary>
-      <Boundary name="decoded data">
-        <Decoded capture={capture} />
-      </Boundary>
+      <div className="bench__body">
+        <div className="bench__main">
+          <Boundary name="waveform">
+            {capture.state === 'capturing' ? <LiveWaveform capture={capture} view={view} onView={onView} /> : <Waveform capture={capture} view={view} onView={onView} />}
+          </Boundary>
+          <Boundary name="decoded data">
+            <Decoded capture={capture} />
+          </Boundary>
+        </div>
+        {inspected && (
+          <Boundary name="inspector">
+            <Inspector capture={capture} what={inspected} view={view} />
+          </Boundary>
+        )}
+      </div>
     </div>
   );
 }

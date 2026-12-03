@@ -36,6 +36,15 @@ export interface Lost {
 /** The panels the rail opens, one at a time. */
 export type SidePanel = 'device' | 'activity';
 
+/** What the inspector next to the waveform shows. */
+export type Inspected =
+  | { kind: 'decoder'; id: string }
+  | { kind: 'add-decoder' }
+  | { kind: 'channel'; index: number }
+  | { kind: 'channels' }
+  | { kind: 'marker'; id: string }
+  | { kind: 'markers' };
+
 interface State {
   session: Session | null;
   /** The engine could not be reached. */
@@ -53,6 +62,8 @@ interface State {
   side: SidePanel | null;
   /** The decoded table under the waveform is open (closed, it is one line). */
   bottomOpen: boolean;
+  /** What is selected in which capture; the inspector shows it. */
+  inspected: { capture: string; what: Inspected } | null;
 }
 
 export const useStore = create<State>(() => ({
@@ -68,6 +79,7 @@ export const useStore = create<State>(() => ({
   views: {},
   side: null,
   bottomOpen: false,
+  inspected: null,
 }));
 
 const set = useStore.setState;
@@ -96,6 +108,13 @@ export const dismissLost = (): void => set({ lost: null });
 export const toggleSide = (panel: SidePanel): void => set((s) => ({ side: s.side === panel ? null : panel }));
 export const openSide = (panel: SidePanel): void => set({ side: panel });
 export const setBottomOpen = (bottomOpen: boolean): void => set({ bottomOpen });
+
+/** Selects something of the capture in front for the inspector; null closes it. */
+export function inspect(what: Inspected | null): void {
+  const s = get().session;
+  const capture = s?.active ?? s?.captures[0]?.id;
+  set({ inspected: what && capture ? { capture, what } : null });
+}
 
 // ---- commands ----
 

@@ -9,7 +9,7 @@ import { CommandError, type Output } from '@logica/api';
 import { Button } from '@logica/ui';
 import { bridge, client } from '../bridge.ts';
 import { at, tick, tickStep, time } from '../format.ts';
-import { useEventCount, type CaptureInfo, type ViewState } from '../store.ts';
+import { inspect, useEventCount, type CaptureInfo, type ViewState } from '../store.ts';
 import { analogNeeds, waveformNeeds } from '../relevance.ts';
 import { blocksHeight, fitChannel, layoutBlocks, SIZES, type Block, type Line } from '../blocks.ts';
 import { joinRun, runs } from '../lanes.ts';
@@ -100,8 +100,8 @@ function prepare(c: HTMLCanvasElement, width: number, height: number): CanvasRen
   return g;
 }
 
-/** A small flag on the time scale: the trigger, a cursor, a marker. */
-function flag(g: CanvasRenderingContext2D, x: number, text: string, fill: string, ink: string, k: Palette): void {
+/** A small flag on the time scale: the trigger, a cursor, a marker. Returns its width. */
+function flag(g: CanvasRenderingContext2D, x: number, text: string, fill: string, ink: string, k: Palette): number {
   const w = Math.max(16, g.measureText(text).width + 8);
   g.fillStyle = fill;
   g.beginPath();
@@ -110,6 +110,7 @@ function flag(g: CanvasRenderingContext2D, x: number, text: string, fill: string
   g.fillStyle = ink;
   g.font = `600 10px ${k.ui}`;
   g.fillText(text, Math.round(x - 8) + (w - g.measureText(text).width) / 2, SCALE - 8);
+  return w;
 }
 
 export function Waveform({
@@ -132,6 +133,8 @@ export function Waveform({
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const scale = useRef<HTMLCanvasElement>(null);
+  /** Where each marker's flag was last drawn on the scale, to tell which one a click meant. */
+  const flags = useRef<{ id: string; from: number; to: number }[]>([]);
   const [size, setSize] = useState({ width: 800, height: 400 });
   const [theme, setTheme] = useState(0);
   const [data, setData] = useState<Wave | null>(null);
@@ -532,6 +535,7 @@ export function Waveform({
       vline(x(capture.trigger), k.warn, [2, 3]);
       flag(s, x(capture.trigger), 'T', k.warn, k.bg0, k);
     }
+    flags.current = [];
     for (const m of capture.markers) {
       const agent = m.by.startsWith('agent:');
       const colour = agent ? k.agent : k.text2;
@@ -544,7 +548,8 @@ export function Waveform({
       }
       if (!inView(mx)) continue;
       vline(mx, colour);
-      flag(s, mx, fit(s, m.label, 120) || '•', colour, k.bg0, k);
+      const w = flag(s, mx, fit(s, m.label, 120) || '•', colour, k.bg0, k);
+      flags.current.push({ id: m.id, from: Math.round(mx - 8), to: Math.round(mx - 8) + w });
     }
     for (const [sample, name] of [
       [view.cursorA, 'A'],
@@ -661,10 +666,18 @@ export function Waveform({
     }
   };
 
+  // a marker's flag on the scale opens it (the newest drawn is on top); the Markers list in the
+  // toolbar reaches the same without a pointer
+  const onScaleClick = (e: { clientX: number; currentTarget: HTMLCanvasElement }) => {
+    const px = e.clientX - e.currentTarget.getBoundingClientRect().left;
+    const hit = [...flags.current].reverse().find((f) => px >= f.from && px <= f.to);
+    if (hit) inspect({ kind: 'marker', id: hit.id });
+  };
+
   const decoderOf = (id: string | undefined) => capture.decoders.find((d) => d.id === id);
   return (
     <div className="wave">
-      <canvas ref={scale} className="wave__scale" style={{ width, height: SCALE }} aria-hidden="true" />
+      <canvas ref={scale} className="wave__scale" style={{ width, height: SCALE }} aria-hidden="true" onClick={onScaleClick} />
       <div ref={scroller} className="wave__rows">
         <div className="wave__sheet" style={{ height }}>
           <canvas
@@ -686,7 +699,13 @@ export function Waveform({
             const problems = Object.values(d?.problemCounts ?? {}).reduce((n, c) => n + (c ?? 0), 0);
             return (
               <div key={b.key} className="wave__group" style={{ top: b.y, height: SIZES.header, ['--c' as string]: cssColour(b) }}>
-                <b>{b.title}</b>
+                {d ? (
+                  <button className="wave__name" aria-label={`${b.title}: channels and settings`} onClick={() => inspect({ kind: 'decoder', id: d.id })}>
+                    {b.title}
+                  </button>
+                ) : (
+                  <b>{b.title}</b>
+                )}
                 <span>{b.note}</span>
                 {d && (
                   <span className="wave__count">
@@ -699,15 +718,20 @@ export function Waveform({
           {blocks.flatMap((b) =>
             b.lines
               .filter((l) => l.kind !== 'band')
-              .map((l) => (
-                <span
-                  key={l.key}
-                  className="wave__tag"
-                  style={{ top: l.y + 2, left: b.kind === 'group' ? 12 : 8, ['--c' as string]: cssColour(l) }}
-                >
-                  {l.label}
-                </span>
-              )),
+              .map((l) => {
+                const style = { top: l.y + 2, left: b.kind === 'group' ? 12 : 8, ['--c' as string]: cssColour(l) };
+                const channel = l.kind === 'channel' ? l.channel : undefined;
+                // a channel's tag opens its name and colour; a virtual analog channel has nothing to open yet
+                return channel === undefined || channel === null ? (
+                  <span key={l.key} className="wave__tag" style={style}>
+                    {l.label}
+                  </span>
+                ) : (
+                  <button key={l.key} className="wave__tag" style={style} aria-label={`${l.label}: name and colour`} onClick={() => inspect({ kind: 'channel', index: channel })}>
+                    {l.label}
+                  </button>
+                );
+              }),
           )}
           {empty && <p className="wave__empty">Nothing recorded yet.</p>}
         </div>

@@ -1,0 +1,136 @@
+// The inspector against the built app and the real engine: a decoder added and changed by hand,
+// a channel's name, colour and hiding, and a marker set, named and removed.
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { fixture, start } from './helpers';
+
+async function axe(page: Page, what: string): Promise<void> {
+  const r = await new AxeBuilder({ page }).setLegacyMode(true).analyze();
+  const problems = r.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join('; ')})`);
+  expect(problems, `axe on ${what}`).toEqual([]);
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+  if (process.env.LOGICA_SHOTS) await page.screenshot({ path: `${process.env.LOGICA_SHOTS}/${name}.png` });
+}
+
+const setTheme = (page: Page, theme: 'dark' | 'light') => page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+
+/** Chooses an option in one of the inspector's lists. */
+async function choose(page: Page, select: Locator, option: string | RegExp): Promise<void> {
+  await select.getByRole('button').click();
+  await page.getByRole('option', { name: option }).click();
+}
+
+test('a decoder is added by hand, renamed, shown as hex and removed', async () => {
+  const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
+  await expect(page.locator('.wave__tag')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Add decoder' }).click();
+  const insp = page.getByRole('complementary', { name: 'Inspector' });
+  await expect(insp.getByRole('heading', { name: 'Add a decoder' })).toBeVisible();
+
+  const selects = insp.locator('.lg-select');
+  await choose(page, selects.first(), 'I2C');
+  // the protocol's signals appear, and it says what is still missing
+  await expect(selects).toHaveCount(3);
+  await expect(insp.getByText('Still to choose:')).toBeVisible();
+  await expect(insp.getByRole('button', { name: 'Add I2C' })).toBeDisabled();
+  await choose(page, selects.nth(1), /SCL/);
+  await choose(page, selects.nth(2), /SDA/);
+  await expect(insp.getByText('Still to choose:')).toHaveCount(0);
+  await insp.getByRole('button', { name: 'Add I2C' }).click();
+
+  // the new decoder is a group, and the inspector shows it
+  await expect(page.locator('.wave__group')).toContainText('80 frames');
+  await expect(insp.getByRole('heading', { name: 'I2C' })).toBeVisible();
+  await expect(insp.getByText('80 frames')).toBeVisible();
+
+  const name = insp.getByRole('textbox', { name: 'Name' });
+  await name.fill('EEPROM bus');
+  await name.press('Enter');
+  await expect(page.locator('.wave__group')).toContainText('EEPROM bus');
+  await expect(insp.getByRole('heading', { name: 'EEPROM bus' })).toBeVisible();
+
+  await choose(page, insp.locator('.lg-select').filter({ hasText: 'Show data as' }), 'Hex');
+  await expect(insp.locator('.lg-select').filter({ hasText: 'Show data as' })).toContainText('Hex');
+  for (const theme of ['dark', 'light'] as const) {
+    await setTheme(page, theme);
+    await axe(page, `the inspector with a decoder (${theme})`);
+    await shot(page, `inspector-decoder-${theme}`);
+  }
+
+  // the group's name opens the same decoder again
+  await insp.getByRole('button', { name: 'Close the inspector' }).click();
+  await expect(insp).toHaveCount(0);
+  await page.getByRole('button', { name: 'EEPROM bus: channels and settings' }).click();
+  await insp.getByRole('button', { name: 'Remove this decoder' }).click();
+  await expect(page.locator('.wave__group')).toHaveCount(0);
+  await expect(insp).toHaveCount(0);
+  await app.close();
+});
+
+test('a channel is renamed, coloured, hidden and shown again', async () => {
+  const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
+  await page.getByRole('button', { name: '1 · SCL: name and colour' }).click();
+  const insp = page.getByRole('complementary', { name: 'Inspector' });
+  const name = insp.getByRole('textbox', { name: 'Name' });
+  await expect(name).toHaveValue('SCL');
+  await name.fill('CLOCK');
+  await name.press('Enter');
+  await expect(page.locator('.wave__tag')).toHaveText(['1 · CLOCK', '2 · SDA']);
+
+  await insp.getByRole('button', { name: 'Colour #26ad34' }).click();
+  await expect(insp.getByRole('button', { name: 'Colour #26ad34' })).toHaveAttribute('aria-pressed', 'true');
+  await axe(page, 'the inspector with a channel');
+  await shot(page, 'inspector-channel');
+
+  // hidden, it takes no room; the list of channels still has it
+  await insp.getByText('Show in the waveform').click();
+  await expect(page.locator('.wave__tag')).toHaveText(['2 · SDA']);
+  await insp.getByRole('button', { name: 'All channels' }).click();
+  await expect(insp.getByText('1 of 2 channels are hidden.')).toBeVisible();
+  await axe(page, 'the list of channels');
+  await insp.getByRole('button', { name: /^Show .*CLOCK/ }).click();
+  await expect(page.locator('.wave__tag')).toHaveText(['1 · CLOCK', '2 · SDA']);
+  await expect(insp.getByText('All 2 channels are shown.')).toBeVisible();
+  await app.close();
+});
+
+test('a marker is set at cursor A, named and removed', async () => {
+  const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
+  const canvas = page.locator('.wave__canvas');
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.25, box.y + 150);
+  await expect(page.locator('.readout')).toContainText('A 250');
+
+  await page.getByRole('button', { name: 'Markers' }).click();
+  const insp = page.getByRole('complementary', { name: 'Inspector' });
+  await expect(insp.getByText('No markers yet.')).toBeVisible();
+  await expect(insp.getByText('It is set at cursor A.')).toBeVisible();
+  await insp.getByRole('button', { name: 'Add a marker' }).click();
+  await expect(insp.getByRole('heading', { name: 'Marker M1' })).toBeVisible();
+  await expect(insp.getByText('At 250')).toBeVisible();
+  await expect(page.locator('#wave-description')).toContainText('1 marker in view');
+
+  const label = insp.getByRole('textbox', { name: 'Label' });
+  await label.fill('reset');
+  await label.press('Enter');
+  await expect(insp.getByRole('heading', { name: 'Marker reset' })).toBeVisible();
+  const note = insp.getByRole('textbox', { name: 'Note' });
+  await note.fill('the bus goes quiet here');
+  await note.press('Enter');
+  await axe(page, 'the inspector with a marker');
+  await shot(page, 'inspector-marker');
+
+  // its flag on the time scale opens it again
+  await insp.getByRole('button', { name: 'All markers' }).click();
+  await expect(insp.locator('.rows__item')).toContainText(['reset']);
+  const scale = (await page.locator('.wave__scale').boundingBox())!;
+  await page.mouse.click(scale.x + scale.width * 0.25 + 4, scale.y + scale.height - 8);
+  await expect(insp.getByRole('textbox', { name: 'Note' })).toHaveValue('the bus goes quiet here');
+
+  await insp.getByRole('button', { name: 'Remove this marker' }).click();
+  await expect(page.locator('#wave-description')).toContainText('0 markers in view');
+  await expect(insp).toHaveCount(0);
+  await app.close();
+});

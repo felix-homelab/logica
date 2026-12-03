@@ -14,8 +14,8 @@ weight:
 > restructured continuation of the first code base: the engine, the decoders, the drivers, the MCP
 > server and the command line are here and tested. **The desktop window is being rebuilt on a new
 > design**: it captures from the DLA-32 Plus and the virtual analyser, opens captures, finds and
-> shows protocols and follows what an agent does; search, measurements and editing decoders by
-> hand are still missing there ([what is built](docs/development/ui.md#built-so-far)) and work
+> shows protocols, lets you set up decoders, channels and markers and follows what an agent
+> does; search and measurements are still missing there ([what is built](docs/development/ui.md#built-so-far)) and work
 > through MCP. Until a release is out, [build it from source](#build-from-source).
 
 ## What it does

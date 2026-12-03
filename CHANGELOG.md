@@ -36,6 +36,9 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   channels, a trigger built from steps, and the PWM outputs, each switched on only after you
   confirm it. It says what is wrong with the settings before you start, and a running capture
   follows the newest data until you look back.
+- Window: an inspector next to the waveform. Add a decoder by hand and change its name,
+  channels, settings and how its data is written; rename, colour and hide channels; set, name
+  and remove markers. Each change can be undone.
 
 ### Changed
 

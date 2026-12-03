@@ -98,21 +98,28 @@ command exists for agents and the command line too (ADR 0001).
   position in a Buffer capture; the PWM outputs, each switched on only after a confirmation.
   It shows only what the device has, says what stands in the way before the start, remembers
   the settings per kind of device, and offers to take over a device an agent holds.
+- The inspector, to the right of the waveform, for what is selected. A decoder (its group's name
+  opens it): name, how its data is written, which channel carries which signal, the protocol's
+  settings, its notes and problem counts, and removing it; after decoding again it says how the
+  problem counts changed. "Add decoder" sets one up by hand: protocol, channels, a name. A
+  channel (its tag opens it): name, colour and whether it is shown; "Channels" lists them all,
+  hidden ones too. "Markers" lists the markers and sets one over the selection, at cursor A or
+  in the middle of the view; a marker (its flag on the time scale opens it) has a label and a
+  note and can be removed. Every change is a command with an entry in the activity panel.
 - Live capture: the capture appears as a tab at once and the view follows the newest data until
   the person looks back; "Follow", "Stay here" and "Stop capture".
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
 
 Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
-devices into one capture, a trigger step's count and "keeps triggering", adding and editing a
-decoder by hand, renaming, hiding and
-colouring channels, adding markers by hand, measurements, search, adding and editing virtual
+devices into one capture, a trigger step's count and "keeps triggering", moving a marker and
+changing its range, grouping channels by hand, measurements, search, adding and editing virtual
 analog channels and their export, the command palette and the keyboard map, resizable panels and
 a minimap. The decoded table lists the first 500 frames.
 
 ## Pending
 
 - Saved capture presets and the device's firmware information in the analyser panel.
-- The inspector and the analysis views in detail; how panels dock and resize,
+- The analysis views in detail; how panels dock and resize,
   the minimum window size and what happens below it.
 - How components are documented and checked by eye.
 

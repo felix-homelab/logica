@@ -78,6 +78,24 @@ button { font: inherit; color: inherit; }
 /* ---- a capture: toolbar, waveform, decoded data ---- */
 .bench { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .bench__bar { display: flex; align-items: center; gap: 2px; height: 36px; flex: none; padding: 0 var(--space-2); border-bottom: 1px solid var(--line); }
+.bench__body { display: flex; flex: 1; min-height: 0; }
+.bench__main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.insp { display: flex; flex-direction: column; flex: none; width: 300px; min-height: 0; border-left: 1px solid var(--line); background: var(--bg-1); }
+.insp .panel__head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.insp .lg-button { align-self: flex-start; }
+.bad { color: var(--bad); }
+.link { padding: 0; border: 0; background: none; color: var(--accent-ink, var(--accent)); font: inherit; text-decoration: underline; cursor: pointer; }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.swatch { width: 24px; height: 24px; padding: 0; border: 2px solid var(--bg-1); border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px var(--line-strong); cursor: pointer; }
+.swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--text); }
+.swatch:focus-visible, .link:focus-visible, .rows__main:focus-visible, .wave__name:focus-visible, button.wave__tag:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+.rows { margin: 0; padding: var(--space-1) 0; list-style: none; }
+.rows__item { display: flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-2) 0 var(--space-3); }
+.rows__item[data-hidden] .rows__main { color: var(--text-3); }
+.rows__main { display: flex; align-items: center; gap: var(--space-2); flex: 1; min-width: 0; height: 30px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rows__main:hover { color: var(--accent-ink, var(--accent)); }
+.rows__time { margin-left: auto; color: var(--text-2); font: var(--size-0) var(--font-mono); }
 .bench__sep { width: 1px; height: 18px; margin: 0 var(--space-2); background: var(--line-strong); }
 .readout { display: flex; align-items: center; gap: var(--space-4); padding: 0 var(--space-2); color: var(--text-2); font: var(--size-1) var(--font-mono); white-space: nowrap; user-select: text; }
 .readout b { color: var(--text); font-weight: 500; }
@@ -91,7 +109,10 @@ button { font: inherit; color: inherit; }
 .wave__canvas:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
 .wave__group { position: absolute; left: 4px; right: 0; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 10px; pointer-events: none;
   background: color-mix(in srgb, var(--c) 12%, var(--bg-1)); border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); font-size: var(--size-0); white-space: nowrap; overflow: hidden; }
-.wave__group b { color: var(--text); font-size: var(--size-1); font-weight: 600; }
+.wave__group b, .wave__name { color: var(--text); font-size: var(--size-1); font-weight: 600; }
+.wave__name { padding: 0 2px; border: 0; border-radius: 3px; background: none; font-family: inherit; cursor: pointer; pointer-events: auto; }
+.wave__name:hover, button.wave__tag:hover { text-decoration: underline; }
+button.wave__tag { cursor: pointer; pointer-events: auto; }
 .wave__group span { color: var(--text-2); }
 .wave__count { margin-left: auto; }
 /* a capture may bring its own channel colours, of any lightness: the colour is a swatch and an
@@ -156,6 +177,8 @@ button { font: inherit; color: inherit; }
 /* a label on the left and its control on the right, as in a property sheet */
 .form > .lg-field, .form > .lg-select, .form > .lg-choice, .form__pair > .lg-field { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: var(--space-1) var(--space-2); }
 .form .lg-label { font-weight: 400; color: var(--text-2); }
+/* a field's explanation runs under the label and the field, not inside the label's column */
+.form > .lg-field > .lg-note { grid-column: 1 / -1; }
 .form .lg-input { width: 100%; height: 28px; }
 .form .lg-choice__options { align-self: stretch; }
 .form .lg-choice__option { flex: 1; text-align: center; padding: 4px var(--space-2); }

@@ -1,0 +1,402 @@
+// The inspector (docs/development/ui.md): what is selected, next to the waveform. A decoder with
+// its channels and settings, a new decoder being set up, a channel with its name and colour, the
+// list of all channels (hidden ones too), or a marker. Every change is a command, so it appears
+// in the activity panel and can be undone.
+import { useEffect, useRef, useState } from 'react';
+import type { Output } from '@logica/api';
+import { Button, Icon, IconButton, NumberField, Select, Switch, TextField } from '@logica/ui';
+import { at, int } from '../format.ts';
+import { client } from '../bridge.ts';
+import { inspect, jumpTo, notify, run, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
+import { addMarker } from './markers.ts';
+import type { DataFormat } from '../lanes.ts';
+import { PALETTE } from '../blocks.ts';
+
+type Protocols = Output<'protocol.list'>['protocols'];
+type Protocol = Protocols[number];
+type Decoder = CaptureInfo['decoders'][number];
+type Setting = string | number | boolean;
+
+/** Colours a channel can be given; the first choice is the palette's own. */
+const COLOURS = ['#e54242', '#ff7f00', '#f5b041', '#26ad34', '#4cc3c3', '#007fff', '#c08cff', '#e38fd0'];
+const FORMATS: { value: DataFormat; label: string }[] = [
+  { value: 'ascii', label: 'ASCII' },
+  { value: 'hex', label: 'Hex' },
+  { value: 'decimal', label: 'Decimal' },
+  { value: 'binary', label: 'Binary' },
+];
+/** "No channel" in a role's list; channel numbers are never negative. */
+const NONE = -1;
+
+/** The protocols the engine knows, read once. */
+let known: Promise<Protocols> | null = null;
+function useProtocols(): Protocols {
+  const [protocols, setProtocols] = useState<Protocols>([]);
+  useEffect(() => {
+    let alive = true;
+    known ??= client.run('protocol.list', {}).then((p) => p.protocols);
+    known.then((p) => alive && setProtocols(p)).catch(() => (known = null));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return protocols;
+}
+
+const channelName = (c: CaptureInfo['channels'][number]): string => (c.name && c.name !== `CH${c.index}` ? `CH${c.index} ${c.name}` : `CH${c.index}`);
+
+function Roles({
+  capture,
+  protocol,
+  roles,
+  onChange,
+}: {
+  capture: CaptureInfo;
+  protocol: Protocol;
+  roles: Record<string, number | null>;
+  onChange: (key: string, channel: number | null) => void;
+}) {
+  return (
+    <>
+      {protocol.roles.map((r) => (
+        <Select
+          key={r.key}
+          label={r.optional ? `${r.label} (optional)` : r.label}
+          value={roles[r.key] ?? (r.optional ? NONE : null)}
+          placeholder="Choose a channel"
+          options={[...(r.optional ? [{ value: NONE, label: 'None' }] : []), ...capture.channels.map((c) => ({ value: c.index, label: channelName(c) }))]}
+          onChange={(ch) => onChange(r.key, ch === NONE ? null : ch)}
+        />
+      ))}
+    </>
+  );
+}
+
+function SettingField({ spec, value, onChange }: { spec: Protocol['settings'][number]; value: Setting | undefined; onChange: (v: Setting) => void }) {
+  const k = spec.kind;
+  if (k.kind === 'boolean') return <Switch label={spec.label} {...(spec.help ? { note: spec.help } : {})} value={Boolean(value ?? k.default)} onChange={onChange} />;
+  if (k.kind === 'choice') {
+    return <Select label={spec.label} value={String(value ?? k.default)} options={k.options.map(([v, label]) => ({ value: v, label }))} onChange={onChange} />;
+  }
+  return (
+    <NumberField
+      label={k.unit ? `${spec.label} (${k.unit})` : spec.label}
+      {...(spec.help ? { note: spec.help } : {})}
+      {...(k.min !== null && k.min !== undefined ? { min: k.min } : {})}
+      {...(k.max !== null && k.max !== undefined ? { max: k.max } : {})}
+      value={Number(value ?? k.default)}
+      onChange={onChange}
+    />
+  );
+}
+
+function DecoderView({ capture, decoder: d }: { capture: CaptureInfo; decoder: Decoder }) {
+  const protocol = useProtocols().find((p) => p.id === d.config.protocol);
+  const ref = { capture: capture.id, decoder: d.id };
+  const problems = Object.entries(d.problemCounts).filter(([, n]) => (n ?? 0) > 0);
+  // decoding again can change how many problems there are: say so, since the rows may look the same
+  const update = async (change: { settings?: Record<string, Setting>; roles?: Record<string, number | null> }) => {
+    const r = await run('decoder.update', { ...ref, ...change });
+    if (!r) return;
+    const changes = r.problemChanges.map((c) => `${c.code}: ${c.before} → ${c.after}`);
+    notify('neutral', changes.length ? `Decoded again. Problems changed: ${changes.join(', ')}.` : 'Decoded again; the problem counts did not change.');
+  };
+  return (
+    <>
+      <section className="form">
+        <p className="note">
+          {int(d.packets)} packets · {int(d.frames)} frames ·{' '}
+          {problems.length ? (
+            <span className="bad">
+              <Icon name="warn" size={13} /> {problems.map(([code, n]) => `${int(n ?? 0)} ${code}`).join(', ')}
+            </span>
+          ) : (
+            'no problems'
+          )}
+        </p>
+        {d.notes.map((n) => (
+          <p key={n} className="note">
+            {n}
+          </p>
+        ))}
+        <TextField
+          label="Name"
+          note="Shown above its channels, in the decoded table and to agents."
+          value={d.config.name}
+          onCommit={(name) => name && void run('decoder.update', { ...ref, name })}
+        />
+        <Select label="Show data as" value={d.config.dataFormat ?? 'ascii'} options={FORMATS} onChange={(dataFormat) => void run('decoder.update', { ...ref, dataFormat })} />
+      </section>
+      {protocol && (
+        <section className="form" aria-labelledby="insp-channels">
+          <div className="form__head">
+            <h3 id="insp-channels">Channels</h3>
+          </div>
+          <Roles capture={capture} protocol={protocol} roles={d.config.roles} onChange={(key, ch) => void update({ roles: { ...d.config.roles, [key]: ch } })} />
+        </section>
+      )}
+      {protocol && protocol.settings.length > 0 && (
+        <section className="form" aria-labelledby="insp-settings">
+          <div className="form__head">
+            <h3 id="insp-settings">Settings</h3>
+          </div>
+          {protocol.settings.map((s) => (
+            <SettingField key={s.key} spec={s} value={d.config.settings[s.key]} onChange={(v) => void update({ settings: { [s.key]: v } })} />
+          ))}
+        </section>
+      )}
+      <section className="form">
+        <Button
+          icon="x"
+          onPress={() => {
+            void run('decoder.remove', ref);
+            inspect(null);
+          }}
+        >
+          Remove this decoder
+        </Button>
+        <p className="note">Its frames and its group go; the channels stay. Undo brings it back.</p>
+      </section>
+    </>
+  );
+}
+
+function AddDecoder({ capture }: { capture: CaptureInfo }) {
+  const protocols = useProtocols().filter((p) => p.hasDecoder);
+  const [id, setId] = useState<string | null>(null);
+  const [roles, setRoles] = useState<Record<string, number | null>>({});
+  const [name, setName] = useState('');
+  const chosen = protocols.find((p) => p.id === id);
+  const missing = chosen?.roles.filter((r) => !r.optional && (roles[r.key] ?? null) === null) ?? [];
+  const add = async () => {
+    if (!chosen) return;
+    const r = await run('decoder.add', { capture: capture.id, protocol: chosen.id, roles, ...(name ? { name } : {}) });
+    if (r) inspect({ kind: 'decoder', id: r.decoder.id });
+  };
+  return (
+    <section className="form">
+      <p className="note">Choose the protocol and which channel carries which signal. &quot;Find protocols&quot; in the toolbar does both for you when the signals are clear.</p>
+      <Select
+        label="Protocol"
+        value={id}
+        placeholder="Choose a protocol"
+        // the list is read from the engine once; until it is here there is nothing to choose
+        isDisabled={protocols.length === 0}
+        options={protocols.map((p) => ({ value: p.id, label: p.name }))}
+        onChange={(next) => {
+          setId(next);
+          setRoles({});
+        }}
+      />
+      {chosen && <Roles capture={capture} protocol={chosen} roles={roles} onChange={(key, ch) => setRoles({ ...roles, [key]: ch })} />}
+      {chosen && <TextField label="Name (optional)" placeholder={chosen.name} note="Says what it is, such as EEPROM bus; the protocol's name otherwise." value={name} onCommit={setName} />}
+      {chosen && missing.length > 0 && <p className="note">Still to choose: {missing.map((r) => r.label).join(', ')}.</p>}
+      {chosen && (
+        <Button variant="primary" icon="plus" isDisabled={missing.length > 0} onPress={() => void add()}>
+          Add {chosen.name}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+function ChannelView({ capture, channel: c }: { capture: CaptureInfo; channel: CaptureInfo['channels'][number] }) {
+  const ref = { capture: capture.id, channel: c.index };
+  const users = capture.decoders.filter((d) => Object.values(d.config.roles).includes(c.index));
+  return (
+    <section className="form">
+      <TextField
+        label="Name"
+        placeholder={`CH${c.index}`}
+        note="What is wired to it, such as RESET. Agents see the name too."
+        value={c.name === `CH${c.index}` ? '' : c.name}
+        onCommit={(name) => void run('channel.rename', { ...ref, name: name || `CH${c.index}` })}
+      />
+      <div className="form__head">
+        <span className="lg-label" id="insp-colour">
+          Colour
+        </span>
+      </div>
+      <div className="swatches" role="group" aria-labelledby="insp-colour">
+        <button
+          className="swatch"
+          aria-label="The palette's colour for this channel"
+          aria-pressed={!c.colour}
+          style={{ ['--c' as string]: `var(--ch-${c.index % PALETTE})` }}
+          onClick={() => void run('channel.colour', { ...ref, colour: null })}
+        />
+        {COLOURS.map((colour) => (
+          <button
+            key={colour}
+            className="swatch"
+            aria-label={`Colour ${colour}`}
+            aria-pressed={c.colour?.toLowerCase() === colour}
+            style={{ ['--c' as string]: colour }}
+            onClick={() => void run('channel.colour', { ...ref, colour })}
+          />
+        ))}
+      </div>
+      <Switch
+        label="Show in the waveform"
+        note="A hidden channel is still recorded, decoded and searched; it only takes no room."
+        value={!c.hidden}
+        onChange={(shown) => void run('channel.hide', { ...ref, hidden: !shown })}
+      />
+      {users.length > 0 && (
+        <p className="note">
+          Read by{' '}
+          {users.map((d, i) => (
+            <span key={d.id}>
+              {i > 0 && ', '}
+              <button className="link" onClick={() => inspect({ kind: 'decoder', id: d.id })}>
+                {d.config.name}
+              </button>
+            </span>
+          ))}
+          .
+        </p>
+      )}
+      <Button variant="quiet" onPress={() => inspect({ kind: 'channels' })}>
+        All channels
+      </Button>
+    </section>
+  );
+}
+
+function ChannelsView({ capture }: { capture: CaptureInfo }) {
+  const hidden = capture.channels.filter((c) => c.hidden).length;
+  return (
+    <>
+      <section className="form">
+        <p className="note">{hidden ? `${hidden} of ${capture.channels.length} channels are hidden.` : `All ${capture.channels.length} channels are shown.`} Choose one for its name and colour.</p>
+      </section>
+      <ul className="rows">
+        {capture.channels.map((c) => (
+          <li key={c.index} className="rows__item" data-hidden={c.hidden || undefined}>
+            <button className="rows__main" onClick={() => inspect({ kind: 'channel', index: c.index })}>
+              <i className="dot" style={{ ['--c' as string]: c.colour ?? `var(--ch-${c.index % PALETTE})` }} />
+              {channelName(c)}
+            </button>
+            <IconButton
+              label={c.hidden ? `Show ${channelName(c)}` : `Hide ${channelName(c)}`}
+              icon="eye"
+              isSelected={!c.hidden}
+              onPress={() => void run('channel.hide', { capture: capture.id, channel: c.index, hidden: !c.hidden })}
+            />
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function MarkerView({ capture, marker: m }: { capture: CaptureInfo; marker: CaptureInfo['markers'][number] }) {
+  const ref = { capture: capture.id, marker: m.id };
+  const agent = m.by.startsWith('agent:');
+  return (
+    <section className="form">
+      <p className="note">
+        At {at(m.at, capture.sampleRateHz)}
+        {m.end !== null && m.end !== undefined ? `, to ${at(m.end, capture.sampleRateHz)}` : ''}. {agent ? `Set by ${m.by.slice(6)}, an agent.` : 'Set by you.'}
+      </p>
+      <TextField label="Label" value={m.label} onCommit={(label) => label && void run('marker.update', { ...ref, label })} />
+      <TextField
+        label="Note"
+        placeholder="What is here"
+        value={m.note ?? ''}
+        onCommit={(note) => void run('marker.update', note ? { ...ref, note } : { ...ref, clearNote: true })}
+      />
+      <Button onPress={() => jumpTo(capture, m.at, m.end ?? m.at)}>Show it</Button>
+      <Button
+        icon="x"
+        onPress={() => {
+          void run('marker.remove', ref);
+          inspect(null);
+        }}
+      >
+        Remove this marker
+      </Button>
+      <Button variant="quiet" onPress={() => inspect({ kind: 'markers' })}>
+        All markers
+      </Button>
+    </section>
+  );
+}
+
+function MarkersView({ capture, view }: { capture: CaptureInfo; view: ViewState }) {
+  const markers = [...capture.markers].sort((a, b) => a.at - b.at);
+  const where = view.selection ? 'over the selection' : view.cursorA !== null ? 'at cursor A' : 'in the middle of the view';
+  return (
+    <>
+      <section className="form">
+        <Button icon="plus" onPress={() => void addMarker(capture, view)}>
+          Add a marker
+        </Button>
+        <p className="note">It is set {where}. A marker names a place in the capture; it is saved with it and agents see it.</p>
+      </section>
+      {markers.length === 0 ? (
+        <p className="note panel__empty">No markers yet.</p>
+      ) : (
+        <ul className="rows">
+          {markers.map((m) => (
+            <li key={m.id} className="rows__item">
+              <button className="rows__main" onClick={() => inspect({ kind: 'marker', id: m.id })}>
+                <Icon name={m.by.startsWith('agent:') ? 'agent' : 'marker'} size={14} />
+                {m.label}
+                <span className="rows__time">{at(m.at, capture.sampleRateHz)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** The title and the body for what is selected; null when it is gone (removed, undone). */
+function content(capture: CaptureInfo, what: Inspected, view: ViewState): { title: string; body: React.ReactNode } | null {
+  switch (what.kind) {
+    case 'markers':
+      return { title: 'Markers', body: <MarkersView capture={capture} view={view} /> };
+    case 'add-decoder':
+      return { title: 'Add a decoder', body: <AddDecoder capture={capture} /> };
+    case 'channels':
+      return { title: 'Channels', body: <ChannelsView capture={capture} /> };
+    case 'decoder': {
+      const d = capture.decoders.find((x) => x.id === what.id);
+      return d ? { title: d.config.name, body: <DecoderView key={d.id} capture={capture} decoder={d} /> } : null;
+    }
+    case 'channel': {
+      const c = capture.channels.find((x) => x.index === what.index);
+      return c ? { title: channelName(c), body: <ChannelView key={c.index} capture={capture} channel={c} /> } : null;
+    }
+    case 'marker': {
+      const m = capture.markers.find((x) => x.id === what.id);
+      return m ? { title: `Marker ${m.label}`, body: <MarkerView key={m.id} capture={capture} marker={m} /> } : null;
+    }
+  }
+}
+
+export function Inspector({ capture, what, view }: { capture: CaptureInfo; what: Inspected; view: ViewState }) {
+  const shown = content(capture, what, view);
+  // what was selected is gone (removed, undone): the panel goes with it. Something just added
+  // is not in the session yet when it is selected, so only what was shown once can be gone.
+  const key = JSON.stringify(what);
+  const seen = useRef<string | null>(null);
+  const gone = !shown;
+  useEffect(() => {
+    if (!gone) seen.current = key;
+    else if (seen.current === key) inspect(null);
+  }, [gone, key]);
+  if (!shown) return null;
+  return (
+    <aside className="insp" aria-label="Inspector">
+      <div className="panel__head">
+        <h2>{shown.title}</h2>
+        <span className="grow" />
+        <IconButton label="Close the inspector" icon="x" onPress={() => inspect(null)} />
+      </div>
+      <div className="panel__scroll">{shown.body}</div>
+    </aside>
+  );
+}
