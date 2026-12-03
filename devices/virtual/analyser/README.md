@@ -17,9 +17,9 @@ cargo run -p logica-vla -- --listen 127.0.0.1:7172 --name Second   # a second on
 ```
 
 It prints what it generates and listens on `127.0.0.1:7171`. Logica then lists it as a device
-and captures from it, alone or together with others (through an agent and `logica mcp` today;
-"Capture live…" in the window when the redesigned window is here). Logica looks at `127.0.0.1:7171` to `7174`,
-so up to four can run side by side with `--listen`; if one listens elsewhere, start Logica (or
+and captures from it: in the window through the analyser panel, and through an agent and
+`logica mcp`, which can also capture several together. Logica looks at `127.0.0.1:7171` to
+`7174`, so up to four can run side by side with `--listen`; if one listens elsewhere, start Logica (or
 `logica mcp`) with `LOGICA_VLA=host:port`, several separated by commas.
 
 ## Configure it

@@ -30,8 +30,12 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 - Window: a new design in a dark and a light theme. Captures open in tabs; each trace carries
   its name, shows its high and low level, and the channels of a protocol form a group with the
   decoded data inside. "Find protocols" adds the decoders, the table below lists the frames, two
-  cursors measure time, and the activity panel shows what you and agents did, with undo. Capturing
-  from a device, search and measurements are not in the new window yet.
+  cursors measure time, and the activity panel shows what you and agents did, with undo. Search
+  and measurements are not in the new window yet.
+- Window: an analyser panel to capture from a device: mode, sample rate, duration, threshold and
+  channels, a trigger built from steps, and the PWM outputs, each switched on only after you
+  confirm it. It says what is wrong with the settings before you start, and a running capture
+  follows the newest data until you look back.
 
 ### Changed
 

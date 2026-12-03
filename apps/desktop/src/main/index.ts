@@ -393,6 +393,7 @@ function buildMenu(): void {
             ? settings.recent.map((f) => ({ label: f, click: () => openFiles([f]) }))
             : [{ label: 'No recent captures', enabled: false }],
         },
+        action('Capture…', 'capture.live', 'CmdOrCtrl+R'),
         { type: 'separator' },
         action('Save', 'file.save', 'CmdOrCtrl+S'),
         action('Save as…', 'file.saveAs', 'CmdOrCtrl+Shift+S'),
@@ -417,6 +418,7 @@ function buildMenu(): void {
     {
       label: 'View',
       submenu: [
+        action('Analyser', 'view.device', 'CmdOrCtrl+D'),
         action('Activity', 'view.activity', 'CmdOrCtrl+B'),
         action('Decoded data', 'view.bottom', 'CmdOrCtrl+J'),
         { type: 'separator' },

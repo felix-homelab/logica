@@ -2,7 +2,7 @@
 // one panel at a time, the capture in front (or the start screen), and a status line. The settings
 // are a window of their own (#settings).
 import { useEffect, useMemo } from 'react';
-import { Button, IconButton, Icon, Mark } from '@logica/ui';
+import { Button, EnglishNumbers, IconButton, Icon, Mark } from '@logica/ui';
 import { bridge, mod } from './bridge.ts';
 import { rate, time } from './format.ts';
 import {
@@ -12,6 +12,7 @@ import {
   notify,
   openDialog,
   openFiles,
+  openSide,
   run,
   setBottomOpen,
   setView,
@@ -27,6 +28,7 @@ import { Boundary } from './Boundary.tsx';
 import { Start } from './Start.tsx';
 import { Settings } from './Settings.tsx';
 import { Activity } from './panels/Activity.tsx';
+import { Device } from './panels/Device.tsx';
 import { Workbench } from './workbench/Workbench.tsx';
 
 /** Saves a capture; asks where when it has no .lacap of its own, or when `as` says so. */
@@ -70,6 +72,8 @@ function Main() {
       'capture.close': () => active && close(active),
       'history.undo': () => void run('history.undo', {}),
       'history.redo': () => void run('history.redo', {}),
+      'capture.live': () => openSide('device'),
+      'view.device': () => toggleSide('device'),
       'view.activity': () => toggleSide('activity'),
       'view.bottom': () => setBottomOpen(!useStore.getState().bottomOpen),
       'zoom.in': () => zoom(0.5),
@@ -92,6 +96,8 @@ function Main() {
         w: 'capture.close',
         z: e.shiftKey ? 'history.redo' : 'history.undo',
         y: 'history.redo',
+        r: 'capture.live',
+        d: 'view.device',
         b: 'view.activity',
         j: 'view.bottom',
         '=': 'zoom.in',
@@ -172,12 +178,20 @@ function Main() {
 
       <div className="main" data-side={side ?? undefined}>
         <nav className="rail" aria-label="Panels">
+          <IconButton label="Analyser: capture from a device" icon="device" shortcut={[mod(), 'D']} placement="right" isSelected={side === 'device'} onPress={() => toggleSide('device')} />
           <IconButton label="Activity: what you and agents did" icon="activity" shortcut={[mod(), 'B']} placement="right" isSelected={side === 'activity'} onPress={() => toggleSide('activity')}>
             {fromAgents > 0 && side !== 'activity' && <span className="badge">{fromAgents > 99 ? '99+' : fromAgents}</span>}
           </IconButton>
           <span className="grow" />
           <IconButton label="Settings" icon="settings" shortcut={[mod(), ',']} placement="right" onPress={() => bridge().openSettings()} />
         </nav>
+        {side === 'device' && (
+          <aside className="side" aria-label="Analyser">
+            <Boundary name="analyser panel">
+              <Device />
+            </Boundary>
+          </aside>
+        )}
         {side === 'activity' && (
           <aside className="side" aria-label="Activity">
             <Boundary name="activity panel">
@@ -249,5 +263,9 @@ function Main() {
 
 export function App() {
   const settings = window.location.hash === '#settings';
-  return <Boundary name="window">{settings ? <Settings /> : <Main />}</Boundary>;
+  return (
+    <EnglishNumbers>
+      <Boundary name="window">{settings ? <Settings /> : <Main />}</Boundary>
+    </EnglishNumbers>
+  );
 }

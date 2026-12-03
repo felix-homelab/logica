@@ -63,8 +63,8 @@ real ones.
 The DLA-32 Plus has four PWM outputs. Driving a pin can damage what it is wired to, so outputs are
 off by default, off again whenever Logica connects or disconnects, and switched on only by the
 person in the app after a confirmation. An agent cannot switch them on, whatever it is started
-with. The new window has no device panel yet, so today there is no way to switch an output on
-from Logica.
+with. In the window, open the analyser panel, choose "Set up" under Outputs, set the frequency
+and duty and switch the output on; Logica asks once more before it drives the pin.
 
 ## Sharing a device with an agent
 

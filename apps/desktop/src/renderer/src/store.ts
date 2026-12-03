@@ -34,7 +34,7 @@ export interface Lost {
 }
 
 /** The panels the rail opens, one at a time. */
-export type SidePanel = 'activity';
+export type SidePanel = 'device' | 'activity';
 
 interface State {
   session: Session | null;
@@ -94,6 +94,7 @@ export function dismiss(id: number): void {
 
 export const dismissLost = (): void => set({ lost: null });
 export const toggleSide = (panel: SidePanel): void => set((s) => ({ side: s.side === panel ? null : panel }));
+export const openSide = (panel: SidePanel): void => set({ side: panel });
 export const setBottomOpen = (bottomOpen: boolean): void => set({ bottomOpen });
 
 // ---- commands ----
@@ -392,4 +393,45 @@ export function jumpTo(capture: CaptureInfo, from: number, to: number): void {
   const next = span < len || span > desired * 50 ? desired : span;
   const r = inView && next === span ? { from: cur.from, to: cur.to } : centreOn((from + to) / 2, next, capture.sampleCount);
   setView(capture.id, { ...cur, ...r, selection: to > from ? [from, to] : null });
+}
+
+/** Engine events as they arrive, for a part of the window that follows one closely (a live view). */
+export function onEngineEvent(listener: (e: EngineEvent) => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** How often the window looks for devices while devices are on screen. */
+export const DEVICE_WATCH_MS = 2000;
+
+type Listed = { info: { id: string }; connected: boolean; capturing: boolean; holder?: string | null };
+const listed = (devices: Listed[]): string => JSON.stringify(devices.map((d) => [d.info.id, d.connected, d.capturing, d.holder ?? null]));
+
+/**
+ * While `on`, looks for devices every two seconds (a virtual analyser or a plugged-in device can
+ * appear or go at any time; the engine only looks when asked) and reads the session again while
+ * what was found differs from what the session on screen shows. Comparing with the screen, not
+ * with the last look, means a session read that was lost or overtaken is made good at the next
+ * look. Quiet: no busy label, and a failure is left to the next look.
+ */
+export function useDeviceWatch(on: boolean): void {
+  useEffect(() => {
+    if (!on) return;
+    let alive = true;
+    const look = () =>
+      client
+        .run('device.list', {})
+        .then((r) => {
+          if (alive && listed(r.devices) !== listed(get().session?.devices ?? [])) refresh();
+        })
+        .catch(() => {});
+    void look();
+    const t = window.setInterval(() => void look(), DEVICE_WATCH_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, [on]);
 }

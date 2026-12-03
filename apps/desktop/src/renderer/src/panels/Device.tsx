@@ -1,0 +1,397 @@
+// The device panel (docs/development/ui.md): choose an analyser, how it captures (mode, rate,
+// length, threshold, channels), a hardware trigger as steps, and start. The checks of
+// captureplan.ts say what is wrong while choosing, not after pressing start. A device's outputs
+// are below; they are off until the person switches one on here and confirms it.
+import { useEffect, useState } from 'react';
+import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
+import { rate, time } from '../format.ts';
+import { activate, isAgent, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
+import {
+  channelLabel,
+  configFor,
+  defaultChoice,
+  problems,
+  samplesFor,
+  type Caps,
+  type Choice as Plan,
+  type Length,
+  type Mode,
+  type TriggerCondition,
+  type TriggerKind,
+  type TriggerLevel,
+} from '../captureplan.ts';
+
+type DeviceEntry = Session['devices'][number];
+
+/** What the panel remembers per kind of device. */
+interface Stored {
+  plan: Plan;
+  length: Length;
+  unit: Unit;
+}
+
+type Unit = 'µs' | 'ms' | 's';
+const UNIT: Record<Unit, number> = { µs: 1e-6, ms: 1e-3, s: 1 };
+const KINDS: { value: TriggerKind; label: string }[] = [
+  { value: 'rising', label: 'rises' },
+  { value: 'falling', label: 'falls' },
+  { value: 'change', label: 'changes' },
+  { value: 'high', label: 'is high' },
+  { value: 'low', label: 'is low' },
+];
+/** Where the trigger sits in a Buffer capture when the person has not moved it. */
+const DEFAULT_POSITION = 10;
+
+const storeKey = (d: DeviceEntry) => `logica.plan:${d.info.driver}:${d.info.model}`;
+
+/** The remembered settings for this kind of device, when they still fit what it offers. */
+function load(d: DeviceEntry): Stored {
+  const caps: Caps = d.capabilities;
+  const fresh: Stored = { plan: defaultChoice(caps, d.info.model), length: { untilStopped: false, seconds: 0.1 }, unit: 'ms' };
+  try {
+    const s = JSON.parse(localStorage.getItem(storeKey(d)) ?? 'null') as Stored | null;
+    if (!s || !Array.isArray(s.plan?.channels)) return fresh;
+    const fits = s.plan.channels.every((c) => caps.channels.includes(c)) && caps.ratesHz.includes(s.plan.rateHz) && caps.modes.includes(s.plan.mode) && s.unit in UNIT;
+    return fits ? { ...s, plan: { ...s.plan, title: fresh.plan.title } } : fresh;
+  } catch {
+    return fresh;
+  }
+}
+
+function stateOf(d: DeviceEntry): string {
+  if (d.capturing) return 'Capturing';
+  if (d.holder && d.holder !== 'user') return `In use by ${who(d.holder)}`;
+  return d.connected ? 'Ready' : 'Found';
+}
+
+/** Connects if needed, sends the settings and starts; the new capture comes to the front. */
+async function start(d: DeviceEntry, s: Stored): Promise<void> {
+  const device = d.info.id;
+  if (!d.connected && !(await run('device.connect', { device }))) return;
+  if (!(await run('device.configure', { device, config: configFor(d.capabilities, s.plan, s.length) }))) return;
+  const r = await run('capture.start', { device, title: s.plan.title.trim(), wait: false });
+  if (r?.capture) activate(r.capture.id);
+  refresh();
+}
+
+function Trigger({ caps, plan, seconds, onPlan }: { caps: Caps; plan: Plan; seconds: number | null; onPlan: (p: Plan) => void }) {
+  const levels = plan.trigger?.levels ?? [];
+  const most = caps.triggerLevels ?? 0;
+  const position = plan.trigger?.positionPercent ?? DEFAULT_POSITION;
+  const channel = plan.channels[0] ?? caps.channels[0] ?? 0;
+  const setLevels = (next: TriggerLevel[]) =>
+    onPlan({ ...plan, trigger: next.length ? { levels: next, positionPercent: position } : null });
+  const setCondition = (li: number, ci: number, c: TriggerCondition | null) =>
+    setLevels(
+      levels
+        .map((l, i) => (i !== li ? l : { ...l, conditions: c ? l.conditions.map((x, j) => (j === ci ? c : x)) : l.conditions.filter((_, j) => j !== ci) }))
+        .filter((l) => l.conditions.length > 0),
+    );
+  const channels = caps.channels.map((ch) => ({ value: ch, label: channelLabel(caps, ch), isDisabled: !plan.channels.includes(ch) }));
+  return (
+    <section className="form" aria-labelledby="dev-trigger">
+      <div className="form__head">
+        <h3 id="dev-trigger">Trigger</h3>
+        <Button
+          size="sm"
+          variant="quiet"
+          icon="plus"
+          isDisabled={levels.length >= most}
+          onPress={() => setLevels([...levels, { conditions: [{ channel, kind: 'falling' }], count: 1, continuous: false }])}
+        >
+          Add step
+        </Button>
+      </div>
+      {levels.length === 0 && <p className="note">No trigger: the capture starts at once. Add a step to wait for an edge or a level first.</p>}
+      <ol className="steps">
+        {levels.map((l, li) => (
+          <li key={li} className="step">
+            <span className="step__n">{li + 1}</span>
+            <div className="step__body">
+              {l.conditions.map((c, ci) => (
+                <div key={ci} className="step__row">
+                  {ci > 0 && <span className="note">while</span>}
+                  <Select label={`Step ${li + 1}, condition ${ci + 1}: channel`} hideLabel value={c.channel} options={channels} onChange={(ch) => setCondition(li, ci, { ...c, channel: ch })} />
+                  <Select label={`Step ${li + 1}, condition ${ci + 1}: what it does`} hideLabel value={c.kind} options={KINDS} onChange={(kind) => setCondition(li, ci, { ...c, kind })} />
+                  <IconButton label={ci === 0 && l.conditions.length === 1 ? `Remove step ${li + 1}` : 'Remove this condition'} icon="x" onPress={() => setCondition(li, ci, null)} />
+                </div>
+              ))}
+              <Button
+                size="sm"
+                variant="quiet"
+                onPress={() => setLevels(levels.map((x, i) => (i === li ? { ...x, conditions: [...x.conditions, { channel, kind: 'high' }] } : x)))}
+              >
+                Add a condition
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ol>
+      {levels.length > 1 && <p className="note">The steps happen one after the other; the capture triggers on the last.</p>}
+      {levels.length > 0 && plan.mode === 'buffer' && (
+        <>
+          <Slider
+            label="Position"
+            value={position}
+            min={1}
+            max={99}
+            format={(v) => `${v} %`}
+            onChange={(positionPercent) => onPlan({ ...plan, trigger: { levels, positionPercent } })}
+          />
+          {seconds !== null && (
+            <p className="note">
+              Keeps {time((seconds * position) / 100)} before the trigger and {time((seconds * (100 - position)) / 100)} after it.
+            </p>
+          )}
+        </>
+      )}
+      {levels.length > 0 && plan.mode === 'stream' && <p className="note">A Stream capture starts at its trigger.</p>}
+    </section>
+  );
+}
+
+function Outputs({ device }: { device: DeviceEntry }) {
+  const [open, setOpen] = useState(false);
+  const [confirm, setConfirm] = useState<number | null>(null);
+  const [drafts, setDrafts] = useState<Record<number, { hz: number; duty: number }>>({});
+  const count = device.capabilities.outputs;
+  const state = (i: number) => device.outputs.find((o) => o.index === i);
+  // the driver switches every output off when the device is connected or let go
+  const isOn = (i: number) => device.connected && (state(i)?.enabled ?? false);
+  const wave = (i: number) => drafts[i] ?? { hz: state(i)?.frequencyHz ?? 1000, duty: state(i)?.dutyPercent ?? 50 };
+  const on = Array.from({ length: count }, (_, i) => i).filter(isOn);
+
+  const send = async (index: number, enabled: boolean, w = wave(index)) => {
+    const id = device.info.id;
+    if (!device.connected && !(await run('device.connect', { device: id }))) return;
+    const sent = await run('output.set', { device: id, output: { index, enabled, frequencyHz: w.hz, dutyPercent: w.duty } });
+    // the engine's state is the truth from here on
+    if (sent) setDrafts(({ [index]: _, ...rest }) => rest);
+    refresh();
+  };
+  // a running output takes new settings as soon as they are entered
+  const edit = (index: number, change: Partial<{ hz: number; duty: number }>) => {
+    const next = { ...wave(index), ...change };
+    setDrafts((all) => ({ ...all, [index]: next }));
+    if (isOn(index)) void send(index, true, next);
+  };
+
+  return (
+    <section className="form" aria-labelledby="dev-outputs">
+      <div className="form__head">
+        <h3 id="dev-outputs">Outputs</h3>
+        <Button size="sm" variant="quiet" onPress={() => setOpen(!open)}>
+          {open ? 'Hide' : 'Set up'}
+        </Button>
+      </div>
+      <p className="note">
+        {on.length === 0
+          ? `All ${count} PWM outputs are off. An output drives its pin, so each is switched on here and confirmed; an agent cannot switch one on.`
+          : `On: ${on.map((i) => `output ${i} (${wave(i).hz.toLocaleString('en-US')} Hz, ${wave(i).duty} %)`).join(', ')}.`}
+      </p>
+      {open &&
+        Array.from({ length: count }, (_, i) => (
+          <div key={i} className="output" role="group" aria-label={`Output ${i}`}>
+            <Switch label={`Output ${i}`} note={isOn(i) ? 'On' : 'Off'} value={isOn(i)} onChange={(next) => (next ? setConfirm(i) : void send(i, false))} />
+            <NumberField label="Frequency (Hz)" min={1} value={wave(i).hz} onChange={(hz) => edit(i, { hz })} />
+            <NumberField label="Duty (%)" min={0} max={100} value={wave(i).duty} onChange={(duty) => edit(i, { duty })} />
+          </div>
+        ))}
+      <Confirm
+        isOpen={confirm !== null}
+        title="Switch this output on?"
+        confirmLabel="Switch it on"
+        cancelLabel="Keep it off"
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => {
+          if (confirm !== null) void send(confirm, true);
+          setConfirm(null);
+        }}
+      >
+        {confirm !== null &&
+          `The device drives output ${confirm} at ${wave(confirm).hz.toLocaleString('en-US')} Hz and ${wave(confirm).duty} % duty while it is on. Make sure whatever is wired to it can take that.`}
+      </Confirm>
+    </section>
+  );
+}
+
+function Setup({ device }: { device: DeviceEntry }) {
+  const caps: Caps = device.capabilities;
+  const [stored, setStored] = useState<Stored>(() => load(device));
+  const { plan, length, unit } = stored;
+  useEffect(() => localStorage.setItem(storeKey(device), JSON.stringify(stored)), [stored, device]);
+  const setPlan = (next: Plan) => setStored((s) => ({ ...s, plan: next }));
+  const taken = !!device.holder && device.holder !== 'user';
+  const wrong = problems(caps, plan, length, rate);
+  const samples = samplesFor(caps, plan.rateHz, length);
+  const toggle = (ch: number, on: boolean) => setPlan({ ...plan, channels: on ? [...plan.channels, ch].sort((a, b) => a - b) : plan.channels.filter((c) => c !== ch) });
+  // a rate the device cannot do with this many channels in this mode is offered, but marked
+  const limit = caps.limits.find((l) => plan.channels.length <= l.maxChannels && (!l.modes?.length || l.modes.includes(plan.mode)))?.maxRateHz ?? Infinity;
+  const [low, high, step] = caps.threshold ?? [0, 0, 0];
+
+  return (
+    <>
+      <div className="panel__scroll">
+        {taken && (
+          <div className="panel__row">
+            <span className="note">
+              {who(device.holder!)} is using this analyser{isAgent(device.holder) ? ' (an agent)' : ''}. Taking over stops what it is doing with it.
+            </span>
+            <Button size="sm" onPress={() => void run('lease.take', { device: device.info.id }).then(refresh)}>
+              Take over
+            </Button>
+          </div>
+        )}
+        <section className="form" aria-labelledby="dev-capture">
+          <div className="form__head">
+            <h3 id="dev-capture">Capture</h3>
+          </div>
+          {caps.modes.length > 1 && (
+            <Choice
+              label="Mode"
+              value={plan.mode}
+              options={caps.modes.map((m) => ({ value: m, label: m === 'buffer' ? 'Buffer' : 'Stream' }))}
+              onChange={(mode: Mode) => setPlan({ ...plan, mode })}
+            />
+          )}
+          {caps.modes.length > 1 && (
+            <p className="note">
+              {plan.mode === 'buffer'
+                ? 'Buffer records into the analyser at any rate, then reads it out: short and fast.'
+                : 'Stream sends the data while it records: long, at the rates the connection keeps up with.'}
+            </p>
+          )}
+          <Select
+            label="Sample rate"
+            value={plan.rateHz}
+            options={caps.ratesHz.map((r) => ({ value: r, label: r > limit ? `${rate(r)} (fewer channels)` : rate(r) }))}
+            onChange={(rateHz) => setPlan({ ...plan, rateHz })}
+          />
+          {plan.mode === 'stream' && (
+            <Switch
+              label="Until I stop it"
+              value={length.untilStopped}
+              onChange={(untilStopped) => setStored((s) => ({ ...s, length: { ...s.length, untilStopped } }))}
+            />
+          )}
+          {!(plan.mode === 'stream' && length.untilStopped) && (
+            <div className="form__pair">
+              <NumberField
+                label="Duration"
+                min={0}
+                value={Number((length.seconds / UNIT[unit]).toPrecision(9))}
+                onChange={(v) => setStored((s) => ({ ...s, length: { ...s.length, seconds: v * UNIT[unit] } }))}
+              />
+              <Select
+                label="Unit of the duration"
+                hideLabel
+                value={unit}
+                options={(Object.keys(UNIT) as Unit[]).map((u) => ({ value: u, label: u }))}
+                onChange={(u) => setStored((s) => ({ ...s, unit: u, length: { ...s.length, seconds: (s.length.seconds / UNIT[s.unit]) * UNIT[u] } }))}
+              />
+            </div>
+          )}
+          <p className="note">
+            {plan.mode === 'stream' && length.untilStopped
+              ? 'The capture runs until you stop it.'
+              : `${samples.toLocaleString('en-US')} samples per channel${caps.maxSamples ? ` of at most ${caps.maxSamples.toLocaleString('en-US')}` : ''}.`}
+          </p>
+          {caps.threshold && (
+            <>
+              <NumberField
+                label="Threshold (V)"
+                min={low}
+                max={high}
+                step={step}
+                value={plan.thresholdVolts ?? 1.65}
+                onChange={(thresholdVolts) => setPlan({ ...plan, thresholdVolts })}
+              />
+              <p className="note">A signal above this voltage reads as 1. About half the logic level: 1.65 V for 3.3 V logic, 2.5 V for 5 V.</p>
+            </>
+          )}
+          <div className="form__head">
+            <span className="lg-label" id="dev-channels">
+              Channels
+            </span>
+            <span className="note">
+              {plan.channels.length} of {caps.channels.length}
+            </span>
+            <span className="grow" />
+            <Button size="sm" variant="quiet" onPress={() => setPlan({ ...plan, channels: [...caps.channels] })}>
+              All
+            </Button>
+            <Button size="sm" variant="quiet" onPress={() => setPlan({ ...plan, channels: caps.channels.slice(0, 8) })}>
+              First 8
+            </Button>
+          </div>
+          <div className="chips" role="group" aria-labelledby="dev-channels">
+            {caps.channels.map((ch) => (
+              <Chip key={ch} label={`${ch} ${channelLabel(caps, ch)}`} isSelected={plan.channels.includes(ch)} onChange={(on) => toggle(ch, on)}>
+                {ch}
+              </Chip>
+            ))}
+          </div>
+        </section>
+        {(caps.triggerLevels ?? 0) > 0 && <Trigger caps={caps} plan={plan} seconds={length.untilStopped ? null : length.seconds} onPlan={setPlan} />}
+        {device.capabilities.outputs > 0 && <Outputs device={device} />}
+      </div>
+      <div className="panel__foot">
+        {wrong.length > 0 && (
+          <ul className="problems" aria-label="What stands in the way">
+            {wrong.map((w) => (
+              <li key={w}>
+                <Icon name="warn" size={13} /> {w}
+              </li>
+            ))}
+          </ul>
+        )}
+        {device.capturing ? (
+          <Button icon="stop" onPress={() => void run('capture.stop', { device: device.info.id })}>
+            Stop capture
+          </Button>
+        ) : (
+          <Button variant="primary" icon="play" isDisabled={wrong.length > 0 || taken} onPress={() => void start(device, stored)}>
+            Capture
+          </Button>
+        )}
+      </div>
+    </>
+  );
+}
+
+export function Device() {
+  const devices = useStore((s) => s.session?.devices ?? EMPTY);
+  const [chosen, setChosen] = useState<string | null>(null);
+  useDeviceWatch(true);
+  const device = devices.find((d) => d.info.id === chosen) ?? devices[0];
+  return (
+    <div className="panel">
+      <div className="panel__head">
+        <h2>{device ? (devices.length > 1 ? 'Analyser' : device.info.model) : 'Analyser'}</h2>
+        <span className="grow" />
+        {device && (
+          <span className="state" role="status">
+            <i className="led" data-on={device.connected || undefined} />
+            {stateOf(device)}
+          </span>
+        )}
+      </div>
+      {devices.length > 1 && device && (
+        <div className="panel__row">
+          <Select label="Analyser" hideLabel value={device.info.id} options={devices.map((d) => ({ value: d.info.id, label: d.info.model }))} onChange={setChosen} />
+        </div>
+      )}
+      {device ? (
+        // settings belong to one device: another device starts from its own
+        <Setup key={device.info.id} device={device} />
+      ) : (
+        <p className="note panel__empty">
+          No analyser found. Plug in a FNIRSI DLA-32 Plus (on Windows it needs the WinUSB driver), or start the virtual analyser to try a capture without hardware. Logica keeps
+          looking while this panel is open.
+        </p>
+      )}
+    </div>
+  );
+}
+
+const EMPTY: DeviceEntry[] = [];

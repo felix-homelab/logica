@@ -7,6 +7,7 @@ import { notify, run, setView, useStore, type CaptureInfo, type ViewState } from
 import { zoomAt } from '../viewmath.ts';
 import { Boundary } from '../Boundary.tsx';
 import { Waveform } from './Waveform.tsx';
+import { LiveWaveform } from './Live.tsx';
 import { Decoded } from './Decoded.tsx';
 
 /** Looks for protocols in the signals and adds a decoder for each one found. */
@@ -80,7 +81,7 @@ export function Workbench({ capture }: { capture: CaptureInfo }) {
         <Readout capture={capture} view={view} />
       </div>
       <Boundary name="waveform">
-        <Waveform capture={capture} view={view} onView={onView} />
+        {capture.state === 'capturing' ? <LiveWaveform capture={capture} view={view} onView={onView} /> : <Waveform capture={capture} view={view} onView={onView} />}
       </Boundary>
       <Boundary name="decoded data">
         <Decoded capture={capture} />

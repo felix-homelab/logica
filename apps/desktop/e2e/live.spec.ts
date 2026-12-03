@@ -1,0 +1,124 @@
+// Live capture from the virtual analyser (`logica-vla`, a separate program on a loopback port),
+// through the analyser panel: the settings are checked while choosing, the capture appears as a
+// tab at once, the view follows the newest data, and stopping ends it with what arrived.
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { repo, start } from './helpers';
+
+async function shot(page: Page, name: string): Promise<void> {
+  if (process.env.LOGICA_SHOTS) await page.screenshot({ path: `${process.env.LOGICA_SHOTS}/${name}.png` });
+}
+
+async function axe(page: Page, what: string): Promise<void> {
+  const r = await new AxeBuilder({ page }).setLegacyMode(true).analyze();
+  expect(r.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join('; ')})`), `axe on ${what}`).toEqual([]);
+}
+
+// built once, then started directly: `cargo run` on Windows runs the program as its own child,
+// which killing cargo leaves running (still listening), so a test could not make it go away
+let built: Promise<string> | null = null;
+function program(): Promise<string> {
+  built ??= promisify(execFile)('cargo', ['build', '-q', '-p', 'logica-vla'], { cwd: repo, timeout: 600_000 }).then(() =>
+    join(repo, 'target', 'debug', process.platform === 'win32' ? 'logica-vla.exe' : 'logica-vla'),
+  );
+  return built;
+}
+
+/** Starts the virtual analyser on a free port (built by cargo first); resolves with its address. */
+async function analyser(extra: string[] = []): Promise<{ at: string; proc: ChildProcess }> {
+  const proc = spawn(await program(), ['--listen', '127.0.0.1:0', '--seed', '5', ...extra], { cwd: repo });
+  return new Promise((resolve, reject) => {
+    let out = '';
+    const timer = setTimeout(() => reject(new Error(`logica-vla did not start within 3 minutes: ${out}`)), 180_000);
+    proc.stdout?.on('data', (b: Buffer) => {
+      out += String(b);
+      const m = /Listening on (\S+)\./.exec(out);
+      if (m?.[1]) {
+        clearTimeout(timer);
+        resolve({ at: m[1], proc });
+      }
+    });
+    proc.stderr?.on('data', (b: Buffer) => (out += String(b)));
+    proc.on('exit', (code) => reject(new Error(`logica-vla ended (${code}): ${out}`)));
+  });
+}
+
+const captured = async (page: Page): Promise<string> => (await page.locator('.live__time').textContent()) ?? '';
+
+test('the analyser panel checks the settings, captures live, follows the newest data and stops', async () => {
+  test.setTimeout(300_000);
+  const vla = await analyser();
+  try {
+    const { app, page } = await start([], { env: { LOGICA_VLA: vla.at } });
+    // the start screen finds the analyser by itself and offers to capture from it
+    await expect(page.getByText('Virtual analyser: Bench').first()).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: /^Capture/ }).click();
+    const panel = page.getByRole('complementary', { name: 'Analyser' });
+    await expect(panel.getByRole('heading', { name: 'Virtual analyser: Bench' })).toBeVisible();
+    await expect(panel.getByRole('status')).toHaveText('Found');
+    await expect(panel).toContainText('22 of 22');
+    // this analyser has no threshold, trigger or outputs: the panel shows only what it has
+    await expect(panel.getByRole('heading', { name: 'Trigger' })).toHaveCount(0);
+    await expect(panel.getByRole('heading', { name: 'Outputs' })).toHaveCount(0);
+
+    // a setting that cannot work is said at once, and the capture cannot start
+    const go = panel.getByRole('button', { name: 'Capture', exact: true });
+    await panel.getByRole('button', { name: 'CH0 TX' }).click();
+    await expect(panel).toContainText('21 of 22');
+    const pressed = panel.locator('.chips button[aria-pressed="true"]');
+    while ((await pressed.count()) > 0) await pressed.first().click();
+    await expect(panel.getByRole('list', { name: 'What stands in the way' })).toContainText('Choose at least one channel.');
+    await expect(go).toBeDisabled();
+    await panel.getByRole('button', { name: 'First 8' }).click();
+    await expect(panel).toContainText('8 of 22');
+    await expect(go).toBeEnabled();
+    for (const theme of ['dark', 'light'] as const) {
+      await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+      await axe(page, `the analyser panel (${theme})`);
+      await shot(page, `analyser-${theme}`);
+    }
+
+    // until stopped, so the test decides when it ends
+    await panel.getByText('Until I stop it').click();
+    await expect(panel.getByRole('switch', { name: 'Until I stop it' })).toBeChecked();
+    await go.click();
+    const bar = page.getByRole('group', { name: 'Live capture' });
+    await expect(bar).toBeVisible();
+    await expect(bar).toContainText('Following the newest data.');
+    await expect(page.locator('.tabs').getByRole('button', { name: /^Live: Bench/ })).toBeVisible();
+    await expect(page.locator('.wave__tag')).toHaveCount(8);
+    await expect(panel.getByRole('status')).toHaveText('Capturing');
+    const first = await captured(page);
+    await expect.poll(() => captured(page), { timeout: 10_000 }).not.toBe(first);
+    await shot(page, 'live-following');
+
+    // looking back stops following; "Follow" goes back to the newest data. The view is half a
+    // second wide, so there is something to look back at once more than that has arrived
+    await expect.poll(async () => parseFloat(await captured(page)), { timeout: 15_000 }).toBeGreaterThan(1.5);
+    await page.locator('.wave__canvas').focus();
+    await page.keyboard.press('Home');
+    await expect(bar).toContainText('You are looking back');
+    await bar.getByRole('button', { name: 'Follow' }).click();
+    await expect(bar).toContainText('Following the newest data.');
+    await axe(page, 'a live capture');
+
+    // stopping ends the capture with what arrived: the live bar goes, the data stays
+    await bar.getByRole('button', { name: 'Stop capture' }).click();
+    await expect(bar).toHaveCount(0);
+    await expect(panel.getByRole('status')).toHaveText('Ready');
+    await expect(page.locator('#wave-description')).toContainText('Live: Bench');
+    await expect(page.getByText('Not saved')).toBeVisible();
+
+    // the settings are remembered for this kind of analyser
+    await page.getByRole('button', { name: /^Analyser/ }).click();
+    await page.getByRole('button', { name: /^Analyser/ }).click();
+    await expect(panel).toContainText('8 of 22');
+    await shot(page, 'live-stopped');
+    await app.close();
+  } finally {
+    vla.proc.kill();
+  }
+});

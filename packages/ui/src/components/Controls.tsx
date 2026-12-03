@@ -1,0 +1,151 @@
+// More controls on React Aria: a drop-down choice, a slider, a small toggle (a chip), and a
+// question that must be answered before something happens.
+import type { ReactNode } from 'react';
+import {
+  Button as AriaButton,
+  Dialog,
+  Heading,
+  I18nProvider,
+  Label,
+  ListBox,
+  ListBoxItem,
+  Modal,
+  ModalOverlay,
+  Popover,
+  Select as AriaSelect,
+  SelectValue,
+  Slider as AriaSlider,
+  SliderThumb,
+  SliderTrack,
+  ToggleButton,
+} from 'react-aria-components';
+import { Button } from './Button';
+import { Icon } from './Icon';
+
+/**
+ * Numbers and dates in the components are written the English way, like the rest of Logica's
+ * text, whatever the system's language: "1,000.5", not "1.000,5".
+ */
+export function EnglishNumbers({ children }: { children: ReactNode }) {
+  return <I18nProvider locale="en-US">{children}</I18nProvider>;
+}
+
+export interface SelectProps<T extends string | number> {
+  /** The accessible name; shown above the control unless `hideLabel`. */
+  label: string;
+  hideLabel?: boolean;
+  value: T | null;
+  options: { value: T; label: string; isDisabled?: boolean }[];
+  placeholder?: string;
+  isDisabled?: boolean;
+  onChange: (value: T) => void;
+}
+
+/** One of many options, in a list that opens. */
+export function Select<T extends string | number>({ label, hideLabel, value, options, placeholder, isDisabled, onChange }: SelectProps<T>) {
+  return (
+    <AriaSelect
+      className="lg-select"
+      {...(hideLabel ? { 'aria-label': label } : {})}
+      selectedKey={value}
+      {...(placeholder ? { placeholder } : {})}
+      {...(isDisabled === undefined ? {} : { isDisabled })}
+      disabledKeys={options.filter((o) => o.isDisabled).map((o) => o.value)}
+      onSelectionChange={(key) => {
+        const picked = options.find((o) => o.value === key);
+        if (picked) onChange(picked.value);
+      }}
+    >
+      {!hideLabel && <Label className="lg-label">{label}</Label>}
+      <AriaButton className="lg-select__button">
+        <SelectValue className="lg-select__value" />
+        <Icon name="chevronDown" size={14} />
+      </AriaButton>
+      <Popover className="lg-popover" offset={4}>
+        <ListBox className="lg-listbox">
+          {options.map((o) => (
+            <ListBoxItem key={o.value} id={o.value} className="lg-listbox__item" textValue={o.label}>
+              {o.label}
+            </ListBoxItem>
+          ))}
+        </ListBox>
+      </Popover>
+    </AriaSelect>
+  );
+}
+
+export interface SliderProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  /** The value as text, next to the label ("12 %"). */
+  format?: (value: number) => string;
+  onChange: (value: number) => void;
+}
+
+export function Slider({ label, value, min, max, step = 1, format, onChange }: SliderProps) {
+  return (
+    <AriaSlider className="lg-slider" value={value} minValue={min} maxValue={max} step={step} onChange={(v) => onChange(v as number)}>
+      <span className="lg-slider__head">
+        <Label className="lg-label">{label}</Label>
+        <span className="lg-slider__value">{format ? format(value) : value}</span>
+      </span>
+      <SliderTrack className="lg-slider__track">
+        <SliderThumb className="lg-slider__thumb" />
+      </SliderTrack>
+    </AriaSlider>
+  );
+}
+
+export interface ChipProps {
+  children: ReactNode;
+  /** The accessible name, when the visible text is too short to say what is toggled. */
+  label?: string;
+  isSelected: boolean;
+  onChange: (isSelected: boolean) => void;
+}
+
+/** A small toggle, for one of many things that are on or off (a channel). */
+export function Chip({ children, label, isSelected, onChange }: ChipProps) {
+  return (
+    <ToggleButton className="lg-chip" isSelected={isSelected} onChange={onChange} {...(label ? { 'aria-label': label } : {})}>
+      {children}
+    </ToggleButton>
+  );
+}
+
+export interface ConfirmProps {
+  isOpen: boolean;
+  title: string;
+  /** What happens, and what to check first. */
+  children: ReactNode;
+  /** The button that goes ahead, and the one that does not; both say what they do. */
+  confirmLabel: string;
+  cancelLabel: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+/** A question the person answers before something that cannot be taken back lightly. */
+export function Confirm({ isOpen, title, children, confirmLabel, cancelLabel, onConfirm, onCancel }: ConfirmProps) {
+  return (
+    <ModalOverlay className="lg-overlay" isOpen={isOpen} isDismissable onOpenChange={(open) => !open && onCancel()}>
+      <Modal className="lg-modal">
+        <Dialog className="lg-dialog" role="alertdialog">
+          <Heading slot="title" className="lg-dialog__title">
+            {title}
+          </Heading>
+          <div className="lg-dialog__body">{children}</div>
+          <div className="lg-dialog__foot">
+            <Button onPress={onCancel}>{cancelLabel}</Button>
+            <Button variant="primary" onPress={onConfirm}>
+              {confirmLabel}
+            </Button>
+          </div>
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}

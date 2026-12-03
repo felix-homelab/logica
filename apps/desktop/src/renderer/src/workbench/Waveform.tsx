@@ -112,7 +112,18 @@ function flag(g: CanvasRenderingContext2D, x: number, text: string, fill: string
   g.fillText(text, Math.round(x - 8) + (w - g.measureText(text).width) / 2, SCALE - 8);
 }
 
-export function Waveform({ capture, view, onView }: { capture: CaptureInfo; view: ViewState; onView: (v: ViewState) => void }) {
+export function Waveform({
+  capture,
+  view: asked,
+  onView,
+  follow = false,
+}: {
+  capture: CaptureInfo;
+  view: ViewState;
+  onView: (v: ViewState) => void;
+  /** A live view following the newest data (Live.tsx). */
+  follow?: boolean;
+}) {
   const changes = useEventCount((e) => waveformNeeds(e, capture.id));
   const analogChanges = useEventCount((e) => analogNeeds(e, capture.id));
   const [values, setValues] = useState<Map<string, Values>>(new Map());
@@ -130,6 +141,9 @@ export function Waveform({ capture, view, onView }: { capture: CaptureInfo; view
   const count = capture.sampleCount;
   const rate = capture.sampleRateHz;
   const width = Math.max(1, size.width);
+  // a live view draws the range its data is for: following moves the view on before each answer
+  // arrives, and the newest data would otherwise always be just off the edge
+  const view = useMemo<ViewState>(() => (follow && data && data.to > data.from ? { ...asked, from: data.from, to: data.to } : asked), [follow, data, asked]);
 
   // channels are as tall as the room allows, and never too short to read: then the rows scroll
   const blocks = useMemo<Block[]>(() => {
@@ -161,7 +175,7 @@ export function Waveform({ capture, view, onView }: { capture: CaptureInfo; view
   const shownSeq = useRef(0);
   const captureId = useRef(capture.id);
   captureId.current = capture.id;
-  const empty = count === 0 || view.to <= view.from;
+  const empty = count === 0 || asked.to <= asked.from;
   useEffect(() => {
     // nothing to draw yet (a live capture waiting for its trigger or first data)
     if (empty) {
@@ -172,7 +186,7 @@ export function Waveform({ capture, view, onView }: { capture: CaptureInfo; view
     const id = capture.id;
     const t = window.setTimeout(() => {
       client
-        .run('waveform.get', { capture: id, from: view.from, to: view.to, buckets: Math.min(8192, width) })
+        .run('waveform.get', { capture: id, from: asked.from, to: asked.to, buckets: Math.min(8192, width) })
         .then((w) => {
           if (n < shownSeq.current || id !== captureId.current) return;
           shownSeq.current = n;
@@ -188,7 +202,7 @@ export function Waveform({ capture, view, onView }: { capture: CaptureInfo; view
         });
     }, 16);
     return () => window.clearTimeout(t);
-  }, [capture.id, view.from, view.to, width, changes, retry, empty]);
+  }, [capture.id, asked.from, asked.to, width, changes, retry, empty]);
 
   // the values of the virtual analog channels in view, in their units (ADR 0010); a scaling or
   // style change arrives as a new session, so the channel list is part of what is asked for
@@ -573,7 +587,7 @@ export function Waveform({ capture, view, onView }: { capture: CaptureInfo; view
   }, [view, blocks, capture, rate]);
 
   const local = (e: { clientX: number }) => e.clientX - canvas.current!.getBoundingClientRect().left;
-  const set = (r: Partial<ViewState>) => onView({ ...view, ...r });
+  const set = (r: Partial<ViewState>) => onView({ ...asked, ...r });
 
   // the wheel scrolls through the channels like any list; Ctrl (Cmd on macOS) zooms, and a
   // trackpad pinch arrives as Ctrl as well; Shift or a sideways swipe pans in time. React's wheel
@@ -583,8 +597,8 @@ export function Waveform({ capture, view, onView }: { capture: CaptureInfo; view
     const action = wheelAction(e);
     if (action === 'scroll') return;
     e.preventDefault();
-    if (action === 'zoom') set(zoomAt(view, Math.exp(e.deltaY * 0.01), Math.min(1, Math.max(0, local(e) / width)), count));
-    else set(pan(view, (e.shiftKey ? e.deltaY : e.deltaX) / width, count));
+    if (action === 'zoom') set(zoomAt(asked, Math.exp(e.deltaY * 0.01), Math.min(1, Math.max(0, local(e) / width)), count));
+    else set(pan(asked, (e.shiftKey ? e.deltaY : e.deltaX) / width, count));
   };
   useEffect(() => {
     const c = canvas.current;
@@ -602,7 +616,7 @@ export function Waveform({ capture, view, onView }: { capture: CaptureInfo; view
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { x: e.clientX, start: view, moved: false, select: e.shiftKey };
+    drag.current = { x: e.clientX, start: asked, moved: false, select: e.shiftKey };
   };
   const onPointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
     const d = drag.current;
@@ -628,16 +642,17 @@ export function Waveform({ capture, view, onView }: { capture: CaptureInfo; view
     set(e.altKey ? { cursorB: sample } : { cursorA: sample });
   };
 
+  // moving the view starts from the view asked for; a live view draws a slightly older range
   const onKeyDown = (e: KeyboardEvent<HTMLCanvasElement>) => {
     const keys: Record<string, () => ViewState> = {
-      ArrowLeft: () => ({ ...view, ...pan(view, e.shiftKey ? -0.5 : -0.1, count) }),
-      ArrowRight: () => ({ ...view, ...pan(view, e.shiftKey ? 0.5 : 0.1, count) }),
-      '+': () => ({ ...view, ...zoomAt(view, 0.5, 0.5, count) }),
-      '=': () => ({ ...view, ...zoomAt(view, 0.5, 0.5, count) }),
-      '-': () => ({ ...view, ...zoomAt(view, 2, 0.5, count) }),
-      Home: () => ({ ...view, ...clampRange({ from: 0, to: view.to - view.from }, count) }),
-      End: () => ({ ...view, ...clampRange({ from: count - (view.to - view.from), to: count }, count) }),
-      Escape: () => ({ ...view, selection: null, cursorA: null, cursorB: null }),
+      ArrowLeft: () => ({ ...asked, ...pan(asked, e.shiftKey ? -0.5 : -0.1, count) }),
+      ArrowRight: () => ({ ...asked, ...pan(asked, e.shiftKey ? 0.5 : 0.1, count) }),
+      '+': () => ({ ...asked, ...zoomAt(asked, 0.5, 0.5, count) }),
+      '=': () => ({ ...asked, ...zoomAt(asked, 0.5, 0.5, count) }),
+      '-': () => ({ ...asked, ...zoomAt(asked, 2, 0.5, count) }),
+      Home: () => ({ ...asked, ...clampRange({ from: 0, to: asked.to - asked.from }, count) }),
+      End: () => ({ ...asked, ...clampRange({ from: count - (asked.to - asked.from), to: count }, count) }),
+      Escape: () => ({ ...asked, selection: null, cursorA: null, cursorB: null }),
     };
     const f = keys[e.key];
     if (f && !e.ctrlKey && !e.metaKey) {

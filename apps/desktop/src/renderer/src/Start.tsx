@@ -2,7 +2,7 @@
 // agent connects.
 import { Icon, Mark } from '@logica/ui';
 import { rate } from './format.ts';
-import { openDialog, openFiles, useStore } from './store.ts';
+import { openDialog, openFiles, openSide, useDeviceWatch, useStore } from './store.ts';
 
 const fileName = (path: string): string => path.split(/[\\/]/).pop() ?? path;
 const folder = (path: string): string => path.slice(0, Math.max(0, path.length - fileName(path).length - 1));
@@ -13,6 +13,8 @@ export function Start() {
   const mcp = useStore((s) => s.mcp);
   const recent = settings?.recent ?? [];
   const devices = session?.devices ?? [];
+  // an analyser plugged in while the start screen is open appears by itself
+  useDeviceWatch(true);
   return (
     <div className="start">
       <div>
@@ -20,7 +22,14 @@ export function Start() {
           <Mark size={30} /> Logica
         </h1>
         <div className="tiles">
-          <button className="tile tile--primary" onClick={() => void openDialog()}>
+          <button className="tile tile--primary" onClick={() => openSide('device')}>
+            <Icon name="play" size={20} />
+            <b>Capture</b>
+            <span className="note">
+              {devices.length ? `From the ${devices[0]!.info.model}: choose the rate, the channels and a trigger.` : 'From an analyser, once one is connected.'}
+            </span>
+          </button>
+          <button className="tile" onClick={() => void openDialog()}>
             <Icon name="file" size={20} />
             <b>Open a file</b>
             <span className="note">A .lacap capture, or one from sigrok, a VCD or a FNIRSI .demo file. You can also drop it here.</span>

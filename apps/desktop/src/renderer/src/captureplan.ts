@@ -1,4 +1,4 @@
-// Planning a capture from one or several devices at once (the "Capture live" dialog, docs/development/ui.md): the
+// Planning a capture from one or several devices at once (the analyser panel, docs/development/ui.md): the
 // rates the devices share, each device's settings and what they come to, and what is wrong with
 // them. The checks say what the engine's own check (Capabilities::check in crates/core/src/device.rs)
 // would, so problems show while choosing, not after pressing start. No imports: the unit tests load

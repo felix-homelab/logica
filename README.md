@@ -13,10 +13,10 @@ weight:
 > Logica is young and not released yet (version 0.1.0 is in preparation). This repository is a
 > restructured continuation of the first code base: the engine, the decoders, the drivers, the MCP
 > server and the command line are here and tested. **The desktop window is being rebuilt on a new
-> design**: it opens captures, finds and shows protocols and follows what an agent does, but it
-> cannot capture from a device yet ([what is built](docs/development/ui.md#built-so-far)); for
-> that, use `logica` on the command line or MCP. Until a release is out,
-> [build it from source](#build-from-source).
+> design**: it captures from the DLA-32 Plus and the virtual analyser, opens captures, finds and
+> shows protocols and follows what an agent does; search, measurements and editing decoders by
+> hand are still missing there ([what is built](docs/development/ui.md#built-so-far)) and work
+> through MCP. Until a release is out, [build it from source](#build-from-source).
 
 ## What it does
 

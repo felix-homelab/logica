@@ -93,17 +93,26 @@ command exists for agents and the command line too (ADR 0001).
   finds none.
 - The decoded table of a decoder, where a row's time brings its frame into view.
 - The activity panel: who did what, undo and redo, and "Stop agent actions".
+- The analyser panel: the device and its state, mode, sample rate, duration (or until stopped,
+  for a Stream), threshold and channels; a hardware trigger as steps of conditions with its
+  position in a Buffer capture; the PWM outputs, each switched on only after a confirmation.
+  It shows only what the device has, says what stands in the way before the start, remembers
+  the settings per kind of device, and offers to take over a device an agent holds.
+- Live capture: the capture appears as a tab at once and the view follows the newest data until
+  the person looks back; "Follow", "Stay here" and "Stop capture".
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
 
-Not rebuilt yet (the first window had them; the engine and MCP still do): live capture and the
-device panel with trigger and outputs, adding and editing a decoder by hand, renaming, hiding and
+Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
+devices into one capture, a trigger step's count and "keeps triggering", adding and editing a
+decoder by hand, renaming, hiding and
 colouring channels, adding markers by hand, measurements, search, adding and editing virtual
 analog channels and their export, the command palette and the keyboard map, resizable panels and
 a minimap. The decoded table lists the first 500 frames.
 
 ## Pending
 
-- The device panel, the inspector and the analysis views in detail; how panels dock and resize,
+- Saved capture presets and the device's firmware information in the analyser panel.
+- The inspector and the analysis views in detail; how panels dock and resize,
   the minimum window size and what happens below it.
 - How components are documented and checked by eye.
 

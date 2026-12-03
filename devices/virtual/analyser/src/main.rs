@@ -22,7 +22,7 @@ Usage: logica-vla [options]
   --check           Check the configuration and exit.
   --help            This text.
 
-In Logica the analyser appears under \"Capture live\" as \"Virtual analyser: <name>\". Logica
+In Logica the analyser appears in the analyser panel as \"Virtual analyser: <name>\". Logica
 looks at 127.0.0.1:7171 to 7174, so up to four can run side by side with --listen; anywhere
 else, start Logica with LOGICA_VLA=<host:port>[,<host:port>…].";
 
