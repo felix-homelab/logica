@@ -1,0 +1,132 @@
+# MCP server
+
+The MCP server lets an AI agent use the analyser the way a person does: pick a device, capture,
+look, decode, search, measure, and show the person what it found. It is a client of the command
+API ([architecture](../architecture.md#the-command-api)), so an agent gets the same results as
+any other client. The server is `crates/mcp`.
+
+## Connect an agent
+
+MCP is the only protocol into the engine from outside (ADR 0006).
+
+**Today, without the window.** The desktop app is being redesigned and is not in this repository,
+so there is no app for `logica mcp` to start. Run the engine without a window:
+
+```sh
+claude mcp add logica -- /path/to/logica mcp --headless
+```
+
+Any MCP client that can start a stdio server works the same way. The first `logica mcp` becomes
+the engine; later ones (a second agent) relay to it and share its session. That engine ends with
+the agent that started it.
+
+**With the app** (when it is back):
+
+- **stdio**: `logica mcp` speaks MCP on stdin and stdout and relays to the running app's HTTP
+  endpoint, found through the lock file. If the app is not running and a display is available, it
+  starts the app minimised first, marked "started by an agent" (ADR 0007). With `--headless`, or
+  without a display (CI), it runs a windowless engine instead.
+- **Streamable HTTP**: the engine serves `http://127.0.0.1:<port>/mcp` while the app runs.
+  Several agents can attach at once; all share the session with the window.
+- **WSL with the app on Windows:** `claude mcp add logica -- /mnt/c/…/logica.exe mcp` (stdio
+  through WSL interop).
+
+The lock file is `logica.lock` in the data folder (`LOGICA_DATA_DIR` overrides the folder): JSON
+with the process id, port, token, API version and whether a windowless engine wrote it. A lock
+nobody answers for is stale and replaced.
+
+Protocol versions: the server speaks MCP 2026-07-28, where requests are stateless and carry their
+client information, and the earlier session-based versions (through the official Rust SDK,
+`rmcp`). Either way, a client's name becomes its actor `agent:<name>`.
+
+## Security
+
+- The server binds to 127.0.0.1 only.
+- HTTP requests need a random bearer token, made new at every engine start and stored in the lock
+  file; the stdio relay reads it. The `Origin` and `Host` headers are checked (against DNS
+  rebinding).
+- Safety classes: `read` (analysis), `capture` (hardware inputs), `output` (drives pins, such as
+  PWM).
+- **Outputs are the person's alone.** The engine refuses an agent that tries to switch a hardware
+  output, with the reason; only the person in the app can, after a confirmation there. MCP
+  elicitation is not used for this: it is answered in the agent's client, which may accept
+  without a person. A headless engine has no one to ask and refuses `output` commands;
+  `--allow-outputs` lifts that refusal of the headless engine, but not the rule that an agent
+  cannot switch outputs.
+- Hardware commands need the device lease (ADR 0008); a busy device returns who holds it.
+- Every command is recorded with its actor; the person can undo agents' actions, and
+  `session.pauseAgents` ("Stop agent actions") pauses their capture and output commands.
+- Hard limits on tool output size; no tool returns unbounded raw sample data.
+
+## Tools
+
+A small, hand-designed set (ADR 0006): every tool definition costs context in every agent session,
+and few task-shaped tools are chosen more reliably. Everything else is reachable through
+`run_command`.
+
+Every tool returns a compact text summary first (what an agent needs for its next step) and
+structured content second. Times are given in seconds **and** as sample indices, so follow-up
+calls are exact.
+
+| Tool | Safety class | Does |
+|---|---|---|
+| `list_devices` | read | Connected and available devices: driver, model, state, lease holder, capabilities, setup hints for devices that need permission or a driver |
+| `device` | capture | `connect` or `disconnect` a device; connecting takes the lease and returns its capabilities |
+| `capture` | capture | `start` with the configuration inline (channels and names, sample rate, duration or sample count, threshold, buffer or stream mode, trigger); validates against capabilities and explains rejections. `wait: true` (default) blocks with progress notifications and can be cancelled. `stop` ends a running capture |
+| `session` | read | Open captures and their state (samples so far, data-loss notes), decoders with problem counts, markers, the person's view, lease holders, recent activity |
+| `open_file` | read | Import a file from a path on the machine running the engine ([formats](../formats/README.md)) |
+| `save_capture` | read | Save as `.lacap` |
+| `summarize` | read | Per-channel measurements, bus groups, detected protocols with confidence and evidence, virtual analog channels with their range and suggested ones, problems; for the whole capture or a time range; bounded length |
+| `measure` | read | `stats` (frequency, period, duty, pulse widths, edge counts for a channel and range), `edges` (edges of chosen channels in a range, capped and paged), `between` (time between two edges), `analog` (minimum, maximum, time-weighted mean and RMS, peak to peak and value count of a virtual analog channel in a range) |
+| `decoder` | read | `add` (protocol, roles, settings; or from a detection), `update` (returns how the problem counts changed), `remove` |
+| `get_decoded` | read | Packets or frames filtered by time range, kind, problem and text; paged. `explain: true` groups problems and explains likely causes |
+| `search` | read | Query search over edges, decoded content and virtual analog values; hits with times |
+| `render` | read | A PNG image of a time range with decoder rows, virtual analog channels and markers, for agents that can see images (rendered by the engine, works headless) |
+| `show_user` | read | Point the person at something: a marker or range note, optionally moving their view there and posting a short message in the activity feed |
+| `run_command` | per command | Any command of the command API by name (for example `history.undo`, `analysis.bytes`, `capture.close`, `analog.add`), validated by its contract; the command's own safety class and lease rules apply. The list is the resource `logica://commands` |
+
+Tools change only deliberately (schema snapshot tests); a new capability first goes through
+`run_command` and earns its own tool when agents need it often. Virtual analog channels are
+created and changed with `run_command` (`analog.sources`, `analog.add`, `analog.update`,
+`analog.remove`, `analog.values`, `analog.at`, `analog.stats`, `analog.export`). A tool with
+several actions (`device`, `capture`, `measure`, `decoder`) has one object schema with an `action`
+field, because agent APIs refuse a top-level `oneOf`.
+
+There is no tool for outputs and none for comparing captures.
+
+## Resources
+
+- `logica://session`: devices, captures, decoders, leases.
+- `logica://captures/{id}/summary`
+- `logica://captures/{id}/decoders/{decoderId}/packets{?from,to,cursor}`
+- `logica://protocols` and `logica://protocols/{id}`: the knowledge texts (what it is, how to
+  confirm, settings, symptoms), so an agent can learn the domain from the tool itself.
+- `logica://commands`: every command with its input schema, safety class and whether it is
+  undoable.
+
+Subscriptions: `capture.done` and `decoder.updated` notify subscribed clients.
+
+## Prompts
+
+- `diagnose-bus` (channels): capture, detect, decode, explain problems, mark them for the person.
+- `verify-expected` (protocol, expected bytes or text): capture and compare against what the
+  firmware should have sent, and report differences with times and markers.
+
+## How the output is written for language models
+
+- Lead with the answer: "I2C on CH4 (SDA) and CH5 (SCL), 400 kHz, 3 transactions, 0 errors."
+- Bounded: summaries under about 2,000 tokens; lists paged with an explicit `nextCursor`.
+- Units always spelled out; sample indices included for exact follow-up.
+- Errors are instructions: "Sample rate 300 MS/s is not available with 20 channels; the maximum is
+  250 MS/s. Disable channels or lower the rate." / "The DLA-32 Plus is in use by the person; wait
+  or ask them to hand it over."
+- Deterministic ordering, so repeated calls are comparable.
+
+## Things to ask
+
+- "Open ~/captures/board.sr, find the buses, decode them and tell me what the microcontroller
+  sends to the sensor."
+- "Capture two seconds from the DLA-32 Plus on channels 0 to 3 at 10 MS/s, triggered on a falling
+  edge on channel 0, and check that register 0x20 was written with 0x57."
+- "The UART decode looks like garbage. Why?"
+- "Show me the EEPROM read as a picture and mark it."

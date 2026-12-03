@@ -1,0 +1,440 @@
+# Architecture
+
+How Logica is built: the engine and its clients, the data model and storage, and the protocol
+engine. Decisions and their reasons are in [adr/](adr/README.md).
+
+> **Status of the window.** The desktop window (Electron, React) is being redesigned and is not in
+> this repository yet ([development/ui.md](development/ui.md)). Everything about the engine, the
+> command API, MCP and the command line below is in the code. The parts about the window describe
+> how it attaches to the engine; the Node-API binding it uses (`crates/node`) is here already.
+
+## One engine, many clients
+
+Everything the instrument can do is a **command** on the **engine**. The desktop window, the MCP
+server, the command line and the tests are all clients of the same command API; nothing is
+reachable only from the window (ADR 0001). The engine is Rust; the window is Electron with React
+(ADR 0002).
+
+```
+ ┌──────────────────────────────── desktop app (Electron) ─────────────────────────────────┐
+ │                                                                                         │
+ │  window (renderer, React) ◀──MessagePort──▶ engine process (utilityProcess)             │
+ │     sandboxed, no Node                        Node host ─▶ Rust ENGINE (Node-API module)│
+ │     preload: typed command API only             ├─ drivers ─▶ USB                       │──▶ device
+ │                                                 ├─ capture store (disk)                 │
+ │  main process: windows, menus, dialogs,         ├─ undo history, leases                 │
+ │  file associations, updates, lock file          └─ MCP server (HTTP /mcp)               │
+ └─────────────────────────────────────────────────────────┼───────────────────────────────┘
+                                                           │ 127.0.0.1, token
+ Claude Code ──stdio──▶ `logica mcp` (relay) ──────────────┤ starts the app if it is not running
+ other agent ──Streamable HTTP─────────────────────────────┘
+
+ headless (CI, no display, or --headless): `logica mcp --headless` ─▶ same ENGINE, no Node
+ file tools: `logica convert` / `logica inspect` ─▶ ENGINE in-process
+ `logica open <file>` ─▶ the app, like a double-click (starts it if it is not running)
+```
+
+### Processes
+
+| Process | Runs | Why there |
+|---|---|---|
+| **Main** (Electron) | Windows, menus, native dialogs, file associations, auto-update, the lock file | Electron requires it; kept thin so the window never stalls behind engine work |
+| **Engine** (Electron `utilityProcess`) | A thin Node host that loads the Rust engine as a Node-API module (`crates/node`). The engine runs its own threads: devices, file I/O, the MCP HTTP server | Off the main thread; can crash and restart without taking the window down |
+| **Renderer** | React UI, waveform drawing | Sandboxed, context isolation, no Node. Reaches the engine only through the command API from the preload |
+| **`logica`** (standalone Rust binary) | `logica mcp`: a stdio-to-HTTP MCP relay to the app, or a headless engine. `logica open`: hands a file to the app. Other subcommands: the engine in-process | Agents over stdio, CI, file conversion; needs no Node |
+
+In the Node-API module, commands run on libuv's worker threads and resolve a Promise; events reach
+the host by long poll (`nextEvents`), so the engine's threads never call into JavaScript. The
+window and the engine process talk over a `MessagePort`, so command traffic does not pass through
+the main process.
+
+### Shared session
+
+The window and every agent attach to the same engine session. A capture an agent starts appears in
+the window as it streams in; a cursor the person places is visible to the agent through the
+`session` tool. Every command carries an **actor** (`user`, `agent:<client name>`, `cli`), so the
+activity feed can say "Claude set the sample rate to 10 MS/s" and the person can see, undo and stop
+what an agent does.
+
+There is one engine per desktop (ADR 0007). When the app is not running, `logica mcp` starts it
+(minimised) and relays to it. A headless engine runs only with `--headless` or without a display.
+
+### Undo history and device leases (ADR 0008)
+
+- Every mutating command returns its inverse. The engine keeps one history with the actor of each
+  entry; `history.undo` and `history.redo` work on it, by default on the actor's own last action,
+  or on any entry by id. Captured data, hardware actions and file writes are not undoable and say
+  so.
+- Hardware commands (`device.configure`, `capture.start`, `output.*`) need the device's lease. The
+  first actor to use a device holds it; others get a clear "in use by …" error. The person can take
+  the lease at any time. Analysis state has no locks: last writer wins, visible and undoable.
+
+## Repository layout
+
+```
+crates/
+  core/        logica-core: data model, chunked capture store, level of detail, the .lacap
+               container, measurements, value series and scaling of virtual analog channels.
+               No I/O of its own; builds for WebAssembly.
+  protocols/   logica-protocols: bus grouping, detectors, streaming decoders, custom protocols,
+               virtual analog sources and ADC presets, queries, the byte analyser, protocol
+               knowledge, signal generators. No I/O; builds for WebAssembly.
+  formats/     logica-formats: importers for other tools' files (FNIRSI .demo, sigrok .sr, VCD,
+               an own ZIP reader), and `fs::StdFile`, the random-access file interface of core
+               on real files.
+  device/      logica-device: the driver interface (drivers, devices, capabilities, sinks, the
+               USB `Transport` trait), the real USB transport on nusb (`usb`) and the replay
+               transport for tests (`usb::replay`).
+  engine/      logica-engine: sessions, device manager, capture pipeline, decoder orchestration,
+               the command API and its contract, events, actors, undo history, leases, PNG
+               rendering for `render`.
+  mcp/         logica-mcp: the curated MCP tools, resources and prompts, `run_command`, the HTTP
+               server, the lock file and the stdio relay (ADR 0006).
+  cli/         logica-cli: the `logica` binary.
+  node/        logica-node: the Node-API binding that loads the engine into the app.
+devices/
+  fnirsi-dla/  protocol/ (logica-fnirsi-dla-protocol: the wire frames and MCU packets, kept apart
+               so the future firmware can share it), driver/ (logica-fnirsi-dla), docs/, fixtures/
+  virtual/     protocol/ (logica-vla-protocol), driver/ (logica-vla-driver), analyser/ (the
+               logica-vla program), docs/
+  synthetic/   logica-synthetic: an in-process device that plays generated signals, for tests,
+               the scale test and benchmarks
+firmware/      reserved: bootloader and MCU firmware for the FNIRSI DLA
+gateware/      reserved: FPGA design for the FNIRSI DLA
+apps/desktop, packages/api, packages/ui
+               the window (Electron main, preload, renderer; generated TypeScript types of the
+               command API; components and design tokens). Not carried over yet.
+fixtures/      capture files and format fixtures for the tests
+```
+
+The Rust crates form one Cargo workspace (ADR 0012).
+
+Dependency direction: `core` ← `protocols`; `core` ← `formats`; `core` ← `device` ← device
+drivers (the virtual analyser and the synthetic device also use `protocols`, for its generators);
+all of these ← `engine` ← `mcp` ← (`cli`, `node`). Drivers implement traits from `device` and
+never depend on the engine. A device's `protocol` crate depends on nothing in the workspace it
+does not need, so firmware can use it. Measurements (frequency, duty, pulse widths) live in `core`
+because the `measure` commands need them without protocols; bus grouping is part of detection and
+lives in `protocols`. `.lacap` lives in `core`, not in `formats`, because it is the capture
+store's own on-disk form: the store evicts chunks straight into it.
+
+### Services the engine gets from outside
+
+`core` and `protocols` receive what they need: a random-access file interface
+(`core::io::RandomAccess`: real files through `formats::fs::StdFile` in the engine, memory in
+tests) and time as sample indices. Drivers get a USB `Transport`
+([development/drivers.md](development/drivers.md)). Tests inject memory files and replay
+transports. The data folder for working captures is passed in by the app (Electron's user-data
+folder) and computed the same way by the command line; `LOGICA_DATA_DIR` overrides it.
+
+## The command API
+
+- Each command has a name, an input and output type, a safety class (`read`, `capture`, `output`),
+  whether it needs a device lease, and how to build its inverse (or that it is not undoable).
+- **One contract for both languages.** The command and event types are defined in Rust
+  (`crates/engine/src/contract.rs`, `schema.rs`); a JSON Schema is generated from them and checked
+  in; the TypeScript types and client of `packages/api` are generated from that schema. A test
+  fails when the generated contract is out of date. The engine validates every input against the
+  contract, whichever client sent it.
+- Reached in-process (tests, the command line, the headless engine) and over the `MessagePort`
+  (window). Outside the app, only through MCP (ADR 0006): curated tools plus `run_command`, which
+  runs any command by name with the same validation ([user/mcp.md](user/mcp.md)).
+- Command groups: `session.*`, `device.*`, `capture.*`, `file.*`, `view.*`, `waveform.*`,
+  `analysis.*`, `measure.*`, `decoder.*`, `protocol.*`, `analog.*` (virtual analog channels,
+  ADR 0010), `search.*`, `marker.*`, `channel.*`, `output.*`, `history.*`, `lease.*`. The full list with
+  schemas is the MCP resource `logica://commands`.
+- **Events** go to every attached client: `capture.progress`, `capture.done`, `decoder.updated`
+  and `analog.updated` (also on undo, redo, open and close), `view.changed`, `lease.changed`,
+  `device.disconnected`, `command.executed`, and `state.changed`, which tells a window to read the
+  session again after any recorded command, undo, redo or lease change.
+- Versioned: `apiVersion` ("major.minor") in the handshake; additive changes only within a major
+  version.
+- Errors carry a code (`invalid-input`, `not-found`, `busy`, `failed`, …) and a message written
+  for the person or agent, saying what to do.
+
+## Data model
+
+### Time
+
+Inside the engine the unit is the **sample index** (`u64`). Seconds appear only at the edges
+(window, MCP output, exports). Sample indices stay below 2^53, so they are exact as JavaScript
+numbers in the window (about 104 days at 1 GS/s). Each capture has a sample rate, a sample count,
+an optional trigger sample (time 0 for the person) and segments (a capture can have gaps).
+
+### Capture
+
+| Field | Meaning |
+|---|---|
+| id, title | |
+| source | device, file or synthetic, with a detail text |
+| sample rate, sample count | the count grows while capturing |
+| trigger sample | optional |
+| channels | per channel: physical index, name, colour, enabled |
+| segments | covered sample ranges |
+| notes | format surprises, dropped data, artefacts; shown to the person and in MCP summaries |
+| state | capturing, complete, aborted |
+| artefact | a start-up artefact excluded from analysis (FNIRSI `.demo` captures) |
+| saved decoders | decoder settings found in an imported file; shown for comparison, never used by detection |
+| virtual analog channels | definitions of channels computed from the digital data (ADR 0010) |
+
+### Transitions, chunked (ADR 0004)
+
+Requirements: up to 32 digital channels, several billion samples per channel with no limit at
+2^32, memory proportional to activity (quiet lines cost almost nothing), append while capturing,
+read random windows quickly, draw any zoom level at screen speed.
+
+Each channel's data is a sequence of **chunks** of 2^24 samples (16,777,216). A chunk is one of:
+
+- **offsets:** the chunk-relative positions of its transitions, ascending `u32` in [0, 2^24);
+- **bits:** the raw samples, 2 MiB, least significant bit first, with its transition count;
+- **quiet:** no payload at all.
+
+Every chunk also records its **entry level**, the level of the sample before it (for chunk 0, the
+level at sample 0). An edge is the first sample at a new level, so an edge exactly at a chunk start
+is offset 0, and every chunk can be read on its own.
+
+- Offsets fit in 32 bits whatever the capture length; that removes the 2^32 limit.
+- Above 2^19 transitions, offsets would take more than the 2 MiB of raw bits, so the chunk is
+  stored as bits. Memory per chunk is never above the raw size. Incoming bits are first counted
+  (one popcount pass over each word XOR its shifted self); only above 2^19 transitions is a block
+  kept as bits, otherwise its offsets are extracted or the chunk stays quiet. So a quiet line
+  delivered as bits (every `.demo` block) still costs nothing.
+- Per channel, a resident **summary** per chunk: kind, entry and exit level, transition count,
+  where the payload lives, and its coarse level of detail.
+- Reading: level at a sample; a level cursor (amortised O(1) for increasing positions); edges in a
+  range; an incremental edge stream; merged **edge batches** for decoders (sample, channel slot and
+  new level per edge, plus `end`: every edge before `end` has been delivered; a batch never splits
+  the edges of one sample; edges at the same sample come in slot order); and windows of absolute
+  edge positions for measurement and detection.
+- Writing: transition lists, per-channel bit blocks and packed samples, each continuing exactly
+  where the channel's data ends. Data at sample 0 defines the initial level. Readers see every
+  sample written on all channels, including the chunk still being written, so a live view is never
+  a whole chunk behind.
+
+### Level of detail
+
+Per channel and bucket: the transition count (saturating at 65,535) and the level at the bucket
+start. Its memory follows activity, not length:
+
+- **Coarse** (buckets of 2^16 samples, 256 per chunk): resident, for every non-quiet chunk.
+- **Fine** (buckets of 2^8 samples): only for dense chunks (more than 4,096 transitions), kept in
+  the same evictable cache as payloads and stored in `.lacap`.
+- Other bucket sizes are derived by summing; sparse chunks answer from their offsets; quiet chunks
+  need nothing. A query is exact for any bucket size. A saturated coarse bucket is answered from
+  the chunk's fine level, which always exists then.
+
+A global fine level would cost about 2 bytes per 256 samples per channel even on idle lines (about
+330 MB for 5e9 samples on 8 channels); per-chunk levels avoid that.
+
+### Annotations and packets
+
+A **frame** has start and end samples, a lane (the channel it belongs under), kind, value, label,
+detail, problems, and the packet and row it belongs to. A **packet** groups frames (a UART line,
+an I2C transaction) with its bytes. Decoder output is paged, so `get_decoded` and the decoded
+table read windows of it. A decoder's summary names its channels in the protocol's role order and
+the lanes its data is drawn under, and carries the format its data is written in (ASCII, hex,
+decimal or binary).
+
+### Value series (virtual analog channels, ADR 0010)
+
+- A virtual analog channel belongs to a capture: id, name, colour, unit, source with its channels
+  and settings, scaling, drawing style, row height, and for a math channel its expression. Only
+  this definition is session state; the values are derived.
+- Its values are a **value series** (`core::analog`): entries of a sample index (strictly
+  increasing) and a number (`f64`: the fraction of full scale, or the measured quantity), in pages
+  of 64k entries. Scaling is applied when the series is read, so changing `low`, `high`, `offset`
+  or `gain` costs nothing.
+- A value holds until the next entry. A gap is an entry of its own (stored as NaN), so drawing,
+  measurements and math channels never bridge it.
+- Level of detail per bucket of 2^16 samples, only for buckets that hold an entry: value count,
+  minimum, maximum and whether a gap starts in it. An envelope query is exact for any bucket size.
+- A series is held in memory, 16 bytes per entry (a PWM at 1 kHz for an hour: about 58 MB; a PDM
+  microphone at 48 kHz for an hour: about 2.8 GB). Very long PDM series are the known limit.
+- A series follows a live capture like a live decode and is computed again when a capture is
+  opened or a definition changes; it is not written to `.lacap`.
+
+### Storage
+
+| Hot data | Cold data |
+|---|---|
+| chunk payloads and fine levels of detail in a least-recently-used cache with a byte budget (default 512 MB, adjustable); summaries and coarse levels always resident | a **backing**: chunks leaving the cache are written there and read back by offset |
+
+A payload is written to the backing only when it is pushed out of the cache (or at save), as a
+`.lacap` blob; whoever pushed it out appends it and records its place in the chunk summary. The
+item just inserted is never pushed out by its own insertion.
+
+Backings: memory (small captures, tests) and the `.lacap` file itself. A new capture is created
+inside a working `.lacap` in the data folder: chunks evicted while capturing are appended as blobs,
+and saving only appends the channel tables, index and footer (ADR 0005,
+[formats/lacap.md](formats/lacap.md)). An opened `.lacap` is read by offset; nothing is unpacked,
+and nothing is written to it until the person saves.
+
+File access is synchronous positional reads and writes behind `RandomAccess`, so level cursors and
+decoders stay plain sequential code. The window never holds capture data, only what it is drawing.
+
+### Capture pipeline and ingest
+
+```
+driver ── raw blocks (packed samples / per-channel bits / transitions) ──▶ bounded queue ──▶ engine
+   engine: unpack → per-channel transitions → chunk store → level of detail
+        └─▶ streaming decoders (fed as data arrives) ──▶ frames and packets
+        └─▶ virtual analog sources (the same way) ──▶ scaling ──▶ value series
+        └─▶ events (progress, done) ──▶ clients
+```
+
+- Drivers hand over raw blocks in one of three shapes: **packed samples** (1, 2 or 4 bytes per
+  sample, one bit per channel), **per-channel bit blocks**, or **transition lists**. A sink writes
+  them into the store.
+- The device runs on its own thread and hands its blocks over a bounded queue to the engine, which
+  writes them into the capture's store whenever it polls (before every command, and every 50 ms
+  while a capture runs). The capture is in the session from its first block, in the state
+  `capturing`, so it can be drawn, measured and decoded while it grows; the bound holds memory
+  steady (a faster device waits). Each poll takes in data for at most 25 ms so commands stay
+  responsive.
+- Several devices can capture into one capture; a merger lines their data up
+  ([development/drivers.md](development/drivers.md#several-devices-in-one-capture)).
+- Every block carries its sample range. A capture that lost data, or cannot tell whether it did,
+  says so in its notes, which the window and every MCP summary show.
+- Measured throughput is in [development/benchmarks.md](development/benchmarks.md). Packed-sample
+  ingest is single-threaded and scalar today.
+
+## Protocol engine
+
+Each protocol is one module in `crates/protocols`: its settings, roles, knowledge texts, detector,
+streaming decoder and signal generator. The behavioural reference is Signal Detective, an earlier
+tool by the same author: its sample captures and answer keys are the acceptance tests
+([development/testing.md](development/testing.md#fixtures)).
+
+### Streaming decoders
+
+Live capture needs incremental decoding, so every decoder is streaming; a whole-capture decode is
+one stream, and there is no separate batch decoder.
+
+- **Create** from a setup (sample rate, roles, settings, bound channels with their levels at the
+  start, start sample), optionally resuming from a snapshot.
+- **Push** an edge batch: the edges of the bound channels in time order, complete up to the batch's
+  `end`.
+- **Finish** at an end sample: no more data; emit anything pending.
+- **Drain**: the frames and complete packets since the last drain, and the decode notes.
+- **Snapshot**: the whole state as serialisable data (JSON), so a decode can resume later.
+
+While a capture runs, each decoder on it keeps one streaming decoder that is pushed the edges that
+arrived since the last poll; when the capture ends it is finished at the end sample. A live decode
+gives exactly the frames and packets of a decode of the finished capture.
+
+A decoder buffers its channels' edges and runs a resumable loop. When it needs data that has not
+arrived, it stops before emitting anything and runs again after the next push; edges it no longer
+needs are released, so memory follows the decoder's look-ahead, not the capture length.
+
+Rules, each pinned by tests:
+
+- Identical output for one batch, batches of 1 and 3 edges, and snapshot and restore between
+  batches, for every generated example and the fixtures; identical output when a signal straddles
+  sample 2^32.
+- Decoders never truncate their output; paging belongs to the store of their output.
+- SPI without chip select splits frames at clock pauses longer than 8 typical clock gaps; the
+  typical gap is learned from the first 4,096 clock edges.
+- A decode starts after a start-up artefact, with the levels just before it.
+
+### Detection
+
+- Pipeline: measure channels → group them into buses → run every detector → choose the best
+  non-overlapping explanation. Detectors trial-decode with the streaming decoders.
+- Runs on a window, so it stays fast on huge captures: from the end of a start-up artefact, at
+  most 2^26 samples, ending earlier after 2^20 edges on any one channel; the analysis says so in a
+  note when the window is shorter than the capture.
+- Available for any time range, so an agent can ask "what is happening between 2.1 s and 2.3 s?".
+- Every detector explains its choice in plain language with its confidence, and says what it
+  ruled out and why.
+
+### Custom protocols
+
+Custom JSON protocols (pulse-code protocols and presets) are data, not code, so sharing them is
+safe. The built-in 1-Wire, DHT, WS2812, NEC infrared and DMX512 protocols are such data files
+themselves (`crates/protocols/data/`), loaded through the same validation as a person's own.
+There are no code plugins, and sigrok's Python decoders are not run (ADR 0009).
+
+### Virtual analog channels (ADR 0010)
+
+A virtual analog channel turns digital data back into the quantity it stands for. A **source**
+emits points; the shared **scaling** in `core` turns them into values.
+
+- **Points.** A sample index and either a fraction of full scale (with the raw code where there is
+  one) or a measured quantity with a unit (`Hz`, `s`). A source never scales.
+- **Sources are streaming decoders** with the lifecycle above (`protocols::analog`). The batching
+  and snapshot rules apply to them unchanged. A new source implements `Source` and joins the list;
+  nothing else changes.
+- **Scaling.** Fraction: `low + fraction × (high − low) + offset`. Measured quantity:
+  `quantity × gain + offset`. A code of N bits is a fraction of 2^N, unsigned or two's complement.
+
+| Source | Reads | Sample time |
+|---|---|---|
+| Serial ADC (`spi-adc`, `i2c-adc`) | packets of an SPI or I2C decoder that it runs inside itself: a bit field of the transfer, with an optional match filter for multiplexed inputs; for I2C the register pointer last written | the start of the transfer |
+| Parallel bus | up to 16 channels, one per bit; latched on a clock or strobe edge with an optional enable line, or once every bit has stayed put for a settle time | the latch edge, or the start of the stable word |
+| PWM | one channel: duty, frequency, period or the width of the active pulse | the start of each period |
+| PDM / sigma-delta | a data and a clock channel; sinc³ CIC decimation ratio 2 to 1024 | the clock edge that completes each value |
+| Math | other virtual channels and a typed JSON expression (`add`, `sub`, `mul`, `div`, `min`, `max`, `abs`, `neg`), combined by sample and hold; computed by the engine (`crates/engine/src/math.rs`) | whenever an input has a new value |
+
+- **Presets.** ADCs are described as data (`crates/protocols/data/adc/presets.json`): MCP3201,
+  MCP3208 (8 inputs), ADS1115 and ADC0804. A preset fills the source's settings and the scaling.
+- **Reading from a decoder.** A channel can read from an SPI, I2C or PWM decoder of the capture and
+  follows it when the decoder changes, as part of that command and its undo.
+- **Nothing is invented.** A point that cannot be made is left out and a problem covers the
+  stretch, with a message that says why ("The SPI transfer has 8 bits; the sample needs bits 3 to
+  14"). A PWM line without an edge for more than two periods reads 0 % or 100 %.
+- **Detection suggests, never creates:** a PWM whose duty varies is offered as a PWM level.
+
+### Search
+
+Queries are a **typed JSON structure** defined in the command API contract, not a text grammar.
+They search edges, decoded content ("I2C NACK", "frames with problems") and virtual analog values
+(crossings of a level, stretches above, below or between levels). The engine and the MCP `search`
+tool take the same structure:
+
+```json
+{ "all": [
+    { "decoded": { "decoder": "i2c-1", "kind": "ack", "value": "nack" } },
+    { "within": { "from": 0.1, "to": 0.5, "unit": "s" } } ] }
+```
+
+### Signal generators
+
+Every protocol has a generator that produces its example signal (`crates/protocols/src/synth.rs`),
+used by the synthetic device, the virtual analyser and the tests. A generated example always
+extends to its last edge.
+
+### Not built
+
+Named in earlier plans and not in the code: layer decoders other than the serial ADC (Modbus RTU,
+SPI NOR flash, NMEA, AT commands), register maps for chips, software and protocol triggers,
+comparing captures, and exporting captures to `.sr`, VCD or CSV. They are not promised by this
+document.
+
+## Electron security baseline
+
+For the window, when it is carried over:
+
+- `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false` for every window.
+- The preload exposes one object: the typed command API client, an event subscription, and the
+  few window services (native dialogs, the path of a dropped file, the platform). No
+  `ipcRenderer`, no file system, no shell.
+- Strict Content Security Policy; the renderer loads only packaged files through a custom `app://`
+  protocol, never remote content. Navigation and `window.open` are blocked.
+- Paths the person picks in native dialogs are passed to the engine as command inputs; the engine
+  checks them like any other input.
+
+## Technology choices
+
+| Concern | Choice | Reason |
+|---|---|---|
+| Engine | Rust (stable, edition 2024, pinned in `rust-toolchain.toml`), one Cargo workspace | Predictable memory and no garbage-collection pauses during live capture; a single small binary for the command line and headless MCP (ADR 0002) |
+| Window | Electron, React, TypeScript (strict) | Mature, accessible UI with predictable Chromium rendering everywhere; Playwright can test it (ADR 0002) |
+| Engine in the app | Node-API module (`napi`) in a `utilityProcess` | ABI-stable native module |
+| UI | Headless primitives, own design tokens and CSS, Zustand | Accessible keyboard behaviour without imposing a look (ADR 0013) |
+| USB | nusb | MIT, pure Rust, no C library (ADR 0011) |
+| MCP | `rmcp`, the official Rust SDK, on `tokio` and `hyper` | Follows the specification as it changes |
+| Contract | `schemars` for the JSON Schema of the command API | One definition for Rust and TypeScript |
+| Storage | `crc32fast`, `miniz_oxide`; an own ZIP reader and PNG writer | Few, permissive dependencies |
+| Tests | `cargo test`; own benchmark harness | |
+
+Every dependency is permissive (ADR 0009) and is added with a sentence saying why.

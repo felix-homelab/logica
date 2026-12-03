@@ -1,0 +1,135 @@
+# Testing and quality
+
+## Definition of done (every change)
+
+- Rust: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` clean.
+- TypeScript, once the window is carried over: `npm run build`, `npm run lint`, `npm test` clean.
+- New or changed behaviour has tests, including error cases and edge conditions (invalid input,
+  boundary values, failure paths), not only the happy path.
+- Anything not run or verified (for example "needs real hardware", "macOS untested") is stated
+  plainly in the pull request or report.
+- Drivers and third-party format importers have a `PROVENANCE.md` that lists only sources allowed
+  by [clean-room.md](clean-room.md).
+
+## Test layers
+
+| Layer | Tool | What |
+|---|---|---|
+| Unit | `cargo test` | store, level of detail, ingest, protocols, engine logic, importers, query validation, `.lacap`, PNG rendering |
+| Fixture | `cargo test` | every capture in `fixtures/captures/` detects and decodes to its answer key |
+| Generated signals | `cargo test` | every protocol's generated example round-trips; wrong settings produce the expected problems; decoder output is identical for any batching and across snapshot and restore; every virtual analog source decodes its generated ramp and sine back within one LSB (ADR 0010) |
+| Scale | `cargo test` | a 5e9-sample, 8-channel synthetic capture is created, saved, reopened and queried with peak memory under 1 GB (into a working `.lacap` on disk with an 8 MB cache budget, so chunks are evicted while capturing; peak resident memory is read from `/proc/self/status`, Linux only, skipped with a message elsewhere); a signal straddling sample 2^32 decodes identically |
+| Driver replay | `cargo test` | drivers against scripted USB traffic (below) |
+| Live capture | `cargo test` | the engine captures from a real virtual analyser on a loopback port; a live decode matches a decode of the finished capture |
+| Engine and API | `cargo test` | commands in-process; undo (every mutating command's inverse restores the state, redo reapplies it), leases (busy errors, take-over, release on disconnect), events; the generated contract is up to date |
+| MCP | `cargo test` with an MCP client | tool schemas (snapshot), golden summaries of every fixture, HTTP security (token, `Origin`, 127.0.0.1), the stdio relay and headless mode, an end-to-end scenario |
+| Command line | `cargo test` | the `logica` binary's subcommands, messages and exit codes |
+| Hardware in the loop | by hand | the driver against a real DLA-32 Plus (`dla_check`, below) |
+| Benchmarks | `cargo bench` | ingest throughput, level-of-detail build, decode speed; results in [benchmarks.md](benchmarks.md). Own harness (`harness = false`, best of 5), no benchmark crate |
+
+The window's layers (unit tests of the view arithmetic, Playwright tests of the app with axe
+checks, Electron security checks, packaging smoke tests) come back with the window
+([ui.md](ui.md)).
+
+## Replay testing for drivers
+
+- A **replay transport** (`logica_device::usb::replay`) plays the device side from a script and
+  asserts that the driver sends the expected requests, so drivers are tested without hardware in
+  CI.
+- Compact transcripts of real traffic are committed with the device, in
+  `devices/<device>/fixtures/`; each says where it came from, the date, the firmware if known and
+  the scenario. Full captures (hundreds of megabytes) stay local.
+- A record transport that wraps a real one and writes a transcript is intended but not written.
+- Never commit vendor binaries, installers, decompiled output or vendor application files.
+
+What has been verified for the DLA-32 Plus, and on what basis, is in
+[the device's page](../../devices/fnirsi-dla/README.md#what-has-been-verified).
+
+## Fixtures
+
+- `fixtures/captures/`: Signal Detective's generated captures (`1_UART_easy`,
+  `2_UART_mystery_baud`, `3_I2C_bus`, `4_SPI_wrong_mode`, `mystery_A` to `mystery_D`) and both
+  answer-key files, copied unchanged. Signal Detective is an earlier tool by the same author
+  (ISC licence); its behaviour is the reference, and the expectations come from its answer keys
+  and tests.
+- **FNIRSI's example captures are local only.** `I2C.demo`, `SPI.demo` and `UART.demo` ship with
+  DLA_Logic and are FNIRSI's; they must never be committed or published. They live in
+  `fixtures/captures/local/`, which is git-ignored. Their tests run when the files are present and
+  are skipped with a visible "skipped: FNIRSI example files not present" message otherwise (for
+  example in CI).
+- `fixtures/formats/`: `.sr` and VCD files for the importer tests, described in
+  [fixtures/README.md](../../fixtures/README.md). Every new importer gets small fixtures made by
+  the respective tool, with a note on how they were made. Malformed and truncated variants are
+  made inside the tests.
+- `devices/fnirsi-dla/fixtures/`: the DLA's USB transcripts.
+
+## CI (GitHub Actions)
+
+- Rust: format, clippy and tests on Linux; tests also on Windows and macOS; `logica-core` and
+  `logica-protocols` built for `wasm32-unknown-unknown`. The toolchain is pinned in
+  `rust-toolchain.toml` and bumped deliberately.
+- Repository rules ([CONTRIBUTING.md](../../CONTRIBUTING.md)): the workflow `pr-rules` checks
+  every PR's title, branch name, commit headers and changelog entry, and reports its size; a job
+  tests those scripts and checks that every file holds the same version. A release tag is checked
+  before anything is built from it ([RELEASING.md](../../RELEASING.md)).
+- The window's jobs (TypeScript checks, Playwright under a virtual display, packaging on all three
+  systems) return with the window.
+
+## Manual tests
+
+Checks a person runs by hand because they need a real agent client or hardware. Each says what to
+do and what should happen; note the date, the versions and anything that differed in the pull
+request that touched the area. The checks of the window (install and file associations, drag and
+drop, native dialogs, live view, updates) are written again with the redesigned window.
+
+### Claude Code through `logica mcp`
+
+Setup: `cargo build -p logica-cli`, then register the binary once:
+
+```
+claude mcp add logica -- /path/to/logica/target/debug/logica mcp --headless
+```
+
+Use a fresh data folder for a clean run: `LOGICA_DATA_DIR=/tmp/logica-manual claude`.
+
+1. **Tools are offered.** `/mcp` lists `logica` as connected with 14 tools (session,
+   list_devices, device, capture, open_file, save_capture, summarize, measure, decoder,
+   get_decoded, search, render, show_user, run_command) and the prompts diagnose-bus and
+   verify-expected.
+2. **A recording.** Ask: "Open fixtures/captures/mystery_C.demo with Logica and tell me what is on
+   the wire." Claude opens the file and calls summarize; its answer names I2C on CH4 (SDA) and CH5
+   (SCL) at 400 kHz.
+3. Ask: "Decode it and read what the EEPROM returned." Claude adds an I2C decoder and finds
+   `CALIBRATED 2026` in the third transaction (about 660 ms).
+4. Ask: "Mark that for me." Claude calls show_user; the answer gives the marker's time and sample.
+5. Ask: "Rename the decoder to EEPROM, then undo that." The session afterwards shows the original
+   name and the rename as undone.
+6. **A picture.** Ask: "Show me the EEPROM read." Claude calls render and can describe the picture
+   (rows from the top: time axis, the marker, CH4, CH5, the decoder).
+7. **A device.** With `cargo run -p logica-vla` running, ask: "Capture one second from the virtual
+   analyser on channels 0 to 7 and summarize it." Claude connects, captures and finds UART, I2C,
+   SPI and PWM.
+8. **Errors read as instructions.** Ask Claude to open a file that does not exist; the tool error
+   says the file could not be opened and why.
+9. **Two agents, one engine.** With the first session still open, start a second Claude Code (or
+   another MCP client) with the same `LOGICA_DATA_DIR`. Its session tool shows the first session's
+   capture and marker, and its own actions appear as `agent:<its name>`. Closing the first session
+   ends the engine; the second then gets "cannot be reached". This is the known limit of a
+   windowless engine: it ends with the agent that started it.
+10. **Nothing left behind.** After both sessions end, `logica.lock` is gone from the data folder.
+
+### The DLA-32 Plus
+
+Setup: the device on WinUSB (Windows) or with the udev rule (Linux), DLA_Logic closed, PWM0 to
+PWM3 wired to IN0 to IN3.
+
+1. **The driver.** `cargo run --release -p logica-fnirsi-dla --example dla_check` runs Buffer and
+   Stream at several rates and channel sets, the whole memory, triggers in both modes and the
+   outputs, and reports each check.
+2. **Through an agent.** With `logica mcp --headless`, ask: "List the devices, then capture 100 ms
+   from the DLA-32 Plus on channels 0 to 3 at 10 MS/s." The device is listed with its model and
+   firmware; the capture arrives. Ask the agent to switch on a PWM output: it is refused with the
+   reason (only the person in the app can switch a hardware output).
+3. **The vendor app has the device.** Start DLA_Logic, then list devices: no analyser is listed.
+   On Windows with WCH's driver bound instead of WinUSB, the message says which driver is in the
+   way and how to change it.

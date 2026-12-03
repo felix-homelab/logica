@@ -1,0 +1,38 @@
+# Firmware
+
+**Reserved. Nothing is here yet.**
+
+This folder is the planned home of Logica's own bootloader and MCU firmware for the FNIRSI
+DLA-32 Plus; the FPGA design goes in [`gateware/`](../gateware/README.md). Both live in the same
+repository as the host software so that the two ends of the USB protocol are changed and released
+together (ADR 0012): the wire format is one crate, `devices/fnirsi-dla/protocol`, meant to be used
+by the firmware and the host driver alike.
+
+## Status
+
+- No code, no toolchain chosen, no layout decided.
+- What is known about the hardware, and the long list of what is not, is in
+  [devices/fnirsi-dla/docs/hardware.md](../devices/fnirsi-dla/docs/hardware.md). Which MCU is on
+  the board, and whether other firmware can be put on it and taken off again safely, is not yet
+  known. That comes first.
+- Logica does not change what is on your analyser.
+
+## The rule
+
+- Everything committed here is our own code under Apache-2.0, written new.
+- Reading out and studying the vendor firmware of a device one owns, locally, is allowed as a
+  source of facts. Dumps, disassembly and vendor binaries are never committed, attached to issues
+  or pull requests, or redistributed. The vendor firmware is never patched and shipped.
+- Each part gets a `PROVENANCE.md` that records what was looked at and how.
+
+The full rule, and the note that it is the maintainer's decision without legal review, is in
+[docs/development/clean-room.md](../docs/development/clean-room.md#firmware-and-gateware) and
+ADR 0009.
+
+## What will be asked of it
+
+- A device can always be brought back: nothing is released that can leave an analyser unusable
+  without a documented way to recover it.
+- Flashing is an action of the person, started and confirmed by them in the app. It is never
+  available to an agent through MCP, like hardware outputs.
+- The host software says which firmware it finds and keeps working with the vendor's firmware.

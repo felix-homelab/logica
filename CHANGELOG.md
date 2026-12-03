@@ -1,0 +1,39 @@
+# Changelog
+
+What changes for the people who use Logica, its MCP server or its command line. The format
+follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). How entries are written is in
+[RELEASING.md](RELEASING.md#changelog).
+
+## [Unreleased]
+
+Logica is not released yet; 0.1.0 will be the first release. This repository continues the first
+code base (`logica-rust`) in a new structure, with a fresh history.
+
+### Added
+
+- Devices: the FNIRSI DLA-32 Plus captures in Buffer and Stream from 1 MS/s to 1 GS/s, with a
+  -5 V to +5 V threshold, a hardware trigger of up to 16 levels with a chosen position, and four
+  PWM outputs that are off by default and that only the person can switch on. On Windows the
+  analyser needs the WinUSB driver.
+- Devices: the virtual analyser `logica-vla`, for live capture without hardware.
+- Files: open FNIRSI `.demo`, sigrok `.sr` and VCD files; save `.lacap`, Logica's own
+  single-file format, which recovers from an interrupted save.
+- Decoders: UART, SPI, I²C, I²S, CAN, JTAG, SWD, PWM, NEC infrared, DHT, WS2812, 1-Wire and
+  DMX512, and custom protocols described as JSON, with automatic detection that gives its
+  evidence.
+- Virtual analog channels from digital data: serial ADCs on SPI and I²C, a parallel bus, a PWM
+  level, PDM, and math channels, with measurements, search and CSV export.
+- MCP: a server with tools to open, capture, decode, search, measure and render, through
+  `logica mcp` or over HTTP on the local machine.
+- CLI: `logica inspect`, `logica convert`, `logica open` and `logica mcp`.
+
+### Changed
+
+- The project is restructured: one crate per device under `devices/`, the file importers in
+  their own crate, a smaller set of documents, and reserved places for open firmware and FPGA
+  code for the DLA.
+- The desktop window is not part of this repository yet: it is being redesigned. Until it is
+  back, Logica is used through the command line and MCP.
+
+[Unreleased]: https://github.com/felix-homelab/logica/commits/main
