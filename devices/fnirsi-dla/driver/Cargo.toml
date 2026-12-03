@@ -1,0 +1,20 @@
+[package]
+name = "logica-fnirsi-dla"
+description = "Logica's driver for the FNIRSI DLA-32 Plus logic analyser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+logica-core.workspace = true
+logica-device.workspace = true
+logica-fnirsi-dla-protocol.workspace = true
+
+[dev-dependencies]
+# the hardware lab example talks to the USB endpoints directly (ADR 0011)
+nusb = "0.2"
+
+[lints]
+workspace = true

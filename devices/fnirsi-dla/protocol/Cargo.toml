@@ -1,0 +1,15 @@
+[package]
+name = "logica-fnirsi-dla-protocol"
+description = "The FNIRSI DLA-32 Plus wire protocol: frames, checksums and MCU packets, shared by the driver and the firmware"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+# the tests check the codec against recorded frames kept as JSON lines
+serde_json = "1"
+
+[lints]
+workspace = true

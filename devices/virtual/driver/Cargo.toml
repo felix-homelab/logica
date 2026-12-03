@@ -1,0 +1,18 @@
+[package]
+name = "logica-vla-driver"
+description = "Logica's driver for the virtual analyser (logica-vla) over TCP"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+logica-core.workspace = true
+logica-device.workspace = true
+logica-vla-protocol.workspace = true
+# the greeting is a JSON line
+serde_json = "1"
+
+[lints]
+workspace = true

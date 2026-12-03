@@ -1,0 +1,207 @@
+# FNIRSI DLA-32 Plus protocol facts
+
+Status: **transport, framing, identification, setup, data format, trigger, threshold and PWM
+established (2026-12-03).** This note records only facts, with the source beside each one.
+Anything not established is in "Unknown" at the end; nothing here is guessed into a byte.
+
+Clean-room rule: [docs/development/clean-room.md](../../../docs/development/clean-room.md). Sources are listed in
+[PROVENANCE.md](PROVENANCE.md). Three kinds of source are used, and each fact names its kind:
+
+- **written**: the description in libsigrok PR #311 and its discussion (text, not code);
+- **captured**: our Frida user-mode trace of the vendor app's libusb writes on macOS
+  (2026-12-02/03; `../fixtures/`);
+- **measured**: our own black-box measurements on Windows 11 (2026-12-03): the DLA's four PWM
+  outputs wired to inputs 0-3, our program sending a setting through WinUSB and the captured data
+  showing its effect. The measurement tool is `../driver/examples/dla_lab.rs`; the driver
+  check is `../driver/examples/dla_check.rs`.
+
+The first driver (2026-12-02) only ever saw all-zero data, so several of its conclusions were
+wrong; the corrections are marked **(corrected)**.
+
+## USB identity and transport
+
+- USB vendor/product `1a86:5537`, shared with other WCH devices, so the device is identified by a
+  request, not by the ID alone (written).
+- Enumerates as `WCH USB3.0 DEVICE`, USB 3 SuperSpeed, serial `0123456789` (a placeholder, not
+  unique) (captured).
+- On macOS the device enumerates **unconfigured**; the host sends `SET_CONFIGURATION(1)` (captured).
+  On Windows the bound driver configures it (measured).
+- Configuration 1 has one vendor interface with 14 bulk endpoints, IN `0x81`-`0x87` and OUT
+  `0x01`-`0x07`; max packet 1024 on USB 3, 512 on USB 2 (captured).
+- Commands go to `0x02`; sample data arrives on `0x81`; MCU replies on `0x82` (captured).
+- Every bulk read must be a whole number of max packets, or nusb refuses it (`InvalidArgument`).
+  The first driver's last read of `remaining * 4` bytes broke this, which is why its Buffer
+  downloads "stalled at the end" **(corrected)**. 1 MiB reads work; WinUSB refused 4 MiB reads
+  (measured).
+- Windows: the device needs WinUSB for nusb. The vendor installer binds WCH's `CH375_A64` driver
+  ("USB CH372/CH375") instead, and nusb then reports "incompatible driver" (measured). nusb has no
+  device-level control transfers on Windows, so the transport issues them through the claimed
+  interface.
+
+## Command packet framing (captured, verified)
+
+| Offset | Field |
+|---|---|
+| 0x00-0x07 | 8 zero preamble bytes, not covered by the CRC |
+| 0x08 | start marker `0x0a` |
+| 0x09 | command id |
+| 0x0a-0x0b | size, u16 LE, includes the two size bytes |
+| 0x0c-... | body, `size - 2` bytes |
+| after the body | end marker `0x0b`, not covered by the CRC |
+| next 4 bytes | CRC, LE |
+
+CRC: reflected CRC-32, polynomial `0x04C11DB7`, init `0x50000000`, final XOR `0xFFFFFFFF`, over
+the start marker through the last body byte. Verified against the captured frames and the written
+example (`0x972d1be0`). The app sends each FPGA command in a zero-padded 2048-byte write.
+
+Commands: `0x11` setup, `0x13` advanced trigger, `0x12` channels (the last one starts the
+capture), `0x15` stop, `0x17` PWM (captured, measured).
+
+## Identification (captured, measured)
+
+512-byte MCU packets `0a <cmd> 00 00` on `0x02`, replies on `0x82` (read 1024 bytes; a 512-byte
+read failed on macOS): `0x0b` (reply all `0xff`), `0x81` (reply `0a 81 01 61 ...`), `0x10` (reply
+`0a 02 0d 00 ff 00 01 03 20 01 00 01 00 44 4c 33 32 00 0b ...`, ASCII `DL32`; `01 03 20` read as
+firmware 1.3.32). The `DL32` reply is the model check. The DLA-16 Plus reply is unknown.
+
+## Setup body (`0x11`, 28 bytes)
+
+| Offset | Bytes | Meaning | Source |
+|---|---|---|---|
+| 0 | 1 | 0 | captured |
+| 1 | 1 | mode: 0 Stream, 1 Buffer | captured |
+| 2 | 1 | method: 0 Normal (wait for the trigger), 2 Instant | captured |
+| 3 | 1 | 1 | captured |
+| 4 | 1 | 0 | captured |
+| 5 | 4 | sample rate in Hz, LE; **ignored by the device** (corrected) | measured |
+| 9 | 1 | **sample-rate index** (corrected: not the channel count) | measured |
+| 10 | 2 | threshold, signed hundredths of a volt, LE | written, measured |
+| 12 | 1 | threshold preset code; the device follows the hundredths (0 = custom) | written, measured |
+| 13 | 3 | the app's capture time in ms (low 16 bits) and a list index; no effect seen | captured, measured |
+| 16 | 2 | **trigger position** in tenths of a percent, LE; 0 = do not wait for the trigger | measured |
+| 18 | 2 | 0 | captured |
+| 20 | 5 | sample count, LE | captured, measured |
+| 25 | 3 | 0 | captured |
+
+Rate index (measured against the 1 kHz PWM and, for Stream, the arriving byte rate):
+
+| Index | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| MS/s | 1 | 2 | 4 | 5 | 10 | 20 | 25 | 40 | 50 | 100 | 125 | 200 | 250 | 500 | 1000 |
+
+Index 15 and above fall back to 40 MS/s. The captured app frames have 8 at byte 9 (50 MS/s),
+which the first driver took for "8 channels". It sent the channel count there, so its captures ran
+at the rate of that index whatever rate was asked for: 32 channels at 40 MS/s (the fallback), 8 at
+50 MS/s, 4 at 10 MS/s.
+
+The previously "unknown" bytes 13-16 of the captured frames are `e0 93 11 0a` (Stream, 5 min:
+300000 ms truncated to `0x93e0`), `10 27 0c 0a` (10 s), `e8 03 09 0a` (1 s): the time in ms, a
+list index, and a trigger position of `0x000a` = 1 % (the app's default).
+
+## Channel body (`0x12`, 37 bytes, captured)
+
+Byte 0 is the instant flag (1 with the Instant method), bytes 1-4 the channel mask LE (bit n =
+channel n), the rest zero.
+
+## Data format on `0x81` (measured; corrected)
+
+The data is groups of eight samples. A group has one byte per channel slot; bit i of a slot's
+byte is sample i of the group (the earliest sample in the least significant bit). The enabled
+channels take the first slots in ascending channel order; the group is padded with the lowest
+disabled channels in ascending order. Slots per group:
+
+| Enabled channels | 1 | 2 | 3-4 | 5-8 | 9-16 | 17-32 |
+|---|---|---|---|---|---|---|
+| Stream | 1 | 2 | 4 | 8 | 16 | 32 |
+| Buffer | 1 | 8 | 8 | 8 | 16 | 32 |
+
+So a capture is `ceil(samples / 8) * slots` bytes. Mask `0x9` (channels 0 and 3) in Buffer gives
+the slots CH0, CH3, CH1, CH2, CH4 ... CH7; in Stream CH0, CH3. There is no header, length, counter
+or end marker.
+
+## Buffer (measured)
+
+- Memory: 2^32 bits of groups. 32 channels x 2^27 samples filled it exactly at 250 MS/s; one more
+  group wrapped and corrupted the data. Capacity = 2^32 / slots samples.
+- Rate caps: with 9-16 channels the device captures at most 500 MS/s, with 17-32 at most 250 MS/s,
+  whatever index is sent (written limits, confirmed).
+- The device sends the capture, rounded up to whole 1024-byte packets, as soon as it is complete;
+  the download runs at about 180 MB/s with 1 MiB reads.
+- About 0.7-1 s later it sends roughly 4 MiB more (a repeated stretch of memory), also after a
+  `0x15` stop. Left unread, it becomes the start of the next capture's data. After it, the device
+  ignores a new setup for a while: the next capture got no data 20 and 60 ms later, and started
+  150 ms later. The driver reads the filler before the next capture and waits 500 ms.
+- A very short capture (100 samples) arrives only with that filler, about 1 s later.
+
+## Stream (measured)
+
+- No minimum length **(corrected)**: 100- and 1000-sample streams run. The first driver's
+  "streams under 1 s do not start" came from its wrong read sizes.
+- The device sends the requested bytes rounded up to 16 MiB, then stops; the host reads what it
+  needs and sends `0x15`.
+- Throughput: continuous up to 250 MB/s (16 channels at 125 MS/s, 2 channels at 1 GS/s; 32
+  channels at 50 MS/s = 200 MB/s). Faster settings (32 x 100 MS/s, 16 x 200 MS/s) delivered about
+  265 MB/s with gaps that the data does not reveal. USB 2 not measured.
+- With a trigger the stream starts at the trigger; the position is not used.
+
+## Trigger (`0x13`, 301-byte body)
+
+Layout (written, captured): body 6 = number of levels; body 13-28 continuous flag per level;
+body 29-44 count per level; body 45-300 sixteen levels of sixteen bytes, two 4-bit codes per byte.
+Codes (written, measured): low 0, high 1, disabled 2, rising 3, falling 4, any edge 5.
+
+Measured:
+
+- A level's sixteen bytes run from channel 31 down to channel 0: the **last** byte holds channel 1
+  (high nibble) and channel 0 (low nibble) **(corrected)**. The first driver put channel 0 in the
+  first byte, which is channel 30.
+- The trigger waits only when the setup's trigger position (bytes 16-17) is not zero; with zero
+  every condition, even an impossible one, completes at once **(corrected)**.
+- The position is in tenths of a percent of the sample count: 10 = 1 % put a rising edge at
+  sample 10,003 of 1,000,000, 778 at 778,002, 999 at 998,996. The edge lands 2-20 samples after
+  the computed index.
+- Rising, falling, low and any edge fire as named; high fires at once on a high input. Levels fire
+  in order: level 0 = CH1 rising then level 1 = CH0 falling put CH0's fall at the position.
+- Conditions on channels that are not captured work (CH3 rising with only CH0 and CH1 captured).
+- The trigger works in Stream too.
+- A `0x15` stop ends a waiting trigger; the next capture runs normally.
+- Not measured: the counts and the continuous flags.
+
+## Threshold (written, measured)
+
+One shared level, signed hundredths of a volt in setup bytes 10-11. Measured with the 3.3 V PWM:
+3.00 V reads the signal cleanly, 3.40 V only its overshoot, 4.00 V nothing but spikes, -1.00 V all
+high; preset 1 with 4.00 V behaves like preset 0, so the hundredths decide. The written presets
+(`1`-`7` = 5v0 ... 1v2) are command codes. Range -5.00 to +5.00 V.
+
+## PWM outputs (`0x17`) (captured, measured; corrected)
+
+- Body `<channel> <frequency Hz, u32 LE> <duty %> 00 00 00` **switches the output on** with that
+  frequency and duty. The channel byte alone **switches it off** (the output reads low). The first
+  driver had these the other way round.
+- Channel bytes: PWM0 `0x10`, PWM1 `0x11`, PWM2 `0x12`, PWM3 `0x13`.
+- The vendor app's PWM0 frames (captured) match: `10 e8 03 00 00 32 00 00 00` (1 kHz, 50 %) and
+  `10`.
+- Range 1 Hz to 20 MHz, 3.3 V (written). Measured from 5 Hz to 20 MHz (20 MHz exactly, 3.333333
+  MHz as a 300 ns period); duty 0 holds low, 100 high; the four outputs run phase-aligned.
+- `0x17` with body `14` at the vendor app's start-up is not a PWM command; its purpose is unknown.
+
+## Unknown
+
+1. The trigger counts and continuous flags (sent as laid out, not measured).
+2. The `0x87` MCU packets (start-up size 1, Buffer stop size 0) and the start-up `0x17 14`.
+3. Setup bytes 0, 3 and 4 (constant in every capture).
+4. The Loop and Roll methods (byte 2 values other than 0 and 2).
+5. Stream over USB 2 and its rates.
+6. The DLA-16 Plus identification reply.
+7. Why the Buffer filler exists, and the exact quiet time the device needs after it.
+
+## Sources
+
+- [FNIRSI DLA-32 Plus written description](https://raw.githubusercontent.com/sigrokproject/libsigrok/915aacd4ebcf921a4a9d113c2a31310f074a0b57/contrib/fnirsi-dla32.md), libsigrok PR #311.
+- [libsigrok PR #311 discussion](https://github.com/sigrokproject/libsigrok/pull/311), the packet-framing and advanced-trigger comment (issuecomment-6406387974) and the threshold mapping (issuecomment-6391905845).
+- Our Frida trace of the macOS DLA-Logic 1.0.1 app's libusb writes (2026-12-02/03), in
+  `../fixtures/` and [usb-spike.md](usb-spike.md). No vendor software was decompiled,
+  disassembled or read.
+- Our measurements on Windows 11 (2026-12-03) with the driver's examples `dla_lab` and
+  `dla_check`, PWM0-3 wired to IN0-3.

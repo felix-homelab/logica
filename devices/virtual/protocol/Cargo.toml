@@ -1,0 +1,16 @@
+[package]
+name = "logica-vla-protocol"
+description = "The virtual analyser's wire protocol, shared by the analyser and its driver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# the handshake is JSON lines
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

@@ -1,0 +1,29 @@
+[package]
+name = "logica-engine"
+description = "Logica's engine: sessions, the command API, events, actors, undo history and device leases"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+crc32fast = "1"
+miniz_oxide = "0.9.1"
+logica-core.workspace = true
+logica-device.workspace = true
+logica-fnirsi-dla.workspace = true
+logica-formats.workspace = true
+logica-synthetic.workspace = true
+logica-vla-driver.workspace = true
+logica-protocols.workspace = true
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+# the live-capture tests capture from a real virtual analyser on a loopback port
+logica-vla.workspace = true
+
+[lints]
+workspace = true

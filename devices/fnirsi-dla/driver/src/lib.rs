@@ -1,0 +1,17 @@
+//! The FNIRSI DLA-32 Plus driver (`docs/development/drivers.md`).
+//!
+//! [`FnirsiDla`] drives the device through a `logica_device::Transport`: identification, setup,
+//! trigger, buffer and stream capture, and the PWM outputs. [`FnirsiDlaEngineDriver`] offers it to
+//! the engine. The wire format is in the `logica-fnirsi-dla-protocol` crate, re-exported here as
+//! [`wire`] and [`mcu`]. Protocol facts are in `devices/fnirsi-dla/docs/PROTOCOL.md`, provenance in
+//! `PROVENANCE.md` and the first USB findings in `usb-spike.md` next to it.
+
+pub mod adapter;
+pub mod driver;
+pub mod setup;
+pub mod trigger;
+
+pub use logica_fnirsi_dla_protocol::{mcu, wire};
+
+pub use adapter::FnirsiDlaEngineDriver;
+pub use driver::FnirsiDla;

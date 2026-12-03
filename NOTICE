@@ -1,0 +1,16 @@
+Logica
+Copyright 2026 The Logica authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Logica is an independent project. It is not affiliated with, endorsed by or
+supported by FNIRSI, WCH, Saleae or the sigrok project. Product and company
+names are used only to say what the software works with.
+
+No code from GPL projects (libsigrok, sigrok decoders, PulseView, DSView) or
+from vendor software is part of Logica. Device drivers, file importers,
+firmware and gateware are written from facts, as docs/development/clean-room.md
+describes, and each has a PROVENANCE.md that lists its sources.
+
+The sample captures in fixtures/captures come from Signal Detective, an earlier
+project by the same author, under the ISC licence.

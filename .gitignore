@@ -1,0 +1,28 @@
+# Rust
+target/
+
+# Node, Electron, Playwright
+node_modules/
+dist/
+out/
+coverage/
+test-results/
+playwright-report/
+*.node
+
+# FNIRSI's example captures (I2C.demo, SPI.demo, UART.demo) are not ours to publish (`docs/development/testing.md`).
+fixtures/captures/local/
+
+# Our own USB captures: compact transcripts are committed; full captures stay local (`docs/development/drivers.md`).
+devices/fnirsi-dla/fixtures/local/
+
+# Editors and tools
+.serena
+.idea/
+.vscode/
+*.Zone.Identifier
+*:Zone.Identifier
+
+# built by apps/desktop/scripts/build-engine.mjs
+apps/desktop/bin/
+apps/desktop/native/
