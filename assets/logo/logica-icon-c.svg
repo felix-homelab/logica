@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Logica">
+  <title>Logica: draft C, the L trace with a second channel</title>
+  <rect width="256" height="256" rx="56" fill="#15181d"/>
+  <!-- a quiet second channel behind, in the neutral colour -->
+  <path d="M120 88h32v40h32v-40h32" fill="none" stroke="#586170" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- the L trace in the accent colour -->
+  <path d="M48 64h40v128h128" fill="none" stroke="#4cc2a8" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

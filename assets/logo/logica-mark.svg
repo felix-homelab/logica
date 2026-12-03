@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Logica">
+  <title>Logica</title>
+  <!-- One digital trace: high, a falling edge, then low. The falling edge and the low level draw the L. -->
+  <path d="M10 14h12v36h32" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
