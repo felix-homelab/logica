@@ -3,7 +3,8 @@
 ## Definition of done (every change)
 
 - Rust: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` clean.
-- TypeScript, once the window is carried over: `npm run build`, `npm run lint`, `npm test` clean.
+- TypeScript: `npm run build`, `npm run lint`, `npm test` clean; for a change to the window also
+  `npm run test:e2e`.
 - New or changed behaviour has tests, including error cases and edge conditions (invalid input,
   boundary values, failure paths), not only the happy path.
 - Anything not run or verified (for example "needs real hardware", "macOS untested") is stated
@@ -27,9 +28,10 @@
 | Hardware in the loop | by hand | the driver against a real DLA-32 Plus (`dla_check`, below) |
 | Benchmarks | `cargo bench` | ingest throughput, level-of-detail build, decode speed; results in [benchmarks.md](benchmarks.md). Own harness (`harness = false`, best of 5), no benchmark crate |
 
-The window's layers (unit tests of the view arithmetic, Playwright tests of the app with axe
-checks, Electron security checks, packaging smoke tests) come back with the window
-([ui.md](ui.md)).
+The window ([ui.md](ui.md)) has unit tests of its pure logic (view arithmetic, the rows of the
+waveform, the capture plan, settings, the navigation policy; `npm test`), Playwright tests of the
+built app with the real engine and axe checks in both themes (`npm run test:e2e`), and a smoke
+test of the packaged app (`npm run smoke -w apps/desktop`). They grow with the window.
 
 ## Replay testing for drivers
 
@@ -72,8 +74,9 @@ What has been verified for the DLA-32 Plus, and on what basis, is in
   every PR's title, branch name, commit headers and changelog entry, and reports its size; a job
   tests those scripts and checks that every file holds the same version. A release tag is checked
   before anything is built from it ([RELEASING.md](../../RELEASING.md)).
-- The window's jobs (TypeScript checks, Playwright under a virtual display, packaging on all three
-  systems) return with the window.
+- The window: the npm job builds, lints and unit-tests it, and the desktop job packages it on
+  Linux and Windows, runs the smoke test on the packaged app and the Playwright tests (under a
+  virtual display on Linux).
 
 ## Manual tests
 

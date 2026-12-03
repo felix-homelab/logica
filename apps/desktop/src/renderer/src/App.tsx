@@ -1,0 +1,253 @@
+// The window (docs/development/ui.md): a top bar with the open captures as tabs, a rail that opens
+// one panel at a time, the capture in front (or the start screen), and a status line. The settings
+// are a window of their own (#settings).
+import { useEffect, useMemo } from 'react';
+import { Button, IconButton, Icon, Mark } from '@logica/ui';
+import { bridge, mod } from './bridge.ts';
+import { rate, time } from './format.ts';
+import {
+  activate,
+  dismiss,
+  dismissLost,
+  notify,
+  openDialog,
+  openFiles,
+  run,
+  setBottomOpen,
+  setView,
+  toggleSide,
+  useActive,
+  useStore,
+  who,
+  isAgent,
+  type CaptureInfo,
+} from './store.ts';
+import { zoomAt } from './viewmath.ts';
+import { Boundary } from './Boundary.tsx';
+import { Start } from './Start.tsx';
+import { Settings } from './Settings.tsx';
+import { Activity } from './panels/Activity.tsx';
+import { Workbench } from './workbench/Workbench.tsx';
+
+/** Saves a capture; asks where when it has no .lacap of its own, or when `as` says so. */
+async function save(c: CaptureInfo, as: boolean): Promise<void> {
+  let path: string | null = null;
+  if (as || !c.path?.toLowerCase().endsWith('.lacap')) {
+    path = await bridge().chooseSave(`${c.title.replace(/\.[^.]+$/, '')}.lacap`);
+    if (!path) return;
+  }
+  const r = await run('file.save', { capture: c.id, ...(path ? { path } : {}) });
+  if (r) notify('ok', `Saved to ${r.path}.`);
+}
+
+/** Closes a capture; one with unsaved work is asked about first. */
+function close(c: CaptureInfo): void {
+  if (c.unsaved && !window.confirm(`Close ${c.title} without saving? Its decoders, markers and names are lost.`)) return;
+  void run('capture.close', { capture: c.id });
+}
+
+function Main() {
+  const session = useStore((s) => s.session);
+  const failure = useStore((s) => s.failure);
+  const engine = useStore((s) => s.engine);
+  const lost = useStore((s) => s.lost);
+  const notices = useStore((s) => s.notices);
+  const busy = useStore((s) => s.busy[0] ?? null);
+  const side = useStore((s) => s.side);
+  const active = useActive();
+
+  // what the menu and the keys do; the window owns both, so a key never fires twice
+  const actions = useMemo<Record<string, () => void>>(() => {
+    const view = () => (active ? useStore.getState().views[active.id] : undefined);
+    const zoom = (factor: number) => {
+      const v = view();
+      if (active && v) setView(active.id, { ...v, ...zoomAt(v, factor, 0.5, active.sampleCount) });
+    };
+    return {
+      'file.open': () => void openDialog(),
+      'file.save': () => active && void save(active, false),
+      'file.saveAs': () => active && void save(active, true),
+      'capture.close': () => active && close(active),
+      'history.undo': () => void run('history.undo', {}),
+      'history.redo': () => void run('history.redo', {}),
+      'view.activity': () => toggleSide('activity'),
+      'view.bottom': () => setBottomOpen(!useStore.getState().bottomOpen),
+      'zoom.in': () => zoom(0.5),
+      'zoom.out': () => zoom(2),
+      'zoom.all': () => {
+        const v = view();
+        if (active && v) setView(active.id, { ...v, from: 0, to: active.sampleCount });
+      },
+      settings: () => bridge().openSettings(),
+    };
+  }, [active]);
+
+  useEffect(() => bridge().onMenu((id) => actions[id]?.()), [actions]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const keys: Record<string, string> = {
+        o: 'file.open',
+        s: e.shiftKey ? 'file.saveAs' : 'file.save',
+        w: 'capture.close',
+        z: e.shiftKey ? 'history.redo' : 'history.undo',
+        y: 'history.redo',
+        b: 'view.activity',
+        j: 'view.bottom',
+        '=': 'zoom.in',
+        '+': 'zoom.in',
+        '-': 'zoom.out',
+        '0': 'zoom.all',
+        ',': 'settings',
+      };
+      const id = keys[e.key.toLowerCase()];
+      // undo in a text field belongs to the field
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+      if (!id || (typing && id.startsWith('history.'))) return;
+      e.preventDefault();
+      actions[id]?.();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [actions]);
+
+  if (!session) {
+    return (
+      <div className="boot" role="status">
+        <Mark size={40} />
+        {failure || engine.state === 'failed' ? (
+          <>
+            <p>
+              <b>The engine did not start.</b> {failure ?? engine.reason}
+            </p>
+            <Button onPress={() => bridge().restartEngine()}>Start it again</Button>
+          </>
+        ) : (
+          <p>Starting the engine…</p>
+        )}
+      </div>
+    );
+  }
+
+  const agents = [...new Set(session.recent.map((h) => h.actor).filter(isAgent))];
+  const fromAgents = session.recent.filter((h) => isAgent(h.actor) && !h.undone).length;
+  const connected = session.devices.filter((d) => d.connected);
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    void openFiles([...e.dataTransfer.files].map((f) => bridge().pathOf(f)).filter(Boolean));
+  };
+
+  return (
+    <div className="app" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+      <header className="top">
+        <div className="top__brand">
+          <Mark size={20} />
+        </div>
+        <ul className="tabs" aria-label="Open captures">
+          {session.captures.length === 0 && <li className="tab" data-active>Start</li>}
+          {session.captures.map((c) => (
+            <li key={c.id} className="tab" data-active={c.id === active?.id || undefined}>
+              <button className="tab__name" aria-current={c.id === active?.id ? 'page' : undefined} onClick={() => activate(c.id)}>
+                {c.title}
+                {c.unsaved && <span className="tab__dot" title="Not saved" aria-label="not saved" />}
+              </button>
+              <button className="tab__close" aria-label={`Close ${c.title}`} onClick={() => close(c)}>
+                <Icon name="x" size={12} />
+              </button>
+            </li>
+          ))}
+          <li>
+            <IconButton label="Open a capture" icon="plus" shortcut={[mod(), 'O']} onPress={() => void openDialog()} />
+          </li>
+        </ul>
+        <span className="grow" />
+        {agents.length > 0 && (
+          <span className="state state--agent">
+            <i className="led led--agent" />
+            {agents.map(who).join(', ')}
+            {session.agentsPaused ? ' (captures and outputs stopped)' : ''}
+          </span>
+        )}
+      </header>
+
+      <div className="main" data-side={side ?? undefined}>
+        <nav className="rail" aria-label="Panels">
+          <IconButton label="Activity: what you and agents did" icon="activity" shortcut={[mod(), 'B']} placement="right" isSelected={side === 'activity'} onPress={() => toggleSide('activity')}>
+            {fromAgents > 0 && side !== 'activity' && <span className="badge">{fromAgents > 99 ? '99+' : fromAgents}</span>}
+          </IconButton>
+          <span className="grow" />
+          <IconButton label="Settings" icon="settings" shortcut={[mod(), ',']} placement="right" onPress={() => bridge().openSettings()} />
+        </nav>
+        {side === 'activity' && (
+          <aside className="side" aria-label="Activity">
+            <Boundary name="activity panel">
+              <Activity />
+            </Boundary>
+          </aside>
+        )}
+        <main className="centre">
+          {lost && (
+            <div className="banner" role="alert">
+              <span>
+                <b>The engine stopped and was started again.</b>{' '}
+                {lost.unsaved.length ? `Work that was not saved is lost: ${lost.unsaved.join(', ')}. ` : ''}
+                {lost.files.length ? 'The files that were open can be opened again.' : ''}
+              </span>
+              {lost.files.length > 0 && (
+                <Button
+                  size="sm"
+                  onPress={() => {
+                    void openFiles(lost.files.map((f) => f.path));
+                    dismissLost();
+                  }}
+                >
+                  Open them again
+                </Button>
+              )}
+              <Button size="sm" variant="quiet" onPress={dismissLost}>
+                Dismiss
+              </Button>
+            </div>
+          )}
+          <Boundary name="capture view">{active ? <Workbench key={active.id} capture={active} /> : <Start />}</Boundary>
+        </main>
+      </div>
+
+      <footer className="status">
+        <span>
+          <i className="led" data-on={connected.length > 0 || undefined} />
+          {connected.length
+            ? connected.map((d) => `${d.info.model}${d.capturing ? ' capturing' : ' ready'}`).join(' · ')
+            : session.devices.length
+              ? `${session.devices.map((d) => d.info.model).join(', ')} found, not connected`
+              : 'No analyser connected'}
+        </span>
+        {active && (
+          <span>
+            {rate(active.sampleRateHz)} · {time(active.seconds)} · {active.channels.length} channels
+          </span>
+        )}
+        <span className="grow" />
+        {busy && <span role="status">{busy}</span>}
+        {engine.state === 'restarting' && <span role="status">The engine is starting again…</span>}
+        {active && <span>{active.unsaved ? 'Not saved' : 'Saved'}</span>}
+      </footer>
+
+      <div className="notices" aria-live="polite">
+        {notices.map((n) => (
+          <div key={n.id} className="notice" data-tone={n.tone}>
+            <span>{n.text}</span>
+            <button className="notice__close" aria-label="Dismiss" onClick={() => dismiss(n.id)}>
+              <Icon name="x" size={12} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function App() {
+  const settings = window.location.hash === '#settings';
+  return <Boundary name="window">{settings ? <Settings /> : <Main />}</Boundary>;
+}

@@ -16,8 +16,8 @@ Writing menus, dialogs, popovers and focus handling ourselves means redoing hard
 work.
 
 ## Decision
-- **Headless, accessible primitives** (Radix UI or React Aria; chosen with the first components)
-  for menus, dialogs, popovers, tabs and tooltips: behaviour and accessibility from the library,
+- **Headless, accessible primitives: React Aria Components** (chosen by the maintainer on
+  3 December 2026 over Radix UI) for menus, dialogs, popovers, tabs and tooltips: behaviour and accessibility from the library,
   no styling.
 - **Our own design tokens and CSS** on top: colour, spacing, radius, type scale and motion are
   defined once in `packages/ui` as CSS custom properties; components use tokens only.

@@ -1,0 +1,713 @@
+// The waveform (docs/development/ui.md): a time scale whose divisions run through every row as
+// grid lines, and under it the blocks of blocks.ts. There is no label column: each trace carries
+// a tag, every signal has its high and low lines, and a decoder's channels form a group with what
+// it read inside. The canvas draws at once from the data it has, mapped to the current view, and
+// asks the engine for the new range in the background, so panning never waits on it.
+import type { KeyboardEvent, PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CommandError, type Output } from '@logica/api';
+import { Button } from '@logica/ui';
+import { bridge, client } from '../bridge.ts';
+import { at, tick, tickStep, time } from '../format.ts';
+import { useEventCount, type CaptureInfo, type ViewState } from '../store.ts';
+import { analogNeeds, waveformNeeds } from '../relevance.ts';
+import { blocksHeight, fitChannel, layoutBlocks, SIZES, type Block, type Line } from '../blocks.ts';
+import { joinRun, runs } from '../lanes.ts';
+import { formatValue, tickCount, valueLines, valueRange, valueTicks, valueTickStep, valueY } from '../analogplot.ts';
+import { clampRange, pan, sampleToX, snap, wheelAction, xToSample, zoomAt } from '../viewmath.ts';
+
+type Wave = Output<'waveform.get'>;
+type Values = Output<'analog.values'>;
+
+/** The height of the time scale. */
+const SCALE = 30;
+/** How far a trace's high and low lines are from the top and bottom of its row. */
+const TOP = 10;
+const BOTTOM = 8;
+/** Frames that mark a point in the protocol rather than carry data: drawn as outlines. */
+const CONTROL = new Set(['start', 'repeated-start', 'stop', 'ack', 'nack', 'break', 'reset', 'presence']);
+
+interface Palette {
+  bg0: string;
+  bg1: string;
+  line: string;
+  lineStrong: string;
+  outline: string;
+  text: string;
+  text2: string;
+  text3: string;
+  accent: string;
+  accentText: string;
+  accentSoft: string;
+  warn: string;
+  bad: string;
+  agent: string;
+  ch: string[];
+  ui: string;
+  mono: string;
+}
+
+/** Reads the token colours; again after the theme changes. */
+function palette(): Palette {
+  const s = getComputedStyle(document.documentElement);
+  const v = (n: string) => s.getPropertyValue(n).trim();
+  return {
+    bg0: v('--bg-0'),
+    bg1: v('--bg-1'),
+    line: v('--line'),
+    lineStrong: v('--line-strong'),
+    outline: v('--outline'),
+    text: v('--text'),
+    text2: v('--text-2'),
+    text3: v('--text-3'),
+    accent: v('--accent'),
+    accentText: v('--accent-text'),
+    accentSoft: v('--accent-soft'),
+    warn: v('--warn'),
+    bad: v('--bad'),
+    agent: v('--agent'),
+    ch: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => v(`--ch-${i}`)),
+    ui: v('--font-ui'),
+    mono: v('--font-mono'),
+  };
+}
+
+/** The longest start of `text` that fits `room` pixels, with "…" when cut; "" when nothing fits. */
+function fit(g: CanvasRenderingContext2D, text: string, room: number): string {
+  if (g.measureText(text).width <= room) return text;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (g.measureText(`${text.slice(0, mid)}…`).width <= room) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo === 0 ? '' : `${text.slice(0, lo)}…`;
+}
+
+/** A block's or line's colour for a style: the capture's own, or the palette's. */
+const cssColour = (l: { colourIndex: number; colour?: string | null }): string => (l.colour && !l.colour.startsWith('--') ? l.colour : `var(--ch-${l.colourIndex})`);
+
+/** Sizes a canvas for the screen's pixel density and returns its context, scaled to CSS pixels. */
+function prepare(c: HTMLCanvasElement, width: number, height: number): CanvasRenderingContext2D | null {
+  const dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(width * dpr) || c.height !== Math.round(height * dpr)) {
+    c.width = Math.round(width * dpr);
+    c.height = Math.round(height * dpr);
+  }
+  const g = c.getContext('2d');
+  g?.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return g;
+}
+
+/** A small flag on the time scale: the trigger, a cursor, a marker. */
+function flag(g: CanvasRenderingContext2D, x: number, text: string, fill: string, ink: string, k: Palette): void {
+  const w = Math.max(16, g.measureText(text).width + 8);
+  g.fillStyle = fill;
+  g.beginPath();
+  g.roundRect(Math.round(x - 8), SCALE - 16, w, 15, [3, 3, 3, 0]);
+  g.fill();
+  g.fillStyle = ink;
+  g.font = `600 10px ${k.ui}`;
+  g.fillText(text, Math.round(x - 8) + (w - g.measureText(text).width) / 2, SCALE - 8);
+}
+
+export function Waveform({ capture, view, onView }: { capture: CaptureInfo; view: ViewState; onView: (v: ViewState) => void }) {
+  const changes = useEventCount((e) => waveformNeeds(e, capture.id));
+  const analogChanges = useEventCount((e) => analogNeeds(e, capture.id));
+  const [values, setValues] = useState<Map<string, Values>>(new Map());
+  const [failed, setFailed] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const scroller = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const scale = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState({ width: 800, height: 400 });
+  const [theme, setTheme] = useState(0);
+  const [data, setData] = useState<Wave | null>(null);
+  const [description, setDescription] = useState('');
+  const drag = useRef<{ x: number; start: ViewState; moved: boolean; select: boolean } | null>(null);
+  const colours = useRef<Palette | null>(null);
+  const count = capture.sampleCount;
+  const rate = capture.sampleRateHz;
+  const width = Math.max(1, size.width);
+
+  // channels are as tall as the room allows, and never too short to read: then the rows scroll
+  const blocks = useMemo<Block[]>(() => {
+    const channel = fitChannel(capture.channels, capture.decoders, capture.analog, size.height);
+    return layoutBlocks(capture.channels, capture.decoders, capture.analog, { ...SIZES, channel });
+  }, [capture.channels, capture.decoders, capture.analog, size.height]);
+  const height = Math.max(size.height, blocksHeight(blocks));
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ width: Math.floor(el.clientWidth), height: Math.floor(el.clientHeight) }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // the canvas takes its colours from the tokens: read them again when the theme changes
+  useEffect(() => {
+    const mo = new MutationObserver(() => {
+      colours.current = null;
+      setTheme((n) => n + 1);
+    });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => mo.disconnect();
+  }, []);
+
+  // ask the engine for the visible range; a newer answer replaces an older one, never the reverse
+  const seq = useRef(0);
+  const shownSeq = useRef(0);
+  const captureId = useRef(capture.id);
+  captureId.current = capture.id;
+  const empty = count === 0 || view.to <= view.from;
+  useEffect(() => {
+    // nothing to draw yet (a live capture waiting for its trigger or first data)
+    if (empty) {
+      setFailed(null);
+      return;
+    }
+    const n = ++seq.current;
+    const id = capture.id;
+    const t = window.setTimeout(() => {
+      client
+        .run('waveform.get', { capture: id, from: view.from, to: view.to, buckets: Math.min(8192, width) })
+        .then((w) => {
+          if (n < shownSeq.current || id !== captureId.current) return;
+          shownSeq.current = n;
+          setData(w);
+          setFailed(null);
+        })
+        .catch((e: unknown) => {
+          if (n !== seq.current) return;
+          // say so rather than keep showing data that may be out of date
+          const message = e instanceof CommandError ? e.message : String(e);
+          setFailed(message);
+          bridge().log('warn', `waveform.get failed: ${message}`);
+        });
+    }, 16);
+    return () => window.clearTimeout(t);
+  }, [capture.id, view.from, view.to, width, changes, retry, empty]);
+
+  // the values of the virtual analog channels in view, in their units (ADR 0010); a scaling or
+  // style change arrives as a new session, so the channel list is part of what is asked for
+  const analogKey = capture.analog.map((a) => `${a.id}:${JSON.stringify(a.config)}`).join('|');
+  useEffect(() => {
+    const id = capture.id;
+    const ids = capture.analog.map((a) => a.id);
+    if (!ids.length || empty) {
+      setValues(new Map());
+      return;
+    }
+    let stale = false;
+    const t = window.setTimeout(() => {
+      const buckets = Math.min(8192, width);
+      Promise.all(ids.map((analog) => client.run('analog.values', { capture: id, analog, from: view.from, to: view.to, buckets }).then((v) => [analog, v] as const)))
+        .then((all) => {
+          if (!stale) setValues(new Map(all));
+        })
+        .catch((e: unknown) => bridge().log('warn', `analog.values failed: ${e instanceof CommandError ? e.message : String(e)}`));
+    }, 16);
+    return () => {
+      stale = true;
+      window.clearTimeout(t);
+    };
+    // analogKey stands for capture.analog
+  }, [capture.id, view.from, view.to, width, analogChanges, analogKey, empty]);
+
+  const draw = useCallback(() => {
+    const c = canvas.current;
+    const sc = scale.current;
+    if (!c || !sc) return;
+    const g = prepare(c, width, height);
+    const s = prepare(sc, width, SCALE);
+    if (!g || !s) return;
+    const k = (colours.current ??= palette());
+    const x = (sample: number) => sampleToX(sample, view, width);
+    const colourOf = (l: { colourIndex: number; colour?: string | null }) =>
+      l.colour && !l.colour.startsWith('--') ? l.colour : (k.ch[l.colourIndex % k.ch.length] ?? k.text);
+
+    // ---- the time scale: a label at every division, four small ticks between ----
+    s.fillStyle = k.bg1;
+    s.fillRect(0, 0, width, SCALE);
+    s.textBaseline = 'middle';
+    const span = (view.to - view.from) / rate;
+    const step = tickStep(span, Math.max(2, Math.floor(width / 130)));
+    const majors: number[] = [];
+    const minors: number[] = [];
+    if (!empty) {
+      const firstTick = Math.ceil(view.from / rate / (step / 5) - 1e-9);
+      for (let i = firstTick; (i * step) / 5 <= view.to / rate; i++) {
+        const px = Math.round(x(((i * step) / 5) * rate)) + 0.5;
+        if (i % 5 === 0) majors.push(px);
+        else minors.push(px);
+        s.fillStyle = i % 5 === 0 ? k.outline : k.lineStrong;
+        s.fillRect(px, SCALE - (i % 5 === 0 ? 12 : 5), 1, i % 5 === 0 ? 12 : 5);
+        if (i % 5 === 0) {
+          s.fillStyle = k.text;
+          s.font = `500 11px ${k.mono}`;
+          s.fillText(tick((i * step) / 5, step), px + 5, 9);
+        }
+      }
+    }
+    s.fillStyle = k.lineStrong;
+    s.fillRect(0, SCALE - 1, width, 1);
+
+    // ---- the rows ----
+    g.fillStyle = k.bg1;
+    g.fillRect(0, 0, width, height);
+    g.textBaseline = 'middle';
+    const traces = new Map((data?.traces ?? []).map((t) => [t.channel, t]));
+    const decs = new Map((data?.decoders ?? []).map((d) => [d.id, d]));
+    /** A label at the right end of a reference line, on the row's background. */
+    const levelLabel = (text: string, y: number) => {
+      g.font = `11px ${k.mono}`;
+      const w = g.measureText(text).width;
+      g.fillStyle = k.bg0;
+      g.fillRect(width - w - 12, y - 6, w + 6, 12);
+      g.fillStyle = k.text3;
+      g.fillText(text, width - w - 9, y + 0.5);
+    };
+    const dotted = (y: number) => {
+      g.strokeStyle = k.outline;
+      g.globalAlpha = 0.7;
+      g.lineWidth = 1;
+      g.setLineDash([1, 5]);
+      g.beginPath();
+      g.moveTo(0, Math.round(y) + 0.5);
+      g.lineTo(width, Math.round(y) + 0.5);
+      g.stroke();
+      g.setLineDash([]);
+      g.globalAlpha = 1;
+    };
+
+    const drawChannel = (l: Line) => {
+      const hi = l.y + TOP;
+      const lo = l.y + l.h - BOTTOM;
+      // the levels first, so a flat trace still shows which one it is at
+      dotted(hi);
+      dotted(lo);
+      const t = l.channel === undefined ? undefined : traces.get(l.channel);
+      if (t && data) {
+        const yl = (high: boolean) => (high ? hi : lo);
+        g.strokeStyle = colourOf(l);
+        g.fillStyle = colourOf(l);
+        g.lineWidth = 1.5;
+        if (t.edges) {
+          g.beginPath();
+          let level = t.startLevel === 'high';
+          let px = x(data.from);
+          for (const e of t.edges) {
+            const ex = x(e);
+            g.moveTo(px, yl(level) + 0.5);
+            g.lineTo(ex, yl(level) + 0.5);
+            level = !level;
+            g.moveTo(Math.round(ex) + 0.5, hi);
+            g.lineTo(Math.round(ex) + 0.5, lo + 1);
+            px = ex;
+          }
+          g.moveTo(px, yl(level) + 0.5);
+          g.lineTo(x(data.to), yl(level) + 0.5);
+          g.stroke();
+        } else if (t.counts && t.levels) {
+          // too many edges to draw one by one: a band where the signal toggles, a line where it rests
+          for (let i = 0; i < t.counts.length; i++) {
+            const s0 = data.from + i * data.bucket;
+            const x0 = x(s0);
+            const x1 = Math.max(x0 + 1, x(Math.min(data.to, s0 + data.bucket)));
+            if (x1 < 0 || x0 > width) continue;
+            if ((t.counts[i] ?? 0) === 0) {
+              g.fillRect(x0, yl(t.levels[i] === '1'), x1 - x0, 1.5);
+            } else if (x1 - x0 <= 2) {
+              g.fillRect(x0, hi, x1 - x0, lo - hi + 1);
+            } else {
+              g.globalAlpha = 0.45;
+              g.fillRect(x0, hi, x1 - x0, lo - hi + 1);
+              g.globalAlpha = 1;
+              g.fillRect(x0, hi, x1 - x0, 1);
+              g.fillRect(x0, lo, x1 - x0, 1);
+            }
+          }
+        }
+      }
+      levelLabel('1', hi);
+      levelLabel('0', lo);
+    };
+
+    const drawBand = (l: Line) => {
+      const colour = colourOf(l);
+      g.globalAlpha = 0.05;
+      g.fillStyle = colour;
+      g.fillRect(0, l.y, width, l.h);
+      g.globalAlpha = 1;
+      const d = l.decoder ? decs.get(l.decoder) : undefined;
+      if (!d) return;
+      const onLane = (lane: number) => l.lane === null || l.lane === undefined || l.lane === lane;
+      const y0 = l.y + 3;
+      const h = l.h - 7;
+      const box = (x0: number, x1: number, stroke: string, fill: string | null, alpha: number) => {
+        if (fill) {
+          g.globalAlpha = alpha;
+          g.fillStyle = fill;
+          g.fillRect(x0, y0, x1 - x0, h);
+          g.globalAlpha = 1;
+        }
+        g.strokeStyle = stroke;
+        g.lineWidth = 1;
+        g.globalAlpha = fill === k.bad ? 1 : 0.6;
+        g.strokeRect(Math.round(x0) + 0.5, y0 + 0.5, Math.max(1, Math.round(x1 - x0) - 1), h - 1);
+        g.globalAlpha = 1;
+      };
+      g.font = `11px ${k.mono}`;
+      const frames = (d.frames ?? []).filter((f) => onLane(f.lane));
+      // each frame says what it is when there is room; else a packet's data reads as one string
+      const all = runs(frames);
+      const unlabelled = new Set<(typeof frames)[number]>();
+      for (const f of frames) {
+        const x0 = Math.max(-2, x(f.start));
+        const x1 = Math.min(width + 2, Math.max(x0 + 1, x(f.end)));
+        if (x1 < 0 || x0 > width) continue;
+        const control = CONTROL.has(f.kind);
+        // a problem is never colour alone: an outline and a mark
+        if (f.problem) box(x0, x1, k.bad, k.bad, 0.2);
+        else box(x0, x1, control ? k.outline : colour, control ? null : colour, 0.18);
+        const label = f.problem ? `! ${f.label}` : f.label;
+        const w = g.measureText(label).width;
+        if (w + 6 <= x1 - x0) {
+          g.fillStyle = f.problem ? k.bad : k.text;
+          g.fillText(label, x0 + (x1 - x0 - w) / 2, y0 + h / 2 + 0.5);
+        } else {
+          unlabelled.add(f);
+        }
+      }
+      const format = capture.decoders.find((c) => c.id === l.decoder)?.config.dataFormat ?? 'ascii';
+      all.forEach((run, i) => {
+        if (!run.every((f) => unlabelled.has(f))) return;
+        const left = Math.max(0, x(run[0]!.start)) + 4;
+        const next = all[i + 1];
+        const room = Math.min(width, next && next[0]!.lane === run[0]!.lane ? x(next[0]!.start) : x(run.at(-1)!.end) + 200);
+        if (x(run.at(-1)!.end) < 0 || left > width) return;
+        const shown = fit(g, joinRun(run.map((f) => f.text!), format), room - left - 6);
+        if (!shown) return;
+        g.fillStyle = k.bg0;
+        g.globalAlpha = 0.85;
+        g.fillRect(left - 2, y0 + 1, g.measureText(shown).width + 4, h - 2);
+        g.globalAlpha = 1;
+        g.fillStyle = k.text;
+        g.fillText(shown, left, y0 + h / 2 + 0.5);
+      });
+      // closer together than a pixel: where there are frames, and where there are problems
+      for (const [from, to, problem, lane] of d.spans ?? []) {
+        if (!onLane(lane)) continue;
+        const x0 = Math.max(0, x(from));
+        const x1 = Math.max(x0 + 1, x(to));
+        g.globalAlpha = problem ? 0.8 : 0.4;
+        g.fillStyle = problem ? k.bad : colour;
+        g.fillRect(x0, y0, x1 - x0, h);
+        g.globalAlpha = 1;
+      }
+      // what the band holds, at its right end
+      g.font = `600 11px ${k.ui}`;
+      const w = g.measureText(l.label).width;
+      g.fillStyle = k.bg0;
+      g.fillRect(width - w - 12, l.y + 6, w + 6, 16);
+      g.fillStyle = k.text2;
+      g.fillText(l.label, width - w - 9, l.y + l.h / 2);
+    };
+
+    const drawAnalog = (l: Line) => {
+      const a = capture.analog.find((v) => v.id === l.analog);
+      const v = l.analog ? values.get(l.analog) : undefined;
+      if (!a) return;
+      const [lo, hi] = valueRange(a.min, a.max);
+      const top = l.y + TOP + 12;
+      const h = l.h - TOP - 12 - BOTTOM;
+      const vy = (val: number) => valueY(val, lo, hi, top, h);
+      const ticks = valueTicks(lo, hi, tickCount(h));
+      for (const t of ticks) dotted(vy(t));
+      const colour = colourOf(l);
+      g.strokeStyle = colour;
+      g.fillStyle = colour;
+      g.lineWidth = 1.5;
+      if (v?.points) {
+        for (const line of valueLines(v.points, v.held, v.from, v.to, a.config.style ?? 'step')) {
+          g.beginPath();
+          line.forEach(([sample, val], i) => (i ? g.lineTo(x(sample), vy(val)) : g.moveTo(x(sample), vy(val))));
+          g.stroke();
+        }
+        // the points themselves when they are far enough apart to tell
+        if (v.points.length && width / v.points.length > 10) {
+          for (const p of v.points) if (p.value !== null && p.value !== undefined) g.fillRect(x(p.sample) - 1.5, vy(p.value) - 1.5, 3, 3);
+        }
+      } else if (v) {
+        (v.buckets ?? []).forEach((b, i) => {
+          const vals = [b.held, b.min, b.max].filter((n): n is number => n !== null && n !== undefined);
+          if (!vals.length) return;
+          const s0 = v.from + i * v.bucket;
+          const x0 = x(s0);
+          const x1 = Math.max(x0 + 1, x(Math.min(v.to, s0 + v.bucket)));
+          const y0 = vy(Math.max(...vals));
+          g.fillRect(x0, y0, x1 - x0, Math.max(1.5, vy(Math.min(...vals)) - y0));
+        });
+      }
+      // problems: outlined and marked, never by colour alone
+      for (const p of v?.problems ?? []) {
+        const x0 = Math.max(0, x(p.start));
+        const x1 = Math.max(x0 + 3, Math.min(width, x(p.end)));
+        g.strokeStyle = k.bad;
+        g.lineWidth = 1;
+        g.strokeRect(x0 + 0.5, l.y + 2.5, x1 - x0 - 1, l.h - 5);
+        g.fillStyle = k.bad;
+        g.font = `600 11px ${k.ui}`;
+        g.fillText('!', x0 + 4, l.y + 10);
+      }
+      // the values of the reference lines, in the channel's unit
+      const apart = valueTickStep(lo, hi, tickCount(h));
+      for (const t of ticks) levelLabel(formatValue(t, a.config.unit ?? '', apart), vy(t));
+    };
+
+    for (const b of blocks) {
+      g.fillStyle = k.bg0;
+      g.fillRect(0, b.y, width, b.h);
+      // the divisions of the scale through every block
+      g.globalAlpha = 0.5;
+      g.fillStyle = k.line;
+      for (const px of minors) g.fillRect(px, b.y, 1, b.h);
+      g.fillStyle = k.lineStrong;
+      for (const px of majors) g.fillRect(px, b.y, 1, b.h);
+      g.globalAlpha = 1;
+      for (const l of b.lines) {
+        if (l.kind === 'channel') drawChannel(l);
+        else if (l.kind === 'band') drawBand(l);
+        else drawAnalog(l);
+        if (l !== b.lines.at(-1)) {
+          g.fillStyle = k.lineStrong;
+          g.fillRect(0, l.y + l.h - 1, width, 1);
+        }
+      }
+      g.fillStyle = k.lineStrong;
+      g.fillRect(0, b.y, width, 1);
+      g.fillRect(0, b.y + b.h - 1, width, 1);
+      // a group's coloured edge
+      if (b.kind === 'group') {
+        g.fillStyle = colourOf(b);
+        g.fillRect(0, b.y, 4, b.h);
+      }
+    }
+
+    // ---- what belongs to the whole view: selection, trigger, markers, cursors ----
+    const vline = (px: number, colour: string, dash: number[] = []) => {
+      g.strokeStyle = colour;
+      g.lineWidth = 1;
+      g.setLineDash(dash);
+      g.beginPath();
+      g.moveTo(Math.round(px) + 0.5, 0);
+      g.lineTo(Math.round(px) + 0.5, height);
+      g.stroke();
+      g.setLineDash([]);
+    };
+    const inView = (px: number) => px >= -1 && px <= width + 1;
+    s.font = `600 10px ${k.ui}`;
+    if (view.selection) {
+      const [a, b] = view.selection;
+      g.fillStyle = k.accentSoft;
+      g.fillRect(x(Math.min(a, b)), 0, Math.abs(x(b) - x(a)), height);
+    }
+    if (capture.trigger !== null && capture.trigger !== undefined && inView(x(capture.trigger))) {
+      vline(x(capture.trigger), k.warn, [2, 3]);
+      flag(s, x(capture.trigger), 'T', k.warn, k.bg0, k);
+    }
+    for (const m of capture.markers) {
+      const agent = m.by.startsWith('agent:');
+      const colour = agent ? k.agent : k.text2;
+      const mx = x(m.at);
+      if (m.end !== null && m.end !== undefined) {
+        g.globalAlpha = 0.12;
+        g.fillStyle = colour;
+        g.fillRect(mx, 0, x(m.end) - mx, height);
+        g.globalAlpha = 1;
+      }
+      if (!inView(mx)) continue;
+      vline(mx, colour);
+      flag(s, mx, fit(s, m.label, 120) || '•', colour, k.bg0, k);
+    }
+    for (const [sample, name] of [
+      [view.cursorA, 'A'],
+      [view.cursorB, 'B'],
+    ] as const) {
+      if (sample === null || !inView(x(sample))) continue;
+      vline(x(sample), k.accent);
+      flag(s, x(sample), name, k.accent, k.accentText, k);
+    }
+  }, [width, height, view, blocks, data, capture.markers, capture.analog, capture.decoders, capture.trigger, values, rate, empty]);
+
+  useEffect(() => {
+    const id = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(id);
+  }, [draw, theme]);
+
+  // a text description of what is shown: the canvas is a picture to a screen reader
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const names = blocks.flatMap((b) => b.lines.filter((l) => l.kind === 'channel').map((l) => l.label));
+      const decoders = capture.decoders.map((d) => `${d.config.name} (${d.frames} frames)`);
+      const marks = capture.markers.filter((m) => m.at >= view.from && m.at < view.to).length;
+      const analog = capture.analog.map((a) => {
+        const unit = a.config.unit ?? '';
+        const range =
+          a.min === null || a.min === undefined || a.max === null || a.max === undefined
+            ? 'no values'
+            : `${formatValue(a.min, unit, a.step)} to ${formatValue(a.max, unit, a.step)}`;
+        return `${a.config.name} (${range})`;
+      });
+      setDescription(
+        `${capture.title}: ${time(view.from / rate)} to ${time(view.to / rate)}. Channels ${names.join(', ') || 'none'}. ` +
+          `${decoders.length ? `Decoders ${decoders.join(', ')}. ` : ''}` +
+          `${analog.length ? `Virtual analog channels ${analog.join(', ')}. ` : ''}${marks} marker${marks === 1 ? '' : 's'} in view.` +
+          (view.cursorA !== null ? ` Cursor A at ${at(view.cursorA, rate)}.` : '') +
+          (view.cursorB !== null ? ` Cursor B at ${at(view.cursorB, rate)}.` : ''),
+      );
+    }, 400);
+    return () => window.clearTimeout(t);
+  }, [view, blocks, capture, rate]);
+
+  const local = (e: { clientX: number }) => e.clientX - canvas.current!.getBoundingClientRect().left;
+  const set = (r: Partial<ViewState>) => onView({ ...view, ...r });
+
+  // the wheel scrolls through the channels like any list; Ctrl (Cmd on macOS) zooms, and a
+  // trackpad pinch arrives as Ctrl as well; Shift or a sideways swipe pans in time. React's wheel
+  // listener is passive and could not keep Ctrl+wheel from zooming the page, so this is added by hand.
+  const wheel = useRef<(e: WheelEvent) => void>(() => {});
+  wheel.current = (e) => {
+    const action = wheelAction(e);
+    if (action === 'scroll') return;
+    e.preventDefault();
+    if (action === 'zoom') set(zoomAt(view, Math.exp(e.deltaY * 0.01), Math.min(1, Math.max(0, local(e) / width)), count));
+    else set(pan(view, (e.shiftKey ? e.deltaY : e.deltaX) / width, count));
+  };
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c) return;
+    const f = (e: WheelEvent) => wheel.current(e);
+    c.addEventListener('wheel', f, { passive: false });
+    return () => c.removeEventListener('wheel', f);
+  }, []);
+
+  const edgesNear = (y: number): number[] => {
+    const line = blocks.flatMap((b) => b.lines).find((l) => l.kind === 'channel' && y >= l.y && y < l.y + l.h);
+    return data?.traces.find((t) => t.channel === line?.channel)?.edges ?? [];
+  };
+
+  const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, start: view, moved: false, select: e.shiftKey };
+  };
+  const onPointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    if (Math.abs(e.clientX - d.x) > 3) d.moved = true;
+    if (!d.moved) return;
+    if (d.select) {
+      const a = xToSample(d.x - canvas.current!.getBoundingClientRect().left, d.start, width);
+      const b = xToSample(local(e), d.start, width);
+      set({ selection: [Math.max(0, Math.round(Math.min(a, b))), Math.min(count, Math.round(Math.max(a, b)))] });
+    } else {
+      set(pan(d.start, -(e.clientX - d.x) / width, count));
+    }
+  };
+  const onPointerUp = (e: PointerEvent<HTMLCanvasElement>) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d || d.moved || empty) return;
+    const raw = xToSample(local(e), view, width);
+    if (raw < 0 || raw > count) return;
+    const sample = snap(raw, edgesNear(e.clientY - canvas.current!.getBoundingClientRect().top), view, width);
+    // a click sets cursor A, Alt and a click cursor B
+    set(e.altKey ? { cursorB: sample } : { cursorA: sample });
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLCanvasElement>) => {
+    const keys: Record<string, () => ViewState> = {
+      ArrowLeft: () => ({ ...view, ...pan(view, e.shiftKey ? -0.5 : -0.1, count) }),
+      ArrowRight: () => ({ ...view, ...pan(view, e.shiftKey ? 0.5 : 0.1, count) }),
+      '+': () => ({ ...view, ...zoomAt(view, 0.5, 0.5, count) }),
+      '=': () => ({ ...view, ...zoomAt(view, 0.5, 0.5, count) }),
+      '-': () => ({ ...view, ...zoomAt(view, 2, 0.5, count) }),
+      Home: () => ({ ...view, ...clampRange({ from: 0, to: view.to - view.from }, count) }),
+      End: () => ({ ...view, ...clampRange({ from: count - (view.to - view.from), to: count }, count) }),
+      Escape: () => ({ ...view, selection: null, cursorA: null, cursorB: null }),
+    };
+    const f = keys[e.key];
+    if (f && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      onView(f());
+    }
+  };
+
+  const decoderOf = (id: string | undefined) => capture.decoders.find((d) => d.id === id);
+  return (
+    <div className="wave">
+      <canvas ref={scale} className="wave__scale" style={{ width, height: SCALE }} aria-hidden="true" />
+      <div ref={scroller} className="wave__rows">
+        <div className="wave__sheet" style={{ height }}>
+          <canvas
+            ref={canvas}
+            className="wave__canvas"
+            style={{ width, height }}
+            tabIndex={0}
+            role="img"
+            aria-label={`Waveform of ${capture.title}. Arrow keys pan, plus and minus zoom, Home and End go to the ends. A click sets cursor A, Alt and a click cursor B.`}
+            aria-describedby="wave-description"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onKeyDown={onKeyDown}
+          />
+          {blocks.map((b) => {
+            if (b.kind !== 'group') return null;
+            const d = decoderOf(b.decoder);
+            const problems = Object.values(d?.problemCounts ?? {}).reduce((n, c) => n + (c ?? 0), 0);
+            return (
+              <div key={b.key} className="wave__group" style={{ top: b.y, height: SIZES.header, ['--c' as string]: cssColour(b) }}>
+                <b>{b.title}</b>
+                <span>{b.note}</span>
+                {d && (
+                  <span className="wave__count">
+                    {d.frames.toLocaleString('en-US')} frames{problems ? ` · ${problems.toLocaleString('en-US')} with a problem` : ''}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+          {blocks.flatMap((b) =>
+            b.lines
+              .filter((l) => l.kind !== 'band')
+              .map((l) => (
+                <span
+                  key={l.key}
+                  className="wave__tag"
+                  style={{ top: l.y + 2, left: b.kind === 'group' ? 12 : 8, ['--c' as string]: cssColour(l) }}
+                >
+                  {l.label}
+                </span>
+              )),
+          )}
+          {empty && <p className="wave__empty">Nothing recorded yet.</p>}
+        </div>
+      </div>
+      {failed && (
+        <div className="wave__failed" role="alert">
+          <span>The waveform could not be drawn: {failed}</span>
+          <Button size="sm" onPress={() => setRetry((r) => r + 1)}>
+            Try again
+          </Button>
+        </div>
+      )}
+      <p id="wave-description" className="lg-visually-hidden" aria-live="polite">
+        {description}
+      </p>
+    </div>
+  );
+}

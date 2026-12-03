@@ -50,6 +50,8 @@ const requiredChecks = [
   'Rust tests (windows-latest)',
   'Rust tests (macos-latest)',
   'npm workspace - build, lint, test',
+  'Desktop app - packaged smoke test and end-to-end tests (ubuntu-latest)',
+  'Desktop app - packaged smoke test and end-to-end tests (windows-latest)',
 ];
 const GITHUB_ACTIONS_APP = 15368;
 const REPOSITORY_ADMIN_ROLE = 5;

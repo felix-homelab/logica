@@ -6,8 +6,9 @@
   `rustup toolchain install` in the repository installs it.
 - For the WebAssembly check: `rustup target add wasm32-unknown-unknown`.
 - Nothing else for the engine: the USB library (nusb) is pure Rust and needs no C library.
-- Node.js is needed only for the window, which is not in this repository yet
-  ([ui.md](ui.md)). `crates/node`, the Node-API binding the window loads, builds with Cargo alone.
+- [Node.js](https://nodejs.org) 24 or newer for the window: `npm install`, then `npm start`
+  builds the engine's Node-API module (`crates/node`) and opens the app; the first run downloads
+  Electron. The engine, the command line and MCP need no Node.js.
 
 ## Build and run
 

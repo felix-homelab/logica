@@ -27,6 +27,11 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 - MCP: a server with tools to open, capture, decode, search, measure and render, through
   `logica mcp` or over HTTP on the local machine.
 - CLI: `logica inspect`, `logica convert`, `logica open` and `logica mcp`.
+- Window: a new design in a dark and a light theme. Captures open in tabs; each trace carries
+  its name, shows its high and low level, and the channels of a protocol form a group with the
+  decoded data inside. "Find protocols" adds the decoders, the table below lists the frames, two
+  cursors measure time, and the activity panel shows what you and agents did, with undo. Capturing
+  from a device, search and measurements are not in the new window yet.
 
 ### Changed
 

@@ -12,9 +12,11 @@ weight:
 > [!NOTE]
 > Logica is young and not released yet (version 0.1.0 is in preparation). This repository is a
 > restructured continuation of the first code base: the engine, the decoders, the drivers, the MCP
-> server and the command line are here and tested. **The desktop window is being redesigned and
-> is not in this repository yet**, so today Logica is used through `logica` on the command line
-> and through MCP. Until a release is out, [build it from source](#build-from-source).
+> server and the command line are here and tested. **The desktop window is being rebuilt on a new
+> design**: it opens captures, finds and shows protocols and follows what an agent does, but it
+> cannot capture from a device yet ([what is built](docs/development/ui.md#built-so-far)); for
+> that, use `logica` on the command line or MCP. Until a release is out,
+> [build it from source](#build-from-source).
 
 ## What it does
 
@@ -74,8 +76,8 @@ claude mcp add logica -- /path/to/logica/target/release/logica mcp --headless
 ```
 
 Then ask, for example: *"Open ~/captures/board.sr, find the buses, decode them and tell me what
-the microcontroller sends to the sensor."* Until the window is back, `--headless` runs the engine
-without it. Details: [MCP](docs/user/mcp.md).
+the microcontroller sends to the sensor."* `--headless` runs the engine without the window;
+without it, `logica mcp` works in the running app, where you see every step. Details: [MCP](docs/user/mcp.md).
 
 ## Try it without hardware
 
@@ -103,8 +105,8 @@ More in [docs/user/cli.md](docs/user/cli.md).
 
 In this order; nothing here has a date.
 
-1. **The redesigned window**: the desktop app (Electron, React) on a new design, first with what
-   the old window could do, then a device panel for the DLA, a workspace with tabs and dockable
+1. **The redesigned window** (in progress): the desktop app (Electron, React) on a new design,
+   first with what the old window could do, then a device panel for the DLA, a workspace with tabs and dockable
    panels, and deeper analysis views.
 2. **First release, 0.1.0**: installers for Windows, Linux and macOS.
 3. **FX2 / fx2lafw analysers** as the second device.

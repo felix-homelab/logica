@@ -1,9 +1,8 @@
 # The window
 
-> **Status: the design is pending.** The first window is not carried into this repository. A new
-> design is being drawn; the renderer is rebuilt on it once the mockups of the main screens are
-> approved (ADR 0013). This document holds what is already decided and the requirements that do
-> not depend on the look. The sections marked *pending* are filled in with the design.
+> **Status: being rebuilt.** The mockups of the main screens are approved as the starting point
+> (ADR 0013), and the renderer is rebuilt on them step by step. [Built so far](#built-so-far)
+> says what the window can do today and what is still missing from the first window.
 
 The interface is a desktop application window (Electron and React, ADR 0002), not a web page. It
 reaches the engine only through the command API ([architecture](../architecture.md)); every
@@ -14,9 +13,36 @@ command exists for agents and the command line too (ADR 0001).
 - **Direction: calm instrument.** Dark first, with a light theme of equal standing. A neutral
   surface, one accent colour, and colour reserved for channels and decoded data: the waveform is
   the picture, the chrome steps back. Dense but quiet, like a current code editor.
-- **Foundation (ADR 0013).** Headless, accessible primitives (Radix UI or React Aria) for menus,
+- **Foundation (ADR 0013).** Headless, accessible primitives (React Aria Components) for menus,
   dialogs, popovers, tabs and tooltips; our own design tokens (CSS custom properties) and CSS on
   top; Zustand for the window's state, split by feature. No ready-made visual theme.
+- **Tokens.** `packages/ui/src/tokens.css` holds both themes: four surface greys, one teal
+  accent, violet for everything an agent did, eight channel colours, the type scale, spacing and
+  radius. A test checks their contrast.
+- **Logo.** A signal trace that falls, runs low and carries one pulse, so it draws an L
+  (`assets/logo/`).
+- **Mockups.** `design/mockups/` shows the main screens in both themes. They are approved as the
+  starting point; the window is expected to move on from them as it is built.
+- **Layout: the waveform takes the window.** A top bar holds the open captures as tabs, a narrow
+  rail on the left opens one panel at a time, and a status line is at the bottom. Panels are
+  closed until they are needed; the decoded table under the waveform is one line until opened.
+- **Signal rows.** There is no label column. Each trace carries a tag with the channel's number
+  and its name or role. Every channel is a block of its own with a gap around it; the channels a
+  decoder reads form one group with the decoder's name on top and what it read in a band under
+  the channel the data is on. Every signal has dotted lines for high and low, named 1 and 0 at
+  the right (an analog row has them at round values), so a flat trace still shows its level. A
+  time scale above the rows has a label at every division, and the divisions run through all
+  rows as grid lines. Channels grow to fill the room, between 50 and 84 pixels; with more
+  channels the rows scroll and the scale stays. The trigger, cursors and markers have their
+  flags on the time scale. `blocks.ts` computes the rows and is tested on its own.
+- **Colours a capture brings.** A file may give its channels colours of any lightness. The colour
+  is used for the trace, a swatch in the tag and the group's edge; names are always in the text
+  colour, so they read in both themes.
+- **Icons.** Our own small set of line icons in `packages/ui` (20 by 20, drawn in the text
+  colour), so the window needs no icon package.
+- **Dependencies of the window.** `react-aria-components` for the accessible primitives
+  (ADR 0013), and `zustand` for the window's state, because it lets code outside React (engine
+  events, the menu) read and change the state without a provider.
 - **Packages.** `apps/desktop` (Electron main, preload, engine host, renderer entry),
   `packages/ui` (tokens and components), `packages/api` (TypeScript types and client generated
   from the command API contract, never written by hand).
@@ -55,14 +81,31 @@ command exists for agents and the command line too (ADR 0001).
   waveform except live capture. The reduced-motion setting is respected.
 - Keyboard-operable everything, visible focus, sentence-case plain copy.
 
+## Built so far
+
+- The start screen: open a file (dialog, drop, recent files), the analysers the engine found, and
+  how an agent connects.
+- Captures as tabs; save, save as and close, with a question before unsaved work is lost.
+- The waveform as described above: level-of-detail drawing, zoom and pan by wheel, drag and keys,
+  cursors A and B that snap to edges with the time between them, a selection, markers and the
+  trigger, virtual analog channels as rows.
+- "Find protocols": detection adds a decoder for every protocol it finds, and says why when it
+  finds none.
+- The decoded table of a decoder, where a row's time brings its frame into view.
+- The activity panel: who did what, undo and redo, and "Stop agent actions".
+- The settings window, both themes, the engine's supervision (restart, lost files offered again).
+
+Not rebuilt yet (the first window had them; the engine and MCP still do): live capture and the
+device panel with trigger and outputs, adding and editing a decoder by hand, renaming, hiding and
+colouring channels, adding markers by hand, measurements, search, adding and editing virtual
+analog channels and their export, the command palette and the keyboard map, resizable panels and
+a minimap. The decoded table lists the first 500 frames.
+
 ## Pending
 
-- Tokens: the grey scale, the accent, the channel palette, type scale, spacing, radius.
-- Layout: where the device panel, channels, waveform, inspector and bottom panels sit, how they
-  dock, the minimum window size and what happens below it.
-- Each screen and panel in detail, the start screen, the capture flow, the trigger builder.
-- Icons and the logo (a waveform that forms an L).
-- Which primitive library, and how components are documented and checked by eye.
+- The device panel, the inspector and the analysis views in detail; how panels dock and resize,
+  the minimum window size and what happens below it.
+- How components are documented and checked by eye.
 
 ## Performance budgets
 

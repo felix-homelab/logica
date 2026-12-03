@@ -18,7 +18,8 @@ devices/virtual    protocol/, driver/, analyser/ (the logica-vla program), docs/
 devices/synthetic  the in-process test device
 firmware/          reserved: bootloader and MCU firmware for the FNIRSI DLA
 gateware/          reserved: FPGA design for the FNIRSI DLA
-apps/desktop, packages/api, packages/ui   the window; not carried over yet (being redesigned)
+apps/desktop       the Electron app: main process, preload, engine host, renderer
+packages/api       generated TypeScript contract    packages/ui   tokens and components
 ```
 
 ## Rules
@@ -87,8 +88,8 @@ summary, changed in the same PR as they are.
 ## Definition of done
 
 - Rust: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` clean.
-- TypeScript: `npm run build`, `npm run lint` and `npm test` clean (today that is
-  `packages/api`; the window joins when it is carried over).
+- TypeScript: `npm run build`, `npm run lint` and `npm test` clean; for a change to the window
+  also `npm run test:e2e`.
 - Tests for new or changed behaviour, including error and edge cases.
 - Report what was verified by tests, what only by eye, and what could not be run (for example
   "needs real hardware").
@@ -111,9 +112,12 @@ After changing a command's input or output types:
 `LOGICA_UPDATE_CONTRACT=1 cargo test -p logica-engine --test contract`, then
 `npm run generate -w packages/api`, and commit both generated files.
 
-`npm install`, `npm run build`, `npm run lint` and `npm test` work on `packages/api` (the
-generated TypeScript contract). `npm start`, `npm run package` and `npm run test:e2e` return when
-the window is carried over.
+`npm install`, `npm run build` (also builds the engine's Node-API module and the `logica`
+binary for the app), `npm run lint`, `npm test`, `npm start` (the desktop app; the first run
+downloads Electron), `npm run test:e2e` (Playwright against the built app; `LOGICA_SHOTS=<dir>`
+keeps screenshots), `npm run package` (installers for this OS), `npm run package:dir -w
+apps/desktop` then `npm run smoke -w apps/desktop` (the packaged app starts and reaches the
+engine). The window is being rebuilt: `docs/development/ui.md` says what it has.
 
 `bash .github/scripts/test-checks.sh` tests the PR and release checks;
 `node .github/repo-settings.mjs` shows how the GitHub settings differ from CONTRIBUTING.md (the

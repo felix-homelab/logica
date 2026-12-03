@@ -1,0 +1,118 @@
+/* Logica's design tokens (docs/development/ui.md, ADR 0013): the "calm instrument" look.
+   Dark is the default; the light theme has equal standing. Components use these custom
+   properties only, never a colour or size of their own. test/tokens.test.mjs checks the
+   contrast of both themes, so change a colour there and here together. */
+
+:root {
+  --font-ui: Inter, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+
+  /* type scale: dense, like an editor */
+  --size-0: 11px;
+  --size-1: 12px;
+  --size-2: 13px;
+  --size-3: 15px;
+  --size-4: 20px;
+
+  --radius-1: 4px;
+  --radius-2: 6px;
+  --radius-3: 10px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+
+  /* the height of one channel row in the waveform and of one line in a list */
+  --row: 28px;
+
+  /* panels and popovers only; nothing on the waveform animates */
+  --motion-fast: 120ms;
+}
+
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* surfaces, from the window and waveform up to hover and selection */
+  --bg-0: #0f1115;
+  --bg-1: #15181d;
+  --bg-2: #1c2027;
+  --bg-3: #252a33;
+
+  /* --line separates regions; --outline draws controls and the focus ring (3:1) */
+  --line: #262b34;
+  --line-strong: #39404c;
+  --outline: #6e7888;
+
+  --text: #e4e7ec;
+  --text-2: #a3abb8;
+  --text-3: #8b94a3;
+
+  /* the one accent: the person's selection, focus and main action */
+  --accent: #4cc2a8;
+  --accent-text: #06241e;
+  --accent-soft: rgba(76, 194, 168, 0.14);
+
+  --warn: #e8b04a;
+  --bad: #f0766b;
+
+  /* everything an agent did, and nothing else */
+  --agent: #b58cf2;
+  --agent-soft: rgba(181, 140, 242, 0.14);
+
+  --grid: #1a1e25;
+
+  /* channels and their decoders; the palette repeats after eight */
+  --ch-0: #f2b84b;
+  --ch-1: #5aa9f5;
+  --ch-2: #7fd17a;
+  --ch-3: #f0766b;
+  --ch-4: #b58cf2;
+  --ch-5: #e38fd0;
+  --ch-6: #c9cf5a;
+  --ch-7: #8fa3bf;
+
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-0: #ffffff;
+  --bg-1: #f4f5f7;
+  --bg-2: #ffffff;
+  --bg-3: #e7eaef;
+
+  --line: #dfe2e8;
+  --line-strong: #c3c8d2;
+  --outline: #7d8693;
+
+  --text: #1a1e25;
+  --text-2: #4b5462;
+  --text-3: #5f6877;
+
+  --accent: #0a6f5c;
+  --accent-text: #ffffff;
+  --accent-soft: rgba(10, 111, 92, 0.12);
+
+  --warn: #7d5400;
+  --bad: #b53328;
+
+  --agent: #6a3fc0;
+  --agent-soft: rgba(106, 63, 192, 0.1);
+
+  --grid: #eef0f3;
+
+  --ch-0: #946100;
+  --ch-1: #1b64b4;
+  --ch-2: #25751f;
+  --ch-3: #b53328;
+  --ch-4: #6a3fc0;
+  --ch-5: #a8388a;
+  --ch-6: #676d00;
+  --ch-7: #55657c;
+
+  --shadow: 0 8px 28px rgba(20, 30, 50, 0.16);
+}

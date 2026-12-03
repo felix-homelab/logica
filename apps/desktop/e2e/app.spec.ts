@@ -1,0 +1,124 @@
+// The window against the built app and the real engine (docs/development/testing.md): the start
+// screen, a capture with its decoders as groups, cursors, the decoded table, undo, an agent's
+// work arriving live, and the accessibility of each view in both themes.
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { Agent, fixture, start } from './helpers';
+
+async function axe(page: Page, what: string): Promise<void> {
+  // legacy mode runs inside the page; Electron cannot open the helper page the default needs
+  const r = await new AxeBuilder({ page }).setLegacyMode(true).analyze();
+  const problems = r.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join('; ')})`);
+  expect(problems, `axe on ${what}`).toEqual([]);
+}
+
+/** Keeps a picture for checking by eye when LOGICA_SHOTS names a folder. */
+async function shot(page: Page, name: string): Promise<void> {
+  if (process.env.LOGICA_SHOTS) await page.screenshot({ path: `${process.env.LOGICA_SHOTS}/${name}.png` });
+}
+
+const setTheme = (page: Page, theme: 'dark' | 'light') => page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+
+test('the start screen offers a file to open and says how an agent connects', async () => {
+  const { app, page } = await start();
+  await expect(page.getByRole('heading', { name: 'Logica' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Open a file/ })).toBeVisible();
+  await expect(page.getByText('None found. Plug in a FNIRSI DLA-32 Plus')).toBeVisible();
+  await expect(page.getByText('claude mcp add logica -- logica mcp')).toBeVisible();
+  await expect(page.getByText('No analyser connected')).toBeVisible();
+  for (const theme of ['dark', 'light'] as const) {
+    await setTheme(page, theme);
+    await axe(page, `the start screen (${theme})`);
+    await shot(page, `start-${theme}`);
+  }
+  await app.close();
+});
+
+test('a capture opens in a tab; found protocols become groups with their data, and the table leads to a frame', async () => {
+  const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
+  await expect(page.getByRole('button', { name: '3_I2C_bus.demo', exact: false }).first()).toBeVisible();
+  const description = page.locator('#wave-description');
+  // the file names its channels; the tags show them with their numbers
+  await expect(description).toContainText('Channels 1 · SCL, 2 · SDA');
+  await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA']);
+  await expect(page.locator('.wave__group')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Find protocols' }).click();
+  // the decoder's channels are one group under its name
+  await expect(page.locator('.wave__group')).toContainText('I2C');
+  await expect(page.locator('.wave__group')).toContainText('SCL on 1, SDA on 2');
+  await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA']);
+  await expect(description).toContainText('Decoders I2C (80 frames)');
+  await expect(page.getByText('Not saved')).toBeVisible();
+
+  // asking again adds nothing and says why
+  await page.getByRole('button', { name: 'Find protocols' }).click();
+  await expect(page.getByText('Nothing new: every protocol found in these signals already has a decoder.')).toBeVisible();
+  await expect(page.locator('.wave__group')).toHaveCount(1);
+
+  // the table is closed to one line until asked for
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show the table' }).click();
+  const rows = page.getByRole('table').locator('tbody tr');
+  await expect(rows.first()).toContainText('Start: data fell while the clock was high.');
+  await expect(rows.nth(2)).toContainText('Not acknowledged');
+  // a row's time brings the frame into view and selects it
+  await rows.nth(1).getByRole('button').click();
+  await expect(description).toContainText('99.83 ms to 100.3 ms');
+  for (const theme of ['dark', 'light'] as const) {
+    await setTheme(page, theme);
+    await axe(page, `a capture with its table (${theme})`);
+    await shot(page, `capture-${theme}`);
+  }
+
+  // undo takes the decoder away again, from the activity panel
+  await page.getByRole('button', { name: /^Activity/ }).click();
+  await expect(page.locator('.feed__item')).toContainText(['added an I2C decoder on CH1 and CH2', 'opened 3_I2C_bus.demo']);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.locator('.wave__group')).toHaveCount(0);
+  await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA']);
+  await axe(page, 'the activity panel');
+  await app.close();
+});
+
+test('a click sets cursor A, Alt and a click cursor B, and the time between them is shown', async () => {
+  const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
+  const canvas = page.locator('.wave__canvas');
+  await expect(page.getByText('Click the waveform to set cursor A')).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+  // the capture is one second long and fills the canvas: a quarter and three quarters of the way
+  await page.mouse.click(box.x + box.width * 0.25, box.y + 150);
+  await page.keyboard.down('Alt');
+  await page.mouse.click(box.x + box.width * 0.75, box.y + 150);
+  await page.keyboard.up('Alt');
+  const readout = page.locator('.readout');
+  await expect(readout).toContainText('A 250');
+  await expect(readout).toContainText('B 750');
+  await expect(readout).toContainText('B − A 500 ms');
+  await expect(page.locator('#wave-description')).toContainText('Cursor A at 250');
+  // Escape clears them
+  await canvas.press('Escape');
+  await expect(page.getByText('Click the waveform to set cursor A')).toBeVisible();
+  await app.close();
+});
+
+test('what an agent does appears live, marked as the agent’s, and can be stopped', async () => {
+  const { app, page, dataDir } = await start([fixture('captures/mystery_C.demo')]);
+  await expect(page.locator('.wave__tag').first()).toBeVisible();
+  const agent = await Agent.connect(dataDir, 'claude-code');
+  const said = await agent.tool('show_user', { capture: 'c1', at: 6_600_000, label: 'calibration date', moveView: true });
+  expect(said).toContain('The person now sees marker');
+
+  await expect(page.getByText('claude-code moved your view.')).toBeVisible();
+  await expect(page.locator('#wave-description')).toContainText('1 marker in view');
+  await expect(page.locator('.state--agent')).toContainText('claude-code');
+  await page.getByRole('button', { name: /^Activity/ }).click();
+  await expect(page.locator('.feed__item[data-agent]').first()).toContainText('claude-code');
+  await page.getByRole('button', { name: 'Stop agent actions' }).click();
+  await expect(page.getByText('Agents cannot capture or switch outputs')).toBeVisible();
+  await expect(page.locator('.state--agent')).toContainText('stopped');
+  await page.getByRole('button', { name: 'Let agents continue' }).click();
+  await expect(page.getByText('Agents work in this session.')).toBeVisible();
+  await shot(page, 'agent');
+  await app.close();
+});

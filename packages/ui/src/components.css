@@ -1,0 +1,56 @@
+/* The look of Logica's components. Colours and sizes come from tokens.css only. React Aria marks
+   states with data attributes (data-hovered, data-pressed, data-focus-visible, data-disabled). */
+
+.lg-icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.lg-mark { flex: none; color: var(--accent); }
+
+.lg-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); height: 30px; padding: 0 var(--space-3);
+  border: 1px solid var(--outline); border-radius: var(--radius-2); background: var(--bg-2); color: var(--text);
+  font: 500 var(--size-2) var(--font-ui); cursor: default; outline: none; white-space: nowrap; }
+.lg-button[data-size="sm"] { height: 24px; padding: 0 var(--space-2); font-size: var(--size-1); }
+.lg-button[data-hovered] { background: var(--bg-3); }
+.lg-button[data-pressed] { background: var(--bg-3); border-color: var(--text-2); }
+.lg-button[data-variant="primary"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.lg-button[data-variant="primary"][data-hovered] { filter: brightness(1.08); }
+.lg-button[data-variant="quiet"] { background: transparent; border-color: transparent; color: var(--text-2); }
+.lg-button[data-variant="quiet"][data-hovered] { background: var(--bg-3); color: var(--text); }
+.lg-button[data-disabled] { opacity: 0.5; }
+
+.lg-icon-button { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
+  border: 0; border-radius: var(--radius-2); background: transparent; color: var(--text-2); cursor: default; outline: none; }
+.lg-icon-button[data-hovered] { background: var(--bg-3); color: var(--text); }
+.lg-icon-button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.lg-icon-button[data-disabled] { opacity: 0.45; }
+
+.lg-button[data-focus-visible], .lg-icon-button[data-focus-visible] { box-shadow: 0 0 0 2px var(--bg-0), 0 0 0 4px var(--accent); }
+
+.lg-tooltip { display: flex; align-items: center; gap: var(--space-2); padding: 4px var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-1);
+  background: var(--bg-3); color: var(--text); font: var(--size-1) var(--font-ui); box-shadow: var(--shadow); }
+.lg-tooltip kbd { color: var(--text-2); font: var(--size-0) var(--font-mono); }
+
+.lg-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.lg-note { color: var(--text-2); font-size: var(--size-1); line-height: 1.45; }
+.lg-label { color: var(--text); font: 600 var(--size-2) var(--font-ui); }
+
+.lg-switch { display: flex; align-items: flex-start; gap: var(--space-3); cursor: default; }
+.lg-switch__track { flex: none; width: 32px; height: 18px; margin-top: 1px; border: 1px solid var(--outline); border-radius: 9px; background: var(--bg-2); position: relative; }
+.lg-switch__track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--text-2); transition: transform var(--motion-fast); }
+.lg-switch[data-selected] .lg-switch__track { background: var(--accent); border-color: var(--accent); }
+.lg-switch[data-selected] .lg-switch__track::after { transform: translateX(14px); background: var(--accent-text); }
+.lg-switch[data-focus-visible] .lg-switch__track { box-shadow: 0 0 0 2px var(--bg-0), 0 0 0 4px var(--accent); }
+.lg-switch__text { display: flex; flex-direction: column; gap: 2px; font-size: var(--size-2); }
+.lg-switch__text b { font-weight: 600; }
+
+.lg-choice { display: flex; flex-direction: column; gap: var(--space-2); }
+.lg-choice__options { display: inline-flex; align-self: flex-start; border: 1px solid var(--outline); border-radius: var(--radius-2); overflow: hidden; }
+.lg-choice__option { padding: 5px var(--space-3); font-size: var(--size-2); color: var(--text-2); cursor: default; border-right: 1px solid var(--line-strong); }
+.lg-choice__option:last-child { border-right: 0; }
+.lg-choice__option[data-hovered] { background: var(--bg-3); color: var(--text); }
+.lg-choice__option[data-selected] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.lg-choice__option[data-focus-visible] { box-shadow: inset 0 0 0 2px var(--accent); }
+
+.lg-field { display: flex; flex-direction: column; gap: var(--space-1); align-items: flex-start; }
+.lg-input { height: 30px; width: 140px; padding: 0 var(--space-2); border: 1px solid var(--outline); border-radius: var(--radius-2); background: var(--bg-0); color: var(--text);
+  font: var(--size-2) var(--font-mono); outline: none; }
+.lg-input[data-focused] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
