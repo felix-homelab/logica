@@ -721,7 +721,15 @@ export function Waveform({
               .map((l) => {
                 const style = { top: l.y + 2, left: b.kind === 'group' ? 12 : 8, ['--c' as string]: cssColour(l) };
                 const channel = l.kind === 'channel' ? l.channel : undefined;
-                // a channel's tag opens its name and colour; a virtual analog channel has nothing to open yet
+                const analog = l.kind === 'analog' ? l.analog : undefined;
+                // a tag opens what it names: a channel's name and colour, a virtual analog channel's settings
+                if (analog !== undefined) {
+                  return (
+                    <button key={l.key} className="wave__tag" style={style} aria-label={`${l.label}: settings`} onClick={() => inspect({ kind: 'analog', id: analog })}>
+                      {l.label}
+                    </button>
+                  );
+                }
                 return channel === undefined || channel === null ? (
                   <span key={l.key} className="wave__tag" style={style}>
                     {l.label}

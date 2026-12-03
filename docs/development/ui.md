@@ -113,14 +113,20 @@ command exists for agents and the command line too (ADR 0001).
 - Measurements (Ctrl+M), in the inspector: a channel's frequency, period, duty cycle, edges,
   narrowest pulse and glitches over the selection, or over the view when nothing is selected,
   following both as they move.
+- Virtual analog channels, in the inspector: "Channels" lists them with their range, adds one
+  and exports the values as CSV; a row's tag opens its channel. One form adds or changes a
+  channel: the source and its channels (or a decoder to read from), the source's settings with
+  the ADC chips it knows, a formula of two operands for a math channel, the scaling, and the
+  name, drawing style and row height. It says what is still missing and is sent as a whole, so
+  each add and each change is one entry in the history.
 - Live capture: the capture appears as a tab at once and the view follows the newest data until
   the person looks back; "Follow", "Stay here" and "Stop capture".
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
 
 Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
 devices into one capture, a trigger step's count and "keeps triggering", moving a marker and
-changing its range, grouping channels by hand, searching and measuring virtual analog channels,
-adding and editing them and their export, the list of single edges, the command palette and the keyboard map, resizable panels and
+changing its range, grouping channels by hand, searching and measuring virtual analog channels
+and their values at the cursors, dragging a row's height, the list of single edges, the command palette and the keyboard map, resizable panels and
 a minimap. The decoded table lists the first 500 frames.
 
 ## Pending

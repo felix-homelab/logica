@@ -41,6 +41,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 - The app, its windows and its installers carry the Logica icon.
 - Window: search (Ctrl+F) for decoded content, edges and pulses, with a list of hits to step
   through, and measurements (Ctrl+M) of a channel over the selection or the view.
+- Window: add, change and remove virtual analog channels from the list of channels, and export
+  their values as CSV.
 
 ### Changed
 

@@ -44,6 +44,8 @@ export type Inspected =
   | { kind: 'channels' }
   | { kind: 'marker'; id: string }
   | { kind: 'markers' }
+  | { kind: 'analog'; id: string }
+  | { kind: 'add-analog' }
   | { kind: 'search' }
   | { kind: 'measure' };
 

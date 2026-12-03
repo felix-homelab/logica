@@ -5,12 +5,14 @@
 // in the activity panel and can be undone.
 import { useEffect, useRef, useState } from 'react';
 import type { Output } from '@logica/api';
-import { Button, Icon, IconButton, NumberField, Select, Switch, TextField } from '@logica/ui';
+import { Button, Icon, IconButton, Select, Switch, TextField } from '@logica/ui';
 import { at, int } from '../format.ts';
 import { client } from '../bridge.ts';
 import { inspect, jumpTo, notify, run, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
 import { addMarker } from './markers.ts';
 import { Search } from './Search.tsx';
+import { SettingField } from './SettingField.tsx';
+import { AnalogEditor, analogRange, exportAnalog } from './Analog.tsx';
 import { Measure } from './Measure.tsx';
 import type { DataFormat } from '../lanes.ts';
 import { PALETTE } from '../blocks.ts';
@@ -72,24 +74,6 @@ function Roles({
         />
       ))}
     </>
-  );
-}
-
-function SettingField({ spec, value, onChange }: { spec: Protocol['settings'][number]; value: Setting | undefined; onChange: (v: Setting) => void }) {
-  const k = spec.kind;
-  if (k.kind === 'boolean') return <Switch label={spec.label} {...(spec.help ? { note: spec.help } : {})} value={Boolean(value ?? k.default)} onChange={onChange} />;
-  if (k.kind === 'choice') {
-    return <Select label={spec.label} value={String(value ?? k.default)} options={k.options.map(([v, label]) => ({ value: v, label }))} onChange={onChange} />;
-  }
-  return (
-    <NumberField
-      label={k.unit ? `${spec.label} (${k.unit})` : spec.label}
-      {...(spec.help ? { note: spec.help } : {})}
-      {...(k.min !== null && k.min !== undefined ? { min: k.min } : {})}
-      {...(k.max !== null && k.max !== undefined ? { max: k.max } : {})}
-      value={Number(value ?? k.default)}
-      onChange={onChange}
-    />
   );
 }
 
@@ -289,6 +273,34 @@ function ChannelsView({ capture }: { capture: CaptureInfo }) {
           </li>
         ))}
       </ul>
+      <section className="form" aria-labelledby="insp-analog">
+        <div className="form__head">
+          <h3 id="insp-analog">Virtual analog channels</h3>
+        </div>
+        <p className="note">Values read out of the digital signals, drawn as a curve: a PWM level, the codes of an ADC on SPI or I2C, parallel pins.</p>
+      </section>
+      {capture.analog.length > 0 && (
+        <ul className="rows">
+          {capture.analog.map((a) => (
+            <li key={a.id} className="rows__item">
+              <button className="rows__main" onClick={() => inspect({ kind: 'analog', id: a.id })}>
+                {a.config.name}
+                <span className="rows__time">{analogRange(a)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <section className="form">
+        <Button icon="plus" onPress={() => inspect({ kind: 'add-analog' })}>
+          Add a virtual analog channel
+        </Button>
+        {capture.analog.length > 0 && (
+          <Button icon="export" onPress={() => void exportAnalog(capture)}>
+            Export the values as CSV
+          </Button>
+        )}
+      </section>
     </>
   );
 }
@@ -359,6 +371,12 @@ function MarkersView({ capture, view }: { capture: CaptureInfo; view: ViewState 
 /** The title and the body for what is selected; null when it is gone (removed, undone). */
 function content(capture: CaptureInfo, what: Inspected, view: ViewState): { title: string; body: React.ReactNode } | null {
   switch (what.kind) {
+    case 'add-analog':
+      return { title: 'Add a virtual analog channel', body: <AnalogEditor key="new" capture={capture} /> };
+    case 'analog': {
+      const a = capture.analog.find((x) => x.id === what.id);
+      return a ? { title: a.config.name, body: <AnalogEditor key={a.id} capture={capture} editing={a} /> } : null;
+    }
     case 'search':
       return { title: 'Search', body: <Search key={capture.id} capture={capture} /> };
     case 'measure':
