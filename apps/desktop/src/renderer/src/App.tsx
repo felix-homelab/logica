@@ -5,7 +5,7 @@ import { useEffect, useMemo } from 'react';
 import { Button, EnglishNumbers, IconButton, Icon, Mark } from '@logica/ui';
 import { bridge, mod } from './bridge.ts';
 import { rate, time } from './format.ts';
-import {
+import { inspect,
   activate,
   dismiss,
   dismissLost,
@@ -76,6 +76,8 @@ function Main() {
       'view.device': () => toggleSide('device'),
       'view.activity': () => toggleSide('activity'),
       'view.bottom': () => setBottomOpen(!useStore.getState().bottomOpen),
+      'view.search': () => active && inspect({ kind: 'search' }),
+      'view.measure': () => active && inspect({ kind: 'measure' }),
       'zoom.in': () => zoom(0.5),
       'zoom.out': () => zoom(2),
       'zoom.all': () => {
@@ -100,6 +102,8 @@ function Main() {
         d: 'view.device',
         b: 'view.activity',
         j: 'view.bottom',
+        f: 'view.search',
+        m: 'view.measure',
         '=': 'zoom.in',
         '+': 'zoom.in',
         '-': 'zoom.out',

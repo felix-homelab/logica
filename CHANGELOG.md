@@ -30,8 +30,7 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 - Window: a new design in a dark and a light theme. Captures open in tabs; each trace carries
   its name, shows its high and low level, and the channels of a protocol form a group with the
   decoded data inside. "Find protocols" adds the decoders, the table below lists the frames, two
-  cursors measure time, and the activity panel shows what you and agents did, with undo. Search
-  and measurements are not in the new window yet.
+  cursors measure time, and the activity panel shows what you and agents did, with undo.
 - Window: an analyser panel to capture from a device: mode, sample rate, duration, threshold and
   channels, a trigger built from steps, and the PWM outputs, each switched on only after you
   confirm it. It says what is wrong with the settings before you start, and a running capture
@@ -40,6 +39,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   channels, settings and how its data is written; rename, colour and hide channels; set, name
   and remove markers. Each change can be undone.
 - The app, its windows and its installers carry the Logica icon.
+- Window: search (Ctrl+F) for decoded content, edges and pulses, with a list of hits to step
+  through, and measurements (Ctrl+M) of a channel over the selection or the view.
 
 ### Changed
 

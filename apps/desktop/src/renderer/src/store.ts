@@ -43,7 +43,9 @@ export type Inspected =
   | { kind: 'channel'; index: number }
   | { kind: 'channels' }
   | { kind: 'marker'; id: string }
-  | { kind: 'markers' };
+  | { kind: 'markers' }
+  | { kind: 'search' }
+  | { kind: 'measure' };
 
 interface State {
   session: Session | null;

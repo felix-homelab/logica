@@ -1,4 +1,5 @@
-// The inspector (docs/development/ui.md): what is selected, next to the waveform. A decoder with
+// The inspector (docs/development/ui.md): what is selected, next to the waveform, and the tools
+// that work on the capture (search, measurements). A decoder with
 // its channels and settings, a new decoder being set up, a channel with its name and colour, the
 // list of all channels (hidden ones too), or a marker. Every change is a command, so it appears
 // in the activity panel and can be undone.
@@ -9,6 +10,8 @@ import { at, int } from '../format.ts';
 import { client } from '../bridge.ts';
 import { inspect, jumpTo, notify, run, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
 import { addMarker } from './markers.ts';
+import { Search } from './Search.tsx';
+import { Measure } from './Measure.tsx';
 import type { DataFormat } from '../lanes.ts';
 import { PALETTE } from '../blocks.ts';
 
@@ -356,6 +359,10 @@ function MarkersView({ capture, view }: { capture: CaptureInfo; view: ViewState 
 /** The title and the body for what is selected; null when it is gone (removed, undone). */
 function content(capture: CaptureInfo, what: Inspected, view: ViewState): { title: string; body: React.ReactNode } | null {
   switch (what.kind) {
+    case 'search':
+      return { title: 'Search', body: <Search key={capture.id} capture={capture} /> };
+    case 'measure':
+      return { title: 'Measurements', body: <Measure key={capture.id} capture={capture} view={view} /> };
     case 'markers':
       return { title: 'Markers', body: <MarkersView capture={capture} view={view} /> };
     case 'add-decoder':

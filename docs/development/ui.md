@@ -106,14 +106,21 @@ command exists for agents and the command line too (ADR 0001).
   hidden ones too. "Markers" lists the markers and sets one over the selection, at cursor A or
   in the middle of the view; a marker (its flag on the time scale opens it) has a label and a
   note and can be removed. Every change is a command with an entry in the activity panel.
+- Search (Ctrl+F), in the inspector: decoded content of a decoder (text, only frames with a
+  problem), edges of a channel, or pulses of a level longer or shorter than a time written with
+  its unit ("80 ns"). The hits are a list that leads to each place, with Previous and Next; at
+  most 500 are listed, and it says when there are more.
+- Measurements (Ctrl+M), in the inspector: a channel's frequency, period, duty cycle, edges,
+  narrowest pulse and glitches over the selection, or over the view when nothing is selected,
+  following both as they move.
 - Live capture: the capture appears as a tab at once and the view follows the newest data until
   the person looks back; "Follow", "Stay here" and "Stop capture".
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
 
 Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
 devices into one capture, a trigger step's count and "keeps triggering", moving a marker and
-changing its range, grouping channels by hand, measurements, search, adding and editing virtual
-analog channels and their export, the command palette and the keyboard map, resizable panels and
+changing its range, grouping channels by hand, searching and measuring virtual analog channels,
+adding and editing them and their export, the list of single edges, the command palette and the keyboard map, resizable panels and
 a minimap. The decoded table lists the first 500 frames.
 
 ## Pending

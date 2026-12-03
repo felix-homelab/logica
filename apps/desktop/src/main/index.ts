@@ -429,6 +429,8 @@ function buildMenu(): void {
         action('Analyser', 'view.device', 'CmdOrCtrl+D'),
         action('Activity', 'view.activity', 'CmdOrCtrl+B'),
         action('Decoded data', 'view.bottom', 'CmdOrCtrl+J'),
+        action('Search', 'view.search', 'CmdOrCtrl+F'),
+        action('Measurements', 'view.measure', 'CmdOrCtrl+M'),
         { type: 'separator' },
         action('Zoom in', 'zoom.in', 'CmdOrCtrl+='),
         action('Zoom out', 'zoom.out', 'CmdOrCtrl+-'),

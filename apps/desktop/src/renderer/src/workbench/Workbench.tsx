@@ -86,6 +86,8 @@ export function Workbench({ capture }: { capture: CaptureInfo }) {
         <span className="bench__sep" />
         <IconButton label="Channels" icon="channels" isSelected={inspected?.kind === 'channels'} onPress={() => toggle({ kind: 'channels' })} />
         <IconButton label="Markers" icon="marker" isSelected={inspected?.kind === 'markers'} onPress={() => toggle({ kind: 'markers' })} />
+        <IconButton label="Search" icon="search" shortcut={['Ctrl', 'F']} isSelected={inspected?.kind === 'search'} onPress={() => toggle({ kind: 'search' })} />
+        <IconButton label="Measurements" icon="analysis" shortcut={['Ctrl', 'M']} isSelected={inspected?.kind === 'measure'} onPress={() => toggle({ kind: 'measure' })} />
         <span className="grow" />
         <Readout capture={capture} view={view} />
       </div>
