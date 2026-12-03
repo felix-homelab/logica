@@ -1,18 +1,16 @@
-# Logo drafts
+# Logo
 
-The idea: one digital signal trace whose falling edge and low level draw the letter L.
-
-These are drafts for the maintainer to choose from; none is final, and the app does not use
-them yet.
+One signal trace that falls, runs low and carries one pulse; the fall and the low level draw the
+letter L. Chosen by the maintainer from three drafts on 3 December 2026.
 
 | File | What it is |
 |---|---|
-| `logica-mark.svg` | The mark alone, one colour (`currentColor`), for small sizes down to 16 px |
-| `logica-icon-a.svg` | App icon, draft A: the trace on a faint sample grid |
-| `logica-icon-b.svg` | App icon, draft B: the L carries one pulse on its low level |
-| `logica-icon-c.svg` | App icon, draft C: the L trace with a second, quiet channel behind it |
+| `logica-icon.svg` | The app icon, for 48 pixels and larger |
+| `logica-icon-small.svg` | The app icon for 16 to 32 pixels: a heavier line and wider gaps, so the pulse stays open |
+| `logica-mark.svg` | The mark alone in one colour (`currentColor`), for use inside the window and in documents |
 | `logica-wordmark.svg` | Mark and name side by side |
 
-The accent colour `#4cc2a8` and the surface `#15181d` are placeholders until the design tokens
-of the window are decided (`docs/development/ui.md`). The wordmark uses a system font; the final
-one gets its letters converted to outlines so it looks the same everywhere.
+The trace is the accent colour of the window, `#4cc2a8`, on the panel surface `#15181d`
+(`packages/ui/src/tokens.css`). The wordmark uses a system font for now; before the first release
+its letters are converted to outlines so it looks the same everywhere, and the `.ico`, `.icns` and
+PNG sizes for the installers are made from the two icons.

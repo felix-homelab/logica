@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Logica">
+  <title>Logica, for 16 to 32 pixels</title>
+  <rect width="256" height="256" rx="48" fill="#15181d"/>
+  <!-- The same trace with a heavier line and wider gaps, so the pulse stays open at 16 pixels. -->
+  <path d="M56 44v158h66v-76h56v76h24" fill="none" stroke="#4cc2a8" stroke-width="30" stroke-linecap="square" stroke-linejoin="miter"/>
+</svg>

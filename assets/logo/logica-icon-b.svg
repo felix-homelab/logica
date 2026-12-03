@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Logica">
-  <title>Logica: draft B, the L with a pulse on its low level</title>
-  <rect width="256" height="256" rx="56" fill="#15181d"/>
-  <!-- the L is a trace that falls and then carries one pulse, so it still reads as a signal -->
-  <path d="M72 56v128h48v-48h40v48h40" fill="none" stroke="#4cc2a8" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>

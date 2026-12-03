@@ -26,3 +26,6 @@ devices/fnirsi-dla/fixtures/local/
 # built by apps/desktop/scripts/build-engine.mjs
 apps/desktop/bin/
 apps/desktop/native/
+
+# pictures of the mockups, made by design/mockups/render.ps1
+design/mockups/shots/

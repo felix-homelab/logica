@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Logica">
+  <title>Logica</title>
+  <rect width="256" height="256" rx="56" fill="#15181d"/>
+  <!-- One signal trace: it falls, runs low and carries one pulse. The fall and the low level draw the L. -->
+  <path d="M66 54v142h52v-62h46v62h30" fill="none" stroke="#4cc2a8" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
