@@ -4,9 +4,14 @@ appId: app.logica.desktop
 productName: Logica
 directories:
   output: dist
+# the icon files are made from assets/logo by scripts/make-icon.mjs; the installers take them
+# from build/, and the window reads them from inside the app
+icon: build/icon.png
 files:
   - out/**
   - package.json
+  - build/icon.png
+  - build/icon.ico
 extraResources:
   - from: native
     to: native
@@ -39,5 +44,6 @@ linux:
   category: Development
 win:
   target: nsis
+  icon: build/icon.ico
 mac:
   target: dmg

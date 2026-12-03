@@ -10,6 +10,7 @@
     "electron": "install-electron",
     "engine": "node scripts/build-engine.mjs",
     "build": "node scripts/build-engine.mjs && electron-vite build",
+    "icon": "electron scripts/make-icon.mjs",
     "start": "install-electron && node scripts/build-engine.mjs && electron-vite preview",
     "dev": "install-electron && node scripts/build-engine.mjs && electron-vite dev",
     "lint": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",

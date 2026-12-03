@@ -219,6 +219,12 @@ function load(win: BrowserWindow, hash = ''): void {
   else void win.loadURL(`app://logica/index.html${hash ? `#${hash}` : ''}`);
 }
 
+/**
+ * The icon of a window (title bar, task bar): Windows takes the .ico with its small sizes. macOS
+ * shows the app's own icon and ignores this.
+ */
+const windowIcon = (): string => join(app.getAppPath(), 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+
 const webPreferences = {
   preload: join(__dirname, '../preload/index.js'),
   sandbox: true,
@@ -287,6 +293,7 @@ function createMain(): void {
     minHeight: 600,
     show: false,
     title: 'Logica',
+    icon: windowIcon(),
     backgroundColor: '#16181d',
     webPreferences,
   }));
@@ -346,6 +353,7 @@ function openSettings(): void {
     minWidth: 480,
     minHeight: 480,
     title: 'Logica settings',
+    icon: windowIcon(),
     parent: main,
     backgroundColor: '#16181d',
     webPreferences,

@@ -39,6 +39,7 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 - Window: an inspector next to the waveform. Add a decoder by hand and change its name,
   channels, settings and how its data is written; rename, colour and hide channels; set, name
   and remove markers. Each change can be undone.
+- The app, its windows and its installers carry the Logica icon.
 
 ### Changed
 
