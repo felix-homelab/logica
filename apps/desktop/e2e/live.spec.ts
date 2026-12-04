@@ -93,6 +93,10 @@ test('the analyser panel checks the settings, captures live, follows the newest 
     await expect(panel.getByRole('status')).toHaveText('Capturing');
     const first = await captured(page);
     await expect.poll(() => captured(page), { timeout: 10_000 }).not.toBe(first);
+    // the minimap is there from the start of a capture and grows with it
+    const map = page.getByRole('slider', { name: 'Position in the capture' });
+    await expect(map).toHaveAttribute('aria-valuetext', / of /);
+    expect((await map.locator('canvas').boundingBox())!.width).toBeGreaterThan(400);
     await shot(page, 'live-following');
 
     // looking back stops following; "Follow" goes back to the newest data. The view is half a
@@ -102,6 +106,13 @@ test('the analyser panel checks the settings, captures live, follows the newest 
     await page.keyboard.press('Home');
     await expect(bar).toContainText('You are looking back');
     await bar.getByRole('button', { name: 'Follow' }).click();
+    await expect(bar).toContainText('Following the newest data.');
+    // a click at the start of the minimap looks back as well, and End in it follows again
+    const strip = (await map.boundingBox())!;
+    await page.mouse.click(strip.x + 20, strip.y + 14);
+    await expect(bar).toContainText('You are looking back');
+    await expect.poll(async () => Number(await map.getAttribute('aria-valuenow'))).toBeLessThan(50);
+    await map.press('End');
     await expect(bar).toContainText('Following the newest data.');
     await axe(page, 'a live capture');
 

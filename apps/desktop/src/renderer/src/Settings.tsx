@@ -27,6 +27,12 @@ export function Settings() {
           ]}
           onChange={(theme) => save({ ...settings, theme })}
         />
+        <Switch
+          label="Show the minimap"
+          note="The whole capture in a strip above the waveform, with the part in view marked. Drag in it to move the view."
+          value={settings.minimap}
+          onChange={(minimap) => save({ ...settings, minimap })}
+        />
       </section>
 
       <section>

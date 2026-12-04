@@ -52,6 +52,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   marker can be moved to cursor A or stretched over the selection.
 - Window: the side panel, the inspector and the decoded data can be resized by dragging their
   edge or with the arrow keys, and keep their size.
+- Window: a minimap above the waveform shows the whole capture and where the view is in it,
+  and moves the view by dragging, a click or the keys. It can be switched off in the settings.
 - Window: in Buffer mode the analyser panel shows the longest capture for the channels chosen,
   because they share the analyser's memory, and says so when a length does not fit.
 

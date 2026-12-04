@@ -4,6 +4,7 @@ import { Client } from '@logica/api';
 export interface Settings {
   theme: 'system' | 'light' | 'dark';
   mcp: boolean;
+  minimap: boolean;
   expert: boolean;
   memoryMb: number;
   updates: boolean;

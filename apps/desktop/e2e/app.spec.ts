@@ -122,3 +122,67 @@ test('what an agent does appears live, marked as the agent’s, and can be stopp
   await shot(page, 'agent');
   await app.close();
 });
+
+test('the minimap shows where the view is in the capture and moves it by keys, click and drag', async () => {
+  const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
+  await expect(page.locator('.wave__tag')).toHaveCount(2);
+  const map = page.getByRole('slider', { name: 'Position in the capture' });
+  const description = page.locator('#wave-description');
+  // the whole capture at first: the window fills the strip
+  await expect(map).toHaveAttribute('aria-valuenow', '50');
+  await expect(map).toHaveAttribute('aria-valuetext', /of 1 s$/);
+
+  // a quarter of the capture in view, in the middle
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(description).toContainText('375 ms to 625 ms');
+  await expect(map).toHaveAttribute('aria-valuetext', '375 ms to 625 ms of 1 s');
+
+  // the keys: the ends, a tenth of the view, a whole view
+  await map.focus();
+  await map.press('End');
+  await expect(description).toContainText('750 ms to 1 s');
+  await map.press('Home');
+  await expect(description).toContainText('to 250 ms');
+  await expect(map).toHaveAttribute('aria-valuenow', '13');
+  await map.press('PageDown');
+  await expect(description).toContainText('250 ms to 500 ms');
+  await map.press('ArrowRight');
+  await expect(description).toContainText('275 ms to 525 ms');
+
+  // a click outside the window centres the view there; dragging the window carries it along
+  const box = (await map.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.75, box.y + 14);
+  await expect(description).toContainText('625 ms to 875 ms');
+  await page.mouse.move(box.x + box.width * 0.75, box.y + 14);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + 14, { steps: 5 });
+  await page.mouse.up();
+  await expect(description).toContainText('375 ms to 625 ms');
+  for (const theme of ['dark', 'light'] as const) {
+    await setTheme(page, theme);
+    await axe(page, `the minimap (${theme})`);
+    await shot(page, `minimap-${theme}`);
+  }
+
+  // a double click shows everything again
+  await map.dblclick();
+  await expect(map).toHaveAttribute('aria-valuetext', /of 1 s$/);
+  await expect(map).toHaveAttribute('aria-valuenow', '50');
+
+  // switched off in the settings it is gone, and the waveform has the room
+  const canvas = page.locator('.wave__canvas');
+  await canvas.press('Escape');
+  const top = (await page.locator('.wave__scale').boundingBox())!.y;
+  const set = (minimap: boolean) =>
+    page.evaluate(async (on) => {
+      const api = (window as unknown as { logica: { getSettings(): Promise<object>; setSettings(s: object): Promise<unknown> } }).logica;
+      await api.setSettings({ ...(await api.getSettings()), minimap: on });
+    }, minimap);
+  await set(false);
+  await expect(map).toHaveCount(0);
+  expect((await page.locator('.wave__scale').boundingBox())!.y).toBe(top - 28);
+  await set(true);
+  await expect(map).toBeVisible();
+  await app.close();
+});

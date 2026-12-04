@@ -128,6 +128,11 @@ command exists for agents and the command line too (ADR 0001).
   markers of the capture in front. A command that needs a capture is listed without one, with
   the reason it cannot run. The keyboard map (F1) lists the keys. Both, and the key handler,
   read one list of commands (`commands.ts`), so a key that is shown is a key that works.
+- The minimap above the waveform (a setting, on at first): the whole capture in one strip, how busy it is where, the
+  trigger and the markers, and the view as a window in it. The window is dragged, a click
+  elsewhere centres the view there, a double click shows everything, and with the focus the
+  arrow keys, Page Up and Down, Home and End move the view. While a capture runs it is drawn
+  again twice a second.
 - Resizable panels: the side panel, the inspector and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the
@@ -137,7 +142,7 @@ command exists for agents and the command line too (ADR 0001).
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
 
 Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
-devices into one capture, dragging a marker in the waveform, grouping channels by hand, dragging a virtual analog row's height, the list of single edges and a minimap. The decoded table lists the first 500 frames.
+devices into one capture, dragging a marker in the waveform, grouping channels by hand, dragging a virtual analog row's height, and the list of single edges. The decoded table lists the first 500 frames.
 
 ## Pending
 

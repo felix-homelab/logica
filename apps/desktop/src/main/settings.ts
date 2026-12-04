@@ -7,6 +7,8 @@ export interface Settings {
   theme: 'system' | 'light' | 'dark';
   /** Serve MCP for agents (docs/user/mcp.md). */
   mcp: boolean;
+  /** Show the minimap, the whole capture in a strip above the waveform. */
+  minimap: boolean;
   /** Hide explanations of detections and problems. */
   expert: boolean;
   /** The engine's chunk cache, in MB (docs/architecture.md). Takes effect at the next start. */
@@ -17,7 +19,7 @@ export interface Settings {
   recent: string[];
 }
 
-export const DEFAULTS: Settings = { theme: 'system', mcp: true, expert: false, memoryMb: 512, updates: true, recent: [] };
+export const DEFAULTS: Settings = { theme: 'system', mcp: true, minimap: true, expert: false, memoryMb: 512, updates: true, recent: [] };
 
 const MAX_RECENT = 10;
 
@@ -34,6 +36,7 @@ export function sanitize(s: Settings): Settings {
   return {
     theme: ['system', 'light', 'dark'].includes(s.theme) ? s.theme : DEFAULTS.theme,
     mcp: typeof s.mcp === 'boolean' ? s.mcp : DEFAULTS.mcp,
+    minimap: typeof s.minimap === 'boolean' ? s.minimap : DEFAULTS.minimap,
     expert: typeof s.expert === 'boolean' ? s.expert : DEFAULTS.expert,
     memoryMb: Number.isFinite(s.memoryMb) ? Math.min(65536, Math.max(64, Math.round(s.memoryMb))) : DEFAULTS.memoryMb,
     updates: typeof s.updates === 'boolean' ? s.updates : DEFAULTS.updates,

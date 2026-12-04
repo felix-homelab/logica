@@ -22,6 +22,9 @@ test('values out of range or of the wrong kind fall back', () => {
   assert.equal(s.memoryMb, 64);
   assert.deepEqual(s.recent, ['a.demo', 'b.sr']);
   assert.equal(sanitize({ ...DEFAULTS, memoryMb: 1e9 }).memoryMb, 65536);
+  // the minimap is shown unless it was switched off
+  assert.equal(sanitize({ ...DEFAULTS, minimap: 'no' }).minimap, true);
+  assert.equal(sanitize({ ...DEFAULTS, minimap: false }).minimap, false);
 });
 
 test('settings survive a save and load', () => {

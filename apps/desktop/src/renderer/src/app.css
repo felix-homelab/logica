@@ -132,6 +132,11 @@ button { font: inherit; color: inherit; }
 .wave__scale { display: block; flex: none; }
 .wave__rows { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; }
 .wave__sheet { position: relative; }
+/* the whole capture in a strip above the time scale, with the view as a window in it */
+.minimap { flex: none; height: 28px; background: var(--bg-1); cursor: grab; outline: none; touch-action: none; overflow: hidden; }
+.minimap:active { cursor: grabbing; }
+.minimap:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.minimap canvas { display: block; }
 .wave__canvas { display: block; position: absolute; top: 0; left: 0; outline: none; cursor: crosshair; }
 .wave__canvas:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
 .wave__group { position: absolute; left: 4px; right: 0; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 10px; pointer-events: none;

@@ -9,11 +9,12 @@ import { CommandError, type Output } from '@logica/api';
 import { Button } from '@logica/ui';
 import { bridge, client } from '../bridge.ts';
 import { at, tick, tickStep, time } from '../format.ts';
-import { inspect, useEventCount, type CaptureInfo, type ViewState } from '../store.ts';
+import { inspect, useEventCount, useStore, type CaptureInfo, type ViewState } from '../store.ts';
 import { analogNeeds, waveformNeeds } from '../relevance.ts';
 import { blocksHeight, fitChannel, layoutBlocks, SIZES, type Block, type Line } from '../blocks.ts';
 import { joinRun, runs } from '../lanes.ts';
 import { formatValue, tickCount, valueLines, valueRange, valueTicks, valueTickStep, valueY } from '../analogplot.ts';
+import { Minimap } from './Minimap.tsx';
 import { clampRange, pan, sampleToX, snap, wheelAction, xToSample, zoomAt } from '../viewmath.ts';
 
 type Wave = Output<'waveform.get'>;
@@ -126,6 +127,8 @@ export function Waveform({
   follow?: boolean;
 }) {
   const changes = useEventCount((e) => waveformNeeds(e, capture.id));
+  // a setting (Settings.tsx); shown until the settings have arrived
+  const minimap = useStore((s) => s.settings?.minimap ?? true);
   const analogChanges = useEventCount((e) => analogNeeds(e, capture.id));
   const [values, setValues] = useState<Map<string, Values>>(new Map());
   const [failed, setFailed] = useState<string | null>(null);
@@ -677,6 +680,7 @@ export function Waveform({
   const decoderOf = (id: string | undefined) => capture.decoders.find((d) => d.id === id);
   return (
     <div className="wave">
+      {minimap && <Minimap capture={capture} view={asked} onView={onView} changes={changes} theme={theme} />}
       <canvas ref={scale} className="wave__scale" style={{ width, height: SCALE }} aria-hidden="true" onClick={onScaleClick} />
       <div ref={scroller} className="wave__rows">
         <div className="wave__sheet" style={{ height }}>
