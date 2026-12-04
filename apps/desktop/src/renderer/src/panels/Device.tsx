@@ -12,6 +12,7 @@ import {
   defaultChoice,
   problems,
   samplesFor,
+  TRIGGER_COUNT_MAX,
   untilStoppedLimit,
   longTime,
   type Caps,
@@ -125,6 +126,22 @@ function Trigger({ caps, plan, seconds, onPlan }: { caps: Caps; plan: Plan; seco
               >
                 Add a condition
               </Button>
+              <div className="step__more">
+                <NumberField
+                  label={`Step ${li + 1}: times`}
+                  note={l.count > 1 ? `It must happen ${l.count} times before ${li === levels.length - 1 ? 'the capture triggers' : 'the next step counts'}.` : 'How often it must happen; once is usual.'}
+                  min={1}
+                  max={TRIGGER_COUNT_MAX}
+                  value={l.count}
+                  onChange={(count) => setLevels(levels.map((x, i) => (i === li ? { ...x, count } : x)))}
+                />
+                <Switch
+                  label={`Step ${li + 1} keeps triggering`}
+                  note="The trigger stays on this step instead of moving on to the next."
+                  value={l.continuous}
+                  onChange={(continuous) => setLevels(levels.map((x, i) => (i === li ? { ...x, continuous } : x)))}
+                />
+              </div>
             </div>
           </li>
         ))}

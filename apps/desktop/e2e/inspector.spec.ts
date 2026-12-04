@@ -122,6 +122,29 @@ test('a marker is set at cursor A, named and removed', async () => {
   await axe(page, 'the inspector with a marker');
   await shot(page, 'inspector-marker');
 
+  // moved to where cursor A is now, then stretched over a selection
+  const move = insp.getByRole('button', { name: 'To cursor A' });
+  // the inspector took room from the waveform: its canvas is narrower than at the start
+  const now = (await canvas.boundingBox())!;
+  await expect(move).toBeDisabled();
+  await page.mouse.click(now.x + now.width * 0.5, now.y + 150);
+  await move.click();
+  await expect(insp.getByText('At 500')).toBeVisible();
+  await expect(insp.getByRole('button', { name: 'Over the selection' })).toBeDisabled();
+  await page.keyboard.down('Shift');
+  await page.mouse.move(now.x + now.width * 0.2, now.y + 150);
+  await page.mouse.down();
+  await page.mouse.move(now.x + now.width * 0.3, now.y + 150, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await insp.getByRole('button', { name: 'Over the selection' }).click();
+  await expect(insp.getByText(/At 200 ms .*, to 300 ms/)).toBeVisible();
+  await expect(insp.getByText('It marks a stretch now.')).toBeVisible();
+  // back to a single place, at the quarter the rest of the test expects
+  await page.mouse.click(now.x + now.width * 0.25, now.y + 150);
+  await move.click();
+  await expect(insp.getByText(/^At 250 ms \(sample [\d,]+\)\. Set by you\.$/)).toBeVisible();
+
   // its flag on the time scale opens it again
   await insp.getByRole('button', { name: 'All markers' }).click();
   await expect(insp.locator('.rows__item')).toContainText(['reset']);

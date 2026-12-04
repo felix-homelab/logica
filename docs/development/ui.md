@@ -94,8 +94,8 @@ command exists for agents and the command line too (ADR 0001).
 - The decoded table of a decoder, where a row's time brings its frame into view.
 - The activity panel: who did what, undo and redo, and "Stop agent actions".
 - The analyser panel: the device and its state, mode, sample rate, duration (or until stopped,
-  for a Stream), threshold and channels; a hardware trigger as steps of conditions with its
-  position in a Buffer capture; the PWM outputs, each switched on only after a confirmation.
+  for a Stream), threshold and channels; a hardware trigger as steps of conditions, each with how
+  often it must happen and whether it keeps triggering, and its position in a Buffer capture; the PWM outputs, each switched on only after a confirmation.
   It shows only what the device has, says what stands in the way before the start, remembers
   the settings per kind of device, and offers to take over a device an agent holds.
 - The inspector, to the right of the waveform, for what is selected. A decoder (its group's name
@@ -105,7 +105,7 @@ command exists for agents and the command line too (ADR 0001).
   channel (its tag opens it): name, colour and whether it is shown; "Channels" lists them all,
   hidden ones too. "Markers" lists the markers and sets one over the selection, at cursor A or
   in the middle of the view; a marker (its flag on the time scale opens it) has a label and a
-  note and can be removed. Every change is a command with an entry in the activity panel.
+  note, can be moved to cursor A or stretched over the selection, and can be removed. Every change is a command with an entry in the activity panel.
 - Search (Ctrl+F), in the inspector: decoded content of a decoder (text, only frames with a
   problem), edges of a channel, pulses of a level longer or shorter than a time written with
   its unit ("80 ns"), or where a virtual analog channel crosses a level or stays above, below
@@ -131,8 +131,7 @@ command exists for agents and the command line too (ADR 0001).
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
 
 Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
-devices into one capture, a trigger step's count and "keeps triggering", moving a marker and
-changing its range, grouping channels by hand, dragging a virtual analog row's height, the list of single edges, resizable panels and
+devices into one capture, dragging a marker in the waveform, grouping channels by hand, dragging a virtual analog row's height, the list of single edges, resizable panels and
 a minimap. The decoded table lists the first 500 frames.
 
 ## Pending

@@ -210,6 +210,8 @@ button.wave__tag { cursor: pointer; pointer-events: auto; }
 .step__body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); flex: 1; min-width: 0; }
 .step__row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px; gap: var(--space-1); align-items: center; width: 100%; }
 .step__row > .note { grid-column: 1 / -1; }
+.step__more { display: flex; flex-direction: column; gap: var(--space-2); width: 100%; padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.step__more .lg-input { width: 72px; }
 .output { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-2); }
 .output > .lg-field { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: var(--space-2); }
 .problems { display: flex; flex-direction: column; gap: var(--space-1); color: var(--warn); font-size: var(--size-1); line-height: 1.4; user-select: text; }

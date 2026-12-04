@@ -181,7 +181,10 @@ test('a trigger level needs conditions and a count', () => {
   const base = { channels: [0, 1], rateHz: 10e6, mode: 'stream', thresholdVolts: null, title: 'Live: x' };
   const t = (levels, positionPercent) => problems(dla, { ...base, rateHz: 1e6, trigger: { levels, positionPercent } }, seconds(0.5), rate);
   assert.deepEqual(t([{ conditions: [], count: 1, continuous: false }]), ['Each trigger level needs at least one condition.']);
-  assert.deepEqual(t([{ conditions: [{ channel: 0, kind: 'low' }], count: 0, continuous: false }]), ['A trigger level count must be at least 1.']);
+  const times = (count) => t([{ conditions: [{ channel: 0, kind: 'low' }], count, continuous: false }]);
+  // the count is one byte in the device: 1 to 255, whole
+  for (const count of [0, 256, 2.5]) assert.deepEqual(times(count), ['A trigger step happens a whole number of times, from 1 to 255.'], String(count));
+  for (const count of [1, 255]) assert.deepEqual(times(count), [], String(count));
   assert.deepEqual(t([{ conditions: [{ channel: 0, kind: 'low' }], count: 1, continuous: false }]), []);
   assert.deepEqual(t([]), ['Add at least one trigger level.']);
   const one = [{ conditions: [{ channel: 0, kind: 'low' }], count: 1, continuous: false }];

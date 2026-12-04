@@ -59,6 +59,9 @@ export interface Length {
   seconds: number;
 }
 
+/** How many times a trigger step can be asked to happen before the next one: the count is one byte. */
+export const TRIGGER_COUNT_MAX = 255;
+
 /** The longest capture "until I stop it" asks for where the device sets no limit: a day. */
 export const UNTIL_STOPPED_SECONDS = 86_400;
 
@@ -157,7 +160,9 @@ export function problems(c: Caps, choice: Choice, length: Length, rate: (sps: nu
     else if (t.levels.length > most) out.push(`This device's trigger has at most ${most} levels; this one has ${t.levels.length}.`);
     if (t.levels.length === 0) out.push('Add at least one trigger level.');
     if (t.levels.some((l) => l.conditions.length === 0)) out.push('Each trigger level needs at least one condition.');
-    if (t.levels.some((l) => !(l.count >= 1))) out.push('A trigger level count must be at least 1.');
+    if (t.levels.some((l) => !(Number.isInteger(l.count) && l.count >= 1 && l.count <= TRIGGER_COUNT_MAX))) {
+      out.push(`A trigger step happens a whole number of times, from 1 to ${TRIGGER_COUNT_MAX}.`);
+    }
     if (t.positionPercent !== undefined && !(t.positionPercent > 0 && t.positionPercent < 100)) {
       out.push('The trigger position must be above 0 % and below 100 %.');
     }

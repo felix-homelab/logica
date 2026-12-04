@@ -305,8 +305,11 @@ function ChannelsView({ capture }: { capture: CaptureInfo }) {
   );
 }
 
-function MarkerView({ capture, marker: m }: { capture: CaptureInfo; marker: CaptureInfo['markers'][number] }) {
+function MarkerView({ capture, marker: m, view }: { capture: CaptureInfo; marker: CaptureInfo['markers'][number]; view: ViewState }) {
   const ref = { capture: capture.id, marker: m.id };
+  const range = m.end !== null && m.end !== undefined;
+  const a = view.cursorA;
+  const selection = view.selection && view.selection[1] > view.selection[0] ? view.selection : null;
   const agent = m.by.startsWith('agent:');
   return (
     <section className="form">
@@ -322,6 +325,22 @@ function MarkerView({ capture, marker: m }: { capture: CaptureInfo; marker: Capt
         onCommit={(note) => void run('marker.update', note ? { ...ref, note } : { ...ref, clearNote: true })}
       />
       <Button onPress={() => jumpTo(capture, m.at, m.end ?? m.at)}>Show it</Button>
+      <div className="form__head">
+        <h3>Move it</h3>
+      </div>
+      <Button isDisabled={a === null || (a === m.at && !range)} onPress={() => a !== null && void run('marker.update', { ...ref, at: a, clearEnd: true })}>
+        To cursor A
+      </Button>
+      <Button isDisabled={!selection} onPress={() => selection && void run('marker.update', { ...ref, at: selection[0], end: selection[1] })}>
+        Over the selection
+      </Button>
+      <p className="note">
+        {a === null && !selection
+          ? 'Click the waveform to set cursor A, or hold Shift and drag to select a stretch; then the marker can go there.'
+          : range
+            ? 'It marks a stretch now. "To cursor A" makes it a single place again.'
+            : 'Over a selection it marks the whole stretch.'}
+      </p>
       <Button
         icon="x"
         onPress={() => {
@@ -397,7 +416,7 @@ function content(capture: CaptureInfo, what: Inspected, view: ViewState): { titl
     }
     case 'marker': {
       const m = capture.markers.find((x) => x.id === what.id);
-      return m ? { title: `Marker ${m.label}`, body: <MarkerView key={m.id} capture={capture} marker={m} /> } : null;
+      return m ? { title: `Marker ${m.label}`, body: <MarkerView key={m.id} capture={capture} marker={m} view={view} /> } : null;
     }
   }
 }
