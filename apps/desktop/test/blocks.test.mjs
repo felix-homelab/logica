@@ -21,8 +21,8 @@ test('channels without a decoder are separate blocks with a gap between them', (
 test("a decoder's channels form one group with its data under the channel it is on", () => {
   const blocks = layoutBlocks(channels, [i2c, uart]);
   assert.deepEqual(shape(blocks), [
-    'group I2C: channel 0 · SCL | channel 1 · SDA | band SDA',
-    'group UART: channel 2 · TX | band TX | channel 3 · RX | band RX',
+    'group I2C: channel CH0: SCL | channel CH1: SDA | band SDA',
+    'group UART: channel CH2: TX | band TX | channel CH3: RX | band RX',
     'solo: channel CH4',
   ]);
   const [g] = blocks;
@@ -54,14 +54,14 @@ test('a hidden channel takes no room; what a decoder read stays when its channel
   assert.deepEqual(shape(layoutBlocks(hidden, [i2c])), ['group I2C: band I2C', 'solo: channel CH2', 'solo: channel CH3', 'solo: channel CH4']);
   const one = channels.map((c) => (c.index === 1 ? { ...c, hidden: true } : c));
   // the data channel is hidden: the decoded band stays, at the end of the group
-  assert.deepEqual(shape(layoutBlocks(one, [i2c]))[0], 'group I2C: channel 0 · SCL | band I2C');
+  assert.deepEqual(shape(layoutBlocks(one, [i2c]))[0], 'group I2C: channel CH0: SCL | band I2C');
 });
 
 test('a second decoder on the same wires joins the group and names its band', () => {
   const eeprom = { id: 'ee-1', config: { name: 'EEPROM', roles: { scl: 0, sda: 1 } }, lanes: [1], channels: [0, 1] };
   const [g] = layoutBlocks(channels, [i2c, eeprom]);
   assert.equal(g.title, 'I2C + EEPROM');
-  assert.deepEqual(g.lines.map((l) => l.label), ['0 · SCL', '1 · SDA', 'SDA', 'EEPROM']);
+  assert.deepEqual(g.lines.map((l) => l.label), ['CH0: SCL', 'CH1: SDA', 'SDA', 'EEPROM']);
 });
 
 test('virtual analog channels come last, with their own height when they have one', () => {
@@ -73,8 +73,8 @@ test('virtual analog channels come last, with their own height when they have on
 
 test('a tag shows the number with the name or role; the palette repeats after eight', () => {
   assert.equal(tagOf(ch(3), null), 'CH3');
-  assert.equal(tagOf(ch(3), 'MOSI'), '3 · MOSI');
-  assert.equal(tagOf(ch(3, { name: 'reset' }), 'MOSI'), '3 · reset');
+  assert.equal(tagOf(ch(3), 'MOSI'), 'CH3: MOSI');
+  assert.equal(tagOf(ch(3, { name: 'reset' }), 'MOSI'), 'CH3: reset');
   const many = [0, 8, 9].map((i) => ch(i));
   assert.deepEqual(layoutBlocks(many, []).map((b) => b.colourIndex), [0, 0, 1]);
   assert.equal(rolesNote({ id: 's', config: { name: 'SPI', roles: { mosi: 6, clk: 3, cs: null } }, lanes: [], channels: [3, 6] }), 'CLK on 3, MOSI on 6');
@@ -93,7 +93,7 @@ test('SPI: the data sits under MOSI and MISO, each band knows its channel and ha
   const spi = { id: 'spi-1', config: { name: 'SPI', roles: { clk: 3, miso: 4, cs: 5, mosi: 6 } }, lanes: [4, 6], channels: [3, 5, 6, 4] };
   const wires = [0, 3, 4, 5, 6].map((i) => ch(i, i === 4 ? { colour: '#ff0000' } : {}));
   const blocks = layoutBlocks(wires, [spi]);
-  assert.deepEqual(shape(blocks), ['group SPI: channel 3 · CLK | channel 5 · CS | channel 6 · MOSI | band MOSI | channel 4 · MISO | band MISO', 'solo: channel CH0']);
+  assert.deepEqual(shape(blocks), ['group SPI: channel CH3: CLK | channel CH5: CS | channel CH6: MOSI | band MOSI | channel CH4: MISO | band MISO', 'solo: channel CH0']);
   const miso = blocks[0].lines.at(-1);
   assert.equal(miso.lane, 4);
   assert.equal(miso.colour, '#ff0000');
@@ -106,13 +106,13 @@ test('a decoder on no channel of the capture comes after the channels; a hidden 
   assert.deepEqual(shape(layoutBlocks(channels.slice(0, 1), [gone])), ['solo: channel CH0', 'solo: band Elsewhere']);
   const named = channels.map((c) => (c.index === 0 ? { ...c, name: 'clock' } : c.index === 1 ? { ...c, hidden: true } : c));
   const [g] = layoutBlocks(named, [i2c]);
-  assert.deepEqual(g.lines.map((l) => l.label), ['0 · clock', 'I2C']);
+  assert.deepEqual(g.lines.map((l) => l.label), ['CH0: clock', 'I2C']);
   assert.equal(g.lines[1].lane, null);
 });
 
 test('a decoder without data channels (PWM) has one band, at the end of its group', () => {
   const pwm = { id: 'p', config: { name: 'PWM', roles: { signal: 0 } }, lanes: [] };
-  assert.deepEqual(shape(layoutBlocks(channels.slice(0, 1), [pwm])), ['group PWM: channel 0 · SIGNAL | band PWM']);
+  assert.deepEqual(shape(layoutBlocks(channels.slice(0, 1), [pwm])), ['group PWM: channel CH0: SIGNAL | band PWM']);
 });
 
 test('a virtual analog row keeps a height within the limits, by pointer or by key', async () => {
@@ -141,6 +141,6 @@ test('channels grouped by hand sit together under the name, where the first of t
 test('a channel a decoder reads stays with the decoder, whatever group it was given', () => {
   const grouped = [ch(0, { group: 'Mine' }), ch(1), ch(2, { group: 'Mine' }), ch(3), ch(4)];
   const blocks = layoutBlocks(grouped, [i2c]);
-  assert.deepEqual(shape(blocks).slice(0, 2), ['group I2C: channel 0 · SCL | channel 1 · SDA | band SDA', 'group Mine: channel CH2']);
+  assert.deepEqual(shape(blocks).slice(0, 2), ['group I2C: channel CH0: SCL | channel CH1: SDA | band SDA', 'group Mine: channel CH2']);
   assert.equal(blocks[1].note, '1 channel');
 });

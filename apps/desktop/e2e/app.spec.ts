@@ -39,15 +39,15 @@ test('a capture opens in a tab; found protocols become groups with their data, a
   await expect(page.getByRole('button', { name: '3_I2C_bus.demo', exact: false }).first()).toBeVisible();
   const description = page.locator('#wave-description');
   // the file names its channels; the tags show them with their numbers
-  await expect(description).toContainText('Channels 1 · SCL, 2 · SDA');
-  await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA']);
+  await expect(description).toContainText('Channels CH1: SCL, CH2: SDA');
+  await expect(page.locator('.wave__tag')).toHaveText(['CH1: SCL', 'CH2: SDA']);
   await expect(page.locator('.wave__group')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Find protocols' }).click();
   // the decoder's channels are one group under its name
   await expect(page.locator('.wave__group')).toContainText('I2C');
   await expect(page.locator('.wave__group')).toContainText('SCL on 1, SDA on 2');
-  await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA']);
+  await expect(page.locator('.wave__tag')).toHaveText(['CH1: SCL', 'CH2: SDA']);
   await expect(description).toContainText('Decoders I2C (80 frames)');
   await expect(page.getByText('Not saved')).toBeVisible();
 
@@ -76,7 +76,7 @@ test('a capture opens in a tab; found protocols become groups with their data, a
   await expect(page.locator('.feed__item')).toContainText(['added an I2C decoder on CH1 and CH2', 'opened 3_I2C_bus.demo']);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(page.locator('.wave__group')).toHaveCount(0);
-  await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA']);
+  await expect(page.locator('.wave__tag')).toHaveText(['CH1: SCL', 'CH2: SDA']);
   await axe(page, 'the activity panel');
   await app.close();
 });

@@ -71,13 +71,13 @@ test('a decoder is added by hand, renamed, shown as hex and removed', async () =
 
 test('a channel is renamed, coloured, hidden and shown again', async () => {
   const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
-  await page.getByRole('button', { name: '1 · SCL: name and colour' }).click();
+  await page.getByRole('button', { name: 'CH1: SCL: name and colour' }).click();
   const insp = page.getByRole('complementary', { name: 'Inspector' });
   const name = insp.getByRole('textbox', { name: 'Name' });
   await expect(name).toHaveValue('SCL');
   await name.fill('CLOCK');
   await name.press('Enter');
-  await expect(page.locator('.wave__tag')).toHaveText(['1 · CLOCK', '2 · SDA']);
+  await expect(page.locator('.wave__tag')).toHaveText(['CH1: CLOCK', 'CH2: SDA']);
 
   await insp.getByRole('button', { name: 'Colour #26ad34' }).click();
   await expect(insp.getByRole('button', { name: 'Colour #26ad34' })).toHaveAttribute('aria-pressed', 'true');
@@ -103,12 +103,12 @@ test('a channel is renamed, coloured, hidden and shown again', async () => {
 
   // hidden, it takes no room; the list of channels still has it
   await insp.getByText('Show in the waveform').click();
-  await expect(page.locator('.wave__tag')).toHaveText(['2 · SDA']);
+  await expect(page.locator('.wave__tag')).toHaveText(['CH2: SDA']);
   await insp.getByRole('button', { name: 'All channels' }).click();
   await expect(insp.getByText('1 of 2 channels are hidden.')).toBeVisible();
   await axe(page, 'the list of channels');
   await insp.getByRole('button', { name: /^Show .*CLOCK/ }).click();
-  await expect(page.locator('.wave__tag')).toHaveText(['1 · CLOCK', '2 · SDA']);
+  await expect(page.locator('.wave__tag')).toHaveText(['CH1: CLOCK', 'CH2: SDA']);
   await expect(insp.getByText('All 2 channels are shown.')).toBeVisible();
   await app.close();
 });
@@ -242,19 +242,19 @@ test('channels are grouped by hand under a name, and taken out again', async () 
   const insp = page.getByRole('complementary', { name: 'Inspector' });
   const group = insp.getByRole('textbox', { name: 'Group' });
   const header = page.locator('.wave__group');
-  await page.getByRole('button', { name: '1 · SCL: name and colour' }).click();
+  await page.getByRole('button', { name: 'CH1: SCL: name and colour' }).click();
   await group.fill('Bus');
   await group.press('Enter');
   await expect(header).toHaveCount(1);
   await expect(header).toContainText('Bus');
   await expect(header).toContainText('1 channel');
 
-  await page.getByRole('button', { name: '2 · SDA: name and colour' }).click();
+  await page.getByRole('button', { name: 'CH2: SDA: name and colour' }).click();
   await expect(group).toHaveValue('');
   await group.fill('Bus');
   await group.press('Enter');
   await expect(header).toContainText('2 channels');
-  await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA']);
+  await expect(page.locator('.wave__tag')).toHaveText(['CH1: SCL', 'CH2: SDA']);
   for (const theme of ['dark', 'light'] as const) {
     await setTheme(page, theme);
     await axe(page, `channels grouped by hand (${theme})`);
@@ -272,7 +272,7 @@ test('channels are grouped by hand under a name, and taken out again', async () 
   await group.fill('');
   await group.press('Enter');
   await expect(header).toContainText('1 channel');
-  await page.getByRole('button', { name: '1 · SCL: name and colour' }).click();
+  await page.getByRole('button', { name: 'CH1: SCL: name and colour' }).click();
   await expect(group).toHaveValue('Bus');
   await group.fill('');
   await group.press('Enter');

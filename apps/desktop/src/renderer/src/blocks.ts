@@ -57,7 +57,7 @@ export interface Line {
   key: string;
   y: number;
   h: number;
-  /** The tag on a channel ("1 · SDA"), or what a band holds ("TX", "I2C"). */
+  /** The tag on a channel ("CH1: SDA"), or what a band holds ("TX", "I2C"). */
   label: string;
   /** Which palette colour, and the colour the capture gives the channel, if any. */
   colourIndex: number;
@@ -87,10 +87,13 @@ export interface Block {
 
 const isDefaultName = (c: LaneChannel) => !c.name || c.name === `CH${c.index}` || c.name === `channel ${c.index}`;
 
-/** The tag on a channel's trace: its number and its name, or the role a decoder gives it. */
+/**
+ * The tag on a channel's trace: always the channel as the analyser numbers it ("CH0"), then its
+ * name or the role a decoder gives it ("CH0: RESET"), so a name never hides which input it is.
+ */
 export function tagOf(c: LaneChannel, role: string | null): string {
-  if (!isDefaultName(c)) return `${c.index} · ${c.name}`;
-  return role ? `${c.index} · ${role}` : `CH${c.index}`;
+  const what = isDefaultName(c) ? role : c.name;
+  return what ? `CH${c.index}: ${what}` : `CH${c.index}`;
 }
 
 /** "SCL on 0, SDA on 1", in the protocol's role order. */

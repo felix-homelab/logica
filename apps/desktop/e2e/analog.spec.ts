@@ -57,7 +57,7 @@ test('a virtual analog channel is added, drawn, changed and removed', async () =
   await add.click();
 
   // it is a row of its own, and the inspector shows the new channel
-  await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA', 'Clock duty']);
+  await expect(page.locator('.wave__tag')).toHaveText(['CH1: SCL', 'CH2: SDA', 'Clock duty']);
   await expect(page.locator('#wave-description')).toContainText('Virtual analog channels Clock duty');
   await expect(insp.getByRole('heading', { name: 'Clock duty' })).toBeVisible();
   await expect(insp.getByRole('button', { name: 'Apply' })).toBeEnabled();
@@ -69,7 +69,7 @@ test('a virtual analog channel is added, drawn, changed and removed', async () =
   await expect(insp.getByRole('textbox', { name: 'Highest value' })).toHaveValue('100');
   await insp.getByRole('textbox', { name: 'Name' }).fill('SCL duty');
   await insp.getByRole('button', { name: 'Apply' }).click();
-  await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA', 'SCL duty']);
+  await expect(page.locator('.wave__tag')).toHaveText(['CH1: SCL', 'CH2: SDA', 'SCL duty']);
   await expect(insp.getByRole('heading', { name: 'SCL duty' })).toBeVisible();
 
   // its row is made taller at its lower edge, with the pointer or the keys; undo takes it back
@@ -122,12 +122,12 @@ test('a virtual analog channel is added, drawn, changed and removed', async () =
 
   // the list of channels has it, and it can be exported now
   await insp.getByRole('button', { name: 'Remove this channel' }).click();
-  await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA']);
+  await expect(page.locator('.wave__tag')).toHaveText(['CH1: SCL', 'CH2: SDA']);
   await expect(insp.getByRole('heading', { name: 'Channels', exact: true })).toBeVisible();
 
   // undo brings it back, with its settings
   await page.keyboard.press('Control+z');
-  await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA', 'SCL duty']);
+  await expect(page.locator('.wave__tag')).toHaveText(['CH1: SCL', 'CH2: SDA', 'SCL duty']);
   await expect(insp.locator('.rows__item').filter({ hasText: 'SCL duty' })).toBeVisible();
   await expect(insp.getByRole('button', { name: 'Export the values as CSV' })).toBeVisible();
   await app.close();
