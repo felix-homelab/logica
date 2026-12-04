@@ -120,6 +120,8 @@ button { font: inherit; color: inherit; }
 .rows__main[aria-current="true"] { color: var(--accent-ink, var(--accent)); font-weight: 600; }
 .hits__head { display: flex; align-items: center; gap: 2px; min-height: 36px; padding: 0 var(--space-2) 0 var(--space-3); border-bottom: 1px solid var(--line); color: var(--text-2); font-size: var(--size-1); }
 .hits__what { overflow: hidden; text-overflow: ellipsis; }
+.hits__gap { margin-left: auto; color: var(--text-3); font: var(--size-0) var(--font-mono); white-space: nowrap; }
+.hits__gap + .rows__time { margin-left: var(--space-3); }
 .facts { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 6px var(--space-2); margin: 0; font-size: var(--size-1); }
 .facts dt { color: var(--text-2); }
 .facts__group { display: contents; }

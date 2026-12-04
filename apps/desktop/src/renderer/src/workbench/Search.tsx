@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import type { Output } from '@logica/api';
 import { Button, IconButton, Select, Switch, TextField } from '@logica/ui';
-import { int, tick } from '../format.ts';
+import { int, tick, time } from '../format.ts';
 import { jumpTo, run, type CaptureInfo } from '../store.ts';
 import { buildQuery, stepHit, type SearchForm } from '../searchquery.ts';
 
@@ -193,6 +193,12 @@ export function Search({ capture }: { capture: CaptureInfo }) {
               <li key={`${h.start}:${i}`} className="rows__item">
                 <button className="rows__main" aria-current={i === current ? 'true' : undefined} onClick={() => go(i)}>
                   <span className="hits__what">{h.what}</span>
+                  {/* how long after the hit before: the spacing of edges or frames is read off the list */}
+                  {i > 0 && (
+                    <span className="hits__gap" title="Time since the hit before">
+                      +{time(h.seconds - hits[i - 1]!.seconds)}
+                    </span>
+                  )}
                   <span className="rows__time">{tick(h.seconds, step)}</span>
                 </button>
               </li>

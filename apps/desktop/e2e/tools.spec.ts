@@ -34,6 +34,9 @@ test('search finds edges, refuses a time without a unit, and walks through decod
   const status = insp.getByRole('status');
   await expect(status).toContainText(/found\.|The first 500 of more/);
   await expect(insp.locator('.hits .rows__item').first()).toContainText('rising edge on CH1');
+  // every hit after the first says how long after the one before it comes
+  await expect(insp.locator('.hits .rows__item').first().locator('.hits__gap')).toHaveCount(0);
+  await expect(insp.locator('.hits .rows__item').nth(1).locator('.hits__gap')).toHaveText(/^\+[\d.]+ (s|ms|µs|ns)$/);
   // the first hit is brought into view
   await expect(page.locator('#wave-description')).not.toContainText('0 s to 1 s');
 

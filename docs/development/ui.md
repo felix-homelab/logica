@@ -111,7 +111,8 @@ command exists for agents and the command line too (ADR 0001).
 - Search (Ctrl+F), in the inspector: decoded content of a decoder (text, only frames with a
   problem), edges of a channel, pulses of a level longer or shorter than a time written with
   its unit ("80 ns"), or where a virtual analog channel crosses a level or stays above, below
-  or between values. The hits are a list that leads to each place, with Previous and Next; at
+  or between values. The hits are a list that leads to each place, each with the time since the hit before (the
+  spacing of single edges is read off it), with Previous and Next; at
   most 500 are listed, and it says when there are more.
 - Measurements (Ctrl+M), in the inspector: a channel's frequency, period, duty cycle, edges,
   narrowest pulse and glitches over the selection, or over the view when nothing is selected,
@@ -144,7 +145,7 @@ command exists for agents and the command line too (ADR 0001).
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
 
 Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
-devices into one capture, grouping channels by hand and the list of single edges. The decoded table lists the first 500 frames.
+devices into one capture, and grouping channels by hand. The decoded table lists the first 500 frames.
 
 ## Pending
 
