@@ -140,6 +140,8 @@ button { font: inherit; color: inherit; }
 .facts__group { display: contents; }
 .facts__group dd { display: flex; flex-direction: column; gap: 2px; }
 .facts dd { margin: 0; color: var(--text); font-family: var(--font-mono); }
+.facts dd { overflow-wrap: anywhere; user-select: text; }
+.facts__note { color: var(--text-2); font-family: var(--font-ui); line-height: 1.4; }
 /* what detection found: a row per find with its channels, how sure it is and the button to add it */
 .finds { margin: 0; padding: 0; list-style: none; }
 .find { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); font-size: var(--size-1); }

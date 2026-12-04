@@ -1,0 +1,77 @@
+// "About this analyser": what a device reports about itself, as rows.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { abilityFacts, aboutText, identityFacts, isPlaceholderSerial } from '../src/renderer/src/deviceabout.ts';
+
+const rate = (sps) => `${sps / 1e6} MS/s`;
+const dla = { id: 'usb/2-1.4', driver: 'fnirsi-dla', model: 'FNIRSI DLA-32 Plus', serial: '0123456789', firmware: '1.3.32', port: '2-1.4', linkSpeed: 'SuperSpeed', channels: 32 };
+const dlaCaps = {
+  channels: Array.from({ length: 32 }, (_, i) => i),
+  channelNames: [],
+  ratesHz: [1e6, 250e6, 1e9],
+  limits: [
+    { maxChannels: 1, maxRateHz: 1e9, modes: ['buffer'], maxSamples: 2 ** 32 },
+    { maxChannels: 32, maxRateHz: 250e6, modes: ['buffer'], maxSamples: 2 ** 27 },
+    { maxChannels: 32, maxRateHz: 50e6, modes: ['stream'], maxSamples: null },
+  ],
+  maxSamples: 2 ** 40,
+  modes: ['buffer', 'stream'],
+  threshold: [-5, 5, 0.1],
+  triggerLevels: 16,
+  outputs: 4,
+};
+const value = (facts, label) => facts.find((f) => f.label === label)?.value;
+const note = (facts, label) => facts.find((f) => f.label === label)?.note;
+
+test('the identity says firmware, serial, connection and port, and what a placeholder serial means', () => {
+  const facts = identityFacts(dla);
+  assert.equal(value(facts, 'Firmware'), '1.3.32');
+  assert.equal(value(facts, 'Connection'), 'SuperSpeed');
+  assert.equal(value(facts, 'USB port'), '2-1.4');
+  assert.equal(value(facts, 'Driver'), 'FNIRSI DLA (USB)');
+  assert.match(note(facts, 'Serial number'), /placeholder/);
+  assert.equal(isPlaceholderSerial('0123456789'), true);
+  assert.equal(isPlaceholderSerial('0000'), true);
+  assert.equal(isPlaceholderSerial('A1B2C3'), false);
+  assert.equal(isPlaceholderSerial('4711'), false);
+});
+
+test('what a device does not report is said, not left out or guessed', () => {
+  const facts = identityFacts({ id: 'x', driver: 'other', model: 'Thing', channels: 8 });
+  assert.equal(value(facts, 'Firmware'), 'Not reported');
+  assert.equal(value(facts, 'Serial number'), 'Not reported');
+  assert.equal(value(facts, 'Connection'), undefined);
+  assert.equal(value(facts, 'USB port'), undefined);
+  assert.equal(value(facts, 'Driver'), 'other');
+});
+
+test('the abilities give the ranges the driver reported', () => {
+  const facts = abilityFacts(dla, dlaCaps, rate);
+  assert.equal(value(facts, 'Channels'), '32');
+  assert.equal(value(facts, 'Sample rate'), '1 MS/s to 1000 MS/s');
+  assert.match(note(facts, 'Sample rate'), /depends/);
+  assert.equal(value(facts, 'Modes'), 'Buffer, Stream');
+  assert.equal(value(facts, 'Memory'), '134,217,728 to 4,294,967,296 samples per channel');
+  assert.match(note(facts, 'Memory'), /share/);
+  assert.equal(value(facts, 'Longest stream'), '1,099,511,627,776 samples per channel');
+  assert.equal(value(facts, 'Threshold'), '−5 V to +5 V');
+  assert.equal(value(facts, 'Trigger'), 'Hardware, up to 16 levels');
+  assert.equal(value(facts, 'Outputs'), '4 PWM outputs');
+});
+
+test('a simple analyser says what it lacks', () => {
+  const caps = { channels: [0, 1], channelNames: [], ratesHz: [1e6], limits: [], modes: ['stream'] };
+  const facts = abilityFacts({ ...dla, channels: 2 }, caps, rate);
+  assert.equal(value(facts, 'Sample rate'), '1 MS/s');
+  assert.equal(value(facts, 'Threshold'), 'Fixed');
+  assert.equal(value(facts, 'Trigger'), 'None');
+  assert.equal(value(facts, 'Outputs'), 'None');
+  assert.equal(value(facts, 'Memory'), undefined);
+  assert.equal(value(facts, 'Longest capture'), undefined);
+});
+
+test('the text to copy has one line per row', () => {
+  const text = aboutText(dla, dlaCaps, rate);
+  assert.match(text, /^Model: FNIRSI DLA-32 Plus\nFirmware: 1\.3\.32\n/);
+  assert.match(text, /\nOutputs: 4 PWM outputs$/);
+});

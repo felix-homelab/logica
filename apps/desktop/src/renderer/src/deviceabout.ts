@@ -1,0 +1,115 @@
+// What an analyser says about itself and what it can do, as the rows of "About this analyser"
+// (docs/development/ui.md). Everything comes from what the driver reported; a value a device
+// does not report is said so, never guessed. No window code here, so it is tested on its own.
+import type { Caps } from './captureplan.ts';
+
+export interface AboutInfo {
+  id: string;
+  driver: string;
+  model: string;
+  serial?: string | null;
+  firmware?: string | null;
+  port?: string | null;
+  linkSpeed?: string | null;
+  channels: number;
+}
+
+export interface AboutCaps extends Caps {
+  outputs?: number;
+}
+
+export interface Fact {
+  label: string;
+  value: string;
+  /** Why the value is what it is, or what it means. */
+  note?: string;
+}
+
+const DRIVERS: Record<string, string> = {
+  'fnirsi-dla': 'FNIRSI DLA (USB)',
+  vla: 'Virtual analyser (network)',
+  synthetic: 'Synthetic (built in, for tests)',
+};
+
+const count = (n: number): string => n.toLocaleString('en-US');
+const plural = (n: number, one: string): string => `${count(n)} ${one}${n === 1 ? '' : 's'}`;
+const volts = (v: number): string => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} V`;
+
+/** A serial of one repeated or counting digit run is a placeholder the maker never set. */
+export function isPlaceholderSerial(serial: string): boolean {
+  return /^(\d)\1+$/.test(serial) || '0123456789'.startsWith(serial) || '1234567890'.startsWith(serial);
+}
+
+/** The most samples per channel in `mode`, from the fewest channels to all of them. */
+function memory(c: AboutCaps, mode: 'buffer' | 'stream'): Fact | null {
+  const shared = c.limits.filter((l) => l.maxSamples != null && (!l.modes?.length || l.modes.includes(mode)));
+  const cap = (n: number) => (c.maxSamples != null ? Math.min(n, c.maxSamples) : n);
+  if (shared.length) {
+    const most = cap(shared[0]!.maxSamples!);
+    const least = cap(shared.at(-1)!.maxSamples!);
+    return most === least
+      ? { label: 'Memory', value: `${count(most)} samples per channel` }
+      : {
+          label: 'Memory',
+          value: `${count(least)} to ${count(most)} samples per channel`,
+          note: `The channels share it: the most with ${plural(shared[0]!.maxChannels, 'channel')}, the least with ${shared.at(-1)!.maxChannels}.`,
+        };
+  }
+  return c.maxSamples != null ? { label: 'Longest capture', value: `${count(c.maxSamples)} samples per channel` } : null;
+}
+
+/** Who the analyser is: what identifies this one device. */
+export function identityFacts(info: AboutInfo): Fact[] {
+  const out: Fact[] = [
+    { label: 'Model', value: info.model },
+    { label: 'Firmware', value: info.firmware ?? 'Not reported', ...(info.firmware ? {} : { note: 'This analyser does not say which firmware it runs.' }) },
+  ];
+  if (info.serial) {
+    out.push({
+      label: 'Serial number',
+      value: info.serial,
+      ...(isPlaceholderSerial(info.serial) ? { note: 'A placeholder the maker left in: it does not tell two of these analysers apart. Logica uses the USB port for that.' } : {}),
+    });
+  } else {
+    out.push({ label: 'Serial number', value: 'Not reported' });
+  }
+  if (info.linkSpeed) out.push({ label: 'Connection', value: info.linkSpeed });
+  if (info.port) out.push({ label: 'USB port', value: info.port, note: 'The bus and the hub ports it is plugged into.' });
+  out.push({ label: 'Driver', value: DRIVERS[info.driver] ?? info.driver });
+  out.push({ label: 'Id', value: info.id, note: 'What agents and the command line call this analyser.' });
+  return out;
+}
+
+/** What the analyser can do, as its driver reported it. */
+export function abilityFacts(info: AboutInfo, c: AboutCaps, rate: (sps: number) => string): Fact[] {
+  const out: Fact[] = [{ label: 'Channels', value: count(c.channels.length || info.channels) }];
+  if (c.ratesHz.length) {
+    const lo = Math.min(...c.ratesHz);
+    const hi = Math.max(...c.ratesHz);
+    const slower = c.limits.filter((l) => l.maxRateHz < hi);
+    out.push({
+      label: 'Sample rate',
+      value: lo === hi ? rate(lo) : `${rate(lo)} to ${rate(hi)}`,
+      ...(slower.length ? { note: 'The fastest rate depends on the mode and on how many channels are on.' } : {}),
+    });
+  }
+  out.push({ label: 'Modes', value: c.modes.map((m) => (m === 'buffer' ? 'Buffer' : 'Stream')).join(', ') });
+  for (const mode of c.modes) {
+    const m = memory(c, mode);
+    if (m && mode === 'buffer') out.push(m);
+    else if (m && !out.some((f) => f.label === m.label)) out.push(c.modes.length > 1 ? { ...m, label: 'Longest stream' } : m);
+  }
+  out.push(
+    c.threshold
+      ? { label: 'Threshold', value: `${volts(c.threshold[0])} to ${volts(c.threshold[1])}`, note: `In steps of ${c.threshold[2]} V.` }
+      : { label: 'Threshold', value: 'Fixed', note: 'The voltage at which a signal counts as high cannot be changed.' },
+  );
+  out.push({ label: 'Trigger', value: c.triggerLevels ? `Hardware, up to ${plural(c.triggerLevels, 'level')}` : 'None' });
+  out.push({ label: 'Outputs', value: c.outputs ? `${plural(c.outputs, 'PWM output')}` : 'None' });
+  return out;
+}
+
+/** Everything as plain text, to paste into a report. */
+export function aboutText(info: AboutInfo, c: AboutCaps, rate: (sps: number) => string): string {
+  return [...identityFacts(info), ...abilityFacts(info, c, rate)].map((f) => `${f.label}: ${f.value}`).join('\n');
+}

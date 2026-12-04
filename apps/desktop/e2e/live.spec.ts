@@ -64,6 +64,19 @@ test('the analyser panel checks the settings, captures live, follows the newest 
     await expect(panel.getByRole('heading', { name: 'Trigger' })).toHaveCount(0);
     await expect(panel.getByRole('heading', { name: 'Outputs' })).toHaveCount(0);
 
+    // what the analyser says about itself, and what it can do when asked
+    const about = panel.getByRole('region', { name: 'About this analyser' });
+    const facts = about.locator('dl[aria-label="This analyser"]');
+    await expect(facts).toContainText('Virtual analyser: Bench');
+    await expect(facts.locator('.facts__group', { hasText: 'Firmware' }).locator('dd')).toHaveText(/\S/);
+    await expect(facts).toContainText('Virtual analyser (network)');
+    await about.locator('summary').click();
+    const can = about.locator('dl[aria-label="What it can do"]');
+    await expect(can.locator('.facts__group', { hasText: 'Channels' }).locator('dd')).toHaveText('22');
+    await expect(can.locator('.facts__group', { hasText: 'Trigger' }).locator('dd')).toHaveText('None');
+    await expect(can.locator('.facts__group', { hasText: 'Outputs' }).locator('dd')).toHaveText('None');
+    await shot(page, 'analyser-about');
+
     // a setting that cannot work is said at once, and the capture cannot start
     const go = panel.getByRole('button', { name: 'Capture', exact: true });
     await panel.getByRole('button', { name: 'CH0 TX' }).click();

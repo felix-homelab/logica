@@ -5,7 +5,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
 import { rate, time } from '../format.ts';
-import { activate, isAgent, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
+import { abilityFacts, aboutText, identityFacts, type Fact } from '../deviceabout.ts';
+import { activate, isAgent, notify, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
 import {
   channelLabel,
   configFor,
@@ -457,6 +458,7 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
           </section>
         )}
         {device.capabilities.outputs > 0 && <Outputs device={device} />}
+        <About device={device} />
       </div>
       <div className="panel__foot">
         {wrong.length > 0 && (
@@ -479,6 +481,47 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
         )}
       </div>
     </>
+  );
+}
+
+function Facts({ facts, label }: { facts: Fact[]; label: string }) {
+  return (
+    <dl className="facts" aria-label={label}>
+      {facts.map((f) => (
+        <div key={f.label} className="facts__group">
+          <dt>{f.label}</dt>
+          <dd>
+            {f.value}
+            {f.note && <span className="facts__note">{f.note}</span>}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Who the analyser is and what it can do, as its driver reported it; nothing here is set. */
+function About({ device }: { device: DeviceEntry }) {
+  const { info, capabilities: caps } = device;
+  const copy = () =>
+    navigator.clipboard.writeText(aboutText(info, caps, rate)).then(
+      () => notify('neutral', 'Copied what this analyser says about itself.'),
+      () => notify('bad', 'Could not copy: the clipboard did not take the text.'),
+    );
+  return (
+    <section className="form" aria-labelledby="dev-about">
+      <div className="form__head">
+        <h3 id="dev-about">About this analyser</h3>
+        <Button size="sm" variant="quiet" label="Copy what this analyser says about itself" onPress={() => void copy()}>
+          Copy
+        </Button>
+      </div>
+      <Facts facts={identityFacts(info)} label="This analyser" />
+      <details className="find__more">
+        <summary>What it can do</summary>
+        <Facts facts={abilityFacts(info, caps, rate)} label="What it can do" />
+      </details>
+    </section>
   );
 }
 

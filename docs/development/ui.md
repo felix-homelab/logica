@@ -170,6 +170,11 @@ command exists for agents and the command line too (ADR 0001).
   one by one or all at once. The candidates that lost and the protocols ruled out, with the
   reason, can be opened to compare. A channel's settings have "Look for a protocol on this
   channel".
+- "About this analyser" at the end of the analyser panel: model, firmware, serial number (a
+  placeholder serial is said to be one), connection speed, USB port, driver and id, and under
+  "What it can do" the channels, rates, modes, memory, threshold, trigger and outputs, all as
+  the driver reported them. What a device does not report reads "Not reported". "Copy" puts
+  it on the clipboard as text for a report.
 - Resizable panels: the side panel, the inspector and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the
@@ -182,7 +187,7 @@ Everything the first window had is rebuilt.
 
 ## Pending
 
-- Saved capture presets and the device's firmware information in the analyser panel.
+- Saved capture presets in the analyser panel.
 - The analysis views in detail; how panels dock, the minimum window size and what happens
   below it.
 - How components are documented and checked by eye.
