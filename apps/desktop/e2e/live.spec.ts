@@ -133,3 +133,68 @@ test('the analyser panel checks the settings, captures live, follows the newest 
     vla.proc.kill();
   }
 });
+
+test('two analysers capture into one capture, lined up by a signal they share', async () => {
+  test.setTimeout(300_000);
+  const first = await analyser();
+  const second = await analyser(['--name', 'Second']);
+  try {
+    const { app, page } = await start([], { env: { LOGICA_VLA: `${first.at},${second.at}` } });
+    await expect(page.getByText('Virtual analyser: Second').first()).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: /^Analyser/ }).click();
+    const panel = page.getByRole('complementary', { name: 'Analyser' });
+    const choose = async (label: string | RegExp, option: string | RegExp) => {
+      await panel.locator('.lg-select').filter({ hasText: label }).getByRole('button').click();
+      await page.getByRole('option', { name: option }).click();
+    };
+    await panel.locator('.lg-select').first().getByRole('button').click();
+    await page.getByRole('option', { name: 'Virtual analyser: Bench' }).click();
+    await expect(panel).toContainText('22 of 22');
+
+    // the other analyser comes along; lined up by the signal both see, found by its name
+    await expect(panel.getByRole('heading', { name: 'Other analysers' })).toBeVisible();
+    await expect(panel.getByText('Line up by a shared signal')).toHaveCount(0);
+    await panel.getByText('Also capture from Virtual analyser: Second').click();
+    await panel.getByText('Line up by a shared signal').click();
+    const onBench = panel.locator('.lg-select').filter({ hasText: 'Shared signal on Virtual analyser: Bench' });
+    await expect(onBench).toContainText('CH10 SYNC');
+    await expect(panel.locator('.lg-select').filter({ hasText: 'Shared signal on Virtual analyser: Second' })).toContainText('CH10 SYNC');
+
+    // a capture too short to be lined up is said before the start, with the reason
+    const go = panel.getByRole('button', { name: 'Capture', exact: true });
+    const wrong = panel.getByRole('list', { name: 'What stands in the way' });
+    await expect(wrong).toContainText('Lining up by a shared signal needs a capture of at least 250 ms');
+    await expect(go).toBeDisabled();
+    const duration = panel.getByLabel('Duration', { exact: true });
+    await duration.fill('300');
+    await duration.press('Enter');
+    await expect(wrong).toHaveCount(0);
+
+    // a shared signal on a channel that is not captured is said as well
+    await panel.locator('.chips').getByRole('button', { name: 'CH10 SYNC' }).click();
+    await expect(panel.getByRole('list', { name: 'What stands in the way' })).toContainText('this analyser does not capture channel 10, where the shared signal is');
+    await expect(go).toBeDisabled();
+    await panel.locator('.chips').getByRole('button', { name: 'CH10 SYNC' }).click();
+    await expect(go).toBeEnabled();
+    // another channel can be chosen for it, and the first one again
+    await choose('Shared signal on Virtual analyser: Bench', 'CH0 TX');
+    await expect(onBench).toContainText('CH0 TX');
+    await choose('Shared signal on Virtual analyser: Bench', 'CH10 SYNC');
+    for (const theme of ['dark', 'light'] as const) {
+      await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+      await axe(page, `two analysers (${theme})`);
+      await shot(page, `together-${theme}`);
+    }
+
+    // one capture with the channels of both, the second analyser's named by it
+    await go.click();
+    await expect(page.locator('.wave__tag')).toHaveCount(44, { timeout: 30_000 });
+    await expect(page.locator('.wave__tag').filter({ hasText: 'Second' })).toHaveCount(22);
+    await expect(panel.getByRole('status')).toHaveText('Ready', { timeout: 30_000 });
+    await shot(page, 'together-captured');
+    await app.close();
+  } finally {
+    first.proc.kill();
+    second.proc.kill();
+  }
+});

@@ -2,7 +2,7 @@
 // length, threshold, channels), a hardware trigger as steps, and start. The checks of
 // captureplan.ts say what is wrong while choosing, not after pressing start. A device's outputs
 // are below; they are off until the person switches one on here and confirms it.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
 import { rate, time } from '../format.ts';
 import { activate, isAgent, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
@@ -25,6 +25,7 @@ import {
   type TriggerKind,
   type TriggerLevel,
 } from '../captureplan.ts';
+import { alignInput, alongPlan, sharedDefault, togetherProblems, type Along } from '../together.ts';
 
 type DeviceEntry = Session['devices'][number];
 
@@ -69,12 +70,29 @@ function stateOf(d: DeviceEntry): string {
   return d.connected ? 'Ready' : 'Found';
 }
 
-/** Connects if needed, sends the settings and starts; the new capture comes to the front. */
-async function start(d: DeviceEntry, s: Stored): Promise<void> {
+/** Another analyser that captures along, with its entry in the session. */
+type AlongDevice = Along & { entry: DeviceEntry };
+
+/**
+ * Connects if needed, sends the settings and starts; the new capture comes to the front. The
+ * analysers in `along` are set up first and capture into the same capture, lined up by `align`.
+ */
+async function start(d: DeviceEntry, s: Stored, along: AlongDevice[] = [], align?: Record<string, number>): Promise<void> {
   const device = d.info.id;
   if (!d.connected && !(await run('device.connect', { device }))) return;
   if (!(await run('device.configure', { device, config: configFor(d.capabilities, s.plan, s.length) }))) return;
-  const r = await run('capture.start', { device, title: s.plan.title.trim(), wait: false });
+  for (const o of along) {
+    const plan = alongPlan(s.plan, o.plan);
+    if (!o.entry.connected && !(await run('device.connect', { device: o.id }))) return;
+    if (!(await run('device.configure', { device: o.id, config: configFor(o.caps, plan, lengthFor(plan.mode, s.length)) }))) return;
+  }
+  const r = await run('capture.start', {
+    device,
+    title: s.plan.title.trim(),
+    wait: false,
+    ...(along.length ? { with: along.map((o) => o.id) } : {}),
+    ...(align ? { align } : {}),
+  });
   if (r?.capture) activate(r.capture.id);
   refresh();
 }
@@ -236,7 +254,7 @@ function Outputs({ device }: { device: DeviceEntry }) {
   );
 }
 
-function Setup({ device }: { device: DeviceEntry }) {
+function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] }) {
   const caps: Caps = device.capabilities;
   const [stored, setStored] = useState<Stored>(() => load(device));
   const { plan, unit } = stored;
@@ -246,7 +264,24 @@ function Setup({ device }: { device: DeviceEntry }) {
   useEffect(() => localStorage.setItem(storeKey(device), JSON.stringify(stored)), [stored, device]);
   const setPlan = (next: Plan) => setStored((s) => ({ ...s, plan: next }));
   const taken = !!device.holder && device.holder !== 'user';
-  const wrong = problems(caps, plan, length, rate);
+  // other analysers captured along into the same capture, and the signal they are lined up by
+  const [alongIds, setAlongIds] = useState<string[]>([]);
+  const [sharedOn, setSharedOn] = useState(false);
+  const [sharedChosen, setSharedChosen] = useState<Record<string, number>>({});
+  const busy = (o: DeviceEntry) => (o.capturing ? 'It is capturing now.' : o.holder && o.holder !== 'user' ? `${who(o.holder)} is using it.` : null);
+  const alongKey = others
+    .filter((o) => alongIds.includes(o.info.id) && !busy(o))
+    .map((o) => `${o.info.id}:${o.connected}`)
+    .join('|');
+  const along = useMemo<AlongDevice[]>(
+    () => others.filter((o) => alongIds.includes(o.info.id) && !busy(o)).map((o) => ({ id: o.info.id, model: o.info.model, caps: o.capabilities, plan: load(o).plan, entry: o })),
+    // alongKey stands for the analysers chosen and whether they are connected
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [alongKey],
+  );
+  const sharedAt = (id: string, c: Caps, channels: number[]) => sharedChosen[id] ?? sharedDefault(c, channels);
+  const shared = sharedOn && along.length ? Object.fromEntries([[device.info.id, sharedAt(device.info.id, caps, plan.channels)], ...along.map((o) => [o.id, sharedAt(o.id, o.caps, o.plan.channels)])]) : null;
+  const wrong = [...problems(caps, plan, length, rate), ...togetherProblems({ id: device.info.id, plan }, along, length, shared, rate)];
   const samples = samplesFor(caps, plan.rateHz, length);
   const toggle = (ch: number, on: boolean) => setPlan({ ...plan, channels: on ? [...plan.channels, ch].sort((a, b) => a - b) : plan.channels.filter((c) => c !== ch) });
   // a rate the device cannot do with this many channels in this mode is offered, but marked
@@ -364,6 +399,63 @@ function Setup({ device }: { device: DeviceEntry }) {
           </div>
         </section>
         {(caps.triggerLevels ?? 0) > 0 && <Trigger caps={caps} plan={plan} seconds={length.untilStopped ? null : length.seconds} onPlan={setPlan} />}
+        {others.length > 0 && (
+          <section className="form" aria-labelledby="dev-along">
+            <div className="form__head">
+              <h3 id="dev-along">Other analysers</h3>
+            </div>
+            <p className="note">
+              Captured at the same time into the same capture, after this analyser's channels and named by analyser. Each keeps the channels and threshold it was last set up with
+              and captures at this sample rate, without a trigger of its own.
+            </p>
+            {others.map((o) => {
+              const why = busy(o);
+              return why ? (
+                <p key={o.info.id} className="note">
+                  {o.info.model} cannot come along: {why}
+                </p>
+              ) : (
+                <Switch
+                  key={o.info.id}
+                  label={`Also capture from ${o.info.model}`}
+                  value={alongIds.includes(o.info.id)}
+                  onChange={(on) => setAlongIds((ids) => (on ? [...ids, o.info.id] : ids.filter((id) => id !== o.info.id)))}
+                />
+              );
+            })}
+            {along.length > 0 && (
+              <Switch
+                label="Line up by a shared signal"
+                note="Analysers do not share a clock: lined up at their starts they are close but not exact, and drift apart. Wire one signal to every analyser (any line will do) and Logica lines them up by its rising edges."
+                value={sharedOn}
+                onChange={(on) => {
+                  setSharedOn(on);
+                  // the channels offered at first are kept as the choice: switching such a channel off
+                  // later is said as a problem, and does not quietly move the signal to another one
+                  if (on) {
+                    const found = [[device.info.id, sharedAt(device.info.id, caps, plan.channels)] as const, ...along.map((o) => [o.id, sharedAt(o.id, o.caps, o.plan.channels)] as const)];
+                    setSharedChosen((s) => ({ ...Object.fromEntries(found.filter((f): f is readonly [string, number] => f[1] !== null)), ...s }));
+                  }
+                }}
+              />
+            )}
+            {shared &&
+              [{ id: device.info.id, model: device.info.model, caps, channels: plan.channels }, ...along.map((o) => ({ id: o.id, model: o.model, caps: o.caps, channels: o.plan.channels }))].map(
+                (d) =>
+                  d.channels.length > 0 && (
+                    <Select
+                      key={d.id}
+                      label={`Shared signal on ${d.model}`}
+                      value={shared[d.id] ?? d.channels[0]!}
+                      options={[...new Set([...d.channels, ...(typeof shared[d.id] === 'number' ? [shared[d.id] as number] : [])])]
+                        .sort((a, b) => a - b)
+                        .map((ch) => ({ value: ch, label: channelLabel(d.caps, ch) }))}
+                      onChange={(ch) => setSharedChosen((s) => ({ ...s, [d.id]: ch }))}
+                    />
+                  ),
+              )}
+          </section>
+        )}
         {device.capabilities.outputs > 0 && <Outputs device={device} />}
       </div>
       <div className="panel__foot">
@@ -381,7 +473,7 @@ function Setup({ device }: { device: DeviceEntry }) {
             Stop capture
           </Button>
         ) : (
-          <Button variant="primary" icon="play" isDisabled={wrong.length > 0 || taken} onPress={() => void start(device, stored)}>
+          <Button variant="primary" icon="play" isDisabled={wrong.length > 0 || taken} onPress={() => void start(device, { ...stored, length }, along, alignInput([device.info.id, ...along.map((o) => o.id)], shared))}>
             Capture
           </Button>
         )}
@@ -414,7 +506,7 @@ export function Device() {
       )}
       {device ? (
         // settings belong to one device: another device starts from its own
-        <Setup key={device.info.id} device={device} />
+        <Setup key={device.info.id} device={device} others={devices.filter((d) => d.info.id !== device.info.id)} />
       ) : (
         <p className="note panel__empty">
           No analyser found. Plug in a FNIRSI DLA-32 Plus (on Windows it needs the WinUSB driver), or start the virtual analyser to try a capture without hardware. Logica keeps

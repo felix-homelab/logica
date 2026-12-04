@@ -139,6 +139,12 @@ command exists for agents and the command line too (ADR 0001).
 - Groups made by hand: a channel's Group field in the inspector puts it under that name with the
   other channels of the group, where the first of them is. A channel a decoder reads stays in
   the decoder's group.
+- Several analysers into one capture: with more than one analyser found, the analyser panel has
+  "Other analysers". Each one switched on captures along with the channels and threshold it
+  was last set up with, at this capture's rate and without a trigger of its own; "Line up by a
+  shared signal" asks for that signal's channel on every analyser. What stands in the way (a
+  rate the other does not offer, a shared signal on a channel that is not captured, a capture
+  too short to be lined up) is said before the start.
 - A capture that fails before its first data (it has no tab to say so in) is said in a notice,
   with the engine's reason.
 - Resizable panels: the side panel, the inspector and the decoded data each have an edge to
@@ -149,8 +155,8 @@ command exists for agents and the command line too (ADR 0001).
   the person looks back; "Follow", "Stay here" and "Stop capture".
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
 
-Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
-devices into one capture. The decoded table lists the first 500 frames.
+Everything the first window had is rebuilt. One limit remains: the decoded table lists the first
+500 frames.
 
 ## Pending
 

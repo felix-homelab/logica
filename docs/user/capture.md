@@ -51,7 +51,8 @@ the capture says so in its notes, and every summary repeats it.
 
 Several devices can capture at the same time, each into its own capture or all into one. In one
 capture their channels follow each other, named by device ("Bench: TX", "Second: TX"), all at the
-same rate.
+same rate. In the window, set up each analyser once in the analyser panel, then choose one and
+switch the others on under "Other analysers".
 
 Devices do not share a clock. Lined up at their starts they are close but not exact, and drift
 apart. If one signal is wired to every device (any line will do), Logica lines them up by its
