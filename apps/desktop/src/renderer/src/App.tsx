@@ -33,6 +33,7 @@ import { findProtocols, Workbench } from './workbench/Workbench.tsx';
 import { addMarker } from './workbench/markers.ts';
 import { commandForKey } from './commands.ts';
 import { CommandPalette, KeyboardMap } from './Palette.tsx';
+import { Splitter, useSize } from './Splitter.tsx';
 
 /** Saves a capture; asks where when it has no .lacap of its own, or when `as` says so. */
 async function save(c: CaptureInfo, as: boolean): Promise<void> {
@@ -60,6 +61,7 @@ function Main() {
   const busy = useStore((s) => s.busy[0] ?? null);
   const side = useStore((s) => s.side);
   const active = useActive();
+  const sideWidth = useSize('side');
   const [palette, setPalette] = useState(false);
   const [keys, setKeys] = useState(false);
 
@@ -183,7 +185,7 @@ function Main() {
         )}
       </header>
 
-      <div className="main" data-side={side ?? undefined}>
+      <div className="main" data-side={side ?? undefined} style={{ ['--side-w' as string]: `${sideWidth}px` }}>
         <nav className="rail" aria-label="Panels">
           <IconButton label="Analyser: capture from a device" icon="device" shortcut={[mod(), 'D']} placement="right" isSelected={side === 'device'} onPress={() => toggleSide('device')} />
           <IconButton label="Activity: what you and agents did" icon="activity" shortcut={[mod(), 'B']} placement="right" isSelected={side === 'activity'} onPress={() => toggleSide('activity')}>
@@ -197,6 +199,7 @@ function Main() {
             <Boundary name="analyser panel">
               <Device />
             </Boundary>
+            <Splitter panel="side" edge="right" />
           </aside>
         )}
         {side === 'activity' && (
@@ -204,6 +207,7 @@ function Main() {
             <Boundary name="activity panel">
               <Activity />
             </Boundary>
+            <Splitter panel="side" edge="right" />
           </aside>
         )}
         <main className="centre">

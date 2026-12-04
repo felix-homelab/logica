@@ -37,9 +37,17 @@ button { font: inherit; color: inherit; }
 .tab:not([data-active]):hover { background: var(--bg-2); color: var(--text); }
 
 .main { display: grid; grid-template-columns: 44px minmax(0, 1fr); min-height: 0; }
-.main[data-side] { grid-template-columns: 44px 320px minmax(0, 1fr); }
+.main[data-side] { grid-template-columns: 44px var(--side-w, 320px) minmax(0, 1fr); }
 .rail { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); padding: var(--space-2) 0; border-right: 1px solid var(--line); }
 .badge { position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--agent); color: var(--bg-0); font: 600 9px/14px var(--font-ui); text-align: center; }
+/* a panel's edge that can be dragged: a strip over the border, shown when pointed at or focused */
+.splitter { position: absolute; z-index: 5; background: transparent; touch-action: none; transition: background 120ms; }
+.splitter[data-edge="right"] { top: 0; bottom: 0; right: -3px; width: 6px; cursor: col-resize; }
+.splitter[data-edge="left"] { top: 0; bottom: 0; left: -3px; width: 6px; cursor: col-resize; }
+.splitter[data-edge="top"] { left: 0; right: 0; top: -3px; height: 6px; cursor: row-resize; }
+.splitter:hover, .splitter:active { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.splitter:focus-visible { outline: none; background: var(--accent); }
+.side, .insp, .decoded { position: relative; }
 .side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--bg-1); }
 .centre { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
@@ -144,7 +152,7 @@ button.wave__tag { cursor: pointer; pointer-events: auto; }
   border: 1px solid var(--bad); border-radius: var(--radius-2); background: var(--bg-3); box-shadow: var(--shadow); font-size: var(--size-1); z-index: 3; }
 
 .decoded { display: flex; flex-direction: column; flex: none; border-top: 1px solid var(--line-strong); background: var(--bg-1); }
-.decoded[data-open] { height: 240px; }
+.decoded[data-open] { height: 240px; min-height: 0; }
 .decoded__head { display: flex; align-items: center; gap: var(--space-3); height: 32px; flex: none; padding: 0 var(--space-2) 0 var(--space-3); font-size: var(--size-1); }
 .decoded__summary { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .decoded__tabs { display: flex; gap: 2px; }

@@ -7,6 +7,7 @@ import { bridge, client } from '../bridge.ts';
 import { int, tick, time } from '../format.ts';
 import { jumpTo, setBottomOpen, useEventCount, useStore, type CaptureInfo } from '../store.ts';
 import { tableNeeds } from '../relevance.ts';
+import { Splitter, useSize } from '../Splitter.tsx';
 
 type Frames = Output<'decoder.frames'>;
 /** How many frames the table reads at once. */
@@ -14,6 +15,7 @@ const LIMIT = 500;
 
 export function Decoded({ capture }: { capture: CaptureInfo }) {
   const open = useStore((s) => s.bottomOpen);
+  const height = useSize('bottom');
   const [chosen, setChosen] = useState<string | null>(null);
   const decoder = capture.decoders.find((d) => d.id === chosen) ?? capture.decoders[0];
   const changes = useEventCount((e) => tableNeeds(e, capture.id, decoder?.id ?? null), 250);
@@ -50,7 +52,8 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
   const rate = capture.sampleRateHz;
 
   return (
-    <section className="decoded" data-open={open || undefined} aria-label="Decoded data">
+    <section className="decoded" data-open={open || undefined} aria-label="Decoded data" style={open ? { height } : undefined}>
+      {open && <Splitter panel="bottom" edge="top" />}
       <div className="decoded__head">
         <b>Decoded</b>
         {open && capture.decoders.length > 1 ? (

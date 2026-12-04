@@ -11,6 +11,7 @@ import { client } from '../bridge.ts';
 import { inspect, jumpTo, notify, run, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
 import { addMarker } from './markers.ts';
 import { Search } from './Search.tsx';
+import { Splitter, useSize } from '../Splitter.tsx';
 import { SettingField } from './SettingField.tsx';
 import { AnalogEditor, analogRange, exportAnalog } from './Analog.tsx';
 import { Measure } from './Measure.tsx';
@@ -432,9 +433,11 @@ export function Inspector({ capture, what, view }: { capture: CaptureInfo; what:
     if (!gone) seen.current = key;
     else if (seen.current === key) inspect(null);
   }, [gone, key]);
+  const width = useSize('inspector');
   if (!shown) return null;
   return (
-    <aside className="insp" aria-label="Inspector">
+    <aside className="insp" aria-label="Inspector" style={{ width }}>
+      <Splitter panel="inspector" edge="left" />
       <div className="panel__head">
         <h2>{shown.title}</h2>
         <span className="grow" />

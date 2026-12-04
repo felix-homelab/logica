@@ -157,3 +157,54 @@ test('a marker is set at cursor A, named and removed', async () => {
   await expect(insp).toHaveCount(0);
   await app.close();
 });
+
+test('the panels are resized by dragging an edge or with the keys, within their limits', async () => {
+  const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
+  await page.getByRole('button', { name: 'Channels' }).click();
+  const insp = page.getByRole('complementary', { name: 'Inspector' });
+  const width = async (l: Locator) => Math.round((await l.boundingBox())!.width);
+  expect(await width(insp)).toBe(300);
+
+  // the keys: an arrow moves the edge, Home and End go to the limits, Enter back to the usual size
+  const edge = page.getByRole('separator', { name: 'Size of the inspector' });
+  await edge.focus();
+  await edge.press('ArrowLeft');
+  await expect(edge).toHaveAttribute('aria-valuenow', '316');
+  expect(await width(insp)).toBe(316);
+  await edge.press('Home');
+  expect(await width(insp)).toBe(260);
+  await edge.press('End');
+  expect(await width(insp)).toBe(560);
+  await edge.press('Enter');
+  expect(await width(insp)).toBe(300);
+
+  // the pointer: dragging the edge to the left makes the inspector wider, and the waveform narrower
+  const canvas = page.locator('.wave__canvas');
+  const before = await width(canvas);
+  const box = (await edge.boundingBox())!;
+  await page.mouse.move(box.x + 3, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 3 - 100, box.y + 200, { steps: 5 });
+  await page.mouse.up();
+  expect(await width(insp)).toBe(400);
+  await expect.poll(() => width(canvas)).toBe(before - 100);
+  await axe(page, 'a resized inspector');
+  await edge.dblclick();
+  expect(await width(insp)).toBe(300);
+
+  // the side panel and the decoded data have an edge too
+  await page.keyboard.press('Control+b');
+  const side = page.getByRole('separator', { name: 'Size of the side panel' });
+  await side.focus();
+  await side.press('Shift+ArrowRight');
+  expect(await width(page.getByRole('complementary', { name: 'Activity' }))).toBe(384);
+  await page.getByRole('button', { name: 'Find protocols' }).click();
+  await page.getByRole('button', { name: 'Show the table' }).click();
+  const bottom = page.getByRole('separator', { name: 'Size of the decoded data' });
+  await bottom.focus();
+  await bottom.press('ArrowUp');
+  expect(Math.round((await page.getByRole('region', { name: 'Decoded data' }).boundingBox())!.height)).toBe(256);
+  await axe(page, 'all three panels open');
+  await shot(page, 'panels');
+  await app.close();
+});

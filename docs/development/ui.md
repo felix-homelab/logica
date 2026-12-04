@@ -126,19 +126,22 @@ command exists for agents and the command line too (ADR 0001).
   markers of the capture in front. A command that needs a capture is listed without one, with
   the reason it cannot run. The keyboard map (F1) lists the keys. Both, and the key handler,
   read one list of commands (`commands.ts`), so a key that is shown is a key that works.
+- Resizable panels: the side panel, the inspector and the decoded data each have an edge to
+  drag, or to move with the arrow keys when it has the focus (Home and End for the limits,
+  Enter or a double click for the usual size). A panel keeps a smallest size and leaves the
+  waveform room in a small window; the sizes are remembered.
 - Live capture: the capture appears as a tab at once and the view follows the newest data until
   the person looks back; "Follow", "Stay here" and "Stop capture".
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
 
 Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
-devices into one capture, dragging a marker in the waveform, grouping channels by hand, dragging a virtual analog row's height, the list of single edges, resizable panels and
-a minimap. The decoded table lists the first 500 frames.
+devices into one capture, dragging a marker in the waveform, grouping channels by hand, dragging a virtual analog row's height, the list of single edges and a minimap. The decoded table lists the first 500 frames.
 
 ## Pending
 
 - Saved capture presets and the device's firmware information in the analyser panel.
-- The analysis views in detail; how panels dock and resize,
-  the minimum window size and what happens below it.
+- The analysis views in detail; how panels dock, the minimum window size and what happens
+  below it.
 - How components are documented and checked by eye.
 
 ## Performance budgets

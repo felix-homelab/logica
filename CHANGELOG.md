@@ -50,6 +50,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   cursors.
 - Window: a trigger step can be asked to happen several times and to keep triggering, and a
   marker can be moved to cursor A or stretched over the selection.
+- Window: the side panel, the inspector and the decoded data can be resized by dragging their
+  edge or with the arrow keys, and keep their size.
 
 ### Changed
 

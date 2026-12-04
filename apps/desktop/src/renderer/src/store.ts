@@ -9,6 +9,7 @@ import { CommandError, type CommandName, type Input, type Output } from '@logica
 import { bridge, client, type EngineState, type McpStatus, type Settings } from './bridge.ts';
 import { sessionLiveNeeds, sessionNeeds, type EngineEvent } from './relevance.ts';
 import { adoptEngineView, centreOn, type Range } from './viewmath.ts';
+import { restore, type Panel, type Sizes } from './panelsize.ts';
 
 export type Session = Output<'session.get'>;
 export type CaptureInfo = Session['captures'][number];
@@ -66,8 +67,21 @@ interface State {
   side: SidePanel | null;
   /** The decoded table under the waveform is open (closed, it is one line). */
   bottomOpen: boolean;
+  /** The sizes the person dragged the panels to. */
+  sizes: Sizes;
   /** What is selected in which capture; the inspector shows it. */
   inspected: { capture: string; what: Inspected } | null;
+}
+
+/** Where the panel sizes are kept between runs. */
+const SIZES_KEY = 'logica.sizes';
+
+function readStored(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
 }
 
 export const useStore = create<State>(() => ({
@@ -83,6 +97,7 @@ export const useStore = create<State>(() => ({
   views: {},
   side: null,
   bottomOpen: false,
+  sizes: restore(readStored(SIZES_KEY)),
   inspected: null,
 }));
 
@@ -112,6 +127,18 @@ export const dismissLost = (): void => set({ lost: null });
 export const toggleSide = (panel: SidePanel): void => set((s) => ({ side: s.side === panel ? null : panel }));
 export const openSide = (panel: SidePanel): void => set({ side: panel });
 export const setBottomOpen = (bottomOpen: boolean): void => set({ bottomOpen });
+
+/** Sets a panel's size and remembers it for the next run. */
+export function setSize(panel: Panel, size: number): void {
+  if (get().sizes[panel] === size) return;
+  const sizes = { ...get().sizes, [panel]: size };
+  set({ sizes });
+  try {
+    window.localStorage.setItem(SIZES_KEY, JSON.stringify(sizes));
+  } catch {
+    // a full or closed store only means the size is not remembered
+  }
+}
 
 /** Selects something of the capture in front for the inspector; null closes it. */
 export function inspect(what: Inspected | null): void {
