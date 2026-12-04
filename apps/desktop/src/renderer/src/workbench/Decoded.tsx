@@ -1,6 +1,8 @@
 // What the decoders read, under the waveform: one line while closed, a table of frames when open.
-// A row's time brings that frame into view.
-import { useEffect, useState } from 'react';
+// A row's time brings that frame into view. The table reads a page of frames at a time and the
+// next one when its end is scrolled to, so a decoder with a million frames opens as fast as one
+// with ten; a filter narrows it to frames that contain a text or have a problem.
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CommandError, type Output } from '@logica/api';
 import { Button, Icon } from '@logica/ui';
 import { bridge, client } from '../bridge.ts';
@@ -10,8 +12,11 @@ import { tableNeeds } from '../relevance.ts';
 import { Splitter, useSize } from '../Splitter.tsx';
 
 type Frames = Output<'decoder.frames'>;
+type Frame = Frames['frames'][number];
 /** How many frames the table reads at once. */
-const LIMIT = 500;
+const PAGE = 200;
+/** How close to the end of the list, in pixels, the next page is read. */
+const NEAR = 400;
 
 export function Decoded({ capture }: { capture: CaptureInfo }) {
   const open = useStore((s) => s.bottomOpen);
@@ -19,32 +24,73 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const decoder = capture.decoders.find((d) => d.id === chosen) ?? capture.decoders[0];
   const changes = useEventCount((e) => tableNeeds(e, capture.id, decoder?.id ?? null), 250);
-  const [data, setData] = useState<Frames | null>(null);
+  /** The frames read so far, how many match in all, and where the next page starts (null: none). */
+  const [data, setData] = useState<{ frames: Frame[]; total: number; next: number | null } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [text, setText] = useState('');
+  const [asked, setAsked] = useState('');
+  const [problems, setProblems] = useState(false);
+  const [more, setMore] = useState(false);
+  /** Counts the lists read from their start: a page that arrives for an older list is dropped. */
+  const list = useRef(0);
+  const body = useRef<HTMLDivElement>(null);
+  const filtered = asked !== '' || problems;
 
+  // the filter is asked for when the typing pauses
+  useEffect(() => {
+    const t = window.setTimeout(() => setAsked(text.trim()), 250);
+    return () => window.clearTimeout(t);
+  }, [text]);
+
+  const read = useCallback(
+    (cursor: number | null) => {
+      if (!decoder) return;
+      const mine = cursor === null ? ++list.current : list.current;
+      const input = { capture: capture.id, decoder: decoder.id, limit: PAGE, ...(asked ? { text: asked } : {}), ...(problems ? { problems: true } : {}) };
+      if (cursor !== null) setMore(true);
+      client
+        .run('decoder.frames', cursor === null ? input : { ...input, cursor })
+        .then((f) => {
+          if (mine !== list.current) return;
+          setData((old) => ({ frames: cursor === null || !old ? f.frames : [...old.frames, ...f.frames], total: f.total, next: f.nextCursor ?? null }));
+          setFailed(null);
+        })
+        .catch((e: unknown) => {
+          if (mine !== list.current) return;
+          const message = e instanceof CommandError ? e.message : String(e);
+          setFailed(message);
+          bridge().log('warn', `decoder.frames failed: ${message}`);
+        })
+        .finally(() => {
+          if (mine === list.current) setMore(false);
+        });
+    },
+    [capture.id, decoder, asked, problems],
+  );
+
+  // from the start again when the decoder, its frames or the filter change
   useEffect(() => {
     if (!open || !decoder) {
+      list.current++;
       setData(null);
       return;
     }
-    let stale = false;
-    client
-      .run('decoder.frames', { capture: capture.id, decoder: decoder.id, limit: LIMIT })
-      .then((f) => {
-        if (stale) return;
-        setData(f);
-        setFailed(null);
-      })
-      .catch((e: unknown) => {
-        if (stale) return;
-        const message = e instanceof CommandError ? e.message : String(e);
-        setFailed(message);
-        bridge().log('warn', `decoder.frames failed: ${message}`);
-      });
-    return () => {
-      stale = true;
-    };
-  }, [open, capture.id, decoder?.id, decoder?.frames, changes]);
+    read(null);
+    // `read` changes with the decoder's summary too; only what is listed here asks again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, capture.id, decoder?.id, decoder?.frames, changes, asked, problems]);
+
+  const next = data?.next ?? null;
+  const readOn = () => {
+    if (next !== null && !more) read(next);
+  };
+  // the next page when the end of the list comes near, also when a page does not fill the panel
+  const nearEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < NEAR;
+  useEffect(() => {
+    if (body.current && nearEnd(body.current)) readOn();
+    // after every page: `data` is what changed
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, height]);
 
   const summary = capture.decoders.length
     ? capture.decoders.map((d) => `${d.config.name} ${int(d.frames)} frames`).join(' · ')
@@ -68,6 +114,21 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
           <span className="decoded__summary">{open && decoder ? `${decoder.config.name} · ${int(decoder.frames)} frames` : summary}</span>
         )}
         <span className="grow" />
+        {open && decoder && (
+          <>
+            <input
+              className="lg-input lg-input--text decoded__filter"
+              type="search"
+              aria-label="Only frames containing"
+              placeholder="Only frames containing…"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+            <button className="decoded__tab" aria-pressed={problems} onClick={() => setProblems(!problems)}>
+              Only problems
+            </button>
+          </>
+        )}
         {capture.decoders.length > 0 && (
           <Button size="sm" variant="quiet" icon={open ? 'chevronDown' : 'chevronUp'} onPress={() => setBottomOpen(!open)}>
             {open ? 'Close' : 'Show the table'}
@@ -75,7 +136,7 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
         )}
       </div>
       {open && decoder && (
-        <div className="decoded__body">
+        <div className="decoded__body" ref={body} onScroll={(e) => nearEnd(e.currentTarget) && readOn()}>
           {failed ? (
             <p className="decoded__note" role="alert">
               The frames could not be read: {failed}
@@ -83,7 +144,9 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
           ) : !data ? (
             <p className="decoded__note">Reading the frames…</p>
           ) : data.frames.length === 0 ? (
-            <p className="decoded__note">This decoder found no frames. Its channels or settings may not fit the signals.</p>
+            <p className="decoded__note" role="status">
+              {filtered ? 'No frame matches the filter.' : 'This decoder found no frames. Its channels or settings may not fit the signals.'}
+            </p>
           ) : (
             <table className="table">
               <thead>
@@ -119,9 +182,16 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
               </tbody>
             </table>
           )}
-          {data && data.total > data.frames.length && (
-            <p className="decoded__note">
-              The first {int(data.frames.length)} of {int(data.total)} frames are listed.
+          {data && data.frames.length > 0 && (filtered || next !== null) && (
+            <p className="decoded__note" role="status">
+              {next !== null
+                ? `${int(data.frames.length)} of ${int(data.total)} ${filtered ? 'matching ' : ''}frames so far; the rest follows as you scroll. `
+                : `${int(data.total)} matching frame${data.total === 1 ? '' : 's'}.`}
+              {next !== null && (
+                <Button size="sm" variant="quiet" isDisabled={more} onPress={readOn}>
+                  Show more
+                </Button>
+              )}
             </p>
           )}
         </div>

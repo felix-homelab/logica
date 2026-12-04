@@ -91,7 +91,9 @@ command exists for agents and the command line too (ADR 0001).
   trigger, virtual analog channels as rows.
 - "Find protocols": detection adds a decoder for every protocol it finds, and says why when it
   finds none.
-- The decoded table of a decoder, where a row's time brings its frame into view.
+- The decoded table of a decoder, where a row's time brings its frame into view. It reads 200
+  frames at a time and the next ones as its end is scrolled to (or with "Show more"), and is
+  narrowed to frames containing a text or to those with a problem.
 - The activity panel: who did what, undo and redo, and "Stop agent actions".
 - The analyser panel: the device and its state, mode, sample rate, duration (or until stopped,
   for a Stream), threshold and channels; a hardware trigger as steps of conditions, each with how
@@ -155,8 +157,7 @@ command exists for agents and the command line too (ADR 0001).
   the person looks back; "Follow", "Stay here" and "Stop capture".
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
 
-Everything the first window had is rebuilt. One limit remains: the decoded table lists the first
-500 frames.
+Everything the first window had is rebuilt.
 
 ## Pending
 

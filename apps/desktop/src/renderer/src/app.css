@@ -175,6 +175,8 @@ button.wave__tag { cursor: pointer; pointer-events: auto; }
 .decoded__tab { height: 24px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-1); background: none; color: var(--text-2); cursor: default; }
 .decoded__tab:hover { background: var(--bg-2); color: var(--text); }
 .decoded__tab[aria-selected="true"] { background: var(--bg-3); color: var(--text); font-weight: 600; }
+.decoded__filter { height: 24px; width: 200px; font-size: var(--size-1); }
+.decoded__tab[aria-pressed="true"] { background: var(--bg-3); color: var(--text); font-weight: 600; }
 .decoded__body { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); background: var(--bg-0); user-select: text; }
 .decoded__note { padding: var(--space-3); color: var(--text-2); font-size: var(--size-1); }
 

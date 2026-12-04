@@ -186,3 +186,43 @@ test('the minimap shows where the view is in the capture and moves it by keys, c
   await expect(map).toBeVisible();
   await app.close();
 });
+
+test('the decoded table reads on as it is scrolled, and is narrowed by a text or to problems', async () => {
+  // this capture has a PWM signal: 999 periods, each a frame
+  const { app, page } = await start([fixture('captures/mystery_D.demo')]);
+  await page.getByRole('button', { name: 'Find protocols' }).click();
+  await page.getByRole('button', { name: 'Show the table' }).click();
+  const table = page.getByRole('region', { name: 'Decoded data' });
+  await table.getByRole('tab', { name: /PWM/ }).click();
+  const rows = table.locator('tbody tr');
+  const total = 999;
+
+  // a page at first, the next when the end is scrolled to, until all are there
+  await expect(rows).toHaveCount(200);
+  await expect(table.getByRole('status')).toContainText(`200 of ${total.toLocaleString('en-US')} frames so far`);
+  await table.locator('.decoded__body').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(rows).toHaveCount(400);
+  await table.getByRole('button', { name: 'Show more' }).click();
+  await expect(rows).toHaveCount(600);
+  await axe(page, 'the decoded table with more to read');
+
+  // a text narrows it; what matches nothing says so
+  const filter = table.getByRole('searchbox', { name: 'Only frames containing' });
+  await filter.fill('no frame has this text');
+  await expect(table.getByRole('status')).toHaveText('No frame matches the filter.');
+  await filter.fill('');
+  await expect(rows).toHaveCount(200);
+  const first = ((await rows.first().locator('td').nth(3).textContent()) ?? '').trim();
+  await filter.fill(first);
+  await expect(rows.first()).toContainText(first);
+  await expect(table.getByRole('status')).toContainText('matching frame');
+  await filter.fill('');
+
+  // only the frames with a problem
+  await table.getByRole('button', { name: 'Only problems' }).click();
+  await expect(table.getByRole('button', { name: 'Only problems' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(table.getByRole('status')).toContainText(/No frame matches the filter\.|matching frame/);
+  await axe(page, 'the decoded table narrowed to problems');
+  await shot(page, 'decoded-filter');
+  await app.close();
+});
