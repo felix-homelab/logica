@@ -2069,6 +2069,13 @@
             "null"
           ]
         },
+        "packetLine": {
+          "description": "A second line in the waveform with each whole packet as one text (default off).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "protocol": {
           "description": "A protocol id from protocol.list, such as \"i2c\".",
           "type": "string"
@@ -2110,6 +2117,11 @@
         },
         "name": {
           "type": "string"
+        },
+        "packetLine": {
+          "default": false,
+          "description": "Whether the waveform has a second line under its data with each whole packet (a UART\nline, an I2C transaction) as one text.",
+          "type": "boolean"
         },
         "protocol": {
           "type": "string"
@@ -2420,6 +2432,13 @@
         "name": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "packetLine": {
+          "description": "A second line in the waveform with each whole packet as one text; changing only this\ndoes not decode again.",
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -5744,6 +5763,43 @@
         "name": {
           "type": "string"
         },
+        "packetSpans": {
+          "description": "Otherwise stretches of packets closer than a bucket, as (start, end, any problem).",
+          "items": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              }
+            ],
+            "type": "array"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "packets": {
+          "description": "With the decoder's packet line on: the packets in the range, when there are few enough\nto draw one by one.",
+          "items": {
+            "$ref": "#/$defs/WavePacket"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "spans": {
           "description": "Otherwise stretches of frames closer than a bucket, per channel drawn under, as\n(start, end, any problem, lane).",
           "items": {
@@ -5832,6 +5888,36 @@
         "lane",
         "problem",
         "packet"
+      ],
+      "type": "object"
+    },
+    "WavePacket": {
+      "description": "A whole packet (a UART line, an I2C transaction) for a decoder's packet line.",
+      "properties": {
+        "end": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "problem": {
+          "description": "Whether one of its frames has a problem.",
+          "type": "boolean"
+        },
+        "start": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "description": "Its data in the decoder's data format, each stream named where the name says more than\nthe channel does (\"Write to 0x50: 00 10\", \"MOSI: 9F | MISO: EF 40 18\"); the packet's\ntitle when it carries no data.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "text",
+        "problem"
       ],
       "type": "object"
     },

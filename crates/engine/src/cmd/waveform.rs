@@ -8,11 +8,11 @@ use serde::{Deserialize, Serialize};
 use logica_core::Sample;
 use logica_core::store::Level;
 use logica_protocols::format::value_as;
-use logica_protocols::types::FrameKind;
+use logica_protocols::types::{DataFormat, FrameKind, Packet};
 
 use crate::contract::{CommandError, ErrorCode};
 use crate::engine::{Ctx, Done, Engine, err};
-use crate::state::is_data;
+use crate::state::{DecoderConfig, is_data};
 
 use super::out;
 
@@ -66,6 +66,51 @@ pub struct WaveFrame {
     pub packet: u64,
 }
 
+/// A whole packet (a UART line, an I2C transaction) for a decoder's packet line.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WavePacket {
+    pub start: Sample,
+    pub end: Sample,
+    /// Its data in the decoder's data format, each stream named where the name says more than
+    /// the channel does ("Write to 0x50: 00 10", "MOSI: 9F | MISO: EF 40 18"); the packet's
+    /// title when it carries no data.
+    pub text: String,
+    /// Whether one of its frames has a problem.
+    pub problem: bool,
+}
+
+/// Bytes of one stream written out at most; a packet line is a glance, the table has it all.
+const PACKET_BYTES: usize = 64;
+
+fn packet_line_text(p: &Packet, cfg: &DecoderConfig) -> String {
+    let bytes = |b: &[u8]| {
+        let shown = &b[..b.len().min(PACKET_BYTES)];
+        // as the frames above write them: ASCII runs together, the other formats with spaces
+        let sep = if cfg.data_format == DataFormat::Ascii { "" } else { " " };
+        let mut t =
+            shown.iter().map(|&v| value_as(f64::from(v), cfg.data_format)).collect::<Vec<_>>().join(sep);
+        if b.len() > shown.len() {
+            t.push('…');
+        }
+        t
+    };
+    // a stream named after a signal ("RX", "MOSI"), its role or its channel says nothing the row
+    // does not; "Write to 0x50" does
+    let plain = |label: &str| {
+        label.starts_with("channel ")
+            || (label.len() <= 4 && label.chars().all(|c| c.is_ascii_uppercase()))
+            || cfg.roles.keys().any(|role| role.eq_ignore_ascii_case(label))
+    };
+    match p.streams.as_slice() {
+        [] => p.title.clone(),
+        [one] if plain(&one.label) => bytes(&one.bytes),
+        many => {
+            many.iter().map(|s| format!("{}: {}", s.label, bytes(&s.bytes))).collect::<Vec<_>>().join(" | ")
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WaveDecoder {
@@ -76,6 +121,11 @@ pub struct WaveDecoder {
     /// Otherwise stretches of frames closer than a bucket, per channel drawn under, as
     /// (start, end, any problem, lane).
     pub spans: Option<Vec<(Sample, Sample, bool, u32)>>,
+    /// With the decoder's packet line on: the packets in the range, when there are few enough
+    /// to draw one by one.
+    pub packets: Option<Vec<WavePacket>>,
+    /// Otherwise stretches of packets closer than a bucket, as (start, end, any problem).
+    pub packet_spans: Option<Vec<(Sample, Sample, bool)>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -190,7 +240,52 @@ pub(crate) fn get(e: &mut Engine, _: &Ctx, i: WaveformIn) -> Result<Done, Comman
                 }
                 (None, Some(spans))
             };
-            decoders.push(WaveDecoder { id: id.clone(), name: d.config.name.clone(), frames, spans });
+            let (packets, packet_spans) = if d.config.packet_line {
+                let troubled: std::collections::BTreeSet<u64> = d
+                    .result
+                    .frames
+                    .iter()
+                    .filter(|f| !f.problems.is_empty() && f.end > i.from && f.start < to)
+                    .map(|f| f.packet)
+                    .collect();
+                let inside: Vec<&Packet> =
+                    d.result.packets.iter().filter(|p| p.end > i.from && p.start < to).collect();
+                if inside.len() as u64 <= u64::from(i.buckets) {
+                    let packets = inside
+                        .iter()
+                        .map(|p| WavePacket {
+                            start: p.start,
+                            end: p.end,
+                            text: packet_line_text(p, &d.config),
+                            problem: troubled.contains(&p.index),
+                        })
+                        .collect();
+                    (Some(packets), None)
+                } else {
+                    let mut spans: Vec<(Sample, Sample, bool)> = Vec::new();
+                    for p in inside {
+                        let problem = troubled.contains(&p.index);
+                        match spans.last_mut() {
+                            Some(last) if p.start <= last.1.saturating_add(bucket) => {
+                                last.1 = last.1.max(p.end);
+                                last.2 |= problem;
+                            }
+                            _ => spans.push((p.start, p.end, problem)),
+                        }
+                    }
+                    (None, Some(spans))
+                }
+            } else {
+                (None, None)
+            };
+            decoders.push(WaveDecoder {
+                id: id.clone(),
+                name: d.config.name.clone(),
+                frames,
+                spans,
+                packets,
+                packet_spans,
+            });
         }
     }
     Ok(Done::query(out(&WaveformOut { from: i.from, to, bucket, traces, decoders })))

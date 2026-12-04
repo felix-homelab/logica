@@ -26,6 +26,10 @@ pub struct DecoderConfig {
     /// How its data is written in the waveform's text row (ASCII unless chosen).
     #[serde(default)]
     pub data_format: DataFormat,
+    /// Whether the waveform has a second line under its data with each whole packet (a UART
+    /// line, an I2C transaction) as one text.
+    #[serde(default)]
+    pub packet_line: bool,
 }
 
 pub struct Decoder {

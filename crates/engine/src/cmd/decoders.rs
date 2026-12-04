@@ -85,6 +85,8 @@ pub struct DecoderAddIn {
     pub name: Option<String>,
     /// How its data is written in the waveform's text row (default ASCII).
     pub data_format: Option<DataFormat>,
+    /// A second line in the waveform with each whole packet as one text (default off).
+    pub packet_line: Option<bool>,
     /// The decoder id to use (redo and undo use the id it had); a new one when absent.
     pub id: Option<String>,
 }
@@ -115,6 +117,7 @@ pub(crate) fn add(e: &mut Engine, _: &Ctx, i: DecoderAddIn) -> Result<Done, Comm
         settings: i.settings.clone(),
         name: i.name.clone().unwrap_or_else(|| title.clone()),
         data_format: i.data_format.unwrap_or_default(),
+        packet_line: i.packet_line.unwrap_or(false),
     };
     let (result, live) = decode_now(e, &i.capture, &cfg)?;
     let id = match &i.id {
@@ -138,6 +141,7 @@ pub(crate) fn add(e: &mut Engine, _: &Ctx, i: DecoderAddIn) -> Result<Done, Comm
         id: Some(id.clone()),
         name: Some(cfg.name.clone()),
         data_format: Some(cfg.data_format),
+        packet_line: Some(cfg.packet_line),
         ..i.clone()
     };
     Ok(Done::edit(
@@ -164,6 +168,9 @@ pub struct DecoderUpdateIn {
     /// How its data is written in the waveform's text row; changing only this does not decode
     /// again.
     pub data_format: Option<DataFormat>,
+    /// A second line in the waveform with each whole packet as one text; changing only this
+    /// does not decode again.
+    pub packet_line: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -220,7 +227,10 @@ pub(crate) fn update(e: &mut Engine, _: &Ctx, i: DecoderUpdateIn) -> Result<Done
     if let Some(f) = i.data_format {
         cfg.data_format = f;
     }
-    // the name and the data format do not change what is decoded
+    if let Some(p) = i.packet_line {
+        cfg.packet_line = p;
+    }
+    // the name and how the data is shown do not change what is decoded
     let same = cfg.roles == old.roles && cfg.settings == old.settings;
     let (result, live) = if same {
         let c = e.capture_mut(&i.capture)?;
@@ -258,6 +268,7 @@ pub(crate) fn update(e: &mut Engine, _: &Ctx, i: DecoderUpdateIn) -> Result<Done
         replace_settings: true,
         name: Some(old.name.clone()),
         data_format: Some(old.data_format),
+        packet_line: Some(old.packet_line),
     };
     Ok(Done::edit(
         out(&DecoderUpdateOut { decoder: summary, problem_changes }),
@@ -280,6 +291,7 @@ pub(crate) fn remove(e: &mut Engine, _: &Ctx, i: DecoderRef) -> Result<Done, Com
         settings: d.config.settings.clone(),
         name: Some(d.config.name.clone()),
         data_format: Some(d.config.data_format),
+        packet_line: Some(d.config.packet_line),
         id: Some(i.decoder.clone()),
     };
     Ok(Done::edit(

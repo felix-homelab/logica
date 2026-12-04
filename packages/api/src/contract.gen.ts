@@ -519,6 +519,10 @@ dataFormat?: (DataFormat | null)
 id?: (string | null)
 name?: (string | null)
 /**
+ * A second line in the waveform with each whole packet as one text (default off).
+ */
+packetLine?: (boolean | null)
+/**
  * A protocol id from protocol.list, such as "i2c".
  */
 protocol: string
@@ -579,6 +583,11 @@ capture: string
 dataFormat?: (DataFormat | null)
 decoder: string
 name?: (string | null)
+/**
+ * A second line in the waveform with each whole packet as one text; changing only this
+ * does not decode again.
+ */
+packetLine?: (boolean | null)
 /**
  * Replace all settings instead of merging (what an undo uses).
  */
@@ -1539,6 +1548,11 @@ export interface DecoderConfig {
  */
 dataFormat?: ("ascii" | "hex" | "decimal" | "binary")
 name: string
+/**
+ * Whether the waveform has a second line under its data with each whole packet (a UART
+ * line, an I2C transaction) as one text.
+ */
+packetLine?: boolean
 protocol: string
 roles: {
 [k: string]: number | null
@@ -2046,6 +2060,15 @@ frames?: (WaveFrame[] | null)
 id: string
 name: string
 /**
+ * Otherwise stretches of packets closer than a bucket, as (start, end, any problem).
+ */
+packetSpans?: ([number, number, boolean][] | null)
+/**
+ * With the decoder's packet line on: the packets in the range, when there are few enough
+ * to draw one by one.
+ */
+packets?: (WavePacket[] | null)
+/**
  * Otherwise stretches of frames closer than a bucket, per channel drawn under, as
  * (start, end, any problem, lane).
  */
@@ -2070,6 +2093,23 @@ start: number
  * For data frames: the value in the decoder's data format ("A", "65", "01000001").
  */
 text?: (string | null)
+}
+/**
+ * A whole packet (a UART line, an I2C transaction) for a decoder's packet line.
+ */
+export interface WavePacket {
+end: number
+/**
+ * Whether one of its frames has a problem.
+ */
+problem: boolean
+start: number
+/**
+ * Its data in the decoder's data format, each stream named where the name says more than
+ * the channel does ("Write to 0x50: 00 10", "MOSI: 9F | MISO: EF 40 18"); the packet's
+ * title when it carries no data.
+ */
+text: string
 }
 export interface WaveTrace {
 channel: number

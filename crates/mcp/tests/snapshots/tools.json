@@ -300,6 +300,13 @@
             "null"
           ]
         },
+        "packetLine": {
+          "description": "A second line in the waveform with each whole packet as one text (default off). For add, update.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "protocol": {
           "description": "A protocol id from protocol.list, such as \"i2c\". For add.",
           "type": "string"

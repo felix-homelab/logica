@@ -878,6 +878,65 @@ fn wave_texts(e: &mut Engine, c: &str, dec: &str, from_s: f64, to_s: f64) -> Vec
 }
 
 #[test]
+fn a_decoder_shows_whole_packets_on_a_second_line_when_asked() {
+    let mut e = Engine::new(EngineConfig::default());
+    let c = open(&mut e, "1_UART_easy.demo");
+    let added = run(
+        &mut e,
+        &Actor::User,
+        "decoder.add",
+        json!({ "capture": c, "protocol": "uart", "roles": { "data": 0 }, "settings": { "baud": 115200 }, "id": "u" }),
+    );
+    let rate = capture(&session(&mut e), &c)["sampleRateHz"].as_f64().unwrap();
+    let wave = |e: &mut Engine, buckets: u32| {
+        let count = capture(&session(e), &c)["sampleCount"].as_u64().unwrap();
+        let w = run(
+            e,
+            &Actor::User,
+            "waveform.get",
+            json!({ "capture": c, "from": 0, "to": count, "buckets": buckets }),
+        );
+        w["decoders"].as_array().unwrap().iter().find(|d| d["id"] == "u").unwrap().clone()
+    };
+    // off unless asked for
+    assert_eq!(added["decoder"]["config"]["packetLine"], false);
+    assert!(wave(&mut e, 4000)["packets"].is_null());
+
+    let frames = added["decoder"]["frames"].clone();
+    let u = run(
+        &mut e,
+        &Actor::User,
+        "decoder.update",
+        json!({ "capture": c, "decoder": "u", "packetLine": true }),
+    );
+    assert_eq!(u["decoder"]["config"]["packetLine"], true);
+    // only what is shown changed: nothing is decoded again
+    assert_eq!(u["decoder"]["frames"], frames);
+    let d = wave(&mut e, 4000);
+    let packets = d["packets"].as_array().unwrap();
+    // "OK\r\n" at 0.100 s is one packet, written as the data is
+    let ok = packets.iter().find(|p| p["text"] == "OK\\r\\n").unwrap_or_else(|| panic!("{packets:?}"));
+    let at = (0.1 * rate) as u64;
+    assert!(ok["start"].as_u64().unwrap() <= at + (0.001 * rate) as u64 && ok["end"].as_u64().unwrap() > at);
+    assert_eq!(ok["problem"], false);
+    // in hex the packet follows the format
+    run(&mut e, &Actor::User, "decoder.update", json!({ "capture": c, "decoder": "u", "dataFormat": "hex" }));
+    let d = wave(&mut e, 4000);
+    assert!(d["packets"].as_array().unwrap().iter().any(|p| p["text"] == "4F 4B 0D 0A"));
+    // too many to draw one by one: stretches instead
+    if packets.len() > 1 {
+        let d = wave(&mut e, 1);
+        assert!(d["packets"].is_null());
+        assert!(!d["packetSpans"].as_array().unwrap().is_empty());
+    }
+    // undone, the line is gone again
+    run(&mut e, &Actor::User, "history.undo", json!({}));
+    run(&mut e, &Actor::User, "history.undo", json!({}));
+    assert!(wave(&mut e, 4000)["packets"].is_null());
+    assert_eq!(capture(&session(&mut e), &c)["decoders"][0]["config"]["packetLine"], false);
+}
+
+#[test]
 fn decoders_write_their_data_in_the_format_chosen() {
     let mut e = Engine::new(EngineConfig::default());
     let c = open(&mut e, "1_UART_easy.demo");
