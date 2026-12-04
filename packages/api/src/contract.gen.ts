@@ -1745,7 +1745,8 @@ channels: number[]
  */
 limits: RateLimit[]
 /**
- * Most samples per channel in one capture, where limited (buffer depth).
+ * Most samples per channel in one capture, where limited: a buffer's depth, or the largest
+ * count the device can be asked for. A capture "until stopped" asks for this many.
  */
 maxSamples?: (number | null)
 modes: CaptureMode[]

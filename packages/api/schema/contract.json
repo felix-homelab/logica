@@ -1250,7 +1250,7 @@
           "type": "array"
         },
         "maxSamples": {
-          "description": "Most samples per channel in one capture, where limited (buffer depth).",
+          "description": "Most samples per channel in one capture, where limited: a buffer's depth, or the largest\ncount the device can be asked for. A capture \"until stopped\" asks for this many.",
           "format": "uint64",
           "minimum": 0,
           "type": [

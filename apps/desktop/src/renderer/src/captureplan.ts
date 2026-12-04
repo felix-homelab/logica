@@ -103,6 +103,25 @@ export function titleFor(model: string): string {
   return `Live: ${model.replace(/^Virtual analyser: /, '')}`;
 }
 
+/**
+ * How long a capture "until I stop it" can run at most, in seconds, when the device's sample
+ * count ends it before a day is over; null when it does not (the person stops it first).
+ */
+export function untilStoppedLimit(c: Caps, rateHz: number): number | null {
+  if (c.maxSamples == null || !(rateHz > 0)) return null;
+  const most = c.maxSamples / rateHz;
+  return most < UNTIL_STOPPED_SECONDS ? most : null;
+}
+
+/** "3 h 3 min", "45 min", "90 s": a long time as people say it. */
+export function longTime(s: number): string {
+  if (s < 120) return `${Math.round(s)} s`;
+  const minutes = Math.floor(s / 60);
+  if (minutes < 120) return `${minutes} min`;
+  const rest = minutes % 60;
+  return rest ? `${Math.floor(minutes / 60)} h ${rest} min` : `${Math.floor(minutes / 60)} h`;
+}
+
 /** Samples per channel the choice comes to. */
 export function samplesFor(c: Caps, rateHz: number, length: Length): number {
   if (length.untilStopped) return c.maxSamples ?? Math.round(rateHz * UNTIL_STOPPED_SECONDS);

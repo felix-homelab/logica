@@ -12,6 +12,8 @@ import {
   defaultChoice,
   problems,
   samplesFor,
+  untilStoppedLimit,
+  longTime,
   type Caps,
   type Choice as Plan,
   type Length,
@@ -293,8 +295,11 @@ function Setup({ device }: { device: DeviceEntry }) {
           )}
           <p className="note">
             {plan.mode === 'stream' && length.untilStopped
-              ? 'The capture runs until you stop it.'
-              : `${samples.toLocaleString('en-US')} samples per channel${caps.maxSamples ? ` of at most ${caps.maxSamples.toLocaleString('en-US')}` : ''}.`}
+              ? untilStoppedLimit(caps, plan.rateHz) === null
+                ? 'The capture runs until you stop it.'
+                : `The capture runs until you stop it, for ${longTime(untilStoppedLimit(caps, plan.rateHz)!)} at most: that is as far as this device counts at this rate.`
+              : // the limit is worth saying where the capture comes near it
+                `${samples.toLocaleString('en-US')} samples per channel${caps.maxSamples && samples * 1000 >= caps.maxSamples ? ` of at most ${caps.maxSamples.toLocaleString('en-US')}` : ''}.`}
           </p>
           {caps.threshold && (
             <>

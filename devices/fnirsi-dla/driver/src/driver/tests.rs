@@ -220,6 +220,8 @@ fn the_rates_and_limits_are_the_measured_ones() {
     assert_eq!(caps.rates_hz.len(), 15);
     assert_eq!(caps.trigger_levels, 16);
     assert_eq!(caps.threshold, Some((-5.0, 5.0, 0.01)));
+    // the setup's five-byte sample count: who captures "until stopped" asks for this many
+    assert_eq!(caps.max_samples, Some((1 << 40) - 1));
     let ok = |channels: u32, rate: f64, mode| {
         caps.check(&CaptureConfig {
             channels: (0..channels).collect(),
@@ -284,6 +286,8 @@ fn bad_configurations_are_explained() {
     assert!(device.configure(&high).is_ok(), "negative thresholds are allowed");
     let mut stream = config(CaptureMode::Stream, vec![0], 2);
     assert!(device.configure(&stream).is_ok(), "a short stream is fine");
+    stream.samples = (1 << 40) - 1;
+    assert!(device.configure(&stream).is_ok(), "the most the device counts is accepted");
     stream.samples = 1 << 40;
     assert!(device.configure(&stream).unwrap_err().0.contains("at most"));
     let mut late = config(CaptureMode::Buffer, vec![0], 1000);

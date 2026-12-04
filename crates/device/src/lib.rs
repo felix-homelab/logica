@@ -69,7 +69,8 @@ pub struct Capabilities {
     pub rates_hz: Vec<f64>,
     /// Rate limits by number of enabled channels, fewest channels first.
     pub limits: Vec<RateLimit>,
-    /// Most samples per channel in one capture, where limited (buffer depth).
+    /// Most samples per channel in one capture, where limited: a buffer's depth, or the largest
+    /// count the device can be asked for. A capture "until stopped" asks for this many.
     pub max_samples: Option<u64>,
     pub modes: Vec<CaptureMode>,
     /// Adjustable threshold: lowest, highest and step in volts.

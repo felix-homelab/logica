@@ -226,7 +226,9 @@ fn capabilities(info: &DeviceInfo) -> Capabilities {
         channel_names: Vec::new(),
         rates_hz,
         limits,
-        max_samples: None,
+        // the setup's sample count; a Buffer capture is further limited by the memory, which
+        // depends on the channels (`configure`)
+        max_samples: Some(MAX_SAMPLES),
         modes: vec![CaptureMode::Buffer, CaptureMode::Stream],
         threshold: Some((-5.0, 5.0, 0.01)),
         outputs: OUTPUTS,

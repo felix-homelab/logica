@@ -2,7 +2,7 @@
 // choices, sample counts, and problems explained before anything starts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { UNTIL_STOPPED_SECONDS, channelLabel, commonRates, configFor, defaultChoice, guessShared, problems, samplesFor, titleFor, togetherIssues, togetherProblems, captureSteps, currentStep, shortModel, togetherTitle } from '../src/renderer/src/captureplan.ts';
+import { untilStoppedLimit, longTime, UNTIL_STOPPED_SECONDS, channelLabel, commonRates, configFor, defaultChoice, guessShared, problems, samplesFor, titleFor, togetherIssues, togetherProblems, captureSteps, currentStep, shortModel, togetherTitle } from '../src/renderer/src/captureplan.ts';
 import { rate } from '../src/renderer/src/format.ts';
 
 const vla = {
@@ -195,4 +195,31 @@ test('a trigger level needs conditions and a count', () => {
 test('a short stream is fine', () => {
   const base = { channels: [0, 1], rateHz: 10e6, mode: 'stream', thresholdVolts: null, trigger: null, title: 'Live: x' };
   assert.deepEqual(problems(vla, base, seconds(0.001), rate), []);
+});
+
+// the DLA-32 Plus: no buffer depth in its capabilities, but a 40-bit sample count
+const counted = { ...dla, maxSamples: 2 ** 40 - 1 };
+
+test('until stopped never asks a device for more than it counts', () => {
+  // a day at 20 MS/s would be 1.7e12 samples, more than 2^40 - 1: the device refused that
+  assert.equal(samplesFor(counted, 20e6, { untilStopped: true, seconds: 0 }), 2 ** 40 - 1);
+  assert.ok(20e6 * UNTIL_STOPPED_SECONDS > 2 ** 40 - 1);
+  assert.deepEqual(problems(counted, { mode: 'stream', rateHz: 25e6, channels: [0], thresholdVolts: null, trigger: null, title: 'Live: x' }, { untilStopped: true, seconds: 0 }, rate), []);
+});
+
+test('the count ends a capture until stopped only at high rates, and then it is said how soon', () => {
+  // at 1 MS/s the count lasts twelve days: the person stops it first
+  assert.equal(untilStoppedLimit(counted, 1e6), null);
+  const at100 = untilStoppedLimit(counted, 100e6);
+  assert.ok(Math.abs(at100 - 10995.1) < 0.1);
+  assert.equal(longTime(at100), '3 h 3 min');
+  // a device without a limit runs the day
+  assert.equal(untilStoppedLimit({ ...dla, maxSamples: null }, 100e6), null);
+});
+
+test('a long time is written as people say it', () => {
+  assert.equal(longTime(90), '90 s');
+  assert.equal(longTime(45 * 60), '45 min');
+  assert.equal(longTime(2 * 3600), '2 h');
+  assert.equal(longTime(3 * 3600 + 3 * 60 + 15), '3 h 3 min');
 });
