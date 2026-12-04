@@ -28,7 +28,8 @@ A capture is set up with:
 - **Length**, in seconds or samples.
 - **Mode**, where the device has a choice:
   - **Buffer**: the analyser records into its own memory at full speed, then sends the data. The
-    fastest rates, a limited length.
+    fastest rates, a limited length: the channels share that memory, so fewer channels record
+    for longer. The window shows the longest capture for the channels you chose.
   - **Stream**: the data is sent while it is recorded. Any length, but the rate is limited by what
     USB carries.
 - **Threshold**: the voltage above which a line counts as high, where the device can set it.

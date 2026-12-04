@@ -209,17 +209,25 @@ fn is_usb2(info: &DeviceInfo) -> bool {
 fn capabilities(info: &DeviceInfo) -> Capabilities {
     let rates_hz: Vec<f64> = RATES_HZ.iter().map(|&r| f64::from(r)).collect();
     // The Buffer caps its rate by channel count (the device silently caps faster settings to
-    // these, so they are offered as the limits); the Stream by bytes per second.
-    let mut limits = vec![
-        RateLimit { max_channels: 8, max_rate_hz: 1e9, modes: vec![CaptureMode::Buffer] },
-        RateLimit { max_channels: 16, max_rate_hz: 500e6, modes: vec![CaptureMode::Buffer] },
-        RateLimit { max_channels: 32, max_rate_hz: 250e6, modes: vec![CaptureMode::Buffer] },
-    ];
+    // these, so they are offered as the limits) and shares its memory between the channel
+    // slots, so more channels hold fewer samples; the Stream is limited by bytes per second.
+    let buffer = |max_channels: u32, max_rate_hz: f64| RateLimit {
+        max_channels,
+        max_rate_hz,
+        modes: vec![CaptureMode::Buffer],
+        max_samples: Some(buffer_capacity(group_width(CaptureMode::Buffer, max_channels as usize))),
+    };
+    let mut limits = vec![buffer(1, 1e9), buffer(8, 1e9), buffer(16, 500e6), buffer(32, 250e6)];
     let ceiling = if is_usb2(info) { STREAM_BYTES_PER_SECOND_USB2 } else { STREAM_BYTES_PER_SECOND };
     for channels in [1u32, 2, 4, 8, 16, 32] {
         let width = group_width(CaptureMode::Stream, channels as usize) as f64;
         let max = rates_hz.iter().copied().filter(|&r| r * width / 8.0 <= ceiling).fold(0.0, f64::max);
-        limits.push(RateLimit { max_channels: channels, max_rate_hz: max, modes: vec![CaptureMode::Stream] });
+        limits.push(RateLimit {
+            max_channels: channels,
+            max_rate_hz: max,
+            modes: vec![CaptureMode::Stream],
+            max_samples: None,
+        });
     }
     Capabilities {
         channels: (0..info.channels).collect(),

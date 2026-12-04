@@ -52,6 +52,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   marker can be moved to cursor A or stretched over the selection.
 - Window: the side panel, the inspector and the decoded data can be resized by dragging their
   edge or with the arrow keys, and keep their size.
+- Window: in Buffer mode the analyser panel shows the longest capture for the channels chosen,
+  because they share the analyser's memory, and says so when a length does not fit.
 
 ### Changed
 

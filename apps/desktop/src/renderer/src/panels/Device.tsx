@@ -12,6 +12,8 @@ import {
   defaultChoice,
   problems,
   samplesFor,
+  lengthFor,
+  mostSamples,
   TRIGGER_COUNT_MAX,
   untilStoppedLimit,
   longTime,
@@ -237,7 +239,10 @@ function Outputs({ device }: { device: DeviceEntry }) {
 function Setup({ device }: { device: DeviceEntry }) {
   const caps: Caps = device.capabilities;
   const [stored, setStored] = useState<Stored>(() => load(device));
-  const { plan, length, unit } = stored;
+  const { plan, unit } = stored;
+  // only a Stream runs until it is stopped: a Buffer capture keeps its duration
+  const length = lengthFor(plan.mode, stored.length);
+  const most = mostSamples(caps, plan.channels.length, plan.mode);
   useEffect(() => localStorage.setItem(storeKey(device), JSON.stringify(stored)), [stored, device]);
   const setPlan = (next: Plan) => setStored((s) => ({ ...s, plan: next }));
   const taken = !!device.holder && device.holder !== 'user';
@@ -315,8 +320,12 @@ function Setup({ device }: { device: DeviceEntry }) {
               ? untilStoppedLimit(caps, plan.rateHz) === null
                 ? 'The capture runs until you stop it.'
                 : `The capture runs until you stop it, for ${longTime(untilStoppedLimit(caps, plan.rateHz)!)} at most: that is as far as this device counts at this rate.`
-              : // the limit is worth saying where the capture comes near it
-                `${samples.toLocaleString('en-US')} samples per channel${caps.maxSamples && samples * 1000 >= caps.maxSamples ? ` of at most ${caps.maxSamples.toLocaleString('en-US')}` : ''}.`}
+              : // the limit is worth saying where the channels decide it or the capture comes near it
+                `${samples.toLocaleString('en-US')} samples per channel${
+                  most && (most.byChannels || samples * 1000 >= most.samples)
+                    ? ` of at most ${most.samples.toLocaleString('en-US')}${most.byChannels ? ` with ${plan.channels.length} channel${plan.channels.length === 1 ? '' : 's'}: ${time(most.samples / plan.rateHz)} at this rate` : ''}`
+                    : ''
+                }.`}
           </p>
           {caps.threshold && (
             <>

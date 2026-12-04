@@ -1771,11 +1771,17 @@ threshold?: ([number, number, number] | null)
 triggerLevels?: number
 }
 /**
- * The fastest rate with up to `max_channels` channels enabled.
+ * The fastest rate with up to `max_channels` channels enabled, and the most samples where the
+ * channels share a memory.
  */
 export interface RateLimit {
 maxChannels: number
 maxRateHz: number
+/**
+ * Most samples per channel with up to `max_channels` enabled, where that depends on the
+ * channels (a buffer they share); the device's `max_samples` applies as well.
+ */
+maxSamples?: (number | null)
 /**
  * The modes this limit applies to; empty means every mode.
  */

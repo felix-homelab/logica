@@ -46,7 +46,8 @@ pub enum CaptureMode {
     Stream,
 }
 
-/// The fastest rate with up to `max_channels` channels enabled.
+/// The fastest rate with up to `max_channels` channels enabled, and the most samples where the
+/// channels share a memory.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RateLimit {
@@ -55,6 +56,10 @@ pub struct RateLimit {
     /// The modes this limit applies to; empty means every mode.
     #[serde(default)]
     pub modes: Vec<CaptureMode>,
+    /// Most samples per channel with up to `max_channels` enabled, where that depends on the
+    /// channels (a buffer they share); the device's `max_samples` applies as well.
+    #[serde(default)]
+    pub max_samples: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -582,9 +587,9 @@ mod tests {
             channel_names: Vec::new(),
             rates_hz: vec![100e6, 250e6, 500e6, 1e9],
             limits: vec![
-                RateLimit { max_channels: 8, max_rate_hz: 1e9, modes: vec![] },
-                RateLimit { max_channels: 16, max_rate_hz: 500e6, modes: vec![] },
-                RateLimit { max_channels: 32, max_rate_hz: 250e6, modes: vec![] },
+                RateLimit { max_channels: 8, max_rate_hz: 1e9, modes: vec![], max_samples: None },
+                RateLimit { max_channels: 16, max_rate_hz: 500e6, modes: vec![], max_samples: None },
+                RateLimit { max_channels: 32, max_rate_hz: 250e6, modes: vec![], max_samples: None },
             ],
             max_samples: Some(1 << 27),
             modes: vec![CaptureMode::Buffer],

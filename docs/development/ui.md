@@ -95,7 +95,9 @@ command exists for agents and the command line too (ADR 0001).
 - The activity panel: who did what, undo and redo, and "Stop agent actions".
 - The analyser panel: the device and its state, mode, sample rate, duration (or until stopped,
   for a Stream), threshold and channels; a hardware trigger as steps of conditions, each with how
-  often it must happen and whether it keeps triggering, and its position in a Buffer capture; the PWM outputs, each switched on only after a confirmation.
+  often it must happen and whether it keeps triggering, and its position in a Buffer capture; the
+  PWM outputs, each switched on only after a confirmation. Where the channels share the device's
+  memory, it shows the longest capture for the channels chosen.
   It shows only what the device has, says what stands in the way before the start, remembers
   the settings per kind of device, and offers to take over a device an agent holds.
 - The inspector, to the right of the waveform, for what is selected. A decoder (its group's name

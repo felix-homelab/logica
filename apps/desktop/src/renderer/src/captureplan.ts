@@ -11,7 +11,7 @@ export interface Caps {
   channels: number[];
   channelNames: string[];
   ratesHz: number[];
-  limits: { maxChannels: number; maxRateHz: number; modes?: ('buffer' | 'stream')[] }[];
+  limits: { maxChannels: number; maxRateHz: number; modes?: ('buffer' | 'stream')[]; maxSamples?: number | null }[];
   maxSamples?: number | null;
   modes: Mode[];
   threshold?: [number, number, number] | null;
@@ -80,12 +80,29 @@ export function channelLabel(c: Caps, ch: number): string {
   return name && name !== `CH${ch}` ? `CH${ch} ${name}` : `CH${ch}`;
 }
 
+/** The limit that applies with `n` channels enabled in `mode`: the first one that covers them. */
+function limitFor(c: Caps, n: number, mode: 'buffer' | 'stream') {
+  return c.limits.find((l) => n <= l.maxChannels && (!l.modes?.length || l.modes.includes(mode)));
+}
+
 /** The fastest rate the device allows with `n` channels enabled. */
 function maxRate(c: Caps, n: number, mode: 'buffer' | 'stream'): number {
-  return (
-    c.limits.find((l) => n <= l.maxChannels && (!l.modes?.length || l.modes.includes(mode)))?.maxRateHz ??
-    Infinity
-  );
+  return limitFor(c, n, mode)?.maxRateHz ?? Infinity;
+}
+
+/**
+ * The most samples per channel one capture can have with `n` channels enabled in `mode`, and
+ * whether the channels decide it (a memory they share); null when the device sets no limit.
+ */
+export function mostSamples(c: Caps, n: number, mode: 'buffer' | 'stream'): { samples: number; byChannels: boolean } | null {
+  const shared = limitFor(c, Math.max(1, n), mode)?.maxSamples ?? null;
+  if (shared !== null && (c.maxSamples == null || shared <= c.maxSamples)) return { samples: shared, byChannels: true };
+  return c.maxSamples != null ? { samples: c.maxSamples, byChannels: false } : null;
+}
+
+/** A length as the mode takes it: only a Stream runs until it is stopped. */
+export function lengthFor(mode: 'buffer' | 'stream', length: Length): Length {
+  return mode === 'stream' || !length.untilStopped ? length : { ...length, untilStopped: false };
 }
 
 /**
@@ -144,9 +161,14 @@ export function problems(c: Caps, choice: Choice, length: Length, rate: (sps: nu
     out.push(`${rate(choice.rateHz)} is not available with ${n} channels; the most is ${rate(maxRate(c, n, choice.mode))}. Choose fewer channels or a lower rate.`);
   }
   if (!c.modes.includes(choice.mode)) out.push('This device cannot capture in that mode.');
-  if (c.maxSamples != null && !length.untilStopped && length.seconds > 0 && samplesFor(c, choice.rateHz, length) > c.maxSamples) {
-    const most = c.maxSamples / choice.rateHz;
-    out.push(`This device holds at most ${c.maxSamples.toLocaleString('en-US')} samples per channel, ${seconds(most)} at this rate. Choose a shorter length or a lower rate.`);
+  const most = mostSamples(c, n, choice.mode);
+  if (most && !length.untilStopped && length.seconds > 0 && samplesFor(c, choice.rateHz, length) > most.samples) {
+    const longest = seconds(most.samples / choice.rateHz);
+    out.push(
+      most.byChannels
+        ? `With ${n} channel${n === 1 ? '' : 's'} this device holds at most ${most.samples.toLocaleString('en-US')} samples per channel, ${longest} at this rate. Choose a shorter length, a lower rate or fewer channels${c.modes.includes('stream') && choice.mode === 'buffer' ? ', or Stream' : ''}.`
+        : `This device holds at most ${most.samples.toLocaleString('en-US')} samples per channel, ${longest} at this rate. Choose a shorter length or a lower rate.`,
+    );
   }
   if (choice.thresholdVolts !== null) {
     const t = c.threshold;

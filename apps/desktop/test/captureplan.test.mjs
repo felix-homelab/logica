@@ -2,7 +2,7 @@
 // choices, sample counts, and problems explained before anything starts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { untilStoppedLimit, longTime, UNTIL_STOPPED_SECONDS, channelLabel, commonRates, configFor, defaultChoice, guessShared, problems, samplesFor, titleFor, togetherIssues, togetherProblems, captureSteps, currentStep, shortModel, togetherTitle } from '../src/renderer/src/captureplan.ts';
+import { untilStoppedLimit, longTime, mostSamples, lengthFor, UNTIL_STOPPED_SECONDS, channelLabel, commonRates, configFor, defaultChoice, guessShared, problems, samplesFor, titleFor, togetherIssues, togetherProblems, captureSteps, currentStep, shortModel, togetherTitle } from '../src/renderer/src/captureplan.ts';
 import { rate } from '../src/renderer/src/format.ts';
 
 const vla = {
@@ -225,4 +225,49 @@ test('a long time is written as people say it', () => {
   assert.equal(longTime(45 * 60), '45 min');
   assert.equal(longTime(2 * 3600), '2 h');
   assert.equal(longTime(3 * 3600 + 3 * 60 + 15), '3 h 3 min');
+});
+
+// the DLA's buffer: one memory shared by the channel slots, so more channels hold fewer samples
+const shared = {
+  ...dla,
+  ratesHz: [1e6, 10e6, 100e6],
+  maxSamples: 2 ** 40 - 1,
+  limits: [
+    { maxChannels: 1, maxRateHz: 100e6, modes: ['buffer'], maxSamples: 2 ** 32 },
+    { maxChannels: 8, maxRateHz: 100e6, modes: ['buffer'], maxSamples: 2 ** 29 },
+    { maxChannels: 8, maxRateHz: 100e6, modes: ['stream'] },
+  ],
+};
+
+test('how much a buffer holds depends on the channels; a stream is limited by the count alone', () => {
+  assert.deepEqual(mostSamples(shared, 1, 'buffer'), { samples: 2 ** 32, byChannels: true });
+  assert.deepEqual(mostSamples(shared, 2, 'buffer'), { samples: 2 ** 29, byChannels: true });
+  assert.deepEqual(mostSamples(shared, 8, 'buffer'), { samples: 2 ** 29, byChannels: true });
+  assert.deepEqual(mostSamples(shared, 8, 'stream'), { samples: 2 ** 40 - 1, byChannels: false });
+  // no channel chosen yet: as for one
+  assert.deepEqual(mostSamples(shared, 0, 'buffer'), { samples: 2 ** 32, byChannels: true });
+  assert.equal(mostSamples({ ...shared, maxSamples: null, limits: [] }, 4, 'buffer'), null);
+  // the device's own limit wins where it is the smaller one
+  assert.deepEqual(mostSamples({ ...shared, maxSamples: 1000 }, 1, 'buffer'), { samples: 1000, byChannels: false });
+});
+
+test('a buffer capture too long for its channels is refused with what would fit', () => {
+  const choice = (channels, mode = 'buffer') => ({ mode, rateHz: 100e6, channels, thresholdVolts: null, trigger: null, title: 'Live: x' });
+  const len = { untilStopped: false, seconds: 10 };
+  // ten seconds at 100 MS/s are 1e9 samples: one channel holds them, two do not
+  assert.deepEqual(problems(shared, choice([0]), len, rate), []);
+  assert.deepEqual(problems(shared, choice([0, 1]), len, rate), [
+    'With 2 channels this device holds at most 536,870,912 samples per channel, 5.37 s at this rate. Choose a shorter length, a lower rate or fewer channels, or Stream.',
+  ]);
+  assert.deepEqual(problems(shared, choice([0, 1], 'stream'), len, rate), []);
+});
+
+test('only a stream runs until it is stopped: a buffer keeps its duration', () => {
+  const until = { untilStopped: true, seconds: 0.5 };
+  assert.deepEqual(lengthFor('stream', until), until);
+  assert.deepEqual(lengthFor('buffer', until), { untilStopped: false, seconds: 0.5 });
+  const timed = { untilStopped: false, seconds: 2 };
+  assert.equal(lengthFor('buffer', timed), timed);
+  // so a buffer capture never asks for the whole count
+  assert.equal(samplesFor(shared, 1e6, lengthFor('buffer', until)), 500_000);
 });

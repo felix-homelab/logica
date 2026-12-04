@@ -220,6 +220,25 @@ fn the_rates_and_limits_are_the_measured_ones() {
     assert_eq!(caps.rates_hz.len(), 15);
     assert_eq!(caps.trigger_levels, 16);
     assert_eq!(caps.threshold, Some((-5.0, 5.0, 0.01)));
+    // the buffer's memory is shared by the channel slots: one channel has it alone, up to 8 share
+    // it in eight slots, then 16 and 32
+    let buffer_samples = |channels: u32| {
+        caps.limits
+            .iter()
+            .find(|l| l.modes.contains(&CaptureMode::Buffer) && channels <= l.max_channels)
+            .and_then(|l| l.max_samples)
+    };
+    assert_eq!(buffer_samples(1), Some(1 << 32));
+    assert_eq!(buffer_samples(2), Some(1 << 29));
+    assert_eq!(buffer_samples(8), Some(1 << 29));
+    assert_eq!(buffer_samples(9), Some(1 << 28));
+    assert_eq!(buffer_samples(32), Some(1 << 27));
+    assert!(
+        caps.limits
+            .iter()
+            .filter(|l| l.modes.contains(&CaptureMode::Stream))
+            .all(|l| l.max_samples.is_none())
+    );
     // the setup's five-byte sample count: who captures "until stopped" asks for this many
     assert_eq!(caps.max_samples, Some((1 << 40) - 1));
     let ok = |channels: u32, rate: f64, mode| {

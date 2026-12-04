@@ -4828,7 +4828,7 @@
       "type": "object"
     },
     "RateLimit": {
-      "description": "The fastest rate with up to `max_channels` channels enabled.",
+      "description": "The fastest rate with up to `max_channels` channels enabled, and the most samples where the\nchannels share a memory.",
       "properties": {
         "maxChannels": {
           "format": "uint32",
@@ -4838,6 +4838,16 @@
         "maxRateHz": {
           "format": "double",
           "type": "number"
+        },
+        "maxSamples": {
+          "default": null,
+          "description": "Most samples per channel with up to `max_channels` enabled, where that depends on the\nchannels (a buffer they share); the device's `max_samples` applies as well.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "modes": {
           "default": [],
