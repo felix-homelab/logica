@@ -45,6 +45,9 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   their values as CSV.
 - Window: a command palette (Ctrl+K) that finds every command, capture, decoder, channel and
   marker, and a list of the keyboard shortcuts (F1).
+- Window: virtual analog channels can be searched (crossings of a level, stretches above, below
+  or between values) and measured (mean, RMS, extremes), and their values are shown at the
+  cursors.
 
 ### Changed
 

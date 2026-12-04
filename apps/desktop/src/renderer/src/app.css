@@ -109,6 +109,8 @@ button { font: inherit; color: inherit; }
 .hits__what { overflow: hidden; text-overflow: ellipsis; }
 .facts { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 6px var(--space-2); margin: 0; font-size: var(--size-1); }
 .facts dt { color: var(--text-2); }
+.facts__group { display: contents; }
+.facts__group dd { display: flex; flex-direction: column; gap: 2px; }
 .facts dd { margin: 0; color: var(--text); font-family: var(--font-mono); }
 .todo { margin: 0; padding-left: 18px; color: var(--text-2); font-size: var(--size-1); line-height: 1.45; }
 .insp code { font: var(--size-0) var(--font-mono); word-break: break-all; }

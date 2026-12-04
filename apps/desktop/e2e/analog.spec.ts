@@ -73,6 +73,35 @@ test('a virtual analog channel is added, drawn, changed and removed', async () =
   await expect(insp.getByRole('heading', { name: 'SCL duty' })).toBeVisible();
   await axe(page, 'a virtual analog channel');
 
+  // it is measured like a channel, and read at the cursors
+  await page.keyboard.press('Control+m');
+  await expect(insp.getByRole('heading', { name: 'Measurements' })).toBeVisible();
+  await expect(insp.getByText('value there is shown here')).toBeVisible();
+  await choose(page, insp.locator('.lg-select'), /SCL duty \(virtual analog\)/);
+  const facts = insp.locator('.facts').first();
+  await expect(facts).toContainText('Mean');
+  await expect(facts).toContainText('Peak to peak');
+  await expect(facts).toContainText('%');
+  const box = (await page.locator('.wave__canvas').boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.4, box.y + 40);
+  await expect(insp.locator('.facts__group')).toContainText('SCL duty');
+  await expect(insp.locator('.facts__group')).toContainText(/A \d/);
+  await axe(page, 'measurements of a virtual analog channel');
+  await shot(page, 'analog-measure');
+
+  // and searched: where the duty crosses a level
+  await page.keyboard.press('Control+f');
+  await choose(page, field('Find'), 'Virtual analog values');
+  const level = insp.getByRole('textbox', { name: 'Level (%)' });
+  await level.press('Enter');
+  await expect(insp.getByRole('alert')).toContainText('Fill in the value to look for.');
+  await level.fill('75');
+  await level.press('Enter');
+  await expect(insp.getByRole('alert')).toHaveCount(0);
+  await expect(insp.getByRole('status')).toContainText(/\d+ found\.|The first 500 of more/);
+  await axe(page, 'search in a virtual analog channel');
+  await page.getByRole('button', { name: 'SCL duty: settings' }).click();
+
   // the list of channels has it, and it can be exported now
   await insp.getByRole('button', { name: 'Remove this channel' }).click();
   await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA']);

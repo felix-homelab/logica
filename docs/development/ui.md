@@ -107,12 +107,14 @@ command exists for agents and the command line too (ADR 0001).
   in the middle of the view; a marker (its flag on the time scale opens it) has a label and a
   note and can be removed. Every change is a command with an entry in the activity panel.
 - Search (Ctrl+F), in the inspector: decoded content of a decoder (text, only frames with a
-  problem), edges of a channel, or pulses of a level longer or shorter than a time written with
-  its unit ("80 ns"). The hits are a list that leads to each place, with Previous and Next; at
+  problem), edges of a channel, pulses of a level longer or shorter than a time written with
+  its unit ("80 ns"), or where a virtual analog channel crosses a level or stays above, below
+  or between values. The hits are a list that leads to each place, with Previous and Next; at
   most 500 are listed, and it says when there are more.
 - Measurements (Ctrl+M), in the inspector: a channel's frequency, period, duty cycle, edges,
   narrowest pulse and glitches over the selection, or over the view when nothing is selected,
-  following both as they move.
+  following both as they move; for a virtual analog channel its mean, RMS, extremes and peak
+  to peak, and every such channel's value at the cursors with the difference between them.
 - Virtual analog channels, in the inspector: "Channels" lists them with their range, adds one
   and exports the values as CSV; a row's tag opens its channel. One form adds or changes a
   channel: the source and its channels (or a decoder to read from), the source's settings with
@@ -130,8 +132,7 @@ command exists for agents and the command line too (ADR 0001).
 
 Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
 devices into one capture, a trigger step's count and "keeps triggering", moving a marker and
-changing its range, grouping channels by hand, searching and measuring virtual analog channels
-and their values at the cursors, dragging a row's height, the list of single edges, resizable panels and
+changing its range, grouping channels by hand, dragging a virtual analog row's height, the list of single edges, resizable panels and
 a minimap. The decoded table lists the first 500 frames.
 
 ## Pending

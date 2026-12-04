@@ -1,4 +1,5 @@
-// Search (docs/development/ui.md): decoded content, edges or pulses in the capture in front. The
+// Search (docs/development/ui.md): decoded content, edges, pulses or the values of a virtual
+// analog channel in the capture in front. The
 // engine searches; the hits are a list that leads to each place, and Previous and Next walk it.
 import { useState } from 'react';
 import type { Output } from '@logica/api';
@@ -14,6 +15,13 @@ const KINDS: { value: SearchForm['kind']; label: string }[] = [
   { value: 'decoded', label: 'Decoded content' },
   { value: 'edge', label: 'Edges' },
   { value: 'pulse', label: 'Pulses' },
+  { value: 'analog', label: 'Virtual analog values' },
+];
+const FINDS: { value: SearchForm['find']; label: string }[] = [
+  { value: 'crosses', label: 'It crosses a level' },
+  { value: 'above', label: 'It stays above' },
+  { value: 'below', label: 'It stays below' },
+  { value: 'between', label: 'It stays between' },
 ];
 const DIRECTIONS: { value: SearchForm['direction']; label: string }[] = [
   { value: 'rising', label: 'Rising' },
@@ -36,6 +44,10 @@ export function Search({ capture }: { capture: CaptureInfo }) {
     level: 'high',
     longer: '',
     shorter: '',
+    analog: capture.analog[0]?.id ?? null,
+    find: 'crosses',
+    value: '',
+    value2: '',
   }));
   const [problem, setProblem] = useState<string | null>(null);
   const [found, setFound] = useState<Output<'search.run'> | null>(null);
@@ -43,6 +55,9 @@ export function Search({ capture }: { capture: CaptureInfo }) {
   const change = (part: Partial<SearchForm>) => setForm((f) => ({ ...f, ...part }));
   // a decoder that was removed since is not searched
   const decoder = capture.decoders.some((d) => d.id === form.decoder) ? form.decoder : (capture.decoders[0]?.id ?? null);
+  const analog = capture.analog.some((a) => a.id === form.analog) ? form.analog : (capture.analog[0]?.id ?? null);
+  const unit = capture.analog.find((a) => a.id === analog)?.config.unit ?? '';
+  const inUnit = (label: string) => (unit ? `${label} (${unit})` : label);
 
   const go = (i: number, hits = found?.hits ?? []) => {
     const h = hits[i];
@@ -51,7 +66,7 @@ export function Search({ capture }: { capture: CaptureInfo }) {
     jumpTo(capture, h.start, h.end);
   };
   const search = async (f: SearchForm = form) => {
-    const q = buildQuery({ ...f, decoder });
+    const q = buildQuery({ ...f, decoder, analog });
     if ('problem' in q) {
       setProblem(q.problem);
       setFound(null);
@@ -72,7 +87,7 @@ export function Search({ capture }: { capture: CaptureInfo }) {
         <Select
           label="Find"
           value={form.kind}
-          options={KINDS.map((k) => (k.value === 'decoded' && !capture.decoders.length ? { ...k, isDisabled: true } : k))}
+          options={KINDS.map((k) => ((k.value === 'decoded' && !capture.decoders.length) || (k.value === 'analog' && !capture.analog.length) ? { ...k, isDisabled: true } : k))}
           onChange={(kind) => change({ kind })}
         />
         {form.kind === 'decoded' ? (
@@ -87,6 +102,32 @@ export function Search({ capture }: { capture: CaptureInfo }) {
               onSubmit={(text) => void search({ ...form, text })}
             />
             <Switch label="Only frames with a problem" value={form.problemsOnly} onChange={(problemsOnly) => change({ problemsOnly })} />
+          </>
+        ) : form.kind === 'analog' ? (
+          <>
+            <Select label="In" value={analog} options={capture.analog.map((a) => ({ value: a.id, label: a.config.name }))} onChange={(a) => change({ analog: a })} />
+            <Select label="Where" value={form.find} options={FINDS} onChange={(find) => change({ find })} />
+            <TextField
+              label={inUnit(form.find === 'between' ? 'From' : form.find === 'crosses' ? 'Level' : 'Value')}
+              value={form.value}
+              onChange={(value) => change({ value })}
+              onSubmit={(value) => void search({ ...form, value })}
+            />
+            {form.find === 'between' && (
+              <TextField label={inUnit('To')} value={form.value2} onChange={(value2) => change({ value2 })} onSubmit={(value2) => void search({ ...form, value2 })} />
+            )}
+            {form.find === 'crosses' ? (
+              <Select label="Direction" value={form.direction} options={DIRECTIONS} onChange={(direction) => change({ direction })} />
+            ) : (
+              <TextField
+                label="For longer than"
+                placeholder="such as 1.5 ms"
+                note="Leave it empty for any length. Units: s, ms, µs (or us), ns."
+                value={form.longer}
+                onChange={(longer) => change({ longer })}
+                onSubmit={(longer) => void search({ ...form, longer })}
+              />
+            )}
           </>
         ) : (
           <>
