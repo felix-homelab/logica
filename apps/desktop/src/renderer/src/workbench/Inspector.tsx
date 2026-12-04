@@ -10,6 +10,7 @@ import { at, int } from '../format.ts';
 import { client } from '../bridge.ts';
 import { inspect, jumpTo, notify, run, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
 import { addMarker } from './markers.ts';
+import { parseHex } from '../colourhex.ts';
 import { Search } from './Search.tsx';
 import { Splitter, useSize } from '../Splitter.tsx';
 import { SettingField } from './SettingField.tsx';
@@ -188,6 +189,57 @@ function AddDecoder({ capture }: { capture: CaptureInfo }) {
   );
 }
 
+/**
+ * Any colour for a channel, under the ready-made ones: the system's colour picker, or the colour
+ * written as hex. The picker changes the channel when it is closed, not while a colour is tried,
+ * so one choice is one entry in the history.
+ */
+function OwnColour({ colour, index, onPick }: { colour: string | null; index: number; onPick: (colour: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [bad, setBad] = useState<string | null>(null);
+  const pick = useRef(onPick);
+  pick.current = onPick;
+  // the picker starts from the channel's colour: its own, or the palette's as it is on screen
+  const current = parseHex(colour ?? '') ?? parseHex(getComputedStyle(document.documentElement).getPropertyValue(`--ch-${index % PALETTE}`)) ?? '#808080';
+  const shown = useRef(current);
+  shown.current = current;
+  useEffect(() => {
+    if (input.current) input.current.value = current;
+  }, [current]);
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    const on = () => {
+      setBad(null);
+      if (el.value.toLowerCase() !== shown.current) pick.current(el.value.toLowerCase());
+    };
+    el.addEventListener('change', on);
+    return () => el.removeEventListener('change', on);
+  }, []);
+  return (
+    <>
+      <div className="owncolour">
+        <input ref={input} type="color" className="owncolour__pick" defaultValue={current} aria-label="Pick any colour" title="Pick any colour" />
+        <TextField
+          label="Own colour, as hex"
+          placeholder="#rrggbb"
+          value={colour ? current : ''}
+          onCommit={(text) => {
+            const hex = parseHex(text);
+            setBad(text && !hex ? text : null);
+            if (hex && hex !== colour?.toLowerCase()) onPick(hex);
+          }}
+        />
+      </div>
+      {bad && (
+        <p className="note" role="status">
+          "{bad}" is not a colour. Write it as six hex digits, such as #26ad34.
+        </p>
+      )}
+    </>
+  );
+}
+
 function ChannelView({ capture, channel: c }: { capture: CaptureInfo; channel: CaptureInfo['channels'][number] }) {
   const ref = { capture: capture.id, channel: c.index };
   const users = capture.decoders.filter((d) => Object.values(d.config.roles).includes(c.index));
@@ -224,6 +276,7 @@ function ChannelView({ capture, channel: c }: { capture: CaptureInfo; channel: C
           />
         ))}
       </div>
+      <OwnColour key={c.index} colour={c.colour ?? null} index={c.index} onPick={(colour) => void run('channel.colour', { ...ref, colour })} />
       <Switch
         label="Show in the waveform"
         note="A hidden channel is still recorded, decoded and searched; it only takes no room."

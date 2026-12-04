@@ -54,6 +54,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   edge or with the arrow keys, and keep their size.
 - Window: a minimap above the waveform shows the whole capture and where the view is in it,
   and moves the view by dragging, a click or the keys. It can be switched off in the settings.
+- Window: a channel can have any colour, chosen in a colour picker or written as hex, besides
+  the ready-made ones.
 - Window: in Buffer mode the analyser panel shows the longest capture for the channels chosen,
   because they share the analyser's memory, and says so when a length does not fit.
 

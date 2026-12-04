@@ -104,6 +104,11 @@ button { font: inherit; color: inherit; }
 .link { padding: 0; border: 0; background: none; color: var(--accent-ink, var(--accent)); font: inherit; text-decoration: underline; cursor: pointer; }
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; }
 .swatch { width: 24px; height: 24px; padding: 0; border: 2px solid var(--bg-1); border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px var(--line-strong); cursor: pointer; }
+/* any colour: the system's picker next to the colour as hex */
+.owncolour { display: flex; align-items: flex-end; gap: var(--space-2); }
+.owncolour .lg-field { flex: 1; min-width: 0; }
+.owncolour__pick { flex: none; width: 40px; height: 28px; padding: 2px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg-0); cursor: pointer; }
+.owncolour__pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--text); }
 .swatch:focus-visible, .link:focus-visible, .rows__main:focus-visible, .wave__name:focus-visible, button.wave__tag:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }

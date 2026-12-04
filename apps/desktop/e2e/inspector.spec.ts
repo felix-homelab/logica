@@ -81,6 +81,23 @@ test('a channel is renamed, coloured, hidden and shown again', async () => {
 
   await insp.getByRole('button', { name: 'Colour #26ad34' }).click();
   await expect(insp.getByRole('button', { name: 'Colour #26ad34' })).toHaveAttribute('aria-pressed', 'true');
+
+  // any other colour: written as hex, short or long, or chosen in the system's picker
+  const hex = insp.getByRole('textbox', { name: 'Own colour, as hex' });
+  const picker = insp.getByLabel('Pick any colour');
+  await expect(hex).toHaveValue('#26ad34');
+  await expect(picker).toHaveValue('#26ad34');
+  await hex.fill('3AF');
+  await hex.press('Enter');
+  await expect(hex).toHaveValue('#33aaff');
+  await expect(picker).toHaveValue('#33aaff');
+  await expect(insp.getByRole('button', { name: 'Colour #26ad34' })).toHaveAttribute('aria-pressed', 'false');
+  await hex.fill('teal');
+  await hex.press('Enter');
+  await expect(insp.getByText('"teal" is not a colour. Write it as six hex digits, such as #26ad34.')).toBeVisible();
+  await picker.fill('#123456');
+  await expect(hex).toHaveValue('#123456');
+  await expect(insp.getByText(/is not a colour/)).toHaveCount(0);
   await axe(page, 'the inspector with a channel');
   await shot(page, 'inspector-channel');
 

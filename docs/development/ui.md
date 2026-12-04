@@ -104,7 +104,7 @@ command exists for agents and the command line too (ADR 0001).
   opens it): name, how its data is written, which channel carries which signal, the protocol's
   settings, its notes and problem counts, and removing it; after decoding again it says how the
   problem counts changed. "Add decoder" sets one up by hand: protocol, channels, a name. A
-  channel (its tag opens it): name, colour and whether it is shown; "Channels" lists them all,
+  channel (its tag opens it): name, colour (one of eight, or any other from a colour picker or written as hex) and whether it is shown; "Channels" lists them all,
   hidden ones too. "Markers" lists the markers and sets one over the selection, at cursor A or
   in the middle of the view; a marker (its flag on the time scale opens it) has a label and a
   note, can be moved to cursor A or stretched over the selection, and can be removed. Every change is a command with an entry in the activity panel.
