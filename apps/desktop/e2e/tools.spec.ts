@@ -1,7 +1,7 @@
 // Search and measurements against the built app and the real engine.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { fixture, start } from './helpers';
+import { findAndAdd, fixture, start } from './helpers';
 
 async function axe(page: Page, what: string): Promise<void> {
   const r = await new AxeBuilder({ page }).setLegacyMode(true).analyze();
@@ -51,8 +51,9 @@ test('search finds edges, refuses a time without a unit, and walks through decod
   await expect(status).toContainText(/found\.|Nothing found\.|The first 500 of more/);
 
   // decoded content: the frames that were not acknowledged
-  await page.getByRole('button', { name: 'Find protocols' }).click();
+  await findAndAdd(page);
   await expect(page.locator('.wave__group')).toContainText('80 frames');
+  await page.keyboard.press('Control+f');
   await choose(page, field('Find'), 'Decoded content');
   await expect(field('In')).toContainText('I2C');
   await insp.getByRole('textbox', { name: 'Containing' }).fill('not acknowledged');

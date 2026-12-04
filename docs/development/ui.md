@@ -89,8 +89,8 @@ command exists for agents and the command line too (ADR 0001).
 - The waveform as described above: level-of-detail drawing, zoom and pan by wheel, drag and keys,
   cursors A and B that snap to edges with the time between them, a selection, markers and the
   trigger, virtual analog channels as rows.
-- "Find protocols": detection adds a decoder for every protocol it finds, and says why when it
-  finds none.
+- "Find protocols": detection lists every protocol it finds with its channels and how sure it
+  is, and says why when it finds none. A find becomes a decoder when the person adds it.
 - The decoded table of a decoder, where a row's time brings its frame into view. It reads 200
   frames at a time and the next ones as its end is scrolled to (or with "Show more"), and is
   narrowed to frames containing a text or to those with a problem.
@@ -156,12 +156,12 @@ command exists for agents and the command line too (ADR 0001).
 - Protocols and decoders, in the inspector (the toolbar's icon, or "Find protocols"): the list
   of decoders, each opened or removed from it, and looking for protocols on all channels or on
   chosen ones (looked at as if the capture had no others), in the whole capture or only in the
-  selection. A find says how sure it is in a word and a number, which channel has which role,
-  its settings, and what speaks for and against it; it becomes a decoder only when added, one
-  by one or all at once. The candidates that lost and the protocols ruled out, with the
-  reason, can be opened to compare. "Find protocols" looks at every channel, adds a decoder
-  for each find and opens this panel; a channel's settings have "Look for a protocol on this
-  channel".
+  selection. A find says how sure it is in a word and a number, which channel has which role
+  and its settings; what speaks for and against it opens under "Why". Looking never decodes: a
+  find becomes a decoder only when added, one by one or all at once. The candidates that lost
+  and the protocols ruled out, with the reason, can be opened to compare. "Find protocols"
+  looks at every channel and opens this panel with the list; a channel's settings have "Look
+  for a protocol on this channel".
 - Resizable panels: the side panel, the inspector and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the

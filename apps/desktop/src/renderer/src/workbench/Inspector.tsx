@@ -151,7 +151,7 @@ function AddDecoder({ capture }: { capture: CaptureInfo }) {
   };
   return (
     <section className="form">
-      <p className="note">Choose the protocol and which channel carries which signal. &quot;Find protocols&quot; in the toolbar does both for you when the signals are clear.</p>
+      <p className="note">Choose the protocol and which channel carries which signal. &quot;Find protocols&quot; in the toolbar suggests both when the signals are clear.</p>
       <Select
         label="Protocol"
         value={id}
@@ -298,7 +298,7 @@ function ChannelView({ capture, channel: c }: { capture: CaptureInfo; channel: C
         icon="search"
         onPress={() => {
           inspect({ kind: 'protocols' });
-          void lookFor(capture, { channels: [c.index], range: null }, false);
+          void lookFor(capture, { channels: [c.index], range: null });
         }}
       >
         Look for a protocol on this channel

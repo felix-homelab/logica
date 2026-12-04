@@ -43,7 +43,7 @@ export const COMMANDS: Command[] = [
   { id: 'zoom.all', title: 'Show the whole capture', group: 'View', keys: [{ key: '0', shift: 'any' }], needsCapture: true, keywords: ['fit'] },
   { id: 'view.search', title: 'Search the capture', hint: 'Decoded content, edges, pulses', group: 'Capture', keys: [{ key: 'f' }], needsCapture: true, keywords: ['find'] },
   { id: 'view.measure', title: 'Measurements', hint: 'Frequency, duty cycle, edges of a channel', group: 'Capture', keys: [{ key: 'm' }], needsCapture: true },
-  { id: 'protocols.find', title: 'Find protocols', hint: 'Looks at every channel, adds a decoder for each one found and says why', group: 'Capture', needsCapture: true, keywords: ['detect', 'auto'] },
+  { id: 'protocols.find', title: 'Find protocols', hint: 'Looks at every channel and lists what it found, for you to add', group: 'Capture', needsCapture: true, keywords: ['detect', 'auto'] },
   { id: 'view.protocols', title: 'Protocols and decoders', hint: 'The decoders, and looking for protocols on all or on chosen channels', group: 'Capture', needsCapture: true, keywords: ['detect', 'identify', 'bus'] },
   { id: 'decoder.add', title: 'Add a decoder', group: 'Capture', needsCapture: true, keywords: ['protocol'] },
   { id: 'view.channels', title: 'Channels', hint: 'Names, colours, hidden channels, virtual analog channels', group: 'Capture', needsCapture: true },

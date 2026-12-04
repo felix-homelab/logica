@@ -47,6 +47,8 @@ test('the palette runs commands, goes to what the capture holds, and shows each 
   await expect(page.getByRole('option').first()).toContainText('Find protocols');
   await box.press('Enter');
   await expect(box).toHaveCount(0);
+  // the command lists what it found; adding it is a step of its own
+  await page.getByRole('list', { name: 'Protocols found' }).getByRole('button', { name: /^Add I2C/ }).click();
   await expect(page.locator('.wave__group')).toContainText('80 frames');
 
   // the keys are shown next to their commands

@@ -2,7 +2,7 @@
 // a channel's name, colour and hiding, and a marker set, named and removed.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { fixture, start } from './helpers';
+import { findAndAdd, fixture, start } from './helpers';
 
 async function axe(page: Page, what: string): Promise<void> {
   const r = await new AxeBuilder({ page }).setLegacyMode(true).analyze();
@@ -226,7 +226,7 @@ test('the panels are resized by dragging an edge or with the keys, within their 
   await side.focus();
   await side.press('Shift+ArrowRight');
   expect(await width(page.getByRole('complementary', { name: 'Activity' }))).toBe(384);
-  await page.getByRole('button', { name: 'Find protocols' }).click();
+  await findAndAdd(page);
   await page.getByRole('button', { name: 'Show the table' }).click();
   const bottom = page.getByRole('separator', { name: 'Size of the decoded data' });
   await bottom.focus();

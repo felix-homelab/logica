@@ -1,7 +1,7 @@
 // Protocols and decoders in the inspector (docs/development/ui.md): the decoders the capture
 // has, and looking for protocols on every channel or on chosen ones. A find says how sure it is
-// and why, which channel has which role and what speaks against it, before it becomes a decoder;
-// the candidates that lost and the protocols ruled out are there to compare.
+// and which channel has which role, with the reasons a click away; it becomes a decoder only when
+// the person adds it. The candidates that lost and the protocols ruled out are there to compare.
 import { useEffect, useState } from 'react';
 import { Button, Chip, Choice, Icon, IconButton, Switch } from '@logica/ui';
 import { channelList, decoderFor, fresh, headline, percent, rolesText, sureness } from '../detections.ts';
@@ -30,22 +30,24 @@ function Find({ capture, known, found, best }: { capture: CaptureInfo; known: Kn
       </div>
       <p className="find__wires">{rolesText(found.roles, protocol?.roles)}</p>
       {settings.length > 0 && <p className="note">{settings.join(' · ')}</p>}
-      <ul className="find__evidence" aria-label={`Why ${name}`}>
-        {found.evidence.map((e, i) => (
-          <li key={i} data-against={!e.supports || undefined}>
-            <b>{e.supports ? 'For' : 'Against'}:</b> {e.text}
-          </li>
-        ))}
-        {found.warnings.map((w) => (
-          <li key={w} data-against>
-            <b>Note:</b> {w}
-          </li>
-        ))}
-      </ul>
-      {why.length > 0 && (
+      {found.warnings.length > 0 && (
+        <ul className="find__evidence">
+          {found.warnings.map((w) => (
+            <li key={w} data-against>
+              <b>Note:</b> {w}
+            </li>
+          ))}
+        </ul>
+      )}
+      {(found.evidence.length > 0 || why.length > 0) && (
         <details className="find__more">
-          <summary>Why these settings</summary>
-          <ul className="todo">
+          <summary>Why</summary>
+          <ul className="find__evidence" aria-label={`Why ${name}`}>
+            {found.evidence.map((e, i) => (
+              <li key={i} data-against={!e.supports || undefined}>
+                <b>{e.supports ? 'For' : 'Against'}:</b> {e.text}
+              </li>
+            ))}
             {why.map((w) => (
               <li key={w}>{w}</li>
             ))}
@@ -84,7 +86,7 @@ export function Protocols({ capture, view }: { capture: CaptureInfo; view: ViewS
   const rate = capture.sampleRateHz;
   const channels = where === 'chosen' ? chosen : null;
   const missing = where === 'chosen' && chosen.length === 0;
-  const look = () => void lookFor(capture, { channels, range: inSelection && selection ? selection : null }, false);
+  const look = () => void lookFor(capture, { channels, range: inSelection && selection ? selection : null });
 
   const buses = found?.analysis.buses ?? [];
   const news = found ? fresh(buses, capture.decoders) : [];
@@ -195,6 +197,7 @@ export function Protocols({ capture, view }: { capture: CaptureInfo; view: ViewS
             {headline(buses, looked)}
             {found.range ? ` Looked at ${time(found.range[0] / rate)} to ${time(found.range[1] / rate)}.` : ''}
           </p>
+          {news.length > 0 && <p className="note">Nothing is decoded yet. Add the finds you agree with.</p>}
           {found.analysis.notes.map((n) => (
             <p key={n} className="note">
               {n}

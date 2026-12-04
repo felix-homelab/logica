@@ -118,3 +118,17 @@ export class Agent {
     return text;
   }
 }
+
+/**
+ * "Find protocols", then every find added: looking only lists what it found, and a find becomes
+ * a decoder when it is added.
+ */
+export async function findAndAdd(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Find protocols' }).click();
+  const insp = page.getByRole('complementary', { name: 'Inspector' });
+  const finds = insp.getByRole('list', { name: 'Protocols found' });
+  await finds.locator(':scope > li').first().waitFor();
+  const all = insp.getByRole('button', { name: /^Add all/ });
+  if (await all.count()) await all.click();
+  else await finds.getByRole('button', { name: /^Add / }).first().click();
+}

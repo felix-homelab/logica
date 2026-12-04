@@ -41,6 +41,9 @@ test('protocols are looked for on chosen channels and on all, and a find says wh
   const uart = finds.locator(':scope > li').filter({ hasText: 'UART' }).first();
   await expect(uart).toContainText(/Very likely|Likely|Possible/);
   await expect(uart).toContainText('on CH4');
+  // the reasons are a click away
+  await expect(uart.getByText('For:').first()).toBeHidden();
+  await uart.locator('summary', { hasText: 'Why' }).click();
   await expect(uart.getByText('For:').first()).toBeVisible();
   // nothing is decoded until asked for
   await expect(groups).toHaveCount(0);
@@ -85,15 +88,22 @@ test('protocols are looked for on chosen channels and on all, and a find says wh
   await app.close();
 });
 
-test('"Find protocols" adds a decoder for each find and shows what it found', async () => {
+test('"Find protocols" lists what it found and decodes only what is added', async () => {
   const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
   await expect(page.locator('.wave__tag')).toHaveCount(2);
+  // another panel is open: the finds take its place, since they are what was asked for
+  await page.keyboard.press('Control+f');
   await page.getByRole('button', { name: 'Find protocols' }).click();
-  await expect(page.locator('.wave__group')).toContainText('I2C');
   const insp = page.getByRole('complementary', { name: 'Inspector' });
+  await expect(insp.getByRole('heading', { name: 'Protocols and decoders' })).toBeVisible();
   await expect(insp.getByRole('status')).toContainText('1 protocol found, on 2 of 2 channels.');
   const find = insp.getByRole('list', { name: 'Protocols found' }).locator(':scope > li').first();
   await expect(find).toContainText('SCL (clock) on CH1, SDA (data) on CH2');
+  await expect(find).toContainText(/(Very likely|Likely|Possible) · \d+ %/);
+  await expect(insp.getByText('Nothing is decoded yet. Add the finds you agree with.')).toBeVisible();
+  await expect(page.locator('.wave__group')).toHaveCount(0);
+  await find.getByRole('button', { name: 'Add I2C on CH1 and CH2' }).click();
+  await expect(page.locator('.wave__group')).toContainText('I2C');
   // its decoder opens from the find
   await find.getByRole('button', { name: /^Decoded already: open/ }).click();
   await expect(insp.getByRole('textbox', { name: 'Name' })).toHaveValue('I2C');

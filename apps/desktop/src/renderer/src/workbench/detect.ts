@@ -1,9 +1,8 @@
 // Looking for protocols (docs/development/ui.md): on every channel or on chosen ones, in the
 // whole capture or a stretch of it. What was found stays in the store for the Protocols panel,
-// with its evidence; "Find protocols" also adds a decoder for each find that has none.
+// with its evidence. Looking adds no decoder: the person adds the finds they agree with.
 import type { Output } from '@logica/api';
-import { fresh } from '../detections.ts';
-import { notify, run, setFound, type CaptureInfo } from '../store.ts';
+import { run, setFound, type CaptureInfo } from '../store.ts';
 
 export type Analysis = Output<'analysis.detect'>;
 export type Found = Analysis['buses'][number]['chosen'][number];
@@ -20,30 +19,14 @@ export const EVERYWHERE: Scope = { channels: null, range: null };
 export const addFound = (capture: string, d: Found) => run('decoder.add', { capture, protocol: d.protocolId, roles: d.roles, settings: d.settings });
 
 /**
- * Looks for protocols in `scope`; with `add`, every best find without a decoder gets one.
- * Resolves with how many decoders were added.
+ * Looks for protocols in `scope` and keeps what was found for the Protocols panel. Nothing is
+ * decoded by this: a find becomes a decoder when the person adds it.
  */
-export async function lookFor(capture: CaptureInfo, scope: Scope, add: boolean): Promise<number> {
+export async function lookFor(capture: CaptureInfo, scope: Scope): Promise<void> {
   const analysis = await run('analysis.detect', {
     capture: capture.id,
     ...(scope.channels ? { channels: scope.channels } : {}),
     ...(scope.range ? { from: scope.range[0], to: scope.range[1] } : {}),
   });
-  if (!analysis) return 0;
-  setFound({ capture: capture.id, ...scope, analysis });
-  if (!add) return 0;
-  const news = fresh(analysis.buses, capture.decoders);
-  if (!news.length) {
-    const rejected = analysis.buses.flatMap((b) => b.rejections);
-    notify(
-      'neutral',
-      capture.decoders.length && analysis.buses.some((b) => b.chosen.length)
-        ? 'Nothing new: every protocol found in these signals already has a decoder.'
-        : `No protocol was recognised in these signals${rejected.length ? `: ${rejected[0]!.because}` : '.'}`,
-    );
-    return 0;
-  }
-  let added = 0;
-  for (const d of news) if (await addFound(capture.id, d)) added++;
-  return added;
+  if (analysis) setFound({ capture: capture.id, ...scope, analysis });
 }

@@ -3,7 +3,7 @@
 // work arriving live, and the accessibility of each view in both themes.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { Agent, fixture, start } from './helpers';
+import { Agent, findAndAdd, fixture, start } from './helpers';
 
 async function axe(page: Page, what: string): Promise<void> {
   // legacy mode runs inside the page; Electron cannot open the helper page the default needs
@@ -43,7 +43,14 @@ test('a capture opens in a tab; found protocols become groups with their data, a
   await expect(page.locator('.wave__tag')).toHaveText(['CH1: SCL', 'CH2: SDA']);
   await expect(page.locator('.wave__group')).toHaveCount(0);
 
+  // looking lists what it found and decodes nothing; the find is added from the list
   await page.getByRole('button', { name: 'Find protocols' }).click();
+  const found = page.getByRole('complementary', { name: 'Inspector' }).getByRole('list', { name: 'Protocols found' });
+  await expect(found.locator(':scope > li')).toHaveCount(1);
+  await expect(found).toContainText('SCL (clock) on CH1, SDA (data) on CH2');
+  await expect(page.locator('.wave__group')).toHaveCount(0);
+  await expect(page.getByText('Not saved')).toHaveCount(0);
+  await found.getByRole('button', { name: 'Add I2C on CH1 and CH2' }).click();
   // the decoder's channels are one group under its name
   await expect(page.locator('.wave__group')).toContainText('I2C');
   await expect(page.locator('.wave__group')).toContainText('SCL on 1, SDA on 2');
@@ -51,9 +58,9 @@ test('a capture opens in a tab; found protocols become groups with their data, a
   await expect(description).toContainText('Decoders I2C (80 frames)');
   await expect(page.getByText('Not saved')).toBeVisible();
 
-  // asking again adds nothing and says why
+  // asking again adds nothing: the find says it is decoded already
   await page.getByRole('button', { name: 'Find protocols' }).click();
-  await expect(page.getByText('Nothing new: every protocol found in these signals already has a decoder.')).toBeVisible();
+  await expect(found.getByRole('button', { name: /^Decoded already: open/ })).toBeVisible();
   await expect(page.locator('.wave__group')).toHaveCount(1);
 
   // the table is closed to one line until asked for
@@ -190,7 +197,7 @@ test('the minimap shows where the view is in the capture and moves it by keys, c
 test('the decoded table reads on as it is scrolled, and is narrowed by a text or to problems', async () => {
   // this capture has a PWM signal: 999 periods, each a frame
   const { app, page } = await start([fixture('captures/mystery_D.demo')]);
-  await page.getByRole('button', { name: 'Find protocols' }).click();
+  await findAndAdd(page);
   await page.getByRole('button', { name: 'Show the table' }).click();
   const table = page.getByRole('region', { name: 'Decoded data' });
   await table.getByRole('tab', { name: /PWM/ }).click();

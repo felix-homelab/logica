@@ -3,7 +3,7 @@
 import { useCallback } from 'react';
 import { IconButton, Button } from '@logica/ui';
 import { hz, tick, time } from '../format.ts';
-import { inspect, notify, setView, useStore, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
+import { inspect, setView, useStore, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
 import { EVERYWHERE, lookFor } from './detect.ts';
 import { zoomAt } from '../viewmath.ts';
 import { Boundary } from '../Boundary.tsx';
@@ -13,17 +13,12 @@ import { Decoded } from './Decoded.tsx';
 import { Inspector } from './Inspector.tsx';
 
 /**
- * Looks for protocols on every channel and adds a decoder for each one found; the Protocols
- * panel opens with what was found and why, unless another panel is in use.
+ * Looks for protocols on every channel and lists what was found in the Protocols panel, each
+ * with its channels and how sure it is. Nothing is decoded until a find is added there.
  */
 export async function findProtocols(capture: CaptureInfo): Promise<void> {
-  // the panel shows what was found and why; another panel the person has open (a search) is
-  // not taken away for it, and a notice says where the reasons are
-  const open = useStore.getState().inspected;
-  const elsewhere = open !== null && open.capture === capture.id && open.what.kind !== 'protocols';
-  if (!elsewhere) inspect({ kind: 'protocols' });
-  const added = await lookFor(capture, EVERYWHERE, true);
-  if (elsewhere && added) notify('neutral', `${added} decoder${added === 1 ? '' : 's'} added. "Protocols and decoders" in the toolbar says what was found and why.`);
+  inspect({ kind: 'protocols' });
+  await lookFor(capture, EVERYWHERE);
 }
 
 function Readout({ capture, view }: { capture: CaptureInfo; view: ViewState }) {
