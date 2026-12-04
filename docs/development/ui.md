@@ -139,6 +139,8 @@ command exists for agents and the command line too (ADR 0001).
 - Groups made by hand: a channel's Group field in the inspector puts it under that name with the
   other channels of the group, where the first of them is. A channel a decoder reads stays in
   the decoder's group.
+- A capture that fails before its first data (it has no tab to say so in) is said in a notice,
+  with the engine's reason.
 - Resizable panels: the side panel, the inspector and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the

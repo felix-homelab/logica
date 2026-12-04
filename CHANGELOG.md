@@ -57,6 +57,7 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 - Window: a channel can have any colour, chosen in a colour picker or written as hex, besides
   the ready-made ones.
 - Window: a marker is moved by dragging its flag on the time scale.
+- Window: a capture that fails before its first data says why in a notice.
 - Window: channels can be grouped by hand under a name, from a channel's settings.
 - Window: the list of search hits shows the time between one hit and the next.
 - Window: a virtual analog channel's row is made taller or shorter by dragging its lower edge.

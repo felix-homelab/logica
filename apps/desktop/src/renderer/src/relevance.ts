@@ -40,3 +40,16 @@ export const tableNeeds = (e: EngineEvent, capture: string, decoder: string | nu
 
 /** The activity feed: every recorded command, undo and redo. */
 export const activityNeeds = (e: EngineEvent): boolean => e.event === 'command.executed';
+
+/**
+ * Why a capture failed, when that is what the event says, as a sentence for the person; null
+ * otherwise. A capture started without waiting has no command left to fail when its device
+ * gives up before the first data: the engine says so in the activity, with no history entry.
+ */
+export function captureFailure(e: { event: string; command?: string; entry?: unknown; summary?: string }): string | null {
+  if (e.event !== 'command.executed' || e.command !== 'capture.start' || (e.entry !== null && e.entry !== undefined)) return null;
+  const m = /^the capture \S+ failed: (.+)$/s.exec(e.summary ?? '');
+  if (!m) return null;
+  const why = m[1]!.trim();
+  return `The capture failed: ${why}${/[.!?]$/.test(why) ? '' : '.'}`;
+}

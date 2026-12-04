@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { CommandError, type CommandName, type Input, type Output } from '@logica/api';
 import { bridge, client, type EngineState, type McpStatus, type Settings } from './bridge.ts';
-import { sessionLiveNeeds, sessionNeeds, type EngineEvent } from './relevance.ts';
+import { captureFailure, sessionLiveNeeds, sessionNeeds, type EngineEvent } from './relevance.ts';
 import { adoptEngineView, centreOn, type Range } from './viewmath.ts';
 import { restore, type Panel, type Sizes } from './panelsize.ts';
 
@@ -385,6 +385,9 @@ export function connect(): () => void {
       if (sessionNeeds(e)) refreshSoon();
       else if (sessionLiveNeeds(e)) refreshLive();
       if (e.event === 'view.changed' && e.actor?.startsWith('agent:')) notify('agent', `${e.actor.slice(6)} moved your view.`);
+      // a capture that ends before its first data has no tab to say so in
+      const failure = captureFailure(e);
+      if (failure) notify('bad', failure);
     }),
     bridge().onEngine((s) => {
       const before = get().engine;
