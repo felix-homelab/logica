@@ -236,3 +236,46 @@ test('the panels are resized by dragging an edge or with the keys, within their 
   await shot(page, 'panels');
   await app.close();
 });
+
+test('channels are grouped by hand under a name, and taken out again', async () => {
+  const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
+  const insp = page.getByRole('complementary', { name: 'Inspector' });
+  const group = insp.getByRole('textbox', { name: 'Group' });
+  const header = page.locator('.wave__group');
+  await page.getByRole('button', { name: '1 · SCL: name and colour' }).click();
+  await group.fill('Bus');
+  await group.press('Enter');
+  await expect(header).toHaveCount(1);
+  await expect(header).toContainText('Bus');
+  await expect(header).toContainText('1 channel');
+
+  await page.getByRole('button', { name: '2 · SDA: name and colour' }).click();
+  await expect(group).toHaveValue('');
+  await group.fill('Bus');
+  await group.press('Enter');
+  await expect(header).toContainText('2 channels');
+  await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA']);
+  for (const theme of ['dark', 'light'] as const) {
+    await setTheme(page, theme);
+    await axe(page, `channels grouped by hand (${theme})`);
+    await shot(page, `group-${theme}`);
+  }
+
+  // out of the group again; undo puts it back, and the last one out removes the group
+  await group.fill('');
+  await group.press('Enter');
+  await expect(header).toContainText('1 channel');
+  // from the waveform: in a text field Ctrl+Z belongs to the text
+  await page.locator('.wave__canvas').press('Control+z');
+  await expect(header).toContainText('2 channels');
+  await expect(group).toHaveValue('Bus');
+  await group.fill('');
+  await group.press('Enter');
+  await expect(header).toContainText('1 channel');
+  await page.getByRole('button', { name: '1 · SCL: name and colour' }).click();
+  await expect(group).toHaveValue('Bus');
+  await group.fill('');
+  await group.press('Enter');
+  await expect(header).toHaveCount(0);
+  await app.close();
+});

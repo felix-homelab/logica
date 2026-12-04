@@ -83,3 +83,20 @@ test("a group follows the protocol's role order, whatever wires the signals are 
     ['s', 'u'],
   );
 });
+
+test('a channel is put into a group, moved to another and taken out again', async () => {
+  const { regroup } = await import('../src/renderer/src/lanes.ts');
+  const c = (index, group) => ({ index, name: `CH${index}`, hidden: false, group });
+  const channels = [c(0, 'A'), c(1, 'A'), c(2, null), c(3, 'B')];
+  // into a new group, and into one that exists: the group is given with all its channels
+  assert.deepEqual(regroup(channels, 2, ' Data '), { group: 'Data', channels: [2] });
+  assert.deepEqual(regroup(channels, 2, 'A'), { group: 'A', channels: [0, 1, 2] });
+  assert.deepEqual(regroup(channels, 3, 'A'), { group: 'A', channels: [0, 1, 3] });
+  // out of its group; the last one out removes the group
+  assert.deepEqual(regroup(channels, 0, ''), { group: 'A', channels: [1] });
+  assert.deepEqual(regroup(channels, 3, ''), { group: 'B', channels: [] });
+  // nothing changes
+  assert.equal(regroup(channels, 0, 'A'), null);
+  assert.equal(regroup(channels, 2, '  '), null);
+  assert.equal(regroup(channels, 9, 'A'), null);
+});

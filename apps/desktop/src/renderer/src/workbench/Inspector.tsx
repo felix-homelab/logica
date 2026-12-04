@@ -11,6 +11,7 @@ import { client } from '../bridge.ts';
 import { inspect, jumpTo, notify, run, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
 import { addMarker } from './markers.ts';
 import { parseHex } from '../colourhex.ts';
+import { regroup } from '../lanes.ts';
 import { Search } from './Search.tsx';
 import { Splitter, useSize } from '../Splitter.tsx';
 import { SettingField } from './SettingField.tsx';
@@ -277,6 +278,16 @@ function ChannelView({ capture, channel: c }: { capture: CaptureInfo; channel: C
         ))}
       </div>
       <OwnColour key={c.index} colour={c.colour ?? null} index={c.index} onPick={(colour) => void run('channel.colour', { ...ref, colour })} />
+      <TextField
+        label="Group"
+        placeholder="None"
+        note="Channels with the same group sit together under its name, such as Address bus. Empty takes it out. A channel a decoder reads stays with the decoder."
+        value={c.group ?? ''}
+        onCommit={(name) => {
+          const next = regroup(capture.channels, c.index, name);
+          if (next) void run('channel.group', { capture: capture.id, ...next });
+        }}
+      />
       <Switch
         label="Show in the waveform"
         note="A hidden channel is still recorded, decoded and searched; it only takes no room."

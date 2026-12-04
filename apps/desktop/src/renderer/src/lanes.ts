@@ -10,6 +10,8 @@ export interface LaneChannel {
   name: string;
   hidden: boolean;
   colour?: string | null;
+  /** The group the person put it in ("Address bus"), if any. */
+  group?: string | null;
 }
 
 export interface LaneDecoder {
@@ -75,6 +77,20 @@ export function groupChannels<C extends LaneChannel, D extends LaneDecoder>(chan
   const first = (g: Group<C, D>) => Math.min(...g.channels.map((c) => position.get(c.index)!));
   groups.sort((a, b) => first(a) - first(b));
   return { groups, other: channels.filter((c) => !owner.has(c.index)), loose };
+}
+
+/**
+ * What `channel.group` is asked to put channel `index` into the group `name`, or with an empty
+ * name out of its group: the group and all its channels afterwards (none removes the group).
+ * Null when nothing changes.
+ */
+export function regroup(channels: readonly LaneChannel[], index: number, name: string): { group: string; channels: number[] } | null {
+  const c = channels.find((x) => x.index === index);
+  const old = c?.group ?? '';
+  const next = name.trim();
+  if (!c || old === next) return null;
+  const members = (group: string) => channels.filter((x) => x.group === group && x.index !== index).map((x) => x.index);
+  return next ? { group: next, channels: [...members(next), index].sort((a, b) => a - b) } : { group: old, channels: members(old) };
 }
 
 /** A virtual analog channel, as far as the rows need it (ADR 0010). */

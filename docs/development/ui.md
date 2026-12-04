@@ -136,6 +136,9 @@ command exists for agents and the command line too (ADR 0001).
   again twice a second.
 - A virtual analog channel's row is made taller or shorter at its lower edge, by dragging it
   or with the arrow keys when it has the focus (40 to 800 pixels); the change is one command.
+- Groups made by hand: a channel's Group field in the inspector puts it under that name with the
+  other channels of the group, where the first of them is. A channel a decoder reads stays in
+  the decoder's group.
 - Resizable panels: the side panel, the inspector and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the
@@ -145,7 +148,7 @@ command exists for agents and the command line too (ADR 0001).
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
 
 Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
-devices into one capture, and grouping channels by hand. The decoded table lists the first 500 frames.
+devices into one capture. The decoded table lists the first 500 frames.
 
 ## Pending
 

@@ -172,10 +172,27 @@ export function layoutBlocks<C extends LaneChannel, D extends LaneDecoder>(chann
     const title = [g.decoder, ...g.extra].map((d) => d.config.name).join(' + ');
     close({ kind: 'group', key: `g${g.decoder.id}`, colourIndex, colour: lead.colour ?? null, title, note: rolesNote(g.decoder), decoder: g.decoder.id }, top);
   }
-  for (const c of other.filter((c) => !c.hidden)) {
+  // channels the person grouped sit together under the group's name, where its first one is;
+  // a channel a decoder reads stays with the decoder
+  const placed = new Set<number>();
+  for (const c of other) {
+    if (placed.has(c.index)) continue;
+    const mates = c.group ? other.filter((o) => o.group === c.group) : [c];
+    for (const m of mates) placed.add(m.index);
+    const visible = mates.filter((m) => !m.hidden);
+    const lead = visible[0];
+    if (!lead) continue;
     const top = y;
-    channel(c, null);
-    close({ kind: 'solo', key: `s${c.index}`, colourIndex: c.index % PALETTE }, top);
+    if (!c.group) {
+      channel(c, null);
+      close({ kind: 'solo', key: `s${c.index}`, colourIndex: c.index % PALETTE }, top);
+      continue;
+    }
+    y += sizes.header;
+    for (const m of visible) channel(m, null);
+    const hidden = mates.length - visible.length;
+    const note = `${mates.length} channel${mates.length === 1 ? '' : 's'}${hidden ? `, ${hidden} hidden` : ''}`;
+    close({ kind: 'group', key: `h${c.group}`, colourIndex: lead.index % PALETTE, colour: lead.colour ?? null, title: c.group, note }, top);
   }
   // decoders on no channel of this capture have no channel to sit under
   for (const d of atEnd.get(null) ?? []) {

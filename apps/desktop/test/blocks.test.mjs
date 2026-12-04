@@ -127,3 +127,20 @@ test('a virtual analog row keeps a height within the limits, by pointer or by ke
   assert.equal(analogHeightForKey(160, 'End', false), ANALOG_MAX);
   assert.equal(analogHeightForKey(160, 'a', false), null);
 });
+
+test('channels grouped by hand sit together under the name, where the first of them is', () => {
+  const grouped = [ch(0), ch(1, { group: 'Address' }), ch(2), ch(3, { group: 'Address' }), ch(4, { group: 'Address', hidden: true })];
+  const blocks = layoutBlocks(grouped, []);
+  assert.deepEqual(shape(blocks), ['solo: channel CH0', 'group Address: channel CH1 | channel CH3', 'solo: channel CH2']);
+  assert.equal(blocks[1].note, '3 channels, 1 hidden');
+  assert.equal(blocks[1].h, SIZES.header + 2 * SIZES.channel);
+  // a group with every channel hidden takes no room
+  assert.deepEqual(shape(layoutBlocks([ch(0), ch(1, { group: 'G', hidden: true })], [])), ['solo: channel CH0']);
+});
+
+test('a channel a decoder reads stays with the decoder, whatever group it was given', () => {
+  const grouped = [ch(0, { group: 'Mine' }), ch(1), ch(2, { group: 'Mine' }), ch(3), ch(4)];
+  const blocks = layoutBlocks(grouped, [i2c]);
+  assert.deepEqual(shape(blocks).slice(0, 2), ['group I2C: channel 0 · SCL | channel 1 · SDA | band SDA', 'group Mine: channel CH2']);
+  assert.equal(blocks[1].note, '1 channel');
+});
