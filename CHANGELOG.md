@@ -43,6 +43,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   through, and measurements (Ctrl+M) of a channel over the selection or the view.
 - Window: add, change and remove virtual analog channels from the list of channels, and export
   their values as CSV.
+- Window: a command palette (Ctrl+K) that finds every command, capture, decoder, channel and
+  marker, and a list of the keyboard shortcuts (F1).
 
 ### Changed
 

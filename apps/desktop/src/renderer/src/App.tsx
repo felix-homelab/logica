@@ -1,7 +1,7 @@
 // The window (docs/development/ui.md): a top bar with the open captures as tabs, a rail that opens
 // one panel at a time, the capture in front (or the start screen), and a status line. The settings
 // are a window of their own (#settings).
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, EnglishNumbers, IconButton, Icon, Mark } from '@logica/ui';
 import { bridge, mod } from './bridge.ts';
 import { rate, time } from './format.ts';
@@ -29,7 +29,10 @@ import { Start } from './Start.tsx';
 import { Settings } from './Settings.tsx';
 import { Activity } from './panels/Activity.tsx';
 import { Device } from './panels/Device.tsx';
-import { Workbench } from './workbench/Workbench.tsx';
+import { findProtocols, Workbench } from './workbench/Workbench.tsx';
+import { addMarker } from './workbench/markers.ts';
+import { commandForKey } from './commands.ts';
+import { CommandPalette, KeyboardMap } from './Palette.tsx';
 
 /** Saves a capture; asks where when it has no .lacap of its own, or when `as` says so. */
 async function save(c: CaptureInfo, as: boolean): Promise<void> {
@@ -57,6 +60,8 @@ function Main() {
   const busy = useStore((s) => s.busy[0] ?? null);
   const side = useStore((s) => s.side);
   const active = useActive();
+  const [palette, setPalette] = useState(false);
+  const [keys, setKeys] = useState(false);
 
   // what the menu and the keys do; the window owns both, so a key never fires twice
   const actions = useMemo<Record<string, () => void>>(() => {
@@ -78,6 +83,18 @@ function Main() {
       'view.bottom': () => setBottomOpen(!useStore.getState().bottomOpen),
       'view.search': () => active && inspect({ kind: 'search' }),
       'view.measure': () => active && inspect({ kind: 'measure' }),
+      'view.channels': () => active && inspect({ kind: 'channels' }),
+      'view.markers': () => active && inspect({ kind: 'markers' }),
+      'decoder.add': () => active && inspect({ kind: 'add-decoder' }),
+      'analog.add': () => active && inspect({ kind: 'add-analog' }),
+      'protocols.find': () => active && void findProtocols(active),
+      'marker.add': () => {
+        const v = view();
+        if (active && v) void addMarker(active, v);
+      },
+      'agents.pause': () => void run('session.pauseAgents', { paused: !useStore.getState().session?.agentsPaused }),
+      palette: () => setPalette(true),
+      'help.keys': () => setKeys(true),
       'zoom.in': () => zoom(0.5),
       'zoom.out': () => zoom(2),
       'zoom.all': () => {
@@ -91,26 +108,7 @@ function Main() {
   useEffect(() => bridge().onMenu((id) => actions[id]?.()), [actions]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-      const keys: Record<string, string> = {
-        o: 'file.open',
-        s: e.shiftKey ? 'file.saveAs' : 'file.save',
-        w: 'capture.close',
-        z: e.shiftKey ? 'history.redo' : 'history.undo',
-        y: 'history.redo',
-        r: 'capture.live',
-        d: 'view.device',
-        b: 'view.activity',
-        j: 'view.bottom',
-        f: 'view.search',
-        m: 'view.measure',
-        '=': 'zoom.in',
-        '+': 'zoom.in',
-        '-': 'zoom.out',
-        '0': 'zoom.all',
-        ',': 'settings',
-      };
-      const id = keys[e.key.toLowerCase()];
+      const id = commandForKey(e);
       // undo in a text field belongs to the field
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
       if (!id || (typing && id.startsWith('history.'))) return;
@@ -171,6 +169,11 @@ function Main() {
           </li>
         </ul>
         <span className="grow" />
+        <button className="top__search" onClick={() => setPalette(true)}>
+          <Icon name="search" size={14} />
+          Search commands
+          <kbd className="lg-kbd">{mod()} K</kbd>
+        </button>
         {agents.length > 0 && (
           <span className="state state--agent">
             <i className="led led--agent" />
@@ -250,6 +253,9 @@ function Main() {
         {engine.state === 'restarting' && <span role="status">The engine is starting again…</span>}
         {active && <span>{active.unsaved ? 'Not saved' : 'Saved'}</span>}
       </footer>
+
+      <CommandPalette isOpen={palette} onClose={() => setPalette(false)} session={session} active={active} actions={actions} />
+      <KeyboardMap isOpen={keys} onClose={() => setKeys(false)} />
 
       <div className="notices" aria-live="polite">
         {notices.map((n) => (

@@ -5,5 +5,6 @@ import './components.css';
 export { Button, IconButton, type ButtonProps, type IconButtonProps } from './components/Button';
 export { Icon, Mark, type IconName } from './components/Icon';
 export { Choice, NumberField, Switch, type ChoiceProps, type NumberFieldProps, type SwitchProps } from './components/Fields';
+export { Palette, Sheet, type PaletteItem, type PaletteProps, type SheetProps } from './components/Palette';
 export { TextField, type TextFieldProps } from './components/TextField';
 export { Chip, Confirm, EnglishNumbers, Select, Slider, type ChipProps, type ConfirmProps, type SelectProps, type SliderProps } from './components/Controls';

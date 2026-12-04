@@ -119,6 +119,11 @@ command exists for agents and the command line too (ADR 0001).
   the ADC chips it knows, a formula of two operands for a math channel, the scaling, and the
   name, drawing style and row height. It says what is still missing and is sent as a whole, so
   each add and each change is one entry in the history.
+- The command palette (Ctrl+K, or "Search commands" in the top bar): every command of the window
+  with its key, the open captures, and the decoders, channels, virtual analog channels and
+  markers of the capture in front. A command that needs a capture is listed without one, with
+  the reason it cannot run. The keyboard map (F1) lists the keys. Both, and the key handler,
+  read one list of commands (`commands.ts`), so a key that is shown is a key that works.
 - Live capture: the capture appears as a tab at once and the view follows the newest data until
   the person looks back; "Follow", "Stay here" and "Stop capture".
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
@@ -126,7 +131,7 @@ command exists for agents and the command line too (ADR 0001).
 Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
 devices into one capture, a trigger step's count and "keeps triggering", moving a marker and
 changing its range, grouping channels by hand, searching and measuring virtual analog channels
-and their values at the cursors, dragging a row's height, the list of single edges, the command palette and the keyboard map, resizable panels and
+and their values at the cursors, dragging a row's height, the list of single edges, resizable panels and
 a minimap. The decoded table lists the first 500 frames.
 
 ## Pending

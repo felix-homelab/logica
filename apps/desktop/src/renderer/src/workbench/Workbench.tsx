@@ -12,7 +12,7 @@ import { Decoded } from './Decoded.tsx';
 import { Inspector } from './Inspector.tsx';
 
 /** Looks for protocols in the signals and adds a decoder for each one found. */
-async function findProtocols(capture: CaptureInfo): Promise<void> {
+export async function findProtocols(capture: CaptureInfo): Promise<void> {
   const found = await run('analysis.detect', { capture: capture.id });
   if (!found) return;
   const have = new Set(capture.decoders.map((d) => `${d.config.protocol}:${JSON.stringify(Object.entries(d.config.roles).sort())}`));

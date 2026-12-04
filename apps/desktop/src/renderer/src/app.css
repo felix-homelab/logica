@@ -16,6 +16,15 @@ button { font: inherit; color: inherit; }
 /* ---- the frame ---- */
 .app { display: grid; grid-template-rows: 38px minmax(0, 1fr) 24px; height: 100%; }
 .top { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2) 0 0; background: var(--bg-1); border-bottom: 1px solid var(--line); min-width: 0; }
+.top__search { display: flex; align-items: center; gap: var(--space-2); flex: none; height: 26px; padding: 0 var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-2); background: var(--bg-0); color: var(--text-2); font: var(--size-1) var(--font-ui); cursor: pointer; }
+.top__search:hover { color: var(--text); }
+.top__search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-5); margin-bottom: var(--space-3); }
+.keys h3 { margin: 0 0 var(--space-1); color: var(--text-2); font-size: var(--size-0); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.keys dl { margin: 0; }
+.keys dl > div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 26px; }
+.keys dt { color: var(--text); font-size: var(--size-1); }
+.keys dd { margin: 0; }
 .top__brand { display: flex; align-items: center; justify-content: center; width: 44px; flex: none; }
 .tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; height: 100%; }
 .tab { display: flex; align-items: center; height: 28px; padding: 0 var(--space-1) 0 var(--space-3); border-radius: var(--radius-2); color: var(--text-2); font-size: var(--size-2); min-width: 0; }

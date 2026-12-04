@@ -429,6 +429,7 @@ function buildMenu(): void {
         action('Analyser', 'view.device', 'CmdOrCtrl+D'),
         action('Activity', 'view.activity', 'CmdOrCtrl+B'),
         action('Decoded data', 'view.bottom', 'CmdOrCtrl+J'),
+        action('Search commands…', 'palette', 'CmdOrCtrl+K'),
         action('Search', 'view.search', 'CmdOrCtrl+F'),
         action('Measurements', 'view.measure', 'CmdOrCtrl+M'),
         { type: 'separator' },
@@ -443,6 +444,8 @@ function buildMenu(): void {
     {
       label: 'Help',
       submenu: [
+        action('Keyboard shortcuts', 'help.keys', 'F1'),
+        { type: 'separator' },
         { label: 'Open the log folder', click: () => void shell.openPath(join(dataDir(), 'logs')) },
         { label: 'Documentation', click: () => void shell.openExternal('https://github.com/felix-homelab/logica#readme') },
       ],

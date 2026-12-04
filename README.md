@@ -15,7 +15,7 @@ weight:
 > server and the command line are here and tested. **The desktop window is being rebuilt on a new
 > design**: it captures from the DLA-32 Plus and the virtual analyser, opens captures, finds and
 > shows protocols, lets you set up decoders, channels and markers, searches and measures,
-> adds virtual analog channels and follows what an agent does; the command palette and a few
+> adds virtual analog channels, has a command palette and follows what an agent does; a few
 > smaller things are still missing there ([what is built](docs/development/ui.md#built-so-far)) and work
 > through MCP. Until a release is out, [build it from source](#build-from-source).
 

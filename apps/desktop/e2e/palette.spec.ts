@@ -1,0 +1,112 @@
+// The command palette and the keyboard map against the built app and the real engine.
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { fixture, start } from './helpers';
+
+async function axe(page: Page, what: string): Promise<void> {
+  const r = await new AxeBuilder({ page }).setLegacyMode(true).analyze();
+  const problems = r.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join('; ')})`);
+  expect(problems, `axe on ${what}`).toEqual([]);
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+  if (process.env.LOGICA_SHOTS) await page.screenshot({ path: `${process.env.LOGICA_SHOTS}/${name}.png` });
+}
+
+const setTheme = (page: Page, theme: 'dark' | 'light') => page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+
+test('without a capture the palette opens files and says why capture commands cannot run', async () => {
+  const { app, page } = await start();
+  await page.getByRole('button', { name: /Search commands/ }).click();
+  const box = page.getByRole('combobox', { name: 'Search commands' });
+  await expect(box).toBeFocused();
+  await box.fill('measure');
+  const option = page.getByRole('option', { name: /Measurements/ });
+  await expect(option).toContainText('No capture is open');
+  await expect(option).toHaveAttribute('aria-disabled', 'true');
+  // Enter on it does nothing, and the palette stays
+  await box.press('Enter');
+  await expect(box).toBeVisible();
+  await box.fill('zzzz');
+  await expect(page.getByRole('status').filter({ hasText: 'Nothing by that name' })).toBeVisible();
+  await axe(page, 'the palette with nothing found');
+  await box.press('Escape');
+  await expect(box).toHaveCount(0);
+  await app.close();
+});
+
+test('the palette runs commands, goes to what the capture holds, and shows each key', async () => {
+  const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
+  await expect(page.locator('.wave__tag')).toHaveCount(2);
+  const box = page.getByRole('combobox', { name: 'Search commands' });
+  const insp = page.getByRole('complementary', { name: 'Inspector' });
+
+  // a command by a word of its name, run with Enter
+  await page.keyboard.press('Control+k');
+  await box.fill('find prot');
+  await expect(page.getByRole('option').first()).toContainText('Find protocols');
+  await box.press('Enter');
+  await expect(box).toHaveCount(0);
+  await expect(page.locator('.wave__group')).toContainText('80 frames');
+
+  // the keys are shown next to their commands
+  await page.keyboard.press('Control+k');
+  await box.fill('search the');
+  await expect(page.getByRole('option', { name: /Search the capture/ })).toContainText('Ctrl F');
+  for (const theme of ['dark', 'light'] as const) {
+    await setTheme(page, theme);
+    await axe(page, `the palette (${theme})`);
+    await shot(page, `palette-${theme}`);
+  }
+
+  // what the capture holds: a decoder, chosen with the arrow keys
+  await box.fill('i2c');
+  await expect(page.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
+  const decoder = page.getByRole('option').filter({ hasText: '80 frames' });
+  await expect(decoder).toBeVisible();
+  const index = await page.getByRole('option').evaluateAll((all) => all.findIndex((o) => o.textContent?.includes('80 frames')));
+  for (let i = 0; i < index; i++) await box.press('ArrowDown');
+  await expect(decoder).toHaveAttribute('aria-selected', 'true');
+  await box.press('Enter');
+  await expect(insp.getByRole('heading', { name: 'I2C' })).toBeVisible();
+
+  // a channel by its name, chosen with the pointer
+  await page.keyboard.press('Control+k');
+  await box.fill('sda');
+  await page.getByRole('option', { name: /CH2 SDA/ }).click();
+  await expect(insp.getByRole('heading', { name: 'CH2 SDA' })).toBeVisible();
+
+  // a marker made from the palette is found there by its name
+  await page.keyboard.press('Control+k');
+  await box.fill('add a marker');
+  await box.press('Enter');
+  await expect(insp.getByRole('heading', { name: 'Marker M1' })).toBeVisible();
+  await insp.getByRole('button', { name: 'Close the inspector' }).click();
+  await page.keyboard.press('Control+k');
+  await box.fill('M1');
+  await page.getByRole('option', { name: /M1/ }).click();
+  await expect(insp.getByRole('heading', { name: 'Marker M1' })).toBeVisible();
+  await app.close();
+});
+
+test('F1 lists the keys, and each listed key is one the window acts on', async () => {
+  const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
+  await expect(page.locator('.wave__tag')).toHaveCount(2);
+  await page.keyboard.press('F1');
+  const map = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  await expect(map).toBeVisible();
+  await expect(map.getByText('Save as')).toBeVisible();
+  await expect(map.getByText('Ctrl Shift S')).toBeVisible();
+  await expect(map.getByText('Cursor B')).toBeVisible();
+  for (const theme of ['dark', 'light'] as const) {
+    await setTheme(page, theme);
+    await axe(page, `the keyboard map (${theme})`);
+    await shot(page, `keys-${theme}`);
+  }
+  await map.getByRole('button', { name: 'Close' }).click();
+  await expect(map).toHaveCount(0);
+  // one of the listed keys, tried
+  await page.keyboard.press('Control+m');
+  await expect(page.getByRole('complementary', { name: 'Inspector' }).getByRole('heading', { name: 'Measurements' })).toBeVisible();
+  await app.close();
+});
