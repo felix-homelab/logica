@@ -114,3 +114,16 @@ test('a decoder without data channels (PWM) has one band, at the end of its grou
   const pwm = { id: 'p', config: { name: 'PWM', roles: { signal: 0 } }, lanes: [] };
   assert.deepEqual(shape(layoutBlocks(channels.slice(0, 1), [pwm])), ['group PWM: channel 0 · SIGNAL | band PWM']);
 });
+
+test('a virtual analog row keeps a height within the limits, by pointer or by key', async () => {
+  const { ANALOG_MAX, ANALOG_MIN, analogHeight, analogHeightForKey } = await import('../src/renderer/src/blocks.ts');
+  assert.equal(analogHeight(10), ANALOG_MIN);
+  assert.equal(analogHeight(123.6), 124);
+  assert.equal(analogHeight(5000), ANALOG_MAX);
+  assert.equal(analogHeightForKey(160, 'ArrowDown', false), 168);
+  assert.equal(analogHeightForKey(160, 'ArrowUp', true), 128);
+  assert.equal(analogHeightForKey(44, 'ArrowUp', false), ANALOG_MIN);
+  assert.equal(analogHeightForKey(160, 'Home', false), ANALOG_MIN);
+  assert.equal(analogHeightForKey(160, 'End', false), ANALOG_MAX);
+  assert.equal(analogHeightForKey(160, 'a', false), null);
+});

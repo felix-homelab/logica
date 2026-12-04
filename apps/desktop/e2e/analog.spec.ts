@@ -71,6 +71,24 @@ test('a virtual analog channel is added, drawn, changed and removed', async () =
   await insp.getByRole('button', { name: 'Apply' }).click();
   await expect(page.locator('.wave__tag')).toHaveText(['1 · SCL', '2 · SDA', 'SCL duty']);
   await expect(insp.getByRole('heading', { name: 'SCL duty' })).toBeVisible();
+
+  // its row is made taller at its lower edge, with the pointer or the keys; undo takes it back
+  const edge = page.getByRole('separator', { name: 'Height of SCL duty' });
+  await expect(edge).toHaveAttribute('aria-valuenow', '160');
+  const at = (await edge.boundingBox())!;
+  await page.mouse.move(at.x + 300, at.y + 3);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 300, at.y + 3 + 60, { steps: 5 });
+  await page.mouse.up();
+  await expect(edge).toHaveAttribute('aria-valuenow', '220');
+  await expect(insp.getByRole('textbox', { name: 'Row height' })).toHaveValue('220');
+  await edge.focus();
+  await edge.press('ArrowUp');
+  await expect(insp.getByRole('textbox', { name: 'Row height' })).toHaveValue('212');
+  await edge.press('Home');
+  await expect(edge).toHaveAttribute('aria-valuenow', '40');
+  await page.keyboard.press('Control+z');
+  await expect(edge).toHaveAttribute('aria-valuenow', '212');
   await axe(page, 'a virtual analog channel');
 
   // it is measured like a channel, and read at the cursors

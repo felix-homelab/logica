@@ -133,6 +133,8 @@ command exists for agents and the command line too (ADR 0001).
   elsewhere centres the view there, a double click shows everything, and with the focus the
   arrow keys, Page Up and Down, Home and End move the view. While a capture runs it is drawn
   again twice a second.
+- A virtual analog channel's row is made taller or shorter at its lower edge, by dragging it
+  or with the arrow keys when it has the focus (40 to 800 pixels); the change is one command.
 - Resizable panels: the side panel, the inspector and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the
@@ -142,7 +144,7 @@ command exists for agents and the command line too (ADR 0001).
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
 
 Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
-devices into one capture, grouping channels by hand, dragging a virtual analog row's height, and the list of single edges. The decoded table lists the first 500 frames.
+devices into one capture, grouping channels by hand and the list of single edges. The decoded table lists the first 500 frames.
 
 ## Pending
 

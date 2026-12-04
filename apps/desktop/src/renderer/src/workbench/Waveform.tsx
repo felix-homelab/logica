@@ -11,7 +11,7 @@ import { bridge, client } from '../bridge.ts';
 import { at, tick, tickStep, time } from '../format.ts';
 import { inspect, run, useEventCount, useStore, type CaptureInfo, type ViewState } from '../store.ts';
 import { analogNeeds, waveformNeeds } from '../relevance.ts';
-import { blocksHeight, fitChannel, layoutBlocks, SIZES, type Block, type Line } from '../blocks.ts';
+import { ANALOG_MAX, ANALOG_MIN, analogHeight, analogHeightForKey, blocksHeight, fitChannel, layoutBlocks, SIZES, type Block, type Line } from '../blocks.ts';
 import { joinRun, runs } from '../lanes.ts';
 import { formatValue, tickCount, valueLines, valueRange, valueTicks, valueTickStep, valueY } from '../analogplot.ts';
 import { Minimap } from './Minimap.tsx';
@@ -149,6 +149,10 @@ export function Waveform({
   const markDrag = useRef<{ id: string; x: number; from: Place; to: Place | null } | null>(null);
   /** The marker shown somewhere else than the session has it: while dragged, and until the change arrives. */
   const [moving, setMoving] = useState<({ id: string } & Place) | null>(null);
+  /** A virtual analog row's lower edge being dragged: where it was taken and how tall the row was. */
+  const rowDrag = useRef<{ id: string; y: number; from: number } | null>(null);
+  /** The row shown taller or shorter than the session has it: while dragged, and until the change arrives. */
+  const [resizing, setResizing] = useState<{ id: string; height: number } | null>(null);
   const count = capture.sampleCount;
   const rate = capture.sampleRateHz;
   const width = Math.max(1, size.width);
@@ -157,10 +161,15 @@ export function Waveform({
   const view = useMemo<ViewState>(() => (follow && data && data.to > data.from ? { ...asked, from: data.from, to: data.to } : asked), [follow, data, asked]);
 
   // channels are as tall as the room allows, and never too short to read: then the rows scroll
+  // a virtual analog row whose lower edge is being dragged has the height it is held at
+  const analogRows = useMemo(
+    () => (resizing ? capture.analog.map((a) => (a.id === resizing.id ? { ...a, config: { ...a.config, height: resizing.height } } : a)) : capture.analog),
+    [capture.analog, resizing],
+  );
   const blocks = useMemo<Block[]>(() => {
-    const channel = fitChannel(capture.channels, capture.decoders, capture.analog, size.height);
-    return layoutBlocks(capture.channels, capture.decoders, capture.analog, { ...SIZES, channel });
-  }, [capture.channels, capture.decoders, capture.analog, size.height]);
+    const channel = fitChannel(capture.channels, capture.decoders, analogRows, size.height);
+    return layoutBlocks(capture.channels, capture.decoders, analogRows, { ...SIZES, channel });
+  }, [capture.channels, capture.decoders, analogRows, size.height]);
   const height = Math.max(size.height, blocksHeight(blocks));
 
   useEffect(() => {
@@ -571,6 +580,11 @@ export function Waveform({
     }
   }, [width, height, view, blocks, data, capture.markers, capture.analog, capture.decoders, capture.trigger, values, rate, empty, moving]);
 
+  // the session has the virtual analog channels anew (the new height arrived): show those
+  useEffect(() => {
+    if (!rowDrag.current) setResizing(null);
+  }, [capture.analog]);
+
   // the session has the markers anew (the move arrived, or someone else changed them): show those
   useEffect(() => {
     if (!markDrag.current) setMoving(null);
@@ -730,6 +744,64 @@ export function Waveform({
     setMoving(null);
   };
 
+  // a virtual analog row is made taller or shorter at its lower edge: the row follows the
+  // pointer and is changed once, when it is let go; with the focus the arrow keys do the same
+  const setRowHeight = (id: string, height: number, was: number) => {
+    if (height === was) {
+      setResizing(null);
+      return;
+    }
+    setResizing({ id, height });
+    void run('analog.update', { capture: capture.id, analog: id, height }).then((r) => {
+      if (!r) setResizing(null);
+    });
+  };
+  const rowEdge = (l: Line) => {
+    const id = l.analog!;
+    const was = capture.analog.find((a) => a.id === id)?.config.height ?? SIZES.analog;
+    return (
+      <div
+        key={`edge-${l.key}`}
+        className="wave__rowedge"
+        style={{ top: l.y + l.h - 3 }}
+        role="separator"
+        tabIndex={0}
+        aria-orientation="horizontal"
+        aria-label={`Height of ${l.label}`}
+        aria-valuenow={l.h}
+        aria-valuemin={ANALOG_MIN}
+        aria-valuemax={ANALOG_MAX}
+        aria-valuetext={`${l.h} pixels`}
+        title="Drag to make the row taller or shorter"
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          rowDrag.current = { id, y: e.clientY, from: l.h };
+        }}
+        onPointerMove={(e) => {
+          const d = rowDrag.current;
+          if (d) setResizing({ id: d.id, height: analogHeight(d.from + e.clientY - d.y) });
+        }}
+        onPointerUp={(e) => {
+          const d = rowDrag.current;
+          rowDrag.current = null;
+          if (d) setRowHeight(d.id, analogHeight(d.from + e.clientY - d.y), was);
+        }}
+        onPointerCancel={() => {
+          rowDrag.current = null;
+          setResizing(null);
+        }}
+        onKeyDown={(e) => {
+          const next = analogHeightForKey(l.h, e.key, e.shiftKey);
+          if (next === null || e.ctrlKey || e.metaKey || e.altKey) return;
+          e.preventDefault();
+          setRowHeight(id, next, was);
+        }}
+      />
+    );
+  };
+
   const decoderOf = (id: string | undefined) => capture.decoders.find((d) => d.id === id);
   return (
     <div className="wave">
@@ -798,6 +870,7 @@ export function Waveform({
                 );
               }),
           )}
+          {blocks.flatMap((b) => b.lines.filter((l) => l.kind === 'analog' && l.analog !== undefined).map(rowEdge))}
           {empty && <p className="wave__empty">Nothing recorded yet.</p>}
         </div>
       </div>

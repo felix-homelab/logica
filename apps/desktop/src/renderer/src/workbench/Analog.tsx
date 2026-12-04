@@ -61,6 +61,12 @@ export function AnalogEditor({ capture, editing }: { capture: CaptureInfo; editi
   const [f, setF] = useState<Form>(() => (editing ? formOf(editing.config) : blank));
   const [sending, setSending] = useState(false);
   const set = (patch: Partial<Form>) => setF((old) => ({ ...old, ...patch }));
+  // the row's height is also changed in the waveform (its lower edge): the form follows, so that
+  // Apply does not put the old height back
+  const rowHeight = editing?.config.height;
+  useEffect(() => {
+    if (rowHeight !== undefined && rowHeight !== null) set({ height: String(rowHeight) });
+  }, [rowHeight]);
   const source = sources.find((s) => s.id === f.source);
   // the channels a math channel can read: every other one
   const others = capture.analog.filter((a) => a.id !== editing?.id);

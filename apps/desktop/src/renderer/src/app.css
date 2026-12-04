@@ -137,6 +137,10 @@ button { font: inherit; color: inherit; }
 .wave__scale { display: block; flex: none; }
 .wave__rows { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; }
 .wave__sheet { position: relative; }
+/* the lower edge of a virtual analog row, dragged to make the row taller or shorter */
+.wave__rowedge { position: absolute; left: 0; right: 0; height: 7px; cursor: row-resize; touch-action: none; outline: none; transition: background 120ms; }
+.wave__rowedge:hover, .wave__rowedge:active { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.wave__rowedge:focus-visible { background: var(--accent); }
 /* the whole capture in a strip above the time scale, with the view as a window in it */
 .minimap { flex: none; height: 28px; background: var(--bg-1); cursor: grab; outline: none; touch-action: none; overflow: hidden; }
 .minimap:active { cursor: grabbing; }

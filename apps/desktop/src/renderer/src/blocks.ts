@@ -21,6 +21,33 @@ export interface Sizes {
 }
 
 export const SIZES: Sizes = { gap: 7, header: 22, channel: 50, band: 28, analog: 96 };
+/** A virtual analog channel's row is never shorter or taller than this (the engine's limits). */
+export const ANALOG_MIN = 40;
+export const ANALOG_MAX = 800;
+
+/** A row height for a virtual analog channel: whole pixels within the limits. */
+export const analogHeight = (h: number): number => Math.max(ANALOG_MIN, Math.min(ANALOG_MAX, Math.round(h)));
+
+/**
+ * The height a key gives a virtual analog channel's row when its lower edge has the focus: the
+ * arrows by 8 pixels (32 with Shift), Home and End the limits; null for other keys.
+ */
+export function analogHeightForKey(h: number, key: string, shift: boolean): number | null {
+  const step = shift ? 32 : 8;
+  switch (key) {
+    case 'ArrowDown':
+      return analogHeight(h + step);
+    case 'ArrowUp':
+      return analogHeight(h - step);
+    case 'Home':
+      return ANALOG_MIN;
+    case 'End':
+      return ANALOG_MAX;
+    default:
+      return null;
+  }
+}
+
 /** A channel is never shorter or taller than this; between the two it fills the room there is. */
 export const CHANNEL_MIN = 50;
 export const CHANNEL_MAX = 84;
