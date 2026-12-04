@@ -872,6 +872,11 @@ export function Waveform({
           )}
           {blocks.flatMap((b) => b.lines.filter((l) => l.kind === 'analog' && l.analog !== undefined).map(rowEdge))}
           {empty && <p className="wave__empty">Nothing recorded yet.</p>}
+          {!empty && !data && !failed && (
+            <p className="wave__empty" role="status">
+              Reading the waveform…
+            </p>
+          )}
         </div>
       </div>
       {failed && (

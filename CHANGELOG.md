@@ -57,6 +57,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 - Window: a channel can have any colour, chosen in a colour picker or written as hex, besides
   the ready-made ones.
 - Window: a marker is moved by dragging its flag on the time scale.
+- Window: opening a large file and other long work is shown in a card with the time it has
+  run, and a message that something failed stays until it is dismissed.
 - Window: the decoded table lists every frame, reading on as it is scrolled, and can be
   narrowed to frames containing a text or to those with a problem.
 - Window: several analysers capture into one capture from the analyser panel, lined up at

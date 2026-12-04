@@ -34,6 +34,7 @@ import { addMarker } from './workbench/markers.ts';
 import { commandForKey } from './commands.ts';
 import { CommandPalette, KeyboardMap } from './Palette.tsx';
 import { Splitter, useSize } from './Splitter.tsx';
+import { Busy } from './Busy.tsx';
 
 /** Saves a capture; asks where when it has no .lacap of its own, or when `as` says so. */
 async function save(c: CaptureInfo, as: boolean): Promise<void> {
@@ -253,7 +254,8 @@ function Main() {
           </span>
         )}
         <span className="grow" />
-        {busy && <span role="status">{busy}</span>}
+        {/* the card at the top (Busy.tsx) announces it; here it is only repeated for the eye */}
+        {busy && <span aria-hidden="true">{busy}</span>}
         {engine.state === 'restarting' && <span role="status">The engine is starting again…</span>}
         {active && <span>{active.unsaved ? 'Not saved' : 'Saved'}</span>}
       </footer>
@@ -261,6 +263,7 @@ function Main() {
       <CommandPalette isOpen={palette} onClose={() => setPalette(false)} session={session} active={active} actions={actions} />
       <KeyboardMap isOpen={keys} onClose={() => setKeys(false)} />
 
+      <Busy />
       <div className="notices" aria-live="polite">
         {notices.map((n) => (
           <div key={n.id} className="notice" data-tone={n.tone}>

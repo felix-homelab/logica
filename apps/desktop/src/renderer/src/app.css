@@ -64,6 +64,19 @@ button { font: inherit; color: inherit; }
 .banner { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); background: var(--bg-2); border-bottom: 1px solid var(--warn); font-size: var(--size-1); }
 .banner > span { flex: 1; }
 
+/* what the engine is busy with: a card at the top of the window, with a bar that keeps moving */
+.busy { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 21; display: flex; align-items: center; gap: var(--space-3); max-width: min(560px, 80vw); padding: var(--space-2) var(--space-4); overflow: hidden;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-2); background: var(--bg-3); box-shadow: var(--shadow); color: var(--text); font-size: var(--size-1); }
+.busy > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.busy__time { color: var(--text-2); font: var(--size-0) var(--font-mono); white-space: nowrap; }
+.busy__spin { flex: none; width: 12px; height: 12px; border: 2px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; }
+.busy__bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--accent); opacity: 0.6; }
+@media (prefers-reduced-motion: no-preference) {
+  .busy__spin { animation: busy-spin 0.9s linear infinite; }
+  .busy__bar { width: 35%; opacity: 1; animation: busy-slide 1.4s ease-in-out infinite; }
+  @keyframes busy-spin { to { transform: rotate(360deg); } }
+  @keyframes busy-slide { from { left: -35%; } to { left: 100%; } }
+}
 .notices { position: fixed; right: var(--space-4); bottom: 36px; display: flex; flex-direction: column; gap: var(--space-2); z-index: 20; max-width: 420px; }
 .notice { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--line-strong); border-left: 3px solid var(--text-2); border-radius: var(--radius-2); background: var(--bg-3); box-shadow: var(--shadow); font-size: var(--size-1); user-select: text; }
 .notice[data-tone="bad"] { border-left-color: var(--bad); }

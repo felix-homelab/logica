@@ -116,7 +116,9 @@ let noticeId = 1;
 export function notify(tone: Notice['tone'], text: string): void {
   const id = noticeId++;
   set((s) => ({ notices: [...s.notices.slice(-3), { id, tone, text }] }));
-  window.setTimeout(() => dismiss(id), tone === 'bad' ? 8000 : 5000);
+  // something that went wrong stays until it is dismissed: it may come after a long wait, when
+  // nobody is looking (a large file that could not be opened)
+  if (tone !== 'bad') window.setTimeout(() => dismiss(id), 5000);
 }
 
 export function dismiss(id: number): void {
@@ -154,7 +156,7 @@ function busyLabel(command: string, input: unknown): string | null {
   const i = (input ?? {}) as { path?: string };
   switch (command) {
     case 'file.open':
-      return `Opening ${String(i.path ?? '').split(/[\\/]/).pop()}…`;
+      return `Opening ${String(i.path ?? '').split(/[\\/]/).pop()}… A large file takes a while.`;
     case 'file.save':
       return 'Saving…';
     case 'capture.start':

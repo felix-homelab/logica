@@ -149,6 +149,10 @@ command exists for agents and the command line too (ADR 0001).
   too short to be lined up) is said before the start.
 - A capture that fails before its first data (it has no tab to say so in) is said in a notice,
   with the engine's reason.
+- Work that takes time (opening a file, saving, decoding, searching) is said in a card at the
+  top of the window once it runs longer than 0.4 s, with the time it has run from 3 s on; a
+  capture's tab says "Reading the waveform…" until its first data is drawn. A notice that
+  something went wrong stays until it is dismissed.
 - Resizable panels: the side panel, the inspector and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the
