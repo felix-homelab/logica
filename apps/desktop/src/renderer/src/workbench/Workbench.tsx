@@ -4,7 +4,7 @@ import { useCallback } from 'react';
 import { IconButton, Button } from '@logica/ui';
 import { hz, tick, time } from '../format.ts';
 import { inspect, setView, useStore, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
-import { EVERYWHERE, lookFor } from './detect.ts';
+import { EVERYWHERE, LOOKING, lookFor } from './detect.ts';
 import { zoomAt } from '../viewmath.ts';
 import { Boundary } from '../Boundary.tsx';
 import { Waveform } from './Waveform.tsx';
@@ -13,12 +13,22 @@ import { Decoded } from './Decoded.tsx';
 import { Inspector } from './Inspector.tsx';
 
 /**
- * Looks for protocols on every channel and lists what was found in the Protocols panel, each
+ * Looks for protocols on every channel and lists what was found in the Decoders panel, each
  * with its channels and how sure it is. Nothing is decoded until a find is added there.
  */
 export async function findProtocols(capture: CaptureInfo): Promise<void> {
   inspect({ kind: 'protocols' });
   await lookFor(capture, EVERYWHERE);
+}
+
+/**
+ * Opens the Decoders panel. The first time in a capture it looks for protocols right away, so
+ * the panel opens with something to add; afterwards it shows what the last look found.
+ */
+export function openDecoders(capture: CaptureInfo): void {
+  const { found, busy } = useStore.getState();
+  inspect({ kind: 'protocols' });
+  if (found?.capture !== capture.id && !busy.includes(LOOKING)) void lookFor(capture, EVERYWHERE);
 }
 
 function Readout({ capture, view }: { capture: CaptureInfo; view: ViewState }) {
@@ -68,14 +78,10 @@ export function Workbench({ capture }: { capture: CaptureInfo }) {
         <IconButton label="Zoom out" icon="zoomOut" shortcut={['−']} onPress={() => zoom(2)} />
         <IconButton label="Show the whole capture" icon="fit" onPress={() => onView({ ...view, from: 0, to: capture.sampleCount })} />
         <span className="bench__sep" />
-        <Button size="sm" variant="quiet" icon="search" onPress={() => void findProtocols(capture)}>
-          Find protocols
-        </Button>
-        <Button size="sm" variant="quiet" icon="plus" onPress={() => toggle({ kind: 'add-decoder' })}>
-          Add decoder
+        <Button size="sm" variant="quiet" icon="decoders" isSelected={inspected?.kind === 'protocols'} onPress={() => (inspected?.kind === 'protocols' ? inspect(null) : openDecoders(capture))}>
+          Decoders
         </Button>
         <span className="bench__sep" />
-        <IconButton label="Protocols and decoders" icon="decoders" isSelected={inspected?.kind === 'protocols'} onPress={() => toggle({ kind: 'protocols' })} />
         <IconButton label="Channels" icon="channels" isSelected={inspected?.kind === 'channels'} onPress={() => toggle({ kind: 'channels' })} />
         <IconButton label="Markers" icon="marker" isSelected={inspected?.kind === 'markers'} onPress={() => toggle({ kind: 'markers' })} />
         <IconButton label="Search" icon="search" shortcut={['Ctrl', 'F']} isSelected={inspected?.kind === 'search'} onPress={() => toggle({ kind: 'search' })} />

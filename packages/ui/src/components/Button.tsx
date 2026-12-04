@@ -10,13 +10,25 @@ export interface ButtonProps {
   variant?: 'default' | 'primary' | 'quiet';
   size?: 'sm' | 'md';
   icon?: IconName;
+  /** The accessible name, when the text alone ("Add") does not say what is acted on. */
+  label?: string;
+  /** A toggle that is on (a panel that is open). */
+  isSelected?: boolean;
   isDisabled?: boolean;
   onPress?: () => void;
 }
 
-export function Button({ children, variant = 'default', size = 'md', icon, isDisabled, onPress }: ButtonProps) {
+export function Button({ children, variant = 'default', size = 'md', icon, label, isSelected, isDisabled, onPress }: ButtonProps) {
   return (
-    <AriaButton className="lg-button" data-variant={variant} data-size={size} {...(isDisabled === undefined ? {} : { isDisabled })} {...(onPress ? { onPress } : {})}>
+    <AriaButton
+      className="lg-button"
+      data-variant={variant}
+      data-size={size}
+      {...(label === undefined ? {} : { 'aria-label': label })}
+      {...(isSelected === undefined ? {} : { 'aria-pressed': isSelected })}
+      {...(isDisabled === undefined ? {} : { isDisabled })}
+      {...(onPress ? { onPress } : {})}
+    >
       {icon && <Icon name={icon} />}
       {children}
     </AriaButton>

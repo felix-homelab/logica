@@ -94,7 +94,7 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
 
   const summary = capture.decoders.length
     ? capture.decoders.map((d) => `${d.config.name} ${int(d.frames)} frames`).join(' · ')
-    : 'No decoders yet. "Find protocols" looks for UART, I²C, SPI and more in the signals and lists what it found, for you to add.';
+    : 'No decoders yet. "Decoders" in the toolbar looks for UART, I²C, SPI and more in the signals and lists what it found, for you to add.';
   const rate = capture.sampleRateHz;
 
   return (

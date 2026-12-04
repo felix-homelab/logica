@@ -43,8 +43,8 @@ test('a capture opens in a tab; found protocols become groups with their data, a
   await expect(page.locator('.wave__tag')).toHaveText(['CH1: SCL', 'CH2: SDA']);
   await expect(page.locator('.wave__group')).toHaveCount(0);
 
-  // looking lists what it found and decodes nothing; the find is added from the list
-  await page.getByRole('button', { name: 'Find protocols' }).click();
+  // the panel opens with what a look found and decodes nothing; the find is added from the list
+  await page.getByRole('button', { name: 'Decoders', exact: true }).click();
   const found = page.getByRole('complementary', { name: 'Inspector' }).getByRole('list', { name: 'Protocols found' });
   await expect(found.locator(':scope > li')).toHaveCount(1);
   await expect(found).toContainText('SCL (clock) on CH1, SDA (data) on CH2');
@@ -58,9 +58,9 @@ test('a capture opens in a tab; found protocols become groups with their data, a
   await expect(description).toContainText('Decoders I2C (80 frames)');
   await expect(page.getByText('Not saved')).toBeVisible();
 
-  // asking again adds nothing: the find says it is decoded already
-  await page.getByRole('button', { name: 'Find protocols' }).click();
-  await expect(found.getByRole('button', { name: /^Decoded already: open/ })).toBeVisible();
+  // asking again adds nothing: the find opens its decoder instead
+  await page.getByRole('complementary', { name: 'Inspector' }).getByRole('button', { name: 'Find protocols' }).click();
+  await expect(found.getByRole('button', { name: 'Open I2C, decoded already' })).toBeVisible();
   await expect(page.locator('.wave__group')).toHaveCount(1);
 
   // the table is closed to one line until asked for

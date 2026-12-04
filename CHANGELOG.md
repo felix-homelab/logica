@@ -29,7 +29,7 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 - CLI: `logica inspect`, `logica convert`, `logica open` and `logica mcp`.
 - Window: a new design in a dark and a light theme. Captures open in tabs; each trace carries
   its name, shows its high and low level, and the channels of a protocol form a group with the
-  decoded data inside. "Find protocols" lists what it found, the table below lists the frames, two
+  decoded data inside. "Decoders" lists the protocols it found, the table below lists the frames, two
   cursors measure time, and the activity panel shows what you and agents did, with undo.
 - Window: an analyser panel to capture from a device: mode, sample rate, duration, threshold and
   channels, a trigger built from steps, and the PWM outputs, each switched on only after you
@@ -57,8 +57,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 - Window: a channel can have any colour, chosen in a colour picker or written as hex, besides
   the ready-made ones.
 - Window: a marker is moved by dragging its flag on the time scale.
-- Window: a Protocols and decoders panel lists the decoders and looks for protocols on all
-  channels or on chosen ones. "Find protocols" and every other look only list what they found,
+- Window: one "Decoders" button opens a panel that lists the decoders, finds protocols on all
+  channels or on chosen ones, and adds a decoder by hand. A look only lists what it found,
   each with its channels and how sure it is; a find is decoded when you add it.
 - MCP and command API: `summarize` (`analysis.detect`) takes `channels` to look only at the
   channels named.

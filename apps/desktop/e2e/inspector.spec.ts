@@ -25,8 +25,10 @@ async function choose(page: Page, select: Locator, option: string | RegExp): Pro
 test('a decoder is added by hand, renamed, shown as hex and removed', async () => {
   const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
   await expect(page.locator('.wave__tag')).toHaveCount(2);
-  await page.getByRole('button', { name: 'Add decoder' }).click();
+  // adding by hand is in the same panel as finding
+  await page.getByRole('button', { name: 'Decoders', exact: true }).click();
   const insp = page.getByRole('complementary', { name: 'Inspector' });
+  await insp.getByRole('button', { name: 'By hand' }).click();
   await expect(insp.getByRole('heading', { name: 'Add a decoder' })).toBeVisible();
 
   const selects = insp.locator('.lg-select');

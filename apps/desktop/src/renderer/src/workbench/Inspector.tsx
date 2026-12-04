@@ -151,7 +151,7 @@ function AddDecoder({ capture }: { capture: CaptureInfo }) {
   };
   return (
     <section className="form">
-      <p className="note">Choose the protocol and which channel carries which signal. &quot;Find protocols&quot; in the toolbar suggests both when the signals are clear.</p>
+      <p className="note">Choose the protocol and which channel carries which signal. &quot;Decoders&quot; in the toolbar suggests both when the signals are clear.</p>
       <Select
         label="Protocol"
         value={id}
@@ -465,7 +465,7 @@ function content(capture: CaptureInfo, what: Inspected, view: ViewState): { titl
     case 'add-decoder':
       return { title: 'Add a decoder', body: <AddDecoder capture={capture} /> };
     case 'protocols':
-      return { title: 'Protocols and decoders', body: <Protocols key={capture.id} capture={capture} view={view} /> };
+      return { title: 'Decoders', body: <Protocols key={capture.id} capture={capture} view={view} /> };
     case 'channels':
       return { title: 'Channels', body: <ChannelsView capture={capture} /> };
     case 'decoder': {

@@ -89,8 +89,9 @@ command exists for agents and the command line too (ADR 0001).
 - The waveform as described above: level-of-detail drawing, zoom and pan by wheel, drag and keys,
   cursors A and B that snap to edges with the time between them, a selection, markers and the
   trigger, virtual analog channels as rows.
-- "Find protocols": detection lists every protocol it finds with its channels and how sure it
-  is, and says why when it finds none. A find becomes a decoder when the person adds it.
+- "Decoders" in the toolbar is the one way to decoders: detection lists every protocol it finds
+  with its channels and how sure it is, and says why when it finds none. A find becomes a
+  decoder when the person adds it.
 - The decoded table of a decoder, where a row's time brings its frame into view. It reads 200
   frames at a time and the next ones as its end is scrolled to (or with "Show more"), and is
   narrowed to frames containing a text or to those with a problem.
@@ -105,7 +106,7 @@ command exists for agents and the command line too (ADR 0001).
 - The inspector, to the right of the waveform, for what is selected. A decoder (its group's name
   opens it): name, how its data is written, which channel carries which signal, the protocol's
   settings, its notes and problem counts, and removing it; after decoding again it says how the
-  problem counts changed. "Add decoder" sets one up by hand: protocol, channels, a name. A
+  problem counts changed. "By hand" in the Decoders panel sets one up by hand: protocol, channels, a name. A
   channel (its tag opens it): name, colour (one of eight, or any other from a colour picker or written as hex) and whether it is shown; "Channels" lists them all,
   hidden ones too. "Markers" lists the markers and sets one over the selection, at cursor A or
   in the middle of the view; a marker (its flag on the time scale opens it, and dragging the flag moves it) has a label and a
@@ -153,15 +154,16 @@ command exists for agents and the command line too (ADR 0001).
   top of the window once it runs longer than 0.4 s, with the time it has run from 3 s on; a
   capture's tab says "Reading the waveform…" until its first data is drawn. A notice that
   something went wrong stays until it is dismissed.
-- Protocols and decoders, in the inspector (the toolbar's icon, or "Find protocols"): the list
-  of decoders, each opened or removed from it, and looking for protocols on all channels or on
-  chosen ones (looked at as if the capture had no others), in the whole capture or only in the
-  selection. A find says how sure it is in a word and a number, which channel has which role
-  and its settings; what speaks for and against it opens under "Why". Looking never decodes: a
-  find becomes a decoder only when added, one by one or all at once. The candidates that lost
-  and the protocols ruled out, with the reason, can be opened to compare. "Find protocols"
-  looks at every channel and opens this panel with the list; a channel's settings have "Look
-  for a protocol on this channel".
+- Decoders, in the inspector (the toolbar's one "Decoders" button): the decoders the capture
+  has, each opened or removed from the list, and adding one, by finding protocols or by hand.
+  Opened for the first time in a capture, the panel looks at every channel at once. A look is on
+  all channels or on chosen ones (looked at as if the capture had no others), in the whole
+  capture or only in the selection. A find is a row: the protocol, which channel has which
+  role, how sure it is in a word and a number, and "Add"; its settings and what speaks for and
+  against it open below it. Looking never decodes: a find becomes a decoder only when added,
+  one by one or all at once. The candidates that lost and the protocols ruled out, with the
+  reason, can be opened to compare. A channel's settings have "Look for a protocol on this
+  channel".
 - Resizable panels: the side panel, the inspector and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the

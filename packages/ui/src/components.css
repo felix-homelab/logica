@@ -14,6 +14,7 @@
 .lg-button[data-variant="primary"][data-hovered] { filter: brightness(1.08); }
 .lg-button[data-variant="quiet"] { background: transparent; border-color: transparent; color: var(--text-2); }
 .lg-button[data-variant="quiet"][data-hovered] { background: var(--bg-3); color: var(--text); }
+.lg-button[aria-pressed="true"], .lg-button[aria-pressed="true"][data-hovered] { background: var(--accent-soft); color: var(--accent); }
 .lg-button[data-disabled] { opacity: 0.5; }
 
 .lg-icon-button { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;

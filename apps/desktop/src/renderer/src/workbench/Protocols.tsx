@@ -1,13 +1,13 @@
-// Protocols and decoders in the inspector (docs/development/ui.md): the decoders the capture
-// has, and looking for protocols on every channel or on chosen ones. A find says how sure it is
-// and which channel has which role, with the reasons a click away; it becomes a decoder only when
-// the person adds it. The candidates that lost and the protocols ruled out are there to compare.
+// Decoders in the inspector (docs/development/ui.md): the decoders the capture has, finding
+// protocols on every channel or on chosen ones, and adding one by hand. A find is a row with its
+// channels and how sure it is, the reasons a click away; it becomes a decoder only when the
+// person adds it. The candidates that lost and the protocols ruled out are there to compare.
 import { useEffect, useState } from 'react';
 import { Button, Chip, Choice, Icon, IconButton, Switch } from '@logica/ui';
 import { channelList, decoderFor, fresh, headline, percent, rolesText, sureness } from '../detections.ts';
 import { int, time } from '../format.ts';
 import { inspect, run, useStore, type CaptureInfo, type ViewState } from '../store.ts';
-import { addFound, lookFor, type Found } from './detect.ts';
+import { addFound, LOOKING, lookFor, type Found } from './detect.ts';
 import { useProtocols, type Protocols as Known } from './useProtocols.ts';
 
 const nameOf = (known: Known, id: string): string => known.find((p) => p.id === id)?.name ?? id;
@@ -15,54 +15,52 @@ const nameOf = (known: Known, id: string): string => known.find((p) => p.id === 
 function Find({ capture, known, found, best }: { capture: CaptureInfo; known: Known; found: Found; best: boolean }) {
   const protocol = known.find((p) => p.id === found.protocolId);
   const decoder = decoderFor(capture.decoders, found);
-  const settings = Object.entries(found.settings).map(([key, value]) => `${protocol?.settings.find((s) => s.key === key)?.label ?? key}: ${String(value)}`);
+  const label = (key: string) => protocol?.settings.find((s) => s.key === key)?.label ?? key;
+  const settings = Object.entries(found.settings).map(([key, value]) => `${label(key)}: ${String(value)}`);
   const why = Object.entries(found.notes)
     .filter(([key]) => !key.startsWith('role:'))
-    .map(([key, n]) => `${protocol?.settings.find((s) => s.key === key)?.label ?? key}: ${n?.reason ?? ''}`);
+    .map(([key, n]) => `${label(key)}: ${n?.reason ?? ''}`);
   const name = protocol?.name ?? found.protocolId;
   return (
-    <li className="find" data-best={best || undefined}>
-      <div className="find__head">
-        <b>{name}</b>
+    <li className="find">
+      <div className="find__row">
+        <div className="find__text">
+          <span className="find__name">{name}</span>
+          <span className="find__wires">{rolesText(found.roles, protocol?.roles)}</span>
+        </div>
         <span className="find__sure">
-          {sureness(found.confidence)} · {percent(found.confidence)}
+          {sureness(found.confidence)}
+          <b>{percent(found.confidence)}</b>
         </span>
+        {decoder ? (
+          <Button size="sm" variant="quiet" label={`Open ${decoder.config.name}, decoded already`} onPress={() => inspect({ kind: 'decoder', id: decoder.id })}>
+            Open
+          </Button>
+        ) : (
+          <Button size="sm" variant={best ? 'primary' : 'default'} label={`Add ${name} on ${channelList(found.channels)}`} onPress={() => void addFound(capture.id, found)}>
+            Add
+          </Button>
+        )}
       </div>
-      <p className="find__wires">{rolesText(found.roles, protocol?.roles)}</p>
-      {settings.length > 0 && <p className="note">{settings.join(' · ')}</p>}
-      {found.warnings.length > 0 && (
-        <ul className="find__evidence">
-          {found.warnings.map((w) => (
-            <li key={w} data-against>
-              <b>Note:</b> {w}
+      {found.warnings.map((w) => (
+        <p key={w} className="find__warn">
+          <Icon name="warn" size={13} /> {w}
+        </p>
+      ))}
+      <details className="find__more">
+        <summary>Why, and its settings</summary>
+        {settings.length > 0 && <p className="note">{settings.join(' · ')}</p>}
+        <ul className="find__evidence" aria-label={`Why ${name}`}>
+          {found.evidence.map((e, i) => (
+            <li key={i} data-against={!e.supports || undefined}>
+              <b>{e.supports ? 'For' : 'Against'}:</b> {e.text}
             </li>
           ))}
+          {why.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
         </ul>
-      )}
-      {(found.evidence.length > 0 || why.length > 0) && (
-        <details className="find__more">
-          <summary>Why</summary>
-          <ul className="find__evidence" aria-label={`Why ${name}`}>
-            {found.evidence.map((e, i) => (
-              <li key={i} data-against={!e.supports || undefined}>
-                <b>{e.supports ? 'For' : 'Against'}:</b> {e.text}
-              </li>
-            ))}
-            {why.map((w) => (
-              <li key={w}>{w}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {decoder ? (
-        <Button size="sm" variant="quiet" onPress={() => inspect({ kind: 'decoder', id: decoder.id })}>
-          Decoded already: open {decoder.config.name}
-        </Button>
-      ) : (
-        <Button size="sm" variant={best ? 'primary' : 'default'} icon="plus" onPress={() => void addFound(capture.id, found)}>
-          Add {name} on {channelList(found.channels)}
-        </Button>
-      )}
+      </details>
     </li>
   );
 }
@@ -70,7 +68,7 @@ function Find({ capture, known, found, best }: { capture: CaptureInfo; known: Kn
 export function Protocols({ capture, view }: { capture: CaptureInfo; view: ViewState }) {
   const known = useProtocols();
   const found = useStore((s) => (s.found?.capture === capture.id ? s.found : null));
-  const looking = useStore((s) => s.busy.includes('Looking at the signals…'));
+  const looking = useStore((s) => s.busy.includes(LOOKING));
   const [where, setWhere] = useState<'all' | 'chosen'>(found?.channels ? 'chosen' : 'all');
   const [chosen, setChosen] = useState<number[]>(found?.channels ?? []);
   const [inSelection, setInSelection] = useState(false);
@@ -98,45 +96,42 @@ export function Protocols({ capture, view }: { capture: CaptureInfo; view: ViewS
 
   return (
     <>
-      <section className="form" aria-labelledby="pro-decoders">
-        <div className="form__head">
-          <h3 id="pro-decoders">Decoders</h3>
-          <Button size="sm" variant="quiet" icon="plus" onPress={() => inspect({ kind: 'add-decoder' })}>
-            Add by hand
-          </Button>
-        </div>
-        {capture.decoders.length === 0 && <p className="note">None yet. Look for protocols below, or add a decoder by hand when you know what is on the wires.</p>}
-      </section>
       {capture.decoders.length > 0 && (
-        <ul className="rows" aria-labelledby="pro-decoders">
-          {capture.decoders.map((d) => {
-            const problems = Object.values(d.problemCounts).reduce<number>((n, c) => n + (c ?? 0), 0);
-            return (
-              <li key={d.id} className="rows__item">
-                <button className="rows__main" onClick={() => inspect({ kind: 'decoder', id: d.id })}>
-                  <span className="hits__what">{d.config.name}</span>
-                  <span className="rows__time">
-                    {rolesText(d.config.roles, known.find((p) => p.id === d.config.protocol)?.roles)} · {int(d.frames)} frames
-                    {problems ? ` · ${int(problems)} with a problem` : ''}
-                  </span>
-                </button>
-                <IconButton label={`Remove ${d.config.name}`} icon="x" onPress={() => void run('decoder.remove', { capture: capture.id, decoder: d.id })} />
-              </li>
-            );
-          })}
-        </ul>
+        <>
+          <div className="hits__head">
+            <h3 id="pro-decoders" className="find__title">
+              In this capture
+            </h3>
+          </div>
+          <ul className="rows" aria-labelledby="pro-decoders">
+            {capture.decoders.map((d) => {
+              const problems = Object.values(d.problemCounts).reduce<number>((n, c) => n + (c ?? 0), 0);
+              return (
+                <li key={d.id} className="rows__item">
+                  <button className="rows__main" onClick={() => inspect({ kind: 'decoder', id: d.id })}>
+                    <span className="hits__what">{d.config.name}</span>
+                    <span className="rows__time">
+                      {int(d.frames)} frames{problems ? ` · ${int(problems)} with a problem` : ''}
+                    </span>
+                  </button>
+                  <IconButton label={`Remove ${d.config.name}`} icon="x" onPress={() => void run('decoder.remove', { capture: capture.id, decoder: d.id })} />
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
 
       <section className="form" aria-labelledby="pro-look">
         <div className="form__head">
-          <h3 id="pro-look">Look for protocols</h3>
+          <h3 id="pro-look">Add a decoder</h3>
         </div>
         <Choice
-          label="On"
+          label="Look on"
           value={where}
           options={[
-            { value: 'all', label: 'All channels' },
-            { value: 'chosen', label: 'Chosen channels' },
+            { value: 'all', label: 'All' },
+            { value: 'chosen', label: 'Chosen' },
           ]}
           onChange={setWhere}
         />
@@ -154,11 +149,7 @@ export function Protocols({ capture, view }: { capture: CaptureInfo; view: ViewS
                 </Chip>
               ))}
             </div>
-            <p className="note">
-              {missing
-                ? 'Choose the channels that belong to one bus. They are looked at as if the capture had no others.'
-                : `${channelList(chosen)} ${chosen.length === 1 ? 'is' : 'are'} looked at as if the capture had no other channels: what fits exactly these signals.`}
-            </p>
+            <p className="note">{missing ? 'Choose the channels that belong to one bus.' : 'They are looked at as if the capture had no other channels.'}</p>
           </>
         )}
         {selection && (
@@ -169,15 +160,29 @@ export function Protocols({ capture, view }: { capture: CaptureInfo; view: ViewS
             onChange={setInSelection}
           />
         )}
-        <Button variant="primary" icon="search" isDisabled={missing || looking} onPress={look}>
-          {where === 'chosen' && !missing ? `Look at ${channelList(chosen)}` : 'Look for protocols'}
-        </Button>
+        <div className="find__actions">
+          <Button variant="primary" icon="search" isDisabled={missing || looking} onPress={look}>
+            {where === 'chosen' && !missing ? `Find on ${channelList(chosen)}` : 'Find protocols'}
+          </Button>
+          <Button variant="quiet" icon="plus" onPress={() => inspect({ kind: 'add-decoder' })}>
+            By hand
+          </Button>
+        </div>
       </section>
 
+      {!found && looking && (
+        <p className="note panel__empty" role="status">
+          Looking at the signals…
+        </p>
+      )}
       {found && (
-        <section className="form" aria-labelledby="pro-found">
-          <div className="form__head">
-            <h3 id="pro-found">Found</h3>
+        <>
+          <div className="hits__head">
+            <span role="status">
+              {headline(buses, looked)}
+              {found.range ? ` Looked at ${time(found.range[0] / rate)} to ${time(found.range[1] / rate)}.` : ''}
+            </span>
+            <span className="grow" />
             {news.length > 1 && (
               <Button
                 size="sm"
@@ -193,57 +198,56 @@ export function Protocols({ capture, view }: { capture: CaptureInfo; view: ViewS
               </Button>
             )}
           </div>
-          <p className="note" role="status">
-            {headline(buses, looked)}
-            {found.range ? ` Looked at ${time(found.range[0] / rate)} to ${time(found.range[1] / rate)}.` : ''}
-          </p>
-          {news.length > 0 && <p className="note">Nothing is decoded yet. Add the finds you agree with.</p>}
-          {found.analysis.notes.map((n) => (
-            <p key={n} className="note">
-              {n}
-            </p>
-          ))}
           <ul className="finds" aria-label="Protocols found">
             {buses.flatMap((b) => b.chosen).map((d, i) => (
               <Find key={`${d.protocolId}:${d.channels.join(',')}:${i}`} capture={capture} known={known} found={d} best />
             ))}
           </ul>
-          {unexplained.length > 0 && buses.some((b) => b.chosen.length) && (
-            <p className="note">
-              <Icon name="warn" size={13} /> Nothing explains {channelList(unexplained)}.
-            </p>
+          {(found.analysis.notes.length > 0 || others.length > 0 || ruledOut.length > 0 || (unexplained.length > 0 && buses.some((b) => b.chosen.length))) && (
+            <section className="form" aria-label="More about this look">
+              {found.analysis.notes.map((n) => (
+                <p key={n} className="note">
+                  {n}
+                </p>
+              ))}
+              {unexplained.length > 0 && buses.some((b) => b.chosen.length) && (
+                <p className="note">
+                  <Icon name="warn" size={13} /> Nothing explains {channelList(unexplained)}.
+                </p>
+              )}
+              {others.length > 0 && (
+                <details className="find__more">
+                  <summary>
+                    {others.length} other candidate{others.length === 1 ? '' : 's'}
+                  </summary>
+                  <p className="note">These fit less well, or share channels with a better find. Add one when you know better than the detection.</p>
+                  <ul className="finds finds--inner" aria-label="Other candidates">
+                    {others.map((d, i) => (
+                      <Find key={`${d.protocolId}:${d.channels.join(',')}:${i}`} capture={capture} known={known} found={d} best={false} />
+                    ))}
+                  </ul>
+                </details>
+              )}
+              {ruledOut.length > 0 && (
+                <details className="find__more">
+                  <summary>
+                    {ruledOut.length} protocol{ruledOut.length === 1 ? '' : 's'} ruled out
+                  </summary>
+                  <ul className="todo">
+                    {ruledOut.map((r, i) => (
+                      <li key={`${r.protocolId}:${i}`}>
+                        <b>
+                          {nameOf(known, r.protocolId)} on {r.on}:
+                        </b>{' '}
+                        {r.because}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </section>
           )}
-          {others.length > 0 && (
-            <details className="find__more">
-              <summary>
-                {others.length} other candidate{others.length === 1 ? '' : 's'}
-              </summary>
-              <p className="note">These fit less well, or share channels with a better find. Add one when you know better than the detection.</p>
-              <ul className="finds" aria-label="Other candidates">
-                {others.map((d, i) => (
-                  <Find key={`${d.protocolId}:${d.channels.join(',')}:${i}`} capture={capture} known={known} found={d} best={false} />
-                ))}
-              </ul>
-            </details>
-          )}
-          {ruledOut.length > 0 && (
-            <details className="find__more">
-              <summary>
-                {ruledOut.length} protocol{ruledOut.length === 1 ? '' : 's'} ruled out
-              </summary>
-              <ul className="todo">
-                {ruledOut.map((r, i) => (
-                  <li key={`${r.protocolId}:${i}`}>
-                    <b>
-                      {nameOf(known, r.protocolId)} on {r.on}:
-                    </b>{' '}
-                    {r.because}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </section>
+        </>
       )}
     </>
   );

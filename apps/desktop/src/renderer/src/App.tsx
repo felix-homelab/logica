@@ -29,7 +29,7 @@ import { Start } from './Start.tsx';
 import { Settings } from './Settings.tsx';
 import { Activity } from './panels/Activity.tsx';
 import { Device } from './panels/Device.tsx';
-import { findProtocols, Workbench } from './workbench/Workbench.tsx';
+import { findProtocols, openDecoders, Workbench } from './workbench/Workbench.tsx';
 import { addMarker } from './workbench/markers.ts';
 import { commandForKey } from './commands.ts';
 import { CommandPalette, KeyboardMap } from './Palette.tsx';
@@ -89,7 +89,7 @@ function Main() {
       'view.channels': () => active && inspect({ kind: 'channels' }),
       'view.markers': () => active && inspect({ kind: 'markers' }),
       'decoder.add': () => active && inspect({ kind: 'add-decoder' }),
-      'view.protocols': () => active && inspect({ kind: 'protocols' }),
+      'view.protocols': () => active && openDecoders(active),
       'analog.add': () => active && inspect({ kind: 'add-analog' }),
       'protocols.find': () => active && void findProtocols(active),
       'marker.add': () => {

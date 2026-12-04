@@ -13,6 +13,9 @@ export interface Scope {
   range: [number, number] | null;
 }
 
+/** What the window says while a look runs; also how a running look is recognised. */
+export const LOOKING = 'Looking at the signals…';
+
 export const EVERYWHERE: Scope = { channels: null, range: null };
 
 /** Adds the decoder a find describes: its protocol on its channels with its settings. */

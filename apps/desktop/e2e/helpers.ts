@@ -120,11 +120,11 @@ export class Agent {
 }
 
 /**
- * "Find protocols", then every find added: looking only lists what it found, and a find becomes
- * a decoder when it is added.
+ * "Decoders" in the toolbar, then every find added: opening the panel looks for protocols and
+ * only lists what it found, and a find becomes a decoder when it is added.
  */
 export async function findAndAdd(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Find protocols' }).click();
+  await page.getByRole('button', { name: 'Decoders', exact: true }).click();
   const insp = page.getByRole('complementary', { name: 'Inspector' });
   const finds = insp.getByRole('list', { name: 'Protocols found' });
   await finds.locator(':scope > li').first().waitFor();
