@@ -23,7 +23,9 @@ export function clampRange(r: Range, count: number): Range {
 export function zoomAt(r: Range, factor: number, at: number, count: number): Range {
   const span = r.to - r.from;
   const anchor = r.from + span * at;
-  const next = span * factor;
+  // at a limit the span stays as it is, and so does the view: without this it would be placed
+  // for a span it cannot have, and slide sideways with every further step
+  const next = Math.max(Math.min(MIN_SPAN, count), Math.min(count, span * factor));
   return clampRange({ from: anchor - next * at, to: anchor - next * at + next }, count);
 }
 

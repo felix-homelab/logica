@@ -173,3 +173,15 @@ test('the wheel scrolls the channels; Ctrl zooms, Shift or a sideways swipe pans
   assert.equal(w({ deltaX: 40, deltaY: 5 }), 'pan', 'a sideways swipe');
   assert.equal(w({ deltaX: 40, deltaY: 5, ctrlKey: true }), 'zoom');
 });
+
+test('zooming in at the limit leaves the view where it is, wherever the pointer is', () => {
+  const r = { from: 5000, to: 5000 + MIN_SPAN };
+  for (const at of [0, 0.1, 0.5, 0.9, 1]) assert.deepEqual(zoomAt(r, 0.8, at, 1e6), r);
+  // the last step before the limit keeps the place under the pointer still
+  const near = { from: 5000, to: 5020 };
+  const z = zoomAt(near, 0.5, 1, 1e6);
+  assert.equal(z.to - z.from, MIN_SPAN);
+  assert.equal(z.to, 5020);
+  // and zooming out of the whole capture changes nothing either
+  assert.deepEqual(zoomAt({ from: 0, to: 1000 }, 2, 0.9, 1000), { from: 0, to: 1000 });
+});
