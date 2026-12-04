@@ -106,7 +106,7 @@ command exists for agents and the command line too (ADR 0001).
   problem counts changed. "Add decoder" sets one up by hand: protocol, channels, a name. A
   channel (its tag opens it): name, colour (one of eight, or any other from a colour picker or written as hex) and whether it is shown; "Channels" lists them all,
   hidden ones too. "Markers" lists the markers and sets one over the selection, at cursor A or
-  in the middle of the view; a marker (its flag on the time scale opens it) has a label and a
+  in the middle of the view; a marker (its flag on the time scale opens it, and dragging the flag moves it) has a label and a
   note, can be moved to cursor A or stretched over the selection, and can be removed. Every change is a command with an entry in the activity panel.
 - Search (Ctrl+F), in the inspector: decoded content of a decoder (text, only frames with a
   problem), edges of a channel, pulses of a level longer or shorter than a time written with
@@ -142,7 +142,7 @@ command exists for agents and the command line too (ADR 0001).
 - The settings window, both themes, the engine's supervision (restart, lost files offered again).
 
 Not rebuilt yet (the first window had them; the engine and MCP still do): capturing several
-devices into one capture, dragging a marker in the waveform, grouping channels by hand, dragging a virtual analog row's height, and the list of single edges. The decoded table lists the first 500 frames.
+devices into one capture, grouping channels by hand, dragging a virtual analog row's height, and the list of single edges. The decoded table lists the first 500 frames.
 
 ## Pending
 

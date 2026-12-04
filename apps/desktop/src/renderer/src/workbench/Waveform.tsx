@@ -9,12 +9,13 @@ import { CommandError, type Output } from '@logica/api';
 import { Button } from '@logica/ui';
 import { bridge, client } from '../bridge.ts';
 import { at, tick, tickStep, time } from '../format.ts';
-import { inspect, useEventCount, useStore, type CaptureInfo, type ViewState } from '../store.ts';
+import { inspect, run, useEventCount, useStore, type CaptureInfo, type ViewState } from '../store.ts';
 import { analogNeeds, waveformNeeds } from '../relevance.ts';
 import { blocksHeight, fitChannel, layoutBlocks, SIZES, type Block, type Line } from '../blocks.ts';
 import { joinRun, runs } from '../lanes.ts';
 import { formatValue, tickCount, valueLines, valueRange, valueTicks, valueTickStep, valueY } from '../analogplot.ts';
 import { Minimap } from './Minimap.tsx';
+import { moved, type Place } from '../markermove.ts';
 import { clampRange, pan, sampleToX, snap, wheelAction, xToSample, zoomAt } from '../viewmath.ts';
 
 type Wave = Output<'waveform.get'>;
@@ -144,6 +145,10 @@ export function Waveform({
   const [description, setDescription] = useState('');
   const drag = useRef<{ x: number; start: ViewState; moved: boolean; select: boolean } | null>(null);
   const colours = useRef<Palette | null>(null);
+  /** A marker's flag being dragged: where it was taken and where it is now (null until it moves). */
+  const markDrag = useRef<{ id: string; x: number; from: Place; to: Place | null } | null>(null);
+  /** The marker shown somewhere else than the session has it: while dragged, and until the change arrives. */
+  const [moving, setMoving] = useState<({ id: string } & Place) | null>(null);
   const count = capture.sampleCount;
   const rate = capture.sampleRateHz;
   const width = Math.max(1, size.width);
@@ -542,11 +547,13 @@ export function Waveform({
     for (const m of capture.markers) {
       const agent = m.by.startsWith('agent:');
       const colour = agent ? k.agent : k.text2;
-      const mx = x(m.at);
-      if (m.end !== null && m.end !== undefined) {
+      // a marker being dragged is drawn where it is held
+      const place: Place = moving?.id === m.id ? moving : { at: m.at, end: m.end ?? null };
+      const mx = x(place.at);
+      if (place.end !== null) {
         g.globalAlpha = 0.12;
         g.fillStyle = colour;
-        g.fillRect(mx, 0, x(m.end) - mx, height);
+        g.fillRect(mx, 0, x(place.end) - mx, height);
         g.globalAlpha = 1;
       }
       if (!inView(mx)) continue;
@@ -562,7 +569,12 @@ export function Waveform({
       vline(x(sample), k.accent);
       flag(s, x(sample), name, k.accent, k.accentText, k);
     }
-  }, [width, height, view, blocks, data, capture.markers, capture.analog, capture.decoders, capture.trigger, values, rate, empty]);
+  }, [width, height, view, blocks, data, capture.markers, capture.analog, capture.decoders, capture.trigger, values, rate, empty, moving]);
+
+  // the session has the markers anew (the move arrived, or someone else changed them): show those
+  useEffect(() => {
+    if (!markDrag.current) setMoving(null);
+  }, [capture.markers]);
 
   useEffect(() => {
     const id = requestAnimationFrame(draw);
@@ -669,19 +681,60 @@ export function Waveform({
     }
   };
 
-  // a marker's flag on the scale opens it (the newest drawn is on top); the Markers list in the
-  // toolbar reaches the same without a pointer
-  const onScaleClick = (e: { clientX: number; currentTarget: HTMLCanvasElement }) => {
+  // a marker's flag on the scale opens it with a click (the newest drawn is on top) and moves
+  // the marker when it is dragged: the marker follows the pointer and is changed once, when it
+  // is let go. Without a pointer the Markers list opens it and "To cursor A" moves it.
+  const flagAt = (e: { clientX: number; currentTarget: HTMLCanvasElement }) => {
     const px = e.clientX - e.currentTarget.getBoundingClientRect().left;
-    const hit = [...flags.current].reverse().find((f) => px >= f.from && px <= f.to);
-    if (hit) inspect({ kind: 'marker', id: hit.id });
+    return [...flags.current].reverse().find((f) => px >= f.from && px <= f.to);
+  };
+  const onScaleDown = (e: PointerEvent<HTMLCanvasElement>) => {
+    const hit = e.button === 0 ? flagAt(e) : undefined;
+    const m = hit && capture.markers.find((x) => x.id === hit.id);
+    if (!m) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    markDrag.current = { id: m.id, x: e.clientX, from: { at: m.at, end: m.end ?? null }, to: null };
+  };
+  const onScaleMove = (e: PointerEvent<HTMLCanvasElement>) => {
+    const d = markDrag.current;
+    if (!d) {
+      e.currentTarget.style.cursor = flagAt(e) ? 'grab' : '';
+      return;
+    }
+    if (!d.to && Math.abs(e.clientX - d.x) <= 3) return;
+    d.to = moved(d.from, e.clientX - d.x, view, width, count);
+    e.currentTarget.style.cursor = 'grabbing';
+    setMoving({ id: d.id, ...d.to });
+  };
+  const onScaleUp = (e: PointerEvent<HTMLCanvasElement>) => {
+    const d = markDrag.current;
+    markDrag.current = null;
+    e.currentTarget.style.cursor = '';
+    if (!d) return;
+    if (!d.to) {
+      inspect({ kind: 'marker', id: d.id });
+      return;
+    }
+    if (d.to.at === d.from.at) {
+      setMoving(null);
+      return;
+    }
+    // the marker stays where it was dropped until the session says so too, or the engine refuses
+    const input = { capture: capture.id, marker: d.id, at: d.to.at };
+    void run('marker.update', d.to.end === null ? input : { ...input, end: d.to.end }).then((r) => {
+      if (!r) setMoving(null);
+    });
+  };
+  const onScaleCancel = () => {
+    markDrag.current = null;
+    setMoving(null);
   };
 
   const decoderOf = (id: string | undefined) => capture.decoders.find((d) => d.id === id);
   return (
     <div className="wave">
       {minimap && <Minimap capture={capture} view={asked} onView={onView} changes={changes} theme={theme} />}
-      <canvas ref={scale} className="wave__scale" style={{ width, height: SCALE }} aria-hidden="true" onClick={onScaleClick} />
+      <canvas ref={scale} className="wave__scale" style={{ width, height: SCALE }} aria-hidden="true" onPointerDown={onScaleDown} onPointerMove={onScaleMove} onPointerUp={onScaleUp} onPointerCancel={onScaleCancel} />
       <div ref={scroller} className="wave__rows">
         <div className="wave__sheet" style={{ height }}>
           <canvas

@@ -169,6 +169,17 @@ test('a marker is set at cursor A, named and removed', async () => {
   await page.mouse.click(scale.x + scale.width * 0.25 + 4, scale.y + scale.height - 8);
   await expect(insp.getByRole('textbox', { name: 'Note' })).toHaveValue('the bus goes quiet here');
 
+  // dragging the flag moves the marker, as one change that undo takes back
+  const flagX = scale.x + scale.width * 0.25 + 4;
+  const flagY = scale.y + scale.height - 8;
+  await page.mouse.move(flagX, flagY);
+  await page.mouse.down();
+  await page.mouse.move(flagX + scale.width * 0.5, flagY, { steps: 6 });
+  await page.mouse.up();
+  await expect(insp.getByText(/^At 750 ms \(sample [\d,]+\)\. Set by you\.$/)).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(insp.getByText(/^At 250 ms \(sample [\d,]+\)\. Set by you\.$/)).toBeVisible();
+
   await insp.getByRole('button', { name: 'Remove this marker' }).click();
   await expect(page.locator('#wave-description')).toContainText('0 markers in view');
   await expect(insp).toHaveCount(0);

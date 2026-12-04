@@ -56,6 +56,7 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   and moves the view by dragging, a click or the keys. It can be switched off in the settings.
 - Window: a channel can have any colour, chosen in a colour picker or written as hex, besides
   the ready-made ones.
+- Window: a marker is moved by dragging its flag on the time scale.
 - Window: in Buffer mode the analyser panel shows the longest capture for the channels chosen,
   because they share the analyser's memory, and says so when a length does not fit.
 
