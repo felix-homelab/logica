@@ -1004,3 +1004,44 @@ fn spi_data_has_a_row_per_line_zoomed_in_and_out() {
     assert!(frames.iter().all(|f| f["lane"] == 4 || f["lane"] == 6), "{frames:?}");
     assert!(frames.iter().any(|f| f["lane"] == 4) && frames.iter().any(|f| f["lane"] == 6));
 }
+
+#[test]
+fn detection_looks_at_the_named_channels_only() {
+    let mut e = Engine::new(EngineConfig::default());
+    // a PWM signal on 0, SPI on 2, 3, 5 and 6, UART on 4
+    let c = open(&mut e, "mystery_D.demo");
+    let found = |a: &serde_json::Value| -> Vec<(String, Vec<u64>)> {
+        a["buses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|b| b["chosen"].as_array().unwrap())
+            .map(|d| {
+                (
+                    d["protocolId"].as_str().unwrap().to_string(),
+                    d["channels"].as_array().unwrap().iter().map(|c| c.as_u64().unwrap()).collect(),
+                )
+            })
+            .collect()
+    };
+    let all = run(&mut e, &agent(), "analysis.detect", json!({ "capture": c }));
+    assert!(found(&all).iter().any(|(p, _)| p == "spi"), "{:?}", found(&all));
+    assert!(all["measurements"].as_array().unwrap().len() > 1);
+
+    // one channel: only it is measured, grouped and explained
+    let one = run(&mut e, &agent(), "analysis.detect", json!({ "capture": c, "channels": [4] }));
+    assert_eq!(found(&one), vec![("uart".to_string(), vec![4])]);
+    assert_eq!(one["measurements"].as_array().unwrap().len(), 1);
+    assert_eq!(one["buses"].as_array().unwrap().len(), 1);
+
+    // the SPI lines without the others
+    let spi = run(&mut e, &agent(), "analysis.detect", json!({ "capture": c, "channels": [2, 3, 5, 6] }));
+    assert_eq!(found(&spi), vec![("spi".to_string(), vec![2, 3, 5, 6])]);
+
+    // no channel, or one the capture does not have, is said
+    let (code, message) = fail(&mut e, &agent(), "analysis.detect", json!({ "capture": c, "channels": [] }));
+    assert_eq!(code, ErrorCode::InvalidInput);
+    assert!(message.contains("at least one channel"), "{message}");
+    let (code, _) = fail(&mut e, &agent(), "analysis.detect", json!({ "capture": c, "channels": [99] }));
+    assert_eq!(code, ErrorCode::NotFound);
+}

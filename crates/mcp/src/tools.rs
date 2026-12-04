@@ -81,7 +81,7 @@ pub const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "summarize",
         title: "Summarize a capture",
-        description: "What is on the wire: detected protocols with channels, settings, confidence and evidence; per-channel measurements; channels nothing explains. For the whole capture or a range of samples.",
+        description: "What is on the wire: detected protocols with channels, settings, confidence and evidence; per-channel measurements; channels nothing explains. For the whole capture or a range of samples, on every channel or only on the channels named.",
         read_only: true,
         kind: Kind::Command("analysis.detect"),
         hide: &[],

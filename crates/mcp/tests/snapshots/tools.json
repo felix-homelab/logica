@@ -1258,12 +1258,24 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "What is on the wire: detected protocols with channels, settings, confidence and evidence; per-channel measurements; channels nothing explains. For the whole capture or a range of samples.",
+    "description": "What is on the wire: detected protocols with channels, settings, confidence and evidence; per-channel measurements; channels nothing explains. For the whole capture or a range of samples, on every channel or only on the channels named.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "capture": {
           "type": "string"
+        },
+        "channels": {
+          "description": "Only these physical channels: detection groups and explains them as if the capture had\nno others, so a protocol is looked for on exactly the signals in question. Every channel\nwhen absent.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "from": {
           "description": "First sample; after the start-up artefact when absent.",

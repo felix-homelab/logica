@@ -33,19 +33,35 @@ fn slot_of(c: &Capture, channel: u32) -> Result<usize, CommandError> {
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RangeIn {
+pub struct DetectIn {
     pub capture: String,
     /// First sample; after the start-up artefact when absent.
     pub from: Option<Sample>,
     /// End sample (exclusive); the end of the detection window when absent.
     pub to: Option<Sample>,
+    /// Only these physical channels: detection groups and explains them as if the capture had
+    /// no others, so a protocol is looked for on exactly the signals in question. Every channel
+    /// when absent.
+    pub channels: Option<Vec<u32>>,
 }
 
-pub(crate) fn detect(e: &mut Engine, _: &Ctx, i: RangeIn) -> Result<Done, CommandError> {
+pub(crate) fn detect(e: &mut Engine, _: &Ctx, i: DetectIn) -> Result<Done, CommandError> {
     let c = e.capture(&i.capture)?;
     let from = i.from.unwrap_or_else(|| analysis_start(&c.meta));
-    let w =
+    let mut w =
         Window::from_store_range(&c.store, &c.meta, from, i.to.unwrap_or(Sample::MAX)).map_err(store_err)?;
+    if let Some(only) = &i.channels {
+        if only.is_empty() {
+            return Err(err(
+                ErrorCode::InvalidInput,
+                "Name at least one channel to look at, or leave channels out to look at all of them.",
+            ));
+        }
+        for ch in only {
+            slot_of(c, *ch)?;
+        }
+        w.channels.retain(|ch| only.contains(&ch.index));
+    }
     let a = analyse_window(&w, c.meta.sample_rate_hz, &e.registry);
     Ok(Done::query(out(&a)))
 }

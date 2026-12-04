@@ -76,7 +76,7 @@ calls are exact.
 | `session` | read | Open captures and their state (samples so far, data-loss notes), decoders with problem counts, markers, the person's view, lease holders, recent activity |
 | `open_file` | read | Import a file from a path on the machine running the engine ([formats](../formats/README.md)) |
 | `save_capture` | read | Save as `.lacap` |
-| `summarize` | read | Per-channel measurements, bus groups, detected protocols with confidence and evidence, virtual analog channels with their range and suggested ones, problems; for the whole capture or a time range; bounded length |
+| `summarize` | read | Per-channel measurements, bus groups, detected protocols with confidence and evidence, virtual analog channels with their range and suggested ones, problems; for the whole capture or a time range, on every channel or only on the `channels` named (looked at as if the capture had no others); bounded length |
 | `measure` | read | `stats` (frequency, period, duty, pulse widths, edge counts for a channel and range), `edges` (edges of chosen channels in a range, capped and paged), `between` (time between two edges), `analog` (minimum, maximum, time-weighted mean and RMS, peak to peak and value count of a virtual analog channel in a range) |
 | `decoder` | read | `add` (protocol, roles, settings; or from a detection), `update` (returns how the problem counts changed), `remove` |
 | `get_decoded` | read | Packets or frames filtered by time range, kind, problem and text; paged. `explain: true` groups problems and explains likely causes |

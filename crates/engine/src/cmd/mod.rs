@@ -99,7 +99,7 @@ commands! {
     "channel.group": ChannelGroupIn => Nothing = edit::channel_group;
     "channel.hide": ChannelHideIn => Nothing = edit::channel_hide;
     "view.set": ViewSetIn => ViewOut = edit::view_set;
-    "analysis.detect": RangeIn => logica_protocols::analyse::CaptureAnalysis = analysis::detect;
+    "analysis.detect": DetectIn => logica_protocols::analyse::CaptureAnalysis = analysis::detect;
     "analysis.bytes": BytesIn => logica_protocols::bytes::ByteAnalysis = analysis::bytes;
     "measure.stats": MeasureStatsIn => MeasureStatsOut = analysis::stats;
     "measure.edges": MeasureEdgesIn => MeasureEdgesOut = analysis::edges;

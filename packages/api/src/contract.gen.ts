@@ -177,7 +177,7 @@ inputs: {
 "analog.update": AnalogUpdateIn
 "analog.values": AnalogValuesIn
 "analysis.bytes": BytesIn
-"analysis.detect": RangeIn
+"analysis.detect": DetectIn
 "capture.close": CaptureRef
 "capture.rename": CaptureRenameIn
 "capture.start": CaptureStartIn
@@ -412,8 +412,14 @@ bytes?: (number[] | null)
  */
 hex?: (string | null)
 }
-export interface RangeIn {
+export interface DetectIn {
 capture: string
+/**
+ * Only these physical channels: detection groups and explains them as if the capture had
+ * no others, so a protocol is looked for on exactly the signals in question. Every channel
+ * when absent.
+ */
+channels?: (number[] | null)
 /**
  * First sample; after the start-up artefact when absent.
  */

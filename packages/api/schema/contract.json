@@ -2479,6 +2479,48 @@
       ],
       "type": "object"
     },
+    "DetectIn": {
+      "additionalProperties": false,
+      "properties": {
+        "capture": {
+          "type": "string"
+        },
+        "channels": {
+          "description": "Only these physical channels: detection groups and explains them as if the capture had\nno others, so a protocol is looked for on exactly the signals in question. Every channel\nwhen absent.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "First sample; after the start-up artefact when absent.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "to": {
+          "description": "End sample (exclusive); the end of the detection window when absent.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "capture"
+      ],
+      "type": "object"
+    },
     "Detection": {
       "properties": {
         "channels": {
@@ -4797,36 +4839,6 @@
         }
       ]
     },
-    "RangeIn": {
-      "additionalProperties": false,
-      "properties": {
-        "capture": {
-          "type": "string"
-        },
-        "from": {
-          "description": "First sample; after the start-up artefact when absent.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "to": {
-          "description": "End sample (exclusive); the end of the detection window when absent.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "capture"
-      ],
-      "type": "object"
-    },
     "RateLimit": {
       "description": "The fastest rate with up to `max_channels` channels enabled, and the most samples where the\nchannels share a memory.",
       "properties": {
@@ -6177,7 +6189,7 @@
     },
     "analysis.detect": {
       "input": {
-        "$ref": "#/$defs/RangeIn"
+        "$ref": "#/$defs/DetectIn"
       },
       "lease": false,
       "longRunning": false,
