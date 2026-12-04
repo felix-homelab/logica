@@ -89,6 +89,7 @@ function Main() {
       'view.channels': () => active && inspect({ kind: 'channels' }),
       'view.markers': () => active && inspect({ kind: 'markers' }),
       'decoder.add': () => active && inspect({ kind: 'add-decoder' }),
+      'view.protocols': () => active && inspect({ kind: 'protocols' }),
       'analog.add': () => active && inspect({ kind: 'add-analog' }),
       'protocols.find': () => active && void findProtocols(active),
       'marker.add': () => {

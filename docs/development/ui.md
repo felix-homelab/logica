@@ -153,6 +153,15 @@ command exists for agents and the command line too (ADR 0001).
   top of the window once it runs longer than 0.4 s, with the time it has run from 3 s on; a
   capture's tab says "Reading the waveform…" until its first data is drawn. A notice that
   something went wrong stays until it is dismissed.
+- Protocols and decoders, in the inspector (the toolbar's icon, or "Find protocols"): the list
+  of decoders, each opened or removed from it, and looking for protocols on all channels or on
+  chosen ones (looked at as if the capture had no others), in the whole capture or only in the
+  selection. A find says how sure it is in a word and a number, which channel has which role,
+  its settings, and what speaks for and against it; it becomes a decoder only when added, one
+  by one or all at once. The candidates that lost and the protocols ruled out, with the
+  reason, can be opened to compare. "Find protocols" looks at every channel, adds a decoder
+  for each find and opens this panel; a channel's settings have "Look for a protocol on this
+  channel".
 - Resizable panels: the side panel, the inspector and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the

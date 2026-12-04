@@ -3,7 +3,8 @@
 import { useCallback } from 'react';
 import { IconButton, Button } from '@logica/ui';
 import { hz, tick, time } from '../format.ts';
-import { inspect, notify, run, setView, useStore, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
+import { inspect, notify, setView, useStore, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
+import { EVERYWHERE, lookFor } from './detect.ts';
 import { zoomAt } from '../viewmath.ts';
 import { Boundary } from '../Boundary.tsx';
 import { Waveform } from './Waveform.tsx';
@@ -11,23 +12,18 @@ import { LiveWaveform } from './Live.tsx';
 import { Decoded } from './Decoded.tsx';
 import { Inspector } from './Inspector.tsx';
 
-/** Looks for protocols in the signals and adds a decoder for each one found. */
+/**
+ * Looks for protocols on every channel and adds a decoder for each one found; the Protocols
+ * panel opens with what was found and why, unless another panel is in use.
+ */
 export async function findProtocols(capture: CaptureInfo): Promise<void> {
-  const found = await run('analysis.detect', { capture: capture.id });
-  if (!found) return;
-  const have = new Set(capture.decoders.map((d) => `${d.config.protocol}:${JSON.stringify(Object.entries(d.config.roles).sort())}`));
-  const fresh = found.buses.flatMap((b) => b.chosen).filter((d) => !have.has(`${d.protocolId}:${JSON.stringify(Object.entries(d.roles).sort())}`));
-  if (!fresh.length) {
-    const tried = found.buses.flatMap((b) => b.rejections).length;
-    notify(
-      'neutral',
-      capture.decoders.length && found.buses.some((b) => b.chosen.length)
-        ? 'Nothing new: every protocol found in these signals already has a decoder.'
-        : `No protocol was recognised in these signals${tried ? `: ${found.buses.flatMap((b) => b.rejections)[0]!.because}` : '.'}`,
-    );
-    return;
-  }
-  for (const d of fresh) await run('decoder.add', { capture: capture.id, protocol: d.protocolId, roles: d.roles, settings: d.settings });
+  // the panel shows what was found and why; another panel the person has open (a search) is
+  // not taken away for it, and a notice says where the reasons are
+  const open = useStore.getState().inspected;
+  const elsewhere = open !== null && open.capture === capture.id && open.what.kind !== 'protocols';
+  if (!elsewhere) inspect({ kind: 'protocols' });
+  const added = await lookFor(capture, EVERYWHERE, true);
+  if (elsewhere && added) notify('neutral', `${added} decoder${added === 1 ? '' : 's'} added. "Protocols and decoders" in the toolbar says what was found and why.`);
 }
 
 function Readout({ capture, view }: { capture: CaptureInfo; view: ViewState }) {
@@ -77,13 +73,14 @@ export function Workbench({ capture }: { capture: CaptureInfo }) {
         <IconButton label="Zoom out" icon="zoomOut" shortcut={['−']} onPress={() => zoom(2)} />
         <IconButton label="Show the whole capture" icon="fit" onPress={() => onView({ ...view, from: 0, to: capture.sampleCount })} />
         <span className="bench__sep" />
-        <Button size="sm" variant="quiet" icon="decoders" onPress={() => void findProtocols(capture)}>
+        <Button size="sm" variant="quiet" icon="search" onPress={() => void findProtocols(capture)}>
           Find protocols
         </Button>
         <Button size="sm" variant="quiet" icon="plus" onPress={() => toggle({ kind: 'add-decoder' })}>
           Add decoder
         </Button>
         <span className="bench__sep" />
+        <IconButton label="Protocols and decoders" icon="decoders" isSelected={inspected?.kind === 'protocols'} onPress={() => toggle({ kind: 'protocols' })} />
         <IconButton label="Channels" icon="channels" isSelected={inspected?.kind === 'channels'} onPress={() => toggle({ kind: 'channels' })} />
         <IconButton label="Markers" icon="marker" isSelected={inspected?.kind === 'markers'} onPress={() => toggle({ kind: 'markers' })} />
         <IconButton label="Search" icon="search" shortcut={['Ctrl', 'F']} isSelected={inspected?.kind === 'search'} onPress={() => toggle({ kind: 'search' })} />

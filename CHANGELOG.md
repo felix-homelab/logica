@@ -57,6 +57,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 - Window: a channel can have any colour, chosen in a colour picker or written as hex, besides
   the ready-made ones.
 - Window: a marker is moved by dragging its flag on the time scale.
+- Window: a Protocols and decoders panel lists the decoders and looks for protocols on all
+  channels or on chosen ones; each find says how sure it is and why before it is added.
 - MCP and command API: `summarize` (`analysis.detect`) takes `channels` to look only at the
   channels named.
 - Window: opening a large file and other long work is shown in a card with the time it has

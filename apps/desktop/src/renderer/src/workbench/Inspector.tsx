@@ -12,6 +12,9 @@ import { inspect, jumpTo, notify, run, type CaptureInfo, type Inspected, type Vi
 import { addMarker } from './markers.ts';
 import { parseHex } from '../colourhex.ts';
 import { regroup } from '../lanes.ts';
+import { Protocols } from './Protocols.tsx';
+import { lookFor } from './detect.ts';
+import { useProtocols, type Protocol } from './useProtocols.ts';
 import { Search } from './Search.tsx';
 import { Splitter, useSize } from '../Splitter.tsx';
 import { SettingField } from './SettingField.tsx';
@@ -20,8 +23,6 @@ import { Measure } from './Measure.tsx';
 import type { DataFormat } from '../lanes.ts';
 import { PALETTE } from '../blocks.ts';
 
-type Protocols = Output<'protocol.list'>['protocols'];
-type Protocol = Protocols[number];
 type Decoder = CaptureInfo['decoders'][number];
 type Setting = string | number | boolean;
 
@@ -35,21 +36,6 @@ const FORMATS: { value: DataFormat; label: string }[] = [
 ];
 /** "No channel" in a role's list; channel numbers are never negative. */
 const NONE = -1;
-
-/** The protocols the engine knows, read once. */
-let known: Promise<Protocols> | null = null;
-function useProtocols(): Protocols {
-  const [protocols, setProtocols] = useState<Protocols>([]);
-  useEffect(() => {
-    let alive = true;
-    known ??= client.run('protocol.list', {}).then((p) => p.protocols);
-    known.then((p) => alive && setProtocols(p)).catch(() => (known = null));
-    return () => {
-      alive = false;
-    };
-  }, []);
-  return protocols;
-}
 
 const channelName = (c: CaptureInfo['channels'][number]): string => (c.name && c.name !== `CH${c.index}` ? `CH${c.index} ${c.name}` : `CH${c.index}`);
 
@@ -308,6 +294,15 @@ function ChannelView({ capture, channel: c }: { capture: CaptureInfo; channel: C
           .
         </p>
       )}
+      <Button
+        icon="search"
+        onPress={() => {
+          inspect({ kind: 'protocols' });
+          void lookFor(capture, { channels: [c.index], range: null }, false);
+        }}
+      >
+        Look for a protocol on this channel
+      </Button>
       <Button variant="quiet" onPress={() => inspect({ kind: 'channels' })}>
         All channels
       </Button>
@@ -469,6 +464,8 @@ function content(capture: CaptureInfo, what: Inspected, view: ViewState): { titl
       return { title: 'Markers', body: <MarkersView capture={capture} view={view} /> };
     case 'add-decoder':
       return { title: 'Add a decoder', body: <AddDecoder capture={capture} /> };
+    case 'protocols':
+      return { title: 'Protocols and decoders', body: <Protocols key={capture.id} capture={capture} view={view} /> };
     case 'channels':
       return { title: 'Channels', body: <ChannelsView capture={capture} /> };
     case 'decoder': {

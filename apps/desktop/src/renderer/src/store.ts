@@ -41,6 +41,7 @@ export type SidePanel = 'device' | 'activity';
 export type Inspected =
   | { kind: 'decoder'; id: string }
   | { kind: 'add-decoder' }
+  | { kind: 'protocols' }
   | { kind: 'channel'; index: number }
   | { kind: 'channels' }
   | { kind: 'marker'; id: string }
@@ -69,6 +70,8 @@ interface State {
   bottomOpen: boolean;
   /** The sizes the person dragged the panels to. */
   sizes: Sizes;
+  /** What the last look for protocols found, where, and in which capture. */
+  found: { capture: string; channels: number[] | null; range: [number, number] | null; analysis: Output<'analysis.detect'> } | null;
   /** What is selected in which capture; the inspector shows it. */
   inspected: { capture: string; what: Inspected } | null;
 }
@@ -99,6 +102,7 @@ export const useStore = create<State>(() => ({
   bottomOpen: false,
   sizes: restore(readStored(SIZES_KEY)),
   inspected: null,
+  found: null,
 }));
 
 const set = useStore.setState;
@@ -141,6 +145,9 @@ export function setSize(panel: Panel, size: number): void {
     // a full or closed store only means the size is not remembered
   }
 }
+
+/** Keeps what a look for protocols found, for the Protocols panel. */
+export const setFound = (found: State['found']): void => set({ found });
 
 /** Selects something of the capture in front for the inspector; null closes it. */
 export function inspect(what: Inspected | null): void {

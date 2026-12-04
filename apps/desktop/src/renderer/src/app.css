@@ -140,6 +140,24 @@ button { font: inherit; color: inherit; }
 .facts__group { display: contents; }
 .facts__group dd { display: flex; flex-direction: column; gap: 2px; }
 .facts dd { margin: 0; color: var(--text); font-family: var(--font-mono); }
+/* what detection found: a card per find, with how sure it is and why */
+.finds { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.find { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-2); background: var(--bg-0); font-size: var(--size-1); }
+.find[data-best] { border-left: 3px solid var(--accent); }
+.find__head { display: flex; align-items: baseline; gap: var(--space-2); }
+.find__head b { flex: 1; font-size: var(--size-2, 14px); }
+.find__sure { color: var(--text-2); font-size: var(--size-0); white-space: nowrap; }
+.find__wires { margin: 0; font: var(--size-1) var(--font-mono); }
+.find__evidence { margin: 0; padding: 0; list-style: none; color: var(--text-2); line-height: 1.45; user-select: text; }
+.find__evidence b { color: var(--text); font-weight: 600; }
+.find__evidence li[data-against] b { color: var(--bad); }
+.find .lg-button { align-self: flex-start; margin-top: var(--space-1); }
+.find__more { font-size: var(--size-1); color: var(--text-2); }
+.find, .find__more, .finds { min-width: 0; overflow-wrap: anywhere; }
+.find .lg-button { max-width: 100%; white-space: normal; height: auto; min-height: 26px; text-align: left; }
+.find__more > summary { cursor: pointer; padding: 2px 0; }
+.find__more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.find__more[open] > summary { margin-bottom: var(--space-2); color: var(--text); }
 .todo { margin: 0; padding-left: 18px; color: var(--text-2); font-size: var(--size-1); line-height: 1.45; }
 .insp code { font: var(--size-0) var(--font-mono); word-break: break-all; }
 .rows__time { margin-left: auto; color: var(--text-2); font: var(--size-0) var(--font-mono); }
@@ -176,7 +194,8 @@ button.wave__tag { cursor: pointer; pointer-events: auto; }
 .wave__tag { position: absolute; z-index: 1; display: flex; align-items: center; gap: 5px; padding: 0 7px 0 5px; border: 1px solid color-mix(in srgb, var(--c) 70%, transparent); border-radius: 9px; background: var(--bg-0); color: var(--text);
   font: 600 var(--size-0)/16px var(--font-ui); white-space: nowrap; pointer-events: none; }
 .wave__tag::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
-.wave__empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-3); }
+/* a note over the rows; it takes no clicks, so a cursor can be set while the data is still read */
+.wave__empty { pointer-events: none; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-3); }
 .wave__failed { position: absolute; left: 50%; top: 48px; transform: translateX(-50%); display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3);
   border: 1px solid var(--bad); border-radius: var(--radius-2); background: var(--bg-3); box-shadow: var(--shadow); font-size: var(--size-1); z-index: 3; }
 
