@@ -371,83 +371,121 @@ export function Waveform({
 
     const drawBand = (l: Line) => {
       const colour = colourOf(l);
-      g.globalAlpha = 0.05;
+      g.globalAlpha = 0.04;
       g.fillStyle = colour;
       g.fillRect(0, l.y, width, l.h);
       g.globalAlpha = 1;
       const d = l.decoder ? decs.get(l.decoder) : undefined;
       if (!d) return;
       const onLane = (lane: number) => l.lane === null || l.lane === undefined || l.lane === lane;
-      const y0 = l.y + 3;
-      const h = l.h - 7;
-      const box = (x0: number, x1: number, stroke: string, fill: string | null, alpha: number) => {
+      const y0 = l.y + 4;
+      const h = l.h - 8;
+      const mid = y0 + h / 2 + 0.5;
+      // a chip: a rounded shape a pixel short of its end, so neighbours read as separate
+      const chip = (x0: number, x1: number, fill: string | null, alpha: number, stroke: string | null) => {
+        const left = Math.round(x0) + 0.5;
+        const w = Math.max(1, Math.round(x1 - x0) - 1);
+        g.beginPath();
+        g.roundRect(left, y0 + 0.5, w, h - 1, Math.min(4, w / 2));
         if (fill) {
           g.globalAlpha = alpha;
           g.fillStyle = fill;
-          g.fillRect(x0, y0, x1 - x0, h);
+          g.fill();
           g.globalAlpha = 1;
         }
-        g.strokeStyle = stroke;
-        g.lineWidth = 1;
-        g.globalAlpha = fill === k.bad ? 1 : 0.6;
-        g.strokeRect(Math.round(x0) + 0.5, y0 + 0.5, Math.max(1, Math.round(x1 - x0) - 1), h - 1);
+        if (stroke) {
+          // a channel's colour as an outline is softened, so the value inside stays the loudest
+          g.globalAlpha = stroke === colour ? 0.75 : 1;
+          g.strokeStyle = stroke;
+          g.lineWidth = 1;
+          g.stroke();
+          g.globalAlpha = 1;
+        }
+      };
+      // what the line holds, at its right end
+      const tag = () => {
+        g.font = `600 10px ${k.ui}`;
+        const w = g.measureText(l.label).width;
+        g.fillStyle = k.bg0;
+        g.globalAlpha = 0.9;
+        g.beginPath();
+        g.roundRect(width - w - 14, y0 + 2, w + 10, h - 4, 3);
+        g.fill();
         g.globalAlpha = 1;
+        g.fillStyle = k.text2;
+        g.fillText(l.label, width - w - 9, mid);
       };
       g.font = `11px ${k.mono}`;
-      const frames = (d.frames ?? []).filter((f) => onLane(f.lane));
-      // each frame says what it is when there is room; else a packet's data reads as one string
-      const all = runs(frames);
-      const unlabelled = new Set<(typeof frames)[number]>();
-      for (const f of frames) {
-        const x0 = Math.max(-2, x(f.start));
-        const x1 = Math.min(width + 2, Math.max(x0 + 1, x(f.end)));
-        if (x1 < 0 || x0 > width) continue;
-        const control = CONTROL.has(f.kind);
-        // a problem is never colour alone: an outline and a mark
-        if (f.problem) box(x0, x1, k.bad, k.bad, 0.2);
-        else box(x0, x1, control ? k.outline : colour, control ? null : colour, 0.18);
-        const label = f.problem ? `! ${f.label}` : f.label;
-        const w = g.measureText(label).width;
-        if (w + 6 <= x1 - x0) {
-          g.fillStyle = f.problem ? k.bad : k.text;
-          g.fillText(label, x0 + (x1 - x0 - w) / 2, y0 + h / 2 + 0.5);
-        } else {
-          unlabelled.add(f);
+
+      if (l.packets) {
+        // whole packets: an outlined chip as long as the packet, its text from the left and
+        // kept in view while the packet is
+        for (const p of d.packets ?? []) {
+          const x0 = Math.max(-6, x(p.start));
+          const x1 = Math.min(width + 6, Math.max(x0 + 2, x(p.end)));
+          if (x1 < 0 || x0 > width) continue;
+          chip(x0, x1, p.problem ? k.bad : colour, 0.08, p.problem ? k.bad : colour);
+          const left = Math.max(4, x0) + 6;
+          const shown = fit(g, p.problem ? `! ${p.text}` : p.text, x1 - left - 6);
+          if (!shown) continue;
+          g.fillStyle = p.problem ? k.bad : k.text;
+          g.fillText(shown, left, mid);
         }
+        for (const [from, to, problem] of d.packetSpans ?? []) {
+          const x0 = Math.max(0, x(from));
+          chip(x0, Math.max(x0 + 2, x(to)), problem ? k.bad : colour, problem ? 0.7 : 0.3, null);
+        }
+        tag();
+        return;
       }
+
+      const frames = (d.frames ?? []).filter((f) => onLane(f.lane));
       const format = capture.decoders.find((c) => c.id === l.decoder)?.config.dataFormat ?? 'ascii';
+      const fits = (f: (typeof frames)[number]) => g.measureText(f.problem ? `! ${f.label}` : f.label).width + 8 <= x(f.end) - x(f.start);
+      // data too narrow to say what each frame is reads as one string per packet, in one chip
+      const joined = new Set<(typeof frames)[number]>();
+      const all = runs(frames);
       all.forEach((run, i) => {
-        if (!run.every((f) => unlabelled.has(f))) return;
-        const left = Math.max(0, x(run[0]!.start)) + 4;
+        if (run.length < 2 || run.some(fits)) return;
+        for (const f of run) joined.add(f);
+        const x0 = Math.max(-6, x(run[0]!.start));
+        const x1 = Math.min(width + 6, Math.max(x0 + 2, x(run.at(-1)!.end)));
+        if (x1 < 0 || x0 > width) return;
+        const problem = run.some((f) => f.problem);
+        chip(x0, x1, problem ? k.bad : colour, 0.2, problem ? k.bad : colour);
+        // the string may run on past a short packet, as far as the next one
+        const left = Math.max(0, x0) + 5;
         const next = all[i + 1];
-        const room = Math.min(width, next && next[0]!.lane === run[0]!.lane ? x(next[0]!.start) : x(run.at(-1)!.end) + 200);
-        if (x(run.at(-1)!.end) < 0 || left > width) return;
+        const room = Math.min(width, next && next[0]!.lane === run[0]!.lane ? x(next[0]!.start) : x1 + 200);
         const shown = fit(g, joinRun(run.map((f) => f.text!), format), room - left - 6);
         if (!shown) return;
-        g.fillStyle = k.bg0;
-        g.globalAlpha = 0.85;
-        g.fillRect(left - 2, y0 + 1, g.measureText(shown).width + 4, h - 2);
-        g.globalAlpha = 1;
         g.fillStyle = k.text;
-        g.fillText(shown, left, y0 + h / 2 + 0.5);
+        g.fillText(shown, left, mid);
       });
+      for (const f of frames) {
+        if (joined.has(f)) continue;
+        const x0 = Math.max(-6, x(f.start));
+        const x1 = Math.min(width + 6, Math.max(x0 + 1, x(f.end)));
+        if (x1 < 0 || x0 > width) continue;
+        const control = CONTROL.has(f.kind);
+        // a problem is never colour alone: an outline and a mark; control frames (start, stop,
+        // acknowledge) are outlines, so the data stands out
+        if (f.problem) chip(x0, x1, k.bad, 0.2, k.bad);
+        else if (control) chip(x0, x1, null, 0, k.outline);
+        else chip(x0, x1, colour, 0.22, colour);
+        const label = f.problem ? `! ${f.label}` : f.label;
+        const w = g.measureText(label).width;
+        if (w + 8 > x1 - x0) continue;
+        g.fillStyle = f.problem ? k.bad : control ? k.text2 : k.text;
+        g.fillText(label, x0 + (x1 - x0 - w) / 2, mid);
+      }
       // closer together than a pixel: where there are frames, and where there are problems
       for (const [from, to, problem, lane] of d.spans ?? []) {
         if (!onLane(lane)) continue;
         const x0 = Math.max(0, x(from));
-        const x1 = Math.max(x0 + 1, x(to));
-        g.globalAlpha = problem ? 0.8 : 0.4;
-        g.fillStyle = problem ? k.bad : colour;
-        g.fillRect(x0, y0, x1 - x0, h);
-        g.globalAlpha = 1;
+        chip(x0, Math.max(x0 + 2, x(to)), problem ? k.bad : colour, problem ? 0.8 : 0.4, null);
       }
-      // what the band holds, at its right end
-      g.font = `600 11px ${k.ui}`;
-      const w = g.measureText(l.label).width;
-      g.fillStyle = k.bg0;
-      g.fillRect(width - w - 12, l.y + 6, w + 6, 16);
-      g.fillStyle = k.text2;
-      g.fillText(l.label, width - w - 9, l.y + l.h / 2);
+      tag();
     };
 
     const drawAnalog = (l: Line) => {
@@ -599,7 +637,7 @@ export function Waveform({
   useEffect(() => {
     const t = window.setTimeout(() => {
       const names = blocks.flatMap((b) => b.lines.filter((l) => l.kind === 'channel').map((l) => l.label));
-      const decoders = capture.decoders.map((d) => `${d.config.name} (${d.frames} frames)`);
+      const decoders = capture.decoders.map((d) => `${d.config.name} (${d.frames} frames${d.config.packetLine ? ', with a packet line' : ''})`);
       const marks = capture.markers.filter((m) => m.at >= view.from && m.at < view.to).length;
       const analog = capture.analog.map((a) => {
         const unit = a.config.unit ?? '';

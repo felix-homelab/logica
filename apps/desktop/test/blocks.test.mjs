@@ -144,3 +144,19 @@ test('a channel a decoder reads stays with the decoder, whatever group it was gi
   assert.deepEqual(shape(blocks).slice(0, 2), ['group I2C: channel CH0: SCL | channel CH1: SDA | band SDA', 'group Mine: channel CH2']);
   assert.equal(blocks[1].note, '1 channel');
 });
+
+test('a decoder with a packet line gets it once, under the last of its data lines', () => {
+  const spi = { id: 'spi-1', config: { name: 'SPI', roles: { clk: 3, miso: 4, cs: 5, mosi: 6 }, packetLine: true }, lanes: [4, 6], channels: [3, 5, 6, 4] };
+  const blocks = layoutBlocks([3, 4, 5, 6].map((i) => ch(i)), [spi]);
+  assert.deepEqual(shape(blocks), ['group SPI: channel CH3: CLK | channel CH5: CS | channel CH6: MOSI | band MOSI | channel CH4: MISO | band MISO | band Packets']);
+  const line = blocks[0].lines.at(-1);
+  assert.equal(line.packets, true);
+  assert.equal(line.lane, null);
+  assert.equal(line.h, SIZES.band);
+  // with its data channel hidden the one line at the end of the group is followed by it
+  const hidden = layoutBlocks([ch(0), ch(1, { hidden: true })], [{ ...i2c, config: { ...i2c.config, packetLine: true } }]);
+  assert.deepEqual(shape(hidden), ['group I2C: channel CH0: SCL | band I2C | band I2C packets']);
+  // a second decoder on the same wires names its packet line
+  const flash = { id: 'f', config: { name: 'Flash', roles: { sda: 1 }, packetLine: true }, lanes: [1], channels: [1] };
+  assert.deepEqual(shape(layoutBlocks(channels.slice(0, 2), [i2c, flash])), ['group I2C + Flash: channel CH0: SCL | channel CH1: SDA | band SDA | band Flash | band Flash packets']);
+});

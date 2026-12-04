@@ -66,6 +66,8 @@ export interface Line {
   decoder?: string;
   /** Bands: the channel whose frames it shows; null for all of the decoder's. */
   lane?: number | null;
+  /** Bands: the decoder's packet line, whole packets instead of single frames. */
+  packets?: boolean;
   analog?: string;
 }
 
@@ -136,6 +138,9 @@ export function layoutBlocks<C extends LaneChannel, D extends LaneDecoder>(chann
     else atEnd.set(groupOf(d), [...(atEnd.get(groupOf(d)) ?? []), d]);
   }
 
+  // how many data lines each decoder still gets
+  const bandsLeft = new Map<D, number>(decoders.map((d) => [d, Math.max(1, d.lanes.filter((l) => shown.has(l)).length)]));
+
   const blocks: Block[] = [];
   let y = sizes.gap;
   let lines: Line[] = [];
@@ -149,6 +154,12 @@ export function layoutBlocks<C extends LaneChannel, D extends LaneDecoder>(chann
     // under its own group's channel the role says enough; elsewhere the decoder's name
     const label = d === owner && role ? role : d.config.name;
     line({ kind: 'band', key: `d${d.id}:${lane ?? '*'}`, label, colourIndex, colour, decoder: d.id, lane }, sizes.band);
+    // the packet line, when the decoder has one, comes once: under the last of its data lines
+    const left = (bandsLeft.get(d) ?? 1) - 1;
+    bandsLeft.set(d, left);
+    if (d.config.packetLine && left === 0) {
+      line({ kind: 'band', key: `p${d.id}`, label: d === owner ? 'Packets' : `${d.config.name} packets`, colourIndex, colour, decoder: d.id, lane: null, packets: true }, sizes.band);
+    }
   };
   const channel = (c: C, owner: D | null) => {
     const colourIndex = c.index % PALETTE;

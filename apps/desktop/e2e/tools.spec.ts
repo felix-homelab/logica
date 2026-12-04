@@ -53,6 +53,13 @@ test('search finds edges, refuses a time without a unit, and walks through decod
   // decoded content: the frames that were not acknowledged
   await findAndAdd(page);
   await expect(page.locator('.wave__group')).toContainText('80 frames');
+  // the decoder gets its packet line: whole transactions under the bytes
+  await page.getByRole('button', { name: 'I2C: channels and settings' }).click();
+  const packets = insp.getByRole('switch', { name: 'Show a packet line' });
+  await expect(packets).not.toBeChecked();
+  await insp.getByText('Show a packet line').click();
+  await expect(packets).toBeChecked();
+  await expect(page.locator('#wave-description')).toContainText('I2C (80 frames, with a packet line)');
   await page.keyboard.press('Control+f');
   await choose(page, field('Find'), 'Decoded content');
   await expect(field('In')).toContainText('I2C');

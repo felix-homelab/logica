@@ -16,7 +16,7 @@ export interface LaneChannel {
 
 export interface LaneDecoder {
   id: string;
-  config: { name: string; roles: Record<string, number | null | undefined>; dataFormat?: DataFormat | undefined };
+  config: { name: string; roles: Record<string, number | null | undefined>; dataFormat?: DataFormat | undefined; packetLine?: boolean | undefined };
   /** Channels its data frames are drawn under. */
   lanes: number[];
   /** Its channels in the protocol's role order (SPI: CLK, CS, MOSI, MISO). */

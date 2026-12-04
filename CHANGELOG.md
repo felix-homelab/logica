@@ -60,6 +60,10 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 - Window: one "Decoders" button opens a panel that lists the decoders, finds protocols on all
   channels or on chosen ones, and adds a decoder by hand. A look only lists what it found,
   each with its channels and how sure it is; a find is decoded when you add it.
+- Window: decoded data under a signal is drawn as rounded chips, and a decoder can show a
+  second line with each whole packet as one text ("Show a packet line" in its settings).
+- MCP and command API: `decode` (`decoder.add`, `decoder.update`) takes `packetLine`, and
+  `waveform.get` returns the packets for it.
 - MCP and command API: `summarize` (`analysis.detect`) takes `channels` to look only at the
   channels named.
 - Window: opening a large file and other long work is shown in a card with the time it has

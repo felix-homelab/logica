@@ -92,6 +92,12 @@ command exists for agents and the command line too (ADR 0001).
 - "Decoders" in the toolbar is the one way to decoders: detection lists every protocol it finds
   with its channels and how sure it is, and says why when it finds none. A find becomes a
   decoder when the person adds it.
+- Decoded data in the waveform: a line under the channel the data is on, each frame a rounded
+  chip in the channel's colour, filled and outlined, with its value; control frames (start, stop, acknowledge) are
+  outlines, a problem is red with an outline and a "!". Data too narrow to label reads as one
+  string per packet in one chip. A decoder's "Show a packet line" adds a second line under
+  its data: each whole packet (a UART line, an I²C transaction) as one outlined chip with its
+  data as text, in the decoder's data format.
 - The decoded table of a decoder, where a row's time brings its frame into view. It reads 200
   frames at a time and the next ones as its end is scrolled to (or with "Show more"), and is
   narrowed to frames containing a text or to those with a problem.

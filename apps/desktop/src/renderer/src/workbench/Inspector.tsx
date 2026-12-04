@@ -102,6 +102,12 @@ function DecoderView({ capture, decoder: d }: { capture: CaptureInfo; decoder: D
           onCommit={(name) => name && void run('decoder.update', { ...ref, name })}
         />
         <Select label="Show data as" value={d.config.dataFormat ?? 'ascii'} options={FORMATS} onChange={(dataFormat) => void run('decoder.update', { ...ref, dataFormat })} />
+        <Switch
+          label="Show a packet line"
+          note="A second line under the data with each whole packet as one text: a UART line, an I²C transaction."
+          value={d.config.packetLine ?? false}
+          onChange={(packetLine) => void run('decoder.update', { ...ref, packetLine })}
+        />
       </section>
       {protocol && (
         <section className="form" aria-labelledby="insp-channels">
