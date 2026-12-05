@@ -49,48 +49,37 @@ impl<'a> Session<'a> {
         self.keys.key()
     }
 
+    fn next_done(&mut self) -> Result<TransferDone, DeviceError> {
+        self.transport
+            .reap(REPLY)?
+            .ok_or_else(|| DeviceError::new("The device did not answer the session command."))
+    }
+
     fn exchange(&mut self, mut buf: Vec<u8>, frame: bool, _read_len: usize) -> Result<Vec<u8>, DeviceError> {
         std::thread::sleep(PACE);
         protocol::encode_command(&mut buf, self.keys.key(), frame);
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, buf)?;
-        self.await_out(out)?;
-        let inp = self
+        let next = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
+        let old = self
             .standing
-            .take()
+            .replace(next)
             .ok_or_else(|| DeviceError::new("No read is standing on the response endpoint."))?;
-        let data = self.await_in(inp)?;
-        self.standing = Some(self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?);
-        Ok(data)
-    }
-
-    fn await_out(&mut self, out: u64) -> Result<(), DeviceError> {
-        loop {
-            let done = self
-                .transport
-                .reap(REPLY)?
-                .ok_or_else(|| DeviceError::new("The device did not accept the session command."))?;
+        // One reap loop classifies the completions: the write's own, and the reply delivered to
+        // the read that was standing when the command was written.
+        let mut out_done = false;
+        let mut reply = None;
+        while !(out_done && reply.is_some()) {
+            let done = self.next_done()?;
             if done.id == out {
-                return Ok(());
+                out_done = true;
+            } else if done.id == old {
+                reply = Some(done.data);
+            } else {
+                self.spare.push(done);
             }
-            self.spare.push(done);
         }
-    }
-
-    fn await_in(&mut self, inp: u64) -> Result<Vec<u8>, DeviceError> {
-        if let Some(pos) = self.spare.iter().position(|t| t.id == inp) {
-            return Ok(self.spare.remove(pos).data);
-        }
-        loop {
-            let done = self
-                .transport
-                .reap(REPLY)?
-                .ok_or_else(|| DeviceError::new("The device did not answer the session command."))?;
-            if done.id == inp {
-                return Ok(done.data);
-            }
-            self.spare.push(done);
-        }
+        Ok(reply.unwrap_or_default())
     }
 
     /// Sends one handshake or configuration command and reads its reply.
@@ -98,20 +87,30 @@ impl<'a> Session<'a> {
         self.exchange(plaintext.to_vec(), false, read_len)
     }
 
-    /// Sends one bitstream frame (1023 bytes plus the sender prefix) and reads its one-byte ack.
+    /// Sends one bitstream frame and reads its one-byte ack.
     pub fn frame(&mut self, piece: (&[u8], &[u8])) -> Result<(), DeviceError> {
         std::thread::sleep(PACE);
         let mut frame = protocol::frame(piece, 0x7f);
         protocol::encode_command(&mut frame, self.keys.key(), true);
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, frame)?;
-        self.await_out(out)?;
-        let inp = self
+        let next = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
+        let old = self
             .standing
-            .take()
+            .replace(next)
             .ok_or_else(|| DeviceError::new("No read is standing on the response endpoint."))?;
-        self.await_in(inp)?;
-        self.standing = Some(self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?);
+        let mut out_done = false;
+        let mut got = false;
+        while !(out_done && got) {
+            let done = self.next_done()?;
+            if done.id == out {
+                out_done = true;
+            } else if done.id == old {
+                got = true;
+            } else {
+                self.spare.push(done);
+            }
+        }
         Ok(())
     }
 
