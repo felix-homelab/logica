@@ -87,8 +87,6 @@ impl<'a> Session<'a> {
             self.standing = Some(self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?);
             return Ok(Vec::new());
         }
-        // The application requests each read with a one-byte write on the request pipe.
-        let _request = self.transport.submit_bulk_out(ENDPOINT_OUT, vec![0x00])?;
         let next = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         let old = self
             .standing
@@ -159,7 +157,6 @@ impl<'a> Session<'a> {
         protocol::encode_command(&mut frame, self.keys.key(), true);
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, frame)?;
-        let _request = self.transport.submit_bulk_out(ENDPOINT_OUT, vec![0x00])?;
         let next = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         let old = self
             .standing
@@ -310,15 +307,12 @@ mod tests {
             let id = session.start([0x09, 0x1b]).unwrap();
             let _ = session.stream(id).unwrap();
         }
-        // The unkeyed token, the five encoded handshake commands, three frames and the start;
-        // each read is requested with a one-byte write.
-        let commands: Vec<_> = mock.writes.iter().filter(|w| w.len() != 1).collect();
-        assert_eq!(commands.len(), 1 + 5 + 3 + 1);
-        assert_eq!(commands[0], &[0xe2, 0x60, 0x78, 0x17, 0x9f]);
-        assert_eq!(commands[1], &[0x11, 0x4e, 0x77]);
+        // The unkeyed token, the five encoded handshake commands, three frames and the start.
+        assert_eq!(mock.writes.len(), 1 + 5 + 3 + 1);
+        assert_eq!(mock.writes[0], [0xe2, 0x60, 0x78, 0x17, 0x9f]);
+        assert_eq!(mock.writes[1], [0x11, 0x4e, 0x77]);
         // A frame's first byte carries the frame flag and the key bits 0xd7.
-        let frame = commands[6];
+        let frame = &mock.writes[6];
         assert_eq!(frame.len(), 1024);
-        assert_eq!(mock.writes.iter().filter(|w| w.as_slice() == [0x00]).count(), 5 + 3 + 1);
     }
 }
