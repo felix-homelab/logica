@@ -220,29 +220,35 @@ impl Device for LogicPro16Device {
             session.frame(piece)?;
         }
         sink.note(note("The handshake and the bitstream frames are sent."));
-        for (index, (command, read)) in
-            protocol::CONFIG_COMMANDS.iter().zip(protocol::CONFIG_READS).enumerate()
-        {
-            // The live polling pairs carry fresh session values; send random bytes of the same
-            // length instead of replaying the captured ones.
-            let mut fresh;
-            let command = if matches!(index, 46 | 47 | 49 | 50) {
-                fresh = command.to_vec();
+        let mut index = 0;
+        while index < protocol::CONFIG_COMMANDS.len() {
+            let read = protocol::CONFIG_READS[index];
+            if matches!(index, 46 | 49) && index + 1 < protocol::CONFIG_COMMANDS.len() {
+                // The app writes the pair back to back, then reads one reply.
                 let seed = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(index as u128, |d| d.as_nanos())
                     ^ u128::try_from(index).unwrap_or(0);
-                for (i, byte) in fresh.iter_mut().enumerate() {
-                    *byte = u8::try_from(seed.rotate_left(u32::try_from(i).unwrap_or(0) * 8 + 7) & 0xff)
-                        .unwrap_or(0);
+                let fresh = |length: usize, seed: u128| -> Vec<u8> {
+                    (0..length)
+                        .map(|i| {
+                            u8::try_from(seed.rotate_left(u32::try_from(i).unwrap_or(0) * 8 + 7) & 0xff)
+                                .unwrap_or(0)
+                        })
+                        .collect()
+                };
+                let first = fresh(protocol::CONFIG_COMMANDS[index].len(), seed);
+                let second = fresh(protocol::CONFIG_COMMANDS[index + 1].len(), seed.rotate_left(11));
+                if let Err(error) = session.pair(&first, &second) {
+                    sink.note(note(&format!("Configuration pair {index} got no reply: {error}")));
                 }
-                fresh.as_slice()
-            } else {
-                *command
-            };
-            if let Err(error) = session.command(command, read) {
+                index += 2;
+                continue;
+            }
+            if let Err(error) = session.command(protocol::CONFIG_COMMANDS[index], read) {
                 sink.note(note(&format!("Configuration command {index} got no reply: {error}")));
             }
+            index += 1;
         }
         let start = [0x09, 0x1b];
         let stream = session.start(start)?;
