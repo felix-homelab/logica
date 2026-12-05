@@ -156,6 +156,10 @@ pub fn capabilities() -> Capabilities {
 }
 
 /// Why every capture is refused, in the words the person or agent sees.
+fn note(message: &str) -> logica_core::capture::Note {
+    logica_core::capture::Note { level: logica_core::capture::NoteLevel::Info, message: message.to_string() }
+}
+
 fn token_from_time() -> u32 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -207,14 +211,17 @@ impl Device for LogicPro16Device {
     fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
         let config = self.config.clone().ok_or_else(|| DeviceError::new("Configure the capture first."))?;
         let image = loader::bitstream_image()?;
+        sink.note(note("The bitstream image is loaded."));
         let token = token_from_time();
         let mut session = Session::begin(&mut *self.transport, token, 0x82)?;
+        sink.note(note("The session token is sent."));
         for (command, read) in protocol::HANDSHAKE {
             session.command(command, read)?;
         }
         for piece in protocol::image_pieces(&image) {
             session.frame(piece)?;
         }
+        sink.note(note("The handshake and the bitstream frames are sent."));
         for (command, read) in protocol::CONFIG_COMMANDS.iter().zip(protocol::CONFIG_READS) {
             session.command(command, read)?;
         }
