@@ -226,10 +226,6 @@ impl Device for LogicPro16Device {
             if let Err(error) = session.command(command, read) {
                 sink.note(note(&format!("Configuration command {index} got no reply: {error}")));
             }
-            if index == 46 || index == 49 {
-                // The grouped commands need a longer pause before the next write.
-                std::thread::sleep(std::time::Duration::from_millis(80));
-            }
         }
         let start = [0x09, 0x1b];
         let stream = session.start(start)?;
