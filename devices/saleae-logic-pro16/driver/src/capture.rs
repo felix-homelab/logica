@@ -80,7 +80,7 @@ impl<'a> Session<'a> {
         // One reap loop classifies the completions: the write's own, and the reply delivered to
         // the read that was standing when the command was written.
         let mut out_done = false;
-        let mut reply = None;
+        let mut reply = self.spare.iter().position(|t| t.id == old).map(|i| self.spare.remove(i).data);
         while !(out_done && reply.is_some()) {
             let done = self.next_done()?;
             if done.id == out {
