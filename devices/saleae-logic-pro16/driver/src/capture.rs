@@ -25,6 +25,7 @@ pub struct Session<'a> {
     transport: &'a mut dyn Transport,
     keys: KeyStream,
     spare: Vec<TransferDone>,
+    standing: Option<u64>,
 }
 
 impl<'a> Session<'a> {
@@ -33,7 +34,10 @@ impl<'a> Session<'a> {
         let (keys, token_command) = KeyStream::begin(token, checksum);
         // One read stands on the response endpoint before the token; the device answers it with
         // the first command's reply. The token command itself has no reply.
-        let mut session = Self { transport, keys, spare: Vec::new() };
+        // A read stands on the response endpoint before the token: the device's first reply
+        // (the token's acknowledgement) is delivered once the first command follows.
+        let standing = transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
+        let mut session = Self { transport, keys, spare: Vec::new(), standing: Some(standing) };
         let token = session.transport.submit_bulk_out(ENDPOINT_OUT, token_command.to_vec())?;
         session.await_out(token)?;
         std::thread::sleep(Duration::from_millis(80));
@@ -52,9 +56,13 @@ impl<'a> Session<'a> {
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, buf)?;
         self.await_out(out)?;
-        // The read follows the write immediately: the device answers it with the reply.
-        let inp = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
-        self.await_in(inp)
+        let inp = self
+            .standing
+            .take()
+            .ok_or_else(|| DeviceError::new("No read is standing on the response endpoint."))?;
+        let data = self.await_in(inp)?;
+        self.standing = Some(self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?);
+        Ok(data)
     }
 
     fn await_out(&mut self, out: u64) -> Result<(), DeviceError> {
@@ -99,8 +107,12 @@ impl<'a> Session<'a> {
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, frame)?;
         self.await_out(out)?;
-        let inp = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
+        let inp = self
+            .standing
+            .take()
+            .ok_or_else(|| DeviceError::new("No read is standing on the response endpoint."))?;
         self.await_in(inp)?;
+        self.standing = Some(self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?);
         Ok(())
     }
 
