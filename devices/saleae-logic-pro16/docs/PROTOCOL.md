@@ -445,6 +445,17 @@ single `00` on the response pipe before each reply is read (`XFER-OUT pipe=2 len
 `XFER-IN pipe=2`). The read-request write is not part of the key schedule's wire traffic (only the
 write and the reply advance it) but it does tell the device that a reply buffer is coming.
 
+**Application instrumentation notes.** The application's USB writes travel through
+`IOConnectCallScalarMethod` with the payload address and length in the scalar argument array
+(`in[4]`, `in[5]`), which is why struct-level hooks never see the data. In the current build
+(2.4.50) the I/O runs in the renderer helper; its frame writes' backtraces land in
+`libgraph_server_shared.dylib` at file offsets `0x1186748`, `0x24f0c0`, `0x22f81c`, `0x21ad38`
+and `0x21cd8c` (the sender and its callers). The sender's direct callees `0x1184a4c`,
+`0x118d6f4`, `0x118d704` and `0x11ed28c` are container/formatting helpers; `0x118c51c` is the
+session-checksum mixer (called with the checksum field `0x354B0C8E`). The command transform appears
+to be inlined into the sender, so the plaintext must be observed mid-function rather than at a
+separate encoder entry.
+
 **The one-byte `00` before each read is not wire traffic.** Sending a `00` byte on the command
 endpoint before a read makes the device treat it as a command: the session answers the token and the
 first command, then stops at the second (verified on hardware). The `00` entries in the tap are the
