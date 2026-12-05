@@ -2,7 +2,7 @@
 
 What is known about the Saleae Logic Pro 16, and what Logica does with it today.
 
-**Status: recognised, listed, and capture is refused with the reason.** The driver reads the
+**Status: recognised, listed, and D0 capture implemented in the driver.** The driver reads the
 device's standard USB descriptors, lists it with the figures Saleae publishes, and returns an
 explanation from `configure` before any hardware command is sent. The capture path is not
 implemented yet: the bitstream decision is made, the digital-only stream is decoded, and the
@@ -35,11 +35,14 @@ session driver and the mixed digital and analog stream are the remaining work.
 - The device is listed by the app and by `device.list`, with the refusal as the answer to
   `device.configure`; `capture.start` therefore asks for a configuration that cannot be made.
 
-## Why capture is refused
+## What the driver captures
 
-The driver does not implement the device's session and stream yet. The protocol itself is now
-largely known; what is missing is the capture start, the loop that follows it, and the driver
-integration.
+The driver accepts **D0 at 6.25 MS/s in Stream mode** and runs the whole session itself: it reads
+the bitstream image from the installed Logic 2 (ADR 0014), sends the keyed handshake, uploads the
+frames, sends the recorded configuration, issues the start and decodes the digital stream into the
+sink. Other channels, rates and the mixed digital and analog stream are refused with what is
+missing. The capture path is unit-tested against a mock transport; the real-device run is pending a
+cold boot of the unit.
 
 1. **The bitstream question is decided and its shape is known.** [ADR 0014](../../docs/adr/0014-saleae-bitstream-from-installed-logic.md)
    allows a driver to read the bitstream and firmware from the person's own Logic 2 installation at
