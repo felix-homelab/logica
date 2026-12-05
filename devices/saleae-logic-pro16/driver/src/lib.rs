@@ -19,6 +19,7 @@
 
 pub mod adapter;
 pub mod driver;
+pub mod loader;
 pub mod session;
 
 pub use adapter::SaleaeLogicPro16EngineDriver;
