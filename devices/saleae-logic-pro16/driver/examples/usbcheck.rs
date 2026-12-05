@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     let token = 0x1122_3344u32;
-    let command = protocol::token_command(token, 0x82);
+    let command = protocol::token_command(0x1122_3344, 0x82);
     println!("token {}", command.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" "));
     t.submit_bulk_out(0x01, command.to_vec())?;
     let start = Instant::now();
