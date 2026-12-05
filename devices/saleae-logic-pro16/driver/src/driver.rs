@@ -223,6 +223,10 @@ impl Device for LogicPro16Device {
         for (index, (command, read)) in
             protocol::CONFIG_COMMANDS.iter().zip(protocol::CONFIG_READS).enumerate()
         {
+            // The live polling pairs carry session-specific nonces; replaying them cannot work.
+            if matches!(index, 46 | 47 | 49 | 50) {
+                continue;
+            }
             if let Err(error) = session.command(command, read) {
                 sink.note(note(&format!("Configuration command {index} got no reply: {error}")));
             }
