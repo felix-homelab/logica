@@ -445,6 +445,11 @@ single `00` on the response pipe before each reply is read (`XFER-OUT pipe=2 len
 `XFER-IN pipe=2`). The read-request write is not part of the key schedule's wire traffic (only the
 write and the reply advance it) but it does tell the device that a reply buffer is coming.
 
+**The one-byte `00` before each read is not wire traffic.** Sending a `00` byte on the command
+endpoint before a read makes the device treat it as a command: the session answers the token and the
+first command, then stops at the second (verified on hardware). The `00` entries in the tap are the
+application's read-request bookkeeping on its I/O library, not USB transfers the driver may copy.
+
 **The live pair commands are ordinary keyed transfers.** Decrypting a fresh session's `W 5, W 3` pair
 with the measured key schedule yields the same repeating-key XOR as every other command (the
 5-byte pair shows the key's first byte repeated in the fifth position), so the pairs are normal
