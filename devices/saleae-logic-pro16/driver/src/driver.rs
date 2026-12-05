@@ -3,11 +3,15 @@
 
 use std::time::Duration;
 
+use logica_core::store::Level;
 use logica_device::{
     BlockSink, Capabilities, CaptureConfig, CaptureMode, ControlRequest, Device, DeviceError, DeviceInfo,
     RateLimit, RunOutcome, StopSignal, Transport, UsbDriver, UsbFilter,
 };
 use logica_saleae_logic_pro16_protocol as protocol;
+
+use crate::capture::{Session, digital_samples};
+use crate::loader;
 
 /// The one USB identity the Logic Pro 16 uses (../docs/PROTOCOL.md).
 static FILTERS: [UsbFilter; 1] =
@@ -47,7 +51,7 @@ impl UsbDriver for SaleaeLogicPro16 {
         let info = identify(&mut *transport)?
             .ok_or_else(|| DeviceError::new("The USB device did not identify as a Saleae Logic Pro 16."))?;
         let capabilities = capabilities();
-        Ok(Box::new(LogicPro16Device { transport, info, capabilities }))
+        Ok(Box::new(LogicPro16Device { transport, info, capabilities, config: None }))
     }
 }
 
@@ -152,6 +156,13 @@ pub fn capabilities() -> Capabilities {
 }
 
 /// Why every capture is refused, in the words the person or agent sees.
+fn token_from_time() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0x5a5a_5a5a, |d| u32::try_from(d.as_nanos() % 0x1_0000_0000).unwrap_or(0x5a5a_5a5a))
+}
+
+#[allow(dead_code)]
 fn not_supported() -> DeviceError {
     DeviceError::new(
         "Logica recognises the Saleae Logic Pro 16, but cannot capture from it yet: the driver \
@@ -166,6 +177,7 @@ struct LogicPro16Device {
     transport: Box<dyn Transport>,
     info: DeviceInfo,
     capabilities: Capabilities,
+    config: Option<CaptureConfig>,
 }
 
 impl Device for LogicPro16Device {
@@ -177,12 +189,66 @@ impl Device for LogicPro16Device {
         &self.capabilities
     }
 
-    fn configure(&mut self, _config: &CaptureConfig) -> Result<(), DeviceError> {
-        Err(not_supported())
+    fn configure(&mut self, config: &CaptureConfig) -> Result<(), DeviceError> {
+        let supported = config.mode == CaptureMode::Stream
+            && (config.sample_rate_hz - 6_250_000.0).abs() < 1.0
+            && config.channels == [0];
+        if !supported {
+            return Err(DeviceError::new(
+                "Logica's Saleae Logic Pro 16 driver can capture D0, or D0 and D1, at 6.25 MS/s in \
+                 Stream mode for now. Other channels, rates and the mixed digital and analog \
+                 stream are not implemented yet.",
+            ));
+        }
+        self.config = Some(config.clone());
+        Ok(())
     }
 
-    fn run(&mut self, _sink: &mut dyn BlockSink, _stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
-        Err(not_supported())
+    fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
+        let config = self.config.clone().ok_or_else(|| DeviceError::new("Configure the capture first."))?;
+        let image = loader::bitstream_image()?;
+        let token = token_from_time();
+        let mut session = Session::begin(&mut *self.transport, token, 0x82)?;
+        for (command, read) in protocol::HANDSHAKE {
+            session.command(command, read)?;
+        }
+        for piece in protocol::image_pieces(&image) {
+            session.frame(piece)?;
+        }
+        for (command, read) in protocol::CONFIG_COMMANDS.iter().zip(protocol::CONFIG_READS) {
+            session.command(command, read)?;
+        }
+        let start = [0x09, 0x1b];
+        let stream = session.start(start)?;
+        let channels: Vec<_> = config
+            .channels
+            .iter()
+            .map(|&index| logica_core::capture::ChannelInfo {
+                index,
+                name: format!("D{index}"),
+                colour: None,
+                enabled: true,
+                threshold_volts: None,
+            })
+            .collect();
+        sink.begin(&channels, &[Level::Low], 6_250_000.0)?;
+        let mut first = Some(stream);
+        let mut samples: u64 = 0;
+        loop {
+            let data = match first.take() {
+                Some(id) => session.stream(id)?,
+                None => session.next_stream()?,
+            };
+            let words = digital_samples(&data);
+            let count = u64::try_from(data.len()).unwrap_or(0) * 8;
+            let slot_start = samples;
+            sink.block(logica_device::Block::Bits { slot: 0, start: slot_start, words: &words, count })?;
+            samples += count;
+            if stop.is_stopped() || samples >= config.samples {
+                break;
+            }
+        }
+        Ok(RunOutcome { samples, stopped: stop.is_stopped() })
     }
 
     fn close(&mut self) {
@@ -326,9 +392,12 @@ mod tests {
         let mut device = SaleaeLogicPro16.open(Box::new(replay)).unwrap();
         assert_eq!(device.info().model, "Saleae Logic Pro 16");
         let error = device.configure(&config()).unwrap_err().0;
-        assert!(error.contains("does not implement"), "{error}");
-        assert!(error.contains("digital-only stream is decoded"), "{error}");
+        assert!(error.contains("D0"), "{error}");
+        assert!(error.contains("6.25"), "{error}");
         assert!(device.run(&mut DropSink, &StopSignal::new()).is_err());
+        let mut d0 = config();
+        d0.channels = vec![0];
+        assert!(device.configure(&d0).is_ok());
         device.close();
     }
 

@@ -100,6 +100,12 @@ impl<'a> Session<'a> {
         Ok(id)
     }
 
+    /// Queues and reads the next stream buffer.
+    pub fn next_stream(&mut self) -> Result<Vec<u8>, DeviceError> {
+        let id = self.transport.submit_bulk_in(ENDPOINT_STREAM, STREAM_READ)?;
+        self.stream(id)
+    }
+
     /// Waits for the stream read to finish.
     pub fn stream(&mut self, id: u64) -> Result<Vec<u8>, DeviceError> {
         if let Some(pos) = self.spare.iter().position(|t| t.id == id) {
