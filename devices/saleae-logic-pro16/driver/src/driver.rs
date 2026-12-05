@@ -51,8 +51,7 @@ impl UsbDriver for SaleaeLogicPro16 {
         let info = identify(&mut *transport)?
             .ok_or_else(|| DeviceError::new("The USB device did not identify as a Saleae Logic Pro 16."))?;
         let capabilities = capabilities();
-        let image = loader::bitstream_image()?;
-        Ok(Box::new(LogicPro16Device { transport, info, capabilities, config: None, image }))
+        Ok(Box::new(LogicPro16Device { transport, info, capabilities, config: None }))
     }
 }
 
@@ -181,7 +180,6 @@ struct LogicPro16Device {
     info: DeviceInfo,
     capabilities: Capabilities,
     config: Option<CaptureConfig>,
-    image: Vec<u8>,
 }
 
 impl Device for LogicPro16Device {
@@ -210,7 +208,7 @@ impl Device for LogicPro16Device {
 
     fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
         let config = self.config.clone().ok_or_else(|| DeviceError::new("Configure the capture first."))?;
-        let image = self.image.clone();
+        let image = loader::bitstream_image()?;
         sink.note(note("The bitstream image is loaded."));
         let token = token_from_time();
         let mut session = Session::begin(&mut *self.transport, token, 0x82)?;
