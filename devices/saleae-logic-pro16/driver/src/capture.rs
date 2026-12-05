@@ -24,7 +24,7 @@ pub const STREAM_READ: usize = protocol::STREAM_READ;
 /// How long a reply may take.
 const REPLY: Duration = Duration::from_secs(2);
 /// The pace between transfers; the application's bitstream download averages about this.
-const PACE: Duration = Duration::from_millis(5);
+const PACE: Duration = Duration::from_millis(15);
 
 /// One session on a transport.
 pub struct Session<'a> {
