@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! cargo run -p logica-fnirsi-dla --example dla_lab -- id
-//! cargo run -p logica-fnirsi-dla --example dla_lab -- pwm ch=0x10 hz=1000 duty=50 on=1
+//! cargo run -p logica-fnirsi-dla --example dla_lab -- pwm ch=0x10 hz=1000 duty=50
 //! cargo run -p logica-fnirsi-dla --example dla_lab -- cap mode=1 method=2 rate=50000000 n=32 mask=ffffffff samples=1000000
 //! ```
 //!
@@ -192,7 +192,9 @@ fn main() {
             let ch = num(&args, "ch", 0x10) as u8;
             let hz = num(&args, "hz", 1000) as u32;
             let duty = num(&args, "duty", 50) as u8;
-            let on = num(&args, "on", 1);
+            // The channel-and-parameters frame switches the output on; the channel byte alone
+            // switches it off. Send both only when the caller asks for the output to end off.
+            let off = num(&args, "off", 0);
             let mut body = vec![ch];
             body.extend_from_slice(&hz.to_le_bytes());
             body.push(duty);
@@ -200,10 +202,10 @@ fn main() {
             if num(&args, "params", 1) == 1 {
                 dla.frame(cmd::PWM, body);
             }
-            if on == 1 {
+            if off == 1 {
                 dla.frame(cmd::PWM, vec![ch]);
             }
-            println!("pwm 0x{ch:02x} {hz} Hz {duty} % on={on}");
+            println!("pwm 0x{ch:02x} {hz} Hz {duty} % off={off}");
         }
         "cap" => {
             let mode = if num(&args, "mode", 1) == 1 { Mode::Buffer } else { Mode::Stream };

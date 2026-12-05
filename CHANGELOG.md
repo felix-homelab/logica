@@ -16,6 +16,10 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   -5 V to +5 V threshold, a hardware trigger of up to 16 levels with a chosen position, and four
   PWM outputs that are off by default and that only the person can switch on. On Windows the
   analyser needs the WinUSB driver.
+- Devices: the Saleae Logic Pro 16 is recognised and listed with its published channels and
+  rates; a capture is refused with a message that says why (the driver's session and stream path
+  is not written yet; the bitstream decision is ADR 0014 and the digital-only stream is decoded),
+  so the device never pretends to capture.
 - Devices: the virtual analyser `logica-vla`, for live capture without hardware.
 - Files: open FNIRSI `.demo`, sigrok `.sr` and VCD files; save `.lacap`, Logica's own
   single-file format, which recovers from an interrupted save.

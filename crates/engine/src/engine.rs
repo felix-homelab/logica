@@ -37,8 +37,9 @@ pub struct EngineConfig {
     /// Offer the synthetic device (programs of known signals, in-process). Off in the app, where
     /// the virtual analyser is the way to capture without hardware; tests turn it on.
     pub synthetic: bool,
-    /// Look for USB analysers (the FNIRSI DLA). Off by default so tests do not depend on what
-    /// is plugged into the machine; the app and `logica mcp` turn it on.
+    /// Look for USB analysers (the FNIRSI DLA and the Saleae Logic Pro 16). Off by default so
+    /// tests do not depend on what is plugged into the machine; the app and `logica mcp` turn it
+    /// on.
     pub usb: bool,
 }
 
@@ -201,6 +202,7 @@ impl Engine {
         }
         if cfg.usb {
             drivers.push(Box::new(logica_fnirsi_dla::FnirsiDlaEngineDriver));
+            drivers.push(Box::new(logica_saleae_logic_pro16::SaleaeLogicPro16EngineDriver));
         }
         Engine {
             cfg,

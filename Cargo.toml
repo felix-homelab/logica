@@ -9,6 +9,8 @@ members = [
     "crates/mcp",
     "crates/cli",
     "crates/node",
+    "devices/saleae-logic-pro16/protocol",
+    "devices/saleae-logic-pro16/driver",
     "devices/fnirsi-dla/protocol",
     "devices/fnirsi-dla/driver",
     "devices/virtual/protocol",
@@ -31,6 +33,8 @@ logica-formats = { path = "crates/formats" }
 logica-device = { path = "crates/device" }
 logica-engine = { path = "crates/engine" }
 logica-mcp = { path = "crates/mcp" }
+logica-saleae-logic-pro16-protocol = { path = "devices/saleae-logic-pro16/protocol" }
+logica-saleae-logic-pro16 = { path = "devices/saleae-logic-pro16/driver" }
 logica-fnirsi-dla-protocol = { path = "devices/fnirsi-dla/protocol" }
 logica-fnirsi-dla = { path = "devices/fnirsi-dla/driver" }
 logica-vla-protocol = { path = "devices/virtual/protocol" }

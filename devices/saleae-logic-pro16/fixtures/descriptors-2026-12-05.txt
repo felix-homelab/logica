@@ -1,0 +1,8 @@
+# Our own descriptor probe of the connected Saleae Logic Pro 16, 2026-12-05, macOS 26.
+# Read with libusb 1.0: GET_DESCRIPTOR(DEVICE), GET_DESCRIPTOR(CONFIGURATION) and
+# GET_DESCRIPTOR(STRING). These are the bytes the device returned; there is no vendor payload,
+# no firmware and no bitstream in this file. Format: a name, then hexadecimal bytes.
+device_descriptor 12 01 00 03 00 00 00 09 a9 21 06 10 00 00 01 02 04 01
+configuration_descriptor 09 02 39 00 01 01 00 80 64 09 04 00 00 03 ff 00 00 00 07 05 01 02 00 04 00 06 30 00 00 00 00 07 05 81 02 00 04 00 06 30 00 00 00 00 07 05 82 02 00 04 00 06 30 0f 00 00 00
+# String descriptors 1 to 4, as text.
+strings Saleae | Logic Pro | iAP Interface | SERNUM

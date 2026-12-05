@@ -1,0 +1,16 @@
+# Captured by our own IOKit tap on the vendor app's USB calls, 2026-12-05, Logic 2.4.50.
+# Each line is one 33-byte configuration write on endpoint 0x01, with the digital and
+# analog sample rate the app had applied, and the session it came from. The payload is
+# word-chained: the first 4 bytes are a seed, and each later byte is the plaintext byte
+# XORed with the byte four positions before it.
+# digital_hz analog_hz session wire
+# The seed, and therefore the whole wire line, differs from session to session; after undoing
+# the chain the plaintext is the same for the same settings. The 6.25 MS/s, one-digital-channel
+# plaintext here is 80 88 0f 09 00 0e 01 0e 00 0c 01 1c 00 01 04 17 00 11 04 01 00 14 01 1f
+# 01 1d 01 06 81 (after its four seed bytes).
+6250000 1562500 a 41 9f c8 f8 c1 17 c4 f1 c1 19 c4 ff c1 15 e7 e3 c1 14 d7 f4 c1 05 c7 f5 c7 11 c5 ea c0 0c c7 ec 81
+125000000 6250000 a 05 ce 1c 1b 8d 46 10 12 8d 48 10 1c 8d 44 1b 00 8d 45 13 17 8d 54 11 16 8b 40 19 09 8c 5d 13 0f 85
+250000000 12500000 a 06 db 14 69 a6 53 18 60 a6 5d 18 6e a6 51 1f 72 a6 50 1b 65 a6 41 1a 64 a0 55 11 7b a7 48 1b 7d a2
+6250000 1562500 b d1 0c ab ca 59 84 a7 c3 59 8a a7 cd 59 86 84 d1 59 87 b4 c6 59 96 a4 c7 5f 82 a6 d8 58 9f a4 de 19
+125000000 6250000 b c5 66 5a ac 45 ee 56 a5 45 e0 56 ab 45 ec 5d b7 45 ed 55 a0 45 fc 57 a1 43 e8 5f be 44 f5 55 b8 4d
+250000000 12500000 b 00 e0 70 61 a0 68 7c 68 a0 66 7c 66 a0 6a 7b 7a a0 6b 7f 6d a0 7a 7e 6c a6 6e 75 73 a1 73 7f 75 a4
