@@ -16,7 +16,7 @@ pub const ENDPOINT_STREAM: u8 = 0x82;
 /// The stream read length.
 pub const STREAM_READ: usize = protocol::STREAM_READ;
 /// How long a reply may take.
-const REPLY: Duration = Duration::from_secs(2);
+const REPLY: Duration = Duration::from_secs(5);
 /// The pace between transfers; the application's bitstream download averages about this.
 const PACE: Duration = Duration::from_millis(5);
 
@@ -33,9 +33,11 @@ impl<'a> Session<'a> {
         let (keys, token_command) = KeyStream::begin(token, checksum);
         // One read stands on the response endpoint before the token; the device answers it with
         // the first command's reply. The token command itself has no reply.
-        transport.submit_bulk_out(ENDPOINT_OUT, token_command.to_vec())?;
+        let mut session = Self { transport, keys, spare: Vec::new() };
+        let token = session.transport.submit_bulk_out(ENDPOINT_OUT, token_command.to_vec())?;
+        session.await_out(token)?;
         std::thread::sleep(Duration::from_millis(80));
-        Ok(Self { transport, keys, spare: Vec::new() })
+        Ok(session)
     }
 
     /// The current key.
