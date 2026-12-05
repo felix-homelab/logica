@@ -263,6 +263,22 @@ pub fn frame(piece: (&[u8], &[u8]), prefix: u8) -> Vec<u8> {
     frame
 }
 
+/// Encodes one command for the wire: the sender's first-byte normalisation, then the key XOR.
+///
+/// The first byte is masked with 0xd7, bit 3 is set for bitstream frames, and only the key's
+/// bits 0xd7 are XORed into it; every other byte is XORed with the key's bytes in turn.
+pub fn encode_command(plaintext: &mut [u8], key: u32, frame: bool) {
+    let key_bytes = key.to_le_bytes();
+    if let Some(first) = plaintext.first_mut() {
+        let flags = if frame { 0x08 } else { 0 };
+        *first = ((*first & 0xd7) | flags) ^ (key_bytes[0] & 0xd7);
+    }
+    let bytes = key.to_le_bytes();
+    for (i, byte) in plaintext.iter_mut().enumerate().skip(1) {
+        *byte ^= bytes[i % 4];
+    }
+}
+
 /// The size of one stream read the app issues and the device fills: 52 blocks of 4096 bytes.
 pub const STREAM_READ: usize = 212_992;
 
@@ -407,6 +423,20 @@ pub fn parse_configuration(bytes: &[u8]) -> Result<Configuration, DescriptorErro
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_first_byte_is_masked_and_the_frame_flag_is_bit_three() {
+        // The application's cmd1 for T = 0x11223344 went out as 11 4e 77 (plaintext 55 7d 55).
+        let mut command = [0x55u8, 0x7d, 0x55];
+        encode_command(&mut command, 0x1122_3344, false);
+        assert_eq!(command, [0x11, 0x4e, 0x77]);
+        let mut frame = [0x7fu8, 0xfc, 0x03];
+        encode_command(&mut frame, 0x1122_3344, true);
+        assert_eq!(frame[0], (0x57u8 | 0x08) ^ (0x44 & 0xd7));
+        let mut small = [0x7fu8, 0xfc, 0x03];
+        encode_command(&mut small, 0x1122_3344, false);
+        assert_eq!(small[0], 0x57 ^ (0x44 & 0xd7));
+    }
 
     #[test]
     fn the_token_command_matches_the_forced_token_runs() {
