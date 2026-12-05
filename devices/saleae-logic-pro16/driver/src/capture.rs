@@ -110,6 +110,42 @@ impl<'a> Session<'a> {
         Ok(reply.unwrap_or_default())
     }
 
+    /// Sends two commands back to back and reads the single reply the pair produces.
+    pub fn pair(&mut self, first: &[u8], second: &[u8]) -> Result<Vec<u8>, DeviceError> {
+        std::thread::sleep(PACE);
+        let mut a = first.to_vec();
+        protocol::encode_command(&mut a, self.keys.key(), false);
+        self.keys.advance();
+        let out_a = self.transport.submit_bulk_out(ENDPOINT_OUT, a)?;
+        std::thread::sleep(PACE);
+        let mut b = second.to_vec();
+        protocol::encode_command(&mut b, self.keys.key(), false);
+        self.keys.advance();
+        let out_b = self.transport.submit_bulk_out(ENDPOINT_OUT, b)?;
+        let next = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
+        let old = self
+            .standing
+            .replace(next)
+            .ok_or_else(|| DeviceError::new("No read is standing on the response endpoint."))?;
+        let mut done_a = false;
+        let mut done_b = false;
+        let mut reply = self.spare.iter().position(|t| t.id == old).map(|i| self.spare.remove(i).data);
+        while !(done_a && done_b && reply.is_some()) {
+            let done = self.next_done()?;
+            if done.id == out_a {
+                done_a = true;
+            } else if done.id == out_b {
+                done_b = true;
+            } else if done.id == old {
+                reply = Some(done.data);
+            } else {
+                self.spare.push(done);
+            }
+        }
+        self.keys.advance();
+        Ok(reply.unwrap_or_default())
+    }
+
     /// Sends one handshake or configuration command and reads its reply.
     pub fn command(&mut self, plaintext: &[u8], read_len: usize) -> Result<Vec<u8>, DeviceError> {
         self.exchange(plaintext.to_vec(), false, read_len)

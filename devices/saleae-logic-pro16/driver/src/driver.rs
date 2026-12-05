@@ -220,8 +220,17 @@ impl Device for LogicPro16Device {
             session.frame(piece)?;
         }
         sink.note(note("The handshake and the bitstream frames are sent."));
-        for (command, read) in protocol::CONFIG_COMMANDS.iter().zip(protocol::CONFIG_READS) {
-            session.command(command, read)?;
+        let mut index = 0;
+        while index < protocol::CONFIG_COMMANDS.len() {
+            let read = protocol::CONFIG_READS[index];
+            if read == 0 && index + 1 < protocol::CONFIG_COMMANDS.len() {
+                // The captured sequence is write, write, one reply for these pairs.
+                session.pair(protocol::CONFIG_COMMANDS[index], protocol::CONFIG_COMMANDS[index + 1])?;
+                index += 2;
+            } else {
+                session.command(protocol::CONFIG_COMMANDS[index], read)?;
+                index += 1;
+            }
         }
         let start = [0x09, 0x1b];
         let stream = session.start(start)?;
