@@ -445,6 +445,11 @@ single `00` on the response pipe before each reply is read (`XFER-OUT pipe=2 len
 `XFER-IN pipe=2`). The read-request write is not part of the key schedule's wire traffic (only the
 write and the reply advance it) but it does tell the device that a reply buffer is coming.
 
+**The token is drawn from the application's random source.** The startup code calls the random
+source six times into a four-byte buffer (retrying on failure), then mixes the value through the
+session-checksum function (whose constant is the `0x354B...` field), and stores it for the token and
+the first key. Forcing that random call is what let every captured session use a known token.
+
 **Application instrumentation notes.** The application's USB writes travel through
 `IOConnectCallScalarMethod` with the payload address and length in the scalar argument array
 (`in[4]`, `in[5]`), which is why struct-level hooks never see the data. In the current build
