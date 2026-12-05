@@ -223,10 +223,23 @@ impl Device for LogicPro16Device {
         for (index, (command, read)) in
             protocol::CONFIG_COMMANDS.iter().zip(protocol::CONFIG_READS).enumerate()
         {
-            // The live polling pairs carry session-specific nonces; replaying them cannot work.
-            if matches!(index, 46 | 47 | 49 | 50) {
-                continue;
-            }
+            // The live polling pairs carry fresh session values; send random bytes of the same
+            // length instead of replaying the captured ones.
+            let mut fresh;
+            let command = if matches!(index, 46 | 47 | 49 | 50) {
+                fresh = command.to_vec();
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(index as u128, |d| d.as_nanos())
+                    ^ u128::try_from(index).unwrap_or(0);
+                for (i, byte) in fresh.iter_mut().enumerate() {
+                    *byte = u8::try_from(seed.rotate_left(u32::try_from(i).unwrap_or(0) * 8 + 7) & 0xff)
+                        .unwrap_or(0);
+                }
+                fresh.as_slice()
+            } else {
+                *command
+            };
             if let Err(error) = session.command(command, read) {
                 sink.note(note(&format!("Configuration command {index} got no reply: {error}")));
             }
