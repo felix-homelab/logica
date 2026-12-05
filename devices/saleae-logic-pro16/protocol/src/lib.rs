@@ -431,6 +431,18 @@ pub const CONFIG_READS: [usize; 77] = [
     68, 68, 68, 68, 1, 1, 1, 1, 1, 1, 1, 15,
 ];
 
+/// The handshake commands and their reply lengths, in order.
+///
+/// Captured from our own sessions; the first bytes are the sender's masked forms and are encoded
+/// by [`encode_command`] like every other command.
+pub const HANDSHAKE: [(&[u8], usize); 5] = [
+    (&[0x55, 0x7d, 0x55], 1),
+    (&[0x8b, 0x8b], 128),
+    (&[0x2f, 0x07, 0x33, 0x81, 0x08, 0x00, 0x08, 0x00], 8),
+    (&[0x2f, 0x07, 0x33, 0x81, 0x20, 0x00, 0x06, 0x00], 6),
+    (&[0x7e, 0x7e], 1),
+];
+
 /// The size of one stream read the app issues and the device fills: 52 blocks of 4096 bytes.
 pub const STREAM_READ: usize = 212_992;
 
@@ -575,6 +587,15 @@ pub fn parse_configuration(bytes: &[u8]) -> Result<Configuration, DescriptorErro
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_handshake_is_the_captured_one() {
+        assert_eq!(HANDSHAKE.len(), 5);
+        assert_eq!(HANDSHAKE.iter().map(|(_, r)| r).sum::<usize>(), 144);
+        let mut first = HANDSHAKE[0].0.to_vec();
+        encode_command(&mut first, 0x1122_3344, false);
+        assert_eq!(first, [0x11, 0x4e, 0x77]);
+    }
 
     #[test]
     fn the_configuration_replies_match_the_commands() {
