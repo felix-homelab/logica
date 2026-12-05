@@ -37,9 +37,8 @@ impl<'a> Session<'a> {
         // A read stands on the response endpoint before the token: the device's first reply
         // (the token's acknowledgement) is delivered once the first command follows.
         let standing = transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
-        let mut session = Self { transport, keys, spare: Vec::new(), standing: Some(standing) };
-        let token = session.transport.submit_bulk_out(ENDPOINT_OUT, token_command.to_vec())?;
-        session.await_out(token)?;
+        let session = Self { transport, keys, spare: Vec::new(), standing: Some(standing) };
+        let _token = session.transport.submit_bulk_out(ENDPOINT_OUT, token_command.to_vec())?;
         std::thread::sleep(Duration::from_millis(80));
         Ok(session)
     }
