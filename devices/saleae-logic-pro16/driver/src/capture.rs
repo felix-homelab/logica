@@ -22,7 +22,7 @@ pub const ENDPOINT_STREAM: u8 = 0x82;
 /// The stream read length.
 pub const STREAM_READ: usize = protocol::STREAM_READ;
 /// How long a reply may take.
-const REPLY: Duration = Duration::from_secs(5);
+const REPLY: Duration = Duration::from_secs(2);
 /// The pace between transfers; the application's bitstream download averages about this.
 const PACE: Duration = Duration::from_millis(5);
 
