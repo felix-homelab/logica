@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let token = 0x1122_3344u32;
     let command = protocol::token_command(token, 0x82);
     println!("token {}", command.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" "));
-    let id = t.submit_bulk_out(0x01, command.to_vec())?;
+    t.submit_bulk_out(0x01, command.to_vec())?;
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(10) {
         match t.reap(Duration::from_millis(500)) {
@@ -60,6 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     protocol::encode_command(&mut first, token, false);
     let id = t.submit_bulk_out(0x01, first)?;
     step(&mut t, "cmd1 out", id, true);
+    std::thread::sleep(Duration::from_millis(50));
     let id = t.submit_bulk_in(0x81, 1)?;
     step(&mut t, "cmd1 in", id, true);
     Ok(())
