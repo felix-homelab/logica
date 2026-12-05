@@ -29,8 +29,10 @@ impl<'a> Session<'a> {
     /// Starts a session with a token, sending the token command unkeyed.
     pub fn begin(transport: &'a mut dyn Transport, token: u32, checksum: u8) -> Result<Self, DeviceError> {
         let (keys, token_command) = KeyStream::begin(token, checksum);
-        // The token command has no reply: the device answers the first handshake command.
+        // The token command has no reply: the device answers the first handshake command. The
+        // device needs a moment after the token before the first command.
         transport.submit_bulk_out(ENDPOINT_OUT, token_command.to_vec())?;
+        std::thread::sleep(Duration::from_millis(30));
         Ok(Self { transport, keys, spare: Vec::new() })
     }
 
