@@ -406,10 +406,11 @@ surrounding register writes (the `a0 80 03 03 RR 04 VV 05 WW` triples and the 83
 D0-only and four-channel sessions differ there: their configuration sequences share the first 27
 writes and then diverge in the channel-specific register sequences (77 writes for D0-only against
 72 for four channels), with the start value differing too (`09 1b` against `66 a2`). A third capture (D0+D1 at
-6.25 MS/s) has 82 configuration writes and start `9d 96`, so the write count is not monotonic in
-the channel count and the per-channel sequences are structural, not a simple mask. The field
-meanings are not yet derived, so a driver that accepts arbitrary channel sets still needs that
-mapping. The start command is configuration
+6.25 MS/s) has 82 configuration writes and start `9d 96`. Comparing the three templates shows the
+**834-byte table and the register sequences are identical across the configurations** — only the
+polling count (timing) and the **two-byte start** differ (`09 1b`, `9d 96`, `66 a2`). So the channel
+set and rate are carried by the start command alone in these captures, which narrows the mapping to
+the meaning of those two bytes. The start command is configuration
 dependent as well (`09 1b` for D0-only, `66 a2` for the four-channel preset).
 
 **The start command, found.** Starting a capture through the application's "Capture > Start Capture" menu
