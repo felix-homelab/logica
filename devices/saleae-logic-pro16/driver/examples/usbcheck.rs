@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
+use logica_device::Transport;
 use logica_device::usb::NusbTransport;
-use logica_device::{ControlRequest, Transport};
 use logica_saleae_logic_pro16_protocol as protocol;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -35,12 +35,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    std::thread::sleep(Duration::from_millis(75));
-    let _ = t.control_out(
-        ControlRequest { request_type: 0x02, request: 1, value: 0, index: 0x81 },
-        &[],
-        Duration::from_secs(1),
-    );
     let inp = t.submit_bulk_in(0x81, 1024)?;
     loop {
         match t.reap(Duration::from_secs(2)) {
