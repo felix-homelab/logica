@@ -403,8 +403,11 @@ apply to this buffer; decoding it per channel set is the next layer.
 bytes (positions 14, 18, 22, 26, 30, 32 after undoing the word chain); captures at 6.25, 125 and
 250 MS/s pin the triples shown in the protocol crate's tests. The channel set is encoded in the
 surrounding register writes (the `a0 80 03 03 RR 04 VV 05 WW` triples and the 834-byte table), and the
-D0-only and four-channel sessions differ there; the field meanings are not yet derived, so a driver
-that accepts arbitrary channel sets still needs that mapping. The start command is configuration
+D0-only and four-channel sessions differ there: their configuration sequences share the first 27
+writes and then diverge in the channel-specific register sequences (77 writes for D0-only against
+72 for four channels), with the start value differing too (`09 1b` against `66 a2`). The field
+meanings are not yet derived, so a driver that accepts arbitrary channel sets still needs that
+mapping. The start command is configuration
 dependent as well (`09 1b` for D0-only, `66 a2` for the four-channel preset).
 
 **The start command, found.** Starting a capture through the application's "Capture > Start Capture" menu
