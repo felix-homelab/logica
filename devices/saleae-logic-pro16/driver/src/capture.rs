@@ -44,7 +44,7 @@ impl<'a> Session<'a> {
         self.keys.key()
     }
 
-    fn exchange(&mut self, mut buf: Vec<u8>, frame: bool, read_len: usize) -> Result<Vec<u8>, DeviceError> {
+    fn exchange(&mut self, mut buf: Vec<u8>, frame: bool, _read_len: usize) -> Result<Vec<u8>, DeviceError> {
         std::thread::sleep(PACE);
         protocol::encode_command(&mut buf, self.keys.key(), frame);
         self.keys.advance();
@@ -52,7 +52,8 @@ impl<'a> Session<'a> {
         self.await_out(out)?;
         // The application reads a command's reply after about the same pause as after the token.
         std::thread::sleep(Duration::from_millis(75));
-        let inp = self.transport.submit_bulk_in(ENDPOINT_IN, read_len.max(1))?;
+        // The endpoint's max packet: smaller buffers fail on macOS.
+        let inp = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         self.await_in(inp)
     }
 
@@ -95,7 +96,7 @@ impl<'a> Session<'a> {
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, frame)?;
         self.await_out(out)?;
-        let inp = self.transport.submit_bulk_in(ENDPOINT_IN, 1)?;
+        let inp = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         self.await_in(inp)?;
         Ok(())
     }
