@@ -17,6 +17,8 @@ pub const ENDPOINT_STREAM: u8 = 0x82;
 pub const STREAM_READ: usize = protocol::STREAM_READ;
 /// How long a reply may take.
 const REPLY: Duration = Duration::from_secs(2);
+/// The pace between transfers; the application's bitstream download averages about this.
+const PACE: Duration = Duration::from_millis(5);
 
 /// One session on a transport.
 pub struct Session<'a> {
@@ -43,6 +45,7 @@ impl<'a> Session<'a> {
     }
 
     fn exchange(&mut self, mut buf: Vec<u8>, frame: bool, read_len: usize) -> Result<Vec<u8>, DeviceError> {
+        std::thread::sleep(PACE);
         protocol::encode_command(&mut buf, self.keys.key(), frame);
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, buf)?;
@@ -72,6 +75,7 @@ impl<'a> Session<'a> {
 
     /// Sends one bitstream frame (1023 bytes plus the sender prefix) and reads its one-byte ack.
     pub fn frame(&mut self, piece: (&[u8], &[u8])) -> Result<(), DeviceError> {
+        std::thread::sleep(PACE);
         let mut frame = protocol::frame(piece, 0x7f);
         protocol::encode_command(&mut frame, self.keys.key(), true);
         self.keys.advance();
