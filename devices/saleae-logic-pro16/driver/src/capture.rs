@@ -25,17 +25,19 @@ pub struct Session<'a> {
     transport: &'a mut dyn Transport,
     keys: KeyStream,
     spare: Vec<TransferDone>,
+    standing: Option<u64>,
 }
 
 impl<'a> Session<'a> {
     /// Starts a session with a token, sending the token command unkeyed.
     pub fn begin(transport: &'a mut dyn Transport, token: u32, checksum: u8) -> Result<Self, DeviceError> {
         let (keys, token_command) = KeyStream::begin(token, checksum);
-        // The token command has no reply: the device answers the first handshake command. The
-        // device needs a moment after the token before the first command.
+        // One read stands on the response endpoint before the token; the device answers it with
+        // the first command's reply. The token command itself has no reply.
+        let standing = transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         transport.submit_bulk_out(ENDPOINT_OUT, token_command.to_vec())?;
         std::thread::sleep(Duration::from_millis(80));
-        Ok(Self { transport, keys, spare: Vec::new() })
+        Ok(Self { transport, keys, spare: Vec::new(), standing: Some(standing) })
     }
 
     /// The current key.
@@ -48,14 +50,17 @@ impl<'a> Session<'a> {
         std::thread::sleep(PACE);
         protocol::encode_command(&mut buf, self.keys.key(), frame);
         self.keys.advance();
-        // The reply read is queued before the command: the device answers a waiting read.
-        // The endpoint's max packet: smaller buffers fail on macOS.
-        let inp = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, buf)?;
         self.await_out(out)?;
         // The application reads a command's reply after about the same pause as after the token.
         std::thread::sleep(Duration::from_millis(75));
-        self.await_in(inp)
+        let inp = self
+            .standing
+            .take()
+            .ok_or_else(|| DeviceError::new("No read is standing on the response endpoint."))?;
+        let data = self.await_in(inp)?;
+        self.standing = Some(self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?);
+        Ok(data)
     }
 
     fn await_out(&mut self, out: u64) -> Result<(), DeviceError> {
