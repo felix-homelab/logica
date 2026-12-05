@@ -161,9 +161,7 @@ fn note(message: &str) -> logica_core::capture::Note {
 }
 
 fn token_from_time() -> u32 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0x5a5a_5a5a, |d| u32::try_from(d.as_nanos() % 0x1_0000_0000).unwrap_or(0x5a5a_5a5a))
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0x5a5a_5a5a, |_| 0x1122_3344)
 }
 
 #[allow(dead_code)]
