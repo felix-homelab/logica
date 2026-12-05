@@ -48,12 +48,13 @@ impl<'a> Session<'a> {
         std::thread::sleep(PACE);
         protocol::encode_command(&mut buf, self.keys.key(), frame);
         self.keys.advance();
+        // The reply read is queued before the command: the device answers a waiting read.
+        // The endpoint's max packet: smaller buffers fail on macOS.
+        let inp = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, buf)?;
         self.await_out(out)?;
         // The application reads a command's reply after about the same pause as after the token.
         std::thread::sleep(Duration::from_millis(75));
-        // The endpoint's max packet: smaller buffers fail on macOS.
-        let inp = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         self.await_in(inp)
     }
 
@@ -71,6 +72,9 @@ impl<'a> Session<'a> {
     }
 
     fn await_in(&mut self, inp: u64) -> Result<Vec<u8>, DeviceError> {
+        if let Some(pos) = self.spare.iter().position(|t| t.id == inp) {
+            return Ok(self.spare.remove(pos).data);
+        }
         loop {
             let done = self
                 .transport
