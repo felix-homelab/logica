@@ -49,23 +49,35 @@ impl<'a> Session<'a> {
         protocol::encode_command(&mut buf, self.keys.key(), frame);
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, buf)?;
+        self.await_out(out)?;
         let inp = self.transport.submit_bulk_in(ENDPOINT_IN, read_len.max(1))?;
-        let mut reply = Vec::new();
-        let mut seen_out = false;
-        while !(seen_out && reply.len() >= read_len) {
+        self.await_in(inp)
+    }
+
+    fn await_out(&mut self, out: u64) -> Result<(), DeviceError> {
+        loop {
+            let done = self
+                .transport
+                .reap(REPLY)?
+                .ok_or_else(|| DeviceError::new("The device did not accept the session command."))?;
+            if done.id == out {
+                return Ok(());
+            }
+            self.spare.push(done);
+        }
+    }
+
+    fn await_in(&mut self, inp: u64) -> Result<Vec<u8>, DeviceError> {
+        loop {
             let done = self
                 .transport
                 .reap(REPLY)?
                 .ok_or_else(|| DeviceError::new("The device did not answer the session command."))?;
-            if done.id == out {
-                seen_out = true;
-            } else if done.id == inp {
-                reply = done.data;
-            } else {
-                self.spare.push(done);
+            if done.id == inp {
+                return Ok(done.data);
             }
+            self.spare.push(done);
         }
-        Ok(reply)
     }
 
     /// Sends one handshake or configuration command and reads its reply.
@@ -80,22 +92,9 @@ impl<'a> Session<'a> {
         protocol::encode_command(&mut frame, self.keys.key(), true);
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, frame)?;
+        self.await_out(out)?;
         let inp = self.transport.submit_bulk_in(ENDPOINT_IN, 1)?;
-        let mut seen_out = false;
-        let mut got = false;
-        while !(seen_out && got) {
-            let done = self
-                .transport
-                .reap(REPLY)?
-                .ok_or_else(|| DeviceError::new("The device did not acknowledge a bitstream frame."))?;
-            if done.id == out {
-                seen_out = true;
-            } else if done.id == inp {
-                got = true;
-            } else {
-                self.spare.push(done);
-            }
-        }
+        self.await_in(inp)?;
         Ok(())
     }
 
