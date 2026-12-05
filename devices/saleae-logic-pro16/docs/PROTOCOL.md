@@ -476,6 +476,14 @@ So the first byte of every command is encoded by the sender's flag logic, and a 
 reproduce the flags for the command's kind rather than copy them from another session. That is the
 remaining discrepancy in sessions built from a captured template.
 
+**The fresh-boot diagnostic narrowed the first command.** On a cold-booted device, the engine's
+transport sent the token (`e2 60 78 17 9f`) and the first handshake command (`11 4e 77`): both
+writes completed, and the device **stalled the first command's reply**. The same bytes are what the
+application sends for the same token, so the remaining suspects are the key the device derives from
+the token on a fresh load (the base and checksum pair) or its state after our own earlier attempts.
+The next cold boot should test the standard token first and, if the reply still stalls, the
+`0x8E354B0C` base variant — each attempt can wedge the channel, so only one variant per boot.
+
 **C is state-dependent.** The token's checksum byte is the payload's first byte XORed with C, and C
 follows the field at `object + 0x58`: the constructor value 0x354B248E gives C = 0x8E XOR 0x24 = 0xAA,
 while the updated value 0x354B0C8E gives C = 0x82. The application's token captured on a **freshly
