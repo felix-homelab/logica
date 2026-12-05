@@ -117,6 +117,8 @@ impl<'a> Session<'a> {
         protocol::encode_command(&mut a, self.keys.key(), false);
         self.keys.advance();
         let out_a = self.transport.submit_bulk_out(ENDPOINT_OUT, a)?;
+        // The application's two writes are separate calls with a natural gap.
+        std::thread::sleep(PACE);
         let mut b = second.to_vec();
         protocol::encode_command(&mut b, self.keys.key(), false);
         self.keys.advance();
