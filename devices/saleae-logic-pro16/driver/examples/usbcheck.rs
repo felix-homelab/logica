@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use logica_device::Transport;
 use logica_device::usb::NusbTransport;
+use logica_saleae_logic_pro16::SaleaeLogicPro16;
 use logica_saleae_logic_pro16_protocol as protocol;
 
 fn trace(t: &mut NusbTransport, n: usize, tag: &str) {
@@ -29,6 +30,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("no device");
         return Ok(());
     };
+    match logica_device::UsbDriver::probe(&SaleaeLogicPro16, &mut t) {
+        Ok(info) => println!("probe: {}", info.map_or_else(|| "not ours".into(), |i| i.model)),
+        Err(e) => println!("probe: {e}"),
+    }
     let token = 0x1122_3344u32;
     let command = protocol::token_command(token, 0x82);
     let a = t.submit_bulk_in(0x81, 1024)?;
