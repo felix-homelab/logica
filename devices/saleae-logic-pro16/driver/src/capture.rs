@@ -91,6 +91,7 @@ impl<'a> Session<'a> {
                 self.spare.push(done);
             }
         }
+        self.keys.advance();
         Ok(reply.unwrap_or_default())
     }
 
@@ -123,6 +124,7 @@ impl<'a> Session<'a> {
                 self.spare.push(done);
             }
         }
+        self.keys.advance();
         Ok(())
     }
 
