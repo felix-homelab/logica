@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod adapter;
+pub mod capture;
 pub mod driver;
 pub mod loader;
 pub mod session;

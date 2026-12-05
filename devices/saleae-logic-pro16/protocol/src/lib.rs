@@ -187,7 +187,8 @@ pub fn image_pieces(image: &[u8]) -> Vec<(&[u8], &[u8])> {
     if image.len() < FRAME_PAYLOAD {
         return pieces;
     }
-    pieces.push((&[][..], &image[..FRAME_PAYLOAD]));
+    // The first frame carries the fixed header bytes ff 00; the image starts with its payload.
+    pieces.push((&[0xff, 0x00][..], &image[..FRAME_PAYLOAD]));
     let mut offset = FRAME_PAYLOAD;
     while offset + 2 + FRAME_PAYLOAD <= image.len() {
         pieces.push((&image[offset..offset + 2], &image[offset + 2..offset + 2 + FRAME_PAYLOAD]));
@@ -655,7 +656,7 @@ mod tests {
             .collect();
         let pieces = image_pieces(&image);
         assert_eq!(pieces.len(), 4);
-        assert!(pieces[0].0.is_empty());
+        assert_eq!(pieces[0].0, &[0xff, 0x00]);
         assert_eq!(pieces[0].1, &image[..FRAME_PAYLOAD]);
         assert_eq!(pieces[1].0, &image[FRAME_PAYLOAD..FRAME_PAYLOAD + 2]);
         assert_eq!(pieces[1].1, &image[FRAME_PAYLOAD + 2..FRAME_PAYLOAD + 2 + FRAME_PAYLOAD]);

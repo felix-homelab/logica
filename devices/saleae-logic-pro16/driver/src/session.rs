@@ -24,6 +24,11 @@ impl KeyStream {
         self.key
     }
 
+    /// Advances the key one step (after a transfer).
+    pub fn advance(&mut self) {
+        self.key = protocol::key_update(self.key);
+    }
+
     /// Encrypts one command (plaintext in place) and advances the key.
     pub fn command(&mut self, plaintext: &mut [u8]) {
         protocol::apply_key(plaintext, self.key);
