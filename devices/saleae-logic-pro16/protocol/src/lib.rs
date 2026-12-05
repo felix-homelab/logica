@@ -428,7 +428,7 @@ pub const CONFIG_COMMANDS: [&[u8]; 77] = [
 /// The reply lengths after each of CONFIG_COMMANDS (0 means no reply).
 pub const CONFIG_READS: [usize; 77] = [
     1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 36, 1, 36, 1, 1, 36, 1, 1,
-    36, 1, 1, 36, 1, 1, 36, 1, 1, 36, 1, 1, 0, 0, 1, 0, 0, 1, 68, 68, 68, 68, 1, 1, 5, 1, 1, 68, 68, 68, 68,
+    36, 1, 1, 36, 1, 1, 36, 1, 1, 36, 1, 1, 1, 0, 1, 1, 0, 1, 68, 68, 68, 68, 1, 1, 5, 1, 1, 68, 68, 68, 68,
     68, 68, 68, 68, 1, 1, 1, 1, 1, 1, 1, 15,
 ];
 
@@ -601,7 +601,7 @@ mod tests {
     #[test]
     fn the_configuration_replies_match_the_commands() {
         assert_eq!(CONFIG_READS.len(), CONFIG_COMMANDS.len());
-        assert_eq!(CONFIG_READS.iter().sum::<usize>(), 1143);
+        assert_eq!(CONFIG_READS.iter().sum::<usize>(), 1145);
         assert_eq!(CONFIG_READS[28], 36);
         assert_eq!(CONFIG_READS[76], 15);
     }
