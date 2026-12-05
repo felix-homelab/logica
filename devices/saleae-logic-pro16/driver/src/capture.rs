@@ -66,12 +66,25 @@ impl<'a> Session<'a> {
         done.ok_or_else(|| DeviceError::new("The device did not answer the session command."))
     }
 
-    fn exchange(&mut self, mut buf: Vec<u8>, frame: bool, _read_len: usize) -> Result<Vec<u8>, DeviceError> {
+    fn exchange(&mut self, mut buf: Vec<u8>, frame: bool, read_len: usize) -> Result<Vec<u8>, DeviceError> {
         std::thread::sleep(PACE);
         protocol::encode_command(&mut buf, self.keys.key(), frame);
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, buf)?;
         trace(format_args!("write {out} standing {}", self.standing.unwrap_or(0)));
+        if read_len == 0 {
+            // A command without a reply keeps the standing read and only waits for its write.
+            let mut out_done = false;
+            while !out_done {
+                let done = self.next_done()?;
+                if done.id == out {
+                    out_done = true;
+                } else {
+                    self.spare.push(done);
+                }
+            }
+            return Ok(Vec::new());
+        }
         let next = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         let old = self
             .standing
