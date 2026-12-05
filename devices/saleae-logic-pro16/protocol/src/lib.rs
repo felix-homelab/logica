@@ -424,6 +424,13 @@ pub const CONFIG_COMMANDS: [&[u8]; 77] = [
     ],
 ];
 
+/// The reply lengths after each of CONFIG_COMMANDS (0 means no reply).
+pub const CONFIG_READS: [usize; 77] = [
+    1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 36, 1, 36, 1, 1, 36, 1, 1,
+    36, 1, 1, 36, 1, 1, 36, 1, 1, 36, 1, 1, 0, 1, 1, 0, 1, 1, 68, 68, 68, 68, 1, 1, 5, 1, 1, 68, 68, 68, 68,
+    68, 68, 68, 68, 1, 1, 1, 1, 1, 1, 1, 15,
+];
+
 /// The size of one stream read the app issues and the device fills: 52 blocks of 4096 bytes.
 pub const STREAM_READ: usize = 212_992;
 
@@ -568,6 +575,14 @@ pub fn parse_configuration(bytes: &[u8]) -> Result<Configuration, DescriptorErro
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_configuration_replies_match_the_commands() {
+        assert_eq!(CONFIG_READS.len(), CONFIG_COMMANDS.len());
+        assert_eq!(CONFIG_READS.iter().sum::<usize>(), 1145);
+        assert_eq!(CONFIG_READS[28], 36);
+        assert_eq!(CONFIG_READS[76], 15);
+    }
 
     #[test]
     fn the_configuration_sequence_is_the_captured_one() {
