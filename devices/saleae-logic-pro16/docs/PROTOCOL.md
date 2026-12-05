@@ -353,6 +353,13 @@ layer; the bytes are all here. So the upload, the configuration and
 the bring-up sequence are all recoverable from our own captures; what remains is what the plaintext
 bring-up commands mean and how the frame's first byte is chosen.
 
+**What the engine transport needs for this device.** Two integration facts, found on hardware:
+a bulk IN transfer with a buffer smaller than the endpoint's max packet (1024) fails on macOS, so
+replies are read with 1024-byte buffers and the returned data is the reply; and the reply read is
+queued **before** the command is written — the device answers a read that is already waiting, while a
+read submitted after the write can time out. Both hold for the 3/2/8/8/2 handshake commands and the
+frame acknowledgements.
+
 **The capture keeps running with periodic commands.** A replayed session that stops at the start streams
 the idle pattern, and the tap shows why: during a live capture the application keeps exchanging small
 commands around the stream reads — a 6-byte status command, a 36-byte reply, a 13-byte configuration
