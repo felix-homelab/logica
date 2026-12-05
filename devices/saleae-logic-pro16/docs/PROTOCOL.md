@@ -399,6 +399,14 @@ capture produced entirely by our own session construction. The bytes are the mix
 preset's enabled channels (analog included), so the digital-only packing measured earlier does not
 apply to this buffer; decoding it per channel set is the next layer.
 
+**The configuration mapping, what is known.** The 33-byte configuration write carries the rate in six
+bytes (positions 14, 18, 22, 26, 30, 32 after undoing the word chain); captures at 6.25, 125 and
+250 MS/s pin the triples shown in the protocol crate's tests. The channel set is encoded in the
+surrounding register writes (the `a0 80 03 03 RR 04 VV 05 WW` triples and the 834-byte table), and the
+D0-only and four-channel sessions differ there; the field meanings are not yet derived, so a driver
+that accepts arbitrary channel sets still needs that mapping. The start command is configuration
+dependent as well (`09 1b` for D0-only, `66 a2` for the four-channel preset).
+
 **The start command, found.** Starting a capture through the application's "Capture > Start Capture" menu
 with our hooks attached records the missing write: after the configuration and an 18-byte command, the
 application sends a **two-byte command** (its plaintext in that session was `66 a2`), reads a two-byte
