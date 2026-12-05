@@ -420,6 +420,14 @@ set and rate are carried by the start command alone in these captures, which nar
 the meaning of those two bytes. The start command is configuration
 dependent as well (`09 1b` for D0-only, `66 a2` for the four-channel preset).
 
+**Replies travel on a pipeline of reads.** The device answers the **oldest read pending** when it
+processes a command that has a reply; the trace shows the first reply arriving on a read submitted
+before the token and the second on a read submitted after the first command. The application keeps
+reads in flight, so a configuration with two writes and one read (the captured `W 5, W 3, R 1`
+groups) shifts which command a later read belongs to, while the **number** of replies and reads stays
+the same. A driver therefore tracks the reply count, not a rigid command-reply pairing: one read
+collected per reply-producing command keeps the key schedule aligned even when the pairing shifts.
+
 **The start command, found.** Starting a capture through the application's "Capture > Start Capture" menu
 with our hooks attached records the missing write: after the configuration and an 18-byte command, the
 application sends a **two-byte command** (its plaintext in that session was `66 a2`), reads a two-byte
