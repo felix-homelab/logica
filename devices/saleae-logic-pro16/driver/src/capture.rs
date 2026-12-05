@@ -34,7 +34,7 @@ impl<'a> Session<'a> {
         // The token command has no reply: the device answers the first handshake command. The
         // device needs a moment after the token before the first command.
         transport.submit_bulk_out(ENDPOINT_OUT, token_command.to_vec())?;
-        std::thread::sleep(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(80));
         Ok(Self { transport, keys, spare: Vec::new() })
     }
 
@@ -50,8 +50,8 @@ impl<'a> Session<'a> {
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, buf)?;
         self.await_out(out)?;
-        // The application reads a command's reply after a short pause, not immediately.
-        std::thread::sleep(Duration::from_millis(10));
+        // The application reads a command's reply after about the same pause as after the token.
+        std::thread::sleep(Duration::from_millis(75));
         let inp = self.transport.submit_bulk_in(ENDPOINT_IN, read_len.max(1))?;
         self.await_in(inp)
     }

@@ -55,12 +55,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if start.elapsed() >= Duration::from_secs(10) {
         println!("token out: no completion in 10 s");
     }
-    std::thread::sleep(Duration::from_millis(30));
+    std::thread::sleep(Duration::from_millis(80));
     let mut first = protocol::HANDSHAKE[0].0.to_vec();
     protocol::encode_command(&mut first, token, false);
     let id = t.submit_bulk_out(0x01, first)?;
     step(&mut t, "cmd1 out", id, true);
-    std::thread::sleep(Duration::from_millis(50));
+    std::thread::sleep(Duration::from_millis(75));
     let id = t.submit_bulk_in(0x81, 1)?;
     step(&mut t, "cmd1 in", id, true);
     Ok(())
