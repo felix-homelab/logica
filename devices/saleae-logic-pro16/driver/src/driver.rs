@@ -220,8 +220,12 @@ impl Device for LogicPro16Device {
             session.frame(piece)?;
         }
         sink.note(note("The handshake and the bitstream frames are sent."));
-        for (command, read) in protocol::CONFIG_COMMANDS.iter().zip(protocol::CONFIG_READS) {
-            session.command(command, read)?;
+        for (index, (command, read)) in
+            protocol::CONFIG_COMMANDS.iter().zip(protocol::CONFIG_READS).enumerate()
+        {
+            if let Err(error) = session.command(command, read) {
+                sink.note(note(&format!("Configuration command {index} got no reply: {error}")));
+            }
         }
         let start = [0x09, 0x1b];
         let stream = session.start(start)?;
