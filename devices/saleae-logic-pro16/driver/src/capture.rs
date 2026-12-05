@@ -117,7 +117,8 @@ impl<'a> Session<'a> {
         protocol::encode_command(&mut a, self.keys.key(), false);
         self.keys.advance();
         let out_a = self.transport.submit_bulk_out(ENDPOINT_OUT, a)?;
-        std::thread::sleep(PACE);
+        // A pause keeps the device from seeing the two writes as one transfer.
+        std::thread::sleep(Duration::from_millis(30));
         let mut b = second.to_vec();
         protocol::encode_command(&mut b, self.keys.key(), false);
         self.keys.advance();
