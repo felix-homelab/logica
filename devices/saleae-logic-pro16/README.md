@@ -42,9 +42,10 @@ the bitstream image from the installed Logic 2 (ADR 0014), sends the keyed hands
 frames, sends the recorded configuration, issues the start and decodes the digital stream into the
 sink. Other channels, rates and the mixed digital and analog stream are refused with what is
 missing. The capture path is unit-tested against a mock transport. On the real device the session runs the
-handshake, all 410 frames and the configuration, and is being closed out at the two configuration
-commands whose replies the captured sequence does not clearly assign; the remaining step is one
-cold-boot run to the start and the stream, then the digital decode comparison.
+handshake, all 410 frames and configuration commands 0–45 with their replies; it then stops at the
+application's live-pair traffic (see `docs/PROTOCOL.md`), whose values the application generates per
+session and whose transfer grouping could not be reproduced. The capture start and stream therefore
+remain unverified on hardware; everything before the pairs is confirmed.
 
 1. **The bitstream question is decided and its shape is known.** [ADR 0014](../../docs/adr/0014-saleae-bitstream-from-installed-logic.md)
    allows a driver to read the bitstream and firmware from the person's own Logic 2 installation at
