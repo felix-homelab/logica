@@ -7,6 +7,12 @@ use logica_saleae_logic_pro16_protocol as protocol;
 
 use crate::session::KeyStream;
 
+fn trace(args: std::fmt::Arguments<'_>) {
+    if std::env::var_os("SALEAE_TRACE").is_some() {
+        eprintln!("saleae: {args}");
+    }
+}
+
 /// The response endpoint.
 pub const ENDPOINT_IN: u8 = 0x81;
 /// The command endpoint.
@@ -37,8 +43,10 @@ impl<'a> Session<'a> {
         // A read stands on the response endpoint before the token: the device's first reply
         // (the token's acknowledgement) is delivered once the first command follows.
         let standing = transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
+        trace(format_args!("standing read {standing}"));
         let session = Self { transport, keys, spare: Vec::new(), standing: Some(standing) };
         let _token = session.transport.submit_bulk_out(ENDPOINT_OUT, token_command.to_vec())?;
+        trace(format_args!("token write {_token}"));
         std::thread::sleep(Duration::from_millis(80));
         Ok(session)
     }
@@ -50,9 +58,12 @@ impl<'a> Session<'a> {
     }
 
     fn next_done(&mut self) -> Result<TransferDone, DeviceError> {
-        self.transport
-            .reap(REPLY)?
-            .ok_or_else(|| DeviceError::new("The device did not answer the session command."))
+        let done = self.transport.reap(REPLY)?;
+        match &done {
+            Some(d) => trace(format_args!("reaped {} len {}", d.id, d.data.len())),
+            None => trace(format_args!("reap timed out")),
+        }
+        done.ok_or_else(|| DeviceError::new("The device did not answer the session command."))
     }
 
     fn exchange(&mut self, mut buf: Vec<u8>, frame: bool, _read_len: usize) -> Result<Vec<u8>, DeviceError> {
@@ -60,6 +71,7 @@ impl<'a> Session<'a> {
         protocol::encode_command(&mut buf, self.keys.key(), frame);
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, buf)?;
+        trace(format_args!("write {out} standing {}", self.standing.unwrap_or(0)));
         let next = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         let old = self
             .standing
