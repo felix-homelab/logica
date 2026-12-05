@@ -433,6 +433,17 @@ groups) shifts which command a later read belongs to, while the **number** of re
 the same. A driver therefore tracks the reply count, not a rigid command-reply pairing: one read
 collected per reply-producing command keeps the key schedule aligned even when the pairing shifts.
 
+**Every read is submitted with a one-byte request write.** The tap shows the application writing a
+single `00` on the response pipe before each reply is read (`XFER-OUT pipe=2 len=1 head=00` then
+`XFER-IN pipe=2`). The read-request write is not part of the key schedule's wire traffic (only the
+write and the reply advance it) but it does tell the device that a reply buffer is coming.
+
+**The live pair commands are ordinary keyed transfers.** Decrypting a fresh session's `W 5, W 3` pair
+with the measured key schedule yields the same repeating-key XOR as every other command (the
+5-byte pair shows the key's first byte repeated in the fifth position), so the pairs are normal
+keyed commands carrying random values — the device neither checks the values against the previous
+session nor rejects fresh ones.
+
 **The start command, found.** Starting a capture through the application's "Capture > Start Capture" menu
 with our hooks attached records the missing write: after the configuration and an 18-byte command, the
 application sends a **two-byte command** (its plaintext in that session was `66 a2`), reads a two-byte
