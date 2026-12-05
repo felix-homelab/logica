@@ -420,6 +420,11 @@ set and rate are carried by the start command alone in these captures, which nar
 the meaning of those two bytes. The start command is configuration
 dependent as well (`09 1b` for D0-only, `66 a2` for the four-channel preset).
 
+**A wedged unit does not answer EP0 either.** With the command channel stuck, vendor control requests to
+the running firmware (0xA0 with wValue 0 or 0x00F0, no data) time out, so no host-side request jumps the
+unit back to the bootloader. Only a physical replug (or the rare reset that lands in the bootloader)
+recovers it; this is why every capture attempt must start from a cold boot.
+
 **Replies travel on a pipeline of reads.** The device answers the **oldest read pending** when it
 processes a command that has a reply; the trace shows the first reply arriving on a read submitted
 before the token and the second on a read submitted after the first command. The application keeps
