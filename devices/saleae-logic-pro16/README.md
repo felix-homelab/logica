@@ -41,8 +41,10 @@ The driver accepts **D0 at 6.25 MS/s in Stream mode** and runs the whole session
 the bitstream image from the installed Logic 2 (ADR 0014), sends the keyed handshake, uploads the
 frames, sends the recorded configuration, issues the start and decodes the digital stream into the
 sink. Other channels, rates and the mixed digital and analog stream are refused with what is
-missing. The capture path is unit-tested against a mock transport; the real-device run is pending a
-cold boot of the unit.
+missing. The capture path is unit-tested against a mock transport. On the real device the session runs the
+handshake, all 410 frames and the configuration, and is being closed out at the two configuration
+commands whose replies the captured sequence does not clearly assign; the remaining step is one
+cold-boot run to the start and the stream, then the digital decode comparison.
 
 1. **The bitstream question is decided and its shape is known.** [ADR 0014](../../docs/adr/0014-saleae-bitstream-from-installed-logic.md)
    allows a driver to read the bitstream and firmware from the person's own Logic 2 installation at
