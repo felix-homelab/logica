@@ -29,8 +29,8 @@ impl<'a> Session<'a> {
     /// Starts a session with a token, sending the token command unkeyed.
     pub fn begin(transport: &'a mut dyn Transport, token: u32, checksum: u8) -> Result<Self, DeviceError> {
         let (keys, token_command) = KeyStream::begin(token, checksum);
+        // The token command has no reply: the device answers the first handshake command.
         transport.submit_bulk_out(ENDPOINT_OUT, token_command.to_vec())?;
-        reap_one(transport, 5)?;
         Ok(Self { transport, keys, spare: Vec::new() })
     }
 
@@ -120,19 +120,6 @@ impl<'a> Session<'a> {
             } else {
                 return Err(DeviceError::new("The device sent no stream data."));
             }
-        }
-    }
-}
-
-fn reap_one(transport: &mut dyn Transport, len: usize) -> Result<TransferDone, DeviceError> {
-    let id = transport.submit_bulk_in(ENDPOINT_IN, len)?;
-    loop {
-        if let Some(done) = transport.reap(REPLY)? {
-            if done.id == id {
-                return Ok(done);
-            }
-        } else {
-            return Err(DeviceError::new("The device did not answer the token command."));
         }
     }
 }
