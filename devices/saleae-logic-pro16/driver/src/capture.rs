@@ -83,6 +83,8 @@ impl<'a> Session<'a> {
                     self.spare.push(done);
                 }
             }
+            // The device answers a fresh read; replace the standing one for the next command.
+            self.standing = Some(self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?);
             return Ok(Vec::new());
         }
         let next = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
