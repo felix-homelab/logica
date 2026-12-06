@@ -227,7 +227,7 @@ impl Device for LogicPro16Device {
                 // The pair's captured values are session-bound; use them as captured.
                 let first = protocol::CONFIG_COMMANDS[index];
                 let second = protocol::CONFIG_COMMANDS[index + 1];
-                if let Err(error) = session.pair(first, second) {
+                if let Err(error) = session.pair(first, second, protocol::CONFIG_READS[index + 1]) {
                     sink.note(note(&format!("Configuration pair {index} got no reply: {error}")));
                 }
                 index += 2;

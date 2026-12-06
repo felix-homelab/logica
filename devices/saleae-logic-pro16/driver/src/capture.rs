@@ -31,39 +31,42 @@ pub struct Session<'a> {
     transport: &'a mut dyn Transport,
     keys: KeyStream,
     spare: Vec<TransferDone>,
-    standing: Option<u64>,
 }
 
 impl<'a> Session<'a> {
     /// Starts a session with a token, sending the token command unkeyed.
     pub fn begin(transport: &'a mut dyn Transport, token: u32, checksum: u8) -> Result<Self, DeviceError> {
         let (keys, token_command) = KeyStream::begin(token, checksum);
-        // One read stands on the response endpoint before the token; the device answers it with
-        // the first command's reply. The token command itself has no reply.
-        // A read stands on the response endpoint before the token: the device's first reply
-        // (the token's acknowledgement) is delivered once the first command follows.
-        let standing = transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
-        trace(format_args!("standing read {standing}"));
-        let session = Self { transport, keys, spare: Vec::new(), standing: Some(standing) };
-        let _token = session.transport.submit_bulk_out(ENDPOINT_OUT, token_command.to_vec())?;
-        trace(format_args!("token write {_token}"));
+        let mut session = Self { transport, keys, spare: Vec::new() };
+        let token_out = session.transport.submit_bulk_out(ENDPOINT_OUT, token_command.to_vec())?;
+        trace(format_args!("token write {token_out}"));
+        session.await_id(token_out)?;
         std::thread::sleep(Duration::from_millis(80));
         Ok(session)
     }
 
-    /// The current key.
-    #[must_use]
-    pub const fn key(&self) -> u32 {
+    /// The key currently held by the session.
+    pub fn key(&self) -> u32 {
         self.keys.key()
     }
 
     fn next_done(&mut self) -> Result<TransferDone, DeviceError> {
-        let done = self.transport.reap(REPLY)?;
-        match &done {
-            Some(d) => trace(format_args!("reaped {} len {}", d.id, d.data.len())),
-            None => trace(format_args!("reap timed out")),
+        self.transport
+            .reap(REPLY)?
+            .ok_or_else(|| DeviceError::new("The device did not answer the session command."))
+    }
+
+    fn await_id(&mut self, wanted: u64) -> Result<Vec<u8>, DeviceError> {
+        if let Some(index) = self.spare.iter().position(|t| t.id == wanted) {
+            return Ok(self.spare.remove(index).data);
         }
-        done.ok_or_else(|| DeviceError::new("The device did not answer the session command."))
+        loop {
+            let done = self.next_done()?;
+            if done.id == wanted {
+                return Ok(done.data);
+            }
+            self.spare.push(done);
+        }
     }
 
     fn exchange(&mut self, mut buf: Vec<u8>, frame: bool, read_len: usize) -> Result<Vec<u8>, DeviceError> {
@@ -71,118 +74,52 @@ impl<'a> Session<'a> {
         protocol::encode_command(&mut buf, self.keys.key(), frame);
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, buf)?;
-        trace(format_args!("write {out} standing {}", self.standing.unwrap_or(0)));
+        self.await_id(out)?;
         if read_len == 0 {
-            // A command without a reply keeps the standing read and only waits for its write.
-            let mut out_done = false;
-            while !out_done {
-                let done = self.next_done()?;
-                if done.id == out {
-                    out_done = true;
-                } else {
-                    self.spare.push(done);
-                }
-            }
-            // The device answers a fresh read; replace the standing one for the next command.
-            self.standing = Some(self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?);
             return Ok(Vec::new());
         }
-        let next = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
-        let old = self
-            .standing
-            .replace(next)
-            .ok_or_else(|| DeviceError::new("No read is standing on the response endpoint."))?;
-        // One reap loop classifies the completions: the write's own, and the reply delivered to
-        // the read that was standing when the command was written.
-        let mut out_done = false;
-        let mut reply = self.spare.iter().position(|t| t.id == old).map(|i| self.spare.remove(i).data);
-        while !(out_done && reply.is_some()) {
-            let done = self.next_done()?;
-            if done.id == out {
-                out_done = true;
-            } else if done.id == old {
-                reply = Some(done.data);
-            } else {
-                self.spare.push(done);
-            }
-        }
+        let input = self.transport.submit_bulk_in(ENDPOINT_IN, read_len)?;
+        let data = self.await_id(input)?;
         self.keys.advance();
-        Ok(reply.unwrap_or_default())
+        Ok(data)
     }
 
-    /// Sends one command split across two writes and reads its single reply.
-    pub fn pair(&mut self, first: &[u8], second: &[u8]) -> Result<Vec<u8>, DeviceError> {
+    pub fn command(&mut self, plaintext: &[u8], read_len: usize) -> Result<Vec<u8>, DeviceError> {
+        self.exchange(plaintext.to_vec(), false, read_len)
+    }
+
+    pub fn pair(&mut self, first: &[u8], second: &[u8], read_len: usize) -> Result<Vec<u8>, DeviceError> {
         std::thread::sleep(PACE);
-        // The live pair's first write is plain key-XORed; the second follows the command rule.
         let mut a = first.to_vec();
         protocol::encode_plain(&mut a, self.keys.key());
         self.keys.advance();
         let out_a = self.transport.submit_bulk_out(ENDPOINT_OUT, a)?;
+        self.await_id(out_a)?;
         std::thread::sleep(PACE);
         let mut b = second.to_vec();
         protocol::encode_command(&mut b, self.keys.key(), false);
         self.keys.advance();
         let out_b = self.transport.submit_bulk_out(ENDPOINT_OUT, b)?;
-        // The reply follows the writes; it may land on the standing read or on a fresh one.
-        let fresh = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
-        let old =
-            self.standing.ok_or_else(|| DeviceError::new("No read is standing on the response endpoint."))?;
-        let mut done_a = false;
-        let mut done_b = false;
-        let mut reply = None;
-        let mut used = 0;
-        while !(done_a && done_b && reply.is_some()) {
-            let done = self.next_done()?;
-            if done.id == out_a {
-                done_a = true;
-            } else if done.id == out_b {
-                done_b = true;
-            } else if (done.id == old || done.id == fresh) && reply.is_none() {
-                reply = Some(done.data);
-                used = done.id;
-            } else {
-                self.spare.push(done);
-            }
-        }
-        self.standing = Some(if used == old { fresh } else { old });
+        self.await_id(out_b)?;
+        let input = self.transport.submit_bulk_in(ENDPOINT_IN, read_len.max(1))?;
+        let data = self.await_id(input)?;
         self.keys.advance();
-        Ok(reply.unwrap_or_default())
+        Ok(data)
     }
 
-    /// Sends one handshake or configuration command and reads its reply.
-    pub fn command(&mut self, plaintext: &[u8], read_len: usize) -> Result<Vec<u8>, DeviceError> {
-        self.exchange(plaintext.to_vec(), false, read_len)
-    }
-
-    /// Sends one bitstream frame and reads its one-byte ack.
     pub fn frame(&mut self, piece: (&[u8], &[u8])) -> Result<(), DeviceError> {
         std::thread::sleep(PACE);
         let mut frame = protocol::frame(piece, 0x7f);
         protocol::encode_command(&mut frame, self.keys.key(), true);
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, frame)?;
-        let next = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
-        let old = self
-            .standing
-            .replace(next)
-            .ok_or_else(|| DeviceError::new("No read is standing on the response endpoint."))?;
-        let mut out_done = false;
-        let mut got = false;
-        while !(out_done && got) {
-            let done = self.next_done()?;
-            if done.id == out {
-                out_done = true;
-            } else if done.id == old {
-                got = true;
-            } else {
-                self.spare.push(done);
-            }
-        }
+        self.await_id(out)?;
+        let input = self.transport.submit_bulk_in(ENDPOINT_IN, 1)?;
+        self.await_id(input)?;
         self.keys.advance();
         Ok(())
     }
 
-    /// Queues the stream read, sends the start and returns the stream transfer id.
     pub fn start(&mut self, start: [u8; 2]) -> Result<u64, DeviceError> {
         let id = self.transport.submit_bulk_in(ENDPOINT_STREAM, STREAM_READ)?;
         self.exchange(start.to_vec(), false, 2)?;
