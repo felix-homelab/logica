@@ -425,6 +425,14 @@ the running firmware (0xA0 with wValue 0 or 0x00F0, no data) time out, so no hos
 unit back to the bootloader. Only a physical replug (or the rare reset that lands in the bootloader)
 recovers it; this is why every capture attempt must start from a cold boot.
 
+**A live capture reads its data asynchronously.** During a capture the application issues
+`IOConnectCallAsyncMethod` with selector 6 and a seven-element scalar array: pipe 3, two timeout-like
+values (`1000`), a shared buffer address, and a length of 212,992 — one stream read per call. The
+buffer the device fills is not the raw stream: its first bytes are pointer-like fields
+(`7e 46 ba 76 …`, `6f ba 76 …`) followed by data and app text, so the sample region sits behind a
+descriptor that still needs decoding. The synchronous `0x82` bulk reads seen in the keyed replay are
+the other stream access path.
+
 **The configuration does not depend on the preset.** A tapped session with the four-channel mixed
 preset (A0, D0, A1, D1 at 6.25 MS/s) carries exactly the same 46 configuration commands and reply
 lengths as the digital-only session; the preset's channels and rates are not encoded in the
