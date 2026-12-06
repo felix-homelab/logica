@@ -369,7 +369,7 @@ function openSettings(): void {
 
 async function chooseFiles(): Promise<string[]> {
   const r = await dialog.showOpenDialog(main ?? BrowserWindow.getFocusedWindow()!, {
-    title: 'Open capture',
+    title: 'Open a file',
     properties: ['openFile', 'multiSelections'],
     filters: [
       { name: 'Captures', extensions: ['lacap', 'demo', 'sr', 'vcd'] },
@@ -401,7 +401,7 @@ function buildMenu(): void {
             ? settings.recent.map((f) => ({ label: f, click: () => openFiles([f]) }))
             : [{ label: 'No recent captures', enabled: false }],
         },
-        action('Capture…', 'capture.live', 'CmdOrCtrl+R'),
+        action('Capture from a device', 'capture.live', 'CmdOrCtrl+R'),
         { type: 'separator' },
         action('Save', 'file.save', 'CmdOrCtrl+S'),
         action('Save as…', 'file.saveAs', 'CmdOrCtrl+Shift+S'),
@@ -444,7 +444,7 @@ function buildMenu(): void {
     {
       label: 'Help',
       submenu: [
-        action('Keyboard shortcuts', 'help.keys', 'F1'),
+        action('Keyboard shortcuts…', 'help.keys', 'F1'),
         { type: 'separator' },
         { label: 'Open the log folder', click: () => void shell.openPath(join(dataDir(), 'logs')) },
         { label: 'Documentation', click: () => void shell.openExternal('https://github.com/felix-homelab/logica#readme') },

@@ -29,7 +29,7 @@ export function useSize(panel: Panel): number {
   return fit(panel, stored, useRoom(panel));
 }
 
-export function Splitter({ panel, edge }: { panel: Panel; edge: Edge }) {
+export function Splitter({ panel, edge, name }: { panel: Panel; edge: Edge; /** What the panel is called, when "side panel" is too vague. */ name?: string }) {
   const room = useRoom(panel);
   const size = useSize(panel);
   const drag = useRef<{ at: number; size: number } | null>(null);
@@ -62,7 +62,7 @@ export function Splitter({ panel, edge }: { panel: Panel; edge: Edge }) {
       role="separator"
       tabIndex={0}
       aria-orientation={vertical ? 'vertical' : 'horizontal'}
-      aria-label={`Size of the ${NAMES[panel]}`}
+      aria-label={`Size of the ${name ?? NAMES[panel]}`}
       aria-valuenow={size}
       aria-valuemin={LIMITS[panel].min}
       aria-valuemax={mostFor(panel, room)}

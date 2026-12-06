@@ -1,7 +1,7 @@
 // The start screen: open a capture, the recent ones, the analysers that were found, and how an
 // agent connects.
 import { Icon, Mark } from '@logica/ui';
-import { rate } from './format.ts';
+import { count, rate } from './format.ts';
 import { openDialog, openFiles, openSide, useDeviceWatch, useStore } from './store.ts';
 
 const fileName = (path: string): string => path.split(/[\\/]/).pop() ?? path;
@@ -13,6 +13,7 @@ export function Start() {
   const mcp = useStore((s) => s.mcp);
   const recent = settings?.recent ?? [];
   const devices = session?.devices ?? [];
+  const first = devices[0];
   // an analyser plugged in while the start screen is open appears by itself
   useDeviceWatch(true);
   return (
@@ -26,7 +27,9 @@ export function Start() {
             <Icon name="play" size={20} />
             <b>Capture</b>
             <span className="note">
-              {devices.length ? `From the ${devices[0]!.info.model}: choose the rate, the channels and a trigger.` : 'From an analyser, once one is connected.'}
+              {first
+                ? `From the ${first.info.model}: choose ${(first.capabilities.triggerLevels ?? 0) > 0 ? 'the rate, the channels and a trigger' : 'the rate and the channels'}.`
+                : 'From an analyser, once one is connected.'}
             </span>
           </button>
           <button className="tile" onClick={() => void openDialog()}>
@@ -70,7 +73,7 @@ export function Start() {
                   </span>
                 )}
                 <span className="note">
-                  {d.info.channels} channels · up to {rate(Math.max(0, ...d.capabilities.ratesHz))}
+                  {count(d.info.channels, 'channel')} · up to {rate(Math.max(0, ...d.capabilities.ratesHz))}
                 </span>
               </span>
               <span className="state">

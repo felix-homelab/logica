@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CommandError, type Output } from '@logica/api';
 import { Button, Icon } from '@logica/ui';
 import { bridge, client } from '../bridge.ts';
-import { int, tick, time } from '../format.ts';
+import { count, int, tick, time } from '../format.ts';
 import { jumpTo, setBottomOpen, useEventCount, useStore, type CaptureInfo } from '../store.ts';
 import { tableNeeds } from '../relevance.ts';
 import { Splitter, useSize } from '../Splitter.tsx';
@@ -93,8 +93,8 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
   }, [data, height]);
 
   const summary = capture.decoders.length
-    ? capture.decoders.map((d) => `${d.config.name} ${int(d.frames)} frames`).join(' · ')
-    : 'No decoders yet. "Decoders" in the toolbar looks for UART, I²C, SPI and more in the signals and lists what it found, for you to add.';
+    ? capture.decoders.map((d) => `${d.config.name} ${count(d.frames, 'frame')}`).join(' · ')
+    : 'No decoders yet. "Decoders" in the toolbar looks for UART, I2C, SPI and more in the signals and lists what it found, for you to add.';
   const rate = capture.sampleRateHz;
 
   return (
@@ -103,15 +103,15 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
       <div className="decoded__head">
         <b>Decoded</b>
         {open && capture.decoders.length > 1 ? (
-          <div className="decoded__tabs" role="tablist" aria-label="Decoder">
+          <div className="decoded__tabs" role="group" aria-label="Decoder">
             {capture.decoders.map((d) => (
-              <button key={d.id} role="tab" aria-selected={d.id === decoder?.id} className="decoded__tab" onClick={() => setChosen(d.id)}>
+              <button key={d.id} aria-pressed={d.id === decoder?.id} className="decoded__tab" onClick={() => setChosen(d.id)}>
                 {d.config.name}
               </button>
             ))}
           </div>
         ) : (
-          <span className="decoded__summary">{open && decoder ? `${decoder.config.name} · ${int(decoder.frames)} frames` : summary}</span>
+          <span className="decoded__summary">{open && decoder ? `${decoder.config.name} · ${count(decoder.frames, 'frame')}` : summary}</span>
         )}
         <span className="grow" />
         {open && decoder && (
@@ -125,7 +125,7 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
               onChange={(e) => setText(e.target.value)}
             />
             <button className="decoded__tab" aria-pressed={problems} onClick={() => setProblems(!problems)}>
-              Only problems
+              Only frames with a problem
             </button>
           </>
         )}
@@ -142,7 +142,9 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
               The frames could not be read: {failed}
             </p>
           ) : !data ? (
-            <p className="decoded__note">Reading the frames…</p>
+            <p className="decoded__note" role="status">
+              Reading the frames…
+            </p>
           ) : data.frames.length === 0 ? (
             <p className="decoded__note" role="status">
               {filtered ? 'No frame matches the filter.' : 'This decoder found no frames. Its channels or settings may not fit the signals.'}
@@ -152,7 +154,9 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
               <thead>
                 <tr>
                   <th scope="col">Time</th>
-                  <th scope="col">Length</th>
+                  <th scope="col" className="num">
+                    Length
+                  </th>
                   <th scope="col">Kind</th>
                   <th scope="col">Value</th>
                   <th scope="col">What it means</th>
@@ -183,10 +187,12 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
             </table>
           )}
           {data && data.frames.length > 0 && (filtered || next !== null) && (
-            <p className="decoded__note" role="status">
-              {next !== null
-                ? `${int(data.frames.length)} of ${int(data.total)} ${filtered ? 'matching ' : ''}frames so far; the rest follows as you scroll. `
-                : `${int(data.total)} matching frame${data.total === 1 ? '' : 's'}.`}
+            <p className="decoded__note">
+              <span role="status">
+                {next !== null
+                  ? `${int(data.frames.length)} of ${int(data.total)} ${filtered ? 'matching ' : ''}frames so far; the rest follows as you scroll. `
+                  : `${int(data.total)} matching frame${data.total === 1 ? '' : 's'}.`}
+              </span>
               {next !== null && (
                 <Button size="sm" variant="quiet" isDisabled={more} onPress={readOn}>
                   Show more

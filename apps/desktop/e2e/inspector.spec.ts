@@ -52,6 +52,10 @@ test('a decoder is added by hand, renamed, shown as hex and removed', async () =
   await name.press('Enter');
   await expect(page.locator('.wave__group')).toContainText('EEPROM bus');
   await expect(insp.getByRole('heading', { name: 'EEPROM bus' })).toBeVisible();
+  // a required name does not become blank while the decoder keeps the old one
+  await name.fill('');
+  await name.press('Enter');
+  await expect(name).toHaveValue('EEPROM bus');
 
   await choose(page, insp.locator('.lg-select').filter({ hasText: 'Show data as' }), 'Hex');
   await expect(insp.locator('.lg-select').filter({ hasText: 'Show data as' })).toContainText('Hex');
@@ -96,7 +100,7 @@ test('a channel is renamed, coloured, hidden and shown again', async () => {
   await expect(insp.getByRole('button', { name: 'Colour #26ad34' })).toHaveAttribute('aria-pressed', 'false');
   await hex.fill('teal');
   await hex.press('Enter');
-  await expect(insp.getByText('"teal" is not a colour. Write it as six hex digits, such as #26ad34.')).toBeVisible();
+  await expect(insp.getByText('"teal" is not a colour. Write it as three or six hex digits, such as #26ad34.')).toBeVisible();
   await picker.fill('#123456');
   await expect(hex).toHaveValue('#123456');
   await expect(insp.getByText(/is not a colour/)).toHaveCount(0);
@@ -210,6 +214,8 @@ test('the panels are resized by dragging an edge or with the keys, within their 
 
   // the pointer: dragging the edge to the left makes the inspector wider, and the waveform narrower
   const canvas = page.locator('.wave__canvas');
+  // the canvas takes its width from a ResizeObserver; wait for it to catch up with the keys above
+  await expect.poll(() => width(canvas)).toBe(1096);
   const before = await width(canvas);
   const box = (await edge.boundingBox())!;
   await page.mouse.move(box.x + 3, box.y + 200);
@@ -224,7 +230,7 @@ test('the panels are resized by dragging an edge or with the keys, within their 
 
   // the side panel and the decoded data have an edge too
   await page.keyboard.press('Control+b');
-  const side = page.getByRole('separator', { name: 'Size of the side panel' });
+  const side = page.getByRole('separator', { name: 'Size of the activity panel' });
   await side.focus();
   await side.press('Shift+ArrowRight');
   expect(await width(page.getByRole('complementary', { name: 'Activity' }))).toBe(384);

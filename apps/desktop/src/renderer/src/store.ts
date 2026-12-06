@@ -74,6 +74,8 @@ interface State {
   found: { capture: string; channels: number[] | null; range: [number, number] | null; analysis: Output<'analysis.detect'> } | null;
   /** What is selected in which capture; the inspector shows it. */
   inspected: { capture: string; what: Inspected } | null;
+  /** The Start screen is in front, with the open captures still in their tabs. */
+  home: boolean;
 }
 
 /** Where the panel sizes are kept between runs. */
@@ -103,6 +105,7 @@ export const useStore = create<State>(() => ({
   sizes: restore(readStored(SIZES_KEY)),
   inspected: null,
   found: null,
+  home: false,
 }));
 
 const set = useStore.setState;
@@ -110,7 +113,7 @@ const get = useStore.getState;
 
 /** The capture in front, if any. */
 export function useActive(): CaptureInfo | undefined {
-  return useStore((s) => s.session?.captures.find((c) => c.id === s.session?.active) ?? s.session?.captures[0]);
+  return useStore((s) => (s.home ? undefined : (s.session?.captures.find((c) => c.id === s.session?.active) ?? s.session?.captures[0])));
 }
 
 // ---- notices ----
@@ -130,6 +133,8 @@ export function dismiss(id: number): void {
 }
 
 export const dismissLost = (): void => set({ lost: null });
+/** Brings the Start screen to the front; a tab brings its capture back. */
+export const showHome = (): void => set({ home: true });
 export const toggleSide = (panel: SidePanel): void => set((s) => ({ side: s.side === panel ? null : panel }));
 export const openSide = (panel: SidePanel): void => set({ side: panel });
 export const setBottomOpen = (bottomOpen: boolean): void => set({ bottomOpen });
@@ -315,6 +320,7 @@ export function setView(capture: string, v: ViewState): void {
 
 /** Brings a capture to the front. */
 export function activate(capture: string): void {
+  set({ home: false });
   void client.run('view.set', { capture, activate: true }).catch(() => {});
 }
 

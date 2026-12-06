@@ -22,6 +22,17 @@ export function time(t: number): string {
 }
 
 /**
+ * The two ends of a range, with as many decimals as the range needs to tell them apart:
+ * "250 ms" and "500 ms", or "100.0000 ms" and "100.0005 ms" for a few samples at a large time.
+ */
+export function rangeTimes(from: number, to: number, rate: number): [string, string] {
+  if (!(rate > 0) || !Number.isFinite(from) || !Number.isFinite(to)) return [time(from), time(to)];
+  const step = Math.max(1, Math.abs(to - from)) / rate;
+  const end = (sample: number) => (sample === 0 ? '0 s' : tick(sample / rate, step));
+  return [end(from), end(to)];
+}
+
+/**
  * A running time that grows, with a fixed number of decimals so it does not jump while it counts:
  * "0.00 s", "12.30 s", "1 min 05.25 s", "2 h 03 min 05.25 s". Hundredths are cut, not rounded, so it
  * never shows a time not yet reached.
@@ -60,6 +71,11 @@ export function rate(sps: number): string {
 /** "12,000,000". */
 export function int(n: number): string {
   return Math.round(n).toLocaleString('en-US');
+}
+
+/** "1 channel", "2 channels". */
+export function count(n: number, one: string, many = `${one}s`): string {
+  return `${int(n)} ${n === 1 ? one : many}`;
 }
 
 /** A sample as time, with the sample for exact reference: "1.25 ms (sample 12,500)". */

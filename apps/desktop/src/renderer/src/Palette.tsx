@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react';
 import { Palette, Sheet, type PaletteItem } from '@logica/ui';
 import { mod } from './bridge.ts';
-import { at, rate } from './format.ts';
+import { at, count, rate } from './format.ts';
 import { activate, inspect, jumpTo, who, type CaptureInfo, type Session } from './store.ts';
 import { COMMANDS, WAVEFORM_KEYS, filterEntries, keysOf, type Entry } from './commands.ts';
 
@@ -42,7 +42,7 @@ export function CommandPalette({
       id: `c:${c.id}`,
       title: c.title,
       group: 'Open captures',
-      hint: `${rate(c.sampleRateHz)} · ${c.channels.length} channels`,
+      hint: `${rate(c.sampleRateHz)} · ${count(c.channels.length, 'channel')}`,
       run: () => activate(c.id),
     }));
     if (!active) return [...commands, ...captures];
@@ -50,7 +50,7 @@ export function CommandPalette({
       id: `d:${d.id}`,
       title: d.config.name,
       group: 'Decoders',
-      hint: `${d.frames.toLocaleString('en-US')} frames`,
+      hint: count(d.frames, 'frame'),
       run: () => inspect({ kind: 'decoder', id: d.id }),
     }));
     const channels: Item[] = active.channels.map((c) => ({

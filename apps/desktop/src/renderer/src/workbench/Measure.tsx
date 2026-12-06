@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import type { Output } from '@logica/api';
 import { Select } from '@logica/ui';
-import { hz, int, time } from '../format.ts';
+import { hz, int, rangeTimes, time } from '../format.ts';
 import { client } from '../bridge.ts';
 import { useEventCount, type CaptureInfo, type ViewState } from '../store.ts';
 import { analogNeeds, waveformNeeds } from '../relevance.ts';
@@ -167,6 +167,7 @@ export function Measure({ capture, view }: { capture: CaptureInfo; view: ViewSta
 
   const rate = capture.sampleRateHz;
   const s = stats && stats.target === target ? stats : null;
+  const [fromText, toText] = rangeTimes(from, to, rate);
   return (
     <>
       <section className="form">
@@ -180,7 +181,7 @@ export function Measure({ capture, view }: { capture: CaptureInfo; view: ViewSta
           onChange={setTarget}
         />
         <p className="note">
-          {selected ? 'Over the selection' : 'Over what is in view'}: {time(from / rate)} to {time(to / rate)}.{' '}
+          {selected ? 'Over the selection' : 'Over what is in view'}: {fromText} to {toText}.{' '}
           {selected ? 'Escape in the waveform clears the selection.' : 'Shift and drag in the waveform selects a stretch to measure only that.'}
         </p>
       </section>

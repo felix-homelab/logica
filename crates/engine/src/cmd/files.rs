@@ -253,11 +253,17 @@ pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, Comma
     }
     let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     let title = c.meta.title.clone();
+    // a title that was only the file's name follows a Save as; a title the person gave stays
+    let old_name = c.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+    let title_follows_file = old_name.as_deref() == Some(title.as_str());
     let c = e.capture_mut(&i.capture)?;
     c.unsaved = false;
     if !same {
         c.path = Some(target.clone());
         c.backed_by_path = false;
+        if title_follows_file && let Some(name) = target.file_name() {
+            c.meta.title = name.to_string_lossy().into_owned();
+        }
     }
     let shown = target.display().to_string();
     Ok(Done::never(out(&FileSaveOut { path: shown.clone(), bytes }), format!("saved {title} to {shown}")))

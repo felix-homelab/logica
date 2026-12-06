@@ -247,12 +247,15 @@ fn saving_and_reopening_keeps_decoders_markers_and_groups() {
     run(&mut e, &Actor::User, "channel.group", json!({ "capture": c, "group": "I2C", "channels": [1, 2] }));
     let saved = run(&mut e, &Actor::User, "file.save", json!({ "capture": c, "path": path }));
     assert!(saved["bytes"].as_u64().unwrap() > 0);
+    // Save as gives a title that was the file's name the new file's name
+    assert_eq!(capture(&session(&mut e), &c)["title"], "bus.lacap");
     let before = capture(&session(&mut e), &c).clone();
 
     let mut f = Engine::new(EngineConfig::default());
     let o = run(&mut f, &Actor::User, "file.open", json!({ "path": path }));
     let id = o["capture"]["id"].as_str().unwrap().to_string();
     let after = capture(&session(&mut f), &id).clone();
+    assert_eq!(after["title"], "bus.lacap");
     assert_eq!(after["decoders"], before["decoders"]);
     assert_eq!(after["decoders"][0]["config"]["dataFormat"], "hex");
     assert_eq!(after["markers"], before["markers"]);

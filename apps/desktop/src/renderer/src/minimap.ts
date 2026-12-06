@@ -61,8 +61,10 @@ export function rangeForKey(key: string, shift: boolean, view: Range, count: num
   const span = view.to - view.from;
   switch (key) {
     case 'ArrowLeft':
+    case 'ArrowUp':
       return pan(view, shift ? -0.5 : -0.1, count);
     case 'ArrowRight':
+    case 'ArrowDown':
       return pan(view, shift ? 0.5 : 0.1, count);
     case 'PageUp':
       return pan(view, -1, count);

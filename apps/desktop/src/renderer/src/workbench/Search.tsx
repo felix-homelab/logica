@@ -177,7 +177,7 @@ export function Search({ capture }: { capture: CaptureInfo }) {
               {hits.length === 0
                 ? 'Nothing found.'
                 : found.truncated
-                  ? `The first ${int(hits.length)} of more; narrow the search to see the rest.`
+                  ? `The first ${int(hits.length)} matches; narrow the search to see the rest.`
                   : `${int(hits.length)} found.`}
             </span>
             <span className="grow" />

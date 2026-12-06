@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Icon, Select, TextField } from '@logica/ui';
 import { client, bridge } from '../bridge.ts';
-import { int } from '../format.ts';
+import { count, int } from '../format.ts';
 import { formatValue } from '../analogplot.ts';
 import { inspect, notify, run, type CaptureInfo } from '../store.ts';
 import { addInputs, blank, formOf, NUMBER, OPS, problems, updateInput, withPreset, type Form, type Settings, type Source } from '../analogform.ts';
@@ -124,7 +124,7 @@ export function AnalogEditor({ capture, editing }: { capture: CaptureInfo; editi
       {editing && (
         <section className="form">
           <p className="note">
-            {int(editing.points)} values · {analogRange(editing)}
+            {count(editing.points, 'value')} · {analogRange(editing)}
             {problemCount > 0 && (
               <span className="bad">
                 {' '}

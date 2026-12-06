@@ -31,7 +31,7 @@ export const COMMANDS: Command[] = [
   { id: 'capture.live', title: 'Capture from a device', hint: 'Opens the analyser panel', group: 'File', keys: [{ key: 'r' }], keywords: ['record', 'live', 'start'] },
   { id: 'file.save', title: 'Save', group: 'File', keys: [{ key: 's' }], needsCapture: true },
   { id: 'file.saveAs', title: 'Save as', group: 'File', keys: [{ key: 's', shift: true }], needsCapture: true },
-  { id: 'capture.close', title: 'Close the tab', group: 'File', keys: [{ key: 'w' }], needsCapture: true },
+  { id: 'capture.close', title: 'Close tab', group: 'File', keys: [{ key: 'w' }], needsCapture: true },
   { id: 'settings', title: 'Settings', group: 'File', keys: [{ key: ',', shift: 'any' }], keywords: ['preferences', 'theme'] },
   { id: 'history.undo', title: 'Undo', group: 'Edit', keys: [{ key: 'z' }] },
   { id: 'history.redo', title: 'Redo', group: 'Edit', keys: [{ key: 'y' }, { key: 'z', shift: true }] },
@@ -58,10 +58,10 @@ export const COMMANDS: Command[] = [
 export const WAVEFORM_KEYS: [string, string][] = [
   ['Pan', '← →'],
   ['Pan half a view', 'Shift ← →'],
-  ['Zoom in, zoom out', '+ −, or the wheel'],
+  ['Zoom in, zoom out', '+ −, or Ctrl and the wheel'],
   ['Start, end of the capture', 'Home, End'],
-  ['Cursor A', 'Click'],
-  ['Cursor B', 'Alt and click'],
+  ['Cursor A', 'Click, or ['],
+  ['Cursor B', 'Alt and click, or ]'],
   ['Select a stretch', 'Shift and drag'],
   ['Clear cursors and selection', 'Esc'],
 ];

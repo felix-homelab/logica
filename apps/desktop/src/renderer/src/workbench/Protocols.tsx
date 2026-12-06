@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Chip, Choice, Icon, IconButton, Switch } from '@logica/ui';
 import { channelList, decoderFor, fresh, headline, percent, rolesText, sureness } from '../detections.ts';
-import { int, time } from '../format.ts';
+import { count, int, rangeTimes } from '../format.ts';
 import { inspect, run, useStore, type CaptureInfo, type ViewState } from '../store.ts';
 import { addFound, LOOKING, lookFor, type Found } from './detect.ts';
 import { useProtocols, type Protocols as Known } from './useProtocols.ts';
@@ -82,6 +82,7 @@ export function Protocols({ capture, view }: { capture: CaptureInfo; view: ViewS
 
   const selection = view.selection && view.selection[1] > view.selection[0] ? view.selection : null;
   const rate = capture.sampleRateHz;
+  const [selectionFrom, selectionTo] = selection ? rangeTimes(selection[0], selection[1], rate) : ['', ''];
   const channels = where === 'chosen' ? chosen : null;
   const missing = where === 'chosen' && chosen.length === 0;
   const look = () => void lookFor(capture, { channels, range: inSelection && selection ? selection : null });
@@ -111,7 +112,8 @@ export function Protocols({ capture, view }: { capture: CaptureInfo; view: ViewS
                   <button className="rows__main" onClick={() => inspect({ kind: 'decoder', id: d.id })}>
                     <span className="hits__what">{d.config.name}</span>
                     <span className="rows__time">
-                      {int(d.frames)} frames{problems ? ` · ${int(problems)} with a problem` : ''}
+                      {count(d.frames, 'frame')}
+                      {problems ? ` · ${int(problems)} with a problem` : ''}
                     </span>
                   </button>
                   <IconButton label={`Remove ${d.config.name}`} icon="x" onPress={() => void run('decoder.remove', { capture: capture.id, decoder: d.id })} />
@@ -155,7 +157,7 @@ export function Protocols({ capture, view }: { capture: CaptureInfo; view: ViewS
         {selection && (
           <Switch
             label="Only in the selection"
-            note={`${time(selection[0] / rate)} to ${time(selection[1] / rate)}. Useful when a line carries different things at different times.`}
+            note={`${selectionFrom} to ${selectionTo}. Useful when a line carries different things at different times.`}
             value={inSelection}
             onChange={setInSelection}
           />
@@ -180,7 +182,7 @@ export function Protocols({ capture, view }: { capture: CaptureInfo; view: ViewS
           <div className="hits__head">
             <span role="status">
               {headline(buses, looked)}
-              {found.range ? ` Looked at ${time(found.range[0] / rate)} to ${time(found.range[1] / rate)}.` : ''}
+              {found.range ? ` Looked at ${rangeTimes(found.range[0], found.range[1], rate).join(' to ')}.` : ''}
             </span>
             <span className="grow" />
             {news.length > 1 && (

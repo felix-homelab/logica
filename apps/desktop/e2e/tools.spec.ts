@@ -32,7 +32,7 @@ test('search finds edges, refuses a time without a unit, and walks through decod
   await expect(field('Find')).toContainText('Edges');
   await insp.getByRole('button', { name: 'Search' }).click();
   const status = insp.getByRole('status');
-  await expect(status).toContainText(/found\.|The first 500 of more/);
+  await expect(status).toContainText(/found\.|The first 500 matches/);
   await expect(insp.locator('.hits .rows__item').first()).toContainText('rising edge on CH1');
   // every hit after the first says how long after the one before it comes
   await expect(insp.locator('.hits .rows__item').first().locator('.hits__gap')).toHaveCount(0);
@@ -48,7 +48,7 @@ test('search finds edges, refuses a time without a unit, and walks through decod
   await insp.getByRole('textbox', { name: 'Longer than' }).fill('1 ms');
   await insp.getByRole('textbox', { name: 'Longer than' }).press('Enter');
   await expect(insp.getByRole('alert')).toHaveCount(0);
-  await expect(status).toContainText(/found\.|Nothing found\.|The first 500 of more/);
+  await expect(status).toContainText(/found\.|Nothing found\.|The first 500 matches/);
 
   // decoded content: the frames that were not acknowledged
   await findAndAdd(page);

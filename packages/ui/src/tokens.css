@@ -29,6 +29,9 @@
 
   /* panels and popovers only; nothing on the waveform animates */
   --motion-fast: 120ms;
+
+  /* the wash under a pointer, on any surface: lightens dark themes, darkens light ones */
+  --hover: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 :root,
@@ -40,6 +43,8 @@
   --bg-1: #15181d;
   --bg-2: #1c2027;
   --bg-3: #252a33;
+  /* the window behind a dialog */
+  --scrim: rgba(0, 0, 0, 0.5);
 
   /* --line separates regions; --outline draws controls and the focus ring (3:1) */
   --line: #262b34;
@@ -84,6 +89,7 @@
   --bg-1: #f4f5f7;
   --bg-2: #ffffff;
   --bg-3: #e7eaef;
+  --scrim: rgba(20, 30, 50, 0.35);
 
   --line: #dfe2e8;
   --line-strong: #c3c8d2;

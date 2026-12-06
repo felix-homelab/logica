@@ -52,7 +52,7 @@ export function Palette({ isOpen, onClose, label, placeholder, query, onQuery, i
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     const move: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: at + 8, PageUp: at - 8, Home: 0, End: items.length - 1 };
-    if (e.key in move && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.ctrlKey)) {
+    if (e.key in move && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) {
       e.preventDefault();
       setIndex(Math.max(0, Math.min(items.length - 1, move[e.key]!)));
     } else if (e.key === 'Enter') {

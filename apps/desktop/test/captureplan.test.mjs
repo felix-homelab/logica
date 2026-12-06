@@ -261,7 +261,7 @@ test('a buffer capture too long for its channels is refused with what would fit'
   // ten seconds at 100 MS/s are 1e9 samples: one channel holds them, two do not
   assert.deepEqual(problems(shared, choice([0]), len, rate), []);
   assert.deepEqual(problems(shared, choice([0, 1]), len, rate), [
-    'With 2 channels this device holds at most 536,870,912 samples per channel, 5.37 s at this rate. Choose a shorter length, a lower rate or fewer channels, or Stream.',
+    'With 2 channels this device holds at most 536,870,912 samples per channel, 5.369 s at this rate. Choose a shorter length, a lower rate or fewer channels, or Stream.',
   ]);
   assert.deepEqual(problems(shared, choice([0, 1], 'stream'), len, rate), []);
 });

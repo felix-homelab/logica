@@ -10,6 +10,8 @@ export interface TextFieldProps {
   note?: string;
   value: string;
   placeholder?: string;
+  /** A value is needed: clearing it puts the old value back instead of committing an empty one. */
+  isRequired?: boolean;
   /** Called with the trimmed text when it differs from `value`. */
   onCommit?: (value: string) => void;
   /** Called with the text on every change. */
@@ -18,13 +20,17 @@ export interface TextFieldProps {
   onSubmit?: (value: string) => void;
 }
 
-export function TextField({ label, note, value, placeholder, onCommit, onChange, onSubmit }: TextFieldProps) {
+export function TextField({ label, note, value, placeholder, isRequired, onCommit, onChange, onSubmit }: TextFieldProps) {
   const [draft, setDraft] = useState(value);
   // a new value from elsewhere (an agent, undo) replaces what the field shows
   useEffect(() => setDraft(value), [value]);
   const commit = () => {
     if (!onCommit) return;
     const next = draft.trim();
+    if (isRequired && !next) {
+      setDraft(value);
+      return;
+    }
     if (next !== value) onCommit(next);
     setDraft(next);
   };
@@ -32,6 +38,7 @@ export function TextField({ label, note, value, placeholder, onCommit, onChange,
     <AriaTextField
       className="lg-field"
       value={draft}
+      {...(isRequired ? { isRequired: true } : {})}
       onChange={(next) => {
         setDraft(next);
         onChange?.(next);

@@ -22,7 +22,7 @@ const setTheme = (page: Page, theme: 'dark' | 'light') => page.evaluate((t) => (
 test('the start screen offers a file to open and says how an agent connects', async () => {
   const { app, page } = await start();
   await expect(page.getByRole('heading', { name: 'Logica' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Open a file/ })).toBeVisible();
+  await expect(page.locator('.tiles').getByRole('button', { name: /Open a file/ })).toBeVisible();
   await expect(page.getByText('None found. Plug in an FNIRSI DLA')).toBeVisible();
   await expect(page.getByText('claude mcp add logica -- logica mcp')).toBeVisible();
   await expect(page.getByText('No analyser connected')).toBeVisible();
@@ -85,6 +85,46 @@ test('a capture opens in a tab; found protocols become groups with their data, a
   await expect(page.locator('.wave__group')).toHaveCount(0);
   await expect(page.locator('.wave__tag')).toHaveText(['CH1: SCL', 'CH2: SDA']);
   await axe(page, 'the activity panel');
+  await app.close();
+});
+
+test('the Start tab returns to the start screen while the captures stay open', async () => {
+  const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
+  await expect(page.locator('.wave__tag')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Start' }).click();
+  await expect(page.getByRole('heading', { name: 'Logica' })).toBeVisible();
+  await expect(page.locator('.tabs').getByRole('button', { name: '3_I2C_bus.demo', exact: true })).toBeVisible();
+  await page.locator('.tabs').getByRole('button', { name: '3_I2C_bus.demo', exact: true }).click();
+  await expect(page.locator('.wave__tag')).toHaveCount(2);
+  await app.close();
+});
+
+test('a settings switch is named by its label, not by its explanation', async () => {
+  const { app, page } = await start();
+  const opened = app.waitForEvent('window');
+  await page.locator('.rail').getByRole('button', { name: 'Settings' }).click();
+  const win = await opened;
+  await win.waitForSelector('.settings');
+  await expect(win.getByRole('switch', { name: 'Show the minimap', exact: true })).toHaveCount(1);
+  await expect(win.getByRole('switch', { name: /The whole capture/ })).toHaveCount(0);
+  await win.close();
+  await app.close();
+});
+
+test('the decoded controls stay reachable at the smallest window', async () => {
+  const { app, page } = await start([fixture('captures/mystery_D.demo')]);
+  await findAndAdd(page);
+  await page.getByRole('button', { name: 'Show the table' }).click();
+  await page.keyboard.press('Control+b');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(960, 600));
+  const close = page.locator('.decoded__head > .lg-button');
+  await expect(close).toBeVisible();
+  const box = (await close.boundingBox())!;
+  const panel = (await page.locator('.decoded').boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(panel.x);
+  expect(box.x + box.width).toBeLessThanOrEqual(panel.x + panel.width + 1);
+  await close.click();
+  await expect(page.getByRole('table')).toHaveCount(0);
   await app.close();
 });
 
@@ -200,7 +240,7 @@ test('the decoded table reads on as it is scrolled, and is narrowed by a text or
   await findAndAdd(page);
   await page.getByRole('button', { name: 'Show the table' }).click();
   const table = page.getByRole('region', { name: 'Decoded data' });
-  await table.getByRole('tab', { name: /PWM/ }).click();
+  await table.getByRole('button', { name: /PWM/ }).click();
   const rows = table.locator('tbody tr');
   const total = 999;
 
@@ -226,8 +266,8 @@ test('the decoded table reads on as it is scrolled, and is narrowed by a text or
   await filter.fill('');
 
   // only the frames with a problem
-  await table.getByRole('button', { name: 'Only problems' }).click();
-  await expect(table.getByRole('button', { name: 'Only problems' })).toHaveAttribute('aria-pressed', 'true');
+  await table.getByRole('button', { name: 'Only frames with a problem' }).click();
+  await expect(table.getByRole('button', { name: 'Only frames with a problem' })).toHaveAttribute('aria-pressed', 'true');
   await expect(table.getByRole('status')).toContainText(/No frame matches the filter\.|matching frame/);
   await axe(page, 'the decoded table narrowed to problems');
   await shot(page, 'decoded-filter');

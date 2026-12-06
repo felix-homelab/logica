@@ -4,7 +4,7 @@
 // are below; they are off until the person switches one on here and confirms it.
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
-import { rate, time } from '../format.ts';
+import { count, hz, rate, time } from '../format.ts';
 import { abilityFacts, aboutText, identityFacts, type Fact } from '../deviceabout.ts';
 import { activate, isAgent, notify, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
 import {
@@ -149,7 +149,7 @@ function Trigger({ caps, plan, seconds, onPlan }: { caps: Caps; plan: Plan; seco
               </Button>
               <div className="step__more">
                 <NumberField
-                  label={`Step ${li + 1}: times`}
+                  label={`Step ${li + 1}: count`}
                   note={l.count > 1 ? `It must happen ${l.count} times before ${li === levels.length - 1 ? 'the capture triggers' : 'the next step counts'}.` : 'How often it must happen; once is usual.'}
                   min={1}
                   max={TRIGGER_COUNT_MAX}
@@ -194,12 +194,12 @@ function Outputs({ device }: { device: DeviceEntry }) {
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState<number | null>(null);
   const [drafts, setDrafts] = useState<Record<number, { hz: number; duty: number }>>({});
-  const count = device.capabilities.outputs;
+  const total = device.capabilities.outputs;
   const state = (i: number) => device.outputs.find((o) => o.index === i);
   // the driver switches every output off when the device is connected or let go
   const isOn = (i: number) => device.connected && (state(i)?.enabled ?? false);
   const wave = (i: number) => drafts[i] ?? { hz: state(i)?.frequencyHz ?? 1000, duty: state(i)?.dutyPercent ?? 50 };
-  const on = Array.from({ length: count }, (_, i) => i).filter(isOn);
+  const on = Array.from({ length: total }, (_, i) => i).filter(isOn);
 
   const send = async (index: number, enabled: boolean, w = wave(index)) => {
     const id = device.info.id;
@@ -226,11 +226,13 @@ function Outputs({ device }: { device: DeviceEntry }) {
       </div>
       <p className="note">
         {on.length === 0
-          ? `All ${count} PWM outputs are off. An output drives its pin, so each is switched on here and confirmed; an agent cannot switch one on.`
-          : `On: ${on.map((i) => `output ${i} (${wave(i).hz.toLocaleString('en-US')} Hz, ${wave(i).duty} %)`).join(', ')}.`}
+          ? total === 1
+            ? 'The PWM output is off. An output drives its pin, so it is switched on here and confirmed; an agent cannot switch it on.'
+            : `All ${total} PWM outputs are off. An output drives its pin, so each is switched on here and confirmed; an agent cannot switch one on.`
+          : `On: ${on.map((i) => `output ${i} (${hz(wave(i).hz)}, ${wave(i).duty} %)`).join(', ')}.`}
       </p>
       {open &&
-        Array.from({ length: count }, (_, i) => (
+        Array.from({ length: total }, (_, i) => (
           <div key={i} className="output" role="group" aria-label={`Output ${i}`}>
             <Switch label={`Output ${i}`} note={isOn(i) ? 'On' : 'Off'} value={isOn(i)} onChange={(next) => (next ? setConfirm(i) : void send(i, false))} />
             <NumberField label="Frequency (Hz)" min={1} value={wave(i).hz} onChange={(hz) => edit(i, { hz })} />
@@ -249,7 +251,7 @@ function Outputs({ device }: { device: DeviceEntry }) {
         }}
       >
         {confirm !== null &&
-          `The device drives output ${confirm} at ${wave(confirm).hz.toLocaleString('en-US')} Hz and ${wave(confirm).duty} % duty while it is on. Make sure whatever is wired to it can take that.`}
+          `The device drives output ${confirm} at ${hz(wave(confirm).hz)} and ${wave(confirm).duty} % duty while it is on. Make sure whatever is wired to it can take that.`}
       </Confirm>
     </section>
   );
@@ -357,7 +359,7 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
                 ? 'The capture runs until you stop it.'
                 : `The capture runs until you stop it, for ${longTime(untilStoppedLimit(caps, plan.rateHz)!)} at most: that is as far as this device counts at this rate.`
               : // the limit is worth saying where the channels decide it or the capture comes near it
-                `${samples.toLocaleString('en-US')} samples per channel${
+                `${count(samples, 'sample')} per channel${
                   most && (most.byChannels || samples * 1000 >= most.samples)
                     ? ` of at most ${most.samples.toLocaleString('en-US')}${most.byChannels ? ` with ${plan.channels.length} channel${plan.channels.length === 1 ? '' : 's'}: ${time(most.samples / plan.rateHz)} at this rate` : ''}`
                     : ''

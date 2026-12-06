@@ -193,9 +193,10 @@ export function problems(c: Caps, choice: Choice, length: Length, rate: (sps: nu
 }
 
 function seconds(s: number): string {
-  if (s >= 1) return `${Number(s.toPrecision(3))} s`;
-  if (s >= 1e-3) return `${Number((s * 1e3).toPrecision(3))} ms`;
-  return `${Number((s * 1e6).toPrecision(3))} µs`;
+  // the same four significant digits as format.time(), which shows this duration elsewhere
+  if (s >= 1) return `${Number(s.toPrecision(4))} s`;
+  if (s >= 1e-3) return `${Number((s * 1e3).toPrecision(4))} ms`;
+  return `${Number((s * 1e6).toPrecision(4))} µs`;
 }
 
 /** The `device.configure` input for a choice. */

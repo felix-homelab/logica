@@ -14,6 +14,8 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 const setTheme = (page: Page, theme: 'dark' | 'light') => page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+/** The modifier the window shows for this platform (bridge.ts `mod`). */
+const mod = process.platform === 'darwin' ? '⌘' : 'Ctrl';
 
 test('without a capture the palette opens files and says why capture commands cannot run', async () => {
   const { app, page } = await start();
@@ -54,7 +56,7 @@ test('the palette runs commands, goes to what the capture holds, and shows each 
   // the keys are shown next to their commands
   await page.keyboard.press('Control+k');
   await box.fill('search the');
-  await expect(page.getByRole('option', { name: /Search the capture/ })).toContainText('Ctrl F');
+  await expect(page.getByRole('option', { name: /Search the capture/ })).toContainText(mod + ' F');
   for (const theme of ['dark', 'light'] as const) {
     await setTheme(page, theme);
     await axe(page, `the palette (${theme})`);
@@ -98,7 +100,7 @@ test('F1 lists the keys, and each listed key is one the window acts on', async (
   const map = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
   await expect(map).toBeVisible();
   await expect(map.getByText('Save as')).toBeVisible();
-  await expect(map.getByText('Ctrl Shift S')).toBeVisible();
+  await expect(map.getByText(mod + ' Shift S')).toBeVisible();
   await expect(map.getByText('Cursor B')).toBeVisible();
   for (const theme of ['dark', 'light'] as const) {
     await setTheme(page, theme);

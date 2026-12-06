@@ -2,7 +2,9 @@
 // closed to one line below until it is asked for (docs/development/ui.md).
 import { useCallback } from 'react';
 import { IconButton, Button } from '@logica/ui';
+import { mod } from '../bridge.ts';
 import { hz, tick, time } from '../format.ts';
+import { COMMANDS, keysOf } from '../commands.ts';
 import { inspect, setView, useStore, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
 import { EVERYWHERE, LOOKING, lookFor } from './detect.ts';
 import { zoomAt } from '../viewmath.ts';
@@ -62,6 +64,12 @@ function Readout({ capture, view }: { capture: CaptureInfo; view: ViewState }) {
   );
 }
 
+/** The keys a command is shown with, from the one list the palette and the key handler use. */
+function shortcut(id: string): string[] | undefined {
+  const command = COMMANDS.find((c) => c.id === id);
+  return command ? keysOf(command, mod()) : undefined;
+}
+
 export function Workbench({ capture }: { capture: CaptureInfo }) {
   const view = useStore((s) => s.views[capture.id]);
   const inspected = useStore((s) => (s.inspected?.capture === capture.id ? s.inspected.what : null));
@@ -74,9 +82,9 @@ export function Workbench({ capture }: { capture: CaptureInfo }) {
       {/* the tab shows the title to the eye; a screen reader finds the view by this heading */}
       <h1 className="lg-visually-hidden">{capture.title}</h1>
       <div className="bench__bar" role="toolbar" aria-label="Waveform">
-        <IconButton label="Zoom in" icon="zoomIn" shortcut={['+']} onPress={() => zoom(0.5)} />
-        <IconButton label="Zoom out" icon="zoomOut" shortcut={['−']} onPress={() => zoom(2)} />
-        <IconButton label="Show the whole capture" icon="fit" onPress={() => onView({ ...view, from: 0, to: capture.sampleCount })} />
+        <IconButton label="Zoom in" icon="zoomIn" shortcut={shortcut('zoom.in')} onPress={() => zoom(0.5)} />
+        <IconButton label="Zoom out" icon="zoomOut" shortcut={shortcut('zoom.out')} onPress={() => zoom(2)} />
+        <IconButton label="Show the whole capture" icon="fit" shortcut={shortcut('zoom.all')} onPress={() => onView({ ...view, from: 0, to: capture.sampleCount })} />
         <span className="bench__sep" />
         <Button size="sm" variant="quiet" icon="decoders" isSelected={inspected?.kind === 'protocols'} onPress={() => (inspected?.kind === 'protocols' ? inspect(null) : openDecoders(capture))}>
           Decoders
@@ -84,8 +92,8 @@ export function Workbench({ capture }: { capture: CaptureInfo }) {
         <span className="bench__sep" />
         <IconButton label="Channels" icon="channels" isSelected={inspected?.kind === 'channels'} onPress={() => toggle({ kind: 'channels' })} />
         <IconButton label="Markers" icon="marker" isSelected={inspected?.kind === 'markers'} onPress={() => toggle({ kind: 'markers' })} />
-        <IconButton label="Search" icon="search" shortcut={['Ctrl', 'F']} isSelected={inspected?.kind === 'search'} onPress={() => toggle({ kind: 'search' })} />
-        <IconButton label="Measurements" icon="analysis" shortcut={['Ctrl', 'M']} isSelected={inspected?.kind === 'measure'} onPress={() => toggle({ kind: 'measure' })} />
+        <IconButton label="Search" icon="search" shortcut={shortcut('view.search')} isSelected={inspected?.kind === 'search'} onPress={() => toggle({ kind: 'search' })} />
+        <IconButton label="Measurements" icon="analysis" shortcut={shortcut('view.measure')} isSelected={inspected?.kind === 'measure'} onPress={() => toggle({ kind: 'measure' })} />
         <span className="grow" />
         <Readout capture={capture} view={view} />
       </div>

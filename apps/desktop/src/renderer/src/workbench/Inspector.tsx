@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Output } from '@logica/api';
 import { Button, Icon, IconButton, Select, Switch, TextField } from '@logica/ui';
-import { at, int } from '../format.ts';
+import { at, count, int, rangeTimes } from '../format.ts';
 import { client } from '../bridge.ts';
 import { inspect, jumpTo, notify, run, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
 import { addMarker } from './markers.ts';
@@ -81,7 +81,7 @@ function DecoderView({ capture, decoder: d }: { capture: CaptureInfo; decoder: D
     <>
       <section className="form">
         <p className="note">
-          {int(d.packets)} packets · {int(d.frames)} frames ·{' '}
+          {count(d.packets, 'packet')} · {count(d.frames, 'frame')} ·{' '}
           {problems.length ? (
             <span className="bad">
               <Icon name="warn" size={13} /> {problems.map(([code, n]) => `${int(n ?? 0)} ${code}`).join(', ')}
@@ -99,12 +99,13 @@ function DecoderView({ capture, decoder: d }: { capture: CaptureInfo; decoder: D
           label="Name"
           note="Shown above its channels, in the decoded table and to agents."
           value={d.config.name}
+          isRequired
           onCommit={(name) => name && void run('decoder.update', { ...ref, name })}
         />
         <Select label="Show data as" value={d.config.dataFormat ?? 'ascii'} options={FORMATS} onChange={(dataFormat) => void run('decoder.update', { ...ref, dataFormat })} />
         <Switch
           label="Show a packet line"
-          note="A second line under the data with each whole packet as one text: a UART line, an I²C transaction."
+          note="A second line under the data with each whole packet as one text: a UART line, an I2C transaction."
           value={d.config.packetLine ?? false}
           onChange={(packetLine) => void run('decoder.update', { ...ref, packetLine })}
         />
@@ -226,7 +227,7 @@ function OwnColour({ colour, index, onPick }: { colour: string | null; index: nu
       </div>
       {bad && (
         <p className="note" role="status">
-          "{bad}" is not a colour. Write it as six hex digits, such as #26ad34.
+          "{bad}" is not a colour. Write it as three or six hex digits, such as #26ad34.
         </p>
       )}
     </>
@@ -318,10 +319,17 @@ function ChannelView({ capture, channel: c }: { capture: CaptureInfo; channel: C
 
 function ChannelsView({ capture }: { capture: CaptureInfo }) {
   const hidden = capture.channels.filter((c) => c.hidden).length;
+  const all = capture.channels.length;
+  const channels = all === 1 ? 'channel' : 'channels';
   return (
     <>
       <section className="form">
-        <p className="note">{hidden ? `${hidden} of ${capture.channels.length} channels are hidden.` : `All ${capture.channels.length} channels are shown.`} Choose one for its name and colour.</p>
+        <p className="note">
+          {hidden
+            ? `${hidden} of ${all} ${channels} ${all === 1 ? 'is' : 'are'} hidden.`
+            : `All ${all} ${channels} ${all === 1 ? 'is' : 'are'} shown.`}{' '}
+          Choose one for its name and colour.
+        </p>
       </section>
       <ul className="rows">
         {capture.channels.map((c) => (
@@ -377,13 +385,17 @@ function MarkerView({ capture, marker: m, view }: { capture: CaptureInfo; marker
   const a = view.cursorA;
   const selection = view.selection && view.selection[1] > view.selection[0] ? view.selection : null;
   const agent = m.by.startsWith('agent:');
+  const ends = range ? rangeTimes(m.at, m.end!, capture.sampleRateHz) : null;
   return (
     <section className="form">
       <p className="note">
-        At {at(m.at, capture.sampleRateHz)}
-        {m.end !== null && m.end !== undefined ? `, to ${at(m.end, capture.sampleRateHz)}` : ''}. {agent ? `Set by ${m.by.slice(6)}, an agent.` : 'Set by you.'}
+        At{' '}
+        {ends
+          ? `${ends[0]} (sample ${int(m.at)}), to ${ends[1]} (sample ${int(m.end ?? m.at)}).`
+          : `${at(m.at, capture.sampleRateHz)}.`}{' '}
+        {agent ? `Set by ${m.by.slice(6)}, an agent.` : 'Set by you.'}
       </p>
-      <TextField label="Label" value={m.label} onCommit={(label) => label && void run('marker.update', { ...ref, label })} />
+      <TextField label="Label" value={m.label} isRequired onCommit={(label) => label && void run('marker.update', { ...ref, label })} />
       <TextField
         label="Note"
         placeholder="What is here"

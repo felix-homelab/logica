@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, EnglishNumbers, IconButton, Icon, Mark } from '@logica/ui';
 import { bridge, mod } from './bridge.ts';
-import { rate, time } from './format.ts';
+import { count, rate, time } from './format.ts';
 import { inspect,
   activate,
   dismiss,
@@ -16,6 +16,7 @@ import { inspect,
   run,
   setBottomOpen,
   setView,
+  showHome,
   toggleSide,
   useActive,
   useStore,
@@ -40,11 +41,17 @@ import { Busy } from './Busy.tsx';
 async function save(c: CaptureInfo, as: boolean): Promise<void> {
   let path: string | null = null;
   if (as || !c.path?.toLowerCase().endsWith('.lacap')) {
-    path = await bridge().chooseSave(`${c.title.replace(/\.[^.]+$/, '')}.lacap`);
+    // a live capture is called "Live: Bench"; a colon cannot be in a file name on Windows
+    const stem = c.title.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g, '-');
+    path = await bridge().chooseSave(`${stem}.lacap`);
     if (!path) return;
   }
   const r = await run('file.save', { capture: c.id, ...(path ? { path } : {}) });
-  if (r) notify('ok', `Saved to ${r.path}.`);
+  if (r) {
+    notify('ok', `Saved to ${r.path}.`);
+    // the file just written belongs in Recent, like one that was opened
+    bridge().opened(r.path);
+  }
 }
 
 /** Closes a capture; one with unsaved work is asked about first. */
@@ -61,6 +68,7 @@ function Main() {
   const notices = useStore((s) => s.notices);
   const busy = useStore((s) => s.busy[0] ?? null);
   const side = useStore((s) => s.side);
+  const home = useStore((s) => s.home);
   const active = useActive();
   const sideWidth = useSize('side');
   const [palette, setPalette] = useState(false);
@@ -125,17 +133,17 @@ function Main() {
 
   if (!session) {
     return (
-      <div className="boot" role="status">
+      <div className="boot">
         <Mark size={40} />
         {failure || engine.state === 'failed' ? (
           <>
-            <p>
+            <p role="alert">
               <b>The engine did not start.</b> {failure ?? engine.reason}
             </p>
             <Button onPress={() => bridge().restartEngine()}>Start it again</Button>
           </>
         ) : (
-          <p>Starting the engine…</p>
+          <p role="status">Starting the engine…</p>
         )}
       </div>
     );
@@ -156,12 +164,22 @@ function Main() {
           <Mark size={20} />
         </div>
         <ul className="tabs" aria-label="Open captures">
-          {session.captures.length === 0 && <li className="tab" data-active>Start</li>}
+          <li className="tab tab--start" data-active={home || !active ? true : undefined}>
+            <button className="tab__name" aria-current={home || !active ? 'page' : undefined} title="Start" onClick={showHome}>
+              <span className="tab__label">Start</span>
+            </button>
+          </li>
           {session.captures.map((c) => (
             <li key={c.id} className="tab" data-active={c.id === active?.id || undefined}>
-              <button className="tab__name" aria-current={c.id === active?.id ? 'page' : undefined} onClick={() => activate(c.id)}>
-                {c.title}
-                {c.unsaved && <span className="tab__dot" title="Not saved" aria-label="not saved" />}
+              <button
+                className="tab__name"
+                aria-current={c.id === active?.id ? 'page' : undefined}
+                aria-label={c.unsaved ? `${c.title}, not saved` : undefined}
+                title={c.title}
+                onClick={() => activate(c.id)}
+              >
+                <span className="tab__label">{c.title}</span>
+                {c.unsaved && <span className="tab__dot" title="Not saved" aria-hidden="true" />}
               </button>
               <button className="tab__close" aria-label={`Close ${c.title}`} onClick={() => close(c)}>
                 <Icon name="x" size={12} />
@@ -169,7 +187,7 @@ function Main() {
             </li>
           ))}
           <li>
-            <IconButton label="Open a capture" icon="plus" shortcut={[mod(), 'O']} onPress={() => void openDialog()} />
+            <IconButton label="Open a file" icon="plus" shortcut={[mod(), 'O']} onPress={() => void openDialog()} />
           </li>
         </ul>
         <span className="grow" />
@@ -201,7 +219,7 @@ function Main() {
             <Boundary name="analyser panel">
               <Device />
             </Boundary>
-            <Splitter panel="side" edge="right" />
+            <Splitter panel="side" edge="right" name="analyser panel" />
           </aside>
         )}
         {side === 'activity' && (
@@ -209,7 +227,7 @@ function Main() {
             <Boundary name="activity panel">
               <Activity />
             </Boundary>
-            <Splitter panel="side" edge="right" />
+            <Splitter panel="side" edge="right" name="activity panel" />
           </aside>
         )}
         <main className="centre">
@@ -251,7 +269,7 @@ function Main() {
         </span>
         {active && (
           <span>
-            {rate(active.sampleRateHz)} · {time(active.seconds)} · {active.channels.length} channels
+            {rate(active.sampleRateHz)} · {time(active.seconds)} · {count(active.channels.length, 'channel')}
           </span>
         )}
         <span className="grow" />

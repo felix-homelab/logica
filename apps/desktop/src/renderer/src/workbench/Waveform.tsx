@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandError, type Output } from '@logica/api';
 import { Button } from '@logica/ui';
 import { bridge, client } from '../bridge.ts';
-import { at, tick, tickStep, time } from '../format.ts';
+import { at, count as countText, tick, tickStep, time } from '../format.ts';
 import { inspect, run, useEventCount, useStore, type CaptureInfo, type ViewState } from '../store.ts';
 import { analogNeeds, waveformNeeds } from '../relevance.ts';
 import { ANALOG_MAX, ANALOG_MIN, analogHeight, analogHeightForKey, blocksHeight, fitChannel, layoutBlocks, SIZES, type Block, type Line } from '../blocks.ts';
@@ -722,6 +722,8 @@ export function Waveform({
       '+': () => ({ ...asked, ...zoomAt(asked, 0.5, 0.5, count) }),
       '=': () => ({ ...asked, ...zoomAt(asked, 0.5, 0.5, count) }),
       '-': () => ({ ...asked, ...zoomAt(asked, 2, 0.5, count) }),
+      '[': () => ({ ...asked, cursorA: Math.round((asked.from + asked.to) / 2) }),
+      ']': () => ({ ...asked, cursorB: Math.round((asked.from + asked.to) / 2) }),
       Home: () => ({ ...asked, ...clampRange({ from: 0, to: asked.to - asked.from }, count) }),
       End: () => ({ ...asked, ...clampRange({ from: count - (asked.to - asked.from), to: count }, count) }),
       Escape: () => ({ ...asked, selection: null, cursorA: null, cursorB: null }),
@@ -876,7 +878,8 @@ export function Waveform({
                 <span>{b.note}</span>
                 {d && (
                   <span className="wave__count">
-                    {d.frames.toLocaleString('en-US')} frames{problems ? ` · ${problems.toLocaleString('en-US')} with a problem` : ''}
+                    {countText(d.frames, 'frame')}
+                    {problems ? ` · ${problems.toLocaleString('en-US')} with a problem` : ''}
                   </span>
                 )}
               </div>

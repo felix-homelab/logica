@@ -85,8 +85,11 @@ command exists for agents and the command line too (ADR 0001).
 
 - The start screen: open a file (dialog, drop, recent files), the analysers the engine found, and
   how an agent connects.
-- Captures as tabs; save, save as and close, with a question before unsaved work is lost.
-- The waveform as described above: level-of-detail drawing, zoom and pan by wheel, drag and keys,
+- Captures as tabs, with the Start tab always there to return to the start screen; save, save as
+  (a title that was the file's name takes the new file's name) and close, with a question before
+  unsaved work is lost.
+- The waveform as described above: level-of-detail drawing, zoom and pan by Ctrl and the wheel,
+  drag and keys,
   cursors A and B that snap to edges with the time between them, a selection, markers and the
   trigger, virtual analog channels as rows.
 - "Decoders" in the toolbar is the one way to decoders: detection lists every protocol it finds
@@ -158,7 +161,7 @@ command exists for agents and the command line too (ADR 0001).
   with the engine's reason.
 - Work that takes time (opening a file, saving, decoding, searching) is said in a card at the
   top of the window once it runs longer than 0.4 s, with the time it has run from 3 s on; a
-  capture's tab says "Reading the waveform…" until its first data is drawn. A notice that
+  waveform says "Reading the waveform…" until its first data is drawn. A notice that
   something went wrong stays until it is dismissed.
 - Decoders, in the inspector (the toolbar's one "Decoders" button): the decoders the capture
   has, each opened or removed from the list, and adding one, by finding protocols or by hand.

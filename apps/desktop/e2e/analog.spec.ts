@@ -116,7 +116,7 @@ test('a virtual analog channel is added, drawn, changed and removed', async () =
   await level.fill('75');
   await level.press('Enter');
   await expect(insp.getByRole('alert')).toHaveCount(0);
-  await expect(insp.getByRole('status')).toContainText(/\d+ found\.|The first 500 of more/);
+  await expect(insp.getByRole('status')).toContainText(/\d+ found\.|The first 500 matches/);
   await axe(page, 'search in a virtual analog channel');
   await page.getByRole('button', { name: 'SCL duty: settings' }).click();
 

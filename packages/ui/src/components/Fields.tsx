@@ -1,5 +1,6 @@
 // Form controls, on React Aria: a switch with its explanation, a choice of a few options, and a
 // number field. Each takes a value and reports a change; none keeps state of its own.
+import { useId } from 'react';
 import { Input, Label, NumberField as AriaNumberField, Radio, RadioGroup, Switch as AriaSwitch, Text } from 'react-aria-components';
 
 export interface SwitchProps {
@@ -11,14 +12,27 @@ export interface SwitchProps {
 }
 
 export function Switch({ label, note, value, onChange }: SwitchProps) {
+  const noteId = useId();
   return (
-    <AriaSwitch className="lg-switch" isSelected={value} onChange={onChange}>
-      <span className="lg-switch__track" />
-      <span className="lg-switch__text">
-        <b>{label}</b>
-        {note && <span className="lg-note">{note}</span>}
-      </span>
-    </AriaSwitch>
+    <div className="lg-switch-row">
+      <AriaSwitch
+        className="lg-switch"
+        isSelected={value}
+        onChange={onChange}
+        aria-label={label}
+        {...(note ? { 'aria-describedby': noteId } : {})}
+      >
+        <span className="lg-switch__track" />
+        <span className="lg-switch__text">
+          <b>{label}</b>
+        </span>
+      </AriaSwitch>
+      {note && (
+        <span id={noteId} className="lg-note lg-switch__note">
+          {note}
+        </span>
+      )}
+    </div>
   );
 }
 
