@@ -96,12 +96,14 @@ impl<'a> Session<'a> {
         self.keys.advance();
         let out_a = self.transport.submit_bulk_out(ENDPOINT_OUT, a)?;
         self.await_id(out_a)?;
+        trace(format_args!("pair a done {out_a}"));
         std::thread::sleep(PACE);
         let mut b = second.to_vec();
         protocol::encode_command(&mut b, self.keys.key(), false);
         self.keys.advance();
         let out_b = self.transport.submit_bulk_out(ENDPOINT_OUT, b)?;
         self.await_id(out_b)?;
+        trace(format_args!("pair b done {out_b}"));
         let input = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         let data = self.await_id(input)?;
         trace(format_args!("pair reply {input} len {}", data.len()));
