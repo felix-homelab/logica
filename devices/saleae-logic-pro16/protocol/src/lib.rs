@@ -268,6 +268,14 @@ pub fn frame(piece: (&[u8], &[u8]), prefix: u8) -> Vec<u8> {
 ///
 /// The first byte is masked with 0xd7, bit 3 is set for bitstream frames, and only the key's
 /// bits 0xd7 are XORed into it; every other byte is XORed with the key's bytes in turn.
+/// Encodes a live-pair transfer, whose first byte is a plain key XOR (unlike a command).
+pub fn encode_plain(plaintext: &mut [u8], key: u32) {
+    let key = key.to_le_bytes();
+    for (index, byte) in plaintext.iter_mut().enumerate() {
+        *byte ^= key[index % 4];
+    }
+}
+
 pub fn encode_command(plaintext: &mut [u8], key: u32, frame: bool) {
     let key_bytes = key.to_le_bytes();
     if let Some(first) = plaintext.first_mut() {
@@ -729,6 +737,13 @@ mod tests {
 
     fn bytes(text: &str) -> Vec<u8> {
         text.split_whitespace().map(|b| u8::from_str_radix(b, 16).expect("hex")).collect()
+    }
+
+    #[test]
+    fn a_live_pair_write_is_plain_key_xored() {
+        let mut buffer = [0xdf, 0x33, 0x46, 0xe6, 0xca];
+        encode_plain(&mut buffer, 0xcca0_147a);
+        assert_eq!(buffer, [0xa5, 0x27, 0xe6, 0x2a, 0xb0]);
     }
 
     #[test]

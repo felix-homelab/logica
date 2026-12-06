@@ -113,14 +113,16 @@ impl<'a> Session<'a> {
     /// Sends one command split across two writes and reads its single reply.
     pub fn pair(&mut self, first: &[u8], second: &[u8]) -> Result<Vec<u8>, DeviceError> {
         std::thread::sleep(PACE);
-        let split = first.len();
-        let mut buffer = first.to_vec();
-        buffer.extend_from_slice(second);
-        protocol::encode_command(&mut buffer, self.keys.key(), false);
+        // The live pair's first write is plain key-XORed; the second follows the command rule.
+        let mut a = first.to_vec();
+        protocol::encode_plain(&mut a, self.keys.key());
         self.keys.advance();
-        let out_a = self.transport.submit_bulk_out(ENDPOINT_OUT, buffer[..split].to_vec())?;
+        let out_a = self.transport.submit_bulk_out(ENDPOINT_OUT, a)?;
         std::thread::sleep(PACE);
-        let out_b = self.transport.submit_bulk_out(ENDPOINT_OUT, buffer[split..].to_vec())?;
+        let mut b = second.to_vec();
+        protocol::encode_command(&mut b, self.keys.key(), false);
+        self.keys.advance();
+        let out_b = self.transport.submit_bulk_out(ENDPOINT_OUT, b)?;
         let next = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         let old = self
             .standing
