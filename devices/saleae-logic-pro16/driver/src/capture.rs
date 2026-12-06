@@ -31,13 +31,20 @@ pub struct Session<'a> {
     transport: &'a mut dyn Transport,
     keys: KeyStream,
     spare: Vec<TransferDone>,
+    reads: std::collections::VecDeque<u64>,
 }
 
 impl<'a> Session<'a> {
     /// Starts a session with a token, sending the token command unkeyed.
     pub fn begin(transport: &'a mut dyn Transport, token: u32, checksum: u8) -> Result<Self, DeviceError> {
         let (keys, token_command) = KeyStream::begin(token, checksum);
-        let mut session = Self { transport, keys, spare: Vec::new() };
+        let mut session =
+            Self { transport, keys, spare: Vec::new(), reads: std::collections::VecDeque::new() };
+        // The application keeps several reads pending ahead of its commands.
+        for _ in 0..2 {
+            let id = session.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
+            session.reads.push_back(id);
+        }
         let token_out = session.transport.submit_bulk_out(ENDPOINT_OUT, token_command.to_vec())?;
         trace(format_args!("token write {token_out}"));
         session.await_id(token_out)?;
@@ -94,7 +101,12 @@ impl<'a> Session<'a> {
         if _read_len == 0 {
             return Ok(Vec::new());
         }
-        let input = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
+        let armed = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
+        self.reads.push_back(armed);
+        let input = self
+            .reads
+            .pop_front()
+            .ok_or_else(|| DeviceError::new("No read is armed on the response endpoint."))?;
         let data = self.await_id(input)?;
         trace(format_args!("in {input} len {}", data.len()));
         self.keys.advance();
