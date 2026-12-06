@@ -79,6 +79,28 @@ impl<'a> Session<'a> {
         }
     }
 
+    fn await_any_read(&mut self) -> Result<Vec<u8>, DeviceError> {
+        loop {
+            if let Some(index) = self.spare.iter().position(|t| self.reads.contains(&t.id)) {
+                let done = self.spare.remove(index);
+                self.reads.retain(|&id| id != done.id);
+                return Ok(done.data);
+            }
+            let done = self.next_done()?;
+            if self.reads.contains(&done.id) {
+                self.reads.retain(|&id| id != done.id);
+                return Ok(done.data);
+            }
+            self.spare.push(done);
+        }
+    }
+
+    fn rearm(&mut self) -> Result<(), DeviceError> {
+        let id = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
+        self.reads.push_back(id);
+        Ok(())
+    }
+
     fn await_id(&mut self, wanted: u64) -> Result<Vec<u8>, DeviceError> {
         if let Some(index) = self.spare.iter().position(|t| t.id == wanted) {
             return Ok(self.spare.remove(index).data);
@@ -101,14 +123,9 @@ impl<'a> Session<'a> {
         if _read_len == 0 {
             return Ok(Vec::new());
         }
-        let armed = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
-        self.reads.push_back(armed);
-        let input = self
-            .reads
-            .pop_front()
-            .ok_or_else(|| DeviceError::new("No read is armed on the response endpoint."))?;
-        let data = self.await_id(input)?;
-        trace(format_args!("in {input} len {}", data.len()));
+        self.rearm()?;
+        let data = self.await_any_read()?;
+        trace(format_args!("in len {}", data.len()));
         self.keys.advance();
         Ok(data)
     }
