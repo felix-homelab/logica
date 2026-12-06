@@ -106,7 +106,8 @@ Available: `cargo build`, `cargo test`, `cargo bench` (numbers for
 `devices/virtual/analyser/README.md`);
 `cargo run --release -p logica-fnirsi-dla --example dla_check` (the driver against a real
 DLA-16/32 Plus with PWM0-3 wired to IN0-3; the check follows the model's channels and trigger
-levels and needs hardware). The toolchain is pinned in
+levels and needs hardware); `cargo run -p logica-fnirsi-dla --example dla_probe` (what the
+connected analyser reports, without a capture or an output). The toolchain is pinned in
 `rust-toolchain.toml`.
 
 After changing a command's input or output types:

@@ -10,13 +10,19 @@ the host software and are released with it (ADR 0012).
 ## Status
 
 - No code, no hardware description language or toolchain chosen, no layout decided.
-- The vendor image is a Pango Logos **PGL22G/PGL22GS** bitstream (device ID `0x0303899`) built
-  for the 8-bit slave-parallel configuration interface (`AA 08` after `0xFF` padding), and the
-  two models use different images
-  ([devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md)). The exact
-  variant and package, its pinout, its clocking and its configuration memory are not yet known
-  ([devices/fnirsi-dla/docs/hardware.md](../devices/fnirsi-dla/docs/hardware.md)). That comes
-  first, and it decides whether an open toolchain can be used at all.
+- The part is a **Pango PGL22G in the MBG324 package** (the open firmware project names it; the
+  vendor bitstream's device ID `0x0303899` is shared with the PGL22GS), built for the 8-bit
+  slave-parallel configuration interface (`AA 08` after `0xFF` padding). The two models use
+  different images ([devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md)).
+- The board has **512 MB DDR3 at 100 MHz** for the sample buffer, and the FPGA sends samples to
+  the MCU over **HSPI**; it also drives the four outputs, the input threshold and the RGB LED
+  (open firmware project). The DDR3 part, the FPGA pinout, the clocking and the configuration
+  memory are not yet known
+  ([devices/fnirsi-dla/docs/hardware.md](../devices/fnirsi-dla/docs/hardware.md)). The pinout
+  comes first, and it decides whether an open toolchain can be used at all.
+- The open project builds its DLA-16 design with **Pango Design Suite 2022.2-SP3**. That is a
+  candidate toolchain, not a decision; its RTL is MIT but was not read, and our gateware remains
+  our own code.
 - What the vendor's design does, as seen from outside (rates, memory, trigger, data layout), is in
   [devices/fnirsi-dla/docs/PROTOCOL.md](../devices/fnirsi-dla/docs/PROTOCOL.md).
 

@@ -85,13 +85,19 @@ is `ab83763664fc6a0bd6b94e2e2f9248373ca9d663166feea9ae668f4c3b2a505c` and the 32
 
 ## The FPGA image
 
-- **Vendor, part and configuration mode:** a Pango Logos bitstream for a **PGL22G or PGL22GS**.
-  The image follows Pango's general format (UG020005): 100 `FF` words, `000000AA`, `08100020`
-  (the 8-bit bus), 10 `FF` words, the sync word `01332D94`, then Type 1 packets. The packet that
-  writes the device ID register carries `00303899`; Pango's Table 3-8 lists the lower 28 bits
-  `0303899` for both the PGL22G and PGL22GS, and the image size (about 740 KiB) is close to their
-  745 KiB uncompressed size. The two share a device ID, so the bitstream does not say which
-  variant is fitted. The public thread reports a Pango FPGA.
+- **Vendor, part and configuration mode:** a Pango Logos bitstream for a **PGL22G in the MBG324
+  package** (the open firmware project names the part; the bitstream's device ID is shared with
+  the PGL22GS). The image follows Pango's general format (UG020005): 100 `FF` words,
+  `000000AA`, `08100020` (the 8-bit bus), 10 `FF` words, the sync word `01332D94`, then
+  Type 1 packets. The packet that writes the device ID register carries `00303899`; Pango's
+  Table 3-8 lists the lower 28 bits `0303899` for both the PGL22G and PGL22GS, and the image
+  size (about 740 KiB) is close to their 745 KiB uncompressed size. The two share a device ID, so
+  the bitstream alone cannot distinguish them; the open project names the fitted part as PGL22G
+  MBG324. The public thread reports a Pango FPGA.
+- **Board context:** the open firmware project names the sample buffer as **512 MB DDR3 at
+  100 MHz**, the FPGA-to-MCU link as **HSPI**, and the FPGA as the driver of the four outputs,
+  the input threshold and the RGB LED. The 4 Gbit capture memory is that DDR3. The DLA-32 board
+  has not been checked separately.
 - **Versions:** the 16-channel image is `FPGA_DLA32_V2.0_260519.bin` (V2.0) and the 32-channel
   image `FPGA_DLA32_V1.0.4_260519.bin` (V1.0.4). Both internal names say `DLA32`; only the
   outer ZIP names say 16 or 32. The package has no model selector; the device's factory settings
@@ -101,9 +107,9 @@ is `ab83763664fc6a0bd6b94e2e2f9248373ca9d663166feea9ae668f4c3b2a505c` and the 32
   longer. Both end with 100 words of `0xA0` padding after their last data word. This is a
   different FPGA build for the channel count and pinout, not a different MCU application.
 - **Where it lives:** the board is reported to carry a Puya 128 Mbit SPI flash (U38) that is
-  reported to hold the FPGA image, and the MCU configures the FPGA at power-on. The package's `0xd000` offset is
-  where the updater places the image; whether it is also the SPI-flash address has not been
-  confirmed.
+  reported to hold the FPGA image, and the MCU configures the FPGA at power-on. The likely
+  3.3 V SOP-8 part is a PY25Q128HA; confirm the marking. The package's `0xd000` offset is where
+  the updater places the image; whether it is also the SPI-flash address has not been confirmed.
 
 ## Updating, and why Logica does not do it
 
@@ -125,8 +131,37 @@ The update is not risk-free:
   manual Buffer stop; it is **not** known to be the update command.
 
 Logica does not flash firmware, and should not until the update protocol, the image checks and a
-recovery path are known. The version the driver reads is the `0x10` reply; the FPGA
-version is not yet read by the driver.
+recovery path are known. The version the driver reads is the `0x10` reply; the FPGA version is
+not yet read by the driver.
+
+## The open firmware project
+
+An MIT-licensed project, [fnirsi-dla-firmware](https://github.com/megabyte1024/fnirsi-dla-firmware),
+provides its own bootloader and firmware for the DLA-16 Plus, with a Pango PGL22G design. Its
+documentation says:
+
+- It captures **Stream only**; it does not implement Buffer. That is the project's limit, not
+  evidence that the DLA-16 Plus hardware lacks Buffer.
+- It is **USB 3 only** and works with the project's `bitoscope` host, not FNIRSI's DLA_Logic.
+  Logica's driver targets the vendor firmware and does not claim compatibility with it.
+- It gives each analyser a serial from the CH569 unique ID; the vendor's shared `0123456789` is
+  therefore a firmware choice.
+- Installing its bootloader **replaces the FNIRSI bootloader permanently**; the project says there
+  is no way back to the FNIRSI bootloader. It can install FNIRSI firmware again, but the FNIRSI
+  bootloader itself stays gone.
+- It confirms the hardware facts above (PGL22G MBG324, 512 MB DDR3, HSPI) and uses Pango Design
+  Suite 2022.2-SP3 for the FPGA.
+
+We read only its `README.md` and `fpga/README.md`; no source file, tool script or bitstream was
+opened.
+
+## Dumping the device
+
+There is **no USB-only dump** of the FNIRSI bootloader or MCU application: WCHISPTool cannot read
+user code, and the open project reports that the FNIRSI bootloader cannot be read out. The
+practical dump is the **U38 SPI flash** (the FPGA image and any data beside it); the CH569's
+2-wire debug interface and Pango JTAG readback are research routes. The procedures, risks and
+what each dump yields are in [DUMPING.md](DUMPING.md).
 
 ## What this changes in Logica
 
@@ -134,7 +169,9 @@ version is not yet read by the driver.
   one trigger level (the DLA-16 Plus's versatile trigger) and drops the 32-channel rate limits.
   The advanced 16-level trigger stays a DLA-32 Plus capability.
 - The serial `0123456789` is a placeholder on every unit. The driver uses the USB port path as
-  the device id when the serial is that placeholder, so two analysers no longer share an id.
+  the device id when the serial is that placeholder, so two analysers no longer share an id. On
+  2026-12-06 the connected DLA-32 Plus reported `0123456789` on port `2`, and the driver id was
+  `usb/2`; the rule is verified on hardware.
 - Everything else is shared: USB ID, endpoints, frame layout, rates, threshold and the four PWM
   outputs.
 
@@ -143,11 +180,13 @@ version is not yet read by the driver.
 1. Does a DLA-16 Plus answer `DL16`, and does the reply carry the same firmware bytes? Needs a
    DLA-16 Plus and a USB capture.
 2. What exactly are the "factory settings" that select the model, and where do they live?
-3. Which PGL22G/PGL22GS variant, package and speed grade is fitted, and what is its pinout and
-   configuration memory?
-4. What is the update protocol, and is there a recovery path through the bootloader or JTAG?
-5. What do the `0x87` MCU packets and the start-up `0x17 14` frame do?
-6. Do the Loop and Roll capture methods use setup byte 2 values other than 0 and 2? The vendor
+3. The fitted part is named as a PGL22G MBG324 by the open project; its pinout, the DDR3 part
+   and timing, and whether the DLA-32 Plus board uses the same package are still unknown.
+4. Can the CH569 2-wire debug read the FNIRSI MCU application, and does the SPI flash hold the
+   factory settings as well as the FPGA image? See [DUMPING.md](DUMPING.md).
+5. What is the update protocol, and is there a recovery path through the bootloader or JTAG?
+6. What do the `0x87` MCU packets and the start-up `0x17 14` frame do?
+7. Do the Loop and Roll capture methods use setup byte 2 values other than 0 and 2? The vendor
    manual lists Roll for both models.
 
 ## Sources
@@ -162,3 +201,11 @@ version is not yet read by the driver.
   third-party firmware source was opened.
 - The [FNIRSI DLA-16/32 (Plus) manual V1.2](https://www.fnirsi.com.cn/uploads/file1/20260801/8b81a2843d4acfbf252eb971519e60f01785579063046.pdf),
   for the modes, the rates, the trigger capabilities and the update steps.
+- The [open firmware project](https://github.com/megabyte1024/fnirsi-dla-firmware) (MIT): its
+  `README.md` and `fpga/README.md` only, for the PGL22G MBG324, the 512 MB DDR3, HSPI, the
+  bootloader replacement and the streaming-only limit. No source, tool script or bitstream was
+  opened.
+- [WCH-LinkE user guide](https://www.wch.cn/uploads/file/20240301/1709275859123690.pdf) and the
+  [WCH forum on WCHISPTool readback](https://wch.cn/bbs/thread-70584-1.html), for the CH569
+  debug/ISP limits; [Puya PY25Q128HA datasheet](https://item.szlcsc.com/6149699.html) for the
+  likely SPI flash package and voltage. [DUMPING.md](DUMPING.md) has the dump procedures.

@@ -11,6 +11,7 @@ up to 1 GS/s, USB 3.
 | [`docs/PROVENANCE.md`](docs/PROVENANCE.md) | Where the facts came from, and what was not used |
 | [`docs/hardware.md`](docs/hardware.md) | What is known about the hardware |
 | [`docs/FIRMWARE.md`](docs/FIRMWARE.md) | The official update package: what it contains, how the two models differ, and why Logica does not flash it |
+| [`docs/DUMPING.md`](docs/DUMPING.md) | What can and cannot be read out of the device, and how to dump the SPI flash and (where possible) the MCU |
 | [`docs/usb-spike.md`](docs/usb-spike.md) | The record of the first feasibility work (December 2026), kept for its evidence |
 | [`fixtures/`](fixtures/README.md) | USB transcripts for the tests |
 
@@ -113,7 +114,7 @@ Set `LOGICA_USB=0` to stop Logica from looking for USB analysers.
 | Stream over USB 2 | not run |
 | Trigger counts and the continuous flag | not measured |
 | DLA-16 Plus identification, 16-channel capture and one-level trigger | not run: no device; the `DL16` reply is expected, not measured |
-| Two units with the same placeholder serial | replay test of the identity rule; not run with two devices |
+| The placeholder serial and the port-based id | hardware on a DLA-32 Plus (2026-12-06: id `usb/2`, serial `0123456789`, firmware 1.3.32); replay test for two units |
 | The firmware package's layout, model table and FPGA image | local study of the official package ([FIRMWARE.md](docs/FIRMWARE.md)); no device was flashed |
 | Linux and macOS with this driver | not run on hardware |
 | Other firmware versions than 1.3.32 | not run |
@@ -122,15 +123,22 @@ None of the hardware checks has been repeated since the code moved into this rep
 
 ## Examples
 
+- `dla_probe` prints what the connected analyser reports — model, id, serial, firmware, port,
+  link speed and channels — without opening a capture or switching an output on.
 - `dla_check` runs the essential checks through the driver on a real device with PWM0 to PWM3
   wired to IN0 to IN3. It adapts to the model: 32 channels and two trigger levels on a DLA-32
   Plus, 16 channels and a single level on a DLA-16 Plus.
 - `dla_lab` is the measurement tool the protocol facts were established with: it sends a setting
   and shows what the captured data did.
 
-## Open firmware
+## Dumping and open firmware
+
+The SPI flash can be read with a clip; the MCU user code cannot be read through WCHISPTool, and
+the FNIRSI bootloader is not readable over USB. [DUMPING.md](docs/DUMPING.md) explains what each
+route yields and the risks. Dumps stay local and are never committed.
 
 An own bootloader, MCU firmware and FPGA design for this analyser are planned, in
 [`firmware/`](../../firmware/README.md) and [`gateware/`](../../gateware/README.md). Nothing of
 it exists yet, and Logica does not change what is on your device. The official package and its
-update risks are in [FIRMWARE.md](docs/FIRMWARE.md).
+update risks are in [FIRMWARE.md](docs/FIRMWARE.md); the MIT-licensed DLA-16 open firmware
+project is described there too, but Logica does not drive it.
