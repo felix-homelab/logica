@@ -17,9 +17,9 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   PWM outputs that are off by default and that only the person can switch on. On Windows the
   analyser needs the WinUSB driver.
 - Devices: the Saleae Logic Pro 16 is recognised and listed with its published channels and
-  rates; a capture is refused with a message that says why (the driver's session and stream path
-  is not written yet; the bitstream decision is ADR 0014 and the digital-only stream is decoded),
-  so the device never pretends to capture.
+  rates, marked "In progress" in the analyser list; its driver uploads the bitstream and runs the
+  configuration (verified on hardware), and a capture is refused with a message that says the
+  capture start is not working yet, so the device never pretends to capture.
 - Devices: the virtual analyser `logica-vla`, for live capture without hardware.
 - Files: open FNIRSI `.demo`, sigrok `.sr` and VCD files; save `.lacap`, Logica's own
   single-file format, which recovers from an interrupted save.
