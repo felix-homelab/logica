@@ -111,8 +111,9 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="1a86", ATTR{idProduct}=="5537", TAG+="uaccess
 Reload with `sudo udevadm control --reload-rules && sudo udevadm trigger`, then replug the
 analyser. Linux has not been run on hardware with this driver.
 
-**macOS.** Nothing to install. The first version of the driver ran on macOS (arm64) during the
-feasibility work; the current driver has not been run there.
+**macOS.** Nothing to install. The current driver's probe and identification ran on macOS (arm64)
+on 2026-12-06; a capture has not been run there. The first version of the driver ran on macOS
+during the feasibility work.
 
 **WSL.** Use the Windows build. Otherwise USB devices reach the Linux side only through
 [usbipd-win](https://github.com/dorssel/usbipd-win) (`usbipd list`, `usbipd bind --busid <id>`

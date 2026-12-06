@@ -53,7 +53,7 @@ are clients of it ([architecture](docs/architecture.md)).
 
 | | Today | Planned |
 |---|---|---|
-| **Analysers** | FNIRSI DLA-16/32 Plus (the DLA-32 Plus tested on Windows 11; the DLA-16 Plus is supported but not run on hardware; Linux and macOS not yet run on hardware with this driver); the virtual analyser `logica-vla` | FX2 / fx2lafw analysers, as the second device |
+| **Analysers** | FNIRSI DLA-16/32 Plus (the DLA-32 Plus tested for capture on Windows 11; its probe and identification run on macOS; Linux not yet run with this driver; the DLA-16 Plus is supported but not run on hardware); the virtual analyser `logica-vla` | FX2 / fx2lafw analysers, as the second device |
 | **Open** | `.lacap`, FNIRSI `.demo`, sigrok `.sr`, VCD | |
 | **Save and export** | `.lacap`; virtual analog values as CSV | `.sr`, VCD and CSV export of captures and decoded data |
 
