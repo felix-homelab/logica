@@ -69,16 +69,16 @@ impl<'a> Session<'a> {
         }
     }
 
-    fn exchange(&mut self, mut buf: Vec<u8>, frame: bool, read_len: usize) -> Result<Vec<u8>, DeviceError> {
+    fn exchange(&mut self, mut buf: Vec<u8>, frame: bool, _read_len: usize) -> Result<Vec<u8>, DeviceError> {
         std::thread::sleep(PACE);
         protocol::encode_command(&mut buf, self.keys.key(), frame);
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, buf)?;
         self.await_id(out)?;
-        if read_len == 0 {
+        if _read_len == 0 {
             return Ok(Vec::new());
         }
-        let input = self.transport.submit_bulk_in(ENDPOINT_IN, read_len)?;
+        let input = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         let data = self.await_id(input)?;
         self.keys.advance();
         Ok(data)
@@ -88,7 +88,7 @@ impl<'a> Session<'a> {
         self.exchange(plaintext.to_vec(), false, read_len)
     }
 
-    pub fn pair(&mut self, first: &[u8], second: &[u8], read_len: usize) -> Result<Vec<u8>, DeviceError> {
+    pub fn pair(&mut self, first: &[u8], second: &[u8], _read_len: usize) -> Result<Vec<u8>, DeviceError> {
         std::thread::sleep(PACE);
         let mut a = first.to_vec();
         protocol::encode_plain(&mut a, self.keys.key());
@@ -101,7 +101,7 @@ impl<'a> Session<'a> {
         self.keys.advance();
         let out_b = self.transport.submit_bulk_out(ENDPOINT_OUT, b)?;
         self.await_id(out_b)?;
-        let input = self.transport.submit_bulk_in(ENDPOINT_IN, read_len.max(1))?;
+        let input = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         let data = self.await_id(input)?;
         self.keys.advance();
         Ok(data)
@@ -114,7 +114,7 @@ impl<'a> Session<'a> {
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, frame)?;
         self.await_id(out)?;
-        let input = self.transport.submit_bulk_in(ENDPOINT_IN, 1)?;
+        let input = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         self.await_id(input)?;
         self.keys.advance();
         Ok(())
