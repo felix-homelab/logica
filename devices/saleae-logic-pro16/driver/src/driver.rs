@@ -224,22 +224,10 @@ impl Device for LogicPro16Device {
         while index < protocol::CONFIG_COMMANDS.len() {
             let read = protocol::CONFIG_READS[index];
             if index == 45 && index + 1 < protocol::CONFIG_COMMANDS.len() {
-                // The app writes the pair back to back, then reads one reply.
-                let seed = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(index as u128, |d| d.as_nanos())
-                    ^ u128::try_from(index).unwrap_or(0);
-                let fresh = |length: usize, seed: u128| -> Vec<u8> {
-                    (0..length)
-                        .map(|i| {
-                            u8::try_from(seed.rotate_left(u32::try_from(i).unwrap_or(0) * 8 + 7) & 0xff)
-                                .unwrap_or(0)
-                        })
-                        .collect()
-                };
-                let first = fresh(protocol::CONFIG_COMMANDS[index].len(), seed);
-                let second = fresh(protocol::CONFIG_COMMANDS[index + 1].len(), seed.rotate_left(11));
-                if let Err(error) = session.pair(&first, &second) {
+                // The pair's captured values are session-bound; use them as captured.
+                let first = protocol::CONFIG_COMMANDS[index];
+                let second = protocol::CONFIG_COMMANDS[index + 1];
+                if let Err(error) = session.pair(first, second) {
                     sink.note(note(&format!("Configuration pair {index} got no reply: {error}")));
                 }
                 index += 2;
