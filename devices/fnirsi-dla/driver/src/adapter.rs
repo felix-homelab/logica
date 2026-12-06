@@ -6,7 +6,7 @@ use logica_device::{Device, DeviceError, DeviceInfo, UsbDriver, VirtualDriver};
 use super::driver::FnirsiDla;
 use logica_device::usb::NusbTransport;
 
-/// The FNIRSI DLA-32 Plus as the engine sees it.
+/// The FNIRSI DLA-16/32 Plus as the engine sees it.
 pub struct FnirsiDlaEngineDriver;
 
 impl FnirsiDlaEngineDriver {
@@ -22,7 +22,7 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
     }
 
     fn name(&self) -> &str {
-        "FNIRSI DLA-32 Plus"
+        "FNIRSI DLA-16/32 Plus"
     }
 
     fn hotplug(&self) -> bool {
@@ -41,11 +41,11 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
 
     fn open(&self, id: &str) -> Result<Box<dyn Device>, DeviceError> {
         let transport =
-            Self::open_transport()?.ok_or_else(|| DeviceError::new("No DLA-32 Plus is connected."))?;
+            Self::open_transport()?.ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
         let device = FnirsiDla.open(Box::new(transport))?;
         if device.info().id != id {
             return Err(DeviceError::new(
-                "The connected DLA has another serial number; reconnect it or refresh the device list.",
+                "The connected DLA is a different device; reconnect it or refresh the device list.",
             ));
         }
         Ok(device)

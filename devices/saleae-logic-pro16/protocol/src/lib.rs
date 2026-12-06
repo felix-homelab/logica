@@ -4,7 +4,8 @@
 //! and from Saleae's published datasheet, with the sources named in ../docs/PROTOCOL.md and
 //! ../docs/PROVENANCE.md. The configuration write's word chain is here too (see `config`): its
 //! rate bytes are readable, but the message framing and the rest of the host protocol are not
-//! known. The driver crate next to it identifies the device and refuses capture for that reason.
+//! known. The driver crate next to it identifies the device and has an in-progress D0 capture
+//! path; other settings are refused.
 //!
 //! Nothing here is guessed. A field that was not observed is absent rather than filled in.
 

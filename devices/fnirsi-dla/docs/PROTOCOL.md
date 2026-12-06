@@ -1,11 +1,12 @@
-# FNIRSI DLA-32 Plus protocol facts
+# FNIRSI DLA-16/32 Plus protocol facts
 
 Status: **transport, framing, identification, setup, data format, trigger, threshold and PWM
-established (2026-12-03).** This note records only facts, with the source beside each one.
-Anything not established is in "Unknown" at the end; nothing here is guessed into a byte.
+established (2026-12-03); the DLA-16 Plus shares them, with its own channel count and trigger
+limit (2026-12-06).** This note records only facts, with the source beside each one. Anything not
+established is in "Unknown" at the end; nothing here is guessed into a byte.
 
 Clean-room rule: [docs/development/clean-room.md](../../../docs/development/clean-room.md). Sources are listed in
-[PROVENANCE.md](PROVENANCE.md). Three kinds of source are used, and each fact names its kind:
+[PROVENANCE.md](PROVENANCE.md). Four kinds of source are used, and each fact names its kind:
 
 - **written**: the description in libsigrok PR #311 and its discussion (text, not code);
 - **captured**: our Frida user-mode trace of the vendor app's libusb writes on macOS
@@ -13,7 +14,9 @@ Clean-room rule: [docs/development/clean-room.md](../../../docs/development/clea
 - **measured**: our own black-box measurements on Windows 11 (2026-12-03): the DLA's four PWM
   outputs wired to inputs 0-3, our program sending a setting through WinUSB and the captured data
   showing its effect. The measurement tool is `../driver/examples/dla_lab.rs`; the driver
-  check is `../driver/examples/dla_check.rs`.
+  check is `../driver/examples/dla_check.rs`;
+- **firmware**: the official DLA-16/32 Plus update package the maintainer provided, studied
+  locally on 2026-12-06 ([FIRMWARE.md](FIRMWARE.md)).
 
 The first driver (2026-12-02) only ever saw all-zero data, so several of its conclusions were
 wrong; the corrections are marked **(corrected)**.
@@ -57,12 +60,15 @@ example (`0x972d1be0`). The app sends each FPGA command in a zero-padded 2048-by
 Commands: `0x11` setup, `0x13` advanced trigger, `0x12` channels (the last one starts the
 capture), `0x15` stop, `0x17` PWM (captured, measured).
 
-## Identification (captured, measured)
+## Identification (captured, measured, firmware)
 
 512-byte MCU packets `0a <cmd> 00 00` on `0x02`, replies on `0x82` (read 1024 bytes; a 512-byte
 read failed on macOS): `0x0b` (reply all `0xff`), `0x81` (reply `0a 81 01 61 ...`), `0x10` (reply
 `0a 02 0d 00 ff 00 01 03 20 01 00 01 00 44 4c 33 32 00 0b ...`, ASCII `DL32`; `01 03 20` read as
-firmware 1.3.32). The `DL32` reply is the model check. The DLA-16 Plus reply is unknown.
+firmware 1.3.32). The model name is the model check. The application also carries `DL16`
+(firmware), and the driver accepts either; a DLA-16 Plus is expected to answer `DL16` with the
+same version bytes, but that has not been measured. The two models share the MCU application
+(firmware); only the FPGA image differs.
 
 ## Setup body (`0x11`, 28 bytes)
 
@@ -89,7 +95,8 @@ Rate index (measured against the 1 kHz PWM and, for Stream, the arriving byte ra
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | MS/s | 1 | 2 | 4 | 5 | 10 | 20 | 25 | 40 | 50 | 100 | 125 | 200 | 250 | 500 | 1000 |
 
-Index 15 and above fall back to 40 MS/s. The captured app frames have 8 at byte 9 (50 MS/s),
+Index 15 and above fall back to 40 MS/s. The application's own table lists these same fifteen
+pairs (firmware). The captured app frames have 8 at byte 9 (50 MS/s),
 which the first driver took for "8 channels". It sent the channel count there, so its captures ran
 at the rate of that index whatever rate was asked for: 32 channels at 40 MS/s (the fallback), 8 at
 50 MS/s, 4 at 10 MS/s.
@@ -193,7 +200,7 @@ high; preset 1 with 4.00 V behaves like preset 0, so the hundredths decide. The 
 3. Setup bytes 0, 3 and 4 (constant in every capture).
 4. The Loop and Roll methods (byte 2 values other than 0 and 2).
 5. Stream over USB 2 and its rates.
-6. The DLA-16 Plus identification reply.
+6. The DLA-16 Plus identification reply (expected `DL16`, not measured).
 7. Why the Buffer filler exists, and the exact quiet time the device needs after it.
 
 ## Sources
@@ -205,3 +212,11 @@ high; preset 1 with 4.00 V behaves like preset 0, so the hundredths decide. The 
   disassembled or read.
 - Our measurements on Windows 11 (2026-12-03) with the driver's examples `dla_lab` and
   `dla_check`, PWM0-3 wired to IN0-3.
+- The official DLA-16/32 (Plus) update package V1.0.2, provided by the maintainer on 2026-12-06
+  and studied locally; the facts are in [FIRMWARE.md](FIRMWARE.md). The binary stayed outside the
+  repository.
+- The [EEVblog thread](https://www.eevblog.com/forum/testgear/fnirsi-dla-16-plus-dla-32-plus-logic-analyzer/)
+  for the public reports of the FPGA and flash parts and the DLA-16 capabilities. Prose only; no
+  code or third-party firmware source was opened.
+- [Pango Logos Family FPGAs Configuration, UG020005 V2.3](http://www.pangomicro.com/en/uploads/87196503_1711095867.pdf),
+  for the bitstream format, the `AA` configuration bus-width marker and the device ID table.

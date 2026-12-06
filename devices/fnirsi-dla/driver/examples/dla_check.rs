@@ -8,8 +8,9 @@
 //!
 //! It drives the four outputs at different frequencies and duties, captures them through the
 //! driver in Buffer and Stream at several rates and channel sets, and checks each channel's
-//! frequency, duty and the trigger position. It prints one line per check and exits non-zero
-//! when one fails.
+//! frequency, duty and the trigger position. It uses the device's channel count and trigger
+//! levels, so it runs on both the 32-channel DLA-32 Plus and the 16-channel DLA-16 Plus. It
+//! prints one line per check and exits non-zero when one fails.
 
 use std::process::ExitCode;
 use std::time::Instant;
@@ -103,41 +104,64 @@ fn config(mode: CaptureMode, channels: Vec<u32>, rate: f64, samples: u64) -> Cap
     }
 }
 
-fn checks() -> Vec<Check> {
+fn checks(channels: u32, trigger_levels: u32) -> Vec<Check> {
     use CaptureMode::{Buffer, Stream};
     let mut all = vec![
         ("Buffer, 4 channels at 10 MS/s", config(Buffer, vec![0, 1, 2, 3], 10e6, 1_000_000)),
         ("Buffer, 1 channel at 1 MS/s", config(Buffer, vec![2], 1e6, 100_000)),
         ("Buffer, channels 3 and 0 at 50 MS/s", config(Buffer, vec![3, 0], 50e6, 5_000_000)),
         ("Buffer, 9 channels at 500 MS/s", config(Buffer, (0..9).collect(), 500e6, 20_000_000)),
-        (
-            "Buffer, 32 channels at 250 MS/s, the whole memory",
-            config(Buffer, (0..32).collect(), 250e6, 1 << 27),
-        ),
         ("Buffer, 8 channels at 1 GS/s", config(Buffer, (0..8).collect(), 1e9, 50_000_000)),
         ("Stream, 2 channels at 2 MS/s", config(Stream, vec![1, 3], 2e6, 1_000_000)),
-        ("Stream, 32 channels at 50 MS/s for 2 s", config(Stream, (0..32).collect(), 50e6, 100_000_000)),
         ("Stream, 16 channels at 125 MS/s for 1 s", config(Stream, (0..16).collect(), 125e6, 125_000_000)),
         ("Stream, 4 channels at 500 MS/s for 1 s", config(Stream, vec![0, 1, 2, 3], 500e6, 500_000_000)),
         ("Stream, 1 channel, 100 samples", config(Stream, vec![0], 10e6, 100)),
     ];
-    let mut triggered = config(Buffer, vec![0, 1, 2, 3], 10e6, 1_000_000);
-    triggered.trigger = Some(Trigger {
-        levels: vec![
-            TriggerLevel {
-                conditions: vec![TriggerCondition { channel: 1, kind: TriggerKind::Rising }],
-                count: 1,
-                continuous: false,
-            },
-            TriggerLevel {
+    if channels >= 32 {
+        all.push((
+            "Buffer, 32 channels at 250 MS/s, the whole memory",
+            config(Buffer, (0..32).collect(), 250e6, 1 << 27),
+        ));
+        all.push((
+            "Stream, 32 channels at 50 MS/s for 2 s",
+            config(Stream, (0..32).collect(), 50e6, 100_000_000),
+        ));
+    } else {
+        all.push((
+            "Buffer, 16 channels at 500 MS/s, the whole memory",
+            config(Buffer, (0..16).collect(), 500e6, 1 << 28),
+        ));
+    }
+    if trigger_levels >= 2 {
+        let mut triggered = config(Buffer, vec![0, 1, 2, 3], 10e6, 1_000_000);
+        triggered.trigger = Some(Trigger {
+            levels: vec![
+                TriggerLevel {
+                    conditions: vec![TriggerCondition { channel: 1, kind: TriggerKind::Rising }],
+                    count: 1,
+                    continuous: false,
+                },
+                TriggerLevel {
+                    conditions: vec![TriggerCondition { channel: 0, kind: TriggerKind::Falling }],
+                    count: 1,
+                    continuous: false,
+                },
+            ],
+            position_percent: Some(30.0),
+        });
+        all.push(("Buffer, trigger on CH1 rising then CH0 falling, at 30 %", triggered));
+    } else {
+        let mut triggered = config(Buffer, vec![0, 1, 2, 3], 10e6, 1_000_000);
+        triggered.trigger = Some(Trigger {
+            levels: vec![TriggerLevel {
                 conditions: vec![TriggerCondition { channel: 0, kind: TriggerKind::Falling }],
                 count: 1,
                 continuous: false,
-            },
-        ],
-        position_percent: Some(30.0),
-    });
-    all.push(("Buffer, trigger on CH1 rising then CH0 falling, at 30 %", triggered));
+            }],
+            position_percent: Some(30.0),
+        });
+        all.push(("Buffer, trigger on CH0 falling at 30 %", triggered));
+    }
     let mut stream_triggered = config(Stream, vec![0, 1], 10e6, 2_000_000);
     stream_triggered.trigger = Some(Trigger {
         levels: vec![TriggerLevel {
@@ -229,17 +253,22 @@ fn judge(check: &Check, m: &Measure) -> Vec<String> {
 fn main() -> ExitCode {
     let run = || -> Result<bool, DeviceError> {
         let transport = NusbTransport::open(0x1a86, 0x5537)?
-            .ok_or_else(|| DeviceError::new("No DLA-32 Plus is connected."))?;
+            .ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
         let mut device: Box<dyn Device> = FnirsiDla.open(Box::new(transport))?;
-        let info = device.info();
-        println!("{} {} firmware {:?}, {:?}", info.id, info.model, info.firmware, info.link_speed);
+        let info = device.info().clone();
+        let trigger_levels = device.capabilities().trigger_levels;
+        println!(
+            "{} {} firmware {:?}, {:?}; {} channels, {} trigger levels",
+            info.id, info.model, info.firmware, info.link_speed, info.channels, trigger_levels
+        );
         for (index, &(frequency_hz, duty_percent)) in (0u32..).zip(OUTPUTS.iter()) {
             device.set_output(Output { index, enabled: true, frequency_hz, duty_percent })?;
         }
         let mut ok = true;
         let only = std::env::var("DLA_CHECK").ok();
-        for check in
-            checks().into_iter().filter(|c| only.as_ref().is_none_or(|o| c.name.contains(o.as_str())))
+        for check in checks(info.channels, trigger_levels)
+            .into_iter()
+            .filter(|c| only.as_ref().is_none_or(|o| c.name.contains(o.as_str())))
         {
             device.configure(&check.config)?;
             let mut m = Measure::default();
@@ -274,6 +303,28 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("{}", error.0);
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_check_list_follows_the_model() {
+        let dl32 = checks(32, 16);
+        let dl16 = checks(16, 1);
+        assert!(dl32.iter().any(|c| c.name.contains("32 channels at 250 MS/s")));
+        assert!(dl32.iter().any(|c| c.name.contains("CH1 rising then CH0 falling")));
+        assert!(!dl16.iter().any(|c| c.name.contains("32 channels")));
+        assert!(dl16.iter().any(|c| c.name.contains("16 channels at 500 MS/s")));
+        assert!(dl16.iter().any(|c| c.name.contains("CH0 falling at 30 %")));
+        for check in &dl16 {
+            assert!(check.config.channels.iter().all(|&channel| channel < 16));
+            if let Some(trigger) = &check.config.trigger {
+                assert!(trigger.levels.len() <= 1);
+            }
         }
     }
 }

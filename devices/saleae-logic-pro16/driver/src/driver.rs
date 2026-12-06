@@ -1,5 +1,5 @@
 //! The driver body: identification from the USB descriptors, capabilities from the data sheet,
-//! and a refusal with the reason for every capture.
+//! and an in-progress D0 capture path, with the reason for other settings.
 
 use std::time::Duration;
 
@@ -127,7 +127,7 @@ fn decode_string(bytes: &[u8]) -> Option<String> {
 /// The middle of the rate-by-channel table is not published; the two limits are the data sheet's
 /// own examples, which keep an offered setting inside what the device is known to do. The
 /// threshold is a choice of four levels, which `Capabilities` cannot express as a range,
-/// so none is offered; the driver refuses capture in any case.
+/// so none is offered; the driver's D0 path is in progress and other settings are refused.
 pub fn capabilities() -> Capabilities {
     Capabilities {
         channels: (0..protocol::HARDWARE.digital_channels).collect(),
@@ -155,7 +155,7 @@ pub fn capabilities() -> Capabilities {
     }
 }
 
-/// Why every capture is refused, in the words the person or agent sees.
+/// A note sent to the capture sink, in the words the person or agent sees.
 fn note(message: &str) -> logica_core::capture::Note {
     logica_core::capture::Note { level: logica_core::capture::NoteLevel::Info, message: message.to_string() }
 }
@@ -167,11 +167,10 @@ fn token_from_time() -> u32 {
 #[allow(dead_code)]
 fn not_supported() -> DeviceError {
     DeviceError::new(
-        "Logica recognises the Saleae Logic Pro 16, but cannot capture from it yet: the driver \
-         does not implement the device's session and stream. The bitstream decision allows \
-         reading Saleae's image from the installed Logic 2 (ADR 0014), and the digital-only \
-         stream is decoded, but the mixed digital and analog stream is not. See \
-         devices/saleae-logic-pro16/README.md.",
+        "Logica recognises the Saleae Logic Pro 16, but cannot capture these settings yet: the \
+         D0 6.25 MS/s Stream path is in progress, and other channels, rates and the mixed digital \
+         and analog stream are not implemented. The bitstream decision allows reading Saleae's \
+         image from the installed Logic 2 (ADR 0014). See devices/saleae-logic-pro16/README.md.",
     )
 }
 
@@ -197,9 +196,9 @@ impl Device for LogicPro16Device {
             && config.channels == [0];
         if !supported {
             return Err(DeviceError::new(
-                "Logica's Saleae Logic Pro 16 driver can capture D0, or D0 and D1, at 6.25 MS/s in \
-                 Stream mode for now. Other channels, rates and the mixed digital and analog \
-                 stream are not implemented yet.",
+                "Logica's Saleae Logic Pro 16 driver can capture D0 at 6.25 MS/s in Stream mode \
+                 for now. Other channels, rates and the mixed digital and analog stream are not \
+                 implemented yet.",
             ));
         }
         self.config = Some(config.clone());

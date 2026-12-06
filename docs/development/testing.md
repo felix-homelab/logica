@@ -126,6 +126,11 @@ Use a fresh data folder for a clean run: `LOGICA_DATA_DIR=/tmp/logica-manual cla
 Setup: the device on WinUSB (Windows) or with the udev rule (Linux), DLA_Logic closed, PWM0 to
 PWM3 wired to IN0 to IN3.
 
+0. **The probe.** `cargo run -p logica-fnirsi-dla --example dla_probe` prints the model, id,
+   serial, firmware, port, link speed and channel count without starting a capture or switching
+   an output. On 2026-12-06 a DLA-32 Plus printed `FNIRSI DLA-32 Plus`, firmware 1.3.32, serial
+   `0123456789`, port `2`, 5 Gbit/s and id `usb/2`, which checks the placeholder-serial rule on
+   hardware.
 1. **The driver.** `cargo run --release -p logica-fnirsi-dla --example dla_check` runs Buffer and
    Stream at several rates and channel sets, the whole memory, triggers in both modes and the
    outputs, and reports each check.
@@ -136,3 +141,10 @@ PWM3 wired to IN0 to IN3.
 3. **The vendor app has the device.** Start DLA_Logic, then list devices: no analyser is listed.
    On Windows with WCH's driver bound instead of WinUSB, the message says which driver is in the
    way and how to change it.
+
+The DLA-16 Plus path is covered by the replay tests with a synthetic `DL16` reply (16 channels,
+one trigger level, the 16-channel rate limits, the placeholder-serial identity and a full
+16-channel Buffer capture). It has not been run on hardware. `dla_probe` should print
+`FNIRSI DLA-16 Plus` and 16 channels; `dla_check` adapts to the model: the 32-channel and
+two-level checks on a DLA-32 Plus, the 16-channel and one-level checks on a DLA-16 Plus. The
+DLA-16 run is still to be done.

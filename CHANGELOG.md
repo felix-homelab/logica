@@ -16,10 +16,20 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   -5 V to +5 V threshold, a hardware trigger of up to 16 levels with a chosen position, and four
   PWM outputs that are off by default and that only the person can switch on. On Windows the
   analyser needs the WinUSB driver.
+- Devices: the FNIRSI DLA-16 Plus is recognised by its `DL16` reply and captures 16 channels with
+  the same rates, Buffer/Stream modes, threshold and four PWM outputs as the DLA-32 Plus; its
+  trigger has one level, because advanced triggering is a DLA-32 Plus feature. The driver also
+  uses the USB port path as the device id when the analyser reports its shared placeholder serial,
+  so two units no longer collide. `dla_check` follows the model: 32 channels and two trigger
+  levels on a DLA-32 Plus, 16 and one on a DLA-16 Plus. `dla_probe` reports the connected
+  analyser without starting a capture or switching an output on. The device documentation now
+  records the FPGA/DDR3 parts, the current DLA-32 status and package comparison, and the ways to
+  dump the SPI flash and, where possible, the MCU; dumps stay local. (#5)
 - Devices: the Saleae Logic Pro 16 is recognised and listed with its published channels and
-  rates, marked "In progress" in the analyser list; its driver uploads the bitstream and runs the
-  configuration (verified on hardware), and a capture is refused with a message that says the
-  capture start is not working yet, so the device never pretends to capture.
+  rates, marked "In progress" in the analyser list; its driver loads the bitstream and firmware
+  from the installed Logic 2, runs the session and configuration, and has a D0 6.25 MS/s Stream
+  path. Other settings are refused with the reason, and the capture start and stream remain
+  unverified on hardware (the application's live-pair traffic is the remaining unknown).
 - Devices: the virtual analyser `logica-vla`, for live capture without hardware.
 - Files: open FNIRSI `.demo`, sigrok `.sr` and VCD files; save `.lacap`, Logica's own
   single-file format, which recovers from an interrupted save.
@@ -87,6 +97,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 
 ### Changed
 
+- Devices: the Saleae Logic Pro 16 documentation now says "in progress": the D0 path is written,
+  the capture start is unverified, and other settings are refused. (#5)
 - The project is restructured: one crate per device under `devices/`, the file importers in
   their own crate, a smaller set of documents, and reserved places for open firmware and FPGA
   code for the DLA.

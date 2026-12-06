@@ -3,18 +3,18 @@
 **Reserved. Nothing is here yet.**
 
 This folder is the planned home of Logica's own bootloader and MCU firmware for the FNIRSI
-DLA-32 Plus; the FPGA design goes in [`gateware/`](../gateware/README.md). Both live in the same
+DLA-16/32 Plus; the FPGA design goes in [`gateware/`](../gateware/README.md). Both live in the same
 repository as the host software so that the two ends of the USB protocol are changed and released
 together (ADR 0012): the wire format is one crate, `devices/fnirsi-dla/protocol`, meant to be used
 by the firmware and the host driver alike.
 
 ## Status
 
-- No code, no toolchain chosen, no layout decided.
-- What is known about the hardware, and the long list of what is not, is in
-  [devices/fnirsi-dla/docs/hardware.md](../devices/fnirsi-dla/docs/hardware.md). Which MCU is on
-  the board, and whether other firmware can be put on it and taken off again safely, is not yet
-  known. That comes first.
+- No code, no bootloader design, no toolchain chosen, no layout decided.
+- The MCU is a WCH CH569 (the vendor application is 32-bit RISC-V code; public reports name the
+  part), and the vendor package, its bootloader boundary and the update risks are in
+  [devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md). Whether other
+  firmware can be put on the board and taken off again safely is still unknown. That comes first.
 - Logica does not change what is on your analyser.
 
 ## The rule

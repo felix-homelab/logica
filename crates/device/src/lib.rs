@@ -214,9 +214,13 @@ impl Capabilities {
                 return Err(DeviceError::new("Give every trigger level at least one condition."));
             }
             if levels > self.trigger_levels {
+                let limit = if self.trigger_levels == 1 {
+                    "1 level".to_string()
+                } else {
+                    format!("{} levels", self.trigger_levels)
+                };
                 return Err(DeviceError::new(format!(
-                    "This device's trigger has at most {} levels; this one has {levels}.",
-                    self.trigger_levels
+                    "This device's trigger has at most {limit}; this one has {levels}."
                 )));
             }
             if let Some(ch) = t
@@ -699,6 +703,9 @@ mod tests {
         assert!(with.check(&c).is_ok());
         c.trigger = Some(Trigger { levels: vec![rising(0); 3], position_percent: None });
         assert!(with.check(&c).unwrap_err().0.contains("at most 2 levels"));
+        let one = Capabilities { trigger_levels: 1, ..caps() };
+        c.trigger = Some(Trigger { levels: vec![rising(0); 2], position_percent: None });
+        assert!(one.check(&c).unwrap_err().0.contains("at most 1 level"));
         c.trigger = Some(Trigger { levels: vec![rising(99)], position_percent: None });
         assert!(with.check(&c).unwrap_err().0.contains("channel 99"));
         c.trigger = Some(Trigger { levels: vec![rising(0)], position_percent: Some(0.0) });

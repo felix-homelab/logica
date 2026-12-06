@@ -54,7 +54,7 @@ export function Start() {
       <div>
         <h2>Analysers</h2>
         {devices.length === 0 && (
-          <p className="note">None found. Plug in a FNIRSI DLA-32 Plus, or start the virtual analyser to try a capture without hardware.</p>
+          <p className="note">None found. Plug in an FNIRSI DLA (DLA-16 or DLA-32 Plus), or start the virtual analyser to try a capture without hardware.</p>
         )}
         <ul className="list">
           {devices.map((d) => (

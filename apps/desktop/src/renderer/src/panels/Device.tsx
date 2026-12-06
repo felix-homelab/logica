@@ -552,7 +552,7 @@ export function Device() {
         <Setup key={device.info.id} device={device} others={devices.filter((d) => d.info.id !== device.info.id)} />
       ) : (
         <p className="note panel__empty">
-          No analyser found. Plug in a FNIRSI DLA-32 Plus (on Windows it needs the WinUSB driver), or start the virtual analyser to try a capture without hardware. Logica keeps
+          No analyser found. Plug in an FNIRSI DLA (DLA-16 or DLA-32 Plus; on Windows it needs the WinUSB driver), or start the virtual analyser to try a capture without hardware. Logica keeps
           looking while this panel is open.
         </p>
       )}

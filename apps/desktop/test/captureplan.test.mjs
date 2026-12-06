@@ -190,6 +190,10 @@ test('a trigger level needs conditions and a count', () => {
   const one = [{ conditions: [{ channel: 0, kind: 'low' }], count: 1, continuous: false }];
   assert.deepEqual(t(one, 100), ['The trigger position must be above 0 % and below 100 %.']);
   assert.deepEqual(t(Array(17).fill(one[0])), ["This device's trigger has at most 16 levels; this one has 17."]);
+  const oneLevel = { ...dla, triggerLevels: 1 };
+  assert.deepEqual(problems(oneLevel, { ...base, rateHz: 1e6, trigger: { levels: [one[0], one[0]] } }, seconds(0.5), rate), [
+    "This device's trigger has at most 1 level; this one has 2.",
+  ]);
   assert.deepEqual(problems(vla, { ...base, trigger: { levels: one } }, seconds(1), rate), [
     'This device has no hardware trigger; capture without one and search the capture instead.',
   ]);

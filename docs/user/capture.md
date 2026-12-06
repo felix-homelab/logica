@@ -8,7 +8,8 @@ uses, so you can ask for exactly what you want.
 
 | Device | What it is |
 |---|---|
-| FNIRSI DLA-32 Plus | 32 channels, up to 1 GS/s. [What it can do and how to set it up](../../devices/fnirsi-dla/README.md) |
+| FNIRSI DLA-16/32 Plus | 16 or 32 channels, up to 1 GS/s. [What it can do and how to set it up](../../devices/fnirsi-dla/README.md) |
+| Saleae Logic Pro 16 (in progress) | Recognised and listed; the D0 6.25 MS/s Stream path is written but the capture start is not verified on hardware. Other settings are refused with the reason. [Details](../../devices/saleae-logic-pro16/README.md) |
 | Virtual analyser | A program that generates UART, I²C, SPI, PWM, ADC readings, clocks and noise, for trying Logica without hardware: `cargo run -p logica-vla` ([its page](../../devices/virtual/analyser/README.md)) |
 
 `list_devices` shows what Logica found, with each device's state, who is using it, and what it can

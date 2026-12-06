@@ -3,8 +3,9 @@
 //! These are 512-byte packets written to endpoint `0x02` with replies read on `0x82`. They
 //! are not the 8-byte-preamble/CRC FPGA frames; the full application framing has not been
 //! decoded. The captured startup sequence is `0x0b`, `0x81`, `0x10`; the `0x10` reply
-//! contains ASCII `DL32`, which the app uses to recognise the model (the USB VID:PID is
-//! shared with other WCH devices).
+//! contains ASCII `DL32` on a DLA-32 Plus and `DL16` on a DLA-16 Plus (the latter is expected
+//! from the application's model table, not yet measured), which the app uses to recognise the
+//! model (the USB VID:PID is shared with other WCH devices).
 
 /// The MCU packet length.
 pub const PACKET_LEN: usize = 512;
@@ -17,8 +18,49 @@ pub const REPLY_LEN: usize = 1024;
 pub const START: u8 = 0x0a;
 /// The model bytes in the `0x10` reply.
 pub const MODEL_DL32: &[u8] = b"DL32";
+/// The DLA-16 Plus model bytes (expected; not yet measured).
+pub const MODEL_DL16: &[u8] = b"DL16";
 /// The model bytes' length.
-const MODEL_DL32_LEN: usize = 4;
+const MODEL_LEN: usize = 4;
+/// The model names the application carries, with the model each names.
+const MODELS: [(&[u8], Model); 2] = [(MODEL_DL32, Model::Dla32), (MODEL_DL16, Model::Dla16)];
+
+/// A model in the FNIRSI DLA family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Model {
+    Dla16,
+    Dla32,
+}
+
+impl Model {
+    /// The product name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Dla16 => "DLA-16 Plus",
+            Self::Dla32 => "DLA-32 Plus",
+        }
+    }
+
+    /// The number of input channels.
+    pub fn channels(self) -> u32 {
+        match self {
+            Self::Dla16 => 16,
+            Self::Dla32 => 32,
+        }
+    }
+
+    /// The hardware trigger levels.
+    ///
+    /// The DLA-16 Plus has the versatile single-level trigger; the DLA-32 Plus has the advanced
+    /// serial/parallel trigger of up to 16 levels (product description, 2026).
+    pub fn trigger_levels(self) -> u32 {
+        match self {
+            Self::Dla16 => 1,
+            Self::Dla32 => 16,
+        }
+    }
+}
+
 /// The commands the app sends before the FPGA frames: reset/clear, MCU information, device
 /// information.
 pub const IDENTIFY_COMMANDS: [u8; 3] = [0x0b, 0x81, 0x10];
@@ -41,7 +83,7 @@ pub fn request(cmd: u8, size: u16) -> [u8; PACKET_LEN] {
 /// (`01 00 01 00`) are not yet understood and are not shown. Without a plausible three-part
 /// version the raw bytes are returned as hex instead of a guess.
 pub fn firmware(response: &[u8]) -> Option<String> {
-    let start = response.windows(MODEL_DL32_LEN).position(|w| w == MODEL_DL32)?;
+    let start = model_at(response)?.0;
     let from = start.checked_sub(8)?;
     let bytes = &response[from..start];
     let version = &bytes[1..4.min(bytes.len())];
@@ -52,15 +94,23 @@ pub fn firmware(response: &[u8]) -> Option<String> {
     (!hex.is_empty()).then_some(hex)
 }
 
-/// The model named by an MCU reply, if it is the DLA-32 Plus.
-///
-/// Other WCH devices share `1a86:5537`; a reply without `DL32` is not this analyser.
-pub fn model(response: &[u8]) -> Option<&'static str> {
-    if response.windows(MODEL_DL32.len()).any(|window| window == MODEL_DL32) {
-        Some("DLA-32 Plus")
-    } else {
-        None
+/// The first model name in a reply and its offset.
+fn model_at(response: &[u8]) -> Option<(usize, Model)> {
+    for (offset, window) in response.windows(MODEL_LEN).enumerate() {
+        for &(code, model) in &MODELS {
+            if window == code {
+                return Some((offset, model));
+            }
+        }
     }
+    None
+}
+
+/// The model named by an MCU reply, if it is a DLA.
+///
+/// Other WCH devices share `1a86:5537`; a reply without a DLA model name is not this analyser.
+pub fn model(response: &[u8]) -> Option<Model> {
+    model_at(response).map(|(_, model)| model)
 }
 
 #[cfg(test)]
@@ -91,15 +141,24 @@ mod tests {
     fn the_firmware_bytes_become_a_version() {
         let reply = bytes("0a020d00ff0001032001000100444c3332000b");
         assert_eq!(firmware(&reply).as_deref(), Some("1.3.32"));
+        let dl16 = bytes("0a020d00ff0001032001000100444c3136000b");
+        assert_eq!(firmware(&dl16).as_deref(), Some("1.3.32"));
         assert_eq!(firmware(&[0xff; PACKET_LEN]), None);
     }
 
     #[test]
-    fn the_dl32_reply_names_the_model() {
+    fn the_model_reply_names_the_model() {
         let reply = bytes("0a020d00ff0001032001000100444c3332000b");
-        assert_eq!(model(&reply), Some("DLA-32 Plus"));
+        let dl16 = bytes("0a020d00ff0001032001000100444c3136000b");
+        assert_eq!(model(&reply), Some(Model::Dla32));
+        assert_eq!(model(&dl16), Some(Model::Dla16));
         assert_eq!(model(&[0xff; PACKET_LEN]), None);
         assert_eq!(model(&bytes("0a810161010101000100")), None);
+        assert_eq!(Model::Dla16.name(), "DLA-16 Plus");
+        assert_eq!(Model::Dla16.channels(), 16);
+        assert_eq!(Model::Dla16.trigger_levels(), 1);
+        assert_eq!(Model::Dla32.channels(), 32);
+        assert_eq!(Model::Dla32.trigger_levels(), 16);
     }
 
     #[test]
@@ -118,8 +177,13 @@ mod tests {
             assert_eq!(&request(cmd, size)[..4], prefix.as_slice());
             if let Some(prefix) = row.get("response_prefix").and_then(Value::as_str) {
                 let reply = bytes(prefix);
-                if row.get("model").and_then(Value::as_str).is_some() {
-                    assert_eq!(model(&reply), Some("DLA-32 Plus"));
+                if let Some(code) = row.get("model").and_then(Value::as_str) {
+                    let expected = match code {
+                        "DL32" => Model::Dla32,
+                        "DL16" => Model::Dla16,
+                        other => panic!("unexpected model {other}"),
+                    };
+                    assert_eq!(model(&reply), Some(expected));
                 }
             }
             checked += 1;

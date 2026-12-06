@@ -63,8 +63,11 @@ it. The window that uses them is carried over later.
 cargo run --release -p logica-fnirsi-dla --example dla_check
 ```
 
-checks the driver end to end against a DLA-32 Plus with PWM0 to PWM3 wired to IN0 to IN3. The
-device needs the setup of [the device's page](../../devices/fnirsi-dla/README.md#set-up) (WinUSB
+checks the driver end to end against a DLA-16/32 Plus with PWM0 to PWM3 wired to IN0 to IN3;
+it follows the model's channel count and trigger levels. `cargo run -p logica-fnirsi-dla
+--example dla_probe` prints what the connected analyser reports without starting a capture or
+switching an output on. The device needs the setup of
+[the device's page](../../devices/fnirsi-dla/README.md#set-up) (WinUSB
 on Windows, a udev rule on Linux). The engine looks for USB analysers unless `LOGICA_USB=0` is
 set; the engine's tests leave USB off, so an attached analyser does not change what they see.
 

@@ -179,7 +179,7 @@ export function problems(c: Caps, choice: Choice, length: Length, rate: (sps: nu
     const most = c.triggerLevels ?? 0;
     const t = choice.trigger;
     if (most === 0) out.push('This device has no hardware trigger; capture without one and search the capture instead.');
-    else if (t.levels.length > most) out.push(`This device's trigger has at most ${most} levels; this one has ${t.levels.length}.`);
+    else if (t.levels.length > most) out.push(`This device's trigger has at most ${most} level${most === 1 ? '' : 's'}; this one has ${t.levels.length}.`);
     if (t.levels.length === 0) out.push('Add at least one trigger level.');
     if (t.levels.some((l) => l.conditions.length === 0)) out.push('Each trigger level needs at least one condition.');
     if (t.levels.some((l) => !(Number.isInteger(l.count) && l.count >= 1 && l.count <= TRIGGER_COUNT_MAX))) {
