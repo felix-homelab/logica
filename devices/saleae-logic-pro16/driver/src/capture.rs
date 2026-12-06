@@ -123,26 +123,28 @@ impl<'a> Session<'a> {
         protocol::encode_command(&mut b, self.keys.key(), false);
         self.keys.advance();
         let out_b = self.transport.submit_bulk_out(ENDPOINT_OUT, b)?;
-        let next = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
-        let old = self
-            .standing
-            .replace(next)
-            .ok_or_else(|| DeviceError::new("No read is standing on the response endpoint."))?;
+        // The reply follows the writes; it may land on the standing read or on a fresh one.
+        let fresh = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
+        let old =
+            self.standing.ok_or_else(|| DeviceError::new("No read is standing on the response endpoint."))?;
         let mut done_a = false;
         let mut done_b = false;
-        let mut reply = self.spare.iter().position(|t| t.id == old).map(|i| self.spare.remove(i).data);
+        let mut reply = None;
+        let mut used = 0;
         while !(done_a && done_b && reply.is_some()) {
             let done = self.next_done()?;
             if done.id == out_a {
                 done_a = true;
             } else if done.id == out_b {
                 done_b = true;
-            } else if done.id == old {
+            } else if (done.id == old || done.id == fresh) && reply.is_none() {
                 reply = Some(done.data);
+                used = done.id;
             } else {
                 self.spare.push(done);
             }
         }
+        self.standing = Some(if used == old { fresh } else { old });
         self.keys.advance();
         Ok(reply.unwrap_or_default())
     }
