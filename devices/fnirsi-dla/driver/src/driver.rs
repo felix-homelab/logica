@@ -1,8 +1,8 @@
-//! The FNIRSI DLA-32 Plus driver: identification, capabilities, capture and the PWM outputs.
+//! The FNIRSI DLA-16/32 Plus driver: identification, capabilities, capture and the PWM outputs.
 //!
 //! The USB transport is provided by the engine; this module never opens USB itself. The
-//! identification is the MCU `0x10` reply (ASCII `DL32`), which distinguishes the analyser
-//! from other WCH devices sharing `1a86:5537`. The frames and their fields are in
+//! identification is the MCU `0x10` reply (ASCII `DL32` or `DL16`), which distinguishes the
+//! analyser from other WCH devices sharing `1a86:5537`. The frames and their fields are in
 //! `PROTOCOL.md`. The data on `0x81` comes in groups of eight samples: one byte per channel
 //! slot, the earliest sample in the least significant bit, the enabled channels first in
 //! ascending order and the group padded with the lowest disabled channels (widths below).
@@ -67,12 +67,14 @@ const THRESHOLD_CUSTOM: u8 = 0;
 const PWM_CHANNEL_0: u8 = 0x10;
 /// The PWM frequency range (the device steps the period in 5 ns).
 const PWM_MAX_HZ: f64 = 20_000_000.0;
-/// The hardware trigger levels.
+/// The DLA-32 Plus's hardware trigger levels; the DLA-16 Plus has one (see `mcu::Model`).
 const TRIGGER_LEVELS: u32 = 16;
+/// The serial the firmware reports on every unit; it is a placeholder, not an identity.
+const PLACEHOLDER_SERIAL: &str = "0123456789";
 /// The PWM outputs.
 const OUTPUTS: u32 = 4;
 
-/// The FNIRSI DLA-32 Plus driver.
+/// The FNIRSI DLA-16/32 Plus driver.
 pub struct FnirsiDla;
 
 impl UsbDriver for FnirsiDla {
@@ -81,7 +83,7 @@ impl UsbDriver for FnirsiDla {
     }
 
     fn name(&self) -> &str {
-        "FNIRSI DLA-32 Plus"
+        "FNIRSI DLA-16/32 Plus"
     }
 
     fn filters(&self) -> &[UsbFilter] {
@@ -95,7 +97,7 @@ impl UsbDriver for FnirsiDla {
     fn open(&self, transport: Box<dyn Transport>) -> Result<Box<dyn Device>, DeviceError> {
         let mut transport = transport;
         let info = identify(&mut *transport)?
-            .ok_or_else(|| DeviceError::new("The USB device did not identify as a DLA-32 Plus."))?;
+            .ok_or_else(|| DeviceError::new("The USB device did not identify as an FNIRSI DLA."))?;
         let capabilities = capabilities(&info);
         let mut device = FnirsiDlaDevice {
             transport,
@@ -134,23 +136,34 @@ fn identify(transport: &mut dyn Transport) -> Result<Option<DeviceInfo>, DeviceE
         return Ok(None);
     };
     let serial = read_serial(transport);
-    // The serial is the identity; without one the physical port keeps two devices apart.
     let port = transport.port_path();
-    let id = serial
-        .as_deref()
-        .map(|serial| format!("usb/{serial}"))
-        .or_else(|| port.as_deref().map(|port| format!("usb/{port}")))
-        .unwrap_or_else(|| "usb/fnirsi-dla".to_string());
+    let id = identity(serial.as_deref(), port.as_deref());
     Ok(Some(DeviceInfo {
         id,
         driver: "fnirsi-dla".to_string(),
-        model: format!("FNIRSI {model}"),
+        model: format!("FNIRSI {}", model.name()),
         serial,
         firmware: mcu::firmware(&reply),
         port,
         link_speed: transport.link_speed(),
-        channels: 32,
+        channels: model.channels(),
     }))
+}
+
+/// The device id.
+///
+/// A real serial number survives replugging and names the device. The firmware's
+/// `0123456789` is on every unit, so it cannot tell two analysers apart; the physical port does,
+/// and is used instead. Without either the id stays generic.
+fn identity(serial: Option<&str>, port: Option<&str>) -> String {
+    match (serial, port) {
+        (Some(serial), _) if !serial.is_empty() && serial != PLACEHOLDER_SERIAL => {
+            format!("usb/{serial}")
+        }
+        (_, Some(port)) => format!("usb/{port}"),
+        (Some(serial), None) if !serial.is_empty() => format!("usb/{serial}"),
+        _ => "usb/fnirsi-dla".to_string(),
+    }
 }
 
 /// Waits for transfer `id`, which must be the next to finish, and returns its data.
@@ -168,7 +181,10 @@ fn finish(transport: &mut dyn Transport, id: u64, what: &str) -> Result<Vec<u8>,
     }
 }
 
-/// Reads the USB serial descriptor; it is optional, so a failure leaves the id generic.
+/// Reads the USB serial descriptor; it is optional.
+///
+/// The firmware reports `0123456789` on every unit, so the value is shown but does not identify
+/// the device (`identity`).
 fn read_serial(transport: &mut dyn Transport) -> Option<String> {
     let descriptor = read_descriptor(transport, 0x0100, 0, 18)?;
     if descriptor.len() < 18 {
@@ -204,9 +220,11 @@ fn is_usb2(info: &DeviceInfo) -> bool {
     info.link_speed.as_deref().is_some_and(|speed| speed.contains("Mbit"))
 }
 
-/// What the device can do (measured 2026-12-03): fifteen rates, Buffer and Stream, a
-/// 16-level trigger, a -5 V to +5 V threshold and four PWM outputs.
+/// What the device can do (measured on the DLA-32 Plus 2026-12-03): fifteen rates, Buffer and
+/// Stream, a -5 V to +5 V threshold and four PWM outputs; the trigger is 16 levels on the
+/// DLA-32 Plus and one on the DLA-16 Plus. The limits are cut to the model's channel count.
 fn capabilities(info: &DeviceInfo) -> Capabilities {
+    let channels = info.channels;
     let rates_hz: Vec<f64> = RATES_HZ.iter().map(|&r| f64::from(r)).collect();
     // The Buffer caps its rate by channel count (the device silently caps faster settings to
     // these, so they are offered as the limits) and shares its memory between the channel
@@ -217,20 +235,24 @@ fn capabilities(info: &DeviceInfo) -> Capabilities {
         modes: vec![CaptureMode::Buffer],
         max_samples: Some(buffer_capacity(group_width(CaptureMode::Buffer, max_channels as usize))),
     };
-    let mut limits = vec![buffer(1, 1e9), buffer(8, 1e9), buffer(16, 500e6), buffer(32, 250e6)];
+    let mut limits: Vec<RateLimit> = [(1, 1e9), (8, 1e9), (16, 500e6), (32, 250e6)]
+        .into_iter()
+        .filter(|&(max_channels, _)| max_channels <= channels)
+        .map(|(max_channels, max_rate_hz)| buffer(max_channels, max_rate_hz))
+        .collect();
     let ceiling = if is_usb2(info) { STREAM_BYTES_PER_SECOND_USB2 } else { STREAM_BYTES_PER_SECOND };
-    for channels in [1u32, 2, 4, 8, 16, 32] {
-        let width = group_width(CaptureMode::Stream, channels as usize) as f64;
+    for n in [1u32, 2, 4, 8, 16, 32].into_iter().filter(|&n| n <= channels) {
+        let width = group_width(CaptureMode::Stream, n as usize) as f64;
         let max = rates_hz.iter().copied().filter(|&r| r * width / 8.0 <= ceiling).fold(0.0, f64::max);
         limits.push(RateLimit {
-            max_channels: channels,
+            max_channels: n,
             max_rate_hz: max,
             modes: vec![CaptureMode::Stream],
             max_samples: None,
         });
     }
     Capabilities {
-        channels: (0..info.channels).collect(),
+        channels: (0..channels).collect(),
         channel_names: Vec::new(),
         rates_hz,
         limits,
@@ -240,7 +262,9 @@ fn capabilities(info: &DeviceInfo) -> Capabilities {
         modes: vec![CaptureMode::Buffer, CaptureMode::Stream],
         threshold: Some((-5.0, 5.0, 0.01)),
         outputs: OUTPUTS,
-        trigger_levels: TRIGGER_LEVELS,
+        // The 16-channel DLA-16 Plus has the versatile single-level trigger; the 32-channel
+        // DLA-32 Plus has the advanced 16-level trigger. `channels` comes from the model.
+        trigger_levels: if channels > 16 { TRIGGER_LEVELS } else { 1 },
     }
 }
 

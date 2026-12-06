@@ -23,7 +23,7 @@ test('the start screen offers a file to open and says how an agent connects', as
   const { app, page } = await start();
   await expect(page.getByRole('heading', { name: 'Logica' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Open a file/ })).toBeVisible();
-  await expect(page.getByText('None found. Plug in a FNIRSI DLA-32 Plus')).toBeVisible();
+  await expect(page.getByText('None found. Plug in an FNIRSI DLA')).toBeVisible();
   await expect(page.getByText('claude mcp add logica -- logica mcp')).toBeVisible();
   await expect(page.getByText('No analyser connected')).toBeVisible();
   for (const theme of ['dark', 'light'] as const) {

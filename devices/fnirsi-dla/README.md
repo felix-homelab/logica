@@ -1,6 +1,7 @@
-# FNIRSI DLA-32 Plus
+# FNIRSI DLA-16/32 Plus
 
-Logica's support for the FNIRSI DLA-32 Plus logic analyser: 32 channels, up to 1 GS/s, USB 3.
+Logica's support for the FNIRSI DLA-16 Plus and DLA-32 Plus logic analysers: 16 or 32 channels,
+up to 1 GS/s, USB 3.
 
 | Part | What |
 |---|---|
@@ -9,43 +10,55 @@ Logica's support for the FNIRSI DLA-32 Plus logic analyser: 32 channels, up to 1
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | The protocol facts, each with its source, and the list of what is unknown |
 | [`docs/PROVENANCE.md`](docs/PROVENANCE.md) | Where the facts came from, and what was not used |
 | [`docs/hardware.md`](docs/hardware.md) | What is known about the hardware |
+| [`docs/FIRMWARE.md`](docs/FIRMWARE.md) | The official update package: what it contains, how the two models differ, and why Logica does not flash it |
 | [`docs/usb-spike.md`](docs/usb-spike.md) | The record of the first feasibility work (December 2026), kept for its evidence |
 | [`fixtures/`](fixtures/README.md) | USB transcripts for the tests |
 
-The driver is written from facts only: a written protocol description, our own USB captures and
-our own measurements ([clean-room rule](../../docs/development/clean-room.md)). Logica is not
-affiliated with FNIRSI.
+The driver is written from facts only: a written protocol description, our own USB captures, our
+own measurements and the facts recorded from the official firmware package
+([clean-room rule](../../docs/development/clean-room.md), [FIRMWARE.md](docs/FIRMWARE.md)).
+Logica is not affiliated with FNIRSI.
 
 ## What works
 
-- **Identification**: the analyser is recognised by its `DL32` reply and the USB serial; other
-  devices sharing its USB ID (`1a86:5537`) are rejected. Opening the device stops any capture a
-  previous program left running, discards waiting data and switches the four outputs off.
+- **Identification**: the analyser is recognised by its `DL16` or `DL32` reply and the USB
+  descriptors; other devices sharing its USB ID (`1a86:5537`) are rejected. A DLA-16 Plus reports
+  16 channels, a DLA-32 Plus 32. The firmware's serial `0123456789` is a placeholder, so the USB
+  port path identifies the unit. Opening the device stops any capture a previous program left
+  running, discards waiting data and switches the four outputs off.
 - **Rates**: 1, 2, 4, 5, 10, 20, 25, 40, 50, 100, 125, 200, 250 and 500 MS/s, and 1 GS/s.
   - Buffer: 8 channels up to 1 GS/s, 16 up to 500 MS/s, 32 up to 250 MS/s (the device silently
-    caps faster settings to these, so Logica does not offer them).
+    caps faster settings to these, so Logica does not offer them). The DLA-16 Plus has 16
+    channels, so its Buffer ends at 16 channels and 500 MS/s.
   - Stream: up to 250 MB/s of data, so 1 GS/s with 1 or 2 channels, 500 MS/s with 4, 250 MS/s
     with 8, 125 MS/s with 16 and 50 MS/s with 32. Faster streams lost data in our measurement
-    without any sign on the wire, so they are not offered.
+    without any sign on the wire, so they are not offered. The DLA-16 Plus ends at 16 channels
+    and 125 MS/s.
 - **Buffer**: 2^32 bits of memory; a capture holds 2^32 / slots samples, where the slots are 1 for
   one channel and 8, 16 or 32 otherwise (134,217,728 samples with 32 channels). The download runs
   at about 180 MB/s.
 - **Stream**: read to the requested length, then stopped. The stream carries no counter, so a gap
   could not be detected; each stream capture says so in its notes.
 - **Threshold**: one shared level, -5 V to +5 V in 0.01 V steps; 1.6 V when none is chosen.
-- **Trigger**: up to 16 levels in order, each an AND of conditions (low, high, rising, falling,
-  any edge) on any of the 32 channels, captured or not. A Buffer places the trigger at a chosen
-  position (0.1 to 99.9 %, 1 % by default; measured within about 20 samples); a Stream starts at
-  it. The trigger sample becomes time 0 of the capture.
+- **Trigger**: the DLA-32 Plus has up to 16 levels in order, each an AND of conditions (low,
+  high, rising, falling, any edge) on any of the 32 channels, captured or not. The DLA-16 Plus
+  has one level (its versatile trigger); the conditions are the same kinds, but more than one
+  condition in that level has not been measured on a DLA-16. Advanced serial/parallel triggering
+  is a DLA-32 Plus feature. A Buffer places the trigger at a chosen position (0.1 to
+  99.9 %, 1 % by default; measured within about 20 samples); a Stream starts at it. The trigger
+  sample becomes time 0 of the capture.
 - **Outputs**: PWM0 to PWM3, 1 Hz to 20 MHz, duty 0 to 100 % (0 holds low, 100 high), 3.3 V. Off
   by default, off again when Logica connects or disconnects, switched on only by the person in
   the app after a confirmation; agents are refused. A change reaches a running capture.
 
 ## What does not, or is not known
 
-- **DLA-16 Plus**: should work with the same protocol, but is untested and not recognised: its
-  identification reply is unknown (the driver accepts `DL32` only), and nobody on the project has
-  the device.
+- **DLA-16 Plus**: the driver accepts `DL16` and reports 16 channels with one trigger level, but
+  this has **not been run on hardware**: the `DL16` reply is expected from the firmware's model
+  table, not measured. If a DLA-16 answers `DL32` because its factory setting is wrong, it is
+  treated as a 32-channel device; channels 16-31 and the advanced trigger do not work on it.
+- **Firmware updates**: Logica does not update the analyser. The official package, the two
+  images and the risks are described in [FIRMWARE.md](docs/FIRMWARE.md).
 - Trigger counts and the continuous flag are sent as the written description lays them out but
   are not measured.
 - Stream over USB 2 is not measured; the device enumerates at USB 3.
@@ -99,7 +112,9 @@ Set `LOGICA_USB=0` to stop Logica from looking for USB analysers.
 | The first window with the device: listing, Buffer, Stream, triggers, outputs | end-to-end tests of the first window on hardware; that window is not in this repository |
 | Stream over USB 2 | not run |
 | Trigger counts and the continuous flag | not measured |
-| DLA-16 Plus | not run: no device |
+| DLA-16 Plus identification, 16-channel capture and one-level trigger | not run: no device; the `DL16` reply is expected, not measured |
+| Two units with the same placeholder serial | replay test of the identity rule; not run with two devices |
+| The firmware package's layout, model table and FPGA image | local study of the official package ([FIRMWARE.md](docs/FIRMWARE.md)); no device was flashed |
 | Linux and macOS with this driver | not run on hardware |
 | Other firmware versions than 1.3.32 | not run |
 
@@ -116,4 +131,5 @@ None of the hardware checks has been repeated since the code moved into this rep
 
 An own bootloader, MCU firmware and FPGA design for this analyser are planned, in
 [`firmware/`](../../firmware/README.md) and [`gateware/`](../../gateware/README.md). Nothing of
-it exists yet, and Logica does not change what is on your device.
+it exists yet, and Logica does not change what is on your device. The official package and its
+update risks are in [FIRMWARE.md](docs/FIRMWARE.md).

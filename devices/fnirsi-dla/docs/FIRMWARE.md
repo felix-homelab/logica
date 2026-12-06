@@ -1,0 +1,162 @@
+# FNIRSI DLA-16/32 Plus: the official firmware package
+
+What the vendor's update package contains, how the two models differ, and what that means for
+Logica. The package was provided by the maintainer and studied locally at their request in
+December 2026, under the firmware rule in
+[the clean-room note](../../../docs/development/clean-room.md#firmware-and-gateware). No vendor
+binary, dump or disassembly is in this repository; this note holds only facts, in our own words.
+
+## The package
+
+The maintainer downloaded the official ZIP on 2026-12-06:
+
+| | |
+|---|---|
+| File | `f42fd117cf13ef3b8f8c60af582a3fb01787975944503.zip` |
+| Size | 815,104 bytes |
+| SHA-256 | `19c71f1f0f78ae066cfe96faf3fc49b68b01ca6d587f9cb3ba5174f1725d06dc` |
+
+It holds two firmware files and a Chinese readme. The readme's changelog says the update fixes a
+long-capture data overflow and updates the PDF manual. Its steps are: update DLA_Logic to the
+latest Windows version, open **Device → Firmware Upgrade**, drag the `.bin` into the window, click
+**Download**, and wait without unplugging the analyser. The LED is off while the update runs.
+
+| File in the ZIP | Bytes | SHA-256 |
+|---|---|---|
+| `DLA32_V1.1_26052116.bin` (16-channel) | 815,104 | `ffabe34478ef69a8b7108b7f1862a7c203f4b71744d4812d8397d812ce30aa4a` |
+| `DLA32_V1.1_26052132.bin` (32-channel) | 815,104 | `c5a630ef268f9fdd3abba0fdd39b320954a69a78d24e2cc5d1a5dbfbcb2d808e` |
+
+The outer folder is version V1.0.2. The names inside are dated 260520 (application) and 260519
+(FPGA), which look like 2026-05-20 and 2026-05-19. The relationship between these version numbers
+and the `1.3.32` the DLA-32 Plus returns in its `0x10` reply is not known.
+
+## The container
+
+The `.bin` is not a flash dump. It is a small header followed by two images, with the rest zero
+padding:
+
+| Range | Length | Contents |
+|---|---|---|
+| `0x00000-0x00fff` | 4,096 | header; the first `0x58` bytes are used, the rest zero |
+| `0x01000-0x0ce97` | 48,792 | MCU application, the same bytes in both files |
+| `0x0ce98-0x0cfff` | 360 | zeros |
+| `0x0d000-0x0c604b` (16 ch) | 757,836 | FPGA image |
+| `0x0d000-0x0c6043` (32 ch) | 757,828 | FPGA image |
+| after the FPGA image | | zeros to the 815,104-byte end |
+
+The header holds two records of the same shape: a 32-byte name, a 32-bit offset, a 32-bit length
+and the last offset of the image. The application record is identical in both files; the FPGA
+record differs in its name, length and end. The application is linked at address `0x1000` and
+calls fixed entry points below it; the serial console reports a bootloader. The first 4 KiB
+therefore hold the bootloader (in flash or ROM), and this package does not replace it. The
+package header is not that bootloader: the updater reads it and writes the two images.
+
+The application is byte-identical between the 16- and 32-channel packages. Only the FPGA image
+and its header record differ. That matches the public report from the maintainer of an open DLA-16 driver that the MCU
+code is the same and the two models differ in factory settings and in the FPGA image. For a later
+comparison: the application region's SHA-256 is
+`6a60ca338fd1a409bed11217f59e2da7cddcd7b7c61c8068ba03594c4ace1058`; the 16-channel FPGA image
+is `ab83763664fc6a0bd6b94e2e2f9248373ca9d663166feea9ae668f4c3b2a505c` and the 32-channel image
+`d55ece1409f4be3cc65abd45cda02f7a2ce6a953c88b82b9007d581e169cb709`.
+
+## The MCU application
+
+- **Architecture:** 32-bit RISC-V, built with *xPack GNU RISC-V Embedded GCC 8.2.0* (the compiler
+  string is in the image). The MCU is the **WCH CH569** (the RISC-V code and the WCH USB
+  descriptors are consistent with it; a public teardown and public reports of an open firmware
+  name it).
+- **USB descriptors:** one vendor interface, 14 bulk endpoints in seven IN/OUT pairs. The USB 3
+  variant uses 1,024-byte packets and the USB 2 variant 512-byte packets. The device descriptor is
+  `1a86:5537`, manufacturer `WCH`, and the product strings are `WCH USB3.0 DEVICE` and
+  `WCH USB2.0 DEVICE`. The serial string is `0123456789`, the same placeholder the driver
+  observes. These descriptors match the captured device in [hardware.md](hardware.md).
+- **Model names:** the image carries both `DL32` and `DL16`. The `0x10` reply the driver
+  captures on a DLA-32 Plus contains `DL32` and the bytes `01 03 20` (reported as firmware
+  1.3.32). The application is the same in both packages, so the model is selected by data
+  outside it (factory settings), not by a different application. **A DLA-16 Plus is expected to
+  answer `DL16`, but that has not been measured on hardware.**
+- **Rate table:** the image contains the same fifteen rates and indices the driver uses: 1, 2, 4,
+  5, 10, 20, 25, 40, 50, 100, 125, 200, 250, 500 and 1,000 MS/s at indices 0 to 14. This confirms
+  the driver's table and the setup byte 9 meaning.
+- **Bootloader:** the application calls fixed entry points below `0x1000`; the package does not
+  contain them. The serial console prints `BootLoader Init... Jump To User Code!` (public
+  report). The update package therefore replaces the application and the FPGA image, not the
+  bootloader.
+
+## The FPGA image
+
+- **Vendor and configuration mode:** a Pango Logos bitstream. The image starts with 400 bytes
+  (`0x190`) of `0xFF` padding, then the Pango configuration bus-width marker `AA 08`. Pango's
+  *Logos Family FPGAs Configuration* user guide (UG020005) says that after `0xAA` the next byte
+  is `0x08`, `0x10` or `0x20` for an 8-, 16- or 32-bit slave-parallel bus; this image is therefore built
+  for the **8-bit slave-parallel** configuration interface. The exact Pango part is not
+  identified; the public thread reports a Pango FPGA.
+- **Versions:** the 16-channel image is `FPGA_DLA32_V2.0_260519.bin` (V2.0) and the 32-channel
+  image `FPGA_DLA32_V1.0.4_260519.bin` (V1.0.4). Both internal names say `DLA32`; only the
+  outer ZIP names say 16 or 32. The package has no model selector; the device's factory settings
+  choose the model, and the FPGA image has to match the board.
+- **How the two images differ:** they share the first `0x1f759` bytes (128,857 bytes), then
+  diverge. About 402,000 of the remaining bytes differ, and the 16-channel image is 8 bytes
+  longer. Both end with 100 words of `0xA0` padding after their last data word. This is a
+  different FPGA build for the channel count and pinout, not a different MCU application.
+- **Where it lives:** the board is reported to carry a Puya 128 Mbit SPI flash (U38) that is
+  reported to hold the FPGA image, and the MCU configures the FPGA at power-on. The package's `0xd000` offset is
+  where the updater places the image; whether it is also the SPI-flash address has not been
+  confirmed.
+
+## Updating, and why Logica does not do it
+
+The official route is the DLA_Logic **Device → Firmware Upgrade** dialog, which writes the
+`.bin` over USB. The package readme says not to unplug the analyser while it runs, and the
+manual says the LED is off during an update.
+
+The update is not risk-free:
+
+- A public report says DLA_Logic 1.0.4 bricked a DLA-16 Plus during an update, leaving the LED
+  off, and that a third-party tool recovered it. We have not reproduced this.
+- The vendor application documents no recovery mode. The MCU's serial console prints
+  `BootLoader Init... Jump To User Code!`, so a bootloader is present, but its recovery command
+  is not known.
+- The package header has no checksum that we found; the application and FPGA images have their
+  own end markers. Writing the 16-channel image to a 32-channel board (or the other way round)
+  leaves a device that cannot capture, and there is no published way back.
+- The purpose of the `0x87` MCU packet is still unknown. It is sent at start-up and before a
+  manual Buffer stop; it is **not** known to be the update command.
+
+Logica does not flash firmware, and should not until the update protocol, the image checks and a
+recovery path are known. The version the driver reads is the `0x10` reply; the FPGA
+version is not yet read by the driver.
+
+## What this changes in Logica
+
+- The driver accepts `DL16` as well as `DL32`, reports 16 channels for a DLA-16 Plus, offers
+  one trigger level (the DLA-16 Plus's versatile trigger) and drops the 32-channel rate limits.
+  The advanced 16-level trigger stays a DLA-32 Plus capability.
+- The serial `0123456789` is a placeholder on every unit. The driver uses the USB port path as
+  the device id when the serial is that placeholder, so two analysers no longer share an id.
+- Everything else is shared: USB ID, endpoints, frame layout, rates, threshold and the four PWM
+  outputs.
+
+## Open questions
+
+1. Does a DLA-16 Plus answer `DL16`, and does the reply carry the same firmware bytes? Needs a
+   DLA-16 Plus and a USB capture.
+2. What exactly are the "factory settings" that select the model, and where do they live?
+3. Which Pango part is used, and what is its pinout and configuration memory?
+4. What is the update protocol, and is there a recovery path through the bootloader or JTAG?
+5. What do the `0x87` MCU packets and the start-up `0x17 14` frame do?
+6. Do the Loop and Roll capture methods use setup byte 2 values other than 0 and 2? The vendor
+   manual lists Roll for both models.
+
+## Sources
+
+- The official ZIP named above, provided by the maintainer on 2026-12-06. It was unpacked and
+  studied locally; the files stayed outside the repository and are not committed.
+- [Pango Logos Family FPGAs Configuration, UG020005 V2.3](http://www.pangomicro.com/en/uploads/87196503_1711095867.pdf),
+  for the configuration bus-width marker.
+- The [FNIRSI DLA-16 Plus / DLA-32 Plus thread on EEVblog](https://www.eevblog.com/forum/testgear/fnirsi-dla-16-plus-dla-32-plus-logic-analyzer/),
+  for the reported parts, the serial-console text, the update report, and the public statement
+  that the MCU code is shared while the FPGA images differ. Prose only; no code, photo or
+  third-party firmware source was opened.
+- The [FNIRSI DLA-16/32 (Plus) manual V1.2](https://www.fnirsi.com.cn/uploads/file1/20260801/8b81a2843d4acfbf252eb971519e60f01785579063046.pdf),
+  for the modes, the rates, the trigger capabilities and the update steps.

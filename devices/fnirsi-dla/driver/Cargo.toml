@@ -1,6 +1,6 @@
 [package]
 name = "logica-fnirsi-dla"
-description = "Logica's driver for the FNIRSI DLA-32 Plus logic analyser"
+description = "Logica's driver for the FNIRSI DLA-16/32 Plus logic analysers"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

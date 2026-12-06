@@ -16,6 +16,11 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   -5 V to +5 V threshold, a hardware trigger of up to 16 levels with a chosen position, and four
   PWM outputs that are off by default and that only the person can switch on. On Windows the
   analyser needs the WinUSB driver.
+- Devices: the FNIRSI DLA-16 Plus is recognised by its `DL16` reply and captures 16 channels with
+  the same rates, Buffer/Stream modes, threshold and four PWM outputs as the DLA-32 Plus; its
+  trigger has one level, because advanced triggering is a DLA-32 Plus feature. The driver also
+  uses the USB port path as the device id when the analyser reports its shared placeholder serial,
+  so two units no longer collide.
 - Devices: the Saleae Logic Pro 16 is recognised and listed with its published channels and
   rates, marked "In progress" in the analyser list; its driver uploads the bitstream and runs the
   configuration (verified on hardware), and a capture is refused with a message that says the

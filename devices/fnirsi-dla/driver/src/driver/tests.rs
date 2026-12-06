@@ -27,13 +27,20 @@ fn model_reply() -> Vec<u8> {
     reply
 }
 
+/// The same reply with the model name a DLA-16 Plus is expected to send.
+fn dl16_reply() -> Vec<u8> {
+    let mut reply = model_reply();
+    reply[13..17].copy_from_slice(b"DL16");
+    reply
+}
+
 fn request(value: u16, index: u16) -> ControlRequest {
     ControlRequest { request_type: 0x80, request: 0x06, value, index }
 }
 
-fn identify_steps() -> Vec<Step> {
+fn identify_steps_for(model: Vec<u8>) -> Vec<Step> {
     let mut steps = Vec::new();
-    for (command, reply) in [(0x0bu8, vec![0xff; 512]), (0x81, vec![0; 512]), (0x10, model_reply())] {
+    for (command, reply) in [(0x0bu8, vec![0xff; 512]), (0x81, vec![0; 512]), (0x10, model)] {
         steps.push(Step::BulkOut { endpoint: 0x02, data: mcu::request(command, 0).to_vec() });
         steps.push(Step::BulkIn { endpoint: 0x82, len: mcu::REPLY_LEN, data: reply });
     }
@@ -41,6 +48,10 @@ fn identify_steps() -> Vec<Step> {
     steps.push(Step::ControlIn { request: request(0x0300, 0), len: 4, data: vec![4, 3, 0x09, 0x04] });
     steps.push(Step::ControlIn { request: request(0x0303, 0x0409), len: 255, data: serial() });
     steps
+}
+
+fn identify_steps() -> Vec<Step> {
+    identify_steps_for(model_reply())
 }
 
 fn command(cmd: u8, body: Vec<u8>) -> Step {
@@ -57,12 +68,16 @@ fn outputs_off() -> Vec<Step> {
 }
 
 /// Identification, then the stop, the drain and the outputs off that every open does.
-fn open_steps() -> Vec<Step> {
-    let mut steps = identify_steps();
+fn open_steps_for(model: Vec<u8>) -> Vec<Step> {
+    let mut steps = identify_steps_for(model);
     steps.push(command(cmd::STOP, Vec::new()));
     steps.extend(quiet());
     steps.extend(outputs_off());
     steps
+}
+
+fn open_steps() -> Vec<Step> {
+    open_steps_for(model_reply())
 }
 
 /// The end of every run: the stop and the drain.
@@ -173,6 +188,65 @@ fn the_mcu_model_and_serial_identify_the_device() {
     assert_eq!(info.serial.as_deref(), Some("0123456789"));
     assert_eq!(info.channels, 32);
     assert_eq!(info.firmware.as_deref(), Some("1.3.32"));
+}
+
+#[test]
+fn the_dl16_reply_names_the_model_and_its_channels() {
+    let mut replay = ReplayTransport::new(identify_steps_for(dl16_reply()));
+    let info = FnirsiDla.probe(&mut replay).expect("probe").expect("our device");
+    assert_eq!(info.model, "FNIRSI DLA-16 Plus");
+    assert_eq!(info.channels, 16);
+    assert_eq!(info.firmware.as_deref(), Some("1.3.32"));
+    assert_eq!(info.serial.as_deref(), Some("0123456789"));
+}
+
+#[test]
+fn a_dl16_has_sixteen_channels_and_one_trigger_level() {
+    let mut device = opened(open_steps_for(dl16_reply()));
+    let caps = device.capabilities().clone();
+    assert_eq!(caps.channels, (0..16).collect::<Vec<_>>());
+    assert_eq!(caps.trigger_levels, 1);
+    assert!(caps.limits.iter().all(|l| l.max_channels <= 16), "no 32-channel limits");
+
+    let ok = |channels: u32, rate: f64, mode| {
+        caps.check(&CaptureConfig {
+            channels: (0..channels).collect(),
+            sample_rate_hz: rate,
+            samples: 1000,
+            mode,
+            threshold_volts: None,
+            trigger: None,
+        })
+        .is_ok()
+    };
+    use CaptureMode::{Buffer, Stream};
+    assert!(ok(8, 1e9, Buffer));
+    assert!(ok(16, 500e6, Buffer));
+    assert!(!ok(16, 1e9, Buffer));
+    assert!(ok(16, 125e6, Stream));
+    assert!(!ok(16, 200e6, Stream));
+
+    let mut seventeen = config(Buffer, (0..17).collect(), 1000);
+    assert!(device.configure(&seventeen).unwrap_err().0.contains("no channel 16"));
+    seventeen.channels = (0..16).collect();
+    assert!(caps.check(&seventeen).is_ok());
+    let mut two_levels = config(Buffer, vec![0], 1000);
+    two_levels.trigger = Some(Trigger { levels: vec![rising(0); 2], position_percent: None });
+    assert!(device.configure(&two_levels).unwrap_err().0.contains("at most 1 level"));
+}
+
+#[test]
+fn the_placeholder_serial_does_not_name_the_device() {
+    assert_eq!(identity(Some("0123456789"), Some("1-2.3")), "usb/1-2.3");
+    assert_eq!(identity(Some("0123456789"), None), "usb/0123456789");
+    assert_eq!(identity(Some("SN123"), Some("1-2.3")), "usb/SN123");
+    assert_eq!(identity(None, Some("1-2.3")), "usb/1-2.3");
+    assert_eq!(identity(None, None), "usb/fnirsi-dla");
+}
+
+#[test]
+fn opening_a_dl16_stops_the_device_and_switches_every_output_off() {
+    assert!(FnirsiDla.open(Box::new(ReplayTransport::new(open_steps_for(dl16_reply())))).is_ok());
 }
 
 #[test]

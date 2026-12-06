@@ -25,8 +25,8 @@ logica inspect some-capture.sr
 
 ## Set up your analyser
 
-The FNIRSI DLA-32 Plus needs one step on Windows (the WinUSB driver) and one on Linux (a udev
-rule): [set up the DLA-32 Plus](../../devices/fnirsi-dla/README.md#set-up).
+The FNIRSI DLA needs one step on Windows (the WinUSB driver) and one on Linux (a udev rule):
+[set up the DLA](../../devices/fnirsi-dla/README.md#set-up).
 
 No hardware? The [virtual analyser](../../devices/virtual/analyser/README.md) gives you signals to
 capture.

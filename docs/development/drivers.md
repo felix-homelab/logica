@@ -1,7 +1,7 @@
 # Devices and drivers
 
 How a driver is written and where it lives. What each supported device can do is in its own
-folder: [FNIRSI DLA-32 Plus](../../devices/fnirsi-dla/README.md),
+folder: [FNIRSI DLA-16/32 Plus](../../devices/fnirsi-dla/README.md),
 [virtual analyser](../../devices/virtual/analyser/README.md). How to add a device is in
 [devices/README.md](../../devices/README.md).
 
@@ -40,7 +40,7 @@ Every driver is written clean-room ([clean-room.md](clean-room.md)) and has a `P
 
 | Device | Folder | Crates | Notes |
 |---|---|---|---|
-| FNIRSI DLA-32 Plus | `devices/fnirsi-dla/` | `logica-fnirsi-dla-protocol` (the wire frames and MCU packets), `logica-fnirsi-dla` (the driver) | Buffer and Stream at 1 MS/s to 1 GS/s, threshold, multi-level trigger, four PWM outputs. The DLA-16 Plus is **not identified**: its MCU reply is unknown and nobody on the project has one |
+| FNIRSI DLA-16/32 Plus | `devices/fnirsi-dla/` | `logica-fnirsi-dla-protocol` (the wire frames and MCU packets), `logica-fnirsi-dla` (the driver) | Buffer and Stream at 1 MS/s to 1 GS/s, threshold, trigger and four PWM outputs. The DLA-32 Plus has 32 channels and up to 16 trigger levels; the DLA-16 Plus has 16 channels and one trigger level (advanced triggering is DLA-32 only). The DLA-16 path is supported but **not run on hardware**; its `DL16` reply is expected from the firmware's model table, not measured |
 | Virtual analyser | `devices/virtual/` | `logica-vla-protocol`, `logica-vla-driver`, `logica-vla` (the program) | A separate program that streams configurable signals in real time over TCP, in a protocol of Logica's own. The engine connects out to it as a client, so ADR 0006 (ways into the engine) is unaffected. Stream mode only; one capture at a time |
 | Synthetic | `devices/synthetic/` | `logica-synthetic` | In-process; plays a program repeated to the requested length: every generated protocol example, or `mix` (UART, I2C, SPI and PWM on 8 channels at 100 MS/s, with an optional dense stretch). Streams one tile at a time, so 5e9 samples run in bounded memory. Registered by the engine only when `EngineConfig::synthetic` is set, which tests, the scale test and the benchmarks do; never offered to people |
 | Saleae Logic Pro 16 | `devices/saleae-logic-pro16/` | `logica-saleae-logic-pro16-protocol` (the USB descriptors and published figures), `logica-saleae-logic-pro16` (the driver) | **Recognised, but capture is refused.** The driver identifies the device and states its capabilities; every `configure` returns the reason instead of starting: the host must upload a vendor FPGA bitstream, which the project may not ship, and the command channel's encoding is not known. The verified facts are in `devices/saleae-logic-pro16/docs/PROTOCOL.md` |

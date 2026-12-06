@@ -2,15 +2,18 @@
 
 **Reserved. Nothing is here yet.**
 
-This folder is the planned home of Logica's own FPGA design for the FNIRSI DLA-32 Plus: sampling,
-the capture memory, the trigger, the PWM outputs and the link to the MCU. The bootloader and MCU
-firmware go in [`firmware/`](../firmware/README.md). Both live in the same repository as the host
-software and are released with it (ADR 0012).
+This folder is the planned home of Logica's own FPGA design for the FNIRSI DLA-16/32 Plus:
+sampling, the capture memory, the trigger, the PWM outputs and the link to the MCU. The bootloader
+and MCU firmware go in [`firmware/`](../firmware/README.md). Both live in the same repository as
+the host software and are released with it (ADR 0012).
 
 ## Status
 
 - No code, no hardware description language or toolchain chosen, no layout decided.
-- Which FPGA is on the board, its pinout, its clocking and how it is configured are not yet known
+- The vendor image is a Pango Logos bitstream built for the 8-bit slave-parallel configuration
+  interface (`AA 08` after `0xFF` padding), and the two models use different images
+  ([devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md)). The exact
+  Pango part, its pinout, its clocking and its configuration memory are not yet known
   ([devices/fnirsi-dla/docs/hardware.md](../devices/fnirsi-dla/docs/hardware.md)). That comes
   first, and it decides whether an open toolchain can be used at all.
 - What the vendor's design does, as seen from outside (rates, memory, trigger, data layout), is in

@@ -1,4 +1,4 @@
-//! The FNIRSI DLA-32 Plus driver (`docs/development/drivers.md`).
+//! The FNIRSI DLA-16/32 Plus driver (`docs/development/drivers.md`).
 //!
 //! [`FnirsiDla`] drives the device through a `logica_device::Transport`: identification, setup,
 //! trigger, buffer and stream capture, and the PWM outputs. [`FnirsiDlaEngineDriver`] offers it to

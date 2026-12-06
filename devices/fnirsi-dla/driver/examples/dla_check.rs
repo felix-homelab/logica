@@ -229,7 +229,7 @@ fn judge(check: &Check, m: &Measure) -> Vec<String> {
 fn main() -> ExitCode {
     let run = || -> Result<bool, DeviceError> {
         let transport = NusbTransport::open(0x1a86, 0x5537)?
-            .ok_or_else(|| DeviceError::new("No DLA-32 Plus is connected."))?;
+            .ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
         let mut device: Box<dyn Device> = FnirsiDla.open(Box::new(transport))?;
         let info = device.info();
         println!("{} {} firmware {:?}, {:?}", info.id, info.model, info.firmware, info.link_speed);
