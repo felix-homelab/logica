@@ -54,9 +54,12 @@ The traffic shows two kinds of packet, which the vendor app's own log calls MCU 
 | Sample rates from 1 MS/s to 1 GS/s, chosen by an index; on the DLA-32 Plus Buffer captures are capped at 500 MS/s with 9 to 16 channels and 250 MS/s with 17 to 32, and on the DLA-16 Plus at 500 MS/s with all 16 | observed, firmware |
 | Capture memory of 2^32 bits (4 Gbit) on both models: the board's **512 MB DDR3**, run at 100 MHz by the FPGA (open firmware project). 32 channels × 2^27 samples fill it exactly on the DLA-32 Plus; the DLA-16 Plus's 16 slots should give 2^28 (not measured) | observed, written, firmware |
 | One input threshold shared by all channels, settable from -5.00 V to +5.00 V in hundredths of a volt | written, observed |
+| A threshold change applies 1024 samples into the capture; the first 1024 samples use the previous one (2026-12-06) | observed |
 | The DLA-32 Plus has a hardware trigger with 16 levels evaluated in order, conditions per channel on all 32 channels; the DLA-16 Plus has one level (versatile triggering), with the same kinds of conditions, not yet measured on a DLA-16 | written, observed, firmware |
 | Streaming sustains 250 MB/s over USB 3; settings above that lose data without any sign in the data | observed |
 | After a Buffer capture the device sends about 4 MiB more a little later, and ignores a new setup for roughly 150 ms after that; why is unknown | observed |
+| A setup sent while the device is still busy with the frames of opening (a stop and the PWM-off frames) or of an output change is ignored, and the next capture runs with the settings from before; a wait of 0.3-0.5 s is enough (2026-12-06) | observed |
+| A stopped Stream keeps sending for a while; a capture started immediately after one read the old stream's tail (2026-12-06) | observed |
 
 ## Outputs
 
@@ -65,6 +68,7 @@ The traffic shows two kinds of packet, which the vendor app's own log calls MCU 
 | Four PWM outputs, PWM0 to PWM3, 3.3 V | written, observed |
 | 1 Hz to 20 MHz (measured from 5 Hz to 20 MHz); duty 0 to 100 %, where 0 holds low and 100 holds high | written, observed |
 | The four outputs run phase-aligned | observed |
+| A capture setup restarts the outputs' phase: an instant 2.5 s capture of a 1 Hz output has its first high phase 2.9 ms short, the same phase in every capture (2026-12-06) | observed |
 | A setting of 3.333333 MHz comes out as a 300 ns period; 20 MHz comes out exactly. The clock the outputs are derived from is not known | observed |
 
 ## Not yet known

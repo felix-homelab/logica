@@ -90,10 +90,27 @@ impl NusbTransport {
                 .wait()
                 .map_err(|error| failed("The analyser could not be configured", error))?;
         }
-        let interface = device
-            .claim_interface(0)
-            .wait()
-            .map_err(|error| failed("The analyser interface could not be claimed", error))?;
+        // macOS keeps the interface claimed for a moment after the previous owner closes it:
+        // a program that reopens the DLA straight away is refused. Retry for about a second.
+        let mut last = None;
+        let mut claimed = None;
+        for attempt in 0..=10 {
+            match device.claim_interface(0).wait() {
+                Ok(interface) => {
+                    claimed = Some(interface);
+                    break;
+                }
+                Err(error) => {
+                    last = Some(error);
+                    if attempt < 10 {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+            }
+        }
+        let interface = claimed.ok_or_else(|| {
+            failed("The analyser interface could not be claimed", last.expect("the claim was tried"))
+        })?;
         Ok(Some(Self {
             interface,
             ins: HashMap::new(),

@@ -443,6 +443,25 @@ fn a_buffer_capture_unpacks_the_groups_into_channels() {
 }
 
 #[test]
+fn a_capture_without_a_threshold_asks_for_1_6_volts() {
+    // The documented default: a configuration with no threshold sends 160 hundredths.
+    let mut configured = config(CaptureMode::Buffer, vec![0], 20);
+    configured.threshold_volts = None;
+    let mut body = setup_body(1, 2, 0, 20);
+    body[10..12].copy_from_slice(&160i16.to_le_bytes());
+    let mut steps = open_steps();
+    steps.push(command(cmd::SETUP, body));
+    steps.push(command(cmd::CHANNELS, channels_body(true, 1)));
+    steps.push(Step::BulkIn { endpoint: DATA_IN, len: 1024, data: groups(1, &[0xff], 20) });
+    steps.extend(end_steps());
+    let mut device = opened(steps);
+    device.configure(&configured).unwrap();
+    let mut sink = TestSink::default();
+    let outcome = device.run(&mut sink, &StopSignal::new()).unwrap();
+    assert_eq!(outcome.samples, 20);
+}
+
+#[test]
 fn a_long_buffer_reads_whole_packets_and_the_next_capture_waits_for_the_filler() {
     // 32 channels, 300 samples: 38 groups of 32 bytes, 1216 bytes, read as two packets.
     let config = config(CaptureMode::Buffer, (0..32).collect(), 300);

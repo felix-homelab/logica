@@ -126,6 +126,15 @@ So a capture is `ceil(samples / 8) * slots` bytes. Mask `0x9` (channels 0 and 3)
 the slots CH0, CH3, CH1, CH2, CH4 ... CH7; in Stream CH0, CH3. There is no header, length, counter
 or end marker.
 
+## When a setup takes effect (measured 2026-12-06)
+
+A setup (0x11) sent immediately after the frames that open the device (a 0x15 stop and the four
+PWM-off frames) is ignored: the following capture runs with the settings that were active before,
+which looks like valid data. The same happens after an output frame. Waiting 0.3-0.5 s before the
+setup makes it take: that is what the driver does after opening, after every stop and after an
+output change. This was found with a threshold sweep after a restart, where the first capture used
+the previous threshold.
+
 ## Buffer (measured)
 
 - Memory: 2^32 bits of groups. 32 channels x 2^27 samples filled it exactly at 250 MS/s; one more
@@ -134,10 +143,11 @@ or end marker.
   whatever index is sent (written limits, confirmed).
 - The device sends the capture, rounded up to whole 1024-byte packets, as soon as it is complete;
   the download runs at about 180 MB/s with 1 MiB reads.
-- About 0.7-1 s later it sends roughly 4 MiB more (a repeated stretch of memory), also after a
-  `0x15` stop. Left unread, it becomes the start of the next capture's data. After it, the device
-  ignores a new setup for a while: the next capture got no data 20 and 60 ms later, and started
-  150 ms later. The driver reads the filler before the next capture and waits 500 ms.
+- It sends roughly 4 MiB more (a repeated stretch of memory), also after a `0x15` stop. Measured
+  on macOS (2026-12-06): the filler follows the capture data within about 4 ms, and the whole
+  4 MiB arrived at once. Left unread, it becomes the start of the next capture's data. After it,
+  the device ignores a new setup for a while: the next capture got no data 20 and 60 ms later,
+  and started 150 ms later. The driver reads the filler before the next capture and waits 500 ms.
 - A very short capture (100 samples) arrives only with that filler, about 1 s later.
 
 ## Stream (measured)
@@ -149,7 +159,16 @@ or end marker.
 - Throughput: continuous up to 250 MB/s (16 channels at 125 MS/s, 2 channels at 1 GS/s; 32
   channels at 50 MS/s = 200 MB/s). Faster settings (32 x 100 MS/s, 16 x 200 MS/s) delivered about
   265 MB/s with gaps that the data does not reveal. USB 2 not measured.
-- With a trigger the stream starts at the trigger; the position is not used.
+- One discontinuity was seen in about 900 streams at 32 channels and 50 MS/s (2026-12-06): two
+  periods of a 3 kHz channel were off by more than 335 samples. 120 repeats (60 idle, 60 with the
+  host under CPU and disk load) showed none, and the stream has no counter, so the driver cannot
+  detect one.
+- With a trigger the stream starts at the trigger; the position is not used. Measured (2026-12-06),
+  the start is not exact: the first sample is 11 samples before the rising edge at 1 MS/s and
+  18-23 before it at 10 MS/s.
+- After a stop the device keeps sending for a while. A capture started right after a 32-channel
+  50 MS/s stream read the old stream's tail as its own data. Draining until the device had been
+  quiet for 500 ms fixed it (measured 2026-12-06).
 
 ## Trigger (`0x13`, 301-byte body)
 
@@ -169,17 +188,36 @@ Measured:
   the computed index.
 - Rising, falling, low and any edge fire as named; high fires at once on a high input. Levels fire
   in order: level 0 = CH1 rising then level 1 = CH0 falling put CH0's fall at the position.
+- A three-level chain (CH0 rising, then CH1 rising, then CH2 falling) fired; the CH2 falling edge
+  was 8 samples before the reported trigger sample (2026-12-06).
+- The triggered edge lands a few to a few dozen samples after the reported trigger sample: at
+  1 MS/s with a 1 Hz source, positions of 1 %, 50 % and 99 % put the edge at +51, +43 and +3
+  samples (2026-12-06).
 - Conditions on channels that are not captured work (CH3 rising with only CH0 and CH1 captured).
 - The trigger works in Stream too.
 - A `0x15` stop ends a waiting trigger; the next capture runs normally.
-- Not measured: the counts and the continuous flags.
+- The per-level count works (measured 2026-12-06): at 100 Hz, counts of 50, 100 and 200
+  delayed the trigger by 0.5, 1.0 and 2.0 s, one source period per count; the first match after
+  a setup adds about one period.
+- The continuous flag, as the driver sends it (body byte 13 + level = 1), did **not** keep the
+  trigger on level 0 (measured 2026-12-06): with level 0 = CH0 rising marked continuous and
+  level 1 = CH1 rising, the trigger fired at CH1's rising edge in three runs out of three, as
+  without the flag. Whether the byte or its meaning is wrong is unknown.
 
 ## Threshold (written, measured)
 
 One shared level, signed hundredths of a volt in setup bytes 10-11. Measured with the 3.3 V PWM:
 3.00 V reads the signal cleanly, 3.40 V only its overshoot, 4.00 V nothing but spikes, -1.00 V all
 high; preset 1 with 4.00 V behaves like preset 0, so the hundredths decide. The written presets
-(`1`-`7` = 5v0 ... 1v2) are command codes. Range -5.00 to +5.00 V.
+(1-7 = 5v0 ... 1v2) are command codes. Range -5.00 to +5.00 V.
+
+Measured with the Arduino's DAC on IN16 (2026-12-06): the 0.01 V step is real, not the manual's
+0.1 V. A 1.435 V input flips between 1.43 V and 1.44 V; a 2.395 V input between 2.39 V and
+2.40 V. The absolute error is within the DAC's own reference error (about 4 %, the 5 V rail).
+
+A threshold change takes effect 1024 samples into the capture (measured 2026-12-06): the first
+1024 samples still use the previous threshold. At 1 MS/s that is 1.024 ms, so a threshold sweep
+needs captures much longer than that; with shorter ones it reads the setting before it.
 
 ## PWM outputs (`0x17`) (captured, measured; corrected)
 
@@ -191,11 +229,14 @@ high; preset 1 with 4.00 V behaves like preset 0, so the hundredths decide. The 
   `10`.
 - Range 1 Hz to 20 MHz, 3.3 V (written). Measured from 5 Hz to 20 MHz (20 MHz exactly, 3.333333
   MHz as a 300 ns period); duty 0 holds low, 100 high; the four outputs run phase-aligned.
+- A capture setup restarts the outputs' phase (measured 2026-12-06): an instant 2.5 s capture of
+  a 1 Hz output shows the first high phase 2.9 ms short and every later period exact, and the
+  same phase in every capture. A trigger on such an output therefore waits one full period.
 - `0x17` with body `14` at the vendor app's start-up is not a PWM command; its purpose is unknown.
 
 ## Unknown
 
-1. The trigger counts and continuous flags (sent as laid out, not measured).
+1. The trigger's continuous flag: sent at body 13 + level, but it has no visible effect (above).
 2. The `0x87` MCU packets (start-up size 1, Buffer stop size 0) and the start-up `0x17 14`.
 3. Setup bytes 0, 3 and 4 (constant in every capture).
 4. The Loop and Roll methods (byte 2 values other than 0 and 2).

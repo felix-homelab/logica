@@ -105,6 +105,7 @@ impl UsbDriver for FnirsiDla {
             capabilities,
             config: None,
             filler_until: None,
+            ready_at: Instant::now(),
             queue: OutputQueue::new(|output| output_frame(output).map(|_| ())),
             unconfirmed: Vec::new(),
         };
@@ -113,6 +114,9 @@ impl UsbDriver for FnirsiDla {
         write_frame(&mut *device.transport, &Frame::new(cmd::STOP, Vec::new()).map_err(wire)?)?;
         device.drain(Duration::from_millis(100));
         device.outputs_off()?;
+        // The frames above keep the device busy for a moment; a setup sent now is ignored and
+        // the capture would run with whatever was configured before (measured).
+        device.ready_at = Instant::now() + SETTLE;
         Ok(Box::new(device))
     }
 }
@@ -292,6 +296,9 @@ pub struct FnirsiDlaDevice {
     config: Option<CaptureConfig>,
     /// The Buffer's trailing filler may still arrive until then.
     filler_until: Option<Instant>,
+    /// The device ignores a setup sent sooner than this after a stop (measured 2026-12-06: the
+    /// first capture after opening otherwise ran with the previous session's settings).
+    ready_at: Instant,
     /// Output settings the engine hands over while a capture runs.
     queue: OutputQueue,
     /// Output frames written during a capture whose completion has not been seen.
@@ -448,6 +455,7 @@ impl FnirsiDlaDevice {
             let channel = PWM_CHANNEL_0 + u8::try_from(index).expect("four outputs");
             write_frame(&mut *self.transport, &Frame::new(cmd::PWM, vec![channel]).map_err(wire)?)?;
         }
+        self.ready_at = Instant::now() + SETTLE;
         Ok(())
     }
 
@@ -593,7 +601,10 @@ impl Device for FnirsiDlaDevice {
 
     /// The PWM outputs (see [`output_frame`]); while a capture runs, see `output_queue`.
     fn set_output(&mut self, output: Output) -> Result<(), DeviceError> {
-        write_frame(&mut *self.transport, &output_frame(&output)?)
+        write_frame(&mut *self.transport, &output_frame(&output)?)?;
+        // A setup sent right after a command frame is ignored (measured): give the device time.
+        self.ready_at = Instant::now() + SETTLE;
+        Ok(())
     }
 
     fn output_queue(&self) -> Option<OutputQueue> {
@@ -635,8 +646,25 @@ impl Device for FnirsiDlaDevice {
     fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
         let config =
             self.config.clone().ok_or_else(|| DeviceError::new("Configure the DLA before capturing."))?;
-        let setup = self.setup(&config)?;
-        let plan = Plan::new(&config, is_usb2(&self.info));
+        self.capture(&config, sink, stop)
+    }
+
+    fn close(&mut self) {
+        self.config = None;
+        // the outputs are off whenever we let go of the device
+        let _ = self.outputs_off();
+    }
+}
+
+impl FnirsiDlaDevice {
+    fn capture(
+        &mut self,
+        config: &CaptureConfig,
+        sink: &mut dyn BlockSink,
+        stop: &StopSignal,
+    ) -> Result<RunOutcome, DeviceError> {
+        let setup = self.setup(config)?;
+        let plan = Plan::new(config, is_usb2(&self.info));
         self.flush_filler();
         let threshold = f64::from(setup.threshold_hundredths) / 100.0;
         let infos: Vec<ChannelInfo> = config
@@ -661,18 +689,31 @@ impl Device for FnirsiDlaDevice {
         if config.mode == CaptureMode::Stream {
             sink.note(Note {
                 level: NoteLevel::Info,
-                message: "The DLA's stream carries no counter, so a gap cannot be detected; within the offered rates none was seen."
+                message: "The DLA's stream carries no counter, so a gap cannot be detected; one occurred in about 900 streams at 32 channels and 50 MS/s (2026-12-06)."
                     .to_string(),
             });
         }
 
-        let result = self.start(&config, &setup).and_then(|()| self.read(&plan, sink, stop));
+        let wait = self.ready_at.saturating_duration_since(Instant::now());
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
+        let result = self.start(config, &setup).and_then(|()| self.read(&plan, sink, stop));
         // Whatever happened, stop the device and leave nothing queued for the next capture.
         self.transport.cancel_all();
         let stopped_device = Frame::new(cmd::STOP, Vec::new())
             .map_err(wire)
             .and_then(|frame| write_frame(&mut *self.transport, &frame));
-        self.drain(Duration::from_millis(20));
+        // A Stream keeps sending for a while after the stop; wait until it is really quiet, or
+        // the next capture reads the tail (measured: a 1.5 s settle was needed after a 2 s,
+        // 32-channel stream, 0.5 s was not).
+        let quiet = if config.mode == CaptureMode::Stream {
+            Duration::from_millis(500)
+        } else {
+            Duration::from_millis(20)
+        };
+        self.drain(quiet);
+        self.ready_at = Instant::now() + SETTLE;
         if config.mode == CaptureMode::Buffer {
             self.filler_until = Some(Instant::now() + FILLER_WAIT);
         }
@@ -688,12 +729,6 @@ impl Device for FnirsiDlaDevice {
         let (samples, stopped) = result?;
         stopped_device?;
         Ok(RunOutcome { samples, stopped })
-    }
-
-    fn close(&mut self) {
-        self.config = None;
-        // the outputs are off whenever we let go of the device
-        let _ = self.outputs_off();
     }
 }
 
