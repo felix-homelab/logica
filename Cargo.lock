@@ -553,6 +553,7 @@ dependencies = [
  "logica-fnirsi-dla",
  "logica-formats",
  "logica-protocols",
+ "logica-saleae-logic-pro16",
  "logica-synthetic",
  "logica-vla",
  "logica-vla-driver",
@@ -633,6 +634,19 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "logica-saleae-logic-pro16"
+version = "0.1.0"
+dependencies = [
+ "logica-core",
+ "logica-device",
+ "logica-saleae-logic-pro16-protocol",
+]
+
+[[package]]
+name = "logica-saleae-logic-pro16-protocol"
+version = "0.1.0"
 
 [[package]]
 name = "logica-synthetic"

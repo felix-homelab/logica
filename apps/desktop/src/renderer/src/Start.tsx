@@ -61,6 +61,14 @@ export function Start() {
             <li key={d.info.id} className="device">
               <span className="recent__text">
                 <b>{d.info.model}</b>
+                {d.info.driver === 'saleae-logic-pro16' && (
+                  <span
+                    className="device-badge"
+                    title="The bitstream upload and configuration are verified; the capture start is still being worked out."
+                  >
+                    In progress
+                  </span>
+                )}
                 <span className="note">
                   {d.info.channels} channels · up to {rate(Math.max(0, ...d.capabilities.ratesHz))}
                 </span>

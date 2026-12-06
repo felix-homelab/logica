@@ -1,0 +1,8 @@
+# Captured by our own IOKit tap on the vendor app's USB calls, 2026-12-05, Logic 2.4.50.
+# One 33-byte configuration write on endpoint 0x01 for the preset with a single digital
+# channel (D0) and no analog channels, digital 6.25 MS/s and analog 1.5625 MS/s.
+# The payload is word-chained: the first 4 bytes are a seed, and each later byte is the
+# plaintext byte XORed with the byte four positions before it. The seed differs from session
+# to session; the plaintext is stable.
+# digital_hz analog_hz channels session wire
+6250000 1562500 1 c c7 16 89 23 47 9e 86 2a 47 90 87 24 47 9c 86 38 47 9d 82 2f 47 8c 86 2e 47 98 87 31 46 85 86 37 c7

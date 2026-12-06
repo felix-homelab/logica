@@ -14,6 +14,7 @@ logica-core.workspace = true
 logica-device.workspace = true
 logica-fnirsi-dla.workspace = true
 logica-formats.workspace = true
+logica-saleae-logic-pro16.workspace = true
 logica-synthetic.workspace = true
 logica-vla-driver.workspace = true
 logica-protocols.workspace = true
