@@ -22,7 +22,7 @@ pub const ENDPOINT_STREAM: u8 = 0x82;
 /// The stream read length.
 pub const STREAM_READ: usize = protocol::STREAM_READ;
 /// How long a reply may take.
-const REPLY: Duration = Duration::from_secs(2);
+const REPLY: Duration = Duration::from_secs(5);
 /// The pace between transfers; the application's bitstream download averages about this.
 const PACE: Duration = Duration::from_millis(15);
 
@@ -80,6 +80,7 @@ impl<'a> Session<'a> {
         }
         let input = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         let data = self.await_id(input)?;
+        trace(format_args!("in {input} len {}", data.len()));
         self.keys.advance();
         Ok(data)
     }
@@ -103,6 +104,7 @@ impl<'a> Session<'a> {
         self.await_id(out_b)?;
         let input = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
         let data = self.await_id(input)?;
+        trace(format_args!("pair reply {input} len {}", data.len()));
         self.keys.advance();
         Ok(data)
     }
