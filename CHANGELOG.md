@@ -97,6 +97,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 
 ### Changed
 
+- Docs: the README's analyser flowchart no longer includes the Saleae node, whose parentheses
+  broke Mermaid rendering; Saleae remains in the feature and supported-hardware tables. (#6)
 - Devices: the Saleae Logic Pro 16 documentation now says "in progress": the D0 path is written,
   the capture start is unverified, and other settings are refused. (#5)
 - The project is restructured: one crate per device under `devices/`, the file importers in
