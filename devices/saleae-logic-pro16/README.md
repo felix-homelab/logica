@@ -64,11 +64,15 @@ remain unverified on hardware; everything before the pairs is confirmed.
    What is not yet known is the **exact start command** and the **capture loop** that follows it: the
    application re-sends configuration and status commands while streaming, and the 212,992-byte
    stream reads advance the key too.
-3. **The digital-only stream is decoded; the mixed one is not.** With only D0 enabled the `0x82`
-   stream is bit-packed samples, eight per byte, most significant bit first, at about 25 MS/s for
-   the app's 6.25 MS/s setting: a 1 kHz / 50 % signal is runs of `0xff` and `0x00` of about 1,562 bytes
-   with rising edges 3,123 to 3,131 bytes apart. The mixed digital and analog buffer (A0 and A1 also
-   enabled) has a different, undecoded shape, so a first driver would capture digital channels only.
+3. **Both stream shapes are decoded.** With only D0 enabled the `0x82` stream is bit-packed
+   samples, eight per byte, most significant bit first, at about 25 MS/s for the app's 6.25 MS/s
+   setting: a 1 kHz / 50 % signal is runs of `0xff` and `0x00` of about 1,562 bytes with rising edges
+   3,123 to 3,131 bytes apart. The mixed digital and analog stream repeats a 32-byte block: twelve
+   digital bytes, four packed analog pairs (two 12-bit samples per three bytes, the two channels
+   interleaved) and eight padding bytes, at 6.25 MS/s for the digital side and 6.25/12 ≈ 520.8 kS/s per
+   analog channel. The protocol crate decodes those blocks with a fixture test; the driver's mixed
+   preset still needs that preset's configuration commands, which the captured session does not
+   contain.
 
 ## What the investigation did establish
 
