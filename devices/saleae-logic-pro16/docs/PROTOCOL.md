@@ -461,6 +461,15 @@ session-checksum mixer (called with the checksum field `0x354B0C8E`). The comman
 to be inlined into the sender, so the plaintext must be observed mid-function rather than at a
 separate encoder entry.
 
+**The live pair's reply is the last unverified step.** A sequential driver session (one transfer at a
+time) reaches and completes the pair's two writes with the captured values; the device answers the
+configuration's commands and the pair's first write reliably, but the pair's reply is intermittent —
+sometimes arriving, sometimes not, and under one token the pair's second write itself stalls. The
+driver's transfer count matches the captured session's (token 1 + handshake 10 + frames 820 +
+configuration 91 = 922 before the pair), and the pair's value is not a direct encoding of the key at
+that point (no match against the key or its next 200 states). The pair's acceptance evidently depends
+on device-internal session state that the captured traffic does not expose.
+
 **The live pair's first byte is not prefix-encoded.** Unlike ordinary commands (whose first byte
 carries the masked prefix encoding), the live pair's first write is XORed with the key byte like every
 other byte of the buffer. A keyed replay of a captured application session with this correction runs
