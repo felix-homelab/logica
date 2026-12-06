@@ -223,7 +223,7 @@ impl Device for LogicPro16Device {
         let mut index = 0;
         while index < protocol::CONFIG_COMMANDS.len() {
             let read = protocol::CONFIG_READS[index];
-            if matches!(index, 46 | 49) && index + 1 < protocol::CONFIG_COMMANDS.len() {
+            if index == 45 && index + 1 < protocol::CONFIG_COMMANDS.len() {
                 // The app writes the pair back to back, then reads one reply.
                 let seed = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
