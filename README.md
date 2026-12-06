@@ -43,7 +43,7 @@ flowchart LR
   W --> E[Logica engine<br/>Rust]
   C[logica command line] --> E
   E --> F[Capture files<br/>.lacap · .sr · VCD · .demo]
-  E --> D[Analysers<br/>FNIRSI DLA-16/32 Plus · Saleae (in progress) · virtual]
+  E --> D[Analysers<br/>FNIRSI DLA-16/32 Plus · virtual]
 ```
 
 The window, the command line and every connected agent share one engine, so they see the same
