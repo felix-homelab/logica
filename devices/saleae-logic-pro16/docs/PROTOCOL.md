@@ -429,9 +429,12 @@ recovers it; this is why every capture attempt must start from a cold boot.
 four-channel capture (A0, D0, A1, D1 at 6.25/1.5625 MS/s) begins with eight zero bytes, then repeats
 a 32-byte block whose positions are fixed by their statistics: bytes 0–11 vary only among the digital
 transition values (`fd`, `df`, `fc`, `cf`, `ff`) across thousands of blocks — the digital channels'
-bit-packed samples; bytes 12–23 form four three-byte groups (`e2 1f fe`, `e1 2f fe`, …) whose first
-two bytes vary smoothly and whose third is `fe` — the analog samples; bytes 24–31 are always zero.
-The digital byte rate matches 6.25 MS/s at 8 samples per byte (about 65 blocks per millisecond).
+bit-packed samples; bytes 12–23 form four three-byte groups, each packing **two 12-bit samples** (24 bits): the
+low 12 bits and the high 12 bits. Decoding a capture gives alternating values — one channel varies
+slowly (`0xe11`–`0xe22`) while the other sits near full scale (`0xffe`, an unconnected input) — so the
+groups interleave the two analog channels, four samples each per block. With the block rate of ~65
+per millisecond this fixes the analog rate at 6.25 MS/s ÷ 12 (≈520.8 kS/s per channel), matching the
+preset's declared 1.5625 MS/s as three such channels. Bytes 24–31 are always zero.
 
 **Replies travel on a pipeline of reads.** The device answers the **oldest read pending** when it
 processes a command that has a reply; the trace shows the first reply arriving on a read submitted
