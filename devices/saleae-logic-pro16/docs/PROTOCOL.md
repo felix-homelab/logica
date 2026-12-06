@@ -461,6 +461,12 @@ session-checksum mixer (called with the checksum field `0x354B0C8E`). The comman
 to be inlined into the sender, so the plaintext must be observed mid-function rather than at a
 separate encoder entry.
 
+**The live pair's first byte is not prefix-encoded.** Unlike ordinary commands (whose first byte
+carries the masked prefix encoding), the live pair's first write is XORed with the key byte like every
+other byte of the buffer. A keyed replay of a captured application session with this correction runs
+all 927 transfers with **zero** errors and the device accepts the start command (verified on
+hardware); encoding the pair's first byte with the command rule stalls the session at that write.
+
 **The one-byte `00` before each read is not wire traffic.** Sending a `00` byte on the command
 endpoint before a read makes the device treat it as a command: the session answers the token and the
 first command, then stops at the second (verified on hardware). The `00` entries in the tap are the
