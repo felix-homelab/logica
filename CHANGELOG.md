@@ -20,7 +20,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   the same rates, Buffer/Stream modes, threshold and four PWM outputs as the DLA-32 Plus; its
   trigger has one level, because advanced triggering is a DLA-32 Plus feature. The driver also
   uses the USB port path as the device id when the analyser reports its shared placeholder serial,
-  so two units no longer collide.
+  so two units no longer collide. `dla_check` follows the model: 32 channels and two trigger
+  levels on a DLA-32 Plus, 16 and one on a DLA-16 Plus.
 - Devices: the Saleae Logic Pro 16 is recognised and listed with its published channels and
   rates, marked "In progress" in the analyser list; its driver uploads the bitstream and runs the
   configuration (verified on hardware), and a capture is refused with a message that says the

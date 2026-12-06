@@ -139,5 +139,6 @@ PWM3 wired to IN0 to IN3.
 
 The DLA-16 Plus path is covered by the replay tests with a synthetic `DL16` reply (16 channels,
 one trigger level, the 16-channel rate limits, the placeholder-serial identity). It has not been
-run on hardware. `dla_check` is written for the DLA-32 Plus's full 32-channel and 16-level
-checks, so it is not a DLA-16 check as it stands.
+run on hardware. `dla_check` adapts to the model: the 32-channel and two-level checks on a
+DLA-32 Plus, the 16-channel and one-level checks on a DLA-16 Plus. The DLA-16 run is still to be
+done.

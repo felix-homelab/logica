@@ -123,7 +123,8 @@ None of the hardware checks has been repeated since the code moved into this rep
 ## Examples
 
 - `dla_check` runs the essential checks through the driver on a real device with PWM0 to PWM3
-  wired to IN0 to IN3.
+  wired to IN0 to IN3. It adapts to the model: 32 channels and two trigger levels on a DLA-32
+  Plus, 16 channels and a single level on a DLA-16 Plus.
 - `dla_lab` is the measurement tool the protocol facts were established with: it sends a setting
   and shows what the captured data did.
 
