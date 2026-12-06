@@ -479,6 +479,14 @@ session-checksum mixer (called with the checksum field `0x354B0C8E`). The comman
 to be inlined into the sender, so the plaintext must be observed mid-function rather than at a
 separate encoder entry.
 
+**The live pair's reply depends on the token.** With the session token the pair's second write stalls;
+with other tokens both writes are accepted and the reply is absent — once (token 0x11223344, sequential
+reads) the device answered. The read model (single standing read, sequential, or a read-ahead pool
+collected oldest-first or completion-first), the values (captured or fresh), the token, the reply
+read's length and the write timing were all varied; none made the pair reliable. The pair's value is
+not a function of the preceding replies that the captures expose (no copy, byte reverse, XOR or sum
+matches), so the acceptance turns on device-internal state a boot does not reproduce.
+
 **The live pair's reply is the last unverified step.** A sequential driver session (one transfer at a
 time) reaches and completes the pair's two writes with the captured values; the device answers the
 configuration's commands and the pair's first write reliably, but the pair's reply is intermittent —
