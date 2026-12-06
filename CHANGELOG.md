@@ -24,7 +24,7 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   levels on a DLA-32 Plus, 16 and one on a DLA-16 Plus. `dla_probe` reports the connected
   analyser without starting a capture or switching an output on. The device documentation now
   records the FPGA/DDR3 parts, the current DLA-32 status and package comparison, and the ways to
-  dump the SPI flash and, where possible, the MCU; dumps stay local. (#4)
+  dump the SPI flash and, where possible, the MCU; dumps stay local. (#5)
 - Devices: the Saleae Logic Pro 16 is recognised and listed with its published channels and
   rates, marked "In progress" in the analyser list; its driver loads the bitstream and firmware
   from the installed Logic 2, runs the session and configuration, and has a D0 6.25 MS/s Stream
@@ -98,7 +98,7 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 ### Changed
 
 - Devices: the Saleae Logic Pro 16 documentation now says "in progress": the D0 path is written,
-  the capture start is unverified, and other settings are refused. (#4)
+  the capture start is unverified, and other settings are refused. (#5)
 - The project is restructured: one crate per device under `devices/`, the file importers in
   their own crate, a smaller set of documents, and reserved places for open firmware and FPGA
   code for the DLA.
