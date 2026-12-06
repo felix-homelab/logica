@@ -425,6 +425,12 @@ the running firmware (0xA0 with wValue 0 or 0x00F0, no data) time out, so no hos
 unit back to the bootloader. Only a physical replug (or the rare reset that lands in the bootloader)
 recovers it; this is why every capture attempt must start from a cold boot.
 
+**The configuration does not depend on the preset.** A tapped session with the four-channel mixed
+preset (A0, D0, A1, D1 at 6.25 MS/s) carries exactly the same 46 configuration commands and reply
+lengths as the digital-only session; the preset's channels and rates are not encoded in the
+configuration sequence. A driver therefore needs one configuration sequence for both streams and
+only the stream decoder differs.
+
 **The mixed digital+analog stream has a 32-byte block: 12 digital, 12 analog, 8 zero.** A
 four-channel capture (A0, D0, A1, D1 at 6.25/1.5625 MS/s) begins with eight zero bytes, then repeats
 a 32-byte block whose positions are fixed by their statistics: bytes 0–11 vary only among the digital
