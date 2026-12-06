@@ -38,7 +38,7 @@ The traffic shows two kinds of packet, which the vendor app's own log calls MCU 
 | **FPGA frames**: 8 zero bytes, a start marker, command, size, body, end marker and CRC, written to `0x02` in zero-padded 2048-byte writes; the sample data comes back on `0x81`. Setup, trigger, channels (which starts a capture), stop and PWM are such frames | observed |
 | The `0x10` reply contains ASCII `DL32`, and bytes `01 03 20` that are read as firmware version 1.3.32; the application also carries `DL16`, expected on a DLA-16 Plus but not measured | observed, firmware |
 | The application is 32-bit RISC-V code built with xPack GNU RISC-V Embedded GCC 8.2.0; the MCU is the WCH CH569 | firmware, written |
-| The FPGA image is a Pango Logos bitstream built for the 8-bit slave-parallel configuration bus (`AA 08` after `0xFF` padding) | firmware, written |
+| The FPGA image is a Pango Logos **PGL22G/PGL22GS** bitstream (device ID `0x0303899`), built for the 8-bit slave-parallel configuration bus (`AA 08` after `0xFF` padding) | firmware, written |
 | The application carries both `DL32` and `DL16`; the reply on a DLA-32 Plus contains `DL32` | firmware, observed |
 | The application's rate table lists the same fifteen rates and indices as the driver (1 MS/s to 1 GS/s at indices 0-14) | firmware |
 | The vendor app logs "MCU level 1, version 11, deviceVersion 1, FPGA version 100" at start-up; where it reads these from the replies is not worked out | observed |
@@ -69,10 +69,11 @@ The traffic shows two kinds of packet, which the vendor app's own log calls MCU 
 Everything a firmware or FPGA design needs first:
 
 - **The parts.** The MCU is a WCH CH569 (firmware: 32-bit RISC-V code; public reports name the
-  part). The FPGA is a Pango Logos part (bitstream header; public reports), but the exact
-  part, the memory, the clock source and the input and threshold circuit are not identified. The
-  board is reported to carry a Puya 128 Mbit SPI flash (U38) that is reported to hold the FPGA
-  image (hearsay).
+  part). The FPGA is a Pango Logos **PGL22G or PGL22GS** (the bitstream's device ID `0x0303899`
+  is shared by both; the image size fits their 745 KiB uncompressed bitstream, and public reports
+  name Pango). Which variant and package is fitted, the memory, the clock source and the input and
+  threshold circuit are not identified. The board is reported to carry a Puya 128 Mbit SPI flash
+  (U38) that is reported to hold the FPGA image (hearsay).
 - **The board.** The connections between the MCU, the FPGA and the memory; the pinout of the FPGA;
   the input protection and level circuit; how the threshold voltage is generated; the power
   supplies.

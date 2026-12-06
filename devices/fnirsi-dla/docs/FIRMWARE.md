@@ -85,12 +85,13 @@ is `ab83763664fc6a0bd6b94e2e2f9248373ca9d663166feea9ae668f4c3b2a505c` and the 32
 
 ## The FPGA image
 
-- **Vendor and configuration mode:** a Pango Logos bitstream. The image starts with 400 bytes
-  (`0x190`) of `0xFF` padding, then the Pango configuration bus-width marker `AA 08`. Pango's
-  *Logos Family FPGAs Configuration* user guide (UG020005) says that after `0xAA` the next byte
-  is `0x08`, `0x10` or `0x20` for an 8-, 16- or 32-bit slave-parallel bus; this image is therefore built
-  for the **8-bit slave-parallel** configuration interface. The exact Pango part is not
-  identified; the public thread reports a Pango FPGA.
+- **Vendor, part and configuration mode:** a Pango Logos bitstream for a **PGL22G or PGL22GS**.
+  The image follows Pango's general format (UG020005): 100 `FF` words, `000000AA`, `08100020`
+  (the 8-bit bus), 10 `FF` words, the sync word `01332D94`, then Type 1 packets. The packet that
+  writes the device ID register carries `00303899`; Pango's Table 3-8 lists the lower 28 bits
+  `0303899` for both the PGL22G and PGL22GS, and the image size (about 740 KiB) is close to their
+  745 KiB uncompressed size. The two share a device ID, so the bitstream does not say which
+  variant is fitted. The public thread reports a Pango FPGA.
 - **Versions:** the 16-channel image is `FPGA_DLA32_V2.0_260519.bin` (V2.0) and the 32-channel
   image `FPGA_DLA32_V1.0.4_260519.bin` (V1.0.4). Both internal names say `DLA32`; only the
   outer ZIP names say 16 or 32. The package has no model selector; the device's factory settings
@@ -142,7 +143,8 @@ version is not yet read by the driver.
 1. Does a DLA-16 Plus answer `DL16`, and does the reply carry the same firmware bytes? Needs a
    DLA-16 Plus and a USB capture.
 2. What exactly are the "factory settings" that select the model, and where do they live?
-3. Which Pango part is used, and what is its pinout and configuration memory?
+3. Which PGL22G/PGL22GS variant, package and speed grade is fitted, and what is its pinout and
+   configuration memory?
 4. What is the update protocol, and is there a recovery path through the bootloader or JTAG?
 5. What do the `0x87` MCU packets and the start-up `0x17 14` frame do?
 6. Do the Loop and Roll capture methods use setup byte 2 values other than 0 and 2? The vendor
@@ -153,7 +155,7 @@ version is not yet read by the driver.
 - The official ZIP named above, provided by the maintainer on 2026-12-06. It was unpacked and
   studied locally; the files stayed outside the repository and are not committed.
 - [Pango Logos Family FPGAs Configuration, UG020005 V2.3](http://www.pangomicro.com/en/uploads/87196503_1711095867.pdf),
-  for the configuration bus-width marker.
+  for the configuration bus-width marker, the general bitstream format and the device ID table.
 - The [FNIRSI DLA-16 Plus / DLA-32 Plus thread on EEVblog](https://www.eevblog.com/forum/testgear/fnirsi-dla-16-plus-dla-32-plus-logic-analyzer/),
   for the reported parts, the serial-console text, the update report, and the public statement
   that the MCU code is shared while the FPGA images differ. Prose only; no code, photo or

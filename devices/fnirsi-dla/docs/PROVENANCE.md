@@ -52,7 +52,7 @@ Clean-room rule: [docs/development/clean-room.md](../../../docs/development/clea
   parts, the serial-console text, the DLA-16 advanced-trigger limitation and the report of a
   failed official update.
 - [Pango Logos Family FPGAs Configuration, UG020005 V2.3](http://www.pangomicro.com/en/uploads/87196503_1711095867.pdf),
-  for the `AA` configuration bus-width marker.
+  for the bitstream format, the `AA` configuration bus-width marker and the device ID table.
 - The [FNIRSI DLA-16/32 (Plus) manual V1.2](https://www.fnirsi.com.cn/uploads/file1/20260801/8b81a2843d4acfbf252eb971519e60f01785579063046.pdf),
   for the modes, the published rates and the update steps.
 

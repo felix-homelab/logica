@@ -219,4 +219,4 @@ high; preset 1 with 4.00 V behaves like preset 0, so the hundredths decide. The 
   for the public reports of the FPGA and flash parts and the DLA-16 capabilities. Prose only; no
   code or third-party firmware source was opened.
 - [Pango Logos Family FPGAs Configuration, UG020005 V2.3](http://www.pangomicro.com/en/uploads/87196503_1711095867.pdf),
-  for the `AA` configuration bus-width marker.
+  for the bitstream format, the `AA` configuration bus-width marker and the device ID table.
