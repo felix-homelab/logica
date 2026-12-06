@@ -56,6 +56,22 @@ impl<'a> Session<'a> {
             .ok_or_else(|| DeviceError::new("The device did not answer the session command."))
     }
 
+    fn await_id_timeout(&mut self, wanted: u64, timeout: Duration) -> Result<Vec<u8>, DeviceError> {
+        if let Some(index) = self.spare.iter().position(|t| t.id == wanted) {
+            return Ok(self.spare.remove(index).data);
+        }
+        loop {
+            let done = self
+                .transport
+                .reap(timeout)?
+                .ok_or_else(|| DeviceError::new("The device did not answer the session command."))?;
+            if done.id == wanted {
+                return Ok(done.data);
+            }
+            self.spare.push(done);
+        }
+    }
+
     fn await_id(&mut self, wanted: u64) -> Result<Vec<u8>, DeviceError> {
         if let Some(index) = self.spare.iter().position(|t| t.id == wanted) {
             return Ok(self.spare.remove(index).data);
@@ -90,7 +106,8 @@ impl<'a> Session<'a> {
     }
 
     pub fn pair(&mut self, first: &[u8], second: &[u8], _read_len: usize) -> Result<Vec<u8>, DeviceError> {
-        std::thread::sleep(PACE);
+        // The pair follows a long command burst; let the device settle first.
+        std::thread::sleep(Duration::from_millis(200));
         let mut a = first.to_vec();
         protocol::encode_plain(&mut a, self.keys.key());
         self.keys.advance();
@@ -105,7 +122,7 @@ impl<'a> Session<'a> {
         self.await_id(out_b)?;
         trace(format_args!("pair b done {out_b}"));
         let input = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
-        let data = self.await_id(input)?;
+        let data = self.await_id_timeout(input, Duration::from_secs(15))?;
         trace(format_args!("pair reply {input} len {}", data.len()));
         self.keys.advance();
         Ok(data)
