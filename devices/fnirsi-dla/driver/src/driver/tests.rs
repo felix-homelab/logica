@@ -201,6 +201,28 @@ fn the_dl16_reply_names_the_model_and_its_channels() {
 }
 
 #[test]
+fn a_dl16_buffer_unpacks_sixteen_channels() {
+    let config = config(CaptureMode::Buffer, (0..16).collect(), 20);
+    let mut pattern = vec![0u8; 16];
+    pattern[0] = 0x0f;
+    pattern[15] = 0xa5;
+    let data = groups(16, &pattern, 20);
+    let mut steps = open_steps_for(dl16_reply());
+    steps.push(command(cmd::SETUP, setup_body(1, 2, 0, 20)));
+    steps.push(command(cmd::CHANNELS, channels_body(true, 0xffff)));
+    steps.push(Step::BulkIn { endpoint: DATA_IN, len: 1024, data });
+    steps.extend(end_steps());
+    let mut device = opened(steps);
+    device.configure(&config).unwrap();
+    let mut sink = TestSink::default();
+    let outcome = device.run(&mut sink, &StopSignal::new()).unwrap();
+    assert_eq!(outcome.samples, 20);
+    assert_eq!(sink.levels.len(), 16);
+    assert_eq!(sink.levels[0], bits_of(0x0f, 20));
+    assert_eq!(sink.levels[15], bits_of(0xa5, 20));
+}
+
+#[test]
 fn a_dl16_has_sixteen_channels_and_one_trigger_level() {
     let mut device = opened(open_steps_for(dl16_reply()));
     let caps = device.capabilities().clone();
