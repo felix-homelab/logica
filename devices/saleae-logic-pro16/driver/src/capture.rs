@@ -171,8 +171,8 @@ impl<'a> Session<'a> {
         self.keys.advance();
         let out = self.transport.submit_bulk_out(ENDPOINT_OUT, frame)?;
         self.await_id(out)?;
-        let input = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
-        self.await_id(input)?;
+        self.rearm()?;
+        self.await_any_read()?;
         self.keys.advance();
         Ok(())
     }
