@@ -26,9 +26,10 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   records the FPGA/DDR3 parts, the current DLA-32 status and package comparison, and the ways to
   dump the SPI flash and, where possible, the MCU; dumps stay local.
 - Devices: the Saleae Logic Pro 16 is recognised and listed with its published channels and
-  rates, marked "In progress" in the analyser list; its driver uploads the bitstream and runs the
-  configuration (verified on hardware), and a capture is refused with a message that says the
-  capture start is not working yet, so the device never pretends to capture.
+  rates, marked "In progress" in the analyser list; its driver loads the bitstream and firmware
+  from the installed Logic 2, runs the session and configuration, and has a D0 6.25 MS/s Stream
+  path. Other settings are refused with the reason, and the capture start and stream remain
+  unverified on hardware (the application's live-pair traffic is the remaining unknown).
 - Devices: the virtual analyser `logica-vla`, for live capture without hardware.
 - Files: open FNIRSI `.demo`, sigrok `.sr` and VCD files; save `.lacap`, Logica's own
   single-file format, which recovers from an interrupted save.

@@ -2,16 +2,18 @@
 
 What is known about the Saleae Logic Pro 16, and what Logica does with it today.
 
-**Status: recognised, listed, and D0 capture implemented in the driver.** The driver reads the
-device's standard USB descriptors, lists it with the figures Saleae publishes, and returns an
-explanation from `configure` before any hardware command is sent. The capture path is not
-implemented yet: the bitstream decision is made, the digital-only stream is decoded, and the
-session driver and the mixed digital and analog stream are the remaining work.
+**Status: in progress.** The device is recognised and listed with the figures Saleae publishes;
+the bitstream decision is made and the driver loads the bitstream and firmware from the installed
+Logic 2. The driver runs the handshake, configuration and start and decodes the digital-only
+stream for **D0 at 6.25 MS/s in Stream mode**. On the real device the session stops at the
+application's live-pair traffic, so the capture start and stream are not verified on hardware;
+other channels, rates and the mixed digital and analog stream return the reason from
+`configure`. The analyser list marks the device **In progress**.
 
 | Part | What |
 |---|---|
 | `protocol/` | `logica-saleae-logic-pro16-protocol`: the USB descriptors, the endpoints and the published hardware figures, as data with tests |
-| `driver/` | `logica-saleae-logic-pro16`: identification, capabilities and the refusal; the engine adapter; the keyed command stream (`session`, tested) |
+| `driver/` | `logica-saleae-logic-pro16`: identification, capabilities, the D0 capture path and the refusal for other settings; the engine adapter; the keyed command stream (`session`, tested) |
 | `docs/PROTOCOL.md` | The protocol facts, each with its source, and the list of what is unknown |
 | `docs/PROVENANCE.md` | Which sources were used, which were not, and how the traffic was observed |
 | `docs/hardware.md` | What is known about the hardware itself |
@@ -29,11 +31,13 @@ session driver and the mixed digital and analog stream are the remaining work.
   middle of its table), and Stream mode. The threshold is a choice of four levels, which the
   capability model cannot express as a range, so none is offered; no trigger or outputs are
   offered because the driver cannot program them.
-- **Every capture is refused** in `configure`, with a message that names the two reasons
-  below and points here. Nothing is written to the device: the refusal happens before the first
-  command. Closing the device sends nothing.
-- The device is listed by the app and by `device.list`, with the refusal as the answer to
-  `device.configure`; `capture.start` therefore asks for a configuration that cannot be made.
+- **A D0 6.25 MS/s Stream configuration is accepted.** Other channels, rates and the mixed
+  digital and analog stream return the reason from `configure` before any hardware command is
+  sent. The accepted path runs the session, configuration, start and digital decode; on hardware
+  it stops at the application's live-pair traffic, so the capture start and stream remain
+  unverified. The analyser list marks the device **In progress**.
+- The device is listed by the app and by `device.list`; `device.configure` accepts D0 at
+  6.25 MS/s and returns the reason for everything else.
 
 ## What the driver captures
 
@@ -115,8 +119,8 @@ remain unverified on hardware; everything before the pairs is confirmed.
 | Listing and the refusal through the command API | `logica mcp --headless` with `LOGICA_USB=1`: `list_devices` and `device.configure` as above |
 | The digital-only stream is bit-packed samples | our own capture, 2026-12-05: runs of `0xff`/`0x00`, edges 3,123–3,131 bytes apart at 6.25 MS/s |
 | A real capture outside the driver | our replay tool, 2026-12-05: with T = 0x11223344 and the real two-byte start, 972 transfers, the start acknowledged and 212,992 bytes of changing stream data (mixed preset) |
-| Capture through the driver | **not run**: the session and the start are not ported into the driver yet |
-| The desktop window | **not run**: this change does not touch it |
+| Capture through the driver on hardware | **not run**: the D0 session and start are in the driver and unit-tested; the live-pair traffic is the remaining unknown |
+| The analyser list | marked **In progress**; the capture path is not run through the window |
 
 ## A note on the connected unit
 

@@ -6,7 +6,7 @@ protocol, its host driver, what is known about it and where that knowledge came 
 | Folder | Device | Crates |
 |---|---|---|
 | [`fnirsi-dla/`](fnirsi-dla/README.md) | FNIRSI DLA-16 Plus and DLA-32 Plus | `logica-fnirsi-dla-protocol`, `logica-fnirsi-dla` |
-| [`saleae-logic-pro16/`](saleae-logic-pro16/README.md) | Saleae Logic Pro 16: recognised, capture refused with the reason | `logica-saleae-logic-pro16-protocol` (the USB facts), `logica-saleae-logic-pro16` (the driver) |
+| [`saleae-logic-pro16/`](saleae-logic-pro16/README.md) | Saleae Logic Pro 16: in progress; recognised and listed, the D0 capture path is written and the capture start is unverified | `logica-saleae-logic-pro16-protocol` (the USB facts), `logica-saleae-logic-pro16` (the driver) |
 | [`virtual/`](virtual/analyser/README.md) | The virtual analyser, for live capture without hardware | `logica-vla-protocol`, `logica-vla-driver`, `logica-vla` (the program) |
 | `synthetic/` | An in-process device that plays generated signals, for tests and benchmarks | `logica-synthetic` |
 
