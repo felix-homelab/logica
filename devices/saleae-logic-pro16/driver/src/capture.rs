@@ -106,26 +106,33 @@ impl<'a> Session<'a> {
     }
 
     pub fn pair(&mut self, first: &[u8], second: &[u8], _read_len: usize) -> Result<Vec<u8>, DeviceError> {
-        // The pair follows a long command burst; let the device settle first.
-        std::thread::sleep(Duration::from_millis(200));
-        let mut a = first.to_vec();
-        protocol::encode_plain(&mut a, self.keys.key());
-        self.keys.advance();
-        let out_a = self.transport.submit_bulk_out(ENDPOINT_OUT, a)?;
-        self.await_id(out_a)?;
-        trace(format_args!("pair a done {out_a}"));
-        std::thread::sleep(PACE);
-        let mut b = second.to_vec();
-        protocol::encode_command(&mut b, self.keys.key(), false);
-        self.keys.advance();
-        let out_b = self.transport.submit_bulk_out(ENDPOINT_OUT, b)?;
-        self.await_id(out_b)?;
-        trace(format_args!("pair b done {out_b}"));
-        let input = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
-        let data = self.await_id_timeout(input, Duration::from_secs(15))?;
-        trace(format_args!("pair reply {input} len {}", data.len()));
-        self.keys.advance();
-        Ok(data)
+        for attempt in 0..2 {
+            std::thread::sleep(Duration::from_millis(200));
+            let mut a = first.to_vec();
+            protocol::encode_plain(&mut a, self.keys.key());
+            self.keys.advance();
+            let out_a = self.transport.submit_bulk_out(ENDPOINT_OUT, a)?;
+            self.await_id(out_a)?;
+            trace(format_args!("pair a done {out_a} attempt {attempt}"));
+            std::thread::sleep(PACE);
+            let mut b = second.to_vec();
+            protocol::encode_command(&mut b, self.keys.key(), false);
+            self.keys.advance();
+            let out_b = self.transport.submit_bulk_out(ENDPOINT_OUT, b)?;
+            self.await_id(out_b)?;
+            trace(format_args!("pair b done {out_b} attempt {attempt}"));
+            let input = self.transport.submit_bulk_in(ENDPOINT_IN, 1024)?;
+            match self.await_id_timeout(input, Duration::from_secs(15)) {
+                Ok(data) => {
+                    trace(format_args!("pair reply {input} len {}", data.len()));
+                    self.keys.advance();
+                    return Ok(data);
+                }
+                Err(_) if attempt == 0 => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!()
     }
 
     pub fn frame(&mut self, piece: (&[u8], &[u8])) -> Result<(), DeviceError> {
