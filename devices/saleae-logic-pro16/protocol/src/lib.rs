@@ -503,6 +503,46 @@ pub fn parse_configuration(bytes: &[u8]) -> Result<Configuration, DescriptorErro
     configuration.ok_or(DescriptorError("no interface in the configuration"))
 }
 
+/// One 32-byte block of the mixed digital+analog stream: twelve digital bytes, four packed
+/// analog pairs of 12-bit samples, and eight padding bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MixedBlock {
+    pub digital: [u8; 12],
+    pub analog: [(u16, u16); 4],
+}
+
+/// Splits a mixed digital+analog capture into 32-byte blocks, skipping the eight-byte prefix.
+pub fn mixed_blocks(data: &[u8]) -> Vec<MixedBlock> {
+    let mut blocks = Vec::new();
+    let mut offset = 8;
+    while offset + 32 <= data.len() {
+        let block = &data[offset..offset + 32];
+        let mut digital = [0u8; 12];
+        digital.copy_from_slice(&block[..12]);
+        let mut analog = [(0u16, 0u16); 4];
+        for (index, pair) in analog.iter_mut().enumerate() {
+            let group = &block[12 + index * 3..15 + index * 3];
+            let packed = u32::from(group[0]) << 16 | u32::from(group[1]) << 8 | u32::from(group[2]);
+            *pair = (u16::try_from(packed >> 12).unwrap_or(0), u16::try_from(packed & 0xfff).unwrap_or(0));
+        }
+        blocks.push(MixedBlock { digital, analog });
+        offset += 32;
+    }
+    blocks
+}
+
+#[test]
+fn the_mixed_stream_blocks_carry_digital_and_analog_samples() {
+    let fixture = include_bytes!("../../fixtures/mixed_stream.bin");
+    let blocks = mixed_blocks(fixture);
+    assert_eq!(blocks.len(), 4);
+    assert_eq!(blocks[0].digital, [0xfd, 0xdf, 0xff, 0xfc, 0xdf, 0xff, 0xfd, 0xdf, 0xff, 0xfd, 0xcf, 0xff]);
+    assert_eq!(blocks[0].analog[0], (0xe21, 0xffe));
+    assert_eq!(blocks[0].analog[3], (0xe12, 0xffe));
+    assert_eq!(blocks[1].digital[0], 0xfd);
+    assert_eq!(blocks[1].analog[0], (0xe12, 0xffe));
+}
+
 #[cfg(test)]
 mod tests {
 
