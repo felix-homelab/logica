@@ -24,6 +24,7 @@ weight:
 | Area | What you get |
 |---|---|
 | **FNIRSI DLA-16/32 Plus** | Buffer and Stream capture from 1 MS/s to 1 GS/s, the threshold, a hardware trigger (16 levels on the DLA-32 Plus, one on the DLA-16 Plus) with a chosen position, and the four PWM outputs (switched only by the person). On Windows with the WinUSB driver. [Details](devices/fnirsi-dla/README.md) |
+| **Firmware and dumping** | The official update package, the PGL22G MBG324 / 512 MB DDR3 hardware and the ways to dump the device are documented; Logica does not flash. [Firmware](devices/fnirsi-dla/docs/FIRMWARE.md) · [Dumping](devices/fnirsi-dla/docs/DUMPING.md) |
 | **Protocol decoders** | UART, SPI, I²C, I²S, CAN, JTAG, SWD and PWM; NEC infrared, DHT sensors, WS2812 LEDs, 1-Wire and DMX512; your own protocols described as JSON |
 | **Detection and analysis** | Protocols found automatically, with the evidence in plain words; bus grouping; frequency, period, duty cycle and pulse widths; a byte analyser; search over edges, decoded data and values |
 | **Virtual analog channels** | The quantity behind digital data as a curve: an ADC read over SPI, I²C or a parallel bus, a PWM level, a PDM bitstream, and math on those |
@@ -129,7 +130,7 @@ docs/        user guide, architecture, file formats, development, decisions
 
 - For users: [install](docs/user/install.md), [capture](docs/user/capture.md),
   [decode](docs/user/decode.md), [MCP](docs/user/mcp.md), [command line](docs/user/cli.md).
-- The devices: [FNIRSI DLA-16/32 Plus](devices/fnirsi-dla/README.md).
+- The devices: [FNIRSI DLA-16/32 Plus](devices/fnirsi-dla/README.md), its [firmware package](devices/fnirsi-dla/docs/FIRMWARE.md) and [dumping guide](devices/fnirsi-dla/docs/DUMPING.md).
 - For developers: [architecture](docs/architecture.md), [file formats](docs/formats/README.md),
   [building](docs/development/building.md), [testing](docs/development/testing.md),
   [writing a driver](docs/development/drivers.md), [decisions](docs/adr/README.md).

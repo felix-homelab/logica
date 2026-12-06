@@ -23,8 +23,8 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   so two units no longer collide. `dla_check` follows the model: 32 channels and two trigger
   levels on a DLA-32 Plus, 16 and one on a DLA-16 Plus. `dla_probe` reports the connected
   analyser without starting a capture or switching an output on. The device documentation now
-  records the FPGA/DDR3 parts and the ways to dump the SPI flash and, where possible, the MCU;
-  dumps stay local.
+  records the FPGA/DDR3 parts, the current DLA-32 status and package comparison, and the ways to
+  dump the SPI flash and, where possible, the MCU; dumps stay local.
 - Devices: the Saleae Logic Pro 16 is recognised and listed with its published channels and
   rates, marked "In progress" in the analyser list; its driver uploads the bitstream and runs the
   configuration (verified on hardware), and a capture is refused with a message that says the

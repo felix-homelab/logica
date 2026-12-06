@@ -24,6 +24,7 @@ in [FIRMWARE.md](FIRMWARE.md).
 | The USB serial is `0123456789`, a placeholder, not unique per device | observed, firmware |
 | The firmware's descriptors agree: `1a86:5537`, one vendor interface, 14 bulk endpoints, 1,024-byte packets on USB 3 and 512 on USB 2, manufacturer `WCH`, product `WCH USB3.0 DEVICE`/`WCH USB2.0 DEVICE`, serial `0123456789` | firmware |
 | The open firmware project gives each analyser a serial from the CH569's unique ID, so the vendor's shared `0123456789` is a firmware choice, not a hardware limit | written |
+| The connected DLA-32 Plus on 2026-12-06: firmware `1.3.32`, 32 channels, USB 3 at 5 Gbit/s, serial `0123456789`, port `2`; the driver id was `usb/2` | observed |
 | On macOS the device enumerates unconfigured and needs `SET_CONFIGURATION(1)`; on Windows the bound driver configures it | observed |
 | Configuration 1 has one vendor-specific interface with 14 bulk endpoints in seven pairs, IN `0x81` to `0x87` and OUT `0x01` to `0x07`; max packet 1024 on USB 3, 512 on USB 2 | observed |
 | Of those, three are known to be used: commands out on `0x02`, sample data in on `0x81`, MCU replies in on `0x82` | observed |

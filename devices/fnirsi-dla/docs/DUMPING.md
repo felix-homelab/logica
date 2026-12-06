@@ -10,6 +10,14 @@ stays on your machine, outside this repository; no dump, disassembly or vendor b
 committed, pasted into an issue or attached to a pull request
 ([clean-room rule](../../../docs/development/clean-room.md#firmware-and-gateware)).
 
+## Status (2026-12-06)
+
+A **DLA-32 Plus** is connected on macOS and reports firmware `1.3.32`, 32 channels, USB 3 at
+5 Gbit/s, the placeholder serial `0123456789` and port `2`; the driver id is `usb/2`. **No
+device dump has been taken**: the USB interface has no readback, and no SPI programmer or debug
+probe is attached. The downloaded package and the device information are saved locally for a
+comparison; no binary is committed. The first physical step is the U38 SPI read in Option A.
+
 ## What lives where
 
 | Part | What it holds | How it can be read |

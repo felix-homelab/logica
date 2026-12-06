@@ -20,6 +20,24 @@ own measurements and the facts recorded from the official firmware package
 ([clean-room rule](../../docs/development/clean-room.md), [FIRMWARE.md](docs/FIRMWARE.md)).
 Logica is not affiliated with FNIRSI.
 
+## Current state (2026-12-06)
+
+- A **DLA-32 Plus** on macOS reports model `FNIRSI DLA-32 Plus`, firmware `1.3.32`, 32 channels,
+  USB 3 at 5 Gbit/s and the shared serial `0123456789`; `dla_probe` gives it the id `usb/2`.
+  No capture was started for that check.
+- The **DLA-16 Plus** path is supported and replay-tested (16 channels, one trigger level, the
+  16-channel limits and a full 16-channel Buffer capture), but **no DLA-16 has been run**.
+- The official update package is analysed: the MCU application is identical for 16 and 32
+  channels, only the FPGA images differ. The FPGA is a **Pango PGL22G MBG324**, the sample buffer
+  **512 MB DDR3 at 100 MHz**, and the FPGA-to-MCU link **HSPI**. The connected DLA-32 Plus's
+  firmware `1.3.32` cannot yet be compared byte-for-byte with the package.
+- **No device firmware dump has been taken.** The USB interface has no readback; a dump needs the
+  U38 SPI flash or the CH569 debug interface. [DUMPING.md](docs/DUMPING.md) has the routes and
+  warnings.
+- The MIT-licensed [open firmware project](https://github.com/megabyte1024/fnirsi-dla-firmware) is
+  documented in [FIRMWARE.md](docs/FIRMWARE.md); Logica drives the vendor firmware, not that
+  project.
+
 ## What works
 
 - **Identification**: the analyser is recognised by its `DL16` or `DL32` reply and the USB
@@ -109,14 +127,17 @@ Set `LOGICA_USB=0` to stop Logica from looking for USB analysers.
 | Frame, CRC, setup, channel, trigger and output bytes; data unpacking; the read, stop and filler sequence | replay tests in `cargo test` |
 | Rates, data layout, Buffer capacity, Stream ceiling, threshold, trigger codes, order, sequence and position, PWM bodies and range | hardware measurements ([PROTOCOL.md](docs/PROTOCOL.md)) |
 | The driver end to end: Buffer and Stream at 1 MS/s to 1 GS/s with 1 to 32 channels and sparse sets, the whole memory, triggers in both modes, outputs off reading low | `cargo run --release -p logica-fnirsi-dla --example dla_check` on hardware (PWM0-3 wired to IN0-3), Windows 11 |
-| Identification, firmware 1.3.32 and the USB port | hardware |
+| Identification, firmware 1.3.32 and the USB port | hardware; the probe on 2026-12-06 also verified the id `usb/2` |
 | The first window with the device: listing, Buffer, Stream, triggers, outputs | end-to-end tests of the first window on hardware; that window is not in this repository |
 | Stream over USB 2 | not run |
 | Trigger counts and the continuous flag | not measured |
 | DLA-16 Plus identification, 16-channel capture and one-level trigger | not run: no device; the `DL16` reply is expected, not measured |
 | The placeholder serial and the port-based id | hardware on a DLA-32 Plus (2026-12-06: id `usb/2`, serial `0123456789`, firmware 1.3.32); replay test for two units |
 | The firmware package's layout, model table and FPGA image | local study of the official package ([FIRMWARE.md](docs/FIRMWARE.md)); no device was flashed |
-| Linux and macOS with this driver | not run on hardware |
+| FPGA PGL22G MBG324, 512 MB DDR3 and HSPI | the open firmware project's documentation and the vendor bitstream's IDCODE; not checked on the board by us |
+| A device firmware dump | not taken: no USB readback; no SPI programmer or debug probe attached. See [DUMPING.md](docs/DUMPING.md) |
+| macOS with this driver | the probe and identification on hardware (2026-12-06); capture not run |
+| Linux with this driver | not run on hardware |
 | Other firmware versions than 1.3.32 | not run |
 
 None of the hardware checks has been repeated since the code moved into this repository.

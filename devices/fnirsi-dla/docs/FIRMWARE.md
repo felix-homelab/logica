@@ -163,6 +163,22 @@ practical dump is the **U38 SPI flash** (the FPGA image and any data beside it);
 2-wire debug interface and Pango JTAG readback are research routes. The procedures, risks and
 what each dump yields are in [DUMPING.md](DUMPING.md).
 
+## Status and comparison (2026-12-06)
+
+- The connected **DLA-32 Plus** reports firmware `1.3.32`, 32 channels, USB 3 at 5 Gbit/s, the
+  placeholder serial `0123456789` and port `2`; `dla_probe` gives it the id `usb/2`.
+- The downloaded **32-channel** file is `DLA32_V1.1_26052132.bin`; its application region is
+  48,792 bytes at `0x1000` (SHA-256 `6a60ca33...`) and its FPGA region is 757,828 bytes at
+  `0xd000` (SHA-256 `d55ece14...`). The device family, USB descriptors, serial placeholder and
+  32 channels match it.
+- The device reports **1.3.32** while the package's internal names are **V1.1 / V1.0.4**; the
+  relationship between those version schemes is not known. No MCU or FPGA bytes have been read
+  from the device, so there is **no byte comparison yet**.
+- A local workspace outside the repository holds the downloaded ZIP and files, the device probe
+  and USB information, a comparison report and a script. The device dump itself is still to be
+  taken; the SPI and debug routes are in [DUMPING.md](DUMPING.md). No vendor binary or dump is
+  committed.
+
 ## What this changes in Logica
 
 - The driver accepts `DL16` as well as `DL32`, reports 16 channels for a DLA-16 Plus, offers
