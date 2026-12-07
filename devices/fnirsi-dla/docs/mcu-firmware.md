@@ -170,9 +170,11 @@ but each is an open-project fact until the vendor binary is traced to confirm it
   sets a one-bit "user field" flag, sends `reg << 16`, and the FPGA answers a 5-byte reply (a 32-bit word
   plus a status byte) with a CRC/sequence check. Side-band control pins: `PB22`/`PB23`/`PB24` out to the
   FPGA (PB24 gates FPGA power, with a 5 ms settle; PB23 is a reset/strobe), and the FPGA raises
-  `PA18` (request) and `PA6` (data valid). This is the `A0`/`A1` register-write/read path the open
-  application exposes; the vendor's `0xa?` FPGA commands in the capture ([PROTOCOL.md](PROTOCOL.md)) are
-  consistent with it but were not traced in the binary.
+  `PA18` (request) and `PA6` (data valid). The vendor firmware does not write these registers one at a
+  time: its capture, PWM and threshold handlers **push `(register, value)` steps into a 2048-entry ring
+  buffer** (RAM `0x20002118`; push at `0x64a4`, pop at `0x64e6`) that a runner drains over HSPI — the same
+  queue-and-runner shape the open project uses (`fpga_steps.c`, 512 steps). The register numbers the
+  vendor queues, and how they line up with the open project's map, are in [fpga-design.md](fpga-design.md).
 - **MCU internal flash:** reached through the CH569 SPI-ROM registers (`R32_SPI_ROM_DATA32` `0x40001014`,
   `R8_SPI_ROM_DATA` `0x40001018`, `R8_SPI_ROM_CR` `0x4000101A`). Flash addresses are offset by `0x8000`
   physically; writes are unlocked through `R8_GLOB_ROM_CFG` behind the safe-access keys and a "code

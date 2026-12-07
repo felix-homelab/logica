@@ -96,14 +96,34 @@ configurable slot order (default identity `0xFEDC…3210`).
 The MCU side matches this: the open MCU writes a 32-bit word `(reg << 16) | value` and reads back a
 5-byte reply with a status/CRC check ([mcu-firmware.md](mcu-firmware.md)).
 
-**Register map — a caution.** The open project's register numbers are **its own**
-(`REG_RATE = 0x0A`, `REG_CONTROL = 0x0B`, `REG_ARM = 0x97`, `REG_LIGHT = 0x42`, diagnostics `0xE0–0xFF`,
-DDR debug `0xD0–0xDC`). The vendor MCU application's capture-start handler writes a different set of
-capture-control registers (seen in the disassembly: `0x07, 0x08, 0x41, 0x5b, 0x96, 0x99`), so the two
-maps are **not** the same there. They do overlap in the **PWM / threshold** block: the vendor writes
-`0x35, 0x36, 0x37, 0x5e, 0x60, 0x63, 0x64`, which all fall inside the open project's PWM-config register
-ranges (`0x2E–0x3D`, `0x5C–0x64`, mapping to PWM words 0–23 in `dla16_top.v`). So the open register map is
-a **guide**, confirmed only where the vendor writes line up with it; it is not the vendor's map.
+**Register map — vendor writes, cross-checked.** The vendor MCU application does not write FPGA registers
+one at a time: it pushes `(register, value)` steps into a 2048-entry ring buffer (at RAM `0x20002118`;
+push `0x64a4`, pop `0x64e6`) that a runner drains over HSPI — the same queue-and-runner shape the open
+project uses (`fpga_steps.c`, 512 steps). Reading those pushes out of the disassembly gives the register
+numbers the vendor's capture, PWM and threshold handlers actually write:
+
+`0x0B, 0x20, 0x21, 0x30, 0x31, 0x34, 0x35, 0x36–0x3D, 0x41, 0x42, 0x5B, 0x5E, 0x60, 0x63, 0x64, 0x96,
+0x99`.
+
+Much of this **matches the open project's own map**, which means the open numbering is a good guide, not
+just a parallel invention:
+
+| Register | Open-project name | Agreement |
+|---|---|---|
+| `0x0B` | `REG_CONTROL` | same |
+| `0x20`, `0x21` | `REG_CHANNEL_ORDER` (…`0x21` last) | same range |
+| `0x30`–`0x3D`, `0x5E`, `0x60`, `0x63`, `0x64` | PWM-config words (`pwm_word_index`) | same ranges |
+| `0x42` | `REG_LIGHT` | same |
+| `0x96` | `REG_ARM = 0x97` | adjacent, not identical |
+| `0x5B` | — (toggled `0`/`1` as a latch/commit strobe) | vendor-specific |
+| `0x99` | — (takes `16`, `500`, `1000`: a count or divider) | vendor-specific |
+| `0x41` | — (near `REG_LIGHT`) | vendor-specific |
+
+So the vendor register map is now **partly established from the vendor binary**, and it lines up with the
+open project's in the control, channel-order, light and PWM/threshold blocks. The exact per-register
+*values* and the meaning of `0x5B`, `0x96`, `0x99` and `0x41` are only partly traced; the diagnostic and
+DDR-debug registers (`0xE0–0xFF`, `0xD0–0xDC`) are the open project's own and were not seen written by the
+vendor start path.
 
 ## Outputs: PWM, threshold and the light (open project)
 
@@ -132,8 +152,9 @@ a **guide**, confirmed only where the vendor writes line up with it; it is not t
 
 ## Still open (FPGA)
 
-1. The vendor FPGA's **capture-control register map** — the disassembly shows which registers the start
-   handler writes, but not yet the full meaning of each. See the open questions in
+1. The vendor FPGA's **capture-control register map** — the register numbers the start/PWM/threshold
+   handlers write are now read from the disassembly (above), but the exact value and meaning of several
+   (`0x5B`, `0x96`, `0x99`, `0x41`) are not yet pinned down. See the open questions in
    [mcu-firmware.md](mcu-firmware.md).
 2. The DDR3 part number, the FPGA pinout and the DLA-32 board's differences ([hardware.md](hardware.md)).
 3. Everything inside the vendor bitstream: it cannot be turned back into a design.
