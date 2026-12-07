@@ -101,7 +101,7 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   toolbar) instead of a plain click. While it is on, a guide follows the pointer and snaps to
   the edges of the channel under it, at any zoom; the first click places cursor A, the second
   cursor B, and the stretch between them is selected and measured on that channel. A click
-  without it places nothing, and Alt and a click no longer sets cursor B.
+  without it places nothing, and Alt and a click no longer sets cursor B. (#10)
 - Docs: the README's analyser flowchart no longer includes the Saleae node, whose parentheses
   broke Mermaid rendering; Saleae remains in the feature and supported-hardware tables. (#6)
 - Devices: the Saleae Logic Pro 16 documentation now says "in progress": the D0 path is written,
@@ -116,7 +116,7 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 
 - Window: the waveform no longer goes blank at its sides while zooming or panning. It was read
   again only once the wheel or the drag rested; now it is read continuously while the view
-  moves, with a margin to either side that is drawn at once.
+  moves, with a margin to either side that is drawn at once. (#10)
 - Devices: the FNIRSI DLA driver waits after opening, after a stop and after a change of an output
   before it configures a capture; without that wait the analyser ignored the setup, so the first
   capture could run with the previous threshold, rate or channel set. A stopped Stream is drained
