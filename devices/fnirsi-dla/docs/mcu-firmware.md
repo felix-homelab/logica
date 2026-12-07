@@ -88,7 +88,7 @@ recognises are:
 |---|---|---|
 | `0x0B` | — | flush |
 | `0x10` | reads the model register and builds the device-data reply (below) | device data |
-| `0x20`–`0x25` | a group of six commands; handlers not fully traced | — (vendor-specific) |
+| `0x20`–`0x25` | direct (non-framed) device-configuration commands: each queues FPGA register writes through the same step queue as the frames (e.g. `0x21` pushes register `0x21`) | — (vendor-specific) |
 | `0x81` | — | version |
 | `0x82` | used in a reply path | (image start, in the open bootloader) |
 | `0x87` | reads `command[2]`; acts when it is `1` | status light / "ready" |
@@ -110,7 +110,7 @@ now has two independent sources.
 |---|---|---|
 | `0x11` | `0x33d4` | capture parameters (rate index, threshold) |
 | `0x12` | `0x31f2` | capture start |
-| `0x13` | `0x31c6` | **vendor-only**: the open project leaves this unimplemented |
+| `0x13` | `0x31c6` | **vendor-only**: queues the threshold-register block (`0x35, 0x5e, 0x60, 0x63, 0x64`) and sets the "threshold applied" flag — a threshold/parameters frame the open project leaves unimplemented |
 | `0x15` | `0x314e` | capture stop |
 | `0x17` | `0x309c` | PWM / signal-generator output |
 | `0x18` | `0x3080` | exit |
@@ -205,7 +205,9 @@ flash firmware (ADR, [FIRMWARE.md](FIRMWARE.md)), so none of this is implemented
 
 ## Still open
 
-1. The vendor `0x20`–`0x25` command group and the frame sub-byte `0x13` handler — what they do.
+1. The vendor `0x20`–`0x25` commands and frame `0x13` are now known to queue FPGA register writes (above);
+   the exact meaning of each register they touch is the FPGA-register question in
+   [fpga-design.md](fpga-design.md).
 2. The 50-entry jump table at `0x9bc0` — which message it decodes.
 3. Where the model byte in `0x40001007` is first loaded from in flash (the "factory settings").
 4. The vendor update/bootloader wire protocol — the package studied does not contain the bootloader.
