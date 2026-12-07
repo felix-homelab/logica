@@ -46,9 +46,11 @@ padding:
 
 The header holds two records of the same shape: a 32-byte name, a 32-bit offset, a 32-bit length
 and the last offset of the image. The application record is identical in both files; the FPGA
-record differs in its name, length and end. The application is linked at address `0x1000` and
-calls fixed entry points below it; the serial console reports a bootloader. The first 4 KiB
-therefore hold the bootloader (in flash or ROM), and this package does not replace it. The
+record differs in its name, length and end. The application is linked at address `0x1000`
+and the serial console reports a bootloader. The first 4 KiB therefore hold the bootloader (in
+flash or ROM), and this package does not replace it. (An earlier version of this note said the
+application calls fixed entry points below `0x1000`; the full disassembly shows it makes no such
+call, see [mcu-firmware.md](mcu-firmware.md).) The
 package header is not that bootloader: the updater reads it and writes the two images.
 
 The application is byte-identical between the 16- and 32-channel packages. Only the FPGA image
@@ -78,8 +80,9 @@ is `ab83763664fc6a0bd6b94e2e2f9248373ca9d663166feea9ae668f4c3b2a505c` and the 32
 - **Rate table:** the image contains the same fifteen rates and indices the driver uses: 1, 2, 4,
   5, 10, 20, 25, 40, 50, 100, 125, 200, 250, 500 and 1,000 MS/s at indices 0 to 14. This confirms
   the driver's table and the setup byte 9 meaning.
-- **Bootloader:** the application calls fixed entry points below `0x1000`; the package does not
-  contain them. The serial console prints `BootLoader Init... Jump To User Code!` (public
+- **Bootloader:** the application starts at `0x1000` and the package holds nothing below it. The
+  application does not call into the bootloader; it hands over through the boot-selection byte in
+  its settings block and a reset ([mcu-firmware.md](mcu-firmware.md)). The serial console prints `BootLoader Init... Jump To User Code!` (public
   report). The update package therefore replaces the application and the FPGA image, not the
   bootloader.
 
@@ -152,8 +155,12 @@ documentation says:
 - It confirms the hardware facts above (PGL22G MBG324, 512 MB DDR3, HSPI) and uses Pango Design
   Suite 2022.2-SP3 for the FPGA.
 
-We read only its `README.md` and `fpga/README.md`; no source file, tool script or bitstream was
-opened.
+On 2026-12-06 we read only its `README.md` and `fpga/README.md`. On 2026-12-07, at the maintainer's
+request and under the firmware rule, we read its full MIT source and disassembled the vendor MCU
+application locally. The facts from both — the USB descriptors, the command and frame dispatch, the
+model register and bytes, the `0x87` status-light command, the CH569 register use, the HSPI link and
+the flash access — are in [mcu-firmware.md](mcu-firmware.md), with vendor-binary facts and
+open-project facts kept apart. No disassembly, dump or vendor binary is committed.
 
 ## Dumping the device
 
@@ -195,13 +202,20 @@ what each dump yields are in [DUMPING.md](DUMPING.md).
 
 1. Does a DLA-16 Plus answer `DL16`, and does the reply carry the same firmware bytes? Needs a
    DLA-16 Plus and a USB capture.
-2. What exactly are the "factory settings" that select the model, and where do they live?
+2. What exactly are the "factory settings" that select the model, and where do they live? Partly
+   answered ([mcu-firmware.md](mcu-firmware.md)): the **running** model is the byte in CH569 register
+   `0x40001007` (`0xFA` = DLA-32 Plus, `0xFC` = DLA-16 Plus), read by both the vendor binary and the
+   open project. It is loaded at start-up from bytes `0x18`/`0x19` of a block at flash `0x6F000`,
+   outside the application and not written by the update package.
 3. The fitted part is named as a PGL22G MBG324 by the open project; its pinout, the DDR3 part
    and timing, and whether the DLA-32 Plus board uses the same package are still unknown.
 4. Can the CH569 2-wire debug read the FNIRSI MCU application, and does the SPI flash hold the
    factory settings as well as the FPGA image? See [DUMPING.md](DUMPING.md).
 5. What is the update protocol, and is there a recovery path through the bootloader or JTAG?
-6. What do the `0x87` MCU packets and the start-up `0x17 14` frame do?
+6. The `0x87` MCU packet is a **status-light / "ready" command** taking a one-byte argument at
+   `command[2]` (answered in [mcu-firmware.md](mcu-firmware.md), from both the vendor binary and the
+   open project). What the start-up `0x17 14` frame does is still open; the vendor has an untraced
+   frame sub-byte `0x13` and a `0x20`–`0x25` command group.
 7. Do the Loop and Roll capture methods use setup byte 2 values other than 0 and 2? The vendor
    manual lists Roll for both models.
 

@@ -56,10 +56,20 @@ Clean-room rule: [docs/development/clean-room.md](../../../docs/development/clea
 - The [FNIRSI DLA-16/32 (Plus) manual V1.2](https://www.fnirsi.com.cn/uploads/file1/20260801/8b81a2843d4acfbf252eb971519e60f01785579063046.pdf),
   for the modes, the published rates and the update steps.
 - The [open firmware project for the DLA-16 Plus](https://github.com/megabyte1024/fnirsi-dla-firmware)
-  (MIT): only its `README.md` and `fpga/README.md`, read on 2026-12-06 at the maintainer's
-  request. They yielded the **Pango PGL22G MBG324**, the **512 MB DDR3 at 100 MHz**, the **HSPI**
-  link, the SW4/chip-bootloader route, the no-readback statements and the project's streaming-only
-  limit. No C, Verilog or Python source, tool script or generated bitstream was opened.
+  (MIT): its `README.md` and `fpga/README.md` on 2026-12-06, and its **full source** (the `mcu/`
+  C and the `fpga/` Verilog) on 2026-12-07, both at the maintainer's request. The documentation
+  yielded the **Pango PGL22G MBG324**, the **512 MB DDR3 at 100 MHz**, the **HSPI** link, the
+  SW4/chip-bootloader route, the no-readback statements and the streaming-only limit. The source
+  yielded the CH569 register use, the clock and watchdog set-up, the HSPI register protocol, the
+  internal- and SPI-flash access, and the open project's own command and update numbering — written
+  down as **open-project facts**, kept apart from vendor behaviour, in [mcu-firmware.md](mcu-firmware.md).
+  The open project is an independent MIT re-implementation, not FNIRSI's code.
+- The **vendor MCU application**, disassembled locally on 2026-12-07 under the firmware rule, at the
+  maintainer's request. It is 32-bit RISC-V built with GCC 8.2.0; the study read the USB descriptors,
+  the command and frame dispatch, the model register (`0x40001007`, bytes `0xFA`/`0xFC`), the `0x87`
+  status-light command and the threshold float constants, recorded in [mcu-firmware.md](mcu-firmware.md).
+  No disassembly, dump or vendor binary is committed; the files stayed in a local workspace outside
+  the repository.
 - [WCH-LinkE user guide](https://www.wch.cn/uploads/file/20240301/1709275859123690.pdf) and the
   [WCH forum on WCHISPTool readback](https://wch.cn/bbs/thread-70584-1.html), for the CH569
   two-wire debug and the fact that the ISP tool cannot read user code; the
@@ -74,12 +84,15 @@ Clean-room rule: [docs/development/clean-room.md](../../../docs/development/clea
 
 - No source file of libsigrok, sigrok decoders, PulseView or DSView.
 - No code from whatshu's DLA-16 contribution or the TechBirdCompany overlay.
-- No decompiled or disassembled vendor application. The firmware package was studied under the
-  wider firmware rule (above); no disassembly or dump is committed. The vendor manual bundled
-  with the Windows app was found to be an encrypted container and was not read or used.
-- No source file of the open-source DLA-16 firmware/bootloader project or of the DLA-16 sigrok
-  driver was opened; only the project's `README.md` and `fpga/README.md` were read, and only the
-  EEVblog thread's prose. No third-party driver or firmware source was used.
+- For the **host driver**, no decompiled or disassembled vendor application was used. The vendor MCU
+  application was disassembled on 2026-12-07, but only under the **firmware** rule and only for the
+  firmware facts in [mcu-firmware.md](mcu-firmware.md); no disassembly or dump is committed, and the
+  host driver still rests on the allowed sources listed above (the written protocol description, the
+  PR prose, and the owner's own USB captures and measurements). The vendor manual bundled with the
+  Windows app was found to be an encrypted container and was not read or used.
+- No source file of the DLA-16 **sigrok driver**, whatshu's code or the TechBird overlay was opened.
+  The open-source DLA-16 **firmware** project's full source was read on 2026-12-07 for firmware facts
+  (above), under the firmware rule, not for the host driver. Only the EEVblog thread's prose was used.
 - The Windows VM capture was attempted; USBPcap could not load and the vendor app failed to
   connect there. The CH375 app-level trace from that attempt was observed but it does not
   contain the wire framing; it is recorded only in [usb-spike.md](usb-spike.md). No vendor
@@ -95,12 +108,25 @@ study below is separate.
 
 On 2026-12-06 the owner provided the official firmware package and asked for it to be studied.
 The AI agent studied it locally under the wider rule for firmware and gateware; this was the
-owner's decision, not the agent's own initiative. Later the owner asked for the open firmware
-project to be researched; the AI agent read only its `README.md` and `fpga/README.md`, and did
-not open the vendor application, libsigrok source, whatshu's code, the TechBird overlay, or any
-source file, tool script or bitstream of the open project. The facts the host driver uses were
-written down in [FIRMWARE.md](FIRMWARE.md), [hardware.md](hardware.md), [DUMPING.md](DUMPING.md)
-and [PROTOCOL.md](PROTOCOL.md) first.
+owner's decision, not the agent's own initiative. On that day the agent read only the open
+project's `README.md` and `fpga/README.md`.
+
+On 2026-12-07 the owner asked for the firmware to be reversed and said the agent was fully
+allowed to read the provided source. Under the firmware rule, and at the owner's direction, the
+agent then (a) disassembled the vendor MCU application locally and (b) read the open firmware
+project's full MIT source. Both were used only for the **firmware** facts in
+[mcu-firmware.md](mcu-firmware.md), written in the agent's own words, with vendor-binary facts and
+open-project facts kept apart. No disassembly, dump or vendor binary was committed; the files
+stayed in a local workspace outside the repository.
+
+**Host-driver authorship (clean-room, case by case).** The agent has now read an independent
+third-party firmware's full source and disassembled the vendor application. Per the clean-room
+rule, whether the same author then writes host-driver code is judged case by case. The decision
+here: these facts feed the **firmware and gateware** notes only; the **host driver** is not changed
+from them, and any future driver behaviour drawn from a firmware fact must first be a written fact
+in the device's docs with its source named (as the rule requires) and reviewed as such. The host
+driver's own provenance (the sources listed above) is unchanged. The maintainer should confirm this
+split is acceptable before firmware facts are used to change driver behaviour.
 
 ## Unverified
 
@@ -113,7 +139,9 @@ Written with AI assistance (DeepSeek Harness) on 2026-12-02, with and for review
 owner, and revised with AI assistance (Claude) on 2026-12-03 after the hardware measurements.
 Neither agent opened the forbidden sources listed above. Revised with AI assistance (DeepSeek
 Harness) on 2026-12-06 after the firmware package study, the open project documentation, the
-DLA-16 support and the dump research.
+DLA-16 support and the dump research. Revised with AI assistance (Claude) on 2026-12-07 after the
+vendor MCU application was disassembled and the open project's full source read, both under the
+firmware rule; the new facts are in [mcu-firmware.md](mcu-firmware.md).
 
 ## After the move (December 2026)
 

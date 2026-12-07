@@ -21,8 +21,12 @@ the host software and are released with it (ADR 0012).
   ([devices/fnirsi-dla/docs/hardware.md](../devices/fnirsi-dla/docs/hardware.md)). The pinout
   comes first, and it decides whether an open toolchain can be used at all.
 - The open project builds its DLA-16 design with **Pango Design Suite 2022.2-SP3**. That is a
-  candidate toolchain, not a decision; its RTL is MIT but was not read, and our gateware remains
-  our own code.
+  candidate toolchain, not a decision. Its RTL (MIT) was read on 2026-12-07 at the maintainer's
+  request, as a source of facts about how the board is driven, not to copy: our gateware remains our
+  own code written new. The vendor FPGA bitstream is a Pango Logos image and cannot be turned back
+  into a design; what is known of the vendor's FPGA, seen from outside, and the open project's design
+  for the same board are written up in
+  [devices/fnirsi-dla/docs/fpga-design.md](../devices/fnirsi-dla/docs/fpga-design.md).
 - What the vendor's design does, as seen from outside (rates, memory, trigger, data layout), is in
   [devices/fnirsi-dla/docs/PROTOCOL.md](../devices/fnirsi-dla/docs/PROTOCOL.md).
 
