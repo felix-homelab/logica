@@ -9,16 +9,6 @@ weight:
   such as Claude Code capture, decode, search and measure in the same session as you, and you see
   what it does.
 
-> [!NOTE]
-> Logica is young and not released yet (version 0.1.0 is in preparation). This repository is a
-> restructured continuation of the first code base: the engine, the decoders, the drivers, the MCP
-> server and the command line are here and tested. **The desktop window is being rebuilt on a new
-> design**: it captures from the FNIRSI DLA and the virtual analyser, opens captures, finds and
-> shows protocols, lets you set up decoders, channels and markers, searches and measures,
-> adds virtual analog channels, has a command palette and follows what an agent does; a few
-> smaller things are still missing there ([what is built](docs/development/ui.md#built-so-far)) and work
-> through MCP. Until a release is out, [build it from source](#build-from-source).
-
 ## What it does
 
 | Area | What you get |
@@ -51,11 +41,11 @@ are clients of it ([architecture](docs/architecture.md)).
 
 ## Supported hardware and file formats
 
-| | Today | Planned |
-|---|---|---|
-| **Analysers** | FNIRSI DLA-16/32 Plus (the DLA-32 Plus tested for capture on Windows 11; its probe and identification run on macOS; Linux not yet run with this driver; the DLA-16 Plus is supported but not run on hardware); the virtual analyser `logica-vla` | FX2 / fx2lafw analysers, as the second device |
-| **Open** | `.lacap`, FNIRSI `.demo`, sigrok `.sr`, VCD | |
-| **Save and export** | `.lacap`; virtual analog values as CSV | `.sr`, VCD and CSV export of captures and decoded data |
+| | Supported |
+|---|---|
+| **Analysers** | FNIRSI DLA-16/32 Plus (the DLA-32 Plus tested for capture on Windows 11; its probe and identification run on macOS; Linux not yet run with this driver; the DLA-16 Plus is supported but not run on hardware); the virtual analyser `logica-vla` |
+| **Open** | `.lacap`, FNIRSI `.demo`, sigrok `.sr`, VCD |
+| **Save and export** | `.lacap`; virtual analog values as CSV |
 
 ## Build from source
 
@@ -102,18 +92,6 @@ logica mcp --headless                # MCP over stdio for an agent
 ```
 
 More in [docs/user/cli.md](docs/user/cli.md).
-
-## Roadmap
-
-In this order; nothing here has a date.
-
-1. **The redesigned window** (in progress): the desktop app (Electron, React) on a new design,
-   first with what the old window could do, then a device panel for the DLA, a workspace with tabs and dockable
-   panels, and deeper analysis views.
-2. **First release, 0.1.0**: installers for Windows, Linux and macOS.
-3. **FX2 / fx2lafw analysers** as the second device.
-4. **Open firmware for the DLA-16/32 Plus**: bootloader, MCU firmware and FPGA design, in
-   [`firmware/`](firmware/README.md) and [`gateware/`](gateware/README.md).
 
 ## Repository layout
 
