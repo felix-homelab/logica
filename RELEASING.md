@@ -4,9 +4,7 @@ How Logica is versioned, how the changelog is kept, and how a release is cut, pu
 and, if necessary, withdrawn. Branch, commit and review rules are in
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Nothing is released yet. The first release will be v0.1.0, once the redesigned window is in
-(see the [roadmap](README.md#roadmap)). Until then the installer steps below describe what the
-release workflow does when the desktop app is part of the build.
+The first release is v0.1.0.
 
 ## Contents
 
@@ -53,8 +51,8 @@ interfaces; a change to them is noted in the changelog but is not a MAJOR change
 
 - **Before 1.0.0** (`0.y.z`) a minor release may contain breaking changes; they are still marked as
   breaking in commits and the changelog.
-- **Releases follow the [roadmap](README.md#roadmap).** v0.1.0 is the first release; a minor
-  release follows for each larger step, and patch releases come in between as needed.
+- v0.1.0 is the first release; a minor release follows for each larger step, and patch releases
+  come in between as needed.
 - **Pre-releases** are `X.Y.Z-rc.N`, with N counting from 1; `-alpha.N` and `-beta.N` are allowed
   but not planned. Every minor and major release has at least one release candidate; after `rc.1`
   only fixes are merged for that release. Patch releases have none.

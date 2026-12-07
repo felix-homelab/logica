@@ -7,8 +7,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
-Logica is not released yet; 0.1.0 will be the first release. This repository continues the first
-code base (`logica-rust`) in a new structure, with a fresh history.
+## [0.1.0] - 2026-12-07
+
+The first release. This repository continues the first code base (`logica-rust`) in a new
+structure, with a fresh history.
 
 ### Added
 
@@ -103,14 +105,13 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   cursor B, and the stretch between them is selected and measured on that channel. A click
   without it places nothing, and Alt and a click no longer sets cursor B. (#10)
 - Docs: the README's analyser flowchart no longer includes the Saleae node, whose parentheses
-  broke Mermaid rendering; Saleae remains in the feature and supported-hardware tables. (#6)
+  broke Mermaid rendering, and the README no longer lists the Saleae Logic Pro 16, whose
+  capture is not verified; its driver and documents are unchanged. (#6, #10)
 - Devices: the Saleae Logic Pro 16 documentation now says "in progress": the D0 path is written,
   the capture start is unverified, and other settings are refused. (#5)
 - The project is restructured: one crate per device under `devices/`, the file importers in
   their own crate, a smaller set of documents, and reserved places for open firmware and FPGA
   code for the DLA.
-- The desktop window is not part of this repository yet: it is being redesigned. Until it is
-  back, Logica is used through the command line and MCP.
 
 ### Fixed
 
@@ -122,4 +123,6 @@ code base (`logica-rust`) in a new structure, with a fresh history.
   capture could run with the previous threshold, rate or channel set. A stopped Stream is drained
   too, so the next capture no longer starts with its tail, and reopening the analyser right after
   closing it retries the interface claim. (#8)
-[Unreleased]: https://github.com/felix-homelab/logica/commits/main
+
+[Unreleased]: https://github.com/felix-homelab/logica/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/felix-homelab/logica/releases/tag/v0.1.0

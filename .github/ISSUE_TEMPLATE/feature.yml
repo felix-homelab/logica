@@ -21,5 +21,4 @@ body:
     attributes:
       label: Design impact (optional, for contributors)
       description: |
-        Documents that would change (README, "Documents"), whether an ADR is needed, and the
-        place in the roadmap you suggest (README.md).
+        Documents that would change (README, "Documents"), and whether an ADR is needed.
