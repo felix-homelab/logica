@@ -46,9 +46,11 @@ padding:
 
 The header holds two records of the same shape: a 32-byte name, a 32-bit offset, a 32-bit length
 and the last offset of the image. The application record is identical in both files; the FPGA
-record differs in its name, length and end. The application is linked at address `0x1000` and
-calls fixed entry points below it; the serial console reports a bootloader. The first 4 KiB
-therefore hold the bootloader (in flash or ROM), and this package does not replace it. The
+record differs in its name, length and end. The application is linked at address `0x1000`
+and the serial console reports a bootloader. The first 4 KiB therefore hold the bootloader (in
+flash or ROM), and this package does not replace it. (An earlier version of this note said the
+application calls fixed entry points below `0x1000`; the full disassembly shows it makes no such
+call, see [mcu-firmware.md](mcu-firmware.md).) The
 package header is not that bootloader: the updater reads it and writes the two images.
 
 The application is byte-identical between the 16- and 32-channel packages. Only the FPGA image
@@ -78,8 +80,9 @@ is `ab83763664fc6a0bd6b94e2e2f9248373ca9d663166feea9ae668f4c3b2a505c` and the 32
 - **Rate table:** the image contains the same fifteen rates and indices the driver uses: 1, 2, 4,
   5, 10, 20, 25, 40, 50, 100, 125, 200, 250, 500 and 1,000 MS/s at indices 0 to 14. This confirms
   the driver's table and the setup byte 9 meaning.
-- **Bootloader:** the application calls fixed entry points below `0x1000`; the package does not
-  contain them. The serial console prints `BootLoader Init... Jump To User Code!` (public
+- **Bootloader:** the application starts at `0x1000` and the package holds nothing below it. The
+  application does not call into the bootloader; it hands over through the boot-selection byte in
+  its settings block and a reset ([mcu-firmware.md](mcu-firmware.md)). The serial console prints `BootLoader Init... Jump To User Code!` (public
   report). The update package therefore replaces the application and the FPGA image, not the
   bootloader.
 
@@ -202,7 +205,8 @@ what each dump yields are in [DUMPING.md](DUMPING.md).
 2. What exactly are the "factory settings" that select the model, and where do they live? Partly
    answered ([mcu-firmware.md](mcu-firmware.md)): the **running** model is the byte in CH569 register
    `0x40001007` (`0xFA` = DLA-32 Plus, `0xFC` = DLA-16 Plus), read by both the vendor binary and the
-   open project. Where that byte is first loaded from in flash is still open.
+   open project. It is loaded at start-up from bytes `0x18`/`0x19` of a block at flash `0x6F000`,
+   outside the application and not written by the update package.
 3. The fitted part is named as a PGL22G MBG324 by the open project; its pinout, the DDR3 part
    and timing, and whether the DLA-32 Plus board uses the same package are still unknown.
 4. Can the CH569 2-wire debug read the FNIRSI MCU application, and does the SPI flash hold the

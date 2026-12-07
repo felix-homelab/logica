@@ -86,14 +86,14 @@ recognises are:
 
 | Byte | Seen to do (disassembly) | Open-project name |
 |---|---|---|
-| `0x0B` | — | flush |
+| `0x0B` | fills the 512-byte reply buffer with `0xFF` | flush |
 | `0x10` | reads the model register and builds the device-data reply (below) | device data |
-| `0x20`–`0x25` | direct (non-framed) device-configuration commands: each queues FPGA register writes through the same step queue as the frames (e.g. `0x21` pushes register `0x21`) | — (vendor-specific) |
-| `0x81` | — | version |
-| `0x82` | used in a reply path | (image start, in the open bootloader) |
-| `0x87` | reads `command[2]`; acts when it is `1` | status light / "ready" |
-| `0x89` | — | boot select |
-| `0x90` | — | reset |
+| `0x20`, `0x21`, `0x22` | each queues FPGA register `0x20` / `0x21` / `0x22` = `1`, clears a done flag of its own and acknowledges | — (vendor-specific) |
+| `0x23`, `0x24`, `0x25` | polls for the three above: the reply carries the command byte once the matching done flag is set, `0` before | — (vendor-specific) |
+| `0x81` | version reply, built from the settings block (below) | version |
+| `0x87` | when `command[2]` is `1`, queues FPGA register `0x42` = `5` | status light / "ready" |
+| `0x89` | stores `command[2]` in byte 4 of the settings block and rewrites that flash sector | boot select |
+| `0x90` | software reset through the safe-access keys and the reset-control register | reset |
 
 This settles the open question in [FIRMWARE.md](FIRMWARE.md) and the `0x87` entry in
 [PROTOCOL.md's Unknown list](PROTOCOL.md#unknown): **`0x87` is a status-light / ready command**, taking a
@@ -120,8 +120,19 @@ now has two independent sources.
 (`app_protocol.c`) and the frame types [PROTOCOL.md](PROTOCOL.md) records from the capture. The vendor
 has an extra handler at sub-byte `0x13` with no open-project counterpart; what it does is not yet traced.
 
-There is also a 50-entry jump table at `0x9bc0` (bounded by `0x31`) used by a lower sub-handler that
-parses bytes at offsets 2–4 of a message; its role is not yet pinned down.
+The 50-entry jump table at `0x9bc0` is not part of this protocol: it is the **USB 3 control-endpoint
+handler for standard requests**, indexed by `bRequest` (`0x00`–`0x31`). Entry 6 (`GET_DESCRIPTOR`)
+switches on the descriptor type and returns the device descriptor (18 bytes), the configuration, the
+strings and the 22-byte BOS descriptor; entries `0x30` and `0x31` are the USB 3 `SET_SEL` and
+`SET_ISOCH_DELAY` requests.
+
+**Reply format.** Short commands are acknowledged with `0A <cmd> 01` (`0x5d98`). The `0x87` light
+command is confirmed by its effect: register `0x42` is the one the open project calls `REG_LIGHT`.
+
+**No calls into the bootloader.** With every jump target resolved, the application makes no call to an
+address below `0x1000`; its three indirect jumps are an interrupt-handler table and the computed jumps
+of `memset`. An earlier note in [FIRMWARE.md](FIRMWARE.md) said the application calls fixed entry points
+below `0x1000`; that was a misreading of relative jump offsets and has been corrected there.
 
 ## Model selection (vendor, disassembly + open project)
 
@@ -136,9 +147,34 @@ is a byte of CH569 RAM that survives a reset; the open project loads it once at 
 word" it reads elsewhere and then keeps it across resets (`model_keep_over_reset`).
 
 This answers part of open question 2 in [FIRMWARE.md](FIRMWARE.md): the **running** model is the byte in
-`0x40001007` (`0xFA` = DLA-32 Plus, `0xFC` = DLA-16 Plus). Where that byte is first loaded from — the
-"factory settings" in flash — is the part still open; the open project reads a factory word but its
-address in flash is its own layout, not shown to be the vendor's.
+`0x40001007` (`0xFA` = DLA-32 Plus, `0xFC` = DLA-16 Plus).
+
+**Where it is loaded from.** A start-up routine (`0x5daa`) copies 64 bytes from flash address
+**`0x6F000`** and takes the model from bytes `0x18` and `0x19` of that block: byte `0x19` is used unless
+it is `0x00` or `0xFF`, in which case byte `0x18` is used. The result is written to `0x40001007`
+(`0x5e0e`). The open project applies the same rule to the same two bytes (`model.c`). So the "factory
+settings" that select the model are the two bytes at flash `0x6F018`/`0x6F019`, outside the application
+and untouched by the update package. The rest of that routine was not traced.
+
+## The settings block (vendor, disassembly)
+
+The application keeps a `0x68`-byte settings block at flash address **`0x66000`**, with a working copy in
+RAM at `0x2000211C`. It is read on demand, and written by erasing the 4 KiB sector and programming the
+block again.
+
+| Offset | Use |
+|---|---|
+| 4 | boot selection, set by command `0x89`. The version reply's byte 3 is `0x62` when this is `1`, else `0x61` |
+| `0x0C`, `0x0E` | two 16-bit values returned (low bytes) as bytes 4 and 5 of the version reply |
+
+The version reply (`0x81`, built at `0x5f32`) is `0A 81 01`, then byte 3 as above, bytes 4 and 5 from the
+settings block, byte 6 = `1`, byte 7 = `0`, and byte 8 = `1` when the model register holds `0xFA` or
+`0xFC`. The open project uses the same flash address and the same boot-selection byte (`settings.c`), and
+builds its version reply the same way, so its bootloader hand-over matches the vendor's layout. The
+device-data reply (`0x10`, at `0x5fd2`) sets byte 6 to `1`, byte 8 to `0x20`, and byte 7 to `2` or `3`
+from a run-time flag; the open project fills the same byte with the USB generation. If that is what the
+vendor flag holds, the `01 03 20` the driver reads as "firmware 1.3.32" is not purely a version: the
+middle number would be `2` on a USB 2 link. Not measured on hardware.
 
 The device-data reply itself is already documented from the wire in [PROTOCOL.md](PROTOCOL.md) (the
 `0x10` answer carrying `DL32` and the bytes `01 03 20`, read as firmware 1.3.32). The open project builds
@@ -208,8 +244,9 @@ flash firmware (ADR, [FIRMWARE.md](FIRMWARE.md)), so none of this is implemented
 1. The vendor `0x20`–`0x25` commands and frame `0x13` are now known to queue FPGA register writes (above);
    the exact meaning of each register they touch is the FPGA-register question in
    [fpga-design.md](fpga-design.md).
-2. The 50-entry jump table at `0x9bc0` — which message it decodes.
-3. Where the model byte in `0x40001007` is first loaded from in flash (the "factory settings").
+2. What sets the done flags that commands `0x23`–`0x25` report, and what FPGA registers `0x20`–`0x22`
+   start.
+3. The rest of the start-up routine at `0x5daa` and the other fields of the settings block.
 4. The vendor update/bootloader wire protocol — the package studied does not contain the bootloader.
 5. Everything FPGA-side is in [fpga-design.md](fpga-design.md): the bitstream is a Pango Logos image and
    cannot be turned back into a design; the FPGA **architecture** — capture core, DDR3 buffer, HSPI,
