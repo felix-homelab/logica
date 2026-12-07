@@ -109,6 +109,9 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 
 ### Fixed
 
+- Window: the waveform no longer goes blank at its sides while zooming or panning. It was read
+  again only once the wheel or the drag rested; now it is read continuously while the view
+  moves, with a margin to either side that is drawn at once.
 - Devices: the FNIRSI DLA driver waits after opening, after a stop and after a change of an output
   before it configures a capture; without that wait the analyser ignored the setup, so the first
   capture could run with the previous threshold, rate or channel set. A stopped Stream is drained

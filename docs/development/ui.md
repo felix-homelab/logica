@@ -212,7 +212,11 @@ the pan and zoom budget at 32 channels, the trace layer moves to WebGL2, recorde
 
 How the window gets its data within these budgets: the engine answers `waveform.get` with edges
 when zoomed in and level-of-detail buckets when zoomed out, so the window never holds capture
-data, only what it draws. The person's own panning is sent to the engine throttled and not
+data, only what it draws. While the view moves, one read is always under way and the next is
+for where the view is by then (`newest.ts`), so the picture follows a wheel or a drag instead of
+waiting for it to rest; each read covers the view and as much again to either side
+(`readRange`), so what comes into view while panning or zooming out is drawn before its own
+answer arrives. A live view that follows the newest data reads only itself. The person's own panning is sent to the engine throttled and not
 recorded in the history; the window adopts the engine's view only when someone else changed it.
 
 ## Accessibility

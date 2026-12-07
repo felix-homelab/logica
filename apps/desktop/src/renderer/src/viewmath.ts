@@ -55,6 +55,23 @@ export function snap(sample: number, edges: readonly number[], r: Range, width: 
   return Math.abs(best - sample) <= limit ? best : Math.round(sample);
 }
 
+/** Most buckets one read may ask the engine for (`waveform.get`, `analog.values`). */
+export const MAX_BUCKETS = 8192;
+
+/**
+ * What to read for a view `width` pixels wide: the view and, with `ahead`, as much again to
+ * either side (inside the capture), so that panning and zooming out have something to draw at
+ * once; with about one bucket a pixel, as many as the engine gives. A live view that follows the
+ * newest data reads only itself.
+ */
+export function readRange(view: Range, width: number, count: number, ahead: boolean): Range & { buckets: number } {
+  const span = Math.max(1, view.to - view.from);
+  const pad = ahead ? span : 0;
+  const from = Math.max(0, Math.min(Math.floor(view.from - pad), count - 1));
+  const to = Math.max(from + 1, Math.min(count, Math.ceil(view.to + pad)));
+  return { from, to, buckets: Math.max(1, Math.min(MAX_BUCKETS, Math.round((Math.max(1, width) * (to - from)) / span))) };
+}
+
 /** A range of `span` samples centred on `sample`. */
 export function centreOn(sample: number, span: number, count: number): Range {
   return clampRange({ from: sample - span / 2, to: sample + span / 2 }, count);

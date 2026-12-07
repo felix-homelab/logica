@@ -16,7 +16,8 @@ import { joinRun, runs } from '../lanes.ts';
 import { formatValue, tickCount, valueLines, valueRange, valueTicks, valueTickStep, valueY } from '../analogplot.ts';
 import { Minimap } from './Minimap.tsx';
 import { moved, type Place } from '../markermove.ts';
-import { clampRange, pan, sampleToX, snap, wheelAction, xToSample, zoomAt } from '../viewmath.ts';
+import { clampRange, pan, readRange, sampleToX, snap, wheelAction, xToSample, zoomAt } from '../viewmath.ts';
+import { newest, type Newest } from '../newest.ts';
 
 type Wave = Output<'waveform.get'>;
 type Values = Output<'analog.values'>;
@@ -115,6 +116,22 @@ function flag(g: CanvasRenderingContext2D, x: number, text: string, fill: string
   return w;
 }
 
+/** `newest` for as long as the component is there: asks for the newest thing, one read at a time. */
+function useNewest<T>(read: (t: T, superseded: () => boolean) => Promise<void>): (t: T) => void {
+  const fn = useRef(read);
+  fn.current = read;
+  const reader = useRef<Newest<T> | null>(null);
+  useEffect(() => {
+    const n = newest<T>((t, superseded) => fn.current(t, superseded));
+    reader.current = n;
+    return () => {
+      n.stop();
+      reader.current = null;
+    };
+  }, []);
+  return useCallback((t: T) => reader.current?.ask(t), []);
+}
+
 export function Waveform({
   capture,
   view: asked,
@@ -191,64 +208,60 @@ export function Waveform({
   }, []);
 
   // ask the engine for the visible range; a newer answer replaces an older one, never the reverse
-  const seq = useRef(0);
-  const shownSeq = useRef(0);
+  // While the view moves, one read is always under way and the next is for where the view is by
+  // then (newest.ts), so the picture follows a wheel or a drag instead of waiting for it to rest.
+  // More than the view is read (readRange), so what comes into view is drawn before its own
+  // answer is here.
   const captureId = useRef(capture.id);
   captureId.current = capture.id;
   const empty = count === 0 || asked.to <= asked.from;
+  const askWave = useNewest<{ capture: string; from: number; to: number; buckets: number }>((want, superseded) =>
+    client
+      .run('waveform.get', want)
+      .then((w) => {
+        if (want.capture !== captureId.current) return;
+        setData(w);
+        setFailed(null);
+      })
+      .catch((e: unknown) => {
+        if (superseded()) return;
+        // say so rather than keep showing data that may be out of date
+        const message = e instanceof CommandError ? e.message : String(e);
+        setFailed(message);
+        bridge().log('warn', `waveform.get failed: ${message}`);
+      }),
+  );
   useEffect(() => {
     // nothing to draw yet (a live capture waiting for its trigger or first data)
     if (empty) {
       setFailed(null);
       return;
     }
-    const n = ++seq.current;
-    const id = capture.id;
-    const t = window.setTimeout(() => {
-      client
-        .run('waveform.get', { capture: id, from: asked.from, to: asked.to, buckets: Math.min(8192, width) })
-        .then((w) => {
-          if (n < shownSeq.current || id !== captureId.current) return;
-          shownSeq.current = n;
-          setData(w);
-          setFailed(null);
-        })
-        .catch((e: unknown) => {
-          if (n !== seq.current) return;
-          // say so rather than keep showing data that may be out of date
-          const message = e instanceof CommandError ? e.message : String(e);
-          setFailed(message);
-          bridge().log('warn', `waveform.get failed: ${message}`);
-        });
-    }, 16);
-    return () => window.clearTimeout(t);
-  }, [capture.id, asked.from, asked.to, width, changes, retry, empty]);
+    askWave({ capture: capture.id, ...readRange(asked, width, count, !follow) });
+  }, [capture.id, asked.from, asked.to, width, changes, retry, empty, count, follow, askWave]);
 
   // the values of the virtual analog channels in view, in their units (ADR 0010); a scaling or
   // style change arrives as a new session, so the channel list is part of what is asked for
   const analogKey = capture.analog.map((a) => `${a.id}:${JSON.stringify(a.config)}`).join('|');
+  const analogKeyNow = useRef(analogKey);
+  analogKeyNow.current = analogKey;
+  const askValues = useNewest<{ capture: string; ids: string[]; key: string; from: number; to: number; buckets: number }>(({ capture: id, ids, key, from, to, buckets }) =>
+    Promise.all(ids.map((analog) => client.run('analog.values', { capture: id, analog, from, to, buckets }).then((v) => [analog, v] as const)))
+      .then((all) => {
+        // values of channels as they were defined then are not those of the channels now
+        if (id === captureId.current && key === analogKeyNow.current) setValues(new Map(all));
+      })
+      .catch((e: unknown) => bridge().log('warn', `analog.values failed: ${e instanceof CommandError ? e.message : String(e)}`)),
+  );
   useEffect(() => {
-    const id = capture.id;
     const ids = capture.analog.map((a) => a.id);
     if (!ids.length || empty) {
       setValues(new Map());
       return;
     }
-    let stale = false;
-    const t = window.setTimeout(() => {
-      const buckets = Math.min(8192, width);
-      Promise.all(ids.map((analog) => client.run('analog.values', { capture: id, analog, from: view.from, to: view.to, buckets }).then((v) => [analog, v] as const)))
-        .then((all) => {
-          if (!stale) setValues(new Map(all));
-        })
-        .catch((e: unknown) => bridge().log('warn', `analog.values failed: ${e instanceof CommandError ? e.message : String(e)}`));
-    }, 16);
-    return () => {
-      stale = true;
-      window.clearTimeout(t);
-    };
+    askValues({ capture: capture.id, ids, key: analogKey, ...readRange(view, width, count, !follow) });
     // analogKey stands for capture.analog
-  }, [capture.id, view.from, view.to, width, analogChanges, analogKey, empty]);
+  }, [capture.id, view.from, view.to, width, analogChanges, analogKey, empty, count, follow, askValues]);
 
   const draw = useCallback(() => {
     const c = canvas.current;
