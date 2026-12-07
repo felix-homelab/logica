@@ -207,7 +207,7 @@ flash firmware (ADR, [FIRMWARE.md](FIRMWARE.md)), so none of this is implemented
 2. The 50-entry jump table at `0x9bc0` — which message it decodes.
 3. Where the model byte in `0x40001007` is first loaded from in flash (the "factory settings").
 4. The vendor update/bootloader wire protocol — the package studied does not contain the bootloader.
-5. Everything FPGA-side: the bitstream is a Pango Logos image (see [FIRMWARE.md](FIRMWARE.md) and the
-   gateware note) and cannot be turned back into a design. The FPGA **architecture** — capture core,
-   DDR3 buffer, HSPI, stream packing, PWM — is known only from the open project's Verilog, which is its
-   own design for the same board, not FNIRSI's.
+5. Everything FPGA-side is in [fpga-design.md](fpga-design.md): the bitstream is a Pango Logos image and
+   cannot be turned back into a design; the FPGA **architecture** — capture core, DDR3 buffer, HSPI,
+   stream packing, PWM, threshold — is known only from the open project's Verilog, its own design for the
+   same board, not FNIRSI's. The vendor's FPGA capture-control register map is still to be established.

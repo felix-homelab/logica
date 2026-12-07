@@ -24,8 +24,9 @@ the host software and are released with it (ADR 0012).
   candidate toolchain, not a decision. Its RTL (MIT) was read on 2026-12-07 at the maintainer's
   request, as a source of facts about how the board is driven, not to copy: our gateware remains our
   own code written new. The vendor FPGA bitstream is a Pango Logos image and cannot be turned back
-  into a design; what is known of the vendor's FPGA, seen from outside, is in
-  [devices/fnirsi-dla/docs/mcu-firmware.md](../devices/fnirsi-dla/docs/mcu-firmware.md) and PROTOCOL.md.
+  into a design; what is known of the vendor's FPGA, seen from outside, and the open project's design
+  for the same board are written up in
+  [devices/fnirsi-dla/docs/fpga-design.md](../devices/fnirsi-dla/docs/fpga-design.md).
 - What the vendor's design does, as seen from outside (rates, memory, trigger, data layout), is in
   [devices/fnirsi-dla/docs/PROTOCOL.md](../devices/fnirsi-dla/docs/PROTOCOL.md).
 

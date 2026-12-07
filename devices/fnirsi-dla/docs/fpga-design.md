@@ -1,0 +1,151 @@
+# FNIRSI DLA-16/32 Plus: the FPGA, as far as it can be known
+
+The analyser's FPGA holds the sampling, the capture buffer, the trigger and the outputs. This note
+says what is known about it and, importantly, **how** each thing is known, because the FPGA cannot be
+read the way the MCU application can.
+
+## Why the bitstream cannot be reversed
+
+The vendor FPGA image is a **Pango Logos bitstream** (`PGL22G`, package `MBG324`). A bitstream is the
+configured state of the fabric, not a design: there is no public tool that turns a Pango bitstream back
+into RTL, and doing so would not be a clean-room fact anyway. So, unlike the MCU application (which was
+disassembled — see [mcu-firmware.md](mcu-firmware.md)), the FPGA design is **not** recovered from the
+vendor image. What is known comes from three places, kept apart below:
+
+- **Container (vendor image):** the bitstream's own framing, read at the file level
+  ([FIRMWARE.md](FIRMWARE.md)).
+- **Black-box (vendor behaviour):** what the vendor FPGA does as seen over USB and on the bench
+  ([PROTOCOL.md](PROTOCOL.md)), and the register writes the MCU application makes to it (disassembly).
+- **Open project (source):** the MIT [fnirsi-dla-firmware](https://github.com/megabyte1024/fnirsi-dla-firmware)
+  project's own Verilog for the same board, read on 2026-12-07 at the maintainer's request. This is an
+  **independent design**, not FNIRSI's — a map of what the board can do and how such a design is built,
+  not a description of the vendor's FPGA. Every open-project fact below is marked as such.
+
+## The bitstream container (vendor image)
+
+From [FIRMWARE.md](FIRMWARE.md): the FPGA image follows Pango's general format (UG020005) — 100 `FF`
+words, `000000AA`, `08100020` (8-bit configuration bus), the sync word `01332D94`, then Type-1 packets;
+the device-ID packet carries `00303899` (shared by PGL22G / PGL22GS). The 16- and 32-channel images
+share their first `0x1f759` bytes and then differ (different channel count and pinout). The vendor image
+has **no** trailing text marker; the open project's build appends `megabyte DLA16 FPGA design <id>` after
+its bitstream so install tools can tell the two apart — so the absence of that marker identifies a vendor
+image.
+
+## The part and the board (cross-confirmed)
+
+The open project builds for `set_arch -family Logos -device PGL22G -speedgrade -6 -package MBG324`
+(`fpga/build.py`), which confirms and sharpens [hardware.md](hardware.md): **Pango PGL22G, speed grade
+-6, MBG324**. Its constraints and clock module give the board's clocking:
+
+- A **50 MHz** oscillator on FPGA pin **B15** (LVCMOS33) — the board's X1 (open project
+  `constraints/dla16.fdc`). From it a PLL makes 200 MHz, a 100 MHz reference, 500 MHz I/O clocks and a
+  125 MHz word clock (`clock_200m.v`, `fast_inputs.v`).
+- The **HSPI** link to the MCU runs at **120 MHz** (8.333 ns clock) — consistent with the CH569's
+  120 MHz core ([mcu-firmware.md](mcu-firmware.md)).
+
+These are open-project facts about the board; the vendor FPGA runs on the same board, so they describe
+the hardware, not necessarily the vendor design's internal clocking.
+
+## The input path (open project)
+
+How the open design reaches 1 GS/s on 16 channels (`fast_inputs.v`):
+
+- Each of the 16 inputs goes through a Pango `GTP_ISERDES` in **IDES8** mode — an 8-to-1 deserialiser.
+  At a 500 MHz I/O clock sampling both edges, that is **1 GS/s per channel**, delivered as a 125 MHz
+  stream of 8-bit-per-channel words (16 channels → a 128-bit sample bus).
+- The inputs are split across **two clock banks** (`BANK_R1_CHANNELS = 0x0305`, i.e. channels 0, 2, 8, 9
+  on bank R1, the rest on R2), each with its own `bank_pll`, to meet I/O timing — a board-layout fact.
+- The threshold comparators sit before the FPGA; the FPGA only sees the already-sliced digital inputs
+  (`input_p`/`input_n` pads).
+
+The DLA hardware captures all 16 (or 32) lanes; the open project is 16-channel only, and streaming only
+— its own limit, not the board's ([FIRMWARE.md](FIRMWARE.md)).
+
+## Sample-rate division and capture (open project)
+
+`capture_core.v` turns the 1 GS/s stream into the selected rate by keeping one sample every *spacing*
+steps, where `rate_code` (0–14) selects the spacing: 0→1, 1→2, 2→4, 3→5, 4→8, 5→10, and so on. This is
+the FPGA counterpart of the fifteen-rate table the driver and the MCU image already use (1 MS/s … 1 GS/s,
+[PROTOCOL.md](PROTOCOL.md), [FIRMWARE.md](FIRMWARE.md)); the open design's default `rate_code` is 14
+(the top rate). Channels are packed into lanes (`lanes_log2`, default 4 = 16 channels) with a
+configurable slot order (default identity `0xFEDC…3210`).
+
+## Streaming, packing and the buffer (open project)
+
+- **Packing** (`stream_packer.v`): a delta / run-length mode that sends only bytes that changed since the
+  previous sample, with a "quiet run" counter for unchanged stretches — the "packed" capture the driver
+  knows from the start frame ([PROTOCOL.md](PROTOCOL.md)). Blocks are 1024 32-bit words
+  (1023 of data when framed).
+- **The buffer** (`ddr3_memory.v`): a DDR3 controller **written from scratch, with no Pango memory IP** —
+  a `×16` DDR3 interface (`dq[15:0]`, two `dqs`, `ba[2:0]`, `addr[15:0]`). This is the board's 512 MB
+  DDR3 at 100 MHz ([hardware.md](hardware.md)); the open controller buffers capture lines when the host
+  is not reading, and flags a memory error on a read-back mismatch.
+- **Flow control with the MCU:** the FPGA raises request / data-valid lines and the MCU grants "credits"
+  (blocks in flight), over the HSPI side-band pins the MCU drives (`PB22/23/24`, `PA18/PA6` —
+  [mcu-firmware.md](mcu-firmware.md)).
+
+## The HSPI register link (open project, partly cross-confirmed)
+
+`hspi_link.v` is the FPGA end of the MCU link. It is a state machine over the 32-bit HSPI bus that:
+
+- decodes **register writes** (`access_register[15:0]`, `write_value[15:0]`, `write_strobe`) and answers
+  **register reads** with a `read_value`;
+- sends capture blocks with a **CRC-32** (seed `0xFFFF_FFFF`) and frames marked `0x5AC0` (normal) or
+  `0x5AC1` (short form), acknowledged with the code `0xF0`.
+
+The MCU side matches this: the open MCU writes a 32-bit word `(reg << 16) | value` and reads back a
+5-byte reply with a status/CRC check ([mcu-firmware.md](mcu-firmware.md)).
+
+**Register map — a caution.** The open project's register numbers are **its own**
+(`REG_RATE = 0x0A`, `REG_CONTROL = 0x0B`, `REG_ARM = 0x97`, `REG_LIGHT = 0x42`, diagnostics `0xE0–0xFF`,
+DDR debug `0xD0–0xDC`). The vendor MCU application's capture-start handler writes a different set of
+capture-control registers (seen in the disassembly: `0x07, 0x08, 0x41, 0x5b, 0x96, 0x99`), so the two
+maps are **not** the same there. They do overlap in the **PWM / threshold** block: the vendor writes
+`0x35, 0x36, 0x37, 0x5e, 0x60, 0x63, 0x64`, which all fall inside the open project's PWM-config register
+ranges (`0x2E–0x3D`, `0x5C–0x64`, mapping to PWM words 0–23 in `dla16_top.v`). So the open register map is
+a **guide**, confirmed only where the vendor writes line up with it; it is not the vendor's map.
+
+## Outputs: PWM, threshold and the light (open project)
+
+- **Six PWM generators** (`PWM_COUNT = 6`, `pwm_output.v` is a plain down-counter with `period` and
+  `high_ticks`). Four drive the external signal-generator pins `pwm_out[3:0]` (28-bit, the four outputs
+  the driver and manual describe). 
+- **The input threshold is itself a PWM** (11-bit) filtered to a DC level on the `threshold_level` /
+  `threshold_sign` pins — the comparator reference is set by a PWM-driven DAC, not a dedicated DAC chip.
+  This is why the threshold float constants in the MCU image ([mcu-firmware.md](mcu-firmware.md)) convert
+  a voltage into a PWM duty.
+- **An RGB LED** (`led_light.v`, active-low, default red) — the status light the `0x87` command drives
+  ([mcu-firmware.md](mcu-firmware.md)).
+- **An ADC monitor** (`adc_monitor.v`) reads an on-board ADC for temperature (an over-temperature flag),
+  so the board has a housekeeping ADC beside the capture path.
+
+## What this means for Logica's gateware
+
+- The board can do more than the open 16-channel streaming design shows; the vendor FPGA also does the
+  Buffer (DDR3-backed) mode and 32 channels. Our own gateware, when it comes, is written new
+  (`gateware/README.md`); these are facts about the target, not code to copy.
+- The open project proves a **vendor-IP-free** path on this part (its own DDR3 controller, Pango GTP
+  primitives for the fast inputs, PLL-only clocking), which matters for the "no un-redistributable IP"
+  rule in the gateware note.
+- The register map must be established against the **vendor** FPGA (black-box writes + reads), not taken
+  from the open project; only the PWM/threshold block is cross-confirmed so far.
+
+## Still open (FPGA)
+
+1. The vendor FPGA's **capture-control register map** — the disassembly shows which registers the start
+   handler writes, but not yet the full meaning of each. See the open questions in
+   [mcu-firmware.md](mcu-firmware.md).
+2. The DDR3 part number, the FPGA pinout and the DLA-32 board's differences ([hardware.md](hardware.md)).
+3. Everything inside the vendor bitstream: it cannot be turned back into a design.
+
+## Sources
+
+- The open firmware project's full Verilog (`fpga/rtl/*.v`, `fpga/constraints/dla16.fdc`,
+  `fpga/build.py`), MIT, read on 2026-12-07 at the maintainer's request as a source of facts, not copied.
+  See [PROVENANCE.md](PROVENANCE.md).
+- The vendor MCU application's FPGA register writes, from the local disassembly
+  ([mcu-firmware.md](mcu-firmware.md)); no vendor binary is committed.
+- [FIRMWARE.md](FIRMWARE.md) and [hardware.md](hardware.md) for the bitstream container and the board
+  parts; [PROTOCOL.md](PROTOCOL.md) for the black-box behaviour.
+- [Pango Logos Family FPGAs Configuration, UG020005 V2.3](http://www.pangomicro.com/en/uploads/87196503_1711095867.pdf)
+  for the bitstream format and device IDs.
