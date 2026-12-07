@@ -5,7 +5,7 @@ import { IconButton, Button } from '@logica/ui';
 import { mod } from '../bridge.ts';
 import { hz, tick, time } from '../format.ts';
 import { COMMANDS, keysOf } from '../commands.ts';
-import { inspect, setView, useStore, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
+import { inspect, setView, toggleMeasuring, useStore, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
 import { EVERYWHERE, LOOKING, lookFor } from './detect.ts';
 import { zoomAt } from '../viewmath.ts';
 import { Boundary } from '../Boundary.tsx';
@@ -33,11 +33,19 @@ export function openDecoders(capture: CaptureInfo): void {
   if (found?.capture !== capture.id && !busy.includes(LOOKING)) void lookFor(capture, EVERYWHERE);
 }
 
-function Readout({ capture, view }: { capture: CaptureInfo; view: ViewState }) {
+function Readout({ capture, view, measuring }: { capture: CaptureInfo; view: ViewState; measuring: boolean }) {
   const rate = capture.sampleRateHz;
   const { cursorA: a, cursorB: b } = view;
+  if (measuring) {
+    // the tool says what its clicks do; it goes off by itself once both ends are placed
+    return (
+      <span className="readout readout--hint" role="status">
+        Click where the stretch starts, then where it ends: the pointer snaps to the edges of the channel it is over. Esc stops measuring.
+      </span>
+    );
+  }
   if (a === null && b === null) {
-    return <span className="readout readout--hint">Click the waveform to set cursor A, Alt and click for B.</span>;
+    return <span className="readout readout--hint">"Measure a stretch" times the signal between two edges.</span>;
   }
   // as many decimals as the view can tell apart: two cursors close together still read differently
   const step = (view.to - view.from) / rate / 1000;
@@ -73,6 +81,7 @@ function shortcut(id: string): string[] | undefined {
 export function Workbench({ capture }: { capture: CaptureInfo }) {
   const view = useStore((s) => s.views[capture.id]);
   const inspected = useStore((s) => (s.inspected?.capture === capture.id ? s.inspected.what : null));
+  const measuring = useStore((s) => s.measuring === capture.id);
   const toggle = (what: Inspected) => inspect(inspected?.kind === what.kind ? null : what);
   const onView = useCallback((v: ViewState) => setView(capture.id, v), [capture.id]);
   if (!view) return null;
@@ -94,8 +103,10 @@ export function Workbench({ capture }: { capture: CaptureInfo }) {
         <IconButton label="Markers" icon="marker" isSelected={inspected?.kind === 'markers'} onPress={() => toggle({ kind: 'markers' })} />
         <IconButton label="Search" icon="search" shortcut={shortcut('view.search')} isSelected={inspected?.kind === 'search'} onPress={() => toggle({ kind: 'search' })} />
         <IconButton label="Measurements" icon="analysis" shortcut={shortcut('view.measure')} isSelected={inspected?.kind === 'measure'} onPress={() => toggle({ kind: 'measure' })} />
+        <span className="bench__sep" />
+        <IconButton label="Measure a stretch" icon="measure" shortcut={shortcut('measure.tool')} isSelected={measuring} onPress={toggleMeasuring} />
         <span className="grow" />
-        <Readout capture={capture} view={view} />
+        <Readout capture={capture} view={view} measuring={measuring} />
       </div>
       <div className="bench__body">
         <div className="bench__main">

@@ -128,24 +128,116 @@ test('the decoded controls stay reachable at the smallest window', async () => {
   await app.close();
 });
 
-test('a click sets cursor A, Alt and a click cursor B, and the time between them is shown', async () => {
+test('measuring is switched on first; then two clicks snap to edges and the stretch is measured', async () => {
   const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
   const canvas = page.locator('.wave__canvas');
-  await expect(page.getByText('Click the waveform to set cursor A')).toBeVisible();
-  const box = (await canvas.boundingBox())!;
-  // the capture is one second long and fills the canvas: a quarter and three quarters of the way
-  await page.mouse.click(box.x + box.width * 0.25, box.y + 150);
-  await page.keyboard.down('Alt');
-  await page.mouse.click(box.x + box.width * 0.75, box.y + 150);
-  await page.keyboard.up('Alt');
   const readout = page.locator('.readout');
-  await expect(readout).toContainText('A 250');
-  await expect(readout).toContainText('B 750');
-  await expect(readout).toContainText('B − A 500 ms');
-  await expect(page.locator('#wave-description')).toContainText('Cursor A at 250');
+  const hint = page.getByText('"Measure a stretch" times the signal between two edges.');
+  await expect(hint).toBeVisible();
+  await expect(page.locator('.wave__tag')).toHaveCount(2);
+  const box = (await canvas.boundingBox())!;
+  // where the two channels are: the tool measures on the one it is placed on
+  const scl = { y: (await page.locator('.wave__tag').first().boundingBox())!.y + 30 };
+  const sample = async (cursor: 'A' | 'B') => Number((/sample ([\d,]+)/.exec((await page.locator('#wave-description').innerText()).split(`Cursor ${cursor} at `)[1] ?? '') ?? [])[1]?.replaceAll(',', ''));
+
+  // without the tool a click places nothing
+  await page.mouse.click(box.x + box.width * 0.25, scl.y);
+  await expect(hint).toBeVisible();
+  await expect(page.locator('.wave__overlay')).toHaveCount(0);
+
+  // the tool is switched on; the first click places A, the second B, and it goes off by itself
+  const tool = page.getByRole('toolbar', { name: 'Waveform' }).getByRole('button', { name: 'Measure a stretch' });
+  await tool.click();
+  await expect(tool).toHaveAttribute('aria-pressed', 'true');
+  await expect(readout).toContainText('Click where the stretch starts');
+  await page.mouse.move(box.x + box.width * 0.25, scl.y);
+  await expect(page.locator('.wave__overlay')).toBeVisible();
+  for (const theme of ['dark', 'light'] as const) {
+    await setTheme(page, theme);
+    await axe(page, `the measuring tool (${theme})`);
+    await shot(page, `measure-tool-${theme}`);
+  }
+  await page.mouse.click(box.x + box.width * 0.25, scl.y);
+  await expect(readout).toContainText('Click where the stretch starts');
+  await expect(page.locator('#wave-description')).toContainText('Cursor A at');
+  await page.mouse.click(box.x + box.width * 0.75, scl.y);
+  await expect(tool).toHaveAttribute('aria-pressed', 'false');
+  await expect(readout).toContainText('B − A');
+  await expect(page.locator('#wave-description')).toContainText('Cursor B at');
+
+  // both ends are within reach (12 pixels) of where the clicks were, and the Measurements panel
+  // opened on the channel they were placed on, over the stretch between them
+  const [a, b] = [await sample('A'), await sample('B')];
+  const perPixel = 10_000_008 / box.width;
+  expect(Math.abs(a - 10_000_008 * 0.25)).toBeLessThanOrEqual(13 * perPixel);
+  expect(Math.abs(b - 10_000_008 * 0.75)).toBeLessThanOrEqual(13 * perPixel);
+  const insp = page.getByRole('complementary', { name: 'Inspector' });
+  await expect(insp.getByRole('heading', { name: 'Measurements' })).toBeVisible();
+  await expect(insp.getByText(/^Over the selection/)).toBeVisible();
+  await expect(insp.locator('.lg-select')).toContainText('CH1');
+  await expect(insp.locator('.facts').first()).toContainText(`${(b - a).toLocaleString('en-US')} samples`);
+
   // Escape clears them
   await canvas.press('Escape');
-  await expect(page.getByText('Click the waveform to set cursor A')).toBeVisible();
+  await expect(hint).toBeVisible();
+
+  // Escape while measuring only stops the tool, and keeps the end that was placed
+  await page.keyboard.press('Control+Shift+M');
+  await expect(tool).toHaveAttribute('aria-pressed', 'true');
+  const now = (await canvas.boundingBox())!;
+  await page.mouse.click(now.x + now.width * 0.5, scl.y);
+  await page.keyboard.press('Escape');
+  await expect(tool).toHaveAttribute('aria-pressed', 'false');
+  await expect(readout).toContainText(/^A /);
+  await app.close();
+});
+
+test('zoomed in, the measuring tool places its ends exactly on the edges', async () => {
+  const { app, page, dataDir } = await start([fixture('captures/3_I2C_bus.demo')]);
+  await expect(page.locator('.wave__tag')).toHaveCount(2);
+  // the engine says where the edges are; an agent's connection asks it
+  const agent = await Agent.connect(dataDir, 'edge-check');
+  type Session = { captures: { id: string; sampleCount: number; channels: { index: number }[] }[] };
+  const capture = (await agent.command<Session>('session.get', {})).captures[0]!;
+  const channel = capture.channels[0]!.index;
+  const first = await agent.command<{ edges: { sample: number }[] }>('measure.edges', { capture: capture.id, channels: [channel], limit: 400 });
+  const edges = first.edges.map((e) => e.sample);
+  // two edges after one another, each far enough from its other neighbour to be pointed at alone
+  const i = edges.findIndex((e, k) => k > 0 && k + 2 < edges.length && e >= 200 && e - edges[k - 1]! >= 40 && edges[k + 1]! - e >= 40 && edges[k + 1]! - e <= 100 && edges[k + 2]! - edges[k + 1]! >= 40);
+  expect(i, 'the capture has two such edges near its start').toBeGreaterThan(0);
+  const [e1, e2] = [edges[i]!, edges[i + 1]!];
+
+  // 256 samples in view, the first edge in the middle: a pixel is a fraction of a sample
+  await agent.command('view.set', { capture: capture.id, from: e1 - 128, to: e1 + 128 });
+  await expect(page.getByText('edge-check moved your view.')).toBeVisible();
+  // the window has the new view once its description says so
+  await expect(page.locator('#wave-description')).toContainText(/\.demo: (?!0 s to 1 s)\S+ \S+ to \S+ \S+\. Channels/);
+  const canvas = page.locator('.wave__canvas');
+  const box = (await canvas.boundingBox())!;
+  const y = (await page.locator('.wave__tag').first().boundingBox())!.y + 30;
+  const x = (sample: number) => box.x + (box.width * (sample - (e1 - 128))) / 256;
+  expect(9 * (256 / box.width), 'nine pixels are more than a sample').toBeGreaterThan(1);
+
+  // nine pixels beside each edge: without snapping the cursors would be a sample or two off
+  await page.getByRole('toolbar', { name: 'Waveform' }).getByRole('button', { name: 'Measure a stretch' }).click();
+  await page.mouse.move(x(e1) + 9, y);
+  await page.mouse.click(x(e1) + 9, y);
+  await expect(page.locator('#wave-description')).toContainText(`Cursor A at`);
+  await page.mouse.click(x(e2) - 9, y);
+  const description = page.locator('#wave-description');
+  await expect(description).toContainText(`(sample ${e1.toLocaleString('en-US')}). Cursor B at`);
+  await expect(description).toContainText(new RegExp(`\\(sample ${e2.toLocaleString('en-US')}\\)\\.$`));
+  const insp = page.getByRole('complementary', { name: 'Inspector' });
+  await expect(insp.locator('.facts').first()).toContainText(`(${e2 - e1} samples)`);
+
+  // away from every edge the cursor stays where the click was
+  await page.getByRole('toolbar', { name: 'Waveform' }).getByRole('button', { name: 'Measure a stretch' }).click();
+  const now = (await canvas.boundingBox())!;
+  const quiet = Math.round((e1 + e2) / 2);
+  await page.mouse.click(now.x + (now.width * (quiet - (e1 - 128))) / 256, y);
+  await page.keyboard.press('Escape');
+  const cursorA = async () => Number((/Cursor A at [^(]*\(sample ([\d,]+)\)/.exec(await description.innerText()) ?? [])[1]?.replaceAll(',', ''));
+  await expect.poll(async () => Math.abs((await cursorA()) - quiet)).toBeLessThanOrEqual(2);
   await app.close();
 });
 

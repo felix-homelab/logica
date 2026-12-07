@@ -4,10 +4,10 @@
 // as the person moves them.
 import { useEffect, useState } from 'react';
 import type { Output } from '@logica/api';
-import { Select } from '@logica/ui';
+import { Button, Select } from '@logica/ui';
 import { hz, int, rangeTimes, time } from '../format.ts';
 import { client } from '../bridge.ts';
-import { useEventCount, type CaptureInfo, type ViewState } from '../store.ts';
+import { toggleMeasuring, useEventCount, useStore, type CaptureInfo, type ViewState } from '../store.ts';
 import { analogNeeds, waveformNeeds } from '../relevance.ts';
 import { difference, formatValue, readout } from '../analogplot.ts';
 
@@ -109,7 +109,7 @@ function AtCursorsView({ capture, view }: { capture: CaptureInfo; view: ViewStat
         <h3 id="measure-cursors">At the cursors</h3>
       </div>
       {a === null && b === null ? (
-        <p className="note">Click the waveform to set cursor A, Alt and click for B: each virtual analog channel's value there is shown here.</p>
+        <p className="note">Place cursor A and B with "Measure a stretch": each virtual analog channel's value there is shown here.</p>
       ) : (
         <dl className="facts" aria-live="polite">
           {(values?.channels ?? []).map((ch) => {
@@ -138,6 +138,13 @@ export function Measure({ capture, view }: { capture: CaptureInfo; view: ViewSta
   const [target, setTarget] = useState<Target | null>(first ? `d${first.index}` : capture.analog[0] ? `a${capture.analog[0].id}` : null);
   const [stats, setStats] = useState<{ target: Target; digital?: Stats; analog?: AnalogStats } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  // a stretch placed with the measuring tool is measured on the channel it was placed on
+  const placed = useStore((s) => s.measured);
+  useEffect(() => {
+    if (placed?.capture === capture.id && capture.channels.some((c) => c.index === placed.channel)) setTarget(`d${placed.channel}`);
+    // only a newly placed stretch chooses the channel, not every new list of channels
+  }, [placed]);
+  const measuring = useStore((s) => s.measuring === capture.id);
   const changes = useEventCount((e) => waveformNeeds(e, capture.id) || analogNeeds(e, capture.id));
   const selected = view.selection !== null;
   const from = Math.round(view.selection ? view.selection[0] : view.from);
@@ -182,8 +189,11 @@ export function Measure({ capture, view }: { capture: CaptureInfo; view: ViewSta
         />
         <p className="note">
           {selected ? 'Over the selection' : 'Over what is in view'}: {fromText} to {toText}.{' '}
-          {selected ? 'Escape in the waveform clears the selection.' : 'Shift and drag in the waveform selects a stretch to measure only that.'}
+          {selected ? 'Escape in the waveform clears the selection.' : '"Measure a stretch" places one between two edges, to measure only that.'}
         </p>
+        <Button size="sm" icon="measure" isSelected={measuring} onPress={toggleMeasuring}>
+          Measure a stretch
+        </Button>
       </section>
       {failed && (
         <p className="note bad panel__empty" role="alert">

@@ -2,7 +2,7 @@
 // list, drawn as a row, changed through its tag, and removed.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { fixture, start } from './helpers';
+import { fixture, setCursorA, start } from './helpers';
 
 async function axe(page: Page, what: string): Promise<void> {
   const r = await new AxeBuilder({ page }).setLegacyMode(true).analyze();
@@ -101,7 +101,7 @@ test('a virtual analog channel is added, drawn, changed and removed', async () =
   await expect(facts).toContainText('Peak to peak');
   await expect(facts).toContainText('%');
   const box = (await page.locator('.wave__canvas').boundingBox())!;
-  await page.mouse.click(box.x + box.width * 0.4, box.y + 40);
+  await setCursorA(page, box.x + box.width * 0.4, box.y + 40);
   await expect(insp.locator('.facts__group')).toContainText('SCL duty');
   await expect(insp.locator('.facts__group')).toContainText(/A \d/);
   await axe(page, 'measurements of a virtual analog channel');

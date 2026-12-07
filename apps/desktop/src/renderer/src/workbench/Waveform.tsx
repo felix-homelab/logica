@@ -8,16 +8,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandError, type Output } from '@logica/api';
 import { Button } from '@logica/ui';
 import { bridge, client } from '../bridge.ts';
-import { at, count as countText, tick, tickStep, time } from '../format.ts';
-import { inspect, run, useEventCount, useStore, type CaptureInfo, type ViewState } from '../store.ts';
+import { at, count as countText, hz, tick, tickStep, time } from '../format.ts';
+import { inspect, measuredStretch, run, setMeasuring, useEventCount, useStore, type CaptureInfo, type ViewState } from '../store.ts';
 import { analogNeeds, waveformNeeds } from '../relevance.ts';
 import { ANALOG_MAX, ANALOG_MIN, analogHeight, analogHeightForKey, blocksHeight, fitChannel, layoutBlocks, SIZES, type Block, type Line } from '../blocks.ts';
 import { joinRun, runs } from '../lanes.ts';
 import { formatValue, tickCount, valueLines, valueRange, valueTicks, valueTickStep, valueY } from '../analogplot.ts';
 import { Minimap } from './Minimap.tsx';
 import { moved, type Place } from '../markermove.ts';
-import { clampRange, pan, readRange, sampleToX, snap, wheelAction, xToSample, zoomAt } from '../viewmath.ts';
+import { clampRange, pan, readRange, sampleToX, wheelAction, xToSample, zoomAt, type Range } from '../viewmath.ts';
 import { newest, type Newest } from '../newest.ts';
+import { place, SNAP_EDGES, snapTo, type Fetched, type Snap } from '../measuretool.ts';
 
 type Wave = Output<'waveform.get'>;
 type Values = Output<'analog.values'>;
@@ -170,6 +171,19 @@ export function Waveform({
   const rowDrag = useRef<{ id: string; y: number; from: number } | null>(null);
   /** The row shown taller or shorter than the session has it: while dragged, and until the change arrives. */
   const [resizing, setResizing] = useState<{ id: string; height: number } | null>(null);
+  // the measuring tool (measuretool.ts): while it is on, a guide follows the pointer and reaches
+  // for the edges of the channel under it, and two clicks place the ends of a stretch
+  const measuring = useStore((s) => s.measuring === capture.id);
+  const overlay = useRef<HTMLCanvasElement>(null);
+  /** Where the pointer is over the rows, in the canvas's pixels; null while it is elsewhere. */
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  /** The first end of the stretch being measured, and the channel it was placed on. */
+  const [start, setStart] = useState<{ sample: number; channel: number | null } | null>(null);
+  /** Edges read from the engine around the pointer, where the waveform is drawn from buckets. */
+  const fetched = useRef<Fetched | null>(null);
+  /** The read under way, and the last stretch asked for, so one that came back short is not asked again. */
+  const reading = useRef(false);
+  const askedEdges = useRef<string | null>(null);
   const count = capture.sampleCount;
   const rate = capture.sampleRateHz;
   const width = Math.max(1, size.width);
@@ -693,9 +707,149 @@ export function Waveform({
     return () => c.removeEventListener('wheel', f);
   }, []);
 
-  const edgesNear = (y: number): number[] => {
-    const line = blocks.flatMap((b) => b.lines).find((l) => l.kind === 'channel' && y >= l.y && y < l.y + l.h);
-    return data?.traces.find((t) => t.channel === line?.channel)?.edges ?? [];
+  // ---- the measuring tool ----
+
+  // the tool went off (Escape, the toolbar, both ends placed): a stretch half placed is forgotten
+  useEffect(() => {
+    if (!measuring) setStart(null);
+  }, [measuring]);
+  // the capture's data changed (a live capture grew): edges read before may be incomplete now
+  useEffect(() => {
+    fetched.current = null;
+    askedEdges.current = null;
+  }, [capture.id, changes]);
+  // Escape ends the tool wherever the focus is (the toolbar button that started it has it)
+  useEffect(() => {
+    if (!measuring) return;
+    const f = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) setMeasuring(false);
+    };
+    window.addEventListener('keydown', f);
+    return () => window.removeEventListener('keydown', f);
+  }, [measuring]);
+
+  /** Where a pointer at these pixels of the rows is taken to be: the row, and the sample it snaps to. */
+  const aim = (px: number, py: number): { line: Line | undefined; channel: number | null; raw: number; snap: Snap } => {
+    const line = blocks.flatMap((b) => b.lines).find((l) => py >= l.y && py < l.y + l.h);
+    const channel = line?.kind === 'channel' && line.channel !== undefined && line.channel !== null ? line.channel : null;
+    const raw = xToSample(px, view, width);
+    const t = channel === null ? undefined : data?.traces.find((x) => x.channel === channel);
+    // a row without edges of its own (decoded data, a virtual analog channel) is pointed at as it is
+    const drawn = t && data ? { from: data.from, to: data.to, bucket: data.bucket, edges: t.edges, counts: t.counts } : null;
+    return { line, channel, raw, snap: snapTo(raw, channel ?? -1, drawn, fetched.current, view, width, count) };
+  };
+  /** Reads a channel's edges in a stretch from the engine, to snap to. */
+  const readEdges = (channel: number, r: Range): Promise<void> =>
+    client
+      .run('measure.edges', { capture: capture.id, channels: [channel], from: r.from, to: r.to, limit: SNAP_EDGES })
+      .then((o) => {
+        // a page that ended early is complete only as far as it came
+        fetched.current = { channel, from: r.from, to: o.nextCursor ?? r.to, edges: o.edges.map((e) => e.sample) };
+      })
+      .catch((e: unknown) => bridge().log('warn', `measure.edges failed: ${e instanceof CommandError ? e.message : String(e)}`));
+
+  const drawOverlay = () => {
+    const c = overlay.current;
+    if (!c) return;
+    const g = prepare(c, width, height);
+    if (!g) return;
+    g.clearRect(0, 0, width, height);
+    const p = pointer.current;
+    if (!measuring || empty || !p) return;
+    const k = (colours.current ??= palette());
+    const a = aim(p.x, p.y);
+    let end = Math.min(count, Math.max(0, Math.round(a.raw)));
+    let snapped = false;
+    if ('needs' in a.snap) {
+      // drawn where the pointer is until the edges are here, then drawn again
+      const key = `${a.channel}:${a.snap.needs.from}:${a.snap.needs.to}`;
+      if (!reading.current && askedEdges.current !== key && a.channel !== null) {
+        reading.current = true;
+        askedEdges.current = key;
+        void readEdges(a.channel, a.snap.needs).finally(() => {
+          reading.current = false;
+          redrawOverlay();
+        });
+      }
+    } else {
+      end = a.snap.sample;
+      snapped = a.snap.snapped;
+    }
+    const ex = Math.round(sampleToX(end, view, width)) + 0.5;
+    g.strokeStyle = k.accent;
+    g.fillStyle = k.accent;
+    g.lineWidth = 1;
+    if (start) {
+      // the stretch so far, as the selection it becomes
+      const sx = Math.round(sampleToX(start.sample, view, width)) + 0.5;
+      g.fillStyle = k.accentSoft;
+      g.fillRect(Math.min(sx, ex), 0, Math.abs(ex - sx), height);
+      g.fillStyle = k.accent;
+      g.beginPath();
+      g.moveTo(sx, p.y + 0.5);
+      g.lineTo(ex, p.y + 0.5);
+      g.stroke();
+    }
+    // the guide: a solid line on an edge, a dashed one anywhere else, so snapping is not colour alone
+    g.setLineDash(snapped ? [] : [4, 3]);
+    g.beginPath();
+    g.moveTo(ex, 0);
+    g.lineTo(ex, height);
+    g.stroke();
+    g.setLineDash([]);
+    if (snapped && a.line) {
+      g.beginPath();
+      g.arc(ex, a.line.y + a.line.h / 2, 4, 0, Math.PI * 2);
+      g.fill();
+    }
+    // what is read off: the time here, or the length of the stretch so far and what it is as a frequency
+    const apart = start ? Math.abs(end - start.sample) / rate : 0;
+    const text = start ? `${time(apart)}${apart > 0 ? ` · ${hz(1 / apart)}` : ''}` : `${tick(end / rate, (view.to - view.from) / rate / 1000)}${end === 0 ? ' s' : ''}`;
+    g.font = `500 11px ${k.mono}`;
+    g.textBaseline = 'middle';
+    const w = g.measureText(text).width + 12;
+    const bx = ex + 8 + w > width ? ex - 8 - w : ex + 8;
+    const by = Math.max(2, Math.min(height - 22, p.y - 26));
+    g.fillStyle = k.bg0;
+    g.beginPath();
+    g.roundRect(Math.round(bx) + 0.5, Math.round(by) + 0.5, w, 20, 3);
+    g.fill();
+    g.stroke();
+    g.fillStyle = k.text;
+    g.fillText(text, Math.round(bx) + 6.5, Math.round(by) + 11);
+  };
+  // the overlay is drawn at most once a frame, always by the newest render's function
+  const overlayDraw = useRef(drawOverlay);
+  overlayDraw.current = drawOverlay;
+  const overlayFrame = useRef(0);
+  const redrawOverlay = () => {
+    if (overlayFrame.current) return;
+    overlayFrame.current = requestAnimationFrame(() => {
+      overlayFrame.current = 0;
+      overlayDraw.current();
+    });
+  };
+  // whatever changed (the view, the data, the theme, the tool), the guide is drawn for it
+  useEffect(() => {
+    if (measuring) redrawOverlay();
+  });
+  useEffect(() => () => cancelAnimationFrame(overlayFrame.current), []);
+
+  /** A click of the tool: the first end of the stretch, then the second, which measures it. */
+  const placeEnd = async (px: number, py: number) => {
+    let a = aim(px, py);
+    if ('needs' in a.snap && a.channel !== null) {
+      await readEdges(a.channel, a.snap.needs);
+      a = aim(px, py);
+    }
+    const sample = 'needs' in a.snap ? Math.min(count, Math.max(0, Math.round(a.raw))) : a.snap.sample;
+    set(place(start?.sample ?? null, sample));
+    if (!start) {
+      setStart({ sample, channel: a.channel });
+      return;
+    }
+    setStart(null);
+    measuredStretch(capture.id, start.channel ?? a.channel);
   };
 
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
@@ -704,6 +858,10 @@ export function Waveform({
     drag.current = { x: e.clientX, start: asked, moved: false, select: e.shiftKey };
   };
   const onPointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (measuring) {
+      pointer.current = { x: local(e), y: e.clientY - canvas.current!.getBoundingClientRect().top };
+      redrawOverlay();
+    }
     const d = drag.current;
     if (!d) return;
     if (Math.abs(e.clientX - d.x) > 3) d.moved = true;
@@ -719,16 +877,25 @@ export function Waveform({
   const onPointerUp = (e: PointerEvent<HTMLCanvasElement>) => {
     const d = drag.current;
     drag.current = null;
-    if (!d || d.moved || empty) return;
+    // a click places something only while the measuring tool is on; without it the pointer pans
+    if (!d || d.moved || empty || !measuring) return;
     const raw = xToSample(local(e), view, width);
     if (raw < 0 || raw > count) return;
-    const sample = snap(raw, edgesNear(e.clientY - canvas.current!.getBoundingClientRect().top), view, width);
-    // a click sets cursor A, Alt and a click cursor B
-    set(e.altKey ? { cursorB: sample } : { cursorA: sample });
+    void placeEnd(local(e), e.clientY - canvas.current!.getBoundingClientRect().top);
+  };
+  const onPointerLeave = () => {
+    pointer.current = null;
+    if (measuring) redrawOverlay();
   };
 
   // moving the view starts from the view asked for; a live view draws a slightly older range
   const onKeyDown = (e: KeyboardEvent<HTMLCanvasElement>) => {
+    // Escape first ends the measuring tool; what it placed stays until Escape is pressed again
+    if (e.key === 'Escape' && measuring) {
+      e.preventDefault();
+      setMeasuring(false);
+      return;
+    }
     const keys: Record<string, () => ViewState> = {
       ArrowLeft: () => ({ ...asked, ...pan(asked, e.shiftKey ? -0.5 : -0.1, count) }),
       ArrowRight: () => ({ ...asked, ...pan(asked, e.shiftKey ? 0.5 : 0.1, count) }),
@@ -868,13 +1035,16 @@ export function Waveform({
             style={{ width, height }}
             tabIndex={0}
             role="img"
-            aria-label={`Waveform of ${capture.title}. Arrow keys pan, plus and minus zoom, Home and End go to the ends. A click sets cursor A, Alt and a click cursor B.`}
+            aria-label={`Waveform of ${capture.title}. Arrow keys pan, plus and minus zoom, Home and End go to the ends. The left bracket key sets cursor A in the middle of the view, the right bracket key cursor B. With "Measure a stretch" on, two clicks place them on the signal's edges.`}
             aria-describedby="wave-description"
+            data-measuring={measuring || undefined}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
+            onPointerLeave={onPointerLeave}
             onKeyDown={onKeyDown}
           />
+          {measuring && <canvas ref={overlay} className="wave__overlay" style={{ width, height }} aria-hidden="true" />}
           {blocks.map((b) => {
             if (b.kind !== 'group') return null;
             const d = decoderOf(b.decoder);

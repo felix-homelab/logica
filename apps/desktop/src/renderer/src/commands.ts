@@ -43,6 +43,7 @@ export const COMMANDS: Command[] = [
   { id: 'zoom.all', title: 'Show the whole capture', group: 'View', keys: [{ key: '0', shift: 'any' }], needsCapture: true, keywords: ['fit'] },
   { id: 'view.search', title: 'Search the capture', hint: 'Decoded content, edges, pulses', group: 'Capture', keys: [{ key: 'f' }], needsCapture: true, keywords: ['find'] },
   { id: 'view.measure', title: 'Measurements', hint: 'Frequency, duty cycle, edges of a channel', group: 'Capture', keys: [{ key: 'm' }], needsCapture: true },
+  { id: 'measure.tool', title: 'Measure a stretch', hint: 'Two clicks in the waveform, each snapping to the edges of the channel under the pointer', group: 'Capture', keys: [{ key: 'm', shift: true }], needsCapture: true, keywords: ['cursor', 'time', 'between', 'snap', 'width'] },
   { id: 'protocols.find', title: 'Find protocols', hint: 'Looks at every channel and lists what it found, for you to add', group: 'Capture', needsCapture: true, keywords: ['detect', 'auto'] },
   { id: 'view.protocols', title: 'Decoders', hint: 'The decoders, and finding protocols on all or on chosen channels', group: 'Capture', needsCapture: true, keywords: ['detect', 'identify', 'bus'] },
   { id: 'decoder.add', title: 'Add a decoder', group: 'Capture', needsCapture: true, keywords: ['protocol'] },
@@ -60,10 +61,10 @@ export const WAVEFORM_KEYS: [string, string][] = [
   ['Pan half a view', 'Shift ← →'],
   ['Zoom in, zoom out', '+ −, or Ctrl and the wheel'],
   ['Start, end of the capture', 'Home, End'],
-  ['Cursor A', 'Click, or ['],
-  ['Cursor B', 'Alt and click, or ]'],
+  ['Cursor A, cursor B', 'Measure a stretch, then a click each'],
+  ['Cursor A, cursor B in the middle of the view', '[ ]'],
   ['Select a stretch', 'Shift and drag'],
-  ['Clear cursors and selection', 'Esc'],
+  ['Stop measuring, then clear cursors and selection', 'Esc'],
 ];
 
 export interface Pressed {

@@ -414,7 +414,7 @@ function MarkerView({ capture, marker: m, view }: { capture: CaptureInfo; marker
       </Button>
       <p className="note">
         {a === null && !selection
-          ? 'Click the waveform to set cursor A, or hold Shift and drag to select a stretch; then the marker can go there.'
+          ? 'Set cursor A with "Measure a stretch" or the [ key, or hold Shift and drag to select a stretch; then the marker can go there.'
           : range
             ? 'It marks a stretch now. "To cursor A" makes it a single place again.'
             : 'Over a selection it marks the whole stretch.'}

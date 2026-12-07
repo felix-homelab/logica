@@ -97,6 +97,11 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 
 ### Changed
 
+- Window: cursors are placed with "Measure a stretch" (Ctrl+Shift+M, or its button in the
+  toolbar) instead of a plain click. While it is on, a guide follows the pointer and snaps to
+  the edges of the channel under it, at any zoom; the first click places cursor A, the second
+  cursor B, and the stretch between them is selected and measured on that channel. A click
+  without it places nothing, and Alt and a click no longer sets cursor B.
 - Docs: the README's analyser flowchart no longer includes the Saleae node, whose parentheses
   broke Mermaid rendering; Saleae remains in the feature and supported-hardware tables. (#6)
 - Devices: the Saleae Logic Pro 16 documentation now says "in progress": the D0 path is written,

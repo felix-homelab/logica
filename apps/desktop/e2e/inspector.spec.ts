@@ -2,7 +2,7 @@
 // a channel's name, colour and hiding, and a marker set, named and removed.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { findAndAdd, fixture, start } from './helpers';
+import { findAndAdd, fixture, setCursorA, start } from './helpers';
 
 async function axe(page: Page, what: string): Promise<void> {
   const r = await new AxeBuilder({ page }).setLegacyMode(true).analyze();
@@ -123,7 +123,7 @@ test('a marker is set at cursor A, named and removed', async () => {
   const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
   const canvas = page.locator('.wave__canvas');
   const box = (await canvas.boundingBox())!;
-  await page.mouse.click(box.x + box.width * 0.25, box.y + 150);
+  await setCursorA(page, box.x + box.width * 0.25, box.y + 150);
   await expect(page.locator('.readout')).toContainText('A 250');
 
   await page.getByRole('button', { name: 'Markers' }).click();
@@ -150,7 +150,7 @@ test('a marker is set at cursor A, named and removed', async () => {
   // the inspector took room from the waveform: its canvas is narrower than at the start
   const now = (await canvas.boundingBox())!;
   await expect(move).toBeDisabled();
-  await page.mouse.click(now.x + now.width * 0.5, now.y + 150);
+  await setCursorA(page, now.x + now.width * 0.5, now.y + 150);
   await move.click();
   await expect(insp.getByText('At 500')).toBeVisible();
   await expect(insp.getByRole('button', { name: 'Over the selection' })).toBeDisabled();
@@ -164,7 +164,7 @@ test('a marker is set at cursor A, named and removed', async () => {
   await expect(insp.getByText(/At 200 ms .*, to 300 ms/)).toBeVisible();
   await expect(insp.getByText('It marks a stretch now.')).toBeVisible();
   // back to a single place, at the quarter the rest of the test expects
-  await page.mouse.click(now.x + now.width * 0.25, now.y + 150);
+  await setCursorA(page, now.x + now.width * 0.25, now.y + 150);
   await move.click();
   await expect(insp.getByText(/^At 250 ms \(sample [\d,]+\)\. Set by you\.$/)).toBeVisible();
 
