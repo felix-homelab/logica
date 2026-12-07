@@ -432,6 +432,7 @@ function buildMenu(): void {
         action('Search commands…', 'palette', 'CmdOrCtrl+K'),
         action('Search', 'view.search', 'CmdOrCtrl+F'),
         action('Measurements', 'view.measure', 'CmdOrCtrl+M'),
+        action('Measure a stretch', 'measure.tool', 'CmdOrCtrl+Shift+M'),
         { type: 'separator' },
         action('Zoom in', 'zoom.in', 'CmdOrCtrl+='),
         action('Zoom out', 'zoom.out', 'CmdOrCtrl+-'),

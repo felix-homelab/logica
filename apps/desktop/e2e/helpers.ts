@@ -117,6 +117,25 @@ export class Agent {
     if (res.isError) throw new Error(text);
     return text;
   }
+
+  /** Runs a command of the command API through `run_command` and returns its output. */
+  async command<T>(command: string, input: Record<string, unknown>): Promise<T> {
+    const r = await this.request('tools/call', { name: 'run_command', arguments: { command, input } });
+    const res = r.result as { content: { text?: string }[]; structuredContent?: unknown; isError?: boolean } | undefined;
+    if (!res || res.isError || res.structuredContent === undefined) throw new Error(r.error?.message ?? res?.content.map((c) => c.text ?? '').join('\n') ?? 'no result');
+    return res.structuredContent as T;
+  }
+}
+
+/**
+ * Sets cursor A at a place of the window: "Measure a stretch" on, one click, and Escape, which
+ * stops measuring and keeps what was placed.
+ */
+export async function setCursorA(page: Page, x: number, y: number): Promise<void> {
+  const tool = page.getByRole('toolbar', { name: 'Waveform' }).getByRole('button', { name: 'Measure a stretch' });
+  if ((await tool.getAttribute('aria-pressed')) !== 'true') await tool.click();
+  await page.mouse.click(x, y);
+  await page.locator('.wave__canvas').press('Escape');
 }
 
 /**

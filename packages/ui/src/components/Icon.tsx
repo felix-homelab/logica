@@ -6,6 +6,7 @@ const PATHS = {
   decoders: 'M3 5h14M3 10h9M3 15h12',
   search: 'M9 3a6 6 0 1 0 0 12a6 6 0 0 0 0-12zM14 14l4 4',
   analysis: 'M3 17V9M8 17V4M13 17v-6M18 17V7',
+  measure: 'M3 3v14M17 3v14M6 10h8M8 8l-2 2l2 2M12 8l2 2l-2 2',
   activity: 'M2 10h4l2-6l4 12l2-6h4',
   settings:
     'M10 7a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM10 2v2M10 16v2M2 10h2M16 10h2M4.5 4.5l1.4 1.4M14.1 14.1l1.4 1.4M4.5 15.5l1.4-1.4M14.1 5.9l1.4-1.4',

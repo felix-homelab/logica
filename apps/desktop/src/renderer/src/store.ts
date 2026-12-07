@@ -76,6 +76,10 @@ interface State {
   inspected: { capture: string; what: Inspected } | null;
   /** The Start screen is in front, with the open captures still in their tabs. */
   home: boolean;
+  /** The capture whose waveform has the measuring tool on (measuretool.ts). */
+  measuring: string | null;
+  /** The digital channel the tool last measured a stretch on, for the Measurements panel. */
+  measured: { capture: string; channel: number } | null;
 }
 
 /** Where the panel sizes are kept between runs. */
@@ -106,6 +110,8 @@ export const useStore = create<State>(() => ({
   inspected: null,
   found: null,
   home: false,
+  measuring: null,
+  measured: null,
 }));
 
 const set = useStore.setState;
@@ -159,6 +165,27 @@ export function inspect(what: Inspected | null): void {
   const s = get().session;
   const capture = s?.active ?? s?.captures[0]?.id;
   set({ inspected: what && capture ? { capture, what } : null });
+}
+
+/** Switches the measuring tool on for the capture in front, or off. */
+export function setMeasuring(on: boolean): void {
+  const s = get().session;
+  const capture = get().home ? undefined : (s?.active ?? s?.captures[0]?.id);
+  set({ measuring: on && capture ? capture : null });
+}
+
+/** Switches the measuring tool on, or off when it is on for the capture in front. */
+export function toggleMeasuring(): void {
+  const s = get().session;
+  setMeasuring(get().measuring === null || get().measuring !== (s?.active ?? s?.captures[0]?.id));
+}
+
+/**
+ * The tool placed both ends of a stretch: it goes off, and the Measurements panel opens on the
+ * channel it was placed on (the one it shows already, when that was no digital channel).
+ */
+export function measuredStretch(capture: string, channel: number | null): void {
+  set((s) => ({ measuring: null, measured: channel === null ? s.measured : { capture, channel }, inspected: { capture, what: { kind: 'measure' } } }));
 }
 
 // ---- commands ----

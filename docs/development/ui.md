@@ -90,8 +90,21 @@ command exists for agents and the command line too (ADR 0001).
   unsaved work is lost.
 - The waveform as described above: level-of-detail drawing, zoom and pan by Ctrl and the wheel,
   drag and keys,
-  cursors A and B that snap to edges with the time between them, a selection, markers and the
+  cursors A and B with the time between them, a selection, markers and the
   trigger, virtual analog channels as rows.
+- "Measure a stretch" (Ctrl+Shift+M, a toggle in the toolbar and in the Measurements panel)
+  is how cursors are placed with the pointer; a click without it places nothing, so panning
+  never moves a cursor. While it is on, a guide follows the pointer with the time there and
+  reaches 12 pixels to either side for the nearest edge of the channel it is over: a solid
+  line and a dot on the edge when it snapped, a dashed line where it did not. The first click
+  places cursor A, the guide then shows the length of the stretch and what it is as a
+  frequency, and the second click places cursor B, selects the stretch, switches the tool off
+  and opens Measurements on that channel. Escape stops the tool and keeps what was placed.
+  Zoomed out, where the waveform is drawn from buckets, the edges near the pointer are read
+  from the engine (`measure.edges`); where more than 2,000 lie within reach no single edge can
+  be pointed at, and the pointer stays where it is. Decoded data and virtual analog rows have
+  no edges to snap to. The `[` and `]` keys place the cursors in the middle of the view
+  without a pointer. `measuretool.ts` holds the arithmetic and is tested on its own.
 - "Decoders" in the toolbar is the one way to decoders: detection lists every protocol it finds
   with its channels and how sure it is, and says why when it finds none. A find becomes a
   decoder when the person adds it.
@@ -128,7 +141,8 @@ command exists for agents and the command line too (ADR 0001).
   most 500 are listed, and it says when there are more.
 - Measurements (Ctrl+M), in the inspector: a channel's frequency, period, duty cycle, edges,
   narrowest pulse and glitches over the selection, or over the view when nothing is selected,
-  following both as they move; for a virtual analog channel its mean, RMS, extremes and peak
+  following both as they move, and on the channel a stretch was placed on with "Measure a
+  stretch"; for a virtual analog channel its mean, RMS, extremes and peak
   to peak, and every such channel's value at the cursors with the difference between them.
 - Virtual analog channels, in the inspector: "Channels" lists them with their range, adds one
   and exports the values as CSV; a row's tag opens its channel. One form adds or changes a
@@ -212,7 +226,11 @@ the pan and zoom budget at 32 channels, the trace layer moves to WebGL2, recorde
 
 How the window gets its data within these budgets: the engine answers `waveform.get` with edges
 when zoomed in and level-of-detail buckets when zoomed out, so the window never holds capture
-data, only what it draws. The person's own panning is sent to the engine throttled and not
+data, only what it draws. While the view moves, one read is always under way and the next is
+for where the view is by then (`newest.ts`), so the picture follows a wheel or a drag instead of
+waiting for it to rest; each read covers the view and as much again to either side
+(`readRange`), so what comes into view while panning or zooming out is drawn before its own
+answer arrives. A live view that follows the newest data reads only itself. The person's own panning is sent to the engine throttled and not
 recorded in the history; the window adopts the engine's view only when someone else changed it.
 
 ## Accessibility

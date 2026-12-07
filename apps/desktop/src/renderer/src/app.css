@@ -191,7 +191,11 @@ button { font: inherit; color: inherit; }
 .minimap:active { cursor: grabbing; }
 .minimap:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 .minimap canvas { display: block; }
-.wave__canvas { display: block; position: absolute; top: 0; left: 0; outline: none; cursor: crosshair; }
+.wave__canvas { display: block; position: absolute; top: 0; left: 0; outline: none; cursor: default; }
+/* the measuring tool is on: a click places an end of the stretch */
+.wave__canvas[data-measuring] { cursor: crosshair; }
+/* the tool's guide, drawn over the rows; the pointer goes through it to the canvas */
+.wave__overlay { display: block; position: absolute; top: 0; left: 0; pointer-events: none; }
 .wave__canvas:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
 .wave__group { position: absolute; left: 4px; right: 0; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 10px; pointer-events: none;
   background: color-mix(in srgb, var(--c) 12%, var(--bg-1)); border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); font-size: var(--size-0); white-space: nowrap; overflow: hidden; }
