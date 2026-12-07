@@ -107,4 +107,11 @@ code base (`logica-rust`) in a new structure, with a fresh history.
 - The desktop window is not part of this repository yet: it is being redesigned. Until it is
   back, Logica is used through the command line and MCP.
 
+### Fixed
+
+- Devices: the FNIRSI DLA driver waits after opening, after a stop and after a change of an output
+  before it configures a capture; without that wait the analyser ignored the setup, so the first
+  capture could run with the previous threshold, rate or channel set. A stopped Stream is drained
+  too, so the next capture no longer starts with its tail, and reopening the analyser right after
+  closing it retries the interface claim. (#8)
 [Unreleased]: https://github.com/felix-homelab/logica/commits/main

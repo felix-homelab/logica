@@ -214,8 +214,11 @@ test('the panels are resized by dragging an edge or with the keys, within their 
 
   // the pointer: dragging the edge to the left makes the inspector wider, and the waveform narrower
   const canvas = page.locator('.wave__canvas');
-  // the canvas takes its width from a ResizeObserver; wait for it to catch up with the keys above
-  await expect.poll(() => width(canvas)).toBe(1096);
+  // the canvas takes its width from a ResizeObserver on its rows; wait for it to catch up with the
+  // keys above. The rows are the measure, not a number: a window's frame takes a different share
+  // of its size on each system
+  const rows = page.locator('.wave__rows');
+  await expect.poll(async () => (await width(canvas)) - (await rows.evaluate((el) => Math.floor(el.clientWidth)))).toBe(0);
   const before = await width(canvas);
   const box = (await edge.boundingBox())!;
   await page.mouse.move(box.x + 3, box.y + 200);
