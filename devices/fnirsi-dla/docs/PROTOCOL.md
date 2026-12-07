@@ -237,7 +237,9 @@ needs captures much longer than that; with shorter ones it reads the setting bef
 ## Unknown
 
 1. The trigger's continuous flag: sent at body 13 + level, but it has no visible effect (above).
-2. The `0x87` MCU packets (start-up size 1, Buffer stop size 0) and the start-up `0x17 14`.
+2. The start-up `0x17 14` frame. (The `0x87` MCU packet is now explained: it is a status-light /
+   "ready" command with a one-byte argument, from the firmware study in
+   [FIRMWARE.md](FIRMWARE.md) / [mcu-firmware.md](mcu-firmware.md). The driver does not send it.)
 3. Setup bytes 0, 3 and 4 (constant in every capture).
 4. The Loop and Roll methods (byte 2 values other than 0 and 2).
 5. Stream over USB 2 and its rates.
