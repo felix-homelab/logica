@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **I²C EEPROM**, a stacked decoder on an I²C decoder: what is written to and read from a
+  24-series EEPROM with the memory address of every byte, the address carried over from earlier
+  transfers, for chips with one or two address bytes. An EEPROM that does not answer while it
+  stores a write is shown as busy, with how long that took; with the page size given, a write
+  that wraps at the end of a page is marked. Through MCP and the command API: `decoder.add`
+  with `protocol: "i2c-eeprom"` and `input`, the I²C decoder's id. (#20)
 - Decoders on decoders: a stacked decoder reads a decoder you already have instead of channels,
   follows it when its settings change and while a capture runs, and is saved with the capture.
   The first one is **SPI flash**, on an SPI decoder: every command of a serial NOR flash by name,

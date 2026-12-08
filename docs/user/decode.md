@@ -40,6 +40,7 @@ instead of channels, and says what its bytes mean:
 
 | Decoder | On | Shows |
 |---|---|---|
+| I²C EEPROM | an I²C decoder | what is written to and read from a 24-series EEPROM (24C02 to 24C512 and larger), with the memory address of every byte, also when the address was set in an earlier transfer |
 | SPI flash | an SPI decoder | each command of a serial NOR flash (25-series) by name, its address, the data read or programmed with the memory address of every byte, the status bits, and who made the chip and how large it is |
 
 Add the bus decoder first and check that it reads well, then add the stacked decoder on it. It
@@ -47,7 +48,10 @@ follows the bus decoder: change the SPI mode and the flash commands are decoded 
 drawn with the bus decoder, a command under MOSI and the data read under MISO.
 
 What it cannot read it says, with the reason: a program or erase the flash ignores because no
-write enable came before, a command cut short, data sent on four lines at once. A bus decoder
+write enable came before, a command cut short, data sent on four lines at once. An EEPROM that
+does not answer right after a write is storing it: that is shown as "busy", with how long it
+took, and is not a problem. Give the EEPROM decoder the page size from the datasheet and it
+marks every write that runs past the end of a page and overwrites the page's start. A bus decoder
 that another decoder reads is removed after that one.
 
 ## Problems, explained

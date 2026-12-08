@@ -14,6 +14,7 @@ pub mod custom;
 pub mod examples;
 pub mod format;
 pub mod i2c;
+pub mod i2c_eeprom;
 pub mod i2s;
 pub mod jtag;
 pub mod num;
@@ -55,6 +56,7 @@ pub fn built_in() -> Vec<Arc<dyn Protocol>> {
     code.push(dmx);
     // stacked decoders (ADR 0015) come after the protocols they read
     code.push(Arc::new(spi_flash::SpiFlashProtocol::default()));
+    code.push(Arc::new(i2c_eeprom::I2cEepromProtocol::default()));
     code
 }
 

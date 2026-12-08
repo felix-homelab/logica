@@ -346,7 +346,7 @@ Rules, each pinned by tests:
 ### Stacked decoders (ADR 0015)
 
 A stacked decoder reads another decoder of the capture instead of channels: SPI flash commands
-on an SPI decoder, the memory of an I2C EEPROM on an I2C decoder.
+on an SPI decoder, the memory of an I2C EEPROM on an I2C decoder (both built in).
 
 - It is a protocol in the registry with settings and knowledge texts, no roles, and the ids of
   the protocols it can sit on (`stacks_on`). A decoder's configuration names the decoder it reads
@@ -372,6 +372,7 @@ on an SPI decoder, the memory of an I2C EEPROM on an I2C decoder.
 
 | Stacked decoder | Reads | Gives |
 |---|---|---|
+| I2C EEPROM (`i2c-eeprom`) | an I2C decoder | writes and reads of a 24-series EEPROM with the memory address of every byte; the address pointer carried from one transaction to the next, per chip; one or two address bytes and the address bits small chips keep in the device address, chosen by memory size; an EEPROM that does not answer while it stores a write is "busy", not a problem, and how long it was busy is noted; with a page size given, a write that wraps at the end of a page is a problem |
 | SPI flash (`spi-flash`) | an SPI decoder with MOSI, 8-bit words | the command of each chip-select frame, its address, dummy bytes, the data read or programmed with its memory addresses, status bits, the JEDEC ID with maker and size; a program, erase or status write without write enable is a problem; follows 4-byte address mode |
 
 ### Detection
