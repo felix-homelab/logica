@@ -101,13 +101,28 @@ test('the Start tab returns to the start screen while the captures stay open', a
 
 test('a settings switch is named by its label, not by its explanation', async () => {
   const { app, page } = await start();
-  const opened = app.waitForEvent('window');
+  // the settings are a dialog in the window, not a window of their own
   await page.locator('.rail').getByRole('button', { name: 'Settings' }).click();
-  const win = await opened;
-  await win.waitForSelector('.settings');
+  const win = page.getByRole('dialog', { name: 'Settings' });
+  await expect(win).toBeVisible();
+  expect(app.windows()).toHaveLength(1);
   await expect(win.getByRole('switch', { name: 'Show the minimap', exact: true })).toHaveCount(1);
   await expect(win.getByRole('switch', { name: /The whole capture/ })).toHaveCount(0);
-  await win.close();
+  // a change is saved at once and shows behind the dialog
+  await win.getByRole('radio', { name: 'Light' }).click({ force: true });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  for (const theme of ['dark', 'light'] as const) {
+    await setTheme(page, theme);
+    await axe(page, `the settings (${theme})`);
+    await shot(page, `settings-${theme}`);
+  }
+  await win.getByRole('button', { name: 'Close' }).click();
+  await expect(win).toHaveCount(0);
+  // and the key opens them
+  await page.keyboard.press('Control+,');
+  await expect(win).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(win).toHaveCount(0);
   await app.close();
 });
 

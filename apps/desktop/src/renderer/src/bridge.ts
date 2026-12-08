@@ -35,7 +35,6 @@ export interface LogicaBridge {
   opened(file: string): void;
   getSettings(): Promise<Settings>;
   setSettings(s: Settings): Promise<Settings>;
-  openSettings(): void;
   onSettings(l: (s: Settings) => void): () => void;
   onMcp(l: (m: McpStatus) => void): () => void;
   onOpenFiles(l: (files: string[]) => void): () => void;

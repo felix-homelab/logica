@@ -100,7 +100,7 @@ export function CommandPalette({
 export function KeyboardMap({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   const groups = [...new Set(COMMANDS.map((c) => c.group))];
   return (
-    <Sheet isOpen={isOpen} title="Keyboard shortcuts" onClose={onClose}>
+    <Sheet isOpen={isOpen} title="Keyboard shortcuts" width="wider" onClose={onClose}>
       <div className="keys">
         {groups.map((g) => {
           const withKeys = COMMANDS.filter((c) => c.group === g && c.keys);

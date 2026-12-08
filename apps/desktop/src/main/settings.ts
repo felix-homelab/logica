@@ -1,4 +1,4 @@
-// The app's settings (docs/development/ui.md: settings window): a JSON file in the data folder, read once and
+// The app's settings (docs/development/ui.md: the settings): a JSON file in the data folder, read once and
 // written on every change. Unknown or broken values fall back to the defaults.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';

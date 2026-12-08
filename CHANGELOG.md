@@ -12,8 +12,15 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - Window: the middle mouse button closes a capture's tab, and a tab's tooltip shows the file's
   path. The start screen becomes one column in a narrow window.
 
+### Changed
+
+- Window: the settings open as a dialog in the window instead of a window of their own.
+
 ### Fixed
 
+- Window: the keyboard map (F1) shows all its keys at once, in three columns; it had to be
+  scrolled, sideways too. A dialog, the command palette and an open list no longer get a
+  rectangular focus outline inside their rounded corners.
 - Window: the `[` and `]` keys set the cursors on keyboards where they are typed with AltGr
   (German, French and others); they did nothing there.
 - Window: while a dialog is open (the keyboard map, the question before an output is switched

@@ -102,6 +102,10 @@ test('F1 lists the keys, and each listed key is one the window acts on', async (
   await expect(map.getByText('Save as')).toBeVisible();
   await expect(map.getByText(mod + ' Shift S')).toBeVisible();
   await expect(map.getByText('Cursor A, cursor B', { exact: true })).toBeVisible();
+  // the whole map is read at once: nothing in it scrolls, in either direction
+  const body = map.locator('.lg-dialog__body');
+  expect(await body.evaluate((el) => [el.scrollHeight - el.clientHeight, el.scrollWidth - el.clientWidth])).toEqual([0, 0]);
+  await expect(map.getByText('Select a stretch')).toBeInViewport();
   for (const theme of ['dark', 'light'] as const) {
     await setTheme(page, theme);
     await axe(page, `the keyboard map (${theme})`);

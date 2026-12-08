@@ -19,12 +19,17 @@ button { font: inherit; color: inherit; }
 .top__search { display: flex; align-items: center; gap: var(--space-2); flex: none; height: 26px; padding: 0 var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-2); background: var(--bg-0); color: var(--text-2); font: var(--size-1) var(--font-ui); cursor: pointer; }
 .top__search:hover { color: var(--text); }
 .top__search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-5); margin-bottom: var(--space-3); }
+/* the keyboard map: its groups flow into as many columns as the dialog has room for, so the whole
+   map is read without scrolling */
+.keys { columns: 3 230px; column-gap: var(--space-5); margin-bottom: var(--space-3); }
+.keys section { break-inside: avoid; margin-bottom: var(--space-3); }
 .keys h3 { margin: 0 0 var(--space-1); color: var(--text-2); font-size: var(--size-0); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
 .keys dl { margin: 0; }
 .keys dl > div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 26px; }
 .keys dt { color: var(--text); font-size: var(--size-1); }
-.keys dd { margin: 0; }
+/* what is not a key but a way to do it ("Ctrl and the wheel") may take two lines */
+.keys dd { margin: 0; flex: none; max-width: 60%; text-align: right; }
+.keys dd .lg-kbd { display: inline-block; white-space: normal; text-align: left; }
 .top__brand { display: flex; align-items: center; justify-content: center; width: 44px; flex: none; }
 .tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; height: 100%; }
 /* with many captures open the tabs get narrower, but a tab keeps room for the start of its name
@@ -230,6 +235,7 @@ button.wave__tag { cursor: pointer; pointer-events: auto; }
 .decoded__tab { height: 24px; min-width: 0; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-1); background: none; color: var(--text-2); cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .decoded__tab:hover { background: var(--bg-2); color: var(--text); }
 .decoded__tab[aria-selected="true"] { background: var(--bg-3); color: var(--text); font-weight: 600; }
+.decoded__filter:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .decoded__filter { height: 24px; width: 200px; min-width: 120px; max-width: 100%; flex: 0 1 200px; font-size: var(--size-1); }
 .decoded__tab[aria-pressed="true"] { background: var(--bg-3); color: var(--text); font-weight: 600; }
 .decoded__body { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); background: var(--bg-0); user-select: text; }
@@ -263,10 +269,9 @@ button.wave__tag { cursor: pointer; pointer-events: auto; }
 .feed__text { display: flex; flex-direction: column; min-width: 0; }
 .feed__text > span:first-child { color: var(--text); }
 
-/* ---- the settings window ---- */
-.settings { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-5); height: 100%; padding: var(--space-5); overflow: auto; background: var(--bg-1); }
-.settings h1 { font-size: var(--size-4); font-weight: 600; }
-.settings section { display: flex; flex-direction: column; gap: var(--space-3); width: 100%; max-width: 520px; }
+/* ---- the settings, in a dialog ---- */
+.settings { display: flex; flex-direction: column; gap: var(--space-5); color: var(--text); }
+.settings section { display: flex; flex-direction: column; gap: var(--space-3); }
 .settings h2 { padding-bottom: var(--space-1); border-bottom: 1px solid var(--line); color: var(--text-2); font-size: var(--size-1); font-weight: 600; }
 
 /* ---- the analyser panel ---- */

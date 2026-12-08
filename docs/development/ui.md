@@ -156,7 +156,8 @@ command exists for agents and the command line too (ADR 0001).
 - The command palette (Ctrl+K, or "Search commands" in the top bar): every command of the window
   with its key, the open captures, and the decoders, channels, virtual analog channels and
   markers of the capture in front. A command that needs a capture is listed without one, with
-  the reason it cannot run. The keyboard map (F1) lists the keys. Both, and the key handler,
+  the reason it cannot run. The keyboard map (F1) lists the keys, in columns, so all of it is
+  read without scrolling. Both, and the key handler,
   read one list of commands (`commands.ts`), so a key that is shown is a key that works. While
   a dialog is open the window's keys do nothing to what is behind it.
 - The minimap above the waveform (a setting, on at first): the whole capture in one strip, how busy it is where, the
@@ -202,7 +203,9 @@ command exists for agents and the command line too (ADR 0001).
   waveform room in a small window; the sizes are remembered.
 - Live capture: the capture appears as a tab at once and the view follows the newest data until
   the person looks back; "Follow", "Stay here" and "Stop capture".
-- The settings window, both themes, the engine's supervision (restart, lost files offered again).
+- The settings, a dialog in the window (Ctrl+, or the rail): the theme, the minimap, whether
+  agents may connect, the memory for capture data, updates. Every change is saved at once. Both
+  themes; the engine's supervision (restart, lost files offered again).
 
 Everything the first window had is rebuilt.
 

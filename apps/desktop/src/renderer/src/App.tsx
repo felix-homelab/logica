@@ -1,6 +1,6 @@
 // The window (docs/development/ui.md): a top bar with the open captures as tabs, a rail that opens
 // one panel at a time, the capture in front (or the start screen), and a status line. The settings
-// are a window of their own (#settings).
+// are a dialog in it.
 import { useEffect, useMemo, useState } from 'react';
 import { Button, EnglishNumbers, IconButton, Icon, Mark } from '@logica/ui';
 import { bridge, mod } from './bridge.ts';
@@ -74,6 +74,7 @@ function Main() {
   const sideWidth = useSize('side');
   const [palette, setPalette] = useState(false);
   const [keys, setKeys] = useState(false);
+  const [settings, setSettings] = useState(false);
 
   // what the menu and the keys do; the window owns both, so a key never fires twice
   const actions = useMemo<Record<string, () => void>>(() => {
@@ -115,7 +116,7 @@ function Main() {
         const v = view();
         if (active && v) setView(active.id, { ...v, from: 0, to: active.sampleCount });
       },
-      settings: () => bridge().openSettings(),
+      settings: () => setSettings(true),
     };
   }, [active]);
 
@@ -225,7 +226,7 @@ function Main() {
             {fromAgents > 0 && side !== 'activity' && <span className="badge">{fromAgents > 99 ? '99+' : fromAgents}</span>}
           </IconButton>
           <span className="grow" />
-          <IconButton label="Settings" icon="settings" shortcut={[mod(), ',']} placement="right" onPress={() => bridge().openSettings()} />
+          <IconButton label="Settings" icon="settings" shortcut={[mod(), ',']} placement="right" onPress={() => setSettings(true)} />
         </nav>
         {side === 'device' && (
           <aside className="side" aria-label="Analyser">
@@ -294,6 +295,7 @@ function Main() {
 
       <CommandPalette isOpen={palette} onClose={() => setPalette(false)} session={session} active={active} actions={actions} />
       <KeyboardMap isOpen={keys} onClose={() => setKeys(false)} />
+      <Settings isOpen={settings} onClose={() => setSettings(false)} />
 
       <Busy />
       <div className="notices" aria-live="polite">
@@ -311,10 +313,11 @@ function Main() {
 }
 
 export function App() {
-  const settings = window.location.hash === '#settings';
   return (
     <EnglishNumbers>
-      <Boundary name="window">{settings ? <Settings /> : <Main />}</Boundary>
+      <Boundary name="window">
+        <Main />
+      </Boundary>
     </EnglishNumbers>
   );
 }
