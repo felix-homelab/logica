@@ -1,18 +1,18 @@
-// A capture on screen: the waveform takes the room, with a toolbar above it and the decoded data
+// A capture on screen: the waveform takes the room, with a toolbar above it (the view, the
+// decoders, the measuring tool; the capture's panels are opened from the rail) and the decoded data
 // closed to one line below until it is asked for (docs/development/ui.md).
 import { useCallback } from 'react';
 import { IconButton, Button } from '@logica/ui';
 import { mod } from '../bridge.ts';
 import { hz, tick, time } from '../format.ts';
 import { COMMANDS, keysOf } from '../commands.ts';
-import { inspect, setView, toggleMeasuring, useStore, type CaptureInfo, type Inspected, type ViewState } from '../store.ts';
+import { inspect, setView, toggleMeasuring, useStore, type CaptureInfo, type ViewState } from '../store.ts';
 import { EVERYWHERE, LOOKING, lookFor } from './detect.ts';
 import { zoomAt } from '../viewmath.ts';
 import { Boundary } from '../Boundary.tsx';
 import { Waveform } from './Waveform.tsx';
 import { LiveWaveform } from './Live.tsx';
 import { Decoded } from './Decoded.tsx';
-import { Inspector } from './Inspector.tsx';
 
 /**
  * Looks for protocols on every channel and lists what was found in the Decoders panel, each
@@ -82,7 +82,6 @@ export function Workbench({ capture }: { capture: CaptureInfo }) {
   const view = useStore((s) => s.views[capture.id]);
   const inspected = useStore((s) => (s.inspected?.capture === capture.id ? s.inspected.what : null));
   const measuring = useStore((s) => s.measuring === capture.id);
-  const toggle = (what: Inspected) => inspect(inspected?.kind === what.kind ? null : what);
   const onView = useCallback((v: ViewState) => setView(capture.id, v), [capture.id]);
   if (!view) return null;
   const zoom = (factor: number) => onView({ ...view, ...zoomAt(view, factor, 0.5, capture.sampleCount) });
@@ -98,11 +97,7 @@ export function Workbench({ capture }: { capture: CaptureInfo }) {
         <Button size="sm" variant="quiet" icon="decoders" isSelected={inspected?.kind === 'protocols'} onPress={() => (inspected?.kind === 'protocols' ? inspect(null) : openDecoders(capture))}>
           Decoders
         </Button>
-        <span className="bench__sep" />
-        <IconButton label="Channels" icon="channels" isSelected={inspected?.kind === 'channels'} onPress={() => toggle({ kind: 'channels' })} />
-        <IconButton label="Markers" icon="marker" isSelected={inspected?.kind === 'markers'} onPress={() => toggle({ kind: 'markers' })} />
-        <IconButton label="Search" icon="search" shortcut={shortcut('view.search')} isSelected={inspected?.kind === 'search'} onPress={() => toggle({ kind: 'search' })} />
-        <IconButton label="Measurements" icon="analysis" shortcut={shortcut('view.measure')} isSelected={inspected?.kind === 'measure'} onPress={() => toggle({ kind: 'measure' })} />
+        {/* the panels of a capture (channels, markers, search, measurements) are opened from the rail */}
         <span className="bench__sep" />
         <IconButton label="Measure a stretch" icon="measure" shortcut={shortcut('measure.tool')} isSelected={measuring} onPress={toggleMeasuring} />
         <span className="grow" />
@@ -117,11 +112,6 @@ export function Workbench({ capture }: { capture: CaptureInfo }) {
             <Decoded capture={capture} />
           </Boundary>
         </div>
-        {inspected && (
-          <Boundary name="inspector">
-            <Inspector capture={capture} what={inspected} view={view} />
-          </Boundary>
-        )}
       </div>
     </div>
   );

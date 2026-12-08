@@ -1,4 +1,4 @@
-// The inspector (docs/development/ui.md): what is selected, next to the waveform, and the tools
+// The inspector (docs/development/ui.md): what is selected, next to the rail, and the tools
 // that work on the capture (search, measurements). A decoder with
 // its channels and settings, a new decoder being set up, a channel with its name and colour, the
 // list of all channels (hidden ones too), or a marker. Every change is a command, so it appears
@@ -16,7 +16,7 @@ import { Protocols } from './Protocols.tsx';
 import { lookFor } from './detect.ts';
 import { useProtocols, type Protocol } from './useProtocols.ts';
 import { Search } from './Search.tsx';
-import { Splitter, useSize } from '../Splitter.tsx';
+import { Splitter } from '../Splitter.tsx';
 import { SettingField } from './SettingField.tsx';
 import { AnalogEditor, analogRange, exportAnalog } from './Analog.tsx';
 import { Measure } from './Measure.tsx';
@@ -512,11 +512,10 @@ export function Inspector({ capture, what, view }: { capture: CaptureInfo; what:
     if (!gone) seen.current = key;
     else if (seen.current === key) inspect(null);
   }, [gone, key]);
-  const width = useSize('inspector');
   if (!shown) return null;
   return (
-    <aside className="insp" aria-label="Inspector" style={{ width }}>
-      <Splitter panel="inspector" edge="left" />
+    <aside className="side insp" aria-label="Inspector">
+      <Splitter panel="inspector" edge="right" />
       <div className="panel__head">
         <h2>{shown.title}</h2>
         <span className="grow" />

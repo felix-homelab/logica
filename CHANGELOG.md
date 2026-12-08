@@ -15,6 +15,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 ### Changed
 
 - Window: the settings open as a dialog in the window instead of a window of their own.
+- Window: Channels, Markers, Search and Measurements are opened from the rail at the left, with
+  the other panels, while a capture is in front, and the inspector they open in is now next to
+  the rail instead of at the right edge. It shares that place with the analyser and activity
+  panels: opening one closes the other. The toolbar above the waveform keeps zoom, "Decoders"
+  and "Measure a stretch". The settings button has a gear as its icon.
 
 ### Fixed
 

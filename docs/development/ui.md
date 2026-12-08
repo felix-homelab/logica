@@ -24,7 +24,13 @@ command exists for agents and the command line too (ADR 0001).
 - **Mockups.** `design/mockups/` shows the main screens in both themes. They are approved as the
   starting point; the window is expected to move on from them as it is built.
 - **Layout: the waveform takes the window.** A top bar holds the open captures as tabs, a narrow
-  rail on the left opens one panel at a time, and a status line is at the bottom. Panels are
+  rail on the left opens one panel at a time, right next to it, and a status line is at the
+  bottom. The rail has the window's panels at the top (the analyser, the activity) and under
+  them, while a capture is in front, that capture's panels (channels, markers, search,
+  measurements). Those are the inspector, which is in the same place next to the rail: a button
+  and the panel it opens are never on opposite sides of the window, and opening one panel closes
+  the other. The toolbar above the waveform keeps what acts on the view: zoom, "Decoders" and
+  "Measure a stretch". Panels are
   closed until they are needed; the decoded table under the waveform is one line until opened.
 - **Signal rows.** There is no label column. Each trace carries a tag with the channel's number
   and its name or role. Every channel is a block of its own with a gap around it; the channels a
@@ -128,7 +134,7 @@ command exists for agents and the command line too (ADR 0001).
   memory, it shows the longest capture for the channels chosen.
   It shows only what the device has, says what stands in the way before the start, remembers
   the settings per kind of device, and offers to take over a device an agent holds.
-- The inspector, to the right of the waveform, for what is selected. A decoder (its group's name
+- The inspector, next to the rail, for what is selected. A decoder (its group's name
   opens it): name, how its data is written, which channel carries which signal, the protocol's
   settings, its notes and problem counts, and removing it; after decoding again it says how the
   problem counts changed. "By hand" in the Decoders panel sets one up by hand: protocol, channels, a name. A
@@ -197,7 +203,8 @@ command exists for agents and the command line too (ADR 0001).
   "What it can do" the channels, rates, modes, memory, threshold, trigger and outputs, all as
   the driver reported them. What a device does not report reads "Not reported". "Copy" puts
   it on the clipboard as text for a report.
-- Resizable panels: the side panel, the inspector and the decoded data each have an edge to
+- Resizable panels: the side panel, the inspector (each with its own remembered width, in
+  the same place) and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the
   waveform room in a small window; the sizes are remembered.

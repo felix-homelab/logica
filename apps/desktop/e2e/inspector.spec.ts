@@ -202,7 +202,7 @@ test('the panels are resized by dragging an edge or with the keys, within their 
   // the keys: an arrow moves the edge, Home and End go to the limits, Enter back to the usual size
   const edge = page.getByRole('separator', { name: 'Size of the inspector' });
   await edge.focus();
-  await edge.press('ArrowLeft');
+  await edge.press('ArrowRight');
   await expect(edge).toHaveAttribute('aria-valuenow', '316');
   expect(await width(insp)).toBe(316);
   await edge.press('Home');
@@ -212,7 +212,7 @@ test('the panels are resized by dragging an edge or with the keys, within their 
   await edge.press('Enter');
   expect(await width(insp)).toBe(300);
 
-  // the pointer: dragging the edge to the left makes the inspector wider, and the waveform narrower
+  // the pointer: dragging the edge to the right makes the inspector wider, and the waveform narrower
   const canvas = page.locator('.wave__canvas');
   // the canvas takes its width from a ResizeObserver on its rows; wait for it to catch up with the
   // keys above. The rows are the measure, not a number: a window's frame takes a different share
@@ -223,7 +223,7 @@ test('the panels are resized by dragging an edge or with the keys, within their 
   const box = (await edge.boundingBox())!;
   await page.mouse.move(box.x + 3, box.y + 200);
   await page.mouse.down();
-  await page.mouse.move(box.x + 3 - 100, box.y + 200, { steps: 5 });
+  await page.mouse.move(box.x + 3 + 100, box.y + 200, { steps: 5 });
   await page.mouse.up();
   expect(await width(insp)).toBe(400);
   await expect.poll(() => width(canvas)).toBe(before - 100);
@@ -231,19 +231,23 @@ test('the panels are resized by dragging an edge or with the keys, within their 
   await edge.dblclick();
   expect(await width(insp)).toBe(300);
 
-  // the side panel and the decoded data have an edge too
+  // the side panel and the decoded data have an edge too; the side panel takes the inspector's
+  // place next to the rail, and the inspector takes it back
   await page.keyboard.press('Control+b');
+  await expect(insp).toHaveCount(0);
   const side = page.getByRole('separator', { name: 'Size of the activity panel' });
   await side.focus();
   await side.press('Shift+ArrowRight');
   expect(await width(page.getByRole('complementary', { name: 'Activity' }))).toBe(384);
   await findAndAdd(page);
+  await expect(page.getByRole('complementary', { name: 'Activity' })).toHaveCount(0);
+  await expect(insp).toBeVisible();
   await page.getByRole('button', { name: 'Show the table' }).click();
   const bottom = page.getByRole('separator', { name: 'Size of the decoded data' });
   await bottom.focus();
   await bottom.press('ArrowUp');
   expect(Math.round((await page.getByRole('region', { name: 'Decoded data' }).boundingBox())!.height)).toBe(256);
-  await axe(page, 'all three panels open');
+  await axe(page, 'the inspector and the decoded data open');
   await shot(page, 'panels');
   await app.close();
 });

@@ -24,6 +24,7 @@ import { inspect,
   who,
   isAgent,
   type CaptureInfo,
+  type Inspected,
 } from './store.ts';
 import { zoomAt } from './viewmath.ts';
 import { Boundary } from './Boundary.tsx';
@@ -32,6 +33,7 @@ import { Settings } from './Settings.tsx';
 import { Activity } from './panels/Activity.tsx';
 import { Device } from './panels/Device.tsx';
 import { findProtocols, openDecoders, Workbench } from './workbench/Workbench.tsx';
+import { Inspector } from './workbench/Inspector.tsx';
 import { addMarker } from './workbench/markers.ts';
 import { commandForKey, inDialog } from './commands.ts';
 import { CommandPalette, KeyboardMap } from './Palette.tsx';
@@ -71,7 +73,16 @@ function Main() {
   const side = useStore((s) => s.side);
   const home = useStore((s) => s.home);
   const active = useActive();
-  const sideWidth = useSize('side');
+  // which of the capture's panels is open next to the waveform, for the rail's buttons
+  const inspectedWhat = useStore((s) => (active && s.inspected?.capture === active.id ? s.inspected.what : null));
+  const inspected = inspectedWhat?.kind ?? null;
+  const panel = (what: Inspected) => inspect(inspected === what.kind ? null : what);
+  const view = useStore((s) => (active ? s.views[active.id] : undefined));
+  // one panel at a time next to the rail: a panel of the window, or the capture's inspector
+  const showInspector = !side && !!active && !!inspectedWhat && !!view;
+  const panelWidth = useSize('side');
+  const inspectorWidth = useSize('inspector');
+  const sideWidth = side ? panelWidth : inspectorWidth;
   const [palette, setPalette] = useState(false);
   const [keys, setKeys] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -219,12 +230,23 @@ function Main() {
         )}
       </header>
 
-      <div className="main" data-side={side ?? undefined} style={{ ['--side-w' as string]: `${sideWidth}px` }}>
+      <div className="main" data-side={side ?? (showInspector ? 'inspector' : undefined)} style={{ ['--side-w' as string]: `${sideWidth}px` }}>
         <nav className="rail" aria-label="Panels">
           <IconButton label="Analyser: capture from a device" icon="device" shortcut={[mod(), 'D']} placement="right" isSelected={side === 'device'} onPress={() => toggleSide('device')} />
           <IconButton label="Activity: what you and agents did" icon="activity" shortcut={[mod(), 'B']} placement="right" isSelected={side === 'activity'} onPress={() => toggleSide('activity')}>
             {fromAgents > 0 && side !== 'activity' && <span className="badge">{fromAgents > 99 ? '99+' : fromAgents}</span>}
           </IconButton>
+          {/* the panels of the capture in front; they open here, next to the rail, like the
+              others, and are not there without a capture */}
+          {active && (
+            <>
+              <span className="rail__sep" />
+              <IconButton label="Channels" icon="channels" placement="right" isSelected={inspected === 'channels'} onPress={() => panel({ kind: 'channels' })} />
+              <IconButton label="Markers" icon="marker" placement="right" isSelected={inspected === 'markers'} onPress={() => panel({ kind: 'markers' })} />
+              <IconButton label="Search" icon="search" shortcut={[mod(), 'F']} placement="right" isSelected={inspected === 'search'} onPress={() => panel({ kind: 'search' })} />
+              <IconButton label="Measurements" icon="analysis" shortcut={[mod(), 'M']} placement="right" isSelected={inspected === 'measure'} onPress={() => panel({ kind: 'measure' })} />
+            </>
+          )}
           <span className="grow" />
           <IconButton label="Settings" icon="settings" shortcut={[mod(), ',']} placement="right" onPress={() => setSettings(true)} />
         </nav>
@@ -243,6 +265,11 @@ function Main() {
             </Boundary>
             <Splitter panel="side" edge="right" name="activity panel" />
           </aside>
+        )}
+        {showInspector && (
+          <Boundary name="inspector">
+            <Inspector capture={active} what={inspectedWhat} view={view} />
+          </Boundary>
         )}
         <main className="centre">
           {lost && (

@@ -37,7 +37,7 @@ export interface Lost {
 /** The panels the rail opens, one at a time. */
 export type SidePanel = 'device' | 'activity';
 
-/** What the inspector next to the waveform shows. */
+/** What the inspector shows, next to the rail. */
 export type Inspected =
   | { kind: 'decoder'; id: string }
   | { kind: 'add-decoder' }
@@ -141,8 +141,10 @@ export function dismiss(id: number): void {
 export const dismissLost = (): void => set({ lost: null });
 /** Brings the Start screen to the front; a tab brings its capture back. */
 export const showHome = (): void => set({ home: true });
-export const toggleSide = (panel: SidePanel): void => set((s) => ({ side: s.side === panel ? null : panel }));
-export const openSide = (panel: SidePanel): void => set({ side: panel });
+// One panel at a time next to the rail: a panel of the window (analyser, activity) and the
+// inspector of the capture in front share that place, so opening one closes the other.
+export const toggleSide = (panel: SidePanel): void => set((s) => (s.side === panel ? { side: null } : { side: panel, inspected: null }));
+export const openSide = (panel: SidePanel): void => set({ side: panel, inspected: null });
 export const setBottomOpen = (bottomOpen: boolean): void => set({ bottomOpen });
 
 /** Sets a panel's size and remembers it for the next run. */
@@ -164,7 +166,7 @@ export const setFound = (found: State['found']): void => set({ found });
 export function inspect(what: Inspected | null): void {
   const s = get().session;
   const capture = s?.active ?? s?.captures[0]?.id;
-  set({ inspected: what && capture ? { capture, what } : null });
+  set(what && capture ? { inspected: { capture, what }, side: null } : { inspected: null });
 }
 
 /** Switches the measuring tool on for the capture in front, or off. */
@@ -185,7 +187,7 @@ export function toggleMeasuring(): void {
  * channel it was placed on (the one it shows already, when that was no digital channel).
  */
 export function measuredStretch(capture: string, channel: number | null): void {
-  set((s) => ({ measuring: null, measured: channel === null ? s.measured : { capture, channel }, inspected: { capture, what: { kind: 'measure' } } }));
+  set((s) => ({ measuring: null, measured: channel === null ? s.measured : { capture, channel }, inspected: { capture, what: { kind: 'measure' } }, side: null }));
 }
 
 // ---- commands ----

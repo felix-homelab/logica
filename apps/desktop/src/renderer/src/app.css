@@ -49,6 +49,7 @@ button { font: inherit; color: inherit; }
 .main { display: grid; grid-template-columns: 44px minmax(0, 1fr); min-height: 0; }
 .main[data-side] { grid-template-columns: 44px var(--side-w, 320px) minmax(0, 1fr); }
 .rail { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); padding: var(--space-2) 0; border-right: 1px solid var(--line); }
+.rail__sep { flex: none; width: 20px; height: 1px; margin: var(--space-1) 0; background: var(--line-strong); }
 .device-badge { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 8px; background: var(--bg-0); color: var(--text-2); font: var(--size-1)/1.5 var(--font-ui); vertical-align: 1px; }
 .badge { position: absolute; top: 1px; right: 0; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--agent); color: var(--bg-0); font: 600 var(--size-0)/15px var(--font-ui); text-align: center; }
 /* a panel's edge that can be dragged: a strip over the border, shown when pointed at or focused */
@@ -125,7 +126,8 @@ button { font: inherit; color: inherit; }
 .bench__bar { display: flex; align-items: center; gap: 2px; height: 36px; flex: none; padding: 0 var(--space-2); border-bottom: 1px solid var(--line); }
 .bench__body { display: flex; flex: 1; min-height: 0; }
 .bench__main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
-.insp { display: flex; flex-direction: column; flex: none; width: 300px; min-height: 0; border-left: 1px solid var(--line); background: var(--bg-1); }
+/* the inspector is in the place next to the rail, like the window's panels (.side) */
+.insp { min-width: 0; }
 .insp .panel__head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .insp .lg-button { align-self: flex-start; }
 .bad { color: var(--bad); }
