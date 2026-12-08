@@ -1,9 +1,108 @@
 # Benchmarks
 
-Measured numbers, newest first. All of them were measured in the first code base (`logica-rust`,
-November 2026), before the restructuring; the engine code is the same, but **nothing here has been
-measured again in this repository yet**. The budgets ([ui.md](ui.md#performance-budgets)) are
-checked on a reference machine before a release; numbers from other machines are indications only.
+Measured numbers, newest first. The first section was measured in this repository; the ones from
+November 2026 were measured in the first code base (`logica-rust`), before the restructuring, and
+**the window's numbers have not been measured again here yet**. The budgets
+([ui.md](ui.md#performance-budgets)) are checked on a reference machine before a release; numbers
+from other machines are indications only.
+
+## The engine and the MCP tools, before and after a round of speed-ups (December 2026)
+
+Machine: a development laptop (Intel Core i7-1370P, Windows 11, Rust 1.100.0), not the reference
+machine. "Before" is `main` at v0.1.0, "after" is the same code with the changes below, measured
+one after the other. Runs on this laptop differ by up to about 1.5×, so a row is a change only
+where it moves by more than that; the rows whose code did not change are there to show the noise.
+
+### The MCP tools
+
+`cargo bench -p logica-mcp` (the `tools` benchmark): every tool is called through a real MCP
+client in the same process, so a number is what an agent waits for: the command, its text, and
+the protocol's JSON both ways. Best of 5 for tools that only read, one run for those that change
+the session. "Fixture" is `mystery_D.demo` (50 M samples, 6 channels); "large" is the synthetic
+`mix-dense` program (5e9 samples, 8 channels, 23.7 M transitions, of which 22.5 M are a 25 MHz
+stretch on channel 7).
+
+| Tool call | Before | After |
+|---|---|---|
+| Fixture: `open_file` | 55 ms | 46 ms |
+| Fixture: `session` | 0.44 ms | 0.40 ms |
+| Fixture: `summarize` | 5.1 ms | 2.4 ms |
+| Fixture: `measure` stats, one channel | 0.31 ms | 0.34 ms |
+| Fixture: `decoder` add, PWM (999 frames) | 4.1 ms | 1.4 ms |
+| Fixture: `get_decoded`, first page | 1.1 ms | 0.79 ms |
+| Fixture: `render`, whole capture | 5.2 ms | 3.7 ms |
+| Large: `capture` 5e9 samples | 714 ms | 724 ms |
+| Large: `summarize` | 54 ms | 23 ms |
+| Large: `summarize` a range in the dense stretch | 84 ms | 51 ms |
+| Large: `measure` stats, the dense channel | 39 ms | 37 ms |
+| Large: `measure` edges, 8 channels, first page | 4.0 ms | 3.5 ms |
+| Large: `measure` edges, a page of 10,000 near the end | 45 ms | 46 ms |
+| Large: `decoder` add, UART (60,000 frames) | 73 ms | 77 ms |
+| Large: `decoder` add, I2C (50,000 frames) | 45 ms | 47 ms |
+| Large: `decoder` add, PWM (159,999 frames) | 579 ms | 278 ms |
+| Large: `decoder` add, PWM (44,998 frames) | 189 ms | 73 ms |
+| Large: `get_decoded`, first page of 159,999 frames | 4.6 ms | 3.3 ms |
+| Large: `get_decoded`, last page of 1,000 frames | 13.5 ms | 10.4 ms |
+| Large: `get_decoded`, frames with a text that never occurs | 35 ms | 25 ms |
+| Large: `search`, first 100 rising edges on the dense channel | 0.88 ms | 0.71 ms |
+| Large: `search`, 1,000 PWM edges in the last second | 5.0 ms | 4.5 ms |
+| Large: `search`, a pulse width that never occurs on the PWM (100 k edges) | 13.9 ms | 1.1 ms |
+| Large: `search`, a pulse width that never occurs on the dense channel (22.5 M edges) | 2,870 ms | 103 ms |
+| Large: `search`, PWM edges while another channel is low (rejects all) | 31 ms | 18 ms |
+| Large: `search`, decoded frames by a text that never occurs | 35 ms | 29 ms |
+| Large: `render`, whole capture / 4,000 pixels wide | 15 ms / 32 ms | 17 ms / 36 ms |
+| Large: `show_user`, a marker | 0.53 ms | 1.0 ms |
+| Large: `save_capture` to a new file | 46 ms | 48 ms |
+
+What a call costs beyond its command: about 0.3 ms for the protocol on a small answer. A large
+answer is mostly its JSON: the page of 10,000 edges takes the engine 6.5 ms including its text,
+and the rest of the 46 ms is 700 KB of structured content written, sent and read again by the
+benchmark's client.
+
+### The engine
+
+`cargo bench -p logica-synthetic` (the `baseline` benchmark, best of 5; the large capture one run).
+
+| What | Before | After |
+|---|---|---|
+| Import `mystery_D.demo` (50 M samples, 6 channels) into the store | 46 ms | 33 ms |
+| Detection on `mystery_D` (all protocols, 6 channels) | 4.7 ms | 2.4 ms |
+| Streaming SPI decode of `mystery_D` | 0.039 ms | 0.048 ms |
+| `.lacap` save / open of `mystery_D` (in memory, 18.7 KB) | 0.18 ms / 0.019 ms | 0.20 ms / 0.023 ms |
+| Packed-sample ingest, 8 channels, 1 byte per sample (256 MB, a counter stepping every 16 samples) | 84 MB/s | 325 MB/s |
+| 5e9 samples × 8 channels, synthetic `mix-dense`: create into a working `.lacap` on disk | 588 ms | 729 ms |
+| … save in place / reopen / a set of queries | 78 ms / 26 ms / 0.83 ms | 60 ms / 23 ms / 0.36 ms |
+| … file size, chunk cache high-water mark | 14.5 MB, 12.5 MB | the same |
+
+These numbers are slower than the November ones below (WSL2 on the same laptop) for the rows that
+write files or allocate much; Windows' file system and allocator account for that, not the code.
+
+### What changed
+
+- **Search for edges and pulses** looked up the level in the store for every edge it passed (a
+  lock and a cache lookup each time). It now looks once and flips the level at every edge.
+- **The edge iterator** on raw-bit chunks finds all transitions of 64 samples in one step instead
+  of starting over for each edge: 22.5 M edges are read in about 100 ms instead of 190 ms.
+- **Number formatting** (`format::sig`, `format::fixed`, and with them `time`, `hz` and `pct`)
+  produced a 30-digit exact decimal expansion for every number, 1 to 2 µs each; PWM frames carry
+  four of them. A correctly rounded expansion with eight guard digits decides the rounding in all
+  cases but an exact 5 followed by zeros, and only those take the exact way. The result is the
+  same text, about 0.2 µs per number.
+- **Packed-sample ingest** went sample by sample and changed one level at a time. It now works a
+  block of 4096 samples at a time and gathers the bits of the channels that change in it
+  (`docs/architecture.md`, "Capturing"). It is above the 200 MB/s the DLA's stream mode needs.
+- **Detection**: a preset (DMX512) ran its base protocol's detector a second time; each
+  detector's result is now kept per bus. UART trial decodes copied all of a channel's edges for
+  each of up to 14 trials, and now start with the first 64,000. The detection window is read from
+  the store once, not twice; the median of periods is selected, not sorted for; equal pulse
+  widths are counted in runs; edges of two channels are matched in one pass.
+- **Text filters** on decoded frames compared in place instead of making a lower-case copy of
+  every label and detail.
+
+Not changed, and where the time goes now: adding a decoder costs 1.2 to 1.7 µs per frame, mostly
+the ten or so small allocations for a frame's label and detail (Windows' allocator takes about
+60 ns each). `render` is mostly PNG compression. Measuring a channel with a million edges in the
+window takes about 25 ms in several passes over temporary lists.
 
 ## USB: the DLA-32 Plus (December 2026)
 

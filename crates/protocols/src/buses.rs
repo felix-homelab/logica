@@ -42,10 +42,14 @@ fn edge_sync(a: &[u64], b: &[u64], w: u64) -> f64 {
     if a.is_empty() || b.is_empty() {
         return 0.0;
     }
+    // both lists ascend, so the first edge of `a` not before `s - w` only moves forward
+    let mut k = 0;
     let hit = b
         .iter()
         .filter(|&&s| {
-            let k = a.partition_point(|&x| x < s.saturating_sub(w));
+            while a.get(k).is_some_and(|&x| x < s.saturating_sub(w)) {
+                k += 1;
+            }
             a.get(k).is_some_and(|&x| x <= s + w)
         })
         .count();

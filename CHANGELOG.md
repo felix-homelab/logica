@@ -27,6 +27,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   they open in shares its place with the analyser and activity panels: opening one closes the
   other. The toolbar above the waveform keeps zoom, "Decoders"
   and "Measure a stretch". The settings button has a gear as its icon. (#15)
+- Searching for pulses or edges on a busy channel is much faster: a search over 22 million
+  edges takes a tenth of a second instead of three. Decoding PWM, summarising a capture and
+  taking in packed samples (`.sr` files, analysers that send them) are two to four times
+  faster. (#17)
 
 ### Fixed
 

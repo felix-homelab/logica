@@ -299,7 +299,10 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
 - Every block carries its sample range. A capture that lost data, or cannot tell whether it did,
   says so in its notes, which the window and every MCP summary show.
 - Measured throughput is in [development/benchmarks.md](development/benchmarks.md). Packed-sample
-  ingest is single-threaded and scalar today.
+  ingest is single-threaded. It takes the samples a block of 4096 at a time: one pass finds the
+  channels that change in the block, and only their bits are gathered into words and stored as a
+  bit block, so a channel that keeps its level costs nothing and a busy one costs the same
+  however often it changes.
 
 ## Protocol engine
 

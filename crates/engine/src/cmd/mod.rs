@@ -47,6 +47,20 @@ pub(crate) fn out<T: Serialize>(v: &T) -> Value {
 }
 
 /// An invocation built from a serialisable input.
+/// Whether `text` contains `needle` in any case; `needle` is lower case already. Text that is
+/// all ASCII, as nearly every label is, is compared in place.
+pub(crate) fn contains_lower(text: &str, needle: &str) -> bool {
+    if !text.is_ascii() {
+        return text.to_lowercase().contains(needle);
+    }
+    let Some((&first, rest)) = needle.as_bytes().split_first() else { return true };
+    let text = text.as_bytes();
+    text.iter().enumerate().any(|(i, b)| {
+        b.to_ascii_lowercase() == first
+            && text.get(i + 1..i + 1 + rest.len()).is_some_and(|w| w.eq_ignore_ascii_case(rest))
+    })
+}
+
 pub(crate) fn inv<T: Serialize>(command: &str, input: &T) -> Invocation {
     Invocation { command: command.into(), input: out(input) }
 }
@@ -128,4 +142,28 @@ commands! {
     "history.list": HistoryListIn => HistoryListOut = session::history_list;
     "history.undo": HistoryPick => HistoryOut = session::history_pick;
     "history.redo": HistoryPick => HistoryOut = session::history_pick;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains_lower;
+
+    #[test]
+    fn text_is_found_in_any_case() {
+        for (text, needle, found) in [
+            ("NACK", "nack", true),
+            ("Write to 0x57", "0x57", true),
+            ("Period 10 µs", "µs", true),
+            ("ÄRGER", "ärger", true),
+            ("abc", "abcd", false),
+            ("abc", "", true),
+            ("", "", true),
+            ("", "a", false),
+            ("aab", "ab", true),
+            ("ACK", "ä", false),
+        ] {
+            assert_eq!(contains_lower(text, needle), found, "{text:?} contains {needle:?}");
+            assert_eq!(text.to_lowercase().contains(needle), found, "the plain way, {text:?}");
+        }
+    }
 }

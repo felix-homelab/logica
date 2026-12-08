@@ -339,7 +339,7 @@ impl Protocol for Preset {
         self.base.describe(s)
     }
     fn detect(&self, ctx: &DetectContext<'_>) -> Option<DetectorOutput> {
-        let out = self.base.detect(ctx)?;
+        let out = ctx.detect(self.base.as_ref())?;
         let keys = self.keys();
         let detections: Vec<Detection> = out
             .detections

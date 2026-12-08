@@ -373,7 +373,7 @@ pub(crate) fn frames(e: &mut Engine, _: &Ctx, i: DecoderFramesIn) -> Result<Done
     let from = i.from.unwrap_or(0);
     let to = i.to.unwrap_or(Sample::MAX);
     let text = i.text.as_ref().map(|t| t.to_lowercase());
-    let has = |s: &str| text.as_ref().is_none_or(|t| s.to_lowercase().contains(t));
+    let has = |s: &str| text.as_ref().is_none_or(|t| super::contains_lower(s, t));
     let limit = i.limit.unwrap_or(100).clamp(1, 1000);
     let start = i.cursor.unwrap_or(0);
     let frame_ok = |f: &Frame| {
@@ -397,11 +397,10 @@ pub(crate) fn frames(e: &mut Engine, _: &Ctx, i: DecoderFramesIn) -> Result<Done
             .packets
             .iter()
             .filter(|p| {
-                let t = packet_text(p);
                 p.end > from
                     && p.start < to
                     && (!i.problems || with_problems.contains(&p.index))
-                    && (has(&p.title) || has(&t))
+                    && (has(&p.title) || has(&packet_text(p)))
             })
             .collect();
         o.total = matching.len();

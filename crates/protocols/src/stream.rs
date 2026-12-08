@@ -98,6 +98,12 @@ impl Edges {
         }
     }
 
+    /// The start of a buffer: every channel's level before the decode start and its edges before
+    /// `known_end`; reads at or past that are [`Pending`].
+    pub fn partial(channels: Vec<(Level, Vec<Sample>)>, known_end: Sample) -> Self {
+        Edges { finished: false, ..Self::complete(channels, known_end) }
+    }
+
     pub fn push(&mut self, batch: &EdgeBatch) {
         for e in &batch.edges {
             if let Some(s) = self.slots.get_mut(usize::from(e.slot)) {

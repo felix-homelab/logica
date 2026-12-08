@@ -560,8 +560,8 @@ impl Searcher<'_> {
                         && d.problem.is_none_or(|p| f.problems.iter().any(|x| x.code == p))
                         && (!d.has_problem || !f.problems.is_empty())
                         && text.as_ref().is_none_or(|t| {
-                            f.label.to_lowercase().contains(t)
-                                || f.detail.as_ref().is_some_and(|x| x.to_lowercase().contains(t))
+                            super::contains_lower(&f.label, t)
+                                || f.detail.as_ref().is_some_and(|x| super::contains_lower(x, t))
                         });
                     if ok {
                         out.push(hit(f.start, f.end, f.label.clone()));
@@ -573,12 +573,19 @@ impl Searcher<'_> {
             }
             Query::Edge(q) => {
                 let slot = slot_of(c, q.channel)?;
+                // the level after an edge: looked up once, then every edge flips it
+                let mut level: Option<Level> = None;
                 for (k, x) in c.store.edges(slot, from, to).map_err(store_err)?.enumerate() {
                     let s = x.map_err(store_err)?;
                     if k > SCAN_LIMIT {
                         break;
                     }
-                    let rising = c.store.level_at(slot, s).map_err(store_err)? == Level::High;
+                    let now = match level {
+                        Some(l) => !l,
+                        None => c.store.level_at(slot, s).map_err(store_err)?,
+                    };
+                    level = Some(now);
+                    let rising = now == Level::High;
                     let ok = match q.direction {
                         Direction::Any => true,
                         Direction::Rising => rising,
@@ -624,7 +631,12 @@ impl Searcher<'_> {
                             }
                         }
                     }
-                    prev = Some((s, c.store.level_at(slot, s).map_err(store_err)?));
+                    // the level after an edge: looked up once, then every edge flips it
+                    let level = match prev {
+                        Some((_, l)) => !l,
+                        None => c.store.level_at(slot, s).map_err(store_err)?,
+                    };
+                    prev = Some((s, level));
                 }
             }
             Query::Analog(q) => out = self.produce_analog(q, from, to, limit)?,

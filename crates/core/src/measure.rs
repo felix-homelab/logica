@@ -120,9 +120,10 @@ fn median(values: &[f64]) -> f64 {
     if values.is_empty() {
         return 0.0;
     }
+    // the element a full sort would put in the middle, without sorting the rest
     let mut s = values.to_vec();
-    s.sort_by(f64::total_cmp);
-    s[s.len() >> 1]
+    let mid = s.len() >> 1;
+    *s.select_nth_unstable_by(mid, f64::total_cmp).1
 }
 
 /// Groups sorted widths: neighbours within 6 % (or 1 sample) belong together.
@@ -279,14 +280,29 @@ pub fn measure_channel(
     }
     let mut widths: std::collections::BTreeMap<u64, (u64, u64)> = std::collections::BTreeMap::new();
     let mut high_time = 0u64;
+    // A regular signal repeats one high and one low width, so a run of equal widths per level is
+    // counted first and goes into the map once, when the width changes.
+    let mut runs = [(0u64, 0u64); 2];
     for i in 0..n - 1 {
         let w = edges[i + 1] - edges[i];
-        let c = widths.entry(w).or_default();
-        if pulse_level(initial, i).is_high() {
-            c.0 += 1;
+        let high = pulse_level(initial, i).is_high();
+        let run = &mut runs[usize::from(high)];
+        if run.0 != w {
+            if run.1 > 0 {
+                let c = widths.entry(run.0).or_default();
+                if high { c.0 += run.1 } else { c.1 += run.1 }
+            }
+            *run = (w, 0);
+        }
+        run.1 += 1;
+        if high {
             high_time += w;
-        } else {
-            c.1 += 1;
+        }
+    }
+    for (high, run) in [false, true].into_iter().zip(runs) {
+        if run.1 > 0 {
+            let c = widths.entry(run.0).or_default();
+            if high { c.0 += run.1 } else { c.1 += run.1 }
         }
     }
     let clusters = cluster_widths(&widths);
