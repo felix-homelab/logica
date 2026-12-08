@@ -76,9 +76,9 @@ crates/
   core/        logica-core: data model, chunked capture store, level of detail, the .lacap
                container, measurements, value series and scaling of virtual analog channels.
                No I/O of its own; builds for WebAssembly.
-  protocols/   logica-protocols: bus grouping, detectors, streaming decoders, custom protocols,
-               virtual analog sources and ADC presets, queries, the byte analyser, protocol
-               knowledge, signal generators. No I/O; builds for WebAssembly.
+  protocols/   logica-protocols: bus grouping, detectors, streaming decoders, stacked decoders,
+               custom protocols, virtual analog sources and ADC presets, queries, the byte
+               analyser, protocol knowledge, signal generators. No I/O; builds for WebAssembly.
   formats/     logica-formats: importers for other tools' files (FNIRSI .demo, sigrok .sr, VCD,
                an own ZIP reader), and `fs::StdFile`, the random-access file interface of core
                on real files.
@@ -236,7 +236,8 @@ detail, problems, and the packet and row it belongs to. A **packet** groups fram
 an I2C transaction) with its bytes. Decoder output is paged, so `get_decoded` and the decoded
 table read windows of it. A decoder's summary names its channels in the protocol's role order and
 the lanes its data is drawn under, and carries the format its data is written in (ASCII, hex,
-decimal or binary).
+decimal or binary). A stacked decoder's summary has the channels of the decoder it reads, and
+its lanes are every channel one of its frames is on.
 
 ### Value series (virtual analog channels, ADR 0010)
 
@@ -342,6 +343,37 @@ Rules, each pinned by tests:
   typical gap is learned from the first 4,096 clock edges.
 - A decode starts after a start-up artefact, with the levels just before it.
 
+### Stacked decoders (ADR 0015)
+
+A stacked decoder reads another decoder of the capture instead of channels: SPI flash commands
+on an SPI decoder, the memory of an I2C EEPROM on an I2C decoder.
+
+- It is a protocol in the registry with settings and knowledge texts, no roles, and the ids of
+  the protocols it can sit on (`stacks_on`). A decoder's configuration names the decoder it reads
+  (`input`).
+- Its code is a **layer** (`protocols::stack`): it is handed one complete packet of the decoder
+  below (a chip-select frame, an I2C transaction) with that packet's frames, and emits frames and
+  packets of its own. What it emits for a packet depends only on that packet and what the layer
+  remembers of earlier ones. So the rules above hold for a stack as a whole (identical output for
+  any batching of the edges below, and for snapshot and restore), and they are pinned by the same
+  tests.
+- Its frames keep the channel of what they explain: a flash command under MOSI, the data read
+  under MISO, with each byte's memory address in its detail.
+- In the engine (`engine::stack`) it is fed from where it got to in the frames and packets the
+  decoder below holds: whole for a finished capture, and after every poll while one runs, each
+  decoder after the one it reads. A live decode gives what a decode of the finished capture gives.
+- It follows the decoder below: a change of that decoder's roles or settings decodes it again in
+  the same command, and undo brings both back. One that no longer fits (an SPI decoder set to
+  16-bit words under a flash decoder) stays, empty, with a note that says why.
+- A decoder that another one reads cannot be removed; the error names the one to remove first.
+  A saved capture restores its stack from the bottom up.
+- Nothing is invented: a command cut short, an answer on a line the decoder below does not have,
+  or data sent on two or four lines at once is a frame that says why it is not decoded.
+
+| Stacked decoder | Reads | Gives |
+|---|---|---|
+| SPI flash (`spi-flash`) | an SPI decoder with MOSI, 8-bit words | the command of each chip-select frame, its address, dummy bytes, the data read or programmed with its memory addresses, status bits, the JEDEC ID with maker and size; a program, erase or status write without write enable is a problem; follows 4-byte address mode |
+
 ### Detection
 
 - Pipeline: measure channels → group them into buses → run every detector → choose the best
@@ -411,10 +443,10 @@ extends to its last edge.
 
 ### Not built
 
-Named in earlier plans and not in the code: layer decoders other than the serial ADC (Modbus RTU,
-SPI NOR flash, NMEA, AT commands), register maps for chips, software and protocol triggers,
-comparing captures, and exporting captures to `.sr`, VCD or CSV. They are not promised by this
-document.
+Named in earlier plans and not in the code: stacked decoders other than the ones in the table
+above (Modbus RTU, NMEA, AT commands), detection that suggests a stacked decoder, register maps
+for chips, software and protocol triggers, comparing captures, and exporting captures to `.sr`,
+VCD or CSV. They are not promised by this document.
 
 ## Electron security baseline
 

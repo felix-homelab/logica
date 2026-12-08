@@ -33,6 +33,23 @@ or straight from a detection. Its data can be shown as ASCII, hex, decimal or bi
 setting says how the number of problems changed, which is the quickest way to find the right
 setting.
 
+## Decoders on decoders
+
+Some protocols are spoken inside another one. A stacked decoder reads a decoder you already have
+instead of channels, and says what its bytes mean:
+
+| Decoder | On | Shows |
+|---|---|---|
+| SPI flash | an SPI decoder | each command of a serial NOR flash (25-series) by name, its address, the data read or programmed with the memory address of every byte, the status bits, and who made the chip and how large it is |
+
+Add the bus decoder first and check that it reads well, then add the stacked decoder on it. It
+follows the bus decoder: change the SPI mode and the flash commands are decoded again. It is
+drawn with the bus decoder, a command under MOSI and the data read under MISO.
+
+What it cannot read it says, with the reason: a program or erase the flash ignores because no
+write enable came before, a command cut short, data sent on four lines at once. A bus decoder
+that another decoder reads is removed after that one.
+
 ## Problems, explained
 
 A decoder reports problems on the frame where they happen: a framing or parity error, a missing

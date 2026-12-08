@@ -599,10 +599,14 @@ impl Engine {
         let Some(c) = self.captures.get_mut(&r.capture) else { return };
         let samples = c.store.sample_count();
         let mut updated = Vec::new();
-        for (id, d) in &mut c.decoders {
-            if d.advance_live(&c.store) {
+        // a stacked decoder after the one it reads
+        for id in crate::stack::order(&c.decoders) {
+            let Some(mut d) = c.decoders.remove(&id) else { continue };
+            let below = d.config.input.as_ref().and_then(|i| c.decoders.get(i)).map(|b| &b.result);
+            if d.advance_live(&c.store, below) {
                 updated.push(id.clone());
             }
+            c.decoders.insert(id, d);
         }
         let mut analog: Vec<String> =
             c.analog.iter_mut().filter_map(|(id, a)| a.advance_live(&c.store).then(|| id.clone())).collect();
@@ -702,10 +706,13 @@ impl Engine {
         c.meta.state = if stopped { CaptureState::Aborted } else { CaptureState::Complete };
         c.meta.segments = whole(end);
         let mut updated = Vec::new();
-        for (id, d) in &mut c.decoders {
-            if d.finish_live(&c.store, end) {
+        for id in crate::stack::order(&c.decoders) {
+            let Some(mut d) = c.decoders.remove(&id) else { continue };
+            let below = d.config.input.as_ref().and_then(|i| c.decoders.get(i)).map(|b| &b.result);
+            if d.finish_live(&c.store, end, below) {
                 updated.push(id.clone());
             }
+            c.decoders.insert(id, d);
         }
         let mut analog: Vec<String> = c
             .analog

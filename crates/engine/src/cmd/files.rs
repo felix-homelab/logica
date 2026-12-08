@@ -138,8 +138,25 @@ pub(crate) fn open(e: &mut Engine, _: &Ctx, i: FileOpenIn) -> Result<Done, Comma
     meta.id = id.clone();
     meta.title = title.clone();
     e.add_capture(id.clone(), meta, store, Some(path.clone()), backed);
-    // restore what was saved with the capture
-    for (did, cfg) in session.decoders {
+    // restore what was saved with the capture: a stacked decoder after the one it reads (one
+    // whose decoder is not there fails below, with a note)
+    let mut saved = session.decoders;
+    let mut order: Vec<String> = Vec::new();
+    loop {
+        let ready = |cfg: &crate::state::DecoderConfig| cfg.input.as_ref().is_none_or(|i| order.contains(i));
+        let next: Vec<String> = saved
+            .iter()
+            .filter(|(k, cfg)| !order.contains(k) && ready(cfg))
+            .map(|(k, _)| k.clone())
+            .collect();
+        if next.is_empty() {
+            break;
+        }
+        order.extend(next);
+    }
+    order.extend(saved.keys().filter(|k| !order.contains(k)).cloned().collect::<Vec<_>>());
+    for did in order {
+        let Some(cfg) = saved.remove(&did) else { continue };
         e.reserve_id(&did);
         let result = match super::decoders::run_decode(e, &id, &cfg) {
             Ok(r) => r,
@@ -152,7 +169,7 @@ pub(crate) fn open(e: &mut Engine, _: &Ctx, i: FileOpenIn) -> Result<Done, Comma
                 continue;
             }
         };
-        let d = super::decoders::decoder(e, cfg, result);
+        let d = super::decoders::decoder(e, &id, cfg, result);
         e.capture_mut(&id)?.decoders.insert(did, d);
     }
     for (aid, cfg) in session.analog {

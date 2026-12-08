@@ -78,7 +78,7 @@ calls are exact.
 | `save_capture` | read | Save as `.lacap` |
 | `summarize` | read | Per-channel measurements, bus groups, detected protocols with confidence and evidence, virtual analog channels with their range and suggested ones, problems; for the whole capture or a time range, on every channel or only on the `channels` named (looked at as if the capture had no others); bounded length |
 | `measure` | read | `stats` (frequency, period, duty, pulse widths, edge counts for a channel and range), `edges` (edges of chosen channels in a range, capped and paged), `between` (time between two edges), `analog` (minimum, maximum, time-weighted mean and RMS, peak to peak and value count of a virtual analog channel in a range) |
-| `decoder` | read | `add` (protocol, roles, settings; or from a detection), `update` (returns how the problem counts changed), `remove` |
+| `decoder` | read | `add` (protocol, roles, settings; or from a detection; a stacked protocol such as `spi-flash` takes `input`, the id of the decoder it reads, instead of roles), `update` (returns how the problem counts changed), `remove` |
 | `get_decoded` | read | Packets or frames filtered by time range, kind, problem and text; paged. `explain: true` groups problems and explains likely causes |
 | `search` | read | Query search over edges, decoded content and virtual analog values; hits with times |
 | `render` | read | A PNG image of a time range with decoder rows, virtual analog channels and markers, for agents that can see images (rendered by the engine, works headless) |

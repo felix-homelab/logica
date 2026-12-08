@@ -154,11 +154,15 @@ fn roles_text(caps: &Captures, capture: &str, roles: &Value) -> String {
 
 /// One line about a decoder summary.
 pub fn decoder_line(caps: &Captures, capture: &str, d: &Value) -> String {
+    // a stacked decoder is on another decoder, not on channels
+    let on = match d["config"]["input"].as_str() {
+        Some(input) => format!("reads {input}"),
+        None => roles_text(caps, capture, &d["config"]["roles"]),
+    };
     format!(
-        "{} {} ({}): {}, {}, {}",
+        "{} {} ({on}): {}, {}, {}",
         s(&d["id"]),
         s(&d["config"]["name"]),
-        roles_text(caps, capture, &d["config"]["roles"]),
         plural(d["packets"].as_u64().unwrap_or(0), "packet", "packets"),
         plural(d["frames"].as_u64().unwrap_or(0), "frame", "frames"),
         problems_text(&d["problemCounts"])

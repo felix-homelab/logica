@@ -1,5 +1,5 @@
 //! Logica's protocol engine (`docs/architecture.md`): bus grouping, detectors, streaming decoders, signal
-//! generators, the byte analyser and custom JSON protocols. No I/O; builds for WebAssembly.
+//! generators, stacked decoders, the byte analyser and custom JSON protocols. No I/O; builds for WebAssembly.
 //!
 //! Signal Detective (`../signal-detective`) is the behavioural reference (decision D12): its
 //! heuristics, evidence texts and knowledge are followed; its code is not ported.
@@ -21,6 +21,8 @@ pub mod protocol;
 pub mod pulsecode;
 pub mod pwm;
 pub mod spi;
+pub mod spi_flash;
+pub mod stack;
 pub mod stream;
 pub mod swd;
 pub mod synth;
@@ -51,6 +53,8 @@ pub fn built_in() -> Vec<Arc<dyn Protocol>> {
     code.push(Arc::new(jtag::Jtag::default()));
     let dmx = data_protocol("dmx512", &code);
     code.push(dmx);
+    // stacked decoders (ADR 0015) come after the protocols they read
+    code.push(Arc::new(spi_flash::SpiFlashProtocol::default()));
     code
 }
 

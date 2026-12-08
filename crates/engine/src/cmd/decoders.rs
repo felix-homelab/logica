@@ -15,49 +15,97 @@ use logica_protocols::types::{
 
 use crate::contract::{CommandError, ErrorCode, Event};
 use crate::engine::{Ctx, Done, Engine, err};
-use crate::state::{Decoder, DecoderConfig, DecoderSummary};
+use crate::stack::{LiveStack, readers, reads_decoder};
+use crate::state::{Decoder, DecoderConfig, DecoderSummary, Live};
 
 use super::{Nothing, inv, out};
 
-/// A decoder from its configuration and decode, its channels in the protocol's role order.
-pub(crate) fn decoder(e: &Engine, cfg: DecoderConfig, result: DecodeResult) -> Decoder {
+/// A decoder from its configuration and decode, its channels in the protocol's role order; a
+/// stacked decoder has the channels of the decoder it reads.
+pub(crate) fn decoder(e: &Engine, capture: &str, cfg: DecoderConfig, result: DecodeResult) -> Decoder {
     let order: Vec<String> = e
         .registry
         .get(&cfg.protocol)
         .map(|p| p.roles().iter().map(|r| r.key.clone()).collect())
         .unwrap_or_default();
     let keys: Vec<&str> = order.iter().map(String::as_str).collect();
-    Decoder::new(cfg, result, &keys)
+    let below =
+        cfg.input.as_ref().and_then(|i| e.capture(capture).ok()?.decoders.get(i)).map(|b| b.channels.clone());
+    let mut d = Decoder::new(cfg, result, &keys);
+    if let Some(channels) = below {
+        d.channels = channels;
+    }
+    d
 }
 
-/// Decodes a whole capture with a configuration.
+/// Decodes a whole capture with a configuration (a capture that is not running).
 pub(crate) fn run_decode(
     e: &Engine,
     capture: &str,
     cfg: &DecoderConfig,
 ) -> Result<DecodeResult, CommandError> {
-    let c = e.capture(capture)?;
-    decode_store(&e.registry, &c.store, &c.meta, &cfg.protocol, &cfg.roles, &cfg.settings, Batching::Whole)
-        .map_err(|m| err(ErrorCode::InvalidInput, m))
+    decode_now(e, capture, cfg).map(|(result, _)| result)
 }
 
 /// Decodes a capture as it is now: a finished capture whole; a capture still running up to its
-/// newest data, with a live decode that follows it from there.
+/// newest data, with a live decode that follows it from there. A stacked decoder reads the
+/// decode of the decoder below it instead of the capture.
 fn decode_now(
     e: &Engine,
     capture: &str,
     cfg: &DecoderConfig,
-) -> Result<(DecodeResult, Option<LiveDecode>), CommandError> {
+) -> Result<(DecodeResult, Option<Live>), CommandError> {
     let c = e.capture(capture)?;
-    if c.meta.state != logica_core::capture::CaptureState::Capturing {
-        return Ok((run_decode(e, capture, cfg)?, None));
-    }
     let bad = |m: String| err(ErrorCode::InvalidInput, m);
+    let running = c.meta.state == logica_core::capture::CaptureState::Capturing;
+    let mut result = DecodeResult::default();
+    if reads_decoder(&e.registry, cfg).map_err(bad)? {
+        let input = cfg.input.as_deref().unwrap_or_default();
+        let below = c.decoders.get(input).ok_or_else(|| {
+            err(ErrorCode::NotFound, format!("There is no decoder \"{input}\" on this capture to read."))
+        })?;
+        let mut live =
+            LiveStack::new(&e.registry, cfg, input, &below.config, c.meta.sample_rate_hz).map_err(bad)?;
+        live.advance(&below.result, &mut result);
+        if running {
+            return Ok((result, Some(Live::Stack(live))));
+        }
+        live.finish(&below.result, c.store.sample_count(), &mut result);
+        return Ok((result, None));
+    }
+    if !running {
+        let (p, r, s) = (&cfg.protocol, &cfg.roles, &cfg.settings);
+        return decode_store(&e.registry, &c.store, &c.meta, p, r, s, Batching::Whole)
+            .map(|result| (result, None))
+            .map_err(bad);
+    }
     let mut live = LiveDecode::new(&e.registry, &c.store, &c.meta, &cfg.protocol, &cfg.roles, &cfg.settings)
         .map_err(bad)?;
-    let mut result = DecodeResult::default();
     live.advance(&c.store, &mut result).map_err(bad)?;
-    Ok((result, Some(live)))
+    Ok((result, Some(Live::Wires(live))))
+}
+
+/// After a decoder changed: the decoders that read it decode again, and so on up the stack. They
+/// are derived from it, so this is part of its command and its undo, not an entry of its own. One
+/// that no longer fits (the SPI decoder went to 16-bit words) keeps its settings and says why it
+/// is empty.
+fn follow_stack(e: &mut Engine, capture: &str, decoder_id: &str) {
+    let Ok(c) = e.capture(capture) else { return };
+    let name = c.decoders.get(decoder_id).map(|d| d.config.name.clone()).unwrap_or_default();
+    for id in readers(&c.decoders, decoder_id) {
+        let Ok(c) = e.capture(capture) else { return };
+        let cfg = c.decoders[&id].config.clone();
+        let (result, live) = decode_now(e, capture, &cfg).unwrap_or_else(|x| {
+            let note = format!("Nothing is decoded since {name} changed: {}", x.message);
+            (DecodeResult { notes: vec![note], ..DecodeResult::default() }, None)
+        });
+        let mut d = decoder(e, capture, cfg, result);
+        d.live = live;
+        let Ok(c) = e.capture_mut(capture) else { return };
+        c.decoders.insert(id.clone(), d);
+        e.emit(Event::DecoderUpdated { capture: capture.into(), decoder: id.clone() });
+        follow_stack(e, capture, &id);
+    }
 }
 
 fn channels_text(r: &Roles) -> String {
@@ -78,8 +126,12 @@ pub struct DecoderAddIn {
     pub capture: String,
     /// A protocol id from protocol.list, such as "i2c".
     pub protocol: String,
-    /// Role to physical channel, such as {"scl": 5, "sda": 4}.
+    /// Role to physical channel, such as {"scl": 5, "sda": 4}. Empty for a stacked decoder.
+    #[serde(default)]
     pub roles: Roles,
+    /// For a stacked decoder (a protocol with `stacksOn` in protocol.list, such as "spi-flash"):
+    /// the id of the decoder it reads instead of channels.
+    pub input: Option<String>,
     #[serde(default)]
     pub settings: Settings,
     pub name: Option<String>,
@@ -118,8 +170,16 @@ pub(crate) fn add(e: &mut Engine, _: &Ctx, i: DecoderAddIn) -> Result<Done, Comm
         name: i.name.clone().unwrap_or_else(|| title.clone()),
         data_format: i.data_format.unwrap_or_default(),
         packet_line: i.packet_line.unwrap_or(false),
+        input: i.input.clone(),
     };
     let (result, live) = decode_now(e, &i.capture, &cfg)?;
+    // what it is on: its channels, or the decoder it reads
+    let on = match &i.input {
+        Some(input) => {
+            format!(" on {}", e.capture(&i.capture)?.decoders.get(input).map_or(input, |b| &b.config.name))
+        }
+        None => channels_text(&i.roles),
+    };
     let id = match &i.id {
         Some(id) => {
             e.reserve_id(id);
@@ -127,7 +187,7 @@ pub(crate) fn add(e: &mut Engine, _: &Ctx, i: DecoderAddIn) -> Result<Done, Comm
         }
         None => e.new_id(&format!("{}-", i.protocol)),
     };
-    let mut d = decoder(e, cfg.clone(), result);
+    let mut d = decoder(e, &i.capture, cfg.clone(), result);
     d.live = live;
     let c = e.capture_mut(&i.capture)?;
     if c.decoders.contains_key(&id) {
@@ -147,7 +207,7 @@ pub(crate) fn add(e: &mut Engine, _: &Ctx, i: DecoderAddIn) -> Result<Done, Comm
     Ok(Done::edit(
         out(&DecoderOut { decoder: summary }),
         inv("decoder.remove", &DecoderRef { capture: i.capture.clone(), decoder: id }),
-        format!("added {} {title} decoder{}", article(&title), channels_text(&i.roles)),
+        format!("added {} {title} decoder{on}", article(&title)),
     )
     .canonical(out(&canonical)))
 }
@@ -157,7 +217,8 @@ pub(crate) fn add(e: &mut Engine, _: &Ctx, i: DecoderAddIn) -> Result<Done, Comm
 pub struct DecoderUpdateIn {
     pub capture: String,
     pub decoder: String,
-    /// New roles (all of them).
+    /// New roles (all of them). A stacked decoder has none; the decoder it reads cannot be
+    /// changed, so remove it and add it on the other one.
     pub roles: Option<Roles>,
     /// Settings to change; the others keep their values.
     pub settings: Option<Settings>,
@@ -243,13 +304,16 @@ pub(crate) fn update(e: &mut Engine, _: &Ctx, i: DecoderUpdateIn) -> Result<Done
         decode_now(e, &i.capture, &cfg)?
     };
     let after = result.problem_counts.clone();
-    let mut d = decoder(e, cfg, result);
+    let mut d = decoder(e, &i.capture, cfg, result);
     d.live = live;
     let c = e.capture_mut(&i.capture)?;
     let summary = DecoderSummary::of(&i.decoder, &d);
     c.decoders.insert(i.decoder.clone(), d);
     e.emit(Event::DecoderUpdated { capture: i.capture.clone(), decoder: i.decoder.clone() });
     super::analog::follow_decoder(e, &i.capture, &i.decoder);
+    if !same {
+        follow_stack(e, &i.capture, &i.decoder);
+    }
     let codes: std::collections::BTreeSet<ProblemCode> = before.keys().chain(after.keys()).copied().collect();
     let problem_changes = codes
         .into_iter()
@@ -280,6 +344,14 @@ pub(crate) fn update(e: &mut Engine, _: &Ctx, i: DecoderUpdateIn) -> Result<Done
 pub(crate) fn remove(e: &mut Engine, _: &Ctx, i: DecoderRef) -> Result<Done, CommandError> {
     find(e, &i.capture, &i.decoder)?;
     let c = e.capture_mut(&i.capture)?;
+    // a decoder another one reads stays: removing it would take that one's data away with it
+    if let Some(reader) = readers(&c.decoders, &i.decoder).first() {
+        let (name, on) = (&c.decoders[reader].config.name, &c.decoders[&i.decoder].config.name);
+        return Err(err(
+            ErrorCode::InvalidInput,
+            format!("{name} ({reader}) reads {on}. Remove {name} first, then {on}."),
+        ));
+    }
     let d =
         c.decoders.remove(&i.decoder).ok_or_else(|| err(ErrorCode::NotFound, "There is no such decoder."))?;
     e.emit(Event::DecoderUpdated { capture: i.capture.clone(), decoder: i.decoder.clone() });
@@ -288,6 +360,7 @@ pub(crate) fn remove(e: &mut Engine, _: &Ctx, i: DecoderRef) -> Result<Done, Com
         capture: i.capture.clone(),
         protocol: d.config.protocol.clone(),
         roles: d.config.roles.clone(),
+        input: d.config.input.clone(),
         settings: d.config.settings.clone(),
         name: Some(d.config.name.clone()),
         data_format: Some(d.config.data_format),

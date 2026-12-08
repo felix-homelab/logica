@@ -14,6 +14,7 @@ use logica_protocols::analyse::LiveDecode;
 use logica_protocols::types::{DataFormat, DecodeResult, FrameKind, ProblemCode, Roles, Settings};
 
 use crate::contract::Actor;
+use crate::stack::LiveStack;
 
 /// A decoder's configuration: what `decoder.add` takes and an undo restores.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -30,6 +31,18 @@ pub struct DecoderConfig {
     /// line, an I2C transaction) as one text.
     #[serde(default)]
     pub packet_line: bool,
+    /// A stacked decoder (ADR 0015): the id of the decoder of this capture it reads instead of
+    /// channels. Its roles are empty then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+}
+
+/// A decode that follows a running capture.
+pub enum Live {
+    /// From the capture's channels.
+    Wires(LiveDecode),
+    /// From the decoder a stacked decoder reads.
+    Stack(LiveStack),
 }
 
 pub struct Decoder {
@@ -37,12 +50,15 @@ pub struct Decoder {
     /// The whole-capture decode (paged by `decoder.frames`); while capturing, what is decoded so
     /// far.
     pub result: DecodeResult,
-    /// Channels its data frames are drawn under, in order.
+    /// Channels its data frames are drawn under, in order. A stacked decoder's frames keep the
+    /// channel of what they explain (a flash command under MOSI, the data read under MISO), so
+    /// every channel one of its frames is on counts.
     pub lanes: Vec<u32>,
-    /// Its channels in the protocol's role order (SPI: CLK, CS, MOSI, MISO).
+    /// Its channels in the protocol's role order (SPI: CLK, CS, MOSI, MISO); for a stacked
+    /// decoder those of the decoder it reads.
     pub channels: Vec<u32>,
     /// The decode following the capture while it is captured.
-    pub live: Option<LiveDecode>,
+    pub live: Option<Live>,
 }
 
 /// Frames that carry data (bytes, words, samples): what the waveform's text row writes out.
@@ -50,11 +66,16 @@ pub fn is_data(kind: FrameKind) -> bool {
     matches!(kind, FrameKind::Data | FrameKind::Sample)
 }
 
+/// Whether a frame's channel is one the decoder's frames are drawn under.
+fn has_lane(cfg: &DecoderConfig, f: &logica_protocols::types::Frame) -> bool {
+    f.row == 0 && (cfg.input.is_some() || is_data(f.kind))
+}
+
 impl Decoder {
     /// `role_order`: the protocol's role keys in display order; roles it does not name follow.
     pub fn new(config: DecoderConfig, result: DecodeResult, role_order: &[&str]) -> Self {
         let lanes: BTreeSet<u32> =
-            result.frames.iter().filter(|f| f.row == 0 && is_data(f.kind)).map(|f| f.lane).collect();
+            result.frames.iter().filter(|f| has_lane(&config, f)).map(|f| f.lane).collect();
         let named = role_order.iter().filter_map(|k| config.roles.get(*k).copied().flatten());
         let rest =
             config.roles.iter().filter(|(k, _)| !role_order.contains(&k.as_str())).filter_map(|(_, c)| *c);
@@ -70,7 +91,7 @@ impl Decoder {
     /// Adds the lanes of frames from index `from` on.
     fn absorb(&mut self, from: usize) {
         for f in &self.result.frames[from.min(self.result.frames.len())..] {
-            if f.row == 0 && is_data(f.kind) && !self.lanes.contains(&f.lane) {
+            if has_lane(&self.config, f) && !self.lanes.contains(&f.lane) {
                 let at = self.lanes.partition_point(|&l| l < f.lane);
                 self.lanes.insert(at, f.lane);
             }
@@ -78,11 +99,17 @@ impl Decoder {
     }
 
     /// Decodes what arrived since the last call; returns whether anything new was decoded. A
-    /// failing live decode ends with a note and keeps what it decoded.
-    pub fn advance_live(&mut self, store: &CaptureStore) -> bool {
-        let Some(live) = self.live.as_mut() else { return false };
+    /// failing live decode ends with a note and keeps what it decoded. `below` is the decode of
+    /// the decoder a stacked decoder reads, already advanced.
+    pub fn advance_live(&mut self, store: &CaptureStore, below: Option<&DecodeResult>) -> bool {
         let from = self.result.frames.len();
-        match live.advance(store, &mut self.result) {
+        let changed = match (self.live.as_mut(), below) {
+            (None, _) => return false,
+            (Some(Live::Wires(live)), _) => live.advance(store, &mut self.result),
+            (Some(Live::Stack(live)), Some(below)) => Ok(live.advance(below, &mut self.result)),
+            (Some(Live::Stack(_)), None) => Err("the decoder it reads is gone.".into()),
+        };
+        match changed {
             Ok(changed) => {
                 self.absorb(from);
                 changed
@@ -96,10 +123,19 @@ impl Decoder {
     }
 
     /// The capture ended at `end`: the decoder emits what is pending and stops following.
-    pub fn finish_live(&mut self, store: &CaptureStore, end: Sample) -> bool {
+    /// `below` as for [`Decoder::advance_live`], already finished.
+    pub fn finish_live(&mut self, store: &CaptureStore, end: Sample, below: Option<&DecodeResult>) -> bool {
         let Some(live) = self.live.take() else { return false };
         let from = self.result.frames.len();
-        if let Err(e) = live.finish(store, end, &mut self.result) {
+        let done = match (live, below) {
+            (Live::Wires(live), _) => live.finish(store, end, &mut self.result),
+            (Live::Stack(live), Some(below)) => {
+                live.finish(below, end, &mut self.result);
+                Ok(())
+            }
+            (Live::Stack(_), None) => Err("the decoder it reads is gone.".into()),
+        };
+        if let Err(e) = done {
             self.result.notes.push(format!("Live decoding stopped: {e}"));
         }
         self.absorb(from);
@@ -173,10 +209,12 @@ pub struct ChannelEntry {
 pub struct DecoderSummary {
     pub id: String,
     pub config: DecoderConfig,
-    /// Channels its data appears under (SPI: MOSI and MISO; UART: RX and TX), in order.
+    /// Channels its data appears under (SPI: MOSI and MISO; UART: RX and TX), in order; for a
+    /// stacked decoder every channel one of its frames is on.
     pub lanes: Vec<u32>,
     /// Its channels in the protocol's role order (SPI: CLK, CS, MOSI, MISO): the order they are
-    /// shown in, grouped under the decoder.
+    /// shown in, grouped under the decoder. A stacked decoder (`config.input`) has the channels
+    /// of the decoder it reads.
     pub channels: Vec<u32>,
     pub frames: usize,
     pub packets: usize,

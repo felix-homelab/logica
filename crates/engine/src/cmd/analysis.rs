@@ -772,6 +772,9 @@ pub struct ProtocolEntry {
     pub settings: Vec<SettingSpec>,
     pub has_decoder: bool,
     pub alias_of: Option<String>,
+    /// A stacked decoder (ADR 0015): the protocols whose decoders it reads instead of channels.
+    /// `decoder.add` takes such a decoder's id as `input`, and no roles.
+    pub stacks_on: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -801,6 +804,7 @@ fn entry(p: &dyn logica_protocols::Protocol) -> ProtocolEntry {
         settings: p.settings().to_vec(),
         has_decoder: p.has_decoder(),
         alias_of: p.alias_of().map(String::from),
+        stacks_on: p.stacks_on().iter().map(|s| (*s).to_string()).collect(),
     }
 }
 
