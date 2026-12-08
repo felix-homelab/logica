@@ -49,8 +49,11 @@ button { font: inherit; color: inherit; }
 /* the rail is at the right edge with its panel next to it, and the waveform starts at the left
    edge of the window. In the document the rail still comes first, so the keyboard reaches the
    panels before the capture. */
-.main { display: grid; grid-template-columns: minmax(0, 1fr) 44px; min-height: 0; }
-.main[data-side] { grid-template-columns: minmax(0, 1fr) var(--side-w, 320px) 44px; }
+.main { display: grid; grid-template-columns: var(--gutter) minmax(0, 1fr) 44px; min-height: 0; --gutter: 12px; }
+.main[data-side] { grid-template-columns: var(--gutter) minmax(0, 1fr) var(--side-w, 320px) 44px; }
+/* a narrow strip at the left edge, the rail's counterpart: the capture sits in a frame, so a
+   signal that runs out of view ends at a line of the window and not at the window's edge */
+.main::before { content: ""; order: 0; border-right: 1px solid var(--line); background: var(--bg-1); }
 .main > .centre { order: 1; }
 .main > .side { order: 2; }
 .main > .rail { order: 3; }

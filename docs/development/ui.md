@@ -24,8 +24,9 @@ command exists for agents and the command line too (ADR 0001).
 - **Mockups.** `design/mockups/` shows the main screens in both themes. They are approved as the
   starting point; the window is expected to move on from them as it is built.
 - **Layout: the waveform takes the window.** A top bar holds the open captures as tabs, a narrow
-  rail at the right edge opens one panel at a time, right next to it, so the waveform starts at
-  the left edge of the window, and a status line is at the bottom. The rail has the window's
+  rail at the right edge opens one panel at a time, right next to it, and a narrow
+  strip at the left edge is its counterpart, so the capture sits in a frame and a signal that
+  runs out of view ends at a line of the window; a status line is at the bottom. The rail has the window's
   panels at the top (the analyser, the activity) and under them, while a capture is in front,
   that capture's panels (channels, markers, search, measurements). Those are the inspector,
   which is in the same place next to the rail: a button and the panel it opens are never on
