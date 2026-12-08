@@ -1,8 +1,21 @@
 # Install
 
-> Logica has no release yet, and the desktop window is being redesigned and is not part of the
-> build today. Until the first release (0.1.0), Logica is built from source and used through the
-> `logica` command line and through MCP.
+## Download a release
+
+Each release has, on the
+[Releases page](https://github.com/felix-homelab/logica/releases/latest): an installer for
+Windows (x64), an AppImage for Linux (x64) and a disk image for macOS (Apple silicon), the
+standalone `logica` command for each system, and `SHA256SUMS` to check the downloads.
+
+The installers are not code-signed, so your system asks once whether you trust them:
+
+- **Windows:** when SmartScreen says "Windows protected your PC", choose **More info** →
+  **Run anyway**.
+- **macOS:** open the app once, then allow it under **System Settings** → **Privacy & Security** →
+  **Open Anyway**. macOS does not update the app by itself; download new releases yourself.
+- **Linux:** make the AppImage executable (`chmod +x Logica-*.AppImage`) and start it.
+
+The app updates itself on Windows and Linux.
 
 ## Build from source
 
@@ -40,23 +53,6 @@ capture.
 ## Connect an agent
 
 [MCP](mcp.md) says how to add Logica to Claude Code or another agent.
-
-## When releases exist
-
-Each release will have, on the
-[Releases page](https://github.com/felix-homelab/logica/releases): an installer for Windows, an
-AppImage for Linux and a disk image for macOS, the standalone `logica` command for each system,
-and `SHA256SUMS` to check the downloads.
-
-The installers will not be code-signed, so your system asks once whether you trust them:
-
-- **Windows:** when SmartScreen says "Windows protected your PC", choose **More info** →
-  **Run anyway**.
-- **macOS:** open the app once, then allow it under **System Settings** → **Privacy & Security** →
-  **Open Anyway**. macOS does not update the app by itself; download new releases yourself.
-- **Linux:** make the AppImage executable (`chmod +x Logica-*.AppImage`) and start it.
-
-The app updates itself on Windows and Linux.
 
 ## Where Logica keeps its data
 
