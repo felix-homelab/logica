@@ -71,7 +71,6 @@ let restarts = 0;
 const crashes: number[] = [];
 let quitting = false;
 let main: BrowserWindow | undefined;
-let settingsWindow: BrowserWindow | undefined;
 /** Windows whose page has loaded: they get an engine port whenever an engine is ready. */
 const loaded = new Set<BrowserWindow>();
 let mcpPort: number | null = null;
@@ -213,10 +212,10 @@ function secure(win: BrowserWindow): void {
   win.on('responsive', () => log.write('info', 'main', 'The window responds again.'));
 }
 
-function load(win: BrowserWindow, hash = ''): void {
+function load(win: BrowserWindow): void {
   const url = process.env.ELECTRON_RENDERER_URL;
-  if (!app.isPackaged && url) void win.loadURL(`${url}${hash ? `#${hash}` : ''}`);
-  else void win.loadURL(`app://logica/index.html${hash ? `#${hash}` : ''}`);
+  if (!app.isPackaged && url) void win.loadURL(url);
+  else void win.loadURL('app://logica/index.html');
 }
 
 /**
@@ -342,31 +341,6 @@ function createMain(): void {
   load(win);
 }
 
-function openSettings(): void {
-  if (settingsWindow) {
-    settingsWindow.focus();
-    return;
-  }
-  const win = (settingsWindow = new BrowserWindow({
-    width: 560,
-    height: 640,
-    minWidth: 480,
-    minHeight: 480,
-    title: 'Logica settings',
-    icon: windowIcon(),
-    parent: main,
-    backgroundColor: '#16181d',
-    webPreferences,
-  }));
-  secure(win);
-  win.setMenuBarVisibility(false);
-  onLoaded(win, () => {});
-  win.on('closed', () => {
-    settingsWindow = undefined;
-  });
-  load(win, 'settings');
-}
-
 async function chooseFiles(): Promise<string[]> {
   const r = await dialog.showOpenDialog(main ?? BrowserWindow.getFocusedWindow()!, {
     title: 'Open a file',
@@ -407,7 +381,7 @@ function buildMenu(): void {
         action('Save as…', 'file.saveAs', 'CmdOrCtrl+Shift+S'),
         action('Close tab', 'capture.close', 'CmdOrCtrl+W'),
         { type: 'separator' },
-        { label: 'Settings…', accelerator: 'CmdOrCtrl+,', registerAccelerator: false, click: openSettings },
+        action('Settings…', 'settings', 'CmdOrCtrl+,'),
         ...(mac ? [] : [{ type: 'separator' as const }, { role: 'quit' as const }]),
       ],
     },
@@ -476,7 +450,6 @@ ipcMain.on('logica:opened', (_e, file: string) => {
   setSettings(settingsFile.withRecent(settings, file));
   buildMenu();
 });
-ipcMain.on('logica:open-settings', () => openSettings());
 ipcMain.on('logica:engine-restart', () => {
   if (engine || engineState.state !== 'failed') return;
   crashes.length = 0;

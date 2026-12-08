@@ -134,7 +134,6 @@ contextBridge.exposeInMainWorld('logica', {
 
   getSettings: (): Promise<unknown> => ipcRenderer.invoke('logica:settings-get'),
   setSettings: (s: unknown): Promise<unknown> => ipcRenderer.invoke('logica:settings-set', s),
-  openSettings: (): void => ipcRenderer.send('logica:open-settings'),
   onSettings: (l: (s: unknown) => void) => on('logica:settings', l),
   onMcp: (l: (m: { port: number | null; error: string | null }) => void) => on('logica:mcp', l),
   onOpenFiles: (l: (files: string[]) => void) => on('logica:open-files', l),

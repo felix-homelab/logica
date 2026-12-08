@@ -135,7 +135,11 @@ function AtCursorsView({ capture, view }: { capture: CaptureInfo; view: ViewStat
 
 export function Measure({ capture, view }: { capture: CaptureInfo; view: ViewState }) {
   const first = capture.channels[0];
-  const [target, setTarget] = useState<Target | null>(first ? `d${first.index}` : capture.analog[0] ? `a${capture.analog[0].id}` : null);
+  const usual: Target | null = first ? `d${first.index}` : capture.analog[0] ? `a${capture.analog[0].id}` : null;
+  const [chosen, setTarget] = useState<Target | null>(usual);
+  // a virtual analog channel that was removed since (here, by undo or by an agent) is not measured
+  const there = chosen !== null && (chosen[0] === 'd' ? capture.channels.some((c) => `d${c.index}` === chosen) : capture.analog.some((a) => `a${a.id}` === chosen));
+  const target = there ? chosen : usual;
   const [stats, setStats] = useState<{ target: Target; digital?: Stats; analog?: AnalogStats } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   // a stretch placed with the measuring tool is measured on the channel it was placed on

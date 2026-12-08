@@ -2,7 +2,7 @@
 // choices, sample counts, and problems explained before anything starts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { untilStoppedLimit, longTime, mostSamples, lengthFor, UNTIL_STOPPED_SECONDS, channelLabel, commonRates, configFor, defaultChoice, guessShared, problems, samplesFor, titleFor, togetherIssues, togetherProblems, captureSteps, currentStep, shortModel, togetherTitle } from '../src/renderer/src/captureplan.ts';
+import { captureToReplace, untilStoppedLimit, longTime, mostSamples, lengthFor, UNTIL_STOPPED_SECONDS, channelLabel, commonRates, configFor, defaultChoice, guessShared, problems, samplesFor, titleFor, togetherIssues, togetherProblems, captureSteps, currentStep, shortModel, togetherTitle } from '../src/renderer/src/captureplan.ts';
 import { rate } from '../src/renderer/src/format.ts';
 
 const vla = {
@@ -274,4 +274,16 @@ test('only a stream runs until it is stopped: a buffer keeps its duration', () =
   assert.equal(lengthFor('buffer', timed), timed);
   // so a buffer capture never asks for the whole count
   assert.equal(samplesFor(shared, 1e6, lengthFor('buffer', until)), 500_000);
+});
+
+test('a new capture replaces only an unsaved, finished capture from an analyser, and only when asked to', () => {
+  const live = { id: 'c1', source: { kind: 'device' }, path: null, state: 'complete' };
+  assert.equal(captureToReplace('replace', live), 'c1');
+  assert.equal(captureToReplace('replace', { ...live, state: 'aborted' }), 'c1', 'a capture that was stopped');
+  assert.equal(captureToReplace('tab', live), null, 'the usual: every capture its own tab');
+  assert.equal(captureToReplace('replace', undefined), null, 'the start screen is in front');
+  assert.equal(captureToReplace('replace', { ...live, path: 'C:/kept.lacap' }), null, 'saved to a file: kept');
+  assert.equal(captureToReplace('replace', { ...live, source: { kind: 'file' }, path: 'a.demo' }), null, 'an opened file');
+  assert.equal(captureToReplace('replace', { ...live, source: { kind: 'synthetic' } }), null);
+  assert.equal(captureToReplace('replace', { ...live, state: 'capturing' }), null, 'still running, on another analyser');
 });

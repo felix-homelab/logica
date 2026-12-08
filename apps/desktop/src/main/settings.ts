@@ -1,4 +1,4 @@
-// The app's settings (docs/development/ui.md: settings window): a JSON file in the data folder, read once and
+// The app's settings (docs/development/ui.md: the settings): a JSON file in the data folder, read once and
 // written on every change. Unknown or broken values fall back to the defaults.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -9,6 +9,11 @@ export interface Settings {
   mcp: boolean;
   /** Show the minimap, the whole capture in a strip above the waveform. */
   minimap: boolean;
+  /**
+   * What a capture started in the window does with the capture in front: `tab` leaves it and
+   * opens a new tab, `replace` closes it when it came from an analyser and was never saved.
+   */
+  newCapture: 'tab' | 'replace';
   /** Hide explanations of detections and problems. */
   expert: boolean;
   /** The engine's chunk cache, in MB (docs/architecture.md). Takes effect at the next start. */
@@ -19,7 +24,7 @@ export interface Settings {
   recent: string[];
 }
 
-export const DEFAULTS: Settings = { theme: 'system', mcp: true, minimap: true, expert: false, memoryMb: 512, updates: true, recent: [] };
+export const DEFAULTS: Settings = { theme: 'system', mcp: true, minimap: true, newCapture: 'tab', expert: false, memoryMb: 512, updates: true, recent: [] };
 
 const MAX_RECENT = 10;
 
@@ -37,6 +42,7 @@ export function sanitize(s: Settings): Settings {
     theme: ['system', 'light', 'dark'].includes(s.theme) ? s.theme : DEFAULTS.theme,
     mcp: typeof s.mcp === 'boolean' ? s.mcp : DEFAULTS.mcp,
     minimap: typeof s.minimap === 'boolean' ? s.minimap : DEFAULTS.minimap,
+    newCapture: s.newCapture === 'replace' ? 'replace' : DEFAULTS.newCapture,
     expert: typeof s.expert === 'boolean' ? s.expert : DEFAULTS.expert,
     memoryMb: Number.isFinite(s.memoryMb) ? Math.min(65536, Math.max(64, Math.round(s.memoryMb))) : DEFAULTS.memoryMb,
     updates: typeof s.updates === 'boolean' ? s.updates : DEFAULTS.updates,

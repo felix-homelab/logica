@@ -117,14 +117,16 @@ export interface SheetProps {
   title: string;
   children: ReactNode;
   closeLabel?: string;
+  /** `wider` for what is laid out in columns (the keyboard map). */
+  width?: 'wide' | 'wider';
   onClose: () => void;
 }
 
 /** A dialog that shows something to read and is closed again. */
-export function Sheet({ isOpen, title, children, closeLabel = 'Close', onClose }: SheetProps) {
+export function Sheet({ isOpen, title, children, closeLabel = 'Close', width = 'wide', onClose }: SheetProps) {
   return (
     <ModalOverlay className="lg-overlay" isOpen={isOpen} isDismissable onOpenChange={(open) => !open && onClose()}>
-      <Modal className="lg-modal lg-modal--wide">
+      <Modal className={`lg-modal lg-modal--${width}`}>
         <AriaDialog className="lg-dialog">
           <Heading slot="title" className="lg-dialog__title">
             {title}

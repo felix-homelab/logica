@@ -1,6 +1,6 @@
-// The window (docs/development/ui.md): a top bar with the open captures as tabs, a rail that opens
+// The window (docs/development/ui.md): a top bar with the open captures as tabs, a rail at the right that opens
 // one panel at a time, the capture in front (or the start screen), and a status line. The settings
-// are a window of their own (#settings).
+// are a dialog in it.
 import { useEffect, useMemo, useState } from 'react';
 import { Button, EnglishNumbers, IconButton, Icon, Mark } from '@logica/ui';
 import { bridge, mod } from './bridge.ts';
@@ -24,6 +24,7 @@ import { inspect,
   who,
   isAgent,
   type CaptureInfo,
+  type Inspected,
 } from './store.ts';
 import { zoomAt } from './viewmath.ts';
 import { Boundary } from './Boundary.tsx';
@@ -32,8 +33,9 @@ import { Settings } from './Settings.tsx';
 import { Activity } from './panels/Activity.tsx';
 import { Device } from './panels/Device.tsx';
 import { findProtocols, openDecoders, Workbench } from './workbench/Workbench.tsx';
+import { Inspector } from './workbench/Inspector.tsx';
 import { addMarker } from './workbench/markers.ts';
-import { commandForKey } from './commands.ts';
+import { commandForKey, inDialog } from './commands.ts';
 import { CommandPalette, KeyboardMap } from './Palette.tsx';
 import { Splitter, useSize } from './Splitter.tsx';
 import { Busy } from './Busy.tsx';
@@ -71,9 +73,19 @@ function Main() {
   const side = useStore((s) => s.side);
   const home = useStore((s) => s.home);
   const active = useActive();
-  const sideWidth = useSize('side');
+  // which of the capture's panels is open next to the waveform, for the rail's buttons
+  const inspectedWhat = useStore((s) => (active && s.inspected?.capture === active.id ? s.inspected.what : null));
+  const inspected = inspectedWhat?.kind ?? null;
+  const panel = (what: Inspected) => inspect(inspected === what.kind ? null : what);
+  const view = useStore((s) => (active ? s.views[active.id] : undefined));
+  // one panel at a time next to the rail: a panel of the window, or the capture's inspector
+  const showInspector = !side && !!active && !!inspectedWhat && !!view;
+  const panelWidth = useSize('side');
+  const inspectorWidth = useSize('inspector');
+  const sideWidth = side ? panelWidth : inspectorWidth;
   const [palette, setPalette] = useState(false);
   const [keys, setKeys] = useState(false);
+  const [settings, setSettings] = useState(false);
 
   // what the menu and the keys do; the window owns both, so a key never fires twice
   const actions = useMemo<Record<string, () => void>>(() => {
@@ -115,7 +127,7 @@ function Main() {
         const v = view();
         if (active && v) setView(active.id, { ...v, from: 0, to: active.sampleCount });
       },
-      settings: () => bridge().openSettings(),
+      settings: () => setSettings(true),
     };
   }, [active]);
 
@@ -126,6 +138,9 @@ function Main() {
       // undo in a text field belongs to the field
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
       if (!id || (typing && id.startsWith('history.'))) return;
+      // a question that is open is answered first: nothing behind it is closed, saved or undone.
+      // The palette's own key stays, so Ctrl K in it does nothing surprising.
+      if (inDialog(e.target) && id !== 'palette') return;
       e.preventDefault();
       actions[id]?.();
     };
@@ -172,12 +187,20 @@ function Main() {
             </button>
           </li>
           {session.captures.map((c) => (
-            <li key={c.id} className="tab" data-active={c.id === active?.id || undefined}>
+            <li
+              key={c.id}
+              className="tab"
+              data-active={c.id === active?.id || undefined}
+              // the middle button closes a tab, as in a browser or an editor (and does not start scrolling)
+              onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+              onAuxClick={(e) => e.button === 1 && close(c)}
+            >
               <button
                 className="tab__name"
                 aria-current={c.id === active?.id ? 'page' : undefined}
                 aria-label={c.unsaved ? `${c.title}, not saved` : undefined}
-                title={c.title}
+                // two files of the same name are told apart by where they are
+                title={c.path ?? c.title}
                 onClick={() => activate(c.id)}
               >
                 <span className="tab__label">{c.title}</span>
@@ -207,21 +230,32 @@ function Main() {
         )}
       </header>
 
-      <div className="main" data-side={side ?? undefined} style={{ ['--side-w' as string]: `${sideWidth}px` }}>
+      <div className="main" data-side={side ?? (showInspector ? 'inspector' : undefined)} style={{ ['--side-w' as string]: `${sideWidth}px` }}>
         <nav className="rail" aria-label="Panels">
-          <IconButton label="Analyser: capture from a device" icon="device" shortcut={[mod(), 'D']} placement="right" isSelected={side === 'device'} onPress={() => toggleSide('device')} />
-          <IconButton label="Activity: what you and agents did" icon="activity" shortcut={[mod(), 'B']} placement="right" isSelected={side === 'activity'} onPress={() => toggleSide('activity')}>
+          <IconButton label="Analyser: capture from a device" icon="device" shortcut={[mod(), 'D']} placement="left" isSelected={side === 'device'} onPress={() => toggleSide('device')} />
+          <IconButton label="Activity: what you and agents did" icon="activity" shortcut={[mod(), 'B']} placement="left" isSelected={side === 'activity'} onPress={() => toggleSide('activity')}>
             {fromAgents > 0 && side !== 'activity' && <span className="badge">{fromAgents > 99 ? '99+' : fromAgents}</span>}
           </IconButton>
+          {/* the panels of the capture in front; they open here, next to the rail, like the
+              others, and are not there without a capture */}
+          {active && (
+            <>
+              <span className="rail__sep" />
+              <IconButton label="Channels" icon="channels" placement="left" isSelected={inspected === 'channels'} onPress={() => panel({ kind: 'channels' })} />
+              <IconButton label="Markers" icon="marker" placement="left" isSelected={inspected === 'markers'} onPress={() => panel({ kind: 'markers' })} />
+              <IconButton label="Search" icon="search" shortcut={[mod(), 'F']} placement="left" isSelected={inspected === 'search'} onPress={() => panel({ kind: 'search' })} />
+              <IconButton label="Measurements" icon="analysis" shortcut={[mod(), 'M']} placement="left" isSelected={inspected === 'measure'} onPress={() => panel({ kind: 'measure' })} />
+            </>
+          )}
           <span className="grow" />
-          <IconButton label="Settings" icon="settings" shortcut={[mod(), ',']} placement="right" onPress={() => bridge().openSettings()} />
+          <IconButton label="Settings" icon="settings" shortcut={[mod(), ',']} placement="left" onPress={() => setSettings(true)} />
         </nav>
         {side === 'device' && (
           <aside className="side" aria-label="Analyser">
             <Boundary name="analyser panel">
               <Device />
             </Boundary>
-            <Splitter panel="side" edge="right" name="analyser panel" />
+            <Splitter panel="side" edge="left" name="analyser panel" />
           </aside>
         )}
         {side === 'activity' && (
@@ -229,8 +263,13 @@ function Main() {
             <Boundary name="activity panel">
               <Activity />
             </Boundary>
-            <Splitter panel="side" edge="right" name="activity panel" />
+            <Splitter panel="side" edge="left" name="activity panel" />
           </aside>
+        )}
+        {showInspector && (
+          <Boundary name="inspector">
+            <Inspector capture={active} what={inspectedWhat} view={view} />
+          </Boundary>
         )}
         <main className="centre">
           {lost && (
@@ -283,6 +322,7 @@ function Main() {
 
       <CommandPalette isOpen={palette} onClose={() => setPalette(false)} session={session} active={active} actions={actions} />
       <KeyboardMap isOpen={keys} onClose={() => setKeys(false)} />
+      <Settings isOpen={settings} onClose={() => setSettings(false)} />
 
       <Busy />
       <div className="notices" aria-live="polite">
@@ -300,10 +340,11 @@ function Main() {
 }
 
 export function App() {
-  const settings = window.location.hash === '#settings';
   return (
     <EnglishNumbers>
-      <Boundary name="window">{settings ? <Settings /> : <Main />}</Boundary>
+      <Boundary name="window">
+        <Main />
+      </Boundary>
     </EnglishNumbers>
   );
 }

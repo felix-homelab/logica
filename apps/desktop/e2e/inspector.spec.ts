@@ -231,19 +231,23 @@ test('the panels are resized by dragging an edge or with the keys, within their 
   await edge.dblclick();
   expect(await width(insp)).toBe(300);
 
-  // the side panel and the decoded data have an edge too
+  // the side panel and the decoded data have an edge too; the side panel takes the inspector's
+  // place next to the rail, and the inspector takes it back
   await page.keyboard.press('Control+b');
+  await expect(insp).toHaveCount(0);
   const side = page.getByRole('separator', { name: 'Size of the activity panel' });
   await side.focus();
-  await side.press('Shift+ArrowRight');
+  await side.press('Shift+ArrowLeft');
   expect(await width(page.getByRole('complementary', { name: 'Activity' }))).toBe(384);
   await findAndAdd(page);
+  await expect(page.getByRole('complementary', { name: 'Activity' })).toHaveCount(0);
+  await expect(insp).toBeVisible();
   await page.getByRole('button', { name: 'Show the table' }).click();
   const bottom = page.getByRole('separator', { name: 'Size of the decoded data' });
   await bottom.focus();
   await bottom.press('ArrowUp');
   expect(Math.round((await page.getByRole('region', { name: 'Decoded data' }).boundingBox())!.height)).toBe(256);
-  await axe(page, 'all three panels open');
+  await axe(page, 'the inspector and the decoded data open');
   await shot(page, 'panels');
   await app.close();
 });

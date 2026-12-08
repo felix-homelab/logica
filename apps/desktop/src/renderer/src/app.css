@@ -19,28 +19,46 @@ button { font: inherit; color: inherit; }
 .top__search { display: flex; align-items: center; gap: var(--space-2); flex: none; height: 26px; padding: 0 var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-2); background: var(--bg-0); color: var(--text-2); font: var(--size-1) var(--font-ui); cursor: pointer; }
 .top__search:hover { color: var(--text); }
 .top__search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-5); margin-bottom: var(--space-3); }
+/* the keyboard map: its groups flow into as many columns as the dialog has room for, so the whole
+   map is read without scrolling */
+.keys { columns: 3 230px; column-gap: var(--space-5); margin-bottom: var(--space-3); }
+.keys section { break-inside: avoid; margin-bottom: var(--space-3); }
 .keys h3 { margin: 0 0 var(--space-1); color: var(--text-2); font-size: var(--size-0); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
 .keys dl { margin: 0; }
 .keys dl > div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 26px; }
 .keys dt { color: var(--text); font-size: var(--size-1); }
-.keys dd { margin: 0; }
+/* what is not a key but a way to do it ("Ctrl and the wheel") may take two lines */
+.keys dd { margin: 0; flex: none; max-width: 60%; text-align: right; }
+.keys dd .lg-kbd { display: inline-block; white-space: normal; text-align: left; }
 .top__brand { display: flex; align-items: center; justify-content: center; width: 44px; flex: none; }
 .tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; height: 100%; }
-.tab { display: flex; align-items: center; height: 28px; padding: 0 var(--space-1) 0 var(--space-3); border-radius: var(--radius-2); color: var(--text-2); font-size: var(--size-2); min-width: 0; }
+/* with many captures open the tabs get narrower, but a tab keeps room for the start of its name
+   and its close button, and the button that opens a file stays */
+.tab { display: flex; align-items: center; flex: 0 1 auto; height: 28px; padding: 0 var(--space-1) 0 var(--space-3); border-radius: var(--radius-2); color: var(--text-2); font-size: var(--size-2); min-width: 72px; }
+.tabs > li:last-child { flex: none; }
 .tab[data-active] { background: var(--bg-3); color: var(--text); }
 .tab--start { flex: none; }
 .tab__name { display: flex; align-items: center; gap: var(--space-2); min-width: 0; height: 100%; padding: 0; border: 0; background: none; white-space: nowrap; overflow: hidden; cursor: default; }
 .tab__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab:not(:has(.tab__close)) { padding-right: var(--space-3); }
 .tab__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-2); flex: none; }
-.tab__close { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: var(--space-1); padding: 0; border: 0; border-radius: var(--radius-1); background: none; color: var(--text-3); cursor: default; }
+.tab__close { display: flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; margin-left: var(--space-1); padding: 0; border: 0; border-radius: var(--radius-1); background: none; color: var(--text-3); cursor: default; }
 .tab__close:hover { background: var(--bg-2); color: var(--text); }
 .tab:not([data-active]):hover { background: var(--bg-2); color: var(--text); }
 
-.main { display: grid; grid-template-columns: 44px minmax(0, 1fr); min-height: 0; }
-.main[data-side] { grid-template-columns: 44px var(--side-w, 320px) minmax(0, 1fr); }
-.rail { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); padding: var(--space-2) 0; border-right: 1px solid var(--line); }
+/* the rail is at the right edge with its panel next to it, and the waveform starts at the left
+   edge of the window. In the document the rail still comes first, so the keyboard reaches the
+   panels before the capture. */
+.main { display: grid; grid-template-columns: var(--gutter) minmax(0, 1fr) 44px; min-height: 0; --gutter: 12px; }
+.main[data-side] { grid-template-columns: var(--gutter) minmax(0, 1fr) var(--side-w, 320px) 44px; }
+/* a narrow strip at the left edge, the rail's counterpart: the capture sits in a frame, so a
+   signal that runs out of view ends at a line of the window and not at the window's edge */
+.main::before { content: ""; order: 0; border-right: 1px solid var(--line); background: var(--bg-1); }
+.main > .centre { order: 1; }
+.main > .side { order: 2; }
+.main > .rail { order: 3; }
+.rail { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); padding: var(--space-2) 0; border-left: 1px solid var(--line); }
+.rail__sep { flex: none; width: 20px; height: 1px; margin: var(--space-1) 0; background: var(--line-strong); }
 .device-badge { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 8px; background: var(--bg-0); color: var(--text-2); font: var(--size-1)/1.5 var(--font-ui); vertical-align: 1px; }
 .badge { position: absolute; top: 1px; right: 0; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--agent); color: var(--bg-0); font: 600 var(--size-0)/15px var(--font-ui); text-align: center; }
 /* a panel's edge that can be dragged: a strip over the border, shown when pointed at or focused */
@@ -51,7 +69,7 @@ button { font: inherit; color: inherit; }
 .splitter:hover, .splitter:active { background: color-mix(in srgb, var(--accent) 55%, transparent); }
 .splitter:focus-visible { outline: none; background: var(--accent); }
 .side, .insp, .decoded { position: relative; }
-.side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--bg-1); }
+.side { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--bg-1); }
 .centre { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
 .status { display: flex; align-items: center; gap: var(--space-4); padding: 0 var(--space-3); border-top: 1px solid var(--line); color: var(--text-2); font-size: var(--size-0); white-space: nowrap; }
@@ -80,7 +98,8 @@ button { font: inherit; color: inherit; }
   @keyframes busy-spin { to { transform: rotate(360deg); } }
   @keyframes busy-slide { from { left: -35%; } to { left: 100%; } }
 }
-.notices { position: fixed; right: var(--space-4); bottom: 36px; display: flex; flex-direction: column; gap: var(--space-2); z-index: 20; max-width: 420px; }
+/* clear of the rail, whose settings button is in that corner */
+.notices { position: fixed; right: calc(44px + var(--space-4)); bottom: 36px; display: flex; flex-direction: column; gap: var(--space-2); z-index: 20; max-width: 420px; }
 .notice { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--line-strong); border-left: 3px solid var(--text-2); border-radius: var(--radius-2); background: var(--bg-3); box-shadow: var(--shadow); font-size: var(--size-1); user-select: text; }
 .notice[data-tone="bad"] { border-left-color: var(--bad); }
 .notice[data-tone="ok"] { border-left-color: var(--accent); }
@@ -91,6 +110,10 @@ button { font: inherit; color: inherit; }
 
 /* ---- the start screen ---- */
 .start { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 56px; max-width: 980px; width: 100%; margin: 0 auto; padding: 56px var(--space-5); overflow: auto; }
+/* a narrow window: one column, the analysers and agents under the files */
+@media (max-width: 760px) {
+  .start { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding-top: var(--space-5); }
+}
 .start h1 { display: flex; align-items: center; gap: var(--space-3); font-size: 26px; font-weight: 600; margin-bottom: var(--space-5); }
 .start h2 { margin: var(--space-5) 0 var(--space-2); color: var(--text-2); font-size: var(--size-1); font-weight: 600; text-transform: none; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); }
@@ -113,7 +136,8 @@ button { font: inherit; color: inherit; }
 .bench__bar { display: flex; align-items: center; gap: 2px; height: 36px; flex: none; padding: 0 var(--space-2); border-bottom: 1px solid var(--line); }
 .bench__body { display: flex; flex: 1; min-height: 0; }
 .bench__main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
-.insp { display: flex; flex-direction: column; flex: none; width: 300px; min-height: 0; border-left: 1px solid var(--line); background: var(--bg-1); }
+/* the inspector is in the place next to the rail, like the window's panels (.side) */
+.insp { min-width: 0; }
 .insp .panel__head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .insp .lg-button { align-self: flex-start; }
 .bad { color: var(--bad); }
@@ -223,6 +247,7 @@ button.wave__tag { cursor: pointer; pointer-events: auto; }
 .decoded__tab { height: 24px; min-width: 0; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-1); background: none; color: var(--text-2); cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .decoded__tab:hover { background: var(--bg-2); color: var(--text); }
 .decoded__tab[aria-selected="true"] { background: var(--bg-3); color: var(--text); font-weight: 600; }
+.decoded__filter:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .decoded__filter { height: 24px; width: 200px; min-width: 120px; max-width: 100%; flex: 0 1 200px; font-size: var(--size-1); }
 .decoded__tab[aria-pressed="true"] { background: var(--bg-3); color: var(--text); font-weight: 600; }
 .decoded__body { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); background: var(--bg-0); user-select: text; }
@@ -232,6 +257,8 @@ button.wave__tag { cursor: pointer; pointer-events: auto; }
 .table th { position: sticky; top: 0; padding: 5px var(--space-3); background: var(--bg-1); border-bottom: 1px solid var(--line-strong); color: var(--text-2); font-weight: 600; text-align: left; white-space: nowrap; }
 .table td { padding: 3px var(--space-3); border-bottom: 1px solid var(--line); vertical-align: top; }
 .table td.num, .table th.num { text-align: right; white-space: nowrap; }
+/* a heading is a word, not a number: in the font of the other headings */
+.table th.num { font-family: var(--font-ui); }
 .table tr:hover td { background: var(--hover); }
 .table tr[data-problem] td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
 .table__link { padding: 0; border: 0; background: none; color: var(--accent); font: var(--size-1) var(--font-mono); cursor: pointer; white-space: nowrap; }
@@ -254,10 +281,9 @@ button.wave__tag { cursor: pointer; pointer-events: auto; }
 .feed__text { display: flex; flex-direction: column; min-width: 0; }
 .feed__text > span:first-child { color: var(--text); }
 
-/* ---- the settings window ---- */
-.settings { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-5); height: 100%; padding: var(--space-5); overflow: auto; background: var(--bg-1); }
-.settings h1 { font-size: var(--size-4); font-weight: 600; }
-.settings section { display: flex; flex-direction: column; gap: var(--space-3); width: 100%; max-width: 520px; }
+/* ---- the settings, in a dialog ---- */
+.settings { display: flex; flex-direction: column; gap: var(--space-5); color: var(--text); }
+.settings section { display: flex; flex-direction: column; gap: var(--space-3); }
 .settings h2 { padding-bottom: var(--space-1); border-bottom: 1px solid var(--line); color: var(--text-2); font-size: var(--size-1); font-weight: 600; }
 
 /* ---- the analyser panel ---- */

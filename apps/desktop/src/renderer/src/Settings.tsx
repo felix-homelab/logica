@@ -1,20 +1,20 @@
-// The settings window: theme, MCP for agents, memory, updates. Every change is saved at once.
-import { Button, Choice, NumberField, Switch } from '@logica/ui';
+// The settings, a dialog over the window: theme, MCP for agents, memory, updates. Every change is
+// saved at once, so the dialog is only closed, never confirmed.
+import { Choice, NumberField, Sheet, Switch } from '@logica/ui';
 import { bridge, type Settings as S } from './bridge.ts';
 import { isAgent, useStore, who } from './store.ts';
 
-export function Settings() {
+export function Settings({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   const settings = useStore((s) => s.settings);
   const mcp = useStore((s) => s.mcp);
   const session = useStore((s) => s.session);
-  if (!settings) return <main className="settings">Loading the settings…</main>;
+  if (!settings) return null;
   // the main process sends the saved settings back to every window
   const save = (next: S) => void bridge().setSettings(next);
   const agents = [...new Set((session?.recent ?? []).map((h) => h.actor).filter(isAgent))];
   return (
-    <main className="settings">
-      <h1>Settings</h1>
-
+    <Sheet isOpen={isOpen} title="Settings" onClose={onClose}>
+      <div className="settings">
       <section>
         <h2>Appearance</h2>
         <Choice
@@ -33,6 +33,25 @@ export function Settings() {
           value={settings.minimap}
           onChange={(minimap) => save({ ...settings, minimap })}
         />
+      </section>
+
+      <section>
+        <h2>Capturing</h2>
+        <Choice
+          label="A new capture"
+          value={settings.newCapture}
+          options={[
+            { value: 'tab', label: 'Opens in a new tab' },
+            { value: 'replace', label: 'Replaces the one in front' },
+          ]}
+          onChange={(newCapture) => save({ ...settings, newCapture })}
+        />
+        <p className="note">
+          {settings.newCapture === 'replace'
+            ? 'Starting a capture closes the capture in front, without asking, when that one came from an analyser and was never saved to a file. A capture you saved or opened from a file always stays open.'
+            : 'Every capture you start gets its own tab, and the earlier ones stay open until you close them.'}{' '}
+          This is about captures started in this window; a capture an agent starts always gets its own tab.
+        </p>
       </section>
 
       <section>
@@ -71,8 +90,7 @@ export function Settings() {
           onChange={(updates) => save({ ...settings, updates })}
         />
       </section>
-
-      <Button onPress={() => window.close()}>Close</Button>
-    </main>
+      </div>
+    </Sheet>
   );
 }

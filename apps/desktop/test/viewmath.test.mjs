@@ -1,7 +1,7 @@
 // The waveform's view arithmetic and the number formats the window shows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clampRange, zoomAt, pan, sampleToX, xToSample, snap, centreOn, MIN_SPAN, atEnd, following, liveView, adoptEngineView } from '../src/renderer/src/viewmath.ts';
+import { clampRange, zoomAt, pan, sampleToX, stretchToX, xToSample, snap, centreOn, MIN_SPAN, atEnd, following, liveView, adoptEngineView } from '../src/renderer/src/viewmath.ts';
 import { time, elapsed, hz, int, tick, tickStep, at, rate } from '../src/renderer/src/format.ts';
 
 test('ranges stay inside the capture and never get too small', () => {
@@ -31,6 +31,21 @@ test('samples and pixels map both ways', () => {
   const r = { from: 0, to: 1000 };
   assert.equal(sampleToX(250, r, 400), 100);
   assert.equal(xToSample(100, r, 400), 250);
+});
+
+test('a stretch is drawn where it is in view and cut off just outside it', () => {
+  const r = { from: 1000, to: 2000 };
+  assert.deepEqual(stretchToX(1250, 1500, r, 400), { x: 100, w: 100 });
+  assert.deepEqual(stretchToX(1500, 1250, r, 400), { x: 100, w: 100 }, 'either end first');
+  assert.deepEqual(stretchToX(0, 1500, r, 400), { x: -1, w: 201 }, 'the start is out of view');
+  assert.deepEqual(stretchToX(1500, 9000, r, 400), { x: 200, w: 201 }, 'the end is out of view');
+  assert.deepEqual(stretchToX(0, 500, r, 400), { x: -1, w: 0 }, 'wholly before the view: nothing in it');
+  assert.deepEqual(stretchToX(3000, 4000, r, 400), { x: 401, w: 0 }, 'wholly after it');
+  // zoomed to 16 samples at the end of a billion: the far end would be 87 billion pixels away
+  const deep = { from: 999_999_000, to: 999_999_016 };
+  const s = stretchToX(0, 999_999_008, deep, 1400);
+  assert.equal(s.x, -1);
+  assert.equal(s.x + s.w, 700, 'the end in view is exactly where its sample is');
 });
 
 test('cursors snap to a nearby edge, not to a far one', () => {

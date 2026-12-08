@@ -8,6 +8,7 @@ import { count, hz, rate, time } from '../format.ts';
 import { abilityFacts, aboutText, identityFacts, type Fact } from '../deviceabout.ts';
 import { activate, isAgent, notify, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
 import {
+  captureToReplace,
   channelLabel,
   configFor,
   defaultChoice,
@@ -75,11 +76,16 @@ function stateOf(d: DeviceEntry): string {
 type AlongDevice = Along & { entry: DeviceEntry };
 
 /**
- * Connects if needed, sends the settings and starts; the new capture comes to the front. The
+ * Connects if needed, sends the settings and starts; the new capture comes to the front, in a tab
+ * of its own or in place of the capture in front (the setting "A new capture"). The
  * analysers in `along` are set up first and capture into the same capture, lined up by `align`.
  */
 async function start(d: DeviceEntry, s: Stored, along: AlongDevice[] = [], align?: Record<string, number>): Promise<void> {
   const device = d.info.id;
+  // what is in front now, before anything changes: the setting may have the new capture replace it
+  const session = useStore.getState();
+  const front = session.home ? undefined : (session.session?.captures.find((c) => c.id === session.session?.active) ?? session.session?.captures[0]);
+  const replaced = captureToReplace(session.settings?.newCapture ?? 'tab', front);
   if (!d.connected && !(await run('device.connect', { device }))) return;
   if (!(await run('device.configure', { device, config: configFor(d.capabilities, s.plan, s.length) }))) return;
   for (const o of along) {
@@ -95,6 +101,11 @@ async function start(d: DeviceEntry, s: Stored, along: AlongDevice[] = [], align
     ...(align ? { align } : {}),
   });
   if (r?.capture) activate(r.capture.id);
+  // started from the Start screen, the capture would otherwise run behind it, unseen
+  else if (r) useStore.setState({ home: false });
+  // only once the start was accepted: one that was refused leaves the old capture open. The new
+  // capture is in the session from its first data, and comes to the front by itself then.
+  if (r && replaced && replaced !== r.capture?.id) await run('capture.close', { capture: replaced });
   refresh();
 }
 
@@ -264,7 +275,13 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
   // only a Stream runs until it is stopped: a Buffer capture keeps its duration
   const length = lengthFor(plan.mode, stored.length);
   const most = mostSamples(caps, plan.channels.length, plan.mode);
-  useEffect(() => localStorage.setItem(storeKey(device), JSON.stringify(stored)), [stored, device]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(storeKey(device), JSON.stringify(stored));
+    } catch {
+      // a full or closed store only means the settings are not remembered
+    }
+  }, [stored, device]);
   const setPlan = (next: Plan) => setStored((s) => ({ ...s, plan: next }));
   const taken = !!device.holder && device.holder !== 'user';
   // other analysers captured along into the same capture, and the signal they are lined up by
@@ -389,9 +406,11 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
             <Button size="sm" variant="quiet" onPress={() => setPlan({ ...plan, channels: [...caps.channels] })}>
               All
             </Button>
-            <Button size="sm" variant="quiet" onPress={() => setPlan({ ...plan, channels: caps.channels.slice(0, 8) })}>
-              First 8
-            </Button>
+            {caps.channels.length > 8 && (
+              <Button size="sm" variant="quiet" onPress={() => setPlan({ ...plan, channels: caps.channels.slice(0, 8) })}>
+                First 8
+              </Button>
+            )}
           </div>
           <div className="chips" role="group" aria-labelledby="dev-channels">
             {caps.channels.map((ch) => (

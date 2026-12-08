@@ -24,7 +24,14 @@ command exists for agents and the command line too (ADR 0001).
 - **Mockups.** `design/mockups/` shows the main screens in both themes. They are approved as the
   starting point; the window is expected to move on from them as it is built.
 - **Layout: the waveform takes the window.** A top bar holds the open captures as tabs, a narrow
-  rail on the left opens one panel at a time, and a status line is at the bottom. Panels are
+  rail at the right edge opens one panel at a time, right next to it, and a narrow
+  strip at the left edge is its counterpart, so the capture sits in a frame and a signal that
+  runs out of view ends at a line of the window; a status line is at the bottom. The rail has the window's
+  panels at the top (the analyser, the activity) and under them, while a capture is in front,
+  that capture's panels (channels, markers, search, measurements). Those are the inspector,
+  which is in the same place next to the rail: a button and the panel it opens are never on
+  opposite sides of the window, and opening one panel closes the other. The toolbar above the
+  waveform keeps what acts on the view: zoom, "Decoders" and "Measure a stretch". Panels are
   closed until they are needed; the decoded table under the waveform is one line until opened.
 - **Signal rows.** There is no label column. Each trace carries a tag with the channel's number
   and its name or role. Every channel is a block of its own with a gap around it; the channels a
@@ -86,8 +93,10 @@ command exists for agents and the command line too (ADR 0001).
 - The start screen: open a file (dialog, drop, recent files), the analysers the engine found, and
   how an agent connects.
 - Captures as tabs, with the Start tab always there to return to the start screen; save, save as
-  (a title that was the file's name takes the new file's name) and close, with a question before
-  unsaved work is lost.
+  (a title that was the file's name takes the new file's name) and close (also with the middle
+  mouse button on the tab), with a question before unsaved work is lost. A tab's tooltip is the
+  file's path. With many captures open the tabs get narrower, down to the start of the name and
+  the close button.
 - The waveform as described above: level-of-detail drawing, zoom and pan by Ctrl and the wheel,
   drag and keys,
   cursors A and B with the time between them, a selection, markers and the
@@ -104,7 +113,8 @@ command exists for agents and the command line too (ADR 0001).
   from the engine (`measure.edges`); where more than 2,000 lie within reach no single edge can
   be pointed at, and the pointer stays where it is. Decoded data and virtual analog rows have
   no edges to snap to. The `[` and `]` keys place the cursors in the middle of the view
-  without a pointer. `measuretool.ts` holds the arithmetic and is tested on its own.
+  without a pointer, also where they are typed with AltGr (which arrives as Ctrl and Alt
+  together). `measuretool.ts` holds the arithmetic and is tested on its own.
 - "Decoders" in the toolbar is the one way to decoders: detection lists every protocol it finds
   with its channels and how sure it is, and says why when it finds none. A find becomes a
   decoder when the person adds it.
@@ -125,7 +135,7 @@ command exists for agents and the command line too (ADR 0001).
   memory, it shows the longest capture for the channels chosen.
   It shows only what the device has, says what stands in the way before the start, remembers
   the settings per kind of device, and offers to take over a device an agent holds.
-- The inspector, to the right of the waveform, for what is selected. A decoder (its group's name
+- The inspector, next to the rail, for what is selected. A decoder (its group's name
   opens it): name, how its data is written, which channel carries which signal, the protocol's
   settings, its notes and problem counts, and removing it; after decoding again it says how the
   problem counts changed. "By hand" in the Decoders panel sets one up by hand: protocol, channels, a name. A
@@ -153,8 +163,10 @@ command exists for agents and the command line too (ADR 0001).
 - The command palette (Ctrl+K, or "Search commands" in the top bar): every command of the window
   with its key, the open captures, and the decoders, channels, virtual analog channels and
   markers of the capture in front. A command that needs a capture is listed without one, with
-  the reason it cannot run. The keyboard map (F1) lists the keys. Both, and the key handler,
-  read one list of commands (`commands.ts`), so a key that is shown is a key that works.
+  the reason it cannot run. The keyboard map (F1) lists the keys, in columns, so all of it is
+  read without scrolling. Both, and the key handler,
+  read one list of commands (`commands.ts`), so a key that is shown is a key that works. While
+  a dialog is open the window's keys do nothing to what is behind it.
 - The minimap above the waveform (a setting, on at first): the whole capture in one strip, how busy it is where, the
   trigger and the markers, and the view as a window in it. The window is dragged, a click
   elsewhere centres the view there, a double click shows everything, and with the focus the
@@ -192,13 +204,22 @@ command exists for agents and the command line too (ADR 0001).
   "What it can do" the channels, rates, modes, memory, threshold, trigger and outputs, all as
   the driver reported them. What a device does not report reads "Not reported". "Copy" puts
   it on the clipboard as text for a report.
-- Resizable panels: the side panel, the inspector and the decoded data each have an edge to
+- Resizable panels: the side panel, the inspector (each with its own remembered width, in
+  the same place) and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the
   waveform room in a small window; the sizes are remembered.
 - Live capture: the capture appears as a tab at once and the view follows the newest data until
-  the person looks back; "Follow", "Stay here" and "Stop capture".
-- The settings window, both themes, the engine's supervision (restart, lost files offered again).
+  the person looks back; "Follow", "Stay here" and "Stop capture". The setting "A new capture"
+  says what a capture started in the window does with the one in front: it opens a new tab (the
+  usual), or it replaces the capture in front, closing it without a question once the new one
+  has started. Only a finished capture from an analyser that was never saved to a file is
+  replaced; a saved capture, an opened file and a capture still running stay
+  (`captureToReplace`). A capture an agent starts always gets its own tab.
+- The settings, a dialog in the window (Ctrl+, or the rail): the theme, the minimap, what a new
+  capture does with the one in front, whether
+  agents may connect, the memory for capture data, updates. Every change is saved at once. Both
+  themes; the engine's supervision (restart, lost files offered again).
 
 Everything the first window had is rebuilt.
 
@@ -230,7 +251,10 @@ data, only what it draws. While the view moves, one read is always under way and
 for where the view is by then (`newest.ts`), so the picture follows a wheel or a drag instead of
 waiting for it to rest; each read covers the view and as much again to either side
 (`readRange`), so what comes into view while panning or zooming out is drawn before its own
-answer arrives. A live view that follows the newest data reads only itself. The person's own panning is sent to the engine throttled and not
+answer arrives. What was read but lies outside the view is not drawn, and a stretch that reaches
+out of the view (the selection, a marker's stretch) is cut off just outside it (`stretchToX`): a
+canvas computes with too little precision for an end billions of pixels away. A live view that
+follows the newest data reads only itself. The person's own panning is sent to the engine throttled and not
 recorded in the history; the window adopts the engine's view only when someone else changed it.
 
 ## Accessibility

@@ -5,6 +5,7 @@ export interface Settings {
   theme: 'system' | 'light' | 'dark';
   mcp: boolean;
   minimap: boolean;
+  newCapture: 'tab' | 'replace';
   expert: boolean;
   memoryMb: number;
   updates: boolean;
@@ -35,7 +36,6 @@ export interface LogicaBridge {
   opened(file: string): void;
   getSettings(): Promise<Settings>;
   setSettings(s: Settings): Promise<Settings>;
-  openSettings(): void;
   onSettings(l: (s: Settings) => void): () => void;
   onMcp(l: (m: McpStatus) => void): () => void;
   onOpenFiles(l: (files: string[]) => void): () => void;

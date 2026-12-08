@@ -4,6 +4,21 @@
 // would, so problems show while choosing, not after pressing start. No imports: the unit tests load
 // this file in plain Node.
 
+/**
+ * The capture a new one takes the place of, under the setting "A new capture replaces the one in
+ * front": the capture in front, when it came from an analyser, is finished and was never saved to
+ * a file. Work the person chose to keep (a saved capture, an opened file) is never closed for
+ * them, and neither is a capture that is still running.
+ */
+export function captureToReplace(
+  mode: 'tab' | 'replace',
+  front: { id: string; source: { kind: string }; path?: string | null; state: string } | undefined,
+): string | null {
+  if (mode !== 'replace' || !front) return null;
+  if (front.source.kind !== 'device' || front.path || front.state === 'capturing') return null;
+  return front.id;
+}
+
 export type Mode = 'buffer' | 'stream';
 
 /** What a device offers (the engine's `Capabilities`). */

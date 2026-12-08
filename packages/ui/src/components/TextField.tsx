@@ -2,7 +2,7 @@
 // leaving the field), not on every key: what it changes is a command with an entry in the
 // history, and Escape puts back what was there. A form that is sent as a whole (a search)
 // follows the text with `onChange` instead and is sent with Enter through `onSubmit`.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Input, Label, Text, TextField as AriaTextField } from 'react-aria-components';
 
 export interface TextFieldProps {
@@ -22,8 +22,14 @@ export interface TextFieldProps {
 
 export function TextField({ label, note, value, placeholder, isRequired, onCommit, onChange, onSubmit }: TextFieldProps) {
   const [draft, setDraft] = useState(value);
+  // what was committed last and is on its way: Enter and then leaving the field commit once,
+  // though `value` only follows when the change has come back
+  const sent = useRef<string | null>(null);
   // a new value from elsewhere (an agent, undo) replaces what the field shows
-  useEffect(() => setDraft(value), [value]);
+  useEffect(() => {
+    setDraft(value);
+    sent.current = null;
+  }, [value]);
   const commit = () => {
     if (!onCommit) return;
     const next = draft.trim();
@@ -31,7 +37,10 @@ export function TextField({ label, note, value, placeholder, isRequired, onCommi
       setDraft(value);
       return;
     }
-    if (next !== value) onCommit(next);
+    if (next !== value && next !== sent.current) {
+      sent.current = next;
+      onCommit(next);
+    }
     setDraft(next);
   };
   return (
@@ -40,6 +49,8 @@ export function TextField({ label, note, value, placeholder, isRequired, onCommi
       value={draft}
       {...(isRequired ? { isRequired: true } : {})}
       onChange={(next) => {
+        // typed again: the same text may be committed again (the first try may have failed)
+        sent.current = null;
         setDraft(next);
         onChange?.(next);
       }}
