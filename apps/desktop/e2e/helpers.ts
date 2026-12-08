@@ -35,7 +35,22 @@ export async function start(files: string[] = [], options: StartOptions = {}): P
   const page = await app.firstWindow();
   // the same layout on every machine, whatever its screen (CI runners have small ones); the
   // narrow-window test makes its own size
-  if (!options.keepSize) await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900));
+  if (!options.keepSize) {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900));
+    // the size arrives later on Linux: a test that measured the page before it would click where
+    // things were, not where they are
+    const size = () =>
+      app.evaluate(({ BrowserWindow }) => {
+        const w = BrowserWindow.getAllWindows()[0];
+        return { outer: w?.getSize()[0] ?? 0, content: w?.getContentSize()[0] ?? 0 };
+      });
+    const until = async (done: () => Promise<boolean>): Promise<void> => {
+      for (const end = Date.now() + 5000; Date.now() < end && !(await done()); ) await new Promise((r) => setTimeout(r, 50));
+    };
+    // a screen smaller than that keeps the window smaller, so neither wait fails the start
+    await until(async () => (await size()).outer === 1440);
+    await until(async () => (await page.evaluate(() => window.innerWidth)) === (await size()).content);
+  }
   // the native "unsaved changes" prompt cannot be clicked in a test: record it and answer
   // "close without saving" (or what a test sets in __promptAnswer)
   await app.evaluate(({ dialog }) => {
