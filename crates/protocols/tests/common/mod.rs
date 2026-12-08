@@ -187,3 +187,111 @@ pub fn generated(g: &logica_protocols::synth::GenCapture) -> Loaded {
 pub fn labels(r: &DecodeResult, row: u8) -> Vec<String> {
     r.frames.iter().filter(|f| f.row == row).map(|f| f.label.clone()).collect()
 }
+
+// ------------------------------------------------------------------ stacked decoders
+
+use logica_core::Sample;
+use logica_core::store::edges::EdgeBatch;
+use logica_protocols::analyse::{Decodes, decode_store_with};
+use logica_protocols::protocol::Protocol;
+use logica_protocols::stack::{Below, StackSetup, StackedDecoder};
+use logica_protocols::stream::{DecoderSetup, Output, StreamDecoder};
+
+/// A stacked protocol on the decoder of the protocol below it, as one decoder of the wires: what
+/// the engine does with two decoders, in one piece, so the batching rules can be checked.
+pub struct OnWires<'a> {
+    pub below: &'a dyn Protocol,
+    pub below_settings: &'a Settings,
+    pub upper: &'a dyn Protocol,
+}
+
+struct Wired {
+    base: Box<dyn StreamDecoder>,
+    upper: Box<dyn StackedDecoder>,
+}
+
+impl Wired {
+    fn hand_on(&mut self) {
+        let o = self.base.drain();
+        self.upper.push(&o.frames, &o.packets);
+    }
+}
+
+impl StreamDecoder for Wired {
+    fn push(&mut self, batch: &EdgeBatch) {
+        self.base.push(batch);
+        self.hand_on();
+    }
+    fn finish(&mut self, end: Sample) {
+        self.base.finish(end);
+        self.hand_on();
+        self.upper.finish(end);
+    }
+    fn drain(&mut self) -> Output {
+        self.upper.drain()
+    }
+    fn snapshot(&self) -> serde_json::Value {
+        serde_json::json!({ "base": self.base.snapshot(), "upper": self.upper.snapshot() })
+    }
+}
+
+impl Decodes for OnWires<'_> {
+    fn role_specs(&self) -> &[RoleSpec] {
+        self.below.roles()
+    }
+    fn setting_specs(&self) -> &[SettingSpec] {
+        self.upper.settings()
+    }
+    fn create(
+        &self,
+        setup: &DecoderSetup,
+        snapshot: Option<serde_json::Value>,
+    ) -> Result<Box<dyn StreamDecoder>, String> {
+        let (base_snap, upper_snap) = match snapshot {
+            Some(mut v) => (Some(v["base"].take()), Some(v["upper"].take())),
+            None => (None, None),
+        };
+        let mut base_setup = setup.clone();
+        base_setup.settings = SettingSpec::with_defaults(self.below.settings(), self.below_settings);
+        let stack = StackSetup {
+            sample_rate_hz: setup.sample_rate_hz,
+            below: Below {
+                protocol: self.below.id().into(),
+                settings: base_setup.settings.clone(),
+                roles: setup.channels.iter().map(|c| c.role.clone()).collect(),
+            },
+            settings: setup.settings.clone(),
+        };
+        Ok(Box::new(Wired {
+            base: self.below.decoder(&base_setup, base_snap)?,
+            upper: self.upper.stacked(&stack, upper_snap)?,
+        }))
+    }
+}
+
+/// Decodes `upper` on a decoder of `below` in one batch, in batches of 1 and 3 edges, and with
+/// snapshot and restore after every batch of 7; asserts all four are identical.
+pub fn decode_stacked(
+    l: &Loaded,
+    below: &str,
+    roles: &Roles,
+    below_settings: &Settings,
+    upper: &str,
+    settings: &Settings,
+) -> Result<DecodeResult, String> {
+    let on = OnWires {
+        below: registry().get(below).unwrap().as_ref(),
+        below_settings,
+        upper: registry().get(upper).unwrap().as_ref(),
+    };
+    let whole = decode_store_with(&on, &l.store, &l.meta, roles, settings, Batching::Whole)?;
+    for b in [Batching::Edges(1), Batching::Edges(3), Batching::WithSnapshots(7)] {
+        let other = decode_store_with(&on, &l.store, &l.meta, roles, settings, b)?;
+        assert_eq!(other, whole, "{upper} on {below} differs with {b:?}");
+    }
+    Ok(whole)
+}
+
+pub fn titles(r: &DecodeResult) -> Vec<&str> {
+    r.packets.iter().map(|p| p.title.as_str()).collect()
+}

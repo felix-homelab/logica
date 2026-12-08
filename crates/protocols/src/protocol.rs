@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use logica_core::measure::ChannelMeasurement;
 
 use crate::buses::Bus;
+use crate::stack::{StackSetup, StackedDecoder};
 use crate::stream::{DecoderSetup, StreamDecoder};
 use crate::types::{Detection, Rejection, RoleSpec, SettingSpec, Settings};
 use crate::window::{WinChannel, Window};
@@ -148,6 +149,21 @@ pub trait Protocol: Send + Sync {
         _snapshot: Option<serde_json::Value>,
     ) -> Result<Box<dyn StreamDecoder>, String> {
         Err(format!("There is no decoder for {}.", self.name()))
+    }
+    /// The protocols whose decoders this one reads instead of channels (a stacked decoder,
+    /// ADR 0015), by id; empty for a protocol on the wires. A stacked protocol has no roles and
+    /// decodes through [`Protocol::stacked`].
+    fn stacks_on(&self) -> &[&str] {
+        &[]
+    }
+    /// A stacked decoder on the decoder described by `setup.below`, or a message the person can
+    /// act on.
+    fn stacked(
+        &self,
+        _setup: &StackSetup,
+        _snapshot: Option<serde_json::Value>,
+    ) -> Result<Box<dyn StackedDecoder>, String> {
+        Err(format!("{} reads channels, not another decoder.", self.name()))
     }
 }
 

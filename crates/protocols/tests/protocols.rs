@@ -174,7 +174,13 @@ fn every_built_in_protocol_is_complete() {
             assert!(v.len() > 10, "{}: {k} is missing", p.id());
         }
         assert!(p.has_decoder() || p.alias_of().is_some(), "{} has no decoder", p.id());
-        if p.has_decoder() {
+        // a stacked decoder reads another decoder, so it has no channels of its own
+        if !p.stacks_on().is_empty() {
+            assert!(p.has_decoder() && p.roles().is_empty(), "{}", p.id());
+            for below in p.stacks_on() {
+                assert!(registry().get(below).is_some_and(|b| b.has_decoder()), "{} on {below}", p.id());
+            }
+        } else if p.has_decoder() {
             assert!(!p.roles().is_empty(), "{}", p.id());
             for r in p.roles() {
                 assert!(!r.noun.is_empty() && !r.label.is_empty(), "{}: role {}", p.id(), r.key);
@@ -188,7 +194,7 @@ fn every_built_in_protocol_is_complete() {
 #[test]
 fn every_decoder_can_be_snapshotted_before_any_data() {
     use logica_protocols::stream::{BoundChannel, DecoderSetup};
-    for p in registry().all().iter().filter(|p| p.has_decoder()) {
+    for p in registry().all().iter().filter(|p| p.has_decoder() && p.stacks_on().is_empty()) {
         let channels: Vec<BoundChannel> = p
             .roles()
             .iter()
@@ -208,6 +214,38 @@ fn every_decoder_can_be_snapshotted_before_any_data() {
         let mut back = p.decoder(&setup, Some(snap)).unwrap_or_else(|e| panic!("{}: {e}", p.id()));
         back.finish(10);
         back.drain();
+    }
+}
+
+#[test]
+fn every_stacked_decoder_can_be_snapshotted_before_any_data() {
+    use logica_protocols::stack::{Below, StackSetup};
+    for p in registry().all().iter().filter(|p| !p.stacks_on().is_empty()) {
+        let below = registry().get(p.stacks_on()[0]).unwrap();
+        let setup = StackSetup {
+            sample_rate_hz: 1e6,
+            below: Below {
+                protocol: below.id().into(),
+                settings: SettingSpec::with_defaults(below.settings(), &Settings::new()),
+                roles: below.roles().iter().map(|r| r.key.clone()).collect(),
+            },
+            settings: SettingSpec::with_defaults(p.settings(), &Settings::new()),
+        };
+        let d = p.stacked(&setup, None).unwrap_or_else(|e| panic!("{}: {e}", p.id()));
+        let snap = d.snapshot();
+        assert!(!snap.is_null(), "{}", p.id());
+        let mut back = p.stacked(&setup, Some(snap)).unwrap_or_else(|e| panic!("{}: {e}", p.id()));
+        back.finish(10);
+        back.drain();
+        // and it says what it reads when asked for a decoder of channels
+        let wires = logica_protocols::stream::DecoderSetup {
+            sample_rate_hz: 1e6,
+            start: 0,
+            start_levels: Vec::new(),
+            channels: Vec::new(),
+            settings: Settings::new(),
+        };
+        assert!(p.decoder(&wires, None).is_err(), "{}", p.id());
     }
 }
 
