@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- Window: a setting, "A new capture", for what a capture you start does with the capture in
+  front: it opens in a new tab, as before, or it replaces the one in front. Replacing closes
+  only a finished capture from an analyser that was never saved; saved captures and opened
+  files stay open.
+- Window: a capture started while the Start screen is in front comes to the front, instead of
+  running behind it.
 - Window: the middle mouse button closes a capture's tab, and a tab's tooltip shows the file's
   path. The start screen becomes one column in a narrow window.
 

@@ -36,6 +36,25 @@ export function Settings({ isOpen, onClose }: { isOpen: boolean; onClose: () => 
       </section>
 
       <section>
+        <h2>Capturing</h2>
+        <Choice
+          label="A new capture"
+          value={settings.newCapture}
+          options={[
+            { value: 'tab', label: 'Opens in a new tab' },
+            { value: 'replace', label: 'Replaces the one in front' },
+          ]}
+          onChange={(newCapture) => save({ ...settings, newCapture })}
+        />
+        <p className="note">
+          {settings.newCapture === 'replace'
+            ? 'Starting a capture closes the capture in front, without asking, when that one came from an analyser and was never saved to a file. A capture you saved or opened from a file always stays open.'
+            : 'Every capture you start gets its own tab, and the earlier ones stay open until you close them.'}{' '}
+          This is about captures started in this window; a capture an agent starts always gets its own tab.
+        </p>
+      </section>
+
+      <section>
         <h2>Agents</h2>
         <Switch
           label="Let agents connect (MCP)"

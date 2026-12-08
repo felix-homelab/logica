@@ -210,8 +210,14 @@ command exists for agents and the command line too (ADR 0001).
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the
   waveform room in a small window; the sizes are remembered.
 - Live capture: the capture appears as a tab at once and the view follows the newest data until
-  the person looks back; "Follow", "Stay here" and "Stop capture".
-- The settings, a dialog in the window (Ctrl+, or the rail): the theme, the minimap, whether
+  the person looks back; "Follow", "Stay here" and "Stop capture". The setting "A new capture"
+  says what a capture started in the window does with the one in front: it opens a new tab (the
+  usual), or it replaces the capture in front, closing it without a question once the new one
+  has started. Only a finished capture from an analyser that was never saved to a file is
+  replaced; a saved capture, an opened file and a capture still running stay
+  (`captureToReplace`). A capture an agent starts always gets its own tab.
+- The settings, a dialog in the window (Ctrl+, or the rail): the theme, the minimap, what a new
+  capture does with the one in front, whether
   agents may connect, the memory for capture data, updates. Every change is saved at once. Both
   themes; the engine's supervision (restart, lost files offered again).
 

@@ -8,6 +8,7 @@ import { count, hz, rate, time } from '../format.ts';
 import { abilityFacts, aboutText, identityFacts, type Fact } from '../deviceabout.ts';
 import { activate, isAgent, notify, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
 import {
+  captureToReplace,
   channelLabel,
   configFor,
   defaultChoice,
@@ -75,11 +76,16 @@ function stateOf(d: DeviceEntry): string {
 type AlongDevice = Along & { entry: DeviceEntry };
 
 /**
- * Connects if needed, sends the settings and starts; the new capture comes to the front. The
+ * Connects if needed, sends the settings and starts; the new capture comes to the front, in a tab
+ * of its own or in place of the capture in front (the setting "A new capture"). The
  * analysers in `along` are set up first and capture into the same capture, lined up by `align`.
  */
 async function start(d: DeviceEntry, s: Stored, along: AlongDevice[] = [], align?: Record<string, number>): Promise<void> {
   const device = d.info.id;
+  // what is in front now, before anything changes: the setting may have the new capture replace it
+  const session = useStore.getState();
+  const front = session.home ? undefined : (session.session?.captures.find((c) => c.id === session.session?.active) ?? session.session?.captures[0]);
+  const replaced = captureToReplace(session.settings?.newCapture ?? 'tab', front);
   if (!d.connected && !(await run('device.connect', { device }))) return;
   if (!(await run('device.configure', { device, config: configFor(d.capabilities, s.plan, s.length) }))) return;
   for (const o of along) {
@@ -95,6 +101,11 @@ async function start(d: DeviceEntry, s: Stored, along: AlongDevice[] = [], align
     ...(align ? { align } : {}),
   });
   if (r?.capture) activate(r.capture.id);
+  // started from the Start screen, the capture would otherwise run behind it, unseen
+  else if (r) useStore.setState({ home: false });
+  // only once the start was accepted: one that was refused leaves the old capture open. The new
+  // capture is in the session from its first data, and comes to the front by itself then.
+  if (r && replaced && replaced !== r.capture?.id) await run('capture.close', { capture: replaced });
   refresh();
 }
 

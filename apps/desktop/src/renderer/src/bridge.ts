@@ -5,6 +5,7 @@ export interface Settings {
   theme: 'system' | 'light' | 'dark';
   mcp: boolean;
   minimap: boolean;
+  newCapture: 'tab' | 'replace';
   expert: boolean;
   memoryMb: number;
   updates: boolean;

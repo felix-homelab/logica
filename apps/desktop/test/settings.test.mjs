@@ -25,6 +25,11 @@ test('values out of range or of the wrong kind fall back', () => {
   // the minimap is shown unless it was switched off
   assert.equal(sanitize({ ...DEFAULTS, minimap: 'no' }).minimap, true);
   assert.equal(sanitize({ ...DEFAULTS, minimap: false }).minimap, false);
+  // a new capture gets its own tab unless replacing was chosen
+  assert.equal(DEFAULTS.newCapture, 'tab');
+  assert.equal(sanitize({ ...DEFAULTS, newCapture: 'replace' }).newCapture, 'replace');
+  assert.equal(sanitize({ ...DEFAULTS, newCapture: 'overwrite' }).newCapture, 'tab');
+  assert.equal(sanitize({ ...DEFAULTS, newCapture: undefined }).newCapture, 'tab', 'a settings file written before the setting existed');
 });
 
 test('settings survive a save and load', () => {
