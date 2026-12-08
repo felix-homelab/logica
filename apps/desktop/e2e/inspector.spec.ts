@@ -172,6 +172,8 @@ test('a channel is renamed, coloured, hidden and shown again', async () => {
 test('a marker is set at cursor A, named and removed', async () => {
   const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
   const canvas = page.locator('.wave__canvas');
+  // the capture is drawn before the place of the click is worked out from the canvas
+  await expect(page.locator('.wave__tag')).toHaveCount(2);
   const box = (await canvas.boundingBox())!;
   await setCursorA(page, box.x + box.width * 0.25, box.y + 150);
   await expect(page.locator('.readout')).toContainText('A 250');
