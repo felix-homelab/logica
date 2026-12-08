@@ -12,39 +12,39 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - Window: a setting, "A new capture", for what a capture you start does with the capture in
   front: it opens in a new tab, as before, or it replaces the one in front. Replacing closes
   only a finished capture from an analyser that was never saved; saved captures and opened
-  files stay open.
+  files stay open. (#14)
 - Window: a capture started while the Start screen is in front comes to the front, instead of
-  running behind it.
+  running behind it. (#14)
 - Window: the middle mouse button closes a capture's tab, and a tab's tooltip shows the file's
-  path. The start screen becomes one column in a narrow window.
+  path. The start screen becomes one column in a narrow window. (#14)
 
 ### Changed
 
-- Window: the settings open as a dialog in the window instead of a window of their own.
+- Window: the settings open as a dialog in the window instead of a window of their own. (#14)
 - Window: the rail with the panel buttons is at the right edge of the window, and every panel
   opens next to it; a narrow strip frames the capture at the left edge. Channels, Markers, Search and
   Measurements are opened from the rail too, while a capture is in front, and the inspector
   they open in shares its place with the analyser and activity panels: opening one closes the
   other. The toolbar above the waveform keeps zoom, "Decoders"
-  and "Measure a stretch". The settings button has a gear as its icon.
+  and "Measure a stretch". The settings button has a gear as its icon. (#14)
 
 ### Fixed
 
 - Window: the keyboard map (F1) shows all its keys at once, in three columns; it had to be
   scrolled, sideways too. A dialog, the command palette and an open list no longer get a
-  rectangular focus outline inside their rounded corners.
+  rectangular focus outline inside their rounded corners. (#14)
 - Window: the `[` and `]` keys set the cursors on keyboards where they are typed with AltGr
-  (German, French and others); they did nothing there.
+  (German, French and others); they did nothing there. (#14)
 - Window: while a dialog is open (the keyboard map, the question before an output is switched
-  on), the window's shortcuts no longer act on what is behind it; Ctrl W closed the capture.
+  on), the window's shortcuts no longer act on what is behind it; Ctrl W closed the capture. (#14)
 - Window: zoomed far into a long capture, the selection and a marker's stretch are drawn exactly
   where they end, and decoded data, packets and problems that lie before the view no longer
-  leave a mark at its left edge.
+  leave a mark at its left edge. (#14)
 - Window: a drag in the waveform that the system ends (a touch that turns into a scroll) no
-  longer leaves the view following the pointer.
+  longer leaves the view following the pointer. (#14)
 - Window: Measurements goes back to the first channel when the virtual analog channel it
   measured is removed, instead of reporting an error. A text field committed with Enter and then
-  left sends its change once. With many captures open, a tab keeps its name and close button.
+  left sends its change once. With many captures open, a tab keeps its name and close button. (#14)
 
 ## [0.1.0] - 2026-12-07
 
