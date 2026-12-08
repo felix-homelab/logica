@@ -141,6 +141,33 @@ test('the analyser panel checks the settings, captures live, follows the newest 
     await page.getByRole('button', { name: /^Analyser/ }).click();
     await expect(panel).toContainText('8 of 22');
     await shot(page, 'live-stopped');
+
+    // a second capture gets a tab of its own, as the setting "A new capture" is at first
+    const tabs = page.locator('.tab');
+    await expect(tabs).toHaveCount(2);
+    await go.click();
+    await expect(bar).toBeVisible();
+    await expect(tabs).toHaveCount(3);
+    await bar.getByRole('button', { name: 'Stop capture' }).click();
+    await expect(bar).toHaveCount(0);
+    // set to replace, the next capture takes the place of the one in front, which was not saved
+    await page.keyboard.press('Control+,');
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    await settings.getByRole('radio', { name: 'Replaces the one in front' }).click({ force: true });
+    await expect(settings).toContainText('without asking');
+    await settings.getByRole('button', { name: 'Close' }).click();
+    await go.click();
+    await expect(bar).toBeVisible();
+    await expect(tabs).toHaveCount(3);
+    await expect(page.locator('.tab[data-active]')).toContainText('Live: Bench');
+    await bar.getByRole('button', { name: 'Stop capture' }).click();
+    await expect(bar).toHaveCount(0);
+    // the start screen in front: nothing is replaced
+    await page.getByRole('button', { name: 'Start', exact: true }).click();
+    await go.click();
+    await expect(bar).toBeVisible();
+    await expect(tabs).toHaveCount(4);
+    await bar.getByRole('button', { name: 'Stop capture' }).click();
     await app.close();
   } finally {
     vla.proc.kill();
