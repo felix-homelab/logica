@@ -40,6 +40,33 @@ test('a second decoder on the same wires joins the first one’s group; one on n
   );
 });
 
+test('a decoder that reads another decoder is in that decoder’s group, whatever the order', () => {
+  const flash = { id: 'flash-1', config: { name: 'SPI flash', roles: {}, input: 'spi-1' }, lanes: [4, 6], channels: [3, 5, 6, 4] };
+  const onFlash = { id: 'top-1', config: { name: 'Top', roles: {}, input: 'flash-1' }, lanes: [] };
+  const eeprom = { id: 'ee-1', config: { name: 'EEPROM', roles: {}, input: 'i2c-1' }, lanes: [2] };
+  const g = groupChannels(channels, [onFlash, flash, eeprom, spi, i2c]);
+  assert.deepEqual(
+    g.groups.map((x) => [x.decoder.id, x.extra.map((d) => d.id)]),
+    [
+      ['i2c-1', ['ee-1']],
+      ['spi-1', ['flash-1', 'top-1']],
+    ],
+  );
+  assert.deepEqual(g.loose, []);
+});
+
+test('a decoder that reads one on no channel, or one that is not there, is loose', () => {
+  const gone = { id: 'x', config: { name: 'Elsewhere', roles: { data: 42 } }, lanes: [42] };
+  const onGone = { id: 'y', config: { name: 'On elsewhere', roles: {}, input: 'x' }, lanes: [] };
+  const orphan = { id: 'z', config: { name: 'Orphan', roles: {}, input: 'nothing' }, lanes: [] };
+  const g = groupChannels(channels, [gone, onGone, orphan, i2c]);
+  assert.deepEqual(
+    g.loose.map((d) => d.id),
+    ['x', 'y', 'z'],
+  );
+  assert.deepEqual(g.groups[0].extra, []);
+});
+
 test('roles are written as on the wire', () => {
   assert.equal(roleOf(spi, 6), 'MOSI');
   assert.equal(roleOf(spi, 0), null);

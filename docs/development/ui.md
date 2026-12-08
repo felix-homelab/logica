@@ -36,7 +36,8 @@ command exists for agents and the command line too (ADR 0001).
 - **Signal rows.** There is no label column. Each trace carries a tag with the channel's number
   and its name or role. Every channel is a block of its own with a gap around it; the channels a
   decoder reads form one group with the decoder's name on top and what it read in a band under
-  the channel the data is on. Every signal has dotted lines for high and low, named 1 and 0 at
+  the channel the data is on. A decoder that reads another decoder (SPI flash on SPI) is in that
+  decoder's group, named in its title ("SPI + SPI flash"), with its own band. Every signal has dotted lines for high and low, named 1 and 0 at
   the right (an analog row has them at round values), so a flat trace still shows its level. A
   time scale above the rows has a label at every division, and the divisions run through all
   rows as grid lines. Channels grow to fill the room, between 50 and 84 pixels; with more
@@ -138,7 +139,11 @@ command exists for agents and the command line too (ADR 0001).
 - The inspector, next to the rail, for what is selected. A decoder (its group's name
   opens it): name, how its data is written, which channel carries which signal, the protocol's
   settings, its notes and problem counts, and removing it; after decoding again it says how the
-  problem counts changed. "By hand" in the Decoders panel sets one up by hand: protocol, channels, a name. A
+  problem counts changed. "By hand" in the Decoders panel sets one up by hand: protocol, channels, a name; for a
+  stacked decoder (ADR 0015) the decoder it reads instead of channels, chosen for the person when only one fits,
+  and a sentence that one must be added first when none does. A stacked decoder's inspector has
+  "Reads" with a link to that decoder where the channels are; a decoder that is read names its
+  readers and cannot be removed before them. A
   channel (its tag opens it): name, colour (one of eight, or any other from a colour picker or written as hex) and whether it is shown; "Channels" lists them all,
   hidden ones too. "Markers" lists the markers and sets one over the selection, at cursor A or
   in the middle of the view; a marker (its flag on the time scale opens it, and dragging the flag moves it) has a label and a

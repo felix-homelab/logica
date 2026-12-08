@@ -15,6 +15,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   stores a write is shown as busy, with how long that took; with the page size given, a write
   that wraps at the end of a page is marked. Through MCP and the command API: `decoder.add`
   with `protocol: "i2c-eeprom"` and `input`, the I²C decoder's id. (#20)
+- Window: "By hand" in the Decoders panel adds a decoder that reads another decoder (SPI flash,
+  I²C EEPROM): instead of channels it asks which decoder to read, and says so when the capture
+  has none yet. Such a decoder is drawn in the group of the decoder it reads ("SPI + SPI
+  flash"), its inspector leads to that decoder, and a decoder that is read says by which one
+  and cannot be removed before it. (#22)
 - Decoders on decoders: a stacked decoder reads a decoder you already have instead of channels,
   follows it when its settings change and while a capture runs, and is saved with the capture.
   The first one is **SPI flash**, on an SPI decoder: every command of a serial NOR flash by name,

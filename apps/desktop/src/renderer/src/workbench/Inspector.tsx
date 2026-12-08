@@ -66,8 +66,24 @@ function Roles({
   );
 }
 
+/** "SPI", "I2C or SPI": the decoders a stacked protocol reads, by name. */
+function belowNames(protocols: Protocol[], ids: string[]): string {
+  return ids.map((id) => protocols.find((p) => p.id === id)?.name ?? id).join(' or ');
+}
+
+/** A decoder by its name, as a link that opens it. */
+function DecoderLink({ decoder: d }: { decoder: Decoder }) {
+  return (
+    <button className="link" onClick={() => inspect({ kind: 'decoder', id: d.id })}>
+      {d.config.name}
+    </button>
+  );
+}
+
 function DecoderView({ capture, decoder: d }: { capture: CaptureInfo; decoder: Decoder }) {
   const protocol = useProtocols().find((p) => p.id === d.config.protocol);
+  const below = d.config.input ? capture.decoders.find((x) => x.id === d.config.input) : undefined;
+  const readers = capture.decoders.filter((x) => x.config.input === d.id);
   const ref = { capture: capture.id, decoder: d.id };
   const problems = Object.entries(d.problemCounts).filter(([, n]) => (n ?? 0) > 0);
   // decoding again can change how many problems there are: say so, since the rows may look the same
@@ -110,13 +126,25 @@ function DecoderView({ capture, decoder: d }: { capture: CaptureInfo; decoder: D
           onChange={(packetLine) => void run('decoder.update', { ...ref, packetLine })}
         />
       </section>
-      {protocol && (
-        <section className="form" aria-labelledby="insp-channels">
+      {d.config.input ? (
+        <section className="form" aria-labelledby="insp-reads">
           <div className="form__head">
-            <h3 id="insp-channels">Channels</h3>
+            <h3 id="insp-reads">Reads</h3>
           </div>
-          <Roles capture={capture} protocol={protocol} roles={d.config.roles} onChange={(key, ch) => void update({ roles: { ...d.config.roles, [key]: ch } })} />
+          <p className="note">
+            {below ? <DecoderLink decoder={below} /> : d.config.input}, not channels: it decodes what that decoder decoded, and again whenever that one changes. To read another decoder, add this one
+            again on it.
+          </p>
         </section>
+      ) : (
+        protocol && (
+          <section className="form" aria-labelledby="insp-channels">
+            <div className="form__head">
+              <h3 id="insp-channels">Channels</h3>
+            </div>
+            <Roles capture={capture} protocol={protocol} roles={d.config.roles} onChange={(key, ch) => void update({ roles: { ...d.config.roles, [key]: ch } })} />
+          </section>
+        )
       )}
       {protocol && protocol.settings.length > 0 && (
         <section className="form" aria-labelledby="insp-settings">
@@ -131,6 +159,7 @@ function DecoderView({ capture, decoder: d }: { capture: CaptureInfo; decoder: D
       <section className="form">
         <Button
           icon="x"
+          isDisabled={readers.length > 0}
           onPress={() => {
             void run('decoder.remove', ref);
             inspect(null);
@@ -138,28 +167,48 @@ function DecoderView({ capture, decoder: d }: { capture: CaptureInfo; decoder: D
         >
           Remove this decoder
         </Button>
-        <p className="note">Its frames and its group go; the channels stay. Undo brings it back.</p>
+        {readers.length > 0 ? (
+          <p className="note">
+            Read by{' '}
+            {readers.map((r, i) => (
+              <span key={r.id}>
+                {i > 0 && ', '}
+                <DecoderLink decoder={r} />
+              </span>
+            ))}
+            , which has nothing to read without it: remove that first.
+          </p>
+        ) : (
+          <p className="note">Its frames and its group go; the channels stay. Undo brings it back.</p>
+        )}
       </section>
     </>
   );
 }
 
 function AddDecoder({ capture }: { capture: CaptureInfo }) {
-  // a stacked decoder reads another decoder, not channels; this form has no field for that yet
-  const protocols = useProtocols().filter((p) => p.hasDecoder && p.stacksOn.length === 0);
+  const all = useProtocols();
+  const protocols = all.filter((p) => p.hasDecoder);
   const [id, setId] = useState<string | null>(null);
   const [roles, setRoles] = useState<Record<string, number | null>>({});
+  const [input, setInput] = useState<string | null>(null);
   const [name, setName] = useState('');
   const chosen = protocols.find((p) => p.id === id);
-  const missing = chosen?.roles.filter((r) => !r.optional && (roles[r.key] ?? null) === null) ?? [];
+  // a stacked decoder (SPI flash, I2C EEPROM) reads a decoder of the capture, not channels
+  const stacked = (chosen?.stacksOn.length ?? 0) > 0;
+  const fitting = chosen ? capture.decoders.filter((d) => chosen.stacksOn.includes(d.config.protocol)) : [];
+  // the only decoder it can read needs no choosing; one that was removed meanwhile is not read
+  const reads = fitting.find((d) => d.id === input)?.id ?? (fitting.length === 1 ? fitting[0]!.id : null);
+  const missing = stacked ? [] : (chosen?.roles.filter((r) => !r.optional && (roles[r.key] ?? null) === null) ?? []);
   const add = async () => {
-    if (!chosen) return;
-    const r = await run('decoder.add', { capture: capture.id, protocol: chosen.id, roles, ...(name ? { name } : {}) });
+    if (!chosen || (stacked && !reads)) return;
+    const what = stacked ? { input: reads } : { roles };
+    const r = await run('decoder.add', { capture: capture.id, protocol: chosen.id, ...what, ...(name ? { name } : {}) });
     if (r) inspect({ kind: 'decoder', id: r.decoder.id });
   };
   return (
     <section className="form">
-      <p className="note">Choose the protocol and which channel carries which signal. &quot;Decoders&quot; in the toolbar suggests both when the signals are clear.</p>
+      <p className="note">Choose the protocol and which channel carries which signal (or, for a decoder such as SPI flash, which decoder it reads). &quot;Decoders&quot; in the toolbar suggests both when the signals are clear.</p>
       <Select
         label="Protocol"
         value={id}
@@ -170,13 +219,28 @@ function AddDecoder({ capture }: { capture: CaptureInfo }) {
         onChange={(next) => {
           setId(next);
           setRoles({});
+          setInput(null);
         }}
       />
-      {chosen && <Roles capture={capture} protocol={chosen} roles={roles} onChange={(key, ch) => setRoles({ ...roles, [key]: ch })} />}
+      {chosen && !stacked && <Roles capture={capture} protocol={chosen} roles={roles} onChange={(key, ch) => setRoles({ ...roles, [key]: ch })} />}
+      {chosen && stacked && fitting.length > 0 && (
+        <>
+          <Select label="Reads" value={reads} placeholder="Choose a decoder" options={fitting.map((d) => ({ value: d.id, label: d.config.name }))} onChange={setInput} />
+          <p className="note">
+            Not channels: {chosen.name} is spoken inside what another decoder decoded ({belowNames(all, chosen.stacksOn)}), so it reads that decoder.
+          </p>
+        </>
+      )}
+      {chosen && stacked && fitting.length === 0 && (
+        <p className="note">
+          {chosen.name} reads another decoder, not channels: {belowNames(all, chosen.stacksOn)}. This capture has no such decoder yet; add one first.
+        </p>
+      )}
       {chosen && <TextField label="Name (optional)" placeholder={chosen.name} note="Says what it is, such as EEPROM bus; the protocol's name otherwise." value={name} onCommit={setName} />}
       {chosen && missing.length > 0 && <p className="note">Still to choose: {missing.map((r) => r.label).join(', ')}.</p>}
+      {chosen && stacked && fitting.length > 1 && !reads && <p className="note">Still to choose: the decoder it reads.</p>}
       {chosen && (
-        <Button variant="primary" icon="plus" isDisabled={missing.length > 0} onPress={() => void add()}>
+        <Button variant="primary" icon="plus" isDisabled={missing.length > 0 || (stacked && !reads)} onPress={() => void add()}>
           Add {chosen.name}
         </Button>
       )}

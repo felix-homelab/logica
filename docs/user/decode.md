@@ -43,7 +43,9 @@ instead of channels, and says what its bytes mean:
 | I²C EEPROM | an I²C decoder | what is written to and read from a 24-series EEPROM (24C02 to 24C512 and larger), with the memory address of every byte, also when the address was set in an earlier transfer |
 | SPI flash | an SPI decoder | each command of a serial NOR flash (25-series) by name, its address, the data read or programmed with the memory address of every byte, the status bits, and who made the chip and how large it is |
 
-Add the bus decoder first and check that it reads well, then add the stacked decoder on it. It
+Add the bus decoder first and check that it reads well, then add the stacked decoder on it: in
+the window with "Decoders", "By hand", where the protocol asks which decoder it reads instead of
+which channels. It
 follows the bus decoder: change the SPI mode and the flash commands are decoded again. It is
 drawn with the bus decoder, a command under MOSI and the data read under MISO.
 

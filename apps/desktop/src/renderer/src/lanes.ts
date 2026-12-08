@@ -16,7 +16,14 @@ export interface LaneChannel {
 
 export interface LaneDecoder {
   id: string;
-  config: { name: string; roles: Record<string, number | null | undefined>; dataFormat?: DataFormat | undefined; packetLine?: boolean | undefined };
+  config: {
+    name: string;
+    roles: Record<string, number | null | undefined>;
+    /** The decoder it reads instead of channels (a stacked decoder), by id. */
+    input?: string | null | undefined;
+    dataFormat?: DataFormat | undefined;
+    packetLine?: boolean | undefined;
+  };
   /** Channels its data frames are drawn under. */
   lanes: number[];
   /** Its channels in the protocol's role order (SPI: CLK, CS, MOSI, MISO). */
@@ -28,7 +35,10 @@ export interface Group<C, D> {
   decoder: D;
   /** Its channels in the protocol's role order (hidden ones too). */
   channels: C[];
-  /** Decoders on channels of this group only (a second decoder on the same wires). */
+  /**
+   * Decoders on channels of this group only (a second decoder on the same wires) and decoders
+   * that read one of the group's decoders (SPI flash on SPI).
+   */
   extra: D[];
 }
 
@@ -51,13 +61,16 @@ export function roleOf(d: LaneDecoder, channel: number): string | null {
 /**
  * Groups channels by the decoders that use them. A channel belongs to the first decoder that uses
  * it. Inside a group the channels follow the protocol's role order (SPI: CLK, CS, MOSI, MISO),
- * whatever wires they were on; the groups follow the capture's channel order.
+ * whatever wires they were on; the groups follow the capture's channel order. A decoder that
+ * reads another decoder is in that decoder's group.
  */
 export function groupChannels<C extends LaneChannel, D extends LaneDecoder>(channels: C[], decoders: D[]): Grouping<C, D> {
   const owner = new Map<number, Group<C, D>>();
   const groups: Group<C, D>[] = [];
   const loose: D[] = [];
+  const stacked = decoders.filter((d) => typeof d.config.input === 'string');
   for (const d of decoders) {
+    if (stacked.includes(d)) continue;
     const wires = new Set(used(d));
     const order = d.channels ?? [];
     const rank = (c: C) => (order.includes(c.index) ? order.indexOf(c.index) : order.length);
@@ -73,6 +86,21 @@ export function groupChannels<C extends LaneChannel, D extends LaneDecoder>(chan
     if (host) host.extra.push(d);
     else loose.push(d);
   }
+  // after the decoders on the wires, so that it finds the one it reads whatever the order; a
+  // decoder that reads a stacked one waits for it
+  let waiting = stacked;
+  while (waiting.length) {
+    const later: D[] = [];
+    for (const d of waiting) {
+      const host = groups.find((g) => [g.decoder, ...g.extra].some((x) => x.id === d.config.input));
+      if (host) host.extra.push(d);
+      else later.push(d);
+    }
+    if (later.length === waiting.length) break;
+    waiting = later;
+  }
+  // what it reads is on no channel of the capture, or is not there
+  if (waiting.length) loose.push(...waiting);
   const position = new Map(channels.map((c, i) => [c.index, i]));
   const first = (g: Group<C, D>) => Math.min(...g.channels.map((c) => position.get(c.index)!));
   groups.sort((a, b) => first(a) - first(b));

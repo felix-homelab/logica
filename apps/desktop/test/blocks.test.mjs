@@ -64,6 +64,18 @@ test('a second decoder on the same wires joins the group and names its band', ()
   assert.deepEqual(g.lines.map((l) => l.label), ['CH0: SCL', 'CH1: SDA', 'SDA', 'EEPROM']);
 });
 
+test('a decoder that reads another one shares its group, with its band under the same channels', () => {
+  const eeprom = { id: 'ee-1', config: { name: 'I2C EEPROM', roles: {}, input: 'i2c-1' }, lanes: [1], channels: [0, 1] };
+  const [g, ...rest] = layoutBlocks(channels.slice(0, 2), [eeprom, i2c]);
+  assert.equal(g.title, 'I2C + I2C EEPROM');
+  assert.equal(g.note, 'SCL on 0, SDA on 1');
+  assert.deepEqual(g.lines.map((l) => l.label), ['CH0: SCL', 'CH1: SDA', 'I2C EEPROM', 'SDA']);
+  assert.deepEqual(rest, []);
+  // with the data channel hidden its band stays in the group
+  const hidden = [ch(0), ch(1, { hidden: true })];
+  assert.deepEqual(shape(layoutBlocks(hidden, [i2c, eeprom])), ['group I2C + I2C EEPROM: channel CH0: SCL | band I2C | band I2C EEPROM']);
+});
+
 test('virtual analog channels come last, with their own height when they have one', () => {
   const blocks = layoutBlocks(channels.slice(0, 1), [], [{ id: 'a1', config: { name: 'Duty' } }, { id: 'a2', config: { name: 'Speed', height: 200 } }]);
   assert.deepEqual(shape(blocks), ['solo: channel CH0', 'solo: analog Duty', 'solo: analog Speed']);
