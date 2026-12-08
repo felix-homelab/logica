@@ -262,6 +262,70 @@ fn saving_and_reopening_restores_the_stack() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn an_eeprom_decoder_reads_the_i2c_decoder_below_it() {
+    let mut e = Engine::new(EngineConfig::default());
+    let c = open(&mut e, "3_I2C_bus.demo");
+    let i2c = run(
+        &mut e,
+        &agent(),
+        "decoder.add",
+        json!({ "capture": c, "protocol": "i2c", "roles": { "scl": 1, "sda": 2 } }),
+    );
+    let i2c = i2c["decoder"]["id"].as_str().unwrap().to_string();
+    let o = run(
+        &mut e,
+        &agent(),
+        "decoder.add",
+        json!({ "capture": c, "protocol": "i2c-eeprom", "input": i2c, "name": "Settings" }),
+    );
+    let d = &o["decoder"];
+    let id = d["id"].as_str().unwrap().to_string();
+    assert_eq!(titles(&mut e, &c, &id), ["Write 11 bytes to 0x0010", "Read 11 bytes from 0x0010"]);
+    assert_eq!((&d["channels"], &d["lanes"]), (&json!([1, 2]), &json!([2])));
+    assert_eq!(d["notes"], json!(["1 write (11 bytes) and 1 read (11 bytes) at 0x50."]));
+    // what was written is found by its text, with the stream named after the chip
+    let found = run(
+        &mut e,
+        &agent(),
+        "decoder.frames",
+        json!({ "capture": c, "decoder": id, "packets": true, "text": "sesame" }),
+    );
+    assert_eq!(found["total"], 2);
+    assert_eq!(found["packets"][0]["text"], "OPEN SESAME");
+    assert_eq!(found["packets"][0]["packet"]["streams"][0]["label"], "Written to 0x50");
+    // a setting of its own, with how the problems changed, and what the symptoms table says
+    let o = run(
+        &mut e,
+        &agent(),
+        "decoder.update",
+        json!({ "capture": c, "decoder": id, "settings": { "pageSize": 8 } }),
+    );
+    assert_eq!(o["problemChanges"], json!([{ "code": "protocol", "before": 0, "after": 1 }]));
+    let x = run(
+        &mut e,
+        &agent(),
+        "decoder.frames",
+        json!({ "capture": c, "decoder": id, "problems": true, "explain": true }),
+    );
+    assert!(
+        x["frames"][0]["problems"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("8-byte page that starts at 0x0010")
+    );
+    assert!(
+        x["explanation"]["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["symptom"] == "The start of a page is overwritten")
+    );
+    // it cannot sit on an SPI flash decoder's kind of bus
+    let p = run(&mut e, &agent(), "protocol.info", json!({ "protocol": "i2c-eeprom" }));
+    assert_eq!(p["protocol"]["stacksOn"], json!(["i2c"]));
+}
+
 // ------------------------------------------------------------------ live
 
 fn poll_until(e: &mut Engine, mut done: impl FnMut(&mut Engine) -> bool) {

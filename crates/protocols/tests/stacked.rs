@@ -277,3 +277,207 @@ fn the_spi_decoder_must_fit_a_flash() {
     );
     assert!(d.frames.is_empty() && d.packets.is_empty());
 }
+
+// ------------------------------------------------------------------ I2C EEPROM
+
+fn w(address: u8, data: &[u8]) -> I2cTransfer {
+    I2cTransfer { address, read: false, data: data.to_vec(), nack: false }
+}
+
+fn r(address: u8, data: &[u8]) -> I2cTransfer {
+    I2cTransfer { address, read: true, data: data.to_vec(), nack: false }
+}
+
+fn nobody(address: u8) -> I2cTransfer {
+    I2cTransfer { address, read: false, data: Vec::new(), nack: true }
+}
+
+/// Transactions on SCL 0 and SDA 1 at 100 kHz, each starting `gap_ms` after the one before ended.
+fn eeprom_capture(transactions: &[(f64, Vec<I2cTransfer>)]) -> Loaded {
+    let rate = 2e6;
+    let mut scl = Lane::high(rate);
+    let mut sda = Lane::high(rate);
+    let mut t = 1e-3;
+    for (gap_ms, x) in transactions {
+        t = i2c_transaction(&mut scl, &mut sda, t + gap_ms * 1e-3, 100e3, x);
+    }
+    generated(&make_capture("eeprom", rate, t + 1e-3, vec![(0, "SCL", scl), (1, "SDA", sda)]))
+}
+
+fn eeprom(l: &Loaded, s: &[(&str, SettingValue)]) -> DecodeResult {
+    let wires = roles(&[("scl", Some(0)), ("sda", Some(1))]);
+    decode_stacked(l, "i2c", &wires, &Settings::new(), "i2c-eeprom", &settings(s)).unwrap()
+}
+
+fn details(r: &DecodeResult, packet: u64) -> Vec<&str> {
+    r.frames.iter().filter(|f| f.packet == packet).map(|f| f.detail.as_deref().unwrap_or("")).collect()
+}
+
+#[test]
+fn the_i2c_sample_reads_as_an_eeprom_write_and_read() {
+    // the answer key: OPEN SESAME written to 0x0010 at 0.25 s and read back at 0.5 s; the
+    // transfers to 0x27 and 0x48 are other chips
+    let l = sample("3_I2C_bus.demo").unwrap();
+    let d = only(&l, "i2c", None);
+    let r = decode_stacked(&l, "i2c", &d.roles, &d.settings, "i2c-eeprom", &Settings::new()).unwrap();
+    no_problems(&r);
+    assert_eq!(titles(&r), ["Write 11 bytes to 0x0010", "Read 11 bytes from 0x0010"]);
+    assert_eq!(r.packets.iter().map(|p| at(&l, p, 2)).collect::<Vec<_>>(), [0.25, 0.5]);
+    let text = |p: &Packet, label: &str| logica_protocols::format::as_text(&p.stream(label).unwrap().bytes);
+    assert_eq!(text(&r.packets[0], "Written to 0x50"), "OPEN SESAME");
+    assert_eq!(text(&r.packets[1], "Read from 0x50"), "OPEN SESAME");
+    // the address covers its two bytes, and every data byte knows where in the memory it is
+    let of: Vec<&Frame> = r.frames.iter().filter(|f| f.packet == 1).collect();
+    assert_eq!((of[0].kind, of[0].label.as_str(), of[0].value), (FrameKind::Address, "0x0010", Some(16.0)));
+    assert_eq!(of.len(), 1 + 11);
+    assert_eq!(of[1].detail.as_deref(), Some("0x0010: 4F = 79 = 'O'"));
+    assert_eq!(of[11].detail.as_deref(), Some("0x001A: 45 = 69 = 'E'"));
+    assert!(of.iter().all(|f| f.lane == role(&d, "sda").unwrap()));
+    assert_eq!(r.notes, ["1 write (11 bytes) and 1 read (11 bytes) at 0x50."]);
+    // as a chip with one address byte the second address byte is taken for data
+    let small = settings(&[("memory", "24c02".into())]);
+    let r = decode_stacked(&l, "i2c", &d.roles, &d.settings, "i2c-eeprom", &small).unwrap();
+    assert_eq!(titles(&r), ["Write 12 bytes to 0x00", "Write 1 byte to 0x00, Read 11 bytes from 0x01"]);
+}
+
+#[test]
+fn the_address_pointer_carries_over_from_one_transaction_to_the_next() {
+    let l = eeprom_capture(&[
+        // a read before any address was written
+        (1.0, vec![r(0x50, &[0xEE])]),
+        // set the address, then read in a transaction of its own, and go on reading
+        (1.0, vec![w(0x50, &[0x01, 0xFE])]),
+        (1.0, vec![r(0x50, &[1, 2, 3])]),
+        (1.0, vec![r(0x50, &[4])]),
+        // a second EEPROM keeps its own pointer; another chip is left out
+        (1.0, vec![w(0x51, &[0x00, 0x00]), r(0x51, &[9])]),
+        (1.0, vec![w(0x48, &[0x00]), r(0x48, &[0x19, 0x80])]),
+        (1.0, vec![r(0x50, &[5])]),
+        (1.0, vec![r(0x51, &[8])]),
+    ]);
+    let d = eeprom(&l, &[]);
+    assert_eq!(
+        titles(&d),
+        [
+            "Read 1 byte (address not known)",
+            "Set address 0x01FE",
+            "Read 3 bytes from 0x01FE",
+            "Read 1 byte from 0x0201",
+            "Read 1 byte from 0x0000",
+            "Read 1 byte from 0x0202",
+            "Read 1 byte from 0x0001",
+        ]
+    );
+    no_problems(&d);
+    assert_eq!(details(&d, 0), ["EE = 238 = '·', at an address set before the capture began"]);
+    assert_eq!(details(&d, 2), ["0x01FE: 01 = 1 = '·'", "0x01FF: 02 = 2 = '·'", "0x0200: 03 = 3 = '·'"]);
+    assert_eq!(
+        d.notes,
+        [
+            "0 writes (0 bytes) and 6 reads (8 bytes) at 0x50 and 0x51.",
+            "1 read came before any address was written in this capture, so where in the memory it is from is not known."
+        ]
+    );
+    // only the chosen one
+    let d = eeprom(&l, &[("address", 81.0.into())]);
+    assert_eq!(titles(&d), ["Read 1 byte from 0x0000", "Read 1 byte from 0x0001"]);
+}
+
+#[test]
+fn a_busy_eeprom_is_not_a_problem_and_an_absent_one_is() {
+    let l = eeprom_capture(&[
+        // nobody answers, and nothing was written before: a problem
+        (1.0, vec![nobody(0x50)]),
+        (1.0, vec![w(0x50, &[0x00, 0x20, 0xAA, 0xBB])]),
+        // the master asks while the EEPROM stores the write
+        (1.0, vec![nobody(0x50)]),
+        (1.0, vec![nobody(0x50)]),
+        (1.0, vec![w(0x50, &[])]),
+        // from here on it answers at once
+        (1.0, vec![w(0x50, &[0x00, 0x20]), r(0x50, &[0xAA, 0xBB])]),
+    ]);
+    let d = eeprom(&l, &[]);
+    assert_eq!(
+        titles(&d),
+        [
+            "No answer at 0x50",
+            "Write 2 bytes to 0x0020",
+            "Busy",
+            "Busy",
+            "Answered, no data",
+            "Read 2 bytes from 0x0020"
+        ]
+    );
+    assert_eq!(problems(&d), [("no answer", ProblemCode::Protocol)]);
+    assert!(d.frames[0].problems[0].message.starts_with("No EEPROM answered at 0x50."));
+    let busy: Vec<&Frame> = d.frames.iter().filter(|f| f.label == "busy").collect();
+    assert_eq!(busy.len(), 2);
+    assert!(busy[0].detail.as_deref().unwrap().contains("1 ms after the write"), "{:?}", busy[0].detail);
+    let ready = d.frames.iter().find(|f| f.label == "ready").unwrap();
+    assert!(
+        ready.detail.as_deref().unwrap().ends_with("after the write; it did not answer 2 times before."),
+        "{:?}",
+        ready.detail
+    );
+    assert_eq!(d.notes[0], "1 write (2 bytes) and 1 read (2 bytes) at 0x50.");
+    assert!(d.notes[1].starts_with("After a write the EEPROM was busy for up to 3."), "{:?}", d.notes);
+    assert!(d.notes[1].ends_with("ms and did not answer 2 times."), "{:?}", d.notes);
+}
+
+#[test]
+fn a_write_past_the_end_of_a_page_is_marked_when_the_page_size_is_given() {
+    // six bytes from 0x001D with pages of 32 bytes: three fit, three wrap to 0x0000
+    let l =
+        eeprom_capture(&[(1.0, vec![w(0x50, &[0x00, 0x1D, 1, 2, 3, 4, 5, 6])]), (6.0, vec![r(0x50, &[7])])]);
+    let d = eeprom(&l, &[("pageSize", 32.0.into())]);
+    assert_eq!(titles(&d), ["Write 6 bytes to 0x001D", "Read 1 byte from 0x0003"]);
+    assert_eq!(problems(&d), [("04", ProblemCode::Protocol)]);
+    let why = &d.frames.iter().find(|f| !f.problems.is_empty()).unwrap().problems[0].message;
+    assert_eq!(
+        why,
+        "This byte is past the end of the 32-byte page that starts at 0x0000. The EEPROM wraps to the start of the page and writes it to 0x0000, over what was there."
+    );
+    assert_eq!(
+        details(&d, 0)[3..],
+        ["0x001F: 03 = 3 = '·'", "0x0000: 04 = 4 = '·'", "0x0001: 05 = 5 = '·'", "0x0002: 06 = 6 = '·'"]
+    );
+    // without a page size nothing is known to wrap
+    let d = eeprom(&l, &[]);
+    no_problems(&d);
+    assert_eq!(titles(&d)[1], "Read 1 byte from 0x0023");
+}
+
+#[test]
+fn small_chips_keep_address_bits_in_the_device_address() {
+    // a 24C08: 0x50 to 0x53 are one chip, the low two bits are the top of the memory address
+    let l = eeprom_capture(&[
+        (1.0, vec![w(0x52, &[0x10, 0xAB])]),
+        (6.0, vec![w(0x53, &[0xFF]), r(0x53, &[1, 2])]),
+        // a write cut short in a chip with two address bytes
+        (1.0, vec![w(0x54, &[0x00])]),
+    ]);
+    let d = eeprom(&l, &[("memory", "24c08".into())]);
+    assert_eq!(titles(&d), ["Write 1 byte to 0x210", "Read 2 bytes from 0x3FF", "Set address 0x000"]);
+    // the read runs over the end of the memory and goes on at its start
+    assert_eq!(details(&d, 1)[1..], ["0x3FF: 01 = 1 = '·'", "0x000: 02 = 2 = '·'"]);
+    assert_eq!(d.notes, ["1 write (1 byte) and 1 read (2 bytes) at 0x50 and 0x54."]);
+    let d = eeprom(&l, &[("address", 84.0.into())]);
+    assert_eq!(titles(&d), ["Address cut short"]);
+    assert_eq!(problems(&d), [("address cut short", ProblemCode::Incomplete)]);
+    assert!(d.frames[0].problems[0].message.starts_with("The write ended after 1 of 2 address bytes"));
+    // nothing for an EEPROM
+    let d = eeprom(&l, &[("address", 32.0.into())]);
+    assert_eq!(
+        d.notes,
+        ["The I2C decoder has no transfer to 0x20. Check the address this decoder is set to."]
+    );
+    let other = eeprom_capture(&[(1.0, vec![w(0x48, &[0x00]), r(0x48, &[0x19, 0x80])])]);
+    let d = eeprom(&other, &[]);
+    assert!(d.frames.is_empty() && d.packets.is_empty());
+    assert_eq!(
+        d.notes,
+        [
+            "The I2C decoder has no transfer to an EEPROM address (0x50 to 0x57). If the EEPROM is somewhere else, set its address."
+        ]
+    );
+}
