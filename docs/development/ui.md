@@ -24,13 +24,13 @@ command exists for agents and the command line too (ADR 0001).
 - **Mockups.** `design/mockups/` shows the main screens in both themes. They are approved as the
   starting point; the window is expected to move on from them as it is built.
 - **Layout: the waveform takes the window.** A top bar holds the open captures as tabs, a narrow
-  rail on the left opens one panel at a time, right next to it, and a status line is at the
-  bottom. The rail has the window's panels at the top (the analyser, the activity) and under
-  them, while a capture is in front, that capture's panels (channels, markers, search,
-  measurements). Those are the inspector, which is in the same place next to the rail: a button
-  and the panel it opens are never on opposite sides of the window, and opening one panel closes
-  the other. The toolbar above the waveform keeps what acts on the view: zoom, "Decoders" and
-  "Measure a stretch". Panels are
+  rail at the right edge opens one panel at a time, right next to it, so the waveform starts at
+  the left edge of the window, and a status line is at the bottom. The rail has the window's
+  panels at the top (the analyser, the activity) and under them, while a capture is in front,
+  that capture's panels (channels, markers, search, measurements). Those are the inspector,
+  which is in the same place next to the rail: a button and the panel it opens are never on
+  opposite sides of the window, and opening one panel closes the other. The toolbar above the
+  waveform keeps what acts on the view: zoom, "Decoders" and "Measure a stretch". Panels are
   closed until they are needed; the decoded table under the waveform is one line until opened.
 - **Signal rows.** There is no label column. Each trace carries a tag with the channel's number
   and its name or role. Every channel is a block of its own with a gap around it; the channels a

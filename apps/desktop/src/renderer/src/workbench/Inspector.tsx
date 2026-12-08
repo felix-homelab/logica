@@ -515,7 +515,7 @@ export function Inspector({ capture, what, view }: { capture: CaptureInfo; what:
   if (!shown) return null;
   return (
     <aside className="side insp" aria-label="Inspector">
-      <Splitter panel="inspector" edge="right" />
+      <Splitter panel="inspector" edge="left" />
       <div className="panel__head">
         <h2>{shown.title}</h2>
         <span className="grow" />

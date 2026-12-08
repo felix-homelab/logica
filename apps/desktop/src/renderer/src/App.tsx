@@ -1,4 +1,4 @@
-// The window (docs/development/ui.md): a top bar with the open captures as tabs, a rail that opens
+// The window (docs/development/ui.md): a top bar with the open captures as tabs, a rail at the right that opens
 // one panel at a time, the capture in front (or the start screen), and a status line. The settings
 // are a dialog in it.
 import { useEffect, useMemo, useState } from 'react';
@@ -232,8 +232,8 @@ function Main() {
 
       <div className="main" data-side={side ?? (showInspector ? 'inspector' : undefined)} style={{ ['--side-w' as string]: `${sideWidth}px` }}>
         <nav className="rail" aria-label="Panels">
-          <IconButton label="Analyser: capture from a device" icon="device" shortcut={[mod(), 'D']} placement="right" isSelected={side === 'device'} onPress={() => toggleSide('device')} />
-          <IconButton label="Activity: what you and agents did" icon="activity" shortcut={[mod(), 'B']} placement="right" isSelected={side === 'activity'} onPress={() => toggleSide('activity')}>
+          <IconButton label="Analyser: capture from a device" icon="device" shortcut={[mod(), 'D']} placement="left" isSelected={side === 'device'} onPress={() => toggleSide('device')} />
+          <IconButton label="Activity: what you and agents did" icon="activity" shortcut={[mod(), 'B']} placement="left" isSelected={side === 'activity'} onPress={() => toggleSide('activity')}>
             {fromAgents > 0 && side !== 'activity' && <span className="badge">{fromAgents > 99 ? '99+' : fromAgents}</span>}
           </IconButton>
           {/* the panels of the capture in front; they open here, next to the rail, like the
@@ -241,21 +241,21 @@ function Main() {
           {active && (
             <>
               <span className="rail__sep" />
-              <IconButton label="Channels" icon="channels" placement="right" isSelected={inspected === 'channels'} onPress={() => panel({ kind: 'channels' })} />
-              <IconButton label="Markers" icon="marker" placement="right" isSelected={inspected === 'markers'} onPress={() => panel({ kind: 'markers' })} />
-              <IconButton label="Search" icon="search" shortcut={[mod(), 'F']} placement="right" isSelected={inspected === 'search'} onPress={() => panel({ kind: 'search' })} />
-              <IconButton label="Measurements" icon="analysis" shortcut={[mod(), 'M']} placement="right" isSelected={inspected === 'measure'} onPress={() => panel({ kind: 'measure' })} />
+              <IconButton label="Channels" icon="channels" placement="left" isSelected={inspected === 'channels'} onPress={() => panel({ kind: 'channels' })} />
+              <IconButton label="Markers" icon="marker" placement="left" isSelected={inspected === 'markers'} onPress={() => panel({ kind: 'markers' })} />
+              <IconButton label="Search" icon="search" shortcut={[mod(), 'F']} placement="left" isSelected={inspected === 'search'} onPress={() => panel({ kind: 'search' })} />
+              <IconButton label="Measurements" icon="analysis" shortcut={[mod(), 'M']} placement="left" isSelected={inspected === 'measure'} onPress={() => panel({ kind: 'measure' })} />
             </>
           )}
           <span className="grow" />
-          <IconButton label="Settings" icon="settings" shortcut={[mod(), ',']} placement="right" onPress={() => setSettings(true)} />
+          <IconButton label="Settings" icon="settings" shortcut={[mod(), ',']} placement="left" onPress={() => setSettings(true)} />
         </nav>
         {side === 'device' && (
           <aside className="side" aria-label="Analyser">
             <Boundary name="analyser panel">
               <Device />
             </Boundary>
-            <Splitter panel="side" edge="right" name="analyser panel" />
+            <Splitter panel="side" edge="left" name="analyser panel" />
           </aside>
         )}
         {side === 'activity' && (
@@ -263,7 +263,7 @@ function Main() {
             <Boundary name="activity panel">
               <Activity />
             </Boundary>
-            <Splitter panel="side" edge="right" name="activity panel" />
+            <Splitter panel="side" edge="left" name="activity panel" />
           </aside>
         )}
         {showInspector && (
