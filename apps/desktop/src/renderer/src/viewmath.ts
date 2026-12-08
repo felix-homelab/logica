@@ -39,6 +39,18 @@ export const sampleToX = (s: number, r: Range, width: number): number => ((s - r
 
 export const xToSample = (x: number, r: Range, width: number): number => r.from + (x / width) * (r.to - r.from);
 
+/**
+ * The pixels a stretch of samples covers in a view, cut off just outside it. Zoomed far into a
+ * long capture, the end of a stretch that is out of view lies billions of pixels away; a canvas
+ * computes with less precision than that, and would draw the end that is in view in the wrong
+ * place.
+ */
+export function stretchToX(a: number, b: number, r: Range, width: number): { x: number; w: number } {
+  const cut = (s: number) => Math.max(-1, Math.min(width + 1, sampleToX(s, r, width)));
+  const x = cut(Math.min(a, b));
+  return { x, w: cut(Math.max(a, b)) - x };
+}
+
 /** The edge nearest to `sample` within `px` pixels, else `sample` itself. `edges` ascending. */
 export function snap(sample: number, edges: readonly number[], r: Range, width: number, px = 6): number {
   if (edges.length === 0) return Math.round(sample);

@@ -86,8 +86,10 @@ command exists for agents and the command line too (ADR 0001).
 - The start screen: open a file (dialog, drop, recent files), the analysers the engine found, and
   how an agent connects.
 - Captures as tabs, with the Start tab always there to return to the start screen; save, save as
-  (a title that was the file's name takes the new file's name) and close, with a question before
-  unsaved work is lost.
+  (a title that was the file's name takes the new file's name) and close (also with the middle
+  mouse button on the tab), with a question before unsaved work is lost. A tab's tooltip is the
+  file's path. With many captures open the tabs get narrower, down to the start of the name and
+  the close button.
 - The waveform as described above: level-of-detail drawing, zoom and pan by Ctrl and the wheel,
   drag and keys,
   cursors A and B with the time between them, a selection, markers and the
@@ -104,7 +106,8 @@ command exists for agents and the command line too (ADR 0001).
   from the engine (`measure.edges`); where more than 2,000 lie within reach no single edge can
   be pointed at, and the pointer stays where it is. Decoded data and virtual analog rows have
   no edges to snap to. The `[` and `]` keys place the cursors in the middle of the view
-  without a pointer. `measuretool.ts` holds the arithmetic and is tested on its own.
+  without a pointer, also where they are typed with AltGr (which arrives as Ctrl and Alt
+  together). `measuretool.ts` holds the arithmetic and is tested on its own.
 - "Decoders" in the toolbar is the one way to decoders: detection lists every protocol it finds
   with its channels and how sure it is, and says why when it finds none. A find becomes a
   decoder when the person adds it.
@@ -154,7 +157,8 @@ command exists for agents and the command line too (ADR 0001).
   with its key, the open captures, and the decoders, channels, virtual analog channels and
   markers of the capture in front. A command that needs a capture is listed without one, with
   the reason it cannot run. The keyboard map (F1) lists the keys. Both, and the key handler,
-  read one list of commands (`commands.ts`), so a key that is shown is a key that works.
+  read one list of commands (`commands.ts`), so a key that is shown is a key that works. While
+  a dialog is open the window's keys do nothing to what is behind it.
 - The minimap above the waveform (a setting, on at first): the whole capture in one strip, how busy it is where, the
   trigger and the markers, and the view as a window in it. The window is dragged, a click
   elsewhere centres the view there, a double click shows everything, and with the focus the
@@ -230,7 +234,10 @@ data, only what it draws. While the view moves, one read is always under way and
 for where the view is by then (`newest.ts`), so the picture follows a wheel or a drag instead of
 waiting for it to rest; each read covers the view and as much again to either side
 (`readRange`), so what comes into view while panning or zooming out is drawn before its own
-answer arrives. A live view that follows the newest data reads only itself. The person's own panning is sent to the engine throttled and not
+answer arrives. What was read but lies outside the view is not drawn, and a stretch that reaches
+out of the view (the selection, a marker's stretch) is cut off just outside it (`stretchToX`): a
+canvas computes with too little precision for an end billions of pixels away. A live view that
+follows the newest data reads only itself. The person's own panning is sent to the engine throttled and not
 recorded in the history; the window adopts the engine's view only when someone else changed it.
 
 ## Accessibility

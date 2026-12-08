@@ -89,6 +89,22 @@ export function commandForKey(e: Pressed, commands: Command[] = COMMANDS): strin
   return null;
 }
 
+/**
+ * Whether a key was pressed without Ctrl or Cmd, as the waveform's own keys are. AltGr counts
+ * as neither: Windows reports it as Ctrl and Alt together, and it is how "[" and "]" are typed
+ * on German, French and many other keyboards.
+ */
+export function withoutMod(e: Pressed): boolean {
+  if (e.ctrlKey && e.altKey && !e.metaKey) return true;
+  return !e.ctrlKey && !e.metaKey;
+}
+
+/** Whether a key press happened in a dialog: the window's shortcuts stay out of what is behind it. */
+export function inDialog(target: unknown): boolean {
+  const el = target as { closest?: (selector: string) => unknown } | null;
+  return typeof el?.closest === 'function' && el.closest('[role="dialog"], [role="alertdialog"]') !== null;
+}
+
 const NAMES: Record<string, string> = { '=': '+', '-': '−', f1: 'F1' };
 
 /** A command's first key as it is shown: ["Ctrl", "Shift", "S"]. */

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { COMMANDS, commandForKey, filterEntries, keysOf } from '../src/renderer/src/commands.ts';
+import { COMMANDS, commandForKey, filterEntries, inDialog, keysOf, withoutMod } from '../src/renderer/src/commands.ts';
 
 const press = (key, over = {}) => ({ key, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, ...over });
 const byId = (id) => COMMANDS.find((c) => c.id === id);
@@ -46,6 +46,27 @@ test('a letter alone, with Alt, or one without a command means nothing', () => {
   assert.equal(commandForKey(press('o', { ctrlKey: false })), null);
   assert.equal(commandForKey(press('o', { altKey: true })), null);
   assert.equal(commandForKey(press('q')), null);
+});
+
+test("the waveform's own keys work with AltGr, which arrives as Ctrl and Alt", () => {
+  const plain = { key: '[', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+  assert.equal(withoutMod(plain), true);
+  assert.equal(withoutMod({ ...plain, ctrlKey: true, altKey: true }), true, '"[" on a German keyboard');
+  assert.equal(withoutMod({ ...plain, ctrlKey: true }), false);
+  assert.equal(withoutMod({ ...plain, metaKey: true }), false);
+  assert.equal(withoutMod({ ...plain, altKey: true }), true, 'Alt alone is Option on macOS, which types "[" there');
+  assert.equal(withoutMod({ ...plain, ctrlKey: true, altKey: true, metaKey: true }), false);
+  // and AltGr never means a command of the window
+  assert.equal(commandForKey(press('k', { altKey: true })), null);
+});
+
+test('a key pressed in a dialog is told from one pressed in the window', () => {
+  const inside = { closest: (selector) => (selector.includes('[role="dialog"]') && selector.includes('[role="alertdialog"]') ? {} : null) };
+  const outside = { closest: () => null };
+  assert.equal(inDialog(inside), true);
+  assert.equal(inDialog(outside), false);
+  assert.equal(inDialog(null), false, 'a key with no element as its target');
+  assert.equal(inDialog({}), false, 'the window or the document as the target');
 });
 
 test('F1 works alone and not with Ctrl', () => {

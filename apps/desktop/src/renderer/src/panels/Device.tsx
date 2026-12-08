@@ -264,7 +264,13 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
   // only a Stream runs until it is stopped: a Buffer capture keeps its duration
   const length = lengthFor(plan.mode, stored.length);
   const most = mostSamples(caps, plan.channels.length, plan.mode);
-  useEffect(() => localStorage.setItem(storeKey(device), JSON.stringify(stored)), [stored, device]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(storeKey(device), JSON.stringify(stored));
+    } catch {
+      // a full or closed store only means the settings are not remembered
+    }
+  }, [stored, device]);
   const setPlan = (next: Plan) => setStored((s) => ({ ...s, plan: next }));
   const taken = !!device.holder && device.holder !== 'user';
   // other analysers captured along into the same capture, and the signal they are lined up by
@@ -389,9 +395,11 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
             <Button size="sm" variant="quiet" onPress={() => setPlan({ ...plan, channels: [...caps.channels] })}>
               All
             </Button>
-            <Button size="sm" variant="quiet" onPress={() => setPlan({ ...plan, channels: caps.channels.slice(0, 8) })}>
-              First 8
-            </Button>
+            {caps.channels.length > 8 && (
+              <Button size="sm" variant="quiet" onPress={() => setPlan({ ...plan, channels: caps.channels.slice(0, 8) })}>
+                First 8
+              </Button>
+            )}
           </div>
           <div className="chips" role="group" aria-labelledby="dev-channels">
             {caps.channels.map((ch) => (

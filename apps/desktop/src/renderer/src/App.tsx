@@ -33,7 +33,7 @@ import { Activity } from './panels/Activity.tsx';
 import { Device } from './panels/Device.tsx';
 import { findProtocols, openDecoders, Workbench } from './workbench/Workbench.tsx';
 import { addMarker } from './workbench/markers.ts';
-import { commandForKey } from './commands.ts';
+import { commandForKey, inDialog } from './commands.ts';
 import { CommandPalette, KeyboardMap } from './Palette.tsx';
 import { Splitter, useSize } from './Splitter.tsx';
 import { Busy } from './Busy.tsx';
@@ -126,6 +126,9 @@ function Main() {
       // undo in a text field belongs to the field
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
       if (!id || (typing && id.startsWith('history.'))) return;
+      // a question that is open is answered first: nothing behind it is closed, saved or undone.
+      // The palette's own key stays, so Ctrl K in it does nothing surprising.
+      if (inDialog(e.target) && id !== 'palette') return;
       e.preventDefault();
       actions[id]?.();
     };
@@ -172,12 +175,20 @@ function Main() {
             </button>
           </li>
           {session.captures.map((c) => (
-            <li key={c.id} className="tab" data-active={c.id === active?.id || undefined}>
+            <li
+              key={c.id}
+              className="tab"
+              data-active={c.id === active?.id || undefined}
+              // the middle button closes a tab, as in a browser or an editor (and does not start scrolling)
+              onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+              onAuxClick={(e) => e.button === 1 && close(c)}
+            >
               <button
                 className="tab__name"
                 aria-current={c.id === active?.id ? 'page' : undefined}
                 aria-label={c.unsaved ? `${c.title}, not saved` : undefined}
-                title={c.title}
+                // two files of the same name are told apart by where they are
+                title={c.path ?? c.title}
                 onClick={() => activate(c.id)}
               >
                 <span className="tab__label">{c.title}</span>

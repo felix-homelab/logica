@@ -16,9 +16,10 @@ import { joinRun, runs } from '../lanes.ts';
 import { formatValue, tickCount, valueLines, valueRange, valueTicks, valueTickStep, valueY } from '../analogplot.ts';
 import { Minimap } from './Minimap.tsx';
 import { moved, type Place } from '../markermove.ts';
-import { clampRange, pan, readRange, sampleToX, wheelAction, xToSample, zoomAt, type Range } from '../viewmath.ts';
+import { clampRange, pan, readRange, sampleToX, stretchToX, wheelAction, xToSample, zoomAt, type Range } from '../viewmath.ts';
 import { newest, type Newest } from '../newest.ts';
 import { place, SNAP_EDGES, snapTo, type Fetched, type Snap } from '../measuretool.ts';
+import { withoutMod } from '../commands.ts';
 
 type Wave = Output<'waveform.get'>;
 type Values = Output<'analog.values'>;
@@ -459,6 +460,8 @@ export function Waveform({
           g.fillText(shown, left, mid);
         }
         for (const [from, to, problem] of d.packetSpans ?? []) {
+          // more is read than is in view: what lies outside is not drawn at the edge
+          if (x(to) < 0 || x(from) > width) continue;
           const x0 = Math.max(0, x(from));
           chip(x0, Math.max(x0 + 2, x(to)), problem ? k.bad : colour, problem ? 0.7 : 0.3, null);
         }
@@ -508,7 +511,7 @@ export function Waveform({
       }
       // closer together than a pixel: where there are frames, and where there are problems
       for (const [from, to, problem, lane] of d.spans ?? []) {
-        if (!onLane(lane)) continue;
+        if (!onLane(lane) || x(to) < 0 || x(from) > width) continue;
         const x0 = Math.max(0, x(from));
         chip(x0, Math.max(x0 + 2, x(to)), problem ? k.bad : colour, problem ? 0.8 : 0.4, null);
       }
@@ -552,6 +555,7 @@ export function Waveform({
       }
       // problems: outlined and marked, never by colour alone
       for (const p of v?.problems ?? []) {
+        if (x(p.end) < 0 || x(p.start) > width) continue;
         const x0 = Math.max(0, x(p.start));
         const x1 = Math.max(x0 + 3, Math.min(width, x(p.end)));
         g.strokeStyle = k.bad;
@@ -611,7 +615,8 @@ export function Waveform({
     if (view.selection) {
       const [a, b] = view.selection;
       g.fillStyle = k.accentSoft;
-      g.fillRect(x(Math.min(a, b)), 0, Math.abs(x(b) - x(a)), height);
+      const shown = stretchToX(a, b, view, width);
+      g.fillRect(shown.x, 0, shown.w, height);
     }
     if (capture.trigger !== null && capture.trigger !== undefined && inView(x(capture.trigger))) {
       vline(x(capture.trigger), k.warn, [2, 3]);
@@ -627,7 +632,8 @@ export function Waveform({
       if (place.end !== null) {
         g.globalAlpha = 0.12;
         g.fillStyle = colour;
-        g.fillRect(mx, 0, x(place.end) - mx, height);
+        const shown = stretchToX(place.at, place.end, view, width);
+        g.fillRect(shown.x, 0, shown.w, height);
         g.globalAlpha = 1;
       }
       if (!inView(mx)) continue;
@@ -781,7 +787,8 @@ export function Waveform({
     g.lineWidth = 1;
     if (start) {
       // the stretch so far, as the selection it becomes
-      const sx = Math.round(sampleToX(start.sample, view, width)) + 0.5;
+      // the first end may be far out of view by now (the view was zoomed or panned since)
+      const sx = Math.max(-1, Math.min(width + 1, Math.round(sampleToX(start.sample, view, width)))) + 0.5;
       g.fillStyle = k.accentSoft;
       g.fillRect(Math.min(sx, ex), 0, Math.abs(ex - sx), height);
       g.fillStyle = k.accent;
@@ -883,6 +890,11 @@ export function Waveform({
     if (raw < 0 || raw > count) return;
     void placeEnd(local(e), e.clientY - canvas.current!.getBoundingClientRect().top);
   };
+  // a drag the system took away (a touch that became a scroll, the window losing the pointer)
+  // ends without a pointer-up: without this the next move of the pointer would go on panning
+  const onPointerLost = () => {
+    drag.current = null;
+  };
   const onPointerLeave = () => {
     pointer.current = null;
     if (measuring) redrawOverlay();
@@ -909,7 +921,7 @@ export function Waveform({
       Escape: () => ({ ...asked, selection: null, cursorA: null, cursorB: null }),
     };
     const f = keys[e.key];
-    if (f && !e.ctrlKey && !e.metaKey) {
+    if (f && withoutMod(e)) {
       e.preventDefault();
       onView(f());
     }
@@ -1041,6 +1053,8 @@ export function Waveform({
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
+            onPointerCancel={onPointerLost}
+            onLostPointerCapture={onPointerLost}
             onPointerLeave={onPointerLeave}
             onKeyDown={onKeyDown}
           />
