@@ -9,6 +9,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- Decoders on decoders: a stacked decoder reads a decoder you already have instead of channels,
+  follows it when its settings change and while a capture runs, and is saved with the capture.
+  The first one is **SPI flash**, on an SPI decoder: every command of a serial NOR flash by name,
+  its address, the data read or programmed with the memory address of each byte, the status
+  bits, and the maker and size from the JEDEC ID. A program or erase without write enable, a
+  command cut short and data on four lines are marked and say why. Through MCP and the command
+  API: `decoder.add` with `protocol: "spi-flash"` and `input`, the SPI decoder's id. (#19)
 - Window: a setting, "A new capture", for what a capture you start does with the capture in
   front: it opens in a new tab, as before, or it replaces the one in front. Replacing closes
   only a finished capture from an analyser that was never saved; saved captures and opened

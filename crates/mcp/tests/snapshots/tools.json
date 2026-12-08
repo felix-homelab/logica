@@ -222,7 +222,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "action \"add\" decodes a protocol on channels (roles such as {\"scl\": 5, \"sda\": 4}) with settings; \"update\" changes roles or settings and says how the problem counts changed; \"remove\" deletes it. Every change can be undone.",
+    "description": "action \"add\" decodes a protocol on channels (roles such as {\"scl\": 5, \"sda\": 4}) with settings, or a stacked protocol (stacksOn in logica://protocols, such as \"spi-flash\" on an SPI decoder) on another decoder: input is that decoder's id, without roles; \"update\" changes roles or settings and says how the problem counts changed; \"remove\" deletes it. Every change can be undone.",
     "inputSchema": {
       "$defs": {
         "DataFormat": {
@@ -293,6 +293,13 @@
           "description": "For update, remove.",
           "type": "string"
         },
+        "input": {
+          "description": "For a stacked decoder (a protocol with `stacksOn` in protocol.list, such as \"spi-flash\"):\nthe id of the decoder it reads instead of channels. For add.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "name": {
           "description": "For add, update.",
           "type": [
@@ -325,7 +332,8 @@
               "null"
             ]
           },
-          "description": "Role to physical channel, such as {\"scl\": 5, \"sda\": 4}. For add, update.",
+          "default": {},
+          "description": "Role to physical channel, such as {\"scl\": 5, \"sda\": 4}. Empty for a stacked decoder. For add, update.",
           "type": "object"
         },
         "settings": {

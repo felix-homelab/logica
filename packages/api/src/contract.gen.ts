@@ -517,6 +517,11 @@ dataFormat?: (DataFormat | null)
  * The decoder id to use (redo and undo use the id it had); a new one when absent.
  */
 id?: (string | null)
+/**
+ * For a stacked decoder (a protocol with `stacksOn` in protocol.list, such as "spi-flash"):
+ * the id of the decoder it reads instead of channels.
+ */
+input?: (string | null)
 name?: (string | null)
 /**
  * A second line in the waveform with each whole packet as one text (default off).
@@ -527,9 +532,9 @@ packetLine?: (boolean | null)
  */
 protocol: string
 /**
- * Role to physical channel, such as {"scl": 5, "sda": 4}.
+ * Role to physical channel, such as {"scl": 5, "sda": 4}. Empty for a stacked decoder.
  */
-roles: {
+roles?: {
 [k: string]: number | null
 }
 settings?: {
@@ -593,7 +598,8 @@ packetLine?: (boolean | null)
  */
 replaceSettings?: boolean
 /**
- * New roles (all of them).
+ * New roles (all of them). A stacked decoder has none; the decoder it reads cannot be
+ * changed, so remove it and add it on the other one.
  */
 roles?: ({
 [k: string]: number | null
@@ -1516,14 +1522,16 @@ name: string
 export interface DecoderSummary {
 /**
  * Its channels in the protocol's role order (SPI: CLK, CS, MOSI, MISO): the order they are
- * shown in, grouped under the decoder.
+ * shown in, grouped under the decoder. A stacked decoder (`config.input`) has the channels
+ * of the decoder it reads.
  */
 channels: number[]
 config: DecoderConfig
 frames: number
 id: string
 /**
- * Channels its data appears under (SPI: MOSI and MISO; UART: RX and TX), in order.
+ * Channels its data appears under (SPI: MOSI and MISO; UART: RX and TX), in order; for a
+ * stacked decoder every channel one of its frames is on.
  */
 lanes: number[]
 notes: string[]
@@ -1547,6 +1555,11 @@ export interface DecoderConfig {
  * How a decoder's data values are written out for people (the waveform's text row, `docs/development/ui.md`).
  */
 dataFormat?: ("ascii" | "hex" | "decimal" | "binary")
+/**
+ * A stacked decoder (ADR 0015): the id of the decoder of this capture it reads instead of
+ * channels. Its roles are empty then.
+ */
+input?: (string | null)
 name: string
 /**
  * Whether the waveform has a second line under its data with each whole packet (a UART
@@ -1943,6 +1956,11 @@ name: string
 origin: Origin
 roles: RoleSpec[]
 settings: SettingSpec[]
+/**
+ * A stacked decoder (ADR 0015): the protocols whose decoders it reads instead of channels.
+ * `decoder.add` takes such a decoder's id as `input`, and no roles.
+ */
+stacksOn: string[]
 }
 export interface ProtocolInfoOut {
 info: ProtocolInfo

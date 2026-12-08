@@ -12,6 +12,7 @@ pub mod live;
 pub mod math;
 pub mod render;
 pub mod schema;
+pub mod stack;
 pub mod state;
 
 pub use contract::{Actor, CommandError, ErrorCode, Event, Invocation};

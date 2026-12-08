@@ -145,7 +145,8 @@ function DecoderView({ capture, decoder: d }: { capture: CaptureInfo; decoder: D
 }
 
 function AddDecoder({ capture }: { capture: CaptureInfo }) {
-  const protocols = useProtocols().filter((p) => p.hasDecoder);
+  // a stacked decoder reads another decoder, not channels; this form has no field for that yet
+  const protocols = useProtocols().filter((p) => p.hasDecoder && p.stacksOn.length === 0);
   const [id, setId] = useState<string | null>(null);
   const [roles, setRoles] = useState<Record<string, number | null>>({});
   const [name, setName] = useState('');

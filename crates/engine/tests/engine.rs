@@ -290,9 +290,12 @@ fn inputs_are_checked_against_the_contract() {
     let mut e = Engine::new(EngineConfig::default());
     assert_eq!(session(&mut e)["apiVersion"], "1.0");
     let c = open(&mut e, "1_UART_easy.demo");
-    let (code, msg) = fail(&mut e, &agent(), "decoder.add", json!({ "capture": c, "protocol": "uart" }));
+    let (code, msg) = fail(&mut e, &agent(), "decoder.add", json!({ "capture": c, "roles": { "data": 0 } }));
     assert_eq!(code, ErrorCode::InvalidInput);
-    assert!(msg.contains("missing field `roles`"), "{msg}");
+    assert!(msg.contains("missing field `protocol`"), "{msg}");
+    // roles may be left out (a stacked decoder has none); a protocol on channels then asks for them
+    let (code, msg) = fail(&mut e, &agent(), "decoder.add", json!({ "capture": c, "protocol": "uart" }));
+    assert_eq!((code, msg.as_str()), (ErrorCode::InvalidInput, "Choose a channel for the data line."));
     let (_, msg) =
         fail(&mut e, &agent(), "marker.add", json!({ "capture": c, "at": 5, "label": "x", "colour": "red" }));
     assert!(msg.contains("unknown field `colour`"), "{msg}");

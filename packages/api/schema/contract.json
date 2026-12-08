@@ -2063,6 +2063,13 @@
             "null"
           ]
         },
+        "input": {
+          "description": "For a stacked decoder (a protocol with `stacksOn` in protocol.list, such as \"spi-flash\"):\nthe id of the decoder it reads instead of channels.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "name": {
           "type": [
             "string",
@@ -2089,7 +2096,8 @@
               "null"
             ]
           },
-          "description": "Role to physical channel, such as {\"scl\": 5, \"sda\": 4}.",
+          "default": {},
+          "description": "Role to physical channel, such as {\"scl\": 5, \"sda\": 4}. Empty for a stacked decoder.",
           "type": "object"
         },
         "settings": {
@@ -2102,8 +2110,7 @@
       },
       "required": [
         "capture",
-        "protocol",
-        "roles"
+        "protocol"
       ],
       "type": "object"
     },
@@ -2114,6 +2121,13 @@
           "$ref": "#/$defs/DataFormat",
           "default": "ascii",
           "description": "How its data is written in the waveform's text row (ASCII unless chosen)."
+        },
+        "input": {
+          "description": "A stacked decoder (ADR 0015): the id of the decoder of this capture it reads instead of\nchannels. Its roles are empty then.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "type": "string"
@@ -2311,7 +2325,7 @@
     "DecoderSummary": {
       "properties": {
         "channels": {
-          "description": "Its channels in the protocol's role order (SPI: CLK, CS, MOSI, MISO): the order they are\nshown in, grouped under the decoder.",
+          "description": "Its channels in the protocol's role order (SPI: CLK, CS, MOSI, MISO): the order they are\nshown in, grouped under the decoder. A stacked decoder (`config.input`) has the channels\nof the decoder it reads.",
           "items": {
             "format": "uint32",
             "minimum": 0,
@@ -2331,7 +2345,7 @@
           "type": "string"
         },
         "lanes": {
-          "description": "Channels its data appears under (SPI: MOSI and MISO; UART: RX and TX), in order.",
+          "description": "Channels its data appears under (SPI: MOSI and MISO; UART: RX and TX), in order; for a\nstacked decoder every channel one of its frames is on.",
           "items": {
             "format": "uint32",
             "minimum": 0,
@@ -2456,7 +2470,7 @@
               "null"
             ]
           },
-          "description": "New roles (all of them).",
+          "description": "New roles (all of them). A stacked decoder has none; the decoder it reads cannot be\nchanged, so remove it and add it on the other one.",
           "type": [
             "object",
             "null"
@@ -4615,6 +4629,13 @@
             "$ref": "#/$defs/SettingSpec"
           },
           "type": "array"
+        },
+        "stacksOn": {
+          "description": "A stacked decoder (ADR 0015): the protocols whose decoders it reads instead of channels.\n`decoder.add` takes such a decoder's id as `input`, and no roles.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -4624,7 +4645,8 @@
         "origin",
         "roles",
         "settings",
-        "hasDecoder"
+        "hasDecoder",
+        "stacksOn"
       ],
       "type": "object"
     },
