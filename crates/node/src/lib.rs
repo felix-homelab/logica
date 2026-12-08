@@ -296,8 +296,14 @@ mod tests {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/captures/1_UART_easy.demo");
         run(&s, "user", "file.open", &json!({ "path": path }).to_string());
-        let v: Value = serde_json::from_str(&wait_events(&rx, Duration::from_secs(2))).unwrap();
-        let kinds: Vec<&str> = v.as_array().unwrap().iter().filter_map(|e| e["event"].as_str()).collect();
-        assert!(kinds.contains(&"command.executed") && kinds.contains(&"state.changed"), "{kinds:?}");
+        // a wait returns with the first events, so what the command causes can take several
+        let wanted = ["command.executed", "state.changed"];
+        let mut kinds: Vec<String> = Vec::new();
+        let until = Instant::now() + Duration::from_secs(5);
+        while !wanted.iter().all(|w| kinds.iter().any(|k| k == w)) && Instant::now() < until {
+            let v: Value = serde_json::from_str(&wait_events(&rx, Duration::from_millis(200))).unwrap();
+            kinds.extend(v.as_array().unwrap().iter().filter_map(|e| e["event"].as_str()).map(String::from));
+        }
+        assert!(wanted.iter().all(|w| kinds.iter().any(|k| k == w)), "{kinds:?}");
     }
 }
