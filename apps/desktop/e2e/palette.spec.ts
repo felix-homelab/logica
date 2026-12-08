@@ -142,6 +142,8 @@ test('the bracket keys set the cursors when typed with AltGr too, and the middle
   await expect(description).toContainText('Cursor B at');
   // Ctrl alone is not AltGr: it leaves the cursors alone
   await page.keyboard.press('Escape');
+  // the cleared view has to be drawn first: the next key starts from the view it sees
+  await expect(description).not.toContainText('Cursor B at');
   await page.keyboard.press('Control+[');
   await page.keyboard.press(']');
   await expect(description).toContainText('Cursor B at');
