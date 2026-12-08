@@ -19,7 +19,8 @@ const setTheme = (page: Page, theme: 'dark' | 'light') => page.evaluate((t) => (
 /** Chooses an option in one of the inspector's lists. */
 async function choose(page: Page, select: Locator, option: string | RegExp): Promise<void> {
   await select.getByRole('button').click();
-  await page.getByRole('option', { name: option }).click();
+  // a name is the whole name: I2C is not I2C EEPROM
+  await page.getByRole('option', { name: option, exact: true }).click();
 }
 
 test('a decoder is added by hand, renamed, shown as hex and removed', async () => {
@@ -72,6 +73,55 @@ test('a decoder is added by hand, renamed, shown as hex and removed', async () =
   await insp.getByRole('button', { name: 'Remove this decoder' }).click();
   await expect(page.locator('.wave__group')).toHaveCount(0);
   await expect(insp).toHaveCount(0);
+  await app.close();
+});
+
+test('a decoder that reads another decoder is added by hand, and sits in that decoder’s group', async () => {
+  const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
+  await expect(page.locator('.wave__tag')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Decoders', exact: true }).click();
+  const insp = page.getByRole('complementary', { name: 'Inspector' });
+  await insp.getByRole('button', { name: 'By hand' }).click();
+
+  // without a decoder to read it says what is missing, and why there are no channels to choose
+  const selects = insp.locator('.lg-select');
+  await choose(page, selects.first(), 'I2C EEPROM');
+  await expect(insp.getByText('I2C EEPROM reads another decoder, not channels: I2C. This capture has no such decoder yet; add one first.')).toBeVisible();
+  await expect(selects).toHaveCount(1);
+  await expect(insp.getByRole('button', { name: 'Add I2C EEPROM' })).toBeDisabled();
+
+  // with the I2C decoder there, it is the one to read
+  await choose(page, selects.first(), 'I2C');
+  await choose(page, selects.nth(1), /SCL/);
+  await choose(page, selects.nth(2), /SDA/);
+  await insp.getByRole('button', { name: 'Add I2C' }).click();
+  await expect(page.locator('.wave__group')).toContainText('80 frames');
+  await page.getByRole('button', { name: 'Decoders', exact: true }).click();
+  await insp.getByRole('button', { name: 'By hand' }).click();
+  await choose(page, selects.first(), 'I2C EEPROM');
+  await expect(selects).toHaveCount(2);
+  await expect(selects.nth(1)).toContainText('I2C');
+  await axe(page, 'adding a decoder that reads a decoder');
+  await shot(page, 'inspector-stacked-add');
+  await insp.getByRole('button', { name: 'Add I2C EEPROM' }).click();
+
+  // one group for both, and the inspector says what it reads instead of channels
+  await expect(insp.getByRole('heading', { name: 'I2C EEPROM', exact: true })).toBeVisible();
+  await expect(page.locator('.wave__group')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'I2C + I2C EEPROM: channels and settings' })).toBeVisible();
+  await expect(insp.getByRole('heading', { name: 'Reads' })).toBeVisible();
+  await expect(insp.getByRole('heading', { name: 'Channels' })).toHaveCount(0);
+  await axe(page, 'the inspector with a decoder that reads a decoder');
+  await shot(page, 'inspector-stacked');
+
+  // the decoder it reads cannot be removed from under it
+  await insp.getByRole('button', { name: 'I2C', exact: true }).click();
+  await expect(insp.getByRole('heading', { name: 'I2C', exact: true })).toBeVisible();
+  await expect(insp.getByRole('button', { name: 'Remove this decoder' })).toBeDisabled();
+  await expect(insp.getByText(/Read by I2C EEPROM, which has nothing to read without it/)).toBeVisible();
+  await insp.getByRole('button', { name: 'I2C EEPROM', exact: true }).click();
+  await insp.getByRole('button', { name: 'Remove this decoder' }).click();
+  await expect(page.getByRole('button', { name: 'I2C: channels and settings' })).toBeVisible();
   await app.close();
 });
 
