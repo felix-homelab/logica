@@ -79,29 +79,15 @@ impl ChunkView<'_> {
         }
     }
 
-    /// The first transition at or after `from` and before `lim`, as a chunk offset.
+    /// The first transition of an offsets chunk at or after `from` and before `lim`, as a chunk
+    /// offset ([`EdgeIter`] reads raw-bit chunks a word at a time itself).
     fn next_transition(&self, from: u64, lim: u64, idx_hint: &mut usize) -> Option<u64> {
-        if let Some(o) = self.offsets() {
-            while *idx_hint < o.len() && u64::from(o[*idx_hint]) < from {
-                *idx_hint += 1;
-            }
-            let x = u64::from(*o.get(*idx_hint)?);
-            return (x < lim).then_some(x);
+        let o = self.offsets()?;
+        while *idx_hint < o.len() && u64::from(o[*idx_hint]) < from {
+            *idx_hint += 1;
         }
-        let w = self.words()?;
-        let mut prev = if from == 0 { self.entry as u64 } else { bits::get(w, from - 1) as u64 };
-        let mut p = from;
-        while p < lim {
-            let valid = (lim - p).min(64);
-            let x = bits::window(w, p) & bits::low_mask(valid);
-            let t = (x ^ ((x << 1) | prev)) & bits::low_mask(valid);
-            if t != 0 {
-                return Some(p + u64::from(t.trailing_zeros()));
-            }
-            prev = (x >> (valid - 1)) & 1;
-            p += valid;
-        }
-        None
+        let x = u64::from(*o.get(*idx_hint)?);
+        (x < lim).then_some(x)
     }
 }
 
@@ -178,7 +164,16 @@ impl CaptureStore {
     /// limited to the samples written so far.
     pub fn edges(&self, slot: usize, from: Sample, to: Sample) -> StoreResult<EdgeIter<'_>> {
         check_slot(slot, self.slots())?;
-        Ok(EdgeIter { store: self, slot, pos: from, to: to.min(self.sample_count()), view: None, idx: 0 })
+        Ok(EdgeIter {
+            store: self,
+            slot,
+            pos: from,
+            to: to.min(self.sample_count()),
+            view: None,
+            idx: 0,
+            found: 0,
+            found_at: 0,
+        })
     }
 
     /// All edges of `slot` in `[from, to)`.
@@ -353,13 +348,25 @@ pub struct EdgeIter<'a> {
     to: Sample,
     view: Option<ChunkView<'a>>,
     idx: usize,
+    /// Raw-bit chunks: the transitions of the 64 samples from `found_at` not yet delivered, one
+    /// bit each. `pos` is already past them.
+    found: u64,
+    found_at: Sample,
 }
 
 impl Iterator for EdgeIter<'_> {
     type Item = StoreResult<Sample>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        while self.pos < self.to {
+        loop {
+            if self.found != 0 {
+                let s = self.found_at + u64::from(self.found.trailing_zeros());
+                self.found &= self.found - 1;
+                return Some(Ok(s));
+            }
+            if self.pos >= self.to {
+                return None;
+            }
             let k = chunk_of(self.pos);
             let base = chunk_base(k);
             let next_chunk = chunk_base(k + 1).min(self.to);
@@ -384,7 +391,22 @@ impl Iterator for EdgeIter<'_> {
             }
             let v = self.view.as_ref()?;
             let lim = (self.to - base).min(v.len);
-            match v.next_transition(self.pos - base, lim, &mut self.idx) {
+            let from = self.pos - base;
+            if let Some(w) = v.words() {
+                // 64 samples at a time: every transition among them in one word
+                if from >= lim {
+                    self.pos = next_chunk;
+                    continue;
+                }
+                let valid = (lim - from).min(64);
+                let prev = if from == 0 { v.entry as u64 } else { bits::get(w, from - 1) as u64 };
+                let x = bits::window(w, from) & bits::low_mask(valid);
+                self.found = (x ^ ((x << 1) | prev)) & bits::low_mask(valid);
+                self.found_at = self.pos;
+                self.pos += valid;
+                continue;
+            }
+            match v.next_transition(from, lim, &mut self.idx) {
                 Some(off) => {
                     self.pos = base + off + 1;
                     return Some(Ok(base + off));
@@ -392,7 +414,6 @@ impl Iterator for EdgeIter<'_> {
                 None => self.pos = next_chunk,
             }
         }
-        None
     }
 }
 

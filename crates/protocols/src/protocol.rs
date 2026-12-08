@@ -1,6 +1,7 @@
 //! A protocol: its roles, settings, knowledge texts, detector and streaming decoder (`docs/architecture.md`), and
 //! the registry of every protocol the engine knows.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -57,9 +58,35 @@ pub struct DetectContext<'a> {
     /// The bus's channels.
     pub channels: Vec<&'a WinChannel>,
     pub measurements: &'a BTreeMap<u32, ChannelMeasurement>,
+    /// What protocols found on this bus so far ([`DetectContext::detect`]), by the protocol's
+    /// address.
+    found: RefCell<Vec<(usize, Option<DetectorOutput>)>>,
 }
 
-impl DetectContext<'_> {
+impl<'a> DetectContext<'a> {
+    pub fn new(
+        sample_rate_hz: f64,
+        window: &'a Window,
+        bus: &'a Bus,
+        channels: Vec<&'a WinChannel>,
+        measurements: &'a BTreeMap<u32, ChannelMeasurement>,
+    ) -> Self {
+        DetectContext { sample_rate_hz, window, bus, channels, measurements, found: RefCell::default() }
+    }
+
+    /// What `p` detects on this bus, worked out once. A preset is detected through its base
+    /// protocol, which the analysis has usually run already: DMX512 does not look for UART a
+    /// second time.
+    pub fn detect(&self, p: &dyn Protocol) -> Option<DetectorOutput> {
+        let key = std::ptr::from_ref(p).cast::<()>() as usize;
+        if let Some((_, out)) = self.found.borrow().iter().find(|(k, _)| *k == key) {
+            return out.clone();
+        }
+        let out = p.detect(self);
+        self.found.borrow_mut().push((key, out.clone()));
+        out
+    }
+
     pub fn m(&self, channel: u32) -> &ChannelMeasurement {
         &self.measurements[&channel]
     }

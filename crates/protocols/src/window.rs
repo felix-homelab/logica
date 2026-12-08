@@ -74,26 +74,29 @@ impl Window {
             )
         });
         // a channel with too many edges shortens the window for all
+        let mut edges = Vec::with_capacity(store.slots());
         for slot in 0..store.slots() {
-            let mut it = store.edges(slot, start, end)?;
-            if let Some(Ok(e)) = it.nth(MAX_WINDOW_EDGES) {
-                end = e;
-                note = Some(format!(
-                    "Detection stopped at sample {e}, where a channel had changed level {MAX_WINDOW_EDGES} times."
-                ));
+            let mut list = Vec::new();
+            for e in store.edges(slot, start, end)? {
+                let e = e?;
+                if list.len() == MAX_WINDOW_EDGES {
+                    end = e;
+                    note = Some(format!(
+                        "Detection stopped at sample {e}, where a channel had changed level {MAX_WINDOW_EDGES} times."
+                    ));
+                    break;
+                }
+                list.push(e);
             }
+            edges.push(list);
         }
         let mut channels = Vec::with_capacity(store.slots());
-        for (slot, info) in meta.channels.iter().enumerate().take(store.slots()) {
+        for ((slot, info), mut edges) in meta.channels.iter().enumerate().zip(edges) {
             let initial =
                 if start == 0 { store.initial_level(slot)? } else { store.level_at(slot, start - 1)? };
-            channels.push(WinChannel {
-                index: info.index,
-                slot,
-                name: info.name.clone(),
-                initial,
-                edges: store.edges_in(slot, start, end)?,
-            });
+            // read before a later channel shortened the window
+            edges.truncate(edges.partition_point(|&e| e < end));
+            channels.push(WinChannel { index: info.index, slot, name: info.name.clone(), initial, edges });
         }
         Ok(Window { start, end, channels, note })
     }
@@ -109,5 +112,33 @@ impl Window {
 
     pub fn samples(&self) -> u64 {
         self.end - self.start
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::synth::{Lane, make_capture};
+
+    #[test]
+    fn a_busy_channel_shortens_the_window_for_every_channel() {
+        let rate = 1e6;
+        let busy: Vec<Sample> = (0..MAX_WINDOW_EDGES as u64 + 50).map(|i| 10 + 2 * i).collect();
+        let cut = busy[MAX_WINDOW_EDGES];
+        // read first, before the busy channel moves the end: one edge inside, two past the cut
+        let calm = vec![100, cut, cut + 7];
+        let lane = |edges: &[Sample]| Lane { edges: edges.to_vec(), ..Lane::low(rate) };
+        let g = make_capture("busy", rate, 3.0, vec![(0, "calm", lane(&calm)), (1, "busy", lane(&busy))]);
+        let w = Window::from_store(&g.store().unwrap(), &g.meta(), 0).unwrap();
+        assert_eq!((w.start, w.end), (0, cut));
+        assert_eq!(w.channels[1].edges, busy[..MAX_WINDOW_EDGES]);
+        assert_eq!(w.channels[0].edges, [100]);
+        assert!(w.note.as_deref().is_some_and(|n| n.contains(&format!("sample {cut}"))), "{:?}", w.note);
+
+        // nothing is cut where no channel is that busy
+        let g = make_capture("calm", rate, 3.0, vec![(0, "calm", lane(&calm))]);
+        let w = Window::from_store(&g.store().unwrap(), &g.meta(), 50).unwrap();
+        assert_eq!((w.start, w.end, w.note.clone()), (50, 3_000_000, None));
+        assert_eq!(w.channels[0].edges, calm);
     }
 }

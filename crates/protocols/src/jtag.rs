@@ -860,13 +860,7 @@ mod tests {
             channels: w.channels.iter().map(|c| c.index).collect(),
             reason: String::new(),
         };
-        let ctx = DetectContext {
-            sample_rate_hz: g.rate,
-            window: &w,
-            bus: &bus,
-            channels: w.channels.iter().collect(),
-            measurements: &measurements,
-        };
+        let ctx = DetectContext::new(g.rate, &w, &bus, w.channels.iter().collect(), &measurements);
         detect(&ctx)
     }
 

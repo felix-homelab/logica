@@ -26,6 +26,56 @@ fn round_half_up(digits: &[u8], keep: usize) -> (Vec<u8>, bool) {
     (out, false)
 }
 
+/// Digits asked for beyond the ones kept, to decide the rounding. A correctly rounded expansion
+/// with a few guard digits decides it unless the guard digits are exactly a 5 and zeros: only then
+/// is the long, exact expansion needed. The quick way is some ten times faster, and decoders
+/// format several numbers for every frame.
+const GUARD: usize = 8;
+
+/// Whether guard digits leave "half or more?" open: a 5 and then zeros may have been rounded to
+/// from either side of the half.
+fn undecided(guard: &[u8]) -> bool {
+    guard.first() == Some(&b'5') && guard[1..].iter().all(|&d| d == b'0')
+}
+
+/// Text written into a fixed buffer, so that formatting a number allocates only its result.
+struct Short<const N: usize> {
+    bytes: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> Short<N> {
+    /// `None` when the text does not fit.
+    fn of(args: std::fmt::Arguments<'_>) -> Option<Self> {
+        let mut s = Short { bytes: [0; N], len: 0 };
+        std::fmt::Write::write_fmt(&mut s, args).ok()?;
+        Some(s)
+    }
+}
+
+impl<const N: usize> std::fmt::Write for Short<N> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let to = self.len + s.len();
+        self.bytes.get_mut(self.len..to).ok_or(std::fmt::Error)?.copy_from_slice(s.as_bytes());
+        self.len = to;
+        Ok(())
+    }
+}
+
+/// Adds one to decimal digits in place, passing over anything that is not a digit (a decimal
+/// point). Returns whether it carried out of the first digit, leaving all zeros.
+fn increment(digits: &mut [u8]) -> bool {
+    for d in digits.iter_mut().rev().filter(|d| d.is_ascii_digit()) {
+        if *d == b'9' {
+            *d = b'0';
+        } else {
+            *d += 1;
+            return false;
+        }
+    }
+    true
+}
+
 /// `x` with `digits` significant digits, trailing zeros dropped ("26.04", "300", "1"), rounded
 /// like JavaScript's `toPrecision`.
 pub fn sig(x: f64, digits: usize) -> String {
@@ -33,7 +83,65 @@ pub fn sig(x: f64, digits: usize) -> String {
         return if x.is_finite() { "0".into() } else { "–".into() };
     }
     let digits = digits.max(1);
-    // the exact decimal expansion, far past the digits kept
+    sig_quick(x, digits).unwrap_or_else(|| sig_exact(x, digits))
+}
+
+/// [`sig`] from a short expansion; `None` where that cannot decide the rounding or the plain
+/// form is not certain to be what [`sig_exact`] writes.
+fn sig_quick(x: f64, digits: usize) -> Option<String> {
+    // up to 17 digits come quickly; more than 15 kept leaves too few to guard with, and up to 15
+    // digits name one double, whose shortest form is then those digits
+    if digits > 15 {
+        return None;
+    }
+    let guard = GUARD.min(17 - digits);
+    let e = Short::<32>::of(format_args!("{:.*e}", digits + guard - 1, x.abs()))?;
+    let text = &e.bytes[..e.len];
+    let at = text.iter().position(|&b| b == b'e')?;
+    let mut exp: i32 = std::str::from_utf8(&text[at + 1..]).ok()?.parse().ok()?;
+    // "d.ddd": the digits without the point
+    let mut kept = [b'0'; 17];
+    kept[0] = text[0];
+    let rest = text.get(2..at).unwrap_or(&[]);
+    kept[1..=rest.len()].copy_from_slice(rest);
+    let (kept, guard) = kept[..digits + guard].split_at_mut(digits);
+    if undecided(guard) {
+        return None;
+    }
+    if guard[0] >= b'5' && increment(kept) {
+        kept[0] = b'1';
+        exp += 1;
+    }
+    if !(-300..=300).contains(&exp) {
+        return None;
+    }
+    // without an exponent and without trailing zeros, as Display writes a double
+    let used = kept.iter().rposition(|&d| d != b'0').map_or(1, |i| i + 1);
+    let kept = &kept[..used];
+    let mut out = String::with_capacity(used + exp.unsigned_abs() as usize + 3);
+    if x < 0.0 {
+        out.push('-');
+    }
+    if exp < 0 {
+        out.push_str("0.");
+        for _ in 1..exp.unsigned_abs() {
+            out.push('0');
+        }
+        out.extend(kept.iter().map(|&d| d as char));
+        return Some(out);
+    }
+    let int_len = exp.unsigned_abs() as usize + 1;
+    for i in 0..int_len.max(used) {
+        if i == int_len {
+            out.push('.');
+        }
+        out.push(kept.get(i).map_or('0', |&d| d as char));
+    }
+    Some(out)
+}
+
+/// [`sig`] from the exact decimal expansion, far past the digits kept.
+fn sig_exact(x: f64, digits: usize) -> String {
     let e = format!("{:.*e}", digits + 30, x.abs());
     let (mantissa, exp) = e.split_once('e').unwrap_or((&e, "0"));
     let mut exp: i32 = exp.parse().unwrap_or(0);
@@ -59,6 +167,32 @@ pub fn fixed(x: f64, decimals: usize) -> String {
     if !x.is_finite() {
         return "–".into();
     }
+    fixed_quick(x, decimals).unwrap_or_else(|| fixed_exact(x, decimals))
+}
+
+/// [`fixed`] from a short expansion; `None` where that cannot decide the rounding (or is long).
+fn fixed_quick(x: f64, decimals: usize) -> Option<String> {
+    let mut e = Short::<40>::of(format_args!("{:.*}", decimals + GUARD, x.abs()))?;
+    // "iii.fffgggggggg"
+    let (kept, guard) = e.bytes[..e.len].split_at_mut(e.len - GUARD);
+    if undecided(guard) {
+        return None;
+    }
+    let carried = guard[0] >= b'5' && increment(kept);
+    let kept = if decimals == 0 { &kept[..kept.len() - 1] } else { &*kept };
+    let mut out = String::with_capacity(kept.len() + 2);
+    if x < 0.0 && (carried || kept.iter().any(|d| (b'1'..=b'9').contains(d))) {
+        out.push('-');
+    }
+    if carried {
+        out.push('1');
+    }
+    out.extend(kept.iter().map(|&d| d as char));
+    Some(out)
+}
+
+/// [`fixed`] from the exact decimal expansion, far past the decimals kept.
+fn fixed_exact(x: f64, decimals: usize) -> String {
     let exact = format!("{:.*}", decimals + 30, x.abs());
     let (int_part, frac) = exact.split_once('.').unwrap_or((&exact, ""));
     let all: Vec<u8> = int_part.bytes().chain(frac.bytes()).collect();
@@ -76,8 +210,12 @@ pub fn fixed(x: f64, decimals: usize) -> String {
     out
 }
 
-fn trim_zeros(s: String) -> String {
-    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+fn trim_zeros(mut s: String) -> String {
+    if s.contains('.') {
+        let len = s.trim_end_matches('0').trim_end_matches('.').len();
+        s.truncate(len);
+    }
+    s
 }
 
 /// A frequency with a sensible unit: "115.2 kHz", "1 MHz", "50 Hz".
@@ -264,6 +402,71 @@ mod tests {
         assert_eq!(fixed(9.96, 1), "10.0");
         assert_eq!(fixed(-1.25, 1), "-1.3");
         assert_eq!(fixed(1.0 / 3.0, 3), "0.333");
+    }
+
+    #[test]
+    fn the_quick_rounding_agrees_with_the_exact_expansion() {
+        // halves a double holds exactly (rounded up), near-halves it does not, and the ends
+        let mut values = vec![
+            0.5,
+            1.5,
+            2.5,
+            0.25,
+            0.125,
+            1.125,
+            12.25,
+            12.345,
+            0.15,
+            1.005,
+            8.345,
+            2.675,
+            1e-7,
+            123_456.5,
+            9.9995,
+            9.99949999,
+            99.95,
+            999.95,
+            0.000_999_95,
+            4.35,
+            0.045,
+            1e21,
+            1.5e-300,
+            4e-320,
+            1e300,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            5e-324,
+            0.1 + 0.2,
+            1.0 / 3.0,
+            2.0 / 3.0,
+            1e15 + 0.5,
+            0.999_999_999,
+        ];
+        // and a spread of ordinary ones (a fixed sequence, so a failure can be repeated)
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        for _ in 0..4_000 {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let mantissa = (state >> 11) as f64 / (1u64 << 53) as f64;
+            let exp = i32::try_from((state >> 3) % 31).unwrap() - 15;
+            values.push(mantissa * 10f64.powi(exp));
+            // short decimals, where exact halves are common
+            values.push(((state >> 40) % 100_000) as f64 / 1000.0);
+            values.push(((state >> 40) % 100_000) as f64 / 64.0);
+        }
+        let (mut quick, mut all) = (0, 0);
+        for x in values.iter().flat_map(|&x| [x, -x]) {
+            for digits in [1, 2, 3, 4, 6, 15, 16, 17] {
+                assert_eq!(sig(x, digits), sig_exact(x, digits), "sig({x:e}, {digits})");
+                quick += usize::from(sig_quick(x, digits).is_some());
+            }
+            for decimals in [0, 1, 2, 3, 6] {
+                assert_eq!(fixed(x, decimals), fixed_exact(x, decimals), "fixed({x:e}, {decimals})");
+                quick += usize::from(fixed_quick(x, decimals).is_some());
+            }
+            all += 13;
+            // the exact expansion is the exception: 16 and 17 digits, and the true halves
+            assert!(quick * 10 > all * 6, "{quick} of {all} took the quick way");
+        }
     }
 
     #[test]

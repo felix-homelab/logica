@@ -219,53 +219,98 @@ impl CaptureStore {
         if n == 0 {
             return Ok(());
         }
-        let read = |i: usize| -> u64 {
-            let mut b = [0u8; 8];
-            b[..unit_size].copy_from_slice(&data[i * unit_size..(i + 1) * unit_size]);
-            u64::from_le_bytes(b)
+        let done = match unit_size {
+            1 => self.take_packed::<1>(start, data, bit_of_slot),
+            2 => self.take_packed::<2>(start, data, bit_of_slot),
+            3 => self.take_packed::<3>(start, data, bit_of_slot),
+            4 => self.take_packed::<4>(start, data, bit_of_slot),
+            5 => self.take_packed::<5>(start, data, bit_of_slot),
+            6 => self.take_packed::<6>(start, data, bit_of_slot),
+            7 => self.take_packed::<7>(start, data, bit_of_slot),
+            _ => self.take_packed::<8>(start, data, bit_of_slot),
         };
+        self.store_completed(done)?;
+        self.update_sample_count();
+        Ok(())
+    }
+
+    /// Packed samples of `N` bytes (1 to 8), already checked, into the channels. The samples are
+    /// taken a block at a time: one pass finds which channels change in the block at all, and only
+    /// those have their bits gathered into words and pushed as a bit block. A channel that keeps
+    /// its level costs nothing, and one that changes at every sample costs no more than one that
+    /// changes once.
+    fn take_packed<const N: usize>(
+        &mut self,
+        start: Sample,
+        data: &[u8],
+        bit_of_slot: &[u32],
+    ) -> Vec<(usize, Completed)> {
+        /// Samples per block: 64 words of bits per channel.
+        const BLOCK: usize = 4096;
+        fn sample<const N: usize>(bytes: &[u8; N]) -> u64 {
+            let mut b = [0u8; 8];
+            b[..N].copy_from_slice(bytes);
+            u64::from_le_bytes(b)
+        }
+        let samples = data.as_chunks::<N>().0;
         let mask = bit_of_slot.iter().fold(0u64, |m, &b| m | (1 << b));
-        let mut done: Vec<(usize, Completed)> = Vec::new();
-        let mut local = Vec::new();
         let mut prev = 0u64;
-        let first = if start == 0 {
+        if start == 0 {
             // The first sample defines the initial levels.
-            let w = read(0) & mask;
+            prev = sample(&samples[0]) & mask;
             for (ch, &b) in self.channels.iter_mut().zip(bit_of_slot) {
-                ch.initial = Level::from_bit(w >> b);
+                ch.initial = Level::from_bit(prev >> b);
                 ch.level = ch.initial;
             }
-            prev = w;
-            1
         } else {
             for (ch, &b) in self.channels.iter().zip(bit_of_slot) {
                 prev |= (ch.level as u64) << b;
             }
-            0
-        };
-        let samples = data.chunks_exact(unit_size);
-        for (i, chunk) in (first..).zip(samples.skip(first)) {
-            let mut b = [0u8; 8];
-            b[..unit_size].copy_from_slice(chunk);
-            let w = u64::from_le_bytes(b) & mask;
-            if w != prev {
-                let diff = w ^ prev;
-                for (slot, &bit) in bit_of_slot.iter().enumerate() {
-                    if (diff >> bit) & 1 == 1 {
-                        self.channels[slot].toggle_at(start + i as u64, &mut local);
-                        done.extend(local.drain(..).map(|c| (slot, c)));
-                    }
-                }
-                prev = w;
+        }
+        let mut done: Vec<(usize, Completed)> = Vec::new();
+        let mut local = Vec::new();
+        let mut words = [0u64; BLOCK / 64];
+        let mut at = start;
+        for block in samples.chunks(BLOCK) {
+            // the bits that differ, anywhere in the block, from the sample before it
+            let mut changed = 0u64;
+            for s in block {
+                changed |= sample(s) ^ prev;
             }
+            changed &= mask;
+            if changed != 0 {
+                for (slot, &bit) in bit_of_slot.iter().enumerate() {
+                    if (changed >> bit) & 1 == 0 {
+                        continue;
+                    }
+                    // the channel's bit sits in one byte of every sample: eight of those bytes
+                    // in a word, and a multiplication moves their eight bits next to each other
+                    let (byte, shift) = ((bit / 8) as usize, bit % 8);
+                    words.fill(0);
+                    let (eights, rest) = block.as_chunks::<8>();
+                    for (k, eight) in eights.iter().enumerate() {
+                        let bytes = u64::from_le_bytes(std::array::from_fn(|i| eight[i][byte]));
+                        let ones = (bytes >> shift) & 0x0101_0101_0101_0101;
+                        let bits = ones.wrapping_mul(0x0102_0408_1020_4080) >> 56;
+                        words[k / 8] |= bits << (8 * (k % 8));
+                    }
+                    for (k, s) in (eights.len() * 8..).zip(rest) {
+                        words[k / 64] |= u64::from((s[byte] >> shift) & 1) << (k % 64);
+                    }
+                    let ch = &mut self.channels[slot];
+                    ch.fill_to(at, &mut local);
+                    ch.push_bits(&words, 0, block.len() as u64, &mut local);
+                    done.extend(local.drain(..).map(|c| (slot, c)));
+                }
+            }
+            prev = block.last().map_or(prev, |s| sample(s) & mask);
+            at += block.len() as u64;
         }
         for (slot, ch) in self.channels.iter_mut().enumerate() {
-            ch.fill_to(start + n, &mut local);
+            ch.fill_to(at, &mut local);
             done.extend(local.drain(..).map(|c| (slot, c)));
         }
-        self.store_completed(done)?;
-        self.update_sample_count();
-        Ok(())
+        done
     }
 
     /// Declares that `slot` keeps its level up to `end` (for example a block a file leaves out).

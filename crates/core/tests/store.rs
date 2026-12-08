@@ -326,6 +326,41 @@ fn packed_samples_split_into_channels() {
 }
 
 #[test]
+fn packed_samples_of_every_width() {
+    // a channel that changes at every sample, one that changes now and then, one that never does
+    let count = 3 * 4096 + 77;
+    let models = vec![
+        Model { initial: Level::Low, edges: (1..count).collect() },
+        Model { initial: Level::High, edges: vec![1, 63, 64, 4095, 4096, 4097, 9000, count - 1] },
+        Model { initial: Level::High, edges: vec![] },
+    ];
+    for unit in 1..=8usize {
+        // the busy channel in the top bit of the last byte, the others in the first byte
+        let bit_of_slot = [unit as u32 * 8 - 1, 0, 3];
+        let mut data = Vec::with_capacity(count as usize * unit);
+        for s in 0..count {
+            let mut w = 0u64;
+            for (m, bit) in models.iter().zip(bit_of_slot) {
+                w |= u64::from(m.level_at(s).is_high()) << bit;
+            }
+            // noise in a bit no channel uses
+            w |= ((s / 5) & 1) << 2;
+            data.extend_from_slice(&w.to_le_bytes()[..unit]);
+        }
+        let (mut s, _) = new_store(&[Level::Low; 3], 1 << 30);
+        // pieces that end inside a block of samples and inside a group of eight
+        let mut at = 0u64;
+        for part in data.chunks(unit * 5003) {
+            s.push_packed(at, unit, part, &bit_of_slot).unwrap();
+            at += (part.len() / unit) as u64;
+            assert_eq!(s.sample_count(), at, "{unit} bytes per sample");
+        }
+        s.finish(count).unwrap();
+        check(&s, &models, count, unit as u64);
+    }
+}
+
+#[test]
 fn reading_while_writing_sees_the_open_chunk() {
     let (mut s, _) = new_store(&[Level::Low], 1 << 30);
     s.push_edges(0, &[10, 20]).unwrap();

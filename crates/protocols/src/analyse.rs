@@ -79,11 +79,11 @@ pub fn analyse_window(window: &Window, sample_rate_hz: f64, registry: &Registry)
             });
             continue;
         }
-        let ctx = DetectContext { sample_rate_hz, window, bus: &bus, channels, measurements: &measurements };
+        let ctx = DetectContext::new(sample_rate_hz, window, &bus, channels, &measurements);
         let mut all: Vec<Detection> = Vec::new();
         let mut rejections = Vec::new();
         for p in registry.all() {
-            if let Some(out) = p.detect(&ctx) {
+            if let Some(out) = ctx.detect(p.as_ref()) {
                 all.extend(out.detections);
                 rejections.extend(out.rejections);
             }

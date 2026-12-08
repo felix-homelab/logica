@@ -26,7 +26,7 @@
 | MCP | `cargo test` with an MCP client | tool schemas (snapshot), golden summaries of every fixture, HTTP security (token, `Origin`, 127.0.0.1), the stdio relay and headless mode, an end-to-end scenario |
 | Command line | `cargo test` | the `logica` binary's subcommands, messages and exit codes |
 | Hardware in the loop | by hand | the driver against a real DLA-32 Plus (`dla_check`, below) |
-| Benchmarks | `cargo bench` | ingest throughput, level-of-detail build, decode speed; results in [benchmarks.md](benchmarks.md). Own harness (`harness = false`, best of 5), no benchmark crate |
+| Benchmarks | `cargo bench` | ingest throughput, level-of-detail build, decode speed, and how long every MCP tool takes through a real client (`-p logica-mcp`); results in [benchmarks.md](benchmarks.md). Own harness (`harness = false`, best of 5), no benchmark crate |
 
 The window ([ui.md](ui.md)) has unit tests of its pure logic (view arithmetic, the rows of the
 waveform, the capture plan, settings, the navigation policy; `npm test`), Playwright tests of the

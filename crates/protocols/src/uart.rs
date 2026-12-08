@@ -11,7 +11,9 @@ use crate::calc::{STANDARD_BAUDS, nearest_baud};
 use crate::format::{self, cap, char_of, hex2};
 use crate::num;
 use crate::protocol::{DetectContext, DetectorOutput, Protocol, ProtocolInfo, symptoms};
-use crate::stream::{DecoderSetup, Edges, Machine, NewFrame, Out, Res, StreamDecoder, decoder, run_steps};
+use crate::stream::{
+    DecoderSetup, Edges, Machine, NewFrame, Out, Pending, Res, StreamDecoder, decoder, run_steps,
+};
 use crate::types::*;
 use crate::window::WinChannel;
 
@@ -283,6 +285,44 @@ impl Machine for UartMachine {
 
 /// Runs the UART loop over one window channel, keeping only statistics.
 pub fn uart_stats(
+    ch: &WinChannel,
+    start: Sample,
+    end: Sample,
+    rate: f64,
+    s: &Settings,
+    limit: u64,
+) -> UartStats {
+    stats_from_first(ch, start, rate, s, limit)
+        .unwrap_or_else(|| stats_from_all(ch, start, end, rate, s, limit))
+}
+
+/// [`uart_stats`] from the first edges of a busy channel. A trial stops after `limit` frames,
+/// which rarely takes more than those. Given only them, the machine waits where it would need
+/// more, as with any batch; then, and on a channel with few edges, this is `None`.
+fn stats_from_first(
+    ch: &WinChannel,
+    start: Sample,
+    rate: f64,
+    s: &Settings,
+    limit: u64,
+) -> Option<UartStats> {
+    let first = usize::try_from(limit).unwrap_or(usize::MAX).saturating_mul(16);
+    let next = *ch.edges.get(first)?;
+    let mut m = UartMachine::new(rate, s, ch.index, &ch.name, start, limit);
+    let mut ed = Edges::partial(vec![(ch.initial, ch.edges[..first].to_vec())], next);
+    let mut out = Out::new(false);
+    m.started = true;
+    loop {
+        match m.step(&mut ed, &mut out) {
+            Ok(true) => {}
+            Ok(false) => return Some(m.stats),
+            Err(Pending) => return None,
+        }
+    }
+}
+
+/// [`uart_stats`] over every edge of the channel.
+fn stats_from_all(
     ch: &WinChannel,
     start: Sample,
     end: Sample,
@@ -782,5 +822,39 @@ impl Protocol for UartInverted {
     }
     fn alias_of(&self) -> Option<&str> {
         Some("uart")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::synth::{Lane, UartOptions, uart_send};
+
+    #[test]
+    fn a_trial_on_the_first_edges_counts_what_one_on_all_edges_counts() {
+        let rate = 1e6;
+        let mut lane = Lane::high(rate);
+        let bytes: Vec<u8> = (0..3000u32).map(|i| u8::try_from(i * 37 % 251).unwrap()).collect();
+        let sent = uart_send(&mut lane, 0.001, &bytes, UartOptions::baud(9600.0));
+        let end = crate::num::round(sent * rate) + 100;
+        let ch =
+            WinChannel { index: 0, slot: 0, name: String::new(), initial: Level::High, edges: lane.edges };
+        assert!(ch.edges.len() > 4 * 1600, "{} edges", ch.edges.len());
+
+        // the right settings: 100 frames are found long before the first 1600 edges end
+        let right = settings_for(9600.0, &FORMATS[0], false);
+        let all = stats_from_all(&ch, 0, end, rate, &right, 100);
+        assert_eq!((all.frames, all.frame_errors), (100, 0));
+        assert_eq!(stats_from_first(&ch, 0, rate, &right, 100), Some(all));
+        assert_eq!(uart_stats(&ch, 0, end, rate, &right, 100), all);
+
+        // a baud far too low finds few frames in those edges, so every edge is used
+        let slow = settings_for(600.0, &FORMATS[0], false);
+        assert_eq!(stats_from_first(&ch, 0, rate, &slow, 100), None);
+        assert_eq!(uart_stats(&ch, 0, end, rate, &slow, 100), stats_from_all(&ch, 0, end, rate, &slow, 100));
+
+        // more frames asked for than the channel has edges for: every edge is used
+        assert_eq!(stats_from_first(&ch, 0, rate, &right, 4000), None);
+        assert_eq!(uart_stats(&ch, 0, end, rate, &right, 4000).frames, 3000);
     }
 }
