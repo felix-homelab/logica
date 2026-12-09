@@ -79,6 +79,15 @@
 .lg-listbox__item[data-focused], .lg-listbox__item[data-hovered] { background: var(--hover); }
 .lg-listbox__item[data-selected] { color: var(--accent); font-weight: 600; }
 .lg-listbox__item[data-disabled] { color: var(--text-3); }
+.lg-listbox__note { margin-left: var(--space-2); color: var(--text-2); font-size: var(--size-1); font-weight: 400; }
+.lg-listbox__empty { padding: 4px var(--space-2); color: var(--text-2); font: var(--size-2) var(--font-ui); }
+.lg-combo__field { display: flex; align-items: center; height: 30px; border: 1px solid var(--outline); border-radius: var(--radius-2); background: var(--bg-0); }
+.lg-combo__field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.lg-combo[data-disabled] .lg-combo__field { opacity: 0.5; }
+.lg-combo__input { flex: 1; min-width: 0; height: 100%; padding: 0 var(--space-2); border: 0; outline: none; background: none; color: var(--text); font: var(--size-2) var(--font-ui); }
+.lg-combo__input::placeholder { color: var(--text-3); }
+.lg-combo__button { display: flex; align-items: center; justify-content: center; width: 28px; height: 100%; border: 0; border-radius: 0 var(--radius-2) var(--radius-2) 0; background: none; color: var(--text); cursor: default; outline: none; }
+.lg-combo__button[data-hovered] { background: var(--hover); }
 
 .lg-slider { display: flex; flex-direction: column; gap: var(--space-2); }
 .lg-slider__head { display: flex; justify-content: space-between; align-items: baseline; }

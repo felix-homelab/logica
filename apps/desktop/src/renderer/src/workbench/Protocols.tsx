@@ -9,6 +9,7 @@ import { count, int, rangeTimes } from '../format.ts';
 import { inspect, run, useStore, type CaptureInfo, type ViewState } from '../store.ts';
 import { addFound, LOOKING, lookFor, type Found } from './detect.ts';
 import { useProtocols, type Protocols as Known } from './useProtocols.ts';
+import { addStack, suggested, useStacks } from './stacks.ts';
 
 const nameOf = (known: Known, id: string): string => known.find((p) => p.id === id)?.name ?? id;
 
@@ -67,6 +68,9 @@ function Find({ capture, known, found, best }: { capture: CaptureInfo; known: Kn
 
 export function Protocols({ capture, view }: { capture: CaptureInfo; view: ViewState }) {
   const known = useProtocols();
+  // what the decoders' data reads as: a flash in SPI frames, an EEPROM in I2C transfers
+  const stacks = useStacks(capture);
+  const inside = capture.decoders.flatMap((d) => suggested(stacks[d.id]).map((o) => ({ on: d, option: o })));
   const found = useStore((s) => (s.found?.capture === capture.id ? s.found : null));
   const looking = useStore((s) => s.busy.includes(LOOKING));
   const [where, setWhere] = useState<'all' | 'chosen'>(found?.channels ? 'chosen' : 'all');
@@ -122,6 +126,29 @@ export function Protocols({ capture, view }: { capture: CaptureInfo; view: ViewS
             })}
           </ul>
         </>
+      )}
+      {inside.length > 0 && (
+        <section className="form" aria-labelledby="pro-inside">
+          <div className="form__head">
+            <h3 id="pro-inside">Found in what is decoded</h3>
+          </div>
+          <ul className="finds finds--inner" aria-labelledby="pro-inside">
+            {inside.map(({ on, option: o }) => (
+              <li key={`${on.id}:${o.protocol}`} className="find">
+                <div className="find__row">
+                  <div className="find__text">
+                    <span className="find__name">{o.name}</span>
+                    <span className="find__wires">in {on.config.name}</span>
+                  </div>
+                  <Button size="sm" variant="primary" label={`Add ${o.name} on ${on.config.name}`} onPress={() => void addStack(capture.id, on.id, o)}>
+                    Add
+                  </Button>
+                </div>
+                <p className="find__warn">{o.because}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       <section className="form" aria-labelledby="pro-look">

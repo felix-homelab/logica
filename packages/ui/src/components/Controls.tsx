@@ -3,9 +3,11 @@
 import type { ReactNode } from 'react';
 import {
   Button as AriaButton,
+  ComboBox,
   Dialog,
   Heading,
   I18nProvider,
+  Input,
   Label,
   ListBox,
   ListBoxItem,
@@ -71,6 +73,61 @@ export function Select<T extends string | number>({ label, hideLabel, value, opt
         </ListBox>
       </Popover>
     </AriaSelect>
+  );
+}
+
+export interface SearchSelectProps<T extends string | number> {
+  label: string;
+  value: T | null;
+  /** `note` is shown after the label; `keywords` are other words the option is found by. */
+  options: { value: T; label: string; note?: string; keywords?: string }[];
+  placeholder?: string;
+  /** What the list says when nothing fits what was typed. */
+  empty?: string;
+  isDisabled?: boolean;
+  onChange: (value: T) => void;
+}
+
+/** One of many options, found by typing a part of its name: for lists too long to read through. */
+export function SearchSelect<T extends string | number>({ label, value, options, placeholder, empty, isDisabled, onChange }: SearchSelectProps<T>) {
+  const words = new Map(options.map((o) => [o.label, `${o.label} ${o.note ?? ''} ${o.keywords ?? ''}`.toLowerCase()]));
+  return (
+    <ComboBox
+      className="lg-select lg-combo"
+      selectedKey={value}
+      menuTrigger="focus"
+      allowsEmptyCollection
+      {...(isDisabled === undefined ? {} : { isDisabled })}
+      // every word typed is somewhere in the option's name, note or keywords
+      defaultFilter={(text, typed) =>
+        typed
+          .toLowerCase()
+          .split(/\s+/)
+          .every((w) => (words.get(text) ?? text.toLowerCase()).includes(w))
+      }
+      onSelectionChange={(key) => {
+        const picked = options.find((o) => o.value === key);
+        if (picked) onChange(picked.value);
+      }}
+    >
+      <Label className="lg-label">{label}</Label>
+      <div className="lg-combo__field">
+        <Input className="lg-combo__input" {...(placeholder ? { placeholder } : {})} />
+        <AriaButton className="lg-combo__button">
+          <Icon name="chevronDown" size={14} />
+        </AriaButton>
+      </div>
+      <Popover className="lg-popover" offset={4}>
+        <ListBox className="lg-listbox" renderEmptyState={() => <div className="lg-listbox__empty">{empty ?? 'Nothing with that name.'}</div>}>
+          {options.map((o) => (
+            <ListBoxItem key={o.value} id={o.value} className="lg-listbox__item" textValue={o.label}>
+              {o.label}
+              {o.note && <span className="lg-listbox__note">{o.note}</span>}
+            </ListBoxItem>
+          ))}
+        </ListBox>
+      </Popover>
+    </ComboBox>
   );
 }
 
