@@ -60,6 +60,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- FNIRSI DLA: the firmware version shown is the analyser's own (1.1 for the current vendor
+  firmware), read from its version reply. What was shown before, 1.3.32, was not a version: its
+  middle number followed the USB link, so the same analyser showed 1.2.32 on a USB 2 cable. (#33)
 - Window: the waveform has the width of its place from its first frame. It was drawn 800 pixels
   wide for a moment after a capture opened, and a click in that moment landed on another time
   than the one under the pointer. (#29)

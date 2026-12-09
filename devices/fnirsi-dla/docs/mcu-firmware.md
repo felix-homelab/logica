@@ -172,12 +172,13 @@ settings block, byte 6 = `1`, byte 7 = `0`, and byte 8 = `1` when the model regi
 `0xFC`. The open project uses the same flash address and the same boot-selection byte (`settings.c`), and
 builds its version reply the same way, so its bootloader hand-over matches the vendor's layout. The
 device-data reply (`0x10`, at `0x5fd2`) sets byte 6 to `1`, byte 8 to `0x20`, and byte 7 to `2` or `3`
-from a run-time flag; the open project fills the same byte with the USB generation. If that is what the
-vendor flag holds, the `01 03 20` the driver reads as "firmware 1.3.32" is not purely a version: the
-middle number would be `2` on a USB 2 link. Not measured on hardware.
+from a run-time flag; the open project fills the same byte with the USB generation. That is what the
+vendor flag holds: on 2026-12-09 a DLA-32 Plus answered `01 03 20` on a USB 3 link and `01 02 20` on a
+USB 2 link, with the same `0x81` reply (`… 01 01 …`, version 1.1) on both ([PROTOCOL.md](PROTOCOL.md)).
+The "firmware 1.3.32" the driver showed until then was not a version.
 
 The device-data reply itself is already documented from the wire in [PROTOCOL.md](PROTOCOL.md) (the
-`0x10` answer carrying `DL32` and the bytes `01 03 20`, read as firmware 1.3.32). The open project builds
+`0x10` answer carrying `DL32` and the bytes `01 03 20`). The open project builds
 a byte-identical template (`app_protocol.c`, `device_data`): `0A 02 0D 00 FF 00 01 03 20 …` then the
 model name — another independent confirmation of the captured reply.
 

@@ -2,10 +2,11 @@
 //!
 //! These are 512-byte packets written to endpoint `0x02` with replies read on `0x82`. They
 //! are not the 8-byte-preamble/CRC FPGA frames; the full application framing has not been
-//! decoded. The captured startup sequence is `0x0b`, `0x81`, `0x10`; the `0x10` reply
-//! contains ASCII `DL32` on a DLA-32 Plus and `DL16` on a DLA-16 Plus (the latter is expected
-//! from the application's model table, not yet measured), which the app uses to recognise the
-//! model (the USB VID:PID is shared with other WCH devices).
+//! decoded. The captured startup sequence is `0x0b`, `0x81`, `0x10`; the `0x81` reply carries
+//! the firmware version, and the `0x10` reply contains ASCII `DL32` on a DLA-32 Plus and `DL16`
+//! on a DLA-16 Plus (the latter is expected from the application's model table, not yet
+//! measured), which the app uses to recognise the model (the USB VID:PID is shared with other
+//! WCH devices).
 
 /// The MCU packet length.
 pub const PACKET_LEN: usize = 512;
@@ -77,21 +78,22 @@ pub fn request(cmd: u8, size: u16) -> [u8; PACKET_LEN] {
     out
 }
 
-/// The firmware version from the `0x10` reply.
+/// The command that asks for the MCU firmware version.
+pub const VERSION: u8 = 0x81;
+
+/// The MCU firmware version from the `0x81` reply.
 ///
-/// The captured reply has `01 03 20` before the model, which reads as 1.3.32; the bytes after it
-/// (`01 00 01 00`) are not yet understood and are not shown. Without a plausible three-part
-/// version the raw bytes are returned as hex instead of a guess.
+/// The reply starts `0a 81 01`, and bytes 4 and 5 are the two parts of the version: `01 01` is
+/// 1.1, the same on a USB 2 and a USB 3 link (measured 2026-12-09). The three bytes before the
+/// model name in the `0x10` reply are not a version; their middle byte follows the USB link.
+/// A reply of another shape, or one with both parts zero, carries no version.
 pub fn firmware(response: &[u8]) -> Option<String> {
-    let start = model_at(response)?.0;
-    let from = start.checked_sub(8)?;
-    let bytes = &response[from..start];
-    let version = &bytes[1..4.min(bytes.len())];
-    if version.len() == 3 {
-        return Some(format!("{}.{}.{}", version[0], version[1], version[2]));
+    match *response {
+        [START, VERSION, 0x01, _, major, minor, ..] if (major, minor) != (0, 0) => {
+            Some(format!("{major}.{minor}"))
+        }
+        _ => None,
     }
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    (!hex.is_empty()).then_some(hex)
 }
 
 /// The first model name in a reply and its offset.
@@ -138,12 +140,23 @@ mod tests {
     }
 
     #[test]
-    fn the_firmware_bytes_become_a_version() {
-        let reply = bytes("0a020d00ff0001032001000100444c3332000b");
-        assert_eq!(firmware(&reply).as_deref(), Some("1.3.32"));
-        let dl16 = bytes("0a020d00ff0001032001000100444c3136000b");
-        assert_eq!(firmware(&dl16).as_deref(), Some("1.3.32"));
+    fn the_version_reply_carries_the_firmware_version() {
+        assert_eq!(firmware(&bytes("0a810161010101000100")).as_deref(), Some("1.1"));
+        assert_eq!(firmware(&bytes("0a8101610c0201000100")).as_deref(), Some("12.2"));
+    }
+
+    #[test]
+    fn other_replies_carry_no_version() {
+        // the `0x10` reply: its `01 03 20` (`01 02 20` on USB 2) is not a version
+        assert_eq!(firmware(&bytes("0a020d00ff0001032001000100444c3332000b")), None);
+        assert_eq!(firmware(&bytes("0a020d00ff0001022001000100444c3332000b")), None);
+        // no version recorded, a refused request, a short reply, no reply data at all
+        assert_eq!(firmware(&bytes("0a810161000001000100")), None);
+        assert_eq!(firmware(&bytes("0a810061010101000100")), None);
+        assert_eq!(firmware(&bytes("0a81016101")), None);
         assert_eq!(firmware(&[0xff; PACKET_LEN]), None);
+        assert_eq!(firmware(&[0; PACKET_LEN]), None);
+        assert_eq!(firmware(&[]), None);
     }
 
     #[test]

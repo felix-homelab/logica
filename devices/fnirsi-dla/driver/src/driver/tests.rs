@@ -38,9 +38,20 @@ fn request(value: u16, index: u16) -> ControlRequest {
     ControlRequest { request_type: 0x80, request: 0x06, value, index }
 }
 
+/// The `0x81` reply of firmware 1.1, as captured.
+fn version_reply() -> Vec<u8> {
+    let mut reply = vec![0x0a, 0x81, 0x01, 0x61, 0x01, 0x01, 0x01, 0x00, 0x01];
+    reply.resize(512, 0);
+    reply
+}
+
 fn identify_steps_for(model: Vec<u8>) -> Vec<Step> {
+    identify_steps_with(version_reply(), model)
+}
+
+fn identify_steps_with(version: Vec<u8>, model: Vec<u8>) -> Vec<Step> {
     let mut steps = Vec::new();
-    for (command, reply) in [(0x0bu8, vec![0xff; 512]), (0x81, vec![0; 512]), (0x10, model)] {
+    for (command, reply) in [(0x0bu8, vec![0xff; 512]), (0x81, version), (0x10, model)] {
         steps.push(Step::BulkOut { endpoint: 0x02, data: mcu::request(command, 0).to_vec() });
         steps.push(Step::BulkIn { endpoint: 0x82, len: mcu::REPLY_LEN, data: reply });
     }
@@ -187,7 +198,25 @@ fn the_mcu_model_and_serial_identify_the_device() {
     assert_eq!(info.model, "FNIRSI DLA-32 Plus");
     assert_eq!(info.serial.as_deref(), Some("0123456789"));
     assert_eq!(info.channels, 32);
-    assert_eq!(info.firmware.as_deref(), Some("1.3.32"));
+    assert_eq!(info.firmware.as_deref(), Some("1.1"));
+}
+
+#[test]
+fn the_firmware_version_does_not_follow_the_usb_link() {
+    // over USB 2 the `0x10` reply has `01 02 20` where USB 3 has `01 03 20`; the version stays
+    let mut usb2 = model_reply();
+    usb2[7] = 0x02;
+    let mut replay = ReplayTransport::new(identify_steps_for(usb2));
+    let info = FnirsiDla.probe(&mut replay).expect("probe").expect("our device");
+    assert_eq!(info.firmware.as_deref(), Some("1.1"));
+}
+
+#[test]
+fn a_version_reply_without_a_version_leaves_the_firmware_unknown() {
+    let mut replay = ReplayTransport::new(identify_steps_with(vec![0; 512], model_reply()));
+    let info = FnirsiDla.probe(&mut replay).expect("probe").expect("our device");
+    assert_eq!(info.model, "FNIRSI DLA-32 Plus");
+    assert_eq!(info.firmware, None);
 }
 
 #[test]
@@ -196,7 +225,7 @@ fn the_dl16_reply_names_the_model_and_its_channels() {
     let info = FnirsiDla.probe(&mut replay).expect("probe").expect("our device");
     assert_eq!(info.model, "FNIRSI DLA-16 Plus");
     assert_eq!(info.channels, 16);
-    assert_eq!(info.firmware.as_deref(), Some("1.3.32"));
+    assert_eq!(info.firmware.as_deref(), Some("1.1"));
     assert_eq!(info.serial.as_deref(), Some("0123456789"));
 }
 
