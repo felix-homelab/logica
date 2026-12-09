@@ -4,6 +4,8 @@
 answer one question of [bootloader-research.md](../bootloader-research.md): does a bootloader
 for the analyser's CH569, written in Rust, fit the 4 KiB the board's flash layout leaves for it?
 
+What a real bootloader should look like is drafted in [DESIGN.md](DESIGN.md).
+
 ## The answer
 
 **Yes, with room.** Built with the pinned toolchain (Rust 1.100.0) for
