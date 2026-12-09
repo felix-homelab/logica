@@ -11,6 +11,9 @@ by the firmware and the host driver alike.
 ## Status
 
 - No code, no bootloader design, no toolchain chosen, no layout decided.
+- What a bootloader of ours could do, what the chip and the board allow and what has to be
+  measured first is in [bootloader-research.md](bootloader-research.md) (2026-12-09; nothing
+  was run on a device).
 - The MCU is a WCH CH569 (the vendor application is 32-bit RISC-V code; public reports name the
   part), and the vendor package, its bootloader boundary and the update risks are in
   [devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md). Whether other

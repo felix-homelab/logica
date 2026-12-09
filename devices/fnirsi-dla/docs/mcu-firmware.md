@@ -248,6 +248,9 @@ flash firmware (ADR, [FIRMWARE.md](FIRMWARE.md)), so none of this is implemented
    start.
 3. The rest of the start-up routine at `0x5daa` and the other fields of the settings block.
 4. The vendor update/bootloader wire protocol — the package studied does not contain the bootloader.
+   What the open project's install script says about how FNIRSI's bootloader behaves is in
+   [bootloader-research.md](../../../firmware/bootloader-research.md#what-the-open-projects-bootloader-does);
+   those are the open project's observations, not measured by us.
 5. Everything FPGA-side is in [fpga-design.md](fpga-design.md): the bitstream is a Pango Logos image and
    cannot be turned back into a design; the FPGA **architecture** — capture core, DDR3 buffer, HSPI,
    stream packing, PWM, threshold — is known only from the open project's Verilog, its own design for the

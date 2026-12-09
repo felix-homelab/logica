@@ -12,8 +12,31 @@ descriptions listed in [PROVENANCE.md](PROVENANCE.md), including the open firmwa
 documentation), **firmware** (the official update package the maintainer provided, studied
 locally; [FIRMWARE.md](FIRMWARE.md)), or **hearsay** (said in public but not checked by us).
 
-The case has not been opened. The board facts below come from outside it; the firmware facts are
-in [FIRMWARE.md](FIRMWARE.md).
+We have not opened a case. What the board looks like is known from two public photos, in
+[The board](#the-board); the other board facts come from outside the case, and the firmware facts
+are in [FIRMWARE.md](FIRMWARE.md).
+
+## The board
+
+Read from two photos of both sides of an opened board (**photo**), posted in the
+[EEVblog thread](https://www.eevblog.com/forum/testgear/fnirsi-dla-16-plus-dla-32-plus-logic-analyzer/)
+by megabyte, the author of the open firmware project. The maintainer saved them and they were
+read on 2026-12-09; they are not ours and are not committed. They show that author's analyser, a
+**DLA-16 Plus**. Nothing here has been checked on a board of our own, and the DLA-32 Plus's board
+has not been seen.
+
+| Fact | Source |
+|---|---|
+| The board is marked `DLA-16-Logic-Main-V1.0` | photo |
+| U13 is marked `PANGO PGL22G`, in a BGA package; U12 beside it is a Micron memory with the package code `D9SHD` | photo |
+| **U38 is marked `PUYA PY25Q128HA`**, SOP-8. This confirms the reported part | photo |
+| U11, a square package with pins on four sides next to the crystal X2 and the USB socket, is where the MCU sits; its marking cannot be read in the photo | photo |
+| **P1**, a 6-pin header at the board edge, is labelled `3V`, `TDO`, `TCK`, `TMS`, `GND`, with one pin between `3V` and `TDO` unlabelled. These are JTAG names, so it is the FPGA's port (the CH569's debug interface has two wires) | photo |
+| **P5**, a 3-pin header, is labelled `TX`, `RX`, `GND`: the serial console | photo |
+| **SW4** is a button footprint with no button fitted, on the bottom side near the USB socket | photo, written |
+| LED3 is labelled `CFG` and LED2 `INIT` (FPGA configuration signals by their names); LED1 sits by the USB socket | photo |
+| Labelled test points: `MCU_1V2` (TP2), `MCU_V3V` (TP1), `+12V` (TP8), `-5V` (TP7), `-5V_OP` (TP19), `CAP_3V3` (TP6), `DDR_VTT` (TP22), `DDR_VREF` (TP21), `FPGA_R` (TP17), `ORI_STA` (P7) | photo |
+| The USB socket is USB-C; the input connector U5 has two rows of pins | photo |
 
 ## USB
 
@@ -79,16 +102,19 @@ Everything a firmware or FPGA design needs first:
   part). The FPGA is a **Pango PGL22G in MBG324** (open firmware project; the vendor bitstream's
   IDCODE is shared with the PGL22GS). The sample buffer is **512 MB DDR3 at 100 MHz** (open
   firmware project). The exact DDR3 part and timing, the input and threshold circuit, and the
-  power supplies are not identified. The board is reported to carry a Puya 128 Mbit SPI flash
-  (U38) that holds the FPGA image; the likely 3.3 V SOP-8 part is a PY25Q128HA, to be confirmed
-  from the marking (hearsay).
+  power supplies are not identified. U38 is a Puya PY25Q128HA, a 128 Mbit SPI flash, on the DLA-16 Plus board (photo); it
+  is reported to hold the FPGA image.
   The open project documents the DLA-16 Plus's board; the DLA-32 Plus's FPGA package and memory
   have not been checked separately, though its bitstream has the same FPGA IDCODE.
 - **The board.** The connections between the MCU, the FPGA and the memory; the pinout of the FPGA;
   the input protection and level circuit; how the threshold voltage is generated; the power
   supplies.
 - **Debug and programming access.** The MCU has a serial console that prints `BootLoader Init...
-  Jump To User Code!` and a JTAG port (hearsay). The open firmware project installs its own
+  Jump To User Code!` (hearsay); the header P5 is labelled for it, and P1 is the JTAG header
+  ([The board](#the-board)). Which CH569 pins P5 goes to, its baud rate, and where the CH569's
+  debug pins can be reached are not known. What the CH569's own factory bootloader and
+  configuration allow is in
+  [bootloader-research.md](../../../firmware/bootloader-research.md). The open firmware project installs its own
   bootloader by bridging **SW4** (the CH569's HD0 to ground) and entering WCH's chip bootloader
   `4348:55e0`; this **replaces the FNIRSI bootloader permanently**. WCH-LinkE can use the CH569's
   2-wire debug interface once WCHISPTool enables it (SWDIO PA11, SWCLK PA10), but the board header

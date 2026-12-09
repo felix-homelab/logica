@@ -109,9 +109,9 @@ is `ab83763664fc6a0bd6b94e2e2f9248373ca9d663166feea9ae668f4c3b2a505c` and the 32
   diverge. About 402,000 of the remaining bytes differ, and the 16-channel image is 8 bytes
   longer. Both end with 100 words of `0xA0` padding after their last data word. This is a
   different FPGA build for the channel count and pinout, not a different MCU application.
-- **Where it lives:** the board is reported to carry a Puya 128 Mbit SPI flash (U38) that is
-  reported to hold the FPGA image, and the MCU configures the FPGA at power-on. The likely
-  3.3 V SOP-8 part is a PY25Q128HA; confirm the marking. The package's `0xd000` offset is where
+- **Where it lives:** the board carries a Puya PY25Q128HA, a 128 Mbit SPI flash (U38; the
+  marking is on a public photo of a DLA-16 Plus board, [hardware.md](hardware.md#the-board)) that is
+  reported to hold the FPGA image, and the MCU configures the FPGA at power-on. The package's `0xd000` offset is where
   the updater places the image; whether it is also the SPI-flash address has not been confirmed.
 
 ## Updating, and why Logica does not do it
@@ -227,8 +227,9 @@ what each dump yields are in [DUMPING.md](DUMPING.md).
   for the configuration bus-width marker, the general bitstream format and the device ID table.
 - The [FNIRSI DLA-16 Plus / DLA-32 Plus thread on EEVblog](https://www.eevblog.com/forum/testgear/fnirsi-dla-16-plus-dla-32-plus-logic-analyzer/),
   for the reported parts, the serial-console text, the update report, and the public statement
-  that the MCU code is shared while the FPGA images differ. Prose only; no code, photo or
-  third-party firmware source was opened.
+  that the MCU code is shared while the FPGA images differ. Prose only; no code or third-party firmware source was
+  opened. Two board photos from the thread were read later, on 2026-12-09, for the markings
+  ([hardware.md](hardware.md#the-board)).
 - The [FNIRSI DLA-16/32 (Plus) manual V1.2](https://www.fnirsi.com.cn/uploads/file1/20260801/8b81a2843d4acfbf252eb971519e60f01785579063046.pdf),
   for the modes, the rates, the trigger capabilities and the update steps.
 - The [open firmware project](https://github.com/megabyte1024/fnirsi-dla-firmware) (MIT): its
