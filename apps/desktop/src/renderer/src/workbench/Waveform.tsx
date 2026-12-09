@@ -4,7 +4,7 @@
 // it read inside. The canvas draws at once from the data it has, mapped to the current view, and
 // asks the engine for the new range in the background, so panning never waits on it.
 import type { KeyboardEvent, PointerEvent } from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CommandError, type Output } from '@logica/api';
 import { Button } from '@logica/ui';
 import { bridge, client } from '../bridge.ts';
@@ -204,10 +204,17 @@ export function Waveform({
   }, [capture.channels, capture.decoders, analogRows, size.height]);
   const height = Math.max(size.height, blocksHeight(blocks));
 
-  useEffect(() => {
+  // measured before the first paint: with the guessed size the first frame would be drawn at
+  // another width, and a click in it would land on another time than the one under the pointer
+  useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ width: Math.floor(el.clientWidth), height: Math.floor(el.clientHeight) }));
+    const measure = () => {
+      const next = { width: Math.floor(el.clientWidth), height: Math.floor(el.clientHeight) };
+      setSize((old) => (old.width === next.width && old.height === next.height ? old : next));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
