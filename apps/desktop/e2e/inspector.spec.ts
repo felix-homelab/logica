@@ -174,9 +174,13 @@ test('a marker is set at cursor A, named and removed', async () => {
   const canvas = page.locator('.wave__canvas');
   // the capture is drawn before the place of the click is worked out from the canvas
   await expect(page.locator('.wave__tag')).toHaveCount(2);
-  const box = (await canvas.boundingBox())!;
-  await setCursorA(page, box.x + box.width * 0.25, box.y + 150);
-  await expect(page.locator('.readout')).toContainText('A 250');
+  // on Linux the window can still be growing to its size here, which moves what is under a
+  // place worked out a moment ago: the cursor is placed again until it is on the edge at 250 ms
+  await expect(async () => {
+    const box = (await canvas.boundingBox())!;
+    await setCursorA(page, box.x + box.width * 0.25, box.y + 150);
+    await expect(page.locator('.readout')).toContainText('A 250', { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
 
   await page.getByRole('button', { name: 'Markers' }).click();
   const insp = page.getByRole('complementary', { name: 'Inspector' });
