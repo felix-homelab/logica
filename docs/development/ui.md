@@ -139,9 +139,13 @@ command exists for agents and the command line too (ADR 0001).
 - The inspector, next to the rail, for what is selected. A decoder (its group's name
   opens it): name, how its data is written, which channel carries which signal, the protocol's
   settings, its notes and problem counts, and removing it; after decoding again it says how the
-  problem counts changed. "By hand" in the Decoders panel sets one up by hand: protocol, channels, a name; for a
-  stacked decoder (ADR 0015) the decoder it reads instead of channels, chosen for the person when only one fits,
-  and a sentence that one must be added first when none does. A stacked decoder's inspector has
+  problem counts changed. "By hand" in the Decoders panel sets one up by hand: protocol, channels, a name. Its
+  protocol list is found by typing (a part of the name, its group, or a name it is also known
+  by) and has only protocols that read channels. A stacked decoder (ADR 0015) is added from the
+  decoder it reads: that decoder's inspector has "Decoders on this one" with the stacked
+  protocols that fit it, the one its data reads as chosen already, and the reason it was found
+  or not (`decoder.stacks`); the Decoders panel lists the found ones under "Found in what is
+  decoded". Nothing is added until the person presses Add. A stacked decoder's inspector has
   "Reads" with a link to that decoder where the channels are; a decoder that is read names its
   readers and cannot be removed before them. A
   channel (its tag opens it): name, colour (one of eight, or any other from a colour picker or written as hex) and whether it is shown; "Channels" lists them all,

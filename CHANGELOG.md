@@ -9,6 +9,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- Window: a decoder that reads another decoder is added from that decoder. Its inspector has
+  "Decoders on this one": what its data reads as (an SPI flash, an I²C EEPROM) is chosen already
+  and says why it was found, and "Decoders" in the toolbar lists the same finds. Protocol lists
+  are found by typing a part of the name, the group or a name the protocol is also known by.
+  (#26)
 - Stacked decoders are suggested: a decoder says which stacked protocols its data reads as, and
   why (flash commands in SPI transfers; a device answering at 0x50 to 0x57 on I²C, with the
   memory size read off the length of its address). Through MCP the `decoder` tool says it when
@@ -20,11 +25,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   stores a write is shown as busy, with how long that took; with the page size given, a write
   that wraps at the end of a page is marked. Through MCP and the command API: `decoder.add`
   with `protocol: "i2c-eeprom"` and `input`, the I²C decoder's id. (#20)
-- Window: "By hand" in the Decoders panel adds a decoder that reads another decoder (SPI flash,
-  I²C EEPROM): instead of channels it asks which decoder to read, and says so when the capture
-  has none yet. Such a decoder is drawn in the group of the decoder it reads ("SPI + SPI
-  flash"), its inspector leads to that decoder, and a decoder that is read says by which one
-  and cannot be removed before it. (#22)
+- Window: a decoder that reads another decoder (SPI flash, I²C EEPROM) is drawn in the group of
+  the decoder it reads ("SPI + SPI flash"), its inspector leads to that decoder, and a decoder
+  that is read says by which one and cannot be removed before it. (#22)
 - Decoders on decoders: a stacked decoder reads a decoder you already have instead of channels,
   follows it when its settings change and while a capture runs, and is saved with the capture.
   The first one is **SPI flash**, on an SPI decoder: every command of a serial NOR flash by name,

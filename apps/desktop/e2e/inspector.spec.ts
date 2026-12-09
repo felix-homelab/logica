@@ -76,52 +76,70 @@ test('a decoder is added by hand, renamed, shown as hex and removed', async () =
   await app.close();
 });
 
-test('a decoder that reads another decoder is added by hand, and sits in that decoder’s group', async () => {
+test('a decoder that reads another decoder is found in that decoder and added from it', async () => {
   const { app, page } = await start([fixture('captures/3_I2C_bus.demo')]);
   await expect(page.locator('.wave__tag')).toHaveCount(2);
   await page.getByRole('button', { name: 'Decoders', exact: true }).click();
   const insp = page.getByRole('complementary', { name: 'Inspector' });
   await insp.getByRole('button', { name: 'By hand' }).click();
 
-  // without a decoder to read it says what is missing, and why there are no channels to choose
+  // the protocol is found by typing; by hand there are only protocols that read channels
+  const protocol = insp.getByRole('combobox', { name: 'Protocol' });
+  await protocol.fill('eeprom');
+  await expect(page.getByText('No protocol with that name reads channels.')).toBeVisible();
+  await expect(page.getByRole('option', { name: /EEPROM/ })).toHaveCount(0);
+  await protocol.fill('i2');
+  await expect(page.getByRole('option', { name: 'I2C', exact: true })).toBeVisible();
+  await expect(page.getByRole('option', { name: /EEPROM/ })).toHaveCount(0);
+  await shot(page, 'protocol-search');
+  await page.getByRole('option', { name: 'I2C', exact: true }).click();
+  await expect(protocol).toHaveValue('I2C');
   const selects = insp.locator('.lg-select');
-  await choose(page, selects.first(), 'I2C EEPROM');
-  await expect(insp.getByText('I2C EEPROM reads another decoder, not channels: I2C. This capture has no such decoder yet; add one first.')).toBeVisible();
-  await expect(selects).toHaveCount(1);
-  await expect(insp.getByRole('button', { name: 'Add I2C EEPROM' })).toBeDisabled();
-
-  // with the I2C decoder there, it is the one to read
-  await choose(page, selects.first(), 'I2C');
   await choose(page, selects.nth(1), /SCL/);
   await choose(page, selects.nth(2), /SDA/);
   await insp.getByRole('button', { name: 'Add I2C' }).click();
   await expect(page.locator('.wave__group')).toContainText('80 frames');
-  await page.getByRole('button', { name: 'Decoders', exact: true }).click();
-  await insp.getByRole('button', { name: 'By hand' }).click();
-  await choose(page, selects.first(), 'I2C EEPROM');
-  await expect(selects).toHaveCount(2);
-  await expect(selects.nth(1)).toContainText('I2C');
-  await axe(page, 'adding a decoder that reads a decoder');
-  await shot(page, 'inspector-stacked-add');
-  await insp.getByRole('button', { name: 'Add I2C EEPROM' }).click();
 
-  // one group for both, and the inspector says what it reads instead of channels
+  // the I2C decoder says what its data reads as, with the reason, and offers to add it
+  await expect(insp.getByRole('heading', { name: 'Decoders on this one' })).toBeVisible();
+  const add = insp.getByRole('combobox', { name: 'Add' });
+  await expect(add).toHaveValue('I2C EEPROM');
+  await expect(insp.getByText(/Found: 0x50 answered 2 writes and 1 read; 0x50 to 0x57 is where 24-series EEPROMs answer\./)).toBeVisible();
+  for (const theme of ['dark', 'light'] as const) {
+    await setTheme(page, theme);
+    await axe(page, `a decoder with a decoder found in it (${theme})`);
+    await shot(page, `inspector-stacked-found-${theme}`);
+  }
+  // the Decoders panel names it too
+  await page.getByRole('button', { name: 'Decoders', exact: true }).click();
+  await expect(insp.getByRole('heading', { name: 'Found in what is decoded' })).toBeVisible();
+  await shot(page, 'decoders-found-inside');
+  await insp.getByRole('button', { name: 'Add I2C EEPROM on I2C' }).click();
+
+  // one group for both, added with the memory size read off the data; it says what it reads
   await expect(insp.getByRole('heading', { name: 'I2C EEPROM', exact: true })).toBeVisible();
   await expect(page.locator('.wave__group')).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'I2C + I2C EEPROM: channels and settings' })).toBeVisible();
   await expect(insp.getByRole('heading', { name: 'Reads' })).toBeVisible();
   await expect(insp.getByRole('heading', { name: 'Channels' })).toHaveCount(0);
-  await axe(page, 'the inspector with a decoder that reads a decoder');
+  await expect(insp.getByText('1 write (11 bytes) and 1 read (11 bytes) at 0x50.')).toBeVisible();
   await shot(page, 'inspector-stacked');
 
-  // the decoder it reads cannot be removed from under it
-  await insp.getByRole('button', { name: 'I2C', exact: true }).click();
+  // nothing is offered twice: the panel has no find left, and the I2C decoder names its reader
+  await page.getByRole('button', { name: 'Decoders', exact: true }).click();
+  await expect(insp.getByRole('heading', { name: 'Found in what is decoded' })).toHaveCount(0);
+  await insp.getByRole('button', { name: /^I2C\s*80 frames/ }).click();
   await expect(insp.getByRole('heading', { name: 'I2C', exact: true })).toBeVisible();
+  await expect(insp.getByRole('combobox', { name: 'Add' })).toHaveCount(0);
   await expect(insp.getByRole('button', { name: 'Remove this decoder' })).toBeDisabled();
   await expect(insp.getByText(/Read by I2C EEPROM, which has nothing to read without it/)).toBeVisible();
-  await insp.getByRole('button', { name: 'I2C EEPROM', exact: true }).click();
+
+  // removed, it is offered again from the decoder
+  await insp.getByRole('button', { name: 'I2C EEPROM', exact: true }).first().click();
   await insp.getByRole('button', { name: 'Remove this decoder' }).click();
-  await expect(page.getByRole('button', { name: 'I2C: channels and settings' })).toBeVisible();
+  await page.getByRole('button', { name: 'I2C: channels and settings' }).click();
+  await insp.getByRole('button', { name: 'Add I2C EEPROM' }).click();
+  await expect(page.getByRole('button', { name: 'I2C + I2C EEPROM: channels and settings' })).toBeVisible();
   await app.close();
 });
 
