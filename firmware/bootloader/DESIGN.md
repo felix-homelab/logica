@@ -1,7 +1,9 @@
 # The bootloader: design
 
-**Status: a draft for the maintainer, 2026-12-09. Nothing in it is decided and none of it is
-built**, apart from the base that the size trial measured ([README.md](README.md)). The facts it
+**Status: the maintainer said "go ahead" on 2026-12-09, and it is being built in the order
+given under [Will it fit](#will-it-fit).** Building it is decided; installing it on an analyser
+and offering it to anyone are not (see [Decisions](#decisions)). What is built so far is in
+[README.md](README.md). The facts it
 rests on are in [bootloader-research.md](../bootloader-research.md); where it needs a fact that
 nobody has measured, it says so and names the measurement. Offering a bootloader to anyone needs
 a decision record first.
@@ -73,16 +75,16 @@ not ([mcu-firmware.md](../../devices/fnirsi-dla/docs/mcu-firmware.md), "Still op
 
 The sector is a log. A record is 16 bytes and is appended to the first erased slot; the last
 record whose own check is right is the one in force. The sector is erased only when it is full
-(256 records), and then the record in force is written again first.
+(256 records); the new record is then the first one of the erased sector.
 
 | Bytes | Field |
 |---|---|
-| 0–3 | mark `LGCR` |
-| 4–7 | length of the application in bytes |
-| 8–11 | CRC-32 of the application |
-| 12 | kind: 1 FNIRSI's application, 2 ours |
-| 13 | flags: bit 0 "the FPGA image is whole", bit 1 "start the watchdog before the jump" |
-| 14–15 | CRC-16 of bytes 0–13 |
+| 0–3 | length of the application in bytes |
+| 4–7 | CRC-32 of the application |
+| 8 | kind: 1 FNIRSI's application, 2 ours |
+| 9 | flags: bit 0 "the FPGA image is whole", bit 1 "start the watchdog before the jump" |
+| 10–11 | zero |
+| 12–15 | CRC-32 of bytes 0–11 |
 
 - No record in force, or a record that the application does not match: the bootloader waits.
 - "The FPGA image is whole" is cleared by committing a record without it before U38 is touched,
@@ -106,14 +108,14 @@ In this order; the first that applies wins.
 5. The record says the FPGA image is not whole → wait.
 6. If the record asks for it, start the watchdog. Jump to `0x1000`.
 
-The CRC is computed by reading the application as memory, not through the flash registers: the
-chip maps the code flash from address 0 and has already copied the first part into RAM. For
-FNIRSI's 48 KiB that is a few tens of milliseconds.
+The CRC is computed over what the flash holds, read through the flash registers, with the same
+routine that checks a range for the host. Reading the application as memory would be less code,
+but the chip runs the first part of the code from a copy in RAM, and a copy is not what has to
+be checked.
 
-**To measure:** how long the check takes for a large application beyond the zero-wait window,
-and that a software reset copies the code into RAM again, so that what is checked is what the
-flash holds. If the copy is only made at power-on, the bootloader checks through the flash
-registers instead (slower, and about 130 bytes it already has).
+**To measure:** how long the check takes (FNIRSI's application is 48 KiB; ours may be several
+times that), and that a software reset copies the code into RAM again, so that what runs is what
+was checked.
 
 **Not in the first version:** a count of failed starts for our own firmware. It needs the
 application's cooperation and is added with our firmware, in the reserved flag bits.
@@ -303,7 +305,11 @@ erases FNIRSI's. Everything before that is done on the computer.
 5. The factory bootloader with an empty first page (question 1), then `0xC5`.
 6. The write-protect field (question 2), only once 5 works, because a mistake there needs SW4.
 
-## Decisions for the maintainer
+## Decisions
+
+The maintainer's "go ahead" of 2026-12-09 covers the first; the third and fourth are built as
+recommended and can still be changed; the second and fifth are open and only matter before
+anything is installed.
 
 1. **Go ahead on this design?** In particular the commit record and that FNIRSI's updater no
    longer works against our bootloader.
