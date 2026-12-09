@@ -43,6 +43,39 @@ as its sources:
 | Configuration word at `0x14` | unknown | ordinary code lies there | placed on purpose (`0xF7F9BF11`) |
 | Serial number | unknown | none | none: where the chip keeps its ID is not known |
 
+## Wear on the flash
+
+Flash wears from erasing and programming, not from reading. What ours does to the flash at each
+event, by design and by the tests on the computer; nothing here is measured on a device.
+
+| Event | What ours does | Wear |
+|---|---|---|
+| Every start | reads the boot selection byte, scans the commit records, sums the application | none: reads only |
+| Our firmware asks to stay in the bootloader | a mark in the reset-surviving register | none: no flash write |
+| FNIRSI's application asks to stay (`0x89`) | erases and rewrites the settings sector, and only if the value changes | one erase per change |
+| A watchdog reset, waiting for the host, USB traffic | nothing | none |
+| An MCU update | each sector of the image erased once and programmed once, then a 16-byte commit record appended | as with any bootloader, plus the record |
+| An FPGA update | each sector of U38 erased once and programmed once, and two commit records, before and after | as with any bootloader, plus two records |
+| The read-back after every program | a CRC-32 over what was written | none: reads only |
+| Replacing the bootloader | one erase and program of the sector at `0x63000`, one of sector 0 | two erases; rare |
+
+Against the other two:
+
+- **The commit records are the only wear ours adds.** They are appended, and their sector is
+  erased only when its 256 places are full: at three records for an update of both images, one
+  erase in about 85 updates.
+- **Staying in the bootloader costs less than with the open project's**, which rewrites the
+  settings sector at every request. Ours writes it only when the value changes, and our own
+  firmware needs no flash write at all.
+- **The check at every start costs time, not wear.** How long it takes on the chip is not
+  measured.
+- What FNIRSI's bootloader writes and when is unknown, beyond erasing each sector of an image
+  as it is written.
+
+Not looked up: how many erase cycles the CH569's code flash and U38 are rated for, so there is
+no lifetime figure here. No bootloader of the three limits how often a host may erase; a host
+tool that erased in a loop would wear the flash with any of them.
+
 ## What follows from it
 
 - **FNIRSI's** is the only one proven on an analyser of ours, and reinstalling FNIRSI's own
