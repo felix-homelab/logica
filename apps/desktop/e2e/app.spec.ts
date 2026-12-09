@@ -356,8 +356,10 @@ test('the decoded table reads on as it is scrolled, and is narrowed by a text or
   await expect(table.getByRole('status')).toContainText(`200 of ${total.toLocaleString('en-US')} frames so far`);
   await table.locator('.decoded__body').evaluate((el) => el.scrollTo(0, el.scrollHeight));
   await expect(rows).toHaveCount(400);
+  // the button is at the end of the list, where scrolling reads on too: on a slow machine both
+  // read a page, so it is at least one page more
   await table.getByRole('button', { name: 'Show more' }).click();
-  await expect(rows).toHaveCount(600);
+  await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(600);
   await axe(page, 'the decoded table with more to read');
 
   // a text narrows it; what matches nothing says so
