@@ -1,19 +1,20 @@
-//! The skeleton of a bootloader for the WCH CH569 in the FNIRSI DLA-16/32 Plus, written to find
-//! out whether one in Rust fits the 4 KiB the board's flash layout leaves for it
-//! (`firmware/bootloader-research.md`). **It is a size trial. It has never run on a device and is
-//! not for installing.**
+//! The bootloader for the WCH CH569 in the FNIRSI DLA-16/32 Plus (`firmware/bootloader/DESIGN.md`).
+//! **It has never run on a device and is not for installing.**
 //!
-//! This library is everything that does not touch a register: when the application is started
-//! ([`loader::should_start_application`]), the update commands ([`loader::Loader`]) and what is
-//! answered on the control endpoint ([`usb::control`]). The chip is behind [`Hardware`], so all of
-//! it is tested on the computer against a simulated flash. The program next to it (`main.rs` and
-//! its modules) is the start-up code, the registers and the USB 2 device, and is only built for
-//! the chip.
+//! This library is everything that does not touch a register: the commit records ([`record`]),
+//! when the application is started ([`boot`]), the commands ([`commands`]) and what is answered
+//! on the control endpoint ([`usb`]). The chip is behind [`Hardware`], so all of it is tested on
+//! the computer against a simulated flash, with the power cut at every write. The program next
+//! to it (`main.rs` and its modules) is the start-up code, the registers and the USB 2 device,
+//! and is only built for the chip.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+pub mod boot;
+pub mod commands;
+pub mod flash;
 pub mod layout;
-pub mod loader;
+pub mod record;
 pub mod usb;
 
 #[cfg(test)]
@@ -34,16 +35,23 @@ pub enum ResetCause {
 }
 
 /// What the bootloader needs from the chip. Addresses are code flash addresses as the running
-/// code sees them, from 0; flash is read and written in 32-bit little-endian words.
+/// code sees them, from 0. The flash is read and written in whole 32-bit words: addresses and
+/// lengths are multiples of 4.
 pub trait Hardware {
-    /// Reads `words.len()` words from `address`.
-    fn flash_read(&mut self, address: u32, words: &mut [u32]) -> Result<(), FlashError>;
+    /// Reads `bytes.len()` bytes from `address`.
+    fn flash_read(&mut self, address: u32, bytes: &mut [u8]) -> Result<(), FlashError>;
     /// Erases the 4 KiB sector that holds `address`.
     fn flash_erase_sector(&mut self, address: u32) -> Result<(), FlashError>;
-    /// Programs `words` from `address`. Flash only goes from 1 to 0 until it is erased.
-    fn flash_write(&mut self, address: u32, words: &[u32]) -> Result<(), FlashError>;
+    /// Programs `bytes` from `address`. Flash only goes from 1 to 0 until it is erased.
+    fn flash_write(&mut self, address: u32, bytes: &[u8]) -> Result<(), FlashError>;
     /// Why the chip started this time.
     fn reset_cause(&mut self) -> ResetCause;
+    /// The byte that only a power-on reset clears (`R8_GLOB_RESET_KEEP`).
+    fn reset_keep(&mut self) -> u8;
+    /// Sets that byte.
+    fn set_reset_keep(&mut self, value: u8);
+    /// Starts the watchdog: the chip resets unless the application feeds it.
+    fn start_watchdog(&mut self);
     /// Restarts the chip. On the chip this does not return.
     fn reset(&mut self);
 }

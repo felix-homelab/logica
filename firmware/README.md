@@ -10,14 +10,13 @@ by the firmware and the host driver alike.
 
 ## Status
 
-- [`bootloader/`](bootloader/README.md) is the skeleton of a bootloader in Rust, written on
-  2026-12-09 to see whether one fits the 4 KiB the board leaves for it. It does: 3,000 bytes
-  with start-up, the USB 2 device, the code flash and the application update, without the FPGA
-  image. It is tested on the computer against a simulated flash and **has never run on a
-  device**.
-- The design of the real bootloader is in [bootloader/DESIGN.md](bootloader/DESIGN.md). It is
-  being built on the computer; installing it on an analyser is not decided. There is no MCU
-  firmware.
+- [`bootloader/`](bootloader/README.md) is a bootloader in Rust for the 4 KiB the board leaves
+  for one, being built step by step after [bootloader/DESIGN.md](bootloader/DESIGN.md). Today
+  it checks the application against a commit record at every start and takes plain flash
+  commands over USB 2, in 3,620 bytes; the FPGA image update is not in it yet. It is tested on
+  the computer against a simulated flash with the power cut at every write and **has never run
+  on a device**. Installing it on an analyser is not decided.
+- There is no MCU firmware.
 - What a bootloader of ours could do, what the chip and the board allow and what has to be
   measured first is in [bootloader-research.md](bootloader-research.md) (2026-12-09).
 - The MCU is a WCH CH569 (the vendor application is 32-bit RISC-V code; public reports name the

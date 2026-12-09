@@ -3,7 +3,7 @@
 //! on the computer; here are only the registers. Built for anything but the chip, this program
 //! is empty, so the workspace builds and tests as usual.
 //!
-//! **A size trial. It has never run on a device and is not for installing**
+//! **It has never run on a device and is not for installing**
 //! (`firmware/bootloader/README.md`).
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 // Registers, packet buffers at fixed addresses and the jump into the application.
@@ -18,8 +18,10 @@ mod usb2;
 
 #[cfg(target_arch = "riscv32")]
 mod image {
-    use logica_dla_bootloader::layout::APPLICATION_START;
-    use logica_dla_bootloader::loader::{Loader, should_start_application};
+    use logica_dla_bootloader::Hardware;
+    use logica_dla_bootloader::boot::{Start, decide};
+    use logica_dla_bootloader::commands::Commands;
+    use logica_dla_bootloader::layout::APPLICATION;
 
     use crate::ch569::{Chip, clock_120mhz};
     use crate::usb2::Usb2;
@@ -29,17 +31,23 @@ mod image {
     extern "C" fn main() -> ! {
         clock_120mhz();
         let mut chip = Chip;
-        if should_start_application(&mut chip) {
-            // SAFETY: the first word of the application is there, and an application begins
-            // with its entry (a jump to its own start-up code). It does not come back.
-            let application: extern "C" fn() -> ! =
-                unsafe { core::mem::transmute(APPLICATION_START as usize) };
-            application();
-        }
+        let waiting = match decide(&mut chip) {
+            Start::Wait(waiting) => waiting,
+            Start::Application { watchdog } => {
+                if watchdog {
+                    chip.start_watchdog();
+                }
+                // SAFETY: the flash holds the application that was committed, and an application
+                // begins with its entry (a jump to its own start-up code). It does not come back.
+                let application: extern "C" fn() -> ! =
+                    unsafe { core::mem::transmute(APPLICATION.start as usize) };
+                application()
+            }
+        };
         let mut usb = Usb2::start();
-        let mut loader = Loader::new();
+        let mut commands = Commands::new(waiting);
         loop {
-            usb.poll(|command, reply| loader.handle(&mut chip, command, reply));
+            usb.poll(|command, reply| commands.handle(&mut chip, command, reply));
         }
     }
 

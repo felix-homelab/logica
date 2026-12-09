@@ -34,7 +34,9 @@ impl<T: Copy> Reg<T> {
 }
 
 const SAFE_ACCESS_SIG: Reg<u8> = Reg::at(0x4000_1000);
+const WDOG_COUNT: Reg<u8> = Reg::at(0x4000_1003);
 const GLOB_ROM_CFG: Reg<u8> = Reg::at(0x4000_1004);
+const GLOB_RESET_KEEP: Reg<u8> = Reg::at(0x4000_1007);
 const RST_BOOT_STAT: Reg<u8> = Reg::at(0x4000_1005);
 const RST_WDOG_CTRL: Reg<u8> = Reg::at(0x4000_1006);
 const CLK_PLL_DIV: Reg<u8> = Reg::at(0x4000_1008);
@@ -156,16 +158,16 @@ fn reachable() -> Result<(), FlashError> {
 pub struct Chip;
 
 impl Hardware for Chip {
-    fn flash_read(&mut self, address: u32, words: &mut [u32]) -> Result<(), FlashError> {
+    fn flash_read(&mut self, address: u32, bytes: &mut [u8]) -> Result<(), FlashError> {
         reachable()?;
         begin_at(FAST_READ, address);
         receive();
         receive();
-        for word in words {
+        for word in bytes.as_chunks_mut::<4>().0 {
             for _ in 0..4 {
                 receive();
             }
-            *word = SPI_ROM_DATA32.read();
+            *word = SPI_ROM_DATA32.read().to_le_bytes();
         }
         end();
         Ok(())
@@ -178,16 +180,16 @@ impl Hardware for Chip {
         })
     }
 
-    fn flash_write(&mut self, address: u32, words: &[u32]) -> Result<(), FlashError> {
+    fn flash_write(&mut self, address: u32, bytes: &[u8]) -> Result<(), FlashError> {
         writing(|| {
             let mut target = address & !3;
-            let mut words = words.iter();
+            let mut words = bytes.as_chunks::<4>().0.iter();
             let mut next = words.next();
             // One program command per 256-byte page.
             while next.is_some() {
                 begin_write_at(PAGE_PROGRAM, target);
                 while let Some(&word) = next {
-                    SPI_ROM_DATA32.write(word);
+                    SPI_ROM_DATA32.write(u32::from_le_bytes(word));
                     let shift = SPI_ROM_CR.read() | CR_SHIFT;
                     for _ in 0..4 {
                         wait_idle();
@@ -212,6 +214,21 @@ impl Hardware for Chip {
             2 => ResetCause::Watchdog,
             _ => ResetCause::ResetPin,
         }
+    }
+
+    fn reset_keep(&mut self) -> u8 {
+        GLOB_RESET_KEEP.read()
+    }
+
+    fn set_reset_keep(&mut self, value: u8) {
+        GLOB_RESET_KEEP.write(value);
+    }
+
+    fn start_watchdog(&mut self) {
+        WDOG_COUNT.write(0);
+        safe_access();
+        RST_WDOG_CTRL.write(0x40 | 0x02); // the fixed bit and "reset when the watchdog runs out"
+        SAFE_ACCESS_SIG.write(0);
     }
 
     fn reset(&mut self) {

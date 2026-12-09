@@ -1,85 +1,81 @@
-# Bootloader skeleton (a size trial)
+# The bootloader
 
-**Not a bootloader to install. It has never run on a device.** It was written on 2026-12-09 to
-answer one question of [bootloader-research.md](../bootloader-research.md): does a bootloader
-for the analyser's CH569, written in Rust, fit the 4 KiB the board's flash layout leaves for it?
+**Not for installing. It has never run on a device.** This is the bootloader for the analyser's
+CH569, in Rust, being built on the computer step by step after [DESIGN.md](DESIGN.md). It
+started on 2026-12-09 as a trial of whether a Rust bootloader fits the 4 KiB the board's flash
+layout leaves for it ([bootloader-research.md](../bootloader-research.md)).
 
-What a real bootloader should look like is drafted in [DESIGN.md](DESIGN.md).
+## Where it stands
 
-## The answer
+Built with the pinned toolchain (Rust 1.100.0) for `riscv32imac-unknown-none-elf`:
 
-**Yes, with room.** Built with the pinned toolchain (Rust 1.100.0) for
-`riscv32imac-unknown-none-elf`, the image is **3,000 bytes of 4,096** (73 %), 1,096 bytes left.
-Nothing was tuned for size beyond the build profile.
+| Step | What it added | Image | Left of 4,096 |
+|---|---|---|---|
+| The size trial | start-up, start decision, USB 2 device, code flash, an image update with the first word last | 3,000 | 1,096 |
+| 1 and 2 of the design | commit records, the CRC check at every start, the plain flash commands; the image update of the trial is gone | **3,620** | **476** |
 
-| Part | Bytes |
-|---|---|
-| Start decision, command loop and USB 2 device (one function after inlining) | 1,570 |
-| Code flash: read, sector erase, page program, read-back | about 1,030 |
-| `memset` and `memcmp` from the compiler's support library | 136 |
-| Flash bounds check | 58 |
-| Start-up code, identity words, configuration word | 54 |
-| Descriptors and other constants, padding | about 150 |
+Still to build, in the design's order: the FPGA image flash (U38), a product ID with Microsoft
+OS 2.0 descriptors, replacing the bootloader itself, a serial number. **They do not all fit
+into 476 bytes.** The design says what leaves the 4 KiB first; nothing has been tuned for size
+yet apart from the build profile and the shape of the flash interface.
 
 For comparison, the open firmware project's bootloader for the same board (C, built locally from
-its MIT source with xPack GCC 15.2.0 and its own flags) is 3,724 bytes. It does more: it also
-writes the FPGA image into the SPI flash U38, answers a CRC-32 of it and starts a watchdog for
-its own application.
+its MIT source with xPack GCC 15.2.0 and its own flags) is 3,724 bytes. It writes the FPGA image
+and has no check of the application. The two do different things, so the numbers are not a
+comparison of Rust and C.
 
-What the 1,096 bytes still have to pay for before this is a bootloader, with no measurement yet:
+## What it does today
 
-- the FPGA image: the SPI flash U38 on PA12 to PA14, the first sector held back and written last;
-- a commit record with a CRC-32 of the application, checked at every start;
-- the improvements listed in the research note: a stay-in-bootloader mark in
-  `R8_GLOB_RESET_KEEP`, a count of failed starts, a serial number from the chip's ID, Microsoft
-  OS 2.0 descriptors, an update of the bootloader itself that survives a power cut.
+- **Starts the application only if it is the one that was committed.** A commit record holds the
+  application's length and CRC-32; at every start the bootloader sums the flash and compares.
+  One changed bit, or an update that stopped anywhere, and it waits for the host instead.
+- **Says why it waits:** the watchdog reset the application, our firmware asked (a mark in the
+  byte that survives a reset), FNIRSI's application asked (the boot selection byte), nothing is
+  committed, the application is damaged, or the record says the FPGA image is not whole.
+- **Runs FNIRSI's application unchanged:** the layout, the boot selection byte and the commands
+  `0x81`, `0x89` and `0x90` are the ones it expects. Its record is made when it is installed.
+- **Plain flash commands with no state:** erase a sector, program up to a page, the CRC-32 of a
+  range, commit. They can come in any order; the check at start is what makes an update safe.
+- **Reads back everything it programs** and compares its CRC-32 with that of the data.
+- **Commits only what is there:** the bootloader sums the application itself before it writes a
+  record.
+- **Keeps to its part of the flash:** erase and program reach the application's range only, the
+  records are written only by commit, the settings only by the boot selection, and its own
+  sector and the factory block never.
+- **Has no command that reads flash contents out**, only their CRC.
+- **Can start the watchdog** before an application whose record asks for it.
+- **USB 2 high speed**, polled, `1a86:5537` for now, commands out on `0x02`, 64-byte replies in
+  on `0x82`.
+- Places the chip's configuration word (`0xF7F9BF11`, "not set") at `0x14` on purpose, and the
+  mark `LGCA` at `0x04`.
+- **Has no path that panics.** A panic left after optimisation fails the link.
 
-How large these come out in Rust is not known, and the FPGA part is likely the largest. Whether
-the whole bootloader fits is therefore **still open**; what the trial shows is that the base
-(start-up, USB 2, code flash, the update commands with read-back) leaves a quarter of the space.
-The two numbers above are not a like-for-like comparison of Rust and C, since the two programs
-do different things. If it does not fit, the two-stage design of the research note is the way
-out.
-
-## What it does
-
-- Starts at address 0 with a jump, places the configuration word `0xF7F9BF11` ("not set") at
-  `0x14` on purpose and the mark `LGCA` at `0x04`, sets the stack and switches to 120 MHz.
-- Starts the application at `0x1000` unless the last reset came from the watchdog, the boot
-  selection byte (`0x66004`) is 1, or the first word of the application is erased.
-- Otherwise enumerates as a USB 2 high-speed device, `1a86:5537`, one vendor interface, commands
-  out on `0x02`, 64-byte replies in on `0x82`. Polled, no interrupts.
-- Answers `0x81` (version; byte 9 is 2 for this bootloader), `0x82` and `0x83` (an application
-  image, in pieces of up to 508 bytes), `0x89` (boot selection) and `0x90` (restart).
-- Reads every piece back after writing it and writes the first word of the image last, so an
-  image that stops half way is not started.
-- Erases and writes only the application's range (`0x1000` to `0x65000`) and the settings
-  sector, never its own sector or the factory block. The check is in one place.
-- Has no path that panics. 4 KiB have no room for panic messages, so a panic left after
-  optimisation fails the link instead of growing the image.
-
-The commands and the layout are the ones the board's bootloaders already use, so that the
-vendor's application would run unchanged. They are not a decision about our protocol.
+The commands and their bytes are in the head of `src/commands.rs`.
 
 ## How it is built
 
 ```
-src/lib.rs      the Hardware trait: flash read, erase, write, reset cause, reset
-src/layout.rs   where things are in the code flash, and what may be written
-src/loader.rs   the start decision and the commands
-src/usb.rs      descriptors and the standard control requests
-src/sim.rs      a flash on the computer, for the tests
-src/main.rs     the image: start decision, command loop, panic handler   (chip only)
-src/start.rs    the first bytes of the image and the code before main    (chip only)
-src/ch569.rs    registers, clock, reset, code flash                      (chip only)
-src/usb2.rs     the USB 2 device registers                               (chip only)
-bootloader.ld   the linker script; one byte over 4,096 fails the build
+src/lib.rs       the Hardware trait: flash, reset cause, the reset-surviving byte, watchdog, reset
+src/layout.rs    where things are in the code flash
+src/flash.rs     erase and program with their bounds and read-back; CRC-32
+src/record.rs    the commit records
+src/boot.rs      the start decision
+src/commands.rs  the commands
+src/usb.rs       descriptors and the standard control requests
+src/sim.rs       a flash on the computer, with a power cut at any write, for the tests
+src/main.rs      the image: start decision, command loop, panic handler   (chip only)
+src/start.rs     the first bytes of the image and the code before main    (chip only)
+src/ch569.rs     registers, clock, reset, watchdog, code flash            (chip only)
+src/usb2.rs      the USB 2 device registers                               (chip only)
+bootloader.ld    the linker script; one byte over 4,096 fails the build
 ```
 
 Everything that decides something is in the library and does not touch a register; the tests
-run it on the computer against a simulated flash (`cargo test -p logica-dla-bootloader`). The
-program is built for the chip only and is empty on the computer, so `cargo build` and
-`cargo test` of the workspace work as before.
+run it on the computer (`cargo test -p logica-dla-bootloader`). Among them: an update with the
+power cut after every single erase and program, after which the device must start the old
+application, start the new one or wait, and a repeated update must succeed. The program is
+built for the chip only and is empty on the computer, so the workspace builds and tests as
+before.
 
 ```
 cargo build -p logica-dla-bootloader --profile firmware --target riscv32imac-unknown-none-elf
@@ -95,12 +91,15 @@ The crate has no dependencies.
 
 ## What is not verified
 
-- **Nothing ran on a device.** The register sequences for the clock, the reset, the code flash
-  and the USB 2 device follow the sources in [PROVENANCE.md](PROVENANCE.md), but the Rust code
-  is new, and whether it enumerates, reads and writes flash correctly on the chip is unknown.
+- **Nothing ran on a device.** The register sequences for the clock, the reset, the watchdog,
+  the code flash and the USB 2 device follow the sources in [PROVENANCE.md](PROVENANCE.md), but
+  the Rust code is new, and whether it enumerates, reads and writes flash correctly on the chip
+  is unknown.
+- How long the check at start takes on the chip.
 - The start-up code assumes that the chip needs nothing before the jump at address 0 and that
   interrupts are off or harmless until the application sets them up.
 - A full-speed host is not handled: the descriptors are those of a high-speed device.
+- CI does not build the image for the chip yet.
 
 Installing a bootloader erases FNIRSI's, which cannot be backed up with the case closed
 ([bootloader-research.md](../bootloader-research.md#tested-on-hardware-2026-12-09)), and
