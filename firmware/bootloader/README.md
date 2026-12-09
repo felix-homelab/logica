@@ -29,7 +29,8 @@ sector of the flash, which is why it is done that way.
 For comparison, the open firmware project's bootloader for the same board (C, built locally from
 its MIT source with xPack GCC 15.2.0 and its own flags) is 3,724 bytes. It writes the FPGA image,
 has no check of the application and replaces itself through a separate application. The two do different things, so the numbers are not a
-comparison of Rust and C.
+comparison of Rust and C. [COMPARISON.md](COMPARISON.md) sets FNIRSI's bootloader, the open
+project's and this one side by side.
 
 ## What it does today
 
