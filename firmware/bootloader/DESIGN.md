@@ -57,7 +57,7 @@ Unchanged from what the board's software uses today, with one sector taken for t
 | Range | Contents |
 |---|---|
 | `0x00000`–`0x00FFF` | the bootloader |
-| `0x01000`–`0x63FFF` | the application (was: up to `0x64FFF`) |
+| `0x01000`–`0x63FFF` | the application (was: up to `0x64FFF`); its last sector, `0x63000`–`0x63FFF`, is where a new bootloader waits while it is installed |
 | `0x64000`–`0x64FFF` | **the commit records** (new) |
 | `0x65000`–`0x65FFF` | left alone (the open project's application keeps marks here) |
 | `0x66000`–`0x66FFF` | the settings block; byte 4 is the boot selection |
@@ -129,12 +129,13 @@ application whose CRC is right) that the check above makes unlikely and that SW4
 - USB 2 high speed, polled, one vendor interface, commands out on `0x02`, 64-byte replies in on
   `0x82`, as in the skeleton.
 - **A product ID of our own** for the bootloader, with **Microsoft OS 2.0 descriptors**, so that
-  Windows binds WinUSB by itself and WCH's installed driver does not claim the device. About
-  150 bytes. Recommended source (decision 3): an ID from pid.codes (`1209:xxxx`), which gives
+  Windows binds WinUSB by itself and WCH's installed driver does not claim the device. **The
+  descriptors are built** (USB 2.01, BOS, compatible ID `WINUSB`; about 200 bytes) and not yet
+  tried on Windows; a device interface GUID is not in them. Recommended source (decision 3): an ID from pid.codes (`1209:xxxx`), which gives
   them to open projects; until one is assigned, development uses `1a86:5537`.
 - A serial number string from the chip's unique ID, so that two analysers can be told apart.
   **To find:** where the CH569 keeps its ID and whether it can be read without the factory
-  bootloader. If it costs much, it is dropped.
+  bootloader. **Not built: the fact is missing, and 52 bytes are left.**
 
 ## Commands
 
@@ -147,12 +148,12 @@ commands FNIRSI's application and the existing tools rely on keep their numbers 
 | `0x81` version | as today; byte 9 is 2 for this bootloader |
 | `0x89` boot selection | as today: stores byte 4 of the settings block |
 | `0x90` restart | as today, no reply |
-| `0xC0` describe | bootloader and protocol version, what it can do, why it did not start the application (which rule above), the record in force, the JEDEC ID of U38 |
+| `0xC0` describe | bootloader and protocol version, what it can do, why it did not start the application (which rule above), the record in force. The JEDEC ID of U38 was planned here and is left out for size |
 | `0xC1` erase | memory, address: erases one 4 KiB sector |
 | `0xC2` program | memory, address, length, data: programs up to 256 bytes inside one page, reads them back and compares the CRC-32 |
 | `0xC3` check | memory, address, length: the CRC-32 of the range |
 | `0xC4` commit | length, CRC-32, kind, flags: computes the CRC of the application itself and appends the record if it matches |
-| `0xC5` replace the bootloader | see below |
+| `0xC5` replace the bootloader | length, CRC-32: see below |
 
 Memory 0 is the code flash, memory 1 is U38. Addresses and lengths are whole 32-bit words,
 because that is how the chip reads and writes its flash: the host fills an image up to a
@@ -187,11 +188,21 @@ the end.
 
 Rare, and the only operation that can leave an analyser without a bootloader of ours.
 
-`0xC5` takes the new bootloader in pieces into RAM (4 KiB), checks its CRC-32 and its mark, and
-only then erases sector 0 and programs it **from the end, the first 256-byte page last**. Until
-that page is written the first 16 bytes of the code flash are empty, and the chip's own factory
-bootloader starts at the next power-on. The code that does this runs from RAM, like all of the
-bootloader.
+The host programs the new bootloader into `0x63000`–`0x63FFF`, the last sector of the
+application's part, with the ordinary erase and program commands, and sends `0xC5` with its
+length and CRC-32. The bootloader checks the CRC-32 and the mark `LGCA` there, and only then
+erases sector 0 and programs it **from the end, the first 256-byte page last**. The code that
+does this runs from RAM, like all of the bootloader. An application shorter than `0x62000`
+bytes is not touched by this and still starts afterwards.
+
+The first design collected the new bootloader in RAM. Built that way it was about 250 bytes
+larger and did not fit; from the flash it reuses the read, the CRC and the checked program that
+are there anyway.
+
+Between the erase and the last program, sector 0 holds no whole bootloader. If the chip's own
+factory bootloader starts by itself when the start of the code flash is empty, a power cut in
+that time leaves a way back over USB; if not, it means opening the case for SW4. A cut while
+the first page itself is being programmed can leave a start that is neither empty nor whole.
 
 **To measure before it is offered** (questions 1 and 6 of the research note): that the factory
 bootloader really starts by itself on this board when the first 16 bytes are empty, and what its
@@ -209,30 +220,20 @@ Measured so far (2026-12-09), each step built and tested on the computer:
 |---|---|---|
 | The size trial: start-up, USB 2, code flash, an image update with the first word last | 3,000 | 1,096 |
 | 1 and 2: commit records, the check at start, the plain commands, the stay mark, the watchdog flag; the image update taken out | 3,620 | 476 |
+| 3: U38 as memory 1 | 4,036 | 60 |
+| Size work: one routine for erase and program of the code flash, the command arguments read once, our own `memset` | 3,744 | 352 |
+| 4 and 5: Microsoft OS 2.0 descriptors, `0xC5`, the command code kept out of line | 4,044 | 52 |
 
-The first estimate for these two steps was about 350 bytes; they cost 620, and 1,068 before the
-flash interface was changed from words to bytes and the read-back from a comparison to a CRC.
-The estimates below are from the same hand and are to be read with that in mind:
+**It fits, without the serial number.** The estimates were 450 bytes for U38 (it cost 416), 150
+for the descriptors (about 200) and 250 for `0xC5` (about 350 as built, from the flash; about
+600 from RAM, which is why that design was given up). What paid for it: 292 bytes of size work,
+and about 270 from stopping the compiler from inlining the commands into `main`.
 
-| Still to build | Estimate |
-|---|---|
-| 3. U38: identify, read, erase, program a page | +450 |
-| 4. Microsoft OS 2.0 descriptors, a BOS descriptor and their requests | +150 |
-| 5. Replacing the bootloader | +250 |
-| 6. Serial number | +100 |
-
-**That does not fit into 476 bytes.** What can still be won inside the 4 KiB, none of it tried:
-the 104-byte `memset` of the compiler's support library, the 1,780 bytes of inlined USB and
-command code, and the flash sequences. A few hundred bytes are plausible, the 950 above are
-not. So something leaves, in the order below, and the next step (U38) is the one that shows how
-much.
-
-**If it does not fit**, things leave the 4 KiB in this order: the serial number; then replacing
-the bootloader, which becomes a small application of ours that is installed like any other and
-carries the new bootloader (the open project's way, with the first page last); then U38, which
-moves into a helper the bootloader loads into RAM and runs. The last one needs a fact we do not
-have (whether code can run from `RAMX`) and is the reason U38 comes early in the order: if it
-has to move, the design changes, and that should be known soon.
+52 bytes are left. The serial number (step 6) is not built; it needs a fact first and then
+room. If something more is needed, the order in which things leave the 4 KiB stays: replacing
+the bootloader becomes a small application of ours that carries the new bootloader (the open
+project's way), then U38 moves into a helper loaded into RAM, which needs a fact we do not have
+(whether code can run from `RAMX`).
 
 What never leaves: the check at start, the code flash commands, and USB. Those are what bring an
 analyser back.

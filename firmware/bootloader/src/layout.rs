@@ -3,6 +3,8 @@
 
 use core::ops::Range;
 
+use crate::Memory;
+
 /// One erase block of the code flash.
 pub const SECTOR_BYTES: u32 = 0x1000;
 /// One program page of the code flash.
@@ -25,6 +27,21 @@ pub const BOOT_SELECTION_BYTE: usize = 4;
 pub const STAY_IN_BOOTLOADER: u8 = 1;
 /// The factory block (the model bytes). The bootloader never writes it.
 pub const FACTORY: Range<u32> = 0x6F000..0x70000;
+
+/// Where a new bootloader is put before it replaces the running one: the last sector of the
+/// application's part, which an application shorter than that never reaches.
+pub const STAGED_BOOTLOADER: Range<u32> = 0x6_3000..0x6_4000;
+
+/// U38, the flash with the FPGA image: 16 MiB, all of it the bootloader's to write.
+pub const FPGA_FLASH: Range<u32> = 0..0x100_0000;
+
+/// All of a memory.
+pub fn whole(memory: Memory) -> Range<u32> {
+    match memory {
+        Memory::Code => 0..FLASH_END,
+        Memory::Fpga => FPGA_FLASH,
+    }
+}
 
 /// Whether `bytes` bytes from `address` lie inside `range`.
 pub fn inside(range: &Range<u32>, address: u32, bytes: u32) -> bool {

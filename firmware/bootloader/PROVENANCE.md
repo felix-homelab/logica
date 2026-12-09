@@ -37,6 +37,21 @@ ahead" on [DESIGN.md](DESIGN.md)): the watchdog register and its enable bit, and
 reset-surviving byte `R8_GLOB_RESET_KEEP`. The commit records, the check at start and the
 commands from `0xC0` on are our own design.
 
+For the FPGA image flash, the descriptors and the replacement (2026-12-09, the maintainer's
+"try building the missing features"):
+
+- From the open project's `spi_flash.c` (same clone, same permission), as facts: that U38 is on
+  the CH569's SPI0 block with chip select on PA12, clock on PA13 and data out on PA14; the
+  addresses of the port A and SPI0 registers and the values that set them up; the "free" flag
+  that ends a byte exchange; the poll limits for an erase and a program. The serial flash
+  commands are the standard ones. The routine in `src/u38.rs` is written new; no code was
+  copied or translated.
+- Microsoft's published specification of the OS 2.0 descriptors and the USB 3.2 specification's
+  BOS descriptor: the layouts, the platform capability ID and the compatible ID `WINUSB`,
+  written from memory of those public documents and not yet checked against a Windows host.
+- Replacing the bootloader from a sector of the code flash, first page last, is our own design;
+  that the first page goes last is also what the open project's installer does.
+
 ## Sources not used
 
 - WCH's example code and libraries (no open licence), beyond the two facts the research note

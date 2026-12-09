@@ -5,7 +5,7 @@
 use crate::flash::crc32;
 use crate::layout::{APPLICATION, BOOT_SELECTION_BYTE, SETTINGS, STAY_IN_BOOTLOADER, inside};
 use crate::record::{FPGA_WHOLE, Record, WATCHDOG, scan};
-use crate::{FlashError, Hardware, ResetCause};
+use crate::{FlashError, Hardware, Memory, ResetCause};
 
 /// The value our own firmware puts into the reset-surviving byte to ask for the bootloader. The
 /// vendor's application keeps the model there (`0xFA`, `0xFC`), which this must not be.
@@ -41,7 +41,7 @@ pub enum Start {
 /// The boot selection byte of the settings block. A block that cannot be read counts as "stay".
 pub fn boot_selection<H: Hardware>(hardware: &mut H) -> u8 {
     let mut block = [0u8; 8];
-    match hardware.flash_read(SETTINGS.start, &mut block) {
+    match hardware.read(Memory::Code, SETTINGS.start, &mut block) {
         Ok(()) => block[BOOT_SELECTION_BYTE],
         Err(FlashError) => STAY_IN_BOOTLOADER,
     }
@@ -51,7 +51,7 @@ pub fn boot_selection<H: Hardware>(hardware: &mut H) -> u8 {
 pub fn matches<H: Hardware>(hardware: &mut H, record: &Record) -> bool {
     record.length != 0
         && inside(&APPLICATION, APPLICATION.start, record.length)
-        && crc32(hardware, APPLICATION.start, record.length) == Ok(record.crc)
+        && crc32(hardware, Memory::Code, APPLICATION.start, record.length) == Ok(record.crc)
 }
 
 /// Decides what to do after a reset. The first reason to wait wins.

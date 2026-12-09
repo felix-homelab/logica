@@ -1,9 +1,9 @@
-//! A CH569 code flash on the computer, for the tests: erased bytes are `0xFF`, programming only
-//! clears bits, and a sector erase sets 4 KiB back to `0xFF`. Everything done to it is logged,
-//! and the power can be cut in the middle of any erase or program.
+//! The board's two flash memories on the computer, for the tests: erased bytes are `0xFF`,
+//! programming only clears bits, and a sector erase sets 4 KiB back to `0xFF`. Everything done
+//! to them is logged, and the power can be cut in the middle of any erase or program.
 
-use crate::layout::{FLASH_END, SECTOR_BYTES};
-use crate::{FlashError, Hardware, ResetCause};
+use crate::layout::{FLASH_END, FPGA_FLASH, PAGE_BYTES, SECTOR_BYTES};
+use crate::{FlashError, Hardware, Memory, ResetCause};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
@@ -18,7 +18,11 @@ pub enum Op {
 #[derive(Clone)]
 pub struct Sim {
     flash: Vec<u8>,
+    fpga: Vec<u8>,
+    /// What was done to the code flash.
     pub log: Vec<Op>,
+    /// What was done to the FPGA flash.
+    pub fpga_log: Vec<Op>,
     pub cause: ResetCause,
     /// The byte that survives a reset.
     pub keep: u8,
@@ -26,7 +30,7 @@ pub struct Sim {
     pub resets: usize,
     pub fail_reads: bool,
     pub fail_writes: bool,
-    /// A byte address whose lowest bit programs to 0 whatever is written.
+    /// A byte address of the code flash whose lowest bit programs to 0 whatever is written.
     pub stuck_bit: Option<u32>,
     /// How many erases and programs still complete. The one after that is cut off half way,
     /// and from then on the device is dead until [`Sim::restore_power`].
@@ -38,7 +42,9 @@ impl Sim {
     pub fn new() -> Self {
         Self {
             flash: vec![0xFF; usize::try_from(FLASH_END).unwrap()],
+            fpga: vec![0xFF; usize::try_from(FPGA_FLASH.end).unwrap()],
             log: Vec::new(),
+            fpga_log: Vec::new(),
             cause: ResetCause::PowerOn,
             keep: 0,
             watchdog: false,
@@ -51,27 +57,35 @@ impl Sim {
         }
     }
 
-    fn range(&self, address: u32, bytes: usize) -> std::ops::Range<usize> {
+    fn range(memory: &[u8], address: u32, bytes: usize) -> std::ops::Range<usize> {
         let start = usize::try_from(address).unwrap();
-        assert!(start + bytes <= self.flash.len(), "{address:#x} + {bytes:#x} is outside the code flash");
+        assert!(start + bytes <= memory.len(), "{address:#x} + {bytes:#x} is outside the memory");
         start..start + bytes
     }
 
-    /// Puts bytes into the flash as a programmer would, without logging.
+    /// Puts bytes into the code flash as a programmer would, without logging.
     pub fn put(&mut self, address: u32, bytes: &[u8]) {
-        let range = self.range(address, bytes.len());
+        let range = Self::range(&self.flash, address, bytes.len());
         self.flash[range].copy_from_slice(bytes);
     }
 
+    /// The same for the FPGA flash.
+    pub fn put_fpga(&mut self, address: u32, bytes: &[u8]) {
+        let range = Self::range(&self.fpga, address, bytes.len());
+        self.fpga[range].copy_from_slice(bytes);
+    }
+
     pub fn bytes(&self, address: u32, bytes: usize) -> &[u8] {
-        &self.flash[self.range(address, bytes)]
+        &self.flash[Self::range(&self.flash, address, bytes)]
+    }
+
+    pub fn fpga_bytes(&self, address: u32, bytes: usize) -> &[u8] {
+        &self.fpga[Self::range(&self.fpga, address, bytes)]
     }
 
     pub fn erased(&self) -> Vec<u32> {
-        self.log
-            .iter()
-            .filter_map(|op| if let Op::Erase(address) = *op { Some(address) } else { None })
-            .collect()
+        let erase = |op: &Op| if let Op::Erase(address) = *op { Some(address) } else { None };
+        self.log.iter().filter_map(erase).collect()
     }
 
     pub fn writes(&self) -> Vec<(u32, u32)> {
@@ -105,6 +119,13 @@ impl Sim {
             None => Ok(true),
         }
     }
+
+    fn memory(&mut self, memory: Memory) -> (&mut Vec<u8>, &mut Vec<Op>) {
+        match memory {
+            Memory::Code => (&mut self.flash, &mut self.log),
+            Memory::Fpga => (&mut self.fpga, &mut self.fpga_log),
+        }
+    }
 }
 
 fn byte_count(bytes: usize) -> u32 {
@@ -119,42 +140,52 @@ fn whole_words(address: u32, bytes: usize) {
 }
 
 impl Hardware for Sim {
-    fn flash_read(&mut self, address: u32, bytes: &mut [u8]) -> Result<(), FlashError> {
+    fn read(&mut self, memory: Memory, address: u32, bytes: &mut [u8]) -> Result<(), FlashError> {
         whole_words(address, bytes.len());
-        self.log.push(Op::Read(address, byte_count(bytes.len())));
-        if self.fail_reads || self.dead {
+        let failing = self.fail_reads || self.dead;
+        let (flash, log) = self.memory(memory);
+        log.push(Op::Read(address, byte_count(bytes.len())));
+        if failing {
             return Err(FlashError);
         }
-        bytes.copy_from_slice(&self.flash[self.range(address, bytes.len())]);
+        bytes.copy_from_slice(&flash[Self::range(flash, address, bytes.len())]);
         Ok(())
     }
 
-    fn flash_erase_sector(&mut self, address: u32) -> Result<(), FlashError> {
+    fn erase_sector(&mut self, memory: Memory, address: u32) -> Result<(), FlashError> {
         let start = address & !(SECTOR_BYTES - 1);
-        self.log.push(Op::Erase(start));
+        self.memory(memory).1.push(Op::Erase(start));
         let whole = self.powered()?;
         // An erase that is cut off has cleared part of the sector and left the rest.
         let bytes = usize::try_from(SECTOR_BYTES).unwrap() / if whole { 1 } else { 2 };
-        let range = self.range(start, bytes);
-        self.flash[range].fill(0xFF);
+        let flash = self.memory(memory).0;
+        let range = Self::range(flash, start, bytes);
+        flash[range].fill(0xFF);
         if whole { Ok(()) } else { Err(FlashError) }
     }
 
-    fn flash_write(&mut self, address: u32, bytes: &[u8]) -> Result<(), FlashError> {
+    fn program(&mut self, memory: Memory, address: u32, bytes: &[u8]) -> Result<(), FlashError> {
         whole_words(address, bytes.len());
-        self.log.push(Op::Write(address, byte_count(bytes.len())));
+        assert!(
+            address % PAGE_BYTES + byte_count(bytes.len()) <= PAGE_BYTES,
+            "a program stays inside one page: {address:#x} + {}",
+            bytes.len()
+        );
+        self.memory(memory).1.push(Op::Write(address, byte_count(bytes.len())));
         let whole = self.powered()?;
         // A program that is cut off has written the first bytes and not the rest.
         let done = if whole { bytes.len() } else { bytes.len() / 2 + 2 };
-        let range = self.range(address, bytes.len());
-        for (cell, byte) in self.flash[range].iter_mut().zip(bytes).take(done) {
+        let stuck = self.stuck_bit.filter(|_| memory == Memory::Code);
+        let flash = self.memory(memory).0;
+        let range = Self::range(flash, address, bytes.len());
+        for (cell, byte) in flash[range].iter_mut().zip(bytes).take(done) {
             *cell &= byte;
         }
-        if let Some(stuck) = self.stuck_bit
+        if let Some(stuck) = stuck
             && stuck >= address
             && stuck < address + byte_count(bytes.len())
         {
-            self.flash[usize::try_from(stuck).unwrap()] &= 0xFE;
+            flash[usize::try_from(stuck).unwrap()] &= 0xFE;
         }
         if whole { Ok(()) } else { Err(FlashError) }
     }

@@ -14,12 +14,16 @@ mod ch569;
 #[cfg(target_arch = "riscv32")]
 mod start;
 #[cfg(target_arch = "riscv32")]
+mod u38;
+#[cfg(target_arch = "riscv32")]
 mod usb2;
 
 #[cfg(target_arch = "riscv32")]
 mod image {
+    use core::ffi::c_void;
     use logica_dla_bootloader::Hardware;
     use logica_dla_bootloader::boot::{Start, decide};
+
     use logica_dla_bootloader::commands::Commands;
     use logica_dla_bootloader::layout::APPLICATION;
 
@@ -49,6 +53,24 @@ mod image {
         loop {
             usb.poll(|command, reply| commands.handle(&mut chip, command, reply));
         }
+    }
+
+    /// The compiler calls `memset` to clear buffers. This one takes the place of the support
+    /// library's, which is built for speed and several times as large.
+    ///
+    /// # Safety
+    /// `to` points to `count` writable bytes, as for the C function.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn memset(to: *mut c_void, value: i32, count: usize) -> *mut c_void {
+        let value = value.to_le_bytes()[0];
+        let mut at = 0;
+        while at < count {
+            // SAFETY: inside the `count` bytes. Volatile, so that the compiler does not turn
+            // this loop back into a call to `memset`.
+            unsafe { to.cast::<u8>().add(at).write_volatile(value) };
+            at += 1;
+        }
+        to
     }
 
     unsafe extern "C" {
