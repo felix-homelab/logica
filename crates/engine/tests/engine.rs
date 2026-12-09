@@ -1110,3 +1110,218 @@ fn detection_looks_at_the_named_channels_only() {
     let (code, _) = fail(&mut e, &agent(), "analysis.detect", json!({ "capture": c, "channels": [99] }));
     assert_eq!(code, ErrorCode::NotFound);
 }
+
+mod firmware {
+    use std::time::Duration;
+
+    use logica_engine::waiting_device::{FAILS, FIRMWARE_MARK, WAITING_ID, WaitingDriver};
+
+    use super::*;
+
+    fn engine() -> Engine {
+        let mut e = Engine::new(EngineConfig { synthetic: true, ..EngineConfig::default() });
+        e.add_driver(Box::new(WaitingDriver::new(Duration::ZERO)));
+        e
+    }
+
+    /// A folder of this test's own.
+    fn folder(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("logica-engine-firmware-{}-{test}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn file(dir: &std::path::Path, name: &str, tail: &[u8]) -> String {
+        let path = dir.join(name);
+        std::fs::write(&path, [FIRMWARE_MARK, tail].concat()).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    fn listed(e: &mut Engine) -> Option<Value> {
+        let list = run(e, &Actor::User, "device.list", json!({}));
+        list["devices"].as_array().unwrap().iter().find(|d| d["info"]["id"] == WAITING_ID).cloned()
+    }
+
+    #[test]
+    fn a_device_that_waits_for_firmware_is_listed_with_the_reason_and_cannot_be_connected() {
+        let mut e = engine();
+        let device = listed(&mut e).expect("listed");
+        assert!(device["info"]["waiting"].as_str().unwrap().contains("waits in its bootloader"));
+        assert_eq!(device["capabilities"]["channels"], json!([]));
+        // the others say nothing
+        let list = run(&mut e, &Actor::User, "device.list", json!({}));
+        assert!(list["devices"].as_array().unwrap().iter().any(|d| d["info"]["waiting"].is_null()));
+        let (code, message) = fail(&mut e, &Actor::User, "device.connect", json!({ "device": WAITING_ID }));
+        assert_eq!(code, ErrorCode::InvalidInput);
+        assert!(
+            message.contains("cannot be connected") && message.contains("Update its firmware"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn only_the_person_reads_or_writes_firmware() {
+        let dir = folder("1");
+        let path = file(&dir, "fw.bin", b" 1");
+        let mut e = engine();
+        for command in ["firmware.inspect", "firmware.update"] {
+            let (code, message) =
+                fail(&mut e, &agent(), command, json!({ "device": WAITING_ID, "path": path }));
+            assert_eq!(code, ErrorCode::NotAllowed, "{command}");
+            assert!(message.contains("Only the person in the app"), "{message}");
+        }
+        assert!(listed(&mut e).is_some(), "nothing was written");
+    }
+
+    #[test]
+    fn inspecting_says_what_would_be_written_and_changes_nothing() {
+        let dir = folder("2");
+        let path = file(&dir, "fw.bin", b" 1");
+        let mut e = engine();
+        let plan =
+            run(&mut e, &Actor::User, "firmware.inspect", json!({ "device": WAITING_ID, "path": path }));
+        assert_eq!(plan["parts"][0]["name"], "MCU application");
+        assert_eq!(plan["parts"][0]["installed"], false);
+        assert_eq!(plan["parts"][1]["installed"], true);
+        assert!(plan["state"].as_str().unwrap().contains("bootloader"));
+        assert!(listed(&mut e).is_some());
+    }
+
+    #[test]
+    fn an_update_reports_its_progress_and_the_device_leaves_the_list() {
+        let dir = folder("3");
+        let path = file(&dir, "fw.bin", b" 1");
+        let mut e = engine();
+        let events = e.subscribe();
+        let out = run(&mut e, &Actor::User, "firmware.update", json!({ "device": WAITING_ID, "path": path }));
+        assert_eq!(out["summary"], "wrote the MCU application (APP_TEST.bin), started the firmware");
+        let progress: Vec<(String, u64, u64)> = events
+            .try_iter()
+            .filter_map(|event| match event {
+                Event::FirmwareProgress { device, step, done, total } => {
+                    assert_eq!(device, WAITING_ID);
+                    Some((step, done, total))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(progress.len() >= 100 && progress.len() <= 110, "{}", progress.len());
+        assert!(progress.windows(2).all(|pair| pair[0].1 <= pair[1].1));
+        assert_eq!(progress.last().unwrap(), &("Starting the firmware".to_string(), 1000, 1000));
+        assert!(listed(&mut e).is_none(), "it restarts with its firmware");
+        // it is in the history, and cannot be undone
+        let history = run(&mut e, &Actor::User, "history.list", json!({}));
+        let last = history["entries"].as_array().unwrap().last().unwrap().clone();
+        assert!(
+            last["summary"].as_str().unwrap().starts_with("updated the firmware of Pretend analyser"),
+            "{last}"
+        );
+    }
+
+    #[test]
+    fn a_failed_update_says_why_and_the_device_stays_listed() {
+        let dir = folder("4");
+        let path = file(&dir, "fw.bin", FAILS);
+        let mut e = engine();
+        let (code, message) =
+            fail(&mut e, &Actor::User, "firmware.update", json!({ "device": WAITING_ID, "path": path }));
+        assert_eq!(code, ErrorCode::Failed);
+        assert!(message.contains("did not answer"), "{message}");
+        assert!(listed(&mut e).is_some());
+    }
+
+    #[test]
+    fn files_that_are_not_firmware_and_devices_that_cannot_be_updated_are_refused() {
+        let dir = folder("5");
+        let mut e = engine();
+        let other = dir.join("notes.txt");
+        std::fs::write(&other, "hello").unwrap();
+        let (code, message) =
+            fail(&mut e, &Actor::User, "firmware.inspect", json!({ "device": WAITING_ID, "path": other }));
+        assert_eq!(code, ErrorCode::Failed);
+        assert!(message.starts_with("This is not a firmware file"), "{message}");
+        let missing = dir.join("missing.bin");
+        let (_, message) =
+            fail(&mut e, &Actor::User, "firmware.update", json!({ "device": WAITING_ID, "path": missing }));
+        assert!(message.contains("could not be read"), "{message}");
+        let path = file(&dir, "fw.bin", b" 1");
+        let (_, message) =
+            fail(&mut e, &Actor::User, "firmware.update", json!({ "device": "synthetic/mix", "path": path }));
+        assert_eq!(message, "Logica cannot update the firmware of this device.");
+        let (code, _) =
+            fail(&mut e, &Actor::User, "firmware.update", json!({ "device": "nothing", "path": path }));
+        assert_eq!(code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn a_device_an_agent_holds_is_not_updated() {
+        let dir = folder("6");
+        let path = file(&dir, "fw.bin", b" 1");
+        let mut e = engine();
+        run(&mut e, &agent(), "lease.take", json!({ "device": WAITING_ID }));
+        let (code, _) =
+            fail(&mut e, &Actor::User, "firmware.update", json!({ "device": WAITING_ID, "path": path }));
+        assert_eq!(code, ErrorCode::Busy);
+        assert!(listed(&mut e).is_some());
+    }
+}
+
+mod unopened {
+    use logica_device::{Device, DeviceError, DeviceInfo, VirtualDriver};
+
+    use super::*;
+
+    /// A device that is there but cannot be opened, as a DLA with another driver bound to it.
+    struct Unopened;
+
+    impl VirtualDriver for Unopened {
+        fn id(&self) -> &str {
+            "unopened"
+        }
+        fn name(&self) -> &str {
+            "Unopened"
+        }
+        fn enumerate(&self) -> Vec<DeviceInfo> {
+            vec![DeviceInfo {
+                id: "usb/unopened".into(),
+                driver: "unopened".into(),
+                model: "Shut analyser".into(),
+                serial: None,
+                firmware: None,
+                port: None,
+                link_speed: None,
+                channels: 0,
+                updatable: false,
+                problem: Some(
+                    "It is connected, but Logica cannot open it: give it the WinUSB driver.".into(),
+                ),
+                waiting: None,
+            }]
+        }
+        fn open(&self, _: &str) -> Result<Box<dyn Device>, DeviceError> {
+            Err(DeviceError::new("shut"))
+        }
+    }
+
+    #[test]
+    fn a_device_that_cannot_be_opened_is_listed_with_the_reason_and_refused_with_it() {
+        let mut e = Engine::new(EngineConfig::default());
+        e.add_driver(Box::new(Unopened));
+        let list = run(&mut e, &Actor::User, "device.list", json!({}));
+        let device = &list["devices"][0];
+        assert!(device["info"]["problem"].as_str().unwrap().contains("cannot open it"));
+        assert_eq!(device["capabilities"]["ratesHz"], json!([]));
+        let (code, message) =
+            fail(&mut e, &Actor::User, "device.connect", json!({ "device": "usb/unopened" }));
+        assert_eq!(code, ErrorCode::InvalidInput);
+        assert!(message.starts_with("Shut analyser cannot be connected. It is connected, but"), "{message}");
+        let (code, message) = fail(
+            &mut e,
+            &Actor::User,
+            "firmware.update",
+            json!({ "device": "usb/unopened", "path": "x.bin" }),
+        );
+        assert_eq!(code, ErrorCode::InvalidInput);
+        assert!(message.starts_with("Shut analyser cannot be updated."), "{message}");
+    }
+}

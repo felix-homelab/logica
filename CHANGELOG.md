@@ -9,6 +9,16 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **Firmware update for an analyser that waits in Logica's bootloader.** An FNIRSI DLA with
+  Logica's experimental bootloader and no firmware is now listed, with the reason it cannot
+  capture, and "Update firmware…" writes FNIRSI's firmware file to it: the dialog shows what the
+  file holds and what will be written, then a progress bar, then how it ended. Only what the
+  analyser does not hold already is written, and every write is checked. Only the person in the
+  app can do this; agents are refused (commands `firmware.inspect` and `firmware.update`,
+  safety class `firmware`). A working analyser with that bootloader is updated the same way from
+  "Update firmware…" in the analyser panel, and the bootloader itself can be replaced by a newer
+  one. (#40)
+
 - Window: a decoder that reads another decoder is added from that decoder. Its inspector has
   "Decoders on this one": what its data reads as (an SPI flash, an I²C EEPROM) is chosen already
   and says why it was found, and "Decoders" in the toolbar lists the same finds. Protocol lists

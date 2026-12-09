@@ -1,5 +1,6 @@
-// More controls on React Aria: a drop-down choice, a slider, a small toggle (a chip), and a
-// question that must be answered before something happens.
+// More controls on React Aria: a drop-down choice, a slider, a small toggle (a chip), a
+// question that must be answered before something happens, and a dialog for a task that takes a
+// while, with its progress bar.
 import type { ReactNode } from 'react';
 import {
   Button as AriaButton,
@@ -14,6 +15,7 @@ import {
   Modal,
   ModalOverlay,
   Popover,
+  ProgressBar as AriaProgressBar,
   Select as AriaSelect,
   SelectValue,
   Slider as AriaSlider,
@@ -201,6 +203,61 @@ export function Confirm({ isOpen, title, children, confirmLabel, cancelLabel, on
               {confirmLabel}
             </Button>
           </div>
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}
+
+export interface ProgressProps {
+  /** What is being done; read out with the value. */
+  label: string;
+  /** From 0 to 1. */
+  value: number;
+}
+
+/** How far something is, as a bar with its percentage. */
+export function Progress({ label, value }: ProgressProps) {
+  const percent = Math.round(Math.min(1, Math.max(0, value)) * 100);
+  return (
+    <AriaProgressBar className="lg-progress" value={percent}>
+      <Label className="lg-progress__label">{label}</Label>
+      <span className="lg-progress__value">{percent} %</span>
+      <div className="lg-progress__track">
+        <div className="lg-progress__fill" style={{ width: `${percent}%` }} />
+      </div>
+    </AriaProgressBar>
+  );
+}
+
+export interface TaskDialogProps {
+  isOpen: boolean;
+  title: string;
+  children: ReactNode;
+  /** The buttons, the one that goes ahead last. */
+  actions: ReactNode;
+  /** While the task runs it cannot be closed: not by Escape, not by a click beside it. */
+  locked?: boolean;
+  onClose: () => void;
+}
+
+/** A dialog for a task in steps: what will happen, how far it is, how it ended. */
+export function TaskDialog({ isOpen, title, children, actions, locked = false, onClose }: TaskDialogProps) {
+  return (
+    <ModalOverlay
+      className="lg-overlay"
+      isOpen={isOpen}
+      isDismissable={!locked}
+      isKeyboardDismissDisabled={locked}
+      onOpenChange={(open) => !open && !locked && onClose()}
+    >
+      <Modal className="lg-modal lg-modal--wide">
+        <Dialog className="lg-dialog">
+          <Heading slot="title" className="lg-dialog__title">
+            {title}
+          </Heading>
+          <div className="lg-dialog__body">{children}</div>
+          <div className="lg-dialog__foot">{actions}</div>
         </Dialog>
       </Modal>
     </ModalOverlay>

@@ -1,0 +1,571 @@
+//! The update logic against the bootloader's own command code (`Commands::handle`) on its
+//! simulated flashes, so that host and bootloader are tested against each other.
+
+use logica_device::usb::replay::{ReplayTransport, Step};
+use logica_dla_bootloader::boot::{Start, Wait as DeviceWait, decide};
+use logica_dla_bootloader::commands::Commands;
+use logica_dla_bootloader::layout::{APPLICATION, SETTINGS};
+use logica_dla_bootloader::sim::{Op, Sim};
+
+use super::*;
+use crate::boot_wire::{KIND_OURS, KIND_VENDOR, REPLY_BYTES};
+
+/// Looks at each command after the bootloader has handled it, may change the flash or the
+/// reply, and says whether the reply is delivered.
+type Tamper = Box<dyn FnMut(&[u8], &mut Sim, &mut [u8; REPLY_BYTES]) -> bool>;
+
+struct Fake {
+    sim: Sim,
+    commands: Commands,
+    reply: Option<Vec<u8>>,
+    sent: Vec<Vec<u8>>,
+    tamper: Option<Tamper>,
+}
+
+impl Fake {
+    fn new() -> Self {
+        let mut sim = Sim::new();
+        sim.put(SETTINGS.start + 4, &[0]);
+        Self {
+            sim,
+            commands: Commands::new(DeviceWait::NoRecord),
+            reply: None,
+            sent: Vec::new(),
+            tamper: None,
+        }
+    }
+
+    fn with(tamper: impl FnMut(&[u8], &mut Sim, &mut [u8; REPLY_BYTES]) -> bool + 'static) -> Self {
+        Self { tamper: Some(Box::new(tamper)), ..Self::new() }
+    }
+
+    fn codes(&self) -> Vec<u8> {
+        self.sent.iter().map(|command| command[1]).collect()
+    }
+
+    fn start(&mut self) -> Start {
+        decide(&mut self.sim)
+    }
+
+    fn open(&mut self) -> Bootloader<&mut Fake> {
+        Bootloader::identify(self).unwrap()
+    }
+}
+
+impl Link for &mut Fake {
+    fn send(&mut self, command: &[u8]) -> Result<(), DeviceError> {
+        self.sent.push(command.to_vec());
+        let mut reply = [0; REPLY_BYTES];
+        let mut deliver = self.commands.handle(&mut self.sim, command, &mut reply);
+        if deliver && let Some(tamper) = self.tamper.as_mut() {
+            deliver = tamper(command, &mut self.sim, &mut reply);
+        }
+        self.reply = deliver.then(|| reply.to_vec());
+        Ok(())
+    }
+
+    fn receive(&mut self, _timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError> {
+        Ok(self.reply.take())
+    }
+}
+
+fn data(bytes: usize, salt: u8) -> Vec<u8> {
+    (0..bytes).map(|i| u8::try_from(i * 7 % 251).unwrap() ^ salt).collect()
+}
+
+fn quiet(_: Progress) {}
+
+const RUN: Start = Start::Application { watchdog: false };
+
+fn installed(fake: &mut Fake, bytes: &[u8]) -> Image {
+    let image = Image::application(bytes).unwrap();
+    fake.open().install(&image, KIND_VENDOR, &mut quiet).unwrap();
+    image
+}
+
+fn writes_to_flash(sim: &Sim) -> bool {
+    !sim.erased().is_empty() || !sim.writes().is_empty()
+}
+
+// Identifying
+
+#[test]
+fn our_bootloader_is_identified_and_described() {
+    let mut fake = Fake::new();
+    let mut bootloader = fake.open();
+    let description = bootloader.describe().unwrap();
+    assert_eq!(description.protocol, 1);
+    assert_eq!(description.waiting, wire::Wait::NoRecord);
+    assert_eq!(description.record, None);
+    assert_eq!(fake.codes(), [wire::VERSION, wire::DESCRIBE, wire::DESCRIBE]);
+}
+
+#[test]
+fn another_device_is_refused_and_nothing_that_changes_flash_is_sent() {
+    let mut fake = Fake::with(|command, _, reply| {
+        if command[1] == wire::VERSION {
+            reply[9] = 0; // what FNIRSI's bootloader and application say
+        }
+        true
+    });
+    let error = Bootloader::identify(&mut fake).err().unwrap();
+    assert!(matches!(error, BootError::NotOurs(_)), "{error:?}");
+    assert!(error.to_string().contains("not ours"), "{error}");
+    assert_eq!(fake.codes(), [wire::VERSION], "nothing after the version command");
+    assert!(!writes_to_flash(&fake.sim));
+}
+
+#[test]
+fn a_bootloader_of_another_protocol_version_is_refused() {
+    let mut fake = Fake::with(|command, _, reply| {
+        if command[1] == wire::DESCRIBE {
+            reply[4] = 2;
+        }
+        true
+    });
+    let error = Bootloader::identify(&mut fake).err().unwrap();
+    assert!(error.to_string().contains("protocol version 2"), "{error}");
+    assert_eq!(fake.codes(), [wire::VERSION, wire::DESCRIBE]);
+}
+
+#[test]
+fn a_device_that_does_not_answer_gives_no_reply_not_a_hang() {
+    let mut fake = Fake::with(|_, _, _| false);
+    let error = Bootloader::identify(&mut fake).err().unwrap();
+    assert_eq!(error, BootError::NoReply { command: wire::VERSION });
+    assert!(error.to_string().contains("did not answer"), "{error}");
+}
+
+#[test]
+fn a_reply_to_another_command_is_a_bad_reply() {
+    let mut fake = Fake::with(|command, _, reply| {
+        if command[1] == wire::ERASE {
+            reply[1] = wire::CHECK;
+        }
+        true
+    });
+    let image = Image::application(&data(64, 0)).unwrap();
+    let error = fake.open().install(&image, KIND_VENDOR, &mut quiet).unwrap_err();
+    assert!(matches!(error, BootError::BadReply { command: wire::ERASE, .. }), "{error:?}");
+    assert!(!fake.codes().contains(&wire::COMMIT));
+}
+
+// Images
+
+#[test]
+fn an_image_is_padded_to_whole_words() {
+    let image = Image::application(&[1, 2, 3, 4, 5]).unwrap();
+    assert_eq!((image.given(), image.length()), (5, 8));
+    assert_eq!(image.bytes(), [1, 2, 3, 4, 5, 0xFF, 0xFF, 0xFF]);
+    assert_eq!(image.crc(), wire::crc32(image.bytes()));
+    assert_eq!(Image::application(&[0; 4]).unwrap().length(), 4);
+    assert_eq!(Image::application(&[0; 4096]).unwrap().sectors(), 1);
+    assert_eq!(Image::application(&[0; 4097]).unwrap().sectors(), 2);
+}
+
+#[test]
+fn an_empty_or_too_large_image_is_refused() {
+    assert!(matches!(Image::application(&[]), Err(BootError::Image(_))));
+    assert!(Image::application(&vec![0; 0x63000]).is_ok(), "exactly the application's range");
+    let error = Image::application(&vec![0; 0x63001]).unwrap_err();
+    assert!(error.to_string().contains("the room for it"), "{error}");
+    assert!(Image::fpga(&vec![0; 0x100_0000]).is_ok());
+    assert!(Image::fpga(&vec![0; 0x100_0001]).is_err());
+}
+
+// Installing an application
+
+#[test]
+fn an_application_is_installed_with_its_padding_and_started() {
+    let mut fake = Fake::new();
+    assert_eq!(fake.start(), Start::Wait(DeviceWait::NoRecord));
+    let bytes = data(0x2345, 0); // not a multiple of 4
+    let image = installed(&mut fake, &bytes);
+
+    assert_eq!(fake.sim.bytes(APPLICATION.start, bytes.len()), bytes);
+    assert_eq!(fake.sim.bytes(APPLICATION.start + 0x2345, 3), [0xFF; 3], "filled up with erased bytes");
+    let record = fake.open().describe().unwrap().record.unwrap();
+    assert_eq!((record.kind, record.length, record.crc), (KIND_VENDOR, 0x2348, image.crc()));
+    assert!(record.fpga_whole(), "no record before: the analyser's own FPGA image is taken as whole");
+    assert_eq!(fake.start(), RUN);
+}
+
+#[test]
+fn each_sector_is_erased_when_it_is_reached_and_the_commit_comes_last() {
+    let mut fake = Fake::new();
+    installed(&mut fake, &data(0x2100, 1));
+    assert_eq!(fake.sim.erased(), [0x1000, 0x2000, 0x3000]);
+
+    let mut sector = None;
+    let mut programmed = 0;
+    for command in &fake.sent {
+        match command[1] {
+            wire::ERASE => sector = Some(u32::from_le_bytes(command[4..8].try_into().unwrap())),
+            wire::PROGRAM => {
+                let address = u32::from_le_bytes(command[4..8].try_into().unwrap());
+                let sector = sector.expect("a sector was erased before it is programmed");
+                assert!((sector..sector + 0x1000).contains(&address), "{address:#x} in {sector:#x}");
+                programmed += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(programmed, 0x2100 / 0x100, "pages of 256 bytes");
+    let codes = fake.codes();
+    assert_eq!(codes[codes.len() - 2..], [wire::CHECK, wire::COMMIT], "check the whole range, then commit");
+}
+
+#[test]
+fn a_refusal_stops_the_update_and_says_why() {
+    let mut fake = Fake::new();
+    fake.sim.fail_writes = true;
+    let image = Image::application(&data(0x200, 0)).unwrap();
+    let error = fake.open().install(&image, KIND_VENDOR, &mut quiet).unwrap_err();
+    assert_eq!(error, BootError::Refused { command: wire::ERASE, refusal: Refusal::Flash });
+    assert!(error.to_string().contains("refused erase (0xC1)"), "{error}");
+    assert!(error.to_string().contains("did not read back the same"), "{error}");
+    assert!(!fake.codes().contains(&wire::COMMIT));
+}
+
+#[test]
+fn a_reply_that_never_comes_stops_the_update_and_the_old_application_is_not_started() {
+    let mut fake = Fake::new();
+    installed(&mut fake, &data(0x1800, 0));
+    assert_eq!(fake.start(), RUN);
+
+    let mut programs = 0;
+    fake.tamper = Some(Box::new(move |command, _, _| {
+        programs += u32::from(command[1] == wire::PROGRAM);
+        programs != 3
+    }));
+    let image = Image::application(&data(0x2104, 9)).unwrap();
+    let error = fake.open().install(&image, KIND_OURS, &mut quiet).unwrap_err();
+    assert_eq!(error, BootError::NoReply { command: wire::PROGRAM });
+    assert_eq!(
+        fake.codes().iter().filter(|&&code| code == wire::COMMIT).count(),
+        1,
+        "only the first install committed"
+    );
+    assert_eq!(fake.start(), Start::Wait(DeviceWait::Damaged), "the old record no longer matches");
+}
+
+#[test]
+fn a_read_back_that_differs_aborts_before_the_commit() {
+    let mut fake = Fake::with(|command, sim, _| {
+        // a bit goes bad after the first page was programmed and read back
+        if command[1] == wire::PROGRAM && command[4..8] == [0, 0x10, 0, 0] {
+            sim.put(APPLICATION.start + 8, &[0, 0, 0, 0]);
+        }
+        true
+    });
+    let image = Image::application(&data(0x1234, 0)).unwrap();
+    let error = fake.open().install(&image, KIND_VENDOR, &mut quiet).unwrap_err();
+    let BootError::ReadBack { expected, got, .. } = error else { panic!("{error:?}") };
+    assert_eq!(expected, image.crc());
+    assert_ne!(got, expected);
+    assert!(error.to_string().contains("It was not committed"), "{error}");
+    assert!(!fake.codes().contains(&wire::COMMIT), "no commit was sent");
+    assert_eq!(fake.open().describe().unwrap().record, None);
+    assert_eq!(fake.start(), Start::Wait(DeviceWait::NoRecord));
+}
+
+#[test]
+fn a_check_that_disagrees_aborts_before_the_commit() {
+    let mut fake = Fake::with(|command, _, reply| {
+        if command[1] == wire::CHECK {
+            reply[4] ^= 1;
+        }
+        true
+    });
+    let image = Image::application(&data(0x100, 0)).unwrap();
+    assert!(matches!(fake.open().install(&image, KIND_VENDOR, &mut quiet), Err(BootError::ReadBack { .. })));
+    assert!(!fake.codes().contains(&wire::COMMIT));
+}
+
+#[test]
+fn a_new_application_keeps_the_fpga_flag_of_the_record() {
+    let mut fake = Fake::new();
+    installed(&mut fake, &data(0x400, 0));
+    let application = Image::application(&data(0x400, 0)).unwrap();
+    // an FPGA update that stopped: the flag is cleared
+    fake.open().commit_with(&application, KIND_VENDOR, 0).unwrap();
+    assert_eq!(fake.start(), Start::Wait(DeviceWait::FpgaNotWhole));
+
+    installed(&mut fake, &data(0x800, 3));
+    assert_eq!(
+        fake.start(),
+        Start::Wait(DeviceWait::FpgaNotWhole),
+        "installing an application does not claim the FPGA image is whole"
+    );
+}
+
+// Verify and commit
+
+#[test]
+fn verify_only_reads() {
+    let mut fake = Fake::new();
+    let image = installed(&mut fake, &data(0x900, 0));
+    let before = (fake.sim.erased(), fake.sim.writes());
+
+    let same = fake.open().verify(Memory::Code, APPLICATION.start, &image).unwrap();
+    assert!(same.matches());
+    let other = Image::application(&data(0x900, 1)).unwrap();
+    let different = fake.open().verify(Memory::Code, APPLICATION.start, &other).unwrap();
+    assert!(!different.matches());
+    assert_eq!(different.flash, image.crc());
+    assert_eq!((fake.sim.erased(), fake.sim.writes()), before);
+    assert!(fake.sim.log.iter().any(|op| matches!(op, Op::Read(..))));
+}
+
+#[test]
+fn a_commit_of_a_file_that_is_not_in_the_flash_is_refused() {
+    let mut fake = Fake::new();
+    let image = Image::application(&data(0x300, 0)).unwrap();
+    let error = fake.open().commit(&image, KIND_VENDOR).unwrap_err();
+    assert_eq!(error, BootError::Refused { command: wire::COMMIT, refusal: Refusal::Mismatch });
+    assert!(error.to_string().contains("does not hold the application"), "{error}");
+}
+
+#[test]
+fn a_commit_of_what_is_in_the_flash_is_accepted() {
+    let mut fake = Fake::new();
+    let image = installed(&mut fake, &data(0x300, 0));
+    // another record for the same application, now as ours
+    fake.open().commit(&image, KIND_OURS).unwrap();
+    assert_eq!(fake.open().describe().unwrap().record.unwrap().kind, KIND_OURS);
+}
+
+#[test]
+fn a_range_check_returns_the_crc_of_the_range() {
+    let mut fake = Fake::new();
+    let bytes = data(0x400, 0);
+    installed(&mut fake, &bytes);
+    let crc = fake.open().check(Memory::Code, APPLICATION.start, 0x100).unwrap();
+    assert_eq!(crc, wire::crc32(&bytes[..0x100]));
+    assert!(matches!(
+        fake.open().check(Memory::Code, APPLICATION.start, 3),
+        Err(BootError::Unbuildable(BuildError::Unaligned))
+    ));
+    // outside what the bootloader reads
+    assert!(matches!(
+        fake.open().check(Memory::Code, 0x70000, 4),
+        Err(BootError::Refused { refusal: Refusal::Flash, .. })
+    ));
+}
+
+// The FPGA image
+
+#[test]
+fn an_fpga_image_is_written_between_two_commits() {
+    let mut fake = Fake::with(|command, sim, _| {
+        // when U38 is first touched, the record already says the image is not whole
+        if command[1] == wire::ERASE && command[2] == wire::MEMORY_FPGA {
+            assert_eq!(decide(sim), Start::Wait(DeviceWait::FpgaNotWhole));
+        }
+        true
+    });
+    let application = installed(&mut fake, &data(0x500, 0));
+    let bytes = data(0x3457, 5);
+    let fpga = Image::fpga(&bytes).unwrap();
+    let erased_before = fake.sim.erased();
+    fake.open().install_fpga(&fpga, &application, KIND_VENDOR, &mut quiet).unwrap();
+    let codes = fake.codes();
+    assert_eq!(fake.sim.erased(), erased_before, "the application's sectors were not touched");
+
+    assert_eq!(fake.sim.fpga_bytes(0, bytes.len()), bytes);
+    assert_eq!(fake.sim.fpga_bytes(u32::try_from(bytes.len()).unwrap(), 1), [0xFF], "filled up");
+    assert!(fake.open().describe().unwrap().record.unwrap().fpga_whole());
+    assert_eq!(fake.start(), RUN);
+    assert_eq!(codes[codes.len() - 2..], [wire::CHECK, wire::COMMIT], "check U38, then the final commit");
+}
+
+#[test]
+fn an_fpga_update_with_the_wrong_application_file_touches_nothing_in_u38() {
+    let mut fake = Fake::new();
+    installed(&mut fake, &data(0x500, 0));
+    let other = Image::application(&data(0x500, 1)).unwrap();
+    let fpga = Image::fpga(&data(0x1000, 5)).unwrap();
+    let error = fake.open().install_fpga(&fpga, &other, KIND_VENDOR, &mut quiet).unwrap_err();
+    assert_eq!(error, BootError::ApplicationDiffers);
+    assert!(fake.sim.fpga_log.is_empty(), "U38 was not touched");
+    assert_eq!(fake.start(), RUN, "the record in force is unchanged");
+}
+
+#[test]
+fn an_fpga_read_back_that_differs_leaves_the_bootloader_waiting_and_a_repeat_succeeds() {
+    let mut fake = Fake::with(|command, sim, _| {
+        if command[1] == wire::PROGRAM && command[2] == wire::MEMORY_FPGA && command[4..8] == [0, 0, 0, 0] {
+            sim.put_fpga(8, &[0; 4]);
+        }
+        true
+    });
+    let application = installed(&mut fake, &data(0x500, 0));
+    let fpga = Image::fpga(&data(0x2000, 5)).unwrap();
+    let error = fake.open().install_fpga(&fpga, &application, KIND_VENDOR, &mut quiet).unwrap_err();
+    assert!(matches!(error, BootError::ReadBack { .. }), "{error:?}");
+    assert!(error.to_string().contains("not whole"), "{error}");
+    assert_eq!(fake.start(), Start::Wait(DeviceWait::FpgaNotWhole));
+
+    fake.tamper = None;
+    fake.open().install_fpga(&fpga, &application, KIND_VENDOR, &mut quiet).unwrap();
+    assert_eq!(fake.start(), RUN);
+}
+
+// Boot selection and restart
+
+#[test]
+fn the_boot_selection_is_stored_and_reported() {
+    let mut fake = Fake::new();
+    installed(&mut fake, &data(0x100, 0));
+    let mut bootloader = fake.open();
+    assert!(!bootloader.stays().unwrap());
+    bootloader.set_boot_selection(true).unwrap();
+    assert!(bootloader.stays().unwrap());
+    assert_eq!(fake.sim.bytes(SETTINGS.start + 4, 1), [1]);
+    assert_eq!(fake.start(), Start::Wait(DeviceWait::BootSelection));
+    fake.open().set_boot_selection(false).unwrap();
+    assert_eq!(fake.start(), RUN);
+}
+
+#[test]
+fn a_restart_is_sent_and_does_not_wait_for_a_reply() {
+    let mut fake = Fake::new();
+    fake.open().restart().unwrap();
+    assert_eq!(fake.sim.resets, 1);
+    assert_eq!(fake.codes().last(), Some(&wire::RESTART));
+}
+
+// Timeouts
+
+#[test]
+fn long_operations_get_longer_timeouts() {
+    let short = timeout(&wire::version());
+    let erase = timeout(&wire::erase(0, 0x1000).unwrap());
+    let small = timeout(&wire::check(0, 0x1000, 0x1000).unwrap());
+    let large = timeout(&wire::check(1, 0, 0xB_8000).unwrap());
+    assert!(erase > short);
+    assert!(large > small && large > Duration::from_secs(30), "{large:?}");
+    assert!(timeout(&wire::commit(1, 0, 0x6_0000, 0).unwrap()) > Duration::from_secs(5));
+}
+
+// The link over a transport
+
+fn reply(code: u8, bytes: &[(usize, u8)]) -> Vec<u8> {
+    let mut reply = vec![0; REPLY_BYTES];
+    reply[..3].copy_from_slice(&[0x0A, code, 1]);
+    for &(at, value) in bytes {
+        reply[at] = value;
+    }
+    reply
+}
+
+#[test]
+fn the_usb_link_sends_on_0x02_and_reads_on_0x82() {
+    let transport = ReplayTransport::new(vec![
+        Step::BulkOut { endpoint: 0x02, data: vec![0x0A, 0x81, 0, 0] },
+        Step::BulkIn { endpoint: 0x82, len: 1024, data: reply(0x81, &[(3, 0x61), (9, 2)]) },
+        Step::BulkOut { endpoint: 0x02, data: vec![0x0A, 0xC0, 0, 0] },
+        Step::BulkIn { endpoint: 0x82, len: 1024, data: reply(0xC0, &[(4, 1), (5, 4)]) },
+        Step::BulkOut { endpoint: 0x02, data: vec![0x0A, 0x90, 0, 0] },
+    ]);
+    let mut bootloader = Bootloader::identify(UsbLink::new(transport)).unwrap();
+    bootloader.restart().unwrap();
+    assert!(bootloader.into_link().transport.finished());
+}
+
+#[test]
+fn a_silent_usb_device_times_out_instead_of_hanging() {
+    let transport = ReplayTransport::new(vec![
+        Step::BulkOut { endpoint: 0x02, data: vec![0x0A, 0x81, 0, 0] },
+        Step::BulkInPending { endpoint: 0x82, len: 1024 },
+    ]);
+    let error = Bootloader::identify(UsbLink::new(transport)).err().unwrap();
+    assert_eq!(error, BootError::NoReply { command: wire::VERSION });
+}
+
+// Replacing the bootloader
+
+/// A bootloader image of ours: the entry, the mark, the configuration word, then code.
+fn bootloader_image(bytes: usize, salt: u8) -> Vec<u8> {
+    let mut image = data(bytes, salt);
+    image[4..8].copy_from_slice(&wire::BOOTLOADER_MARK);
+    image[wire::CONFIGURATION_WORD_AT..wire::CONFIGURATION_WORD_AT + 4]
+        .copy_from_slice(&wire::CONFIGURATION_NOT_SET.to_le_bytes());
+    image
+}
+
+#[test]
+fn the_bootloader_is_replaced_and_the_application_still_starts() {
+    let mut fake = Fake::new();
+    fake.sim.put(0, &bootloader_image(0xE00, 1));
+    installed(&mut fake, &data(0x3000, 9));
+    let new = bootloader_image(0xFE8, 2);
+    let mut steps = Vec::new();
+    fake.open().replace(&new, &mut |step| steps.push(step)).unwrap();
+    assert_eq!(fake.sim.bytes(0, new.len()), new);
+    assert!(fake.sim.bytes(0, 0x1000)[new.len()..].iter().all(|&byte| byte == 0xFF));
+    assert_eq!(steps.last(), Some(&Progress::Commit));
+    // staged, checked, replaced, read back in place; nothing else
+    let codes = fake.codes();
+    assert_eq!(codes.last(), Some(&wire::CHECK));
+    assert_eq!(codes.iter().filter(|&&code| code == wire::REPLACE).count(), 1);
+    assert_eq!(fake.start(), RUN, "the application and its record are untouched");
+}
+
+#[test]
+fn a_file_that_is_not_a_bootloader_of_ours_replaces_nothing() {
+    let mut fake = Fake::new();
+    let old = bootloader_image(0xE00, 1);
+    fake.sim.put(0, &old);
+    fake.sim.log.clear();
+    let refused = |fake: &mut Fake, file: &[u8], why: &str| {
+        let error = fake.open().replace(file, &mut quiet).unwrap_err().to_string();
+        assert!(error.contains(why), "{error}");
+        assert!(error.contains("Nothing was written") || error.contains("room for it"), "{error}");
+    };
+    let mut no_mark = bootloader_image(0x800, 2);
+    no_mark[4] = b'X';
+    refused(&mut fake, &no_mark, "does not carry the mark LGCA");
+    // a configuration word that is set could change the memory split or the boot pin
+    let mut configured = bootloader_image(0x800, 2);
+    configured[wire::CONFIGURATION_WORD_AT + 3] = 0x77;
+    refused(&mut fake, &configured, "configuration word");
+    refused(&mut fake, &bootloader_image(0x1004, 2), "room for it");
+    refused(&mut fake, &data(0x10, 2), "does not carry the mark");
+    assert!(!writes_to_flash(&fake.sim));
+    assert!(!fake.codes().contains(&wire::REPLACE));
+    assert_eq!(fake.sim.bytes(0, old.len()), old);
+}
+
+#[test]
+fn an_application_that_reaches_the_staging_sector_is_not_overwritten() {
+    let mut fake = Fake::new();
+    fake.sim.put(0, &bootloader_image(0xE00, 1));
+    installed(&mut fake, &data(0x62004, 9));
+    fake.sim.log.clear();
+    let error = fake.open().replace(&bootloader_image(0x800, 2), &mut quiet).unwrap_err().to_string();
+    assert!(error.contains("reaches the sector"), "{error}");
+    assert!(!writes_to_flash(&fake.sim));
+    assert_eq!(fake.start(), RUN);
+}
+
+#[test]
+fn a_staged_bootloader_that_reads_back_wrong_leaves_the_one_in_place() {
+    let old = bootloader_image(0xE00, 1);
+    // one byte of the staged copy flips after it was programmed
+    let mut fake = Fake::with(|command, sim, _| {
+        if command[1] == wire::PROGRAM {
+            let address = u32::from_le_bytes([command[4], command[5], command[6], command[7]]);
+            if address == wire::STAGED_BOOTLOADER_START + 0x100 {
+                sim.put(address, &[0x00]);
+            }
+        }
+        true
+    });
+    fake.sim.put(0, &old);
+    let error = fake.open().replace(&bootloader_image(0x800, 2), &mut quiet).unwrap_err();
+    assert!(matches!(error, BootError::ReadBack { .. }), "{error}");
+    assert!(error.to_string().contains("was not touched"), "{error}");
+    assert!(!fake.codes().contains(&wire::REPLACE));
+    assert_eq!(fake.sim.bytes(0, old.len()), old);
+}

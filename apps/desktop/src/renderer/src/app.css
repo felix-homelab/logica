@@ -326,3 +326,17 @@ button.wave__tag { cursor: pointer; pointer-events: auto; }
   .led--live { animation: live 1.2s ease-in-out infinite; }
   @keyframes live { 50% { opacity: 0.35; } }
 }
+
+/* the firmware update dialog */
+.firmware { display: flex; flex-direction: column; gap: var(--space-3); color: var(--text); }
+.firmware p { margin: 0; }
+.firmware__parts { width: 100%; border-collapse: collapse; font-size: var(--size-2); }
+.firmware__parts caption { padding-bottom: var(--space-1); color: var(--text-2); font-size: var(--size-1); text-align: left; }
+.firmware__parts th, .firmware__parts td { padding: var(--space-2) var(--space-3) var(--space-2) 0; border-top: 1px solid var(--line); font-weight: 400; text-align: left; vertical-align: top; }
+.firmware__parts th { font-weight: 600; }
+.firmware__parts th .note { display: block; font-weight: 400; }
+.firmware__parts tr[data-installed] td:last-child { color: var(--text-2); }
+.firmware__problem { color: var(--bad); }
+.note--wrap { white-space: normal !important; }
+.panel__empty .lg-button { margin-top: var(--space-3); }
+.form__row { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-2); }

@@ -1,13 +1,96 @@
 //! The engine-facing adapter: the DLA as a `VirtualDriver` so the existing catalogue lists
 //! it. The USB work stays in the driver and the transport; this only enumerates and opens.
+//!
+//! An analyser that waits in our own bootloader (`firmware/bootloader/`) has the same USB ID as
+//! one that runs its firmware. It is listed too, as a device that cannot capture and says why,
+//! and [`VirtualDriver::firmware`] opens it for an update.
 
-use logica_device::{Device, DeviceError, DeviceInfo, UsbDriver, VirtualDriver};
+use std::time::Duration;
 
-use super::driver::FnirsiDla;
+use logica_device::{
+    Device, DeviceError, DeviceInfo, FirmwarePlan, FirmwareProgress, FirmwareUpdate, Transport, UsbDriver,
+    VirtualDriver,
+};
+
+use super::boot::{Bootloader, Link, UsbLink};
+use super::driver::{FnirsiDla, identity};
+use super::firmware::{DlaFirmware, plan_unseen};
+use super::{boot_wire, mcu};
 use logica_device::usb::NusbTransport;
+
+const COMMAND_OUT: u8 = 0x02;
+const MCU_IN: u8 = 0x82;
+const ANSWER_WITHIN: Duration = Duration::from_secs(1);
 
 /// The FNIRSI DLA-16/32 Plus as the engine sees it.
 pub struct FnirsiDlaEngineDriver;
+
+/// Whether the analyser on `transport` is in our bootloader: its answer to the version request
+/// the driver sends anyway says so in byte 9. FNIRSI's firmware answers the same request, so a
+/// running analyser is asked nothing it is not asked already.
+fn in_our_bootloader(transport: &mut dyn Transport) -> bool {
+    let asked = transport
+        .submit_bulk_out(COMMAND_OUT, mcu::request(mcu::VERSION, 0).to_vec())
+        .and_then(|_| transport.reap(ANSWER_WITHIN));
+    if !matches!(asked, Ok(Some(_))) {
+        transport.cancel_all();
+        return false;
+    }
+    let answer = transport.submit_bulk_in(MCU_IN, mcu::REPLY_LEN).and_then(|_| transport.reap(ANSWER_WITHIN));
+    match answer {
+        Ok(Some(done)) => boot_wire::parse_version(&done.data).is_ok_and(|version| version.is_ours()),
+        _ => {
+            transport.cancel_all();
+            false
+        }
+    }
+}
+
+/// The analyser as the list shows it while it waits in our bootloader.
+fn waiting_info(transport: NusbTransport) -> Option<DeviceInfo> {
+    let (port, link_speed) = (transport.port_path(), transport.link_speed());
+    let mut bootloader = Bootloader::identify(UsbLink::new(transport)).ok()?;
+    let description = bootloader.describe().ok()?;
+    Some(DeviceInfo {
+        id: identity(None, port.as_deref()),
+        driver: "fnirsi-dla".to_string(),
+        // which of the two it is, is in a part of the flash the bootloader does not read out
+        model: "FNIRSI DLA-16/32 Plus".to_string(),
+        serial: None,
+        firmware: None,
+        port,
+        link_speed,
+        channels: 0,
+        updatable: false,
+        problem: None,
+        waiting: Some(format!(
+            "It waits in its bootloader and cannot capture: {}. Update its firmware to use it.",
+            description.waiting.reason()
+        )),
+    })
+}
+
+/// The analyser as the list shows it when it is connected but cannot be opened.
+fn unopened(error: &DeviceError) -> DeviceInfo {
+    let advice = if cfg!(windows) {
+        "Either another program has it open (another Logica window, or FNIRSI's software): close that. Or Windows has bound another driver to it (WCH's CH375 driver matches the same USB ID): give it the WinUSB driver, for example with Zadig. Windows remembers that per USB port for an analyser without a serial number, so it can be needed again on another port."
+    } else {
+        "Check that this user may open the device (a udev rule on Linux) and that no other program has it open."
+    };
+    DeviceInfo {
+        id: "usb/fnirsi-dla".to_string(),
+        driver: "fnirsi-dla".to_string(),
+        model: "FNIRSI DLA-16/32 Plus".to_string(),
+        serial: None,
+        firmware: None,
+        port: None,
+        link_speed: None,
+        channels: 0,
+        updatable: false,
+        problem: Some(format!("It is connected, but Logica cannot open it: {} {advice}", error.0)),
+        waiting: None,
+    }
+}
 
 impl FnirsiDlaEngineDriver {
     fn open_transport() -> Result<Option<NusbTransport>, DeviceError> {
@@ -30,13 +113,18 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
     }
 
     fn enumerate(&self) -> Vec<DeviceInfo> {
-        let mut devices = Vec::new();
-        if let Ok(Some(mut transport)) = Self::open_transport()
-            && let Ok(Some(info)) = FnirsiDla.probe(&mut transport)
-        {
-            devices.push(info);
-        }
-        devices
+        let mut transport = match Self::open_transport() {
+            Ok(Some(transport)) => transport,
+            Ok(None) => return Vec::new(),
+            // it is there but cannot be opened: say so instead of showing nothing
+            Err(error) => return vec![unopened(&error)],
+        };
+        let info = if in_our_bootloader(&mut transport) {
+            waiting_info(transport)
+        } else {
+            FnirsiDla.probe(&mut transport).ok().flatten()
+        };
+        info.into_iter().collect()
     }
 
     fn open(&self, id: &str) -> Result<Box<dyn Device>, DeviceError> {
@@ -49,5 +137,123 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
             ));
         }
         Ok(device)
+    }
+
+    fn firmware(&self, id: &str) -> Result<Box<dyn FirmwareUpdate>, DeviceError> {
+        let transport =
+            Self::open_transport()?.ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
+        if identity(None, transport.port_path().as_deref()) != id {
+            return Err(DeviceError::new(
+                "The connected DLA is a different device; reconnect it or refresh the device list.",
+            ));
+        }
+        let mut transport = transport;
+        if in_our_bootloader(&mut transport) {
+            return Ok(Box::new(DlaUpdate::Waiting(our_bootloader(transport)?)));
+        }
+        // it runs its application: it is sent into the bootloader when the update starts
+        drop(transport);
+        Ok(Box::new(DlaUpdate::Running))
+    }
+}
+
+type UsbFirmware = DlaFirmware<UsbLink<NusbTransport>>;
+
+/// An analyser opened for an update: in our bootloader already, or still running its
+/// application, which is sent into the bootloader when the update starts.
+enum DlaUpdate {
+    Waiting(UsbFirmware),
+    Running,
+}
+
+/// How long the analyser may take to come back in its bootloader after the restart.
+const BACK_WITHIN: Duration = Duration::from_secs(20);
+const LOOK_EVERY: Duration = Duration::from_millis(400);
+
+/// Stores the boot selection (`0x89`: stay in the bootloader or not) and restarts (`0x90`).
+/// FNIRSI's application and both bootloaders take these two commands
+/// (`devices/fnirsi-dla/docs/mcu-firmware.md`).
+fn select_and_restart(transport: NusbTransport, stay: bool) -> Result<(), DeviceError> {
+    let mut link = UsbLink::new(transport);
+    link.send(&mcu::request(boot_wire::BOOT_SELECT, u16::from(stay)))?;
+    // it answers; what it answers is not needed
+    let _ = link.receive(Duration::from_secs(3))?;
+    link.send(&mcu::request(boot_wire::RESTART, 0))
+}
+
+fn our_bootloader(transport: NusbTransport) -> Result<UsbFirmware, DeviceError> {
+    let bootloader =
+        Bootloader::identify(UsbLink::new(transport)).map_err(|error| DeviceError::new(error.to_string()))?;
+    Ok(DlaFirmware::new(bootloader))
+}
+
+/// Sends the running analyser into its bootloader and opens it there.
+fn enter(progress: &mut dyn FnMut(FirmwareProgress)) -> Result<UsbFirmware, DeviceError> {
+    progress(FirmwareProgress {
+        step: "Restarting the analyser into its bootloader".to_string(),
+        done: 0,
+        total: 1,
+    });
+    let transport = FnirsiDlaEngineDriver::open_transport()?
+        .ok_or_else(|| DeviceError::new("The analyser is no longer connected. Nothing was changed."))?;
+    select_and_restart(transport, true)?;
+    let started = std::time::Instant::now();
+    let mut last = DeviceError::new("it did not appear on USB again.");
+    while started.elapsed() < BACK_WITHIN {
+        std::thread::sleep(LOOK_EVERY);
+        let mut transport = match FnirsiDlaEngineDriver::open_transport() {
+            Ok(Some(transport)) => transport,
+            Ok(None) => continue,
+            Err(error) => {
+                last = error;
+                continue;
+            }
+        };
+        if in_our_bootloader(&mut transport) {
+            return our_bootloader(transport);
+        }
+        // It answers, but not as our bootloader. Either it has not restarted yet and is still
+        // the application, or it is in FNIRSI's or the open project's bootloader.
+        if FnirsiDla.probe(&mut transport).ok().flatten().is_some() {
+            continue;
+        }
+        let back = select_and_restart(transport, false);
+        return Err(DeviceError::new(format!(
+            "This analyser does not have Logica's bootloader, so Logica cannot update it. Nothing was written. {}",
+            if back.is_ok() {
+                "It was restarted into its firmware again."
+            } else {
+                "It could not be restarted into its firmware and waits in its own bootloader; FNIRSI's update tool brings it back."
+            }
+        )));
+    }
+    Err(DeviceError::new(format!(
+        "The analyser was restarted into its bootloader, but Logica could not open it there within 20 seconds: {} Nothing was written. It waits in its bootloader now; once it is listed as waiting for firmware, \"Update firmware…\" continues from there.",
+        last.0
+    )))
+}
+
+impl FirmwareUpdate for DlaUpdate {
+    fn plan(&mut self, file: &[u8]) -> Result<FirmwarePlan, DeviceError> {
+        match self {
+            Self::Waiting(firmware) => firmware.plan(file),
+            Self::Running => plan_unseen(file),
+        }
+    }
+
+    fn run(
+        &mut self,
+        file: &[u8],
+        progress: &mut dyn FnMut(FirmwareProgress),
+    ) -> Result<String, DeviceError> {
+        if matches!(self, Self::Running) {
+            // the file is read before the analyser is touched
+            plan_unseen(file)?;
+            *self = Self::Waiting(enter(progress)?);
+        }
+        match self {
+            Self::Waiting(firmware) => firmware.run(file, progress),
+            Self::Running => Err(DeviceError::new("The analyser is not in its bootloader.")),
+        }
     }
 }

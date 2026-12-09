@@ -5,8 +5,8 @@ board, the open project's bootloader, what a bootloader of ours could do better)
 no device touched and no committed code. One thing was then **tried on hardware** the same day, at
 the maintainer's request — whether FNIRSI's bootloader can be backed up by running our own read-out
 code through it; it cannot (see [Tested on hardware](#tested-on-hardware-2026-12-09)). No bootloader
-of ours exists yet; a skeleton written afterwards to measure its size is in
-[bootloader/](bootloader/README.md) and has not run on a device. This note says what the chip and the board allow, what the open firmware
+of ours exists yet; a skeleton written afterwards to measure its size became
+[bootloader/](bootloader/README.md), which runs on one DLA-32 Plus since 2026-12-09. This note says what the chip and the board allow, what the open firmware
 project's bootloader does and where it is weak, what a bootloader of ours could do better, and what
 has to be measured on hardware before anything is installed.
 

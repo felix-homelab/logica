@@ -38,6 +38,12 @@ pub struct Sim {
     pub dead: bool,
 }
 
+impl Default for Sim {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Sim {
     pub fn new() -> Self {
         Self {

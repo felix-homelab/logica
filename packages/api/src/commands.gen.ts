@@ -6,7 +6,7 @@ export const API_VERSION = "1.0";
 export interface CommandSpec {
   name: string;
   summary: string;
-  safety: 'read' | 'capture' | 'output';
+  safety: 'read' | 'capture' | 'output' | 'firmware';
   lease: boolean;
   longRunning: boolean;
   undo: { kind: 'query' } | { kind: 'inverse' } | { kind: 'never'; reason: string };
@@ -309,6 +309,27 @@ export const COMMANDS: readonly CommandSpec[] = [
     "undo": {
       "kind": "never",
       "reason": "Writing a file cannot be undone."
+    }
+  },
+  {
+    "name": "firmware.inspect",
+    "summary": "What a firmware file holds and what updating a device that waits for firmware with it would write; changes nothing.",
+    "safety": "firmware",
+    "lease": true,
+    "longRunning": false,
+    "undo": {
+      "kind": "query"
+    }
+  },
+  {
+    "name": "firmware.update",
+    "summary": "Write a firmware file to a device that waits for firmware, check it and start it; only the person in the app, and firmware.progress says how far it is.",
+    "safety": "firmware",
+    "lease": true,
+    "longRunning": false,
+    "undo": {
+      "kind": "never",
+      "reason": "Firmware that was written stays; install another file to change it."
     }
   },
   {

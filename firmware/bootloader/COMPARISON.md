@@ -10,14 +10,16 @@ as its sources:
 - **The open project's** (`megabyte1024/fnirsi-dla-firmware`, MIT) is known from its source and
   from a local build ([bootloader-research.md](../bootloader-research.md#what-the-open-projects-bootloader-does)).
   We have not run it.
-- **Ours** is the one in this folder. **It has never run on a device**; everything said about
-  it is what the code and its tests on the computer do ([README.md](README.md)).
+- **Ours** is the one in this folder. It runs on one DLA-32 Plus since 2026-12-09, where it has installed and started
+  FNIRSI's firmware and replaced itself ([README.md](README.md#on-a-device)); what was not tried
+  there (a cut-off update, the watchdog, writing U38) is what the code and its tests on the
+  computer do.
 
 | | FNIRSI | Open project | Ours |
 |---|---|---|---|
 | How we know | black-box test, the open project's observations | its source, built locally | built and tested on the computer |
 | Proven on hardware | yes | in use by that project; not run by us | **no** |
-| Language and size | unknown; in the same 4 KiB | C, 3,724 of 4,096 bytes | Rust, 4,044 of 4,096 bytes |
+| Language and size | unknown; in the same 4 KiB | C, 3,724 of 4,096 bytes | Rust, 4,072 of 4,096 bytes |
 | Licence | proprietary, not redistributable | MIT | Apache-2.0 |
 | Tests | unknown | none in the repository | 42 on the computer, with the power cut at every single write |
 | USB | `1a86:5537`, 512-byte replies | `1a86:5537`, 64-byte replies, no strings | `1a86:5537` for now, 64-byte replies, no strings |
@@ -86,8 +88,8 @@ tool that erased in a loop would wear the flash with any of them.
   an image). It does not check the application or read back what it writes to the code flash,
   and a power cut while it is replaced means opening the case.
 - **Ours** is the strictest as written: a checked start, checked writes, bounds inside the
-  flash routine, a reason for waiting, and tests. Against that: nothing is verified on a
-  device, 52 bytes are left, it has no serial number and no check of U38's ID, and it needs a
+  flash routine, a reason for waiting, and tests. Against that: it has run on one
+  device only and a cut-off update was never tried there, 24 bytes are left, its serial number is the same on every unit, it has no check of U38's ID, and it needs a
   host tool of its own because FNIRSI's updater does not work against it.
 
 This is a comparison of what each one does, not a recommendation to install ours. Installing

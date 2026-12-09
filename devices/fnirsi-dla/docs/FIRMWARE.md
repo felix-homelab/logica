@@ -134,8 +134,15 @@ The update is not risk-free:
 - The purpose of the `0x87` MCU packet is still unknown. It is sent at start-up and before a
   manual Buffer stop; it is **not** known to be the update command.
 
-Logica does not flash firmware, and should not until the update protocol, the image checks and a
-recovery path are known. The version the driver reads is the `0x10` reply; the FPGA version is
+Logica does not use FNIRSI's update protocol, and should not until that protocol, the image
+checks and a recovery path are known. What it does do (ADR 0016): an analyser that waits in our
+own bootloader (`firmware/bootloader/`) is updated from this package, by the person in the app.
+The driver reads the header described above (`driver/src/firmware.rs`), refuses a file whose
+header is anything else, and writes an image only when the analyser does not hold exactly it
+already. The bootloader reads every write back and starts nothing that was not committed whole.
+The file does not say which model it is for; the dialog says so when the FPGA image is written.
+
+The version the driver reads is the `0x10` reply; the FPGA version is
 not yet read by the driver.
 
 ## The open firmware project

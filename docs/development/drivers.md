@@ -90,6 +90,11 @@ changes for the merger, which is not measured at high rates.
   the person in the app after a confirmation. Agents are refused. Confirmation never goes through
   MCP elicitation, because the agent's client could answer it without a person
   ([MCP](../user/mcp.md#security)).
+- Writing a device's firmware is safety class `firmware` (ADR 0016): only the person in the app,
+  never an agent. A driver that can update a device that waits for firmware lists it with
+  `DeviceInfo::waiting` (a sentence that says why it cannot capture) and opens it for the update
+  in `VirtualDriver::firmware`; it must identify what it talks to before it writes, write only
+  what differs, and check what it wrote.
 - Hardware commands need the device lease (ADR 0008). The person can take it from an agent at any
   time.
 - Threshold changes are allowed for agents and recorded in the activity history.

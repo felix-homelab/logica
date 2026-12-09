@@ -690,6 +690,8 @@
             "output.set",
             "capture.start",
             "capture.stop",
+            "firmware.inspect",
+            "firmware.update",
             "lease.take",
             "lease.release",
             "channel.rename",

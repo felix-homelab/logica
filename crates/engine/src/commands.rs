@@ -51,6 +51,12 @@ const fn output(name: &'static str, summary: &'static str, reason: &'static str)
     CommandSpec { safety: Safety::Output, ..hardware(name, summary, false, reason) }
 }
 
+/// A command that reads or writes a device's firmware (safety class `firmware`): only the person
+/// in the app.
+const fn firmware(name: &'static str, summary: &'static str, undo: Undo) -> CommandSpec {
+    CommandSpec { name, summary, safety: Safety::Firmware, lease: true, long_running: false, undo }
+}
+
 pub const COMMANDS: &[CommandSpec] = &[
     // session
     query(
@@ -114,6 +120,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Captured data cannot be undone; close the capture instead.",
     ),
     hardware("capture.stop", "Stop a running capture.", false, "Hardware actions cannot be undone."),
+    firmware(
+        "firmware.inspect",
+        "What a firmware file holds and what updating a device that waits for firmware with it would write; changes nothing.",
+        Undo::Query,
+    ),
+    firmware(
+        "firmware.update",
+        "Write a firmware file to a device that waits for firmware, check it and start it; only the person in the app, and firmware.progress says how far it is.",
+        Undo::Never { reason: "Firmware that was written stays; install another file to change it." },
+    ),
     edit("lease.take", "Take a device's lease (the person can always take it from an agent)."),
     edit("lease.release", "Release a device's lease."),
     // channels

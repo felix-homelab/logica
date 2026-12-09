@@ -154,6 +154,10 @@ fn identify(transport: &mut dyn Transport) -> Result<Option<DeviceInfo>, DeviceE
         port,
         link_speed: transport.link_speed(),
         channels: model.channels(),
+        // through our own bootloader, if the analyser has it (`adapter.rs`)
+        updatable: true,
+        problem: None,
+        waiting: None,
     }))
 }
 
@@ -162,7 +166,7 @@ fn identify(transport: &mut dyn Transport) -> Result<Option<DeviceInfo>, DeviceE
 /// A real serial number survives replugging and names the device. The firmware's
 /// `0123456789` is on every unit, so it cannot tell two analysers apart; the physical port does,
 /// and is used instead. Without either the id stays generic.
-fn identity(serial: Option<&str>, port: Option<&str>) -> String {
+pub(crate) fn identity(serial: Option<&str>, port: Option<&str>) -> String {
     match (serial, port) {
         (Some(serial), _) if !serial.is_empty() && serial != PLACEHOLDER_SERIAL => {
             format!("usb/{serial}")

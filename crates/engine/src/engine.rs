@@ -223,6 +223,13 @@ impl Engine {
         }
     }
 
+    /// Adds a driver to the ones the configuration chose (a host with a device of its own, and
+    /// tests).
+    pub fn add_driver(&mut self, driver: Box<dyn VirtualDriver>) {
+        self.drivers.push(driver);
+        self.catalogue.clear();
+    }
+
     /// Events from now on; a dropped receiver unsubscribes.
     pub fn subscribe(&mut self) -> mpsc::Receiver<Event> {
         let (tx, rx) = mpsc::channel();
@@ -339,9 +346,7 @@ impl Engine {
             "history.redo" => return self.redo(actor, &inv.input),
             _ => {}
         }
-        if self.agents_paused
-            && matches!(actor, Actor::Agent(_))
-            && matches!(s.safety, crate::contract::Safety::Capture | crate::contract::Safety::Output)
+        if self.agents_paused && matches!(actor, Actor::Agent(_)) && s.safety != crate::contract::Safety::Read
         {
             return Err(err(
                 ErrorCode::NotAllowed,

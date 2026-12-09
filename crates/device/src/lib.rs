@@ -35,6 +35,19 @@ pub struct DeviceInfo {
     /// The link speed the device enumerated at (SuperSpeed, HighSpeed, ...).
     pub link_speed: Option<String>,
     pub channels: u32,
+    /// Whether the driver can write this device's firmware while it works
+    /// ([`VirtualDriver::firmware`]); a device that waits for firmware says so in `waiting`.
+    #[serde(default)]
+    pub updatable: bool,
+    /// Why Logica cannot use the device at all, when it cannot: it is there, but it could not be
+    /// opened (on Windows, another driver is bound to it). A sentence for the person that says
+    /// what to do; absent for a device that can be used.
+    #[serde(default)]
+    pub problem: Option<String>,
+    /// Why the device cannot capture as it is, when it cannot: it waits in its bootloader for
+    /// firmware. A sentence for the person; absent for a device that is ready.
+    #[serde(default)]
+    pub waiting: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -85,6 +98,23 @@ pub struct Capabilities {
     /// Hardware trigger levels the device can wait for in sequence; 0 when it has no trigger.
     #[serde(default)]
     pub trigger_levels: u32,
+}
+
+impl Capabilities {
+    /// What a device offers that cannot capture as it is ([`DeviceInfo::waiting`]): nothing.
+    pub fn none() -> Self {
+        Capabilities {
+            channels: Vec::new(),
+            channel_names: Vec::new(),
+            rates_hz: Vec::new(),
+            limits: Vec::new(),
+            max_samples: None,
+            modes: Vec::new(),
+            threshold: None,
+            outputs: 0,
+            trigger_levels: 0,
+        }
+    }
 }
 
 /// The level condition a trigger waits for.
@@ -413,6 +443,54 @@ pub trait VirtualDriver: Send + Sync {
     }
     fn enumerate(&self) -> Vec<DeviceInfo>;
     fn open(&self, id: &str) -> Result<Box<dyn Device>, DeviceError>;
+    /// Opens a device to write its firmware, where the driver can do that. The device is one
+    /// `enumerate` listed; it need not be able to capture.
+    fn firmware(&self, _id: &str) -> Result<Box<dyn FirmwareUpdate>, DeviceError> {
+        Err(DeviceError::new("Logica cannot update the firmware of this device."))
+    }
+}
+
+/// One image in a firmware file, compared with what the device holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FirmwarePart {
+    /// What it is: "MCU application", "FPGA image".
+    pub name: String,
+    /// What the file calls it, when it names it.
+    pub label: Option<String>,
+    pub bytes: u64,
+    /// Whether the device holds exactly this already; such a part is not written again.
+    pub installed: bool,
+}
+
+/// What a firmware file holds and what an update with it would do to a device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FirmwarePlan {
+    /// How the device is now, as a sentence.
+    pub state: String,
+    pub parts: Vec<FirmwarePart>,
+    /// What the person should know before they start, each a sentence.
+    pub notes: Vec<String>,
+}
+
+/// How far an update is. `done` and `total` count the bytes of all parts that are written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirmwareProgress {
+    /// What is being done, as a sentence: "Writing the FPGA image".
+    pub step: String,
+    pub done: u64,
+    pub total: u64,
+}
+
+/// A device opened to write its firmware ([`VirtualDriver::firmware`]).
+pub trait FirmwareUpdate: Send {
+    /// Reads `file` and compares it with the device. Changes nothing.
+    fn plan(&mut self, file: &[u8]) -> Result<FirmwarePlan, DeviceError>;
+    /// Writes what the device does not hold yet, checks it, and starts the new firmware.
+    /// Returns what was done, as a sentence without its subject ("wrote the FPGA image ...").
+    fn run(&mut self, file: &[u8], progress: &mut dyn FnMut(FirmwareProgress))
+    -> Result<String, DeviceError>;
 }
 
 /// USB devices a driver may handle.

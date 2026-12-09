@@ -132,3 +132,12 @@
 .lg-dialog__title { margin: 0; font: 600 var(--size-3) var(--font-ui); }
 .lg-dialog__body { color: var(--text-2); font-size: var(--size-2); line-height: 1.5; }
 .lg-dialog__foot { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
+
+/* how far a task is */
+.lg-progress { display: grid; grid-template-columns: 1fr auto; gap: var(--space-1) var(--space-3); color: var(--text); font-size: var(--size-2); }
+.lg-progress__value { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.lg-progress__track { grid-column: 1 / -1; height: 6px; overflow: hidden; border-radius: 3px; background: var(--bg-0); }
+.lg-progress__fill { height: 100%; border-radius: 3px; background: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .lg-progress__fill { transition: width 120ms linear; }
+}

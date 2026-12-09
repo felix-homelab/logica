@@ -16,7 +16,7 @@ crates/mcp         the MCP server    crates/cli   the logica binary    crates/no
 devices/fnirsi-dla protocol/ (wire format, shared with future firmware), driver/, docs/, fixtures/
 devices/virtual    protocol/, driver/, analyser/ (the logica-vla program), docs/
 devices/synthetic  the in-process test device
-firmware/          bootloader/ (for the DLA's CH569; built on the computer, never run on a device); the rest reserved
+firmware/          bootloader/ (for the DLA's CH569; experimental, installed only by the maintainer); the rest reserved
 gateware/          reserved: FPGA design for the FNIRSI DLA
 apps/desktop       the Electron app: main process, preload, engine host, renderer
 packages/api       generated TypeScript contract    packages/ui   tokens and components
@@ -43,7 +43,8 @@ packages/api       generated TypeScript contract    packages/ui   tokens and com
   ready-made visual theme.
 - Copy is plain, sentence case, and explains; detections and problems always say why.
 - Hardware outputs (PWM and similar) are safety class `output`: off by default, confirmed by the
-  person in the app (never through MCP elicitation).
+  person in the app (never through MCP elicitation). Writing firmware is safety class `firmware`:
+  only the person in the app, only to a device that waits in our own bootloader (ADR 0016).
 - Licence is Apache-2.0 (ADR 0009). Never copy, translate or port code from GPL projects
   (libsigrok, sigrok decoders, PulseView, DSView) or vendor software (DLA_Logic, Logic 2). Do not
   open or fetch their source files. Drivers and format importers follow the "facts only" rule in
@@ -102,7 +103,7 @@ Available: `cargo build`, `cargo test`, `cargo bench` (numbers for
 `cargo build -p logica-core -p logica-protocols --target wasm32-unknown-unknown`;
 `cargo build -p logica-dla-bootloader --profile firmware --target riscv32imac-unknown-none-elf`
 then `node scripts/firmware-image.mjs <elf> --limit 4096` (the bootloader image and its size,
-`firmware/bootloader/README.md`; it is never flashed);
+`firmware/bootloader/README.md`; only the maintainer installs it, never an assistant);
 `cargo run -p logica-cli -- <subcommand>` (the `logica` binary: `inspect`, `convert`, `open`,
 `mcp`; `logica mcp --headless` is MCP over stdio on a windowless engine);
 `cargo run -p logica-vla` (a virtual analyser for live capture without hardware,

@@ -21,6 +21,7 @@ same pull request as the change it allows.
 | [0013](0013-ui-headless-primitives-own-tokens.md) | The UI is built on headless primitives with our own design tokens |
 | [0014](0014-saleae-bitstream-from-installed-logic.md) | The Saleae bitstream and firmware are read from the installed Logic 2 at runtime |
 | [0015](0015-stacked-decoders.md) | Stacked decoders read the decoder below, not the wires |
+| [0016](0016-firmware-update-in-the-app.md) | Logica updates the firmware of an analyser that waits in our bootloader; only the person, in the app |
 
 Records 0001 to 0011 were written in the first code base and keep their numbers, because code
 comments cite them; their references were brought up to date for this repository's layout. Other

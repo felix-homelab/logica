@@ -1,11 +1,15 @@
 [package]
 name = "logica-dla-bootloader"
-description = "The bootloader for the CH569 of the FNIRSI DLA-16/32 Plus. Never run on a device and not for installing"
+description = "The bootloader for the CH569 of the FNIRSI DLA-16/32 Plus. Experimental"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[features]
+# the simulated flashes (src/sim.rs) for the host's tests; never on for the chip
+sim = []
 
 [lib]
 name = "logica_dla_bootloader"

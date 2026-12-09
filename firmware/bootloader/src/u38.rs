@@ -3,7 +3,8 @@
 //!
 //! The pins, the SPI0 registers and their values, and the poll limits are what the open
 //! firmware project's MIT source uses on this board (`PROVENANCE.md`); the flash commands are
-//! the usual ones of a serial flash. The code is written new and **has not run on a device**.
+//! the usual ones of a serial flash. The code is written new. Reading has run on a DLA-32 Plus (the
+//! CRC-32 of the FPGA image it read matched the file); erasing and programming have not.
 
 use logica_dla_bootloader::FlashError;
 

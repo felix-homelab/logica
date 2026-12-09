@@ -104,7 +104,16 @@ impl LogicaEngine {
         if let Some(mb) = cache_mb.filter(|mb| *mb >= 16) {
             cfg.cache_budget = usize::try_from(mb).unwrap_or(usize::MAX).saturating_mul(1 << 20);
         }
-        let engine = Engine::new(cfg);
+        let mut engine = Engine::new(cfg);
+        // the window's tests of the firmware update run against a pretend device; the value is
+        // how many milliseconds each hundredth of its update takes
+        let pretend =
+            std::env::var("LOGICA_TEST_FIRMWARE_DEVICE").ok().and_then(|v| v.trim().parse::<u64>().ok());
+        if let Some(ms) = pretend {
+            engine.add_driver(Box::new(logica_engine::waiting_device::WaitingDriver::new(
+                std::time::Duration::from_millis(ms.min(1000)),
+            )));
+        }
         // the window confirms every output with the person; the engine refuses agents' output
         // commands and MCP does not offer them (ADR 0008)
         let shared = Shared::new(engine, true);

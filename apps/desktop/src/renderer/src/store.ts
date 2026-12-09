@@ -76,6 +76,8 @@ interface State {
   inspected: { capture: string; what: Inspected } | null;
   /** The Start screen is in front, with the open captures still in their tabs. */
   home: boolean;
+  /** The analyser whose firmware update dialog is open (FirmwareUpdate.tsx), as it was when opened. */
+  firmware: { id: string; model: string; waiting: string } | null;
   /** The capture whose waveform has the measuring tool on (measuretool.ts). */
   measuring: string | null;
   /** The digital channel the tool last measured a stretch on, for the Measurements panel. */
@@ -110,6 +112,7 @@ export const useStore = create<State>(() => ({
   inspected: null,
   found: null,
   home: false,
+  firmware: null,
   measuring: null,
   measured: null,
 }));
@@ -492,6 +495,11 @@ export function jumpTo(capture: CaptureInfo, from: number, to: number): void {
   setView(capture.id, { ...cur, ...r, selection: to > from ? [from, to] : null });
 }
 
+/** Opens the firmware update dialog for an analyser that waits for firmware. */
+export function openFirmware(info: { id: string; model: string; waiting?: string | null }): void {
+  set({ firmware: { id: info.id, model: info.model, waiting: info.waiting ?? '' } });
+}
+
 /** Engine events as they arrive, for a part of the window that follows one closely (a live view). */
 export function onEngineEvent(listener: (e: EngineEvent) => void): () => void {
   listeners.add(listener);
@@ -503,8 +511,10 @@ export function onEngineEvent(listener: (e: EngineEvent) => void): () => void {
 /** How often the window looks for devices while devices are on screen. */
 export const DEVICE_WATCH_MS = 2000;
 
-type Listed = { info: { id: string }; connected: boolean; capturing: boolean; holder?: string | null };
-const listed = (devices: Listed[]): string => JSON.stringify(devices.map((d) => [d.info.id, d.connected, d.capturing, d.holder ?? null]));
+type Listed = { info: { id: string; waiting?: string | null; problem?: string | null; firmware?: string | null }; connected: boolean; capturing: boolean; holder?: string | null };
+// an analyser that got its firmware keeps its id: what changes is that it no longer waits
+const listed = (devices: Listed[]): string =>
+  JSON.stringify(devices.map((d) => [d.info.id, d.connected, d.capturing, d.holder ?? null, d.info.waiting ?? null, d.info.problem ?? null, d.info.firmware ?? null]));
 
 /**
  * While `on`, looks for devices every two seconds (a virtual analyser or a plugged-in device can

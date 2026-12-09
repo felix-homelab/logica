@@ -5,12 +5,19 @@
 //! the engine. The wire format is in the `logica-fnirsi-dla-protocol` crate, re-exported here as
 //! [`wire`] and [`mcu`]. Protocol facts are in `devices/fnirsi-dla/docs/PROTOCOL.md`, provenance in
 //! `PROVENANCE.md` and the first USB findings in `usb-spike.md` next to it.
+//!
+//! [`boot`] is the host side of our own bootloader's update protocol, and [`firmware`] the update
+//! of an analyser that waits in that bootloader from FNIRSI's firmware file (ADR 0016). The
+//! standalone flasher (`examples/dla_boot.rs`) uses `boot` directly.
 
 pub mod adapter;
+pub mod boot;
 pub mod driver;
+pub mod firmware;
 pub mod setup;
 pub mod trigger;
 
+pub use logica_fnirsi_dla_protocol::boot as boot_wire;
 pub use logica_fnirsi_dla_protocol::{mcu, wire};
 
 pub use adapter::FnirsiDlaEngineDriver;

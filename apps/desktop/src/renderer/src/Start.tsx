@@ -1,8 +1,8 @@
 // The start screen: open a capture, the recent ones, the analysers that were found, and how an
 // agent connects.
-import { Icon, Mark } from '@logica/ui';
+import { Button, Icon, Mark } from '@logica/ui';
 import { count, rate } from './format.ts';
-import { openDialog, openFiles, openSide, useDeviceWatch, useStore } from './store.ts';
+import { openDialog, openFiles, openFirmware, openSide, useDeviceWatch, useStore } from './store.ts';
 
 const fileName = (path: string): string => path.split(/[\\/]/).pop() ?? path;
 const folder = (path: string): string => path.slice(0, Math.max(0, path.length - fileName(path).length - 1));
@@ -13,7 +13,8 @@ export function Start() {
   const mcp = useStore((s) => s.mcp);
   const recent = settings?.recent ?? [];
   const devices = session?.devices ?? [];
-  const first = devices[0];
+  // an analyser that waits for firmware cannot capture
+  const first = devices.find((d) => !d.info.waiting && !d.info.problem);
   // an analyser plugged in while the start screen is open appears by itself
   useDeviceWatch(true);
   return (
@@ -72,14 +73,24 @@ export function Start() {
                     In progress
                   </span>
                 )}
-                <span className="note">
-                  {count(d.info.channels, 'channel')} · up to {rate(Math.max(0, ...d.capabilities.ratesHz))}
+                {d.info.problem || d.info.waiting ? (
+                  <span className="note note--wrap">{d.info.problem ?? d.info.waiting}</span>
+                ) : (
+                  <span className="note">
+                    {count(d.info.channels, 'channel')} · up to {rate(Math.max(0, ...d.capabilities.ratesHz))}
+                  </span>
+                )}
+              </span>
+              {d.info.problem ? (
+                <span className="state">Cannot be opened</span>
+              ) : d.info.waiting ? (
+                <Button onPress={() => openFirmware(d.info)}>Update firmware…</Button>
+              ) : (
+                <span className="state">
+                  <i className="led" data-on={d.connected || undefined} />
+                  {d.capturing ? 'Capturing' : d.connected ? 'Ready' : 'Found'}
                 </span>
-              </span>
-              <span className="state">
-                <i className="led" data-on={d.connected || undefined} />
-                {d.capturing ? 'Capturing' : d.connected ? 'Ready' : 'Found'}
-              </span>
+              )}
             </li>
           ))}
         </ul>

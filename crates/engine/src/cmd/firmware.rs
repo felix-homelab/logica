@@ -1,0 +1,119 @@
+//! Updating the firmware of a device that waits for it (ADR 0016).
+//!
+//! Only the person in the app may: the engine refuses agents and the command line, whatever the
+//! client. The driver decides what a file is and what has to be written
+//! (`logica_device::FirmwareUpdate`); the engine checks who asks, holds the lease, reads the file
+//! and passes the progress on as `firmware.progress` events.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use logica_device::FirmwareUpdate;
+
+use crate::contract::{Actor, CommandError, ErrorCode, Event};
+use crate::engine::{Ctx, Done, Engine, err};
+
+use super::devices::{entry, need_free, use_lease, who};
+use super::out;
+
+/// No firmware file is near this size; a larger one is something else and is not read.
+const MAX_FILE_BYTES: u64 = 64 << 20;
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FirmwareIn {
+    /// A device id from device.list.
+    pub device: String,
+    /// The firmware file: a path on the machine running the engine.
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FirmwareUpdateOut {
+    /// What was done, as a sentence.
+    pub summary: String,
+}
+
+/// A device opened for an update, with the file and the device's model for messages.
+struct Opened {
+    target: Box<dyn FirmwareUpdate>,
+    file: Vec<u8>,
+    model: String,
+}
+
+fn open(e: &mut Engine, ctx: &Ctx, i: &FirmwareIn) -> Result<Opened, CommandError> {
+    if ctx.actor != Actor::User {
+        return Err(err(
+            ErrorCode::NotAllowed,
+            format!(
+                "Only the person in the app can update an analyser's firmware; {} cannot.",
+                who(&ctx.actor)
+            ),
+        ));
+    }
+    let found = entry(e, &i.device)?;
+    if let Some(why) = found.info.problem {
+        return Err(err(ErrorCode::InvalidInput, format!("{} cannot be updated. {why}", found.info.model)));
+    }
+    let model = found.info.model;
+    use_lease(e, &i.device, &ctx.actor)?;
+    need_free(e, &i.device)?;
+    if e.devices.contains_key(&i.device) {
+        return Err(err(
+            ErrorCode::InvalidInput,
+            format!(
+                "{model} is connected for capturing; disconnect it first with device.disconnect, so that nothing else uses it while its firmware is written."
+            ),
+        ));
+    }
+    let unreadable =
+        |x: std::io::Error| err(ErrorCode::Failed, format!("{} could not be read: {x}.", i.path));
+    let size = std::fs::metadata(&i.path).map_err(unreadable)?.len();
+    if size > MAX_FILE_BYTES {
+        return Err(err(
+            ErrorCode::InvalidInput,
+            format!("{} is {size} bytes, far more than any firmware file; choose the firmware file.", i.path),
+        ));
+    }
+    let file = std::fs::read(&i.path).map_err(unreadable)?;
+    let driver = e.catalogue.iter().find(|c| c.1.id == i.device).map_or(0, |c| c.0);
+    let target = e.drivers[driver].firmware(&i.device).map_err(|x| err(ErrorCode::Failed, x.0))?;
+    Ok(Opened { target, file, model })
+}
+
+pub(crate) fn inspect(e: &mut Engine, ctx: &Ctx, i: FirmwareIn) -> Result<Done, CommandError> {
+    let Opened { mut target, file, .. } = open(e, ctx, &i)?;
+    let plan = target.plan(&file).map_err(|x| err(ErrorCode::Failed, x.0))?;
+    Ok(Done::query(out(&plan)))
+}
+
+pub(crate) fn update(e: &mut Engine, ctx: &Ctx, i: FirmwareIn) -> Result<Done, CommandError> {
+    let Opened { mut target, file, model } = open(e, ctx, &i)?;
+    // one event per step and per hundredth of the way, not one per page written
+    let mut last = (String::new(), u64::MAX);
+    let result = target.run(&file, &mut |p| {
+        let hundredth = p.done.saturating_mul(100).checked_div(p.total).unwrap_or(100);
+        if last.1 != hundredth || last.0 != p.step {
+            last = (p.step.clone(), hundredth);
+            e.emit(Event::FirmwareProgress {
+                device: i.device.clone(),
+                step: p.step,
+                done: p.done,
+                total: p.total,
+            });
+        }
+    });
+    drop(target);
+    let summary = result.map_err(|x| err(ErrorCode::Failed, x.0))?;
+    // the device restarts with its new firmware: it is listed again, as what it is then, by the
+    // next device.list, and nobody holds what is gone
+    e.catalogue.retain(|c| c.1.id != i.device);
+    if e.leases.remove(&i.device).is_some() {
+        e.emit(Event::LeaseChanged { device: i.device.clone(), holder: None });
+    }
+    Ok(Done::never(
+        out(&FirmwareUpdateOut { summary: summary.clone() }),
+        format!("updated the firmware of {model}: {summary}"),
+    ))
+}

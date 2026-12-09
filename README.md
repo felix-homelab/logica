@@ -142,7 +142,8 @@ Details: [MCP](docs/user/mcp.md).
 | **Open** | `.lacap`, FNIRSI `.demo`, sigrok `.sr`, VCD |
 | **Save and export** | `.lacap`; virtual analog values as CSV |
 
-Logica does not flash the analyser. What is known about the FNIRSI hardware (a Pango PGL22G FPGA
+Logica does not change a working analyser's firmware. An analyser that waits in Logica's own
+bootloader gets its firmware back from FNIRSI's firmware file, in the app (ADR 0016). What is known about the FNIRSI hardware (a Pango PGL22G FPGA
 with 512 MB of DDR3), the official update package and the ways to dump the device is written
 down: [firmware](devices/fnirsi-dla/docs/FIRMWARE.md) ·
 [dumping](devices/fnirsi-dla/docs/DUMPING.md) · [USB protocol](devices/fnirsi-dla/docs/PROTOCOL.md).
@@ -225,7 +226,7 @@ crates/      the engine: core, protocols, formats, device, engine, mcp, cli, nod
 devices/     one folder per device: fnirsi-dla, virtual, synthetic
 apps/        the desktop app (Electron, React, TypeScript)
 packages/    the generated TypeScript API and the UI components
-firmware/    a bootloader for the DLA, not for installing yet; the rest reserved
+firmware/    a bootloader for the DLA, experimental; the rest reserved
 gateware/    reserved: FPGA design for the DLA
 fixtures/    capture files for the tests
 docs/        user guide, architecture, file formats, development, decisions

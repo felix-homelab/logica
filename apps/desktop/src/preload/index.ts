@@ -126,6 +126,7 @@ contextBridge.exposeInMainWorld('logica', {
 
   /** Native dialogs (docs/development/ui.md): paths the person picks go to the engine as command inputs. */
   chooseFiles: (): Promise<string[]> => ipcRenderer.invoke('logica:choose-files') as Promise<string[]>,
+  chooseFirmware: (): Promise<string | null> => ipcRenderer.invoke('logica:choose-firmware') as Promise<string | null>,
   chooseSave: (suggested: string, kind: 'lacap' | 'csv' = 'lacap'): Promise<string | null> =>
     ipcRenderer.invoke('logica:choose-save', suggested, kind) as Promise<string | null>,
   /** The path of a file dropped onto the window. */

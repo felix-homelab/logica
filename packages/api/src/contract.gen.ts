@@ -155,6 +155,12 @@ holder?: (Actor | null)
 device: string
 event: "device.disconnected"
 } | {
+device: string
+done: number
+event: "firmware.progress"
+step: string
+total: number
+} | {
 actor: Actor
 command: string
 entry?: (number | null)
@@ -197,6 +203,8 @@ inputs: {
 "device.list": Nothing
 "file.open": FileOpenIn
 "file.save": FileSaveIn
+"firmware.inspect": FirmwareIn
+"firmware.update": FirmwareIn
 "history.list": HistoryListIn
 "history.redo": HistoryPick
 "history.undo": HistoryPick
@@ -250,6 +258,8 @@ outputs: {
 "device.list": DeviceListOut
 "file.open": CaptureOut
 "file.save": FileSaveOut
+"firmware.inspect": FirmwarePlan
+"firmware.update": FirmwareUpdateOut
 "history.list": HistoryListOut
 "history.redo": HistoryOut
 "history.undo": HistoryOut
@@ -695,6 +705,16 @@ capture: string
  * Where to save; a path ending in .lacap. Without it, the .lacap the capture came from.
  */
 path?: (string | null)
+}
+export interface FirmwareIn {
+/**
+ * A device id from device.list.
+ */
+device: string
+/**
+ * The firmware file: a path on the machine running the engine.
+ */
+path: string
 }
 export interface HistoryListIn {
 /**
@@ -1883,7 +1903,23 @@ model: string
  * The physical port path (bus and hub ports), so two devices with the same serial differ.
  */
 port?: (string | null)
+/**
+ * Why Logica cannot use the device at all, when it cannot: it is there, but it could not be
+ * opened (on Windows, another driver is bound to it). A sentence for the person that says
+ * what to do; absent for a device that can be used.
+ */
+problem?: (string | null)
 serial?: (string | null)
+/**
+ * Whether the driver can write this device's firmware while it works
+ * ([`VirtualDriver::firmware`]); a device that waits for firmware says so in `waiting`.
+ */
+updatable?: boolean
+/**
+ * Why the device cannot capture as it is, when it cannot: it waits in its bootloader for
+ * firmware. A sentence for the person; absent for a device that is ready.
+ */
+waiting?: (string | null)
 }
 export interface DeviceListOut {
 devices: DeviceEntry[]
@@ -1894,6 +1930,44 @@ capture: CaptureSummary
 export interface FileSaveOut {
 bytes: number
 path: string
+}
+/**
+ * What a firmware file holds and what an update with it would do to a device.
+ */
+export interface FirmwarePlan {
+/**
+ * What the person should know before they start, each a sentence.
+ */
+notes: string[]
+parts: FirmwarePart[]
+/**
+ * How the device is now, as a sentence.
+ */
+state: string
+}
+/**
+ * One image in a firmware file, compared with what the device holds.
+ */
+export interface FirmwarePart {
+bytes: number
+/**
+ * Whether the device holds exactly this already; such a part is not written again.
+ */
+installed: boolean
+/**
+ * What the file calls it, when it names it.
+ */
+label?: (string | null)
+/**
+ * What it is: "MCU application", "FPGA image".
+ */
+name: string
+}
+export interface FirmwareUpdateOut {
+/**
+ * What was done, as a sentence.
+ */
+summary: string
 }
 export interface HistoryListOut {
 /**

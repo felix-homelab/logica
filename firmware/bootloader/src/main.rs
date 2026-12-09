@@ -3,8 +3,8 @@
 //! on the computer; here are only the registers. Built for anything but the chip, this program
 //! is empty, so the workspace builds and tests as usual.
 //!
-//! **It has never run on a device and is not for installing**
-//! (`firmware/bootloader/README.md`).
+//! **Experimental.** It runs on one DLA-32 Plus since 2026-12-09; what has and has not been
+//! used there is in `firmware/bootloader/README.md`, "On a device".
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 // Registers, packet buffers at fixed addresses and the jump into the application.
 #![allow(unsafe_code)]

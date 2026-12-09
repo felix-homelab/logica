@@ -15,7 +15,7 @@ pub const REPLY_ENDPOINT: u8 = 0x82;
 /// The device descriptor. It says USB 2.01, which is what makes a host ask for [`BOS`]. `1a86:5537` is what the vendor's firmware and the open project's
 /// bootloader report; whether a bootloader of ours gets an ID of its own is an open decision.
 pub const DEVICE: [u8; 18] =
-    [18, 1, 0x01, 0x02, 0xFF, 0x00, 0x00, 64, 0x86, 0x1A, 0x37, 0x55, 0x00, 0x01, 0, 0, 0, 1];
+    [18, 1, 0x01, 0x02, 0xFF, 0x00, 0x00, 64, 0x86, 0x1A, 0x37, 0x55, 0x00, 0x01, 0, 0, 1, 1];
 
 /// The device qualifier: the same device at the other speed, which is not offered.
 pub const QUALIFIER: [u8; 10] = [10, 6, 0x00, 0x02, 0xFF, 0x00, 0x00, 64, 1, 0];
@@ -56,8 +56,14 @@ pub const CONFIGURATION: [u8; 32] = [
     0, // bulk in, 512 bytes
 ];
 
-/// String descriptor 0: the only language is US English. There are no strings yet.
+/// String descriptor 0: the only language is US English.
 pub const LANGUAGES: [u8; 4] = [4, 3, 0x09, 0x04];
+
+/// String descriptor 1, the serial number: "1337" on every unit. With a serial number Windows
+/// knows the analyser again on any USB port and keeps the driver it was given; without one every
+/// port is a new device (`README.md`, "On a device"). The same on every unit, so two analysers
+/// in the bootloader at once cannot be told apart by it.
+pub const SERIAL: [u8; 10] = [10, 3, b'1', 0, b'3', 0, b'3', 0, b'7', 0];
 
 /// The request number Windows uses to fetch [`MS_OS_20`]; [`BOS`] tells it.
 pub const MS_VENDOR_CODE: u8 = 0x01;
@@ -146,6 +152,7 @@ pub fn control(setup: &[u8; 8], configuration: u8) -> Control {
                 (1, _) => &DEVICE,
                 (2, _) => &CONFIGURATION,
                 (3, 0) => &LANGUAGES,
+                (3, 1) => &SERIAL,
                 (6, _) => &QUALIFIER,
                 (0x0F, _) => &BOS,
                 _ => return Control::Stall,
@@ -224,6 +231,13 @@ mod tests {
         assert_eq!(control(&get_descriptor(2, 0, 255), 0), Control::Data(&CONFIGURATION));
         assert_eq!(control(&get_descriptor(6, 0, 10), 0), Control::Data(&QUALIFIER));
         assert_eq!(control(&get_descriptor(3, 0, 255), 0), Control::Data(&LANGUAGES));
+        // the serial number the device descriptor points to: "1337" in UTF-16
+        assert_eq!(DEVICE[16], 1);
+        assert_eq!(usize::from(SERIAL[0]), SERIAL.len());
+        assert_eq!(control(&get_descriptor(3, 1, 255), 0), Control::Data(&SERIAL));
+        assert_eq!(control(&get_descriptor(3, 1, 2), 0), Control::Data(&SERIAL[..2]));
+        let text: Vec<u16> = SERIAL[2..].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        assert_eq!(String::from_utf16(&text).unwrap(), "1337");
     }
 
     #[test]
@@ -245,7 +259,7 @@ mod tests {
 
     #[test]
     fn what_is_not_there_is_stalled() {
-        assert_eq!(control(&get_descriptor(3, 1, 255), 0), Control::Stall, "there are no strings");
+        assert_eq!(control(&get_descriptor(3, 2, 255), 0), Control::Stall, "there is one string only");
         assert_eq!(control(&get_descriptor(7, 0, 255), 0), Control::Stall, "no other-speed configuration");
         assert_eq!(control(&[0xC0, 0x05, 0, 0, 0, 0, 16, 0], 0), Control::Stall, "a vendor request");
         assert_eq!(control(&[0x00, 3, 0, 0, 0, 0, 0, 0], 0), Control::Stall, "SET_FEATURE");

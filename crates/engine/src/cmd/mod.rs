@@ -8,6 +8,7 @@ mod devices;
 mod edit;
 mod export;
 mod files;
+mod firmware;
 mod session;
 mod waveform;
 
@@ -26,6 +27,7 @@ pub use devices::*;
 pub use edit::*;
 pub use export::*;
 pub use files::*;
+pub use firmware::*;
 pub use session::*;
 pub use waveform::*;
 
@@ -106,6 +108,8 @@ commands! {
     "output.set": OutputSetIn => Nothing = devices::set_output;
     "capture.start": CaptureStartIn => CaptureStartOut = devices::start;
     "capture.stop": DeviceRef => Nothing = devices::stop;
+    "firmware.inspect": FirmwareIn => logica_device::FirmwarePlan = firmware::inspect;
+    "firmware.update": FirmwareIn => FirmwareUpdateOut = firmware::update;
     "lease.take": DeviceRef => LeaseOut = devices::take;
     "lease.release": DeviceRef => LeaseOut = devices::release;
     "channel.rename": ChannelRenameIn => Nothing = edit::channel_rename;
