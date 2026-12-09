@@ -17,6 +17,7 @@ members = [
     "devices/virtual/driver",
     "devices/virtual/analyser",
     "devices/synthetic",
+    "firmware/bootloader",
 ]
 
 [workspace.package]
@@ -63,3 +64,12 @@ opt-level = 3
 
 [profile.bench]
 debug = 1
+
+# The bootloader for the CH569 has 4 KiB (firmware/bootloader/README.md): built for size, as one
+# unit, and with no unwinding.
+[profile.firmware]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

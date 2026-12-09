@@ -1,0 +1,19 @@
+[package]
+name = "logica-dla-bootloader"
+description = "A size trial: the skeleton of a USB 2 bootloader for the CH569 of the FNIRSI DLA-16/32 Plus. Not released and not for installing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "logica_dla_bootloader"
+
+[[bin]]
+name = "logica-dla-bootloader"
+test = false
+bench = false
+
+[lints]
+workspace = true

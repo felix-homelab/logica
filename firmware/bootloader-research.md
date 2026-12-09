@@ -5,7 +5,8 @@ board, the open project's bootloader, what a bootloader of ours could do better)
 no device touched and no committed code. One thing was then **tried on hardware** the same day, at
 the maintainer's request — whether FNIRSI's bootloader can be backed up by running our own read-out
 code through it; it cannot (see [Tested on hardware](#tested-on-hardware-2026-12-09)). No bootloader
-of ours exists yet. This note says what the chip and the board allow, what the open firmware
+of ours exists yet; a skeleton written afterwards to measure its size is in
+[bootloader/](bootloader/README.md) and has not run on a device. This note says what the chip and the board allow, what the open firmware
 project's bootloader does and where it is weak, what a bootloader of ours could do better, and what
 has to be measured on hardware before anything is installed.
 
@@ -28,7 +29,9 @@ The device facts are in [hardware.md](../devices/fnirsi-dla/docs/hardware.md),
   does not run it (see [Tested on hardware](#tested-on-hardware-2026-12-09) below). The routes
   left are all case-open.
 - Rust has no ready support for the CH569. Writing the few registers and the USB 2 device
-  driver ourselves is a small job, but fitting 4 KiB in Rust is unproven.
+  driver ourselves is a small job. A skeleton in Rust with start-up, USB 2, the code flash and
+  the application update is 3,000 bytes of the 4,096 ([bootloader/](bootloader/README.md));
+  the FPGA image and the improvements below still have to fit into the rest.
 
 ## What the chip gives us
 
@@ -179,10 +182,11 @@ description file has no stated licence), no hardware abstraction and no USB driv
 has not been shown to start a CH569, whose start-up is a table of jumps with the configuration
 word at `0x14`. A bootloader needs about thirty registers, which can be written from the
 datasheet, and a USB 2 device driver of the size of the open project's 200 lines. The target is
-`riscv32imac-unknown-none-elf`. Whether that fits 4 KiB in Rust has to be tried first; the
-alternatives are a two-stage design (a 4 KiB first stage that checks and starts a larger loader
-kept higher in the code flash, which may run slowly or from RAM) or C on the Apache-2.0
-HydraUSB3 register header. WCH's own example code has no open licence (its headers restrict
+`riscv32imac-unknown-none-elf`. The trial of 2026-12-09 ([bootloader/](bootloader/README.md))
+fits the base into 3,000 bytes, with no dependency and no register crate; whether the FPGA image
+and the rest fit into the remaining 1,096 is not known. The alternatives are a two-stage design
+(a 4 KiB first stage that checks and starts a larger loader kept higher in the code flash, which
+may run slowly or from RAM) or C on the Apache-2.0 HydraUSB3 register header. WCH's own example code has no open licence (its headers restrict
 use to WCH's chips, and its flash routines are a binary) and is not a basis.
 
 **The host side of the factory bootloader.** The recovery path and a power-cut-safe bootloader
@@ -217,7 +221,9 @@ an analyser unusable without a documented way back.
 5. Does switching debug on erase the code flash, and where are PA10 and PA11 on the board?
 6. What does the factory bootloader's erase request cover (the `0x1FFF` question above)?
 7. Can code beyond the zero-wait window run while the internal flash is being written?
-8. Does a Rust build fit 4 KiB? (Needs no device.)
+8. Does a Rust build fit 4 KiB? Tried on 2026-12-09 without a device: the base does, in 3,000
+   bytes ([bootloader/](bootloader/README.md)). Still open: whether it fits with the FPGA image
+   as well, and whether that code works on the chip.
 
 ## Tested on hardware (2026-12-09)
 
@@ -261,7 +267,7 @@ destroys FNIRSI's, which is the opposite of a backup.
 
 ## Open decisions
 
-1. Rust with a size trial first, or C.
+1. Rust or C. The size trial of 2026-12-09 speaks for Rust so far: the base is 3,000 bytes.
 2. Whether to back up FNIRSI's bootloader before anything is installed, and by which route. The
    case-closed read-out route was tried on 2026-12-09 and does not work (above); any backup now
    means opening the case, and may cost FNIRSI's bootloader in the process.

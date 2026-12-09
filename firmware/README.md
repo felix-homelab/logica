@@ -1,6 +1,6 @@
 # Firmware
 
-**Reserved. Nothing is here yet.**
+**Nothing here is for installing. There is one size trial, and no firmware.**
 
 This folder is the planned home of Logica's own bootloader and MCU firmware for the FNIRSI
 DLA-16/32 Plus; the FPGA design goes in [`gateware/`](../gateware/README.md). Both live in the same
@@ -10,10 +10,14 @@ by the firmware and the host driver alike.
 
 ## Status
 
-- No code, no bootloader design, no toolchain chosen, no layout decided.
+- [`bootloader/`](bootloader/README.md) is the skeleton of a bootloader in Rust, written on
+  2026-12-09 to see whether one fits the 4 KiB the board leaves for it. It does: 3,000 bytes
+  with start-up, the USB 2 device, the code flash and the application update, without the FPGA
+  image. It is tested on the computer against a simulated flash and **has never run on a
+  device**.
+- No bootloader design is decided, and there is no MCU firmware.
 - What a bootloader of ours could do, what the chip and the board allow and what has to be
-  measured first is in [bootloader-research.md](bootloader-research.md) (2026-12-09; nothing
-  was run on a device).
+  measured first is in [bootloader-research.md](bootloader-research.md) (2026-12-09).
 - The MCU is a WCH CH569 (the vendor application is 32-bit RISC-V code; public reports name the
   part), and the vendor package, its bootloader boundary and the update risks are in
   [devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md). Whether other

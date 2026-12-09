@@ -5,6 +5,8 @@
 - [Rust](https://rustup.rs) through rustup. The version is pinned in `rust-toolchain.toml`;
   `rustup toolchain install` in the repository installs it.
 - For the WebAssembly check: `rustup target add wasm32-unknown-unknown`.
+- For the bootloader size trial (`firmware/bootloader/README.md`):
+  `rustup target add riscv32imac-unknown-none-elf`. Both targets are in `rust-toolchain.toml`.
 - Nothing else for the engine: the USB library (nusb) is pure Rust and needs no C library.
 - [Node.js](https://nodejs.org) 24 or newer for the window: `npm install`, then `npm start`
   builds the engine's Node-API module (`crates/node`) and opens the app; the first run downloads
