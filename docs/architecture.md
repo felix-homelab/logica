@@ -102,7 +102,8 @@ devices/
   saleae-logic-pro16/  protocol/ (logica-saleae-logic-pro16-protocol: the USB descriptors and the
                published hardware figures), driver/ (logica-saleae-logic-pro16: identifies the
                device and refuses capture until the protocol is known), docs/, fixtures/
-firmware/      reserved: bootloader and MCU firmware for the FNIRSI DLA
+firmware/      bootloader/ (logica-dla-bootloader: a size trial for the CH569, never run on a
+               device); the rest reserved for the FNIRSI DLA's bootloader and MCU firmware
 gateware/      reserved: FPGA design for the FNIRSI DLA
 apps/desktop, packages/api, packages/ui
                the window (Electron main, preload, renderer; generated TypeScript types of the

@@ -512,6 +512,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "logica-dla-bootloader"
+version = "0.1.0"
+
+[[package]]
 name = "logica-engine"
 version = "0.1.0"
 dependencies = [

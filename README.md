@@ -225,7 +225,7 @@ crates/      the engine: core, protocols, formats, device, engine, mcp, cli, nod
 devices/     one folder per device: fnirsi-dla, virtual, synthetic
 apps/        the desktop app (Electron, React, TypeScript)
 packages/    the generated TypeScript API and the UI components
-firmware/    reserved: bootloader and MCU firmware for the DLA
+firmware/    a size trial of a bootloader for the DLA; the rest reserved
 gateware/    reserved: FPGA design for the DLA
 fixtures/    capture files for the tests
 docs/        user guide, architecture, file formats, development, decisions
