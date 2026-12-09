@@ -52,6 +52,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- Window: the waveform has the width of its place from its first frame. It was drawn 800 pixels
+  wide for a moment after a capture opened, and a click in that moment landed on another time
+  than the one under the pointer. (#29)
 - Window: the keyboard map (F1) shows all its keys at once, in three columns; it had to be
   scrolled, sideways too. A dialog, the command palette and an open list no longer get a
   rectangular focus outline inside their rounded corners. (#15)
