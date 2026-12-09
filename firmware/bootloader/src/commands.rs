@@ -10,12 +10,14 @@
 //! | `0x89` boot selection | byte 2: 1 stays, 0 starts the application | |
 //! | `0x90` restart | | no reply |
 //! | `0xC0` describe | | byte 4: protocol version; 5: why the application was not started ([`Wait`]); 6: 1 when a record is in force; 7: its kind; 8: its flags; 12: its length; 16: its CRC-32 |
-//! | `0xC1` erase | byte 2: memory; 4: address | |
-//! | `0xC2` program | byte 2: memory; 4: address; 8: length (16 bit); 12: data | |
+//! | `0xC1` erase | byte 2: memory; 4: address; 8: not used | |
+//! | `0xC2` program | byte 2: memory; 4: address; 8: length; 12: data | |
 //! | `0xC3` check | byte 2: memory; 4: address; 8: length | byte 4: the CRC-32 of the range |
 //! | `0xC4` commit | byte 2: kind; 3: flags; 4: length; 8: CRC-32 | |
+//! | `0xC5` replace the bootloader | byte 4: length of the new one; 8: its CRC-32 | |
 //!
-//! Memory 0 is the code flash. Erase and program reach only the application's range; a program
+//! Memory 0 is the code flash, where erase and program reach only the application's range.
+//! Memory 1 is U38, the flash with the FPGA image, all of which can be written. A program
 //! is whole words inside one 256-byte page and is read back. Check and commit take whole words
 //! too, so an image is padded to a multiple of 4 bytes. Commit sums the application itself and
 //! writes the record only if the sum is the one the host gave.
@@ -25,11 +27,14 @@
 
 use crate::boot::{Wait, boot_selection, matches};
 use crate::flash::{crc32, erase_checked, write_checked};
+use core::ops::Range;
+
 use crate::layout::{
-    APPLICATION, BOOT_SELECTION_BYTE, PAGE_BYTES, SETTINGS, SETTINGS_BYTES, STAY_IN_BOOTLOADER,
+    APPLICATION, BOOT_SELECTION_BYTE, BOOTLOADER, FPGA_FLASH, PAGE_BYTES, SETTINGS, SETTINGS_BYTES,
+    STAGED_BOOTLOADER, STAY_IN_BOOTLOADER,
 };
 use crate::record::{Record, append, scan};
-use crate::{FlashError, Hardware};
+use crate::{FlashError, Hardware, Memory};
 
 /// Every reply is this long.
 pub const REPLY_BYTES: usize = 64;
@@ -39,6 +44,8 @@ pub const PROTOCOL_VERSION: u8 = 1;
 pub const BOOTLOADER_KIND: u8 = 2;
 /// The memory number of the code flash.
 pub const MEMORY_CODE: u8 = 0;
+/// The memory number of U38, the flash with the FPGA image.
+pub const MEMORY_FPGA: u8 = 1;
 
 pub const MARK: u8 = 0x0A;
 pub const VERSION: u8 = 0x81;
@@ -49,6 +56,9 @@ pub const ERASE: u8 = 0xC1;
 pub const PROGRAM: u8 = 0xC2;
 pub const CHECK: u8 = 0xC3;
 pub const COMMIT: u8 = 0xC4;
+pub const REPLACE: u8 = 0xC5;
+/// What every bootloader of ours has at byte 4.
+pub const BOOTLOADER_MARK: [u8; 4] = *b"LGCA";
 
 /// Why a command was refused; byte 3 of the reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,9 +81,23 @@ impl From<FlashError> for Refusal {
 
 type Reply = [u8; REPLY_BYTES];
 
-fn number(command: &[u8], at: usize) -> Result<u32, Refusal> {
-    let bytes = command.get(at..).and_then(|rest| rest.first_chunk::<4>());
-    bytes.map(|bytes| u32::from_le_bytes(*bytes)).ok_or(Refusal::Malformed)
+/// The arguments every flash command has: bytes 2 and 3, and two numbers at bytes 4 and 8.
+struct Arguments {
+    first: u8,
+    second: u8,
+    address: u32,
+    length: u32,
+}
+
+fn arguments(command: &[u8]) -> Result<Arguments, Refusal> {
+    let &[_, _, first, second, a0, a1, a2, a3, l0, l1, l2, l3] =
+        command.first_chunk::<12>().ok_or(Refusal::Malformed)?;
+    Ok(Arguments {
+        first,
+        second,
+        address: u32::from_le_bytes([a0, a1, a2, a3]),
+        length: u32::from_le_bytes([l0, l1, l2, l3]),
+    })
 }
 
 fn put(reply: &mut Reply, at: usize, value: u32) {
@@ -82,8 +106,13 @@ fn put(reply: &mut Reply, at: usize, value: u32) {
     }
 }
 
-fn code_flash(command: &[u8]) -> Result<(), Refusal> {
-    if command.get(2) == Some(&MEMORY_CODE) { Ok(()) } else { Err(Refusal::Malformed) }
+/// The memory with this number, and the part of it that erase and program may reach.
+fn memory(number: u8) -> Result<(Memory, Range<u32>), Refusal> {
+    match number {
+        MEMORY_CODE => Ok((Memory::Code, APPLICATION)),
+        MEMORY_FPGA => Ok((Memory::Fpga, FPGA_FLASH)),
+        _ => Err(Refusal::Malformed),
+    }
 }
 
 /// Stores the boot selection in the settings block and keeps the rest of the block. Like the
@@ -91,13 +120,13 @@ fn code_flash(command: &[u8]) -> Result<(), Refusal> {
 /// left alone.
 pub fn store_boot_selection<H: Hardware>(hardware: &mut H, selection: u8) -> Result<(), FlashError> {
     let mut block = [0u8; SETTINGS_BYTES];
-    hardware.flash_read(SETTINGS.start, &mut block)?;
+    hardware.read(Memory::Code, SETTINGS.start, &mut block)?;
     if block[BOOT_SELECTION_BYTE] == selection {
         return Ok(());
     }
     block[BOOT_SELECTION_BYTE] = selection;
-    erase_checked(hardware, &SETTINGS, SETTINGS.start)?;
-    write_checked(hardware, &SETTINGS, SETTINGS.start, &block)
+    erase_checked(hardware, Memory::Code, &SETTINGS, SETTINGS.start)?;
+    write_checked(hardware, Memory::Code, &SETTINGS, SETTINGS.start, &block)
 }
 
 /// The command handler. All it remembers is why the bootloader is running.
@@ -112,6 +141,7 @@ impl Commands {
     }
 
     /// Handles one command. Returns whether `reply` is to be sent.
+    #[inline(never)]
     pub fn handle<H: Hardware>(&mut self, hardware: &mut H, command: &[u8], reply: &mut Reply) -> bool {
         let Some(&[MARK, code]) = command.first_chunk::<2>() else {
             return false;
@@ -133,10 +163,7 @@ impl Commands {
                 return false;
             }
             DESCRIBE => self.describe(hardware, reply),
-            ERASE => Self::erase(hardware, command),
-            PROGRAM => Self::program(hardware, command),
-            CHECK => Self::check(hardware, command, reply),
-            COMMIT => Self::commit(hardware, command),
+            ERASE | PROGRAM | CHECK | COMMIT | REPLACE => Self::flash(hardware, code, command, reply),
             _ => return false,
         };
         reply[0] = MARK;
@@ -161,39 +188,76 @@ impl Commands {
         Ok(())
     }
 
-    fn erase<H: Hardware>(hardware: &mut H, command: &[u8]) -> Result<(), Refusal> {
-        code_flash(command)?;
-        Ok(erase_checked(hardware, &APPLICATION, number(command, 4)?)?)
-    }
-
-    fn program<H: Hardware>(hardware: &mut H, command: &[u8]) -> Result<(), Refusal> {
-        code_flash(command)?;
-        let address = number(command, 4)?;
-        let length = number(command, 8)? & 0xFFFF;
-        let data = usize::try_from(length).ok().and_then(|length| command.get(12..)?.get(..length));
-        let data = data.ok_or(Refusal::Malformed)?;
-        // Whole words, and no further than the end of the page the address is in.
-        if length == 0 || length % 4 != 0 || address % 4 != 0 || (address % PAGE_BYTES) + length > PAGE_BYTES
-        {
-            return Err(Refusal::Malformed);
+    #[inline(never)]
+    fn flash<H: Hardware>(
+        hardware: &mut H,
+        code: u8,
+        command: &[u8],
+        reply: &mut Reply,
+    ) -> Result<(), Refusal> {
+        let Arguments { first, second, address, length } = arguments(command)?;
+        if code == COMMIT {
+            let record = Record { length: address, crc: length, kind: first, flags: second };
+            if !matches(hardware, &record) {
+                return Err(Refusal::Mismatch);
+            }
+            return Ok(append(hardware, &record)?);
         }
-        Ok(write_checked(hardware, &APPLICATION, address, data)?)
-    }
-
-    fn check<H: Hardware>(hardware: &mut H, command: &[u8], reply: &mut Reply) -> Result<(), Refusal> {
-        code_flash(command)?;
-        let crc = crc32(hardware, number(command, 4)?, number(command, 8)?)?;
-        put(reply, 4, crc);
+        if code == REPLACE {
+            return Self::replace(hardware, address, length);
+        }
+        let (memory, part) = memory(first)?;
+        match code {
+            ERASE => erase_checked(hardware, memory, &part, address)?,
+            PROGRAM => {
+                let data = usize::try_from(length).ok().and_then(|length| command.get(12..)?.get(..length));
+                let data = data.ok_or(Refusal::Malformed)?;
+                // Whole words, and no further than the end of the page the address is in.
+                if length == 0 || (address | length) % 4 != 0 || (address % PAGE_BYTES) + length > PAGE_BYTES
+                {
+                    return Err(Refusal::Malformed);
+                }
+                write_checked(hardware, memory, &part, address, data)?;
+            }
+            _ => put(reply, 4, crc32(hardware, memory, address, length)?),
+        }
         Ok(())
     }
+}
 
-    fn commit<H: Hardware>(hardware: &mut H, command: &[u8]) -> Result<(), Refusal> {
-        let &[_, _, kind, flags] = command.first_chunk::<4>().ok_or(Refusal::Malformed)?;
-        let record = Record { length: number(command, 4)?, crc: number(command, 8)?, kind, flags };
-        if !matches(hardware, &record) {
+impl Commands {
+    /// `0xC5`: puts the new bootloader that the host programmed into [`STAGED_BOOTLOADER`] in
+    /// the place of this one. `length` and `crc` say what the host means to be there.
+    ///
+    /// The new bootloader is checked before anything is erased: its CRC-32, and the mark every
+    /// bootloader of ours carries. Then the bootloader's sector is erased and programmed from
+    /// its end, the first page last. Until that page is being written the start of the code
+    /// flash is empty: a power cut never leaves half a bootloader that looks like a whole one,
+    /// but it does leave a device without a bootloader of ours (`DESIGN.md`).
+    #[inline(never)]
+    fn replace<H: Hardware>(hardware: &mut H, length: u32, crc: u32) -> Result<(), Refusal> {
+        let mut page = [0; PAGE_BYTES as usize];
+        let (start, _) = page.as_chunks_mut::<8>();
+        let start = start.first_mut().ok_or(Refusal::Malformed)?;
+        hardware.read(Memory::Code, STAGED_BOOTLOADER.start, start)?;
+        let marked = matches!(start, [_, _, _, _, b'L', b'G', b'C', b'A']);
+        if !(8..=BOOTLOADER.end).contains(&length)
+            || !marked
+            || crc32(hardware, Memory::Code, STAGED_BOOTLOADER.start, length)? != crc
+        {
             return Err(Refusal::Mismatch);
         }
-        Ok(append(hardware, &record)?)
+        erase_checked(hardware, Memory::Code, &BOOTLOADER, BOOTLOADER.start)?;
+        let mut end = length;
+        while end > 0 {
+            let from = (end - 1) & !(PAGE_BYTES - 1);
+            let piece = usize::try_from(end - from).ok().and_then(|bytes| page.get_mut(..bytes));
+            let piece = piece.ok_or(Refusal::Malformed)?;
+            hardware.read(Memory::Code, STAGED_BOOTLOADER.start + from, piece)?;
+            write_checked(hardware, Memory::Code, &BOOTLOADER, from, piece)?;
+            end = from;
+        }
+        Ok(())
     }
 }
 
@@ -202,6 +266,7 @@ mod tests {
     use super::*;
     use crate::boot::{Start, decide};
     use crate::flash::crc32_of;
+    use crate::layout::FPGA_FLASH as FPGA;
     use crate::layout::{BOOTLOADER, FACTORY, FLASH_END, RECORDS, SECTOR_BYTES, inside};
     use crate::record::{FPGA_WHOLE, KIND_OURS, KIND_VENDOR};
     use crate::sim::{Op, Sim};
@@ -209,11 +274,13 @@ mod tests {
     /// The host's side of the commands, as the driver will have it.
     struct Host {
         commands: Commands,
+        /// The memory erase, program and check go to.
+        memory: u8,
     }
 
     impl Host {
         fn new() -> Self {
-            Self { commands: Commands::new(Wait::NoRecord) }
+            Self { commands: Commands::new(Wait::NoRecord), memory: MEMORY_CODE }
         }
 
         fn send(&mut self, sim: &mut Sim, command: &[u8]) -> Option<Reply> {
@@ -229,13 +296,14 @@ mod tests {
         }
 
         fn erase(&mut self, sim: &mut Sim, address: u32) -> Result<Reply, u8> {
-            let mut command = vec![MARK, ERASE, MEMORY_CODE, 0];
+            let mut command = vec![MARK, ERASE, self.memory, 0];
             command.extend_from_slice(&address.to_le_bytes());
+            command.extend_from_slice(&[0; 4]);
             self.ask(sim, &command)
         }
 
         fn program(&mut self, sim: &mut Sim, address: u32, data: &[u8]) -> Result<Reply, u8> {
-            let mut command = vec![MARK, PROGRAM, MEMORY_CODE, 0];
+            let mut command = vec![MARK, PROGRAM, self.memory, 0];
             command.extend_from_slice(&address.to_le_bytes());
             command.extend_from_slice(&u32::try_from(data.len()).unwrap().to_le_bytes());
             command.extend_from_slice(data);
@@ -243,7 +311,7 @@ mod tests {
         }
 
         fn check(&mut self, sim: &mut Sim, address: u32, length: u32) -> Result<u32, u8> {
-            let mut command = vec![MARK, CHECK, MEMORY_CODE, 0];
+            let mut command = vec![MARK, CHECK, self.memory, 0];
             command.extend_from_slice(&address.to_le_bytes());
             command.extend_from_slice(&length.to_le_bytes());
             self.ask(sim, &command).map(|reply| u32::from_le_bytes(reply[4..8].try_into().unwrap()))
@@ -461,7 +529,11 @@ mod tests {
         short.extend_from_slice(&[8, 0, 0, 0, 1, 2, 3, 4]);
         assert_eq!(host.ask(&mut sim, &short), malformed);
         assert_eq!(host.ask(&mut sim, &[MARK, PROGRAM, MEMORY_CODE, 0, 0, 0x10]), malformed, "no address");
-        assert_eq!(host.ask(&mut sim, &[MARK, ERASE, 7, 0, 0, 0x10, 0, 0]), malformed, "no such memory");
+        assert_eq!(
+            host.ask(&mut sim, &[MARK, ERASE, 7, 0, 0, 0x10, 0, 0, 0, 0, 0, 0]),
+            malformed,
+            "no such memory"
+        );
         assert_eq!(sim.writes(), [(start, 256), (start + 0x1FC, 4)]);
     }
 
@@ -496,7 +568,7 @@ mod tests {
     #[test]
     fn describe_says_why_the_bootloader_waits_and_what_is_committed() {
         let mut sim = fresh();
-        let mut host = Host { commands: Commands::new(Wait::BootSelection) };
+        let mut host = Host { commands: Commands::new(Wait::BootSelection), memory: MEMORY_CODE };
         let reply = host.ask(&mut sim, &[MARK, DESCRIBE]).unwrap();
         assert_eq!(reply[4..9], [PROTOCOL_VERSION, Wait::BootSelection as u8, 0, 0, 0]);
         assert!(reply[9..].iter().all(|&byte| byte == 0));
@@ -562,5 +634,213 @@ mod tests {
         assert!(sim.log.is_empty());
         assert_eq!(host.send(&mut sim, &[MARK, RESET]), None);
         assert_eq!(sim.resets, 1);
+    }
+
+    impl Host {
+        /// An update of the FPGA image, the way the design describes it: say that the image is
+        /// not whole, write it, check it, say that it is whole.
+        fn install_fpga(&mut self, sim: &mut Sim, bitstream: &[u8], application: &[u8]) -> Result<(), u8> {
+            let application = padded(application);
+            let length = u32::try_from(application.len()).unwrap();
+            self.commit(sim, KIND_VENDOR, 0, length, sum(&application))?;
+            self.memory = MEMORY_FPGA;
+            let mut address = FPGA.start;
+            for sector in bitstream.chunks(usize::try_from(SECTOR_BYTES).unwrap()) {
+                self.erase(sim, address)?;
+                for page in sector.chunks(256) {
+                    self.program(sim, address, page)?;
+                    address += 256;
+                }
+            }
+            let checked = self.check(sim, FPGA.start, u32::try_from(bitstream.len()).unwrap())?;
+            assert_eq!(checked, sum(bitstream));
+            self.memory = MEMORY_CODE;
+            self.commit(sim, KIND_VENDOR, FPGA_WHOLE, length, sum(&application)).map(|_| ())
+        }
+    }
+
+    #[test]
+    fn whenever_the_power_goes_the_old_or_the_new_fpga_image_is_used_or_none() {
+        let application = image(0x800, 0);
+        let old = image(0x2400, 0x11);
+        let new = image(0x2800, 0x77);
+        let mut installed = fresh();
+        installed.put_fpga(FPGA.start, &old);
+        Host::new().install(&mut installed, &application, KIND_VENDOR).unwrap();
+        assert_eq!(decide(&mut installed), RUN);
+
+        for cut in 0.. {
+            let mut sim = installed.clone();
+            sim.power = Some(cut);
+            let result = Host::new().install_fpga(&mut sim, &new, &application);
+            let cut_happened = sim.dead;
+            sim.restore_power();
+
+            let holds = |sim: &Sim, image: &[u8]| sim.fpga_bytes(FPGA.start, image.len()) == image;
+            match decide(&mut sim) {
+                Start::Application { .. } => {
+                    assert!(holds(&sim, &old) || holds(&sim, &new), "cut after {cut} writes");
+                }
+                Start::Wait(reason) => assert_eq!(reason, Wait::FpgaNotWhole, "cut after {cut} writes"),
+            }
+            if !cut_happened {
+                assert_eq!(result, Ok(()));
+                assert!(holds(&sim, &new));
+                assert_eq!(decide(&mut sim), RUN);
+                return;
+            }
+            assert!(result.is_err(), "cut after {cut} writes");
+            assert_eq!(
+                Host::new().install_fpga(&mut sim, &new, &application),
+                Ok(()),
+                "repeat after cut {cut}"
+            );
+            assert!(holds(&sim, &new));
+            assert_eq!(decide(&mut sim), RUN);
+        }
+    }
+
+    #[test]
+    fn all_of_the_fpga_flash_can_be_written_and_none_of_the_code_flash_through_it() {
+        let mut sim = fresh();
+        let mut host = Host::new();
+        host.memory = MEMORY_FPGA;
+        assert!(host.erase(&mut sim, 0).is_ok());
+        assert!(host.program(&mut sim, 0, &[0x12; 256]).is_ok());
+        assert!(host.erase(&mut sim, FPGA.end - 1).is_ok());
+        assert!(host.program(&mut sim, FPGA.end - 4, &[0x34; 4]).is_ok());
+        assert_eq!(host.check(&mut sim, FPGA.end - 4, 4), Ok(sum(&[0x34; 4])));
+        assert_eq!(sim.fpga_bytes(0, 256), [0x12; 256]);
+
+        let flash = Err(Refusal::Flash as u8);
+        assert_eq!(host.erase(&mut sim, FPGA.end), flash);
+        assert_eq!(host.program(&mut sim, FPGA.end, &[0; 4]), flash);
+        assert_eq!(host.check(&mut sim, FPGA.end - 4, 8), Err(Refusal::Flash as u8));
+        assert!(sim.log.is_empty(), "the code flash was not touched");
+
+        host.memory = 2;
+        assert_eq!(host.erase(&mut sim, 0), Err(Refusal::Malformed as u8), "no such memory");
+        assert_eq!(host.check(&mut sim, 0, 4), Err(Refusal::Malformed as u8));
+    }
+
+    /// A new bootloader as the build writes it: the jump, the mark, and some code.
+    fn bootloader(bytes: usize, salt: u8) -> Vec<u8> {
+        let mut image = image(bytes, salt);
+        image[..4].copy_from_slice(&[0x6F, 0x00, 0x80, 0x01]);
+        image[4..8].copy_from_slice(&BOOTLOADER_MARK);
+        image
+    }
+
+    impl Host {
+        fn replace_now(&mut self, sim: &mut Sim, length: u32, crc: u32) -> Result<Reply, u8> {
+            let mut command = vec![MARK, REPLACE, 0, 0];
+            command.extend_from_slice(&length.to_le_bytes());
+            command.extend_from_slice(&crc.to_le_bytes());
+            self.ask(sim, &command)
+        }
+
+        /// Programs the new bootloader to where it waits, with the ordinary commands.
+        fn stage(&mut self, sim: &mut Sim, new: &[u8]) -> Result<(), u8> {
+            self.erase(sim, STAGED_BOOTLOADER.start)?;
+            let mut address = STAGED_BOOTLOADER.start;
+            for page in new.chunks(256) {
+                self.program(sim, address, page)?;
+                address += 256;
+            }
+            Ok(())
+        }
+
+        fn replace(&mut self, sim: &mut Sim, new: &[u8]) -> Result<(), u8> {
+            self.stage(sim, new)?;
+            self.replace_now(sim, u32::try_from(new.len()).unwrap(), sum(new)).map(|_| ())
+        }
+    }
+
+    #[test]
+    fn the_bootloader_replaces_itself_first_page_last() {
+        let old = bootloader(0xE00, 0);
+        let new = bootloader(0xD04, 0x33);
+        let application = image(0x3000, 9);
+        let mut sim = fresh();
+        sim.put(0, &old);
+        let mut host = Host::new();
+        host.install(&mut sim, &application, KIND_VENDOR).unwrap();
+        sim.log.clear();
+
+        assert_eq!(host.replace(&mut sim, &new), Ok(()));
+        assert_eq!(sim.bytes(0, new.len()), new);
+        assert!(sim.bytes(0, 0x1000)[new.len()..].iter().all(|&byte| byte == 0xFF));
+        assert_eq!(sim.erased(), [STAGED_BOOTLOADER.start, 0]);
+        let replacing: Vec<_> = sim.writes().into_iter().filter(|write| write.0 < 0x1000).collect();
+        assert_eq!(replacing.first(), Some(&(0xD00, 4)), "the last page first");
+        assert_eq!(replacing.last(), Some(&(0, 256)), "the first page last");
+        assert_eq!(replacing.len(), 14);
+        // The application is as it was and still starts.
+        assert_eq!(decide(&mut sim), RUN);
+    }
+
+    #[test]
+    fn a_power_cut_before_the_first_page_leaves_the_start_of_the_flash_empty() {
+        let old = bootloader(0xE00, 0);
+        let new = bootloader(0xD04, 0x33);
+        let mut installed = fresh();
+        installed.put(0, &old);
+
+        for cut in 0.. {
+            let mut sim = installed.clone();
+            sim.power = Some(cut);
+            let result = Host::new().replace(&mut sim, &new);
+            let cut_happened = sim.dead;
+            sim.restore_power();
+            let sector = sim.bytes(0, 0x1000);
+            let old_whole = sector[..old.len()] == old[..];
+            let new_whole = sector[..new.len()] == new[..];
+            let empty_start = sector[..16] == [0xFF; 16];
+            if !cut_happened {
+                assert_eq!(result, Ok(()));
+                assert!(new_whole);
+                return;
+            }
+            assert!(result.is_err());
+            // While the new bootloader is being staged the old one is untouched. After that
+            // the start of the flash is empty, except in the one moment that is not covered:
+            // the power goes while the first page itself is being programmed.
+            let in_first_page = sim.writes().last() == Some(&(0, 256));
+            assert!(old_whole || new_whole || empty_start || in_first_page, "cut after {cut} writes");
+        }
+    }
+
+    #[test]
+    fn a_bootloader_that_is_not_one_replaces_nothing() {
+        let old = bootloader(0xE00, 0);
+        let new = bootloader(0x800, 0x33);
+        let mut sim = fresh();
+        sim.put(0, &old);
+        let mut host = Host::new();
+        let length = u32::try_from(new.len()).unwrap();
+        let mismatch = Err(Refusal::Mismatch as u8);
+
+        assert_eq!(host.replace_now(&mut sim, length, sum(&new)), mismatch, "nothing is staged");
+        host.stage(&mut sim, &new).unwrap();
+        assert_eq!(host.replace_now(&mut sim, length, sum(&new) ^ 1), mismatch, "the CRC is wrong");
+        assert_eq!(host.replace_now(&mut sim, length - 4, sum(&new)), mismatch, "the length is wrong");
+        assert_eq!(host.replace_now(&mut sim, 0x1004, 0), mismatch, "longer than the sector");
+        assert_eq!(host.replace_now(&mut sim, 0, 0), mismatch, "nothing, which has the CRC 0");
+        assert_eq!(sum(&[]), 0);
+        assert_eq!(
+            host.replace_now(&mut sim, length - 2, sum(&new[..0x7FE])),
+            Err(Refusal::Flash as u8),
+            "not whole words"
+        );
+
+        // The right CRC, but not a bootloader of ours.
+        let mut other = new.clone();
+        other[4..8].copy_from_slice(b"BTSC");
+        host.stage(&mut sim, &other).unwrap();
+        assert_eq!(host.replace_now(&mut sim, length, sum(&other)), mismatch, "no mark");
+
+        assert!(sim.erased().iter().all(|&sector| sector == STAGED_BOOTLOADER.start));
+        assert!(sim.writes().iter().all(|&(address, _)| address >= STAGED_BOOTLOADER.start));
+        assert_eq!(sim.bytes(0, old.len()), old);
     }
 }

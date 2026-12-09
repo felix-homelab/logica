@@ -34,16 +34,26 @@ pub enum ResetCause {
     ResetPin,
 }
 
-/// What the bootloader needs from the chip. Addresses are code flash addresses as the running
-/// code sees them, from 0. The flash is read and written in whole 32-bit words: addresses and
-/// lengths are multiples of 4.
+/// The two flash memories on the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Memory {
+    /// The CH569's code flash. Addresses are those the running code sees, from 0.
+    Code,
+    /// U38, the SPI flash that holds the FPGA image.
+    Fpga,
+}
+
+/// What the bootloader needs from the chip. Both memories are erased in 4 KiB sectors and
+/// programmed inside 256-byte pages; the code flash is read and written in whole 32-bit words,
+/// so every address and length here is a multiple of 4.
 pub trait Hardware {
     /// Reads `bytes.len()` bytes from `address`.
-    fn flash_read(&mut self, address: u32, bytes: &mut [u8]) -> Result<(), FlashError>;
+    fn read(&mut self, memory: Memory, address: u32, bytes: &mut [u8]) -> Result<(), FlashError>;
     /// Erases the 4 KiB sector that holds `address`.
-    fn flash_erase_sector(&mut self, address: u32) -> Result<(), FlashError>;
-    /// Programs `bytes` from `address`. Flash only goes from 1 to 0 until it is erased.
-    fn flash_write(&mut self, address: u32, bytes: &[u8]) -> Result<(), FlashError>;
+    fn erase_sector(&mut self, memory: Memory, address: u32) -> Result<(), FlashError>;
+    /// Programs `bytes` from `address`, inside one page. Flash only goes from 1 to 0 until it
+    /// is erased.
+    fn program(&mut self, memory: Memory, address: u32, bytes: &[u8]) -> Result<(), FlashError>;
     /// Why the chip started this time.
     fn reset_cause(&mut self) -> ResetCause;
     /// The byte that only a power-on reset clears (`R8_GLOB_RESET_KEEP`).

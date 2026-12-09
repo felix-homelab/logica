@@ -8,8 +8,9 @@
 
 use core::ptr::{read_volatile, write_volatile};
 
-use logica_dla_bootloader::layout::SECTOR_BYTES;
-use logica_dla_bootloader::{FlashError, Hardware, ResetCause};
+use logica_dla_bootloader::{FlashError, Hardware, Memory, ResetCause};
+
+use crate::u38;
 
 /// A register of the chip, by address.
 #[derive(Clone, Copy)]
@@ -78,7 +79,6 @@ const CR_SHIFT: u8 = 0x10;
 const CR_BUSY: u8 = 0x80;
 /// The code flash lies this far into the chip's flash.
 const PHYSICAL_OFFSET: u32 = 0x8000;
-const PAGE_MASK: u32 = 0xFF;
 const BUSY_POLLS: u32 = 0x28_0000;
 
 fn wait_idle() {
@@ -114,12 +114,6 @@ fn begin_at(command: u8, address: u32) {
     send(low);
 }
 
-fn begin_write_at(command: u8, address: u32) {
-    begin(WRITE_ENABLE);
-    end();
-    begin_at(command, address);
-}
-
 /// Ends the command and waits until the flash has finished erasing or programming.
 fn finish_write() -> Result<(), FlashError> {
     end();
@@ -140,11 +134,24 @@ fn set_rom_config(value: u8) {
     GLOB_ROM_CFG.write(value);
 }
 
-/// Runs a flash operation with writing allowed, and forbids it again afterwards.
-fn writing(operation: impl FnOnce() -> Result<(), FlashError>) -> Result<(), FlashError> {
+/// One erase or program of the code flash: writing is allowed, the command and its address
+/// are sent, then the words of `bytes` (none for an erase, at most a page for a program), the
+/// flash is waited for, and writing is forbidden again.
+fn write(command: u8, address: u32, bytes: &[u8]) -> Result<(), FlashError> {
     reachable()?;
     set_rom_config(GLOB_ROM_CFG.read() | ROM_WRITE_ENABLE);
-    let result = operation();
+    begin(WRITE_ENABLE);
+    end();
+    begin_at(command, address);
+    for &word in bytes.as_chunks::<4>().0 {
+        SPI_ROM_DATA32.write(u32::from_le_bytes(word));
+        let shift = SPI_ROM_CR.read() | CR_SHIFT;
+        for _ in 0..4 {
+            wait_idle();
+            SPI_ROM_CR.write(shift);
+        }
+    }
+    let result = finish_write();
     set_rom_config((GLOB_ROM_CFG.read() & ROM_WRITE_KEEP) | ROM_FIXED);
     result
 }
@@ -158,7 +165,10 @@ fn reachable() -> Result<(), FlashError> {
 pub struct Chip;
 
 impl Hardware for Chip {
-    fn flash_read(&mut self, address: u32, bytes: &mut [u8]) -> Result<(), FlashError> {
+    fn read(&mut self, memory: Memory, address: u32, bytes: &mut [u8]) -> Result<(), FlashError> {
+        if memory == Memory::Fpga {
+            return u38::read(address, bytes);
+        }
         reachable()?;
         begin_at(FAST_READ, address);
         receive();
@@ -173,38 +183,18 @@ impl Hardware for Chip {
         Ok(())
     }
 
-    fn flash_erase_sector(&mut self, address: u32) -> Result<(), FlashError> {
-        writing(|| {
-            begin_write_at(SECTOR_ERASE, address & !(SECTOR_BYTES - 1));
-            finish_write()
-        })
+    fn erase_sector(&mut self, memory: Memory, address: u32) -> Result<(), FlashError> {
+        if memory == Memory::Fpga {
+            return u38::erase_sector(address);
+        }
+        write(SECTOR_ERASE, address, &[])
     }
 
-    fn flash_write(&mut self, address: u32, bytes: &[u8]) -> Result<(), FlashError> {
-        writing(|| {
-            let mut target = address & !3;
-            let mut words = bytes.as_chunks::<4>().0.iter();
-            let mut next = words.next();
-            // One program command per 256-byte page.
-            while next.is_some() {
-                begin_write_at(PAGE_PROGRAM, target);
-                while let Some(&word) = next {
-                    SPI_ROM_DATA32.write(u32::from_le_bytes(word));
-                    let shift = SPI_ROM_CR.read() | CR_SHIFT;
-                    for _ in 0..4 {
-                        wait_idle();
-                        SPI_ROM_CR.write(shift);
-                    }
-                    target += 4;
-                    next = words.next();
-                    if target & PAGE_MASK == 0 {
-                        break;
-                    }
-                }
-                finish_write()?;
-            }
-            Ok(())
-        })
+    fn program(&mut self, memory: Memory, address: u32, bytes: &[u8]) -> Result<(), FlashError> {
+        if memory == Memory::Fpga {
+            return u38::program(address, bytes);
+        }
+        write(PAGE_PROGRAM, address, bytes)
     }
 
     fn reset_cause(&mut self) -> ResetCause {

@@ -6,7 +6,7 @@
 
 use crate::flash::{crc32_of, erase_checked, write_checked};
 use crate::layout::RECORDS;
-use crate::{FlashError, Hardware};
+use crate::{FlashError, Hardware, Memory};
 
 /// FNIRSI's application, which has no header of its own.
 pub const KIND_VENDOR: u8 = 1;
@@ -71,7 +71,7 @@ pub fn scan<H: Hardware>(hardware: &mut H) -> Result<Log, FlashError> {
     let mut slot = [0; RECORD_BYTES as usize];
     let mut address = RECORDS.start;
     while address < RECORDS.end {
-        hardware.flash_read(address, &mut slot)?;
+        hardware.read(Memory::Code, address, &mut slot)?;
         if slot.iter().all(|&byte| byte == 0xFF) {
             log.free = Some(address);
             break;
@@ -91,11 +91,11 @@ pub fn append<H: Hardware>(hardware: &mut H, record: &Record) -> Result<(), Flas
     let address = match scan(hardware)?.free {
         Some(address) => address,
         None => {
-            erase_checked(hardware, &RECORDS, RECORDS.start)?;
+            erase_checked(hardware, Memory::Code, &RECORDS, RECORDS.start)?;
             RECORDS.start
         }
     };
-    write_checked(hardware, &RECORDS, address, &record.bytes())
+    write_checked(hardware, Memory::Code, &RECORDS, address, &record.bytes())
 }
 
 #[cfg(test)]
