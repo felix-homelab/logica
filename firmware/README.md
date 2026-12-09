@@ -15,7 +15,8 @@ by the firmware and the host driver alike.
   with start-up, the USB 2 device, the code flash and the application update, without the FPGA
   image. It is tested on the computer against a simulated flash and **has never run on a
   device**.
-- No bootloader design is decided, and there is no MCU firmware.
+- A design for the real bootloader is drafted in [bootloader/DESIGN.md](bootloader/DESIGN.md).
+  It is a proposal: nothing in it is decided or built. There is no MCU firmware.
 - What a bootloader of ours could do, what the chip and the board allow and what has to be
   measured first is in [bootloader-research.md](bootloader-research.md) (2026-12-09).
 - The MCU is a WCH CH569 (the vendor application is 32-bit RISC-V code; public reports name the
