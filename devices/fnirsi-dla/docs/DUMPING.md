@@ -39,7 +39,13 @@ CH569**.
   the application.
 - **The FNIRSI bootloader cannot be read out of the chip first.** The open firmware project says
   this explicitly; installing its bootloader replaces the FNIRSI bootloader permanently, so it is
-  not a way to back the vendor bootloader up.
+  not a way to back the vendor bootloader up. A gentler idea — write a small read-out application
+  of our own through FNIRSI's bootloader, run it, and let it read the internal flash out with the
+  case closed — **was tried on 2026-12-09 and does not work**: FNIRSI's bootloader writes a foreign
+  application to flash but starts its own firmware instead, so our code never runs
+  ([bootloader-research.md, Tested on hardware](../../../firmware/bootloader-research.md#tested-on-hardware-2026-12-09)).
+  The internal flash, and with it the CH569 bootloader, is reachable only through the debug
+  interface (Option B).
 - **The FPGA image cannot be read back through the FNIRSI bootloader.** The project's update
   script says it cannot check the FPGA image when writing through the FNIRSI bootloader, because
   that bootloader has no readback.

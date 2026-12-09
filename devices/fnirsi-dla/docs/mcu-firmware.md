@@ -251,7 +251,13 @@ flash firmware (ADR, [FIRMWARE.md](FIRMWARE.md)), so none of this is implemented
 4. The vendor update/bootloader wire protocol — the package studied does not contain the bootloader.
    What the open project's install script says about how FNIRSI's bootloader behaves is in
    [bootloader-research.md](../../../firmware/bootloader-research.md#what-the-open-projects-bootloader-does);
-   those are the open project's observations, not measured by us.
+   those are the open project's observations. Some of it is now **measured by us** on 2026-12-09:
+   FNIRSI's bootloader takes the open project's `0x82`/`0x83` MCU and `0x85`/`0x86` FPGA sequence,
+   writes the MCU image to flash (sector-erase timing), honours the `0x89` boot-selection byte, and
+   answers `0x81` with `0a 81 01 62 …` while it waits — but it does **not** run a foreign
+   application written through it; FNIRSI's own firmware runs instead
+   ([bootloader-research.md, Tested on hardware](../../../firmware/bootloader-research.md#tested-on-hardware-2026-12-09)).
+   What image check it applies, and where it keeps the running copy, is not known.
 5. Everything FPGA-side is in [fpga-design.md](fpga-design.md): the bitstream is a Pango Logos image and
    cannot be turned back into a design; the FPGA **architecture** — capture core, DDR3 buffer, HSPI,
    stream packing, PWM, threshold — is known only from the open project's Verilog, its own design for the
