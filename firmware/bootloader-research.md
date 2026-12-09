@@ -1,9 +1,13 @@
 # Our own bootloader for the FNIRSI DLA-16/32 Plus: what is possible
 
-Research from 2026-12-09, done at the maintainer's request. **Nothing was run on a device, and
-no code exists yet.** This note says what the chip and the board allow, what the open firmware
-project's bootloader does and where it is weak, what a bootloader of ours could do better, and
-what has to be measured on hardware before anything is installed.
+Research from 2026-12-09, done at the maintainer's request. The desk research below (the chip, the
+board, the open project's bootloader, what a bootloader of ours could do better) was written with
+no device touched and no committed code. One thing was then **tried on hardware** the same day, at
+the maintainer's request — whether FNIRSI's bootloader can be backed up by running our own read-out
+code through it; it cannot (see [Tested on hardware](#tested-on-hardware-2026-12-09)). No bootloader
+of ours exists yet. This note says what the chip and the board allow, what the open firmware
+project's bootloader does and where it is weak, what a bootloader of ours could do better, and what
+has to be measured on hardware before anything is installed.
 
 The device facts are in [hardware.md](../devices/fnirsi-dla/docs/hardware.md),
 [FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md) and
@@ -18,9 +22,11 @@ The device facts are in [hardware.md](../devices/fnirsi-dla/docs/hardware.md),
 - A bootloader of ours can be more robust in ways that matter: it can check the whole image at
   every start, verify what it writes, survive a power cut during its own update with the case
   closed (to be confirmed on hardware), and be tested on the computer against a simulated flash.
-- Installing any replacement bootloader erases FNIRSI's. Whether FNIRSI's can be backed up
-  first is open; a route that looks possible is described below and is the maintainer's
-  decision.
+- Installing any replacement bootloader erases FNIRSI's. Backing FNIRSI's bootloader up first
+  by running our own read-out code through FNIRSI's bootloader **was tried on hardware on
+  2026-12-09 and does not work**: FNIRSI's bootloader writes a foreign application to flash but
+  does not run it (see [Tested on hardware](#tested-on-hardware-2026-12-09) below). The routes
+  left are all case-open.
 - Rust has no ready support for the CH569. Writing the few registers and the USB 2 device
   driver ourselves is a small job, but fitting 4 KiB in Rust is unproven.
 
@@ -213,10 +219,52 @@ an analyser unusable without a documented way back.
 7. Can code beyond the zero-wait window run while the internal flash is being written?
 8. Does a Rust build fit 4 KiB? (Needs no device.)
 
+## Tested on hardware (2026-12-09)
+
+Our own black-box USB test on a DLA-32 Plus on Windows 11, at the maintainer's request, with the
+analyser on a USB 2 link throughout. No vendor binary was read for it; the facts below are what
+the device did. The method used a small read-out application built locally on the open project's
+MIT USB 2, flash and settings code and a host script that follows the open project's documented
+update sequence (`0x82`/`0x83` MCU image, `0x85`/`0x86` FPGA image, `0x89` start selection,
+`0x90` reset). Neither the application nor the script is in this repository, and nothing was
+committed from the local workspace.
+
+What was found about **FNIRSI's bootloader** (measured by us, not the open project's observations):
+
+- **It writes the MCU image to flash.** During the `0x82`/`0x83` transfer every sixteenth
+  256-byte chunk takes about 17 ms against about 2 ms for the others; sixteen chunks are one
+  4 KiB sector, so the long chunk is a sector erase before the write. The FPGA transfer shows the
+  same every-sixteenth pause on U38 (about 55 ms).
+- **It does not run a foreign application.** After the whole read-out application was written and
+  the bootloader was told to start the application (`0x89 00`, then `0x90`), **FNIRSI's firmware
+  1.1 ran**, with its exact `0x81` reply `0a 81 01 61 01 01 01 00 01` and its `0x10` device-data
+  reply naming `DL32` — never the read-out application. This was repeated, and the name sent with
+  the image was changed (`MCU_V1.2.bin` instead of `MCU_V1.1.bin`) with no difference. Since the
+  application region was erased and written (the timing above) yet FNIRSI's unchanged firmware
+  still runs, the live application slot at `0x1000` is not replaced by the write: the bootloader
+  keeps or promotes only an image that passes a check of its own, which our image fails. What the
+  check is was not established.
+- **The boot-selection byte is honoured.** A bare `0x90` reset with the selection byte left at 1
+  stayed in the bootloader. The bootloader's `0x81` reply is `0a 81 01 62 00 00 01 00 00` (byte 3
+  `0x62`, against `0x61` while an application runs; the two version bytes are zero), 512 bytes
+  long.
+- **Reinstalling FNIRSI's own V1.1 file through the bootloader works**, and a capture afterwards
+  confirmed the rewritten FPGA image. So the way back from a failed experiment is proven on this
+  unit. The analyser was unharmed throughout.
+
+The consequence for a backup: running our own code through FNIRSI's bootloader to read the
+internal flash out **is not a route**, because that code never runs. The CH569 bootloader lives
+inside the chip, so a U38 SPI-flash dump would not contain it either. The remaining routes are
+case-open and are in [DUMPING.md](../devices/fnirsi-dla/docs/DUMPING.md): the CH569 two-wire debug
+interface, or the factory ISP through SW4 — and installing a replacement bootloader through SW4
+destroys FNIRSI's, which is the opposite of a backup.
+
 ## Open decisions
 
 1. Rust with a size trial first, or C.
-2. Whether to back up FNIRSI's bootloader before anything is installed, and by which route.
+2. Whether to back up FNIRSI's bootloader before anything is installed, and by which route. The
+   case-closed read-out route was tried on 2026-12-09 and does not work (above); any backup now
+   means opening the case, and may cost FNIRSI's bootloader in the process.
 3. Whether the bootloader gets a USB product ID of its own, and from where.
 4. Whether the bootloader waits for a host at every power-on.
 

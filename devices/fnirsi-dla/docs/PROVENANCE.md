@@ -174,6 +174,35 @@ and no vendor firmware was read or disassembled for it. Sources:
 stopped there and nothing from it was used. No other source file of a GPL tool was opened; the
 factory bootloader's protocol is to be learned from our own USB capture, not from those tools.
 
+## Bootloader read-out test (2026-12-09)
+
+Our own black-box USB test on a DLA-32 Plus on Windows 11, at the maintainer's request, to see
+whether FNIRSI's bootloader could be backed up by running our own read-out code through it with
+the case closed. No vendor binary was read or disassembled for this; the facts recorded are what
+the device did on the wire.
+
+The method, kept entirely in a local workspace outside the repository and not committed: a small
+read-out application built on the open firmware project's MIT USB 2, flash, settings and model
+code (compiled with xPack GNU RISC-V GCC 15.2.0), and a host script that follows the open
+project's documented bootloader update sequence (`0x82`/`0x83`, `0x85`/`0x86`, `0x89`, `0x90`).
+FNIRSI's own FPGA image, carried in its V1.1 package, was sent unchanged alongside the read-out
+application, because FNIRSI's bootloader takes an MCU image only together with one.
+
+What it established, measured by us (not the open project's observations):
+
+- FNIRSI's bootloader accepts the sequence and writes the MCU image to flash (a sector erase every
+  4 KiB, seen in the per-chunk answer timing), but **does not run a foreign application** written
+  through it: FNIRSI's firmware 1.1 runs instead, with its measured `0x81` and `0x10` replies. The
+  image name made no difference.
+- The `0x89` boot-selection byte is honoured; the bootloader's `0x81` reply is `0a 81 01 62 …`.
+- Reinstalling FNIRSI's own V1.1 file through the bootloader works and was confirmed by a capture.
+
+The facts are written up in
+[firmware/bootloader-research.md](../../../firmware/bootloader-research.md#tested-on-hardware-2026-12-09),
+[mcu-firmware.md](mcu-firmware.md) and [DUMPING.md](DUMPING.md). The read-out application and the
+host script are MIT (building on the open project's code) but are not part of this repository; the
+host driver is not changed by any of this.
+
 ## Unverified
 
 The protocol note's [Unknown list](PROTOCOL.md#unknown) is the complete list. Nothing in this
