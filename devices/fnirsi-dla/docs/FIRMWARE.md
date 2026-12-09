@@ -27,8 +27,9 @@ latest Windows version, open **Device → Firmware Upgrade**, drag the `.bin` in
 | `DLA32_V1.1_26052132.bin` (32-channel) | 815,104 | `c5a630ef268f9fdd3abba0fdd39b320954a69a78d24e2cc5d1a5dbfbcb2d808e` |
 
 The outer folder is version V1.0.2. The names inside are dated 260520 (application) and 260519
-(FPGA), which look like 2026-05-20 and 2026-05-19. The relationship between these version numbers
-and the `1.3.32` the DLA-32 Plus returns in its `0x10` reply is not known.
+(FPGA), which look like 2026-05-20 and 2026-05-19. The file names say `V1.1`, and a DLA-32 Plus
+answers version 1.1 in its `0x81` reply (measured 2026-12-09, [PROTOCOL.md](PROTOCOL.md)). The
+`1.3.32` shown until then came from three bytes of the `0x10` reply that are not a version.
 
 ## The container
 
@@ -73,8 +74,8 @@ is `ab83763664fc6a0bd6b94e2e2f9248373ca9d663166feea9ae668f4c3b2a505c` and the 32
   `WCH USB2.0 DEVICE`. The serial string is `0123456789`, the same placeholder the driver
   observes. These descriptors match the captured device in [hardware.md](hardware.md).
 - **Model names:** the image carries both `DL32` and `DL16`. The `0x10` reply the driver
-  captures on a DLA-32 Plus contains `DL32` and the bytes `01 03 20` (reported as firmware
-  1.3.32). The application is the same in both packages, so the model is selected by data
+  captures on a DLA-32 Plus contains `DL32` and the bytes `01 03 20` (once read as firmware
+  1.3.32; the middle byte is the USB generation, [PROTOCOL.md](PROTOCOL.md)). The application is the same in both packages, so the model is selected by data
   outside it (factory settings), not by a different application. **A DLA-16 Plus is expected to
   answer `DL16`, but that has not been measured on hardware.**
 - **Rate table:** the image contains the same fifteen rates and indices the driver uses: 1, 2, 4,
@@ -172,15 +173,17 @@ what each dump yields are in [DUMPING.md](DUMPING.md).
 
 ## Status and comparison (2026-12-06)
 
-- The connected **DLA-32 Plus** reports firmware `1.3.32`, 32 channels, USB 3 at 5 Gbit/s, the
+- The connected **DLA-32 Plus** reports 32 channels (and what was then shown as firmware
+  `1.3.32`), USB 3 at 5 Gbit/s, the
   placeholder serial `0123456789` and port `2`; `dla_probe` gives it the id `usb/2`.
 - The downloaded **32-channel** file is `DLA32_V1.1_26052132.bin`; its application region is
   48,792 bytes at `0x1000` (SHA-256 `6a60ca33...`) and its FPGA region is 757,828 bytes at
   `0xd000` (SHA-256 `d55ece14...`). The device family, USB descriptors, serial placeholder and
   32 channels match it.
-- The device reports **1.3.32** while the package's internal names are **V1.1 / V1.0.4**; the
-  relationship between those version schemes is not known. No MCU or FPGA bytes have been read
-  from the device, so there is **no byte comparison yet**.
+- The device answers MCU version **1.1** in its `0x81` reply (2026-12-09), the same as the
+  package's `V1.1`; the "1.3.32" of 2026-12-06 was not a version ([PROTOCOL.md](PROTOCOL.md)).
+  The version reply is built from the settings block, not from the application's own bytes, and
+  no MCU or FPGA bytes have been read from the device, so there is **no byte comparison yet**.
 - A local workspace outside the repository holds the downloaded ZIP and files, the device probe
   and USB information, a comparison report and a script. The device dump itself is still to be
   taken; the SPI and debug routes are in [DUMPING.md](DUMPING.md). No vendor binary or dump is

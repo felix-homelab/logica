@@ -63,12 +63,26 @@ capture), `0x15` stop, `0x17` PWM (captured, measured).
 ## Identification (captured, measured, firmware)
 
 512-byte MCU packets `0a <cmd> 00 00` on `0x02`, replies on `0x82` (read 1024 bytes; a 512-byte
-read failed on macOS): `0x0b` (reply all `0xff`), `0x81` (reply `0a 81 01 61 ...`), `0x10` (reply
-`0a 02 0d 00 ff 00 01 03 20 01 00 01 00 44 4c 33 32 00 0b ...`, ASCII `DL32`; `01 03 20` read as
-firmware 1.3.32). The model name is the model check. The application also carries `DL16`
-(firmware), and the driver accepts either; a DLA-16 Plus is expected to answer `DL16` with the
-same version bytes, but that has not been measured. The two models share the MCU application
-(firmware); only the FPGA image differs.
+read failed on macOS): `0x0b` (reply all `0xff`), `0x81` (reply `0a 81 01 61 01 01 01 00 01`),
+`0x10` (reply `0a 02 0d 00 ff 00 01 03 20 01 00 01 00 44 4c 33 32 00 0b ...`, ASCII `DL32`). The
+model name is the model check. The application also carries `DL16` (firmware), and the driver
+accepts either; a DLA-16 Plus is expected to answer `DL16`, but that has not been measured. The
+two models share the MCU application (firmware); only the FPGA image differs.
+
+**The firmware version is bytes 4 and 5 of the `0x81` reply**: `01 01` is version 1.1. Measured
+on 2026-12-09 on one DLA-32 Plus over both links:
+
+| Link | `0x81` reply | `0x10` reply, bytes 6 to 8 |
+|---|---|---|
+| USB 3, 5 Gbit/s | `0a 81 01 61 01 01 01 00 01` | `01 03 20` |
+| USB 2, 480 Mbit/s | `0a 81 01 61 01 01 01 00 01` | `01 02 20` |
+
+The `0x81` reply is the same on both, it agrees with the vendor package on the analyser (named
+`V1.1`, [FIRMWARE.md](FIRMWARE.md)), and the vendor app logs "version 11" at start-up. The three
+bytes of the `0x10` reply are **not** a version: the middle one is the USB generation of the
+link. Until 2026-12-09 the driver showed them as "firmware 1.3.32"; it now shows 1.1. Byte 3 of
+the `0x81` reply is `0x61` while the application runs; what the other bytes mean is not measured
+(the firmware study's reading is in [mcu-firmware.md](mcu-firmware.md#the-settings-block-vendor-disassembly)).
 
 ## Setup body (`0x11`, 28 bytes)
 

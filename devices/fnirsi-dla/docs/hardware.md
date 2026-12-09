@@ -47,7 +47,7 @@ has not been seen.
 | The USB serial is `0123456789`, a placeholder, not unique per device | observed, firmware |
 | The firmware's descriptors agree: `1a86:5537`, one vendor interface, 14 bulk endpoints, 1,024-byte packets on USB 3 and 512 on USB 2, manufacturer `WCH`, product `WCH USB3.0 DEVICE`/`WCH USB2.0 DEVICE`, serial `0123456789` | firmware |
 | The open firmware project gives each analyser a serial from the CH569's unique ID, so the vendor's shared `0123456789` is a firmware choice, not a hardware limit | written |
-| The connected DLA-32 Plus on 2026-12-06: firmware `1.3.32`, 32 channels, USB 3 at 5 Gbit/s, serial `0123456789`, port `2`; the driver id was `usb/2` | observed |
+| The connected DLA-32 Plus on 2026-12-06: 32 channels, USB 3 at 5 Gbit/s, serial `0123456789`, port `2`; the driver id was `usb/2` | observed |
 | On macOS the device enumerates unconfigured and needs `SET_CONFIGURATION(1)`; on Windows the bound driver configures it | observed |
 | Configuration 1 has one vendor-specific interface with 14 bulk endpoints in seven pairs, IN `0x81` to `0x87` and OUT `0x01` to `0x07`; max packet 1024 on USB 3, 512 on USB 2 | observed |
 | Of those, three are known to be used: commands out on `0x02`, sample data in on `0x81`, MCU replies in on `0x82` | observed |
@@ -61,13 +61,15 @@ The traffic shows two kinds of packet, which the vendor app's own log calls MCU 
 |---|---|
 | **MCU packets**: 512 bytes, `0a <cmd> 00 00`, written to `0x02`, answered on `0x82`. Used for identification (`0x0b`, `0x81`, `0x10`) and for `0x87`, whose purpose is unknown | observed |
 | **FPGA frames**: 8 zero bytes, a start marker, command, size, body, end marker and CRC, written to `0x02` in zero-padded 2048-byte writes; the sample data comes back on `0x81`. Setup, trigger, channels (which starts a capture), stop and PWM are such frames | observed |
-| The `0x10` reply contains ASCII `DL32`, and bytes `01 03 20` that are read as firmware version 1.3.32; the application also carries `DL16`, expected on a DLA-16 Plus but not measured | observed, firmware |
+| The `0x10` reply contains ASCII `DL32`, and bytes `01 03 20` on USB 3 and `01 02 20` on USB 2 (the middle byte is the USB generation, not part of a version); the application also carries `DL16`, expected on a DLA-16 Plus but not measured | observed, firmware |
 | The application is 32-bit RISC-V code built with xPack GNU RISC-V Embedded GCC 8.2.0; the MCU is the WCH CH569 | firmware, written |
 | The FPGA is a **Pango PGL22G in the MBG324 package** (open firmware project); the vendor bitstream's device ID `0x0303899` is shared by the PGL22G and PGL22GS, and the image is built for the 8-bit slave-parallel configuration bus (`AA 08` after `0xFF` padding) | firmware, written |
 | The FPGA sends samples to the MCU over **HSPI**; the MCU exposes USB. The FPGA also drives the four outputs, the input threshold and the RGB LED (open firmware project) | written |
 | The application carries both `DL32` and `DL16`; the reply on a DLA-32 Plus contains `DL32` | firmware, observed |
 | The application's rate table lists the same fifteen rates and indices as the driver (1 MS/s to 1 GS/s at indices 0-14) | firmware |
-| The vendor app logs "MCU level 1, version 11, deviceVersion 1, FPGA version 100" at start-up; where it reads these from the replies is not worked out | observed |
+| The MCU firmware version is bytes 4 and 5 of the `0x81` reply: `01 01`, version 1.1, the same on USB 2 and USB 3 (2026-12-09) | observed |
+| Over USB 2 the analyser enumerates as `WCH USB2.0 DEVICE` without a serial string, so Windows treats it as another device than the USB 3 one and binds a driver to it separately (2026-12-09) | observed |
+| The vendor app logs "MCU level 1, version 11, deviceVersion 1, FPGA version 100" at start-up. "version 11" fits the `01 01` of the `0x81` reply; where the others come from is not worked out | observed |
 
 ## Capture hardware, as it behaves
 

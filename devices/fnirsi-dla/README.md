@@ -22,15 +22,16 @@ Logica is not affiliated with FNIRSI.
 
 ## Current state (2026-12-06)
 
-- A **DLA-32 Plus** on macOS reports model `FNIRSI DLA-32 Plus`, firmware `1.3.32`, 32 channels,
+- A **DLA-32 Plus** on macOS reports model `FNIRSI DLA-32 Plus`, 32 channels,
   USB 3 at 5 Gbit/s and the shared serial `0123456789`; `dla_probe` gives it the id `usb/2`.
   Captures run: the bench suite in [bench/](bench/) passes 88 of 88 checks (2026-12-06).
 - The **DLA-16 Plus** path is supported and replay-tested (16 channels, one trigger level, the
   16-channel limits and a full 16-channel Buffer capture), but **no DLA-16 has been run**.
 - The official update package is analysed: the MCU application is identical for 16 and 32
   channels, only the FPGA images differ. The FPGA is a **Pango PGL22G MBG324**, the sample buffer
-  **512 MB DDR3 at 100 MHz**, and the FPGA-to-MCU link **HSPI**. The connected DLA-32 Plus's
-  firmware `1.3.32` cannot yet be compared byte-for-byte with the package.
+  **512 MB DDR3 at 100 MHz**, and the FPGA-to-MCU link **HSPI**. The connected DLA-32 Plus
+  answers MCU version 1.1, like the package (2026-12-09), but its firmware cannot yet be compared
+  byte-for-byte with the package.
 - **No device firmware dump has been taken.** The USB interface has no readback; a dump needs the
   U38 SPI flash or the CH569 debug interface. [DUMPING.md](docs/DUMPING.md) has the routes and
   warnings.
@@ -137,19 +138,20 @@ Set `LOGICA_USB=0` to stop Logica from looking for USB analysers.
 | The bench suite: outputs 1 Hz to 20 MHz, all 15 rates with 1 to 32 channels, channel sets, Streams up to 1 GS/s, trigger positions, AND, a level chain, an uncaptured source and a threshold sweep | `dla_rig all` on a DLA-32 Plus (2026-12-06, 88 of 88; [bench/README.md](bench/README.md)) |
 | The first capture after opening uses the new settings | measured on hardware: the device ignores a setup sent right after the frames of opening or of an output change; the driver now waits (2026-12-06) |
 | Pulse widths and crosstalk: 24 ns pulses captured at 1 GS/s, 2.5 ns still seen at 100 MS/s; no crosstalk from a 100 kHz PRBS or from 24 MHz SPI | the bench ([bench/README.md](bench/README.md), 2026-12-06) |
-| Identification, firmware 1.3.32 and the USB port | hardware; the probe on 2026-12-06 also verified the id `usb/2` |
+| Identification and the USB port | hardware; the probe on 2026-12-06 also verified the id `usb/2` |
+| The firmware version (1.1, from the `0x81` reply) | measured on hardware over USB 2 and USB 3 on Windows (2026-12-09); replay tests. What was shown as 1.3.32 before was not a version |
 | The first window with the device: listing, Buffer, Stream, triggers, outputs | end-to-end tests of the first window on hardware; that window is not in this repository |
 | Stream over USB 2 | not run |
 | Trigger counts | measured (2026-12-06): at 100 Hz, counts 50/100/200 delayed the trigger by 0.5/1.0/2.0 s |
 | The trigger's continuous flag | measured (2026-12-06): setting it on level 0 did not keep the trigger there |
 | DLA-16 Plus identification, 16-channel capture and one-level trigger | not run: no device; the `DL16` reply is expected, not measured |
-| The placeholder serial and the port-based id | hardware on a DLA-32 Plus (2026-12-06: id `usb/2`, serial `0123456789`, firmware 1.3.32); replay test for two units |
+| The placeholder serial and the port-based id | hardware on a DLA-32 Plus (2026-12-06: id `usb/2`, serial `0123456789`); replay test for two units |
 | The firmware package's layout, model table and FPGA image | local study of the official package ([FIRMWARE.md](docs/FIRMWARE.md)); no device was flashed |
 | FPGA PGL22G MBG324, 512 MB DDR3 and HSPI | the open firmware project's documentation and the vendor bitstream's IDCODE; not checked on the board by us |
 | A device firmware dump | not taken: no USB readback; no SPI programmer or debug probe attached. See [DUMPING.md](docs/DUMPING.md) |
 | macOS with this driver | the probe, identification and the whole bench suite on hardware (2026-12-06); captures run |
 | Linux with this driver | not run on hardware |
-| Other firmware versions than 1.3.32 | not run |
+| Other firmware versions than 1.1 | not run |
 
 The hardware checks were repeated on macOS on 2026-12-06 with the bench in [`bench/`](bench/):
 `dla_check` passes 14 of 14 and `dla_rig all` 88 of 88.

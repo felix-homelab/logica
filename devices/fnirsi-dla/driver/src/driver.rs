@@ -124,13 +124,16 @@ impl UsbDriver for FnirsiDla {
 /// Sends the three MCU identification packets and reads the replies on `0x82`.
 fn identify(transport: &mut dyn Transport) -> Result<Option<DeviceInfo>, DeviceError> {
     let mut model_reply = None;
+    let mut firmware = None;
     for &command in &mcu::IDENTIFY_COMMANDS {
         let id = transport.submit_bulk_out(COMMAND_OUT, mcu::request(command, 0).to_vec())?;
         finish(transport, id, "an identification request")?;
         let id = transport.submit_bulk_in(MCU_IN, mcu::REPLY_LEN)?;
         let reply = finish(transport, id, "an identification reply")?;
-        if command == 0x10 {
-            model_reply = Some(reply);
+        match command {
+            mcu::VERSION => firmware = mcu::firmware(&reply),
+            0x10 => model_reply = Some(reply),
+            _ => {}
         }
     }
     let Some(reply) = model_reply else {
@@ -147,7 +150,7 @@ fn identify(transport: &mut dyn Transport) -> Result<Option<DeviceInfo>, DeviceE
         driver: "fnirsi-dla".to_string(),
         model: format!("FNIRSI {}", model.name()),
         serial,
-        firmware: mcu::firmware(&reply),
+        firmware,
         port,
         link_speed: transport.link_speed(),
         channels: model.channels(),

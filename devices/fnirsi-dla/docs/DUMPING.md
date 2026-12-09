@@ -12,7 +12,7 @@ committed, pasted into an issue or attached to a pull request
 
 ## Status (2026-12-06)
 
-A **DLA-32 Plus** is connected on macOS and reports firmware `1.3.32`, 32 channels, USB 3 at
+A **DLA-32 Plus** is connected on macOS and reports 32 channels, USB 3 at
 5 Gbit/s, the placeholder serial `0123456789` and port `2`; the driver id is `usb/2`. **No
 device dump has been taken**: the USB interface has no readback, and no SPI programmer or debug
 probe is attached. The downloaded package and the device information are saved locally for a

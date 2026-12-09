@@ -66,7 +66,7 @@ uncaptured source; `threshold <volts>` sweeps the threshold in 0.01 V steps arou
 Arduino's DAC drives into IN16 (the operator sets it with `DAC`); `soak <minutes>` repeats five
 captures with invariant checks; `usb` opens and closes the device 100 times.
 
-## What has been measured (2026-12-06, DLA-32 Plus firmware 1.3.32, macOS arm64, USB 3)
+## What has been measured (2026-12-06, DLA-32 Plus firmware 1.1, macOS arm64, USB 3)
 
 - Identification: `usb/2`, `FNIRSI DLA-32 Plus`, 32 channels, 16 trigger levels, 5 Gbit/s.
 - `dla_check` passes all 14 checks, including the whole 512 MB buffer at 32 channels and both

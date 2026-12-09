@@ -76,7 +76,7 @@ Clean-room rule: [docs/development/clean-room.md](../../../docs/development/clea
   [Puya PY25Q128HA datasheet](https://item.szlcsc.com/6149699.html) for the likely SPI-flash
   package and voltage.
 - A probe of the connected DLA-32 Plus on 2026-12-06 with the new `../driver/examples/dla_probe.rs`:
-  model DLA-32 Plus, firmware 1.3.32, serial `0123456789`, port `2`, link 5 Gbit/s; the driver
+  model DLA-32 Plus, serial `0123456789`, port `2`, link 5 Gbit/s; the driver
   id was `usb/2`. This verified the placeholder-serial identity rule on hardware. No capture
   was started and no output was switched on.
 
@@ -127,6 +127,20 @@ from them, and any future driver behaviour drawn from a firmware fact must first
 in the device's docs with its source named (as the rule requires) and reviewed as such. The host
 driver's own provenance (the sources listed above) is unchanged. The maintainer should confirm this
 split is acceptable before firmware facts are used to change driver behaviour.
+
+## The firmware version (2026-12-09)
+
+Our own measurement on a DLA-32 Plus on Windows 11, at the maintainer's request: the three
+identification packets the driver sends at every probe (`0x0b`, `0x81`, `0x10`) were sent once
+over a USB 3 link and once over a USB 2 link, and the replies compared. Nothing else was sent.
+The `0x81` reply was the same on both (`… 01 01 …`); the `0x10` reply had `01 03 20` on USB 3 and
+`01 02 20` on USB 2. The driver now takes the version from the `0x81` reply.
+
+The firmware study had suggested both readings first ([mcu-firmware.md](mcu-firmware.md)). The
+driver change rests on sources the host-driver rule allows: this measurement, the `0x81` reply
+already captured on 2026-12-02, the vendor app's start-up log ("version 11"), and the name of
+the vendor package (`V1.1`). The maintainer asked for this change after seeing the measurement,
+which is the confirmation the note above on host-driver authorship asks for, for this fact.
 
 ## Bootloader research (2026-12-09)
 

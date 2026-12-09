@@ -128,7 +128,7 @@ PWM3 wired to IN0 to IN3.
 
 0. **The probe.** `cargo run -p logica-fnirsi-dla --example dla_probe` prints the model, id,
    serial, firmware, port, link speed and channel count without starting a capture or switching
-   an output. On 2026-12-06 a DLA-32 Plus printed `FNIRSI DLA-32 Plus`, firmware 1.3.32, serial
+   an output. On 2026-12-06 a DLA-32 Plus printed `FNIRSI DLA-32 Plus`, serial
    `0123456789`, port `2`, 5 Gbit/s and id `usb/2`, which checks the placeholder-serial rule on
    hardware.
 1. **The driver.** `cargo run --release -p logica-fnirsi-dla --example dla_check` runs Buffer and
