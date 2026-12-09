@@ -6,7 +6,7 @@
 //! from the address the EEPROM has got to, which a write of only an address sets first. While it
 //! stores a write the EEPROM does not answer; the master asks until it does.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +16,7 @@ use crate::bytes::low_byte;
 use crate::format::{self, char_of, hex, hex2};
 use crate::num;
 use crate::protocol::{Protocol, ProtocolInfo, symptoms};
-use crate::stack::{Layer, StackSetup, StackedDecoder, decoder};
+use crate::stack::{Layer, Recognised, StackSetup, StackedDecoder, decoder, read_all};
 use crate::stream::{NewFrame, Out};
 use crate::types::*;
 
@@ -30,6 +30,9 @@ const MEMORIES: &[(&str, &str, u32, u32)] = &[
     ("24cm01", "1 Mbit (24CM01): two address bytes and 1 bit of the device address", 2, 1),
     ("24cm02", "2 Mbit (24CM02): two address bytes and 2 bits of the device address", 2, 2),
 ];
+
+/// 24C32 and larger: the most common kind.
+const DEFAULT_MEMORY: usize = 4;
 
 /// What the layer remembers of one EEPROM.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -298,6 +301,43 @@ impl I2cEeprom {
     }
 }
 
+/// What the transfers to EEPROM addresses look like, to recognise an EEPROM by.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Shape {
+    /// The device addresses from 0x50 to 0x57 that answered.
+    answered: BTreeSet<u8>,
+    /// Those that were only asked.
+    silent: BTreeSet<u8>,
+    writes: u64,
+    reads: u64,
+    /// Bytes of each write that a read of the same device follows directly: the memory address.
+    address_bytes: BTreeSet<usize>,
+}
+
+impl Layer for Shape {
+    fn transaction(&mut self, _: &Packet, frames: &[Frame], _: &mut Out) {
+        let all = transfers(frames);
+        for (i, t) in all.iter().enumerate() {
+            if !(0x50..=0x57).contains(&t.device) {
+                continue;
+            }
+            if !t.acked {
+                self.silent.insert(t.device);
+                continue;
+            }
+            self.answered.insert(t.device);
+            if t.read {
+                self.reads += 1;
+                continue;
+            }
+            self.writes += 1;
+            if all.get(i + 1).is_some_and(|next| next.read && next.device == t.device) {
+                self.address_bytes.insert(t.data.len());
+            }
+        }
+    }
+}
+
 impl Layer for I2cEeprom {
     fn transaction(&mut self, p: &Packet, frames: &[Frame], out: &mut Out) {
         let all = transfers(frames);
@@ -444,7 +484,7 @@ impl Protocol for I2cEepromProtocol {
         snapshot: Option<serde_json::Value>,
     ) -> Result<Box<dyn StackedDecoder>, String> {
         let s = &setup.settings;
-        let m = MEMORIES.iter().find(|m| m.0 == s.text("memory")).unwrap_or(&MEMORIES[4]);
+        let m = MEMORIES.iter().find(|m| m.0 == s.text("memory")).unwrap_or(&MEMORIES[DEFAULT_MEMORY]);
         let address = s.num("address");
         decoder(
             I2cEeprom {
@@ -457,6 +497,45 @@ impl Protocol for I2cEepromProtocol {
             },
             snapshot,
         )
+    }
+    fn recognise(&self, _: &StackSetup, below: &DecodeResult) -> Option<Recognised> {
+        let shape = read_all(Shape::default(), below);
+        let list =
+            |set: &BTreeSet<u8>| set.iter().map(|&d| hex(u64::from(d), 2)).collect::<Vec<_>>().join(" and ");
+        if shape.answered.is_empty() {
+            return Some(Recognised::not(if shape.silent.is_empty() {
+                "No transfer is to an address from 0x50 to 0x57, where 24-series EEPROMs answer.".to_string()
+            } else {
+                format!(
+                    "Nothing answered at {}, so there is no EEPROM transfer to read.",
+                    list(&shape.silent)
+                )
+            }));
+        }
+        let count = |n: u64, what: &str| format!("{} {what}{}", format::int(n as f64), format::s(n));
+        let mut because = format!(
+            "{} answered {} and {}; 0x50 to 0x57 is where 24-series EEPROMs answer.",
+            list(&shape.answered),
+            count(shape.writes, "write"),
+            count(shape.reads, "read"),
+        );
+        let mut settings = Settings::new();
+        // a write that only sets the address shows how long the address is
+        let bytes: Vec<usize> = shape.address_bytes.iter().copied().collect();
+        match bytes[..] {
+            [1] => {
+                settings.insert("memory".into(), MEMORIES[0].0.into());
+                because += " The address before each read is one byte, so the memory size is set to a small chip; for a 24C04 to 24C16 choose that size.";
+            }
+            [2] => {
+                settings.insert("memory".into(), MEMORIES[DEFAULT_MEMORY].0.into());
+                because += " The address before each read is two bytes, as for a 24C32 and larger.";
+            }
+            _ => {
+                because += " No read comes right after its address, so the memory size is a guess: check it."
+            }
+        }
+        Some(Recognised { found: true, because, settings })
     }
 }
 

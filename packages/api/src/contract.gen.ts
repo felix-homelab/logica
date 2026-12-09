@@ -189,6 +189,7 @@ inputs: {
 "decoder.add": DecoderAddIn
 "decoder.frames": DecoderFramesIn
 "decoder.remove": DecoderRef
+"decoder.stacks": DecoderRef
 "decoder.update": DecoderUpdateIn
 "device.configure": DeviceConfigureIn
 "device.connect": DeviceRef
@@ -241,6 +242,7 @@ outputs: {
 "decoder.add": DecoderOut
 "decoder.frames": DecoderFramesOut
 "decoder.remove": Nothing
+"decoder.stacks": DecoderStacksOut
 "decoder.update": DecoderUpdateOut
 "device.configure": Nothing
 "device.connect": DeviceEntry
@@ -1640,6 +1642,41 @@ to: number
 }
 export interface DecoderOut {
 decoder: DecoderSummary
+/**
+ * Stacked protocols the new decoder's data reads as and no decoder reads yet (ADR 0015),
+ * each with its reason: a suggestion to add one with `input`. `decoder.stacks` lists all
+ * that fit the decoder.
+ */
+looksLike?: StackOption[]
+}
+/**
+ * A stacked protocol that can read a decoder, with whether the decoded data reads as it.
+ */
+export interface StackOption {
+/**
+ * Why it was found, or why not.
+ */
+because: string
+/**
+ * The decoder of this protocol that reads the decoder already, if there is one.
+ */
+decoder?: (string | null)
+/**
+ * Whether what the decoder decoded reads as this protocol. A suggestion: nothing is added.
+ */
+found: boolean
+name: string
+/**
+ * The stacked protocol's id: `decoder.add` takes it as `protocol`, with the decoder's id as
+ * `input`.
+ */
+protocol: string
+/**
+ * Settings read off the decoded data, for `decoder.add`; the others keep their defaults.
+ */
+settings: {
+[k: string]: SettingValue
+}
 }
 export interface DecoderFramesOut {
 explanation?: (Explanation | null)
@@ -1733,6 +1770,12 @@ bytes: number[]
  */
 label: string
 lane: number
+}
+export interface DecoderStacksOut {
+/**
+ * The stacked protocols that can read the decoder, found ones first.
+ */
+stacks: StackOption[]
 }
 export interface DecoderUpdateOut {
 decoder: DecoderSummary

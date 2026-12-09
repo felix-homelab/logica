@@ -199,7 +199,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   },
   {
     "name": "decoder.add",
-    "summary": "Add a decoder (protocol, roles, settings), or one from a detection; undo removes it.",
+    "summary": "Add a decoder (protocol, roles, settings), or one from a detection; says which stacked protocols its data reads as; undo removes it.",
     "safety": "read",
     "lease": false,
     "longRunning": false,
@@ -225,6 +225,16 @@ export const COMMANDS: readonly CommandSpec[] = [
     "longRunning": false,
     "undo": {
       "kind": "inverse"
+    }
+  },
+  {
+    "name": "decoder.stacks",
+    "summary": "The stacked protocols that can read a decoder (SPI flash on SPI), each with whether the decoded data reads as it and why; add one with decoder.add and input.",
+    "safety": "read",
+    "lease": false,
+    "longRunning": false,
+    "undo": {
+      "kind": "query"
     }
   },
   {

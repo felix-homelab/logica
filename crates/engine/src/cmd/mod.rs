@@ -122,6 +122,7 @@ commands! {
     "decoder.update": DecoderUpdateIn => DecoderUpdateOut = decoders::update;
     "decoder.remove": DecoderRef => Nothing = decoders::remove;
     "decoder.frames": DecoderFramesIn => DecoderFramesOut = decoders::frames;
+    "decoder.stacks": DecoderRef => DecoderStacksOut = decoders::stacks;
     "analog.sources": Nothing => AnalogSourcesOut = analog::list_sources;
     "analog.add": AnalogAddIn => AnalogOut = analog::add;
     "analog.update": AnalogUpdateIn => AnalogOut = analog::update;

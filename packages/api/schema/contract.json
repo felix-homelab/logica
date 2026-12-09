@@ -2299,6 +2299,13 @@
       "properties": {
         "decoder": {
           "$ref": "#/$defs/DecoderSummary"
+        },
+        "looksLike": {
+          "description": "Stacked protocols the new decoder's data reads as and no decoder reads yet (ADR 0015),\neach with its reason: a suggestion to add one with `input`. `decoder.stacks` lists all\nthat fit the decoder.",
+          "items": {
+            "$ref": "#/$defs/StackOption"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -2319,6 +2326,21 @@
       "required": [
         "capture",
         "decoder"
+      ],
+      "type": "object"
+    },
+    "DecoderStacksOut": {
+      "properties": {
+        "stacks": {
+          "description": "The stacked protocols that can read the decoder, found ones first.",
+          "items": {
+            "$ref": "#/$defs/StackOption"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "stacks"
       ],
       "type": "object"
     },
@@ -5503,6 +5525,48 @@
       ],
       "type": "object"
     },
+    "StackOption": {
+      "description": "A stacked protocol that can read a decoder, with whether the decoded data reads as it.",
+      "properties": {
+        "because": {
+          "description": "Why it was found, or why not.",
+          "type": "string"
+        },
+        "decoder": {
+          "description": "The decoder of this protocol that reads the decoder already, if there is one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "found": {
+          "description": "Whether what the decoder decoded reads as this protocol. A suggestion: nothing is added.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "protocol": {
+          "description": "The stacked protocol's id: `decoder.add` takes it as `protocol`, with the decoder's id as\n`input`.",
+          "type": "string"
+        },
+        "settings": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SettingValue"
+          },
+          "description": "Settings read off the decoded data, for `decoder.add`; the others keep their defaults.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "protocol",
+        "name",
+        "found",
+        "because",
+        "settings"
+      ],
+      "type": "object"
+    },
     "Symptom": {
       "properties": {
         "action": {
@@ -6443,7 +6507,7 @@
         "$ref": "#/$defs/DecoderOut"
       },
       "safety": "read",
-      "summary": "Add a decoder (protocol, roles, settings), or one from a detection; undo removes it.",
+      "summary": "Add a decoder (protocol, roles, settings), or one from a detection; says which stacked protocols its data reads as; undo removes it.",
       "undo": {
         "kind": "inverse"
       }
@@ -6476,6 +6540,21 @@
       "summary": "Remove a decoder; undo restores it with the same id.",
       "undo": {
         "kind": "inverse"
+      }
+    },
+    "decoder.stacks": {
+      "input": {
+        "$ref": "#/$defs/DecoderRef"
+      },
+      "lease": false,
+      "longRunning": false,
+      "output": {
+        "$ref": "#/$defs/DecoderStacksOut"
+      },
+      "safety": "read",
+      "summary": "The stacked protocols that can read a decoder (SPI flash on SPI), each with whether the decoded data reads as it and why; add one with decoder.add and input.",
+      "undo": {
+        "kind": "query"
       }
     },
     "decoder.update": {

@@ -278,6 +278,66 @@ fn the_spi_decoder_must_fit_a_flash() {
     assert!(d.frames.is_empty() && d.packets.is_empty());
 }
 
+#[test]
+fn a_flash_is_recognised_in_what_the_spi_decoder_read_and_says_why() {
+    let l = sample("4_SPI_wrong_mode.demo").unwrap();
+    let d = only(&l, "spi", None);
+    let f = recognise(&l, "spi", &d.roles, &d.settings, "spi-flash");
+    assert_eq!(
+        (f.found, f.because.as_str()),
+        (
+            true,
+            "All 4 transfers start with a flash command (25-series) and have the bytes that command needs."
+        )
+    );
+    assert!(f.settings.is_empty());
+    // in the wrong SPI mode the bytes are other bytes
+    let wrong = with(&d, "mode", if t(&d, "mode") == "0" { "1" } else { "0" }.into());
+    let f = recognise(&l, "spi", &d.roles, &wrong, "spi-flash");
+    assert!(!f.found, "{}", f.because);
+    assert!(
+        f.because.starts_with("Only ") && f.because.ends_with("the SPI mode or bit order is wrong."),
+        "{}",
+        f.because
+    );
+
+    // one unknown command in five is a command this decoder does not have
+    let ok: (&[u8], &[u8]) = (&[0x06], &[0]);
+    let odd: (&[u8], &[u8]) = (&[0xE7, 1, 2], &[0, 0, 0]);
+    let (l, r) = flash_capture(&[ok, ok, ok, ok, odd], ALL);
+    let f = recognise(&l, "spi", &r, &Settings::new(), "spi-flash");
+    assert_eq!(
+        (f.found, f.because.as_str()),
+        (
+            true,
+            "4 of 5 transfers start with a flash command (25-series) and have the bytes that command needs."
+        )
+    );
+    // two in five is another chip
+    let (l, r) = flash_capture(&[ok, ok, ok, odd, odd], ALL);
+    assert!(!recognise(&l, "spi", &r, &Settings::new(), "spi-flash").found);
+    // one transfer does not tell, and neither does none
+    let (l, r) = flash_capture(&[ok], ALL);
+    let f = recognise(&l, "spi", &r, &Settings::new(), "spi-flash");
+    assert_eq!(
+        (f.found, f.because.as_str()),
+        (false, "There is only one transfer, which is too little to tell a flash from another SPI chip.")
+    );
+    let (l, r) = flash_capture(&[], ALL);
+    let f = recognise(&l, "spi", &r, &Settings::new(), "spi-flash");
+    assert_eq!(
+        (f.found, f.because.as_str()),
+        (false, "The SPI decoder has no byte on MOSI, so there is no command to look at.")
+    );
+    // an SPI decoder that cannot carry flash commands says what it needs
+    let (l, r) = flash_capture(&[ok, ok], &["clk", "cs", "miso"]);
+    let f = recognise(&l, "spi", &r, &Settings::new(), "spi-flash");
+    assert_eq!(
+        (f.found, f.because.as_str()),
+        (false, "Flash commands are sent on MOSI. Give the SPI decoder a channel for MOSI.")
+    );
+}
+
 // ------------------------------------------------------------------ I2C EEPROM
 
 fn w(address: u8, data: &[u8]) -> I2cTransfer {
@@ -479,5 +539,54 @@ fn small_chips_keep_address_bits_in_the_device_address() {
         [
             "The I2C decoder has no transfer to an EEPROM address (0x50 to 0x57). If the EEPROM is somewhere else, set its address."
         ]
+    );
+}
+
+#[test]
+fn an_eeprom_is_recognised_by_its_address_and_the_length_of_its_memory_address() {
+    let wires = roles(&[("scl", Some(0)), ("sda", Some(1))]);
+    let look = |l: &Loaded| recognise(l, "i2c", &wires, &Settings::new(), "i2c-eeprom");
+    // the sample: a write, then an address of two bytes and a read
+    let l = sample("3_I2C_bus.demo").unwrap();
+    let d = only(&l, "i2c", None);
+    let f = recognise(&l, "i2c", &d.roles, &d.settings, "i2c-eeprom");
+    assert_eq!(
+        (f.found, f.because.as_str()),
+        (
+            true,
+            "0x50 answered 2 writes and 1 read; 0x50 to 0x57 is where 24-series EEPROMs answer. The address before each read is two bytes, as for a 24C32 and larger."
+        )
+    );
+    assert_eq!(f.settings, settings(&[("memory", "24c32".into())]));
+
+    // one address byte before the read: a small chip, and the settings to add it with say so
+    let l = eeprom_capture(&[(0.0, vec![w(0x51, &[0x10]), r(0x51, &[1, 2, 3])])]);
+    let f = look(&l);
+    assert!(f.found && f.because.contains("The address before each read is one byte"), "{}", f.because);
+    assert_eq!(f.settings, settings(&[("memory", "24c02".into())]));
+    // those settings read it right
+    assert_eq!(
+        titles(&decode_stacked(&l, "i2c", &wires, &Settings::new(), "i2c-eeprom", &f.settings).unwrap()),
+        ["Read 3 bytes from 0x10"]
+    );
+
+    // only a write: an EEPROM by its address, the size a guess
+    let l = eeprom_capture(&[(0.0, vec![w(0x50, &[0, 0x10, 7])])]);
+    let f = look(&l);
+    assert!(f.found && f.because.ends_with("so the memory size is a guess: check it."), "{}", f.because);
+    assert!(f.settings.is_empty());
+
+    // other chips, and an address where nothing answers
+    let l = eeprom_capture(&[(0.0, vec![w(0x48, &[0])]), (1.0, vec![r(0x27, &[0xFF])])]);
+    let f = look(&l);
+    assert_eq!(
+        (f.found, f.because.as_str()),
+        (false, "No transfer is to an address from 0x50 to 0x57, where 24-series EEPROMs answer.")
+    );
+    let l = eeprom_capture(&[(0.0, vec![nobody(0x50)]), (1.0, vec![nobody(0x53)])]);
+    let f = look(&l);
+    assert_eq!(
+        (f.found, f.because.as_str()),
+        (false, "Nothing answered at 0x50 and 0x53, so there is no EEPROM transfer to read.")
     );
 }

@@ -47,4 +47,8 @@ less, but an undo history entry would have to restore several decoders).
 - A stacked decoder can sit on another stacked decoder; no built-in one does yet.
 - The serial ADC keeps its own bus decoder for now. It can become a layer later without a change
   to saved captures.
-- Detection does not suggest stacked decoders yet; the person or agent adds them.
+- A stacked protocol can say whether what a decoder decoded reads as it, with the reason and
+  the settings it read off the data (`Protocol::recognise`). `decoder.stacks` asks every stacked
+  protocol that fits a decoder, and `decoder.add` returns the ones that were found. It is a
+  suggestion: the person or agent adds the decoder. `analysis.detect` looks at channels and does
+  not decode, so it does not name stacked protocols.

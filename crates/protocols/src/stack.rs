@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use logica_core::Sample;
 
 use crate::stream::{Out, Output};
-use crate::types::{Frame, Packet, Settings};
+use crate::types::{DecodeResult, Frame, Packet, Settings};
 
 /// The decoder a stacked decoder reads.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -39,6 +39,28 @@ pub struct StackSetup {
     pub below: Below,
     /// The stacked decoder's own settings with defaults applied.
     pub settings: Settings,
+}
+
+/// Whether what a decoder decoded reads as a stacked protocol ([`crate::Protocol::recognise`]).
+/// It is a suggestion with its reason: nothing is added from it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Recognised {
+    pub found: bool,
+    /// Why it was found, or why not.
+    pub because: String,
+    /// Settings read off the decoded data, to add the decoder with; the others keep their
+    /// defaults.
+    pub settings: Settings,
+}
+
+impl Recognised {
+    pub fn found(because: impl Into<String>) -> Self {
+        Recognised { found: true, because: because.into(), settings: Settings::new() }
+    }
+    pub fn not(because: impl Into<String>) -> Self {
+        Recognised { found: false, because: because.into(), settings: Settings::new() }
+    }
 }
 
 /// A decoder fed by the output of another decoder.
@@ -121,6 +143,14 @@ pub fn decoder<L: Layer>(
         return Ok(Box::new(d));
     }
     Ok(Box::new(Driver { layer, waiting: VecDeque::new(), out: Out::new(true), ended: false }))
+}
+
+/// Hands every packet of a finished decode to `layer` and returns the layer, for what it
+/// counted; what it emitted is dropped.
+pub fn read_all<L: Layer>(layer: L, below: &DecodeResult) -> L {
+    let mut d = Driver { layer, waiting: VecDeque::new(), out: Out::new(true), ended: false };
+    d.push(&below.frames, &below.packets);
+    d.layer
 }
 
 #[cfg(test)]

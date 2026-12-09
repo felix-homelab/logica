@@ -138,7 +138,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     // decoders
     edit(
         "decoder.add",
-        "Add a decoder (protocol, roles, settings), or one from a detection; undo removes it.",
+        "Add a decoder (protocol, roles, settings), or one from a detection; says which stacked protocols its data reads as; undo removes it.",
     ),
     edit(
         "decoder.update",
@@ -148,6 +148,10 @@ pub const COMMANDS: &[CommandSpec] = &[
     query(
         "decoder.frames",
         "Decoded packets or frames by time range, kind, problem and text, paged; optionally explained.",
+    ),
+    query(
+        "decoder.stacks",
+        "The stacked protocols that can read a decoder (SPI flash on SPI), each with whether the decoded data reads as it and why; add one with decoder.add and input.",
     ),
     // virtual analog channels (ADR 0010)
     query("analog.sources", "The sources of virtual analog channels, with their channels and settings."),
