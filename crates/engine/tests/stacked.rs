@@ -263,6 +263,91 @@ fn saving_and_reopening_restores_the_stack() {
 }
 
 #[test]
+fn a_decoder_says_which_stacked_protocols_its_data_reads_as() {
+    let mut e = Engine::new(EngineConfig::default());
+    // adding the I2C decoder already says what it looks like, with the settings to add it with
+    let c = open(&mut e, "3_I2C_bus.demo");
+    let o = run(
+        &mut e,
+        &agent(),
+        "decoder.add",
+        json!({ "capture": c, "protocol": "i2c", "roles": { "scl": 1, "sda": 2 } }),
+    );
+    let i2c = o["decoder"]["id"].as_str().unwrap().to_string();
+    let like = o["looksLike"].as_array().unwrap();
+    assert_eq!(like.len(), 1);
+    assert_eq!(
+        (&like[0]["protocol"], &like[0]["name"], &like[0]["found"], &like[0]["decoder"]),
+        (&json!("i2c-eeprom"), &json!("I2C EEPROM"), &json!(true), &Value::Null)
+    );
+    assert_eq!(like[0]["settings"], json!({ "memory": "24c32" }));
+    assert!(like[0]["because"].as_str().unwrap().starts_with("0x50 answered 2 writes and 1 read;"));
+    let stacks = |e: &mut Engine, c: &str, d: &str| {
+        run(e, &agent(), "decoder.stacks", json!({ "capture": c, "decoder": d }))["stacks"].clone()
+    };
+    assert_eq!(stacks(&mut e, &c, &i2c), json!(like));
+    // looking changes nothing and is not in the history: the file and the decoder are
+    let history = run(&mut e, &Actor::User, "history.list", json!({}));
+    assert_eq!(history["entries"].as_array().unwrap().len(), 2, "{history}");
+
+    // once added it is named as the decoder that reads it, and it reads nothing itself
+    let ee = run(
+        &mut e,
+        &agent(),
+        "decoder.add",
+        json!({ "capture": c, "protocol": "i2c-eeprom", "input": i2c, "settings": like[0]["settings"] }),
+    );
+    assert!(ee.get("looksLike").is_none(), "{ee}");
+    let ee = ee["decoder"]["id"].as_str().unwrap().to_string();
+    assert_eq!(stacks(&mut e, &c, &i2c)[0]["decoder"], json!(ee));
+    assert_eq!(stacks(&mut e, &c, &ee), json!([]));
+
+    // an SPI decoder in the wrong mode does not read as a flash, and says why; in the right one it does
+    let c = open(&mut e, "4_SPI_wrong_mode.demo");
+    let roles = json!({ "clk": 3, "miso": 4, "cs": 5, "mosi": 6 });
+    let o = run(
+        &mut e,
+        &agent(),
+        "decoder.add",
+        json!({ "capture": c, "protocol": "spi", "roles": roles, "settings": { "mode": "0" } }),
+    );
+    assert!(o.get("looksLike").is_none(), "{o}");
+    let spi = o["decoder"]["id"].as_str().unwrap().to_string();
+    let s = stacks(&mut e, &c, &spi);
+    assert_eq!((&s[0]["protocol"], &s[0]["found"]), (&json!("spi-flash"), &json!(false)));
+    assert!(s[0]["because"].as_str().unwrap().ends_with("the SPI mode or bit order is wrong."), "{s}");
+    run(
+        &mut e,
+        &agent(),
+        "decoder.update",
+        json!({ "capture": c, "decoder": spi, "settings": { "mode": "1" } }),
+    );
+    let s = stacks(&mut e, &c, &spi);
+    assert_eq!(
+        (&s[0]["found"], &s[0]["because"]),
+        (
+            &json!(true),
+            &json!(
+                "All 4 transfers start with a flash command (25-series) and have the bytes that command needs."
+            )
+        )
+    );
+
+    // a decoder nothing stacks on has no options; a missing one is an error
+    let c = open(&mut e, "1_UART_easy.demo");
+    let uart = run(
+        &mut e,
+        &agent(),
+        "decoder.add",
+        json!({ "capture": c, "protocol": "uart", "roles": { "data": 0 } }),
+    );
+    assert!(uart.get("looksLike").is_none());
+    assert_eq!(stacks(&mut e, &c, uart["decoder"]["id"].as_str().unwrap()), json!([]));
+    let (code, _) = fail(&mut e, "decoder.stacks", json!({ "capture": c, "decoder": "nope" }));
+    assert_eq!(code, ErrorCode::NotFound);
+}
+
+#[test]
 fn an_eeprom_decoder_reads_the_i2c_decoder_below_it() {
     let mut e = Engine::new(EngineConfig::default());
     let c = open(&mut e, "3_I2C_bus.demo");

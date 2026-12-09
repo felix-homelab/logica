@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 use logica_core::measure::ChannelMeasurement;
 
 use crate::buses::Bus;
-use crate::stack::{StackSetup, StackedDecoder};
+use crate::stack::{Recognised, StackSetup, StackedDecoder};
 use crate::stream::{DecoderSetup, StreamDecoder};
-use crate::types::{Detection, Rejection, RoleSpec, SettingSpec, Settings};
+use crate::types::{DecodeResult, Detection, Rejection, RoleSpec, SettingSpec, Settings};
 use crate::window::{WinChannel, Window};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -164,6 +164,11 @@ pub trait Protocol: Send + Sync {
         _snapshot: Option<serde_json::Value>,
     ) -> Result<Box<dyn StackedDecoder>, String> {
         Err(format!("{} reads channels, not another decoder.", self.name()))
+    }
+    /// For a stacked protocol: whether what the decoder described by `setup.below` decoded
+    /// reads as this protocol, with the reason either way. `None` when it cannot tell.
+    fn recognise(&self, _setup: &StackSetup, _below: &DecodeResult) -> Option<Recognised> {
+        None
     }
 }
 

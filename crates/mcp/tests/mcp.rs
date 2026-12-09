@@ -152,6 +152,24 @@ async fn the_agent_scenario(mode: ClientLifecycleMode) {
     let d = out["decoder"]["id"].as_str().unwrap().to_string();
     assert!(t.starts_with(&format!("Added decoder {d} I2C")), "{t}");
 
+    // a decoder whose data reads as a stacked protocol says so, with why and how to add it
+    let (_, bus) = ok(&client, "open_file", json!({ "path": fixture("3_I2C_bus.demo") })).await;
+    let bus = bus["capture"]["id"].as_str().unwrap().to_string();
+    let (t, out) = ok(
+        &client,
+        "decoder",
+        json!({ "action": "add", "capture": bus, "protocol": "i2c", "roles": { "scl": 1, "sda": 2 } }),
+    )
+    .await;
+    let on = out["decoder"]["id"].as_str().unwrap();
+    assert!(t.contains("Its data reads as I2C EEPROM: 0x50 answered 2 writes and 1 read;"), "{t}");
+    assert!(
+        t.contains(&format!(
+            "To decode that, add protocol \"i2c-eeprom\" with input \"{on}\", settings {{\"memory\":\"24c32\"}}."
+        )),
+        "{t}"
+    );
+
     let (t, out) = ok(
         &client,
         "get_decoded",

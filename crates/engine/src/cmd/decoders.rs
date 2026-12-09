@@ -15,7 +15,7 @@ use logica_protocols::types::{
 
 use crate::contract::{CommandError, ErrorCode, Event};
 use crate::engine::{Ctx, Done, Engine, err};
-use crate::stack::{LiveStack, readers, reads_decoder};
+use crate::stack::{LiveStack, StackOption, options, readers, reads_decoder};
 use crate::state::{Decoder, DecoderConfig, DecoderSummary, Live};
 
 use super::{Nothing, inv, out};
@@ -144,8 +144,28 @@ pub struct DecoderAddIn {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct DecoderOut {
     pub decoder: DecoderSummary,
+    /// Stacked protocols the new decoder's data reads as and no decoder reads yet (ADR 0015),
+    /// each with its reason: a suggestion to add one with `input`. `decoder.stacks` lists all
+    /// that fit the decoder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looks_like: Vec<StackOption>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct DecoderStacksOut {
+    /// The stacked protocols that can read the decoder, found ones first.
+    pub stacks: Vec<StackOption>,
+}
+
+/// The stacked protocols that can read a decoder, and whether its data reads as each.
+pub(crate) fn stacks(e: &mut Engine, _: &Ctx, i: DecoderRef) -> Result<Done, CommandError> {
+    find(e, &i.capture, &i.decoder)?;
+    let c = e.capture(&i.capture)?;
+    let stacks = options(&e.registry, &c.decoders, &i.decoder, c.meta.sample_rate_hz);
+    Ok(Done::query(out(&DecoderStacksOut { stacks })))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -195,6 +215,11 @@ pub(crate) fn add(e: &mut Engine, _: &Ctx, i: DecoderAddIn) -> Result<Done, Comm
     }
     let summary = DecoderSummary::of(&id, &d);
     c.decoders.insert(id.clone(), d);
+    let c = e.capture(&i.capture)?;
+    let looks_like: Vec<StackOption> = options(&e.registry, &c.decoders, &id, c.meta.sample_rate_hz)
+        .into_iter()
+        .filter(|o| o.found && o.decoder.is_none())
+        .collect();
     e.emit(Event::DecoderUpdated { capture: i.capture.clone(), decoder: id.clone() });
     super::analog::follow_decoder(e, &i.capture, &id);
     let canonical = DecoderAddIn {
@@ -205,7 +230,7 @@ pub(crate) fn add(e: &mut Engine, _: &Ctx, i: DecoderAddIn) -> Result<Done, Comm
         ..i.clone()
     };
     Ok(Done::edit(
-        out(&DecoderOut { decoder: summary }),
+        out(&DecoderOut { decoder: summary, looks_like }),
         inv("decoder.remove", &DecoderRef { capture: i.capture.clone(), decoder: id }),
         format!("added {} {title} decoder{on}", article(&title)),
     )

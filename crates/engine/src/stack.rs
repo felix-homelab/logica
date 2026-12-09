@@ -4,12 +4,15 @@
 
 use std::collections::BTreeMap;
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use logica_core::Sample;
-use logica_protocols::Registry;
 use logica_protocols::analyse::decoding_protocol;
 use logica_protocols::stack::{Below, StackSetup, StackedDecoder};
 use logica_protocols::stream::collect_into;
-use logica_protocols::types::{DecodeResult, SettingSpec};
+use logica_protocols::types::{DecodeResult, SettingSpec, Settings};
+use logica_protocols::{Protocol, Registry};
 
 use crate::cmd::decoders::article;
 use crate::state::{Decoder, DecoderConfig};
@@ -44,6 +47,80 @@ pub fn reads_decoder(registry: &Registry, cfg: &DecoderConfig) -> Result<bool, S
     }
 }
 
+/// What the stacked protocol `p` with `settings` is created from on a decoder `below` of `b`.
+fn setup(
+    p: &dyn Protocol,
+    settings: &Settings,
+    b: &dyn Protocol,
+    below: &DecoderConfig,
+    rate: f64,
+) -> StackSetup {
+    StackSetup {
+        sample_rate_hz: rate,
+        below: Below {
+            protocol: b.id().into(),
+            settings: SettingSpec::with_defaults(b.settings(), &below.settings),
+            roles: below.roles.iter().filter(|(_, ch)| ch.is_some()).map(|(k, _)| k.clone()).collect(),
+        },
+        settings: SettingSpec::with_defaults(p.settings(), settings),
+    }
+}
+
+/// A stacked protocol that can read a decoder, with whether the decoded data reads as it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StackOption {
+    /// The stacked protocol's id: `decoder.add` takes it as `protocol`, with the decoder's id as
+    /// `input`.
+    pub protocol: String,
+    pub name: String,
+    /// Whether what the decoder decoded reads as this protocol. A suggestion: nothing is added.
+    pub found: bool,
+    /// Why it was found, or why not.
+    pub because: String,
+    /// Settings read off the decoded data, for `decoder.add`; the others keep their defaults.
+    pub settings: Settings,
+    /// The decoder of this protocol that reads the decoder already, if there is one.
+    pub decoder: Option<String>,
+}
+
+/// The stacked protocols that can read the decoder `id`: found ones first, then by name.
+pub fn options(
+    registry: &Registry,
+    decoders: &BTreeMap<String, Decoder>,
+    id: &str,
+    rate: f64,
+) -> Vec<StackOption> {
+    let Some(below) = decoders.get(id) else { return Vec::new() };
+    let Ok(b) = decoding_protocol(registry, &below.config.protocol) else { return Vec::new() };
+    let mut all: Vec<StackOption> = registry
+        .all()
+        .iter()
+        .filter(|p| p.has_decoder() && p.stacks_on().contains(&b.id()))
+        .map(|p| {
+            let s = setup(p.as_ref(), &Settings::new(), b, &below.config, rate);
+            let (found, because, settings) = match p.recognise(&s, &below.result) {
+                Some(r) => (r.found, r.because, r.settings),
+                None => (
+                    false,
+                    format!(
+                        "{} does not tell from the data whether it fits. Add it to see what it reads.",
+                        p.name()
+                    ),
+                    Settings::new(),
+                ),
+            };
+            let decoder = decoders
+                .iter()
+                .find(|(_, d)| d.config.input.as_deref() == Some(id) && d.config.protocol == p.id())
+                .map(|(k, _)| k.clone());
+            StackOption { protocol: p.id().into(), name: p.name().into(), found, because, settings, decoder }
+        })
+        .collect();
+    all.sort_by(|a, b| b.found.cmp(&a.found).then_with(|| a.name.cmp(&b.name)));
+    all
+}
+
 /// A stacked decoder and how much of the decoder below it has read.
 pub struct LiveStack {
     decoder: Box<dyn StackedDecoder>,
@@ -72,15 +149,7 @@ impl LiveStack {
                 b.name()
             ));
         }
-        let setup = StackSetup {
-            sample_rate_hz,
-            below: Below {
-                protocol: b.id().into(),
-                settings: SettingSpec::with_defaults(b.settings(), &below.settings),
-                roles: below.roles.iter().filter(|(_, ch)| ch.is_some()).map(|(k, _)| k.clone()).collect(),
-            },
-            settings: SettingSpec::with_defaults(p.settings(), &cfg.settings),
-        };
+        let setup = setup(p, &cfg.settings, b, below, sample_rate_hz);
         Ok(LiveStack { decoder: p.stacked(&setup, None)?, frames: 0, packets: 0 })
     }
 

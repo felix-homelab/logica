@@ -9,6 +9,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- Stacked decoders are suggested: a decoder says which stacked protocols its data reads as, and
+  why (flash commands in SPI transfers; a device answering at 0x50 to 0x57 on I²C, with the
+  memory size read off the length of its address). Through MCP the `decoder` tool says it when
+  a decoder is added; the command `decoder.stacks` lists every stacked protocol that can read a
+  decoder, found or not, with the reason. Nothing is added without being asked. (#25)
 - **I²C EEPROM**, a stacked decoder on an I²C decoder: what is written to and read from a
   24-series EEPROM with the memory address of every byte, the address carried over from earlier
   transfers, for chips with one or two address bytes. An EEPROM that does not answer while it

@@ -369,6 +369,14 @@ on an SPI decoder, the memory of an I2C EEPROM on an I2C decoder (both built in)
   A saved capture restores its stack from the bottom up.
 - Nothing is invented: a command cut short, an answer on a line the decoder below does not have,
   or data sent on two or four lines at once is a frame that says why it is not decoded.
+- **Recognition suggests, never adds.** A stacked protocol can say whether what a decoder decoded
+  reads as it (`Protocol::recognise`), with the reason either way and the settings it read off
+  the data. `decoder.stacks` lists the stacked protocols that can read a decoder, found ones
+  first, each with that reason and the decoder of it that is there already; `decoder.add`
+  returns the found ones for the decoder it added (`looksLike`). SPI flash is found when at
+  least four in five transfers (and at least two) start with a command it knows and have the
+  bytes that command needs; an I2C EEPROM when a device from 0x50 to 0x57 answers, with the
+  memory size set from the length of the address written right before a read.
 
 | Stacked decoder | Reads | Gives |
 |---|---|---|
@@ -445,7 +453,7 @@ extends to its last edge.
 ### Not built
 
 Named in earlier plans and not in the code: stacked decoders other than the ones in the table
-above (Modbus RTU, NMEA, AT commands), detection that suggests a stacked decoder, register maps
+above (Modbus RTU, NMEA, AT commands), register maps
 for chips, software and protocol triggers, comparing captures, and exporting captures to `.sr`,
 VCD or CSV. They are not promised by this document.
 

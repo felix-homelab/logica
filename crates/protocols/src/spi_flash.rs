@@ -13,7 +13,7 @@ use crate::bytes::low_byte;
 use crate::format::{self, char_of, hex, hex2};
 use crate::num;
 use crate::protocol::{Protocol, ProtocolInfo, symptoms};
-use crate::stack::{Layer, StackSetup, StackedDecoder, decoder};
+use crate::stack::{Layer, Recognised, StackSetup, StackedDecoder, decoder, read_all};
 use crate::stream::{NewFrame, Out};
 use crate::types::*;
 
@@ -668,25 +668,56 @@ impl Protocol for SpiFlashProtocol {
         setup: &StackSetup,
         snapshot: Option<serde_json::Value>,
     ) -> Result<Box<dyn StackedDecoder>, String> {
-        let below = &setup.below;
-        if !below.roles.iter().any(|r| r == "mosi") {
-            return Err("Flash commands are sent on MOSI. Give the SPI decoder a channel for MOSI.".into());
-        }
-        let word = below.settings.num("wordSize");
-        if word != 8.0 {
-            return Err(format!(
-                "Flash commands are bytes. Set the SPI decoder to 8 bits per word; it has {word}."
-            ));
-        }
-        decoder(
-            SpiFlash {
-                four: setup.settings.text("addressBytes") == "4",
-                has_cs: below.roles.iter().any(|r| r == "cs"),
-                ..SpiFlash::default()
-            },
-            snapshot,
-        )
+        decoder(layer(setup)?, snapshot)
     }
+    fn recognise(&self, setup: &StackSetup, below: &DecodeResult) -> Option<Recognised> {
+        let l = match layer(setup) {
+            Ok(l) => read_all(l, below),
+            Err(why) => return Some(Recognised::not(why)),
+        };
+        let good = l.commands - l.unknown - l.cut;
+        let transfers = format!("{} transfer{}", format::int(l.commands as f64), format::s(l.commands));
+        Some(match l.commands {
+            0 => Recognised::not("The SPI decoder has no byte on MOSI, so there is no command to look at."),
+            1 => Recognised::not(
+                "There is only one transfer, which is too little to tell a flash from another SPI chip.",
+            ),
+            // a few unknown ones are commands this decoder does not have; more is another chip
+            n if good * 5 >= n * 4 => Recognised::found(if good == n {
+                format!(
+                    "All {transfers} start with a flash command (25-series) and have the bytes that command needs."
+                )
+            } else {
+                format!(
+                    "{} of {transfers} start with a flash command (25-series) and have the bytes that command needs.",
+                    format::int(good as f64)
+                )
+            }),
+            _ => Recognised::not(format!(
+                "Only {} of {transfers} start with a flash command and have the bytes that command needs. If the chip is a flash, the SPI mode or bit order is wrong.",
+                format::int(good as f64)
+            )),
+        })
+    }
+}
+
+/// The layer for a setup, or what the SPI decoder needs first.
+fn layer(setup: &StackSetup) -> Result<SpiFlash, String> {
+    let below = &setup.below;
+    if !below.roles.iter().any(|r| r == "mosi") {
+        return Err("Flash commands are sent on MOSI. Give the SPI decoder a channel for MOSI.".into());
+    }
+    let word = below.settings.num("wordSize");
+    if word != 8.0 {
+        return Err(format!(
+            "Flash commands are bytes. Set the SPI decoder to 8 bits per word; it has {word}."
+        ));
+    }
+    Ok(SpiFlash {
+        four: setup.settings.text("addressBytes") == "4",
+        has_cs: below.roles.iter().any(|r| r == "cs"),
+        ..SpiFlash::default()
+    })
 }
 
 #[cfg(test)]

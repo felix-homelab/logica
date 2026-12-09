@@ -102,7 +102,7 @@ pub const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "decoder",
         title: "Add, change or remove a decoder",
-        description: "action \"add\" decodes a protocol on channels (roles such as {\"scl\": 5, \"sda\": 4}) with settings, or a stacked protocol (stacksOn in logica://protocols, such as \"spi-flash\" on an SPI decoder) on another decoder: input is that decoder's id, without roles; \"update\" changes roles or settings and says how the problem counts changed; \"remove\" deletes it. Every change can be undone.",
+        description: "action \"add\" decodes a protocol on channels (roles such as {\"scl\": 5, \"sda\": 4}) with settings, or a stacked protocol (stacksOn in logica://protocols, such as \"spi-flash\" on an SPI decoder) on another decoder: input is that decoder's id, without roles. Adding a decoder says which stacked protocols its data reads as, and why (run_command decoder.stacks asks again later); \"update\" changes roles or settings and says how the problem counts changed; \"remove\" deletes it. Every change can be undone.",
         read_only: false,
         kind: Kind::Actions(&[
             ("add", "decoder.add"),

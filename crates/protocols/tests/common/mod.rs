@@ -194,7 +194,7 @@ use logica_core::Sample;
 use logica_core::store::edges::EdgeBatch;
 use logica_protocols::analyse::{Decodes, decode_store_with};
 use logica_protocols::protocol::Protocol;
-use logica_protocols::stack::{Below, StackSetup, StackedDecoder};
+use logica_protocols::stack::{Below, Recognised, StackSetup, StackedDecoder};
 use logica_protocols::stream::{DecoderSetup, Output, StreamDecoder};
 
 /// A stacked protocol on the decoder of the protocol below it, as one decoder of the wires: what
@@ -290,6 +290,28 @@ pub fn decode_stacked(
         assert_eq!(other, whole, "{upper} on {below} differs with {b:?}");
     }
     Ok(whole)
+}
+
+/// Whether `upper` recognises itself in what a decoder of `below` decoded.
+pub fn recognise(
+    l: &Loaded,
+    below: &str,
+    roles: &Roles,
+    below_settings: &Settings,
+    upper: &str,
+) -> Recognised {
+    let (b, u) = (registry().get(below).unwrap(), registry().get(upper).unwrap());
+    let result = decode_as(l, below, roles, below_settings);
+    let setup = StackSetup {
+        sample_rate_hz: l.meta.sample_rate_hz,
+        below: Below {
+            protocol: below.into(),
+            settings: SettingSpec::with_defaults(b.settings(), below_settings),
+            roles: roles.iter().filter(|(_, ch)| ch.is_some()).map(|(k, _)| k.clone()).collect(),
+        },
+        settings: SettingSpec::with_defaults(u.settings(), &Settings::new()),
+    };
+    u.recognise(&setup, &result).expect("a stacked protocol says whether it fits")
 }
 
 pub fn titles(r: &DecodeResult) -> Vec<&str> {

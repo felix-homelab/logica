@@ -391,6 +391,21 @@ pub fn decoder(caps: &Captures, capture: &str, action: &str, out: &Value) -> Str
             for n in arr(&out["decoder"]["notes"]) {
                 let _ = writeln!(t, "Note: {}", s(n));
             }
+            // a suggestion with its reason; the agent decides
+            for l in arr(&out["looksLike"]) {
+                let settings = match l["settings"].as_object() {
+                    Some(o) if !o.is_empty() => format!(", settings {}", l["settings"]),
+                    _ => String::new(),
+                };
+                let _ = writeln!(
+                    t,
+                    "Its data reads as {}: {} To decode that, add protocol \"{}\" with input \"{}\"{settings}.",
+                    s(&l["name"]),
+                    s(&l["because"]),
+                    s(&l["protocol"]),
+                    s(&out["decoder"]["id"]),
+                );
+            }
             bounded(t)
         }
     }
