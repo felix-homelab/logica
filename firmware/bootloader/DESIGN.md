@@ -149,12 +149,15 @@ commands FNIRSI's application and the existing tools rely on keep their numbers 
 | `0x90` restart | as today, no reply |
 | `0xC0` describe | bootloader and protocol version, what it can do, why it did not start the application (which rule above), the record in force, the JEDEC ID of U38 |
 | `0xC1` erase | memory, address: erases one 4 KiB sector |
-| `0xC2` program | memory, address, length, data: programs up to 256 bytes inside one page and reads them back |
+| `0xC2` program | memory, address, length, data: programs up to 256 bytes inside one page, reads them back and compares the CRC-32 |
 | `0xC3` check | memory, address, length: the CRC-32 of the range |
 | `0xC4` commit | length, CRC-32, kind, flags: computes the CRC of the application itself and appends the record if it matches |
 | `0xC5` replace the bootloader | see below |
 
-Memory 0 is the code flash, memory 1 is U38.
+Memory 0 is the code flash, memory 1 is U38. Addresses and lengths are whole 32-bit words,
+because that is how the chip reads and writes its flash: the host fills an image up to a
+multiple of 4 bytes with `0xFF`, and the record holds that length. The bytes of each command
+are in the head of `src/commands.rs`.
 
 - **Bounds are in the flash routine, not in the commands.** Code flash: erase and program only
   inside `0x01000`–`0x63FFF`; the record sector only through `0xC4`, the settings sector only
@@ -200,28 +203,29 @@ bootloader.
 
 ## Will it fit
 
-The base is 3,000 bytes, so 1,096 are left. Estimates, none measured:
+Measured so far (2026-12-09), each step built and tested on the computer:
 
-| Addition | Estimate |
+| Step | Image | Left |
+|---|---|---|
+| The size trial: start-up, USB 2, code flash, an image update with the first word last | 3,000 | 1,096 |
+| 1 and 2: commit records, the check at start, the plain commands, the stay mark, the watchdog flag; the image update taken out | 3,620 | 476 |
+
+The first estimate for these two steps was about 350 bytes; they cost 620, and 1,068 before the
+flash interface was changed from words to bytes and the read-back from a comparison to a CRC.
+The estimates below are from the same hand and are to be read with that in mind:
+
+| Still to build | Estimate |
 |---|---|
-| Taken out: the image commands and their state | −350 |
-| CRC-32 and the check at start | +120 |
-| The commit records: find, check, append, renew | +300 |
-| The generic commands and `0xC0` | +250 |
-| U38: identify, read, erase, program a page | +450 |
-| Microsoft OS 2.0 descriptors, a BOS descriptor and their requests | +150 |
-| The stay mark in `R8_GLOB_RESET_KEEP` | +30 |
-| Serial number | +100 |
-| Replacing the bootloader | +250 |
-| **Sum** | **about 4,300** |
+| 3. U38: identify, read, erase, program a page | +450 |
+| 4. Microsoft OS 2.0 descriptors, a BOS descriptor and their requests | +150 |
+| 5. Replacing the bootloader | +250 |
+| 6. Serial number | +100 |
 
-That is about 200 bytes too many, with estimates that can each be wrong by a third. The base was
-not tuned at all; the obvious places are the 104-byte `memset`, the duplicated flash sequences
-and the 1,570 bytes of inlined command code. So it is close, and it is settled by building it in
-this order and measuring after each step:
-
-1. commit records and the check at start; 2. the generic commands; 3. U38; 4. the descriptors;
-5. replacing the bootloader; 6. the serial number.
+**That does not fit into 476 bytes.** What can still be won inside the 4 KiB, none of it tried:
+the 104-byte `memset` of the compiler's support library, the 1,780 bytes of inlined USB and
+command code, and the flash sequences. A few hundred bytes are plausible, the 950 above are
+not. So something leaves, in the order below, and the next step (U38) is the one that shows how
+much.
 
 **If it does not fit**, things leave the 4 KiB in this order: the serial number; then replacing
 the bootloader, which becomes a small application of ours that is installed like any other and

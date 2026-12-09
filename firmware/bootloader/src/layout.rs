@@ -1,35 +1,37 @@
-//! Where things are in the CH569's code flash on this board, as the vendor's application and
-//! the open firmware project use it (`firmware/bootloader-research.md`, "The flash layout in use
-//! today").
+//! Where things are in the CH569's code flash on this board (`DESIGN.md`, "Flash layout"), and
+//! which part each operation may write.
+
+use core::ops::Range;
 
 /// One erase block of the code flash.
 pub const SECTOR_BYTES: u32 = 0x1000;
+/// One program page of the code flash.
+pub const PAGE_BYTES: u32 = 0x100;
+/// The first address above the code flash.
+pub const FLASH_END: u32 = 0x70000;
 /// The bootloader has the first sector.
-pub const BOOTLOADER_BYTES: u32 = SECTOR_BYTES;
-/// The application is linked here and entered here.
-pub const APPLICATION_START: u32 = 0x1000;
-/// The first address the application may not reach.
-pub const APPLICATION_END: u32 = 0x65000;
-/// The settings block the vendor's application keeps. It is `0x68` bytes long.
-pub const SETTINGS_ADDRESS: u32 = 0x66000;
-/// The settings block in words.
-pub const SETTINGS_WORDS: usize = 0x68 / 4;
+pub const BOOTLOADER: Range<u32> = 0..0x1000;
+/// The application. It is linked at the start of this range and entered there.
+pub const APPLICATION: Range<u32> = 0x1000..0x64000;
+/// The commit records: which application is installed.
+pub const RECORDS: Range<u32> = 0x64000..0x65000;
+/// The sector with the settings block the vendor's application keeps.
+pub const SETTINGS: Range<u32> = 0x66000..0x67000;
+/// The length of the settings block.
+pub const SETTINGS_BYTES: usize = 0x68;
 /// Byte 4 of the settings block: 1 means "stay in the bootloader at the next start".
-pub const BOOT_SELECTION_WORD: usize = 1;
+pub const BOOT_SELECTION_BYTE: usize = 4;
 /// The value of the boot selection byte that keeps the bootloader.
 pub const STAY_IN_BOOTLOADER: u8 = 1;
 /// The factory block (the model bytes). The bootloader never writes it.
-pub const FACTORY_ADDRESS: u32 = 0x6F000;
+pub const FACTORY: Range<u32> = 0x6F000..0x70000;
 
-/// Whether the update commands may erase or program `bytes` bytes from `address`: only inside
-/// the application's range or the settings sector, so never the bootloader's own sector, the
-/// factory block or anything above the code flash.
-pub fn writable(address: u32, bytes: u32) -> bool {
-    let Some(end) = address.checked_add(bytes) else {
-        return false;
-    };
-    let within = |from: u32, to: u32| address >= from && end <= to;
-    within(APPLICATION_START, APPLICATION_END) || within(SETTINGS_ADDRESS, SETTINGS_ADDRESS + SECTOR_BYTES)
+/// Whether `bytes` bytes from `address` lie inside `range`.
+pub fn inside(range: &Range<u32>, address: u32, bytes: u32) -> bool {
+    match address.checked_add(bytes) {
+        Some(end) => address >= range.start && end <= range.end,
+        None => false,
+    }
 }
 
 #[cfg(test)]
@@ -37,18 +39,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_application_and_the_settings_sector_are_writable() {
-        assert!(writable(APPLICATION_START, 4));
-        assert!(writable(APPLICATION_END - 4, 4));
-        assert!(writable(SETTINGS_ADDRESS, SECTOR_BYTES));
+    fn inside_means_wholly_inside() {
+        assert!(inside(&APPLICATION, APPLICATION.start, 4));
+        assert!(inside(&APPLICATION, APPLICATION.end - 4, 4));
+        assert!(inside(&SETTINGS, SETTINGS.start, SECTOR_BYTES));
 
-        assert!(!writable(0, 4), "the bootloader's own sector");
-        assert!(!writable(APPLICATION_START - 4, 8), "a write that starts in the bootloader");
-        assert!(!writable(APPLICATION_END - 4, 8), "a write that runs past the application");
-        assert!(!writable(APPLICATION_END, 4), "the sector between application and settings");
-        assert!(!writable(SETTINGS_ADDRESS + SECTOR_BYTES, 4));
-        assert!(!writable(FACTORY_ADDRESS, 4), "the factory block");
-        assert!(!writable(0x70000, 4), "above the code flash");
-        assert!(!writable(u32::MAX - 1, 4), "an address that wraps");
+        assert!(!inside(&APPLICATION, 0, 4), "the bootloader's own sector");
+        assert!(!inside(&APPLICATION, APPLICATION.start - 4, 8), "starts in the bootloader");
+        assert!(!inside(&APPLICATION, APPLICATION.end - 4, 8), "runs into the records");
+        assert!(!inside(&APPLICATION, RECORDS.start, 4));
+        assert!(!inside(&APPLICATION, FACTORY.start, 4));
+        assert!(!inside(&APPLICATION, u32::MAX - 1, 4), "an address that wraps");
+        assert!(!inside(&(0..FLASH_END), FLASH_END - 4, 8), "past the end of the flash");
+    }
+
+    #[test]
+    fn the_parts_do_not_overlap_and_lie_in_the_flash() {
+        let parts = [BOOTLOADER, APPLICATION, RECORDS, SETTINGS, FACTORY];
+        for pair in parts.windows(2) {
+            assert!(pair[0].end <= pair[1].start);
+        }
+        for part in &parts {
+            assert_eq!(part.start % SECTOR_BYTES, 0);
+            assert_eq!(part.end % SECTOR_BYTES, 0);
+            assert!(part.end <= FLASH_END);
+        }
     }
 }

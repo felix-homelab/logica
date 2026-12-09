@@ -1,4 +1,4 @@
-# Provenance: bootloader skeleton
+# Provenance: bootloader
 
 Rule: [docs/development/clean-room.md](../../docs/development/clean-room.md#firmware-and-gateware).
 Everything here is our own code under Apache-2.0, written new.
@@ -31,6 +31,11 @@ touched, and no vendor firmware, dump or disassembly was read for it.
 
 For the size comparison in the README, the open project's bootloader was built locally from the
 same clone with xPack GCC 15.2.0. Nothing from that build is in this repository.
+
+From the same sources, for the steps after the size trial (2026-12-09, the maintainer's "go
+ahead" on [DESIGN.md](DESIGN.md)): the watchdog register and its enable bit, and the
+reset-surviving byte `R8_GLOB_RESET_KEEP`. The commit records, the check at start and the
+commands from `0xC0` on are our own design.
 
 ## Sources not used
 

@@ -7,7 +7,7 @@
 
 use core::ptr::{read_volatile, write_volatile};
 
-use logica_dla_bootloader::loader::REPLY_BYTES;
+use logica_dla_bootloader::commands::REPLY_BYTES;
 use logica_dla_bootloader::usb::{BULK_BYTES, COMMAND_ENDPOINT, Control, EP0_BYTES, REPLY_ENDPOINT, control};
 
 use crate::ch569::Reg;
