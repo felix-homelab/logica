@@ -115,9 +115,10 @@ Possible route:
    device should enumerate as `4348:55e0`.
 2. Use **WCHISPTool** (Windows) to enable the 2-wire debug interface. The WCH-LinkE guide says
    this is required before Link can download or debug a CH569.
-3. Connect **WCH-LinkE** to the board's debug header. The 6-pin header at the top of the board is
-   a candidate, but its pinout is **not documented** in the sources we read; trace it or find a
-   schematic. The CH569 pins are PA11 (SWDIO) and PA10 (SWCLK); ground and 3.3 V are also needed.
+3. Connect **WCH-LinkE** to the CH569's debug pins, PA11 (SWDIO) and PA10 (SWCLK); ground and
+   3.3 V are also needed. Where those pins can be reached on the board is **not known**. The
+   6-pin header P1 is labelled as JTAG (`TDO`, `TCK`, `TMS`), which is the FPGA's port, not this
+   one ([hardware.md](hardware.md#the-board)).
 4. Use WCH's toolchain or OpenOCD to read the internal flash. Whether the FNIRSI firmware leaves
    the debug interface enabled, or whether the flash is read-protected, is **unknown**. Enabling
    debug may change option bytes; do not do this on a device you cannot afford to lose.

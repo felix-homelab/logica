@@ -128,6 +128,38 @@ in the device's docs with its source named (as the rule requires) and reviewed a
 driver's own provenance (the sources listed above) is unchanged. The maintainer should confirm this
 split is acceptable before firmware facts are used to change driver behaviour.
 
+## Bootloader research (2026-12-09)
+
+At the maintainer's request ("do research and see what is possible", nothing to be tested on a
+device), an AI agent (Claude) wrote down what
+[firmware/bootloader-research.md](../../../firmware/bootloader-research.md) and the board
+section of [hardware.md](hardware.md#the-board) say. No code was written, no device was touched
+and no vendor firmware was read or disassembled for it. Sources:
+
+- The open firmware project's MIT source again, under the permission of 2026-12-07: its
+  bootloader, installer, flash, settings and USB 2 files, its linker scripts, its README and
+  `tools/dla16_flash.py`, from the local clone. The facts are written down as the open project's.
+- Two photos of both sides of an opened DLA-16 Plus board, posted in the EEVblog thread by
+  megabyte (the author of the open firmware project) and saved by the maintainer, read on
+  2026-12-09 for the part markings and the printed labels only. Until then the thread's photos
+  had not been opened (the entry above is from before that). The photos are not ours and are
+  not committed.
+- WCH's CH569 datasheet (`CH569DS1.PDF` V1.2), the CH565W/CH569W evaluation board manual and the
+  WCH-LinkE manual.
+- From WCH's example package (`openwch/ch569`, no open licence): the header `ISPEM569.h` and the
+  option-bytes example's `Main.c`, read for facts only (flash sizes, the configuration word).
+  Nothing from them is copied.
+- The Apache-2.0 HydraUSB3 projects (`wch-ch56x-bsp`, `wch-ch56x-lib`, their documentation), and
+  the READMEs and documentation of `wlink`, `wchisp`, `wch-ch56x-isp`, `isp55e0`, `ch552tool` and
+  the Rust crates named in the note, for what they support and their licences.
+- The EEVblog thread, prose only.
+
+**One GPL file was opened by mistake.** While looking for the licence of
+`hydrausb3/wch-ch56x-isp`, which has no licence file, the agent fetched the first 40 lines of
+`wch-ch56x-isp.c`. They hold the notice `GPL-2.0-only`, includes and general macros. Reading
+stopped there and nothing from it was used. No other source file of a GPL tool was opened; the
+factory bootloader's protocol is to be learned from our own USB capture, not from those tools.
+
 ## Unverified
 
 The protocol note's [Unknown list](PROTOCOL.md#unknown) is the complete list. Nothing in this
