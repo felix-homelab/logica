@@ -77,6 +77,9 @@ pub enum Safety {
     Capture,
     /// Drives pins (PWM); off until the person allows it in the app.
     Output,
+    /// Writes a device's firmware. The person's alone, in the app: the engine refuses every
+    /// other actor (ADR 0016).
+    Firmware,
 }
 
 /// How a command is undone (ADR 0008).
@@ -174,6 +177,9 @@ pub enum Event {
     LeaseChanged { device: String, holder: Option<Actor> },
     #[serde(rename = "device.disconnected")]
     DeviceDisconnected { device: String },
+    /// How far `firmware.update` is: what it is doing, and the bytes written of all it writes.
+    #[serde(rename = "firmware.progress")]
+    FirmwareProgress { device: String, step: String, done: u64, total: u64 },
     #[serde(rename = "command.executed")]
     CommandExecuted { entry: Option<u64>, actor: Actor, command: String, summary: String },
     /// Read the session again: after any recorded command, undo, redo or lease change.

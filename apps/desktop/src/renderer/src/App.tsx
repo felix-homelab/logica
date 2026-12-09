@@ -29,6 +29,7 @@ import { inspect,
 import { zoomAt } from './viewmath.ts';
 import { Boundary } from './Boundary.tsx';
 import { Start } from './Start.tsx';
+import { FirmwareUpdate } from './FirmwareUpdate.tsx';
 import { Settings } from './Settings.tsx';
 import { Activity } from './panels/Activity.tsx';
 import { Device } from './panels/Device.tsx';
@@ -323,6 +324,7 @@ function Main() {
       <CommandPalette isOpen={palette} onClose={() => setPalette(false)} session={session} active={active} actions={actions} />
       <KeyboardMap isOpen={keys} onClose={() => setKeys(false)} />
       <Settings isOpen={settings} onClose={() => setSettings(false)} />
+      <FirmwareUpdate />
 
       <Busy />
       <div className="notices" aria-live="polite">

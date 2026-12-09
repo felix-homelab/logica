@@ -133,7 +133,7 @@ folder) and computed the same way by the command line; `LOGICA_DATA_DIR` overrid
 
 ## The command API
 
-- Each command has a name, an input and output type, a safety class (`read`, `capture`, `output`),
+- Each command has a name, an input and output type, a safety class (`read`, `capture`, `output`, `firmware`),
   whether it needs a device lease, and how to build its inverse (or that it is not undoable).
 - **One contract for both languages.** The command and event types are defined in Rust
   (`crates/engine/src/contract.rs`, `schema.rs`); a JSON Schema is generated from them and checked

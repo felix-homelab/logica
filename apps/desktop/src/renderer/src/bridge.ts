@@ -30,6 +30,8 @@ export interface LogicaBridge {
   ready(coldStartMs: number): void;
   failed(message: string): void;
   chooseFiles(): Promise<string[]>;
+  /** A firmware file for an analyser, asked of the person. */
+  chooseFirmware(): Promise<string | null>;
   /** A path to save to, asked of the person; `kind` sets the dialog's file type. */
   chooseSave(suggested: string, kind?: 'lacap' | 'csv'): Promise<string | null>;
   pathOf(file: File): string;

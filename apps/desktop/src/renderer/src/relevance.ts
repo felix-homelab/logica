@@ -11,6 +11,11 @@ export interface EngineEvent {
   actor?: string;
   /** capture.progress and capture.done: samples per channel so far. */
   samples?: number;
+  /** firmware.progress: the device, what is being done, and the bytes written of all it writes. */
+  device?: string;
+  step?: string;
+  done?: number;
+  total?: number;
 }
 
 /** The session summary: anything recorded, captures, leases; views only from others. */

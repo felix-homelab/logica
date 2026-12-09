@@ -465,3 +465,17 @@ async fn an_agent_cannot_switch_an_output_through_run_command() {
     .await;
     assert!(m.contains("person"), "{m}");
 }
+
+#[tokio::test]
+async fn an_agent_cannot_read_or_write_firmware_through_run_command() {
+    let (client, _, _) = connect(legacy()).await;
+    for command in ["firmware.inspect", "firmware.update"] {
+        let m = err(
+            &client,
+            "run_command",
+            json!({ "command": command, "input": { "device": "synthetic/mix", "path": "firmware.bin" } }),
+        )
+        .await;
+        assert!(m.contains("is the person's alone") && m.contains("firmware"), "{m}");
+    }
+}

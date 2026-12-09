@@ -135,7 +135,9 @@ application whose CRC is right) that the check above makes unlikely and that SW4
   them to open projects; until one is assigned, development uses `1a86:5537`.
 - A serial number string from the chip's unique ID, so that two analysers can be told apart.
   **To find:** where the CH569 keeps its ID and whether it can be read without the factory
-  bootloader. **Not built: the fact is missing, and 52 bytes are left.**
+  bootloader. **Not built: the fact is missing, and 24 bytes are left.** What is built instead is a fixed
+  serial number, "1337" on every unit: it does not tell two analysers apart, but Windows knows
+  the analyser again on every USB port and keeps the driver it was given.
 
 ## Commands
 
@@ -223,14 +225,15 @@ Measured so far (2026-12-09), each step built and tested on the computer:
 | 3: U38 as memory 1 | 4,036 | 60 |
 | Size work: one routine for erase and program of the code flash, the command arguments read once, our own `memset` | 3,744 | 352 |
 | 4 and 5: Microsoft OS 2.0 descriptors, `0xC5`, the command code kept out of line | 4,044 | 52 |
+| A fixed serial number string, "1337" | 4,072 | 24 |
 
 **It fits, without the serial number.** The estimates were 450 bytes for U38 (it cost 416), 150
 for the descriptors (about 200) and 250 for `0xC5` (about 350 as built, from the flash; about
 600 from RAM, which is why that design was given up). What paid for it: 292 bytes of size work,
 and about 270 from stopping the compiler from inlining the commands into `main`.
 
-52 bytes are left. The serial number (step 6) is not built; it needs a fact first and then
-room. If something more is needed, the order in which things leave the 4 KiB stays: replacing
+24 bytes are left. The serial number from the chip's ID (step 6) is not built; it needs a fact
+first and then room; a fixed one, "1337", stands in for it. If something more is needed, the order in which things leave the 4 KiB stays: replacing
 the bootloader becomes a small application of ours that carries the new bootloader (the open
 project's way), then U38 moves into a helper loaded into RAM, which needs a fact we do not have
 (whether code can run from `RAMX`).
@@ -291,10 +294,27 @@ required check.
 
 ## On the host
 
-Not designed here. What is fixed by the rules of this repository: updating is a command in the
-engine first (ADR 0001); it is started and confirmed by the person in the app and is never
-available through MCP; the app says which bootloader and firmware it finds and keeps working
-with FNIRSI's.
+Built so far: the wire format (`devices/fnirsi-dla/protocol/src/boot.rs`, `core` only; the
+replace command `0xC5` is not in it yet), the update logic over a small link trait
+(`devices/fnirsi-dla/driver/src/boot.rs`) and a standalone flasher
+(`devices/fnirsi-dla/driver/examples/dla_boot.rs`, [README.md](README.md#the-flasher)). It has
+not run against a device. The logic is tested against the bootloader's own command code on its
+simulated flash (the `sim` feature of this crate).
+
+What the host does beyond the steps above:
+
+- It sends nothing that changes flash until `0x81` has answered with byte 9 equal to 2 and `0xC0`
+  with protocol version 1; the type that can send erase, program, check and commit is made only
+  by that check.
+- It checks the whole range with `0xC3` after writing and compares it with its own CRC-32 before
+  it commits; a difference ends the update without a commit.
+- A new record keeps the flags of the one in force, so that installing an application does not
+  claim that an FPGA image is whole when an FPGA update had stopped.
+
+Still fixed by the rules of this repository: updating is a command in the engine first (ADR
+0001); it is started and confirmed by the person in the app and is never available through MCP;
+the app says which bootloader and firmware it finds and keeps working with FNIRSI's. The
+flasher is not that command.
 
 ## What has to be measured on a device, in this order
 

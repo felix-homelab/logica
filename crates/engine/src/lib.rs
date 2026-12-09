@@ -17,3 +17,7 @@ pub mod state;
 
 pub use contract::{Actor, CommandError, ErrorCode, Event, Invocation};
 pub use engine::{Engine, EngineConfig};
+
+/// The pretend device that waits for firmware (tests of the firmware update, here and in the
+/// window).
+pub use logica_synthetic::waiting as waiting_device;

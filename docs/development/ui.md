@@ -93,6 +93,13 @@ command exists for agents and the command line too (ADR 0001).
 
 - The start screen: open a file (dialog, drop, recent files), the analysers the engine found, and
   how an agent connects.
+- The firmware update dialog (ADR 0016), for an analyser that waits in Logica's bootloader: the
+  start screen and the device panel show why it cannot capture and offer "Update firmware…". The
+  dialog asks for the firmware file, shows what it holds and which images will be written, then
+  a progress bar with what is being done (it cannot be closed while firmware is written), then
+  what was done or why it stopped, with "Try again". A working analyser offers the same dialog
+  under "About this analyser"; it is restarted into its bootloader when the update starts. The
+  file may also be a bootloader image of Logica's, which replaces the bootloader.
 - Captures as tabs, with the Start tab always there to return to the start screen; save, save as
   (a title that was the file's name takes the new file's name) and close (also with the middle
   mouse button on the tab), with a question before unsaved work is lost. A tab's tooltip is the

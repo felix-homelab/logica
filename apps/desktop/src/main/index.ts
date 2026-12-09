@@ -430,6 +430,17 @@ function buildMenu(): void {
 }
 
 ipcMain.handle('logica:choose-files', () => chooseFiles());
+ipcMain.handle('logica:choose-firmware', async () => {
+  const r = await dialog.showOpenDialog(main ?? BrowserWindow.getFocusedWindow()!, {
+    title: 'Choose the firmware file',
+    properties: ['openFile'],
+    filters: [
+      { name: 'Firmware', extensions: ['bin'] },
+      { name: 'All files', extensions: ['*'] },
+    ],
+  });
+  return r.canceled ? null : (r.filePaths[0] ?? null);
+});
 ipcMain.handle('logica:choose-save', async (_e, suggested: string, kind: unknown) => {
   // only the kinds the window knows; anything else is a capture
   const csv = kind === 'csv';

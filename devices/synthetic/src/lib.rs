@@ -12,6 +12,8 @@ use logica_device::{
 use logica_protocols::examples::EXAMPLES;
 use logica_protocols::synth::*;
 
+pub mod waiting;
+
 /// Rate of the `mix` programs.
 pub const MIX_RATE: f64 = 100e6;
 /// Length of one `mix` tile: 10 ms.
@@ -134,6 +136,9 @@ fn info(p: &Program) -> DeviceInfo {
         port: None,
         link_speed: None,
         channels: u32::try_from(p.tile.channels.len()).unwrap_or(u32::MAX),
+        updatable: false,
+        problem: None,
+        waiting: None,
     }
 }
 

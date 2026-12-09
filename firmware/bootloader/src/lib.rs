@@ -1,5 +1,5 @@
 //! The bootloader for the WCH CH569 in the FNIRSI DLA-16/32 Plus (`firmware/bootloader/DESIGN.md`).
-//! **It has never run on a device and is not for installing.**
+//! **Experimental.** It runs on one DLA-32 Plus since 2026-12-09 (`README.md`, "On a device").
 //!
 //! This library is everything that does not touch a register: the commit records ([`record`]),
 //! when the application is started ([`boot`]), the commands ([`commands`]) and what is answered
@@ -7,7 +7,7 @@
 //! the computer against a simulated flash, with the power cut at every write. The program next
 //! to it (`main.rs` and its modules) is the start-up code, the registers and the USB 2 device,
 //! and is only built for the chip.
-#![cfg_attr(not(test), no_std)]
+#![cfg_attr(not(any(test, feature = "sim")), no_std)]
 #![forbid(unsafe_code)]
 
 pub mod boot;
@@ -17,8 +17,10 @@ pub mod layout;
 pub mod record;
 pub mod usb;
 
-#[cfg(test)]
-mod sim;
+/// The two flashes on the computer. Behind a feature so that the host's tests can run the
+/// commands for real (`devices/fnirsi-dla`); the image for the chip never has it.
+#[cfg(any(test, feature = "sim"))]
+pub mod sim;
 
 /// A flash operation did not work. The chip gives no more than that: it was busy for too long,
 /// or the flash cannot be reached at the moment.

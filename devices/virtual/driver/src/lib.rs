@@ -126,6 +126,9 @@ fn info(address: &str, hello: &Hello) -> DeviceInfo {
         port: None,
         link_speed: None,
         channels: u32::try_from(hello.channels.len()).unwrap_or(u32::MAX),
+        updatable: false,
+        problem: None,
+        waiting: None,
     }
 }
 

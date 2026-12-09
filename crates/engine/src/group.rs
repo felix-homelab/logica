@@ -739,6 +739,9 @@ mod tests {
                 port: None,
                 link_speed: None,
                 channels: 2,
+                updatable: false,
+                problem: None,
+                waiting: None,
             },
             caps: Capabilities {
                 channels: vec![0, 1],

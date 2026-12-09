@@ -94,6 +94,9 @@ fn identify(transport: &mut dyn Transport) -> Result<Option<DeviceInfo>, DeviceE
         port,
         link_speed: transport.link_speed(),
         channels: protocol::HARDWARE.digital_channels,
+        updatable: false,
+        problem: None,
+        waiting: None,
     }))
 }
 

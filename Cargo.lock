@@ -541,6 +541,7 @@ version = "0.1.0"
 dependencies = [
  "logica-core",
  "logica-device",
+ "logica-dla-bootloader",
  "logica-fnirsi-dla-protocol",
  "nusb",
 ]

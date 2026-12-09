@@ -118,6 +118,13 @@ impl Logica {
                         "output.set is the person's alone: an agent cannot switch a hardware output.",
                     ));
                 }
+                if logica_engine::commands::spec(&command)
+                    .is_some_and(|s| s.safety == logica_engine::contract::Safety::Firmware)
+                {
+                    return Err(invalid(format!(
+                        "{command} is the person's alone: an agent cannot read or write a device's firmware. The person updates it in the app."
+                    )));
+                }
                 let input = args.remove("input").unwrap_or_else(|| json!({}));
                 let out = self.run(&actor, &command, input).await?;
                 return Ok(Outcome { text: text::generic(&command, &out), structured: out, image: None });

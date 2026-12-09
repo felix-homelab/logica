@@ -80,6 +80,7 @@ set; the engine's tests leave USB off, so an attached analyser does not change w
 | `LOGICA_DATA_DIR` | The data folder (working captures, the lock file, logs) instead of the default |
 | `LOGICA_USB=0` | Do not look for USB analysers |
 | `LOGICA_VLA` | Where to look for virtual analysers: comma-separated `host:port`; default `127.0.0.1:7171` to `7174` |
+| `LOGICA_TEST_FIRMWARE_DEVICE=<ms>` | The app's engine offers a pretend analyser that waits for firmware, for tests of the update dialog; the number is how long a hundredth of its update takes |
 | `LOGICA_UPDATE_CONTRACT=1` | Let the contract test rewrite the generated contract |
 
 ## Versions

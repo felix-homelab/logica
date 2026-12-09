@@ -1,6 +1,7 @@
 # The bootloader
 
-**Not for installing. It has never run on a device.** This is the bootloader for the analyser's
+**Experimental; installing it erases FNIRSI's bootloader for good.** It runs on one DLA-32 Plus since 2026-12-09, where
+the maintainer installed it ([On a device](#on-a-device)). This is the bootloader for the analyser's
 CH569, in Rust, being built on the computer step by step after [DESIGN.md](DESIGN.md). It
 started on 2026-12-09 as a trial of whether a Rust bootloader fits the 4 KiB the board's flash
 layout leaves for it ([bootloader-research.md](../bootloader-research.md)).
@@ -15,11 +16,14 @@ Built with the pinned toolchain (Rust 1.100.0) for `riscv32imac-unknown-none-elf
 | 1 and 2 of the design | commit records, the CRC check at every start, the plain flash commands; the image update of the trial is gone | 3,620 | 476 |
 | 3 | the FPGA image flash (U38) as a second memory | 4,036 | 60 |
 | Size work | one routine for erase and program of the code flash, command arguments read once, a `memset` of our own | 3,744 | 352 |
-| 4 and 5 | Microsoft OS 2.0 descriptors; replacing the bootloader; the command code kept out of line | **4,044** | **52** |
+| 4 and 5 | Microsoft OS 2.0 descriptors; replacing the bootloader; the command code kept out of line | 4,044 | 52 |
+| Serial | a fixed serial number string, "1337", the same on every unit | **4,072** | **24** |
 
-**Everything the design lists fits, except the serial number**, which is not built: where the
-chip keeps its unique ID is a fact nobody has written down ([DESIGN.md](DESIGN.md#usb)). 52
-bytes are left, so anything further has to be paid for by taking something out.
+**Everything the design lists fits, except a serial number of each unit's own**, which is not
+built: where the chip keeps its unique ID is a fact nobody has written down
+([DESIGN.md](DESIGN.md#usb)). A fixed serial number, "1337", stands in for it, so that Windows
+knows the analyser again on every USB port. 24 bytes are left, so anything further has to be
+paid for by taking something out.
 
 Two things about size that were not obvious: the compiler's choice to inline every command into
 `main` cost about 270 bytes (three `#[inline(never)]` in `src/commands.rs` undo it), and
@@ -79,7 +83,7 @@ src/record.rs    the commit records
 src/boot.rs      the start decision
 src/commands.rs  the commands
 src/usb.rs       descriptors, the standard control requests and the one vendor request
-src/sim.rs       both flashes on the computer, with a power cut at any write, for the tests
+src/sim.rs       both flashes on the computer, with a power cut at any write, for the tests (feature `sim`)
 src/main.rs      the image: start decision, command loop, panic handler   (chip only)
 src/start.rs     the first bytes of the image and the code before main    (chip only)
 src/ch569.rs     registers, clock, reset, watchdog, code flash            (chip only)
@@ -106,7 +110,54 @@ without unwinding. The second line prints the size of the image and of each func
 <file>` writes the image as plain bytes. Another profile does not link: the panic check needs
 the optimiser.
 
-The crate has no dependencies.
+The crate has no dependencies. Its one feature, `sim`, makes `src/sim.rs` public so that the
+host's tests (`devices/fnirsi-dla/driver`) can run the commands for real on the simulated
+flashes; the chip image is built without it and is unchanged by it.
+
+## The flasher
+
+`devices/fnirsi-dla/driver/examples/dla_boot.rs` is a standalone tool for the host side of the
+commands, built on the wire format in `devices/fnirsi-dla/protocol/src/boot.rs` and the update
+logic in `devices/fnirsi-dla/driver/src/boot.rs`. Its reading commands (`describe`, `check`, `verify`) have run against the DLA-32 Plus; its writing
+commands have not. The app's firmware update (ADR 0016) uses the same update logic through
+`devices/fnirsi-dla/driver/src/firmware.rs`; neither is reachable through MCP.
+
+```
+cargo run -p logica-fnirsi-dla --example dla_boot -- describe
+cargo run -p logica-fnirsi-dla --example dla_boot -- check code 0x1000 0x100     # or: check fpga 0 0x1000
+cargo run -p logica-fnirsi-dla --example dla_boot -- verify application.bin      # reads only
+cargo run -p logica-fnirsi-dla --example dla_boot -- commit application.bin --write
+cargo run -p logica-fnirsi-dla --example dla_boot -- install application.bin --write
+cargo run -p logica-fnirsi-dla --example dla_boot -- fpga fpga.bin application.bin --write
+cargo run -p logica-fnirsi-dla --example dla_boot -- stay --write                # or: leave, restart
+cargo run -p logica-fnirsi-dla --example dla_boot -- enter --write               # a running analyser into the bootloader
+cargo run -p logica-fnirsi-dla --example dla_boot -- replace bootloader.bin --write
+```
+
+- It goes on only if the device is our bootloader: byte 9 of the `0x81` reply is 2 and `0xC0`
+  answers protocol version 1. FNIRSI's application and other bootloaders answer `0x81` too and
+  are refused before any erase, program, check or commit is sent.
+- Without `--write` it only reads (`describe`, `check`, `verify` and the comparison that every
+  other subcommand starts with), says what it would do, and changes nothing. With `--write` it
+  says what it is about to do and does it. `commit`, `install`, `fpga`, `stay`, `leave` and
+  `restart` need `--write`.
+- Images are plain binaries; the application is linked at `0x1000`. An image is filled with
+  `0xFF` up to a multiple of 4 bytes, and the record holds that length.
+- `install` erases each sector when it is reached, programs 256-byte pages, asks for the CRC-32
+  of the whole range and compares it with its own, and commits only if they agree. `fpga` commits
+  the application without "FPGA image whole", writes and checks U38, and commits again with the
+  flag; it needs the application file that is installed, for the record's length and CRC-32.
+- A new record keeps the "FPGA image whole" and watchdog flags of the one in force (with no
+  record, "whole" is assumed). `--kind vendor` (default) or `--kind ours` sets the record's kind.
+- A reply that does not come is reported after a timeout (2 s; 3 s for an erase; 5 s and more for
+  a check or commit, by length). The timeouts for a check of the code flash and of U38 are
+  guesses with a margin; nobody has measured them.
+
+The tests (`cargo test -p logica-fnirsi-dla boot`) run this logic against `Commands::handle` on
+the simulated flashes: an install with its padding, sector-by-sector erase order, refusals, a
+reply that never comes, a device that is not ours, a read-back that differs (no commit is sent),
+an FPGA update that stops and is repeated, boot selection and restart. What they cannot show is
+how the real chip and WinUSB behave.
 
 ## What is not verified
 
@@ -121,9 +172,10 @@ The crate has no dependencies.
   bootloader of ours.** From the erase until the first page is programmed, sector 0 has no
   whole bootloader. What the chip does then (its factory bootloader, or nothing until SW4 is
   held) is not measured. The tests show only that the first page is written last.
-- **The Microsoft OS 2.0 descriptors were not tried on Windows.** They carry the compatible ID
-  only, no device interface GUID; whether our USB library opens the device without one is to be
-  tried. The IDs are still `1a86:5537`, for which a WCH driver may already be installed.
+- **The Microsoft OS 2.0 descriptors do not give WinUSB on a computer that has WCH's driver.**
+  Windows fetched them (2026-12-09), but the IDs are still `1a86:5537` and WCH's `CH375` driver
+  matches the hardware ID, which outranks a compatible ID. The driver had to be replaced with
+  WinUSB by hand; after that our USB library opened the device without a device interface GUID.
 - How long the check at start takes on the chip.
 - The start-up code assumes that the chip needs nothing before the jump at address 0 and that
   interrupts are off or harmless until the application sets them up.
@@ -131,5 +183,56 @@ The crate has no dependencies.
 - CI does not build the image for the chip yet.
 
 Installing a bootloader erases FNIRSI's, which cannot be backed up with the case closed
-([bootloader-research.md](../bootloader-research.md#tested-on-hardware-2026-12-09)), and
-offering one needs a decision record first. Do not flash this.
+([bootloader-research.md](../bootloader-research.md#tested-on-hardware-2026-12-09)). Logica does
+not install it and does not offer to (ADR 0016); what it does is update an analyser that already
+waits in it.
+
+`replace` is the host side of `0xC5`: it refuses a file without our mark or with a configuration
+word other than "not set" (that could change the chip's memory split or boot pin), programs the
+new bootloader into the sector at `0x63000`, reads it back, sends `0xC5` and reads the
+bootloader back in place. The chip's configuration and the application are not touched, unlike
+an installation through the factory bootloader. It ran on the DLA-32 Plus on 2026-12-09, from
+the app's firmware update, which uses the same code.
+
+## On a device
+
+On 2026-12-09 the maintainer installed the 4,044-byte image (CRC-32 `ea431f43`) on a DLA-32 Plus
+with WCHISPStudio through the chip's factory bootloader (button SW4; at first with the tool's default memory
+allocation and configuration pin, which was a mistake, see below). What was seen since, all with commands that only read:
+
+- It enumerates at high speed as `1a86:5537` and answers `0x81` and `0xC0`: our bootloader,
+  protocol version 1, waiting because no application has been committed.
+- `0xC3` over the first 4,044 bytes of the code flash gives `ea431f43`: the image is what was
+  built.
+- **The factory download erased far more than the first 4 KiB.** From `0x1000` to `0xFFFF` every
+  word reads `0xF7F9BF11` (the chip's configuration word), so FNIRSI's application is gone. The
+  settings block (`0x66000`) and the factory block (`0x6F000`) still hold data.
+- `0xC3` over U38 gives the CRC-32 of the 32-channel FPGA image of FNIRSI's firmware 1.1: the
+  FPGA image survived, and the bootloader's way of reading U38 works.
+
+The same day FNIRSI's firmware 1.1 was installed through it with the app's firmware update
+(ADR 0016): erase, program, check and commit of the application, and its start. The FPGA image
+was left as it was. The analyser answers as a DLA-32 Plus with firmware 1.1 again.
+
+**The chip's configuration matters, and WCHISPStudio writes it with the image.** Two of its
+defaults are wrong for this board:
+
+- **Memory allocation must be "RAMX 64KB + ROM 64KB".** With the default "RAMX 96KB + ROM 32KB"
+  our bootloader ran, and started FNIRSI's application, but the application never appeared on
+  USB. FNIRSI's application ends at about 53 KB, above the 32 KB that then run fast. Installing
+  the bootloader again with 64/64 and repeating the update made it work.
+- **With "Download Cfg Pin PA5" the factory bootloader is entered at every power-on**, with
+  nothing bridged, and the analyser takes about 10 s longer to start (the factory bootloader
+  leaves after 10 s without a request). Something on the board holds PA5 low at power-on. With
+  **"Download Cfg Pin PA13"** the factory bootloader is no longer entered when the analyser is
+  plugged in. Whether SW4 still brings it up with that setting has not been tried since.
+
+**The bootloader replaced itself over USB**, also on 2026-12-09 and from the app: the running
+analyser was sent into the bootloader (`0x89 01`, `0x90`), the image with the fixed serial number
+"1337" (4,072 bytes, CRC-32 `709548a2`) was written to the spare sector, checked, and put in
+place with `0xC5`; then FNIRSI's firmware was started again. The chip's configuration and the
+application were not touched. After that, FNIRSI's firmware was also installed once more from
+the app, starting from the running analyser.
+
+Not run on a device yet: the watchdog path, an update or a replacement that is cut off, and
+writing U38.

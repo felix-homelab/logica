@@ -1,0 +1,580 @@
+//! The host side of our own bootloader's update protocol (`firmware/bootloader/DESIGN.md`,
+//! "An update, as the host does it").
+//!
+//! The wire format is in [`crate::boot_wire`] (the protocol crate's `boot` module). This module
+//! is the logic on top of it: identify the bootloader, check a range, verify an image against
+//! the flash, commit, install an application or an FPGA image, choose what starts, restart. It
+//! talks through the small [`Link`] trait, so the tests run it against the bootloader's own
+//! command code on a simulated flash. [`UsbLink`] is the link over a `logica_device::Transport`.
+//!
+//! The standalone flasher (`examples/dla_boot.rs`) uses it directly; the engine reaches it through
+//! [`crate::firmware`], for the person's update in the app (ADR 0016). It is not reachable through
+//! MCP.
+//!
+//! All of it but writing U38 has run against a DLA-32 Plus (2026-12-09): FNIRSI's application
+//! was installed, committed and started through it, and the bootloader replaced itself.
+//!
+//! Safety of the update does not rest on this code: the bootloader starts nothing that does not
+//! match its commit record. What this code adds is order and care: it sends no erase, program,
+//! check or commit before it has identified our bootloader ([`Bootloader::identify`] is the only
+//! way to get one), it stops before the commit when a read-back differs, and it says why.
+
+use std::fmt;
+use std::time::Duration;
+
+use logica_device::{DeviceError, Transport};
+
+use crate::boot_wire::{
+    self as wire, BuildError, Command, Description, MEMORY_CODE, MEMORY_FPGA, Refusal, ReplyError,
+};
+
+/// How a command and its reply cross the USB link.
+pub trait Link {
+    /// Sends one command as a single bulk transfer.
+    fn send(&mut self, command: &[u8]) -> Result<(), DeviceError>;
+    /// The next reply, or `None` when none came within `timeout`.
+    fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError>;
+}
+
+/// The link over a `logica_device` transport: commands on bulk `0x02`, replies on bulk `0x82`.
+pub struct UsbLink<T: Transport> {
+    transport: T,
+}
+
+/// What `0x82` is read with. The bootloader answers with 64 bytes; FNIRSI's application answers
+/// `0x81` with a longer packet, and a read must be whole max packets (1024 on USB 3).
+const READ_BYTES: usize = 1024;
+const SEND_TIMEOUT: Duration = Duration::from_secs(2);
+
+impl<T: Transport> UsbLink<T> {
+    pub fn new(transport: T) -> Self {
+        Self { transport }
+    }
+}
+
+impl<T: Transport> Link for UsbLink<T> {
+    fn send(&mut self, command: &[u8]) -> Result<(), DeviceError> {
+        self.transport.submit_bulk_out(wire::COMMAND_ENDPOINT, command.to_vec())?;
+        match self.transport.reap(SEND_TIMEOUT)? {
+            Some(_) => Ok(()),
+            None => {
+                self.transport.cancel_all();
+                Err(DeviceError::new("The analyser did not take the command within 2 seconds."))
+            }
+        }
+    }
+
+    fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError> {
+        self.transport.submit_bulk_in(wire::REPLY_ENDPOINT, READ_BYTES)?;
+        match self.transport.reap(timeout)? {
+            Some(done) => Ok(Some(done.data)),
+            None => {
+                self.transport.cancel_all();
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Why an operation stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BootError {
+    /// The USB link failed.
+    Link(DeviceError),
+    /// The command got no reply in time.
+    NoReply { command: u8 },
+    /// The reply was not a reply to this command.
+    BadReply { command: u8, error: ReplyError },
+    /// The device is not our bootloader, and nothing that changes flash was sent.
+    NotOurs(String),
+    /// The bootloader refused the command.
+    Refused { command: u8, refusal: Refusal },
+    /// A command could not be built.
+    Unbuildable(BuildError),
+    /// The image cannot be used.
+    Image(String),
+    /// What the flash holds is not the image. Nothing was committed.
+    ReadBack { what: &'static str, expected: u32, got: u32, consequence: &'static str },
+    /// The application file is not the one the bootloader's record describes.
+    ApplicationDiffers,
+}
+
+impl fmt::Display for BootError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Link(error) => write!(f, "{error}"),
+            Self::NoReply { command } => write!(
+                f,
+                "The bootloader did not answer {} in time. It may have restarted, or be busy, or the device is not our bootloader.",
+                name(*command)
+            ),
+            Self::BadReply { command, error } => match error {
+                ReplyError::WrongCommand { got, .. } => write!(
+                    f,
+                    "The device answered {} with a reply to {}. The replies are out of step.",
+                    name(*command),
+                    name(*got)
+                ),
+                _ => write!(
+                    f,
+                    "The device answered {} with something that is not a 64-byte reply.",
+                    name(*command)
+                ),
+            },
+            Self::NotOurs(why) => write!(f, "{why} No command that changes flash was sent."),
+            Self::Refused { command, refusal } => {
+                write!(f, "The bootloader refused {}: {}.", name(*command), refusal.reason())
+            }
+            Self::Unbuildable(error) => write!(f, "{}", error.reason()),
+            Self::Image(why) => write!(f, "{why}"),
+            Self::ReadBack { what, expected, got, consequence } => {
+                write!(f, "{what} reads back with CRC-32 {got:#010x}, not {expected:#010x}. {consequence}")
+            }
+            Self::ApplicationDiffers => write!(
+                f,
+                "The application file is not what the flash holds, so the bootloader would not commit it. Nothing in U38 was touched. Install the application first, or give the file that is installed."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BootError {}
+
+impl From<DeviceError> for BootError {
+    fn from(error: DeviceError) -> Self {
+        Self::Link(error)
+    }
+}
+
+impl From<BuildError> for BootError {
+    fn from(error: BuildError) -> Self {
+        Self::Unbuildable(error)
+    }
+}
+
+/// What a command is called in messages.
+pub fn name(command: u8) -> String {
+    match command {
+        wire::VERSION => "the version command (0x81)".into(),
+        wire::BOOT_SELECT => "the boot selection (0x89)".into(),
+        wire::RESTART => "the restart (0x90)".into(),
+        wire::DESCRIBE => "describe (0xC0)".into(),
+        wire::ERASE => "erase (0xC1)".into(),
+        wire::PROGRAM => "program (0xC2)".into(),
+        wire::CHECK => "check (0xC3)".into(),
+        wire::COMMIT => "commit (0xC4)".into(),
+        wire::REPLACE => "replace the bootloader (0xC5)".into(),
+        other => format!("command {other:#04x}"),
+    }
+}
+
+/// An image as it is written: filled up to whole words with `0xFF`, with its CRC-32.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    bytes: Vec<u8>,
+    given: usize,
+    crc: u32,
+}
+
+impl Image {
+    /// Pads `bytes` to a multiple of 4 and checks that at most `limit` bytes remain.
+    pub fn new(bytes: &[u8], limit: u32, what: &str) -> Result<Self, BootError> {
+        if bytes.is_empty() {
+            return Err(BootError::Image(format!("The {what} file is empty.")));
+        }
+        let mut padded = bytes.to_vec();
+        padded.resize(bytes.len().next_multiple_of(4), 0xFF);
+        if u32::try_from(padded.len()).map_or(true, |length| length > limit) {
+            return Err(BootError::Image(format!(
+                "The {what} is {} bytes; the room for it is {limit} bytes.",
+                padded.len()
+            )));
+        }
+        let crc = wire::crc32(&padded);
+        Ok(Self { bytes: padded, given: bytes.len(), crc })
+    }
+
+    /// An application, linked at [`wire::APPLICATION_START`].
+    pub fn application(bytes: &[u8]) -> Result<Self, BootError> {
+        Self::new(bytes, wire::APPLICATION_END - wire::APPLICATION_START, "application")
+    }
+
+    /// An FPGA image, written to U38 from address 0.
+    pub fn fpga(bytes: &[u8]) -> Result<Self, BootError> {
+        Self::new(bytes, wire::FPGA_BYTES, "FPGA image")
+    }
+
+    /// The length that is written, a multiple of 4.
+    pub fn length(&self) -> u32 {
+        u32::try_from(self.bytes.len()).unwrap_or(u32::MAX)
+    }
+
+    /// How many bytes were given, before the fill.
+    pub fn given(&self) -> usize {
+        self.given
+    }
+
+    pub fn crc(&self) -> u32 {
+        self.crc
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// How many 4 KiB sectors it covers.
+    pub fn sectors(&self) -> u32 {
+        self.length().div_ceil(wire::SECTOR_BYTES)
+    }
+}
+
+/// What is being done, for a progress display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Progress {
+    Erase { address: u32 },
+    Program { done: u32, total: u32 },
+    Check,
+    Commit,
+}
+
+/// The result of comparing an image with the flash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Verification {
+    pub length: u32,
+    pub expected: u32,
+    pub flash: u32,
+}
+
+impl Verification {
+    pub fn matches(&self) -> bool {
+        self.expected == self.flash
+    }
+}
+
+/// Which flash a range is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Memory {
+    /// The CH569's code flash.
+    Code,
+    /// U38, with the FPGA image.
+    Fpga,
+}
+
+impl Memory {
+    fn number(self) -> u8 {
+        match self {
+            Self::Code => MEMORY_CODE,
+            Self::Fpga => MEMORY_FPGA,
+        }
+    }
+}
+
+/// A bootloader of ours that has been identified. Everything that changes flash is a method of
+/// this type, so nothing can be sent to another device by mistake.
+pub struct Bootloader<L: Link> {
+    link: L,
+}
+
+fn timeout(command: &Command) -> Duration {
+    let bytes = command.as_bytes();
+    let memory = bytes[2];
+    // The length is at byte 8 of a check and at byte 4 of a commit.
+    let at = if command.code() == wire::COMMIT { 4 } else { 8 };
+    let length = bytes.get(at..at + 4).map_or(0, |b| u64::from(u32::from_le_bytes([b[0], b[1], b[2], b[3]])));
+    match command.code() {
+        // A sector erase takes tens of milliseconds; the margin is for U38 and a busy chip.
+        wire::ERASE | wire::BOOT_SELECT => Duration::from_secs(3),
+        // The bootloader sums what the flash holds. The rates are guesses with a large margin:
+        // the code flash is read word by word, U38 over a bit-banged bus. Nobody has measured it.
+        wire::CHECK => {
+            let per_byte_micros = if memory == MEMORY_FPGA { 60 } else { 10 };
+            Duration::from_secs(5) + Duration::from_micros(length * per_byte_micros)
+        }
+        // One sector erased and at most sixteen pages programmed, each read back.
+        wire::REPLACE => Duration::from_secs(15),
+        // The commit sums the application and may erase the record sector.
+        wire::COMMIT => Duration::from_secs(5) + Duration::from_micros(length * 10),
+        _ => Duration::from_secs(2),
+    }
+}
+
+impl<L: Link> Bootloader<L> {
+    fn exchange(link: &mut L, command: &Command) -> Result<Vec<u8>, BootError> {
+        link.send(command.as_bytes())?;
+        link.receive(timeout(command))?.ok_or(BootError::NoReply { command: command.code() })
+    }
+
+    /// Reads the reply with `parse`, which turns a refusal into [`BootError::Refused`].
+    fn ask<T>(
+        link: &mut L,
+        command: &Command,
+        parse: impl FnOnce(&[u8]) -> Result<T, ReplyError>,
+    ) -> Result<T, BootError> {
+        let raw = Self::exchange(link, command)?;
+        let code = command.code();
+        parse(&raw).map_err(|error| match error {
+            ReplyError::Refused(refusal) => BootError::Refused { command: code, refusal },
+            error => BootError::BadReply { command: code, error },
+        })
+    }
+
+    /// Finds out whether `link` leads to our bootloader: `0x81` must answer with byte 9 equal to
+    /// 2, and `0xC0` with protocol version 1. Only then is a `Bootloader` made.
+    pub fn identify(mut link: L) -> Result<Self, BootError> {
+        let raw = Self::exchange(&mut link, &wire::version())?;
+        let version = wire::parse_version(&raw)
+            .map_err(|error| BootError::BadReply { command: wire::VERSION, error })?;
+        if !version.is_ours() {
+            return Err(BootError::NotOurs(format!(
+                "The device answered the version command, but byte 9 is {}, not {}: it is FNIRSI's application or another bootloader, not ours.",
+                version.kind,
+                wire::BOOTLOADER_KIND
+            )));
+        }
+        let mut bootloader = Self { link };
+        let description = bootloader.describe()?;
+        if description.protocol != wire::PROTOCOL_VERSION {
+            return Err(BootError::NotOurs(format!(
+                "The bootloader speaks protocol version {}; this tool speaks {}.",
+                description.protocol,
+                wire::PROTOCOL_VERSION
+            )));
+        }
+        Ok(bootloader)
+    }
+
+    /// Takes the link back.
+    pub fn into_link(self) -> L {
+        self.link
+    }
+
+    /// `0xC0`: what the bootloader is waiting for and which record is in force.
+    pub fn describe(&mut self) -> Result<Description, BootError> {
+        Self::ask(&mut self.link, &wire::describe(), wire::parse_describe)
+    }
+
+    /// Whether the device says it stays in the bootloader at the next start (`0x81`).
+    pub fn stays(&mut self) -> Result<bool, BootError> {
+        Self::ask(&mut self.link, &wire::version(), wire::parse_version).map(|version| version.stays())
+    }
+
+    /// `0xC3`: the CRC-32 of a range, as the bootloader reads it from the flash.
+    pub fn check(&mut self, memory: Memory, address: u32, length: u32) -> Result<u32, BootError> {
+        let command = wire::check(memory.number(), address, length)?;
+        Self::ask(&mut self.link, &command, wire::parse_check)
+    }
+
+    /// Compares `image` with what the flash holds from `address`. It only reads.
+    pub fn verify(&mut self, memory: Memory, address: u32, image: &Image) -> Result<Verification, BootError> {
+        let flash = self.check(memory, address, image.length())?;
+        Ok(Verification { length: image.length(), expected: image.crc(), flash })
+    }
+
+    /// The flags a new record keeps from the one in force: whether the FPGA image is whole and
+    /// whether the watchdog starts. With no record, the FPGA image is taken to be whole (the
+    /// analyser came with one); say otherwise by writing it with [`Bootloader::install_fpga`].
+    fn kept_flags(description: &Description) -> u8 {
+        match description.record {
+            Some(record) => record.flags & (wire::FPGA_WHOLE | wire::WATCHDOG),
+            None => wire::FPGA_WHOLE,
+        }
+    }
+
+    fn commit_with(&mut self, image: &Image, kind: u8, flags: u8) -> Result<(), BootError> {
+        let command = wire::commit(kind, flags, image.length(), image.crc())?;
+        Self::ask(&mut self.link, &command, |raw| wire::parse_done(wire::COMMIT, raw))
+    }
+
+    /// `0xC4`: commits the application that is in the flash already. The bootloader sums the
+    /// flash itself, so a file that is not what the flash holds is refused. The flags of the
+    /// record in force are kept.
+    pub fn commit(&mut self, image: &Image, kind: u8) -> Result<(), BootError> {
+        let flags = Self::kept_flags(&self.describe()?);
+        self.commit_with(image, kind, flags)
+    }
+
+    /// `0xC4` with "the FPGA image is whole" set: for an FPGA image that is in U38 and checked
+    /// while the record in force still says otherwise.
+    pub fn commit_fpga_whole(&mut self, application: &Image, kind: u8) -> Result<(), BootError> {
+        let flags = Self::kept_flags(&self.describe()?) | wire::FPGA_WHOLE;
+        self.commit_with(application, kind, flags)
+    }
+
+    fn erase(&mut self, memory: Memory, address: u32) -> Result<(), BootError> {
+        let command = wire::erase(memory.number(), address)?;
+        Self::ask(&mut self.link, &command, |raw| wire::parse_done(wire::ERASE, raw))
+    }
+
+    /// Writes `image` from `address`: each sector is erased when it is reached, then programmed
+    /// a page at a time.
+    fn write(
+        &mut self,
+        memory: Memory,
+        start: u32,
+        image: &Image,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), BootError> {
+        let sector = usize::try_from(wire::SECTOR_BYTES).unwrap_or(0x1000);
+        let page = usize::try_from(wire::PAGE_BYTES).unwrap_or(0x100);
+        let total = image.length();
+        let mut address = start;
+        for sector_bytes in image.bytes().chunks(sector) {
+            progress(Progress::Erase { address });
+            self.erase(memory, address)?;
+            for page_bytes in sector_bytes.chunks(page) {
+                let command = wire::program(memory.number(), address, page_bytes)?;
+                Self::ask(&mut self.link, &command, |raw| wire::parse_done(wire::PROGRAM, raw))?;
+                address += u32::try_from(page_bytes.len()).unwrap_or(0);
+                progress(Progress::Program { done: address - start, total });
+            }
+        }
+        Ok(())
+    }
+
+    fn read_back(
+        &mut self,
+        memory: Memory,
+        start: u32,
+        image: &Image,
+        what: &'static str,
+        consequence: &'static str,
+    ) -> Result<(), BootError> {
+        let check = self.verify(memory, start, image)?;
+        if check.matches() {
+            Ok(())
+        } else {
+            Err(BootError::ReadBack { what, expected: check.expected, got: check.flash, consequence })
+        }
+    }
+
+    /// Installs an application: erase and program from `0x1000` to the end of the image, check
+    /// the whole range, and only if it reads back right, commit.
+    ///
+    /// Until the commit the old record no longer matches, so the bootloader waits if anything
+    /// stops. The new record keeps the FPGA flag of the old one.
+    pub fn install(
+        &mut self,
+        image: &Image,
+        kind: u8,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), BootError> {
+        let flags = Self::kept_flags(&self.describe()?);
+        self.write(Memory::Code, wire::APPLICATION_START, image, progress)?;
+        progress(Progress::Check);
+        self.read_back(
+            Memory::Code,
+            wire::APPLICATION_START,
+            image,
+            "The application in the flash",
+            "It was not committed; the bootloader waits, and the update can be run again.",
+        )?;
+        progress(Progress::Commit);
+        self.commit_with(image, kind, flags)
+    }
+
+    /// Installs an FPGA image into U38 around the application that is installed (`application`
+    /// is the file it was installed from; the commit needs its length and CRC-32).
+    ///
+    /// First a record without "FPGA whole" is committed, so that an update that stops is seen at
+    /// the next start. Then U38 is written and checked, and only then the record with the flag.
+    pub fn install_fpga(
+        &mut self,
+        image: &Image,
+        application: &Image,
+        kind: u8,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), BootError> {
+        let flags = Self::kept_flags(&self.describe()?) & !wire::FPGA_WHOLE;
+        match self.commit_with(application, kind, flags) {
+            Err(BootError::Refused { refusal: Refusal::Mismatch, .. }) => {
+                return Err(BootError::ApplicationDiffers);
+            }
+            other => other?,
+        }
+        self.write(Memory::Fpga, 0, image, progress)?;
+        progress(Progress::Check);
+        self.read_back(
+            Memory::Fpga,
+            0,
+            image,
+            "The FPGA image in U38",
+            "The record still says the FPGA image is not whole, so the bootloader waits; the update can be run again.",
+        )?;
+        progress(Progress::Commit);
+        self.commit_with(application, kind, flags | wire::FPGA_WHOLE)
+    }
+
+    /// `0x89`: stay in the bootloader at the next start, or start the application.
+    pub fn set_boot_selection(&mut self, stay: bool) -> Result<(), BootError> {
+        Self::ask(&mut self.link, &wire::boot_selection(stay), |raw| wire::parse_done(wire::BOOT_SELECT, raw))
+    }
+
+    /// Replaces the bootloader itself with `new`, a bootloader image of ours.
+    ///
+    /// Checked here before anything is written: the image is at most one sector, carries our
+    /// mark, and has "not set" as its configuration word (anything else could change the chip's
+    /// memory split or boot pin); and the application in force does not reach the sector the
+    /// new bootloader is staged in. Then the image is programmed into that sector and read back,
+    /// and only then `0xC5` is sent: the bootloader checks it again, erases its own sector and
+    /// programs it, the first page last. At the end the new bootloader is read back in place.
+    ///
+    /// **From the erase until the first page is written the analyser has no bootloader of
+    /// ours.** If the power goes in that time, the way back is the chip's factory bootloader.
+    /// The running bootloader goes on from RAM afterwards; the new one runs from the next start.
+    pub fn replace(&mut self, new: &[u8], progress: &mut dyn FnMut(Progress)) -> Result<(), BootError> {
+        let image = Image::new(new, wire::BOOTLOADER_BYTES, "bootloader")?;
+        if new.get(4..8) != Some(&wire::BOOTLOADER_MARK[..]) {
+            return Err(BootError::Image(
+                "The file is not a bootloader of ours: it does not carry the mark LGCA at byte 4. Nothing was written."
+                    .into(),
+            ));
+        }
+        let word = new
+            .get(wire::CONFIGURATION_WORD_AT..wire::CONFIGURATION_WORD_AT + 4)
+            .and_then(|bytes| bytes.first_chunk::<4>())
+            .map(|bytes| u32::from_le_bytes(*bytes));
+        if word != Some(wire::CONFIGURATION_NOT_SET) {
+            return Err(BootError::Image(format!(
+                "The bootloader file does not hold {:#010x} (\"not set\") as the chip's configuration word at {:#04x}, so installing it could change the chip's memory split or boot pin. Nothing was written.",
+                wire::CONFIGURATION_NOT_SET,
+                wire::CONFIGURATION_WORD_AT
+            )));
+        }
+        if let Some(record) = self.describe()?.record
+            && wire::APPLICATION_START + record.length > wire::STAGED_BOOTLOADER_START
+        {
+            return Err(BootError::Image(format!(
+                "The installed application is {} bytes and reaches the sector at {:#x} where a new bootloader is put first. Nothing was written.",
+                record.length,
+                wire::STAGED_BOOTLOADER_START
+            )));
+        }
+        self.write(Memory::Code, wire::STAGED_BOOTLOADER_START, &image, progress)?;
+        progress(Progress::Check);
+        self.read_back(
+            Memory::Code,
+            wire::STAGED_BOOTLOADER_START,
+            &image,
+            "The new bootloader, where it is put first,",
+            "The bootloader in place was not touched. Run it again.",
+        )?;
+        progress(Progress::Commit);
+        let command = wire::replace(image.length(), image.crc())?;
+        Self::ask(&mut self.link, &command, |raw| wire::parse_done(wire::REPLACE, raw))?;
+        self.read_back(
+            Memory::Code,
+            0,
+            &image,
+            "The bootloader in place",
+            "Do NOT unplug or restart the analyser: the old bootloader still runs from memory. Run the replacement again now.",
+        )
+    }
+
+    /// `0x90`: restart the chip. There is no reply, so success only means it was sent.
+    pub fn restart(&mut self) -> Result<(), BootError> {
+        Ok(self.link.send(wire::restart().as_bytes())?)
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
 import { count, hz, rate, time } from '../format.ts';
 import { abilityFacts, aboutText, identityFacts, type Fact } from '../deviceabout.ts';
-import { activate, isAgent, notify, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
+import { activate, isAgent, notify, openFirmware, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
 import {
   captureToReplace,
   channelLabel,
@@ -67,6 +67,8 @@ function load(d: DeviceEntry): Stored {
 }
 
 function stateOf(d: DeviceEntry): string {
+  if (d.info.problem) return 'Cannot be opened';
+  if (d.info.waiting) return 'Waits for firmware';
   if (d.capturing) return 'Capturing';
   if (d.holder && d.holder !== 'user') return `In use by ${who(d.holder)}`;
   return d.connected ? 'Ready' : 'Found';
@@ -542,6 +544,14 @@ function About({ device }: { device: DeviceEntry }) {
         <summary>What it can do</summary>
         <Facts facts={abilityFacts(info, caps, rate)} label="What it can do" />
       </details>
+      {info.updatable && (
+        <div className="form__row">
+          <Button size="sm" isDisabled={device.capturing} onPress={() => openFirmware(info)}>
+            Update firmware…
+          </Button>
+          <span className="note">Needs Logica's bootloader in the analyser. Nothing is written before you have seen what would be.</span>
+        </div>
+      )}
     </section>
   );
 }
@@ -568,9 +578,20 @@ export function Device() {
           <Select label="Analyser" hideLabel value={device.info.id} options={devices.map((d) => ({ value: d.info.id, label: d.info.model }))} onChange={setChosen} />
         </div>
       )}
-      {device ? (
+      {device?.info.problem ? (
+        <p className="note panel__empty" role="alert">
+          {device.info.problem}
+        </p>
+      ) : device?.info.waiting ? (
+        <div className="panel__empty">
+          <p className="note">{device.info.waiting}</p>
+          <Button variant="primary" onPress={() => openFirmware(device.info)}>
+            Update firmware…
+          </Button>
+        </div>
+      ) : device ? (
         // settings belong to one device: another device starts from its own
-        <Setup key={device.info.id} device={device} others={devices.filter((d) => d.info.id !== device.info.id)} />
+        <Setup key={device.info.id} device={device} others={devices.filter((d) => d.info.id !== device.info.id && !d.info.waiting && !d.info.problem)} />
       ) : (
         <p className="note panel__empty">
           No analyser found. Plug in an FNIRSI DLA (DLA-16 or DLA-32 Plus; on Windows it needs the WinUSB driver), or start the virtual analyser to try a capture without hardware. Logica keeps

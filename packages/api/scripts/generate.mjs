@@ -71,7 +71,7 @@ export const API_VERSION = ${JSON.stringify(contract.apiVersion)};
 export interface CommandSpec {
   name: string;
   summary: string;
-  safety: 'read' | 'capture' | 'output';
+  safety: 'read' | 'capture' | 'output' | 'firmware';
   lease: boolean;
   longRunning: boolean;
   undo: { kind: 'query' } | { kind: 'inverse' } | { kind: 'never'; reason: string };

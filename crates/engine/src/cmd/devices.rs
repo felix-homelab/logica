@@ -63,8 +63,14 @@ fn catalogue(e: &mut Engine, rescan: bool) {
             if e.catalogue.iter().any(|c| c.1.id == info.id) {
                 continue;
             }
-            if let Ok(dev) = d.open(&info.id) {
-                e.catalogue.push((k, info, dev.capabilities().clone()));
+            // a device that waits for firmware cannot be opened to capture; it offers nothing
+            let capabilities = if info.waiting.is_some() || info.problem.is_some() {
+                Some(Capabilities::none())
+            } else {
+                d.open(&info.id).ok().map(|dev| dev.capabilities().clone())
+            };
+            if let Some(capabilities) = capabilities {
+                e.catalogue.push((k, info, capabilities));
             }
         }
     }
@@ -96,7 +102,7 @@ pub(crate) fn entries(e: &mut Engine) -> Vec<DeviceEntry> {
     entries_of(e)
 }
 
-fn entry(e: &mut Engine, id: &str) -> Result<DeviceEntry, CommandError> {
+pub(crate) fn entry(e: &mut Engine, id: &str) -> Result<DeviceEntry, CommandError> {
     catalogue(e, false);
     if let Some(d) = entries_of(e).into_iter().find(|d| d.info.id == id) {
         return Ok(d);
@@ -110,7 +116,7 @@ fn entry(e: &mut Engine, id: &str) -> Result<DeviceEntry, CommandError> {
     })
 }
 
-fn who(a: &Actor) -> String {
+pub(crate) fn who(a: &Actor) -> String {
     match a {
         Actor::User => "the person".into(),
         Actor::Agent(n) => format!("agent {n}"),
@@ -119,7 +125,7 @@ fn who(a: &Actor) -> String {
 }
 
 /// Gives `actor` the lease if it is free; refuses if someone else holds it.
-fn use_lease(e: &mut Engine, device: &str, actor: &Actor) -> Result<(), CommandError> {
+pub(crate) fn use_lease(e: &mut Engine, device: &str, actor: &Actor) -> Result<(), CommandError> {
     match e.leases.get(device).cloned() {
         Some(h) if h == *actor => Ok(()),
         Some(h) => {
@@ -146,7 +152,10 @@ pub(crate) fn list(e: &mut Engine, _: &Ctx, _: Nothing) -> Result<Done, CommandE
 }
 
 pub(crate) fn connect(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done, CommandError> {
-    entry(e, &i.device)?;
+    let found = entry(e, &i.device)?;
+    if let Some(why) = found.info.problem.as_ref().or(found.info.waiting.as_ref()) {
+        return Err(err(ErrorCode::InvalidInput, format!("{} cannot be connected. {why}", found.info.model)));
+    }
     use_lease(e, &i.device, &ctx.actor)?;
     if !e.devices.contains_key(&i.device) {
         let k = e.catalogue.iter().find(|c| c.1.id == i.device).map(|c| c.0).unwrap_or(0);
@@ -174,7 +183,7 @@ pub(crate) fn connect(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done, C
     Ok(Done::never(out(&d), format!("connected {model}")))
 }
 
-fn need_free(e: &Engine, device: &str) -> Result<(), CommandError> {
+pub(crate) fn need_free(e: &Engine, device: &str) -> Result<(), CommandError> {
     if e.running.iter().any(|r| r.devices.iter().any(|d| d == device)) {
         return Err(err(
             ErrorCode::Busy,
