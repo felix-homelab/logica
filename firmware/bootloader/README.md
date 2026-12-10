@@ -161,10 +161,10 @@ how the real chip and WinUSB behave.
 
 ## What is not verified
 
-- **Nothing ran on a device.** The register sequences for the clock, the reset, the watchdog,
-  the code flash and the USB 2 device follow the sources in [PROVENANCE.md](PROVENANCE.md), but
-  the Rust code is new, and whether it enumerates, reads and writes flash correctly on the chip
-  is unknown.
+- **It ran on one device only**, a DLA-32 Plus ([On a device](#on-a-device)). There it
+  enumerates, reads and writes the code flash, reads U38, starts FNIRSI's application and has
+  replaced itself. The watchdog path, an update or a replacement that is cut off, and writing
+  U38 have not run on a device.
 - **U38 is driven blind.** The pins, the SPI0 registers and the poll limits are the open
   project's; the bootloader does not read the part's ID, so a different or absent part shows
   only as a failed read-back.
