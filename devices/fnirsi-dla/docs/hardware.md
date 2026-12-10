@@ -84,7 +84,7 @@ The traffic shows two kinds of packet, which the vendor app's own log calls MCU 
 
 | Fact | Source |
 |---|---|
-| **MCU packets**: 512 bytes, `0a <cmd> 00 00`, written to `0x02`, answered on `0x82`. Used for identification (`0x0b`, `0x81`, `0x10`) and for `0x87`, whose purpose is unknown | observed |
+| **MCU packets**: 512 bytes, `0a <cmd> 00 00`, written to `0x02`, answered on `0x82`. Used for identification (`0x0b`, `0x81`, `0x10`) and for `0x87`, a status-light command ([mcu-firmware.md](mcu-firmware.md)) | observed, firmware |
 | **FPGA frames**: 8 zero bytes, a start marker, command, size, body, end marker and CRC, written to `0x02` in zero-padded 2048-byte writes; the sample data comes back on `0x81`. Setup, trigger, channels (which starts a capture), stop and PWM are such frames | observed |
 | The `0x10` reply contains ASCII `DL32`, and bytes `01 03 20` on USB 3 and `01 02 20` on USB 2 (the middle byte is the USB generation, not part of a version); the application also carries `DL16`, expected on a DLA-16 Plus but not measured | observed, firmware |
 | The application is 32-bit RISC-V code built with xPack GNU RISC-V Embedded GCC 8.2.0; the MCU is the WCH CH569 | firmware, written |
@@ -128,9 +128,11 @@ Everything a firmware or FPGA design needs first:
 - **The parts.** The MCU is a WCH CH569 (firmware: 32-bit RISC-V code; public reports name the
   part). The FPGA is a **Pango PGL22G in MBG324** (open firmware project; the vendor bitstream's
   IDCODE is shared with the PGL22GS). The sample buffer is **512 MB DDR3 at 100 MHz** (open
-  firmware project). The exact DDR3 part and timing, the input and threshold circuit, and the
-  power supplies are not identified. U38 is a Puya PY25Q128HA, a 128 Mbit SPI flash, on the DLA-16 Plus board (photo); it
-  is reported to hold the FPGA image.
+  firmware project); the memory is a Micron part with the package code `D9SHD` on both boards
+  (photos), whose full name and timing have not been looked up. The input and threshold circuit
+  and the power supplies are not identified. U38 is a Puya PY25Q128HA, a 128 Mbit SPI flash, on
+  the DLA-16 Plus board (photo); it holds the FPGA image from its first byte (measured on a
+  DLA-32 Plus through our bootloader, [FIRMWARE.md](FIRMWARE.md#the-fpga-image)).
   The open project documents the DLA-16 Plus's board. The DLA-32 Plus's memory carries the same
   package code (own photo), its FPGA the same marking (read on the board) and its bitstream the
   same FPGA IDCODE; the marking of its flash has not been read.
@@ -143,8 +145,12 @@ Everything a firmware or FPGA design needs first:
   debug pins can be reached are not known. What the CH569's own factory bootloader and
   configuration allow is in
   [bootloader-research.md](../../../firmware/bootloader-research.md). The open firmware project installs its own
-  bootloader by bridging **SW4** (the CH569's HD0 to ground) and entering WCH's chip bootloader
-  `4348:55e0`; this **replaces the FNIRSI bootloader permanently**. WCH-LinkE can use the CH569's
+  bootloader by bridging **SW4** and entering WCH's chip bootloader
+  `4348:55e0`; this **replaces the FNIRSI bootloader permanently**. The maintainer installed
+  Logica's own bootloader on a DLA-32 Plus the same way on 2026-12-09. On that board SW4 is
+  the chip's download pin **PA13**, not the default PA5 (HD0), which something on the board
+  holds low at power-on
+  ([firmware/bootloader/README.md](../../../firmware/bootloader/README.md#on-a-device)). WCH-LinkE can use the CH569's
   2-wire debug interface once WCHISPTool enables it (SWDIO PA11, SWCLK PA10), but the board header
   and read protection are not documented. **WCHISPTool cannot read the user code**, and the open
   project reports that the FNIRSI bootloader cannot be read out at all; the SPI flash and a
@@ -153,7 +159,9 @@ Everything a firmware or FPGA design needs first:
 - **How the vendor firmware starts the hardware**: the application configures the FPGA at power-on
   from the SPI flash; the order, the register values and the clock setup are not known.
 - **Firmware updates**: the vendor app writes the package described in
-  [FIRMWARE.md](FIRMWARE.md); the update protocol, its checks and a recovery path are not known.
+  [FIRMWARE.md](FIRMWARE.md). FNIRSI's bootloader takes the command sequence the open project
+  documents (our own test, 2026-12-09); what it checks is not known. An analyser with Logica's
+  own bootloader is updated from the same package by the app (ADR 0016).
   The package does not contain the bootloader below the application. The open firmware project
   can put FNIRSI firmware back after installing its own bootloader, but cannot restore the FNIRSI
   bootloader.
@@ -166,7 +174,7 @@ Everything a firmware or FPGA design needs first:
 - The connector pinout and the electrical limits of the inputs and outputs, beyond what the
   product description says. Check the vendor's documentation before wiring anything.
 
-The protocol-level unknowns (the `0x87` packets, the start-up `0x17 14`, trigger counts, the Loop
+The protocol-level unknowns (the start-up `0x17 14`, the trigger's continuous flag, the Loop
 and Roll methods, USB 2 streaming) are listed in [PROTOCOL.md](PROTOCOL.md#unknown).
 
 ## Adding to this note

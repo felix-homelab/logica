@@ -63,5 +63,6 @@ For the FPGA image flash, the descriptors and the replacement (2026-12-09, the m
 
 ## Unverified
 
-Everything that needs the chip: the code has never run on one
+What has not run on a device: the watchdog path, an update or a replacement that is cut off,
+and writing U38. The rest has run on one DLA-32 Plus only
 ([README.md](README.md#what-is-not-verified)).

@@ -110,7 +110,7 @@ captures with invariant checks; `usb` opens and closes the device 100 times.
 - The 2 ns minimum pulse width: the fastest source here is the Arduino's 24 MHz SPI, whose high
   phase is about 21 ns; a 2.5 ns pulse was still seen at 100 MS/s, but nothing near 2 ns exists.
 - Hot-unplug: the analyser has to be pulled out by hand while a capture runs.
-- Stream over USB 2, the DLA-16 Plus, the Loop and Roll methods, and the `0x87` packets.
+- Stream over USB 2, the DLA-16 Plus, and the Loop and Roll methods.
 - Absolute accuracy of the threshold and of the timebase: the Arduino's DAC reference is the
   board's 5 V rail (about 4 % low) and there is no better frequency reference in the bench.
 

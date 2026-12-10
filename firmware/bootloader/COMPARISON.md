@@ -17,15 +17,15 @@ as its sources:
 
 | | FNIRSI | Open project | Ours |
 |---|---|---|---|
-| How we know | black-box test, the open project's observations | its source, built locally | built and tested on the computer |
-| Proven on hardware | yes | in use by that project; not run by us | **no** |
+| How we know | black-box test, the open project's observations | its source, built locally | built and tested on the computer; runs on one DLA-32 Plus |
+| Proven on hardware | yes | in use by that project; not run by us | on one DLA-32 Plus since 2026-12-09: it starts FNIRSI's application, installed it and replaced itself. Not the cut-off cases, the watchdog or writing U38 |
 | Language and size | unknown; in the same 4 KiB | C, 3,724 of 4,096 bytes | Rust, 4,072 of 4,096 bytes |
 | Licence | proprietary, not redistributable | MIT | Apache-2.0 |
 | Tests | unknown | none in the repository | 42 on the computer, with the power cut at every single write |
-| USB | `1a86:5537`, 512-byte replies | `1a86:5537`, 64-byte replies, no strings | `1a86:5537` for now, 64-byte replies, no strings |
-| Windows driver | WCH's installed driver | WinUSB installed by hand; Windows switches back | Microsoft OS 2.0 descriptors, so that WinUSB binds by itself; not tried on Windows |
+| USB | `1a86:5537`, 512-byte replies | `1a86:5537`, 64-byte replies, no strings | `1a86:5537` for now, 64-byte replies, a serial number string |
+| Windows driver | WCH's installed driver | WinUSB installed by hand; Windows switches back | Microsoft OS 2.0 descriptors. Windows fetches them, but with the same IDs WCH's installed driver still wins, so WinUSB was set by hand once (2026-12-09) |
 | Check before the application starts | one of its own, not established; a foreign application never ran | the first word is not erased | CRC-32 of the whole application against a commit record, at every start |
-| Runs FNIRSI's application | yes | yes | yes by design; its record is made when it is installed |
+| Runs FNIRSI's application | yes | yes | yes, on the device; its record is made when it is installed |
 | Runs another application | no | yes | yes, once it is committed |
 | Says why it waits | no | no | yes, six reasons |
 | Request to stay in the bootloader | the boot selection byte in the settings sector | the same byte; the sector is rewritten each time | the same byte, and a mark in the reset-surviving register that needs no flash write |
@@ -43,7 +43,7 @@ as its sources:
 | Power cut while it replaces itself | — | no bootloader; the case is opened for SW4 | the start of the flash is empty until the last page; whether the chip's factory bootloader then starts by itself is not measured |
 | Works with FNIRSI's updater | yes | answers the same commands; not tried by us | no |
 | Configuration word at `0x14` | unknown | ordinary code lies there | placed on purpose (`0xF7F9BF11`) |
-| Serial number | unknown | none | none: where the chip keeps its ID is not known |
+| Serial number | unknown | none | a fixed one, "1337", the same on every unit: where the chip keeps its ID is not known |
 
 ## Wear on the flash
 

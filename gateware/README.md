@@ -16,10 +16,15 @@ the host software and are released with it (ADR 0012).
   different images ([devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md)).
 - The board has **512 MB DDR3 at 100 MHz** for the sample buffer, and the FPGA sends samples to
   the MCU over **HSPI**; it also drives the four outputs, the input threshold and the RGB LED
-  (open firmware project). The DDR3 part, the FPGA pinout, the clocking and the configuration
-  memory are not yet known
-  ([devices/fnirsi-dla/docs/hardware.md](../devices/fnirsi-dla/docs/hardware.md)). The pinout
-  comes first, and it decides whether an open toolchain can be used at all.
+  (open firmware project). Known since: the configuration memory is the SPI flash U38, the
+  memory is a Micron part marked `D9SHD`, and the DLA-32 Plus's board has the same parts in the
+  same arrangement as the DLA-16 Plus's
+  ([devices/fnirsi-dla/docs/hardware.md](../devices/fnirsi-dla/docs/hardware.md)). The open
+  project gives the clocking and the pinout of the DLA-16 Plus
+  ([fpga-design.md](../devices/fnirsi-dla/docs/fpga-design.md)). **Not known: the FPGA pinout of
+  the DLA-32 Plus**, the memory's full name and timing, and how the MCU loads the FPGA at
+  power-up. The pinout comes first; the bench is set up to find it over the JTAG port
+  ([bench/nucleo.md](../devices/fnirsi-dla/bench/nucleo.md)).
 - The open project builds its DLA-16 design with **Pango Design Suite 2022.2-SP3**. That is a
   candidate toolchain, not a decision. The maintainer has that version since 2026-12-10 and
   reports that it offers the PGL22G in MBG324; nothing has been built with it yet. Its RTL (MIT) was read on 2026-12-07 at the maintainer's

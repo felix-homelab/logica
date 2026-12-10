@@ -57,6 +57,7 @@ board manual, unless another source is named:
 | At **power-on** the chip enters its factory bootloader when the boot pin is low **or the first 16 bytes of code flash are `0xFF`**. It leaves again after 10 s without a request | evaluation board manual; the 10 s also in the HydraUSB3 documentation |
 | The boot pin is PA5 (HD0) by default; an option bit moves it to PA13 | datasheet, WCH-LinkE manual |
 | On this board, bridging the two pads of **SW4** (bottom side, no button fitted) while plugging in brings it up; the open project installs through it and says it always works | open project README |
+| On the maintainer's DLA-32 Plus SW4 works with the boot pin set to **PA13**, and with the pin set to PA5 the factory bootloader came up at every power-on with nothing bridged. So SW4 is PA13 on this board, and something holds PA5 low at power-on | measured, 2026-12-09 and 2026-12-10 ([bootloader/README.md](bootloader/README.md#on-a-device)) |
 | It enumerates at USB 2 high speed as `4348:55e0`; it also listens on UART3 (PB3, PB4), baud rate not found | HydraUSB3 documentation, evaluation board manual |
 | It can write and compare ("verify") code flash, and read the configuration. No tool reads code flash back through it | tool documentation |
 | Whether the pin is also sampled after a software or watchdog reset is not stated; only power-on is described | |
@@ -217,13 +218,18 @@ an analyser unusable without a documented way back.
    word at `0x14`? What exactly does the write-protect field do?
 3. What is the configuration word of a factory DLA (debug, read protection, reset pin,
    `USER_MEM`, boot pin)?
-4. Is SW4 PA5 to ground, and can the FPGA driving HD0 get in the way?
+4. Is SW4 PA5 to ground, and can the FPGA driving HD0 get in the way? **Answered:** SW4 is
+   PA13, not PA5, and PA5 is held low at power-on by something on the board, so the boot pin
+   has to be set to PA13 ([bootloader/README.md](bootloader/README.md#on-a-device)).
 5. Does switching debug on erase the code flash, and where are PA10 and PA11 on the board?
 6. What does the factory bootloader's erase request cover (the `0x1FFF` question above)?
+   **Partly answered:** a download with WCHISPStudio left everything from `0x1000` to `0xFFFF`
+   erased, so FNIRSI's application is gone after an installation; the settings and the factory
+   block survived ([bootloader/README.md](bootloader/README.md#on-a-device)).
 7. Can code beyond the zero-wait window run while the internal flash is being written?
 8. Does a Rust build fit 4 KiB? Tried on 2026-12-09 without a device: the base does, in 3,000
-   bytes ([bootloader/](bootloader/README.md)). Still open: whether it fits with the FPGA image
-   as well, and whether that code works on the chip.
+   bytes ([bootloader/](bootloader/README.md)). **Answered since:** everything fits in 4,072
+   bytes, and it runs on one DLA-32 Plus.
 
 ## Tested on hardware (2026-12-09)
 

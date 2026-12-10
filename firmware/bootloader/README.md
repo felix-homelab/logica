@@ -61,8 +61,10 @@ project's and this one side by side.
   application's part (`0x63000`) with the ordinary commands; the bootloader checks its CRC-32
   and its mark there, then erases its own sector and programs it from the end, the first page
   last. What a power cut does then is under "What is not verified".
-- **Windows binds WinUSB by itself:** USB 2.01, a BOS descriptor and Microsoft OS 2.0
-  descriptors with the compatible ID `WINUSB`.
+- **Offers Windows what it needs to bind WinUSB:** USB 2.01, a BOS descriptor and Microsoft
+  OS 2.0 descriptors with the compatible ID `WINUSB`. On a computer that has WCH's driver
+  installed this is not enough, and WinUSB has to be set by hand once
+  ([What is not verified](#what-is-not-verified)).
 - **Has no command that reads flash contents out**, only their CRC.
 - **Can start the watchdog** before an application whose record asks for it.
 - **USB 2 high speed**, polled, `1a86:5537` for now, commands out on `0x02`, 64-byte replies in
@@ -118,9 +120,11 @@ flashes; the chip image is built without it and is unchanged by it.
 
 `devices/fnirsi-dla/driver/examples/dla_boot.rs` is a standalone tool for the host side of the
 commands, built on the wire format in `devices/fnirsi-dla/protocol/src/boot.rs` and the update
-logic in `devices/fnirsi-dla/driver/src/boot.rs`. Its reading commands (`describe`, `check`, `verify`) have run against the DLA-32 Plus; its writing
-commands have not. The app's firmware update (ADR 0016) uses the same update logic through
-`devices/fnirsi-dla/driver/src/firmware.rs`; neither is reachable through MCP.
+logic in `devices/fnirsi-dla/driver/src/boot.rs`. Its reading commands (`describe`, `check`,
+`verify`) have run against the DLA-32 Plus. Its writing commands have not been run from this
+tool, but the same update logic has, from the app's firmware update (ADR 0016,
+`devices/fnirsi-dla/driver/src/firmware.rs`): installing an application and replacing the
+bootloader ([On a device](#on-a-device)). Neither is reachable through MCP.
 
 ```
 cargo run -p logica-fnirsi-dla --example dla_boot -- describe
@@ -170,8 +174,8 @@ how the real chip and WinUSB behave.
   only as a failed read-back.
 - **A power cut while the bootloader replaces itself can leave the analyser without a
   bootloader of ours.** From the erase until the first page is programmed, sector 0 has no
-  whole bootloader. What the chip does then (its factory bootloader, or nothing until SW4 is
-  held) is not measured. The tests show only that the first page is written last.
+  whole bootloader. Whether the chip's factory bootloader then starts by itself is not
+  measured; SW4 brings it up in any case ([On a device](#on-a-device)), with the case open. The tests show only that the first page is written last.
 - **The Microsoft OS 2.0 descriptors do not give WinUSB on a computer that has WCH's driver.**
   Windows fetched them (2026-12-09), but the IDs are still `1a86:5537` and WCH's `CH375` driver
   matches the hardware ID, which outranks a compatible ID. The driver had to be replaced with
@@ -221,11 +225,13 @@ defaults are wrong for this board:
   our bootloader ran, and started FNIRSI's application, but the application never appeared on
   USB. FNIRSI's application ends at about 53 KB, above the 32 KB that then run fast. Installing
   the bootloader again with 64/64 and repeating the update made it work.
-- **With "Download Cfg Pin PA5" the factory bootloader is entered at every power-on**, with
-  nothing bridged, and the analyser takes about 10 s longer to start (the factory bootloader
-  leaves after 10 s without a request). Something on the board holds PA5 low at power-on. With
-  **"Download Cfg Pin PA13"** the factory bootloader is no longer entered when the analyser is
-  plugged in. Whether SW4 still brings it up with that setting has not been tried since.
+- **The download pin must be "Download Cfg Pin PA13".** With "PA5" the factory bootloader is
+  entered at every power-on, with nothing bridged, and the analyser takes about 10 s longer to
+  start (the factory bootloader leaves after 10 s without a request): something on the board
+  holds PA5 low at power-on. With PA13 the factory bootloader is no longer entered when the
+  analyser is plugged in, and **SW4 brings it up**: the maintainer tried it and confirmed it
+  (reported 2026-12-10). So on this board SW4 is the PA13 download pin, not PA5, and the way
+  back through the factory bootloader stays open with this setting.
 
 **The bootloader replaced itself over USB**, also on 2026-12-09 and from the app: the running
 analyser was sent into the bootloader (`0x89 01`, `0x90`), the image with the fixed serial number
