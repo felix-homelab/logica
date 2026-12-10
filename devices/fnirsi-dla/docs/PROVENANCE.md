@@ -174,6 +174,16 @@ and no vendor firmware was read or disassembled for it. Sources:
 stopped there and nothing from it was used. No other source file of a GPL tool was opened; the
 factory bootloader's protocol is to be learned from our own USB capture, not from those tools.
 
+## Board photos of the DLA-32 Plus (2026-12-10)
+
+The maintainer opened their own DLA-32 Plus and photographed both sides of the board. An AI
+agent (Claude) read the two photos, and the two public DLA-16 Plus photos again beside them, for
+the printed labels, the part names and the part markings only, and wrote
+[The DLA-32 Plus board](hardware.md#the-dla-32-plus-board) and the two rows on the DLA-16 Plus's
+input parts. The FPGA's marking does not show in the photos; the maintainer read it on the board
+and reported it the same as the DLA-16 Plus's. Nothing was traced or measured. The photos are kept in the local workspace outside
+the repository and are not committed.
+
 ## Bootloader read-out test (2026-12-09)
 
 Our own black-box USB test on a DLA-32 Plus on Windows 11, at the maintainer's request, to see
