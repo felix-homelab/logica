@@ -184,6 +184,17 @@ input parts. The FPGA's marking does not show in the photos; the maintainer read
 and reported it the same as the DLA-16 Plus's. Nothing was traced or measured. The photos are kept in the local workspace outside
 the repository and are not committed.
 
+## Pango's boundary-scan description (2026-12-10)
+
+The maintainer installed Pango Design Suite 2022.2-SP3 and copied the boundary-scan
+descriptions (`.bsm`) of the PGL22G that come with it to the local workspace. An AI agent
+(Claude) read `PGL22G_MBG324.bsm` there for the length of the instruction register, the codes of
+the standard instructions, the ID, the length and layout of the boundary register and the JTAG
+pins, and wrote them into [fpga-design.md](fpga-design.md#the-jtag-port-pangos-description-of-the-part)
+and the bench program (`bench/nucleo/`). The file carries an "all rights reserved" notice: it is
+not committed, and the table of all cells and pins is not copied out of it. The lookup script
+`bench/nucleo/bsdl-cells.mjs` reads the user's own copy at run time.
+
 ## Bootloader read-out test (2026-12-09)
 
 Our own black-box USB test on a DLA-32 Plus on Windows 11, at the maintainer's request, to see

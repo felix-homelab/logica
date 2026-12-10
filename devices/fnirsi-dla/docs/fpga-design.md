@@ -46,6 +46,39 @@ The open project builds for `set_arch -family Logos -device PGL22G -speedgrade -
 These are open-project facts about the board; the vendor FPGA runs on the same board, so they describe
 the hardware, not necessarily the vendor design's internal clocking.
 
+## The JTAG port (Pango's description of the part)
+
+Pango Design Suite 2022.2-SP3 comes with a boundary-scan description (BSDL) of the PGL22G in the
+MBG324 package, `PGL22G_MBG324.bsm`, version 1.00 of 2017-07-31. The maintainer copied it to the
+local workspace on 2026-12-10. It is Pango's file and is not in this repository; these are the
+facts from it that our bench program uses. The file calls itself preliminary and "not verified
+on silicon", so each fact is to be confirmed on the analyser.
+
+| Fact | Value |
+|---|---|
+| Instruction register | 10 bits |
+| `IDCODE` | `1010000011`; the ID register reads `0000 0000001100000011 100010011001`, that is `0x00303899`, the ID in the vendor bitstream ([FIRMWARE.md](FIRMWARE.md)) |
+| `SAMPLE` (also `PRELOAD`) | `1010000000`: reads every pin, drives nothing |
+| `EXTEST` | `1010000001`: drives the pins from outside. One bit away from `SAMPLE`; never to be used on the analyser |
+| `BYPASS` | `1111111111` |
+| Boundary register | 494 cells; cell 0 is next to TDO. Each of the 240 user pins has a cell for its level and one for its output switch, where 1 means "output off" |
+| The JTAG pins of the package | TCK H11, TMS G9, TDO G8, TDI H10; no reset pin |
+| Highest clock | 25 MHz |
+| Other instructions | `USERCODE`, `HIGHZ`, `INTEST`, a group for configuring the part (`ISC_ENABLE`, `ISC_PROGRAM`, `ISC_READ`, `ISC_DISABLE`, `CFGI`, `JDRP`) and thirty private ones |
+
+Two things in it matter for the pin search ([bench/nucleo.md](../bench/nucleo.md)):
+
+- The file names each pin by its pad (`R0_PAD16`) and maps the pad to the package pin (`B15`).
+  B15 is the pin the open project gives for the 50 MHz oscillator, so the two namings meet.
+- Its own note says that it describes every pin as a plain two-way pin, and that a design using
+  differential pairs or reference voltages needs a description of its own. So the levels read
+  on the analyser's inputs, which probably are such pairs
+  ([hardware.md](hardware.md#the-dla-32-plus-board)), may not be meaningful.
+
+The maintainer also reports (2026-12-10) that the suite offers this part for a new project and
+that its tools can convert a bitstream into an SVF file, the usual form of a JTAG loading
+sequence. Neither has been used by us yet.
+
 ## The input path (open project)
 
 How the open design reaches 1 GS/s on 16 channels (`fast_inputs.v`):
@@ -55,8 +88,11 @@ How the open design reaches 1 GS/s on 16 channels (`fast_inputs.v`):
   stream of 8-bit-per-channel words (16 channels → a 128-bit sample bus).
 - The inputs are split across **two clock banks** (`BANK_R1_CHANNELS = 0x0305`, i.e. channels 0, 2, 8, 9
   on bank R1, the rest on R2), each with its own `bank_pll`, to meet I/O timing — a board-layout fact.
-- The threshold comparators sit before the FPGA; the FPGA only sees the already-sliced digital inputs
-  (`input_p`/`input_n` pads).
+- Each input reaches the FPGA as a pair of pads, `input_p` and `input_n`. Neither board has
+  comparator parts ([hardware.md](hardware.md#the-board), photos), so the comparing with the
+  threshold most likely happens in the FPGA's own differential inputs. That is an inference from
+  the photos and the pad names; an earlier version of this note said the comparators sit before
+  the FPGA, which the photos do not support.
 
 The DLA hardware captures all 16 (or 32) lanes; the open project is 16-channel only, and streaming only
 — its own limit, not the board's ([FIRMWARE.md](FIRMWARE.md)).
@@ -170,3 +206,5 @@ vendor start path.
   parts; [PROTOCOL.md](PROTOCOL.md) for the black-box behaviour.
 - [Pango Logos Family FPGAs Configuration, UG020005 V2.3](http://www.pangomicro.com/en/uploads/87196503_1711095867.pdf)
   for the bitstream format and device IDs.
+- Pango's boundary-scan description `PGL22G_MBG324.bsm` from Pango Design Suite 2022.2-SP3, read
+  locally on 2026-12-10 for the facts in the JTAG section; the file is not committed.
