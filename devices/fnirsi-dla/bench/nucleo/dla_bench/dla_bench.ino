@@ -1,0 +1,554 @@
+// DLA-32 Plus bench: the NUCLEO-H723ZG program. Wiring and rules: ../../nucleo.md.
+//
+// Built with the STM32 Arduino core ("STM32 MCU based boards"), board "Nucleo-144",
+// part number "Nucleo H723ZG". The host speaks one command per line over the ST-LINK's
+// serial port (115200 baud) and gets one reply line back (`OK ...` or `ERR ...`), as with
+// the Arduino generator (../../arduino/dla_signal_gen).
+//
+//   PING            -> OK PONG <ms>
+//   ID              -> OK DLA-BENCH 1 NUCLEO-H723ZG
+//   JTAG RESET      -> OK                 drives TCK and TMS, resets the port
+//   JTAG ID         -> OK ID <hex> ...    reads the FPGA's ID; needs TCK, TMS and TDO only
+//   JTAG TDI        -> OK TDI ...         proves the data input: a pattern sent in behind the
+//                                         ID comes out again. Drives the TDI wire from here on
+//   JTAG IRLEN      -> OK IRLEN <bits>    length of the instruction register; needs JTAG TDI
+//   JTAG SAMPLE     -> OK SAMPLE <bits>   the state of every FPGA pin: 494 characters 0 or 1,
+//                                         cell 0 first. Changes nothing in the FPGA
+//   JTAG FIND <n>   -> OK FIND <n> ...    toggles INn and names the cells that follow it
+//   JTAG OFF        -> OK                 lets go of every JTAG pin
+//   OUT <hex32>     -> OK                 which inputs the Nucleo drives; bit n = INn
+//   SET <n> <0|1>   -> OK                 one driven input
+//   SETM <hex32>    -> OK                 all driven inputs at once; bit n = INn
+//   ALL0            -> OK                 all driven inputs low
+//   STATUS          -> OK <driven hex32> <levels hex32> <jtag state>
+//   STOP            -> OK                 lets go of everything, as after a reset
+//
+// What is safe by construction:
+// - After a reset every pin wired to the analyser is an input. Nothing is driven until a
+//   command asks for it, and OUT names the inputs one by one, so IN0-IN3 and IN16 stay free
+//   for their other source (nucleo.md, "One driver per line").
+// - The JTAG code only reads. The ID and the TDI test use the instruction a reset selects
+//   (the ID register, which only shifts); IRLEN leaves all ones in the instruction register,
+//   which is BYPASS on every JTAG device; SAMPLE and FIND load one instruction, SAMPLE, which
+//   reads the pins and drives nothing. There is no command that takes an instruction from
+//   the host, on purpose: EXTEST drives the FPGA's pins against the memory and the MCU.
+// - EXTEST's code differs from SAMPLE's in one bit. So SAMPLE is sent only right after the
+//   TDI test has passed again, and the data shifted in behind it is all ones, which is
+//   "output off" for every pin in the boundary register: should the instruction ever arrive
+//   as EXTEST, the pins are let go, not driven, until the reset that follows.
+//
+// Not here yet: loading a design, the PWM measurement, the console, the analogue level, and
+// the generator's patterns and protocols.
+
+#include "Arduino.h"
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+
+namespace {
+
+// ---- pins (nucleo.md) ------------------------------------------------------------------
+
+constexpr uint32_t PIN_TCK = PC8;   // CN8 pin 2
+constexpr uint32_t PIN_TMS = PC9;   // CN8 pin 4
+constexpr uint32_t PIN_TDI = PC10;  // CN8 pin 6, the unlabelled pin of P1
+constexpr uint32_t PIN_TDO = PC11;  // CN8 pin 8
+
+constexpr uint8_t INPUT_COUNT = 32;
+
+// One analyser input: the Arduino pin for pinMode, and the port and bit for writing a whole
+// group in one go.
+struct InputPin {
+  uint32_t pin;
+  GPIO_TypeDef* port;
+  uint8_t bit;
+};
+
+const InputPin INPUTS[INPUT_COUNT] = {
+    {PD0, GPIOD, 0},   {PD1, GPIOD, 1},   {PD2, GPIOD, 2},   {PD3, GPIOD, 3},
+    {PD4, GPIOD, 4},   {PD5, GPIOD, 5},   {PD6, GPIOD, 6},   {PD7, GPIOD, 7},
+    {PE8, GPIOE, 8},   {PE9, GPIOE, 9},   {PE10, GPIOE, 10}, {PE11, GPIOE, 11},
+    {PE12, GPIOE, 12}, {PE13, GPIOE, 13}, {PE14, GPIOE, 14}, {PE15, GPIOE, 15},
+    {PF0, GPIOF, 0},   {PF1, GPIOF, 1},   {PF2, GPIOF, 2},   {PF3, GPIOF, 3},
+    {PF4, GPIOF, 4},   {PF5, GPIOF, 5},   {PF6, GPIOF, 6},   {PF7, GPIOF, 7},
+    {PE0, GPIOE, 0},   {PG1, GPIOG, 1},   {PE2, GPIOE, 2},   {PE3, GPIOE, 3},
+    {PE4, GPIOE, 4},   {PE5, GPIOE, 5},   {PE6, GPIOE, 6},   {PE7, GPIOE, 7},
+};
+
+GPIO_TypeDef* const PORTS[] = {GPIOD, GPIOE, GPIOF, GPIOG};
+constexpr uint8_t PORT_COUNT = sizeof(PORTS) / sizeof(PORTS[0]);
+
+// ---- state -----------------------------------------------------------------------------
+
+uint32_t driven = 0;  // bit n: the Nucleo drives INn
+uint32_t levels = 0;  // bit n: the level asked for on INn
+
+enum class Jtag : uint8_t { Off, Reset, TdiProven };
+Jtag jtag = Jtag::Off;
+uint32_t proven_id = 0;  // the ID read when the TDI test passed
+
+char line[96];
+uint8_t line_len = 0;
+
+void reply(const char* fmt, ...) {
+  char text[256];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(text, sizeof(text), fmt, args);
+  va_end(args);
+  // No Serial.flush(): on the Arduino generator it blocked forever when the host stopped
+  // reading. A reply is far shorter than the transmit buffer.
+  Serial.println(text);
+}
+
+// ---- the inputs ------------------------------------------------------------------------
+
+// Writes the asked-for levels of all driven inputs, one write per port, so the inputs of a
+// port change at the same instant. The upper half of BSRR clears a pin, the lower half sets it.
+void write_levels() {
+  for (uint8_t p = 0; p < PORT_COUNT; p++) {
+    uint32_t set = 0;
+    uint32_t clear = 0;
+    for (uint8_t n = 0; n < INPUT_COUNT; n++) {
+      if (INPUTS[n].port != PORTS[p] || !(driven & (1UL << n))) continue;
+      if (levels & (1UL << n)) {
+        set |= 1UL << INPUTS[n].bit;
+      } else {
+        clear |= 1UL << INPUTS[n].bit;
+      }
+    }
+    if (set || clear) PORTS[p]->BSRR = set | (clear << 16);
+  }
+}
+
+// Makes exactly the inputs in `mask` outputs, and every other one an input again. A pin
+// that becomes an output starts low.
+void set_driven(uint32_t mask) {
+  for (uint8_t n = 0; n < INPUT_COUNT; n++) {
+    const uint32_t bit = 1UL << n;
+    if ((mask & bit) && !(driven & bit)) {
+      levels &= ~bit;
+      digitalWrite(INPUTS[n].pin, LOW);
+      pinMode(INPUTS[n].pin, OUTPUT);
+    } else if (!(mask & bit) && (driven & bit)) {
+      pinMode(INPUTS[n].pin, INPUT);
+      levels &= ~bit;
+    }
+  }
+  driven = mask;
+  write_levels();
+}
+
+// ---- JTAG ------------------------------------------------------------------------------
+
+// About 100 kHz. Slow on purpose: jumper wires, 100 ohm in each, and nothing here is long.
+constexpr uint32_t HALF_PERIOD_US = 5;
+
+// One clock. TMS and TDI are set first, TDO is read before the rising edge (the device
+// changes it on the falling edge), then TCK goes high and low again. Returns TDO.
+bool clock_bit(bool tms, bool tdi) {
+  digitalWrite(PIN_TMS, tms ? HIGH : LOW);
+  if (jtag == Jtag::TdiProven) digitalWrite(PIN_TDI, tdi ? HIGH : LOW);
+  delayMicroseconds(HALF_PERIOD_US);
+  const bool tdo = digitalRead(PIN_TDO) == HIGH;
+  digitalWrite(PIN_TCK, HIGH);
+  delayMicroseconds(HALF_PERIOD_US);
+  digitalWrite(PIN_TCK, LOW);
+  return tdo;
+}
+
+// Five clocks with TMS high reach Test-Logic-Reset from any state; one with TMS low goes on
+// to Run-Test/Idle. A reset selects the ID register.
+void tap_reset() {
+  for (uint8_t i = 0; i < 8; i++) clock_bit(true, true);
+  clock_bit(false, true);
+}
+
+void jtag_off() {
+  pinMode(PIN_TCK, INPUT);
+  pinMode(PIN_TMS, INPUT);
+  pinMode(PIN_TDI, INPUT);
+  pinMode(PIN_TDO, INPUT);
+  jtag = Jtag::Off;
+  proven_id = 0;
+}
+
+void jtag_on() {
+  // The pull-up makes an open TDO wire read as all ones, which no ID is.
+  pinMode(PIN_TDO, INPUT_PULLUP);
+  digitalWrite(PIN_TCK, LOW);
+  pinMode(PIN_TCK, OUTPUT);
+  digitalWrite(PIN_TMS, HIGH);
+  pinMode(PIN_TMS, OUTPUT);
+  if (jtag == Jtag::Off) jtag = Jtag::Reset;
+  tap_reset();
+}
+
+// From Run-Test/Idle into Shift-DR, shifts `bits` bits (at most 64) with `out` on TDI
+// (least significant bit first; ignored while TDI is not driven), and returns to
+// Run-Test/Idle. The value read from TDO comes back the same way round.
+uint64_t shift_dr(uint8_t bits, uint64_t out) {
+  clock_bit(true, true);   // Select-DR-Scan
+  clock_bit(false, true);  // Capture-DR
+  clock_bit(false, true);  // Shift-DR
+  uint64_t in = 0;
+  for (uint8_t i = 0; i < bits; i++) {
+    const bool last = i + 1 == bits;  // the last bit leaves Shift-DR
+    if (clock_bit(last, (out >> i) & 1)) in |= 1ULL << i;
+  }
+  clock_bit(true, true);   // Update-DR
+  clock_bit(false, true);  // Run-Test/Idle
+  return in;
+}
+
+// The lower 28 bits of the ID of a PGL22G (FIRMWARE.md); the upper 4 are the revision.
+constexpr uint32_t PGL22G_PART = 0x0303899;
+
+void command_jtag_id() {
+  jtag_on();
+  const uint32_t id = static_cast<uint32_t>(shift_dr(32, 0xFFFFFFFFULL));
+  if (id == 0xFFFFFFFF) {
+    reply("ERR ID ffffffff: TDO stayed high. Is TDO wired, and is the analyser on?");
+  } else if (id == 0) {
+    reply("ERR ID 00000000: TDO stayed low. Check TDO, TCK, TMS and ground");
+  } else if (!(id & 1)) {
+    reply("ERR ID %08lx: an ID always ends in a 1 bit, so this is not one. Check TCK and TMS",
+          static_cast<unsigned long>(id));
+  } else if ((id & 0x0FFFFFFF) == PGL22G_PART) {
+    reply("OK ID %08lx: the PGL22G, revision %lu", static_cast<unsigned long>(id),
+          static_cast<unsigned long>(id >> 28));
+  } else {
+    reply("OK ID %08lx: a JTAG device answers, but not with the PGL22G's %07lx",
+          static_cast<unsigned long>(id), static_cast<unsigned long>(PGL22G_PART));
+  }
+}
+
+// After a reset the ID register sits between TDI and TDO and only shifts. So 64 clocks
+// bring out the 32 ID bits and then the first 32 bits that went in at TDI. Nothing in the
+// FPGA changes, whatever the wire really goes to. TDI must be driven when this is called.
+struct TdiCheck {
+  bool passed;
+  uint32_t id;
+  uint32_t sent;
+  uint32_t back;
+};
+
+TdiCheck check_tdi(uint32_t expected_id) {
+  constexpr uint32_t PATTERNS[] = {0xA5C33C5A, 0x5A3CC3A5};
+  TdiCheck check = {true, expected_id, 0, 0};
+  tap_reset();
+  for (uint32_t pattern : PATTERNS) {
+    const uint64_t in = shift_dr(64, pattern);
+    check.id = static_cast<uint32_t>(in);
+    check.sent = pattern;
+    check.back = static_cast<uint32_t>(in >> 32);
+    if (check.id != expected_id || check.back != pattern) {
+      check.passed = false;
+      break;
+    }
+  }
+  return check;
+}
+
+void command_jtag_tdi() {
+  jtag_on();
+  const uint32_t before = static_cast<uint32_t>(shift_dr(32, 0xFFFFFFFFULL));
+  if (before == 0xFFFFFFFF || before == 0 || !(before & 1)) {
+    reply("ERR no ID (%08lx): get JTAG ID to work first", static_cast<unsigned long>(before));
+    return;
+  }
+  digitalWrite(PIN_TDI, HIGH);
+  pinMode(PIN_TDI, OUTPUT);
+  jtag = Jtag::TdiProven;  // clock_bit drives TDI from here on
+  const TdiCheck check = check_tdi(before);
+  if (!check.passed) {
+    pinMode(PIN_TDI, INPUT);
+    jtag = Jtag::Reset;
+    reply("ERR TDI sent %08lx, got %08lx behind ID %08lx: this wire is not the data input, "
+          "or it is not connected. It is let go again",
+          static_cast<unsigned long>(check.sent), static_cast<unsigned long>(check.back),
+          static_cast<unsigned long>(check.id));
+    return;
+  }
+  proven_id = before;
+  reply("OK TDI: both patterns came back behind the ID. The wire is the data input");
+}
+
+// Fills the instruction register with zeros, then shifts ones in and counts the clocks
+// until the first one comes out. It goes on shifting ones, so the register holds all ones
+// when it is left: BYPASS. The zeros are never the instruction: only the last contents
+// count, at Update-IR.
+void command_jtag_irlen() {
+  if (jtag != Jtag::TdiProven) {
+    reply("ERR run JTAG TDI first: this shifts into the instruction register, and must end "
+          "with ones that really arrive");
+    return;
+  }
+  constexpr uint8_t LIMIT = 64;
+  tap_reset();
+  clock_bit(true, true);   // Select-DR-Scan
+  clock_bit(true, true);   // Select-IR-Scan
+  clock_bit(false, true);  // Capture-IR
+  clock_bit(false, true);  // Shift-IR
+  for (uint8_t i = 0; i < LIMIT; i++) clock_bit(false, false);
+  int length = -1;
+  for (uint8_t i = 0; i < LIMIT; i++) {
+    const bool last = i + 1 == LIMIT;
+    const bool tdo = clock_bit(last, true);
+    if (tdo && length < 0) length = i;
+  }
+  clock_bit(true, true);   // Update-IR, with all ones: BYPASS
+  clock_bit(false, true);  // Run-Test/Idle
+  tap_reset();             // back to the ID register
+  if (length <= 0) {
+    reply("ERR IRLEN: no one came out within %u clocks", LIMIT);
+  } else {
+    reply("OK IRLEN %d", length);
+  }
+}
+
+// From Pango's boundary-scan description of the PGL22G in MBG324 (../../../docs/fpga-design.md).
+constexpr uint8_t IR_BITS = 10;
+constexpr uint16_t IR_SAMPLE = 0x280;  // 1010000000; EXTEST is 1010000001
+constexpr uint16_t CELL_COUNT = 494;
+constexpr uint8_t CELL_BYTES = (CELL_COUNT + 7) / 8;
+
+// Reads the boundary register into `cells` (bit n of the array = cell n; cell 0 is the one
+// next to TDO and comes out first). False if the TDI test does not pass first; then nothing
+// was sent to the instruction register.
+bool sample_cells(uint8_t* cells) {
+  if (jtag != Jtag::TdiProven || !check_tdi(proven_id).passed) return false;
+  tap_reset();
+  clock_bit(true, true);   // Select-DR-Scan
+  clock_bit(true, true);   // Select-IR-Scan
+  clock_bit(false, true);  // Capture-IR
+  clock_bit(false, true);  // Shift-IR
+  for (uint8_t i = 0; i < IR_BITS; i++) {
+    clock_bit(i + 1 == IR_BITS, (IR_SAMPLE >> i) & 1);
+  }
+  clock_bit(true, true);   // Update-IR: SAMPLE
+  clock_bit(false, true);  // Run-Test/Idle
+  clock_bit(true, true);   // Select-DR-Scan
+  clock_bit(false, true);  // Capture-DR: the pins are read here
+  clock_bit(false, true);  // Shift-DR
+  memset(cells, 0, CELL_BYTES);
+  for (uint16_t i = 0; i < CELL_COUNT; i++) {
+    // Ones go in: "output off" for every pin, should anything ever use what is left behind.
+    if (clock_bit(i + 1 == CELL_COUNT, true)) cells[i / 8] |= 1 << (i % 8);
+  }
+  clock_bit(true, true);   // Update-DR
+  clock_bit(false, true);  // Run-Test/Idle
+  tap_reset();             // back to the ID register
+  return true;
+}
+
+constexpr char NEEDS_TDI[] = "ERR the TDI test does not pass (run JTAG TDI); nothing was sent";
+
+void command_jtag_sample() {
+  static uint8_t cells[CELL_BYTES];
+  if (!sample_cells(cells)) {
+    reply(NEEDS_TDI);
+    return;
+  }
+  Serial.print("OK SAMPLE ");
+  for (uint16_t i = 0; i < CELL_COUNT; i++) {
+    Serial.print((cells[i / 8] >> (i % 8)) & 1 ? '1' : '0');
+  }
+  Serial.println();
+}
+
+// Sets INn low and high in turn and reads the pins each time. A cell that is 0 with the
+// input low and 1 with it high every time follows the input; one that is the other way
+// round every time follows it inverted. Twelve rounds, because the FPGA's own busy pins
+// (clocks, the memory) are read at random and a few rounds they could pass by chance.
+void command_jtag_find(long n) {
+  static uint8_t low[CELL_BYTES];
+  static uint8_t high[CELL_BYTES];
+  static uint8_t follows[CELL_BYTES];
+  static uint8_t inverted[CELL_BYTES];
+  constexpr uint8_t ROUNDS = 12;
+  const uint32_t bit = 1UL << n;
+  if (!(driven & bit)) {
+    reply("ERR IN%ld is not driven by the Nucleo; name it in OUT first", n);
+    return;
+  }
+  const uint32_t before = levels;
+  memset(follows, 0xFF, CELL_BYTES);
+  memset(inverted, 0xFF, CELL_BYTES);
+  bool ok = true;
+  for (uint8_t round = 0; round < ROUNDS && ok; round++) {
+    levels &= ~bit;
+    write_levels();
+    delay(2);
+    ok = sample_cells(low);
+    levels |= bit;
+    write_levels();
+    delay(2);
+    ok = ok && sample_cells(high);
+    for (uint8_t i = 0; i < CELL_BYTES; i++) {
+      follows[i] &= static_cast<uint8_t>(~low[i] & high[i]);
+      inverted[i] &= static_cast<uint8_t>(low[i] & ~high[i]);
+    }
+  }
+  levels = before;
+  write_levels();
+  if (!ok) {
+    reply(NEEDS_TDI);
+    return;
+  }
+  char text[200];
+  int used = snprintf(text, sizeof(text), "OK FIND %ld", n);
+  uint8_t found = 0;
+  for (uint16_t i = 0; i < CELL_COUNT && used < static_cast<int>(sizeof(text)) - 16; i++) {
+    const uint8_t mask = 1 << (i % 8);
+    if (follows[i / 8] & mask) {
+      used += snprintf(text + used, sizeof(text) - used, " cell %u", i);
+      found++;
+    } else if (inverted[i / 8] & mask) {
+      used += snprintf(text + used, sizeof(text) - used, " cell %u inverted", i);
+      found++;
+    }
+  }
+  if (found == 0) {
+    reply("OK FIND %ld NONE: no cell followed the input in %u rounds", n, ROUNDS);
+  } else {
+    reply("%s", text);
+  }
+}
+
+// ---- commands --------------------------------------------------------------------------
+
+bool parse_hex32(const char* text, uint32_t* value) {
+  if (text == nullptr || *text == '\0') return false;
+  char* end = nullptr;
+  const unsigned long long parsed = strtoull(text, &end, 16);
+  if (*end != '\0' || parsed > 0xFFFFFFFFULL) return false;
+  *value = static_cast<uint32_t>(parsed);
+  return true;
+}
+
+void handle(char* text) {
+  char* save = nullptr;
+  const char* word = strtok_r(text, " \t", &save);
+  if (word == nullptr) return;
+
+  if (strcmp(word, "PING") == 0) {
+    reply("OK PONG %lu", static_cast<unsigned long>(millis()));
+  } else if (strcmp(word, "ID") == 0) {
+    reply("OK DLA-BENCH 1 NUCLEO-H723ZG");
+  } else if (strcmp(word, "JTAG") == 0) {
+    const char* what = strtok_r(nullptr, " \t", &save);
+    if (what == nullptr) {
+      reply("ERR JTAG needs RESET, ID, TDI, IRLEN, SAMPLE, FIND or OFF");
+    } else if (strcmp(what, "RESET") == 0) {
+      jtag_on();
+      reply("OK");
+    } else if (strcmp(what, "ID") == 0) {
+      command_jtag_id();
+    } else if (strcmp(what, "TDI") == 0) {
+      command_jtag_tdi();
+    } else if (strcmp(what, "IRLEN") == 0) {
+      command_jtag_irlen();
+    } else if (strcmp(what, "SAMPLE") == 0) {
+      command_jtag_sample();
+    } else if (strcmp(what, "FIND") == 0) {
+      const char* n_text = strtok_r(nullptr, " \t", &save);
+      char* end = nullptr;
+      const long n = n_text == nullptr ? -1 : strtol(n_text, &end, 10);
+      if (n_text == nullptr || *end != '\0' || n < 0 || n >= INPUT_COUNT) {
+        reply("ERR JTAG FIND needs an input from 0 to 31");
+      } else {
+        command_jtag_find(n);
+      }
+    } else if (strcmp(what, "OFF") == 0) {
+      jtag_off();
+      reply("OK");
+    } else {
+      reply("ERR JTAG %s is not a command; there is RESET, ID, TDI, IRLEN, SAMPLE, FIND and OFF",
+            what);
+    }
+  } else if (strcmp(word, "OUT") == 0) {
+    uint32_t mask = 0;
+    if (!parse_hex32(strtok_r(nullptr, " \t", &save), &mask)) {
+      reply("ERR OUT needs up to 8 hex digits; bit n = INn");
+      return;
+    }
+    set_driven(mask);
+    reply("OK");
+  } else if (strcmp(word, "SET") == 0) {
+    const char* n_text = strtok_r(nullptr, " \t", &save);
+    const char* level_text = strtok_r(nullptr, " \t", &save);
+    if (n_text == nullptr || level_text == nullptr) {
+      reply("ERR SET needs an input number and 0 or 1");
+      return;
+    }
+    const long n = strtol(n_text, nullptr, 10);
+    if (n < 0 || n >= INPUT_COUNT || (level_text[0] != '0' && level_text[0] != '1') ||
+        level_text[1] != '\0') {
+      reply("ERR SET needs an input from 0 to 31 and 0 or 1");
+      return;
+    }
+    const uint32_t bit = 1UL << n;
+    if (!(driven & bit)) {
+      reply("ERR IN%ld is not driven by the Nucleo; name it in OUT first", n);
+      return;
+    }
+    levels = level_text[0] == '1' ? (levels | bit) : (levels & ~bit);
+    write_levels();
+    reply("OK");
+  } else if (strcmp(word, "SETM") == 0) {
+    uint32_t mask = 0;
+    if (!parse_hex32(strtok_r(nullptr, " \t", &save), &mask)) {
+      reply("ERR SETM needs up to 8 hex digits; bit n = INn");
+      return;
+    }
+    if (mask & ~driven) {
+      reply("ERR SETM %08lx asks for inputs the Nucleo does not drive (driven: %08lx)",
+            static_cast<unsigned long>(mask), static_cast<unsigned long>(driven));
+      return;
+    }
+    levels = mask;
+    write_levels();
+    reply("OK");
+  } else if (strcmp(word, "ALL0") == 0) {
+    levels = 0;
+    write_levels();
+    reply("OK");
+  } else if (strcmp(word, "STATUS") == 0) {
+    const char* state = jtag == Jtag::Off ? "jtag-off"
+                        : jtag == Jtag::Reset ? "jtag-on" : "jtag-on-tdi-proven";
+    reply("OK %08lx %08lx %s", static_cast<unsigned long>(driven),
+          static_cast<unsigned long>(levels), state);
+  } else if (strcmp(word, "STOP") == 0) {
+    set_driven(0);
+    jtag_off();
+    reply("OK");
+  } else {
+    reply("ERR %s is not a command", word);
+  }
+}
+
+}  // namespace
+
+void setup() {
+  // Every pin towards the analyser is an input after a reset, and stays one until asked.
+  for (uint8_t n = 0; n < INPUT_COUNT; n++) pinMode(INPUTS[n].pin, INPUT);
+  jtag_off();
+  Serial.begin(115200);
+}
+
+void loop() {
+  while (Serial.available() > 0) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\n' || c == '\r') {
+      line[line_len] = '\0';
+      if (line_len > 0) handle(line);
+      line_len = 0;
+    } else if (line_len + 1 < sizeof(line)) {
+      line[line_len++] = c;
+    } else {
+      line_len = 0;
+      reply("ERR the line is too long");
+    }
+  }
+}
