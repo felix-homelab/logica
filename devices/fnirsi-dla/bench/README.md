@@ -7,6 +7,11 @@ and an Arduino UNO R4 WiFi feeds inputs 4-21 with patterns, protocols and a DAC 
 
 Everything here needs the analyser and the wiring; none of it runs in CI.
 
+A second board, an ST NUCLEO-H723ZG, is planned as the bench's main tool: it reaches the FPGA's
+JTAG port and the serial console, drives all 32 inputs and measures the outputs. What it is for
+and how it is to be wired is in [nucleo.md](nucleo.md); nothing of it is built yet, and the rig
+below still uses the Arduino.
+
 ## Wiring
 
 The analyser's PWM outputs loop back to its inputs: P0-IN0, P1-IN1, P2-IN2, P3-IN3. The Arduino
