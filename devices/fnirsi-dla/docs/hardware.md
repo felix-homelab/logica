@@ -12,9 +12,10 @@ descriptions listed in [PROVENANCE.md](PROVENANCE.md), including the open firmwa
 documentation), **firmware** (the official update package the maintainer provided, studied
 locally; [FIRMWARE.md](FIRMWARE.md)), or **hearsay** (said in public but not checked by us).
 
-We have not opened a case. What the board looks like is known from two public photos, in
-[The board](#the-board); the other board facts come from outside the case, and the firmware facts
-are in [FIRMWARE.md](FIRMWARE.md).
+What the boards look like is known from photos of both sides of each model, in
+[The board](#the-board): a DLA-16 Plus from two public photos, and the maintainer's own DLA-32
+Plus, opened on 2026-12-10. Nothing on a board has been traced or measured yet; the other board
+facts come from outside the case, and the firmware facts are in [FIRMWARE.md](FIRMWARE.md).
 
 ## The board
 
@@ -22,8 +23,8 @@ Read from two photos of both sides of an opened board (**photo**), posted in the
 [EEVblog thread](https://www.eevblog.com/forum/testgear/fnirsi-dla-16-plus-dla-32-plus-logic-analyzer/)
 by megabyte, the author of the open firmware project. The maintainer saved them and they were
 read on 2026-12-09; they are not ours and are not committed. They show that author's analyser, a
-**DLA-16 Plus**. Nothing here has been checked on a board of our own, and the DLA-32 Plus's board
-has not been seen.
+**DLA-16 Plus**. The DLA-32 Plus's board is in
+[The DLA-32 Plus board](#the-dla-32-plus-board) below.
 
 | Fact | Source |
 |---|---|
@@ -37,6 +38,30 @@ has not been seen.
 | LED3 is labelled `CFG` and LED2 `INIT` (FPGA configuration signals by their names); LED1 sits by the USB socket | photo |
 | Labelled test points: `MCU_1V2` (TP2), `MCU_V3V` (TP1), `+12V` (TP8), `-5V` (TP7), `-5V_OP` (TP19), `CAP_3V3` (TP6), `DDR_VTT` (TP22), `DDR_VREF` (TP21), `FPGA_R` (TP17), `ORI_STA` (P7) | photo |
 | The USB socket is USB-C; the input connector U5 has two rows of pins | photo |
+| The input parts: sixteen groups of four resistors and one capacitor (R28-R87 and R182-R185, eight groups on each side), and four 8-pin resistor arrays (R152-R154, R186), each beside a 6-pin part marked `V05` (D4-D6, D39). No comparator parts are visible | photo |
+| U8, an 8-pin part by the test points `-5V` and `-5V_OP`, carries the 3PEAK logo | photo |
+
+### The DLA-32 Plus board
+
+Read from the maintainer's own photos of both sides of their opened DLA-32 Plus, taken on
+2026-12-10 (**own photo**). The photos are kept outside the repository.
+
+| Fact | Source |
+|---|---|
+| The board is marked `DLA-32-Logic-Main-V1.3`: a board of its own, not the DLA-16 Plus's with more parts fitted | own photo |
+| The parts carry the same names as on the DLA-16 Plus: U13 (the FPGA), U12 (the memory), U38 (the flash), U11 (the MCU), the crystals X1 and X2, P1, P5, P7, SW4, LED1 to LED3 with `CFG` and `INIT`, and the same labelled test points | own photo |
+| They sit in the same places relative to each other; the whole arrangement is the DLA-16 Plus's turned by a quarter, with the USB socket at the top and the input connector at the bottom | own photo |
+| U12 is marked with the Micron logo and `D9SHD`, the same package code as on the DLA-16 Plus | own photo |
+| U13 carries the same marking as on the DLA-16 Plus, a Pango PGL22G with `MBG324` in its second line: read on the board by the maintainer on 2026-12-10, as it does not show in the photos | observed |
+| The markings of U38 and U11 cannot be read in the photos | own photo |
+| P1 has the same labels in the same order: `3V`, an unlabelled pin, `TDO`, `TCK`, `TMS`, `GND`; the square pad is `GND`. P5 is `TX`, `RX`, `GND` | own photo |
+| The SW4 footprint is on the bottom side and looks unfitted | own photo |
+| The input parts are doubled: thirty-two groups of four resistors and one capacitor (R28-R87 and R182-R185 on the top, R88-R151 on the bottom), and eight resistor arrays (R152-R158, R186), each beside a `V05` part (D4-D10, D39). No comparator parts are visible | own photo |
+| The input connector U5 is longer than the DLA-16 Plus's | own photo |
+
+What the photos do not show: which pins of the FPGA anything goes to. The same names and the
+same arrangement make it likely that the MCU, the memory and the flash are connected to the FPGA
+as on the DLA-16 Plus, but that is an inference, not a fact, until it is measured.
 
 ## USB
 
@@ -59,7 +84,7 @@ The traffic shows two kinds of packet, which the vendor app's own log calls MCU 
 
 | Fact | Source |
 |---|---|
-| **MCU packets**: 512 bytes, `0a <cmd> 00 00`, written to `0x02`, answered on `0x82`. Used for identification (`0x0b`, `0x81`, `0x10`) and for `0x87`, whose purpose is unknown | observed |
+| **MCU packets**: 512 bytes, `0a <cmd> 00 00`, written to `0x02`, answered on `0x82`. Used for identification (`0x0b`, `0x81`, `0x10`) and for `0x87`, a status-light command ([mcu-firmware.md](mcu-firmware.md)) | observed, firmware |
 | **FPGA frames**: 8 zero bytes, a start marker, command, size, body, end marker and CRC, written to `0x02` in zero-padded 2048-byte writes; the sample data comes back on `0x81`. Setup, trigger, channels (which starts a capture), stop and PWM are such frames | observed |
 | The `0x10` reply contains ASCII `DL32`, and bytes `01 03 20` on USB 3 and `01 02 20` on USB 2 (the middle byte is the USB generation, not part of a version); the application also carries `DL16`, expected on a DLA-16 Plus but not measured | observed, firmware |
 | The application is 32-bit RISC-V code built with xPack GNU RISC-V Embedded GCC 8.2.0; the MCU is the WCH CH569 | firmware, written |
@@ -103,11 +128,14 @@ Everything a firmware or FPGA design needs first:
 - **The parts.** The MCU is a WCH CH569 (firmware: 32-bit RISC-V code; public reports name the
   part). The FPGA is a **Pango PGL22G in MBG324** (open firmware project; the vendor bitstream's
   IDCODE is shared with the PGL22GS). The sample buffer is **512 MB DDR3 at 100 MHz** (open
-  firmware project). The exact DDR3 part and timing, the input and threshold circuit, and the
-  power supplies are not identified. U38 is a Puya PY25Q128HA, a 128 Mbit SPI flash, on the DLA-16 Plus board (photo); it
-  is reported to hold the FPGA image.
-  The open project documents the DLA-16 Plus's board; the DLA-32 Plus's FPGA package and memory
-  have not been checked separately, though its bitstream has the same FPGA IDCODE.
+  firmware project); the memory is a Micron part with the package code `D9SHD` on both boards
+  (photos), whose full name and timing have not been looked up. The input and threshold circuit
+  and the power supplies are not identified. U38 is a Puya PY25Q128HA, a 128 Mbit SPI flash, on
+  the DLA-16 Plus board (photo); it holds the FPGA image from its first byte (measured on a
+  DLA-32 Plus through our bootloader, [FIRMWARE.md](FIRMWARE.md#the-fpga-image)).
+  The open project documents the DLA-16 Plus's board. The DLA-32 Plus's memory carries the same
+  package code (own photo), its FPGA the same marking (read on the board) and its bitstream the
+  same FPGA IDCODE; the marking of its flash has not been read.
 - **The board.** The connections between the MCU, the FPGA and the memory; the pinout of the FPGA;
   the input protection and level circuit; how the threshold voltage is generated; the power
   supplies.
@@ -117,8 +145,12 @@ Everything a firmware or FPGA design needs first:
   debug pins can be reached are not known. What the CH569's own factory bootloader and
   configuration allow is in
   [bootloader-research.md](../../../firmware/bootloader-research.md). The open firmware project installs its own
-  bootloader by bridging **SW4** (the CH569's HD0 to ground) and entering WCH's chip bootloader
-  `4348:55e0`; this **replaces the FNIRSI bootloader permanently**. WCH-LinkE can use the CH569's
+  bootloader by bridging **SW4** and entering WCH's chip bootloader
+  `4348:55e0`; this **replaces the FNIRSI bootloader permanently**. The maintainer installed
+  Logica's own bootloader on a DLA-32 Plus the same way on 2026-12-09. On that board SW4 is
+  the chip's download pin **PA13**, not the default PA5 (HD0), which something on the board
+  holds low at power-on
+  ([firmware/bootloader/README.md](../../../firmware/bootloader/README.md#on-a-device)). WCH-LinkE can use the CH569's
   2-wire debug interface once WCHISPTool enables it (SWDIO PA11, SWCLK PA10), but the board header
   and read protection are not documented. **WCHISPTool cannot read the user code**, and the open
   project reports that the FNIRSI bootloader cannot be read out at all; the SPI flash and a
@@ -127,7 +159,9 @@ Everything a firmware or FPGA design needs first:
 - **How the vendor firmware starts the hardware**: the application configures the FPGA at power-on
   from the SPI flash; the order, the register values and the clock setup are not known.
 - **Firmware updates**: the vendor app writes the package described in
-  [FIRMWARE.md](FIRMWARE.md); the update protocol, its checks and a recovery path are not known.
+  [FIRMWARE.md](FIRMWARE.md). FNIRSI's bootloader takes the command sequence the open project
+  documents (our own test, 2026-12-09); what it checks is not known. An analyser with Logica's
+  own bootloader is updated from the same package by the app (ADR 0016).
   The package does not contain the bootloader below the application. The open firmware project
   can put FNIRSI firmware back after installing its own bootloader, but cannot restore the FNIRSI
   bootloader.
@@ -140,7 +174,7 @@ Everything a firmware or FPGA design needs first:
 - The connector pinout and the electrical limits of the inputs and outputs, beyond what the
   product description says. Check the vendor's documentation before wiring anything.
 
-The protocol-level unknowns (the `0x87` packets, the start-up `0x17 14`, trigger counts, the Loop
+The protocol-level unknowns (the start-up `0x17 14`, the trigger's continuous flag, the Loop
 and Roll methods, USB 2 streaming) are listed in [PROTOCOL.md](PROTOCOL.md#unknown).
 
 ## Adding to this note

@@ -237,8 +237,10 @@ project's **own** bootloader protocol, which it also uses to re-install FNIRSI f
 
 These are the open project's command numbers. Some overlap the vendor top-level bytes above (`0x81`,
 `0x82`, `0x89`, `0x90`, `0x10`), which is expected since the open firmware is built to talk to FNIRSI's
-bootloader as well; it is **not** proof that the vendor bootloader uses the same numbers. Logica does not
-flash firmware (ADR, [FIRMWARE.md](FIRMWARE.md)), so none of this is implemented host-side.
+bootloader as well; it is **not** proof that the vendor bootloader uses the same numbers (what FNIRSI's
+bootloader did with them in our own test is under "Still open", item 4). Logica sends none of these
+commands: it updates only through its own bootloader, which has commands of its own (ADR 0016,
+[firmware/bootloader/](../../../firmware/bootloader/README.md)).
 
 ## Still open
 

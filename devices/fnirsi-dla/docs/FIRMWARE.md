@@ -100,8 +100,9 @@ is `ab83763664fc6a0bd6b94e2e2f9248373ca9d663166feea9ae668f4c3b2a505c` and the 32
   MBG324. The public thread reports a Pango FPGA.
 - **Board context:** the open firmware project names the sample buffer as **512 MB DDR3 at
   100 MHz**, the FPGA-to-MCU link as **HSPI**, and the FPGA as the driver of the four outputs,
-  the input threshold and the RGB LED. The 4 Gbit capture memory is that DDR3. The DLA-32 board
-  has not been checked separately.
+  the input threshold and the RGB LED. The 4 Gbit capture memory is that DDR3. The DLA-32
+  Plus's board carries the same FPGA and the same memory marking
+  ([hardware.md](hardware.md#the-dla-32-plus-board)).
 - **Versions:** the 16-channel image is `FPGA_DLA32_V2.0_260519.bin` (V2.0) and the 32-channel
   image `FPGA_DLA32_V1.0.4_260519.bin` (V1.0.4). Both internal names say `DLA32`; only the
   outer ZIP names say 16 or 32. The package has no model selector; the device's factory settings
@@ -111,9 +112,12 @@ is `ab83763664fc6a0bd6b94e2e2f9248373ca9d663166feea9ae668f4c3b2a505c` and the 32
   longer. Both end with 100 words of `0xA0` padding after their last data word. This is a
   different FPGA build for the channel count and pinout, not a different MCU application.
 - **Where it lives:** the board carries a Puya PY25Q128HA, a 128 Mbit SPI flash (U38; the
-  marking is on a public photo of a DLA-16 Plus board, [hardware.md](hardware.md#the-board)) that is
-  reported to hold the FPGA image, and the MCU configures the FPGA at power-on. The package's `0xd000` offset is where
-  the updater places the image; whether it is also the SPI-flash address has not been confirmed.
+  marking is on a public photo of a DLA-16 Plus board, [hardware.md](hardware.md#the-board)) that
+  holds the FPGA image, and the MCU configures the FPGA at power-on. On a DLA-32 Plus our
+  bootloader's CRC-32 over U38, from address 0 and over the image's length, equals that of the
+  package's 32-channel image (2026-12-09,
+  [firmware/bootloader/README.md](../../../firmware/bootloader/README.md#on-a-device)). So the image
+  lies at the start of U38; `0xd000` is only its place in the package file.
 
 ## Updating, and why Logica does not do it
 
@@ -125,14 +129,16 @@ The update is not risk-free:
 
 - A public report says DLA_Logic 1.0.4 bricked a DLA-16 Plus during an update, leaving the LED
   off, and that a third-party tool recovered it. We have not reproduced this.
-- The vendor application documents no recovery mode. The MCU's serial console prints
-  `BootLoader Init... Jump To User Code!`, so a bootloader is present, but its recovery command
-  is not known.
+- The vendor application documents no recovery mode. FNIRSI's bootloader takes the open
+  project's update commands and keeps FNIRSI's firmware running when it is given something
+  else (our own test, 2026-12-09,
+  [bootloader-research.md](../../../firmware/bootloader-research.md#tested-on-hardware-2026-12-09));
+  what it checks is not known.
 - The package header has no checksum that we found; the application and FPGA images have their
   own end markers. Writing the 16-channel image to a 32-channel board (or the other way round)
   leaves a device that cannot capture, and there is no published way back.
-- The purpose of the `0x87` MCU packet is still unknown. It is sent at start-up and before a
-  manual Buffer stop; it is **not** known to be the update command.
+- The `0x87` MCU packet, sent at start-up and before a manual Buffer stop, is a status-light
+  command and not the update command ([mcu-firmware.md](mcu-firmware.md)).
 
 Logica does not use FNIRSI's update protocol, and should not until that protocol, the image
 checks and a recovery path are known. What it does do (ADR 0016): an analyser that waits in our
@@ -142,8 +148,8 @@ header is anything else, and writes an image only when the analyser does not hol
 already. The bootloader reads every write back and starts nothing that was not committed whole.
 The file does not say which model it is for; the dialog says so when the FPGA image is written.
 
-The version the driver reads is the `0x10` reply; the FPGA version is
-not yet read by the driver.
+The firmware version the driver shows is bytes 4 and 5 of the `0x81` reply
+([PROTOCOL.md](PROTOCOL.md)); the FPGA version is not read by the driver.
 
 ## The open firmware project
 
@@ -189,11 +195,14 @@ what each dump yields are in [DUMPING.md](DUMPING.md).
   32 channels match it.
 - The device answers MCU version **1.1** in its `0x81` reply (2026-12-09), the same as the
   package's `V1.1`; the "1.3.32" of 2026-12-06 was not a version ([PROTOCOL.md](PROTOCOL.md)).
-  The version reply is built from the settings block, not from the application's own bytes, and
-  no MCU or FPGA bytes have been read from the device, so there is **no byte comparison yet**.
+  The version reply is built from the settings block, not from the application's own bytes.
+  FNIRSI's application as the analyser came was never read out, and it is gone since our
+  bootloader was installed (2026-12-09). The FPGA image was compared: its CRC-32 on the
+  analyser equals that of the package's 32-channel image.
 - A local workspace outside the repository holds the downloaded ZIP and files, the device probe
-  and USB information, a comparison report and a script. The device dump itself is still to be
-  taken; the SPI and debug routes are in [DUMPING.md](DUMPING.md). No vendor binary or dump is
+  and USB information, a comparison report and a script. No dump was taken, and on this
+  analyser there is no longer anything of FNIRSI's in the MCU to dump
+  ([DUMPING.md](DUMPING.md#status-2026-12-10)). No vendor binary or dump is
   committed.
 
 ## What this changes in Logica
@@ -217,11 +226,16 @@ what each dump yields are in [DUMPING.md](DUMPING.md).
    `0x40001007` (`0xFA` = DLA-32 Plus, `0xFC` = DLA-16 Plus), read by both the vendor binary and the
    open project. It is loaded at start-up from bytes `0x18`/`0x19` of a block at flash `0x6F000`,
    outside the application and not written by the update package.
-3. The fitted part is named as a PGL22G MBG324 by the open project; its pinout, the DDR3 part
-   and timing, and whether the DLA-32 Plus board uses the same package are still unknown.
+3. The fitted part is a PGL22G in MBG324 on both models (the open project for the DLA-16 Plus;
+   read on the board for the DLA-32 Plus, [hardware.md](hardware.md#the-dla-32-plus-board)). Its
+   pinout on the DLA-32 Plus and the DDR3 part's full name and timing are still unknown.
 4. Can the CH569 2-wire debug read the FNIRSI MCU application, and does the SPI flash hold the
    factory settings as well as the FPGA image? See [DUMPING.md](DUMPING.md).
 5. What is the update protocol, and is there a recovery path through the bootloader or JTAG?
+   Partly answered: FNIRSI's bootloader takes the open project's command sequence
+   ([mcu-firmware.md](mcu-firmware.md), "Still open", item 4), and the chip's factory bootloader
+   is reached with SW4. What FNIRSI's bootloader checks before it starts an application is not
+   known.
 6. The `0x87` MCU packet is a **status-light / "ready" command** taking a one-byte argument at
    `command[2]` (answered in [mcu-firmware.md](mcu-firmware.md), from both the vendor binary and the
    open project). What the start-up `0x17 14` frame does is still open; the vendor has an untraced
@@ -244,8 +258,8 @@ what each dump yields are in [DUMPING.md](DUMPING.md).
   for the modes, the rates, the trigger capabilities and the update steps.
 - The [open firmware project](https://github.com/megabyte1024/fnirsi-dla-firmware) (MIT): its
   `README.md` and `fpga/README.md` only, for the PGL22G MBG324, the 512 MB DDR3, HSPI, the
-  bootloader replacement and the streaming-only limit. No source, tool script or bitstream was
-  opened.
+  bootloader replacement and the streaming-only limit. That was the state on 2026-12-06; its
+  full source was read on 2026-12-07 (above, and [PROVENANCE.md](PROVENANCE.md)).
 - [WCH-LinkE user guide](https://www.wch.cn/uploads/file/20240301/1709275859123690.pdf) and the
   [WCH forum on WCHISPTool readback](https://wch.cn/bbs/thread-70584-1.html), for the CH569
   debug/ISP limits; [Puya PY25Q128HA datasheet](https://item.szlcsc.com/6149699.html) for the

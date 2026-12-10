@@ -7,6 +7,11 @@ and an Arduino UNO R4 WiFi feeds inputs 4-21 with patterns, protocols and a DAC 
 
 Everything here needs the analyser and the wiring; none of it runs in CI.
 
+A second board, an ST NUCLEO-H723ZG, is planned as the bench's main tool: it reaches the FPGA's
+JTAG port and the serial console, drives all 32 inputs and measures the outputs. What it is for
+and how it is to be wired is in [nucleo.md](nucleo.md). Its first program is written and has not
+run yet; the rig below still uses the Arduino.
+
 ## Wiring
 
 The analyser's PWM outputs loop back to its inputs: P0-IN0, P1-IN1, P2-IN2, P3-IN3. The Arduino
@@ -105,7 +110,7 @@ captures with invariant checks; `usb` opens and closes the device 100 times.
 - The 2 ns minimum pulse width: the fastest source here is the Arduino's 24 MHz SPI, whose high
   phase is about 21 ns; a 2.5 ns pulse was still seen at 100 MS/s, but nothing near 2 ns exists.
 - Hot-unplug: the analyser has to be pulled out by hand while a capture runs.
-- Stream over USB 2, the DLA-16 Plus, the Loop and Roll methods, and the `0x87` packets.
+- Stream over USB 2, the DLA-16 Plus, and the Loop and Roll methods.
 - Absolute accuracy of the threshold and of the timebase: the Arduino's DAC reference is the
   board's 5 V rail (about 4 % low) and there is no better frequency reference in the bench.
 

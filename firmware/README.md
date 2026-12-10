@@ -1,6 +1,6 @@
 # Firmware
 
-**Nothing here is for installing. There is one size trial, and no firmware.**
+**Nothing here is for installing. There is an experimental bootloader, and no firmware yet.**
 
 This folder is the planned home of Logica's own bootloader and MCU firmware for the FNIRSI
 DLA-16/32 Plus; the FPGA design goes in [`gateware/`](../gateware/README.md). Both live in the same
@@ -10,20 +10,33 @@ by the firmware and the host driver alike.
 
 ## Status
 
+- **The goal** (the maintainer's decision, 2026-12-10) is our own MCU firmware together with
+  our own FPGA design, to get out of the analyser what its hardware can do. Most of its limits
+  today sit in FNIRSI's FPGA design and cannot be lifted from the MCU or the computer: gaps in a
+  stream that nothing reveals, a trigger that lands some samples off, a threshold that applies
+  late, rate limits with many channels ([PROTOCOL.md](../devices/fnirsi-dla/docs/PROTOCOL.md)).
+  An MCU firmware of ours for FNIRSI's FPGA design is not a goal.
+- **The order of work:** find the FPGA pins of the DLA-32 Plus over JTAG
+  ([bench/nucleo.md](../devices/fnirsi-dla/bench/nucleo.md)); an MCU firmware skeleton (USB 3,
+  identity, the way into the bootloader, the link to the FPGA); a first FPGA design (clock,
+  light, the link to the MCU); then Stream, the trigger, the outputs, and the DDR3 buffer last.
 - [`bootloader/`](bootloader/README.md) is a bootloader in Rust for the 4 KiB the board leaves
-  for one, being built step by step after [bootloader/DESIGN.md](bootloader/DESIGN.md). Today
-  it checks the application against a commit record at every start and takes plain flash
-  commands over USB 2, in 3,620 bytes; the FPGA image update is not in it yet. It is tested on
-  the computer against a simulated flash with the power cut at every write and **has never run
-  on a device**. Installing it on an analyser is not decided.
+  for one, built after [bootloader/DESIGN.md](bootloader/DESIGN.md). It checks the application
+  against a commit record at every start, takes plain flash commands over USB 2 for the code
+  flash and the FPGA image flash, and can replace itself, in 4,072 bytes. It runs on one
+  DLA-32 Plus since 2026-12-09, where the maintainer installed it and FNIRSI's firmware was
+  put back through it. Installing it erases FNIRSI's bootloader for good, and Logica does not
+  offer to. What has not run on a device is in its README.
 - There is no MCU firmware.
 - What a bootloader of ours could do, what the chip and the board allow and what has to be
   measured first is in [bootloader-research.md](bootloader-research.md) (2026-12-09).
 - The MCU is a WCH CH569 (the vendor application is 32-bit RISC-V code; public reports name the
   part), and the vendor package, its bootloader boundary and the update risks are in
-  [devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md). Whether other
-  firmware can be put on the board and taken off again safely is still unknown. That comes first.
-- Logica does not change what is on your analyser.
+  [devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md). Through our
+  bootloader FNIRSI's firmware has been put on the board and started again; a firmware of ours
+  has not been tried.
+- Logica does not install the bootloader. It updates only an analyser that already waits in it,
+  when the person asks for it in the app (ADR 0016).
 
 ## The rule
 
@@ -44,3 +57,11 @@ ADR 0009.
 - Flashing is an action of the person, started and confirmed by them in the app. It is never
   available to an agent through MCP, like hardware outputs.
 - The host software says which firmware it finds and keeps working with the vendor's firmware.
+- An FPGA design can be tried without writing it to the flash. The MCU is what loads the FPGA
+  at power-up, from the flash U38; our firmware is to take an image over USB as well and load
+  that instead, so that U38 keeps a known good image and switching the analyser off and on
+  brings it back, with the case closed. This is planned, not designed: how the MCU loads the
+  FPGA (the pins, the order, the timing) is not written down yet
+  ([hardware.md](../devices/fnirsi-dla/docs/hardware.md#not-yet-known)). Until our firmware
+  exists, the same is done over the JTAG port from the bench
+  ([bench/nucleo.md](../devices/fnirsi-dla/bench/nucleo.md)).

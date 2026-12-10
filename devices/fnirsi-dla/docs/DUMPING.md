@@ -18,6 +18,18 @@ device dump has been taken**: the USB interface has no readback, and no SPI prog
 probe is attached. The downloaded package and the device information are saved locally for a
 comparison; no binary is committed. The first physical step is the U38 SPI read in Option A.
 
+## Status (2026-12-10)
+
+The maintainer's DLA-32 Plus no longer holds FNIRSI's bootloader: our own was installed on
+2026-12-09 through the chip's factory bootloader, which erased FNIRSI's bootloader and
+application unread ([firmware/bootloader/README.md](../../../firmware/bootloader/README.md#on-a-device)).
+The application on it now is the one from FNIRSI's package, written through our bootloader. So
+on this analyser there is nothing of FNIRSI's left in the MCU to dump except the settings and
+the factory block, and Option B below matters only for an analyser that still has FNIRSI's
+bootloader. U38 has not been read with a programmer, but our bootloader's CRC-32 over it equals
+that of the 32-channel FPGA image in the package, so its contents are known. The case has been
+opened and both sides photographed ([hardware.md](hardware.md#the-dla-32-plus-board)).
+
 ## What lives where
 
 | Part | What it holds | How it can be read |
@@ -111,9 +123,10 @@ U38**; do not assume the voltage or the package.
 
 This is the only route to the MCU application and bootloader, and it is **unverified on a FNIRSI
 device**. The WCH ISP tool can enable the CH569's 2-wire debug interface; WCH-LinkE supports the
-CH569 (SWDIO on PA11, SWCLK on PA10). The CH569 enters its chip bootloader by holding **HD0 low**
-at power-up; on this board that is what bridging **SW4** does (the open firmware project uses it
-to install its bootloader). The chip bootloader enumerates as `4348:55e0` ("USB CH372/CH375").
+CH569 (SWDIO on PA11, SWCLK on PA10). The CH569 enters its chip bootloader when its download
+pin is low at power-up; on this board bridging **SW4** does that (the open firmware project uses
+it to install its bootloader). On the maintainer's DLA-32 Plus the pin behind SW4 is PA13, not
+the chip's default PA5 ([firmware/bootloader/README.md](../../../firmware/bootloader/README.md#on-a-device)). The chip bootloader enumerates as `4348:55e0` ("USB CH372/CH375").
 
 Possible route:
 

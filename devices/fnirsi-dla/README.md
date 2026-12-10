@@ -79,8 +79,10 @@ Logica is not affiliated with FNIRSI.
   this has **not been run on hardware**: the `DL16` reply is expected from the firmware's model
   table, not measured. If a DLA-16 answers `DL32` because its factory setting is wrong, it is
   treated as a 32-channel device; channels 16-31 and the advanced trigger do not work on it.
-- **Firmware updates**: Logica does not update the analyser. The official package, the two
-  images and the risks are described in [FIRMWARE.md](docs/FIRMWARE.md).
+- **Firmware updates**: Logica does not use FNIRSI's update protocol and does not install a
+  bootloader. An analyser that already has Logica's own bootloader is updated from FNIRSI's
+  package, by the person in the app (ADR 0016). The package, the two images and the risks are
+  described in [FIRMWARE.md](docs/FIRMWARE.md).
 - The trigger's continuous flag is sent as the written description lays it out, but it had no
   visible effect: setting it on level 0 did not keep the trigger there (2026-12-06). The
   per-level counts are measured (see above).

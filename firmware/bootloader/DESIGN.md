@@ -1,8 +1,9 @@
 # The bootloader: design
 
 **Status: the maintainer said "go ahead" on 2026-12-09, and it is being built in the order
-given under [Will it fit](#will-it-fit).** Building it is decided; installing it on an analyser
-and offering it to anyone are not (see [Decisions](#decisions)). What is built so far is in
+given under [Will it fit](#will-it-fit).** Building it is decided, and the maintainer installed
+it on their own DLA-32 Plus on 2026-12-09; offering it to anyone is not decided (see
+[Decisions](#decisions)). What is built, and what has run on that analyser, is in
 [README.md](README.md). The facts it
 rests on are in [bootloader-research.md](../bootloader-research.md); where it needs a fact that
 nobody has measured, it says so and names the measurement. Offering a bootloader to anyone needs
@@ -260,7 +261,9 @@ can be put back at any time from FNIRSI's package.
 ## The first installation
 
 Through the chip's factory bootloader, with SW4 bridged and the case open, like the open
-project. **Recommended:** the first version documents doing it with WCH's own WCHISPTool and the
+project. This was done on 2026-12-09 with WCHISPStudio; the two settings of that tool that
+have to be right for this board, and what the download erases, are in
+[README.md](README.md#on-a-device). **Recommended:** the first version documents doing it with WCH's own WCHISPTool and the
 image file our build writes, so that we need no code for the factory bootloader's protocol at
 first. A host of our own for that protocol comes from our own USB capture of WCH's tool, and is
 needed only for recovery without WCH's tool.
@@ -317,6 +320,13 @@ the app says which bootloader and firmware it finds and keeps working with FNIRS
 flasher is not that command.
 
 ## What has to be measured on a device, in this order
+
+Where this stands on 2026-12-10 ([README.md](README.md#on-a-device)): the bootloader is
+installed (step 2), it starts FNIRSI's application, and an application update and a
+replacement of the bootloader (`0xC5`, part of step 5) have run without a power cut. Not done:
+step 1 (nothing records that the factory analyser's configuration word was read before the
+installation), the power-cut cases of step 4, an FPGA image update, the factory bootloader
+with an empty first page, and step 6.
 
 The first step on a device is already the one that cannot be undone: installing any bootloader
 erases FNIRSI's. Everything before that is done on the computer.
