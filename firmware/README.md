@@ -44,3 +44,11 @@ ADR 0009.
 - Flashing is an action of the person, started and confirmed by them in the app. It is never
   available to an agent through MCP, like hardware outputs.
 - The host software says which firmware it finds and keeps working with the vendor's firmware.
+- An FPGA design can be tried without writing it to the flash. The MCU is what loads the FPGA
+  at power-up, from the flash U38; our firmware is to take an image over USB as well and load
+  that instead, so that U38 keeps a known good image and switching the analyser off and on
+  brings it back, with the case closed. This is planned, not designed: how the MCU loads the
+  FPGA (the pins, the order, the timing) is not written down yet
+  ([hardware.md](../devices/fnirsi-dla/docs/hardware.md#not-yet-known)). Until our firmware
+  exists, the same is done over the JTAG port from the bench
+  ([bench/nucleo.md](../devices/fnirsi-dla/bench/nucleo.md)).
