@@ -9,8 +9,9 @@ Everything here needs the analyser and the wiring; none of it runs in CI.
 
 A second board, an ST NUCLEO-H723ZG, is planned as the bench's main tool: it reaches the FPGA's
 JTAG port and the serial console, drives all 32 inputs and measures the outputs. What it is for
-and how it is to be wired is in [nucleo.md](nucleo.md). Its first program is written and has not
-run yet; the rig below still uses the Arduino.
+and how it is to be wired is in [nucleo.md](nucleo.md). Its JTAG wires and all 32 inputs are in, and its program
+reads the FPGA's ID and pins and found the FPGA pins of every input (2026-12-11); the rig
+below still uses the Arduino.
 
 ## Wiring
 

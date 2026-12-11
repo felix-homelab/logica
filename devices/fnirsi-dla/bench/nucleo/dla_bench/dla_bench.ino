@@ -11,6 +11,7 @@
 //   JTAG ID         -> OK ID <hex> ...    reads the FPGA's ID; needs TCK, TMS and TDO only
 //   JTAG TDI        -> OK TDI ...         proves the data input: a pattern sent in behind the
 //                                         ID comes out again. Drives the TDI wire from here on
+//   JTAG WIRE       -> OK WIRE ...        what holds the TDI wire while nobody drives it
 //   JTAG IRLEN      -> OK IRLEN <bits>    length of the instruction register; needs JTAG TDI
 //   JTAG SAMPLE     -> OK SAMPLE <bits>   the state of every FPGA pin: 494 characters 0 or 1,
 //                                         cell 0 first. Changes nothing in the FPGA
@@ -20,6 +21,8 @@
 //   SET <n> <0|1>   -> OK                 one driven input
 //   SETM <hex32>    -> OK                 all driven inputs at once; bit n = INn
 //   ALL0            -> OK                 all driven inputs low
+//   HELD            -> OK HELD low <hex32> high <hex32>   undriven inputs that something
+//                                         else holds low or high; run it before OUT
 //   STATUS          -> OK <driven hex32> <levels hex32> <jtag state>
 //   STOP            -> OK                 lets go of everything, as after a reset
 //
@@ -137,6 +140,33 @@ void set_driven(uint32_t mask) {
   }
   driven = mask;
   write_levels();
+}
+
+// Looks for another driver on the inputs the Nucleo does not drive, before it drives them:
+// each is read against the Nucleo's own weak pull-up and then its weak pull-down (about
+// 40 kOhm; the analyser's input alone is 250 kOhm and gives way to both). Nothing is driven.
+void command_held() {
+  uint32_t held_low = 0;
+  uint32_t held_high = 0;
+  for (uint8_t n = 0; n < INPUT_COUNT; n++) {
+    if (driven & (1UL << n)) continue;
+    pinMode(INPUTS[n].pin, INPUT_PULLUP);
+  }
+  delay(5);
+  for (uint8_t n = 0; n < INPUT_COUNT; n++) {
+    if (driven & (1UL << n)) continue;
+    if (digitalRead(INPUTS[n].pin) == LOW) held_low |= 1UL << n;
+    pinMode(INPUTS[n].pin, INPUT_PULLDOWN);
+  }
+  delay(5);
+  for (uint8_t n = 0; n < INPUT_COUNT; n++) {
+    if (driven & (1UL << n)) continue;
+    if (digitalRead(INPUTS[n].pin) == HIGH) held_high |= 1UL << n;
+    pinMode(INPUTS[n].pin, INPUT);
+  }
+  reply("OK HELD low %08lx high %08lx (bit n = INn; a set bit means something else drives "
+        "that line)",
+        static_cast<unsigned long>(held_low), static_cast<unsigned long>(held_high));
 }
 
 // ---- JTAG ------------------------------------------------------------------------------
@@ -272,6 +302,31 @@ void command_jtag_tdi() {
   }
   proven_id = before;
   reply("OK TDI: both patterns came back behind the ID. The wire is the data input");
+}
+
+// What holds the TDI wire when the Nucleo does not drive it: its level against the Nucleo's
+// own weak pull-down and against its weak pull-up (about 40 kOhm each). Nothing is driven.
+void command_jtag_wire() {
+  if (jtag == Jtag::TdiProven) {
+    jtag = Jtag::Reset;
+    proven_id = 0;
+  }
+  pinMode(PIN_TDI, INPUT_PULLDOWN);
+  delay(5);
+  const int down = digitalRead(PIN_TDI);
+  pinMode(PIN_TDI, INPUT_PULLUP);
+  delay(5);
+  const int up = digitalRead(PIN_TDI);
+  pinMode(PIN_TDI, INPUT);
+  const char* meaning =
+      down && up ? "something holds the wire high: it is connected, to an input with a "
+                   "pull-up or to a supply"
+      : !down && !up ? "something holds the wire low: it is connected, and not to an idle "
+                       "data input"
+      : !down && up ? "nothing holds the wire: it is not connected, or what it goes to "
+                      "pulls only weakly"
+      : "the readings contradict each other";
+  reply("OK WIRE pulled down %d, pulled up %d: %s", down, up, meaning);
 }
 
 // Fills the instruction register with zeros, then shifts ones in and counts the clocks
@@ -439,7 +494,7 @@ void handle(char* text) {
   } else if (strcmp(word, "JTAG") == 0) {
     const char* what = strtok_r(nullptr, " \t", &save);
     if (what == nullptr) {
-      reply("ERR JTAG needs RESET, ID, TDI, IRLEN, SAMPLE, FIND or OFF");
+      reply("ERR JTAG needs RESET, ID, TDI, WIRE, IRLEN, SAMPLE, FIND or OFF");
     } else if (strcmp(what, "RESET") == 0) {
       jtag_on();
       reply("OK");
@@ -447,6 +502,8 @@ void handle(char* text) {
       command_jtag_id();
     } else if (strcmp(what, "TDI") == 0) {
       command_jtag_tdi();
+    } else if (strcmp(what, "WIRE") == 0) {
+      command_jtag_wire();
     } else if (strcmp(what, "IRLEN") == 0) {
       command_jtag_irlen();
     } else if (strcmp(what, "SAMPLE") == 0) {
@@ -464,7 +521,7 @@ void handle(char* text) {
       jtag_off();
       reply("OK");
     } else {
-      reply("ERR JTAG %s is not a command; there is RESET, ID, TDI, IRLEN, SAMPLE, FIND and OFF",
+      reply("ERR JTAG %s is not a command; there is RESET, ID, TDI, WIRE, IRLEN, SAMPLE, FIND and OFF",
             what);
     }
   } else if (strcmp(word, "OUT") == 0) {
@@ -514,6 +571,8 @@ void handle(char* text) {
     levels = 0;
     write_levels();
     reply("OK");
+  } else if (strcmp(word, "HELD") == 0) {
+    command_held();
   } else if (strcmp(word, "STATUS") == 0) {
     const char* state = jtag == Jtag::Off ? "jtag-off"
                         : jtag == Jtag::Reset ? "jtag-on" : "jtag-on-tdi-proven";
@@ -544,7 +603,7 @@ void loop() {
       line[line_len] = '\0';
       if (line_len > 0) handle(line);
       line_len = 0;
-    } else if (line_len + 1 < sizeof(line)) {
+    } else if (line_len + 1u < sizeof(line)) {
       line[line_len++] = c;
     } else {
       line_len = 0;

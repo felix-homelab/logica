@@ -17,14 +17,17 @@ the host software and are released with it (ADR 0012).
 - The board has **512 MB DDR3 at 100 MHz** for the sample buffer, and the FPGA sends samples to
   the MCU over **HSPI**; it also drives the four outputs, the input threshold and the RGB LED
   (open firmware project). Known since: the configuration memory is the SPI flash U38, the
-  memory is a Micron part marked `D9SHD`, and the DLA-32 Plus's board has the same parts in the
+  memory is a Micron MT41K256M16TW-107:P (marked `D9SHD`; DDR3L, 4 Gbit in 16-bit words,
+  speed grade DDR3-1866; at 100 MHz it runs only with its DLL off, at CL = 6 and CWL = 6 and
+  with read data that is not aligned with the clock), and the DLA-32 Plus's board has the same parts in the
   same arrangement as the DLA-16 Plus's
   ([devices/fnirsi-dla/docs/hardware.md](../devices/fnirsi-dla/docs/hardware.md)). The open
   project gives the clocking and the pinout of the DLA-16 Plus
-  ([fpga-design.md](../devices/fnirsi-dla/docs/fpga-design.md)). **Not known: the FPGA pinout of
-  the DLA-32 Plus**, the memory's full name and timing, and how the MCU loads the FPGA at
-  power-up. The pinout comes first; the bench is set up to find it over the JTAG port
-  ([bench/nucleo.md](../devices/fnirsi-dla/bench/nucleo.md)).
+  ([fpga-design.md](../devices/fnirsi-dla/docs/fpga-design.md)). **The FPGA pins of the DLA-32 Plus's 32 inputs are found** (2026-12-11, over the JTAG port,
+  [fpga-design.md](../devices/fnirsi-dla/docs/fpga-design.md#the-inputs-of-the-dla-32-plus)),
+  and its other pins are very likely the DLA-16 Plus's, by one comparison. Not known: which
+  supply voltage the board gives the memory (1.35 V or 1.5 V), what three more driven pins
+  (A7, P8, U4) are for, and how the MCU loads the FPGA at power-up.
 - The open project builds its DLA-16 design with **Pango Design Suite 2022.2-SP3**. That is a
   candidate toolchain, not a decision. The maintainer has that version since 2026-12-10 and
   reports that it offers the PGL22G in MBG324; nothing has been built with it yet. Its RTL (MIT) was read on 2026-12-07 at the maintainer's

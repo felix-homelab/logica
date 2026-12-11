@@ -195,6 +195,30 @@ and the bench program (`bench/nucleo/`). The file carries an "all rights reserve
 not committed, and the table of all cells and pins is not copied out of it. The lookup script
 `bench/nucleo/bsdl-cells.mjs` reads the user's own copy at run time.
 
+## The memory's data sheets (2026-12-10)
+
+The maintainer reported the full name of the memory U12, Micron MT41K256M16TW-107:P, and put
+two public Micron documents into the local workspace: the data sheet addendum for the part
+("4Gb: x4, x8, x16 DDR3L SDRAM Addendum", Rev. A 02/16) and the full data sheet ("4Gb: x4, x8,
+x16 DDR3L SDRAM", Rev. P 5/17). An AI agent (Claude) read the addendum's three pages for the
+supply voltage, the speed grades, the addressing and the refresh, and in the full data sheet
+the first page, the sections "DLL Disable Mode" and "DLL Enable/DLL Disable", the clock period
+rows of the timing tables with their notes 9, 33 and 42, and the clock period limits of the
+speed bin tables; the rest of its 200-odd pages was not read. The facts are in
+[hardware.md](hardware.md#not-yet-known). The files are not committed.
+
+## The JTAG port and the input pins of the DLA-32 Plus (2026-12-11)
+
+Our own measurement on the maintainer's DLA-32 Plus with FNIRSI's firmware and design running,
+through the header P1 and the input connector, with the bench program on a NUCLEO-H723ZG
+(`bench/nucleo/`, written by an AI agent, Claude, and run by it with the maintainer doing the
+wiring). Only instructions that read were sent: the ID register, and `SAMPLE`. The names of
+the pins come from the maintainer's copy of Pango's boundary-scan description, looked up at
+run time. That the unlabelled pin of P1 is TDI was first told to the maintainer by the author
+of the open firmware project and then measured. The open project's constraints file (MIT) was
+read for the pins of the DLA-16 Plus and compared with a readout; nothing was copied from it.
+No vendor binary was read for this.
+
 ## Bootloader read-out test (2026-12-09)
 
 Our own black-box USB test on a DLA-32 Plus on Windows 11, at the maintainer's request, to see

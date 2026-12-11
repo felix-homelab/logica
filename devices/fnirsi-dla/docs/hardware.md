@@ -33,6 +33,7 @@ read on 2026-12-09; they are not ours and are not committed. They show that auth
 | **U38 is marked `PUYA PY25Q128HA`**, SOP-8. This confirms the reported part | photo |
 | U11, a square package with pins on four sides next to the crystal X2 and the USB socket, is where the MCU sits; its marking cannot be read in the photo | photo |
 | **P1**, a 6-pin header at the board edge, is labelled `3V`, `TDO`, `TCK`, `TMS`, `GND`, with one pin between `3V` and `TDO` unlabelled. These are JTAG names, so it is the FPGA's port (the CH569's debug interface has two wires) | photo |
+| **The unlabelled pin of P1 is `TDI`**, the JTAG data input | the author of the open firmware project, to the maintainer (reported 2026-12-10); measured on a DLA-32 Plus on 2026-12-11: a pattern sent into it comes out of `TDO` behind the ID ([bench/nucleo.md](../bench/nucleo.md#what-has-been-measured)) |
 | **P5**, a 3-pin header, is labelled `TX`, `RX`, `GND`: the serial console | photo |
 | **SW4** is a button footprint with no button fitted, on the bottom side near the USB socket | photo, written |
 | LED3 is labelled `CFG` and LED2 `INIT` (FPGA configuration signals by their names); LED1 sits by the USB socket | photo |
@@ -54,7 +55,7 @@ Read from the maintainer's own photos of both sides of their opened DLA-32 Plus,
 | U12 is marked with the Micron logo and `D9SHD`, the same package code as on the DLA-16 Plus | own photo |
 | U13 carries the same marking as on the DLA-16 Plus, a Pango PGL22G with `MBG324` in its second line: read on the board by the maintainer on 2026-12-10, as it does not show in the photos | observed |
 | The markings of U38 and U11 cannot be read in the photos | own photo |
-| P1 has the same labels in the same order: `3V`, an unlabelled pin, `TDO`, `TCK`, `TMS`, `GND`; the square pad is `GND`. P5 is `TX`, `RX`, `GND` | own photo |
+| P1 has the same labels in the same order: `3V`, an unlabelled pin (`TDI`, see the DLA-16 Plus's table above), `TDO`, `TCK`, `TMS`, `GND`; the square pad is `GND`. P5 is `TX`, `RX`, `GND` | own photo |
 | The SW4 footprint is on the bottom side and looks unfitted | own photo |
 | The input parts are doubled: thirty-two groups of four resistors and one capacitor (R28-R87 and R182-R185 on the top, R88-R151 on the bottom), and eight resistor arrays (R152-R158, R186), each beside a `V05` part (D4-D10, D39). No comparator parts are visible | own photo |
 | The input connector U5 is longer than the DLA-16 Plus's | own photo |
@@ -129,7 +130,36 @@ Everything a firmware or FPGA design needs first:
   part). The FPGA is a **Pango PGL22G in MBG324** (open firmware project; the vendor bitstream's
   IDCODE is shared with the PGL22GS). The sample buffer is **512 MB DDR3 at 100 MHz** (open
   firmware project); the memory is a Micron part with the package code `D9SHD` on both boards
-  (photos), whose full name and timing have not been looked up. The input and threshold circuit
+  (photos). Its full name is **Micron MT41K256M16TW-107:P** (the maintainer's report,
+  2026-12-10). By Micron's part numbering that is a DDR3L memory (1.35 V, also usable at 1.5 V)
+  of 256 M words of 16 bits, so 4 Gbit or 512 MB, in the 96-ball package, of the speed grade
+  DDR3-1866 (1.07 ns clock period), without a temperature mark, so the commercial range (case
+  0 °C to +95 °C). From Micron's data sheet addendum for the part ("4Gb: x4, x8, x16 DDR3L
+  SDRAM Addendum", Rev. A 02/16, three pages, read 2026-12-10): the supply is 1.35 V nominal,
+  allowed from 1.283 V to 1.45 V, and 1.5 V ±0.075 V is permitted as well; at 1866 MT/s the
+  part is rated 13-13-13 (tRCD, tRP, CL; 13.91 ns each), and it also runs as DDR3-1600 (1.25 ns
+  clock period) at 11-11-11 (13.75 ns each). It has 8 banks (`BA[2:0]`), 32K rows (`A[14:0]`)
+  and 1K columns (`A[9:0]`), and wants 8192 refresh cycles in 64 ms up to +85 °C, in 32 ms
+  above. **At 100 MHz the memory can only run with its DLL switched off**, by the full data
+  sheet ("4Gb: x4, x8, x16 DDR3L SDRAM", Rev. P 5/17, the sections on the DLL disable mode and
+  the timing tables, read 2026-12-10): with the DLL on, the clock period may be 3.3 ns at most
+  (303 MHz at least); with it off, 8 ns to 7800 ns (125 MHz at most), and 3900 ns at most above
+  +85 °C. With the DLL off the only latencies are CL = 6 and CWL = 6, read data starts one
+  clock earlier (AL + CL - 1 after the command) and is no longer aligned with the clock: the
+  strobe follows the clock by 1 ns to 10 ns (tDQSCK), which can be more than a clock period, so
+  the controller has to capture read data by the strobe or by a calibrated delay. On-die
+  termination must stay off, the write recovery time is the greater of 5 clocks and 15 ns, and
+  Micron neither tests nor warrants the normal timings in this mode. The DLL bit is `MR1[0]`.
+  On whether a design may start the memory at 100 MHz with the DLL off from the first mode
+  register write, the data sheet says two things: its section on the DLL disable mode says the
+  bit can be switched during initialization or later, and its section on the mode register
+  says the DLL has to be on during power-up initialization; a change of clock rate between
+  the two modes later on has to be made in self refresh. A summary of a search that the
+  maintainer passed on (2026-12-10, not read here) reports the first wording in ISSI's data
+  sheet too, the second in Winbond's, and Microchip's DDR controller documentation describing
+  a start with the DLL off as a supported setting. So it is likely allowed and not settled;
+  what the open project's design does at start has not been looked up. Which of the two
+  supply voltages the board gives the memory has not been measured. The input and threshold circuit
   and the power supplies are not identified. U38 is a Puya PY25Q128HA, a 128 Mbit SPI flash, on
   the DLA-16 Plus board (photo); it holds the FPGA image from its first byte (measured on a
   DLA-32 Plus through our bootloader, [FIRMWARE.md](FIRMWARE.md#the-fpga-image)).

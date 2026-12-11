@@ -228,7 +228,8 @@ what each dump yields are in [DUMPING.md](DUMPING.md).
    outside the application and not written by the update package.
 3. The fitted part is a PGL22G in MBG324 on both models (the open project for the DLA-16 Plus;
    read on the board for the DLA-32 Plus, [hardware.md](hardware.md#the-dla-32-plus-board)). Its
-   pinout on the DLA-32 Plus and the DDR3 part's full name and timing are still unknown.
+   pinout on the DLA-32 Plus is still unknown. The DDR3 part is a Micron MT41K256M16TW-107:P
+   ([hardware.md](hardware.md#not-yet-known)), with its rated supply and timing.
 4. Can the CH569 2-wire debug read the FNIRSI MCU application, and does the SPI flash hold the
    factory settings as well as the FPGA image? See [DUMPING.md](DUMPING.md).
 5. What is the update protocol, and is there a recovery path through the bootloader or JTAG?
