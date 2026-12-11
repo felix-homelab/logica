@@ -186,23 +186,46 @@ supply, which has to be measured before a level is trusted.
 
 A design loaded over JTAG lives in the FPGA only until the analyser is switched off. The flash
 keeps its known good image, so off and on brings the analyser back. That is what makes it the
-safe way to try a design of ours. What has to be found out first:
+safe way to try a design of ours.
 
-- **How the design is sent.** Either Pango Design Suite can write the loading steps into a file
-  that a program of ours plays, or the steps are taken from Pango's configuration guide
-  (UG020005). The suite can convert a bitstream into an SVF file, the usual form of such a
-  file (the maintainer's report, 2026-12-10); a player for it is not written.
-- **Whether the FPGA is powered.** The MCU switches the FPGA's supply and reset
-  ([mcu-firmware.md](../docs/mcu-firmware.md)). Whether it is on while the analyser waits in
-  our bootloader is not known.
-- **Which firmware runs beside it.** FNIRSI's firmware would talk to our design as if it were
-  FNIRSI's. That is harmless for a first design that only blinks the LED or reports pins;
+**The loader works: it loaded our blink design on 2026-12-11** (below, "What has been
+measured"). `JTAG LOAD` in the bench
+program resets the FPGA, shifts the configuration data in and wakes the design; the steps and
+where they come from are in
+[fpga-design.md](../docs/fpga-design.md#loading-over-jtag-pangos-guides). The host side is
+[`nucleo/load-design.ps1`](nucleo/load-design.ps1):
+
+```text
+powershell -File devices/fnirsi-dla/bench/nucleo/load-design.ps1 -File <design.bin>
+```
+
+It takes the `.bin` file Pango Design Suite writes next to the `.sbit` file, and sends it in
+blocks of 1024 bytes, each with a CRC-32 that the Nucleo checks before it shifts the block in.
+A load of the 763,724 bytes took 132 seconds, at 115200 baud and about 100 kHz on the JTAG
+clock.
+
+Before a load:
+
+- **Read what the design does with every pin**, the ones it names and the ones it does not
+  (the design's README). The loader checks the wire and the part; it knows nothing about the
+  design.
+- **Run `STOP` or `HELD` first** if the Nucleo drives inputs: one driver per line holds for a
+  new design too.
+- **A load that fails leaves the FPGA without a design**, all pins let go, with FNIRSI's
+  firmware still running beside it. Switch the analyser off and on.
+
+What is not known yet:
+
+- **Whether the FPGA is powered** while the analyser waits in our bootloader. The MCU switches
+  the FPGA's supply and reset ([mcu-firmware.md](../docs/mcu-firmware.md)).
+- **What FNIRSI's firmware does when the design beside it changes.** It would talk to our
+  design as if it were FNIRSI's. That is harmless for a first design that only blinks the LED;
   anything that talks to the MCU needs our own firmware.
-- **How long a load takes.** An image is about 750 KiB.
 
 Pango Design Suite will not use the Nucleo as its cable; the suite's own load button and signal
-viewer need Pango's cable. An image that is to stay is written to the flash over USB by our
-bootloader.
+viewer need Pango's cable. Its conversion into an SVF file ("Generate Chain Svf File") refuses
+this part: it is for Pango's CPLDs only (the maintainer's try, 2026-12-11). An image that is to
+stay is written to the flash over USB by our bootloader.
 
 JTAG is the way until our own MCU firmware exists. After that the firmware is to load an image
 it receives over USB, with the case closed
@@ -232,6 +255,8 @@ commands marked "not run" below have not been tried. It takes one command per li
 | `JTAG IRLEN` | measures how long the FPGA's instruction register is; refuses before `JTAG TDI` has passed |
 | `JTAG SAMPLE` | step 3: the state of every FPGA pin, as 494 characters `0` or `1` |
 | `JTAG FIND <n>` | step 3: toggles INn twelve times and names the cells that follow it |
+| `JTAG STATE` | the ten state bits the FPGA shows whenever an instruction is loaded; sends the ID instruction, which changes nothing |
+| `JTAG LOAD <bytes>` | **replaces the design in the FPGA** with the data that follows, until the next power-up (above) |
 | `JTAG RESET`, `JTAG OFF` | resets the port; lets go of its pins |
 | `OUT <hex>` | which inputs the Nucleo drives, bit n for INn; all others are left alone |
 | `HELD` | looks for another driver on the inputs the Nucleo does not drive, by reading each against the Nucleo's own weak pull-up and pull-down; run it before `OUT`. It drives nothing |
@@ -294,7 +319,10 @@ How it keeps to the rules above:
 - **After a reset it drives nothing.** Every pin towards the analyser is an input until a
   command asks. `OUT` names the driven inputs one by one, so IN0 to IN3 and IN16 stay free for
   their other source: `OUT fffefff0` drives all inputs except those five.
-- **It has no command that sends a JTAG instruction of the host's choosing.** `JTAG ID` and
+- **All of it only reads, except `JTAG LOAD`**, which resets the FPGA and loads a design. That
+  command refuses unless the data-input test passes and the ID is the PGL22G's.
+- **It has no command that sends a JTAG instruction of the host's choosing.** `JTAG LOAD` sends
+  four fixed ones (`JRST`, `CFGI`, `JWAKEUP`, `IDCODE`); `JTAG STATE` sends `IDCODE`. `JTAG ID` and
   `JTAG TDI` use the register a reset selects; `JTAG IRLEN` ends with the one instruction that
   is the same on every JTAG device and does nothing (`BYPASS`); `JTAG SAMPLE` and `JTAG FIND`
   send `SAMPLE`, which only reads.
@@ -324,6 +352,34 @@ and the patterns and protocols of the Arduino sketch.
 It keeps off the pins the Nucleo uses itself: the LEDs (PB0, PE1, PB14), the button (PC13), the
 serial port to the computer (PD8, PD9), USB (PA9 to PA12) and Ethernet (PA1, PA2, PA7, PB13,
 PC1, PC4, PC5, PG11, PG13).
+
+**The state bits (2026-12-11).** With FNIRSI's design running, `JTAG STATE` reads `0001110001`
+every time (three readings, one of them after a `JTAG SAMPLE`). By the layout Pango documents
+for its CPLDs that is: wake-up over, `INIT_FLAG_N` high, initialised, nothing else set, and the
+`01` every JTAG device ends with. It is what a running design should show, so the layout
+seems to hold for this part. The loader waits for the `INIT_FLAG_N` bit and judges a load by
+the wake-up bit.
+
+
+**The first load (2026-12-11).** `load-design.ps1` loaded `blink_top.bin`, our blink design as
+built by the maintainer, into the DLA-32 Plus with FNIRSI's firmware running, on the first
+try. The state bits read `0001110001` before, `0000110001` once the FPGA was reset and ready
+(wake-up no longer over), and `0001110001` after the wake-up. Eight `JTAG SAMPLE` readouts
+afterwards show:
+
+- **The FPGA drives exactly the eleven pins the design names, and A7.** The seven outputs that
+  are to stay low read low every time. P8 and U4, which FNIRSI's design drove, are inputs now.
+  A7 is driven high as before, so it is the part's own doing and not a design's; what it is
+  for is still open.
+- **The light's three pins step:** red, green, green, blue, off, off, red, green over the
+  eight readouts, never two colours at once. That is the design's order.
+- `CFG_DONE` reads high.
+
+So Pango's steps for its CPLDs hold for the PGL22G, the high bit of each byte goes first, and
+the suite's `.bin` file is what to send. Not looked at: what FNIRSI's firmware made of it, and
+the pins the design does not name (built with "Unused IO Status" `UNUSED`; the suite's other
+choices are `PULLUP`, `PULLDOWN` and `KEEPER`).
+
 
 ## Sources
 

@@ -150,9 +150,47 @@ Two things in it matter for the pin search ([bench/nucleo.md](../bench/nucleo.md
   on the analyser's inputs, which probably are such pairs
   ([hardware.md](hardware.md#the-dla-32-plus-board)), may not be meaningful.
 
-The maintainer also reports (2026-12-10) that the suite offers this part for a new project and
-that its tools can convert a bitstream into an SVF file, the usual form of a JTAG loading
-sequence. Neither has been used by us yet.
+The maintainer reports (2026-12-10) that the suite offers this part for a new project; our
+first design builds with it ([gateware/blink](../../../gateware/blink/README.md)). Its
+conversion of a bitstream into an SVF file, the usual form of a JTAG loading sequence, refuses
+this part (2026-12-11): it is for Pango's CPLDs.
+
+### Loading over JTAG (Pango's guides)
+
+Pango publishes the steps for its Compact CPLDs (UG030004, table 8-6). Its guide for this
+family (UG020005) has no JTAG steps; the guide for the Logos2 family (UG040005) lists the same
+instruction codes. The steps below are Pango's for the CPLDs; they hold for the PGL22G too: our first
+load followed them and worked (2026-12-11, [bench/nucleo.md](../bench/nucleo.md#what-has-been-measured)).
+
+| Instruction | Code | What it does |
+|---|---|---|
+| `IDCODE` | `1010000011` | selects the ID register; what a reset selects |
+| `JRST` | `1010001010` | resets everything but the JTAG port, in Run-Test/Idle |
+| `CFGI` | `1010001011` | configuration data goes in through the data register |
+| `CFGO` | `1010001100` | configuration data comes out (not used by us) |
+| `JWAKEUP` | `1010001101` | starts the loaded design, in Run-Test/Idle |
+
+1. Load `JRST`, then at least one clock in Run-Test/Idle.
+2. Load `CFGI` again and again until the state bits say `INIT_FLAG_N` is high.
+3. Shift the whole bitstream through the data register, the high bit of each byte first.
+4. Go to Test-Logic-Reset.
+5. Load `JWAKEUP`, then at least 30 clocks in Run-Test/Idle.
+
+**The state bits.** Whenever an instruction is loaded, the ten bits that come out are, for the
+CPLDs, from the first: `0`, busy, wake-down over, wake-up over, `INIT_FLAG_N`, initialised,
+two bits of the CPLDs' own programming mode, `0`, `1`. The DLA-32 Plus with FNIRSI's design
+running reads `0001110001` ([bench/nucleo.md](../bench/nucleo.md#what-has-been-measured)),
+which fits.
+
+**The files.** The suite's `.sbit` file is a header and then the configuration data; its
+`.bin` file is that data alone (compared on our own blink design: the header was 1636 bytes
+and ended with the data's length). The data starts with padding of `FF` bytes and the
+synchronisation word `01332D94`, which UG020005 names. For the PGL22G it was 763,724 bytes.
+
+**The pins while and after loading.** Until a design is awake, every pin is high-impedance.
+After that the pins a design does not use are what the bitstream setting "Unused IO Status"
+says (UG020005, table 3-1; in the suite under Project Setting, Generate Bitstream, General).
+The suite offers `UNUSED`, `PULLUP`, `PULLDOWN` and `KEEPER` there (the maintainer's report).
 
 ## The input path (open project)
 
@@ -281,5 +319,8 @@ vendor start path.
   parts; [PROTOCOL.md](PROTOCOL.md) for the black-box behaviour.
 - [Pango Logos Family FPGAs Configuration, UG020005 V2.3](http://www.pangomicro.com/en/uploads/87196503_1711095867.pdf)
   for the bitstream format and device IDs.
+- [Pango Logos2 Family FPGA Configuration, UG040005 V1.3](https://www.pangomicro.com/en/uploads/69345021_1729131793.pdf)
+  and [Pango Compact Family CPLD Configuration, UG030004 V1.7](https://www.pangomicro.com/en/uploads/10985763_1711095246.pdf)
+  for the JTAG instructions, the loading steps and the state bits.
 - Pango's boundary-scan description `PGL22G_MBG324.bsm` from Pango Design Suite 2022.2-SP3, read
   locally on 2026-12-10 for the facts in the JTAG section; the file is not committed.

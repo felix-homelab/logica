@@ -17,7 +17,7 @@ devices/fnirsi-dla protocol/ (wire format, shared with future firmware), driver/
 devices/virtual    protocol/, driver/, analyser/ (the logica-vla program), docs/
 devices/synthetic  the in-process test device
 firmware/          bootloader/ (for the DLA's CH569; experimental, installed only by the maintainer); the rest reserved
-gateware/          reserved: FPGA design for the FNIRSI DLA
+gateware/          blink/ (a first FPGA design for the FNIRSI DLA; written, never built or loaded); the rest reserved
 apps/desktop       the Electron app: main process, preload, engine host, renderer
 packages/api       generated TypeScript contract    packages/ui   tokens and components
 ```

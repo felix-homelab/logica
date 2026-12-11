@@ -221,6 +221,19 @@ written into [pinout.md](pinout.md) as facts, in tables of our own, with credit 
 and its licence notice; no file or code of it is in this repository.
 No vendor binary was read for this.
 
+## Loading a design over JTAG (2026-12-11)
+
+Written by an AI agent (Claude) at the maintainer's request. The instruction codes, the
+loading steps, the state bits, the synchronisation word and the rule for unused pins are
+facts from three guides Pango publishes on its site, read as published and retold in our own
+words: UG020005 V2.3 (Logos configuration), UG040005 V1.3 (Logos2 configuration) and
+UG030004 V1.7 (Compact CPLD configuration). The loader in the bench program and its host
+script are our own code; Pango's example code (its note AN03008) was not looked at. The layout
+of the suite's `.sbit` and `.bin` files was read off the two files of our own blink design.
+The state bits were read from the maintainer's DLA-32 Plus with an instruction that changes
+nothing. No vendor binary was read for this. The first load, of our own blink design, was run by the
+agent on the maintainer's go-ahead.
+
 ## Bootloader read-out test (2026-12-09)
 
 Our own black-box USB test on a DLA-32 Plus on Windows 11, at the maintainer's request, to see
