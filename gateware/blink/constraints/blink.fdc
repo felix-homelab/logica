@@ -3,11 +3,15 @@
 # Pins and the clock of the blink design, for Pango Design Suite. The pins are those of
 # devices/fnirsi-dla/docs/pinout.md: the DLA-16 Plus's from the open project's list, which
 # every readout of the DLA-32 Plus agrees with. Every output here is a pin that FNIRSI's
-# design was seen to drive on a DLA-32 Plus. Drive strength and slew are left to the tool.
+# design was seen to drive on a DLA-32 Plus. Nothing here is fast, so every output has the
+# slow slew and the weakest drive, 4 mA; the light has 8 mA.
 
 create_clock -name {clk_50m} [get_ports {clk_50m}] -period {20} -waveform {0 10}
 
-# The 50 MHz oscillator
+# The 50 MHz oscillator. B15 is not one of the part's clock pins, so the way from it to the
+# clock network is not the dedicated one, and place and route refuses that (Place-0084)
+# unless it is told that this is meant.
+define_attribute {n:clk_50m} {PAP_CLOCK_DEDICATED_ROUTE} {FALSE}
 define_attribute {p:clk_50m} {PAP_IO_DIRECTION} {INPUT}
 define_attribute {p:clk_50m} {PAP_IO_LOC} {B15}
 define_attribute {p:clk_50m} {PAP_IO_VCCIO} {3.3}
@@ -18,47 +22,69 @@ define_attribute {p:led_red_n} {PAP_IO_DIRECTION} {OUTPUT}
 define_attribute {p:led_red_n} {PAP_IO_LOC} {C2}
 define_attribute {p:led_red_n} {PAP_IO_VCCIO} {3.3}
 define_attribute {p:led_red_n} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:led_red_n} {PAP_IO_DRIVE} {8}
+define_attribute {p:led_red_n} {PAP_IO_SLEW} {SLOW}
 define_attribute {p:led_green_n} {PAP_IO_DIRECTION} {OUTPUT}
 define_attribute {p:led_green_n} {PAP_IO_LOC} {F4}
 define_attribute {p:led_green_n} {PAP_IO_VCCIO} {3.3}
 define_attribute {p:led_green_n} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:led_green_n} {PAP_IO_DRIVE} {8}
+define_attribute {p:led_green_n} {PAP_IO_SLEW} {SLOW}
 define_attribute {p:led_blue_n} {PAP_IO_DIRECTION} {OUTPUT}
 define_attribute {p:led_blue_n} {PAP_IO_LOC} {G4}
 define_attribute {p:led_blue_n} {PAP_IO_VCCIO} {3.3}
 define_attribute {p:led_blue_n} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:led_blue_n} {PAP_IO_DRIVE} {8}
+define_attribute {p:led_blue_n} {PAP_IO_SLEW} {SLOW}
 
 # The PWM outputs P0 to P3, held low
 define_attribute {p:pwm_out[0]} {PAP_IO_DIRECTION} {OUTPUT}
 define_attribute {p:pwm_out[0]} {PAP_IO_LOC} {D1}
 define_attribute {p:pwm_out[0]} {PAP_IO_VCCIO} {3.3}
 define_attribute {p:pwm_out[0]} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:pwm_out[0]} {PAP_IO_DRIVE} {4}
+define_attribute {p:pwm_out[0]} {PAP_IO_SLEW} {SLOW}
 define_attribute {p:pwm_out[1]} {PAP_IO_DIRECTION} {OUTPUT}
 define_attribute {p:pwm_out[1]} {PAP_IO_LOC} {D2}
 define_attribute {p:pwm_out[1]} {PAP_IO_VCCIO} {3.3}
 define_attribute {p:pwm_out[1]} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:pwm_out[1]} {PAP_IO_DRIVE} {4}
+define_attribute {p:pwm_out[1]} {PAP_IO_SLEW} {SLOW}
 define_attribute {p:pwm_out[2]} {PAP_IO_DIRECTION} {OUTPUT}
 define_attribute {p:pwm_out[2]} {PAP_IO_LOC} {B1}
 define_attribute {p:pwm_out[2]} {PAP_IO_VCCIO} {3.3}
 define_attribute {p:pwm_out[2]} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:pwm_out[2]} {PAP_IO_DRIVE} {4}
+define_attribute {p:pwm_out[2]} {PAP_IO_SLEW} {SLOW}
 define_attribute {p:pwm_out[3]} {PAP_IO_DIRECTION} {OUTPUT}
 define_attribute {p:pwm_out[3]} {PAP_IO_LOC} {A1}
 define_attribute {p:pwm_out[3]} {PAP_IO_VCCIO} {3.3}
 define_attribute {p:pwm_out[3]} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:pwm_out[3]} {PAP_IO_DRIVE} {4}
+define_attribute {p:pwm_out[3]} {PAP_IO_SLEW} {SLOW}
 
 # The lines to the MCU besides data, held low
 define_attribute {p:hspi_clk_out} {PAP_IO_DIRECTION} {OUTPUT}
 define_attribute {p:hspi_clk_out} {PAP_IO_LOC} {E7}
 define_attribute {p:hspi_clk_out} {PAP_IO_VCCIO} {3.3}
 define_attribute {p:hspi_clk_out} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:hspi_clk_out} {PAP_IO_DRIVE} {4}
+define_attribute {p:hspi_clk_out} {PAP_IO_SLEW} {SLOW}
 define_attribute {p:hspi_request_out} {PAP_IO_DIRECTION} {OUTPUT}
 define_attribute {p:hspi_request_out} {PAP_IO_LOC} {B10}
 define_attribute {p:hspi_request_out} {PAP_IO_VCCIO} {3.3}
 define_attribute {p:hspi_request_out} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:hspi_request_out} {PAP_IO_DRIVE} {4}
+define_attribute {p:hspi_request_out} {PAP_IO_SLEW} {SLOW}
 define_attribute {p:hspi_valid_out} {PAP_IO_DIRECTION} {OUTPUT}
 define_attribute {p:hspi_valid_out} {PAP_IO_LOC} {A10}
 define_attribute {p:hspi_valid_out} {PAP_IO_VCCIO} {3.3}
 define_attribute {p:hspi_valid_out} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:hspi_valid_out} {PAP_IO_DRIVE} {4}
+define_attribute {p:hspi_valid_out} {PAP_IO_SLEW} {SLOW}
 define_attribute {p:hspi_ready_out} {PAP_IO_DIRECTION} {OUTPUT}
 define_attribute {p:hspi_ready_out} {PAP_IO_LOC} {E8}
 define_attribute {p:hspi_ready_out} {PAP_IO_VCCIO} {3.3}
 define_attribute {p:hspi_ready_out} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:hspi_ready_out} {PAP_IO_DRIVE} {4}
+define_attribute {p:hspi_ready_out} {PAP_IO_SLEW} {SLOW}

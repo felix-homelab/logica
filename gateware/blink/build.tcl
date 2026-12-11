@@ -2,8 +2,10 @@
 #
 # Builds the blink design with Pango Design Suite's shell (README.md):
 #
+#   mkdir gateware\blink\build
 #   pds_shell.exe -file gateware/blink/build.tcl -work_dir gateware/blink/build
 #
+# The work folder has to exist first: without it the suite writes into its own program folder.
 # The bitstream is then under the work folder, in generate_bitstream/. Nothing the suite
 # writes is kept in the repository.
 

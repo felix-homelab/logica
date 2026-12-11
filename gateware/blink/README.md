@@ -1,6 +1,7 @@
 # Blink: the first design of our own
 
-**Written, never built, never loaded. Nothing here is for installing.**
+**Written; it synthesises but has not yet come through place and route. Never loaded. Nothing
+here is for installing.**
 
 A design for the FPGA of the FNIRSI DLA-16/32 Plus that steps the light through red, green,
 blue and off, about a third of a second each. It does nothing else. It is there to prove the
@@ -60,16 +61,26 @@ simulator where it was written.
 
 ## Building it
 
-With Pango Design Suite 2022.2-SP3 (the version the maintainer has; it needs Pango's licence):
+With Pango Design Suite (it needs Pango's licence). The work folder has to exist before the
+shell starts, or the suite writes its files into its own program folder:
 
 ```text
+mkdir gateware\blink\build
 pds_shell.exe -file gateware/blink/build.tcl -work_dir gateware/blink/build
 ```
 
 The bitstream is then in `gateware/blink/build/generate_bitstream/`. The work folder is
-ignored by Git: nothing the suite writes is committed. **This has not been run either.** The
-script sets the part to PGL22G, package MBG324, speed grade -6; the speed grade is the one the
-open project builds with and has not been read off our board.
+ignored by Git: nothing the suite writes is committed. The script sets the part to PGL22G,
+package MBG324, speed grade -6; the speed grade is the one the open project builds with and
+has not been read off our board.
+
+**How far it has got** (the maintainer's run of 2026-12-11 with version 2022.2-rc3): the
+design compiles and synthesises, to 29 LUTs and 26 registers, and the pins are accepted. Place
+and route then stopped at the clock: pin B15 is not one of the part's clock pins
+(`Place-0084`). The constraints now say that the plain route from B15 is meant, and give
+every output a drive strength and a slew, which the suite had asked for; that has not been
+built again. The suite also notes that most of the pins used are "share pins", pins that have
+a second use while the FPGA is being loaded; what that use is on this board is not known.
 
 ## Loading it
 
