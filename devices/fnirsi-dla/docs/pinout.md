@@ -1,0 +1,232 @@
+# FNIRSI DLA-16/32 Plus: the FPGA's pins
+
+Which pin of the FPGA (a Pango PGL22G in the MBG324 package) goes to what, on both models. A
+design of our own needs this before anything else ([gateware/README.md](../../../gateware/README.md)).
+
+- **DLA-16 Plus:** from megabyte1024's open firmware project, which has a working design for
+  that board. See [Credit](#credit).
+- **DLA-32 Plus:** the 32 inputs are our own measurement over the JTAG port. The rest is the
+  DLA-16 Plus's list, which every readout of the DLA-32 Plus agrees with but which has not
+  been tested pin by pin there.
+
+How each fact was found is in the section it stands in. Neither table has been used to build a
+design by us yet.
+
+## Credit
+
+The pins of the DLA-16 Plus are the work of **megabyte1024**, the author of the
+[open firmware project for the DLA-16 Plus](https://github.com/megabyte1024/fnirsi-dla-firmware).
+That project replaced both the MCU firmware and the FPGA design of the analyser with its own,
+published them under the MIT licence, and so made the board's wiring known: every pin below
+under "DLA-16 Plus" is from its constraints file. Without it we would have had to find 133
+signals by probing; with it, the DLA-32 Plus needed only its inputs found and a comparison.
+megabyte1024 also told the maintainer that the unlabelled pin of the header P1 is TDI, which
+is what let the JTAG work start. Thank you.
+
+The source is `fpga/constraints/dla16.fdc` at commit `bfe8fa8` (2026-12-06), unchanged at
+`a955948` (2026-12-09). The signal names are the project's. The pin assignments are taken over
+as facts and set in tables of our own; the descriptions are ours. The project's licence notice:
+
+> MIT License
+>
+> Copyright (c) 2026 megabyte1024
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+> and associated documentation files (the "Software"), to deal in the Software without
+> restriction, including without limitation the rights to use, copy, modify, merge, publish,
+> distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+> Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or
+> substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+> BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+> NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+> DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## DLA-16 Plus
+
+From the open project's constraints file. It does not say how the pins were found. We have no
+DLA-16 Plus and have checked none of it on one. "Direction" is seen from the FPGA; "standard"
+is the I/O standard the open design sets for the pin.
+
+### Clock, MCU link, light, threshold and outputs
+
+| Signal | Pin | Direction | Standard | What it is |
+|---|---|---|---|---|
+| `clk_50m_in` | B15 | in | 3.3 V CMOS | the 50 MHz oscillator |
+| `hspi_clk_in` | D13 | in | 3.3 V CMOS | HSPI clock from the MCU |
+| `hspi_request_in` | D15 | in | 3.3 V CMOS | HSPI request from the MCU |
+| `hspi_valid_in` | G11 | in | 3.3 V CMOS | HSPI valid from the MCU |
+| `hspi_ready_in` | C6 | in | 3.3 V CMOS | HSPI ready from the MCU |
+| `mcu_credit_in` | D6 | in | 3.3 V CMOS | the MCU says it can take more data |
+| `hspi_clk_out` | E7 | out | 3.3 V CMOS | HSPI clock to the MCU |
+| `hspi_request_out` | B10 | out | 3.3 V CMOS | HSPI request to the MCU |
+| `hspi_valid_out` | A10 | out | 3.3 V CMOS | HSPI valid to the MCU |
+| `hspi_ready_out` | E8 | out | 3.3 V CMOS | HSPI ready to the MCU |
+| `led_red_n` | C2 | out | 3.3 V CMOS | the light, red, on when low |
+| `led_green_n` | F4 | out | 3.3 V CMOS | the light, green, on when low |
+| `led_blue_n` | G4 | out | 3.3 V CMOS | the light, blue, on when low |
+| `threshold_level` | E1 | out | 3.3 V CMOS | the input threshold, as a PWM that is filtered to a level |
+| `threshold_sign` | E2 | out | 3.3 V CMOS | the sign of the input threshold |
+| `pwm_out[0]` | D1 | out | 3.3 V CMOS | PWM output 0 |
+| `pwm_out[1]` | D2 | out | 3.3 V CMOS | PWM output 1 |
+| `pwm_out[2]` | B1 | out | 3.3 V CMOS | PWM output 2 |
+| `pwm_out[3]` | A1 | out | 3.3 V CMOS | PWM output 3 |
+
+### The data lines to the MCU (HSPI)
+
+`hspi_data[0]` to `hspi_data[31]`, both ways, 3.3 V CMOS.
+
+| Bit | Pin | Bit | Pin | Bit | Pin | Bit | Pin |
+|---|---|---|---|---|---|---|---|
+| 0 | B11 | 8 | B16 | 16 | B18 | 24 | D11 |
+| 1 | A11 | 9 | C10 | 17 | D17 | 25 | C11 |
+| 2 | B12 | 10 | E11 | 18 | C18 | 26 | E12 |
+| 3 | A12 | 11 | A16 | 19 | E15 | 27 | F12 |
+| 4 | B14 | 12 | B17 | 20 | D18 | 28 | D10 |
+| 5 | A14 | 13 | A17 | 21 | E17 | 29 | G12 |
+| 6 | C15 | 14 | C17 | 22 | E18 | 30 | F11 |
+| 7 | A15 | 15 | A18 | 23 | E16 | 31 | C13 |
+
+### The inputs
+
+Each input reaches two pins. The open design gives both the 3.3 V CMOS input standard, samples
+the first (`input_p`) and only registers the second (`input_n`).
+
+| Input | `input_p` | `input_n` | Input | `input_p` | `input_n` |
+|---|---|---|---|---|---|
+| 0 | L15 | L14 | 8 | N18 | N17 |
+| 1 | P17 | P18 | 9 | N15 | N16 |
+| 2 | M13 | M14 | 10 | R17 | R18 |
+| 3 | U18 | U17 | 11 | T18 | T17 |
+| 4 | V18 | V17 | 12 | R16 | T16 |
+| 5 | U15 | V15 | 13 | V16 | U16 |
+| 6 | U14 | V14 | 14 | R13 | T13 |
+| 7 | U12 | V12 | 15 | U13 | V13 |
+
+### The memory (DDR3)
+
+All of these have the SSTL 1.5 V standard in the open design, which therefore takes the memory
+to run at 1.5 V. Which voltage the board gives it has not been measured by us
+([hardware.md](hardware.md#not-yet-known)).
+
+| Signal | Pin | Direction | What it is |
+|---|---|---|---|
+| `ddr_ck_p` | U3 | out | memory clock |
+| `ddr_ck_n` | V3 | out | memory clock, inverted |
+| `ddr_cke` | L4 | out | memory clock enable |
+| `ddr_reset_n` | M2 | out | memory RESET# |
+| `ddr_cs_n` | R1 | out | memory CS# |
+| `ddr_ras_n` | R2 | out | memory RAS# |
+| `ddr_cas_n` | T1 | out | memory CAS# |
+| `ddr_we_n` | V1 | out | memory WE# |
+| `ddr_odt` | V2 | out | memory on-die termination |
+| `ddr_ba[0]` | U2 | out | bank address 0 |
+| `ddr_ba[1]` | U1 | out | bank address 1 |
+| `ddr_ba[2]` | T2 | out | bank address 2 |
+| `ddr_dm[0]` | R8 | out | data mask, byte 0 |
+| `ddr_dm[1]` | U5 | out | data mask, byte 1 |
+| `ddr_dqs_p[0]` | N6 | both ways | data strobe, byte 0 |
+| `ddr_dqs_p[1]` | U8 | both ways | data strobe, byte 1 |
+| `ddr_dqs_n[0]` | N7 | both ways | data strobe inverted, byte 0 |
+| `ddr_dqs_n[1]` | V8 | both ways | data strobe inverted, byte 1 |
+
+| Address bit | Pin | Address bit | Pin | Data bit | Pin | Data bit | Pin |
+|---|---|---|---|---|---|---|---|
+| 0 | M4 | 8 | K4 | 0 | T8 | 8 | T4 |
+| 1 | M3 | 9 | M1 | 1 | T6 | 9 | V9 |
+| 2 | P2 | 10 | M6 | 2 | R6 | 10 | U9 |
+| 3 | P1 | 11 | L1 | 3 | R9 | 11 | V7 |
+| 4 | L5 | 12 | K2 | 4 | T9 | 12 | U7 |
+| 5 | M5 | 13 | K1 | 5 | N4 | 13 | V6 |
+| 6 | N2 | 14 | J2 | 6 | N5 | 14 | U6 |
+| 7 | N1 | 15 | J1 | 7 | P6 | 15 | V5 |
+
+The list has sixteen address lines; the memory part uses fifteen (`A[14:0]`,
+[hardware.md](hardware.md#not-yet-known)).
+
+## DLA-32 Plus
+
+### The inputs (measured)
+
+Found on one DLA-32 Plus on 2026-12-11 with FNIRSI's design running. The bench's Nucleo drove
+one input at a time between 0 V and 3.3 V, and the JTAG instruction `SAMPLE`, which only reads,
+showed which boundary cells followed it in twelve rounds out of twelve
+([bench/nucleo.md](../bench/nucleo.md#what-has-been-measured)). The pins are named through
+Pango's description of the part. Both pins of a pair follow the input the same way round.
+That input n here is channel n in the software was checked with 272 captures through our
+driver. Which pin of a pair FNIRSI's design samples is not known; the first column is the one
+with the lower cell number.
+
+| Input | Pins | Pads | Input | Pins | Pads |
+|---|---|---|---|---|---|
+| IN0 | F17, F18 | `R1_PAD3`, `R1_PAD2` | IN16 | G16, F16 | `R1_PAD7`, `R1_PAD6` |
+| IN1 | H13, H14 | `R1_PAD9`, `R1_PAD8` | IN17 | G17, G18 | `R1_PAD11`, `R1_PAD10` |
+| IN2 | H17, H18 | `R1_PAD19`, `R1_PAD18` | IN18 | J16, H16 | `R1_PAD15`, `R1_PAD14` |
+| IN3 | K15, K14 | `R1_PAD17`, `R1_PAD16` | IN19 | J17, J18 | `R1_PAD21`, `R1_PAD20` |
+| IN4 | K17, K18 | `R1_PAD23`, `R1_PAD22` | IN20 | L17, L18 | `R1_PAD25`, `R1_PAD24` |
+| IN5 | M17, M18 | `R1_PAD33`, `R1_PAD32` | IN21 | M16, L16 | `R1_PAD29`, `R1_PAD28` |
+| IN6 | L14, L15 | `R1_PAD39`, `R1_PAD38` | IN22 | N17, N18 | `R1_PAD35`, `R1_PAD34` |
+| IN7 | P18, P17 | `R2_PAD23`, `R2_PAD22` | IN23 | N16, N15 | `R1_PAD37`, `R1_PAD36` |
+| IN8 | M14, M13 | `R1_PAD31`, `R1_PAD30` | IN24 | R18, R17 | `R2_PAD21`, `R2_PAD20` |
+| IN9 | U17, U18 | `R2_PAD17`, `R2_PAD16` | IN25 | T17, T18 | `R2_PAD19`, `R2_PAD18` |
+| IN10 | V17, V18 | `R2_PAD15`, `R2_PAD14` | IN26 | T16, R16 | `R2_PAD25`, `R2_PAD24` |
+| IN11 | V15, U15 | `R2_PAD29`, `R2_PAD28` | IN27 | U16, V16 | `R2_PAD31`, `R2_PAD30` |
+| IN12 | V14, U14 | `R2_PAD27`, `R2_PAD26` | IN28 | T13, R13 | `R2_PAD35`, `R2_PAD34` |
+| IN13 | V12, U12 | `R2_PAD7`, `R2_PAD6` | IN29 | V13, U13 | `R2_PAD5`, `R2_PAD4` |
+| IN14 | T11, R11 | `R2_PAD11`, `R2_PAD10` | IN30 | V11, U11 | `R2_PAD9`, `R2_PAD8` |
+| IN15 | V10, U10 | `R2_PAD3`, `R2_PAD2` | IN31 | T10, R10 | `R2_PAD1`, `R2_PAD0` |
+
+Inputs 0 to 6, 8 and 16 to 23 are in bank R1, the others in bank R2. All sixteen input pairs
+of the DLA-16 Plus are input pairs here too, in the same order: IN6 to IN13 are its inputs 0
+to 7, and IN22 to IN29 are its inputs 8 to 15. The other sixteen inputs use pairs the
+DLA-16 Plus leaves free.
+
+### Everything else (the DLA-16 Plus's list, compared)
+
+No pin here was tested on its own. What supports taking the DLA-16 Plus's pins for the
+DLA-32 Plus: the two boards carry the same parts in the same arrangement
+([hardware.md](hardware.md#the-dla-32-plus-board)), and in sixty `SAMPLE` readouts of FNIRSI's
+design on a DLA-32 Plus (2026-12-11, the analyser idle after captures, nothing driving the
+inputs) every signal of the list behaved as its name says:
+
+| Signals | Pins as on the DLA-16 Plus | Seen on the DLA-32 Plus |
+|---|---|---|
+| the 50 MHz oscillator | B15 | not driven, changes |
+| HSPI clock from the MCU | D13 | not driven, changes |
+| HSPI control from the MCU | D15, G11, C6, D6 | 4 not driven, low |
+| HSPI clock to the MCU | E7 | driven, changes |
+| HSPI control to the MCU | B10, A10, E8 | 3 driven, low |
+| HSPI data, 32 lines | as in the tables above | 32 not driven, low |
+| light, red | C2 | driven, high |
+| light, green | F4 | driven, low |
+| light, blue | G4 | driven, high |
+| threshold level | E1 | driven, changes |
+| threshold sign | E2 | driven, high |
+| the four PWM outputs | D1, D2, B1, A1 | 4 driven, low |
+| memory clock pair | U3, V3 | 2 driven, changes |
+| memory RAS#, CAS#, WE#, CS# | R2, T1, V1, R1 | 4 driven, high |
+| memory clock enable and RESET# | L4, M2 | 2 driven, high |
+| memory on-die termination | V2 | driven, low |
+| memory address and bank, 19 lines | as in the tables above | 19 driven, low |
+| memory data, 16 lines | as in the tables above | 16 not driven, high |
+| memory data strobes | N6, U8, N7, V8 | 2 not driven, high; 1 not driven, low; 1 not driven, changes |
+| memory data masks | R8, U5 | 2 not driven, high |
+
+Read as: the oscillator and the three clocks change, the light's green pin is on and its red and blue pins
+are off (the light was green, the maintainer's report), the outputs are off, the memory's control lines rest at "no command" with the
+clock running, and the lines that go both ways are not driven while nothing is transferred.
+Two notes:
+
+- The memory's data masks were driven in the first readout of the day, before any capture, and
+  not driven in these sixty. FNIRSI's design seems to drive them only at times; the open design
+  always does.
+- **Three pins are driven on the DLA-32 Plus that the DLA-16 Plus's list does not have:** A7
+  (always high), and P8 and U4 (always low). P8 and U4 are in the memory's bank. What they are
+  for is not known.
+
+What would turn "very likely" into "known" is a design of our own that uses these pins on a
+DLA-32 Plus: the light and the oscillator first.
