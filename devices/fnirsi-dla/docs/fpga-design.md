@@ -66,6 +66,77 @@ on silicon", so each fact is to be confirmed on the analyser.
 | Highest clock | 25 MHz |
 | Other instructions | `USERCODE`, `HIGHZ`, `INTEST`, a group for configuring the part (`ISC_ENABLE`, `ISC_PROGRAM`, `ISC_READ`, `ISC_DISABLE`, `CFGI`, `JDRP`) and thirty private ones |
 
+Confirmed on a DLA-32 Plus on 2026-12-11, with the bench program over P1
+([bench/nucleo.md](../bench/nucleo.md#what-has-been-measured)):
+
+- The ID register reads `0x20303899`: the part and maker bits of the file, with a revision of
+  2 in the top four bits where the file has 0.
+- The instruction register is 10 bits long (measured by shifting through it).
+- `SAMPLE` returns 494 bits that make sense with the file's layout: the cell of `CFG_DONE`
+  reads 1, and FNIRSI's design drives 46 of the 240 user pins and leaves 194 as inputs.
+
+**The DLA-32 Plus very likely has the DLA-16 Plus's pins for everything but the inputs.** The
+open project's constraints file gives a pin to 133 signals of the DLA-16 Plus; it does not say
+how they were found. Compared with one `SAMPLE` readout of FNIRSI's design on the DLA-32 Plus
+(2026-12-11): all 43 pins that are outputs there (the memory's address and control lines, the
+outputs towards the MCU, the light, the four PWM outputs, the two threshold pins) are driven
+on the DLA-32 Plus, none of its input or two-way pins was driven at that moment, and only
+three more pins are driven: A7, P8 and U4, whose use is not known. The inputs differ: the
+pairs are partly the same pins, but on other channels (U17 and U18 are input 3 there and IN9
+here), and the open design gives both pins of a pair the plain 3.3 V input standard and
+samples the first. That is one readout compared with a list, not a test of each pin.
+
+### The inputs of the DLA-32 Plus
+
+Found on one DLA-32 Plus on 2026-12-11 with FNIRSI's design running: the bench's Nucleo drove
+one input at a time between 0 V and 3.3 V, and `SAMPLE` showed which boundary cells followed
+it in twelve rounds out of twelve ([bench/nucleo.md](../bench/nucleo.md#what-has-been-measured)).
+Each input reaches two neighbouring pads, and both follow it the same way round. The pins are
+named through Pango's description of the part. Which input is which is taken from the wiring
+to the input connector, and was checked against captures through our driver: with the Nucleo
+holding one input high, one input low, or a pattern that gives every channel its own code,
+272 captures read either exactly that pattern (198) or the pattern of the capture before (74,
+a fault of its own, [bench/nucleo.md](../bench/nucleo.md#what-has-been-measured)), and never
+another channel. So input n of the table is channel n in the software.
+
+| Input | Pins | Pads |
+|---|---|---|
+| IN0 | F17, F18 | `R1_PAD3`, `R1_PAD2` |
+| IN1 | H13, H14 | `R1_PAD9`, `R1_PAD8` |
+| IN2 | H17, H18 | `R1_PAD19`, `R1_PAD18` |
+| IN3 | K15, K14 | `R1_PAD17`, `R1_PAD16` |
+| IN4 | K17, K18 | `R1_PAD23`, `R1_PAD22` |
+| IN5 | M17, M18 | `R1_PAD33`, `R1_PAD32` |
+| IN6 | L14, L15 | `R1_PAD39`, `R1_PAD38` |
+| IN7 | P18, P17 | `R2_PAD23`, `R2_PAD22` |
+| IN8 | M14, M13 | `R1_PAD31`, `R1_PAD30` |
+| IN9 | U17, U18 | `R2_PAD17`, `R2_PAD16` |
+| IN10 | V17, V18 | `R2_PAD15`, `R2_PAD14` |
+| IN11 | V15, U15 | `R2_PAD29`, `R2_PAD28` |
+| IN12 | V14, U14 | `R2_PAD27`, `R2_PAD26` |
+| IN13 | V12, U12 | `R2_PAD7`, `R2_PAD6` |
+| IN14 | T11, R11 | `R2_PAD11`, `R2_PAD10` |
+| IN15 | V10, U10 | `R2_PAD3`, `R2_PAD2` |
+| IN16 | G16, F16 | `R1_PAD7`, `R1_PAD6` |
+| IN17 | G17, G18 | `R1_PAD11`, `R1_PAD10` |
+| IN18 | J16, H16 | `R1_PAD15`, `R1_PAD14` |
+| IN19 | J17, J18 | `R1_PAD21`, `R1_PAD20` |
+| IN20 | L17, L18 | `R1_PAD25`, `R1_PAD24` |
+| IN21 | M16, L16 | `R1_PAD29`, `R1_PAD28` |
+| IN22 | N17, N18 | `R1_PAD35`, `R1_PAD34` |
+| IN23 | N16, N15 | `R1_PAD37`, `R1_PAD36` |
+| IN24 | R18, R17 | `R2_PAD21`, `R2_PAD20` |
+| IN25 | T17, T18 | `R2_PAD19`, `R2_PAD18` |
+| IN26 | T16, R16 | `R2_PAD25`, `R2_PAD24` |
+| IN27 | U16, V16 | `R2_PAD31`, `R2_PAD30` |
+| IN28 | T13, R13 | `R2_PAD35`, `R2_PAD34` |
+| IN29 | V13, U13 | `R2_PAD5`, `R2_PAD4` |
+| IN30 | V11, U11 | `R2_PAD9`, `R2_PAD8` |
+| IN31 | T10, R10 | `R2_PAD1`, `R2_PAD0` |
+
+Inputs 0 to 6, 8 and 16 to 23 are in bank R1, the others in bank R2. All sixteen input pairs
+of the DLA-16 Plus are input pairs here too, on other channels.
+
 Two things in it matter for the pin search ([bench/nucleo.md](../bench/nucleo.md)):
 
 - The file names each pin by its pad (`R0_PAD16`) and maps the pad to the package pin (`B15`).

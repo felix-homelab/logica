@@ -1,7 +1,8 @@
 # The Nucleo on the bench
 
-**Planned. Nothing here is wired or measured yet. The first program is written but has never
-been built or run.**
+**Stages 1 and 2 are wired and work (2026-12-11): the program reads the FPGA's ID and its
+pins over P1 and drives all 32 inputs, and the FPGA pins of all 32 inputs are found. Stage 3
+is planned; nothing of it is wired or measured.**
 
 An ST NUCLEO-H723ZG is the board that new bench work is built on. It is wired to the analyser
 in three stages, each useful on its own:
@@ -58,13 +59,20 @@ of a connector is pin 1 cannot be read from the photo: take it from the marking 
 | `TCK` | CN8 | 2 | PC8 | to the analyser |
 | `TMS` | CN8 | 4 | PC9 | to the analyser |
 | `TDO` | CN8 | 8 | PC11 | from the analyser |
-| the unlabelled pin | CN8 | 6 | PC10 | to the analyser; **connect it only in step 2 below** |
+| the unlabelled pin (`TDI`) | CN8 | 6 | PC10 | to the analyser; **connect it only in step 2 below** |
 
-Put a 100 ohm resistor in each of the four signal wires. It does not disturb the signals and it
-limits the current if a pin is not what we think.
+A 100 ohm resistor in each of the four signal wires is a precaution, not a need: it does not
+disturb the signals and it limits the current if a wire ends up on the wrong pin. The first
+run was wired without them. P1 has no header fitted, and a jumper pin in a bare hole makes
+poor contact: on the first run the TDI wire did not touch until it was reseated.
 
-The unlabelled pin is **presumed** to be TDI, the data input, because the other three JTAG
-signals are labelled beside it. That is a guess, so the port is brought up in steps:
+Seen from the back of the board, with the USB socket at the top, P1 is at the left edge, in
+the same order from top to bottom as on the front: `3V`, TDI, `TDO`, `TCK`, `TMS`, `GND`.
+
+The unlabelled pin is TDI, the data input: the author of the open firmware project confirmed
+it to the maintainer (reported 2026-12-10, [hardware.md](../docs/hardware.md#the-board)), and
+the test of step 2 passed on our board. The test costs nothing, so the port is still brought
+up in steps:
 
 1. **Read the ID**, with the unlabelled pin left open. After a reset of the port the FPGA sends
    its ID without being asked, so this needs only TCK, TMS and TDO. The answer is known: the
@@ -209,8 +217,9 @@ it receives over USB, with the case closed
 ## The program
 
 [`nucleo/dla_bench`](nucleo/dla_bench/dla_bench.ino) is a sketch for the STM32 Arduino core
-(board "Nucleo-144", part "Nucleo H723ZG"). **It has not been built or run**: there was no
-build tool where it was written. It takes one command per line on the ST-LINK's serial port at
+(board "Nucleo-144", part "Nucleo H723ZG"). It builds with version 3.1.0 of that core and is
+installed by copying the built `.bin` onto the drive the Nucleo shows on the computer. The
+commands marked "not run" below have not been tried. It takes one command per line on the ST-LINK's serial port at
 115200 baud and answers one line, `OK ...` or `ERR ...`, like the Arduino sketch
 ([README.md](README.md#the-sketch)).
 
@@ -219,13 +228,66 @@ build tool where it was written. It takes one command per line on the ST-LINK's 
 | `PING`, `ID` | says it is there |
 | `JTAG ID` | step 1: reads the FPGA's ID and says whether it is the PGL22G's |
 | `JTAG TDI` | step 2: proves the data input, and drives that wire from then on |
+| `JTAG WIRE` | says what holds the TDI wire while nobody drives it, by reading it against the Nucleo's own weak pull-down and pull-up: high both times means connected, following the pulls means no contact |
 | `JTAG IRLEN` | measures how long the FPGA's instruction register is; refuses before `JTAG TDI` has passed |
 | `JTAG SAMPLE` | step 3: the state of every FPGA pin, as 494 characters `0` or `1` |
 | `JTAG FIND <n>` | step 3: toggles INn twelve times and names the cells that follow it |
 | `JTAG RESET`, `JTAG OFF` | resets the port; lets go of its pins |
 | `OUT <hex>` | which inputs the Nucleo drives, bit n for INn; all others are left alone |
-| `SET <n> <0 or 1>`, `SETM <hex>`, `ALL0` | levels on the driven inputs |
+| `HELD` | looks for another driver on the inputs the Nucleo does not drive, by reading each against the Nucleo's own weak pull-up and pull-down; run it before `OUT`. It drives nothing |
+| `SET <n> <0 or 1>`, `SETM <hex>`, `ALL0` | levels on the driven inputs (`SET` and `ALL0` not run) |
 | `STATUS`, `STOP` | what is driven; let go of everything |
+
+### What has been measured
+
+2026-12-11, one DLA-32 Plus started normally, the five wires of stage 1 without resistors,
+Windows 11:
+
+- `JTAG ID`: `OK ID 20303899: the PGL22G, revision 2`, the same on every read.
+- `JTAG TDI`: with the TDI wire not touching, the FPGA returned all ones behind the ID and the
+  command refused; `JTAG WIRE` read 0 against the pull-down and 1 against the pull-up. With the
+  wire reseated, `JTAG WIRE` read 1 both times and both patterns came back behind the ID.
+- `JTAG IRLEN`: 10, as Pango's description says.
+- `JTAG SAMPLE`, twice: 494 bits each time, differing in a few places, as pins that carry
+  signals would. Through `bsdl-cells.mjs`: `CFG_DONE` reads 1, 46 pins are driven by FNIRSI's
+  design and 194 are inputs. The readouts are not kept here.
+- `JTAG FIND 4`, with IN4 wired to CN9 pin 8 and `OUT 00000010`: `OK FIND 4 cell 367 cell 369`,
+  the same twice. By Pango's file those are the pads `R1_PAD23` and `R1_PAD22`, the pins
+  **K17 and K18**, neighbours in bank R1. Both follow the input the same way round, neither
+  inverted. So the pin search works with `SAMPLE` on FNIRSI's design, and an input reaches the
+  FPGA on two neighbouring pins, as the open project's `input_p` and `input_n` suggest
+  ([fpga-design.md](../docs/fpga-design.md)). Both read the same level because both are
+  plain inputs to the same signal: the open design gives both the 3.3 V input standard. The
+  threshold in force was whatever the analyser had, and the input was driven with 0 V and
+  3.3 V. `JTAG FIND` on an input
+  that `OUT` does not name refuses, as meant.
+- All 32 inputs wired as in the stage 2 table, `OUT ffffffff`, `JTAG FIND` for each: 31 found
+  their pair of pins, each a pair of neighbouring pads in bank R1 or R2 with both pins
+  following the input the same way round; the table is in
+  [fpga-design.md](../docs/fpga-design.md#the-inputs-of-the-dla-32-plus). IN27 found no cell at
+  first: its wire made no contact. Reseated, it found its pair too, and `SETM 08000000` and
+  `f7ffffff` read as that in captures. The six "check first" pins are all connected at
+  their CN10 positions on this Nucleo.
+- `HELD` before driving: no line held on the first run. On the second it reported IN31 held
+  low, which was a wire on the wrong pin; the search ran without IN31 until that was fixed.
+- The channels in the software, with all 32 inputs driven and the driver example
+  `dla_levels` (`cargo run --release -p logica-fnirsi-dla --example dla_levels`; one Buffer
+  capture of 32 channels at 1 MS/s, 100,000 samples, threshold 1.65 V, the analyser opened
+  anew each time). 272 captures: a walking one over all 32 inputs five times, a walking zero
+  twice, and twelve patterns that give each channel its own code four times. **198 read
+  exactly the pattern that was driven, with every channel steady; 74 read the pattern of the
+  capture before; none read anything else.** So input n at the connector is channel n in the
+  software, for all 32. (IN27 read low until its wire was reseated.)
+- **About one capture in four returns the data of the capture before** (74 of 272; the
+  finding above, counted). The levels had been steady for more than half a second before
+  each capture started, and a wrong capture never showed anything but the previous pattern,
+  so the samples are old ones, not noise. In such a capture some channels are also neither
+  low nor high throughout, always the same ones when the old pattern was all low (CH0, 1, 3,
+  7 to 11, 13 to 15, 17), as if a fixed word stood among the samples. Seen on Windows 11 with
+  WinUSB, with FNIRSI's firmware. Whether it happens when the analyser stays open between
+  captures, as in the app, has not been tried. It resembles the leftover data described in
+  [README.md](README.md); it is not understood and not fixed.
+- The analyser stayed on USB throughout, and captures ran with all wires in.
 
 How it keeps to the rules above:
 
@@ -253,8 +315,8 @@ node devices/fnirsi-dla/bench/nucleo/bsdl-cells.mjs <path>/PGL22G_MBG324.bsm sam
 
 The first form names the pad and the pin of each cell. The second lists every pin of one
 `JTAG SAMPLE` reply with its level and whether the FPGA drives it, which also shows what
-FNIRSI's design uses as outputs. This script has run against Pango's file; the commands that
-feed it have not run.
+FNIRSI's design uses as outputs. Both forms have run, the second on readouts from the
+analyser.
 
 Not in it yet: loading a design, measuring the PWM outputs, the console, the analogue level,
 and the patterns and protocols of the Arduino sketch.

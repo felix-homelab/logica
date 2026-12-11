@@ -16,8 +16,9 @@ by the firmware and the host driver alike.
   stream that nothing reveals, a trigger that lands some samples off, a threshold that applies
   late, rate limits with many channels ([PROTOCOL.md](../devices/fnirsi-dla/docs/PROTOCOL.md)).
   An MCU firmware of ours for FNIRSI's FPGA design is not a goal.
-- **The order of work:** find the FPGA pins of the DLA-32 Plus over JTAG
-  ([bench/nucleo.md](../devices/fnirsi-dla/bench/nucleo.md)); an MCU firmware skeleton (USB 3,
+- **The order of work:** find the FPGA pins of the DLA-32 Plus over JTAG (done for the 32
+  inputs on 2026-12-11, [bench/nucleo.md](../devices/fnirsi-dla/bench/nucleo.md)); an MCU
+  firmware skeleton (USB 3,
   identity, the way into the bootloader, the link to the FPGA); a first FPGA design (clock,
   light, the link to the MCU); then Stream, the trigger, the outputs, and the DDR3 buffer last.
 - [`bootloader/`](bootloader/README.md) is a bootloader in Rust for the 4 KiB the board leaves
