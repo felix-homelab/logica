@@ -1,0 +1,89 @@
+# Blink: the first design of our own
+
+**Written, never built, never loaded. Nothing here is for installing.**
+
+A design for the FPGA of the FNIRSI DLA-16/32 Plus that steps the light through red, green,
+blue and off, about a third of a second each. It does nothing else. It is there to prove the
+way from source to a running FPGA, one unknown at a time:
+
+| What it proves | How you see it |
+|---|---|
+| The tools build a design for this part | a bitstream comes out |
+| The oscillator is on pin B15 and runs at 50 MHz | the light steps at the right pace: four steps in about 1.3 s |
+| The light's three pins, and that a colour is on while its pin is low | the order is red, green, blue, off |
+| A design can be loaded without writing the flash | the analyser shows FNIRSI's steady light again after off and on |
+
+FNIRSI's design shows a steady colour, so a stepping light cannot be mistaken for it.
+
+## What it drives, and what it leaves alone
+
+It drives only pins that FNIRSI's design was seen to drive on a DLA-32 Plus
+([pinout.md](../../devices/fnirsi-dla/docs/pinout.md)), so it cannot push against another
+part's output:
+
+- **The light**, pins C2, F4 and G4.
+- **The four PWM outputs, held low.** Low is off. An output of the analyser must not come on
+  because a design forgot about it.
+- **The four lines to the MCU besides data, held low**, which is how they rest. FNIRSI's
+  firmware keeps running beside this design and would otherwise read pins that float.
+
+It leaves alone: the memory, the 32 data lines to the MCU, the inputs and the threshold. The
+memory's reset and clock-enable lines are not driven, so the memory is in no defined state;
+that does it no harm and this design does not use it.
+
+**To check in the first build:** what the suite does with the pins a design does not name. The
+build script passes `-unused_io_status UNUSED` to the bitstream step, as the open project's
+build does; what that setting makes of the pins (an input, with or without a pull) is not
+known to us and has to be read in the suite's documentation before the first load.
+
+## Files
+
+| File | What it is |
+|---|---|
+| [`rtl/blink_top.v`](rtl/blink_top.v) | the design, in Verilog |
+| [`constraints/blink.fdc`](constraints/blink.fdc) | the pins and the clock |
+| [`sim/blink_tb.v`](sim/blink_tb.v) | a check of the design in a simulator |
+| [`build.tcl`](build.tcl) | the build, for the suite's shell |
+| [`PROVENANCE.md`](PROVENANCE.md) | what was looked at to write this |
+
+## Checking it in a simulator
+
+With Icarus Verilog:
+
+```text
+iverilog -g2005 -o blink_tb.vvp gateware/blink/sim/blink_tb.v gateware/blink/rtl/blink_top.v
+vvp blink_tb.vvp
+```
+
+It prints `PASS`, or the first thing that is wrong. **This has not been run:** there was no
+simulator where it was written.
+
+## Building it
+
+With Pango Design Suite 2022.2-SP3 (the version the maintainer has; it needs Pango's licence):
+
+```text
+pds_shell.exe -file gateware/blink/build.tcl -work_dir gateware/blink/build
+```
+
+The bitstream is then in `gateware/blink/build/generate_bitstream/`. The work folder is
+ignored by Git: nothing the suite writes is committed. **This has not been run either.** The
+script sets the part to PGL22G, package MBG324, speed grade -6; the speed grade is the one the
+open project builds with and has not been read off our board.
+
+## Loading it
+
+Not possible yet. The plan is to load it over the JTAG port from the bench's Nucleo, so that
+the flash keeps FNIRSI's image and switching the analyser off and on brings it back
+([bench/nucleo.md](../../devices/fnirsi-dla/bench/nucleo.md#loading-a-design-over-jtag)). For
+that the bench program needs a player for the loading sequence, and that needs one real
+sequence to be written against: the suite can convert a bitstream into an SVF file.
+
+It is not to be written to the flash: a design that has never run does not belong where only
+a second flash write brings the analyser back.
+
+## What comes after
+
+The link to the MCU, then Stream, the trigger, the outputs, and the memory last
+([firmware/README.md](../../firmware/README.md)). This folder stays as the smallest design
+that is known to work, for trying a board or a tool.

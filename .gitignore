@@ -1,6 +1,9 @@
 # Rust
 target/
 
+# written by Pango Design Suite when a design in gateware/ is built
+gateware/*/build/
+
 # Node, Electron, Playwright
 node_modules/
 dist/

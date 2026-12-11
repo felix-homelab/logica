@@ -1,6 +1,6 @@
 # Gateware
 
-**Reserved. Nothing is here yet.**
+**Nothing here is for installing. There is one small design that has never been built.**
 
 This folder is the planned home of Logica's own FPGA design for the FNIRSI DLA-16/32 Plus:
 sampling, the capture memory, the trigger, the PWM outputs and the link to the MCU. The bootloader
@@ -9,7 +9,11 @@ the host software and are released with it (ADR 0012).
 
 ## Status
 
-- No code, no hardware description language or toolchain chosen, no layout decided.
+- [`blink/`](blink/README.md) is a first design of our own: it steps the light through its
+  colours, to prove the tools, the oscillator and light pins and loading over JTAG. It is
+  written in Verilog for Pango Design Suite and has not been built, simulated or loaded.
+- Verilog and Pango Design Suite are what that first design uses, not a decision: no hardware
+  description language or toolchain is chosen for the real design, and no layout is decided.
 - The part is a **Pango PGL22G in the MBG324 package** (the open firmware project names it; the
   vendor bitstream's device ID `0x0303899` is shared with the PGL22GS), built for the 8-bit
   slave-parallel configuration interface (`AA 08` after `0xFF` padding). The two models use
