@@ -188,7 +188,8 @@ A design loaded over JTAG lives in the FPGA only until the analyser is switched 
 keeps its known good image, so off and on brings the analyser back. That is what makes it the
 safe way to try a design of ours.
 
-**The loader is written and has never loaded anything (2026-12-11).** `JTAG LOAD` in the bench
+**The loader works: it loaded our blink design on 2026-12-11** (below, "What has been
+measured"). `JTAG LOAD` in the bench
 program resets the FPGA, shifts the configuration data in and wakes the design; the steps and
 where they come from are in
 [fpga-design.md](../docs/fpga-design.md#loading-over-jtag-pangos-guides). The host side is
@@ -200,8 +201,8 @@ powershell -File devices/fnirsi-dla/bench/nucleo/load-design.ps1 -File <design.b
 
 It takes the `.bin` file Pango Design Suite writes next to the `.sbit` file, and sends it in
 blocks of 1024 bytes, each with a CRC-32 that the Nucleo checks before it shifts the block in.
-A load is expected to take two to three minutes: 763,724 bytes at 115200 baud and about
-100 kHz on the JTAG clock.
+A load of the 763,724 bytes took 132 seconds, at 115200 baud and about 100 kHz on the JTAG
+clock.
 
 Before a load:
 
@@ -215,8 +216,6 @@ Before a load:
 
 What is not known yet:
 
-- **Whether the steps hold for this part.** Pango gives them for its CPLDs; for this family it
-  gives the same instruction codes and no steps.
 - **Whether the FPGA is powered** while the analyser waits in our bootloader. The MCU switches
   the FPGA's supply and reset ([mcu-firmware.md](../docs/mcu-firmware.md)).
 - **What FNIRSI's firmware does when the design beside it changes.** It would talk to our
@@ -257,7 +256,7 @@ commands marked "not run" below have not been tried. It takes one command per li
 | `JTAG SAMPLE` | step 3: the state of every FPGA pin, as 494 characters `0` or `1` |
 | `JTAG FIND <n>` | step 3: toggles INn twelve times and names the cells that follow it |
 | `JTAG STATE` | the ten state bits the FPGA shows whenever an instruction is loaded; sends the ID instruction, which changes nothing |
-| `JTAG LOAD <bytes>` | **replaces the design in the FPGA** with the data that follows, until the next power-up (not run; above) |
+| `JTAG LOAD <bytes>` | **replaces the design in the FPGA** with the data that follows, until the next power-up (above) |
 | `JTAG RESET`, `JTAG OFF` | resets the port; lets go of its pins |
 | `OUT <hex>` | which inputs the Nucleo drives, bit n for INn; all others are left alone |
 | `HELD` | looks for another driver on the inputs the Nucleo does not drive, by reading each against the Nucleo's own weak pull-up and pull-down; run it before `OUT`. It drives nothing |
@@ -360,6 +359,26 @@ for its CPLDs that is: wake-up over, `INIT_FLAG_N` high, initialised, nothing el
 `01` every JTAG device ends with. It is what a running design should show, so the layout
 seems to hold for this part. The loader waits for the `INIT_FLAG_N` bit and judges a load by
 the wake-up bit.
+
+
+**The first load (2026-12-11).** `load-design.ps1` loaded `blink_top.bin`, our blink design as
+built by the maintainer, into the DLA-32 Plus with FNIRSI's firmware running, on the first
+try. The state bits read `0001110001` before, `0000110001` once the FPGA was reset and ready
+(wake-up no longer over), and `0001110001` after the wake-up. Eight `JTAG SAMPLE` readouts
+afterwards show:
+
+- **The FPGA drives exactly the eleven pins the design names, and A7.** The seven outputs that
+  are to stay low read low every time. P8 and U4, which FNIRSI's design drove, are inputs now.
+  A7 is driven high as before, so it is the part's own doing and not a design's; what it is
+  for is still open.
+- **The light's three pins step:** red, green, green, blue, off, off, red, green over the
+  eight readouts, never two colours at once. That is the design's order.
+- `CFG_DONE` reads high.
+
+So Pango's steps for its CPLDs hold for the PGL22G, the high bit of each byte goes first, and
+the suite's `.bin` file is what to send. Not looked at: what FNIRSI's firmware made of it, and
+the pins the design does not name (built with "Unused IO Status" `UNUSED`; the suite's other
+choices are `PULLUP`, `PULLDOWN` and `KEEPER`).
 
 
 ## Sources

@@ -159,8 +159,8 @@ this part (2026-12-11): it is for Pango's CPLDs.
 
 Pango publishes the steps for its Compact CPLDs (UG030004, table 8-6). Its guide for this
 family (UG020005) has no JTAG steps; the guide for the Logos2 family (UG040005) lists the same
-instruction codes. So the steps below are Pango's, and that they hold for the PGL22G is our
-assumption until a load has worked.
+instruction codes. The steps below are Pango's for the CPLDs; they hold for the PGL22G too: our first
+load followed them and worked (2026-12-11, [bench/nucleo.md](../bench/nucleo.md#what-has-been-measured)).
 
 | Instruction | Code | What it does |
 |---|---|---|
@@ -190,6 +190,7 @@ synchronisation word `01332D94`, which UG020005 names. For the PGL22G it was 763
 **The pins while and after loading.** Until a design is awake, every pin is high-impedance.
 After that the pins a design does not use are what the bitstream setting "Unused IO Status"
 says (UG020005, table 3-1; in the suite under Project Setting, Generate Bitstream, General).
+The suite offers `UNUSED`, `PULLUP`, `PULLDOWN` and `KEEPER` there (the maintainer's report).
 
 ## The input path (open project)
 

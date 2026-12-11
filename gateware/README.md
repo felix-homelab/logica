@@ -12,7 +12,7 @@ the host software and are released with it (ADR 0012).
 - [`blink/`](blink/README.md) is a first design of our own: it steps the light through its
   colours, to prove the tools, the oscillator and light pins and loading over JTAG. It is
   written in Verilog for Pango Design Suite and builds to a bitstream there (2026-12-11);
-  it has not been simulated or loaded.
+  loaded over JTAG from the bench it runs and steps the light. It has not been simulated.
 - Verilog and Pango Design Suite are what that first design uses, not a decision: no hardware
   description language or toolchain is chosen for the real design, and no layout is decided.
 - The part is a **Pango PGL22G in the MBG324 package** (the open firmware project names it; the

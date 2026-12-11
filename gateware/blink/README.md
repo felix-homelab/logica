@@ -1,6 +1,7 @@
 # Blink: the first design of our own
 
-**It builds to a bitstream. Never simulated, never loaded. Nothing here is for installing.**
+**It builds and runs: loaded over JTAG on 2026-12-11, it steps the light. Never simulated.
+Nothing here is for installing.**
 
 A design for the FPGA of the FNIRSI DLA-16/32 Plus that steps the light through red, green,
 blue and off, about a third of a second each. It does nothing else. It is there to prove the
@@ -90,17 +91,23 @@ and the second confirmed:
   one: seven never change and the light changes three times a second.
 
 Still open from the build: what the suite does with the pins the design does not name. Pango's
-guide says they follow the bitstream setting "Unused IO Status"; which choices that setting
-has, and what the `UNUSED` this build gives it means among them, is not known yet.
+guide says they follow the bitstream setting "Unused IO Status". The suite offers `UNUSED`,
+`PULLUP`, `PULLDOWN` and `KEEPER`; this build asks for `UNUSED`, which we take to mean an
+input without a pull and have not confirmed. A design that uses the memory should decide this
+on purpose: `PULLDOWN` would hold the memory's reset line low.
 
 ## Loading it
 
-Not done yet. It is to be loaded over the JTAG port from the bench's Nucleo, so that the flash
-keeps FNIRSI's image and switching the analyser off and on brings it back. The loader for that
-is written and has not loaded anything
-([bench/nucleo.md](../../devices/fnirsi-dla/bench/nucleo.md#loading-a-design-over-jtag)); it
-takes `build/generate_bitstream/blink_top.bin`. The question about the unused pins (above)
-comes first.
+It is loaded over the JTAG port from the bench's Nucleo, so that the flash keeps FNIRSI's image
+and switching the analyser off and on brings it back
+([bench/nucleo.md](../../devices/fnirsi-dla/bench/nucleo.md#loading-a-design-over-jtag)):
+
+```text
+powershell -File devices/fnirsi-dla/bench/nucleo/load-design.ps1 -File gateware/blink/build/generate_bitstream/blink_top.bin
+```
+
+The first load, on 2026-12-11, worked: read back over JTAG, the FPGA drives the eleven pins
+named here and the light's pins step red, green, blue, off.
 
 It is not to be written to the flash: a design that has never run does not belong where only
 a second flash write brings the analyser back.

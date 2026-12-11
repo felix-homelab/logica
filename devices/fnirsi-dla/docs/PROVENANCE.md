@@ -231,7 +231,8 @@ UG030004 V1.7 (Compact CPLD configuration). The loader in the bench program and 
 script are our own code; Pango's example code (its note AN03008) was not looked at. The layout
 of the suite's `.sbit` and `.bin` files was read off the two files of our own blink design.
 The state bits were read from the maintainer's DLA-32 Plus with an instruction that changes
-nothing. No vendor binary was read for this, and nothing has been loaded.
+nothing. No vendor binary was read for this. The first load, of our own blink design, was run by the
+agent on the maintainer's go-ahead.
 
 ## Bootloader read-out test (2026-12-09)
 
