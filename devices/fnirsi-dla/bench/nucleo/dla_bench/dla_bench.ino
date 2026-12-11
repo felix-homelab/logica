@@ -2,7 +2,7 @@
 //
 // Built with the STM32 Arduino core ("STM32 MCU based boards"), board "Nucleo-144",
 // part number "Nucleo H723ZG". The host speaks one command per line over the ST-LINK's
-// serial port (115200 baud) and gets one reply line back (`OK ...` or `ERR ...`), as with
+// serial port (921600 baud) and gets one reply line back (`OK ...` or `ERR ...`), as with
 // the Arduino generator (../../arduino/dla_signal_gen).
 //
 //   PING            -> OK PONG <ms>
@@ -18,8 +18,11 @@
 //   JTAG FIND <n>   -> OK FIND <n> ...    toggles INn and names the cells that follow it
 //   JTAG STATE      -> OK STATE <bits>    the ten state bits the FPGA shows when an instruction
 //                                         is loaded. Loads the ID instruction; changes nothing
-//   JTAG LOAD <bytes> -> OK LOAD READY <block>, then the design in blocks (see below), then
-//                        OK LOAD ...      REPLACES THE DESIGN IN THE FPGA until its next power-up
+//   JTAG LOAD <bytes> [SLOW] -> OK LOAD READY <block>, then the design in blocks (see
+//                        below), then OK LOAD ...   REPLACES THE DESIGN IN THE FPGA until its
+//                                         next power-up. SLOW shifts at the 100 kHz of the
+//                                         other commands, for wiring the fast clock is too
+//                                         much for
 //   JTAG OFF        -> OK                 lets go of every JTAG pin
 //   OUT <hex32>     -> OK                 which inputs the Nucleo drives; bit n = INn
 //   SET <n> <0|1>   -> OK                 one driven input
@@ -537,7 +540,31 @@ void command_jtag_state() {
         (state & STATE_INIT) != 0);
 }
 
-constexpr uint16_t LOAD_BLOCK = 1024;
+constexpr uint16_t LOAD_BLOCK = 4096;
+
+// The design's bits go out with direct writes to the port's set/reset register, about ten
+// times faster than clock_bit. TCK, TMS and TDI are bits 8, 9 and 10 of port C (the pins
+// above); the upper half of the register clears a pin, the lower half sets it.
+constexpr uint32_t FAST_TCK = 1UL << 8;
+constexpr uint32_t FAST_TMS = 1UL << 9;
+constexpr uint32_t FAST_TDI = 1UL << 10;
+// Half a clock period, in turns of an empty loop. Tuned on the bench for about 1 MHz; the
+// reply of a load says what the clock really was.
+constexpr uint32_t FAST_HALF_TURNS = 150;
+
+inline void fast_wait() {
+  for (uint32_t i = 0; i < FAST_HALF_TURNS; i++) __asm__ volatile("nop");
+}
+
+// One clock without reading TDO: TMS and TDI change while TCK is low, half a period before
+// the rising edge the FPGA takes them on.
+inline void fast_bit(bool tms, bool tdi) {
+  GPIOC->BSRR = (tms ? FAST_TMS : FAST_TMS << 16) | (tdi ? FAST_TDI : FAST_TDI << 16);
+  fast_wait();
+  GPIOC->BSRR = FAST_TCK;
+  fast_wait();
+  GPIOC->BSRR = FAST_TCK << 16;
+}
 constexpr uint32_t LOAD_MAX_BYTES = 2UL * 1024 * 1024;
 constexpr uint32_t LOAD_SILENCE_MS = 3000;
 
@@ -576,7 +603,7 @@ void abandon_load() {
   }
 }
 
-void command_jtag_load(uint32_t total) {
+void command_jtag_load(uint32_t total, bool slow) {
   static uint8_t block[LOAD_BLOCK + 4];
   if (jtag != Jtag::TdiProven || !check_tdi(proven_id).passed) {
     reply(NEEDS_TDI);
@@ -610,6 +637,7 @@ void command_jtag_load(uint32_t total) {
   reply("OK LOAD READY %u", LOAD_BLOCK);
 
   uint32_t done = 0;
+  uint32_t shifting_us = 0;
   while (done < total) {
     const uint32_t remaining = total - done;
     const size_t length = remaining < LOAD_BLOCK ? remaining : LOAD_BLOCK;
@@ -628,12 +656,18 @@ void command_jtag_load(uint32_t total) {
             static_cast<unsigned long>(done));
       return;
     }
+    const uint32_t shift_start = micros();
     for (size_t i = 0; i < length; i++) {
       for (int8_t bit = 7; bit >= 0; bit--) {  // the high bit of each byte first
         const bool last = done + i + 1 == total && bit == 0;  // the last bit leaves Shift-DR
-        clock_bit(last, (block[i] >> bit) & 1);
+        if (slow) {
+          clock_bit(last, (block[i] >> bit) & 1);
+        } else {
+          fast_bit(last, (block[i] >> bit) & 1);
+        }
       }
     }
+    shifting_us += micros() - shift_start;
     done += length;
     reply("OK BLOCK %lu", static_cast<unsigned long>(done));
   }
@@ -642,14 +676,17 @@ void command_jtag_load(uint32_t total) {
   idle_clocks(200);  // the wake-up happens in Run-Test/Idle; Pango asks for at least 30 clocks
   const uint16_t after = shift_ir(IR_IDCODE);
   tap_reset();
+  const unsigned long khz =
+      shifting_us == 0 ? 0 : static_cast<unsigned long>(8000ULL * total / shifting_us);
   if (after & STATE_WAKEUP_OVER) {
-    reply("OK LOAD %lu bytes; state before %03x, ready %03x, after %03x: the FPGA reports "
-          "that the design runs",
-          static_cast<unsigned long>(total), before, ready, after);
+    reply("OK LOAD %lu bytes at %lu kHz; state before %03x, ready %03x, after %03x: the FPGA "
+          "reports that the design runs",
+          static_cast<unsigned long>(total), khz, before, ready, after);
   } else {
-    reply("ERR LOAD %lu bytes sent, but the FPGA does not report a running design; state "
-          "before %03x, ready %03x, after %03x",
-          static_cast<unsigned long>(total), before, ready, after);
+    reply("ERR LOAD %lu bytes sent at %lu kHz, but the FPGA does not report a running design "
+          "(state before %03x, ready %03x, after %03x). It has no design now. If the wiring "
+          "is long, try JTAG LOAD <bytes> SLOW",
+          static_cast<unsigned long>(total), khz, before, ready, after);
   }
 }
 
@@ -705,11 +742,14 @@ void handle(char* text) {
       const char* n_text = strtok_r(nullptr, " \t", &save);
       char* end = nullptr;
       const unsigned long n = n_text == nullptr ? 0 : strtoul(n_text, &end, 10);
+      const char* speed = strtok_r(nullptr, " \t", &save);
       if (n_text == nullptr || *end != '\0' || n == 0 || n > LOAD_MAX_BYTES) {
         reply("ERR JTAG LOAD needs the number of bytes that follow, at most %lu",
               static_cast<unsigned long>(LOAD_MAX_BYTES));
+      } else if (speed != nullptr && strcmp(speed, "SLOW") != 0) {
+        reply("ERR JTAG LOAD takes SLOW or nothing after the number of bytes");
       } else {
-        command_jtag_load(n);
+        command_jtag_load(n, speed != nullptr);
       }
     } else if (strcmp(what, "OFF") == 0) {
       jtag_off();
@@ -787,7 +827,7 @@ void setup() {
   // Every pin towards the analyser is an input after a reset, and stays one until asked.
   for (uint8_t n = 0; n < INPUT_COUNT; n++) pinMode(INPUTS[n].pin, INPUT);
   jtag_off();
-  Serial.begin(115200);
+  Serial.begin(921600);
 }
 
 void loop() {
