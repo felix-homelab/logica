@@ -1,6 +1,7 @@
 # Blink: the first design of our own
 
-**It builds and runs: loaded over JTAG on 2026-12-11, it steps the light. Never simulated.
+**It builds and runs: loaded over JTAG on 2026-12-11, it steps the light, as the
+maintainer saw. Its check in a simulator passes.
 Nothing here is for installing.**
 
 A design for the FPGA of the FNIRSI DLA-16/32 Plus that steps the light through red, green,
@@ -56,8 +57,9 @@ iverilog -g2005 -o blink_tb.vvp gateware/blink/sim/blink_tb.v gateware/blink/rtl
 vvp blink_tb.vvp
 ```
 
-It prints `PASS`, or the first thing that is wrong. **This has not been run:** there was no
-simulator where it was written.
+It prints `PASS`, or the first thing that is wrong. It passes (2026-12-11, Icarus Verilog
+12.0), and it fails as it should for a copy of the design with the green step moved and for
+one with a PWM output high.
 
 ## Building it
 
@@ -107,7 +109,8 @@ powershell -File devices/fnirsi-dla/bench/nucleo/load-design.ps1 -File gateware/
 ```
 
 The first load, on 2026-12-11, worked: read back over JTAG, the FPGA drives the eleven pins
-named here and the light's pins step red, green, blue, off.
+named here and the light's pins step red, green, blue, off, and the maintainer saw the light
+do it.
 
 It is not to be written to the flash: a design that has never run does not belong where only
 a second flash write brings the analyser back.
