@@ -216,8 +216,8 @@ inputs) every signal of the list behaved as its name says:
 | memory data strobes | N6, U8, N7, V8 | 2 not driven, high; 1 not driven, low; 1 not driven, changes |
 | memory data masks | R8, U5 | 2 not driven, high |
 
-Read as: the oscillator and the three clocks change, one colour of the light is on (green;
-what the light showed at the time was not noted), the outputs are off, the memory's control lines rest at "no command" with the
+Read as: the oscillator and the three clocks change, the light's green pin is on and its red and blue pins
+are off (the light was green, the maintainer's report), the outputs are off, the memory's control lines rest at "no command" with the
 clock running, and the lines that go both ways are not driven while nothing is transferred.
 Two notes:
 
