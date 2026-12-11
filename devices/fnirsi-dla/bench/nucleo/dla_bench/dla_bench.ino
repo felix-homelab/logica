@@ -16,6 +16,10 @@
 //   JTAG SAMPLE     -> OK SAMPLE <bits>   the state of every FPGA pin: 494 characters 0 or 1,
 //                                         cell 0 first. Changes nothing in the FPGA
 //   JTAG FIND <n>   -> OK FIND <n> ...    toggles INn and names the cells that follow it
+//   JTAG STATE      -> OK STATE <bits>    the ten state bits the FPGA shows when an instruction
+//                                         is loaded. Loads the ID instruction; changes nothing
+//   JTAG LOAD <bytes> -> OK LOAD READY <block>, then the design in blocks (see below), then
+//                        OK LOAD ...      REPLACES THE DESIGN IN THE FPGA until its next power-up
 //   JTAG OFF        -> OK                 lets go of every JTAG pin
 //   OUT <hex32>     -> OK                 which inputs the Nucleo drives; bit n = INn
 //   SET <n> <0|1>   -> OK                 one driven input
@@ -30,7 +34,7 @@
 // - After a reset every pin wired to the analyser is an input. Nothing is driven until a
 //   command asks for it, and OUT names the inputs one by one, so IN0-IN3 and IN16 stay free
 //   for their other source (nucleo.md, "One driver per line").
-// - The JTAG code only reads. The ID and the TDI test use the instruction a reset selects
+// - The JTAG code only reads, with one exception, JTAG LOAD (below). The ID and the TDI test use the instruction a reset selects
 //   (the ID register, which only shifts); IRLEN leaves all ones in the instruction register,
 //   which is BYPASS on every JTAG device; SAMPLE and FIND load one instruction, SAMPLE, which
 //   reads the pins and drives nothing. There is no command that takes an instruction from
@@ -40,7 +44,19 @@
 //   "output off" for every pin in the boundary register: should the instruction ever arrive
 //   as EXTEST, the pins are let go, not driven, until the reset that follows.
 //
-// Not here yet: loading a design, the PWM measurement, the console, the analogue level, and
+// JTAG LOAD is the one command that changes the FPGA. It resets it, which stops FNIRSI's
+// design, and shifts a design of ours into its configuration memory. That memory is
+// volatile: the analyser's own start-up puts FNIRSI's design back at the next power-up. It
+// sends four fixed instructions (JRST, CFGI, JWAKEUP, IDCODE) and still none from the host.
+// It refuses unless the TDI test passes and the ID is the PGL22G's. The host sends the
+// configuration data (the suite's .bin file) in blocks of at most LOAD_BLOCK bytes, each
+// followed by its CRC-32 (four bytes, least significant first), and waits for `OK BLOCK
+// <bytes so far>` before the next. A wrong CRC or three seconds of silence ends the load;
+// the FPGA is then left without a design (all pins let go) until it is loaded again or
+// powered up again. What the loaded design does to the board is the design's business:
+// nucleo.md, "Loading a design".
+//
+// Not here yet: the PWM measurement, the console, the analogue level, and
 // the generator's patterns and protocols.
 
 #include "Arduino.h"
@@ -471,6 +487,172 @@ void command_jtag_find(long n) {
   }
 }
 
+// ---- loading a design ------------------------------------------------------------------
+
+// From Pango's configuration guides (../../../docs/fpga-design.md, "Loading over JTAG").
+constexpr uint16_t IR_IDCODE = 0x283;   // 1010000011, the instruction a reset selects
+constexpr uint16_t IR_JRST = 0x28A;     // 1010001010, resets everything but the JTAG port
+constexpr uint16_t IR_CFGI = 0x28B;     // 1010001011, configuration data goes in
+constexpr uint16_t IR_JWAKEUP = 0x28D;  // 1010001101, starts the loaded design
+// The state bits the instruction register captures, as Pango documents them for its CPLDs:
+// {0, busy, wakedown_over, wakeup_over, init_n, init, isc_enabled, isc_done, 0, 1}.
+constexpr uint16_t STATE_WAKEUP_OVER = 1 << 6;
+constexpr uint16_t STATE_INIT_N = 1 << 5;
+constexpr uint16_t STATE_INIT = 1 << 4;
+
+// From Run-Test/Idle: loads `instruction` and comes back to Run-Test/Idle. Returns the ten
+// bits the register captured before the instruction went in.
+uint16_t shift_ir(uint16_t instruction) {
+  clock_bit(true, true);   // Select-DR-Scan
+  clock_bit(true, true);   // Select-IR-Scan
+  clock_bit(false, true);  // Capture-IR
+  clock_bit(false, true);  // Shift-IR
+  uint16_t captured = 0;
+  for (uint8_t i = 0; i < IR_BITS; i++) {
+    if (clock_bit(i + 1 == IR_BITS, (instruction >> i) & 1)) captured |= 1 << i;
+  }
+  clock_bit(true, true);   // Update-IR
+  clock_bit(false, true);  // Run-Test/Idle
+  return captured;
+}
+
+void idle_clocks(uint16_t count) {
+  for (uint16_t i = 0; i < count; i++) clock_bit(false, true);
+}
+
+void command_jtag_state() {
+  if (jtag != Jtag::TdiProven || !check_tdi(proven_id).passed) {
+    reply(NEEDS_TDI);
+    return;
+  }
+  tap_reset();
+  const uint16_t state = shift_ir(IR_IDCODE);
+  tap_reset();
+  char bits[IR_BITS + 1];
+  for (uint8_t i = 0; i < IR_BITS; i++) bits[i] = (state >> (IR_BITS - 1 - i)) & 1 ? '1' : '0';
+  bits[IR_BITS] = '\0';
+  reply("OK STATE %s (first bit = bit 9). By Pango's layout for its CPLDs: wake-up over %d, "
+        "INIT_FLAG_N %d, initialised %d; the last two bits are 01 on every JTAG device",
+        bits, (state & STATE_WAKEUP_OVER) != 0, (state & STATE_INIT_N) != 0,
+        (state & STATE_INIT) != 0);
+}
+
+constexpr uint16_t LOAD_BLOCK = 1024;
+constexpr uint32_t LOAD_MAX_BYTES = 2UL * 1024 * 1024;
+constexpr uint32_t LOAD_SILENCE_MS = 3000;
+
+uint32_t crc32_of(const uint8_t* data, size_t length) {
+  uint32_t crc = 0xFFFFFFFF;
+  for (size_t i = 0; i < length; i++) {
+    crc ^= data[i];
+    for (uint8_t bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ (crc & 1 ? 0xEDB88320 : 0);
+  }
+  return ~crc;
+}
+
+bool read_bytes(uint8_t* into, size_t count) {
+  uint32_t last = millis();
+  for (size_t i = 0; i < count;) {
+    if (Serial.available() > 0) {
+      into[i++] = static_cast<uint8_t>(Serial.read());
+      last = millis();
+    } else if (millis() - last > LOAD_SILENCE_MS) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Leaves Shift-DR in the middle of the data and resets the port. Then throws away what the
+// host still sends, so that the rest of a block is not read as commands.
+void abandon_load() {
+  tap_reset();
+  uint32_t last = millis();
+  while (millis() - last < 500) {
+    if (Serial.available() > 0) {
+      Serial.read();
+      last = millis();
+    }
+  }
+}
+
+void command_jtag_load(uint32_t total) {
+  static uint8_t block[LOAD_BLOCK + 4];
+  if (jtag != Jtag::TdiProven || !check_tdi(proven_id).passed) {
+    reply(NEEDS_TDI);
+    return;
+  }
+  if ((proven_id & 0x0FFFFFFF) != PGL22G_PART) {
+    reply("ERR the device's ID is %08lx, not a PGL22G's; nothing was sent",
+          static_cast<unsigned long>(proven_id));
+    return;
+  }
+  tap_reset();
+  const uint16_t before = shift_ir(IR_JRST);
+  idle_clocks(100);  // the reset happens in Run-Test/Idle
+  // The part clears its memory; INIT_FLAG_N comes back high when it is ready for data.
+  uint16_t ready = 0;
+  const uint32_t start = millis();
+  do {
+    ready = shift_ir(IR_CFGI);
+  } while (!(ready & STATE_INIT_N) && millis() - start < 2000);
+  if (!(ready & STATE_INIT_N)) {
+    tap_reset();
+    reply("ERR the FPGA was reset (state before %03x) but did not report ready within 2 s "
+          "(state %03x). It has no design now; power the analyser off and on to get "
+          "FNIRSI's back",
+          before, ready);
+    return;
+  }
+  clock_bit(true, true);   // Select-DR-Scan
+  clock_bit(false, true);  // Capture-DR
+  clock_bit(false, true);  // Shift-DR; the clock now rests here between blocks
+  reply("OK LOAD READY %u", LOAD_BLOCK);
+
+  uint32_t done = 0;
+  while (done < total) {
+    const uint32_t remaining = total - done;
+    const size_t length = remaining < LOAD_BLOCK ? remaining : LOAD_BLOCK;
+    if (!read_bytes(block, length + 4)) {
+      abandon_load();
+      reply("ERR no data for 3 s after %lu of %lu bytes. The FPGA has no design now",
+            static_cast<unsigned long>(done), static_cast<unsigned long>(total));
+      return;
+    }
+    const uint32_t sent_crc = block[length] | (block[length + 1] << 8) |
+                              (static_cast<uint32_t>(block[length + 2]) << 16) |
+                              (static_cast<uint32_t>(block[length + 3]) << 24);
+    if (crc32_of(block, length) != sent_crc) {
+      abandon_load();
+      reply("ERR the block at byte %lu arrived damaged (CRC). The FPGA has no design now",
+            static_cast<unsigned long>(done));
+      return;
+    }
+    for (size_t i = 0; i < length; i++) {
+      for (int8_t bit = 7; bit >= 0; bit--) {  // the high bit of each byte first
+        const bool last = done + i + 1 == total && bit == 0;  // the last bit leaves Shift-DR
+        clock_bit(last, (block[i] >> bit) & 1);
+      }
+    }
+    done += length;
+    reply("OK BLOCK %lu", static_cast<unsigned long>(done));
+  }
+  tap_reset();  // through Update-DR to Test-Logic-Reset, then Run-Test/Idle
+  shift_ir(IR_JWAKEUP);
+  idle_clocks(200);  // the wake-up happens in Run-Test/Idle; Pango asks for at least 30 clocks
+  const uint16_t after = shift_ir(IR_IDCODE);
+  tap_reset();
+  if (after & STATE_WAKEUP_OVER) {
+    reply("OK LOAD %lu bytes; state before %03x, ready %03x, after %03x: the FPGA reports "
+          "that the design runs",
+          static_cast<unsigned long>(total), before, ready, after);
+  } else {
+    reply("ERR LOAD %lu bytes sent, but the FPGA does not report a running design; state "
+          "before %03x, ready %03x, after %03x",
+          static_cast<unsigned long>(total), before, ready, after);
+  }
+}
+
 // ---- commands --------------------------------------------------------------------------
 
 bool parse_hex32(const char* text, uint32_t* value) {
@@ -494,7 +676,7 @@ void handle(char* text) {
   } else if (strcmp(word, "JTAG") == 0) {
     const char* what = strtok_r(nullptr, " \t", &save);
     if (what == nullptr) {
-      reply("ERR JTAG needs RESET, ID, TDI, WIRE, IRLEN, SAMPLE, FIND or OFF");
+      reply("ERR JTAG needs RESET, ID, TDI, WIRE, IRLEN, SAMPLE, FIND, STATE, LOAD or OFF");
     } else if (strcmp(what, "RESET") == 0) {
       jtag_on();
       reply("OK");
@@ -517,11 +699,23 @@ void handle(char* text) {
       } else {
         command_jtag_find(n);
       }
+    } else if (strcmp(what, "STATE") == 0) {
+      command_jtag_state();
+    } else if (strcmp(what, "LOAD") == 0) {
+      const char* n_text = strtok_r(nullptr, " \t", &save);
+      char* end = nullptr;
+      const unsigned long n = n_text == nullptr ? 0 : strtoul(n_text, &end, 10);
+      if (n_text == nullptr || *end != '\0' || n == 0 || n > LOAD_MAX_BYTES) {
+        reply("ERR JTAG LOAD needs the number of bytes that follow, at most %lu",
+              static_cast<unsigned long>(LOAD_MAX_BYTES));
+      } else {
+        command_jtag_load(n);
+      }
     } else if (strcmp(what, "OFF") == 0) {
       jtag_off();
       reply("OK");
     } else {
-      reply("ERR JTAG %s is not a command; there is RESET, ID, TDI, WIRE, IRLEN, SAMPLE, FIND and OFF",
+      reply("ERR JTAG %s is not a command; there is RESET, ID, TDI, WIRE, IRLEN, SAMPLE, FIND, STATE, LOAD and OFF",
             what);
     }
   } else if (strcmp(word, "OUT") == 0) {

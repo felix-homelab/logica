@@ -89,16 +89,18 @@ and the second confirmed:
 - The eleven outputs have no timing constraint, which the suite warns about. They do not need
   one: seven never change and the light changes three times a second.
 
-Still open from the build: what the suite does with the pins the design does not name (above),
-and the conversion of the bitstream into an SVF file.
+Still open from the build: what the suite does with the pins the design does not name. Pango's
+guide says they follow the bitstream setting "Unused IO Status"; which choices that setting
+has, and what the `UNUSED` this build gives it means among them, is not known yet.
 
 ## Loading it
 
-Not possible yet. The plan is to load it over the JTAG port from the bench's Nucleo, so that
-the flash keeps FNIRSI's image and switching the analyser off and on brings it back
-([bench/nucleo.md](../../devices/fnirsi-dla/bench/nucleo.md#loading-a-design-over-jtag)). For
-that the bench program needs a player for the loading sequence, and that needs one real
-sequence to be written against: the suite can convert a bitstream into an SVF file.
+Not done yet. It is to be loaded over the JTAG port from the bench's Nucleo, so that the flash
+keeps FNIRSI's image and switching the analyser off and on brings it back. The loader for that
+is written and has not loaded anything
+([bench/nucleo.md](../../devices/fnirsi-dla/bench/nucleo.md#loading-a-design-over-jtag)); it
+takes `build/generate_bitstream/blink_top.bin`. The question about the unused pins (above)
+comes first.
 
 It is not to be written to the flash: a design that has never run does not belong where only
 a second flash write brings the analyser back.
