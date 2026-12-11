@@ -1,7 +1,6 @@
 # Blink: the first design of our own
 
-**Written; it synthesises but has not yet come through place and route. Never loaded. Nothing
-here is for installing.**
+**It builds to a bitstream. Never simulated, never loaded. Nothing here is for installing.**
 
 A design for the FPGA of the FNIRSI DLA-16/32 Plus that steps the light through red, green,
 blue and off, about a third of a second each. It does nothing else. It is there to prove the
@@ -74,13 +73,24 @@ ignored by Git: nothing the suite writes is committed. The script sets the part 
 package MBG324, speed grade -6; the speed grade is the one the open project builds with and
 has not been read off our board.
 
-**How far it has got** (the maintainer's run of 2026-12-11 with version 2022.2-rc3): the
-design compiles and synthesises, to 29 LUTs and 26 registers, and the pins are accepted. Place
-and route then stopped at the clock: pin B15 is not one of the part's clock pins
-(`Place-0084`). The constraints now say that the plain route from B15 is meant, and give
-every output a drive strength and a slew, which the suite had asked for; that has not been
-built again. The suite also notes that most of the pins used are "share pins", pins that have
-a second use while the FPGA is being loaded; what that use is on this board is not known.
+**It builds** (the maintainer's runs of 2026-12-11 with version 2022.2-rc3). The suite writes
+`generate_bitstream/blink_top.sbit`. The design takes 33 LUTs and 26 registers after place and
+route, and the timing has 18 ns to spare in the 20 ns clock period. What the first run showed
+and the second confirmed:
+
+- Pin B15 is not one of the part's clock pins. Place and route refused it (`Place-0084`)
+  until the constraints said that the plain route from B15 to the clock network is meant; it
+  now only remarks on it. For a 50 MHz clock into a counter that route is good enough; a
+  design that samples at speed will want to know what it costs.
+- The suite wants a drive strength and a slew on every output. They are set: slow, 4 mA, and
+  8 mA for the light.
+- Most of the pins used are "share pins", pins with a second use while the FPGA is being
+  loaded. The suite only notes it; what that use is on this board is not known.
+- The eleven outputs have no timing constraint, which the suite warns about. They do not need
+  one: seven never change and the light changes three times a second.
+
+Still open from the build: what the suite does with the pins the design does not name (above),
+and the conversion of the bitstream into an SVF file.
 
 ## Loading it
 
