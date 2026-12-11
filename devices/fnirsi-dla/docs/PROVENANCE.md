@@ -216,7 +216,9 @@ wiring). Only instructions that read were sent: the ID register, and `SAMPLE`. T
 the pins come from the maintainer's copy of Pango's boundary-scan description, looked up at
 run time. That the unlabelled pin of P1 is TDI was first told to the maintainer by the author
 of the open firmware project and then measured. The open project's constraints file (MIT) was
-read for the pins of the DLA-16 Plus and compared with a readout; nothing was copied from it.
+read for the pins of the DLA-16 Plus and compared with readouts. Its pin assignments are
+written into [pinout.md](pinout.md) as facts, in tables of our own, with credit to its author
+and its licence notice; no file or code of it is in this repository.
 No vendor binary was read for this.
 
 ## Bootloader read-out test (2026-12-09)

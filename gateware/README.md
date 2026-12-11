@@ -25,7 +25,8 @@ the host software and are released with it (ADR 0012).
   project gives the clocking and the pinout of the DLA-16 Plus
   ([fpga-design.md](../devices/fnirsi-dla/docs/fpga-design.md)). **The FPGA pins of the DLA-32 Plus's 32 inputs are found** (2026-12-11, over the JTAG port,
   [fpga-design.md](../devices/fnirsi-dla/docs/fpga-design.md#the-inputs-of-the-dla-32-plus)),
-  and its other pins are very likely the DLA-16 Plus's, by one comparison. Not known: which
+  and its other pins are very likely the DLA-16 Plus's, which megabyte1024's open project
+  made known; both lists are in [pinout.md](../devices/fnirsi-dla/docs/pinout.md). Not known: which
   supply voltage the board gives the memory (1.35 V or 1.5 V), what three more driven pins
   (A7, P8, U4) are for, and how the MCU loads the FPGA at power-up.
 - The open project builds its DLA-16 design with **Pango Design Suite 2022.2-SP3**. That is a

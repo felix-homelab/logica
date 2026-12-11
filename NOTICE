@@ -12,5 +12,10 @@ from vendor software is part of Logica. Device drivers, file importers,
 firmware and gateware are written from facts, as docs/development/clean-room.md
 describes, and each has a PROVENANCE.md that lists its sources.
 
+The FPGA pins of the FNIRSI DLA-16 Plus in devices/fnirsi-dla/docs/pinout.md are
+from the open firmware project for that analyser by megabyte1024
+(https://github.com/megabyte1024/fnirsi-dla-firmware), under the MIT licence;
+the document carries its notice.
+
 The sample captures in fixtures/captures come from Signal Detective, an earlier
 project by the same author, under the ISC licence.

@@ -10,6 +10,7 @@ up to 1 GS/s, USB 3.
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | The protocol facts, each with its source, and the list of what is unknown |
 | [`docs/PROVENANCE.md`](docs/PROVENANCE.md) | Where the facts came from, and what was not used |
 | [`docs/hardware.md`](docs/hardware.md) | What is known about the hardware |
+| [`docs/pinout.md`](docs/pinout.md) | The FPGA's pins on both models: the DLA-16 Plus from megabyte1024's open project, the DLA-32 Plus's inputs measured |
 | [`docs/FIRMWARE.md`](docs/FIRMWARE.md) | The official update package: what it contains, how the two models differ, and when Logica writes it to an analyser |
 | [`docs/DUMPING.md`](docs/DUMPING.md) | What can and cannot be read out of the device, and how to dump the SPI flash and (where possible) the MCU |
 | [`docs/usb-spike.md`](docs/usb-spike.md) | The record of the first feasibility work (December 2026), kept for its evidence |

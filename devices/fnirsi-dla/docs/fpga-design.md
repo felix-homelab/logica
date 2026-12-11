@@ -83,10 +83,13 @@ outputs towards the MCU, the light, the four PWM outputs, the two threshold pins
 on the DLA-32 Plus, none of its input or two-way pins was driven at that moment, and only
 three more pins are driven: A7, P8 and U4, whose use is not known. The inputs differ: the
 pairs are partly the same pins, but on other channels (U17 and U18 are input 3 there and IN9
-here), and the open design gives both pins of a pair the plain 3.3 V input standard and
+here; the full lists are in [pinout.md](pinout.md)), and the open design gives both pins of a pair the plain 3.3 V input standard and
 samples the first. That is one readout compared with a list, not a test of each pin.
 
 ### The inputs of the DLA-32 Plus
+
+All pins of both models, with the open project's list of the DLA-16 Plus, are in
+[pinout.md](pinout.md).
 
 Found on one DLA-32 Plus on 2026-12-11 with FNIRSI's design running: the bench's Nucleo drove
 one input at a time between 0 V and 3.3 V, and `SAMPLE` showed which boundary cells followed
@@ -135,7 +138,8 @@ another channel. So input n of the table is channel n in the software.
 | IN31 | T10, R10 | `R2_PAD1`, `R2_PAD0` |
 
 Inputs 0 to 6, 8 and 16 to 23 are in bank R1, the others in bank R2. All sixteen input pairs
-of the DLA-16 Plus are input pairs here too, on other channels.
+of the DLA-16 Plus are input pairs here too, in the same order: IN6 to IN13 are its inputs 0
+to 7, and IN22 to IN29 its inputs 8 to 15.
 
 Two things in it matter for the pin search ([bench/nucleo.md](../bench/nucleo.md)):
 
