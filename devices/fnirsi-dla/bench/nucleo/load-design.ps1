@@ -4,14 +4,16 @@
 # This REPLACES the design in the FPGA until the analyser's next power-up. Read
 # ../nucleo.md, "Loading a design", before the first use.
 #
-#   powershell -File load-design.ps1 -File <design.bin> [-Port COM4]
+#   powershell -File load-design.ps1 -File <design.bin> [-Port COM4] [-Slow]
 #
 # <design.bin> is the configuration data Pango Design Suite writes next to the .sbit file
 # (gen_bit_stream -create_bin_file). The .sbit file itself is the same data behind a
 # header and is refused.
 param(
     [Parameter(Mandatory = $true)][string]$File,
-    [string]$Port = 'COM4'
+    [string]$Port = 'COM4',
+    # Shift at 100 kHz instead of about 1 MHz, for wiring the fast clock is too much for.
+    [switch]$Slow
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,7 +40,7 @@ function Get-Crc32([byte[]]$Bytes, [int]$Offset, [int]$Count) {
     return $crc -bxor [uint32]::MaxValue
 }
 
-$serial = New-Object System.IO.Ports.SerialPort $Port, 115200
+$serial = New-Object System.IO.Ports.SerialPort $Port, 921600
 $serial.DtrEnable = $true
 $serial.NewLine = "`n"
 $serial.ReadTimeout = 60000
@@ -58,7 +60,7 @@ try {
     Send-Command 'ID' | Out-Null
     Send-Command 'JTAG TDI' | Out-Null
     Send-Command 'JTAG STATE' | Out-Null
-    $ready = Send-Command "JTAG LOAD $($data.Length)"
+    $ready = Send-Command ("JTAG LOAD $($data.Length)" + $(if ($Slow) { ' SLOW' } else { '' }))
     if ($ready -notmatch '^OK LOAD READY (\d+)$') { throw "Unexpected answer: $ready" }
     $block = [int]$Matches[1]
 
@@ -70,7 +72,7 @@ try {
         $serial.Write([System.BitConverter]::GetBytes([uint32]$crc), 0, 4)
         $answer = $serial.ReadLine().Trim()
         if ($answer -ne "OK BLOCK $($offset + $count)") { throw "At byte ${offset}: $answer" }
-        if (($offset / $block) % 50 -eq 0) {
+        if (($offset / $block) % 16 -eq 0) {
             Write-Host ("{0,3}% " -f [int](100 * $offset / $data.Length)) -NoNewline
         }
     }

@@ -200,9 +200,12 @@ powershell -File devices/fnirsi-dla/bench/nucleo/load-design.ps1 -File <design.b
 ```
 
 It takes the `.bin` file Pango Design Suite writes next to the `.sbit` file, and sends it in
-blocks of 1024 bytes, each with a CRC-32 that the Nucleo checks before it shifts the block in.
-A load of the 763,724 bytes took 132 seconds, at 115200 baud and about 100 kHz on the JTAG
-clock.
+blocks of 4096 bytes, each with a CRC-32 that the Nucleo checks before it shifts the block in.
+A load of the 763,724 bytes takes 14 seconds: the design's bits go out at about 1.1 MHz, with
+direct writes to the port instead of the careful clock of the other commands. `-Slow` (`JTAG
+LOAD <bytes> SLOW`) shifts at that careful 100 kHz instead and takes 72 seconds; it is for
+wiring the fast clock is too much for. A load that arrives damaged does not start: the FPGA
+checks the design's own checksum and the loader then says so.
 
 Before a load:
 
@@ -243,7 +246,7 @@ it receives over USB, with the case closed
 (board "Nucleo-144", part "Nucleo H723ZG"). It builds with version 3.1.0 of that core and is
 installed by copying the built `.bin` onto the drive the Nucleo shows on the computer. The
 commands marked "not run" below have not been tried. It takes one command per line on the ST-LINK's serial port at
-115200 baud and answers one line, `OK ...` or `ERR ...`, like the Arduino sketch
+921600 baud (115200 until 2026-12-11) and answers one line, `OK ...` or `ERR ...`, like the Arduino sketch
 ([README.md](README.md#the-sketch)).
 
 | Command | What it does |
@@ -256,7 +259,7 @@ commands marked "not run" below have not been tried. It takes one command per li
 | `JTAG SAMPLE` | step 3: the state of every FPGA pin, as 494 characters `0` or `1` |
 | `JTAG FIND <n>` | step 3: toggles INn twelve times and names the cells that follow it |
 | `JTAG STATE` | the ten state bits the FPGA shows whenever an instruction is loaded; sends the ID instruction, which changes nothing |
-| `JTAG LOAD <bytes>` | **replaces the design in the FPGA** with the data that follows, until the next power-up (above) |
+| `JTAG LOAD <bytes>` | **replaces the design in the FPGA** with the data that follows, until the next power-up (above). `SLOW` after the number shifts at 100 kHz |
 | `JTAG RESET`, `JTAG OFF` | resets the port; lets go of its pins |
 | `OUT <hex>` | which inputs the Nucleo drives, bit n for INn; all others are left alone |
 | `HELD` | looks for another driver on the inputs the Nucleo does not drive, by reading each against the Nucleo's own weak pull-up and pull-down; run it before `OUT`. It drives nothing |
@@ -379,6 +382,13 @@ So Pango's steps for its CPLDs hold for the PGL22G, the high bit of each byte go
 the suite's `.bin` file is what to send. Not looked at: what FNIRSI's firmware made of it, and
 the pins the design does not name (built with "Unused IO Status" `UNUSED`; the suite's other
 choices are `PULLUP`, `PULLDOWN` and `KEEPER`).
+
+
+**The faster loader (2026-12-11).** The first load took 132 seconds, at 115200 baud, blocks of
+1024 bytes and 100 kHz. With 921600 baud, blocks of 4096 bytes and the fast clock, five loads
+of the blink design in a row took 14 seconds each at a measured 1130 kHz, and each ended with
+the FPGA reporting a running design. One load at a measured 2543 kHz worked too (11 seconds);
+the slower setting was kept for margin on jumper wires. One `SLOW` load: 95 kHz, 72 seconds.
 
 
 ## Sources
