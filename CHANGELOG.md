@@ -70,6 +70,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- FNIRSI DLA: a Buffer capture no longer begins with the capture before it. The filler the
+  analyser sends after a short capture arrives about a second later, after the driver had stopped
+  reading, and the next capture read it as its first samples. The driver now reads the filler when
+  it lets go of the analyser, and the stop's drain decides whether it is still due. (#44)
 - FNIRSI DLA: the firmware version shown is the analyser's own (1.1 for the current vendor
   firmware), read from its version reply. What was shown before, 1.3.32, was not a version: its
   middle number followed the USB link, so the same analyser showed 1.2.32 on a USB 2 cable. (#33)

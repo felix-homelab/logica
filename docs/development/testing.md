@@ -123,8 +123,8 @@ Use a fresh data folder for a clean run: `LOGICA_DATA_DIR=/tmp/logica-manual cla
 
 ### The DLA-32 Plus
 
-Setup: the device on WinUSB (Windows) or with the udev rule (Linux), DLA_Logic closed, PWM0 to
-PWM3 wired to IN0 to IN3.
+Setup: the device on WinUSB (Windows), with nothing to install on macOS, or with the udev rule
+on Linux; DLA_Logic closed, PWM0 to PWM3 wired to IN0 to IN3.
 
 0. **The probe.** `cargo run -p logica-fnirsi-dla --example dla_probe` prints the model, id,
    serial, firmware, port, link speed and channel count without starting a capture or switching
@@ -134,11 +134,16 @@ PWM3 wired to IN0 to IN3.
 1. **The driver.** `cargo run --release -p logica-fnirsi-dla --example dla_check` runs Buffer and
    Stream at several rates and channel sets, the whole memory, triggers in both modes and the
    outputs, and reports each check.
-2. **Through an agent.** With `logica mcp --headless`, ask: "List the devices, then capture 100 ms
+2. **The capture before.** `cargo run --release -p logica-fnirsi-dla --example dla_stale`
+   drives a different 4-bit code on PWM0 to PWM3 for each capture and says whether the capture is
+   that code, with one process per capture or one open for all. On 2026-12-12 on macOS 153
+   captures in separate processes and 20 with one open were fresh after the filler fix (#44);
+   before it, about one capture in 40 read the one before.
+3. **Through an agent.** With `logica mcp --headless`, ask: "List the devices, then capture 100 ms
    from the DLA-32 Plus on channels 0 to 3 at 10 MS/s." The device is listed with its model and
    firmware; the capture arrives. Ask the agent to switch on a PWM output: it is refused with the
    reason (only the person in the app can switch a hardware output).
-3. **The vendor app has the device.** Start DLA_Logic, then list devices: no analyser is listed.
+4. **The vendor app has the device.** Start DLA_Logic, then list devices: no analyser is listed.
    On Windows with WCH's driver bound instead of WinUSB, the message says which driver is in the
    way and how to change it.
 

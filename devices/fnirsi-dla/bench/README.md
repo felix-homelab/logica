@@ -136,10 +136,37 @@ captures with invariant checks; `usb` opens and closes the device 100 times.
 - **The trigger sample is near the edge, not on it.** A Stream that starts on a rising edge has
   its first sample 11 samples before it at 1 MS/s and 18-23 before it at 10 MS/s; a Buffer's edge
   lands 3-51 samples after the reported trigger index.
-- **The filler follows the capture.** About 3 MB more arrive within a few milliseconds of the
-  capture data; the driver's drain consumes them.
+- **The filler follows the capture, but not always at once.** About 3 MB more arrive: after a
+  1 s capture within a few milliseconds, after a 100 ms capture about a second later. The driver
+  reads it before the next capture and when it closes the device, so it is never the start of the
+  next capture.
+- **A short capture's filler used to become the next capture** (#44). With one process per
+  capture (`dla_levels`), about one capture in 40 read the capture before: the first samples
+  were its pattern, the rest the filler's repeated memory. The filler of a 100 ms capture arrives
+  about a second after it, after the process had stopped reading. The driver now reads it when it
+  lets go of the analyser, and the stop's drain decides whether it is still due. `dla_stale`
+  repeats the check (outputs mode needs PWM0-3 on IN0-3, threshold mode needs no wiring); the
+  section below says what was verified on macOS. The Windows bench has yet to repeat the
+  272-capture run.
 
 `dla_filler` (an example of its own) shows when the post-capture filler arrives.
+
+## 2026-12-12: the stale capture (#44), macOS
+
+A DLA-32 Plus on a MacBook Pro (Apple M5), macOS 27.3 arm64, USB 3 at 5 Gbit/s, with PWM0-PWM3
+wired to IN0-IN3 (no Nucleo): 32 channels, Buffer, 1 MS/s, 100,000 samples, threshold 1.65 V, and
+a different 4-bit code on the four outputs for each capture.
+
+- **The bug:** with one process per capture, as `dla_levels` does, one capture in about 40 read
+  the capture before. Capture dumps showed the first 520 samples were the previous code and the
+  rest the filler's repeated memory; the driver's timing showed the filler arrive about a second
+  after the capture, after the process had stopped reading.
+- **The fix:** with the filler read when the device is closed, 153 captures in separate processes
+  and 20 with one open were all the code that was driven. Before the fix the same loop failed in
+  about one run in 40.
+- **Not part of this run:** the Nucleo (JTAG and the 32-input search), `dla_check` and
+  `dla_rig all` (those passed on macOS on 2026-12-06, above), Stream over USB 2, the DLA-16 Plus
+  and Linux. The Windows bench has not repeated the 272-capture run with the fix.
 
 ## Reproducing a failure
 

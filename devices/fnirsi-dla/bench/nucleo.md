@@ -312,9 +312,13 @@ Windows 11:
   so the samples are old ones, not noise. In such a capture some channels are also neither
   low nor high throughout, always the same ones when the old pattern was all low (CH0, 1, 3,
   7 to 11, 13 to 15, 17), as if a fixed word stood among the samples. Seen on Windows 11 with
-  WinUSB, with FNIRSI's firmware. Whether it happens when the analyser stays open between
-  captures, as in the app, has not been tried. It resembles the leftover data described in
-  [README.md](README.md); it is not understood and not fixed.
+  WinUSB, with FNIRSI's firmware. It is the Buffer filler read as the next capture: after a
+  short capture it arrives about a second later, after the previous process had stopped reading,
+  and the next open read it as its own first samples (reproduced on macOS 27.3, Apple M5, on
+  2026-12-12 with PWM0-3 wired to IN0-3 instead of the Nucleo, about one capture in 40). The
+  driver now reads the filler before it lets go of the analyser (#44), so the next open starts
+  clean; the analyser kept open between captures was fresh in 20 of 20. The Windows bench has
+  yet to repeat these runs with the fix.
 - The analyser stayed on USB throughout, and captures ran with all wires in.
 
 How it keeps to the rules above:
