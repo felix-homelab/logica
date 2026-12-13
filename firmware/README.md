@@ -43,8 +43,8 @@ by the firmware and the host driver alike.
   library. What the chip's USB 3 block needs from a device stack is not written down yet.
 - **The firmware is to load an FPGA image over USB without writing the flash** (the
   maintainer's decision, 2026-12-13), so that trying a design does not need the case open
-  for JTAG. Whether the board lets the MCU do that is not known; see "What will be asked of
-  it".
+  for JTAG. The board has no ready way for it: the FPGA fetches its image from the flash
+  itself (measured 2026-12-13); see "What will be asked of it".
 - What a bootloader of ours could do, what the chip and the board allow and what has to be
   measured first is in [bootloader-research.md](bootloader-research.md) (2026-12-09).
 - The MCU is a WCH CH569 (the vendor application is 32-bit RISC-V code; public reports name the
@@ -75,23 +75,21 @@ ADR 0009.
   available to an agent through MCP, like hardware outputs.
 - The host software says which firmware it finds and keeps working with the vendor's firmware.
 - An FPGA design can be tried without writing it to the flash: our firmware is to take an
-  image over USB and load that, so that U38 keeps a known good image and switching the
-  analyser off and on brings it back, with the case closed. This is decided, not designed,
-  and **it is not known whether the board allows it**, because it is not established who
-  loads the FPGA at power-up (2026-12-13):
-  - For the MCU: FNIRSI's image is marked for an 8-bit configuration bus, and Pango's guide
-    (UG020005, 2.6, "Slave Parallel") draws just this arrangement, a host that reads an SPI
-    flash and feeds the FPGA over `D[7:0]`, `CFG_CLK`, `CS_N` and `RWSEL`. U38 is on the
-    MCU's SPI pins.
-  - For the FPGA itself: the open project says the FPGA loads its image only at power-up,
-    its application reads U38 nowhere, and our bootloader has no code that loads the FPGA,
-    yet FNIRSI's firmware captures under it.
+  image over USB and get it into the FPGA, so that U38 keeps a known good image and
+  switching the analyser off and on brings it back, with the case closed. This is decided,
+  not designed, and **the board has no ready way for it**. Measured on 2026-12-13
+  ([bench/nucleo.md](../devices/fnirsi-dla/bench/nucleo.md#who-loads-the-fpga-2026-12-13)):
+  the FPGA has no power until the firmware switches it on, and then fetches its image from
+  U38 itself, one bit at a time, in about 1.85 s. The MCU feeds it nothing. (An earlier
+  version of this note said the MCU loads the FPGA.) What follows from that:
+  - **The firmware decides when the FPGA loads**, by switching its supply. A new image in
+    U38 needs no unplugging.
+  - **Ways to give it an image that is not the one in U38**, none of them tried or even
+    looked into: the MCU answers on the flash's bus in the flash's place, if its pins sit on
+    the same lines and the flash can be kept quiet; four spare MCU pins wired to the JTAG
+    header once, inside the case; or a second image higher up in U38 beside the known good
+    one (Pango's "Multi-boot", UG020005, 3.9), which writes the flash but leaves the good
+    image alone.
 
-  If the MCU reaches the FPGA's configuration pins, the firmware can load any image. If the
-  FPGA loads itself from U38, the MCU has no way in but the flash, and what is left is a
-  second image higher up in U38 beside the known good one (the guide's "Multi-boot", 3.9),
-  which writes the flash. What settles it: the levels of the FPGA's `MODE[2:0]` pins, and
-  which balls of the MBG324 package carry `MODE`, `CFG_CLK`, `CS_N`, `RWSEL` and `D[7:0]`,
-  set against [pinout.md](../devices/fnirsi-dla/docs/pinout.md). Until then it is done
-  over the JTAG port from the bench
-  ([bench/nucleo.md](../devices/fnirsi-dla/bench/nucleo.md)).
+  Until one of them works it is done over the JTAG port from the bench, with FNIRSI's
+  firmware running, since the FPGA has no power in the bootloader.

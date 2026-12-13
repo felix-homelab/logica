@@ -217,10 +217,13 @@ Before a load:
 - **A load that fails leaves the FPGA without a design**, all pins let go, with FNIRSI's
   firmware still running beside it. Switch the analyser off and on.
 
+**The FPGA has no power while the analyser waits in our bootloader** (measured 2026-12-13,
+[below](#who-loads-the-fpga-2026-12-13)): the JTAG port does not answer there, so a design
+cannot be loaded over JTAG in that state. FNIRSI's firmware switches the FPGA on when it
+starts.
+
 What is not known yet:
 
-- **Whether the FPGA is powered** while the analyser waits in our bootloader. The MCU switches
-  the FPGA's supply and reset ([mcu-firmware.md](../docs/mcu-firmware.md)).
 - **What FNIRSI's firmware does when the design beside it changes.** It would talk to our
   design as if it were FNIRSI's. That is harmless for a first design that only blinks the LED;
   anything that talks to the MCU needs our own firmware.
@@ -394,6 +397,40 @@ of the blink design in a row took 14 seconds each at a measured 1130 kHz, and ea
 the FPGA reporting a running design. One load at a measured 2543 kHz worked too (11 seconds);
 the slower setting was kept for margin on jumper wires. One `SLOW` load: 95 kHz, 72 seconds.
 
+
+### Who loads the FPGA (2026-12-13)
+
+The same DLA-32 Plus, with our bootloader and FNIRSI's firmware 1.1, the five wires of stage
+1. The analyser was sent into the bootloader (`dla_boot enter`), read over JTAG there, and
+sent back (boot selection 0 and restart) while the Nucleo read the ID, the state bits and
+`SAMPLE` about every 25 ms. Done twice; the second run gave 349 readouts, 73 of them before
+the FPGA was configured. Only reading instructions were used.
+
+- **In the bootloader the JTAG port does not answer:** `JTAG ID` reads all zeros, TDO stays
+  low. The FPGA has no supply there. Our bootloader does nothing with the FPGA, so it is the
+  firmware that switches it on.
+- **When FNIRSI's firmware starts, the FPGA answers at once and is not configured:** state
+  bits `0000110001` (`INIT_FLAG_N` high, initialised, no wake-up), `CFG_DONE` low. One readout
+  before that the ID read all ones.
+- **About 1.85 s later it is configured:** state bits `0001110001`, `CFG_DONE` high (1.86 s
+  in the first run, 1.85 s in the second).
+- **In those 1.85 s the FPGA fetches its image itself, one bit at a time.** Of the 240 pins
+  it drives three: **C9**, which reads high in half of the readouts, as a clock does; **B8**,
+  low throughout, as a chip select does; and A7, high, which it drives under every design.
+  One input carries data: **A4** reads high in 10 of 73 readouts, as the data of an image
+  that is mostly zeros would. No other pin changes but B15, the oscillator, and A15, which
+  goes high 0.13 s after the start and stays. Eight data lines and a clock from the MCU,
+  which the image's marker for an 8-bit bus suggested, are not there.
+
+So the FPGA loads itself from U38 as the master of a serial flash bus (Pango's "Master SPI",
+UG020005, 2.2), every time the firmware gives it power, and the MCU feeds it nothing. The
+three pins are not named in [pinout.md](../docs/pinout.md) yet. Not seen: the line that
+carries the read command to the flash, which is active only for the first few clocks.
+
+On this computer the bootloader's USB device is bound to WCH's driver, not to WinUSB, so the
+flasher could not open it. The two commands that bring the analyser back were sent through
+WCH's installed driver library instead. After the restart FNIRSI's firmware came up on a
+USB 2 link.
 
 ## Sources
 
