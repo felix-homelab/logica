@@ -7,6 +7,8 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
 ### Added
 
 - **Firmware update for an analyser that waits in Logica's bootloader.** An FNIRSI DLA with
@@ -213,5 +215,6 @@ structure, with a fresh history.
   too, so the next capture no longer starts with its tail, and reopening the analyser right after
   closing it retries the interface claim. (#8)
 
-[Unreleased]: https://github.com/felix-homelab/logica/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/felix-homelab/logica/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/felix-homelab/logica/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/felix-homelab/logica/releases/tag/v0.1.0

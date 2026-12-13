@@ -1,6 +1,6 @@
 {
   "name": "@logica/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Logica's desktop app: the Electron window with the Rust engine in its engine process (docs/architecture.md)",
@@ -22,8 +22,8 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",
-    "@logica/api": "0.1.0",
-    "@logica/ui": "0.1.0",
+    "@logica/api": "0.2.0",
+    "@logica/ui": "0.2.0",
     "@playwright/test": "^1.65.1",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",

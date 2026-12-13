@@ -67,14 +67,14 @@
 
 ## Download
 
-Logica 0.1.0 is the first release. Get it from the
+Logica 0.2.0 is the latest release. Get it from the
 [Releases page](https://github.com/felix-homelab/logica/releases/latest):
 
 | System | Desktop app | Command line only |
 |---|---|---|
-| **Windows** (x64) | `Logica-Setup-0.1.0.exe` | `logica-0.1.0-windows-x64.exe` |
-| **macOS** (Apple silicon) | `Logica-0.1.0-arm64.dmg` | `logica-0.1.0-macos-arm64` |
-| **Linux** (x64) | `Logica-0.1.0.AppImage` | `logica-0.1.0-linux-x64` |
+| **Windows** (x64) | `Logica-Setup-0.2.0.exe` | `logica-0.2.0-windows-x64.exe` |
+| **macOS** (Apple silicon) | `Logica-0.2.0-arm64.dmg` | `logica-0.2.0-macos-arm64` |
+| **Linux** (x64) | `Logica-0.2.0.AppImage` | `logica-0.2.0-linux-x64` |
 
 `SHA256SUMS` is there to check a download. The installers are not code-signed, so your system
 asks once whether you trust them; [install](docs/user/install.md) says what to click, and how to
