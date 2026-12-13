@@ -14,8 +14,10 @@ locally; [FIRMWARE.md](FIRMWARE.md)), or **hearsay** (said in public but not che
 
 What the boards look like is known from photos of both sides of each model, in
 [The board](#the-board): a DLA-16 Plus from two public photos, and the maintainer's own DLA-32
-Plus, opened on 2026-12-10. Nothing on a board has been traced or measured yet; the other board
-facts come from outside the case, and the firmware facts are in [FIRMWARE.md](FIRMWARE.md).
+Plus, opened on 2026-12-10. No trace on a board has been followed; what has been measured on one
+is the FPGA's pins, read over its JTAG port on a DLA-32 Plus on 2026-12-11
+([pinout.md](pinout.md)). The other board facts come from outside the case, and the firmware
+facts are in [FIRMWARE.md](FIRMWARE.md).
 
 ## The board
 
@@ -166,9 +168,11 @@ Everything a firmware or FPGA design needs first:
   The open project documents the DLA-16 Plus's board. The DLA-32 Plus's memory carries the same
   package code (own photo), its FPGA the same marking (read on the board) and its bitstream the
   same FPGA IDCODE; the marking of its flash has not been read.
-- **The board.** The connections between the MCU, the FPGA and the memory; the pinout of the FPGA;
-  the input protection and level circuit; how the threshold voltage is generated; the power
-  supplies.
+- **The board.** The pinout of the FPGA is in [pinout.md](pinout.md): the DLA-16 Plus's from the
+  open firmware project, the DLA-32 Plus's 32 inputs measured over JTAG, and its other pins,
+  to the MCU and the memory among them, taken to be the DLA-16 Plus's without a test of each.
+  Not known: what the driven pins A7, P8 and U4 are for; the input protection and level
+  circuit; how the threshold voltage is generated; the power supplies.
 - **Debug and programming access.** The MCU has a serial console that prints `BootLoader Init...
   Jump To User Code!` (hearsay); the header P5 is labelled for it, and P1 is the JTAG header
   ([The board](#the-board)). Which CH569 pins P5 goes to, its baud rate, and where the CH569's
@@ -186,8 +190,10 @@ Everything a firmware or FPGA design needs first:
   project reports that the FNIRSI bootloader cannot be read out at all; the SPI flash and a
   possible debug read are the dump routes. See [DUMPING.md](DUMPING.md). Do not try a bootloader
   install on a device you cannot afford to lose.
-- **How the vendor firmware starts the hardware**: the application configures the FPGA at power-on
-  from the SPI flash; the order, the register values and the clock setup are not known.
+- **How the vendor firmware starts the hardware**: the application switches the FPGA's supply on,
+  and the FPGA then loads its design from the SPI flash by itself in about 1.85 s (measured
+  2026-12-13, [bench/nucleo.md](../bench/nucleo.md)). In our bootloader the FPGA has no supply.
+  What the application does after that, the register values and the clock setup, is not known.
 - **Firmware updates**: the vendor app writes the package described in
   [FIRMWARE.md](FIRMWARE.md). FNIRSI's bootloader takes the command sequence the open project
   documents (our own test, 2026-12-09); what it checks is not known. An analyser with Logica's

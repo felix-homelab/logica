@@ -1,6 +1,7 @@
 # Gateware
 
-**Nothing here is for installing. There is one small design that has never been built.**
+**Nothing here is for installing. There is one small design, which builds and runs when it is
+loaded from the bench.**
 
 This folder is the planned home of Logica's own FPGA design for the FNIRSI DLA-16/32 Plus:
 sampling, the capture memory, the trigger, the PWM outputs and the link to the MCU. The bootloader
@@ -36,10 +37,13 @@ the host software and are released with it (ADR 0012).
   and its other pins are very likely the DLA-16 Plus's, which megabyte1024's open project
   made known; both lists are in [pinout.md](../devices/fnirsi-dla/docs/pinout.md). Not known: which
   supply voltage the board gives the memory (1.35 V or 1.5 V), what three more driven pins
-  (A7, P8, U4) are for, and how the MCU loads the FPGA at power-up.
+  (A7, P8, U4) are for, and where the FPGA's mode pins are. The MCU does not load the FPGA: it
+  switches the FPGA's supply on, and the FPGA fetches its image from the flash by itself
+  (measured 2026-12-13, [pinout.md](../devices/fnirsi-dla/docs/pinout.md)).
 - The open project builds its DLA-16 design with **Pango Design Suite 2022.2-SP3**. That is a
   candidate toolchain, not a decision. The maintainer has that version since 2026-12-10 and
-  reports that it offers the PGL22G in MBG324; nothing has been built with it yet. Its RTL (MIT) was read on 2026-12-07 at the maintainer's
+  reports that it offers the PGL22G in MBG324; the suite has built [`blink/`](blink/README.md)
+  since 2026-12-11 and nothing else. Its RTL (MIT) was read on 2026-12-07 at the maintainer's
   request, as a source of facts about how the board is driven, not to copy: our gateware remains our
   own code written new. The vendor FPGA bitstream is a Pango Logos image and cannot be turned back
   into a design; what is known of the vendor's FPGA, seen from outside, and the open project's design

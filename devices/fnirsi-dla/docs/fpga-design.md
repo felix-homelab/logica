@@ -305,7 +305,14 @@ vendor start path.
    handlers write are now read from the disassembly (above), but the exact value and meaning of several
    (`0x5B`, `0x96`, `0x99`, `0x41`) are not yet pinned down. See the open questions in
    [mcu-firmware.md](mcu-firmware.md).
-2. The DDR3 part number, the FPGA pinout and the DLA-32 board's differences ([hardware.md](hardware.md)).
+2. On the board: which supply voltage the memory gets (1.35 V or 1.5 V), what the driven pins A7, P8
+   and U4 are for, and where the FPGA's mode and configuration pins are. The FPGA loads itself
+   from the flash U38 once the MCU switches its supply on (measured 2026-12-13,
+   [pinout.md](pinout.md#the-pins-the-fpga-loads-itself-through-dla-32-plus)); how an image is
+   loaded without the flash and without the JTAG header is open. The memory's part number, the pinout
+   and the DLA-32 Plus's 32 inputs are known since 2026-12-11 ([hardware.md](hardware.md),
+   [pinout.md](pinout.md)); the DLA-32 Plus's other pins are taken to be the DLA-16 Plus's and have
+   not been tested one by one.
 3. Everything inside the vendor bitstream: it cannot be turned back into a design.
 
 ## Sources

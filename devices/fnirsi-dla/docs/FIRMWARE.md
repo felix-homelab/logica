@@ -113,7 +113,9 @@ is `ab83763664fc6a0bd6b94e2e2f9248373ca9d663166feea9ae668f4c3b2a505c` and the 32
   different FPGA build for the channel count and pinout, not a different MCU application.
 - **Where it lives:** the board carries a Puya PY25Q128HA, a 128 Mbit SPI flash (U38; the
   marking is on a public photo of a DLA-16 Plus board, [hardware.md](hardware.md#the-board)) that
-  holds the FPGA image, and the MCU configures the FPGA at power-on. On a DLA-32 Plus our
+  holds the FPGA image. The FPGA fetches it from there by itself once the MCU's firmware has
+  switched the FPGA's supply on; the MCU does not send it (measured over JTAG on a DLA-32 Plus,
+  2026-12-13, [bench/nucleo.md](../bench/nucleo.md)). On a DLA-32 Plus our
   bootloader's CRC-32 over U38, from address 0 and over the image's length, equals that of the
   package's 32-channel image (2026-12-09,
   [firmware/bootloader/README.md](../../../firmware/bootloader/README.md#on-a-device)). So the image
