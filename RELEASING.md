@@ -13,6 +13,7 @@ The first release is v0.1.0.
 - [Changelog](#changelog)
 - [Release process](#release-process)
 - [Patch releases](#patch-releases)
+- [Bootloader releases](#bootloader-releases)
 - [Maintenance branches](#maintenance-branches)
 - [Supported versions](#supported-versions)
 - [Security releases](#security-releases)
@@ -23,7 +24,8 @@ The first release is v0.1.0.
 
 Logica has **one version** for the whole product: the desktop app and its installers, the
 `logica` command-line tool, every crate of the Cargo workspace and every package of the npm
-workspace. Nothing is published to crates.io or npm. The version follows
+workspace. The one exception is the DLA's bootloader, which has a version of its own
+([Bootloader releases](#bootloader-releases)). Nothing is published to crates.io or npm. The version follows
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html): `MAJOR.MINOR.PATCH`.
 
 The version is written in the files, not taken from the tag:
@@ -60,8 +62,10 @@ interfaces; a change to them is noted in the changelog but is not a MAJOR change
   installed stable versions only stable releases; an installed pre-release is offered later
   pre-releases and the stable release (electron-updater's documented default for
   `allowPrerelease`). So only people who installed a release candidate on purpose run one.
-- Once firmware and gateware exist, they are released with the same version and tag as the
-  host software, and each release says which firmware versions the host software works with.
+- Once the MCU firmware and the gateware exist, they are released with the same version and tag
+  as the host software, and each release says which firmware versions the host software works
+  with. The bootloader is not: it is released apart
+  ([Bootloader releases](#bootloader-releases), ADR 0017).
 - The **command API** (`API_VERSION` in `crates/engine/src/contract.rs`, "major.minor") and the
   **`.lacap` format** (`version [major, minor]`) have their own version numbers. A new major of
   either changes only with a MAJOR release.
@@ -75,6 +79,9 @@ interfaces; a change to them is noted in the changelog but is not a MAJOR change
   section. The signing key is registered with GitHub, so the tag shows as verified.
 - **Tags are immutable.** A tag is never moved or deleted, not even for a broken release; a broken
   release gets a new patch version ([Withdrawing a release](#withdrawing-a-release)).
+- **Bootloader tags** are `dla-bootloader-v` plus the bootloader's version
+  (`dla-bootloader-v0.1.0`), signed and immutable in the same way
+  ([Bootloader releases](#bootloader-releases)).
 - The release workflow builds only from tags that match the release pattern:
 
   ```
@@ -222,6 +229,42 @@ branch described in [Patch releases](#patch-releases).
 - Otherwise the patch is released from the [maintenance branch](#maintenance-branches) of that
   minor, so that unreleased features on `main` do not ship in a patch.
 
+## Bootloader releases
+
+The bootloader for the DLA's CH569 (`firmware/bootloader/`) has its own version, changelog and
+tag (ADR 0017): it changes rarely, replacing it on an analyser is not safe against a power cut,
+and its version should name what an analyser holds, not which release of the app was current.
+
+- **Version:** SemVer, in `firmware/bootloader/Cargo.toml`; `scripts/set-version.mjs` leaves it
+  alone. The pull request that changes the image changes the version and adds an entry to
+  `firmware/bootloader/CHANGELOG.md`, which is kept like the main changelog. There are no
+  pre-releases.
+- **Before a release** the image built from the commit has run on a device: the maintainer
+  installs or replaces it there and notes in the bootloader's README what was seen.
+- **Release PR**, titled `chore(release): dla-bootloader X.Y.Z`, with the `no-changelog` label:
+  it renames `## [Unreleased]` in the bootloader's changelog to `## [X.Y.Z] - YYYY-MM-DD` with a
+  new empty `## [Unreleased]` above it, updates the links at the bottom and the status in
+  `firmware/README.md` and the bootloader's README. The first release was prepared together
+  with these rules.
+- **Tag** the merge commit, signed, with the changelog section as the message:
+  `git tag -s dla-bootloader-vX.Y.Z --cleanup=verbatim -F <file>`, then
+  `git push origin dla-bootloader-vX.Y.Z`.
+- **Build.** The tag runs the workflow `release-bootloader`
+  (`.github/workflows/release-bootloader.yml`): the tag must be annotated and point at a commit
+  of `main`, the manifest must hold the tag's version, and the bootloader's changelog must have
+  the dated section. It builds the image with the pinned toolchain and makes a **draft** GitHub
+  release `DLA bootloader X.Y.Z` with `logica-dla-bootloader-X.Y.Z.bin` and `SHA256SUMS`. The
+  notes are the warning in `firmware/bootloader/RELEASE-NOTICE.md`, the changelog section, and
+  the image's size, CRC-32 and SHA-256.
+- **Publish** the draft so that it does not become the repository's latest release, which the
+  app's update and the README's download link follow:
+  `gh release edit dla-bootloader-vX.Y.Z --draft=false --latest=false`. On the website, leave
+  "Set as the latest release" unticked. Then check that
+  [the latest release](https://github.com/felix-homelab/logica/releases/latest) is still Logica's.
+- A broken bootloader release is withdrawn like any other
+  ([Withdrawing a release](#withdrawing-a-release)): marked, followed by a fixed version, never
+  deleted.
+
 ## Maintenance branches
 
 - `release/<major>.<minor>` is created from the latest tag of that minor when its first patch
@@ -267,7 +310,7 @@ When a release turns out to be broken:
 
 Logica has one maintainer, who holds every role:
 
-- **Release manager:** merges the release PRs, creates and signs every `v*` tag, publishes the
+- **Release manager:** merges the release PRs, creates and signs every `v*` and `dla-bootloader-v*` tag, publishes the
   drafts, runs the checklist and owns the release issue.
 - **Tester:** runs the manual tests and the benchmarks on the release candidate, on Windows and
   Linux, and records the results in the release issue.

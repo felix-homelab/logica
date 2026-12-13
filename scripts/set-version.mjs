@@ -8,9 +8,15 @@
 //   node scripts/set-version.mjs --print             print the version of Cargo.toml
 //
 // --root <dir> works on another checkout (the tests use it). The version has no leading "v".
+//
+// The DLA's bootloader has a version of its own, in firmware/bootloader/Cargo.toml (ADR 0017), and
+// is left alone here.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+// Workspace crates that keep their own version (ADR 0017).
+const OWN_VERSION = new Set(['logica-dla-bootloader']);
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(alpha|beta|rc)\.[1-9]\d*)?$/;
 
@@ -79,7 +85,7 @@ const newLock = lockBlocks
   .map((block) => {
     if (!block.startsWith('[[package]]') || /^source = /m.test(block)) return block;
     const m = block.match(/^name = "([^"]+)"\nversion = "([^"]*)"$/m);
-    if (!m) return block;
+    if (!m || OWN_VERSION.has(m[1])) return block;
     crates += 1;
     note('Cargo.lock', `the version of ${m[1]}`, m[2]);
     return block.replace(/^(version = ")[^"]*(")$/m, `$1${version}$2`);

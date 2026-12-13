@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Applies the GitHub settings of CONTRIBUTING.md, "Repository settings", to
 // github.com/felix-homelab/logica: merge settings, security settings, the rulesets for main,
-// release/* and v* tags, labels and milestones. It can be run again; it updates what exists.
+// release/* and the release tags (v* and dla-bootloader-v*), labels and milestones. It can be run again; it updates what exists.
 //
 // Without --apply it only reads the repository and prints what it would change. The maintainer
 // runs it with a gh login that has admin rights on the repository.
@@ -47,6 +47,7 @@ const requiredChecks = [
   'Repository checks - scripts, version',
   'Rust (Linux) - format, clippy, tests',
   'core and protocols build for WebAssembly',
+  'Bootloader image for the chip',
   'Rust tests (windows-latest)',
   'Rust tests (macos-latest)',
   'npm workspace - build, lint, test',
@@ -122,12 +123,12 @@ const rulesets = [
     rules: branchRules,
   },
   {
-    // only repository admins (the maintainer) create v* tags; nobody moves or deletes them
+    // only repository admins (the maintainer) create release tags; nobody moves or deletes them
     name: 'release-tags',
     target: 'tag',
     enforcement: 'active',
     bypass_actors: [{ actor_id: REPOSITORY_ADMIN_ROLE, actor_type: 'RepositoryRole', bypass_mode: 'always' }],
-    conditions: { ref_name: { include: ['refs/tags/v*'], exclude: [] } },
+    conditions: { ref_name: { include: ['refs/tags/v*', 'refs/tags/dla-bootloader-v*'], exclude: [] } },
     rules: [{ type: 'creation' }, { type: 'update' }, { type: 'deletion' }],
   },
 ];

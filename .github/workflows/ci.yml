@@ -48,6 +48,25 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build -p logica-core -p logica-protocols --target wasm32-unknown-unknown
 
+  # The image is what a bootloader release ships (RELEASING.md, "Bootloader releases"): it has to
+  # build and fit the 4 KiB the board's flash layout leaves for it.
+  bootloader:
+    name: Bootloader image for the chip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build -p logica-dla-bootloader --profile firmware --target riscv32imac-unknown-none-elf
+      - name: Size and checksum of the image
+        run: |
+          node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-bootloader \
+            --limit 4096 --bin "$RUNNER_TEMP/bootloader.bin"
+          sha256sum "$RUNNER_TEMP/bootloader.bin"
+
   rust-other:
     name: Rust tests (${{ matrix.os }})
     strategy:
