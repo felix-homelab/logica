@@ -4,7 +4,8 @@
 //! asked. It cannot capture.
 //!
 //! This library is everything that does not touch a register: what the firmware says about
-//! itself ([`identity`]), the FPGA's supply ([`fpga`]) and the commands ([`commands`]). The chip is behind [`Hardware`], so
+//! itself ([`identity`]), the FPGA's supply ([`fpga`]), the lines to the FPGA ([`lines`]) and the commands
+//! ([`commands`]). The chip is behind [`Hardware`], so
 //! all of it is tested on the computer. The program next to it (`main.rs` and its modules) is
 //! the start-up code, the registers and the USB 2 device, and is only built for the chip.
 #![cfg_attr(not(test), no_std)]
@@ -13,6 +14,7 @@
 pub mod commands;
 pub mod fpga;
 pub mod identity;
+pub mod lines;
 
 /// What the commands need from the chip.
 pub trait Hardware {
@@ -26,4 +28,8 @@ pub trait Hardware {
     fn set_fpga_supply(&mut self, on: bool);
     /// Waits at least this long. The watchdog is fed meanwhile.
     fn wait_ms(&mut self, milliseconds: u32);
+    /// The levels at the pins of ports A and B, then which of them the MCU drives.
+    fn read_ports(&mut self) -> [u32; 4];
+    /// Sets one line to the FPGA. The caller has checked that it may ([`lines::Setting::check`]).
+    fn set_line(&mut self, setting: lines::Setting);
 }

@@ -37,6 +37,11 @@ itself once it has supply is our own measurement
 ([bench/nucleo.md](../../devices/fnirsi-dla/bench/nucleo.md#who-loads-the-fpga-2026-12-13)).
 The code is written new.
 
+For the lines (2026-12-13): the same files. Taken as facts: which pins of ports A and B the
+open project treats as lines to the FPGA, which of them it drives, and the addresses of the
+ports' level, output and pull registers. Which lines may be pulled or driven, and the
+refusals, are our own design.
+
 The commands from `0xD0` on, the mark `LGFW`, and remembering the boot selection instead of
 storing it in the flash are our own design.
 

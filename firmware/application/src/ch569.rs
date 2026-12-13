@@ -15,6 +15,7 @@ use core::ptr::{read_volatile, write_volatile};
 use logica_dla_bootloader::layout::FACTORY;
 use logica_dla_firmware::Hardware;
 use logica_dla_firmware::identity::FACTORY_MODEL_OFFSET;
+use logica_dla_firmware::lines::{Mode, Port, Setting};
 
 /// A register of the chip, by address.
 #[derive(Clone, Copy)]
@@ -49,12 +50,16 @@ const SPI_ROM_DATA32: Reg<u32> = Reg::at(0x4000_1014);
 const SPI_ROM_DATA: Reg<u8> = Reg::at(0x4000_1018);
 const SPI_ROM_CR: Reg<u8> = Reg::at(0x4000_101A);
 const PA_DIR: Reg<u32> = Reg::at(0x4000_1040);
+const PA_PIN: Reg<u32> = Reg::at(0x4000_1044);
+const PA_OUT: Reg<u32> = Reg::at(0x4000_1048);
 const PA_CLR: Reg<u32> = Reg::at(0x4000_104C);
 const PA_PU: Reg<u32> = Reg::at(0x4000_1050);
 const PA_PD: Reg<u32> = Reg::at(0x4000_1054);
 const PB_DIR: Reg<u32> = Reg::at(0x4000_1060);
+const PB_PIN: Reg<u32> = Reg::at(0x4000_1064);
 const PB_OUT: Reg<u32> = Reg::at(0x4000_1068);
 const PB_CLR: Reg<u32> = Reg::at(0x4000_106C);
+const PB_PU: Reg<u32> = Reg::at(0x4000_1070);
 const PB_PD: Reg<u32> = Reg::at(0x4000_1074);
 const PB_DRV: Reg<u32> = Reg::at(0x4000_1078);
 const PB_SMT: Reg<u32> = Reg::at(0x4000_107C);
@@ -226,5 +231,29 @@ impl Hardware for Chip {
 
     fn wait_ms(&mut self, milliseconds: u32) {
         wait_ms(milliseconds);
+    }
+
+    fn read_ports(&mut self) -> [u32; 4] {
+        [PA_PIN.read(), PB_PIN.read(), PA_DIR.read(), PB_DIR.read()]
+    }
+
+    fn set_line(&mut self, setting: Setting) {
+        let (direction, out, clear, up, down) = match setting.port {
+            Port::A => (PA_DIR, PA_OUT, PA_CLR, PA_PU, PA_PD),
+            Port::B => (PB_DIR, PB_OUT, PB_CLR, PB_PU, PB_PD),
+        };
+        let bit = setting.bit();
+        let (pull_up, pull_down) = (setting.mode == Mode::PullUp, setting.mode == Mode::PullDown);
+        match setting.mode {
+            Mode::DriveLow => clear.write(bit),
+            Mode::DriveHigh => out.write(out.read() | bit),
+            // an input first, then its resistor
+            Mode::Float | Mode::PullDown | Mode::PullUp => direction.write(direction.read() & !bit),
+        }
+        up.write(if pull_up { up.read() | bit } else { up.read() & !bit });
+        down.write(if pull_down { down.read() | bit } else { down.read() & !bit });
+        if matches!(setting.mode, Mode::DriveLow | Mode::DriveHigh) {
+            direction.write(direction.read() | bit);
+        }
     }
 }
