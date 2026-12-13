@@ -230,3 +230,24 @@ Two notes:
 
 What would turn "very likely" into "known" is a design of our own that uses these pins on a
 DLA-32 Plus: the light and the oscillator first.
+
+### The pins the FPGA loads itself through (DLA-32 Plus)
+
+Measured on 2026-12-13 by reading the pins over JTAG while the FPGA had its supply but no
+design yet, 73 readouts in the 1.85 s after FNIRSI's firmware started
+([bench/nucleo.md](../bench/nucleo.md)). The FPGA has no supply while our bootloader waits; the
+firmware switches it on, and the FPGA then reads its image from the flash U38 by itself, one
+data line wide.
+
+| Pin | Seen while it loads | What we take it to be |
+|---|---|---|
+| C9 | driven by the FPGA, high in about half the readouts | the clock to the flash |
+| B8 | driven by the FPGA, low | the flash's chip select |
+| A4 | an input, high in 10 of 73 readouts | the data from the flash |
+| A7 | driven high, as it is all the time | not known |
+| A15 | goes high 0.13 s after the start | not known; data line 7 to the MCU in the list above |
+
+The names are inferences from what the pins did, not from a pin list of the part: which
+function Pango gives each ball is in no document we have. The FPGA's mode pins, and the data
+line from the FPGA to the flash, were not found this way. The same flash is on the MCU's SPI
+pins PA12 to PA14 (the open project), so the two share those wires.

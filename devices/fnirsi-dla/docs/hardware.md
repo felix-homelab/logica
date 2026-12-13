@@ -190,8 +190,10 @@ Everything a firmware or FPGA design needs first:
   project reports that the FNIRSI bootloader cannot be read out at all; the SPI flash and a
   possible debug read are the dump routes. See [DUMPING.md](DUMPING.md). Do not try a bootloader
   install on a device you cannot afford to lose.
-- **How the vendor firmware starts the hardware**: the application configures the FPGA at power-on
-  from the SPI flash; the order, the register values and the clock setup are not known.
+- **How the vendor firmware starts the hardware**: the application switches the FPGA's supply on,
+  and the FPGA then loads its design from the SPI flash by itself in about 1.85 s (measured
+  2026-12-13, [bench/nucleo.md](../bench/nucleo.md)). In our bootloader the FPGA has no supply.
+  What the application does after that, the register values and the clock setup, is not known.
 - **Firmware updates**: the vendor app writes the package described in
   [FIRMWARE.md](FIRMWARE.md). FNIRSI's bootloader takes the command sequence the open project
   documents (our own test, 2026-12-09); what it checks is not known. An analyser with Logica's
