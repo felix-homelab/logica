@@ -20,7 +20,7 @@ mod image {
     use logica_dla_firmware::commands::{Commands, LINK_USB2};
     use logica_dla_firmware::identity::model;
 
-    use crate::ch569::{Chip, clock_120mhz, factory_model_bytes, feed_watchdog};
+    use crate::ch569::{Chip, clock_120mhz, factory_model_bytes, feed_watchdog, start_timer};
     use crate::usb2::Usb2;
 
     /// Entered from the start-up code with the stack set and interrupts off.
@@ -28,8 +28,10 @@ mod image {
     extern "C" fn main() -> ! {
         clock_120mhz();
         feed_watchdog();
+        start_timer();
         let mut chip = Chip;
         let mut commands = Commands::new(model(factory_model_bytes()), LINK_USB2);
+        commands.start(&mut chip);
         let mut usb = Usb2::start();
         loop {
             feed_watchdog();

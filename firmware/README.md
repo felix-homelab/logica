@@ -35,7 +35,8 @@ by the firmware and the host driver alike.
   bootloader 0.1.0" ([its changelog](bootloader/CHANGELOG.md)). It stays experimental.
 - [`application/`](application/README.md) is the skeleton of the MCU firmware (2026-12-13):
   it starts under our bootloader, answers on USB 2, says its version and the analyser's
-  model, and goes back to the bootloader when asked. It builds and its logic is tested on
+  model, switches the FPGA's supply (so the FPGA loads its image, and loads it anew when
+  asked), and goes back to the bootloader when asked. It builds and its logic is tested on
   the computer; **it has not run on a device**. USB 3 and the link to the FPGA are not in it,
   so it cannot capture.
 - **USB 3 is written by us, in Rust** (the maintainer's decision, 2026-12-13). The open

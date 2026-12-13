@@ -1,10 +1,14 @@
-//! The CH569 registers the firmware uses, and the clock, the reset, the watchdog and reading
-//! the code flash built on them.
+//! The CH569 registers the firmware uses, and the clock, the reset, the watchdog, reading the
+//! code flash, a timer and the FPGA's supply built on them.
 //!
 //! This is the bootloader's register code (`firmware/bootloader/src/ch569.rs`, which runs on a
 //! device) without what writes the flash; where the addresses, bits and the order of the steps
 //! come from is in its `PROVENANCE.md` and ours. Two copies are a debt: a crate for the chip
 //! that both use is the way out, once the bootloader's image can change with it.
+//!
+//! The timer and the FPGA's supply are not in the bootloader. Which pins they are, the order
+//! of the steps and the timer's rate are what the open firmware project's MIT source does on
+//! this board (`PROVENANCE.md`); the code is written new and has not run on a device.
 
 use core::ptr::{read_volatile, write_volatile};
 
@@ -44,6 +48,20 @@ const CLK_CFG_CTRL: Reg<u8> = Reg::at(0x4000_100A);
 const SPI_ROM_DATA32: Reg<u32> = Reg::at(0x4000_1014);
 const SPI_ROM_DATA: Reg<u8> = Reg::at(0x4000_1018);
 const SPI_ROM_CR: Reg<u8> = Reg::at(0x4000_101A);
+const PA_DIR: Reg<u32> = Reg::at(0x4000_1040);
+const PA_CLR: Reg<u32> = Reg::at(0x4000_104C);
+const PA_PU: Reg<u32> = Reg::at(0x4000_1050);
+const PA_PD: Reg<u32> = Reg::at(0x4000_1054);
+const PB_DIR: Reg<u32> = Reg::at(0x4000_1060);
+const PB_OUT: Reg<u32> = Reg::at(0x4000_1068);
+const PB_CLR: Reg<u32> = Reg::at(0x4000_106C);
+const PB_PD: Reg<u32> = Reg::at(0x4000_1074);
+const PB_DRV: Reg<u32> = Reg::at(0x4000_1078);
+const PB_SMT: Reg<u32> = Reg::at(0x4000_107C);
+const STK_CTLR: Reg<u32> = Reg::at(0xE000_F000);
+const STK_CNTL: Reg<u32> = Reg::at(0xE000_F004);
+const STK_CMPLR: Reg<u32> = Reg::at(0xE000_F00C);
+const STK_CMPHR: Reg<u32> = Reg::at(0xE000_F010);
 
 /// Opens the protected registers for the next few clock cycles.
 #[inline(always)]
@@ -66,6 +84,68 @@ pub fn clock_120mhz() {
 #[inline(always)]
 pub fn feed_watchdog() {
     WDOG_COUNT.write(0);
+}
+
+/// The system timer counts down at an eighth of the 120 MHz clock.
+const TICKS_PER_MS: u32 = 120_000 / 8;
+
+/// Starts the system timer. Nothing waits for it to reach a value: it only counts.
+pub fn start_timer() {
+    STK_CTLR.write(0);
+    STK_CMPLR.write(u32::MAX);
+    STK_CMPHR.write(u32::MAX);
+    STK_CTLR.write(0x101); // counting, and the count cleared
+}
+
+/// More turns of the waiting loop than a millisecond can hold, whatever the loop compiles to.
+const MOST_POLLS_PER_MS: u32 = 120_000;
+
+/// Waits about this long and feeds the watchdog meanwhile. Needs [`start_timer`]. The timer
+/// has not run on a device under this code: should it not count, each millisecond ends after
+/// a fixed number of turns instead, so that the firmware waits too long and does not hang.
+fn wait_ms(milliseconds: u32) {
+    for _ in 0..milliseconds {
+        let start = STK_CNTL.read();
+        let mut polls = 0;
+        while start.wrapping_sub(STK_CNTL.read()) < TICKS_PER_MS && polls < MOST_POLLS_PER_MS {
+            polls += 1;
+        }
+        feed_watchdog();
+    }
+}
+
+/// PB24 switches the FPGA's supply; PB22 and PB23 are two more lines to the FPGA.
+const PB_SUPPLY: u32 = 1 << 24;
+const PB_TO_FPGA: u32 = (1 << 22) | (1 << 23) | PB_SUPPLY;
+/// The lines of port A that the MCU drives towards the FPGA.
+const PA_TO_FPGA: u32 = (1 << 9) | (1 << 10) | (1 << 11) | (1 << 21);
+/// Lines of port A that the FPGA drives. Pulled down, so that they read low while the FPGA
+/// has no supply or no design.
+const PA_FROM_FPGA: u32 = (1 << 6) | (1 << 18) | (1 << 19) | (1 << 23);
+/// The supply is given this long before anything is driven into the FPGA.
+const SUPPLY_SETTLE_MS: u32 = 5;
+
+fn fpga_supply_on() {
+    PA_DIR.write(PA_DIR.read() & !PA_FROM_FPGA);
+    PA_PU.write(PA_PU.read() & !PA_FROM_FPGA);
+    PA_PD.write(PA_PD.read() | PA_FROM_FPGA);
+    // The three lines are plain strong outputs, PB22 and PB23 low.
+    PB_SMT.write(PB_SMT.read() & !PB_TO_FPGA);
+    PB_DRV.write(PB_DRV.read() | PB_TO_FPGA);
+    PB_PD.write(PB_PD.read() & !PB_TO_FPGA);
+    PB_CLR.write(PB_TO_FPGA & !PB_SUPPLY);
+    PB_DIR.write(PB_DIR.read() | PB_TO_FPGA);
+    PB_OUT.write(PB_OUT.read() | PB_SUPPLY);
+    wait_ms(SUPPLY_SETTLE_MS);
+    // Only now the lines towards the FPGA are driven, low: nothing is sent on them yet.
+    PA_CLR.write(PA_TO_FPGA);
+    PA_DIR.write(PA_DIR.read() | PA_TO_FPGA);
+}
+
+fn fpga_supply_off() {
+    // First let go of what the MCU drives into the FPGA, then take the supply away.
+    PA_DIR.write(PA_DIR.read() & !PA_TO_FPGA);
+    PB_CLR.write(PB_TO_FPGA);
 }
 
 const ROM_CODE_OFFSET: u8 = 0x10;
@@ -138,5 +218,13 @@ impl Hardware for Chip {
         loop {
             core::hint::spin_loop();
         }
+    }
+
+    fn set_fpga_supply(&mut self, on: bool) {
+        if on { fpga_supply_on() } else { fpga_supply_off() }
+    }
+
+    fn wait_ms(&mut self, milliseconds: u32) {
+        wait_ms(milliseconds);
     }
 }

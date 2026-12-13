@@ -28,6 +28,15 @@ was read for it.
   gets USB 3 from the HydraUSB3 library `wch-ch56x-lib`, which this firmware does not use. The
   start-up code and the linker script are written new; no code was copied or translated.
 
+For the FPGA's supply (2026-12-13, the same clone and permission): `fpga_link.c`, `delay.c`,
+`ticks.h` and `ch569_regs.h`. Taken as facts: that PB24 switches the FPGA's supply and is
+given 5 ms before anything is driven into the FPGA; which pins of ports A and B go to and
+come from the FPGA; the addresses of the port and system timer registers; that the timer
+counts down at an eighth of the system clock and how it is started. That the FPGA loads
+itself once it has supply is our own measurement
+([bench/nucleo.md](../../devices/fnirsi-dla/bench/nucleo.md#who-loads-the-fpga-2026-12-13)).
+The code is written new.
+
 The commands from `0xD0` on, the mark `LGFW`, and remembering the boot selection instead of
 storing it in the flash are our own design.
 

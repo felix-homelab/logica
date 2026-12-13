@@ -5,7 +5,8 @@ installing.** This is the start of Logica's own firmware for the CH569 of the FN
 Plus: the application that [our bootloader](../bootloader/README.md) starts. Where it is going,
 and in which order, is in [the firmware note](../README.md).
 
-An analyser that runs it is of no use yet: it answers a few commands and does nothing else.
+An analyser that runs it is of no use yet: it answers a few commands, gives the FPGA its
+supply and does nothing else.
 FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's file, with
 "Update firmware…" in the app (ADR 0016).
 
@@ -27,6 +28,12 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   host uses for FNIRSI's firmware, boot selection `0x89 01` and restart `0x90`. It leaves the
   bootloader's stay mark in the byte that survives a reset; the bootloader then waits and says
   that the firmware asked.
+- **Switches the FPGA's supply.** It is on from the start, as with FNIRSI's firmware, so the
+  FPGA loads the image in its flash and its JTAG port answers: a design can be loaded from
+  the bench while this firmware runs, which it cannot while the bootloader waits. `0xD2`
+  switches the supply off, on, or off and on again; the last makes the FPGA load its image
+  anew, for example after the bootloader has written another one, with no unplugging.
+  Describe says whether the supply is on.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
   record asks for it. A firmware that hangs then ends in the bootloader.
 - **Does not answer what it cannot do.** FNIRSI's request for the model name (`0x10`) gets no
@@ -41,19 +48,21 @@ The commands and their bytes are in the head of `src/commands.rs`.
 
 ## What it does not do
 
-Capture, the outputs, the threshold, the light, USB 3, anything with the FPGA: it does not
-switch the FPGA on or load it. What state FNIRSI's start-up leaves the FPGA in, and what the
-board does when the MCU never loads it, is not known.
+Capture, the outputs, the threshold, the light, USB 3, and talking to the FPGA: it gives the
+FPGA its supply and says nothing to it. The lines it drives towards the FPGA rest low. With
+FNIRSI's image in the flash, FNIRSI's design then runs beside a firmware that never speaks
+to it; what it does then (its light, its outputs) has not been looked at.
 
 ## How it is built
 
 ```
-src/lib.rs       the Hardware trait: the reset-surviving byte and the restart
+src/lib.rs       the Hardware trait: the reset-surviving byte, the restart, the FPGA's supply, waiting
 src/identity.rs  the version and the model
+src/fpga.rs      the FPGA's supply: on, off, off and on again
 src/commands.rs  the commands
 src/main.rs      the image: start-up, the command loop, the panic handler   (chip only)
 src/start.rs     the first bytes of the image and the code before main      (chip only)
-src/ch569.rs     registers, clock, restart, watchdog, reading the code flash (chip only)
+src/ch569.rs     registers, clock, restart, watchdog, reading the code flash, timer, supply pins (chip only)
 src/usb2.rs      the USB 2 device registers                                  (chip only)
 firmware.ld      the linker script
 ```
@@ -68,7 +77,7 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-The image is 1,572 bytes (2026-12-13). The limit is what runs fast: with the memory split this
+The image is 2,048 bytes (2026-12-13). The limit is what runs fast: with the memory split this
 board needs, code above 64 KiB runs several times slower
 ([bootloader/README.md](../bootloader/README.md#on-a-device)), and the link fails above it.
 The version is Logica's (ADR 0012), unlike the bootloader's, which has its own.
@@ -112,3 +121,7 @@ chip's factory bootloader, with the case open
 - That the factory block reads through the flash registers from the application the way the
   bootloader reads the code flash.
 - How long the watchdog gives the firmware. The loop feeds it at every turn.
+- The FPGA's supply: that PB24 switches it, the 5 ms before the lines to the FPGA are driven
+  and the pins are the open project's; that 200 ms without supply make the FPGA forget its
+  design is our guess. The system timer that measures both has not run under this code; if
+  it does not count, the waits get longer, not endless.
