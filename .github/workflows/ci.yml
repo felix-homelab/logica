@@ -67,6 +67,25 @@ jobs:
             --limit 4096 --bin "$RUNNER_TEMP/bootloader.bin"
           sha256sum "$RUNNER_TEMP/bootloader.bin"
 
+  # The firmware for the same chip (firmware/application/README.md): it has to build, and to stay
+  # in the 60 KiB after the bootloader that run fast.
+  firmware:
+    name: Firmware image for the chip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unknown-none-elf
+      - name: Size and checksum of the image
+        run: |
+          node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware \
+            --limit 61440 --bin "$RUNNER_TEMP/firmware.bin"
+          sha256sum "$RUNNER_TEMP/firmware.bin"
+
   rust-other:
     name: Rust tests (${{ matrix.os }})
     strategy:

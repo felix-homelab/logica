@@ -1,7 +1,8 @@
 # Firmware
 
 **Nothing here is for installing without knowing the risk. There is an experimental bootloader,
-released as an image of its own, and no firmware yet.**
+released as an image of its own, and the skeleton of a firmware that cannot capture and has
+not run on a device.**
 
 This folder is the planned home of Logica's own bootloader and MCU firmware for the FNIRSI
 DLA-16/32 Plus; the FPGA design goes in [`gateware/`](../gateware/README.md). Both live in the same
@@ -32,14 +33,19 @@ by the firmware and the host driver alike.
 - The bootloader is released apart from Logica, with a version of its own (ADR 0017): the
   first is **0.1.0**, the image that runs on that DLA-32 Plus, in the GitHub release "DLA
   bootloader 0.1.0" ([its changelog](bootloader/CHANGELOG.md)). It stays experimental.
-- There is no MCU firmware.
+- [`application/`](application/README.md) is the skeleton of the MCU firmware (2026-12-13):
+  it starts under our bootloader, answers on USB 2, says its version and the analyser's
+  model, and goes back to the bootloader when asked. It builds and its logic is tested on
+  the computer; **it has not run on a device**. USB 3 and the link to the FPGA are not in it,
+  so it cannot capture. The open project gets USB 3 from the HydraUSB3 library; how ours
+  gets it is not decided.
 - What a bootloader of ours could do, what the chip and the board allow and what has to be
   measured first is in [bootloader-research.md](bootloader-research.md) (2026-12-09).
 - The MCU is a WCH CH569 (the vendor application is 32-bit RISC-V code; public reports name the
   part), and the vendor package, its bootloader boundary and the update risks are in
   [devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md). Through our
   bootloader FNIRSI's firmware has been put on the board and started again; a firmware of ours
-  has not been tried.
+  has not been tried on it.
 - Logica does not install the bootloader. It updates only an analyser that already waits in it,
   when the person asks for it in the app (ADR 0016).
 
