@@ -1,7 +1,8 @@
 # Firmware
 
 **Nothing here is for installing without knowing the risk. There is an experimental bootloader,
-released as an image of its own, and no firmware yet.**
+released as an image of its own, and the skeleton of a firmware that cannot capture and has
+not run on a device.**
 
 This folder is the planned home of Logica's own bootloader and MCU firmware for the FNIRSI
 DLA-16/32 Plus; the FPGA design goes in [`gateware/`](../gateware/README.md). Both live in the same
@@ -32,14 +33,26 @@ by the firmware and the host driver alike.
 - The bootloader is released apart from Logica, with a version of its own (ADR 0017): the
   first is **0.1.0**, the image that runs on that DLA-32 Plus, in the GitHub release "DLA
   bootloader 0.1.0" ([its changelog](bootloader/CHANGELOG.md)). It stays experimental.
-- There is no MCU firmware.
+- [`application/`](application/README.md) is the skeleton of the MCU firmware (2026-12-13):
+  it starts under our bootloader, answers on USB 2, says its version and the analyser's
+  model, switches the FPGA's supply (so the FPGA loads its image, and loads it anew when
+  asked), and goes back to the bootloader when asked. It builds and its logic is tested on
+  the computer; **it has not run on a device**. USB 3 and the link to the FPGA are not in it,
+  so it cannot capture.
+- **USB 3 is written by us, in Rust** (the maintainer's decision, 2026-12-13). The open
+  project gets it from the HydraUSB3 library (`wch-ch56x-lib`); ours does not use that
+  library. What the chip's USB 3 block needs from a device stack is not written down yet.
+- **The firmware is to load an FPGA image over USB without writing the flash** (the
+  maintainer's decision, 2026-12-13), so that trying a design does not need the case open
+  for JTAG. The board has no ready way for it: the FPGA fetches its image from the flash
+  itself (measured 2026-12-13); see "What will be asked of it".
 - What a bootloader of ours could do, what the chip and the board allow and what has to be
   measured first is in [bootloader-research.md](bootloader-research.md) (2026-12-09).
 - The MCU is a WCH CH569 (the vendor application is 32-bit RISC-V code; public reports name the
   part), and the vendor package, its bootloader boundary and the update risks are in
   [devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md). Through our
   bootloader FNIRSI's firmware has been put on the board and started again; a firmware of ours
-  has not been tried.
+  has not been tried on it.
 - Logica does not install the bootloader. It updates only an analyser that already waits in it,
   when the person asks for it in the app (ADR 0016).
 
@@ -62,11 +75,22 @@ ADR 0009.
 - Flashing is an action of the person, started and confirmed by them in the app. It is never
   available to an agent through MCP, like hardware outputs.
 - The host software says which firmware it finds and keeps working with the vendor's firmware.
-- An FPGA design can be tried without writing it to the flash. The MCU is what loads the FPGA
-  at power-up, from the flash U38; our firmware is to take an image over USB as well and load
-  that instead, so that U38 keeps a known good image and switching the analyser off and on
-  brings it back, with the case closed. This is planned, not designed: how the MCU loads the
-  FPGA (the pins, the order, the timing) is not written down yet
-  ([hardware.md](../devices/fnirsi-dla/docs/hardware.md#not-yet-known)). Until our firmware
-  exists, the same is done over the JTAG port from the bench
-  ([bench/nucleo.md](../devices/fnirsi-dla/bench/nucleo.md)).
+- An FPGA design can be tried without writing it to the flash: our firmware is to take an
+  image over USB and get it into the FPGA, so that U38 keeps a known good image and
+  switching the analyser off and on brings it back, with the case closed. This is decided,
+  not designed, and **the board has no ready way for it**. Measured on 2026-12-13
+  ([bench/nucleo.md](../devices/fnirsi-dla/bench/nucleo.md#who-loads-the-fpga-2026-12-13)):
+  the FPGA has no power until the firmware switches it on, and then fetches its image from
+  U38 itself, one bit at a time, in about 1.85 s. The MCU feeds it nothing. (An earlier
+  version of this note said the MCU loads the FPGA.) What follows from that:
+  - **The firmware decides when the FPGA loads**, by switching its supply. A new image in
+    U38 needs no unplugging.
+  - **Ways to give it an image that is not the one in U38**, none of them tried or even
+    looked into: the MCU answers on the flash's bus in the flash's place, if its pins sit on
+    the same lines and the flash can be kept quiet; four spare MCU pins wired to the JTAG
+    header once, inside the case; or a second image higher up in U38 beside the known good
+    one (Pango's "Multi-boot", UG020005, 3.9), which writes the flash but leaves the good
+    image alone.
+
+  Until one of them works it is done over the JTAG port from the bench, with FNIRSI's
+  firmware running, since the FPGA has no power in the bootloader.

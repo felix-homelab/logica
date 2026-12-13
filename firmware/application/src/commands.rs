@@ -1,0 +1,482 @@
+//! The commands the firmware answers.
+//!
+//! A command starts with `0x0A` and a command byte, as for the bootloader and FNIRSI's
+//! application. The reply is 64 bytes: `0x0A`, the command byte, 1 (done), and the result from
+//! byte 3. A command of ours with an argument it does not know is refused: 0 in place of the 1.
+//! Anything else gets no reply at all.
+//!
+//! | Command | Arguments | Result |
+//! |---|---|---|
+//! | `0x81` version | | byte 3: `0x62` when the bootloader was asked for at the next restart, else `0x61`; bytes 4 and 5: the firmware's version, major and minor; byte 6: 1; byte 9: 3, this firmware |
+//! | `0x89` boot selection | byte 2: 1 asks for the bootloader at the next restart, 0 takes that back | |
+//! | `0x90` restart | | no reply |
+//! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply; 11: 1 while the FPGA's supply is on |
+//! | `0xD1` restart into the bootloader | | no reply |
+//! | `0xD2` FPGA supply | byte 2: 0 off, 1 on, 2 off and on again | byte 3: 1 while the supply is on |
+//! | `0xD3` read the ports | | byte 4: the levels at port A's pins; 8: at port B's; 12: which pins of port A the MCU drives; 16: of port B |
+//! | `0xD4` set a line to the FPGA | byte 2: port, 0 A or 1 B; 3: pin; 4: 0 input, 1 pulled down, 2 pulled up, 3 driven low, 4 driven high | refused with byte 3: 1 malformed, 2 not a line to the FPGA or not one to drive, 3 the supply is off |
+//!
+//! `0x81`, `0x89` and `0x90` are the three commands FNIRSI's application and both bootloaders
+//! take, so a host that knows only those can find out what answers and send it into the
+//! bootloader. Unlike FNIRSI's application this firmware does not store the boot selection in
+//! the flash: it remembers it until the restart and then leaves the bootloader's stay mark in
+//! the byte that survives a reset. A power cut in between forgets it.
+//!
+//! `0x10`, the request for the model name that FNIRSI's software sends, is not answered on
+//! purpose: a host that got `DL32` back would take this for a working analyser and start a
+//! capture. The model is in the describe reply.
+//!
+//! The FPGA's supply is switched on when the firmware starts, as FNIRSI's firmware does, so the
+//! FPGA loads the image in its flash and its JTAG port answers. `0xD2` with 2 makes it load
+//! that image anew, for example after the bootloader has written another one ([`crate::fpga`]).
+
+use logica_dla_bootloader::boot::STAY_MARK;
+
+use crate::Hardware;
+use crate::fpga::Fpga;
+use crate::identity::VERSION as FIRMWARE_VERSION;
+use crate::lines::{Refusal, Setting};
+
+/// Every reply is this long.
+pub const REPLY_BYTES: usize = 64;
+/// The version of the commands from `0xD0` on.
+pub const PROTOCOL_VERSION: u8 = 1;
+/// Byte 9 of the version reply. FNIRSI's bootloader answers 0 there, the open project's 1 and
+/// our bootloader 2.
+pub const FIRMWARE_KIND: u8 = 3;
+/// The describe reply's byte for a USB 2 link.
+pub const LINK_USB2: u8 = 2;
+
+pub const MARK: u8 = 0x0A;
+pub const VERSION: u8 = 0x81;
+pub const BOOT_SELECT: u8 = 0x89;
+pub const RESTART: u8 = 0x90;
+pub const DESCRIBE: u8 = 0xD0;
+pub const ENTER_BOOTLOADER: u8 = 0xD1;
+pub const FPGA_SUPPLY: u8 = 0xD2;
+pub const READ_PORTS: u8 = 0xD3;
+pub const SET_LINE: u8 = 0xD4;
+
+/// Describe, byte 10: the firmware switches the FPGA's supply.
+pub const CAN_SWITCH_FPGA_SUPPLY: u8 = 0x01;
+/// Describe, byte 10: the firmware reads its ports and sets single lines to the FPGA.
+pub const CAN_SET_LINES: u8 = 0x02;
+/// `0xD2`, byte 2.
+pub const SUPPLY_OFF: u8 = 0;
+pub const SUPPLY_ON: u8 = 1;
+pub const SUPPLY_OFF_AND_ON: u8 = 2;
+
+type Reply = [u8; REPLY_BYTES];
+
+/// The command handler.
+#[derive(Debug)]
+pub struct Commands {
+    model: u8,
+    link: u8,
+    /// Whether the next restart is to end in the bootloader.
+    stay: bool,
+    fpga: Fpga,
+}
+
+impl Commands {
+    /// `model` is the model byte from the factory block and `link` the USB link the host is on.
+    pub const fn new(model: u8, link: u8) -> Self {
+        Self { model, link, stay: false, fpga: Fpga::new() }
+    }
+
+    /// What the firmware does once when it starts: it switches the FPGA's supply on.
+    pub fn start<H: Hardware>(&mut self, hardware: &mut H) {
+        self.fpga.switch(hardware, true);
+    }
+
+    /// Handles one command. Returns whether `reply` is to be sent.
+    pub fn handle<H: Hardware>(&mut self, hardware: &mut H, command: &[u8], reply: &mut Reply) -> bool {
+        let Some(&[MARK, code]) = command.first_chunk::<2>() else {
+            return false;
+        };
+        let [major, minor, patch] = FIRMWARE_VERSION;
+        let mut result = [0; REPLY_BYTES];
+        let mut done = true;
+        match code {
+            VERSION => {
+                result[3] = if self.stay { 0x62 } else { 0x61 };
+                result[4] = major;
+                result[5] = minor;
+                result[6] = 1;
+                result[9] = FIRMWARE_KIND;
+            }
+            BOOT_SELECT => self.stay = command.get(2).is_some_and(|&value| value != 0),
+            RESTART => {
+                if self.stay {
+                    hardware.set_reset_keep(STAY_MARK);
+                }
+                hardware.reset();
+                return false;
+            }
+            DESCRIBE => {
+                result[4] = PROTOCOL_VERSION;
+                result[5] = major;
+                result[6] = minor;
+                result[7] = patch;
+                result[8] = self.model;
+                result[9] = self.link;
+                result[10] = CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES;
+                result[11] = u8::from(self.fpga.is_on());
+            }
+            ENTER_BOOTLOADER => {
+                hardware.set_reset_keep(STAY_MARK);
+                hardware.reset();
+                return false;
+            }
+            FPGA_SUPPLY => {
+                match command.get(2) {
+                    Some(&SUPPLY_OFF) => self.fpga.switch(hardware, false),
+                    Some(&SUPPLY_ON) => self.fpga.switch(hardware, true),
+                    Some(&SUPPLY_OFF_AND_ON) => self.fpga.reload(hardware),
+                    _ => done = false,
+                }
+                result[3] = u8::from(self.fpga.is_on());
+            }
+            READ_PORTS => {
+                for (index, word) in hardware.read_ports().iter().enumerate() {
+                    let at = 4 + 4 * index;
+                    result[at..at + 4].copy_from_slice(&word.to_le_bytes());
+                }
+            }
+            SET_LINE => {
+                let set = match command.get(2..5) {
+                    Some(&[port, pin, mode]) => Setting::parse(port, pin, mode),
+                    _ => Err(Refusal::Malformed),
+                }
+                .and_then(|setting| setting.check(self.fpga.is_on()).map(|()| setting));
+                match set {
+                    Ok(setting) => hardware.set_line(setting),
+                    Err(refusal) => {
+                        done = false;
+                        result[3] = refusal as u8;
+                    }
+                }
+            }
+            _ => return false,
+        }
+        result[0] = MARK;
+        result[1] = code;
+        result[2] = u8::from(done);
+        *reply = result;
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::MODEL_DLA32;
+
+    /// The chip as far as the commands see it: the byte that survives a reset, and how often
+    /// the chip was restarted.
+    #[derive(Default)]
+    struct Chip {
+        reset_keep: u8,
+        resets: u32,
+        /// What was done to the FPGA's supply, in order.
+        supply: Vec<Supply>,
+        /// The lines that were set, in order.
+        lines: Vec<Setting>,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Supply {
+        On,
+        Off,
+        Wait(u32),
+    }
+
+    impl Hardware for Chip {
+        fn set_reset_keep(&mut self, value: u8) {
+            self.reset_keep = value;
+        }
+
+        fn reset(&mut self) {
+            self.resets += 1;
+        }
+
+        fn set_fpga_supply(&mut self, on: bool) {
+            self.supply.push(if on { Supply::On } else { Supply::Off });
+        }
+
+        fn wait_ms(&mut self, milliseconds: u32) {
+            self.supply.push(Supply::Wait(milliseconds));
+        }
+
+        fn read_ports(&mut self) -> [u32; 4] {
+            [0x1122_3344, 0x5566_7788, 0x0020_0E00, 0x01C0_0000]
+        }
+
+        fn set_line(&mut self, setting: Setting) {
+            self.lines.push(setting);
+        }
+    }
+
+    const UNTOUCHED: Reply = [0xEE; REPLY_BYTES];
+
+    fn firmware() -> (Commands, Chip) {
+        (Commands::new(MODEL_DLA32, LINK_USB2), Chip::default())
+    }
+
+    /// Sends one command; the reply, when there is one.
+    fn send(commands: &mut Commands, chip: &mut Chip, command: &[u8]) -> Option<Reply> {
+        let mut reply = UNTOUCHED;
+        if commands.handle(chip, command, &mut reply) {
+            Some(reply)
+        } else {
+            assert_eq!(reply, UNTOUCHED, "no reply is sent, so none is written");
+            None
+        }
+    }
+
+    #[test]
+    fn the_version_reply_says_that_this_is_our_firmware() {
+        let (mut commands, mut chip) = firmware();
+        let reply = send(&mut commands, &mut chip, &[MARK, VERSION, 0, 0]).unwrap();
+        let [major, minor, _] = FIRMWARE_VERSION;
+        assert_eq!(reply[..10], [MARK, VERSION, 1, 0x61, major, minor, 1, 0, 0, FIRMWARE_KIND]);
+        assert!(reply[10..].iter().all(|&byte| byte == 0));
+        // not what our bootloader answers there, so a host does not start an update against it
+        assert_ne!(reply[9], logica_dla_bootloader::commands::BOOTLOADER_KIND);
+    }
+
+    #[test]
+    fn a_request_as_long_as_the_hosts_packet_is_answered_too() {
+        // FNIRSI's software and our driver send 512 bytes, zero after the command.
+        let (mut commands, mut chip) = firmware();
+        let mut packet = [0u8; 512];
+        packet[..2].copy_from_slice(&[MARK, VERSION]);
+        assert!(send(&mut commands, &mut chip, &packet).is_some());
+    }
+
+    #[test]
+    fn describe_gives_the_version_the_model_and_the_link() {
+        let (mut commands, mut chip) = firmware();
+        let reply = send(&mut commands, &mut chip, &[MARK, DESCRIBE]).unwrap();
+        let [major, minor, patch] = FIRMWARE_VERSION;
+        assert_eq!(
+            reply[..11],
+            [
+                MARK,
+                DESCRIBE,
+                1,
+                0,
+                PROTOCOL_VERSION,
+                major,
+                minor,
+                patch,
+                MODEL_DLA32,
+                LINK_USB2,
+                CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES
+            ]
+        );
+        assert!(reply[11..].iter().all(|&byte| byte == 0), "the supply is off until the firmware starts");
+
+        let mut unknown = Commands::new(0xFF, LINK_USB2);
+        let reply = send(&mut unknown, &mut chip, &[MARK, DESCRIBE]).unwrap();
+        assert_eq!(reply[8], 0xFF, "a model it does not know is passed on, not guessed");
+    }
+
+    #[test]
+    fn a_restart_starts_the_firmware_again() {
+        let (mut commands, mut chip) = firmware();
+        assert_eq!(send(&mut commands, &mut chip, &[MARK, RESTART]), None);
+        assert_eq!(chip.resets, 1);
+        assert_eq!(chip.reset_keep, 0, "nothing asks for the bootloader");
+    }
+
+    #[test]
+    fn boot_selection_and_restart_end_in_the_bootloader() {
+        let (mut commands, mut chip) = firmware();
+        let reply = send(&mut commands, &mut chip, &[MARK, BOOT_SELECT, 1, 0]).unwrap();
+        assert_eq!(reply[..3], [MARK, BOOT_SELECT, 1]);
+        assert_eq!((chip.resets, chip.reset_keep), (0, 0), "nothing happens before the restart");
+        assert_eq!(send(&mut commands, &mut chip, &[MARK, VERSION]).unwrap()[3], 0x62);
+
+        assert_eq!(send(&mut commands, &mut chip, &[MARK, RESTART]), None);
+        assert_eq!((chip.resets, chip.reset_keep), (1, STAY_MARK));
+    }
+
+    #[test]
+    fn a_boot_selection_can_be_taken_back() {
+        let (mut commands, mut chip) = firmware();
+        send(&mut commands, &mut chip, &[MARK, BOOT_SELECT, 1]).unwrap();
+        send(&mut commands, &mut chip, &[MARK, BOOT_SELECT, 0]).unwrap();
+        assert_eq!(send(&mut commands, &mut chip, &[MARK, VERSION]).unwrap()[3], 0x61);
+        send(&mut commands, &mut chip, &[MARK, RESTART]);
+        assert_eq!((chip.resets, chip.reset_keep), (1, 0));
+
+        // a selection without its byte is "start the firmware", as for the bootloader
+        send(&mut commands, &mut chip, &[MARK, BOOT_SELECT, 1]).unwrap();
+        send(&mut commands, &mut chip, &[MARK, BOOT_SELECT]).unwrap();
+        assert_eq!(send(&mut commands, &mut chip, &[MARK, VERSION]).unwrap()[3], 0x61);
+    }
+
+    #[test]
+    fn restart_into_the_bootloader_needs_no_selection() {
+        let (mut commands, mut chip) = firmware();
+        assert_eq!(send(&mut commands, &mut chip, &[MARK, ENTER_BOOTLOADER]), None);
+        assert_eq!((chip.resets, chip.reset_keep), (1, STAY_MARK));
+    }
+
+    #[test]
+    fn the_stay_mark_is_one_the_bootloader_acts_on() {
+        use logica_dla_bootloader::boot::{Start, Wait, decide};
+        use logica_dla_bootloader::sim::Sim;
+        use logica_dla_bootloader::{Hardware as _, ResetCause};
+
+        let (mut commands, mut chip) = firmware();
+        send(&mut commands, &mut chip, &[MARK, ENTER_BOOTLOADER]);
+
+        let mut flash = Sim::new();
+        flash.cause = ResetCause::Software;
+        flash.set_reset_keep(chip.reset_keep);
+        assert_eq!(decide(&mut flash), Start::Wait(Wait::StayMark));
+    }
+
+    #[test]
+    fn the_fpga_gets_its_supply_when_the_firmware_starts() {
+        let (mut commands, mut chip) = firmware();
+        commands.start(&mut chip);
+        assert_eq!(chip.supply, [Supply::On]);
+        assert_eq!(send(&mut commands, &mut chip, &[MARK, DESCRIBE]).unwrap()[11], 1);
+    }
+
+    #[test]
+    fn the_supply_is_switched_and_the_reply_says_what_it_is() {
+        let (mut commands, mut chip) = firmware();
+        commands.start(&mut chip);
+        chip.supply.clear();
+
+        let reply = send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, SUPPLY_OFF]).unwrap();
+        assert_eq!(reply[..4], [MARK, FPGA_SUPPLY, 1, 0]);
+        assert_eq!(send(&mut commands, &mut chip, &[MARK, DESCRIBE]).unwrap()[11], 0);
+        let reply = send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, SUPPLY_ON]).unwrap();
+        assert_eq!(reply[..4], [MARK, FPGA_SUPPLY, 1, 1]);
+        assert_eq!(chip.supply, [Supply::Off, Supply::On]);
+    }
+
+    #[test]
+    fn switching_the_supply_to_what_it_is_leaves_the_fpga_alone() {
+        let (mut commands, mut chip) = firmware();
+        commands.start(&mut chip);
+        chip.supply.clear();
+        let reply = send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, SUPPLY_ON]).unwrap();
+        assert_eq!(reply[..4], [MARK, FPGA_SUPPLY, 1, 1]);
+        assert_eq!(chip.supply, [], "a running FPGA keeps its design");
+    }
+
+    #[test]
+    fn off_and_on_again_waits_in_between_so_the_fpga_loads_anew() {
+        use crate::fpga::OFF_MS;
+
+        let (mut commands, mut chip) = firmware();
+        commands.start(&mut chip);
+        chip.supply.clear();
+        let reply = send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, SUPPLY_OFF_AND_ON]).unwrap();
+        assert_eq!(reply[..4], [MARK, FPGA_SUPPLY, 1, 1]);
+        assert_eq!(chip.supply, [Supply::Off, Supply::Wait(OFF_MS), Supply::On]);
+
+        // from off, there is nothing to switch off first, and the wait stays
+        send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, SUPPLY_OFF]).unwrap();
+        chip.supply.clear();
+        send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, SUPPLY_OFF_AND_ON]).unwrap();
+        assert_eq!(chip.supply, [Supply::Wait(OFF_MS), Supply::On]);
+    }
+
+    #[test]
+    fn a_supply_command_it_does_not_know_is_refused_and_changes_nothing() {
+        let (mut commands, mut chip) = firmware();
+        commands.start(&mut chip);
+        chip.supply.clear();
+        for command in [&[MARK, FPGA_SUPPLY][..], &[MARK, FPGA_SUPPLY, 3], &[MARK, FPGA_SUPPLY, 0xFF]] {
+            let reply = send(&mut commands, &mut chip, command).unwrap();
+            assert_eq!(reply[..4], [MARK, FPGA_SUPPLY, 0, 1], "{command:02x?}: refused, the supply still on");
+        }
+        assert_eq!(chip.supply, []);
+    }
+
+    #[test]
+    fn the_ports_are_read_as_four_numbers() {
+        let (mut commands, mut chip) = firmware();
+        let reply = send(&mut commands, &mut chip, &[MARK, READ_PORTS]).unwrap();
+        assert_eq!(reply[..4], [MARK, READ_PORTS, 1, 0]);
+        assert_eq!(reply[4..8], 0x1122_3344u32.to_le_bytes());
+        assert_eq!(reply[8..12], 0x5566_7788u32.to_le_bytes());
+        assert_eq!(reply[12..16], 0x0020_0E00u32.to_le_bytes());
+        assert_eq!(reply[16..20], 0x01C0_0000u32.to_le_bytes());
+        assert!(reply[20..].iter().all(|&byte| byte == 0));
+    }
+
+    #[test]
+    fn a_line_is_pulled_and_a_line_towards_the_fpga_is_driven() {
+        use crate::lines::{Mode, Port};
+
+        let (mut commands, mut chip) = firmware();
+        commands.start(&mut chip);
+        let reply = send(&mut commands, &mut chip, &[MARK, SET_LINE, 1, 5, 2]).unwrap();
+        assert_eq!(reply[..4], [MARK, SET_LINE, 1, 0]);
+        let reply = send(&mut commands, &mut chip, &[MARK, SET_LINE, 0, 9, 4]).unwrap();
+        assert_eq!(reply[..4], [MARK, SET_LINE, 1, 0]);
+        assert_eq!(
+            chip.lines,
+            [
+                Setting { port: Port::B, pin: 5, mode: Mode::PullUp },
+                Setting { port: Port::A, pin: 9, mode: Mode::DriveHigh }
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_that_may_not_be_set_is_refused_with_the_reason() {
+        let (mut commands, mut chip) = firmware();
+        // the supply is still off: nothing is driven
+        let reply = send(&mut commands, &mut chip, &[MARK, SET_LINE, 0, 9, 4]).unwrap();
+        assert_eq!(reply[..4], [MARK, SET_LINE, 0, Refusal::SupplyOff as u8]);
+        commands.start(&mut chip);
+        for (command, reason) in [
+            (&[MARK, SET_LINE][..], Refusal::Malformed),
+            (&[MARK, SET_LINE, 0, 9], Refusal::Malformed),
+            (&[MARK, SET_LINE, 2, 9, 1], Refusal::Malformed),
+            (&[MARK, SET_LINE, 0, 9, 9], Refusal::Malformed),
+            (&[MARK, SET_LINE, 0, 13, 2], Refusal::NotALine), // the download pin
+            (&[MARK, SET_LINE, 1, 24, 3], Refusal::NotALine), // the supply's switch
+            (&[MARK, SET_LINE, 0, 18, 4], Refusal::NotALine), // a line the FPGA drives
+            (&[MARK, SET_LINE, 1, 0, 4], Refusal::NotALine),  // a data line
+        ] {
+            let reply = send(&mut commands, &mut chip, command).unwrap();
+            assert_eq!(reply[..4], [MARK, SET_LINE, 0, reason as u8], "{command:02x?}");
+        }
+        assert_eq!(chip.lines, []);
+    }
+
+    #[test]
+    fn what_is_not_a_command_of_ours_gets_no_reply() {
+        let (mut commands, mut chip) = firmware();
+        for command in [
+            &[][..],
+            &[MARK],
+            &[0x0B, VERSION],
+            &[0x00, 0x00, 0x00, 0x00],
+            // FNIRSI's identification: flush and the model name
+            &[MARK, 0x0B, 0, 0],
+            &[MARK, 0x10, 0, 0],
+            // FNIRSI's status light, and the bootloader's commands
+            &[MARK, 0x87, 1, 0],
+            &[MARK, 0xC0],
+            &[MARK, 0xC1, 0, 0, 0, 0x10, 0, 0, 0, 0, 0, 0],
+            &[MARK, 0xC4, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+            &[MARK, 0xC5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            &[MARK, 0xFF],
+        ] {
+            assert_eq!(send(&mut commands, &mut chip, command), None, "{command:02x?}");
+        }
+        assert_eq!((chip.resets, chip.reset_keep), (0, 0));
+        assert_eq!(chip.supply, []);
+    }
+}
