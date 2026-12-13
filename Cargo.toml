@@ -18,6 +18,7 @@ members = [
     "devices/virtual/analyser",
     "devices/synthetic",
     "firmware/bootloader",
+    "firmware/application",
 ]
 
 [workspace.package]

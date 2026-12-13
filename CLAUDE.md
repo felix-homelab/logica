@@ -16,7 +16,7 @@ crates/mcp         the MCP server    crates/cli   the logica binary    crates/no
 devices/fnirsi-dla protocol/ (wire format, shared with future firmware), driver/, docs/, fixtures/
 devices/virtual    protocol/, driver/, analyser/ (the logica-vla program), docs/
 devices/synthetic  the in-process test device
-firmware/          bootloader/ (for the DLA's CH569; experimental, installed only by the maintainer); the rest reserved
+firmware/          bootloader/ (for the DLA's CH569; experimental, installed only by the maintainer), application/ (the MCU firmware's skeleton; cannot capture, never run on a device)
 gateware/          blink/ (a first FPGA design for the FNIRSI DLA; builds and runs when loaded over JTAG from the bench, not for installing); the rest reserved
 apps/desktop       the Electron app: main process, preload, engine host, renderer
 packages/api       generated TypeScript contract    packages/ui   tokens and components
@@ -106,6 +106,9 @@ Available: `cargo build`, `cargo test`, `cargo bench` (numbers for
 `cargo build -p logica-dla-bootloader --profile firmware --target riscv32imac-unknown-none-elf`
 then `node scripts/firmware-image.mjs <elf> --limit 4096` (the bootloader image and its size,
 `firmware/bootloader/README.md`; only the maintainer installs it, never an assistant);
+`cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unknown-none-elf`
+then `node scripts/firmware-image.mjs <elf> --limit 61440` (the firmware skeleton's image,
+`firmware/application/README.md`; likewise installed only by the maintainer);
 `cargo run -p logica-cli -- <subcommand>` (the `logica` binary: `inspect`, `convert`, `open`,
 `mcp`; `logica mcp --headless` is MCP over stdio on a windowless engine);
 `cargo run -p logica-vla` (a virtual analyser for live capture without hardware,
