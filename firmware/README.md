@@ -37,8 +37,14 @@ by the firmware and the host driver alike.
   it starts under our bootloader, answers on USB 2, says its version and the analyser's
   model, and goes back to the bootloader when asked. It builds and its logic is tested on
   the computer; **it has not run on a device**. USB 3 and the link to the FPGA are not in it,
-  so it cannot capture. The open project gets USB 3 from the HydraUSB3 library; how ours
-  gets it is not decided.
+  so it cannot capture.
+- **USB 3 is written by us, in Rust** (the maintainer's decision, 2026-12-13). The open
+  project gets it from the HydraUSB3 library (`wch-ch56x-lib`); ours does not use that
+  library. What the chip's USB 3 block needs from a device stack is not written down yet.
+- **The firmware is to load an FPGA image over USB without writing the flash** (the
+  maintainer's decision, 2026-12-13), so that trying a design does not need the case open
+  for JTAG. Whether the board lets the MCU do that is not known; see "What will be asked of
+  it".
 - What a bootloader of ours could do, what the chip and the board allow and what has to be
   measured first is in [bootloader-research.md](bootloader-research.md) (2026-12-09).
 - The MCU is a WCH CH569 (the vendor application is 32-bit RISC-V code; public reports name the
@@ -68,11 +74,24 @@ ADR 0009.
 - Flashing is an action of the person, started and confirmed by them in the app. It is never
   available to an agent through MCP, like hardware outputs.
 - The host software says which firmware it finds and keeps working with the vendor's firmware.
-- An FPGA design can be tried without writing it to the flash. The MCU is what loads the FPGA
-  at power-up, from the flash U38; our firmware is to take an image over USB as well and load
-  that instead, so that U38 keeps a known good image and switching the analyser off and on
-  brings it back, with the case closed. This is planned, not designed: how the MCU loads the
-  FPGA (the pins, the order, the timing) is not written down yet
-  ([hardware.md](../devices/fnirsi-dla/docs/hardware.md#not-yet-known)). Until our firmware
-  exists, the same is done over the JTAG port from the bench
+- An FPGA design can be tried without writing it to the flash: our firmware is to take an
+  image over USB and load that, so that U38 keeps a known good image and switching the
+  analyser off and on brings it back, with the case closed. This is decided, not designed,
+  and **it is not known whether the board allows it**, because it is not established who
+  loads the FPGA at power-up (2026-12-13):
+  - For the MCU: FNIRSI's image is marked for an 8-bit configuration bus, and Pango's guide
+    (UG020005, 2.6, "Slave Parallel") draws just this arrangement, a host that reads an SPI
+    flash and feeds the FPGA over `D[7:0]`, `CFG_CLK`, `CS_N` and `RWSEL`. U38 is on the
+    MCU's SPI pins.
+  - For the FPGA itself: the open project says the FPGA loads its image only at power-up,
+    its application reads U38 nowhere, and our bootloader has no code that loads the FPGA,
+    yet FNIRSI's firmware captures under it.
+
+  If the MCU reaches the FPGA's configuration pins, the firmware can load any image. If the
+  FPGA loads itself from U38, the MCU has no way in but the flash, and what is left is a
+  second image higher up in U38 beside the known good one (the guide's "Multi-boot", 3.9),
+  which writes the flash. What settles it: the levels of the FPGA's `MODE[2:0]` pins, and
+  which balls of the MBG324 package carry `MODE`, `CFG_CLK`, `CS_N`, `RWSEL` and `D[7:0]`,
+  set against [pinout.md](../devices/fnirsi-dla/docs/pinout.md). Until then it is done
+  over the JTAG port from the bench
   ([bench/nucleo.md](../devices/fnirsi-dla/bench/nucleo.md)).
