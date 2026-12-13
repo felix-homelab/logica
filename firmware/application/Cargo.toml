@@ -1,0 +1,29 @@
+[package]
+name = "logica-dla-firmware"
+description = "Logica's own firmware for the CH569 of the FNIRSI DLA-16/32 Plus. A skeleton: it cannot capture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "logica_dla_firmware"
+
+[[bin]]
+name = "logica-dla-firmware"
+test = false
+bench = false
+
+[dependencies]
+# the flash layout, the mark that asks for the bootloader and the USB descriptors are the
+# bootloader's: the two must agree, so there is one definition
+logica-dla-bootloader = { path = "../bootloader" }
+
+[dev-dependencies]
+# a test runs the bootloader's start decision on its simulated flash, to see that it acts on
+# the mark this firmware leaves
+logica-dla-bootloader = { path = "../bootloader", features = ["sim"] }
+
+[lints]
+workspace = true

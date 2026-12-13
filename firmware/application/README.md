@@ -1,0 +1,114 @@
+# The firmware
+
+**A skeleton that has not run on a device. It cannot capture, and nothing here is for
+installing.** This is the start of Logica's own firmware for the CH569 of the FNIRSI DLA-16/32
+Plus: the application that [our bootloader](../bootloader/README.md) starts. Where it is going,
+and in which order, is in [the firmware note](../README.md).
+
+An analyser that runs it is of no use yet: it answers a few commands and does nothing else.
+FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's file, with
+"Update firmware…" in the app (ADR 0016).
+
+## What it does today
+
+- **Starts under our bootloader.** It is linked at `0x1000`, where the bootloader enters the
+  application, and is installed and committed like any application, with the record's kind
+  "ours".
+- **Answers on USB 2**, high speed, polled, with the bootloader's descriptors: the same IDs,
+  the same serial number, commands out on `0x02`, 64-byte replies in on `0x82`. A computer so
+  sees one device before and after the firmware starts and keeps the driver it has for it.
+- **Says what it is.** The version request `0x81`, which FNIRSI's firmware and both
+  bootloaders answer too, is answered with 3 in byte 9, where our bootloader has 2. The
+  describe command `0xD0` gives the firmware's version, the analyser's model and the USB link.
+- **Reads the model** from the factory block of the code flash, the way FNIRSI's firmware does
+  ([mcu-firmware.md](../../devices/fnirsi-dla/docs/mcu-firmware.md), "Model selection"). A
+  model it does not know is passed on as it is.
+- **Goes back to the bootloader when asked**, without a flash write: `0xD1`, or the pair a
+  host uses for FNIRSI's firmware, boot selection `0x89 01` and restart `0x90`. It leaves the
+  bootloader's stay mark in the byte that survives a reset; the bootloader then waits and says
+  that the firmware asked.
+- **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
+  record asks for it. A firmware that hangs then ends in the bootloader.
+- **Does not answer what it cannot do.** FNIRSI's request for the model name (`0x10`) gets no
+  reply, so that software which knows only FNIRSI's firmware does not take this for a working
+  analyser. Logica 0.2 does not list an analyser that runs it; telling the person what it is
+  comes next (issue #58).
+- **Carries a mark and its version** in its first bytes: `LGFW` at byte 4 and the version at
+  byte 8 of the image. The bootloader's image has `LGCA` at byte 4, which is what the host
+  asks of a file before it replaces the bootloader, so a firmware file is not taken for one.
+
+The commands and their bytes are in the head of `src/commands.rs`.
+
+## What it does not do
+
+Capture, the outputs, the threshold, the light, USB 3, anything with the FPGA: it does not
+switch the FPGA on or load it. What state FNIRSI's start-up leaves the FPGA in, and what the
+board does when the MCU never loads it, is not known.
+
+## How it is built
+
+```
+src/lib.rs       the Hardware trait: the reset-surviving byte and the restart
+src/identity.rs  the version and the model
+src/commands.rs  the commands
+src/main.rs      the image: start-up, the command loop, the panic handler   (chip only)
+src/start.rs     the first bytes of the image and the code before main      (chip only)
+src/ch569.rs     registers, clock, restart, watchdog, reading the code flash (chip only)
+src/usb2.rs      the USB 2 device registers                                  (chip only)
+firmware.ld      the linker script
+```
+
+As in the bootloader, everything that decides something is in the library and does not touch
+a register; the tests run it on the computer (`cargo test -p logica-dla-firmware`). One of
+them hands the mark this firmware leaves to the bootloader's own start decision. The program
+is built for the chip only and is empty on the computer.
+
+```
+cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unknown-none-elf
+node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
+```
+
+The image is 1,572 bytes (2026-12-13). The limit is what runs fast: with the memory split this
+board needs, code above 64 KiB runs several times slower
+([bootloader/README.md](../bootloader/README.md#on-a-device)), and the link fails above it.
+The version is Logica's (ADR 0012), unlike the bootloader's, which has its own.
+
+The flash layout, the stay mark and the USB descriptors are taken from the bootloader's
+library, so the two cannot disagree. The register code for the chip and the USB 2 device
+(`src/ch569.rs`, `src/usb2.rs`) is a copy of the bootloader's, because the bootloader's is
+part of its program and its released image is not to change for this. A crate for the chip
+that both use is the way out of that.
+
+## Installing it
+
+Only the maintainer does, on an analyser that has our bootloader, with the flasher
+(`--kind ours` writes the record's kind; `--bin` of the image script writes the file):
+
+```
+node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --bin firmware.bin
+cargo run -p logica-fnirsi-dla --example dla_boot -- enter --write
+cargo run -p logica-fnirsi-dla --example dla_boot -- install firmware.bin --kind ours --write
+cargo run -p logica-fnirsi-dla --example dla_boot -- leave --write
+cargo run -p logica-fnirsi-dla --example dla_boot -- restart --write
+```
+
+`leave` is needed because FNIRSI's firmware, asked for the bootloader by `enter`, stores that
+in the flash. The way back is the same with FNIRSI's firmware, from the app or the flasher.
+
+If the firmware does not answer, the analyser does not come back by itself. An installation
+keeps the flags of the record in force, and FNIRSI's record does not ask for the watchdog,
+whose path has not run on a device either. Then the bootloader is reached with SW4 and the
+chip's factory bootloader, with the case open
+([bootloader/README.md](../bootloader/README.md#on-a-device)).
+
+## What is not verified
+
+- **Nothing has run on a device.** The image builds and its logic is tested on the computer.
+- That the start-up code is right for an application: the bootloader's own start-up runs, and
+  this one adds the copy of initialised data and the clearing of static data, which nothing
+  uses yet.
+- That the USB 2 device comes up when the bootloader has not used it before the jump. The
+  bootloader starts USB only when it waits.
+- That the factory block reads through the flash registers from the application the way the
+  bootloader reads the code flash.
+- How long the watchdog gives the firmware. The loop feeds it at every turn.

@@ -1,0 +1,142 @@
+//! The CH569 registers the firmware uses, and the clock, the reset, the watchdog and reading
+//! the code flash built on them.
+//!
+//! This is the bootloader's register code (`firmware/bootloader/src/ch569.rs`, which runs on a
+//! device) without what writes the flash; where the addresses, bits and the order of the steps
+//! come from is in its `PROVENANCE.md` and ours. Two copies are a debt: a crate for the chip
+//! that both use is the way out, once the bootloader's image can change with it.
+
+use core::ptr::{read_volatile, write_volatile};
+
+use logica_dla_bootloader::layout::FACTORY;
+use logica_dla_firmware::Hardware;
+use logica_dla_firmware::identity::FACTORY_MODEL_OFFSET;
+
+/// A register of the chip, by address.
+#[derive(Clone, Copy)]
+pub struct Reg<T>(*mut T);
+
+impl<T: Copy> Reg<T> {
+    pub const fn at(address: usize) -> Self {
+        Self(address as *mut T)
+    }
+
+    #[inline(always)]
+    pub fn read(self) -> T {
+        // SAFETY: every `Reg` in this program is the address of a register of the CH569.
+        unsafe { read_volatile(self.0) }
+    }
+
+    #[inline(always)]
+    pub fn write(self, value: T) {
+        // SAFETY: as above.
+        unsafe { write_volatile(self.0, value) }
+    }
+}
+
+const SAFE_ACCESS_SIG: Reg<u8> = Reg::at(0x4000_1000);
+const WDOG_COUNT: Reg<u8> = Reg::at(0x4000_1003);
+const GLOB_ROM_CFG: Reg<u8> = Reg::at(0x4000_1004);
+const RST_WDOG_CTRL: Reg<u8> = Reg::at(0x4000_1006);
+const GLOB_RESET_KEEP: Reg<u8> = Reg::at(0x4000_1007);
+const CLK_PLL_DIV: Reg<u8> = Reg::at(0x4000_1008);
+const CLK_CFG_CTRL: Reg<u8> = Reg::at(0x4000_100A);
+const SPI_ROM_DATA32: Reg<u32> = Reg::at(0x4000_1014);
+const SPI_ROM_DATA: Reg<u8> = Reg::at(0x4000_1018);
+const SPI_ROM_CR: Reg<u8> = Reg::at(0x4000_101A);
+
+/// Opens the protected registers for the next few clock cycles.
+#[inline(always)]
+fn safe_access() {
+    SAFE_ACCESS_SIG.write(0x57);
+    SAFE_ACCESS_SIG.write(0xA8);
+}
+
+/// 120 MHz: the 480 MHz PLL divided by 4. The bootloader has set this already; the firmware
+/// does not rely on it.
+pub fn clock_120mhz() {
+    safe_access();
+    CLK_PLL_DIV.write(0x40 | 4);
+    CLK_CFG_CTRL.write(0x80 | 0x02); // clock from the PLL
+    SAFE_ACCESS_SIG.write(0);
+}
+
+/// Starts the watchdog's count again. The bootloader starts the watchdog before the firmware
+/// when the commit record asks for it; without that this does nothing.
+#[inline(always)]
+pub fn feed_watchdog() {
+    WDOG_COUNT.write(0);
+}
+
+const ROM_CODE_OFFSET: u8 = 0x10;
+// The flash behind the SPI-ROM registers takes the usual serial flash commands.
+const FAST_READ: u8 = 0x0B;
+const CR_SELECTED: u8 = 0x07;
+const CR_BUSY: u8 = 0x80;
+/// The code flash lies this far into the chip's flash.
+const PHYSICAL_OFFSET: u32 = 0x8000;
+
+fn wait_idle() {
+    while SPI_ROM_CR.read() & CR_BUSY != 0 {}
+}
+
+fn send(value: u8) {
+    wait_idle();
+    SPI_ROM_DATA.write(value);
+}
+
+fn receive() -> u8 {
+    wait_idle();
+    SPI_ROM_DATA.read()
+}
+
+/// Reads one word of the code flash at `address`, a multiple of 4. `None` while the chip is in
+/// code offset mode, in which the flash cannot be reached through these registers.
+fn read_word(address: u32) -> Option<[u8; 4]> {
+    if GLOB_ROM_CFG.read() & ROM_CODE_OFFSET != 0 {
+        return None;
+    }
+    SPI_ROM_CR.write(0);
+    SPI_ROM_CR.write(CR_SELECTED);
+    SPI_ROM_DATA.write(FAST_READ);
+    let [low, middle, high, _] = (address + PHYSICAL_OFFSET).to_le_bytes();
+    send(high);
+    send(middle);
+    send(low);
+    receive();
+    receive();
+    for _ in 0..4 {
+        receive();
+    }
+    let word = SPI_ROM_DATA32.read().to_le_bytes();
+    wait_idle();
+    SPI_ROM_CR.write(0);
+    Some(word)
+}
+
+/// The two model bytes of the factory block. A block that cannot be read counts as never
+/// written, which the host is told as a model the firmware does not know.
+pub fn factory_model_bytes() -> [u8; 2] {
+    match read_word(FACTORY.start + FACTORY_MODEL_OFFSET) {
+        Some([first, second, _, _]) => [first, second],
+        None => [0xFF, 0xFF],
+    }
+}
+
+/// The chip, as the firmware's commands see it.
+pub struct Chip;
+
+impl Hardware for Chip {
+    fn set_reset_keep(&mut self, value: u8) {
+        GLOB_RESET_KEEP.write(value);
+    }
+
+    fn reset(&mut self) {
+        let control = RST_WDOG_CTRL.read() | 0x40 | 0x01; // the fixed bit and "software reset"
+        safe_access();
+        RST_WDOG_CTRL.write(control);
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+}

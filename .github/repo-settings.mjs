@@ -48,6 +48,7 @@ const requiredChecks = [
   'Rust (Linux) - format, clippy, tests',
   'core and protocols build for WebAssembly',
   'Bootloader image for the chip',
+  'Firmware image for the chip',
   'Rust tests (windows-latest)',
   'Rust tests (macos-latest)',
   'npm workspace - build, lint, test',
