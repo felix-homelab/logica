@@ -75,6 +75,23 @@ project's and this one side by side.
 
 The commands and their bytes are in the head of `src/commands.rs`.
 
+## Releases
+
+The bootloader has a version of its own, apart from Logica's (ADR 0017), in this folder's
+`Cargo.toml`; [CHANGELOG.md](CHANGELOG.md) says what each version holds, and
+[RELEASING.md](../../RELEASING.md#bootloader-releases) how one is made. A release is a GitHub
+release named "DLA bootloader X.Y.Z" with the image `logica-dla-bootloader-X.Y.Z.bin`.
+
+| Version | Image | CRC-32 | SHA-256 |
+|---|---|---|---|
+| 0.1.0 | 4,072 bytes | `709548a2` | `d1e964348ae0f5e005296db140b5a2d21f7cb2f78f6a47c423ab78e2402d8012` |
+
+The image does not carry its version: there is no room for it. The CRC-32 is what the command
+`0xC3` answers over the image's length from address 0, so it says which release an analyser
+holds. 0.1.0 is, byte for byte, the image that was put on the DLA-32 Plus on 2026-12-09
+([On a device](#on-a-device)). CI builds the image on every pull request and fails when it is
+larger than 4,096 bytes.
+
 ## How it is built
 
 ```
@@ -184,7 +201,6 @@ how the real chip and WinUSB behave.
 - The start-up code assumes that the chip needs nothing before the jump at address 0 and that
   interrupts are off or harmless until the application sets them up.
 - A full-speed host is not handled: the descriptors are those of a high-speed device.
-- CI does not build the image for the chip yet.
 
 Installing a bootloader erases FNIRSI's, which cannot be backed up with the case closed
 ([bootloader-research.md](../bootloader-research.md#tested-on-hardware-2026-12-09)). Logica does

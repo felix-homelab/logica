@@ -10,6 +10,10 @@
 # - CHANGELOG.md has a dated section for the version. A pre-release gets no section of its own; its
 #   notes are the Unreleased section, which must not be empty.
 #
+# A bootloader tag (dla-bootloader-vX.Y.Z; RELEASING.md, "Bootloader releases") is checked the same
+# way against the bootloader's own files: the version in firmware/bootloader/Cargo.toml and the
+# dated section in firmware/bootloader/CHANGELOG.md. It has no pre-releases.
+#
 # On success it prints that section's text, the release notes, and nothing else on stdout.
 #
 # Usage: check-release-tag.sh <tag> [<branch> [<repository root>]]
@@ -21,11 +25,18 @@ tag=${1?tag required}
 branch=${2:-origin/main}
 root=${3:-$(repo_root)}
 
-if ! [[ $tag =~ $RELEASE_TAG_RE ]]; then
+bootloader=0
+changelog=CHANGELOG.md
+if [[ $tag =~ $BOOTLOADER_TAG_RE ]]; then
+  bootloader=1
+  version=${tag#dla-bootloader-v}
+  changelog=firmware/bootloader/CHANGELOG.md
+elif [[ $tag =~ $RELEASE_TAG_RE ]]; then
+  version=${tag#v}
+else
   fail "'$tag' is not a release tag (RELEASING.md, \"Tags\")"
   finish
 fi
-version=${tag#v}
 
 if ! git -C "$root" rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   fail "there is no tag $tag in $root"
@@ -37,29 +48,35 @@ fi
 if ! git -C "$root" merge-base --is-ancestor "refs/tags/$tag^{commit}" "$branch" 2>/dev/null; then
   fail "the tag $tag does not point at a commit of $branch (RELEASING.md, \"Tags\")"
 fi
-if ! out=$(node "$root/scripts/set-version.mjs" --root "$root" --check "$version" 2>&1); then
+if ((bootloader)); then
+  manifest=firmware/bootloader/Cargo.toml
+  held=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/$manifest" 2>/dev/null | head -n 1)
+  if [[ $held != "$version" ]]; then
+    fail "$manifest holds version '${held}', not $version (RELEASING.md, \"Bootloader releases\")"
+  fi
+elif ! out=$(node "$root/scripts/set-version.mjs" --root "$root" --check "$version" 2>&1); then
   fail "the files do not hold version $version: ${out//$'\n'/; }"
 fi
 
 if [[ $version == *-* ]]; then
   section=Unreleased
-  heading=$(grep -nE '^## \[Unreleased\]$' "$root/CHANGELOG.md" || true)
+  heading=$(grep -nE '^## \[Unreleased\]$' "$root/$changelog" || true)
   want="## [Unreleased]"
 else
   section=$version
-  heading=$(grep -nE "^## \[${version//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}\$" "$root/CHANGELOG.md" || true)
+  heading=$(grep -nE "^## \[${version//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}\$" "$root/$changelog" || true)
   want="## [$version] - YYYY-MM-DD"
 fi
 if [[ -z $heading ]]; then
-  fail "CHANGELOG.md has no section '$want' (RELEASING.md, \"Release process\")"
+  fail "$changelog has no section '$want' (RELEASING.md, \"Release process\")"
   finish
 fi
 # The section runs to the next "## " heading or to the link definitions at the end, without the
 # blank lines before it (the command substitution drops those after it).
-notes=$(tail -n +"$((${heading%%:*} + 1))" "$root/CHANGELOG.md" | awk '/^## |^\[[^]]+\]: /{ exit } { print }' |
+notes=$(tail -n +"$((${heading%%:*} + 1))" "$root/$changelog" | awk '/^## |^\[[^]]+\]: /{ exit } { print }' |
   sed -e '/./,$!d')
 if [[ -z $notes ]]; then
-  fail "the section $section of CHANGELOG.md is empty"
+  fail "the section $section of $changelog is empty"
 fi
 finish
 echo "$notes"

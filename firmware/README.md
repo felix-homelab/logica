@@ -1,6 +1,7 @@
 # Firmware
 
-**Nothing here is for installing. There is an experimental bootloader, and no firmware yet.**
+**Nothing here is for installing without knowing the risk. There is an experimental bootloader,
+released as an image of its own, and no firmware yet.**
 
 This folder is the planned home of Logica's own bootloader and MCU firmware for the FNIRSI
 DLA-16/32 Plus; the FPGA design goes in [`gateware/`](../gateware/README.md). Both live in the same
@@ -28,6 +29,9 @@ by the firmware and the host driver alike.
   DLA-32 Plus since 2026-12-09, where the maintainer installed it and FNIRSI's firmware was
   put back through it. Installing it erases FNIRSI's bootloader for good, and Logica does not
   offer to. What has not run on a device is in its README.
+- The bootloader is released apart from Logica, with a version of its own (ADR 0017): the
+  first is **0.1.0**, the image that runs on that DLA-32 Plus, in the GitHub release "DLA
+  bootloader 0.1.0" ([its changelog](bootloader/CHANGELOG.md)). It stays experimental.
 - There is no MCU firmware.
 - What a bootloader of ours could do, what the chip and the board allow and what has to be
   measured first is in [bootloader-research.md](bootloader-research.md) (2026-12-09).

@@ -183,6 +183,9 @@ expect fail 'set-version refuses a non-release version' setv 1.4
 expect fail 'set-version refuses other pre-release names' setv 1.4.0-dev.1
 setv 1.5.0-rc.2 >/dev/null
 expect ok 'set-version accepts a pre-release' setv --check 1.5.0-rc.2
+# the bootloader keeps its own version (ADR 0017)
+expect_output 'set-version leaves the bootloader alone' '^name = "logica-dla-bootloader" version = "0\.[0-9]+\.[0-9]+"$' \
+  bash -c "grep -A1 '^name = \"logica-dla-bootloader\"' '$r/Cargo.lock' | tr -d '\r' | paste -sd' '"
 [ ! -f "$r/apps/desktop/package.json" ] ||
   expect_output 'apps/desktop pins the other packages' '"@logica/api": "1\.5\.0-rc\.2"' cat "$r/apps/desktop/package.json"
 cp "$r/package-lock.json" "$tmp/lock.json"
@@ -249,6 +252,40 @@ git -C "$r" add -A && git -C "$r" commit -q -m 'chore(release): v1.6.0-rc.1'
 git -C "$r" tag -a v1.6.0-rc.1 -m v1.6.0-rc.1
 git -C "$r" update-ref refs/remotes/origin/main HEAD
 expect fail 'empty Unreleased section for a pre-release' "$release" v1.6.0-rc.1 origin/main "$r"
+
+# --- bootloader tags ---
+mkdir -p "$r/firmware/bootloader"
+printf '[package]\nname = "logica-dla-bootloader"\nversion = "0.3.0"\n' >"$r/firmware/bootloader/Cargo.toml"
+cat >"$r/firmware/bootloader/CHANGELOG.md" <<'EOF'
+# Changelog
+
+## [Unreleased]
+
+## [0.3.0] - 2027-02-03
+
+### Added
+
+- A bootloader thing. (#7)
+
+[0.3.0]: https://example.org/releases/tag/dla-bootloader-v0.3.0
+EOF
+git -C "$r" add -A && git -C "$r" commit -q -m 'chore(release): dla-bootloader 0.3.0'
+git -C "$r" tag -a dla-bootloader-v0.3.0 -m 0.3.0
+expect fail 'bootloader tag not on the branch' "$release" dla-bootloader-v0.3.0 origin/main "$r"
+git -C "$r" update-ref refs/remotes/origin/main HEAD
+notes=$("$release" dla-bootloader-v0.3.0 origin/main "$r")
+if [[ $notes == $'### Added\n\n- A bootloader thing. (#7)' ]]; then passed=$((passed + 1)); else
+  failed=$((failed + 1))
+  echo "FAIL: bootloader release notes are its changelog's section, got:"
+  sed 's/^/    /' <<<"$notes"
+fi
+expect fail 'a bootloader tag has no pre-releases' "$release" dla-bootloader-v0.3.0-rc.1 origin/main "$r"
+expect fail 'another prefix is not a release tag' "$release" bootloader-v0.3.0 origin/main "$r"
+git -C "$r" tag -a dla-bootloader-v0.4.0 -m 0.4.0
+expect_output 'the bootloader manifest holds another version' "holds version '0\.3\.0', not 0\.4\.0" \
+  bash -c "'$release' dla-bootloader-v0.4.0 origin/main '$r' 2>&1 || true"
+git -C "$r" tag dla-bootloader-v0.3.1
+expect fail 'lightweight bootloader tag' "$release" dla-bootloader-v0.3.1 origin/main "$r"
 
 echo "$passed passed, $failed failed"
 ((failed == 0))

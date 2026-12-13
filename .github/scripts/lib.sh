@@ -44,3 +44,6 @@ BOT_EMAIL='49699333+dependabot[bot]@users.noreply.github.com'
 
 # The release pattern of RELEASING.md, "Tags".
 RELEASE_TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[1-9][0-9]*)?$'
+
+# The pattern of a bootloader tag (RELEASING.md, "Bootloader releases"): no pre-releases.
+BOOTLOADER_TAG_RE='^dla-bootloader-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'

@@ -1,0 +1,87 @@
+name: Release the bootloader
+
+# A bootloader tag (dla-bootloader-vX.Y.Z; RELEASING.md, "Bootloader releases") builds a draft
+# GitHub Release with the image for the DLA's CH569, its size and checksums, and the section of
+# firmware/bootloader/CHANGELOG.md as its notes. The draft is not the repository's latest release:
+# the app's update and the README's download link follow that one. The maintainer publishes it.
+on:
+  push:
+    tags: ['dla-bootloader-v*']
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.ref_name }}
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+# One run per tag; a second push of the same tag cannot happen (tags are immutable), a re-run waits.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Check the tag, build the image and draft the release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # the checkout may have made the tag lightweight; fetch it as it is on the remote
+      - name: Fetch the tag as pushed
+        run: git fetch --force origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+      - name: Check the tag, the version and the changelog
+        run: |
+          # on success stdout is the release notes; on failure it holds the ::error:: lines
+          status=0
+          .github/scripts/check-release-tag.sh "$TAG" origin/main >"$RUNNER_TEMP/notes.md" || status=$?
+          cat "$RUNNER_TEMP/notes.md"
+          exit "$status"
+      - run: rustup toolchain install
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: cargo build -p logica-dla-bootloader --profile firmware --target riscv32imac-unknown-none-elf
+      - name: Write the image and describe it
+        run: |
+          version=${TAG#dla-bootloader-v}
+          name="logica-dla-bootloader-${version}.bin"
+          mkdir -p "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          node "$GITHUB_WORKSPACE/scripts/firmware-image.mjs" \
+            "$GITHUB_WORKSPACE/target/riscv32imac-unknown-none-elf/firmware/logica-dla-bootloader" \
+            --limit 4096 --bin "$name"
+          sha256sum -- "$name" | tee SHA256SUMS
+          size=$(stat -c %s "$name")
+          crc=$(node -e 'const z=require("node:zlib"),f=require("node:fs");console.log(z.crc32(f.readFileSync(process.argv[1])).toString(16).padStart(8,"0"))' "$name")
+          {
+            cat "$GITHUB_WORKSPACE/firmware/bootloader/RELEASE-NOTICE.md"
+            echo
+            cat "$RUNNER_TEMP/notes.md"
+            echo
+            echo "### The image"
+            echo
+            echo "| File | Bytes | CRC-32 | SHA-256 |"
+            echo "|---|---|---|---|"
+            echo "| \`$name\` | $size | \`$crc\` | \`$(cut -d' ' -f1 SHA256SUMS)\` |"
+            echo
+            echo "The CRC-32 is what the bootloader's command \`0xC3\` answers over the first $size bytes of the code flash, so it says which bootloader an analyser holds."
+          } >"$RUNNER_TEMP/body.md"
+          cat "$RUNNER_TEMP/body.md"
+      - name: Create the draft release
+        run: |
+          version=${TAG#dla-bootloader-v}
+          if state=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [[ $state != true ]]; then
+              echo "::error::the release $TAG is already published; a published release is never rebuilt (RELEASING.md, \"Tags\")"
+              exit 1
+            fi
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest=false --notes-file "$RUNNER_TEMP/body.md"
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --latest=false --verify-tag \
+              --title "DLA bootloader ${version}" --notes-file "$RUNNER_TEMP/body.md"
+          fi
+          gh release upload "$TAG" "$RUNNER_TEMP/release"/* --repo "$GITHUB_REPOSITORY" --clobber

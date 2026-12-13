@@ -257,7 +257,8 @@ GitHub so that the rules above are enforced, not just written down;
   There is no CODEOWNERS file, and no linear-history rule, because PRs are merged with merge
   commits.
 - **`release/*` ruleset:** the same as `main`.
-- **Tag ruleset for `v*`:** only the maintainer creates tags; tags cannot be updated or deleted.
+- **Tag ruleset for `v*` and `dla-bootloader-v*`:** only the maintainer creates tags; tags
+  cannot be updated or deleted.
 - **Merge settings:** GitHub's defaults: merge commits, squash and rebase merges allowed, the
   default merge commit message; merge commits are the method used ([Pull requests](#pull-requests)).
   Head branches are deleted automatically.
