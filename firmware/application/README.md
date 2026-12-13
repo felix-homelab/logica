@@ -34,6 +34,14 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   switches the supply off, on, or off and on again; the last makes the FPGA load its image
   anew, for example after the bootloader has written another one, with no unplugging.
   Describe says whether the supply is on.
+- **Reads its ports and sets single lines to the FPGA**, for finding out on the bench which
+  MCU pin reaches which FPGA pin: `0xD3` gives the levels at ports A and B and which pins the
+  MCU drives; `0xD4` makes one line an input, pulls it up or down, or drives it. Any line to
+  the FPGA can be pulled, because the MCU's weak resistors cannot fight a pin that drives.
+  Only the six lines the MCU drives in every design (PA9, PA10, PA11, PA21, PB22, PB23) can
+  be driven, and only while the FPGA has its supply. Every other pin is refused, with the
+  reason in the reply. With the JTAG reader of the bench on the FPGA's side, pulling one MCU
+  pin and seeing which FPGA pin follows gives the board's wiring without opening anything.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
   record asks for it. A firmware that hangs then ends in the bootloader.
 - **Does not answer what it cannot do.** FNIRSI's request for the model name (`0x10`) gets no
@@ -56,9 +64,10 @@ to it; what it does then (its light, its outputs) has not been looked at.
 ## How it is built
 
 ```
-src/lib.rs       the Hardware trait: the reset-surviving byte, the restart, the FPGA's supply, waiting
+src/lib.rs       the Hardware trait: the reset-surviving byte, the restart, the FPGA's supply, waiting, the ports
 src/identity.rs  the version and the model
 src/fpga.rs      the FPGA's supply: on, off, off and on again
+src/lines.rs     which pins are lines to the FPGA, and what may be done with each
 src/commands.rs  the commands
 src/main.rs      the image: start-up, the command loop, the panic handler   (chip only)
 src/start.rs     the first bytes of the image and the code before main      (chip only)
@@ -77,7 +86,7 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-The image is 2,048 bytes (2026-12-13). The limit is what runs fast: with the memory split this
+The image is 2,812 bytes (2026-12-13). The limit is what runs fast: with the memory split this
 board needs, code above 64 KiB runs several times slower
 ([bootloader/README.md](../bootloader/README.md#on-a-device)), and the link fails above it.
 The version is Logica's (ADR 0012), unlike the bootloader's, which has its own.
@@ -125,3 +134,7 @@ chip's factory bootloader, with the case open
   and the pins are the open project's; that 200 ms without supply make the FPGA forget its
   design is our guess. The system timer that measures both has not run under this code; if
   it does not count, the waits get longer, not endless.
+- The lines: which pins go to the FPGA is the open project's list for the DLA-16 Plus. On a
+  DLA-32 Plus it is unchecked, and checking it is what the two commands are for. How strong
+  the MCU's pull resistors are against the FPGA's own, and so whether a pulled line always
+  shows at the FPGA, has not been tried.

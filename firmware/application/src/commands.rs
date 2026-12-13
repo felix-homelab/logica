@@ -13,6 +13,8 @@
 //! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply; 11: 1 while the FPGA's supply is on |
 //! | `0xD1` restart into the bootloader | | no reply |
 //! | `0xD2` FPGA supply | byte 2: 0 off, 1 on, 2 off and on again | byte 3: 1 while the supply is on |
+//! | `0xD3` read the ports | | byte 4: the levels at port A's pins; 8: at port B's; 12: which pins of port A the MCU drives; 16: of port B |
+//! | `0xD4` set a line to the FPGA | byte 2: port, 0 A or 1 B; 3: pin; 4: 0 input, 1 pulled down, 2 pulled up, 3 driven low, 4 driven high | refused with byte 3: 1 malformed, 2 not a line to the FPGA or not one to drive, 3 the supply is off |
 //!
 //! `0x81`, `0x89` and `0x90` are the three commands FNIRSI's application and both bootloaders
 //! take, so a host that knows only those can find out what answers and send it into the
@@ -33,6 +35,7 @@ use logica_dla_bootloader::boot::STAY_MARK;
 use crate::Hardware;
 use crate::fpga::Fpga;
 use crate::identity::VERSION as FIRMWARE_VERSION;
+use crate::lines::{Refusal, Setting};
 
 /// Every reply is this long.
 pub const REPLY_BYTES: usize = 64;
@@ -51,9 +54,13 @@ pub const RESTART: u8 = 0x90;
 pub const DESCRIBE: u8 = 0xD0;
 pub const ENTER_BOOTLOADER: u8 = 0xD1;
 pub const FPGA_SUPPLY: u8 = 0xD2;
+pub const READ_PORTS: u8 = 0xD3;
+pub const SET_LINE: u8 = 0xD4;
 
 /// Describe, byte 10: the firmware switches the FPGA's supply.
 pub const CAN_SWITCH_FPGA_SUPPLY: u8 = 0x01;
+/// Describe, byte 10: the firmware reads its ports and sets single lines to the FPGA.
+pub const CAN_SET_LINES: u8 = 0x02;
 /// `0xD2`, byte 2.
 pub const SUPPLY_OFF: u8 = 0;
 pub const SUPPLY_ON: u8 = 1;
@@ -113,7 +120,7 @@ impl Commands {
                 result[7] = patch;
                 result[8] = self.model;
                 result[9] = self.link;
-                result[10] = CAN_SWITCH_FPGA_SUPPLY;
+                result[10] = CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES;
                 result[11] = u8::from(self.fpga.is_on());
             }
             ENTER_BOOTLOADER => {
@@ -129,6 +136,26 @@ impl Commands {
                     _ => done = false,
                 }
                 result[3] = u8::from(self.fpga.is_on());
+            }
+            READ_PORTS => {
+                for (index, word) in hardware.read_ports().iter().enumerate() {
+                    let at = 4 + 4 * index;
+                    result[at..at + 4].copy_from_slice(&word.to_le_bytes());
+                }
+            }
+            SET_LINE => {
+                let set = match command.get(2..5) {
+                    Some(&[port, pin, mode]) => Setting::parse(port, pin, mode),
+                    _ => Err(Refusal::Malformed),
+                }
+                .and_then(|setting| setting.check(self.fpga.is_on()).map(|()| setting));
+                match set {
+                    Ok(setting) => hardware.set_line(setting),
+                    Err(refusal) => {
+                        done = false;
+                        result[3] = refusal as u8;
+                    }
+                }
             }
             _ => return false,
         }
@@ -153,6 +180,8 @@ mod tests {
         resets: u32,
         /// What was done to the FPGA's supply, in order.
         supply: Vec<Supply>,
+        /// The lines that were set, in order.
+        lines: Vec<Setting>,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +206,14 @@ mod tests {
 
         fn wait_ms(&mut self, milliseconds: u32) {
             self.supply.push(Supply::Wait(milliseconds));
+        }
+
+        fn read_ports(&mut self) -> [u32; 4] {
+            [0x1122_3344, 0x5566_7788, 0x0020_0E00, 0x01C0_0000]
+        }
+
+        fn set_line(&mut self, setting: Setting) {
+            self.lines.push(setting);
         }
     }
 
@@ -235,7 +272,7 @@ mod tests {
                 patch,
                 MODEL_DLA32,
                 LINK_USB2,
-                CAN_SWITCH_FPGA_SUPPLY
+                CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES
             ]
         );
         assert!(reply[11..].iter().all(|&byte| byte == 0), "the supply is off until the firmware starts");
@@ -362,6 +399,60 @@ mod tests {
             assert_eq!(reply[..4], [MARK, FPGA_SUPPLY, 0, 1], "{command:02x?}: refused, the supply still on");
         }
         assert_eq!(chip.supply, []);
+    }
+
+    #[test]
+    fn the_ports_are_read_as_four_numbers() {
+        let (mut commands, mut chip) = firmware();
+        let reply = send(&mut commands, &mut chip, &[MARK, READ_PORTS]).unwrap();
+        assert_eq!(reply[..4], [MARK, READ_PORTS, 1, 0]);
+        assert_eq!(reply[4..8], 0x1122_3344u32.to_le_bytes());
+        assert_eq!(reply[8..12], 0x5566_7788u32.to_le_bytes());
+        assert_eq!(reply[12..16], 0x0020_0E00u32.to_le_bytes());
+        assert_eq!(reply[16..20], 0x01C0_0000u32.to_le_bytes());
+        assert!(reply[20..].iter().all(|&byte| byte == 0));
+    }
+
+    #[test]
+    fn a_line_is_pulled_and_a_line_towards_the_fpga_is_driven() {
+        use crate::lines::{Mode, Port};
+
+        let (mut commands, mut chip) = firmware();
+        commands.start(&mut chip);
+        let reply = send(&mut commands, &mut chip, &[MARK, SET_LINE, 1, 5, 2]).unwrap();
+        assert_eq!(reply[..4], [MARK, SET_LINE, 1, 0]);
+        let reply = send(&mut commands, &mut chip, &[MARK, SET_LINE, 0, 9, 4]).unwrap();
+        assert_eq!(reply[..4], [MARK, SET_LINE, 1, 0]);
+        assert_eq!(
+            chip.lines,
+            [
+                Setting { port: Port::B, pin: 5, mode: Mode::PullUp },
+                Setting { port: Port::A, pin: 9, mode: Mode::DriveHigh }
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_that_may_not_be_set_is_refused_with_the_reason() {
+        let (mut commands, mut chip) = firmware();
+        // the supply is still off: nothing is driven
+        let reply = send(&mut commands, &mut chip, &[MARK, SET_LINE, 0, 9, 4]).unwrap();
+        assert_eq!(reply[..4], [MARK, SET_LINE, 0, Refusal::SupplyOff as u8]);
+        commands.start(&mut chip);
+        for (command, reason) in [
+            (&[MARK, SET_LINE][..], Refusal::Malformed),
+            (&[MARK, SET_LINE, 0, 9], Refusal::Malformed),
+            (&[MARK, SET_LINE, 2, 9, 1], Refusal::Malformed),
+            (&[MARK, SET_LINE, 0, 9, 9], Refusal::Malformed),
+            (&[MARK, SET_LINE, 0, 13, 2], Refusal::NotALine), // the download pin
+            (&[MARK, SET_LINE, 1, 24, 3], Refusal::NotALine), // the supply's switch
+            (&[MARK, SET_LINE, 0, 18, 4], Refusal::NotALine), // a line the FPGA drives
+            (&[MARK, SET_LINE, 1, 0, 4], Refusal::NotALine),  // a data line
+        ] {
+            let reply = send(&mut commands, &mut chip, command).unwrap();
+            assert_eq!(reply[..4], [MARK, SET_LINE, 0, reason as u8], "{command:02x?}");
+        }
+        assert_eq!(chip.lines, []);
     }
 
     #[test]
