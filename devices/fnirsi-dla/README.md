@@ -121,9 +121,9 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="1a86", ATTR{idProduct}=="5537", TAG+="uaccess
 Reload with `sudo udevadm control --reload-rules && sudo udevadm trigger`, then replug the
 analyser. Linux has not been run on hardware with this driver.
 
-**macOS.** Nothing to install. The current driver's probe and identification ran on macOS (arm64)
-on 2026-12-06; a capture has not been run there. The first version of the driver ran on macOS
-during the feasibility work.
+**macOS.** Nothing to install. The current driver's probe, identification and captures run on
+macOS (Apple silicon): the bench suite passed on 2026-12-06, and on 2026-12-12 the stale-capture
+fix was verified there with PWM0-3 wired to IN0-3 (#44).
 
 **WSL.** Use the Windows build. Otherwise USB devices reach the Linux side only through
 [usbipd-win](https://github.com/dorssel/usbipd-win) (`usbipd list`, `usbipd bind --busid <id>`
@@ -139,6 +139,7 @@ Set `LOGICA_USB=0` to stop Logica from looking for USB analysers.
 | Rates, data layout, Buffer capacity, Stream ceiling, threshold, trigger codes, order, sequence and position, PWM bodies and range | hardware measurements ([PROTOCOL.md](docs/PROTOCOL.md)) |
 | The driver end to end: Buffer and Stream at 1 MS/s to 1 GS/s with 1 to 32 channels and sparse sets, the whole memory, triggers in both modes, outputs off reading low | `cargo run --release -p logica-fnirsi-dla --example dla_check` on hardware (PWM0-3 wired to IN0-3), Windows 11 and macOS (2026-12-06, 14 of 14) |
 | The bench suite: outputs 1 Hz to 20 MHz, all 15 rates with 1 to 32 channels, channel sets, Streams up to 1 GS/s, trigger positions, AND, a level chain, an uncaptured source and a threshold sweep | `dla_rig all` on a DLA-32 Plus (2026-12-06, 88 of 88; [bench/README.md](bench/README.md)) |
+| A Buffer capture never begins with the capture before it (#44) | `dla_stale` on a DLA-32 Plus on macOS (2026-12-12): 153 captures in separate processes and 20 with one open, all the code that was driven; before the fix about one capture in 40 read the one before ([bench/README.md](bench/README.md)). The Windows bench has not repeated the run |
 | The first capture after opening uses the new settings | measured on hardware: the device ignores a setup sent right after the frames of opening or of an output change; the driver now waits (2026-12-06) |
 | Pulse widths and crosstalk: 24 ns pulses captured at 1 GS/s, 2.5 ns still seen at 100 MS/s; no crosstalk from a 100 kHz PRBS or from 24 MHz SPI | the bench ([bench/README.md](bench/README.md), 2026-12-06) |
 | Identification and the USB port | hardware; the probe on 2026-12-06 also verified the id `usb/2` |
@@ -152,12 +153,17 @@ Set `LOGICA_USB=0` to stop Logica from looking for USB analysers.
 | The firmware package's layout, model table and FPGA image | local study of the official package ([FIRMWARE.md](docs/FIRMWARE.md)); no device was flashed |
 | FPGA PGL22G MBG324, 512 MB DDR3 and HSPI | the open firmware project's documentation and the vendor bitstream's IDCODE; not checked on the board by us |
 | A device firmware dump | not taken: no USB readback; no SPI programmer or debug probe attached. See [DUMPING.md](docs/DUMPING.md) |
-| macOS with this driver | the probe, identification and the whole bench suite on hardware (2026-12-06); captures run |
+| macOS with this driver | the probe, identification, captures and the whole bench suite on hardware (2026-12-06), and the stale-capture fix (2026-12-12) |
 | Linux with this driver | not run on hardware |
 | Other firmware versions than 1.1 | not run |
 
 The hardware checks were repeated on macOS on 2026-12-06 with the bench in [`bench/`](bench/):
-`dla_check` passes 14 of 14 and `dla_rig all` 88 of 88.
+`dla_check` passes 14 of 14 and `dla_rig all` 88 of 88. On 2026-12-12, also on macOS and without
+the Nucleo, `dla_stale` repeated the stale-capture check through PWM0-3 looped to IN0-3: 153
+captures in separate processes and 20 with one open were fresh after the fix (#44), where about
+one capture in 40 read the capture before it without it. The Nucleo (JTAG and the 32-input
+search), the DLA-16 Plus, Stream over USB 2 and Linux with this driver were not part of the
+macOS run.
 
 ## Examples
 
@@ -168,6 +174,9 @@ The hardware checks were repeated on macOS on 2026-12-06 with the bench in [`ben
   Plus, 16 channels and a single level on a DLA-16 Plus.
 - `dla_lab` is the measurement tool the protocol facts were established with: it sends a setting
   and shows what the captured data did.
+- `dla_stale` repeats the stale-capture check (#44) with PWM0 to PWM3 wired to IN0 to IN3: each
+  capture drives a different 4-bit code and the tool says whether the capture is that code, one
+  process per capture or one open for all. `threshold` mode needs no wiring.
 
 ## Dumping and open firmware
 

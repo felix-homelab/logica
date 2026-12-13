@@ -59,7 +59,7 @@
 | **Detection and analysis** | Protocols found automatically, with the evidence in plain words; bus grouping; frequency, period, duty cycle and pulse widths; a byte analyser; search over edges, decoded data and values |
 | **Virtual analog channels** | The quantity behind digital data as a curve: an ADC read over SPI, I²C or a parallel bus, a PWM level, a PDM bitstream, and math on those |
 | **Live capture** | Capture and decode while the data arrives, from one device or several lined up in one capture. [Details](docs/user/capture.md) |
-| **FNIRSI DLA-16/32 Plus** | Buffer and Stream capture from 1 MS/s to 1 GS/s, the threshold, a hardware trigger (16 levels on the DLA-32 Plus, one on the DLA-16 Plus) with a chosen position, and the four PWM outputs (switched only by the person). On Windows with the WinUSB driver. [Details](devices/fnirsi-dla/README.md) |
+| **FNIRSI DLA-16/32 Plus** | Buffer and Stream capture from 1 MS/s to 1 GS/s, the threshold, a hardware trigger (16 levels on the DLA-32 Plus, one on the DLA-16 Plus) with a chosen position, and the four PWM outputs (switched only by the person). On Windows it needs the WinUSB driver. [Details](devices/fnirsi-dla/README.md) |
 | **AI agents (MCP)** | Tools to open, capture, decode, search, measure, render a range as an image and point things out to you; every agent action is recorded and can be undone. [Details](docs/user/mcp.md) |
 | **Desktop app** | A dark and a light theme, captures in tabs, decoded data inside the signal rows, cursors and markers, a minimap, a command palette (Ctrl+K) and a keyboard shortcut for everything |
 | **Files** | Opens FNIRSI `.demo`, sigrok `.sr` and VCD; saves `.lacap`, a single-file format that survives an interrupted save. [Details](docs/formats/README.md) |
@@ -78,7 +78,7 @@ Logica 0.1.0 is the first release. Get it from the
 
 `SHA256SUMS` is there to check a download. The installers are not code-signed, so your system
 asks once whether you trust them; [install](docs/user/install.md) says what to click, and how to
-set up the analyser (the WinUSB driver on Windows, a udev rule on Linux).
+set up the analyser (nothing on macOS, the WinUSB driver on Windows, a udev rule on Linux).
 
 ## Try it in two minutes, without hardware
 
@@ -138,7 +138,7 @@ Details: [MCP](docs/user/mcp.md).
 
 | | Supported |
 |---|---|
-| **Logic analysers** | **FNIRSI DLA-32 Plus**: tested for capture on Windows 11; its probe and identification run on macOS; Linux not yet run with this driver.<br>**FNIRSI DLA-16 Plus**: supported and tested against recorded USB traffic, but not yet run on hardware.<br>**Virtual analyser** `logica-vla`: every system |
+| **Logic analysers** | **FNIRSI DLA-32 Plus**: tested for capture on Windows 11 and macOS (Apple silicon); Linux not yet run with this driver.<br>**FNIRSI DLA-16 Plus**: supported and tested against recorded USB traffic, but not yet run on hardware.<br>**Virtual analyser** `logica-vla`: every system |
 | **Open** | `.lacap`, FNIRSI `.demo`, sigrok `.sr`, VCD |
 | **Save and export** | `.lacap`; virtual analog values as CSV |
 
@@ -217,7 +217,8 @@ and needs your confirmation in the app.
 
 **Does it work on Linux and macOS?**
 The app, the decoders, the file formats and the virtual analyser do. Capture from the DLA-32
-Plus is tested on Windows 11 so far; reports from other systems are welcome.
+Plus is tested on Windows 11 and macOS (Apple silicon); Linux has not been run with this driver
+yet, and reports from other systems are welcome.
 
 ## Repository layout
 

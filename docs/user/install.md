@@ -38,7 +38,8 @@ logica inspect some-capture.sr
 
 ## Set up your analyser
 
-The FNIRSI DLA needs one step on Windows (the WinUSB driver) and one on Linux (a udev rule):
+The FNIRSI DLA needs one step on Windows (the WinUSB driver) and one on Linux (a udev rule);
+on macOS nothing has to be installed:
 [set up the DLA](../../devices/fnirsi-dla/README.md#set-up).
 
 Logica does **not** update the analyser's firmware. The official package, the FPGA/board facts and

@@ -744,3 +744,58 @@ fn the_output_queue_refuses_what_the_device_would() {
     assert!(error.0.contains("1 Hz to 20 MHz"), "{error}");
     assert!(queue.take().is_empty());
 }
+
+#[test]
+fn closing_reads_the_filler_a_short_capture_left_behind() {
+    // 32 channels, 300 samples, and the filler does not come with the stop: close must wait
+    // for it, or the next open reads it as the first samples of its capture (#44).
+    let config = config(CaptureMode::Buffer, (0..32).collect(), 300);
+    let mut padded = groups(32, &[0xff; 32], 300);
+    padded.resize(2048, 0x55);
+    let mut steps = open_steps();
+    steps.push(command(cmd::SETUP, setup_body(1, 2, 0, 300)));
+    steps.push(command(cmd::CHANNELS, channels_body(true, u32::MAX)));
+    steps.push(Step::BulkIn { endpoint: DATA_IN, len: 2048, data: padded });
+    steps.push(command(cmd::STOP, Vec::new()));
+    steps.extend(quiet());
+    // closing waits for the late filler and reads it
+    steps.push(Step::BulkIn { endpoint: DATA_IN, len: MAX_READ, data: vec![0x55; 4096] });
+    steps.extend(quiet());
+    steps.extend(outputs_off());
+    // this frame is answered only if the steps above were used in this order
+    steps.push(command(cmd::PWM, vec![PWM_CHANNEL_0]));
+    let mut device = opened(steps);
+    device.configure(&config).unwrap();
+    let outcome = device.run(&mut TestSink::default(), &StopSignal::new()).unwrap();
+    assert_eq!(outcome.samples, 300);
+    device.close();
+    device
+        .set_output(Output { index: 0, enabled: false, frequency_hz: 1.0, duty_percent: 0.0 })
+        .expect("closing read the filler and switched the outputs off");
+}
+
+#[test]
+fn a_filler_that_came_with_the_stop_is_not_read_again_when_closing() {
+    // The stop's drain took a megabyte or more: the filler is done, so closing has nothing
+    // to wait for.
+    let config = config(CaptureMode::Buffer, (0..32).collect(), 300);
+    let mut padded = groups(32, &[0xff; 32], 300);
+    padded.resize(2048, 0x55);
+    let mut steps = open_steps();
+    steps.push(command(cmd::SETUP, setup_body(1, 2, 0, 300)));
+    steps.push(command(cmd::CHANNELS, channels_body(true, u32::MAX)));
+    steps.push(Step::BulkIn { endpoint: DATA_IN, len: 2048, data: padded });
+    steps.push(command(cmd::STOP, Vec::new()));
+    // the drain's four reads: the filler on the first, then quiet
+    steps.push(Step::BulkIn { endpoint: DATA_IN, len: MAX_READ, data: vec![0x55; 1 << 20] });
+    steps.extend(quiet());
+    steps.extend(outputs_off());
+    steps.push(command(cmd::PWM, vec![PWM_CHANNEL_0]));
+    let mut device = opened(steps);
+    device.configure(&config).unwrap();
+    device.run(&mut TestSink::default(), &StopSignal::new()).unwrap();
+    device.close();
+    device
+        .set_output(Output { index: 0, enabled: false, frequency_hz: 1.0, duty_percent: 0.0 })
+        .expect("closing went straight to switching the outputs off");
+}

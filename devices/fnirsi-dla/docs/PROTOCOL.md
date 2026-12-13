@@ -11,10 +11,11 @@ Clean-room rule: [docs/development/clean-room.md](../../../docs/development/clea
 - **written**: the description in libsigrok PR #311 and its discussion (text, not code);
 - **captured**: our Frida user-mode trace of the vendor app's libusb writes on macOS
   (2026-12-02/03; `../fixtures/`);
-- **measured**: our own black-box measurements on Windows 11 (2026-12-03): the DLA's four PWM
-  outputs wired to inputs 0-3, our program sending a setting through WinUSB and the captured data
-  showing its effect. The measurement tool is `../driver/examples/dla_lab.rs`; the driver
-  check is `../driver/examples/dla_check.rs`;
+- **measured**: our own black-box measurements on Windows 11 (2026-12-03) and on macOS
+  (2026-12-06 and 2026-12-12), with the DLA's four PWM outputs wired to inputs 0-3: our program
+  sending a setting and the captured data showing its effect. The measurement tool is
+  `../driver/examples/dla_lab.rs`; the driver checks are `dla_check.rs` and, for the Buffer
+  filler, `dla_stale.rs`.
 - **firmware**: the official DLA-16/32 Plus update package the maintainer provided, studied
   locally on 2026-12-06 ([FIRMWARE.md](FIRMWARE.md)).
 
@@ -157,11 +158,17 @@ the previous threshold.
   whatever index is sent (written limits, confirmed).
 - The device sends the capture, rounded up to whole 1024-byte packets, as soon as it is complete;
   the download runs at about 180 MB/s with 1 MiB reads.
-- It sends roughly 4 MiB more (a repeated stretch of memory), also after a `0x15` stop. Measured
-  on macOS (2026-12-06): the filler follows the capture data within about 4 ms, and the whole
-  4 MiB arrived at once. Left unread, it becomes the start of the next capture's data. After it,
-  the device ignores a new setup for a while: the next capture got no data 20 and 60 ms later,
-  and started 150 ms later. The driver reads the filler before the next capture and waits 500 ms.
+- It sends roughly 3 to 4 MiB more (a repeated stretch of memory), also after a `0x15` stop.
+  When it comes depends on the capture's length. After a 1 s capture of 4 channels (macOS,
+  2026-12-06) it followed the capture data within about 4 ms, and the whole 3 MiB arrived at
+  once. After a 100 ms capture of 32 channels (macOS, 2026-12-12) it came about 0.6-1 s later,
+  long after a process that read the capture had stopped reading: the next process to open the
+  analyser then read that filler as the first samples of its capture (one capture in about 40;
+  the first samples were the previous capture's loopback code, the rest the filler's repeated
+  memory). After the filler the device ignores a new setup for a while: the next capture got no
+  data 20 and 60 ms later, and started 150 ms later. The driver reads the filler before the next
+  capture (up to 2.5 s after the stop) and again when it closes the device, so a one-shot process
+  does not leave it for the next open.
 - A very short capture (100 samples) arrives only with that filler, about 1 s later.
 
 ## Stream (measured)
@@ -258,7 +265,8 @@ needs captures much longer than that; with shorter ones it reads the setting bef
 4. The Loop and Roll methods (byte 2 values other than 0 and 2).
 5. Stream over USB 2 and its rates.
 6. The DLA-16 Plus identification reply (expected `DL16`, not measured).
-7. Why the Buffer filler exists, and the exact quiet time the device needs after it.
+7. Why the Buffer filler exists. Its timing by capture length is measured (above); the exact
+   quiet time the device needs after it is not.
 
 ## Sources
 

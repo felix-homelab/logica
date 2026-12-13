@@ -54,6 +54,9 @@ const STREAM_BYTES_PER_SECOND_USB2: f64 = 30e6;
 /// After a Buffer download the device sends about 4 MiB of filler roughly a second later;
 /// the next capture waits up to this long for it so it cannot prefix that capture's data.
 const FILLER_WAIT: Duration = Duration::from_millis(2_500);
+/// A stop that read at least this much after a Buffer capture has taken the filler with it;
+/// less than this and the rest is still due.
+const FILLER_SEEN: u64 = 1 << 20;
 /// After sending data the device ignores a new setup for a while: 20 and 60 ms were too short
 /// for the next capture to start, 150 ms was enough; this leaves a margin.
 const SETTLE: Duration = Duration::from_millis(500);
@@ -414,8 +417,7 @@ impl Unpacker {
 
 impl FnirsiDlaDevice {
     /// Reads whatever the device still sends until it is quiet for `quiet`, then cancels.
-    /// When anything arrived, waits until the device takes commands again.
-    fn drain(&mut self, quiet: Duration) -> u64 {
+    fn drain_now(&mut self, quiet: Duration) -> u64 {
         let mut drained = 0;
         for _ in 0..4 {
             let _ = self.transport.submit_bulk_in(DATA_IN, MAX_READ);
@@ -431,6 +433,13 @@ impl FnirsiDlaDevice {
             }
         }
         self.transport.cancel_all();
+        drained
+    }
+
+    /// Reads whatever the device still sends until it is quiet for `quiet`, then cancels.
+    /// When anything arrived, waits until the device takes commands again.
+    fn drain(&mut self, quiet: Duration) -> u64 {
+        let drained = self.drain_now(quiet);
         if drained > 0 {
             std::thread::sleep(SETTLE);
         }
@@ -658,6 +667,10 @@ impl Device for FnirsiDlaDevice {
 
     fn close(&mut self) {
         self.config = None;
+        // Do not leave a capture's filler for whoever opens the device next: it arrives about
+        // a second after a short capture, long after this run stopped reading, and the next
+        // open would take it for the first samples of its capture (#44).
+        self.flush_filler();
         // the outputs are off whenever we let go of the device
         let _ = self.outputs_off();
     }
@@ -719,10 +732,13 @@ impl FnirsiDlaDevice {
         } else {
             Duration::from_millis(20)
         };
-        self.drain(quiet);
+        let drained = self.drain(quiet);
         self.ready_at = Instant::now() + SETTLE;
         if config.mode == CaptureMode::Buffer {
-            self.filler_until = Some(Instant::now() + FILLER_WAIT);
+            // If the filler did not come with the stop, it is still due: a short capture's
+            // filler arrives about a second later. Keep its deadline so the next capture, or
+            // closing, reads it rather than leaving it for the next open (#44).
+            self.filler_until = (drained < FILLER_SEEN).then(|| Instant::now() + FILLER_WAIT);
         }
         // an output frame the cancel may have caught, and changes that came after the last read,
         // are written now (an output setting can be written again without harm)
