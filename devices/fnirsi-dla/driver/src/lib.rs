@@ -8,16 +8,19 @@
 //!
 //! [`boot`] is the host side of our own bootloader's update protocol, and [`firmware`] the update
 //! of an analyser that waits in that bootloader from FNIRSI's firmware file (ADR 0016). The
-//! standalone flasher (`examples/dla_boot.rs`) uses `boot` directly.
+//! standalone flasher (`examples/dla_boot.rs`) uses `boot` directly. [`ours`] is the host side of
+//! our own MCU firmware, which cannot capture yet; the bench tool `examples/dla_fw.rs` uses it.
 
 pub mod adapter;
 pub mod boot;
 pub mod driver;
 pub mod firmware;
+pub mod ours;
 pub mod setup;
 pub mod trigger;
 
 pub use logica_fnirsi_dla_protocol::boot as boot_wire;
+pub use logica_fnirsi_dla_protocol::ours as ours_wire;
 pub use logica_fnirsi_dla_protocol::{mcu, wire};
 
 pub use adapter::FnirsiDlaEngineDriver;

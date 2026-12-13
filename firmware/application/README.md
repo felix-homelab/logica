@@ -119,6 +119,34 @@ whose path has not run on a device either. Then the bootloader is reached with S
 chip's factory bootloader, with the case open
 ([bootloader/README.md](../bootloader/README.md#on-a-device)).
 
+## From the computer
+
+Logica lists an analyser that runs this firmware with its model and the firmware's version,
+says that it cannot capture, and offers "Update firmware…", which sends it into the bootloader
+and writes FNIRSI's firmware (the driver's `adapter.rs`). Opening it for a capture is refused
+with the same sentence.
+
+For the bench there is a tool of its own, which is not an engine command and not reachable
+through MCP:
+
+```
+cargo run -p logica-fnirsi-dla --example dla_fw -- describe
+cargo run -p logica-fnirsi-dla --example dla_fw -- supply on|off|reload
+cargo run -p logica-fnirsi-dla --example dla_fw -- ports
+cargo run -p logica-fnirsi-dla --example dla_fw -- line PA18 float|down|up|low|high
+cargo run -p logica-fnirsi-dla --example dla_fw -- scan
+cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
+```
+
+`scan` pulls every line the MCU does not drive down and up and says which follow the pull;
+a line that does not is held by the FPGA. The command bytes are in the protocol crate
+(`devices/fnirsi-dla/protocol/src/ours.rs`) and the driver's client in `driver/src/ours.rs`,
+which is tested against this firmware's own command code.
+
+On Windows the tool needs the WinUSB driver for the device. The firmware shows the
+bootloader's USB descriptors, and on the maintainer's computer Windows has bound WCH's CH375
+driver to the bootloader (2026-12-13), so it is likely to bind it to this firmware as well.
+
 ## What is not verified
 
 - **Nothing has run on a device.** The image builds and its logic is tested on the computer.

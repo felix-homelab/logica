@@ -1,0 +1,208 @@
+//! A bench tool for our own MCU firmware (`firmware/application`). It is **not an engine command
+//! and is not reachable through MCP**: it is a tool for the maintainer, for finding out on the
+//! bench how the MCU and the FPGA are wired (`gateware/listen/README.md`). **It has not run
+//! against a device**: the firmware has not run on one yet.
+//!
+//! ```text
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- describe
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- supply on|off|reload
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- ports
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- line PA18 float|down|up|low|high
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- scan
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
+//! ```
+//!
+//! It finds `1a86:5537`, asks `0x81` and `0xD0`, and goes on only if that is our firmware (byte
+//! 9 of the version reply is 3 and the protocol version is 1). Nothing it does is kept: the
+//! supply and the lines are as the firmware sets them again after the next restart. Which lines
+//! may be pulled or driven is the firmware's decision, not this program's; a refusal is printed
+//! with its reason. On Windows the device needs WinUSB, as for the other examples.
+
+use std::process::ExitCode;
+
+use logica_device::usb::NusbTransport;
+use logica_fnirsi_dla::boot::{Link, UsbLink};
+use logica_fnirsi_dla::ours::{Firmware, FirmwareError};
+use logica_fnirsi_dla::ours_wire::{
+    CAN_SET_LINES, CAN_SWITCH_FPGA_SUPPLY, Description, Mode, Port, Ports, Supply,
+};
+
+const USAGE: &str = "\
+usage: dla_fw <subcommand>
+  describe                              what the firmware is and whether the FPGA has its supply
+  supply <on|off|reload>                switch the FPGA's supply; reload is off and on again, so the FPGA loads its image anew
+  ports                                 the levels at the MCU's pins and which of them it drives
+  line <pin> <float|down|up|low|high>   make one line to the FPGA an input, pull it, or drive it (pin: PA0 to PB23)
+  scan                                  pull every line the MCU does not drive down and up, and say which follow
+  bootloader                            restart into the bootloader and stay there";
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn failed(error: FirmwareError) -> String {
+    error.to_string()
+}
+
+/// Reads a pin name: `PA9`, `pb23`.
+fn pin(text: &str) -> Result<(Port, u8), String> {
+    let wrong = || format!("{text} is not a pin: write PA0 to PA31 or PB0 to PB31.");
+    let upper = text.to_ascii_uppercase();
+    let (port, number) = match (upper.strip_prefix("PA"), upper.strip_prefix("PB")) {
+        (Some(number), _) => (Port::A, number),
+        (_, Some(number)) => (Port::B, number),
+        _ => return Err(wrong()),
+    };
+    match number.parse::<u8>() {
+        Ok(number) if number < 32 => Ok((port, number)),
+        _ => Err(wrong()),
+    }
+}
+
+fn mode(text: &str) -> Result<Mode, String> {
+    Ok(match text {
+        "float" => Mode::Float,
+        "down" => Mode::PullDown,
+        "up" => Mode::PullUp,
+        "low" => Mode::DriveLow,
+        "high" => Mode::DriveHigh,
+        other => return Err(format!("{other} is not a setting: use float, down, up, low or high.")),
+    })
+}
+
+fn pin_name(port: Port, pin: u8) -> String {
+    format!("P{}{pin}", if port == Port::A { 'A' } else { 'B' })
+}
+
+/// The pins of a port whose bits are set, as names.
+fn names(port: Port, bits: u32) -> String {
+    let names: Vec<String> =
+        (0..32).filter(|pin| bits & (1 << pin) != 0).map(|pin| pin_name(port, pin)).collect();
+    if names.is_empty() { "none".to_string() } else { names.join(" ") }
+}
+
+fn show(description: &Description) {
+    let [major, minor, patch] = description.version;
+    let model = description.model_name().map_or_else(
+        || format!("an unknown model (byte {:#04x})", description.model),
+        |(name, _)| name.to_string(),
+    );
+    println!("Logica's firmware {major}.{minor}.{patch} on {model}, on USB {}.", description.link);
+    println!("The FPGA's supply is {}.", if description.fpga_supply_on { "on" } else { "off" });
+    let can = |bit: u8, what: &str| {
+        if description.capabilities & bit == 0 {
+            println!("This firmware cannot {what}.");
+        }
+    };
+    can(CAN_SWITCH_FPGA_SUPPLY, "switch the FPGA's supply");
+    can(CAN_SET_LINES, "read its ports or set lines");
+}
+
+fn show_ports(ports: &Ports) {
+    for (index, port) in [Port::A, Port::B].into_iter().enumerate() {
+        let letter = if port == Port::A { 'A' } else { 'B' };
+        println!("port {letter}: levels {:#010x}, driven {:#010x}", ports.levels[index], ports.driven[index]);
+        println!("  high:   {}", names(port, ports.levels[index]));
+        println!("  driven: {}", names(port, ports.driven[index]));
+    }
+}
+
+/// What a line did when it was pulled down and then up.
+fn verdict(low: bool, high: bool) -> &'static str {
+    match (low, high) {
+        (false, true) => "follows the pull: nothing drives it",
+        (false, false) => "stays low: something holds it low, or pulls it down harder",
+        (true, true) => "stays high: something holds it high, or pulls it up harder",
+        (true, false) => "reads the opposite of the pull: it is changing by itself",
+    }
+}
+
+/// Pulls every line the MCU does not drive down and up, reads it each time, and lets go of it.
+fn scan<L: Link>(firmware: &mut Firmware<L>) -> Result<(), String> {
+    let before = firmware.ports().map_err(failed)?;
+    println!("Lines the MCU drives are left alone. A line that is refused is no line to the FPGA.");
+    for (index, port) in [Port::A, Port::B].into_iter().enumerate() {
+        for number in 0..32 {
+            let bit = 1u32 << number;
+            if before.driven[index] & bit != 0 {
+                continue;
+            }
+            // the firmware refuses what is no line to the FPGA; those are not listed
+            if firmware.set_line(port, number, Mode::PullDown).is_err() {
+                continue;
+            }
+            let low = firmware.ports().map_err(failed)?.levels[index] & bit != 0;
+            firmware.set_line(port, number, Mode::PullUp).map_err(failed)?;
+            let high = firmware.ports().map_err(failed)?.levels[index] & bit != 0;
+            firmware.set_line(port, number, Mode::Float).map_err(failed)?;
+            println!("{:<5} {}", pin_name(port, number), verdict(low, high));
+        }
+    }
+    println!("Every line that was pulled is an input without a pull now.");
+    Ok(())
+}
+
+fn run() -> Result<(), String> {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    // Read the words first, so that a wrong one does not need the analyser.
+    enum Plan {
+        Describe,
+        Supply(Supply),
+        Ports,
+        Line(Port, u8, Mode),
+        Scan,
+        Bootloader,
+    }
+    let plan = match words.as_slice() {
+        ["describe"] => Plan::Describe,
+        ["supply", "on"] => Plan::Supply(Supply::On),
+        ["supply", "off"] => Plan::Supply(Supply::Off),
+        ["supply", "reload"] => Plan::Supply(Supply::OffAndOn),
+        ["ports"] => Plan::Ports,
+        ["line", name, setting] => {
+            let (port, number) = pin(name)?;
+            Plan::Line(port, number, mode(setting)?)
+        }
+        ["scan"] => Plan::Scan,
+        ["bootloader"] => Plan::Bootloader,
+        _ => return Err(USAGE.into()),
+    };
+
+    let transport = NusbTransport::open(0x1a86, 0x5537)
+        .map_err(|error| error.0)?
+        .ok_or("No analyser with USB ID 1a86:5537 is connected.")?;
+    let mut firmware = Firmware::identify(UsbLink::new(transport)).map_err(failed)?;
+    show(firmware.description());
+
+    match plan {
+        Plan::Describe => {}
+        Plan::Supply(supply) => {
+            let on = firmware.fpga_supply(supply).map_err(failed)?;
+            println!("The FPGA's supply is {} now.", if on { "on" } else { "off" });
+            if on && supply != Supply::Off {
+                println!("The FPGA takes about 2 s to load its image from the flash.");
+            }
+        }
+        Plan::Ports => show_ports(&firmware.ports().map_err(failed)?),
+        Plan::Line(port, number, mode) => {
+            firmware.set_line(port, number, mode).map_err(failed)?;
+            let ports = firmware.ports().map_err(failed)?;
+            let index = usize::from(port == Port::B);
+            let level = ports.levels[index] & (1 << number) != 0;
+            println!("{} is set and reads {}.", pin_name(port, number), if level { "high" } else { "low" });
+        }
+        Plan::Scan => scan(&mut firmware)?,
+        Plan::Bootloader => {
+            firmware.enter_bootloader().map_err(failed)?;
+            println!("Sent. The analyser restarts and waits in its bootloader; dla_boot talks to it there.");
+        }
+    }
+    Ok(())
+}

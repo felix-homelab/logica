@@ -3,7 +3,8 @@
 //!
 //! An analyser that waits in our own bootloader (`firmware/bootloader/`) has the same USB ID as
 //! one that runs its firmware. It is listed too, as a device that cannot capture and says why,
-//! and [`VirtualDriver::firmware`] opens it for an update.
+//! and [`VirtualDriver::firmware`] opens it for an update. So is an analyser that runs our own
+//! firmware (`firmware/application/`), which cannot capture yet.
 
 use std::time::Duration;
 
@@ -15,7 +16,8 @@ use logica_device::{
 use super::boot::{Bootloader, Link, UsbLink};
 use super::driver::{FnirsiDla, identity};
 use super::firmware::{DlaFirmware, plan_unseen};
-use super::{boot_wire, mcu};
+use super::ours::Firmware;
+use super::{boot_wire, mcu, ours_wire};
 use logica_device::usb::NusbTransport;
 
 const COMMAND_OUT: u8 = 0x02;
@@ -25,25 +27,81 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(1);
 /// The FNIRSI DLA-16/32 Plus as the engine sees it.
 pub struct FnirsiDlaEngineDriver;
 
-/// Whether the analyser on `transport` is in our bootloader: its answer to the version request
-/// the driver sends anyway says so in byte 9. FNIRSI's firmware answers the same request, so a
-/// running analyser is asked nothing it is not asked already.
-fn in_our_bootloader(transport: &mut dyn Transport) -> bool {
+/// What answered the version request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Runs {
+    /// Our bootloader: byte 9 of the reply is 2.
+    OurBootloader,
+    /// Our firmware: byte 9 is 3.
+    OurFirmware,
+    /// FNIRSI's firmware, another bootloader, or nothing that answers.
+    Other,
+}
+
+/// Reads the reply to the version request.
+fn who(reply: &[u8]) -> Runs {
+    if boot_wire::parse_version(reply).is_ok_and(|version| version.is_ours()) {
+        Runs::OurBootloader
+    } else if ours_wire::is_ours(reply) {
+        Runs::OurFirmware
+    } else {
+        Runs::Other
+    }
+}
+
+/// What runs on the analyser on `transport`: its answer to the version request the driver sends
+/// anyway says so in byte 9. FNIRSI's firmware answers the same request, so a running analyser
+/// is asked nothing it is not asked already.
+fn what_runs(transport: &mut dyn Transport) -> Runs {
     let asked = transport
         .submit_bulk_out(COMMAND_OUT, mcu::request(mcu::VERSION, 0).to_vec())
         .and_then(|_| transport.reap(ANSWER_WITHIN));
     if !matches!(asked, Ok(Some(_))) {
         transport.cancel_all();
-        return false;
+        return Runs::Other;
     }
     let answer = transport.submit_bulk_in(MCU_IN, mcu::REPLY_LEN).and_then(|_| transport.reap(ANSWER_WITHIN));
     match answer {
-        Ok(Some(done)) => boot_wire::parse_version(&done.data).is_ok_and(|version| version.is_ours()),
+        Ok(Some(done)) => who(&done.data),
         _ => {
             transport.cancel_all();
-            false
+            Runs::Other
         }
     }
+}
+
+fn in_our_bootloader(transport: &mut dyn Transport) -> bool {
+    what_runs(transport) == Runs::OurBootloader
+}
+
+/// The sentence for an analyser that runs our firmware.
+fn our_firmware_note(version: [u8; 3]) -> String {
+    format!(
+        "It runs Logica's own firmware {}.{}.{}, which cannot capture yet. Write FNIRSI's firmware with \"Update firmware…\" to capture with it.",
+        version[0], version[1], version[2]
+    )
+}
+
+/// The analyser as the list shows it while it runs our firmware.
+fn our_firmware_info(transport: NusbTransport) -> Option<DeviceInfo> {
+    let (port, link_speed) = (transport.port_path(), transport.link_speed());
+    let firmware = Firmware::identify(UsbLink::new(transport)).ok()?;
+    let description = firmware.description();
+    let version = description.version;
+    Some(DeviceInfo {
+        id: identity(None, port.as_deref()),
+        driver: "fnirsi-dla".to_string(),
+        model: description.model_name().map_or("FNIRSI DLA-16/32 Plus", |(name, _)| name).to_string(),
+        serial: None,
+        firmware: Some(format!("Logica {}.{}.{}", version[0], version[1], version[2])),
+        port,
+        link_speed,
+        // none that it can capture
+        channels: 0,
+        updatable: false,
+        problem: None,
+        waiting: Some(our_firmware_note(version)),
+    })
 }
 
 /// The analyser as the list shows it while it waits in our bootloader.
@@ -119,17 +177,22 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
             // it is there but cannot be opened: say so instead of showing nothing
             Err(error) => return vec![unopened(&error)],
         };
-        let info = if in_our_bootloader(&mut transport) {
-            waiting_info(transport)
-        } else {
-            FnirsiDla.probe(&mut transport).ok().flatten()
+        let info = match what_runs(&mut transport) {
+            Runs::OurBootloader => waiting_info(transport),
+            Runs::OurFirmware => our_firmware_info(transport),
+            Runs::Other => FnirsiDla.probe(&mut transport).ok().flatten(),
         };
         info.into_iter().collect()
     }
 
     fn open(&self, id: &str) -> Result<Box<dyn Device>, DeviceError> {
-        let transport =
+        let mut transport =
             Self::open_transport()?.ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
+        if what_runs(&mut transport) == Runs::OurFirmware {
+            return Err(DeviceError::new(
+                "The analyser runs Logica's own firmware, which cannot capture yet. Write FNIRSI's firmware with \"Update firmware…\" to capture with it.",
+            ));
+        }
         let device = FnirsiDla.open(Box::new(transport))?;
         if device.info().id != id {
             return Err(DeviceError::new(
@@ -151,7 +214,8 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
         if in_our_bootloader(&mut transport) {
             return Ok(Box::new(DlaUpdate::Waiting(our_bootloader(transport)?)));
         }
-        // it runs its application: it is sent into the bootloader when the update starts
+        // it runs an application, FNIRSI's or ours: it is sent into the bootloader when the
+        // update starts. Both take the two commands that does it with.
         drop(transport);
         Ok(Box::new(DlaUpdate::Running))
     }
@@ -209,8 +273,11 @@ fn enter(progress: &mut dyn FnMut(FirmwareProgress)) -> Result<UsbFirmware, Devi
                 continue;
             }
         };
-        if in_our_bootloader(&mut transport) {
-            return our_bootloader(transport);
+        match what_runs(&mut transport) {
+            Runs::OurBootloader => return our_bootloader(transport),
+            // our firmware, which has not restarted yet
+            Runs::OurFirmware => continue,
+            Runs::Other => {}
         }
         // It answers, but not as our bootloader. Either it has not restarted yet and is still
         // the application, or it is in FNIRSI's or the open project's bootloader.
@@ -255,5 +322,35 @@ impl FirmwareUpdate for DlaUpdate {
             Self::Waiting(firmware) => firmware.run(file, progress),
             Self::Running => Err(DeviceError::new("The analyser is not in its bootloader.")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn version_reply(state: u8, kind: u8) -> Vec<u8> {
+        let mut reply = vec![0; 64];
+        reply[..4].copy_from_slice(&[0x0A, 0x81, 1, state]);
+        reply[9] = kind;
+        reply
+    }
+
+    #[test]
+    fn byte_nine_of_the_version_reply_says_what_runs() {
+        assert_eq!(who(&version_reply(0x62, 2)), Runs::OurBootloader);
+        assert_eq!(who(&version_reply(0x61, 3)), Runs::OurFirmware);
+        // FNIRSI's firmware 1.1, as recorded: 0a 81 01 61 01 01 01 00 01 00
+        assert_eq!(who(&version_reply(0x61, 0)), Runs::Other);
+        assert_eq!(who(&[]), Runs::Other);
+        assert_eq!(who(&[0x0A, 0x81, 1, 0x61, 0, 0, 0, 0, 0, 3]), Runs::Other, "too short to be ours");
+    }
+
+    #[test]
+    fn the_note_for_our_firmware_says_why_and_what_to_do() {
+        let note = our_firmware_note([0, 2, 0]);
+        assert!(
+            note.contains("0.2.0") && note.contains("cannot capture") && note.contains("Update firmware")
+        );
     }
 }
