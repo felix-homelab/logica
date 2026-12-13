@@ -12,7 +12,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **An analyser that runs Logica's own experimental firmware is listed.** That firmware cannot
   capture yet. The list now shows such an FNIRSI DLA with its model and the firmware's
   version and says why it cannot capture, instead of showing nothing; "Update firmware…"
-  writes FNIRSI's firmware to it again. (#PR)
+  writes FNIRSI's firmware to it again. (#63)
 
 ## [0.2.0] - 2026-12-13
 
