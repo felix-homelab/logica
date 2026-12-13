@@ -13,6 +13,9 @@ the host software and are released with it (ADR 0012).
   colours, to prove the tools, the oscillator and light pins and loading over JTAG. It is
   written in Verilog for Pango Design Suite and builds to a bitstream there (2026-12-11);
   loaded over JTAG from the bench it runs and steps the light; its check in a simulator passes.
+- [`listen/`](listen/README.md) is a second small design: it drives none of the lines to the
+  MCU, so that the bench can find out which MCU pin reaches which FPGA pin. Its check in a
+  simulator passes (2026-12-13); it has not been built or loaded.
 - Verilog and Pango Design Suite are what that first design uses, not a decision: no hardware
   description language or toolchain is chosen for the real design, and no layout is decided.
 - The part is a **Pango PGL22G in the MBG324 package** (the open firmware project names it; the
