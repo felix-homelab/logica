@@ -1,7 +1,7 @@
 # Gateware
 
-**Nothing here is for installing. There is one small design, which builds and runs when it is
-loaded from the bench.**
+**Nothing here is for installing. There are two small designs: one builds and runs when it is
+loaded from the bench, the other has only been checked in a simulator.**
 
 This folder is the planned home of Logica's own FPGA design for the FNIRSI DLA-16/32 Plus:
 sampling, the capture memory, the trigger, the PWM outputs and the link to the MCU. The bootloader
