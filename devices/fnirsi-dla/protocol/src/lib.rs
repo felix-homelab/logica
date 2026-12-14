@@ -4,10 +4,14 @@
 //! [`boot`] is the command set of our own bootloader (`firmware/bootloader`) and [`ours`] that of
 //! our own MCU firmware (`firmware/application`); both use `core` only.
 //!
+//! [`packed`] is the sample stream of our own gateware, compressed and in counted, checked
+//! blocks; nothing produces it yet.
+//!
 //! This crate is only data layout and checksums, with no USB and no engine types, so the host
 //! driver and, later, the firmware in this repository can share one definition.
 
 pub mod boot;
 pub mod mcu;
 pub mod ours;
+pub mod packed;
 pub mod wire;

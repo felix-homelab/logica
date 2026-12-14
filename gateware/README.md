@@ -61,9 +61,11 @@ than it. A design that only equals FNIRSI's is not the goal. What that means for
 - **Compression.** The samples are compressed in the FPGA, before the memory and before the
   link to the MCU, so that both the 512 MB of memory and the USB link hold more time of a
   signal that is not changing all the time. A signal that changes at every sample must not
-  take more room than it does uncompressed by more than a small, known amount. The format is
-  not chosen; it is defined once in `devices/fnirsi-dla/protocol`, with a decoder and a
-  reference encoder there that the gateware's simulation is checked against.
+  take more room than it does uncompressed by more than a small, known amount. A first
+  layout is written down in
+  [packed-stream.md](../devices/fnirsi-dla/docs/packed-stream.md) and defined once in
+  `devices/fnirsi-dla/protocol`, with a decoder and a reference encoder that the gateware's
+  simulation is checked against. No design produces it yet.
 - **More stable.** Nothing is lost without being seen: the blocks of a capture are counted
   and checked, so a gap is reported with its place and length (the stock stream has gaps and
   no counter, [PROTOCOL.md](../devices/fnirsi-dla/docs/PROTOCOL.md)). A stream that the

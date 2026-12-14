@@ -1,0 +1,510 @@
+//! The packed sample stream of our own gateware: samples in counted, checked blocks, compressed
+//! where the signal stands still. The layout and the reasons are in
+//! `devices/fnirsi-dla/docs/packed-stream.md`.
+//!
+//! [`Decoder`] is what the host reads the stream with. [`Encoder`] is the reference the
+//! gateware's simulation is checked against: it decides as the hardware is meant to, block by
+//! block, with two fixed buffers and no look ahead beyond them. Both use `core` only.
+//!
+//! No gateware produces this stream yet; until one does, the layout may still change.
+
+use core::fmt;
+
+/// A block is 256 words of 32 bits: one USB 3 packet.
+pub const BLOCK_WORDS: usize = 256;
+/// The words of a block that hold samples.
+pub const PAYLOAD_WORDS: usize = 250;
+/// A block in bytes, little-endian words.
+pub const BLOCK_BYTES: usize = BLOCK_WORDS * 4;
+
+/// The upper half of a block's first word: "LP".
+pub const MAGIC: u32 = 0x4C50;
+/// The layout's version, in bits 15:8 of the first word.
+pub const VERSION: u32 = 1;
+
+const FLAG_WIDTH: u32 = 0b11;
+/// The payload is runs, not plain samples.
+const FLAG_RUNS: u32 = 1 << 2;
+/// The capture's last block.
+const FLAG_LAST: u32 = 1 << 3;
+/// Samples were dropped before this block: the analyser could not keep up.
+const FLAG_DROPPED: u32 = 1 << 4;
+const FLAGS_KNOWN: u32 = FLAG_WIDTH | FLAG_RUNS | FLAG_LAST | FLAG_DROPPED;
+
+const SEQUENCE: usize = 1;
+const FIRST_LOW: usize = 2;
+const FIRST_HIGH: usize = 3;
+const PAYLOAD: usize = 4;
+const USED: usize = 254;
+const CRC: usize = 255;
+
+/// One block of the stream.
+pub type Block = [u32; BLOCK_WORDS];
+
+/// How many channels a sample has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Width {
+    W8,
+    W16,
+    W32,
+}
+
+impl Width {
+    /// Bits of one sample.
+    pub const fn bits(self) -> u32 {
+        match self {
+            Self::W8 => 8,
+            Self::W16 => 16,
+            Self::W32 => 32,
+        }
+    }
+
+    const fn code(self) -> u32 {
+        match self {
+            Self::W8 => 0,
+            Self::W16 => 1,
+            Self::W32 => 2,
+        }
+    }
+
+    const fn from_code(code: u32) -> Option<Self> {
+        match code {
+            0 => Some(Self::W8),
+            1 => Some(Self::W16),
+            2 => Some(Self::W32),
+            _ => None,
+        }
+    }
+
+    const fn mask(self) -> u32 {
+        match self {
+            Self::W8 => 0xFF,
+            Self::W16 => 0xFFFF,
+            Self::W32 => u32::MAX,
+        }
+    }
+
+    /// The samples a block holds when they are not compressed.
+    pub const fn plain_samples(self) -> usize {
+        PAYLOAD_WORDS * 32 / self.bits() as usize
+    }
+
+    /// The longest run one token holds.
+    pub const fn longest_run(self) -> u64 {
+        match self {
+            Self::W8 => 1 << 24,
+            Self::W16 => 1 << 16,
+            Self::W32 => 1 << 32,
+        }
+    }
+
+    /// Words of one run token: the value and its count share a word, except at 32 channels.
+    const fn token_words(self) -> usize {
+        match self {
+            Self::W8 | Self::W16 => 1,
+            Self::W32 => 2,
+        }
+    }
+}
+
+const CRC_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        #[allow(clippy::cast_possible_truncation)]
+        let mut value = byte as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            value = if value & 1 != 0 { (value >> 1) ^ 0xEDB8_8320 } else { value >> 1 };
+            bit += 1;
+        }
+        table[byte] = value;
+        byte += 1;
+    }
+    table
+};
+
+/// The CRC-32 (the one of Ethernet and zip) of `words` as little-endian bytes.
+pub fn crc32(words: &[u32]) -> u32 {
+    let mut crc = u32::MAX;
+    for word in words {
+        for byte in word.to_le_bytes() {
+            crc = CRC_TABLE[usize::from(crc.to_le_bytes()[0] ^ byte)] ^ (crc >> 8);
+        }
+    }
+    !crc
+}
+
+/// A block from the bytes of one packet.
+pub fn block_from_bytes(bytes: &[u8; BLOCK_BYTES]) -> Block {
+    let mut block = [0; BLOCK_WORDS];
+    let (words, _) = bytes.as_chunks::<4>();
+    for (word, four) in block.iter_mut().zip(words) {
+        *word = u32::from_le_bytes(*four);
+    }
+    block
+}
+
+/// A block as the bytes of one packet.
+pub fn block_to_bytes(block: &Block) -> [u8; BLOCK_BYTES] {
+    let mut bytes = [0; BLOCK_BYTES];
+    let (words, _) = bytes.as_chunks_mut::<4>();
+    for (four, word) in words.iter_mut().zip(block) {
+        *four = word.to_le_bytes();
+    }
+    bytes
+}
+
+/// The reference encoder. Samples go in one at a time; whole blocks come out.
+///
+/// For each block it fills two buffers at once: the samples as they are, and the same samples
+/// as runs. When the plain buffer is full and the runs did not fit beside it, the plain block
+/// is sent. Otherwise the block goes on as runs until those are full. So a block never holds
+/// fewer samples than a plain one, and a signal that changes at every sample costs only the
+/// six words of a block that are not samples.
+pub struct Encoder {
+    width: Width,
+    sequence: u32,
+    /// The index of the block's first sample.
+    first: u64,
+    /// Samples in the block so far.
+    samples: u64,
+    dropped: bool,
+    plain: [u32; PAYLOAD_WORDS],
+    /// The plain buffer still counts: it is not full, or the runs did not fit.
+    plain_live: bool,
+    runs: [u32; PAYLOAD_WORDS],
+    /// Words of finished run tokens.
+    run_words: usize,
+    /// The run that is still growing: its value and length.
+    run: Option<(u32, u64)>,
+    /// The runs did not fit into a block before the plain buffer was full.
+    overflowed: bool,
+}
+
+impl Encoder {
+    pub const fn new(width: Width) -> Self {
+        Self {
+            width,
+            sequence: 0,
+            first: 0,
+            samples: 0,
+            dropped: false,
+            plain: [0; PAYLOAD_WORDS],
+            plain_live: true,
+            runs: [0; PAYLOAD_WORDS],
+            run_words: 0,
+            run: None,
+            overflowed: false,
+        }
+    }
+
+    /// Takes one sample. Bits above the width are ignored.
+    pub fn push(&mut self, sample: u32, out: &mut dyn FnMut(&Block)) {
+        let sample = sample & self.width.mask();
+        if !self.plain_live {
+            if self.add_to_runs(sample) {
+                self.samples += 1;
+                return;
+            }
+            // the runs are full: the block goes, and the sample starts the next one
+            self.send(false, out);
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let place = self.samples as usize;
+        let bits = self.width.bits() as usize;
+        self.plain[place * bits / 32] |= sample << (place * bits % 32);
+        if !self.overflowed && !self.add_to_runs(sample) {
+            self.overflowed = true;
+        }
+        self.samples += 1;
+        if place + 1 == self.width.plain_samples() {
+            if self.overflowed {
+                self.send(false, out);
+            } else {
+                self.plain_live = false;
+            }
+        }
+    }
+
+    /// Says that `count` samples were not taken here, as when the memory is full. The block in
+    /// work is sent, and the next one carries the mark and starts `count` samples later.
+    pub fn drop_samples(&mut self, count: u64, out: &mut dyn FnMut(&Block)) {
+        if count == 0 {
+            return;
+        }
+        if self.samples != 0 {
+            self.send(false, out);
+        }
+        self.first += count;
+        self.dropped = true;
+    }
+
+    /// Ends the capture: what is in work goes out as the last block, which may be empty.
+    pub fn finish(&mut self, out: &mut dyn FnMut(&Block)) {
+        self.send(true, out);
+    }
+
+    /// Adds a sample to the runs, or says that it does not fit.
+    fn add_to_runs(&mut self, sample: u32) -> bool {
+        let token = self.width.token_words();
+        match &mut self.run {
+            Some((value, count)) if *value == sample && *count < self.width.longest_run() => {
+                *count += 1;
+                return true;
+            }
+            Some(_) if self.run_words + 2 * token > PAYLOAD_WORDS => return false,
+            Some(_) => self.close_run(),
+            None => {}
+        }
+        self.run = Some((sample, 1));
+        true
+    }
+
+    /// Writes the growing run as a token.
+    fn close_run(&mut self) {
+        let Some((value, count)) = self.run.take() else { return };
+        #[allow(clippy::cast_possible_truncation)]
+        let less_one = (count - 1) as u32;
+        if self.width == Width::W32 {
+            self.runs[self.run_words] = value;
+            self.runs[self.run_words + 1] = less_one;
+        } else {
+            self.runs[self.run_words] = value | (less_one << self.width.bits());
+        }
+        self.run_words += self.width.token_words();
+    }
+
+    fn send(&mut self, last: bool, out: &mut dyn FnMut(&Block)) {
+        let plain = self.plain_live && self.overflowed;
+        let mut block = [0; BLOCK_WORDS];
+        let mut flags = self.width.code();
+        if last {
+            flags |= FLAG_LAST;
+        }
+        if self.dropped {
+            flags |= FLAG_DROPPED;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        if plain {
+            let used = (self.samples as usize * self.width.bits() as usize).div_ceil(32);
+            block[PAYLOAD..PAYLOAD + used].copy_from_slice(&self.plain[..used]);
+            block[USED] = used as u32 | ((self.samples as u32) << 16);
+        } else {
+            flags |= FLAG_RUNS;
+            self.close_run();
+            block[PAYLOAD..PAYLOAD + self.run_words].copy_from_slice(&self.runs[..self.run_words]);
+            block[USED] = self.run_words as u32;
+        }
+        block[0] = (MAGIC << 16) | (VERSION << 8) | flags;
+        block[SEQUENCE] = self.sequence;
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            block[FIRST_LOW] = self.first as u32;
+            block[FIRST_HIGH] = (self.first >> 32) as u32;
+        }
+        block[CRC] = crc32(&block[..CRC]);
+        out(&block);
+
+        self.sequence = self.sequence.wrapping_add(1);
+        self.first += self.samples;
+        self.samples = 0;
+        self.dropped = false;
+        self.plain = [0; PAYLOAD_WORDS];
+        self.plain_live = true;
+        self.run_words = 0;
+        self.run = None;
+        self.overflowed = false;
+    }
+}
+
+/// `count` samples of the same `value`, the first at `index`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Run {
+    pub index: u64,
+    pub value: u32,
+    pub count: u64,
+}
+
+/// Samples that are missing before a block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gap {
+    /// The first missing sample.
+    pub at: u64,
+    /// How many are missing.
+    pub samples: u64,
+    /// Blocks that did not arrive. 0 when the analyser itself dropped the samples.
+    pub blocks: u32,
+    /// The analyser says it dropped samples here.
+    pub dropped: bool,
+}
+
+/// What a block held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Taken {
+    pub sequence: u32,
+    /// The index of its first sample.
+    pub first: u64,
+    /// The samples in it.
+    pub samples: u64,
+    /// What is missing between the block before and this one.
+    pub gap: Option<Gap>,
+    /// It was the capture's last block.
+    pub last: bool,
+}
+
+/// Why a block was not taken. The decoder is as before the block; the samples of a refused
+/// block show as a gap before the next good one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackedError {
+    /// The first word is not a block's: wrong mark or version.
+    NotABlock { word: u32 },
+    /// The checksum does not fit the block.
+    Damaged { expected: u32, found: u32 },
+    /// The block is for another number of channels than the capture.
+    OtherWidth { bits: u32 },
+    /// A field has a value the layout does not allow.
+    Malformed(&'static str),
+    /// The block is an earlier one, or the same again.
+    OutOfOrder { expected: u32, found: u32 },
+    /// The capture's last block has already been taken.
+    Ended,
+}
+
+impl fmt::Display for PackedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotABlock { word } => {
+                write!(f, "The data is not a block of the packed stream: it starts with {word:#010x}.")
+            }
+            Self::Damaged { expected, found } => write!(
+                f,
+                "A block of the stream is damaged: its checksum is {found:#010x}, its content gives {expected:#010x}."
+            ),
+            Self::OtherWidth { bits } => {
+                write!(
+                    f,
+                    "A block of the stream has samples of {bits} channels, not what the capture was set to."
+                )
+            }
+            Self::Malformed(what) => write!(f, "A block of the stream is not as the layout says: {what}."),
+            Self::OutOfOrder { expected, found } => {
+                write!(f, "Block {found} of the stream came where block {expected} or a later one was due.")
+            }
+            Self::Ended => write!(f, "A block came after the capture's last block."),
+        }
+    }
+}
+
+/// Reads the stream block by block.
+pub struct Decoder {
+    width: Width,
+    sequence: u32,
+    /// The index the next sample has when nothing is missing.
+    next: u64,
+    ended: bool,
+}
+
+impl Decoder {
+    pub const fn new(width: Width) -> Self {
+        Self { width, sequence: 0, next: 0, ended: false }
+    }
+
+    /// The index of the next sample that is due.
+    pub const fn next_sample(&self) -> u64 {
+        self.next
+    }
+
+    /// Takes one block and hands its samples to `sink` as runs, in order. Equal samples that
+    /// follow each other inside the block come as one run.
+    pub fn take(&mut self, block: &Block, sink: &mut dyn FnMut(Run)) -> Result<Taken, PackedError> {
+        if self.ended {
+            return Err(PackedError::Ended);
+        }
+        let head = block[0];
+        if head >> 16 != MAGIC || (head >> 8) & 0xFF != VERSION {
+            return Err(PackedError::NotABlock { word: head });
+        }
+        let expected = crc32(&block[..CRC]);
+        if block[CRC] != expected {
+            return Err(PackedError::Damaged { expected, found: block[CRC] });
+        }
+        let flags = head & 0xFF;
+        if flags & !FLAGS_KNOWN != 0 {
+            return Err(PackedError::Malformed("a flag is set that has no meaning"));
+        }
+        let width =
+            Width::from_code(flags & FLAG_WIDTH).ok_or(PackedError::Malformed("the width has no meaning"))?;
+        if width != self.width {
+            return Err(PackedError::OtherWidth { bits: width.bits() });
+        }
+        let runs = flags & FLAG_RUNS != 0;
+        let used = (block[USED] & 0xFFFF) as usize;
+        let plain_samples = (block[USED] >> 16) as usize;
+        if used > PAYLOAD_WORDS {
+            return Err(PackedError::Malformed("more words are used than a block has"));
+        }
+        if runs && (plain_samples != 0 || !used.is_multiple_of(width.token_words())) {
+            return Err(PackedError::Malformed("the runs do not end with a whole run"));
+        }
+        if !runs && used != (plain_samples * width.bits() as usize).div_ceil(32) {
+            return Err(PackedError::Malformed("the words used do not fit the number of samples"));
+        }
+        let payload = &block[PAYLOAD..PAYLOAD + used];
+
+        let sequence = block[SEQUENCE];
+        let lost = sequence.wrapping_sub(self.sequence);
+        if lost > u32::MAX / 2 {
+            return Err(PackedError::OutOfOrder { expected: self.sequence, found: sequence });
+        }
+        let first = u64::from(block[FIRST_LOW]) | (u64::from(block[FIRST_HIGH]) << 32);
+        let dropped = flags & FLAG_DROPPED != 0;
+        if first < self.next {
+            return Err(PackedError::Malformed("its first sample is one that has already come"));
+        }
+        if first != self.next && lost == 0 && !dropped {
+            return Err(PackedError::Malformed("samples are missing and nothing says why"));
+        }
+        let gap = (lost != 0 || dropped || first != self.next).then_some(Gap {
+            at: self.next,
+            samples: first - self.next,
+            blocks: lost,
+            dropped,
+        });
+
+        let mut index = first;
+        if runs {
+            for token in payload.chunks_exact(width.token_words()) {
+                let (value, less_one) = match *token {
+                    [value, less_one] => (value, less_one),
+                    [both] => (both & width.mask(), both >> width.bits()),
+                    _ => unreachable!("a token is one or two words"),
+                };
+                let count = u64::from(less_one) + 1;
+                sink(Run { index, value, count });
+                index += count;
+            }
+        } else {
+            let bits = width.bits() as usize;
+            let sample = |place: usize| (payload[place * bits / 32] >> (place * bits % 32)) & width.mask();
+            let mut from = 0;
+            for place in 1..=plain_samples {
+                if place == plain_samples || sample(place) != sample(from) {
+                    let count = (place - from) as u64;
+                    sink(Run { index, value: sample(from), count });
+                    index += count;
+                    from = place;
+                }
+            }
+        }
+
+        let last = flags & FLAG_LAST != 0;
+        self.sequence = sequence.wrapping_add(1);
+        self.next = index;
+        self.ended = last;
+        Ok(Taken { sequence, first, samples: index - first, gap, last })
+    }
+}
+
+#[cfg(test)]
+mod tests;
