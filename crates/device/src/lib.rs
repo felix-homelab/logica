@@ -538,6 +538,12 @@ pub trait Transport: Send {
     fn reap(&mut self, timeout: Duration) -> Result<Option<TransferDone>, DeviceError>;
     /// Cancels every pending transfer and forgets it; afterwards nothing is pending.
     fn cancel_all(&mut self);
+    /// Makes a bulk endpoint usable again after a transfer on it failed: the host's side is
+    /// reset and the device is told (a cleared halt). Nothing may be pending on it. A
+    /// transport that has no such state does nothing.
+    fn clear_halt(&mut self, _endpoint: u8) -> Result<(), DeviceError> {
+        Ok(())
+    }
     /// The physical port path, when the transport can name it.
     fn port_path(&self) -> Option<String> {
         None

@@ -569,3 +569,40 @@ fn a_staged_bootloader_that_reads_back_wrong_leaves_the_one_in_place() {
     assert!(!fake.codes().contains(&wire::REPLACE));
     assert_eq!(fake.sim.bytes(0, old.len()), old);
 }
+
+#[test]
+fn a_stream_that_arrives_whole_leaves_its_endpoint_alone() {
+    let steps = (0..3).map(|n| Step::BulkIn { endpoint: 0x81, len: 1024, data: vec![n; 1024] }).collect();
+    let mut link = UsbLink::new(ReplayTransport::new(steps));
+    let mut got = Vec::new();
+    link.read_stream(0x81, 3072, 1024, Duration::from_millis(10), &mut |part| got.push(part[0])).unwrap();
+    assert_eq!(got, [0, 1, 2]);
+    assert!(link.transport.cleared().is_empty());
+    assert!(link.transport.finished());
+}
+
+#[test]
+fn a_stream_that_stops_or_fails_has_its_endpoint_started_again() {
+    // nothing more comes: the read that never finishes is cancelled and the endpoint cleared
+    let mut link = UsbLink::new(ReplayTransport::new(vec![
+        Step::BulkIn { endpoint: 0x81, len: 1024, data: vec![7; 1024] },
+        Step::BulkInPending { endpoint: 0x81, len: 1024 },
+    ]));
+    let mut taken = 0;
+    let error = link
+        .read_stream(0x81, 2048, 1024, Duration::from_millis(10), &mut |part| taken += part.len())
+        .unwrap_err();
+    assert_eq!(taken, 1024);
+    assert!(error.to_string().contains("stopped after 1024 of 2048 bytes"), "{error}");
+    assert_eq!(link.transport.cleared(), [0x81]);
+
+    // an empty read ends the stream; also then
+    let mut link = UsbLink::new(ReplayTransport::new(vec![Step::BulkIn {
+        endpoint: 0x81,
+        len: 1024,
+        data: Vec::new(),
+    }]));
+    let error = link.read_stream(0x81, 1024, 1024, Duration::from_millis(10), &mut |_| {}).unwrap_err();
+    assert!(error.to_string().contains("ended after 0 of 1024 bytes"), "{error}");
+    assert_eq!(link.transport.cleared(), [0x81]);
+}
