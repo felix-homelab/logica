@@ -60,6 +60,9 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   (`0xD2`) and whenever the firmware starts, so `supply reload` or unplugging brings the
   flash's image back. It has loaded our blink design on a device
   ([below](#loading-an-image-over-usb-2026-12-14)).
+- **Reads out the USB 3 block** (`0xD8`): eight of its registers as they read, changing
+  nothing. The firmware does not use the block yet; this is the first tool for writing a USB 3
+  device of our own ([usb3-research.md](../usb3-research.md#read-on-a-device)).
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
   record asks for it. A firmware that hangs then ends in the bootloader.
 - **Does not answer what it cannot do.** FNIRSI's request for the model name (`0x10`) gets no
@@ -157,6 +160,7 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- scan
 cargo run -p logica-fnirsi-dla --example dla_fw -- flash id|sleep|wake
 cargo run -p logica-fnirsi-dla --example dla_fw -- listen
 cargo run -p logica-fnirsi-dla --example dla_fw -- load <image.bin>
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3
 cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 ```
 

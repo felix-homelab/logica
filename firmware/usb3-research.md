@@ -1,6 +1,7 @@
 # Facts for a USB 3 device stack on the CH569
 
-**A research note, not a design, and nothing in it was tried on a device.** The stack it
+**A research note, not a design. Nothing in it was tried on a device, except the one
+read-out in "Read on a device" near the end.** The stack it
 prepares is not written yet ([the firmware note](README.md)).
 
 Written on 2026-12-14 by an AI agent (Claude) as a research task. Nothing here was tried on a
@@ -795,6 +796,28 @@ To be measured on hardware, or decided by trying:
 19. The current English datasheet: only the Chinese V1.0 copy could be fetched. A newer edition
     may say more about chapter 17; the vendor repository's own issue asking for a reference
     manual was closed without one.
+
+## Read on a device
+
+On 2026-12-14 our firmware got a command that reads eight registers of the block and changes
+nothing (`0xD8`, `dla_fw usb3`). On a DLA-32 Plus, with the firmware on USB 2 and the block
+never touched by it or by our bootloader, they read **[O]**:
+
+| Register | Value | What it says |
+|---|---|---|
+| `LINK_CFG` | `0x00001128` | The low byte is the `0x28` the examples write to switch the block off (PHY interface in reset, LFPS receiver off). Bits 8 and 12 are set besides; de-emphasis is bit 8 |
+| `LINK_CTRL` | `0x70000013` | The low byte is the examples' "off" value `0x13`: P3 and "go disabled". Bits 30:28 are set; nothing names them |
+| `LINK_INT_CTRL` | `0` | No link interrupt enabled |
+| `LINK_INT_FLAG` | `0` | No flag set |
+| `LINK_STATUS` | `0x00001030` | Bits 5:4 are 3: the PHY is in P3, as the CH32H417's description has it. Bits 11:8 are 0, which there would mean U0, not SS.Disabled (4); bit 12 is set. So the link state is **not** where the analogy puts it, or not valid while the block is off |
+| `USB_CONTROL` | `0x80000006` | The low byte is the examples' "off" value `0x6`; bit 31 is set, the bit the hot reset handling sets and whose meaning is unknown |
+| `USB_STATUS` | `0` | |
+| `UEP_CFG` | `0` | No endpoint enabled |
+
+So after reset the block is in the state the examples call switched off, and the register
+places and the "off" values agree with what was collected. Whether `LINK_STATUS` bits 11:8
+follow the link once the block runs is still open (point 4 of the list above); this read-out
+is the tool for it.
 
 ## Provenance
 

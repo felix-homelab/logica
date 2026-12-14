@@ -12,6 +12,7 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- flash id|sleep|wake
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- listen
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- load <image.bin> [counter|keep|both]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 //! ```
 //!
@@ -41,6 +42,7 @@ usage: dla_fw <subcommand>
   flash <id|sleep|wake>                 ask the flash with the FPGA image for its ID; before that, send it into deep power-down or wake it (FPGA supply off only)
   listen                                switch the FPGA's supply off and on and say what crosses the flash's bus while the FPGA starts
   load <image.bin> [counter|keep|both]  load an FPGA image over USB without writing the flash: the flash is sent to sleep and the MCU answers the FPGA in its place. The flash's own image loads again after supply reload or unplugging. The last word tries the SPI block with its byte counter written once, kept written, or both
+  usb3                                  registers of the MCU's USB 3 block as they read; nothing is changed
   bootloader                            restart into the bootloader and stay there";
 
 fn main() -> ExitCode {
@@ -239,6 +241,7 @@ fn run() -> Result<(), String> {
         Flash(Flash),
         Listen,
         Load(Vec<u8>, u8),
+        Usb3,
         Bootloader,
     }
     let plan = match words.as_slice() {
@@ -267,6 +270,7 @@ fn run() -> Result<(), String> {
             let image = std::fs::read(path).map_err(|error| format!("{path} cannot be read: {error}."))?;
             Plan::Load(image, flags)
         }
+        ["usb3"] => Plan::Usb3,
         ["bootloader"] => Plan::Bootloader,
         _ => return Err(USAGE.into()),
     };
@@ -309,6 +313,22 @@ fn run() -> Result<(), String> {
             }
             println!("Sending {} bytes. Nothing is written to the flash.", image.len());
             show_loaded(&firmware.load_fpga(&image, flags).map_err(failed)?, image.len());
+        }
+        Plan::Usb3 => {
+            let r = firmware.usb3_registers().map_err(failed)?;
+            println!("The USB 3 block's registers, as they read (the firmware does not use the block):");
+            for (name, value) in [
+                ("LINK_CFG", r.link_cfg),
+                ("LINK_CTRL", r.link_ctrl),
+                ("LINK_INT_CTRL", r.link_int_ctrl),
+                ("LINK_INT_FLAG", r.link_int_flag),
+                ("LINK_STATUS", r.link_status),
+                ("USB_CONTROL", r.usb_control),
+                ("USB_STATUS", r.usb_status),
+                ("UEP_CFG", r.uep_cfg),
+            ] {
+                println!("  {name:<14} {value:#010x}");
+            }
         }
         Plan::Bootloader => {
             firmware.enter_bootloader().map_err(failed)?;

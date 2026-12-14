@@ -83,6 +83,10 @@ const SPI0_TOTAL_CNT: Reg<u16> = Reg::at(0x4000_400C);
 const SPI0_DMA_NOW: Reg<u32> = Reg::at(0x4000_4014);
 const SPI0_DMA_BEG: Reg<u32> = Reg::at(0x4000_4018);
 const SPI0_DMA_END: Reg<u32> = Reg::at(0x4000_401C);
+/// The USB 3 block. WCH documents only where it is; the registers' names and places are as
+/// `firmware/usb3-research.md` has them.
+const USBSS: usize = 0x4000_8000;
+const USBSS_READ: [usize; 8] = [0x00, 0x04, 0x08, 0x0C, 0x10, 0x20, 0x24, 0x70];
 const STK_CTLR: Reg<u32> = Reg::at(0xE000_F000);
 const STK_CNTL: Reg<u32> = Reg::at(0xE000_F004);
 const STK_CMPLR: Reg<u32> = Reg::at(0xE000_F00C);
@@ -631,6 +635,10 @@ impl Hardware for Chip {
 
     fn read_ports(&mut self) -> [u32; 4] {
         [PA_PIN.read(), PB_PIN.read(), PA_DIR.read(), PB_DIR.read()]
+    }
+
+    fn read_usb3(&mut self) -> [u32; 8] {
+        USBSS_READ.map(|offset| Reg::<u32>::at(USBSS + offset).read())
     }
 
     fn flash_exchange(&mut self, out: &[u8], into: &mut [u8]) {
