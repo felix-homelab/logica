@@ -46,6 +46,12 @@ pub const MODE_AWAY_CHIP_RESET: u8 = 3;
 /// Try the link and answer on the control endpoint, so that the host can enumerate the
 /// device. Only the link's larger events and each kind of request are noted then.
 pub const MODE_ENUMERATE: u8 = 4;
+/// Go to USB 3 and stay there: the commands are taken on USB 3 from then on. The firmware
+/// goes back to USB 2 when it is told to, when the link is lost, or when no command came in
+/// the first seconds.
+pub const MODE_STAY: u8 = 5;
+/// Go back to USB 2. Only on USB 3.
+pub const MODE_LEAVE: u8 = 6;
 
 /// How the firmware came back on USB 2. Byte 6 of the reply.
 pub const BACK_BY_USB2: u8 = 1;

@@ -41,7 +41,7 @@ use crate::fpga::Fpga;
 use crate::identity::VERSION as FIRMWARE_VERSION;
 use crate::lines::{Refusal, Setting};
 use crate::load::{self, Outcome, Request};
-use crate::usb3::{MODE_ENUMERATE, Trial};
+use crate::usb3::{MODE_LEAVE, Trial};
 
 /// Every reply is this long.
 pub const REPLY_BYTES: usize = 64;
@@ -52,6 +52,7 @@ pub const PROTOCOL_VERSION: u8 = 1;
 pub const FIRMWARE_KIND: u8 = 3;
 /// The describe reply's byte for a USB 2 link.
 pub const LINK_USB2: u8 = 2;
+pub const LINK_USB3: u8 = 3;
 
 pub const MARK: u8 = 0x0A;
 pub const VERSION: u8 = 0x81;
@@ -94,6 +95,9 @@ pub const CAN_TRY_USB3: u8 = 0x20;
 pub const USB3_TRIAL_MOST: u8 = 50;
 /// `0xDA` is refused with this while nothing was tried since the firmware started.
 pub const REFUSED_NOT_TRIED: u8 = 5;
+/// The command is not for the USB link the firmware is on: a try of USB 3 and a load are for
+/// USB 2 only, leaving USB 3 for USB 3 only.
+pub const REFUSED_WRONG_LINK: u8 = 6;
 /// `0xD2`, byte 2.
 pub const SUPPLY_OFF: u8 = 0;
 pub const SUPPLY_ON: u8 = 1;
@@ -120,6 +124,11 @@ impl Commands {
     /// `model` is the model byte from the factory block and `link` the USB link the host is on.
     pub const fn new(model: u8, link: u8) -> Self {
         Self { model, link, stay: false, fpga: Fpga::new(), load: None, usb3_trial: None, usb3_tried: None }
+    }
+
+    /// Notes the USB link the host is on now, [`LINK_USB2`] or [`LINK_USB3`].
+    pub fn set_link(&mut self, link: u8) {
+        self.link = link;
     }
 
     /// The try of the USB 3 link the host asked for, once, in milliseconds. The chip leaves
@@ -220,10 +229,15 @@ impl Commands {
             TRY_USB3 => match command.get(2) {
                 Some(&tenths)
                     if (1..=USB3_TRIAL_MOST).contains(&tenths)
-                        && command.get(3).is_none_or(|&mode| mode <= MODE_ENUMERATE) =>
+                        && command.get(3).is_none_or(|&mode| mode <= MODE_LEAVE) =>
                 {
                     let mode = command.get(3).copied().unwrap_or(crate::usb3::MODE_LINK);
-                    self.usb3_trial = Some((u32::from(tenths) * 100, mode));
+                    if (mode == MODE_LEAVE) == (self.link == LINK_USB3) {
+                        self.usb3_trial = Some((u32::from(tenths) * 100, mode));
+                    } else {
+                        done = false;
+                        result[3] = REFUSED_WRONG_LINK;
+                    }
                 }
                 _ => {
                     done = false;
@@ -292,6 +306,10 @@ impl Commands {
                 if bytes == 0 || bytes > load::MOST_BYTES {
                     done = false;
                     result[3] = 1;
+                } else if self.link != LINK_USB2 {
+                    // the loader takes the image from the USB 2 device only, so far
+                    done = false;
+                    result[3] = REFUSED_WRONG_LINK;
                 } else {
                     // no reply now: the image follows, and the reply says how the load ended
                     self.load = Some(Request { bytes, flags: command[2] });
@@ -657,7 +675,7 @@ mod tests {
         send(&mut commands, &mut chip, &[MARK, TRY_USB3, 5, 3]).unwrap();
         assert_eq!(commands.take_usb3_trial(), Some((500, 3)), "away from USB 2 only");
         assert_eq!(
-            send(&mut commands, &mut chip, &[MARK, TRY_USB3, 5, 5]).unwrap()[..4],
+            send(&mut commands, &mut chip, &[MARK, TRY_USB3, 5, 7]).unwrap()[..4],
             [MARK, TRY_USB3, 0, 1]
         );
         assert_eq!(commands.take_usb3_trial(), None, "once");
@@ -669,6 +687,35 @@ mod tests {
         let reply = send(&mut commands, &mut chip, &[MARK, READ_USB3_TRIAL]).unwrap();
         assert_eq!(reply[..6], [MARK, READ_USB3_TRIAL, 1, 0, TRIED | LINK_READY, 1]);
         assert_eq!(reply[16..19], [20, 3, 0]);
+    }
+
+    #[test]
+    fn on_usb_3_only_leaving_is_taken_and_on_usb_2_everything_but() {
+        use crate::usb3::{MODE_LEAVE, MODE_STAY};
+
+        let (mut commands, mut chip) = firmware();
+        let refused = [MARK, TRY_USB3, 0, REFUSED_WRONG_LINK];
+        assert_eq!(send(&mut commands, &mut chip, &[MARK, TRY_USB3, 1, MODE_LEAVE]).unwrap()[..4], refused);
+        assert_eq!(
+            send(&mut commands, &mut chip, &[MARK, TRY_USB3, 1, MODE_STAY]).unwrap()[..4],
+            [MARK, TRY_USB3, 1, 0]
+        );
+        assert_eq!(commands.take_usb3_trial(), Some((100, MODE_STAY)));
+
+        commands.set_link(LINK_USB3);
+        assert_eq!(send(&mut commands, &mut chip, &[MARK, DESCRIBE]).unwrap()[9], LINK_USB3);
+        assert_eq!(send(&mut commands, &mut chip, &[MARK, TRY_USB3, 1, MODE_STAY]).unwrap()[..4], refused);
+        assert_eq!(send(&mut commands, &mut chip, &[MARK, TRY_USB3, 20]).unwrap()[..4], refused);
+        let mut load = vec![MARK, LOAD, 0, 0];
+        load.extend_from_slice(&1000u32.to_le_bytes());
+        assert_eq!(send(&mut commands, &mut chip, &load).unwrap()[..4], [MARK, LOAD, 0, REFUSED_WRONG_LINK]);
+        assert_eq!(commands.take_usb3_trial(), None);
+        assert_eq!(commands.take_load(), None);
+        assert_eq!(
+            send(&mut commands, &mut chip, &[MARK, TRY_USB3, 1, MODE_LEAVE]).unwrap()[..4],
+            [MARK, TRY_USB3, 1, 0]
+        );
+        assert_eq!(commands.take_usb3_trial(), Some((100, MODE_LEAVE)));
     }
 
     #[test]

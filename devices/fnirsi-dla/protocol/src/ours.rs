@@ -471,7 +471,9 @@ pub fn parse_usb3(raw: &[u8]) -> Result<Usb3Registers, Error> {
 /// `0xD9`: leave USB 2, try the USB 3 link for `tenths` tenths of a second (1 to 50) and
 /// come back on USB 2. The reply comes before the device leaves.
 ///
-/// `mode` 0 tries the link; 4 tries it and answers on the control endpoint as well. 1 to 3 leave the USB 3 block alone and only take the device off
+/// `mode` 0 tries the link; 4 tries it and answers on the control endpoint as well; 5 goes
+/// to USB 3 and takes the commands there until 6 is sent on USB 3, the link is lost, or no
+/// command came for 10 s after the change. 1 to 3 leave the USB 3 block alone and only take the device off
 /// USB 2 for that long: 1 plainly, 2 with the USB 2 block's engine reset meanwhile, 3 coming
 /// back by a reset of the chip.
 pub fn try_usb3(tenths: u8, mode: u8) -> [u8; 4] {

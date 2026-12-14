@@ -9,11 +9,13 @@
 
 use core::ptr::{read_volatile, write_volatile};
 
+use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
+use logica_dla_firmware::commands::REPLY_BYTES;
 use logica_dla_firmware::usb3::{
     ADDRESSED, CONFIGURED, DESCRIPTOR_EVENT, HOST_PRESENT, LINK_DISABLED, LINK_READY, REQUEST_EVENT, SET_UP,
     STAYED_BUSY, TRIED, Trial, USB_STATUS_EVENT,
 };
-use logica_dla_firmware::usb3_control::{Control, EP0_BYTES, control};
+use logica_dla_firmware::usb3_control::{BULK_BYTES, Control, EP0_BYTES, control};
 
 use crate::ch569::{Reg, TICKS_PER_MS, feed_watchdog, now, ticks_since, wait_ms};
 
@@ -37,6 +39,11 @@ const UEP_CFG: Reg<u32> = register(0x70);
 const UEP0_DMA: Reg<u32> = register(0x74);
 const UEP0_RX_CTRL: Reg<u32> = register(0x78);
 const UEP0_TX_CTRL: Reg<u32> = register(0x7C);
+// Endpoint 2 has its receive buffer's register before its send buffer's, unlike the others.
+const UEP2_RX_DMA: Reg<u32> = register(0x90);
+const UEP2_TX_DMA: Reg<u32> = register(0x94);
+const UEP2_RX_CTRL: Reg<u32> = register(0x98);
+const UEP2_TX_CTRL: Reg<u32> = register(0x9C);
 
 /// The buffer of endpoint 0 in RAMX, 512 bytes between the USB 2 buffers and the loader's
 /// ring, for both directions.
@@ -49,10 +56,66 @@ const EP0_SEND_ONE: u32 = 0x1401_0000;
 const EP0_STALL: u32 = 0x0801_0000;
 /// "Ready" for endpoint 0: the host may go on with the request.
 const EP0_READY: u32 = 0x41;
+/// The reply's length as the register takes it.
+#[allow(clippy::cast_possible_truncation)]
+const REPLY_PACKET: u32 = REPLY_BYTES as u32;
 const EP0_IS_SETUP: u32 = 1 << 30;
 const EP0_IS_STATUS: u32 = 1 << 29;
 const USB_DIRECTION_IN: u32 = 1 << 12;
 const USB_ENDPOINT: u32 = 7 << 8;
+
+/// The command endpoint's buffer, one 1,024-byte packet, and the reply's, in RAMX beside the
+/// others.
+const COMMAND_BUFFER: u32 = 0x2002_0400;
+const REPLY_BUFFER: u32 = 0x2002_0A00;
+/// The part of an endpoint's control register that holds its sequence number: kept when the
+/// rest is cleared.
+const SEQUENCE: u32 = 0x03E0_0000;
+const BULK_TAKE_ONE: u32 = (1 << 26) | (1 << 16);
+/// One packet to send; its length is added.
+const BULK_SEND_ONE: u32 = (1 << 28) | (1 << 26) | (1 << 16);
+/// "Ready" for one packet on endpoint 2, out and in.
+const COMMAND_READY: u32 = 0x49;
+const REPLY_READY: u32 = 0x4B;
+
+/// Lets the host send one command. With `tell` the host is told so; at the start it is not,
+/// since it has not been turned away yet.
+fn take_command(tell: bool) {
+    UEP2_RX_DMA.write(COMMAND_BUFFER);
+    UEP2_RX_CTRL.write((UEP2_RX_CTRL.read() & SEQUENCE) | BULK_TAKE_ONE);
+    if tell {
+        USB_FC_CTRL.write(COMMAND_READY);
+    }
+}
+
+/// Handles one event on the command or the reply endpoint (`usb3-research.md`, section 5).
+/// Returns whether a command arrived.
+fn bulk_event(in_taken: bool, command: &mut dyn FnMut(&[u8], &mut [u8; REPLY_BYTES]) -> bool) -> bool {
+    if in_taken {
+        // the reply has gone: nothing more to send until the next one
+        UEP2_TX_CTRL.write(UEP2_TX_CTRL.read() & SEQUENCE);
+        return false;
+    }
+    let event = UEP2_RX_CTRL.read();
+    let length = ((event & 0xFFFF) as usize).min(BULK_BYTES);
+    // the host is turned away while the command is handled
+    UEP2_RX_CTRL.write(event & SEQUENCE);
+    // SAFETY: both buffers are RAMX set aside for this endpoint pair; the block writes the one
+    // and reads the other only when they are armed, which they are not here.
+    let (packet, reply) = unsafe {
+        (
+            core::slice::from_raw_parts(COMMAND_BUFFER as *const u8, length),
+            &mut *(REPLY_BUFFER as *mut [u8; REPLY_BYTES]),
+        )
+    };
+    if command(packet, reply) {
+        UEP2_TX_DMA.write(REPLY_BUFFER);
+        UEP2_TX_CTRL.write((UEP2_TX_CTRL.read() & SEQUENCE) | BULK_SEND_ONE | REPLY_PACKET);
+        USB_FC_CTRL.write(REPLY_READY);
+    }
+    take_command(true);
+    true
+}
 
 /// What the control endpoint remembers between the stages of a request.
 #[derive(Default)]
@@ -64,7 +127,13 @@ struct Ep0 {
 
 /// Handles one event on endpoint 0 (`usb3-research.md`, section 4). Every answer is one
 /// packet: nothing this device says is longer than 512 bytes.
-fn endpoint0(state: &mut Ep0, in_taken: bool, trial: &mut Trial, mut note: impl FnMut(&mut Trial, u8)) {
+fn endpoint0(
+    state: &mut Ep0,
+    in_taken: bool,
+    bulk: bool,
+    trial: &mut Trial,
+    mut note: impl FnMut(&mut Trial, u8),
+) {
     if in_taken {
         // the data has gone: take the host's status stage
         USB_FC_CTRL.write(EP0_READY);
@@ -112,7 +181,18 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, trial: &mut Trial, mut note: impl 
                 if value != 0 {
                     trial.ended |= SET_UP;
                 }
+                if bulk {
+                    // both endpoints start their sequence again; commands may come
+                    UEP2_RX_CTRL.write(0);
+                    UEP2_TX_CTRL.write(0);
+                    take_command(false);
+                }
             }
+            Control::ClearHalt(COMMAND_ENDPOINT) if bulk => {
+                UEP2_RX_CTRL.write(0);
+                take_command(true);
+            }
+            Control::ClearHalt(REPLY_ENDPOINT) if bulk => UEP2_TX_CTRL.write(0),
             Control::ClearHalt(_) | Control::Acknowledge | Control::TakeData => {}
         }
         // no data, or data from the host: one arming takes whichever comes
@@ -180,7 +260,7 @@ fn power(state: u32, trial: &mut Trial) {
     LINK_CTRL.write((LINK_CTRL.read() & !3) | state);
 }
 
-fn start(trial: &mut Trial, enumerate: bool) {
+fn start(trial: &mut Trial, serve: Serve) {
     LINK_CFG.write(0x140);
     LINK_CTRL.write(0x12);
     if !settled() {
@@ -192,8 +272,12 @@ fn start(trial: &mut Trial, enumerate: bool) {
     }
     USB_STATUS.write(0x13);
     USB_CONTROL.write(0x0003_0021);
-    // endpoint 0 both ways, or nothing
-    UEP_CFG.write(if enumerate { 0x0101 } else { 0 });
+    // receiving in the low byte, sending in the next: endpoint 0, and endpoint 2
+    UEP_CFG.write(match serve {
+        Serve::Link => 0,
+        Serve::Control => 0x0101,
+        Serve::Commands => 0x0505,
+    });
     UEP0_DMA.write(EP0_BUFFER);
     LINK_CFG.write(LINK_CFG.read() | 0x2);
     LINK_INT_CTRL.write(LINK_ENABLES);
@@ -208,102 +292,152 @@ fn stop(trial: &mut Trial) {
     USB_CONTROL.write(0x6);
 }
 
-/// Switches the block on, serves the link for `milliseconds` and switches the block off. The
-/// USB 2 device must be off meanwhile. With `enumerate` the control endpoint answers too, and
-/// only the link's larger events and each kind of request are noted.
-pub fn try_link(milliseconds: u32, enumerate: bool) -> Trial {
-    const LARGER: u32 = READY | INACTIVE | DISABLED | WARM_RESET | HOT_RESET;
-    let mut trial = Trial::new();
-    let mut ep0 = Ep0::default();
-    let mut requests_seen = [false; 128];
-    let mut capability_due = false;
-    let mut status_seen = 0;
-    start(&mut trial, enumerate);
-    let started = now();
-    loop {
-        feed_watchdog();
-        let ms = ticks_since(started) / TICKS_PER_MS;
-        if ms >= milliseconds || trial.ended & LINK_DISABLED != 0 {
-            break;
+/// What the block answers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Serve {
+    /// The link only: no endpoint.
+    Link,
+    /// The control endpoint as well, so that a host can enumerate the device.
+    Control,
+    /// The command and reply endpoints as well.
+    Commands,
+}
+
+/// The block switched on, and what has been seen of the link since.
+pub struct Port {
+    serve: Serve,
+    trial: Trial,
+    ep0: Ep0,
+    requests_seen: [bool; 128],
+    capability_due: bool,
+    status_seen: u32,
+    flags_seen: u32,
+    started: u32,
+    partner_left: bool,
+}
+
+impl Port {
+    /// Switches the block on. The USB 2 device must be off.
+    pub fn start(serve: Serve) -> Self {
+        let mut trial = Trial::new();
+        start(&mut trial, serve);
+        Self {
+            serve,
+            trial,
+            ep0: Ep0::default(),
+            requests_seen: [false; 128],
+            capability_due: false,
+            status_seen: 0,
+            flags_seen: 0,
+            started: now(),
+            partner_left: false,
         }
+    }
+
+    /// Milliseconds since the block was switched on.
+    pub fn ms(&self) -> u32 {
+        ticks_since(self.started) / TICKS_PER_MS
+    }
+
+    /// Whether training failed or the partner went away.
+    pub fn lost(&self) -> bool {
+        self.trial.ended & LINK_DISABLED != 0 || self.partner_left
+    }
+
+    /// Does what the link and the endpoints ask for since the last call. `command` gets a
+    /// packet that arrived on the command endpoint and says whether the reply it wrote is to
+    /// be sent. Returns whether a command arrived. With an endpoint served, only the link's
+    /// larger events and each kind of request are noted.
+    pub fn turn(&mut self, command: &mut dyn FnMut(&[u8], &mut [u8; REPLY_BYTES]) -> bool) -> bool {
+        const LARGER: u32 = READY | INACTIVE | DISABLED | WARM_RESET | HOT_RESET;
+        let enumerate = self.serve != Serve::Link;
+        let ms = self.ms();
+        let mut arrived = false;
         let flags = LINK_INT_FLAG.read();
         if flags != 0 {
-            let noted = if enumerate { flags & LARGER } else { flags };
+            // with an endpoint served: the larger events always, every other flag once
+            let noted = if enumerate { flags & (LARGER | !self.flags_seen) } else { flags };
+            self.flags_seen |= flags;
             for bit in 0..32u8 {
                 if noted & (1 << bit) != 0 {
-                    trial.note(bit, ms);
+                    self.trial.note(bit, ms);
                 }
             }
         }
         if flags & RECEIVER_DETECT != 0 {
             LINK_INT_FLAG.write(RECEIVER_DETECT);
-            power(2, &mut trial);
+            power(2, &mut self.trial);
         }
         if flags & TERMINATION != 0 {
             LINK_INT_FLAG.write(TERMINATION);
             if LINK_STATUS.read() & STATUS_PARTNER_PRESENT != 0 {
-                trial.ended |= HOST_PRESENT;
-                power(2, &mut trial);
+                self.trial.ended |= HOST_PRESENT;
+                power(2, &mut self.trial);
                 LINK_CTRL.write(LINK_CTRL.read() | CTRL_POLLING);
             } else {
-                // the partner went away: off and on again
+                // The partner went away. While commands are served that ends the stay;
+                // in a try the block is switched off and on again.
+                if self.serve == Serve::Commands {
+                    self.partner_left = true;
+                    return false;
+                }
                 LINK_INT_CTRL.write(0);
                 wait_ms(2);
-                stop(&mut trial);
+                stop(&mut self.trial);
                 wait_ms(20);
-                start(&mut trial, enumerate);
+                start(&mut self.trial, self.serve);
             }
         }
         if flags & EQUALISATION != 0 {
-            capability_due = true;
+            self.capability_due = true;
             LINK_INT_FLAG.write(EQUALISATION);
-            power(0, &mut trial);
+            power(0, &mut self.trial);
         }
         if flags & READY != 0 {
             LINK_INT_FLAG.write(READY);
-            if capability_due {
-                capability_due = false;
+            if self.capability_due {
+                self.capability_due = false;
                 // the port capability packet a device owes once the link is up
                 LMP_TX_DATA0.write(0x280);
                 LMP_TX_DATA1.write(0x0002_0004);
                 LMP_TX_DATA2.write(0);
             }
-            trial.ended |= LINK_READY;
+            self.trial.ended |= LINK_READY;
         }
         if flags & INACTIVE != 0 {
             LINK_INT_FLAG.write(INACTIVE);
-            power(2, &mut trial);
+            power(2, &mut self.trial);
         }
         if flags & DISABLED != 0 {
             LINK_INT_FLAG.write(DISABLED);
-            trial.ended |= LINK_DISABLED;
+            self.trial.ended |= LINK_DISABLED;
         }
         if flags & GO_U1 != 0 {
-            power(1, &mut trial);
+            power(1, &mut self.trial);
             LINK_INT_FLAG.write(GO_U1);
         }
         if flags & (GO_U2 | GO_U3) != 0 {
-            power(2, &mut trial);
+            power(2, &mut self.trial);
             LINK_INT_FLAG.write(flags & (GO_U2 | GO_U3));
         }
         if flags & LEAVE_LOW_POWER != 0 {
             LINK_CFG.write(0x142);
-            power(0, &mut trial);
+            power(0, &mut self.trial);
             LINK_INT_FLAG.write(LEAVE_LOW_POWER);
         }
         if flags & WARM_RESET != 0 {
             LINK_INT_FLAG.write(WARM_RESET);
-            power(2, &mut trial);
-            stop(&mut trial);
+            power(2, &mut self.trial);
+            stop(&mut self.trial);
             wait_ms(20);
-            start(&mut trial, enumerate);
+            start(&mut self.trial, self.serve);
             LINK_CTRL.write(LINK_CTRL.read() | CTRL_WARM_RESET);
             let waiting = now();
             while LINK_STATUS.read() & STATUS_WARM_RESET != 0 && ticks_since(waiting) < 200 * TICKS_PER_MS {
                 feed_watchdog();
             }
             LINK_CTRL.write(LINK_CTRL.read() & !CTRL_WARM_RESET);
-            ep0 = Ep0::default();
+            self.ep0 = Ep0::default();
         }
         if flags & HOT_RESET != 0 {
             USB_CONTROL.write(USB_CONTROL.read() | (1 << 31));
@@ -314,7 +448,7 @@ pub fn try_link(milliseconds: u32, enumerate: bool) -> Trial {
             }
             USB_CONTROL.write(USB_CONTROL.read() & 0x00FF_FFFF);
             LINK_CTRL.write(LINK_CTRL.read() & !(1 << 16));
-            ep0 = Ep0::default();
+            self.ep0 = Ep0::default();
         }
         // What this code has no answer for is cleared, so that it is noted once.
         let rest = flags
@@ -335,14 +469,14 @@ pub fn try_link(milliseconds: u32, enumerate: bool) -> Trial {
         }
 
         let status = USB_STATUS.read();
-        let new = status & 0xFF & !status_seen;
+        let new = status & 0xFF & !self.status_seen;
         if new != 0 && !enumerate {
             for bit in 0..8u8 {
                 if new & (1 << bit) != 0 {
-                    trial.note(USB_STATUS_EVENT | bit, ms);
+                    self.trial.note(USB_STATUS_EVENT | bit, ms);
                 }
             }
-            status_seen |= new;
+            self.status_seen |= new;
         }
         if status & USB_LINK_PACKET != 0 {
             // a port configuration packet is answered with its response
@@ -350,7 +484,7 @@ pub fn try_link(milliseconds: u32, enumerate: bool) -> Trial {
                 LMP_TX_DATA0.write(0x2C0);
                 LMP_TX_DATA1.write(0);
                 LMP_TX_DATA2.write(0);
-                trial.ended |= CONFIGURED;
+                self.trial.ended |= CONFIGURED;
             }
             USB_STATUS.write(USB_LINK_PACKET);
         }
@@ -359,20 +493,45 @@ pub fn try_link(milliseconds: u32, enumerate: bool) -> Trial {
         }
         if enumerate && status & USB_TRANSACTION != 0 {
             if status & USB_ENDPOINT == 0 {
-                endpoint0(&mut ep0, status & USB_DIRECTION_IN != 0, &mut trial, |trial, kind| {
-                    let seen = &mut requests_seen[usize::from(kind & 0x7F)];
-                    if !*seen {
-                        *seen = true;
-                        trial.note(kind, ms);
-                    }
-                });
+                let bulk = self.serve == Serve::Commands;
+                endpoint0(
+                    &mut self.ep0,
+                    status & USB_DIRECTION_IN != 0,
+                    bulk,
+                    &mut self.trial,
+                    |trial, kind| {
+                        let seen = &mut self.requests_seen[usize::from(kind & 0x7F)];
+                        if !*seen {
+                            *seen = true;
+                            trial.note(kind, ms);
+                        }
+                    },
+                );
+            } else if self.serve == Serve::Commands && status & USB_ENDPOINT == 2 << 8 {
+                arrived = bulk_event(status & USB_DIRECTION_IN != 0, command);
             }
             USB_STATUS.write(USB_TRANSACTION);
         }
+        arrived
     }
-    trial.link_status = LINK_STATUS.read();
-    trial.link_cfg = LINK_CFG.read();
-    stop(&mut trial);
-    trial.ended |= TRIED;
-    trial
+
+    /// Switches the block off and gives what was seen.
+    pub fn stop(mut self) -> Trial {
+        self.trial.link_status = LINK_STATUS.read();
+        self.trial.link_cfg = LINK_CFG.read();
+        stop(&mut self.trial);
+        self.trial.ended |= TRIED;
+        self.trial
+    }
+}
+
+/// Switches the block on, serves the link for `milliseconds` and switches the block off. The
+/// USB 2 device must be off meanwhile. With `enumerate` the control endpoint answers too.
+pub fn try_link(milliseconds: u32, enumerate: bool) -> Trial {
+    let mut port = Port::start(if enumerate { Serve::Control } else { Serve::Link });
+    while port.ms() < milliseconds && port.trial.ended & LINK_DISABLED == 0 {
+        feed_watchdog();
+        port.turn(&mut |_, _| false);
+    }
+    port.stop()
 }

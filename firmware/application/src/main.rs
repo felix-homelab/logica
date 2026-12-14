@@ -19,7 +19,7 @@ mod usb3_block;
 
 #[cfg(target_arch = "riscv32")]
 mod image {
-    use logica_dla_firmware::commands::{Commands, LINK_USB2};
+    use logica_dla_firmware::commands::{Commands, LINK_USB2, LINK_USB3};
     use logica_dla_firmware::identity::model;
 
     use crate::ch569::{
@@ -27,11 +27,11 @@ mod image {
         ticks_since, wait_ms,
     };
     use crate::usb2::Usb2;
-    use crate::usb3_block::try_link;
+    use crate::usb3_block::{Port, Serve, try_link};
     use logica_dla_firmware::Hardware;
     use logica_dla_firmware::usb3::{
         BACK_BY_RESET_AFTER_SILENCE, BACK_BY_RESET_AS_ASKED, BACK_BY_USB2, MODE_AWAY, MODE_AWAY_CHIP_RESET,
-        MODE_ENUMERATE, MODE_LINK, Trial,
+        MODE_ENUMERATE, MODE_LEAVE, MODE_LINK, MODE_STAY, Trial,
     };
 
     /// Entered from the start-up code with the stack set and interrupts off.
@@ -66,11 +66,13 @@ mod image {
                 }
                 usb.stop(mode != MODE_AWAY);
                 wait_ms(100);
-                let mut trial = if mode == MODE_LINK || mode == MODE_ENUMERATE {
-                    try_link(milliseconds, mode == MODE_ENUMERATE)
-                } else {
-                    wait_ms(milliseconds);
-                    Trial::new()
+                let mut trial = match mode {
+                    MODE_LINK | MODE_ENUMERATE => try_link(milliseconds, mode == MODE_ENUMERATE),
+                    MODE_STAY => on_usb3(&mut commands, &mut chip),
+                    _ => {
+                        wait_ms(milliseconds);
+                        Trial::new()
+                    }
                 };
                 wait_ms(20);
                 if mode == MODE_AWAY_CHIP_RESET {
@@ -96,6 +98,35 @@ mod image {
                 }
             }
         }
+    }
+
+    /// On USB 3 the first command has to come within this long, or the firmware goes back.
+    const FIRST_COMMAND_MS: u32 = 10_000;
+
+    /// Takes the commands on USB 3 until the host says to leave, the link is lost, or no
+    /// command came in the first seconds. Gives what the link reported meanwhile.
+    fn on_usb3(commands: &mut Commands, chip: &mut Chip) -> Trial {
+        let mut port = Port::start(Serve::Commands);
+        commands.set_link(LINK_USB3);
+        let mut spoken = false;
+        loop {
+            feed_watchdog();
+            spoken |= port.turn(&mut |command, reply| commands.handle(chip, command, reply));
+            if port.lost() || (!spoken && port.ms() > FIRST_COMMAND_MS) {
+                break;
+            }
+            if let Some((_, MODE_LEAVE)) = commands.take_usb3_trial() {
+                // the reply goes out first
+                let asked = now();
+                while ticks_since(asked) < 50 * TICKS_PER_MS {
+                    feed_watchdog();
+                    port.turn(&mut |_, _| false);
+                }
+                break;
+            }
+        }
+        commands.set_link(LINK_USB2);
+        port.stop()
     }
 
     /// The host is given this long to speak after USB 2 was started again.

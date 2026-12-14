@@ -15,6 +15,8 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 try [seconds]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 enumerate
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stay
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
@@ -51,6 +53,8 @@ usage: dla_fw <subcommand>
   usb3                                  registers of the MCU's USB 3 block as they read; nothing is changed
   usb3 try [seconds]                    leave USB 2, try the USB 3 link for that long (2 s unless given, at most 5), come back on USB 2 and say what the link reported. No endpoint answers on USB 3, so the computer may say that a device did not work
   usb3 enumerate                        the same for 3 s, and the control endpoint answers: says whether the computer enumerated the analyser on USB 3 and which requests it sent
+  usb3 stay                             go to USB 3 and take the commands there: every subcommand then works over USB 3. The analyser goes back to USB 2 after usb3 leave, when the link is lost, or when no command came for 10 s
+  usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
   usb3 last                             what the last such try reported
   bootloader                            restart into the bootloader and stay there";
@@ -340,6 +344,8 @@ fn run() -> Result<(), String> {
         ["usb3"] => Plan::Usb3,
         ["usb3", "try"] => Plan::Usb3Try(20, 0),
         ["usb3", "enumerate"] => Plan::Usb3Try(30, 4),
+        ["usb3", "stay"] => Plan::Usb3Try(1, 5),
+        ["usb3", "leave"] => Plan::Usb3Try(1, 6),
         ["usb3", "away"] => Plan::Usb3Try(10, 1),
         ["usb3", "away", "engine"] => Plan::Usb3Try(10, 2),
         ["usb3", "away", "chip"] => Plan::Usb3Try(10, 3),
@@ -411,11 +417,15 @@ fn run() -> Result<(), String> {
         Plan::Usb3Try(tenths, mode) => {
             let away_only = mode != 0 && mode != 4;
             firmware.try_usb3(tenths, mode).map_err(failed)?;
-            println!(
-                "The analyser leaves USB 2 for {} s{}.",
-                f32::from(tenths) / 10.0,
-                if away_only { " and does nothing else" } else { " and tries the USB 3 link" }
-            );
+            match mode {
+                5 => println!("The analyser leaves USB 2 and comes up on USB 3."),
+                6 => println!("The analyser leaves USB 3 and comes back on USB 2."),
+                _ => println!(
+                    "The analyser leaves USB 2 for {} s{}.",
+                    f32::from(tenths) / 10.0,
+                    if away_only { " and does nothing else" } else { " and tries the USB 3 link" }
+                ),
+            }
             std::thread::sleep(std::time::Duration::from_millis(u64::from(tenths) * 100 + 500));
             // it comes back as a new device: wait for it, then ask
             let mut found = None;
@@ -428,8 +438,21 @@ fn run() -> Result<(), String> {
                     break;
                 }
             }
-            let mut firmware = found.ok_or("The analyser did not come back on USB 2 within 20 s. Unplug it and plug it in again; usb3 last then says nothing, the try is forgotten.")?;
-            show_trial(&firmware.usb3_trial().map_err(failed)?);
+            let mut firmware = found.ok_or("The analyser did not come back within 20 s. Unplug it and plug it in again; usb3 last then says nothing, the try is forgotten.")?;
+            if mode == 5 {
+                // the first commands over USB 3
+                show(&firmware.describe().map_err(failed)?);
+                show_ports(&firmware.ports().map_err(failed)?);
+                if firmware.description().link == 3 {
+                    println!("That was asked and answered over USB 3. usb3 leave goes back to USB 2.");
+                } else {
+                    println!(
+                        "The analyser is on USB 2: it did not stay on USB 3. usb3 last says what the link reported."
+                    );
+                }
+            } else {
+                show_trial(&firmware.usb3_trial().map_err(failed)?);
+            }
         }
         Plan::Bootloader => {
             firmware.enter_bootloader().map_err(failed)?;
