@@ -55,6 +55,7 @@ usage: dla_fw <subcommand>
   usb3 enumerate                        the same for 3 s, and the control endpoint answers: says whether the computer enumerated the analyser on USB 3 and which requests it sent
   usb3 stay                             go to USB 3 and take the commands there: every subcommand then works over USB 3. The analyser goes back to USB 2 after usb3 leave, when the link is lost, or when no command came for 10 s
   usb3 survey [cfg] [starts] [on] [off]  bring the USB 3 link up again and again and say how each start went. cfg is the link configuration register's start value in hexadecimal (0 for the usual 0x140), then the number of starts (16 are kept) and the tenths of a second on and off (16, 5 and 3)
+  usb3 stream [megabytes] [packets]     on USB 3: have a test pattern sent on the stream endpoint (256 MB in bursts of 4 packets), check it and say how fast it came
   usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
   usb3 last                             what the last such try reported
@@ -279,7 +280,16 @@ fn show_trial(trial: &Usb3Trial) {
         trial.events.len()
     );
     for &(kind, ms) in &trial.events {
-        if let 0x70..=0x73 = kind {
+        if trial.last && (0x20..0x40).contains(&kind) {
+            println!(
+                "  a stopped burst: the block counted {} packets unsent, the sequence number says {ms}",
+                kind & 0x1F
+            );
+        } else if kind == 0x75 {
+            println!("  the stream's last burst went; the host stopped a burst {ms} times");
+        } else if kind == 0x74 {
+            println!("  burst {ms:>5}: nothing was taken for a while; the host was told again");
+        } else if let 0x70..=0x73 = kind {
             let what = [
                 "the host took the data",
                 "the host ended the request",
@@ -352,6 +362,8 @@ fn run() -> Result<(), String> {
         /// configuration.
         Usb3Try(u8, u8, Option<(u8, u8, u16)>),
         Usb3Last,
+        /// Megabytes and the packets in a burst.
+        Stream(u32, u8),
         Bootloader,
     }
     let plan = match words.as_slice() {
@@ -384,6 +396,18 @@ fn run() -> Result<(), String> {
         ["usb3", "try"] => Plan::Usb3Try(20, 0, None),
         ["usb3", "enumerate"] => Plan::Usb3Try(30, 4, None),
         ["usb3", "stay"] => Plan::Usb3Try(1, 5, None),
+        ["usb3", "stream"] => Plan::Stream(256, 4),
+        ["usb3", "stream", megabytes, rest @ ..] if rest.len() <= 1 => {
+            let megabytes = megabytes.parse().ok().filter(|count| (1..=2048).contains(count));
+            let packets = match rest.first() {
+                Some(text) => text.parse().ok().filter(|count| (1..=16).contains(count)),
+                None => Some(16),
+            };
+            match (megabytes, packets) {
+                (Some(megabytes), Some(packets)) => Plan::Stream(megabytes, packets),
+                _ => return Err("usb3 stream takes the megabytes to send, 1 to 2048, and the packets in a burst, 1 to 16.".into()),
+            }
+        }
         ["usb3", "survey", numbers @ ..] if numbers.len() <= 4 => {
             // the link configuration in hexadecimal, then starts, tenths on and tenths off
             let mut values = [0u16, 16, 5, 3];
@@ -468,6 +492,53 @@ fn run() -> Result<(), String> {
             }
         }
         Plan::Usb3Last => show_trial(&firmware.usb3_trial().map_err(failed)?),
+        Plan::Stream(megabytes, packets) => {
+            if firmware.description().link != 3 {
+                return Err("The stream test runs on USB 3: usb3 stay first.".into());
+            }
+            let burst = usize::from(packets) * 1024;
+            let bursts = megabytes * 1024 * 1024 / u32::try_from(burst).unwrap_or(u32::MAX);
+            let (mut number, mut bytes, mut wrong) = (0u32, 0usize, 0u32);
+            let started = std::time::Instant::now();
+            let result = firmware.stream_test(packets, bursts, &mut |piece| {
+                for one in piece.chunks(burst) {
+                    if let Some(place) = logica_fnirsi_dla_protocol::ours::check_stream_burst(one, number) {
+                        wrong += 1;
+                        let word = |at: usize| {
+                            one.get(4 * at..4 * at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                        };
+                        if wrong <= 8 {
+                            println!(
+                                "Burst {number} is wrong from word {place} on: it has {:#x} there, and {:#x} as its number; its last word is {:#x}.",
+                                word(place),
+                                word(0),
+                                word(burst / 4 - 1)
+                            );
+                        }
+                        // go on from the number this burst says it has
+                        if place == 0 {
+                            number = word(0);
+                        }
+                    }
+                    number = number.wrapping_add(1);
+                }
+                bytes += piece.len();
+            });
+            let seconds = started.elapsed().as_secs_f64();
+            #[allow(clippy::cast_precision_loss)]
+            let megabytes_got = bytes as f64 / (1024.0 * 1024.0);
+            println!(
+                "{megabytes_got:.1} MB in {seconds:.2} s in bursts of {packets}: {:.1} MB/s ({:.0} Mbit/s).",
+                megabytes_got / seconds,
+                megabytes_got / seconds * 8.0 * 1.048_576
+            );
+            if wrong == 0 {
+                println!("Every word was as expected.");
+            } else {
+                println!("{wrong} bursts were not as expected.");
+            }
+            result.map_err(failed)?;
+        }
         Plan::Usb3Try(tenths, mode, survey) => {
             let away_only = mode != 0 && mode != 4;
             let mut away = u64::from(tenths) * 100;

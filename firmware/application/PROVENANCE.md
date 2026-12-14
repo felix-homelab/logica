@@ -62,6 +62,10 @@ Where the USB 3 block's registers are (`0xD8`) is from the HydraUSB3 support pac
 (Apache-2.0), read for facts as the maintainer allowed on 2026-12-14; what was read and what
 was not is in `../usb3-research.md`.
 
+The stream endpoint and its test pattern (`src/usb3_block.rs`, `0xDB`) are written new from
+section 5.3 of `../usb3-research.md` and from what was measured on a DLA-32 Plus, which is
+in that note under "Read on a device".
+
 The try of the USB 3 link (`src/usb3_block.rs`) is written new from `../usb3-research.md`,
 sections 1 and 3: the register places, the values that start and stop the block and what each
 link flag asks for are facts from the HydraUSB3 code (Apache-2.0) and the open project (MIT).

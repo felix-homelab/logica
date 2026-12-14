@@ -67,6 +67,15 @@ pub const STAGE_IN_TAKEN: u8 = 0x70;
 pub const STAGE_STATUS: u8 = 0x71;
 pub const STAGE_DATA_OUT: u8 = 0x72;
 pub const STAGE_UNEXPECTED: u8 = 0x73;
+/// After the host stopped a burst of the stream, the block's count of unsent packets (the
+/// low five bits) was not what the sequence number says (in place of the time).
+pub const STREAM_MISCOUNTED: u8 = 0x20;
+/// The stream's last burst has gone. In place of the time: how often the host stopped a
+/// burst, as far as sixteen bits count.
+pub const STREAM_ENDED: u8 = 0x75;
+/// The host took nothing of the stream for a while and was told again that it waits. The
+/// time is the burst's number.
+pub const STREAM_NUDGED: u8 = 0x74;
 
 /// A survey's events: one per start. The kind says how it went, the time's top four bits when the
 /// link was ready, in units of 4 ms (15 for 60 ms or more, or never), and its other twelve when
@@ -78,6 +87,15 @@ pub const START_ADDRESSED: u8 = 0x04;
 pub const START_SET_UP: u8 = 0x08;
 /// The link went to SS.Inactive or was reset by the host.
 pub const START_RESET: u8 = 0x10;
+
+/// A test of the stream endpoint: `bursts` bursts of `packets` packets of 1,024 bytes. The
+/// bytes are 32-bit words, least significant byte first: the first word of a burst is the
+/// burst's number from 0, every other word its place in the burst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamTest {
+    pub packets: u8,
+    pub bursts: u32,
+}
 
 /// What a survey is asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

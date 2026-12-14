@@ -18,12 +18,17 @@ pub const BULK_BYTES: usize = 1024;
 pub const DEVICE: [u8; 18] =
     [18, 1, 0x00, 0x03, 0xFF, 0x00, 0x00, 9, 0x86, 0x1A, 0x37, 0x55, 0x00, 0x01, 0, 0, 1, 1];
 
-/// One configuration with one vendor-specific interface: commands out, replies in, each
-/// endpoint followed by its companion (no burst, no streams).
-pub const CONFIGURATION: [u8; 44] = [
+/// The endpoint a stream of samples leaves on. So far it carries a test pattern.
+pub const STREAM_ENDPOINT: u8 = 0x81;
+/// How many packets the stream endpoint sends in one burst at most.
+pub const STREAM_BURST: u8 = 16;
+
+/// One configuration with one vendor-specific interface: commands out, replies in and the
+/// stream in, each endpoint followed by its companion (a burst on the stream only).
+pub const CONFIGURATION: [u8; 57] = [
     9,
     2,
-    44,
+    57,
     0,
     1,
     1,
@@ -34,7 +39,7 @@ pub const CONFIGURATION: [u8; 44] = [
     4,
     0,
     0,
-    2,
+    3,
     0xFF,
     0x00,
     0x00,
@@ -65,6 +70,19 @@ pub const CONFIGURATION: [u8; 44] = [
     0,
     0,
     0, // its companion
+    7,
+    5,
+    STREAM_ENDPOINT,
+    2,
+    0x00,
+    0x04,
+    0, // bulk in, 1,024 bytes
+    6,
+    0x30,
+    STREAM_BURST - 1,
+    0,
+    0,
+    0, // its companion: bursts of sixteen packets
 ];
 
 /// The binary object store at SuperSpeed: the USB 2.0 extension (link power management, which
@@ -183,7 +201,9 @@ mod tests {
             at += length;
         }
         assert_eq!(at, CONFIGURATION.len());
-        assert_eq!(seen, [(2, 9), (4, 9), (5, 7), (0x30, 6), (5, 7), (0x30, 6)]);
+        assert_eq!(seen, [(2, 9), (4, 9), (5, 7), (0x30, 6), (5, 7), (0x30, 6), (5, 7), (0x30, 6)]);
+        assert_eq!(usize::from(CONFIGURATION[13]), seen.iter().filter(|&&(kind, _)| kind == 5).count());
+        assert_eq!((CONFIGURATION[46], CONFIGURATION[53]), (STREAM_ENDPOINT, STREAM_BURST - 1));
         assert_eq!((CONFIGURATION[20], CONFIGURATION[33]), (COMMAND_ENDPOINT, REPLY_ENDPOINT));
     }
 
