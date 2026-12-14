@@ -1,0 +1,274 @@
+// sample counts and indices in these tests are far below any integer's limit
+#![allow(clippy::cast_possible_truncation)]
+
+use super::*;
+
+/// Encodes `samples` and returns the blocks.
+fn encode(width: Width, samples: impl IntoIterator<Item = u32>) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut encoder = Encoder::new(width);
+    for sample in samples {
+        encoder.push(sample, &mut |block| blocks.push(*block));
+    }
+    encoder.finish(&mut |block| blocks.push(*block));
+    blocks
+}
+
+/// Decodes `blocks` into samples, with what each block reported.
+fn decode(width: Width, blocks: &[Block]) -> (Vec<(u64, u32)>, Vec<Taken>) {
+    let mut decoder = Decoder::new(width);
+    let (mut samples, mut taken) = (Vec::new(), Vec::new());
+    for block in blocks {
+        let report = decoder
+            .take(block, &mut |run| samples.extend((0..run.count).map(|n| (run.index + n, run.value))))
+            .unwrap();
+        taken.push(report);
+    }
+    (samples, taken)
+}
+
+/// A signal that stands still for a while and then changes at every sample for a while.
+fn mixed(width: Width, length: usize, seed: u32) -> Vec<u32> {
+    let mut state = seed;
+    let mut next = move || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        state >> 8
+    };
+    let mut samples = Vec::with_capacity(length);
+    while samples.len() < length {
+        let stretch = (next() % 3000) as usize + 1;
+        if next() % 3 == 0 {
+            samples.extend((0..stretch).map(|_| next() & width.mask()));
+        } else {
+            let value = next().wrapping_mul(0x0101_0101) & width.mask();
+            samples.extend(core::iter::repeat_n(value, stretch));
+        }
+    }
+    samples.truncate(length);
+    samples
+}
+
+#[test]
+fn what_goes_in_comes_out_for_every_width() {
+    for (width, seed) in [(Width::W8, 1), (Width::W16, 2), (Width::W32, 3)] {
+        let samples = mixed(width, 200_000, seed);
+        let blocks = encode(width, samples.iter().copied());
+        let (decoded, taken) = decode(width, &blocks);
+        assert_eq!(decoded.len(), samples.len(), "{width:?}");
+        assert!(
+            decoded.iter().enumerate().all(|(n, &(index, value))| index == n as u64 && value == samples[n])
+        );
+        assert!(taken.iter().all(|block| block.gap.is_none()));
+        assert!(taken.iter().enumerate().all(|(n, block)| block.sequence == n as u32));
+        assert_eq!(taken.iter().filter(|block| block.last).count(), 1);
+        assert!(taken.last().unwrap().last);
+    }
+}
+
+#[test]
+fn a_signal_that_changes_at_every_sample_costs_only_the_words_around_the_samples() {
+    for width in [Width::W8, Width::W16, Width::W32] {
+        let per_block = width.plain_samples();
+        let samples = (0..10 * per_block as u32).map(|n| n.wrapping_mul(0x9E37_79B9) >> 7);
+        let blocks = encode(width, samples);
+        // ten full plain blocks and the empty last one
+        assert_eq!(blocks.len(), 11, "{width:?}");
+        assert!(blocks[..10].iter().all(|block| block[0] & FLAG_RUNS == 0));
+        assert_eq!(blocks[10][USED], 0);
+    }
+    // 250 of 256 words are samples: 2.4 % more than the samples alone
+    assert_eq!(Width::W16.plain_samples(), 500);
+    assert_eq!(Width::W8.plain_samples(), 1000);
+    assert_eq!(Width::W32.plain_samples(), 250);
+}
+
+#[test]
+fn a_signal_that_stands_still_takes_almost_nothing() {
+    // 20 million samples of 16 channels: 40 MB as they are, two blocks packed
+    let blocks = encode(Width::W16, core::iter::repeat_n(0xBEEF, 20_000_000));
+    assert_eq!(blocks.len(), 2);
+    let mut decoder = Decoder::new(Width::W16);
+    let mut total = 0;
+    for block in &blocks {
+        let taken = decoder.take(block, &mut |run| assert_eq!(run.value, 0xBEEF)).unwrap();
+        total += taken.samples;
+    }
+    assert_eq!(total, 20_000_000);
+    // one token of 32 channels holds 2^32 samples
+    let mut encoder = Encoder::new(Width::W32);
+    let mut blocks = Vec::new();
+    for _ in 0..70_000 {
+        encoder.push(7, &mut |block| blocks.push(*block));
+    }
+    encoder.finish(&mut |block| blocks.push(*block));
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(&blocks[0][PAYLOAD..PAYLOAD + 2], &[7, 69_999]);
+}
+
+#[test]
+fn a_run_longer_than_a_token_holds_goes_on_in_the_next_token() {
+    let blocks = encode(Width::W16, core::iter::repeat_n(5, 65_536 + 3));
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(&blocks[0][PAYLOAD..PAYLOAD + 2], &[0xFFFF_0005, 0x0002_0005]);
+    assert_eq!(blocks[0][USED], 2);
+}
+
+#[test]
+fn a_block_of_runs_holds_at_least_what_a_plain_one_does() {
+    for (width, seed) in [(Width::W8, 11), (Width::W16, 12), (Width::W32, 13)] {
+        let samples = mixed(width, 300_000, seed);
+        let (_, taken) = decode(width, &encode(width, samples));
+        let (last, full) = taken.split_last().unwrap();
+        assert!(last.last);
+        assert!(full.iter().all(|block| block.samples >= width.plain_samples() as u64), "{width:?}");
+    }
+}
+
+#[test]
+fn a_lost_block_is_reported_with_its_place_and_length() {
+    let samples = mixed(Width::W16, 100_000, 21);
+    let mut blocks = encode(Width::W16, samples.iter().copied());
+    let (_, whole) = decode(Width::W16, &blocks);
+    assert!(blocks.len() > 8);
+    let lost = whole[5];
+    blocks.remove(5);
+    let (decoded, taken) = decode(Width::W16, &blocks);
+    assert_eq!(taken[5].gap, Some(Gap { at: lost.first, samples: lost.samples, blocks: 1, dropped: false }));
+    assert_eq!(taken.iter().filter(|block| block.gap.is_some()).count(), 1);
+    // everything outside the gap is as it was, at its own place
+    assert_eq!(decoded.len() as u64, samples.len() as u64 - lost.samples);
+    assert!(decoded.iter().all(|&(index, value)| value == samples[index as usize]));
+}
+
+#[test]
+fn a_damaged_block_is_refused_and_shows_as_a_gap() {
+    let samples = mixed(Width::W8, 50_000, 31);
+    let mut blocks = encode(Width::W8, samples.iter().copied());
+    blocks[2][PAYLOAD + 3] ^= 0x0000_0400;
+    let mut decoder = Decoder::new(Width::W8);
+    let mut gaps = Vec::new();
+    let mut refused = 0;
+    for block in &blocks {
+        match decoder.take(block, &mut |_| {}) {
+            Ok(taken) => gaps.extend(taken.gap),
+            Err(error) => {
+                assert!(matches!(error, PackedError::Damaged { .. }), "{error}");
+                assert!(error.to_string().contains("damaged"), "{error}");
+                refused += 1;
+            }
+        }
+    }
+    assert_eq!(refused, 1);
+    assert_eq!(gaps.len(), 1);
+    assert_eq!(gaps[0].blocks, 1);
+    assert!(gaps[0].samples >= Width::W8.plain_samples() as u64);
+}
+
+#[test]
+fn samples_the_analyser_dropped_are_marked_and_counted() {
+    let mut blocks = Vec::new();
+    let mut encoder = Encoder::new(Width::W16);
+    for sample in 0..700 {
+        encoder.push(sample, &mut |block| blocks.push(*block));
+    }
+    encoder.drop_samples(123_456, &mut |block| blocks.push(*block));
+    encoder.drop_samples(0, &mut |block| blocks.push(*block));
+    for sample in 0..10 {
+        encoder.push(sample, &mut |block| blocks.push(*block));
+    }
+    encoder.finish(&mut |block| blocks.push(*block));
+    let (decoded, taken) = decode(Width::W16, &blocks);
+    assert_eq!(taken.len(), 3);
+    assert_eq!(taken[2].gap, Some(Gap { at: 700, samples: 123_456, blocks: 0, dropped: true }));
+    assert_eq!(decoded.len(), 710);
+    assert_eq!(decoded[700], (700 + 123_456, 0));
+    assert_eq!(taken[1].gap, None);
+}
+
+#[test]
+fn blocks_that_are_not_as_the_layout_says_are_refused() {
+    let blocks = encode(Width::W16, [1, 1, 2]);
+    let good = blocks[0];
+    let take = |block: &Block| Decoder::new(Width::W16).take(block, &mut |_| {});
+    let sealed = |mut block: Block| {
+        block[CRC] = crc32(&block[..CRC]);
+        block
+    };
+    assert!(take(&good).is_ok());
+
+    let mut other = good;
+    other[0] ^= 1 << 16;
+    assert_eq!(take(&other), Err(PackedError::NotABlock { word: other[0] }));
+    let mut version = good;
+    version[0] ^= 3 << 8;
+    assert!(matches!(take(&sealed(version)), Err(PackedError::NotABlock { .. })));
+
+    assert_eq!(Decoder::new(Width::W8).take(&good, &mut |_| {}), Err(PackedError::OtherWidth { bits: 16 }));
+
+    let mut flag = good;
+    flag[0] |= 1 << 7;
+    assert!(matches!(take(&sealed(flag)), Err(PackedError::Malformed(_))));
+    let mut width = good;
+    width[0] |= 3;
+    assert!(matches!(take(&sealed(width)), Err(PackedError::Malformed(_))));
+    let mut used = good;
+    used[USED] = 251;
+    assert!(matches!(take(&sealed(used)), Err(PackedError::Malformed(_))));
+    let mut later = good;
+    later[FIRST_LOW] = 9;
+    let error = take(&sealed(later)).unwrap_err();
+    assert!(error.to_string().contains("nothing says why"), "{error}");
+
+    // half a run of 32 channels
+    let mut half = encode(Width::W32, [1, 2])[0];
+    half[USED] = 3;
+    assert!(matches!(
+        Decoder::new(Width::W32).take(&sealed(half), &mut |_| {}),
+        Err(PackedError::Malformed(_))
+    ));
+
+    // a plain block whose words do not fit its samples
+    let plain = encode(Width::W8, (0..1000).map(|n| n * 7))[0];
+    assert_eq!(plain[0] & FLAG_RUNS, 0);
+    let mut short = plain;
+    short[USED] -= 1;
+    assert!(matches!(
+        Decoder::new(Width::W8).take(&sealed(short), &mut |_| {}),
+        Err(PackedError::Malformed(_))
+    ));
+}
+
+#[test]
+fn a_block_that_comes_again_or_after_the_last_is_refused() {
+    let blocks = encode(Width::W16, mixed(Width::W16, 50_000, 41));
+    assert!(blocks.len() >= 3);
+    let mut decoder = Decoder::new(Width::W16);
+    decoder.take(&blocks[0], &mut |_| {}).unwrap();
+    decoder.take(&blocks[1], &mut |_| {}).unwrap();
+    assert_eq!(decoder.take(&blocks[1], &mut |_| {}), Err(PackedError::OutOfOrder { expected: 2, found: 1 }));
+    assert_eq!(decoder.next_sample(), u64::from(blocks[2][FIRST_LOW]));
+    for block in &blocks[2..] {
+        decoder.take(block, &mut |_| {}).unwrap();
+    }
+    assert_eq!(decoder.take(&blocks[0], &mut |_| {}), Err(PackedError::Ended));
+}
+
+#[test]
+fn a_block_is_the_same_as_bytes_and_as_words() {
+    let block = encode(Width::W16, [0x1234, 0x1234, 0xABCD])[0];
+    let bytes = block_to_bytes(&block);
+    assert_eq!(&bytes[..4], &[0x0D, 0x01, 0x50, 0x4C], "the last block, runs of 16 channels; version 1; LP");
+    assert_eq!(block_from_bytes(&bytes), block);
+    // the checksum is the one of zip: of the bytes "1234" it is 0x9BE3E0A3
+    assert_eq!(crc32(&[]), 0);
+    assert_eq!(crc32(&[0x3433_3231]), 0x9BE3_E0A3);
+}
+
+#[test]
+fn an_empty_capture_is_one_empty_last_block() {
+    let blocks = encode(Width::W8, []);
+    assert_eq!(blocks.len(), 1);
+    let (decoded, taken) = decode(Width::W8, &blocks);
+    assert!(decoded.is_empty());
+    assert_eq!(taken, [Taken { sequence: 0, first: 0, samples: 0, gap: None, last: true }]);
+}
