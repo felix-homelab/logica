@@ -73,6 +73,10 @@ pub const STREAM_MISCOUNTED: u8 = 0x20;
 /// The stream's last burst has gone. In place of the time: how often the host stopped a
 /// burst, as far as sixteen bits count.
 pub const STREAM_ENDED: u8 = 0x75;
+/// After the stream's end, in place of the time: the timer ticks from an arming to the
+/// event that followed it, on average, and those from an event to the arming that answered.
+pub const STREAM_AWAY_TICKS: u8 = 0x76;
+pub const STREAM_BUSY_TICKS: u8 = 0x77;
 /// The host took nothing of the stream for a while and was told again that it waits. The
 /// time is the burst's number.
 pub const STREAM_NUDGED: u8 = 0x74;
