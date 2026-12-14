@@ -50,6 +50,16 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   listens while the FPGA starts, driving nothing on the bus: the first bits each way, how
   often and how long the flash is selected, and the clock edges. Nothing is written to the
   flash by either.
+- **Loads an FPGA image over USB without writing the flash** (`0xD7`). It switches the FPGA's
+  supply off, sends the flash into deep power-down, makes its SPI0 block a slave on the
+  flash's bus and switches the supply on: the FPGA then asks for its image as always, and the
+  MCU answers in the flash's place with the image the computer sends meanwhile. The image
+  passes through 60 KiB of memory, so the computer has to keep up with the FPGA's 400,000
+  bytes a second; the reply says how it ended and what was counted. The flash keeps its own
+  image and stays asleep. It is woken before the FPGA next gets its supply from the firmware
+  (`0xD2`) and whenever the firmware starts, so `supply reload` or unplugging brings the
+  flash's image back. It has loaded our blink design on a device
+  ([below](#loading-an-image-over-usb-2026-12-14)).
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
   record asks for it. A firmware that hangs then ends in the bootloader.
 - **Does not answer what it cannot do.** FNIRSI's request for the model name (`0x10`) gets no
@@ -146,6 +156,7 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- line PA18 float|down|up|low|h
 cargo run -p logica-fnirsi-dla --example dla_fw -- scan
 cargo run -p logica-fnirsi-dla --example dla_fw -- flash id|sleep|wake
 cargo run -p logica-fnirsi-dla --example dla_fw -- listen
+cargo run -p logica-fnirsi-dla --example dla_fw -- load <image.bin>
 cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 ```
 
@@ -223,6 +234,37 @@ With an image that had `0xD5` and `0xD6` (4,332 bytes):
   design looked after the first start, and it explains the differing readings of PA19 above.
   It is not a proof that the design runs; that is still JTAG's to give.
 
+### Loading an image over USB (2026-12-14)
+
+With an image that had `0xD7` (6,680 bytes in the end; four versions were installed while it
+was found out), and the bitstream of our own blink design (`gateware/blink`, 763,724 bytes,
+built on the maintainer's computer), sent with `dla_fw load`:
+
+- **The SPI0 block answers as a slave from memory without help.** In data stream mode, with
+  its FIFO set to output and DMA round a ring of memory, it puts out the ring's bytes for as
+  long as the FPGA clocks, at the FPGA's 3.2 MHz. The byte counter, which the datasheet says
+  is not for slave mode, stays 0 and is not needed. The first byte out is the ring's first:
+  the "preset" byte is not sent in this mode. (Seen by sampling the pins: `A1 A2 A3 A4 A5`
+  came out during the FPGA's five command bytes, then the image.)
+- **This bitstream makes the FPGA read twice.** It reads 468 bytes from address 0, lets go of
+  the flash, and 4 µs later sends the fast read command for address 0 again and reads to the
+  end. (FNIRSI's image is read in one go.) The first version of the loader went on from
+  where it was at the second read, and the FPGA then clocked on until the 8 s limit: 3.2
+  million bytes, none of them where it expected them. Now the firmware does nothing else
+  while the first read is shorter than 4,096 bytes, and at a release starts the block again
+  at the ring's first byte. Nothing new is put into the ring before that, so the start of
+  the image is still there.
+- **With that the FPGA takes the image:** it clocks out 763,337 bytes in 1.9 s and lets go of
+  the bus by itself; the firmware was never less than 60,896 bytes ahead, so USB 2 keeps up
+  with room to spare. Twice in a row, with the same counts.
+- **What the MCU sees of the result:** PA19, which carries a clock while FNIRSI's design
+  runs, stays low after the load, and PA6, PA18 and PA23 stay low. After a restart of the
+  firmware, which wakes the flash and switches the supply, PA19 carries its clock again:
+  the FPGA is back on the flash's image, without unplugging.
+- **The design runs, and unplugging brings FNIRSI's design back.** The firmware cannot see
+  either; the maintainer saw both on the analyser the same day: the blink design's light
+  after the load, and FNIRSI's design after the analyser was unplugged and plugged in.
+
 ## What is not verified
 
 - That the copy of initialised data and the clearing of static data in the start-up code are
@@ -234,6 +276,11 @@ With an image that had `0xD5` and `0xD6` (4,332 bytes):
   commands that wait came back, which they also do when it does not count. Whether the FPGA
   loads its image again after the supply was off and on has to be read over JTAG, and the
   bench's reader was not connected.
+- The load over USB: only one bitstream was tried, on one analyser, on one computer. An image
+  the FPGA reads in one go (as it reads FNIRSI's) has not been loaded this way, nor one that
+  makes it let go later than 4,096 bytes in, which the firmware cannot answer. What the FPGA
+  does with an image that arrives damaged was not tried. The times the firmware allows (3 s
+  to fill, 1 s to be selected, 8 s in all, 100 ms for a second select) are generous guesses.
 - The lines: which pins go to the FPGA is the open project's list for the DLA-16 Plus. On a
   DLA-32 Plus it is unchecked, and checking it is what the two commands are for. How strong
   the MCU's pull resistors are against the FPGA's own, and so whether a pulled line always

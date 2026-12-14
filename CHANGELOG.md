@@ -13,6 +13,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   capture yet. The list now shows such an FNIRSI DLA with its model and the firmware's
   version and says why it cannot capture, instead of showing nothing; "Update firmware…"
   writes FNIRSI's firmware to it again. (#63)
+- **Logica's experimental firmware loads an FPGA design over USB without writing the flash.**
+  A bench command for the maintainer (`dla_fw load`), not something the app offers: the
+  analyser's own design is back after unplugging. (#67)
 
 ## [0.2.0] - 2026-12-13
 

@@ -20,7 +20,7 @@ mod image {
     use logica_dla_firmware::commands::{Commands, LINK_USB2};
     use logica_dla_firmware::identity::model;
 
-    use crate::ch569::{Chip, clock_120mhz, factory_model_bytes, feed_watchdog, start_timer};
+    use crate::ch569::{Chip, clock_120mhz, factory_model_bytes, feed_watchdog, load_fpga, start_timer};
     use crate::usb2::Usb2;
 
     /// Entered from the start-up code with the stack set and interrupts off.
@@ -36,6 +36,11 @@ mod image {
         loop {
             feed_watchdog();
             usb.poll(|command, reply| commands.handle(&mut chip, command, reply));
+            if let Some(request) = commands.take_load() {
+                // The image follows on the command endpoint; the reply is sent when it is over.
+                let outcome = load_fpga(&mut usb, request);
+                usb.reply(|reply| commands.load_done(&outcome, reply));
+            }
         }
     }
 

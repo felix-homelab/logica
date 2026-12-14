@@ -104,9 +104,15 @@ ADR 0009.
     the MCU's pins PA12 to PA15 are on the flash's bus, the FPGA reads its image in one fast
     read from address 0 at 3.2 MHz, the flash goes deaf after its deep power-down command and
     comes back after the release, and an FPGA that gets no image keeps asking without a
-    pause. Not tried: the MCU answering. It would have to give 405,000 bytes a second for
-    1.9 s without a gap, which is more than its memory holds, so the image has to come over
-    USB while it goes out.
+    pause.
+  - **And it works, the same day**
+    ([what was measured](application/README.md#loading-an-image-over-usb-2026-12-14)): the
+    firmware sends the flash to sleep, answers the FPGA as an SPI slave and passes on the
+    image as it arrives over USB 2, 400,000 bytes a second for 1.9 s. Our blink design was
+    loaded that way, with the case closed and the flash untouched; a restart of the firmware
+    or unplugging brings FNIRSI's design back (the light and the unplugging were checked by
+    the maintainer). It is a bench command (`dla_fw load`), not
+    yet something the app offers.
 
-  Until that works it is done over the JTAG port from the bench, with a firmware running
-  that switches the FPGA's supply on, since the FPGA has no power in the bootloader.
+  The JTAG port stays the way to read what the FPGA says about itself, with a firmware
+  running that switches the FPGA's supply on, since the FPGA has no power in the bootloader.
