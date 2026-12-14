@@ -67,8 +67,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   and USB 3 at once, so for a try the firmware answers, leaves USB 2, switches the USB 3
   block on, does what the link asks of firmware for up to 5 s, switches the block off and
   comes back on USB 2. Asked to, the control endpoint answers, so that the computer
-  enumerates the device; the bulk endpoints do not answer yet. Written new and polled,
-  without interrupts ([below](#the-usb-3-link-2026-12-14)). If the computer does not
+  enumerates the device. Asked to stay, it takes its commands on USB 3 until it is told to
+  leave. Written new and polled, without interrupts ([below](#the-usb-3-link-2026-12-14)). If the computer does not
   speak to the analyser within 3 s of USB 2 being on again, the firmware resets the chip;
   what the try saw is kept through that.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
@@ -171,6 +171,8 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- load <image.bin>
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 try [seconds]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 enumerate
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stay
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away [engine|chip]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
 cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
@@ -309,7 +311,19 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   and sets a feature; all done 182 ms after the block was switched on, and no reset of the
   link follows. The descriptors are in `src/usb3_control.rs`: the USB 2 device's IDs and
   serial number, 512-byte control packets, 1,024-byte bulk packets with their companions.
-  The two bulk endpoints are described but do not answer yet, so no command crosses USB 3.
+  The two bulk endpoints did not answer in that version.
+- **The commands run over USB 3** (`dla_fw usb3 stay`, the same day). The firmware goes to
+  USB 3 and stays; the computer finds the analyser there, and `0x81`, `0xD0`, `0xD3` and
+  `0xD8` are asked and answered over the command and reply endpoints, one packet each way,
+  also after 8 s without traffic. `usb3 leave` brings it back to USB 2. It also goes back
+  by itself when the link is lost or when no command came within 10 s, which is what
+  happened on the first attempt. A try of the link and the FPGA load are refused on USB 3.
+- **The link does not always come up cleanly.** In about one bring-up in three the link
+  went to Recovery a millisecond after it reported ready, then to SS.Inactive, and the host
+  reset it; after one or several such rounds it trained and enumerated, but once it went
+  round for the whole 10 s. In those runs the Polling handshake ended after 9 to 10 ms
+  instead of 1 to 2. The cause is not found. Until it is, the firmware starts on USB 2 and
+  goes to USB 3 only when asked.
 
 ## What is not verified
 

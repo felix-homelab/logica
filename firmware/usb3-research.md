@@ -838,6 +838,15 @@ examples have them **[O]**:
   Feature, in 72 ms. So control requests with data from the host work when armed as section
   4 has it (point 10 of the list, for one packet), and writing 1 to `USB_STATUS` after an
   endpoint event, as the MIT firmware does, is enough to go on (section 1.7).
+- Endpoint 2 as section 5 has it, one packet each way (`UEP_CFG = 0x0505`, armed at Set
+  Configuration, the host turned away while a command is handled and told when the next may
+  come): commands and their 64-byte replies cross, also after the link was idle for 8 s.
+  With the link up `LINK_STATUS` reads `0x109` and `LINK_CTRL` `0x1000`.
+- **Open:** about one bring-up in three, the link reports ready, enters Recovery a
+  millisecond later (flag 1), then SS.Inactive, and the host sends warm resets; the rounds
+  repeat until one holds. Polling took 9 to 10 ms in those runs, 1 to 2 ms in the good ones.
+  Whether the cause is in the start sequence, in how the warm reset is answered, or in the
+  cable and port is not known.
 - Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
   enough on this board: the device did not come back when USB 2 was started again. With
   `0x06` written while it is off, it does.
