@@ -261,8 +261,9 @@ built on the maintainer's computer), sent with `dla_fw load`:
   runs, stays low after the load, and PA6, PA18 and PA23 stay low. After a restart of the
   firmware, which wakes the flash and switches the supply, PA19 carries its clock again:
   the FPGA is back on the flash's image, without unplugging.
-- **Not seen by the firmware:** that the design runs. That is to be seen on the analyser
-  (the blink design's light), or read over JTAG.
+- **The design runs, and unplugging brings FNIRSI's design back.** The firmware cannot see
+  either; the maintainer saw both on the analyser the same day: the blink design's light
+  after the load, and FNIRSI's design after the analyser was unplugged and plugged in.
 
 ## What is not verified
 

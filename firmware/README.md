@@ -106,7 +106,8 @@ ADR 0009.
     firmware sends the flash to sleep, answers the FPGA as an SPI slave and passes on the
     image as it arrives over USB 2, 400,000 bytes a second for 1.9 s. Our blink design was
     loaded that way, with the case closed and the flash untouched; a restart of the firmware
-    or unplugging brings FNIRSI's design back. It is a bench command (`dla_fw load`), not
+    or unplugging brings FNIRSI's design back (the light and the unplugging were checked by
+    the maintainer). It is a bench command (`dla_fw load`), not
     yet something the app offers.
 
   The JTAG port stays the way to read what the FPGA says about itself, with a firmware
