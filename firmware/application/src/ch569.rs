@@ -116,7 +116,7 @@ pub fn feed_watchdog() {
 }
 
 /// The system timer counts down at an eighth of the 120 MHz clock.
-const TICKS_PER_MS: u32 = 120_000 / 8;
+pub const TICKS_PER_MS: u32 = 120_000 / 8;
 
 /// Starts the system timer. Nothing waits for it to reach a value: it only counts.
 pub fn start_timer() {
@@ -132,7 +132,7 @@ const MOST_POLLS_PER_MS: u32 = 120_000;
 /// Waits about this long and feeds the watchdog meanwhile. Needs [`start_timer`]. Whether
 /// the timer counts has not been measured on a device: should it not count, each millisecond ends after
 /// a fixed number of turns instead, so that the firmware waits too long and does not hang.
-fn wait_ms(milliseconds: u32) {
+pub fn wait_ms(milliseconds: u32) {
     for _ in 0..milliseconds {
         let start = STK_CNTL.read();
         let mut polls = 0;
@@ -266,7 +266,12 @@ fn capture(into: &mut [u8]) -> u8 {
     count
 }
 
-fn ticks_since(start: u32) -> u32 {
+/// The system timer's count; it counts down ([`ticks_since`]).
+pub fn now() -> u32 {
+    STK_CNTL.read()
+}
+
+pub fn ticks_since(start: u32) -> u32 {
     start.wrapping_sub(STK_CNTL.read())
 }
 

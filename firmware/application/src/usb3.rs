@@ -1,0 +1,157 @@
+//! A first try of the chip's USB 3 link: what is kept of it for the host to read afterwards.
+//!
+//! The firmware talks to the computer over USB 2, and a device must not be on both at once. So
+//! a try takes the firmware off USB 2, switches the USB 3 block on, serves the link for a
+//! while, switches it off and comes back on USB 2. What happened meanwhile is kept here and
+//! asked for afterwards (`README.md`, "The USB 3 link"). Nothing is enumerated: no endpoint
+//! answers, so a host that gets a link finds a device that says nothing.
+
+/// The most events that are kept; more are counted.
+pub const EVENTS: usize = 16;
+
+/// Event kinds below this are bits of the link's flag register; from here on, bits of the
+/// USB status register.
+pub const USB_STATUS_EVENT: u8 = 0x40;
+
+/// How a try ended. Flags of the reply, byte 4.
+pub const TRIED: u8 = 0x01;
+/// The link reported ready: it reached U0.
+pub const LINK_READY: u8 = 0x02;
+/// The host's port configuration packet arrived and was answered.
+pub const CONFIGURED: u8 = 0x04;
+/// The link ended in SS.Disabled: training failed.
+pub const LINK_DISABLED: u8 = 0x08;
+/// The block stayed busy when its power state was to be changed.
+pub const STAYED_BUSY: u8 = 0x10;
+/// A far-end termination was seen: something that speaks USB 3 is at the other end.
+pub const HOST_PRESENT: u8 = 0x20;
+
+/// What a try does. Byte 3 of the command.
+pub const MODE_LINK: u8 = 0;
+/// Leave USB 2 and come back, without touching the USB 3 block and without resetting the
+/// USB 2 block's engine: the way that does not come back.
+pub const MODE_AWAY: u8 = 1;
+/// The same, with the USB 2 block's engine reset on the way, as every other mode has it.
+pub const MODE_AWAY_ENGINE_RESET: u8 = 2;
+/// The same, coming back by a reset of the whole chip.
+pub const MODE_AWAY_CHIP_RESET: u8 = 3;
+
+/// How the firmware came back on USB 2. Byte 6 of the reply.
+pub const BACK_BY_USB2: u8 = 1;
+/// The host did not speak after USB 2 was started again, so the chip was reset.
+pub const BACK_BY_RESET_AFTER_SILENCE: u8 = 2;
+pub const BACK_BY_RESET_AS_ASKED: u8 = 3;
+
+/// One thing the link reported, and when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Event {
+    pub kind: u8,
+    /// Milliseconds since the block was switched on; 65,535 for that or more.
+    pub ms: u16,
+}
+
+/// What a try saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Trial {
+    pub ended: u8,
+    /// Events seen, also those that were not kept.
+    pub count: u8,
+    /// [`BACK_BY_USB2`] and the others.
+    pub came_back: u8,
+    /// The link status and link configuration registers just before the block was switched off.
+    pub link_status: u32,
+    pub link_cfg: u32,
+    pub events: [Event; EVENTS],
+}
+
+impl Trial {
+    pub const fn new() -> Self {
+        Self {
+            ended: 0,
+            count: 0,
+            came_back: 0,
+            link_status: 0,
+            link_cfg: 0,
+            events: [Event { kind: 0, ms: 0 }; EVENTS],
+        }
+    }
+
+    /// Notes an event. The first [`EVENTS`] are kept.
+    pub fn note(&mut self, kind: u8, ms: u32) {
+        if let Some(slot) = self.events.get_mut(usize::from(self.count)) {
+            *slot = Event { kind, ms: u16::try_from(ms).unwrap_or(u16::MAX) };
+        }
+        self.count = self.count.saturating_add(1);
+    }
+
+    /// Writes the try into a reply from byte 4 on.
+    pub fn write(&self, reply: &mut [u8; 64]) {
+        reply[4] = self.ended;
+        reply[5] = self.count;
+        reply[6] = self.came_back;
+        reply[8..12].copy_from_slice(&self.link_status.to_le_bytes());
+        reply[12..16].copy_from_slice(&self.link_cfg.to_le_bytes());
+        for (index, event) in self.events.iter().enumerate() {
+            let at = 16 + 3 * index;
+            reply[at] = event.kind;
+            reply[at + 1..at + 3].copy_from_slice(&event.ms.to_le_bytes());
+        }
+    }
+
+    /// Reads back what [`Trial::write`] wrote: a try is kept through a reset of the chip.
+    pub fn read(kept: &[u8; 64]) -> Self {
+        let word = |at: usize| u32::from_le_bytes([kept[at], kept[at + 1], kept[at + 2], kept[at + 3]]);
+        let mut trial = Self::new();
+        trial.ended = kept[4];
+        trial.count = kept[5];
+        trial.came_back = kept[6];
+        trial.link_status = word(8);
+        trial.link_cfg = word(12);
+        for (index, event) in trial.events.iter_mut().enumerate() {
+            let at = 16 + 3 * index;
+            *event = Event { kind: kept[at], ms: u16::from_le_bytes([kept[at + 1], kept[at + 2]]) };
+        }
+        trial
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_are_kept_in_order_and_counted_beyond_what_is_kept() {
+        let mut trial = Trial::new();
+        for index in 0..20u8 {
+            trial.note(index, u32::from(index) * 10);
+        }
+        assert_eq!(trial.count, 20);
+        assert_eq!(trial.events[0], Event { kind: 0, ms: 0 });
+        assert_eq!(trial.events[15], Event { kind: 15, ms: 150 });
+        trial.note(1, 70_000);
+        assert_eq!(trial.count, 21);
+
+        let mut late = Trial::new();
+        late.note(USB_STATUS_EVENT | 1, 70_000);
+        assert_eq!(late.events[0], Event { kind: 0x41, ms: u16::MAX });
+    }
+
+    #[test]
+    fn a_try_goes_into_the_reply_from_byte_four() {
+        let mut trial = Trial::new();
+        trial.ended = TRIED | LINK_READY;
+        trial.link_status = 0x0000_1009;
+        trial.link_cfg = 0x0000_0142;
+        trial.note(20, 1);
+        trial.note(10, 0x0123);
+        let mut reply = [0; 64];
+        trial.write(&mut reply);
+        trial.came_back = BACK_BY_USB2;
+        trial.write(&mut reply);
+        assert_eq!(reply[..8], [0, 0, 0, 0, TRIED | LINK_READY, 2, BACK_BY_USB2, 0]);
+        assert_eq!(Trial::read(&reply), trial, "and comes back out of it");
+        assert_eq!(reply[8..16], [0x09, 0x10, 0, 0, 0x42, 0x01, 0, 0]);
+        assert_eq!(reply[16..22], [20, 1, 0, 10, 0x23, 0x01]);
+        assert!(reply[22..].iter().all(|&byte| byte == 0));
+    }
+}

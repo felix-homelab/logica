@@ -34,6 +34,8 @@ const UEP2_RX_CTRL: Reg<u8> = Reg::at(0x4000_907B);
 
 /// High speed, pull-up on, "busy" answered while a transfer waits to be handled, DMA on.
 const CTRL_DEVICE: u8 = 0x20 | 0x10 | 0x08 | 0x01;
+/// "Clear all" and "reset the engine".
+const CTRL_RESET: u8 = 0x04 | 0x02;
 const FLAG_SETUP: u8 = 0x20;
 const FLAG_TRANSFER: u8 = 0x02;
 const FLAG_BUS_RESET: u8 = 0x01;
@@ -68,6 +70,8 @@ pub struct Usb2 {
     /// An address the host has set, taken over once the request is finished.
     pending_address: u8,
     configuration: u8,
+    /// Whether the host has sent a request since the device was switched on.
+    heard: bool,
 }
 
 impl Usb2 {
@@ -82,9 +86,24 @@ impl Usb2 {
         UEP0_RT_DMA.write(EP0_BUFFER as u32);
         UEP2_RX_DMA.write(COMMAND_BUFFER as u32);
         UEP2_TX_DMA.write(REPLY_BUFFER as u32);
-        let mut usb = Self { pending_address: 0, configuration: 0 };
+        let mut usb = Self { pending_address: 0, configuration: 0, heard: false };
         usb.bus_reset();
         usb
+    }
+
+    /// Takes the device off the bus: the host sees it unplugged.
+    /// With `engine_reset` the block's engine is held in reset meanwhile. Without it the
+    /// device did not come back on a DLA-32 Plus when it was started again: that way is
+    /// kept only so that the experiment can be repeated.
+    pub fn stop(self, engine_reset: bool) {
+        INT_EN.write(0);
+        CTRL.write(if engine_reset { CTRL_RESET } else { 0 });
+        DEV_AD.write(0);
+    }
+
+    /// Whether the host has spoken to the device since it was switched on.
+    pub fn heard(&self) -> bool {
+        self.heard
     }
 
     fn bus_reset(&mut self) {
@@ -126,6 +145,11 @@ impl Usb2 {
 
     fn service(&mut self, ready: bool, command: impl FnOnce(&[u8], &mut [u8; REPLY_BYTES]) -> bool) {
         let flags = INT_FG.read();
+        // Only a request counts: a block that was switched off without its engine reset
+        // reported a bus reset with no host there (seen on a device).
+        if flags & FLAG_SETUP != 0 {
+            self.heard = true;
+        }
         if flags & FLAG_BUS_RESET != 0 {
             self.bus_reset();
             INT_FG.write(FLAG_BUS_RESET);

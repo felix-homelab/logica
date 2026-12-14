@@ -41,6 +41,7 @@ use crate::fpga::Fpga;
 use crate::identity::VERSION as FIRMWARE_VERSION;
 use crate::lines::{Refusal, Setting};
 use crate::load::{self, Outcome, Request};
+use crate::usb3::{MODE_AWAY_CHIP_RESET, Trial};
 
 /// Every reply is this long.
 pub const REPLY_BYTES: usize = 64;
@@ -65,6 +66,8 @@ pub const FLASH: u8 = 0xD5;
 pub const LISTEN: u8 = 0xD6;
 pub const LOAD: u8 = 0xD7;
 pub const READ_USB3: u8 = 0xD8;
+pub const TRY_USB3: u8 = 0xD9;
+pub const READ_USB3_TRIAL: u8 = 0xDA;
 
 /// `0xD5`, byte 2.
 pub const FLASH_ID: u8 = 0;
@@ -85,6 +88,12 @@ pub const CAN_TRY_FLASH_BUS: u8 = 0x04;
 pub const CAN_LOAD_FPGA: u8 = 0x08;
 /// Describe, byte 10: the firmware reads out registers of the USB 3 block.
 pub const CAN_READ_USB3: u8 = 0x10;
+/// Describe, byte 10: the firmware can try the USB 3 link.
+pub const CAN_TRY_USB3: u8 = 0x20;
+/// A try of the USB 3 link lasts at most this many tenths of a second.
+pub const USB3_TRIAL_MOST: u8 = 50;
+/// `0xDA` is refused with this while nothing was tried since the firmware started.
+pub const REFUSED_NOT_TRIED: u8 = 5;
 /// `0xD2`, byte 2.
 pub const SUPPLY_OFF: u8 = 0;
 pub const SUPPLY_ON: u8 = 1;
@@ -102,12 +111,27 @@ pub struct Commands {
     fpga: Fpga,
     /// A load that was asked for and is the chip's to do next ([`Commands::take_load`]).
     load: Option<Request>,
+    /// A try of the USB 3 link that was asked for, in milliseconds, and the last one done.
+    usb3_trial: Option<(u32, u8)>,
+    usb3_tried: Option<Trial>,
 }
 
 impl Commands {
     /// `model` is the model byte from the factory block and `link` the USB link the host is on.
     pub const fn new(model: u8, link: u8) -> Self {
-        Self { model, link, stay: false, fpga: Fpga::new(), load: None }
+        Self { model, link, stay: false, fpga: Fpga::new(), load: None, usb3_trial: None, usb3_tried: None }
+    }
+
+    /// The try of the USB 3 link the host asked for, once, in milliseconds. The chip leaves
+    /// USB 2 for it and hands back what it saw with [`Commands::usb3_tried`].
+    ///
+    /// The second value is what to do, [`crate::usb3::MODE_LINK`] and the others.
+    pub fn take_usb3_trial(&mut self) -> Option<(u32, u8)> {
+        self.usb3_trial.take()
+    }
+
+    pub fn usb3_tried(&mut self, trial: Trial) {
+        self.usb3_tried = Some(trial);
     }
 
     /// The load the host asked for, once. The chip does it and ends it with
@@ -169,7 +193,8 @@ impl Commands {
                     | CAN_SET_LINES
                     | CAN_TRY_FLASH_BUS
                     | CAN_LOAD_FPGA
-                    | CAN_READ_USB3;
+                    | CAN_READ_USB3
+                    | CAN_TRY_USB3;
                 result[11] = u8::from(self.fpga.is_on());
             }
             ENTER_BOOTLOADER => {
@@ -192,6 +217,26 @@ impl Commands {
                     result[at..at + 4].copy_from_slice(&word.to_le_bytes());
                 }
             }
+            TRY_USB3 => match command.get(2) {
+                Some(&tenths)
+                    if (1..=USB3_TRIAL_MOST).contains(&tenths)
+                        && command.get(3).is_none_or(|&mode| mode <= MODE_AWAY_CHIP_RESET) =>
+                {
+                    let mode = command.get(3).copied().unwrap_or(crate::usb3::MODE_LINK);
+                    self.usb3_trial = Some((u32::from(tenths) * 100, mode));
+                }
+                _ => {
+                    done = false;
+                    result[3] = 1;
+                }
+            },
+            READ_USB3_TRIAL => match &self.usb3_tried {
+                Some(trial) => trial.write(&mut result),
+                None => {
+                    done = false;
+                    result[3] = REFUSED_NOT_TRIED;
+                }
+            },
             READ_USB3 => {
                 for (index, word) in hardware.read_usb3().iter().enumerate() {
                     let at = 4 + 4 * index;
@@ -434,7 +479,12 @@ mod tests {
                 patch,
                 MODEL_DLA32,
                 LINK_USB2,
-                CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES | CAN_TRY_FLASH_BUS | CAN_LOAD_FPGA | CAN_READ_USB3
+                CAN_SWITCH_FPGA_SUPPLY
+                    | CAN_SET_LINES
+                    | CAN_TRY_FLASH_BUS
+                    | CAN_LOAD_FPGA
+                    | CAN_READ_USB3
+                    | CAN_TRY_USB3
             ]
         );
         assert!(reply[11..].iter().all(|&byte| byte == 0), "the supply is off until the firmware starts");
@@ -587,6 +637,38 @@ mod tests {
             assert_eq!(reply[at..at + 4], (0x1000 + index).to_le_bytes());
         }
         assert!(reply[36..].iter().all(|&byte| byte == 0));
+    }
+
+    #[test]
+    fn a_try_of_the_usb_3_link_is_answered_first_and_read_afterwards() {
+        use crate::usb3::{LINK_READY, TRIED};
+
+        let (mut commands, mut chip) = firmware();
+        let reply = send(&mut commands, &mut chip, &[MARK, READ_USB3_TRIAL]).unwrap();
+        assert_eq!(reply[..4], [MARK, READ_USB3_TRIAL, 0, REFUSED_NOT_TRIED]);
+        for wrong in [&[MARK, TRY_USB3][..], &[MARK, TRY_USB3, 0], &[MARK, TRY_USB3, USB3_TRIAL_MOST + 1]] {
+            assert_eq!(send(&mut commands, &mut chip, wrong).unwrap()[..4], [MARK, TRY_USB3, 0, 1]);
+        }
+        assert_eq!(commands.take_usb3_trial(), None);
+
+        let reply = send(&mut commands, &mut chip, &[MARK, TRY_USB3, 20]).unwrap();
+        assert_eq!(reply[..4], [MARK, TRY_USB3, 1, 0], "answered before the device leaves USB 2");
+        assert_eq!(commands.take_usb3_trial(), Some((2_000, 0)));
+        send(&mut commands, &mut chip, &[MARK, TRY_USB3, 5, 3]).unwrap();
+        assert_eq!(commands.take_usb3_trial(), Some((500, 3)), "away from USB 2 only");
+        assert_eq!(
+            send(&mut commands, &mut chip, &[MARK, TRY_USB3, 5, 4]).unwrap()[..4],
+            [MARK, TRY_USB3, 0, 1]
+        );
+        assert_eq!(commands.take_usb3_trial(), None, "once");
+
+        let mut trial = Trial::new();
+        trial.ended = TRIED | LINK_READY;
+        trial.note(20, 3);
+        commands.usb3_tried(trial);
+        let reply = send(&mut commands, &mut chip, &[MARK, READ_USB3_TRIAL]).unwrap();
+        assert_eq!(reply[..6], [MARK, READ_USB3_TRIAL, 1, 0, TRIED | LINK_READY, 1]);
+        assert_eq!(reply[16..19], [20, 3, 0]);
     }
 
     #[test]

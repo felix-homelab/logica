@@ -26,6 +26,8 @@ pub const FLASH: u8 = 0xD5;
 pub const LISTEN: u8 = 0xD6;
 pub const LOAD: u8 = 0xD7;
 pub const READ_USB3: u8 = 0xD8;
+pub const TRY_USB3: u8 = 0xD9;
+pub const READ_USB3_TRIAL: u8 = 0xDA;
 
 /// Description, byte 10: the firmware switches the FPGA's supply.
 pub const CAN_SWITCH_FPGA_SUPPLY: u8 = 0x01;
@@ -37,6 +39,8 @@ pub const CAN_TRY_FLASH_BUS: u8 = 0x04;
 pub const CAN_LOAD_FPGA: u8 = 0x08;
 /// Description, byte 10: the firmware reads out registers of the USB 3 block.
 pub const CAN_READ_USB3: u8 = 0x10;
+/// Description, byte 10: the firmware can try the USB 3 link.
+pub const CAN_TRY_USB3: u8 = 0x20;
 
 /// The model byte of a DLA-32 Plus and of a DLA-16 Plus.
 pub const MODEL_DLA32: u8 = 0xFA;
@@ -464,6 +468,108 @@ pub fn parse_usb3(raw: &[u8]) -> Result<Usb3Registers, Error> {
     })
 }
 
+/// `0xD9`: leave USB 2, try the USB 3 link for `tenths` tenths of a second (1 to 50) and
+/// come back on USB 2. The reply comes before the device leaves.
+///
+/// `mode` 0 tries the link. 1 to 3 leave the USB 3 block alone and only take the device off
+/// USB 2 for that long: 1 plainly, 2 with the USB 2 block's engine reset meanwhile, 3 coming
+/// back by a reset of the chip.
+pub fn try_usb3(tenths: u8, mode: u8) -> [u8; 4] {
+    [MARK, TRY_USB3, tenths, mode]
+}
+
+/// Reads the reply to `0xD9`.
+pub fn parse_try_usb3(raw: &[u8]) -> Result<(), Error> {
+    let reply = body(TRY_USB3, raw)?;
+    if reply[2] != 1 {
+        return Err(Error::Refused(if reply[3] == 1 {
+            Refused::Malformed
+        } else {
+            Refused::Other(reply[3])
+        }));
+    }
+    Ok(())
+}
+
+/// `0xDA`: what the last try of the USB 3 link saw.
+pub fn read_usb3_trial() -> [u8; 2] {
+    [MARK, READ_USB3_TRIAL]
+}
+
+/// How a try ended: bits of [`Usb3Trial::ended`].
+pub const TRIAL_LINK_READY: u8 = 0x02;
+pub const TRIAL_CONFIGURED: u8 = 0x04;
+pub const TRIAL_LINK_DISABLED: u8 = 0x08;
+pub const TRIAL_STAYED_BUSY: u8 = 0x10;
+pub const TRIAL_HOST_PRESENT: u8 = 0x20;
+
+/// Event kinds from here on are bits of the USB status register; below, link flags.
+pub const TRIAL_USB_STATUS_EVENT: u8 = 0x40;
+
+/// What a try of the USB 3 link saw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Usb3Trial {
+    pub ended: u8,
+    /// Events seen; the first 16 are in `events`.
+    pub count: u8,
+    /// How the firmware came back on USB 2: 1 it started USB 2 again and the host spoke,
+    /// 2 the host stayed silent and the chip was reset, 3 by a reset of the chip as asked.
+    pub came_back: u8,
+    pub link_status: u32,
+    pub link_cfg: u32,
+    /// What was reported and how many milliseconds after the block was switched on.
+    pub events: Vec<(u8, u16)>,
+}
+
+/// What a link flag means, by its bit. The names are the CH569 header's; the meanings are
+/// those documented for a sibling chip (`firmware/usb3-research.md`, 1.4).
+pub fn link_flag_name(bit: u8) -> &'static str {
+    match bit {
+        0 => "the link is ready (U0)",
+        1 => "the link entered Recovery",
+        2 => "the link entered SS.Inactive",
+        3 => "the link entered SS.Disabled",
+        4 => "the link entered U3",
+        5 => "the link entered U2",
+        6 => "the link entered U1",
+        7 => "the link entered U0",
+        8 => "leaving U3 timed out",
+        9 => "the partner refused a low-power request",
+        10 => "the far-end termination appeared or went away",
+        11 => "the Polling handshake is done",
+        12 => "the partner asks to leave a low-power state",
+        13 => "a warm reset began or ended",
+        14 => "LFPS seen while the PHY is off",
+        15 => "a hot reset was received",
+        20 => "the link entered Rx.Detect",
+        _ => "a flag nothing names",
+    }
+}
+
+/// Reads the reply to `0xDA`.
+pub fn parse_usb3_trial(raw: &[u8]) -> Result<Usb3Trial, Error> {
+    let reply = body(READ_USB3_TRIAL, raw)?;
+    if reply[2] != 1 {
+        return Err(Error::Refused(Refused::Other(reply[3])));
+    }
+    let word = |at: usize| u32::from_le_bytes([reply[at], reply[at + 1], reply[at + 2], reply[at + 3]]);
+    let kept = usize::from(reply[5]).min(16);
+    let events = (0..kept)
+        .map(|index| {
+            let at = 16 + 3 * index;
+            (reply[at], u16::from_le_bytes([reply[at + 1], reply[at + 2]]))
+        })
+        .collect();
+    Ok(Usb3Trial {
+        ended: reply[4],
+        count: reply[5],
+        came_back: reply[6],
+        link_status: word(8),
+        link_cfg: word(12),
+        events,
+    })
+}
+
 /// Reads the reply to `0xD4`.
 pub fn parse_set_line(raw: &[u8]) -> Result<(), Error> {
     let reply = body(SET_LINE, raw)?;
@@ -641,6 +747,30 @@ mod tests {
         );
         assert_eq!((registers.usb_control, registers.usb_status), (0x0606, 0x0707));
         assert_eq!(parse_usb3(&reply(READ_USB3, 0, &[0])), Err(Error::Refused(Refused::Other(0))));
+    }
+
+    #[test]
+    fn a_try_of_the_usb_3_link_is_asked_for_and_read() {
+        assert_eq!(try_usb3(20, 0), [0x0A, 0xD9, 20, 0]);
+        assert_eq!(try_usb3(5, 3), [0x0A, 0xD9, 5, 3]);
+        assert_eq!(read_usb3_trial(), [0x0A, 0xDA]);
+        assert_eq!(parse_try_usb3(&reply(TRY_USB3, 1, &[])), Ok(()));
+        assert_eq!(parse_try_usb3(&reply(TRY_USB3, 0, &[1])), Err(Error::Refused(Refused::Malformed)));
+
+        let mut rest = vec![0, 0x01 | TRIAL_LINK_READY | TRIAL_HOST_PRESENT, 18, 2, 0];
+        rest.extend_from_slice(&0x1009u32.to_le_bytes());
+        rest.extend_from_slice(&0x0142u32.to_le_bytes());
+        rest.extend_from_slice(&[20, 1, 0, 10, 0x23, 0x01]);
+        let trial = parse_usb3_trial(&reply(READ_USB3_TRIAL, 1, &rest)).unwrap();
+        assert_eq!((trial.count, trial.events.len(), trial.came_back), (18, 16, 2), "sixteen are kept");
+        assert_eq!(trial.events[..2], [(20, 1), (10, 0x0123)]);
+        assert_eq!((trial.link_status, trial.link_cfg), (0x1009, 0x0142));
+        assert_ne!(trial.ended & TRIAL_LINK_READY, 0);
+        assert_eq!(
+            parse_usb3_trial(&reply(READ_USB3_TRIAL, 0, &[5])),
+            Err(Error::Refused(Refused::Other(5)))
+        );
+        assert!((0..32).all(|bit| !link_flag_name(bit).is_empty()));
     }
 
     #[test]

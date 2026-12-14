@@ -62,6 +62,11 @@ Where the USB 3 block's registers are (`0xD8`) is from the HydraUSB3 support pac
 (Apache-2.0), read for facts as the maintainer allowed on 2026-12-14; what was read and what
 was not is in `../usb3-research.md`.
 
+The try of the USB 3 link (`src/usb3_block.rs`) is written new from `../usb3-research.md`,
+sections 1 and 3: the register places, the values that start and stop the block and what each
+link flag asks for are facts from the HydraUSB3 code (Apache-2.0) and the open project (MIT).
+That the USB 2 block needs its engine reset to come back was found on a device.
+
 ## Sources not used
 
 - WCH's example code and libraries. The HydraUSB3 code was not used for anything but the
