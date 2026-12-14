@@ -1,7 +1,8 @@
 # Gateware
 
-**Nothing here is for installing. There are two small designs: one builds and runs when it is
-loaded from the bench, the other has only been checked in a simulator.**
+**Nothing here is for installing. There are two small designs, one that builds and runs when
+it is loaded from the bench and one that has only been checked in a simulator, and a first
+part of the real design, also only simulated.**
 
 This folder is the planned home of Logica's own FPGA design for the FNIRSI DLA-16/32 Plus:
 sampling, the capture memory, the trigger, the PWM outputs and the link to the MCU. The bootloader
@@ -17,6 +18,10 @@ the host software and are released with it (ADR 0012).
 - [`listen/`](listen/README.md) is a second small design: it drives none of the lines to the
   MCU, so that the bench can find out which MCU pin reaches which FPGA pin. Its check in a
   simulator passes (2026-12-13); it has not been built or loaded.
+- [`packer/`](packer/README.md) is the first part of the capture path: the encoder of the
+  packed sample stream. It is a part without pins, not a design to load. In a simulator it
+  gives the same blocks as the reference encoder, word for word (2026-12-14); it has not
+  been built, and it takes one sample in a clock cycle.
 - Verilog and Pango Design Suite are what that first design uses, not a decision: no hardware
   description language or toolchain is chosen for the real design, and no layout is decided.
 - The part is a **Pango PGL22G in the MBG324 package** (the open firmware project names it; the
@@ -65,7 +70,8 @@ than it. A design that only equals FNIRSI's is not the goal. What that means for
   layout is written down in
   [packed-stream.md](../devices/fnirsi-dla/docs/packed-stream.md) and defined once in
   `devices/fnirsi-dla/protocol`, with a decoder and a reference encoder that the gateware's
-  simulation is checked against. No design produces it yet.
+  simulation is checked against. [`packer/`](packer/README.md) encodes it in a simulator;
+  nothing on a device produces it yet.
 - **More stable.** Nothing is lost without being seen: the blocks of a capture are counted
   and checked, so a gap is reported with its place and length (the stock stream has gaps and
   no counter, [PROTOCOL.md](../devices/fnirsi-dla/docs/PROTOCOL.md)). A stream that the

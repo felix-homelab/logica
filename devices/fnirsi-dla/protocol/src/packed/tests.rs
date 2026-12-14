@@ -272,3 +272,20 @@ fn an_empty_capture_is_one_empty_last_block() {
     assert!(decoded.is_empty());
     assert_eq!(taken, [Taken { sequence: 0, first: 0, samples: 0, gap: None, last: true }]);
 }
+
+#[test]
+fn a_last_plain_sample_that_does_not_fit_the_runs_makes_the_block_plain() {
+    // 250 runs fill the runs exactly with 499 samples; the 500th starts a run too many
+    let mut samples: Vec<u32> = (0..499).map(|place| place * 250 / 499 + 1).collect();
+    assert_eq!(samples.iter().collect::<std::collections::BTreeSet<_>>().len(), 250);
+    samples.push(0);
+    let blocks = encode(Width::W16, samples.iter().copied());
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks[0][0] & FLAG_RUNS, 0, "plain");
+    assert_eq!(blocks[0][USED], 250 | (500 << 16));
+    // one sample fewer, and the same samples are runs
+    let blocks = encode(Width::W16, samples[..499].iter().copied());
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0][0] & FLAG_RUNS, FLAG_RUNS);
+    assert_eq!(blocks[0][USED], 250);
+}
