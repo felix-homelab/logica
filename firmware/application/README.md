@@ -350,8 +350,11 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   port; through a hub it was 202). The stream's polling and its handler run from RAM, and
   the usual case takes one write and 0.3 µs from a burst's end to the "ready" for the
   next. FNIRSI's firmware sustains 250 MB/s. For about 8 GB this firmware gave 259 to
-  266 MB/s; later the same image gave 220 to 228, steadily. What changed between the two
-  is not known. 32 GB went without a wrong word.
+  266 MB/s; later the same image gave 220 to 228. About 90 more streams gave 219 to 262 MB/s
+  with every image tried: the rate holds for some streams and then changes, whatever
+  the firmware, a restart, a new link or unplugging. The difference is in how soon the
+  computer answers, not in the firmware (`firmware/usb3-research.md`, "Read on a
+  device"). 32 GB went without a wrong word.
 - The firmware measures where the time goes: 0.3 to 0.4 µs are its own, the rest of the
   17 µs a burst of four takes is the computer's answer and the packets. The computer cuts
   every burst after four packets, also on its own port. Bursts of sixteen that are

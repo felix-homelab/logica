@@ -898,6 +898,22 @@ examples have them **[O]**:
     0.4 µs after the event): **220 to 227 MB/s** steadily with four packets, 16.7 to 17 µs from an
     arming to its event. For a time the same image gave 259 to 266 MB/s (14.6 µs), over 8 GB; an
     hour later it gave 228. What changed is not known; nothing in the firmware did.
+  - Where that difference is not: about 90 measured streams in one afternoon, over five
+    images, gave 219 to 262 MB/s, and each image gave both ends. The time from an arming
+    to its event is steady within a stream and lies anywhere from 14.0 to 17.1 µs; it
+    stays for some streams and then changes, with nothing done in between. It did not
+    follow the image (with or without the short path, each alternated twice), a restart
+    of the chip (12 restarts of one image: 219 to 230), a new link (20 in a row: 219 to
+    231) or unplugging. `LINK_ERR_CNT` and `LINK_ERR_STATUS` read 0 after every stream,
+    fast or slow. So the firmware's part is the 0.4 µs it measures, and the rest is the
+    host's answer to the ERDY, which this note has no way to look into. **[I]**
+  - Waiting before the next burst is armed does not help: armed 0.7, 1.0 and 1.3 µs after
+    the event the cycle stayed at 16.5 to 17.4 µs, and at 1.8 µs it grew to 19 to 22.
+    Quieting the endpoint and acknowledging before the arming, or arming from the
+    register read back, made no difference either.
+  - The host's cut after four packets is one memory page of the host's buffer (4096
+    bytes). Whether the controller ends a burst where its buffer's pages meet is a guess.
+    **[I]** nusb already sets WinUSB's raw I/O on the endpoint.
   - When a burst looks cut short at its event, the register is read again for up to 3 µs
     before the burst is continued. Without that, continuing at once sent a packet twice
     once in 10 GB and ended in a failed transfer more often; with it 32 GB passed without
