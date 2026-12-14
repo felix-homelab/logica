@@ -64,6 +64,7 @@ pub const SET_LINE: u8 = 0xD4;
 pub const FLASH: u8 = 0xD5;
 pub const LISTEN: u8 = 0xD6;
 pub const LOAD: u8 = 0xD7;
+pub const READ_USB3: u8 = 0xD8;
 
 /// `0xD5`, byte 2.
 pub const FLASH_ID: u8 = 0;
@@ -82,6 +83,8 @@ pub const CAN_SET_LINES: u8 = 0x02;
 pub const CAN_TRY_FLASH_BUS: u8 = 0x04;
 /// Describe, byte 10: the firmware loads an FPGA image over USB.
 pub const CAN_LOAD_FPGA: u8 = 0x08;
+/// Describe, byte 10: the firmware reads out registers of the USB 3 block.
+pub const CAN_READ_USB3: u8 = 0x10;
 /// `0xD2`, byte 2.
 pub const SUPPLY_OFF: u8 = 0;
 pub const SUPPLY_ON: u8 = 1;
@@ -162,7 +165,11 @@ impl Commands {
                 result[7] = patch;
                 result[8] = self.model;
                 result[9] = self.link;
-                result[10] = CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES | CAN_TRY_FLASH_BUS | CAN_LOAD_FPGA;
+                result[10] = CAN_SWITCH_FPGA_SUPPLY
+                    | CAN_SET_LINES
+                    | CAN_TRY_FLASH_BUS
+                    | CAN_LOAD_FPGA
+                    | CAN_READ_USB3;
                 result[11] = u8::from(self.fpga.is_on());
             }
             ENTER_BOOTLOADER => {
@@ -181,6 +188,12 @@ impl Commands {
             }
             READ_PORTS => {
                 for (index, word) in hardware.read_ports().iter().enumerate() {
+                    let at = 4 + 4 * index;
+                    result[at..at + 4].copy_from_slice(&word.to_le_bytes());
+                }
+            }
+            READ_USB3 => {
+                for (index, word) in hardware.read_usb3().iter().enumerate() {
                     let at = 4 + 4 * index;
                     result[at..at + 4].copy_from_slice(&word.to_le_bytes());
                 }
@@ -326,6 +339,9 @@ mod tests {
         fn read_ports(&mut self) -> [u32; 4] {
             [0x1122_3344, 0x5566_7788, 0x0020_0E00, 0x01C0_0000]
         }
+        fn read_usb3(&mut self) -> [u32; 8] {
+            [0x1000, 0x1001, 0x1002, 0x1003, 0x1004, 0x1005, 0x1006, 0x1007]
+        }
 
         fn set_line(&mut self, setting: Setting) {
             self.lines.push(setting);
@@ -418,7 +434,7 @@ mod tests {
                 patch,
                 MODEL_DLA32,
                 LINK_USB2,
-                CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES | CAN_TRY_FLASH_BUS | CAN_LOAD_FPGA
+                CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES | CAN_TRY_FLASH_BUS | CAN_LOAD_FPGA | CAN_READ_USB3
             ]
         );
         assert!(reply[11..].iter().all(|&byte| byte == 0), "the supply is off until the firmware starts");
@@ -559,6 +575,18 @@ mod tests {
         assert_eq!(reply[12..16], 0x0020_0E00u32.to_le_bytes());
         assert_eq!(reply[16..20], 0x01C0_0000u32.to_le_bytes());
         assert!(reply[20..].iter().all(|&byte| byte == 0));
+    }
+
+    #[test]
+    fn the_usb_3_registers_are_read_as_eight_numbers() {
+        let (mut commands, mut chip) = firmware();
+        let reply = send(&mut commands, &mut chip, &[MARK, READ_USB3]).unwrap();
+        assert_eq!(reply[..4], [MARK, READ_USB3, 1, 0]);
+        for index in 0..8u32 {
+            let at = 4 + 4 * index as usize;
+            assert_eq!(reply[at..at + 4], (0x1000 + index).to_le_bytes());
+        }
+        assert!(reply[36..].iter().all(|&byte| byte == 0));
     }
 
     #[test]

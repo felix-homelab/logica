@@ -58,9 +58,14 @@ WCH's datasheet for the CH569 (chapter 6, read as text on 2026-12-14); that DMA 
 ring in slave mode without the byte counter, and what the FPGA does on the bus, were measured
 on a device with our own blink bitstream. No vendor bitstream was opened for it.
 
+Where the USB 3 block's registers are (`0xD8`) is from the HydraUSB3 support package
+(Apache-2.0), read for facts as the maintainer allowed on 2026-12-14; what was read and what
+was not is in `../usb3-research.md`.
+
 ## Sources not used
 
-- WCH's example code and libraries, and the HydraUSB3 library.
+- WCH's example code and libraries. The HydraUSB3 code was not used for anything but the
+  facts about the USB 3 block named above.
 - The vendor's MCU application and its disassembly, beyond the facts already in
   `mcu-firmware.md`.
 

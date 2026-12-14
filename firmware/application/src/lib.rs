@@ -32,6 +32,10 @@ pub trait Hardware {
     fn wait_ms(&mut self, milliseconds: u32);
     /// The levels at the pins of ports A and B, then which of them the MCU drives.
     fn read_ports(&mut self) -> [u32; 4];
+    /// Eight registers of the USB 3 block as they read: link configuration, link control,
+    /// link interrupt enables, link interrupt flags, link status, USB control, USB status and
+    /// the endpoint enables. Reading changes nothing.
+    fn read_usb3(&mut self) -> [u32; 8];
     /// Sets one line to the FPGA. The caller has checked that it may ([`lines::Setting::check`]).
     fn set_line(&mut self, setting: lines::Setting);
     /// One exchange with the flash U38 as its master: selects it, sends `out`, fills `into`,

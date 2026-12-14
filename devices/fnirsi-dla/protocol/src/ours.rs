@@ -25,6 +25,7 @@ pub const SET_LINE: u8 = 0xD4;
 pub const FLASH: u8 = 0xD5;
 pub const LISTEN: u8 = 0xD6;
 pub const LOAD: u8 = 0xD7;
+pub const READ_USB3: u8 = 0xD8;
 
 /// Description, byte 10: the firmware switches the FPGA's supply.
 pub const CAN_SWITCH_FPGA_SUPPLY: u8 = 0x01;
@@ -34,6 +35,8 @@ pub const CAN_SET_LINES: u8 = 0x02;
 pub const CAN_TRY_FLASH_BUS: u8 = 0x04;
 /// Description, byte 10: the firmware loads an FPGA image that is sent over USB.
 pub const CAN_LOAD_FPGA: u8 = 0x08;
+/// Description, byte 10: the firmware reads out registers of the USB 3 block.
+pub const CAN_READ_USB3: u8 = 0x10;
 
 /// The model byte of a DLA-32 Plus and of a DLA-16 Plus.
 pub const MODEL_DLA32: u8 = 0xFA;
@@ -423,6 +426,44 @@ pub fn parse_ports(raw: &[u8]) -> Result<Ports, Error> {
     Ok(Ports { levels: [word(4), word(8)], driven: [word(12), word(16)] })
 }
 
+/// `0xD8`: read registers of the MCU's USB 3 block. Nothing is changed by it.
+pub fn read_usb3() -> [u8; 2] {
+    [MARK, READ_USB3]
+}
+
+/// Registers of the CH569's USB 3 block as they read. WCH does not document them; the names
+/// are those of `firmware/usb3-research.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Usb3Registers {
+    pub link_cfg: u32,
+    pub link_ctrl: u32,
+    pub link_int_ctrl: u32,
+    pub link_int_flag: u32,
+    pub link_status: u32,
+    pub usb_control: u32,
+    pub usb_status: u32,
+    pub uep_cfg: u32,
+}
+
+/// Reads the reply to `0xD8`.
+pub fn parse_usb3(raw: &[u8]) -> Result<Usb3Registers, Error> {
+    let reply = body(READ_USB3, raw)?;
+    if reply[2] != 1 {
+        return Err(Error::Refused(Refused::Other(reply[3])));
+    }
+    let word = |at: usize| u32::from_le_bytes([reply[at], reply[at + 1], reply[at + 2], reply[at + 3]]);
+    Ok(Usb3Registers {
+        link_cfg: word(4),
+        link_ctrl: word(8),
+        link_int_ctrl: word(12),
+        link_int_flag: word(16),
+        link_status: word(20),
+        usb_control: word(24),
+        usb_status: word(28),
+        uep_cfg: word(32),
+    })
+}
+
 /// Reads the reply to `0xD4`.
 pub fn parse_set_line(raw: &[u8]) -> Result<(), Error> {
     let reply = body(SET_LINE, raw)?;
@@ -583,6 +624,23 @@ mod tests {
         }
         assert_eq!(parse_load(&reply(LOAD, 0, &[1])), Err(Error::Refused(Refused::Malformed)));
         assert_eq!(parse_load(&reply(LOAD, 0, &[7])), Err(Error::Refused(Refused::Other(7))));
+    }
+
+    #[test]
+    fn the_usb_3_registers_are_read() {
+        assert_eq!(read_usb3(), [0x0A, 0xD8]);
+        let mut rest = vec![0];
+        for word in 1..=8u32 {
+            rest.extend_from_slice(&(word * 0x0101).to_le_bytes());
+        }
+        let registers = parse_usb3(&reply(READ_USB3, 1, &rest)).unwrap();
+        assert_eq!((registers.link_cfg, registers.link_status, registers.uep_cfg), (0x0101, 0x0505, 0x0808));
+        assert_eq!(
+            (registers.link_ctrl, registers.link_int_ctrl, registers.link_int_flag),
+            (0x0202, 0x0303, 0x0404)
+        );
+        assert_eq!((registers.usb_control, registers.usb_status), (0x0606, 0x0707));
+        assert_eq!(parse_usb3(&reply(READ_USB3, 0, &[0])), Err(Error::Refused(Refused::Other(0))));
     }
 
     #[test]

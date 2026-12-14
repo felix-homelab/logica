@@ -19,7 +19,9 @@ use logica_device::DeviceError;
 
 use crate::boot::Link;
 use crate::boot_wire;
-use crate::ours_wire::{self as wire, Description, Flash, Heard, Loaded, Mode, Port, Ports, Refused, Supply};
+use crate::ours_wire::{
+    self as wire, Description, Flash, Heard, Loaded, Mode, Port, Ports, Refused, Supply, Usb3Registers,
+};
 
 /// Why an operation stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +49,7 @@ fn name(command: u8) -> &'static str {
         wire::FLASH => "the flash command (0xD5)",
         wire::LISTEN => "the listening command (0xD6)",
         wire::LOAD => "the FPGA load (0xD7)",
+        wire::READ_USB3 => "the USB 3 register readout (0xD8)",
         _ => "a command",
     }
 }
@@ -154,6 +157,11 @@ impl<L: Link> Firmware<L> {
         Self::ask(&mut self.link, &wire::read_ports(), wire::parse_ports)
     }
 
+    /// `0xD8`: registers of the MCU's USB 3 block as they read.
+    pub fn usb3_registers(&mut self) -> Result<Usb3Registers, FirmwareError> {
+        Self::ask(&mut self.link, &wire::read_usb3(), wire::parse_usb3)
+    }
+
     /// `0xD4`: sets one line to the FPGA. The firmware decides whether it may.
     pub fn set_line(&mut self, port: Port, pin: u8, mode: Mode) -> Result<(), FirmwareError> {
         Self::ask(&mut self.link, &wire::set_line(port, pin, mode), wire::parse_set_line)
@@ -247,6 +255,9 @@ mod tests {
         fn read_ports(&mut self) -> [u32; 4] {
             [0x0004_0040, 0x00C0_0001, 0x0020_0E00, 0x01C0_0000]
         }
+        fn read_usb3(&mut self) -> [u32; 8] {
+            [0x1000, 0x1001, 0x1002, 0x1003, 0x1004, 0x1005, 0x1006, 0x1007]
+        }
         fn set_line(&mut self, setting: Setting) {
             self.lines.push(setting);
         }
@@ -339,6 +350,7 @@ mod tests {
                 | wire::CAN_SET_LINES
                 | wire::CAN_TRY_FLASH_BUS
                 | wire::CAN_LOAD_FPGA
+                | wire::CAN_READ_USB3
         );
         assert!(description.fpga_supply_on, "the firmware switches it on when it starts");
 
@@ -395,6 +407,14 @@ mod tests {
             firmware.ports(),
             Ok(Ports { levels: [0x0004_0040, 0x00C0_0001], driven: [0x0020_0E00, 0x01C0_0000] })
         );
+    }
+
+    #[test]
+    fn the_usb_3_registers_come_back_in_their_order() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        let registers = firmware.usb3_registers().unwrap();
+        assert_eq!((registers.link_cfg, registers.link_status, registers.uep_cfg), (0x1000, 0x1004, 0x1007));
     }
 
     #[test]
