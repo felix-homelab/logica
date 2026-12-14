@@ -329,6 +329,15 @@ impl Transport for NusbTransport {
         }
         self.pending.clear();
     }
+
+    fn clear_halt(&mut self, endpoint: u8) -> Result<(), DeviceError> {
+        let what = format!("The analyser's endpoint 0x{endpoint:02x} could not be started again");
+        if endpoint & 0x80 != 0 {
+            self.endpoint_in(endpoint)?.clear_halt().wait().map_err(|error| failed(&what, error))
+        } else {
+            self.endpoint_out(endpoint)?.clear_halt().wait().map_err(|error| failed(&what, error))
+        }
+    }
 }
 
 #[cfg(test)]

@@ -80,6 +80,12 @@ pub const STREAM_BUSY_TICKS: u8 = 0x77;
 /// After the stream's end, in place of the time: how often a burst looked cut short at its
 /// event and was whole a moment later.
 pub const STREAM_UNSETTLED: u8 = 0x78;
+/// The stream was given up: the host took nothing of it for two seconds. The time is the
+/// burst's number.
+pub const STREAM_GIVEN_UP: u8 = 0x79;
+/// The host started the stream's endpoint again (a cleared halt, or a new configuration)
+/// while a stream ran, which ends the stream. The time is the burst's number.
+pub const STREAM_RESET: u8 = 0x7A;
 /// The host took nothing of the stream for a while and was told again that it waits. The
 /// time is the burst's number.
 pub const STREAM_NUDGED: u8 = 0x74;

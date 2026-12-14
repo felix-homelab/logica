@@ -43,11 +43,13 @@ pub struct ReplayTransport {
     /// Submitted transfers in order; `None` never finishes.
     completed: VecDeque<Option<TransferDone>>,
     next_id: u64,
+    /// The endpoints that were started again, in order.
+    cleared: Vec<u8>,
 }
 
 impl ReplayTransport {
     pub fn new(steps: Vec<Step>) -> Self {
-        Self { steps: steps.into(), completed: VecDeque::new(), next_id: 1 }
+        Self { steps: steps.into(), completed: VecDeque::new(), next_id: 1, cleared: Vec::new() }
     }
 
     fn next(&mut self, what: &str) -> Result<Step, DeviceError> {
@@ -61,6 +63,11 @@ impl ReplayTransport {
         self.next_id += 1;
         self.completed.push_back(Some(TransferDone { id, data }));
         id
+    }
+
+    /// The endpoints `clear_halt` was called for, in order.
+    pub fn cleared(&self) -> &[u8] {
+        &self.cleared
     }
 
     /// Whether every scripted step was used.
@@ -154,6 +161,11 @@ impl Transport for ReplayTransport {
 
     fn cancel_all(&mut self) {
         self.completed.clear();
+    }
+
+    fn clear_halt(&mut self, endpoint: u8) -> Result<(), DeviceError> {
+        self.cleared.push(endpoint);
+        Ok(())
     }
 }
 

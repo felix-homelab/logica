@@ -293,6 +293,10 @@ fn show_trial(trial: &Usb3Trial) {
             println!("  {ms} times a burst looked cut short at its event and was whole a moment later");
         } else if kind == 0x75 {
             println!("  the stream's last burst went; the host stopped a burst {ms} times");
+        } else if kind == 0x79 {
+            println!("  burst {ms:>5}: the host took nothing for two seconds; the stream was given up");
+        } else if kind == 0x7A {
+            println!("  burst {ms:>5}: the host started the stream's endpoint again, which ended the stream");
         } else if kind == 0x74 {
             println!("  burst {ms:>5}: nothing was taken for a while; the host was told again");
         } else if let 0x70..=0x73 = kind {
