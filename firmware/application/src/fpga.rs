@@ -35,6 +35,15 @@ impl Fpga {
         }
     }
 
+    /// Switches the supply off, waits, and switches it on while the chip listens on the bus
+    /// between the FPGA and its flash.
+    pub fn restart_and_listen<H: Hardware>(&mut self, hardware: &mut H, heard: &mut crate::bus::Heard) {
+        self.switch(hardware, false);
+        hardware.wait_ms(OFF_MS);
+        hardware.listen_while_fpga_starts(heard);
+        self.on = true;
+    }
+
     /// Switches the supply off and on again, whatever it was: the FPGA loads its image anew.
     pub fn reload<H: Hardware>(&mut self, hardware: &mut H) {
         self.switch(hardware, false);

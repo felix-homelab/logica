@@ -15,6 +15,7 @@ use core::ptr::{read_volatile, write_volatile};
 
 use logica_dla_bootloader::layout::FACTORY;
 use logica_dla_firmware::Hardware;
+use logica_dla_firmware::bus::Heard;
 use logica_dla_firmware::identity::FACTORY_MODEL_OFFSET;
 use logica_dla_firmware::lines::{Mode, Port, Setting};
 
@@ -64,6 +65,11 @@ const PB_PU: Reg<u32> = Reg::at(0x4000_1070);
 const PB_PD: Reg<u32> = Reg::at(0x4000_1074);
 const PB_DRV: Reg<u32> = Reg::at(0x4000_1078);
 const PB_SMT: Reg<u32> = Reg::at(0x4000_107C);
+const SPI0_CTRL_MOD: Reg<u8> = Reg::at(0x4000_4000);
+const SPI0_CTRL_CFG: Reg<u8> = Reg::at(0x4000_4001);
+const SPI0_CLOCK_DIV: Reg<u8> = Reg::at(0x4000_4003);
+const SPI0_BUFFER: Reg<u8> = Reg::at(0x4000_4004);
+const SPI0_INT_FLAG: Reg<u8> = Reg::at(0x4000_4006);
 const STK_CTLR: Reg<u32> = Reg::at(0xE000_F000);
 const STK_CNTL: Reg<u32> = Reg::at(0xE000_F004);
 const STK_CMPLR: Reg<u32> = Reg::at(0xE000_F00C);
@@ -131,7 +137,8 @@ const PA_FROM_FPGA: u32 = (1 << 6) | (1 << 18) | (1 << 19) | (1 << 23);
 /// The supply is given this long before anything is driven into the FPGA.
 const SUPPLY_SETTLE_MS: u32 = 5;
 
-fn fpga_supply_on() {
+/// The FPGA's supply and the two other lines of port B, before anything else is driven.
+fn fpga_supply_raise() {
     PA_DIR.write(PA_DIR.read() & !PA_FROM_FPGA);
     PA_PU.write(PA_PU.read() & !PA_FROM_FPGA);
     PA_PD.write(PA_PD.read() | PA_FROM_FPGA);
@@ -142,7 +149,15 @@ fn fpga_supply_on() {
     PB_CLR.write(PB_TO_FPGA & !PB_SUPPLY);
     PB_DIR.write(PB_DIR.read() | PB_TO_FPGA);
     PB_OUT.write(PB_OUT.read() | PB_SUPPLY);
+}
+
+fn fpga_supply_on() {
+    fpga_supply_raise();
     wait_ms(SUPPLY_SETTLE_MS);
+    fpga_lines_drive();
+}
+
+fn fpga_lines_drive() {
     // Only now the lines towards the FPGA are driven, low: nothing is sent on them yet.
     PA_CLR.write(PA_TO_FPGA);
     PA_DIR.write(PA_DIR.read() | PA_TO_FPGA);
@@ -152,6 +167,161 @@ fn fpga_supply_off() {
     // First let go of what the MCU drives into the FPGA, then take the supply away.
     PA_DIR.write(PA_DIR.read() & !PA_TO_FPGA);
     PB_CLR.write(PB_TO_FPGA);
+}
+
+/// The flash U38 on SPI0: chip select PA12, clock PA13, to the flash PA14, from it PA15. The
+/// same registers and values as the bootloader's `u38.rs`, which has read the flash on a device.
+const FLASH_SELECT: u32 = 1 << 12;
+const FLASH_CLOCK: u32 = 1 << 13;
+const FLASH_IN: u32 = 1 << 14;
+const SPI_FREE: u8 = 0x40;
+const SPI_POLLS: u32 = 100_000;
+
+fn spi_byte(value: u8) -> u8 {
+    SPI0_BUFFER.write(value);
+    let mut polls = 0;
+    while SPI0_INT_FLAG.read() & SPI_FREE == 0 && polls < SPI_POLLS {
+        polls += 1;
+    }
+    SPI0_BUFFER.read()
+}
+
+fn flash_exchange(out: &[u8], into: &mut [u8]) {
+    PA_OUT.write(PA_OUT.read() | FLASH_SELECT);
+    PA_DIR.write(PA_DIR.read() | FLASH_SELECT | FLASH_CLOCK | FLASH_IN);
+    SPI0_CLOCK_DIV.write(8);
+    SPI0_CTRL_MOD.write(0x02);
+    SPI0_CTRL_MOD.write(0x60);
+    SPI0_CTRL_CFG.write(0x10);
+    PA_CLR.write(FLASH_SELECT);
+    for &byte in out {
+        spi_byte(byte);
+    }
+    for byte in into {
+        *byte = spi_byte(0xFF);
+    }
+    PA_OUT.write(PA_OUT.read() | FLASH_SELECT);
+    // Let go of the bus: it is the FPGA's once the FPGA has its supply.
+    SPI0_CTRL_MOD.write(0x02);
+    PA_DIR.write(PA_DIR.read() & !(FLASH_SELECT | FLASH_CLOCK | FLASH_IN));
+}
+
+/// Turns of a waiting loop before a clock edge counts as not coming: some tens of
+/// microseconds, where a clock period is a third of one.
+const EDGE_POLLS: u32 = 400;
+/// The FPGA is given this long to select the flash, and the whole listening this long.
+const SELECT_WITHIN_MS: u32 = 1_000;
+const LISTEN_MS: u32 = 4_000;
+
+/// The levels of port A at the next rising edge of the flash's clock, or `None` when none
+/// comes. The two loops are as short as they can be: the clock has 320 ns.
+#[inline(always)]
+fn next_edge() -> Option<u32> {
+    let mut polls = EDGE_POLLS;
+    while PA_PIN.read() & FLASH_CLOCK != 0 {
+        polls -= 1;
+        if polls == 0 {
+            return None;
+        }
+    }
+    let mut polls = EDGE_POLLS;
+    loop {
+        let levels = PA_PIN.read();
+        if levels & FLASH_CLOCK != 0 {
+            return Some(levels);
+        }
+        polls -= 1;
+        if polls == 0 {
+            return None;
+        }
+    }
+}
+
+/// Records PA12 to PA15 (bits 0 to 3) at each of the next clock edges, until `into` is full
+/// or the clock stops. Nothing else happens between two edges, so that none is missed.
+fn capture(into: &mut [u8]) -> u8 {
+    let mut count: u8 = 0;
+    for slot in into.iter_mut() {
+        let Some(levels) = next_edge() else { break };
+        *slot = (levels >> 12).to_le_bytes()[0];
+        count = count.wrapping_add(1);
+    }
+    count
+}
+
+fn ticks_since(start: u32) -> u32 {
+    start.wrapping_sub(STK_CNTL.read())
+}
+
+/// Waits for the flash's chip select to fall. `false` when the time is up first.
+fn wait_for_select(started: u32, within_ms: u32) -> bool {
+    let mut polls: u32 = 0;
+    while PA_PIN.read() & FLASH_SELECT != 0 {
+        polls += 1;
+        if polls & 0xFFF == 0 {
+            feed_watchdog();
+            // the second limit is for a timer that does not count
+            if ticks_since(started) > within_ms * TICKS_PER_MS || polls > within_ms * 60_000 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn listen_while_fpga_starts(heard: &mut Heard) {
+    // The MCU's pins on the bus are inputs and SPI0 drives nothing.
+    SPI0_CTRL_MOD.write(0x02);
+    PA_DIR.write(PA_DIR.read() & !(FLASH_SELECT | FLASH_CLOCK | FLASH_IN | (1 << 15)));
+    fpga_supply_raise();
+    let started = STK_CNTL.read();
+    if wait_for_select(started, SELECT_WITHIN_MS) {
+        let selected = STK_CNTL.read();
+        heard.ticks_to_select = started.wrapping_sub(selected);
+        heard.selects = 1;
+        let first = capture(&mut heard.first);
+        let mut second = 0;
+        heard.edges = u32::from(first);
+        loop {
+            match next_edge() {
+                Some(_) => {
+                    heard.edges += 1;
+                    // A clock that never stops must not keep the firmware here: on a device
+                    // the FPGA clocked on for as long as a sleeping flash gave it no image.
+                    if heard.edges & 0xFFFF == 0 {
+                        feed_watchdog();
+                        if ticks_since(started) > LISTEN_MS * TICKS_PER_MS {
+                            heard.ticks_selected = ticks_since(selected);
+                            break;
+                        }
+                    }
+                }
+                // the clock stopped: the flash was released, or the FPGA pauses
+                None => {
+                    feed_watchdog();
+                    if ticks_since(started) > LISTEN_MS * TICKS_PER_MS {
+                        break;
+                    }
+                    if PA_PIN.read() & FLASH_SELECT == 0 {
+                        heard.pauses = heard.pauses.saturating_add(1);
+                        continue;
+                    }
+                    heard.ticks_selected = ticks_since(selected);
+                    if !wait_for_select(started, LISTEN_MS) {
+                        break;
+                    }
+                    heard.selects = heard.selects.saturating_add(1);
+                    if heard.selects == 2 {
+                        second = capture(&mut heard.second);
+                        heard.edges += u32::from(second);
+                    }
+                }
+            }
+        }
+        heard.first_count = first;
+        heard.second_count = second;
+    }
+    fpga_lines_drive();
 }
 
 const ROM_CODE_OFFSET: u8 = 0x10;
@@ -236,6 +406,14 @@ impl Hardware for Chip {
 
     fn read_ports(&mut self) -> [u32; 4] {
         [PA_PIN.read(), PB_PIN.read(), PA_DIR.read(), PB_DIR.read()]
+    }
+
+    fn flash_exchange(&mut self, out: &[u8], into: &mut [u8]) {
+        flash_exchange(out, into);
+    }
+
+    fn listen_while_fpga_starts(&mut self, heard: &mut Heard) {
+        listen_while_fpga_starts(heard);
     }
 
     fn set_line(&mut self, setting: Setting) {
