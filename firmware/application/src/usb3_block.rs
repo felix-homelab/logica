@@ -15,8 +15,8 @@ use logica_dla_firmware::usb3::{
     ADDRESSED, CONFIGURED, DESCRIPTOR_EVENT, HOST_PRESENT, LINK_DISABLED, LINK_READY, RECORD_LAST,
     RECORD_SURVEY, REQUEST_EVENT, SET_UP, STAGE_DATA_OUT, STAGE_IN_TAKEN, STAGE_STATUS, STAGE_UNEXPECTED,
     START_ADDRESSED, START_READY, START_RECOVERY, START_RESET, START_SET_UP, STAYED_BUSY, STREAM_AWAY_TICKS,
-    STREAM_BUSY_TICKS, STREAM_ENDED, STREAM_MISCOUNTED, STREAM_NUDGED, STREAM_UNSETTLED, StreamTest, Survey,
-    TRIED, Trial, USB_STATUS_EVENT,
+    STREAM_BUSY_TICKS, STREAM_ENDED, STREAM_GIVEN_UP, STREAM_MISCOUNTED, STREAM_NUDGED, STREAM_RESET,
+    STREAM_UNSETTLED, StreamTest, Survey, TRIED, Trial, USB_STATUS_EVENT,
 };
 use logica_dla_firmware::usb3_control::{BULK_BYTES, Control, EP0_BYTES, STREAM_ENDPOINT, control};
 
@@ -139,6 +139,8 @@ struct Ep0 {
     /// An address the host has set, taken over when the request is finished.
     pending_address: Option<u8>,
     stage: Stage,
+    /// The host started the stream's endpoint again; a running stream ends.
+    stream_reset: bool,
 }
 
 /// What the control endpoint waits for.
@@ -219,6 +221,7 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
                 }
                 if bulk {
                     // both endpoints start their sequence again; commands may come
+                    state.stream_reset = true;
                     UEP1_TX_CTRL.write(0);
                     UEP2_RX_CTRL.write(0);
                     UEP2_TX_CTRL.write(0);
@@ -230,7 +233,10 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
                 take_command(true);
             }
             Control::ClearHalt(REPLY_ENDPOINT) if bulk => UEP2_TX_CTRL.write(0),
-            Control::ClearHalt(STREAM_ENDPOINT) if bulk => UEP1_TX_CTRL.write(0),
+            Control::ClearHalt(STREAM_ENDPOINT) if bulk => {
+                state.stream_reset = true;
+                UEP1_TX_CTRL.write(0);
+            }
             Control::TakeData => state.stage = Stage::DataOut,
             Control::ClearHalt(_) | Control::Acknowledge => {}
         }
@@ -394,6 +400,10 @@ struct Stream {
     stops: u32,
     /// The burst the host was last told of again.
     nudged: u32,
+    /// Where the stream stood at the last telling again, and how many tellings it has
+    /// stood there.
+    idle_place: u32,
+    idle: u32,
     /// How often a burst looked cut short and was whole a moment later.
     settled: u32,
     /// Timer ticks from an arming to the event that followed, and from an event to the
@@ -416,6 +426,9 @@ const STREAM_LOOKS: u32 = 64;
 
 /// The host is told again after this long without it taking anything.
 const STREAM_NUDGE_MS: u32 = 5;
+
+/// After this long without a packet taken, a stream is given up.
+const STREAM_GIVE_UP_MS: u32 = 2000;
 
 /// The stream's buffer: one burst of sixteen packets, in RAMX where the FPGA loader has its
 /// ring on USB 2.
@@ -483,6 +496,8 @@ impl Port {
             sequence: 0,
             stops: 0,
             nudged: u32::MAX,
+            idle_place: u32::MAX,
+            idle: 0,
             settled: 0,
             away: 0,
             busy: 0,
@@ -512,6 +527,21 @@ impl Port {
             return;
         }
         stream.armed = now();
+        // A host that takes nothing for two seconds has given the stream up. Going on
+        // telling it would leave the endpoint armed under whatever the host does next.
+        let place = (stream.number << 5) | stream.waiting;
+        if stream.idle_place == place {
+            stream.idle += 1;
+        } else {
+            (stream.idle_place, stream.idle) = (place, 1);
+        }
+        if stream.idle >= STREAM_GIVE_UP_MS / STREAM_NUDGE_MS {
+            let number = stream.number;
+            self.stream = None;
+            UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
+            self.trial.note_last(STREAM_GIVEN_UP, number);
+            return;
+        }
         if stream.waiting != 0 {
             USB_FC_CTRL.write(0x7 | (stream.waiting << 6));
             // noted once for a burst, however long the host stays away
@@ -821,6 +851,11 @@ impl Port {
             if status & USB_ENDPOINT == 0 {
                 let bulk = self.serve == Serve::Commands;
                 endpoint0(&mut self.ep0, status & USB_DIRECTION_IN != 0, bulk, &mut self.trial, ms);
+                if core::mem::take(&mut self.ep0.stream_reset)
+                    && let Some(stream) = self.stream.take()
+                {
+                    self.trial.note_last(STREAM_RESET, stream.number);
+                }
             } else if self.serve == Serve::Commands && status & USB_ENDPOINT == 1 << 8 {
                 if status & USB_DIRECTION_IN != 0 {
                     self.stream_event();

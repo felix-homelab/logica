@@ -882,6 +882,17 @@ examples have them **[O]**:
     with the host reporting a failed transfer ("endpoint stalled" from WinUSB) at a burst
     the firmware had armed normally; not explained.
   - An ERDY sent again after 5 ms without progress does no harm while the host is away.
+  - After a failed transfer the host does not use the endpoint again until it has been
+    reset there (WinUSB: reset pipe, nusb's `clear_halt`), and that sends Clear Feature
+    (endpoint halt) to the device. A stream still armed then must be dropped and the
+    endpoint's sequence number set to 0: with that, a stream right after a failed one
+    arrives whole (seen four times in a row, failed streams of 8 and 16 between good ones
+    of 4). Before, every stream after a failed one failed until the link was left.
+  - A stream the host stops reading (the reading program killed) is given up by the
+    firmware after 2 s without a packet taken; commands are answered throughout, and the
+    next stream arrives whole.
+  - Since the handler runs from RAM, streams with 8 or 16 armed fail more often than
+    before, often at the first burst. Not explained; four armed is what is used.
   - Polling `USB_STATUS` for the stream's endpoint up to 64 times before anything else is
     looked at: 202 MB/s with four packets (138 with two, 105 with one).
   - Where the time goes, measured by the firmware with its timer: from an event to the

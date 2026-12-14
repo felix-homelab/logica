@@ -359,6 +359,12 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   17 µs a burst of four takes is the computer's answer and the packets. The computer cuts
   every burst after four packets, also on its own port. Bursts of sixteen that are
   continued after each cut reach 242 MB/s but often end in a failed transfer.
+- **A stream that fails does not block the next one** (the same day). When a stream ends
+  early for any reason, the driver cancels its reads and starts the endpoint again, which
+  the firmware is told of and ends its stream on; a stream right after a failed one then
+  arrives whole. Before, every further stream failed until USB 3 was left. A stream that
+  the computer stops reading is given up by the firmware after two seconds, and the record
+  (`0xDA`) says which of the two ended it.
 - **Open:** with bursts of sixteen, two of about ten runs of 512 MB ended with the computer
   reporting a failed transfer, at a place where the firmware had noted nothing unusual.
   With bursts of four this was not seen. The pattern comes from memory; nothing is sampled

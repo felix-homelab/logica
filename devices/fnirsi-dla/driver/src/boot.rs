@@ -64,6 +64,13 @@ impl<T: Transport> UsbLink<T> {
     pub fn new(transport: T) -> Self {
         Self { transport }
     }
+
+    /// Cancels what waits and starts `endpoint` again. A failure of that is not reported: the
+    /// caller is already reporting why the stream ended, and the next use says if it is stuck.
+    fn restart_endpoint(&mut self, endpoint: u8) {
+        self.transport.cancel_all();
+        let _ = self.transport.clear_halt(endpoint);
+    }
 }
 
 impl<T: Transport> Link for UsbLink<T> {
@@ -95,16 +102,27 @@ impl<T: Transport> Link for UsbLink<T> {
                 asked += bytes;
                 waiting += 1;
             }
-            let Some(done) = self.transport.reap(timeout)? else {
-                self.transport.cancel_all();
-                return Err(DeviceError::new(format!(
-                    "The stream stopped after {got} of {total} bytes: nothing came for {} ms.",
-                    timeout.as_millis()
-                )));
+            // However the stream ends early, its endpoint is started again, on the computer
+            // and in the analyser: without that the next stream fails at once.
+            let done = match self.transport.reap(timeout) {
+                Ok(Some(done)) => done,
+                Ok(None) => {
+                    self.restart_endpoint(endpoint);
+                    return Err(DeviceError::new(format!(
+                        "The stream stopped after {got} of {total} bytes: nothing came for {} ms.",
+                        timeout.as_millis()
+                    )));
+                }
+                Err(error) => {
+                    self.restart_endpoint(endpoint);
+                    return Err(DeviceError::new(format!(
+                        "The stream failed after {got} of {total} bytes. {error}"
+                    )));
+                }
             };
             waiting -= 1;
             if done.data.is_empty() {
-                self.transport.cancel_all();
+                self.restart_endpoint(endpoint);
                 return Err(DeviceError::new(format!("The stream ended after {got} of {total} bytes.")));
             }
             got += done.data.len();
