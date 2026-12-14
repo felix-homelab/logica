@@ -68,7 +68,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   block on, does what the link asks of firmware for up to 5 s, switches the block off and
   comes back on USB 2. Asked to, the control endpoint answers, so that the computer
   enumerates the device. Asked to stay, it takes its commands on USB 3 until it is told to
-  leave. Written new and polled, without interrupts ([below](#the-usb-3-link-2026-12-14)). If the computer does not
+  leave. Asked for a survey, it brings the link up several times in a row and notes how
+  each start went. Written new and polled, without interrupts ([below](#the-usb-3-link-2026-12-14)). If the computer does not
   speak to the analyser within 3 s of USB 2 being on again, the firmware resets the chip;
   what the try saw is kept through that.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
@@ -172,6 +173,7 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- usb3
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 try [seconds]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 enumerate
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stay
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 survey
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away [engine|chip]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
@@ -318,12 +320,21 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   also after 8 s without traffic. `usb3 leave` brings it back to USB 2. It also goes back
   by itself when the link is lost or when no command came within 10 s, which is what
   happened on the first attempt. A try of the link and the FPGA load are refused on USB 3.
-- **The link does not always come up cleanly.** In about one bring-up in three the link
-  went to Recovery a millisecond after it reported ready, then to SS.Inactive, and the host
-  reset it; after one or several such rounds it trained and enumerated, but once it went
-  round for the whole 10 s. In those runs the Polling handshake ended after 9 to 10 ms
-  instead of 1 to 2. The cause is not found. Until it is, the firmware starts on USB 2 and
-  goes to USB 3 only when asked.
+- **The link comes up cleanly every time** (`dla_fw usb3 survey`, the same day), after two
+  faults were found with it. At first about one start in two was unclean: the link went to
+  Recovery right after it reported ready and the host reset it, or the host stopped in the
+  middle of the enumeration for more than a second. A survey brings the link up again and
+  again and notes how each start went; a trial with the control endpoint now keeps the last
+  sixteen events of that endpoint. What was changed: an event is acknowledged before it is
+  handled, not after, so that one arriving meanwhile is not wiped; and the control
+  endpoint remembers what it waits for, so that a second report of an event it has handled
+  no longer sends the host a "ready" and arms the endpoint in the middle of a transfer.
+  Since then 128 starts in a row were clean, with 0.3, 1 and 3 s between them, and four of
+  four stays on USB 3. Which of the two changes cured which fault is not separated: the
+  rates also moved from one build to the next. The transmitter's de-emphasis and the
+  receiver's equalisation made no difference. A pause of 200 µs in the loop right after the
+  link is ready makes every start fail: the block has to be served quickly.
+- The firmware still starts on USB 2 and goes to USB 3 only when asked.
 
 ## What is not verified
 

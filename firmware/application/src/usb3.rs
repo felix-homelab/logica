@@ -52,6 +52,42 @@ pub const MODE_ENUMERATE: u8 = 4;
 pub const MODE_STAY: u8 = 5;
 /// Go back to USB 2. Only on USB 3.
 pub const MODE_LEAVE: u8 = 6;
+/// Bring the link up several times in a row, the control endpoint answering, and note for
+/// each time how it went: for finding out why some starts are unclean. The command's bytes 4
+/// to 7 are the number of times (at most [`EVENTS`] are kept), the time off between them in
+/// tenths of a second, and the link configuration to start with (0 for the usual one).
+pub const MODE_SURVEY: u8 = 7;
+
+pub const RECORD_SURVEY: u8 = 1;
+pub const RECORD_LAST: u8 = 2;
+
+/// Events of the control endpoint that are not a request: the host took the data, the host
+/// ended the request, the host's data arrived, and an event nothing was waiting for.
+pub const STAGE_IN_TAKEN: u8 = 0x70;
+pub const STAGE_STATUS: u8 = 0x71;
+pub const STAGE_DATA_OUT: u8 = 0x72;
+pub const STAGE_UNEXPECTED: u8 = 0x73;
+
+/// A survey's events: one per start. The kind says how it went, the time's top four bits when the
+/// link was ready, in units of 4 ms (15 for 60 ms or more, or never), and its other twelve when
+/// the link first went to Recovery after that, in units of 4 ms (`0xFFF` for never).
+pub const START_READY: u8 = 0x01;
+/// The link went to Recovery after it was ready.
+pub const START_RECOVERY: u8 = 0x02;
+pub const START_ADDRESSED: u8 = 0x04;
+pub const START_SET_UP: u8 = 0x08;
+/// The link went to SS.Inactive or was reset by the host.
+pub const START_RESET: u8 = 0x10;
+
+/// What a survey is asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Survey {
+    pub starts: u8,
+    pub on_ms: u32,
+    pub off_ms: u32,
+    /// The link configuration register's value at the start, 0 for the usual one.
+    pub link_cfg: u16,
+}
 
 /// How the firmware came back on USB 2. Byte 6 of the reply.
 pub const BACK_BY_USB2: u8 = 1;
@@ -75,6 +111,9 @@ pub struct Trial {
     pub count: u8,
     /// [`BACK_BY_USB2`] and the others.
     pub came_back: u8,
+    /// What the events are, byte 7 of the reply: 0 the first ones of a try, [`RECORD_SURVEY`]
+    /// a survey's starts, [`RECORD_LAST`] the last ones of a try.
+    pub survey: u8,
     /// The link status and link configuration registers just before the block was switched off.
     pub link_status: u32,
     pub link_cfg: u32,
@@ -87,6 +126,7 @@ impl Trial {
             ended: 0,
             count: 0,
             came_back: 0,
+            survey: 0,
             link_status: 0,
             link_cfg: 0,
             events: [Event { kind: 0, ms: 0 }; EVENTS],
@@ -94,6 +134,17 @@ impl Trial {
     }
 
     /// Notes an event. The first [`EVENTS`] are kept.
+    /// Notes an event and, when there is no room, forgets the oldest one for it.
+    pub fn note_last(&mut self, kind: u8, ms: u32) {
+        if usize::from(self.count) >= EVENTS {
+            self.events.rotate_left(1);
+            self.events[EVENTS - 1] = Event { kind, ms: u16::try_from(ms).unwrap_or(u16::MAX) };
+            self.count = self.count.saturating_add(1);
+        } else {
+            self.note(kind, ms);
+        }
+    }
+
     pub fn note(&mut self, kind: u8, ms: u32) {
         if let Some(slot) = self.events.get_mut(usize::from(self.count)) {
             *slot = Event { kind, ms: u16::try_from(ms).unwrap_or(u16::MAX) };
@@ -106,6 +157,7 @@ impl Trial {
         reply[4] = self.ended;
         reply[5] = self.count;
         reply[6] = self.came_back;
+        reply[7] = self.survey;
         reply[8..12].copy_from_slice(&self.link_status.to_le_bytes());
         reply[12..16].copy_from_slice(&self.link_cfg.to_le_bytes());
         for (index, event) in self.events.iter().enumerate() {
@@ -122,6 +174,7 @@ impl Trial {
         trial.ended = kept[4];
         trial.count = kept[5];
         trial.came_back = kept[6];
+        trial.survey = kept[7];
         trial.link_status = word(8);
         trial.link_cfg = word(12);
         for (index, event) in trial.events.iter_mut().enumerate() {
@@ -151,6 +204,22 @@ mod tests {
         let mut late = Trial::new();
         late.note(USB_STATUS_EVENT | 1, 70_000);
         assert_eq!(late.events[0], Event { kind: 0x41, ms: u16::MAX });
+    }
+
+    #[test]
+    fn the_last_events_are_kept_when_asked_for() {
+        let mut trial = Trial::new();
+        trial.survey = RECORD_LAST;
+        for index in 0..20u8 {
+            trial.note_last(index, u32::from(index) * 10);
+        }
+        assert_eq!(trial.count, 20);
+        assert_eq!(trial.events[0], Event { kind: 4, ms: 40 }, "the oldest four are forgotten");
+        assert_eq!(trial.events[15], Event { kind: 19, ms: 190 });
+
+        let mut reply = [0u8; 64];
+        trial.write(&mut reply);
+        assert_eq!(reply[7], RECORD_LAST);
     }
 
     #[test]

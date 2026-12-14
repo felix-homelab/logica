@@ -12,8 +12,10 @@ use core::ptr::{read_volatile, write_volatile};
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::REPLY_BYTES;
 use logica_dla_firmware::usb3::{
-    ADDRESSED, CONFIGURED, DESCRIPTOR_EVENT, HOST_PRESENT, LINK_DISABLED, LINK_READY, REQUEST_EVENT, SET_UP,
-    STAYED_BUSY, TRIED, Trial, USB_STATUS_EVENT,
+    ADDRESSED, CONFIGURED, DESCRIPTOR_EVENT, HOST_PRESENT, LINK_DISABLED, LINK_READY, RECORD_LAST,
+    RECORD_SURVEY, REQUEST_EVENT, SET_UP, STAGE_DATA_OUT, STAGE_IN_TAKEN, STAGE_STATUS, STAGE_UNEXPECTED,
+    START_ADDRESSED, START_READY, START_RECOVERY, START_RESET, START_SET_UP, STAYED_BUSY, Survey, TRIED,
+    Trial, USB_STATUS_EVENT,
 };
 use logica_dla_firmware::usb3_control::{BULK_BYTES, Control, EP0_BYTES, control};
 
@@ -123,18 +125,32 @@ struct Ep0 {
     configuration: u8,
     /// An address the host has set, taken over when the request is finished.
     pending_address: Option<u8>,
+    stage: Stage,
+}
+
+/// What the control endpoint waits for.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    #[default]
+    Idle,
+    /// The host is to take the data that is armed.
+    DataIn,
+    /// The host is to send data.
+    DataOut,
+    /// The host is to end the request.
+    Status,
 }
 
 /// Handles one event on endpoint 0 (`usb3-research.md`, section 4). Every answer is one
 /// packet: nothing this device says is longer than 512 bytes.
-fn endpoint0(
-    state: &mut Ep0,
-    in_taken: bool,
-    bulk: bool,
-    trial: &mut Trial,
-    mut note: impl FnMut(&mut Trial, u8),
-) {
+fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms: u32) {
     if in_taken {
+        if state.stage != Stage::DataIn {
+            trial.note_last(STAGE_UNEXPECTED, ms);
+            return;
+        }
+        state.stage = Stage::Status;
+        trial.note_last(STAGE_IN_TAKEN, ms);
         // the data has gone: take the host's status stage
         USB_FC_CTRL.write(EP0_READY);
         UEP0_RX_CTRL.write(EP0_TAKE_ONE);
@@ -154,7 +170,8 @@ fn endpoint0(
         } else {
             REQUEST_EVENT | (setup[1] & 0x3F)
         };
-        note(trial, kind);
+        trial.note_last(kind, ms);
+        state.stage = Stage::Status;
         match control(&setup, state.configuration) {
             Control::Data(data) => {
                 let data = &data[..data.len().min(EP0_BYTES)];
@@ -162,11 +179,13 @@ fn endpoint0(
                     // SAFETY: at most 512 bytes into the 512-byte buffer.
                     unsafe { write_volatile((EP0_BUFFER as *mut u8).add(index), byte) };
                 }
+                state.stage = Stage::DataIn;
                 USB_FC_CTRL.write(EP0_READY);
                 UEP0_TX_CTRL.write(EP0_SEND_ONE | u32::try_from(data.len()).unwrap_or(0));
                 return;
             }
             Control::Stall => {
+                state.stage = Stage::Idle;
                 USB_FC_CTRL.write(EP0_READY);
                 if setup[0] & 0x80 != 0 {
                     UEP0_TX_CTRL.write(EP0_STALL);
@@ -193,19 +212,28 @@ fn endpoint0(
                 take_command(true);
             }
             Control::ClearHalt(REPLY_ENDPOINT) if bulk => UEP2_TX_CTRL.write(0),
-            Control::ClearHalt(_) | Control::Acknowledge | Control::TakeData => {}
+            Control::TakeData => state.stage = Stage::DataOut,
+            Control::ClearHalt(_) | Control::Acknowledge => {}
         }
         // no data, or data from the host: one arming takes whichever comes
         USB_FC_CTRL.write(EP0_READY);
         UEP0_RX_CTRL.write(EP0_TAKE_ONE);
     } else if event & EP0_IS_STATUS != 0 {
+        state.stage = Stage::Idle;
+        trial.note_last(STAGE_STATUS, ms);
         if let Some(address) = state.pending_address.take() {
             USB_CONTROL.write((USB_CONTROL.read() & 0x00FF_FFFF) | (u32::from(address) << 24));
             trial.ended |= ADDRESSED;
         }
         UEP0_RX_CTRL.write(0);
         UEP0_TX_CTRL.write(0);
+    } else if state.stage != Stage::DataOut {
+        // an event without a setup packet, a status stage or awaited data in it: a second
+        // report of one that has been handled
+        trial.note_last(STAGE_UNEXPECTED, ms);
     } else {
+        state.stage = Stage::Status;
+        trial.note_last(STAGE_DATA_OUT, ms);
         // data from the host: now its status stage
         USB_FC_CTRL.write(EP0_READY);
         UEP0_RX_CTRL.write(EP0_TAKE_ONE);
@@ -214,6 +242,7 @@ fn endpoint0(
 
 // Link flags, by bit.
 const READY: u32 = 1 << 0;
+const RECOVERY: u32 = 1 << 1;
 const INACTIVE: u32 = 1 << 2;
 const DISABLED: u32 = 1 << 3;
 const GO_U3: u32 = 1 << 4;
@@ -225,6 +254,8 @@ const LEAVE_LOW_POWER: u32 = 1 << 12;
 const WARM_RESET: u32 = 1 << 13;
 const HOT_RESET: u32 = 1 << 15;
 const RECEIVER_DETECT: u32 = 1 << 20;
+/// Equalisation on and the transmitter's de-emphasis at -3.5 dB, as the examples start.
+const LINK_CFG_USUAL: u32 = 0x140;
 /// The flags the examples enable.
 const LINK_ENABLES: u32 = 0x0010_BC7D;
 
@@ -260,8 +291,8 @@ fn power(state: u32, trial: &mut Trial) {
     LINK_CTRL.write((LINK_CTRL.read() & !3) | state);
 }
 
-fn start(trial: &mut Trial, serve: Serve) {
-    LINK_CFG.write(0x140);
+fn start(trial: &mut Trial, serve: Serve, link_cfg: u32) {
+    LINK_CFG.write(link_cfg);
     LINK_CTRL.write(0x12);
     if !settled() {
         trial.ended |= STAYED_BUSY;
@@ -306,9 +337,15 @@ pub enum Serve {
 /// The block switched on, and what has been seen of the link since.
 pub struct Port {
     serve: Serve,
+    link_cfg: u32,
+    /// When the Polling handshake was done and when the link was first ready, and what went
+    /// wrong after that ([`START_RECOVERY`], [`START_RESET`]).
+    polled_ms: Option<u32>,
+    ready_ms: Option<u32>,
+    recovery_ms: Option<u32>,
+    unclean: u8,
     trial: Trial,
     ep0: Ep0,
-    requests_seen: [bool; 128],
     capability_due: bool,
     status_seen: u32,
     flags_seen: u32,
@@ -319,13 +356,25 @@ pub struct Port {
 impl Port {
     /// Switches the block on. The USB 2 device must be off.
     pub fn start(serve: Serve) -> Self {
+        Self::start_with(serve, LINK_CFG_USUAL)
+    }
+
+    /// The same, with another link configuration than the usual one.
+    pub fn start_with(serve: Serve, link_cfg: u32) -> Self {
         let mut trial = Trial::new();
-        start(&mut trial, serve);
+        if serve != Serve::Link {
+            trial.survey = RECORD_LAST;
+        }
+        start(&mut trial, serve, link_cfg);
         Self {
             serve,
+            link_cfg,
+            polled_ms: None,
+            ready_ms: None,
+            recovery_ms: None,
+            unclean: 0,
             trial,
             ep0: Ep0::default(),
-            requests_seen: [false; 128],
             capability_due: false,
             status_seen: 0,
             flags_seen: 0,
@@ -355,14 +404,34 @@ impl Port {
         let mut arrived = false;
         let flags = LINK_INT_FLAG.read();
         if flags != 0 {
-            // with an endpoint served: the larger events always, every other flag once
+            // with an endpoint served: the larger events always, every other flag once, and
+            // the last events are the ones kept
             let noted = if enumerate { flags & (LARGER | !self.flags_seen) } else { flags };
             self.flags_seen |= flags;
             for bit in 0..32u8 {
                 if noted & (1 << bit) != 0 {
-                    self.trial.note(bit, ms);
+                    if enumerate {
+                        self.trial.note_last(bit, ms);
+                    } else {
+                        self.trial.note(bit, ms);
+                    }
                 }
             }
+        }
+        if flags & EQUALISATION != 0 && self.polled_ms.is_none() {
+            self.polled_ms = Some(ms);
+        }
+        if self.ready_ms.is_some() {
+            if flags & RECOVERY != 0 {
+                self.unclean |= START_RECOVERY;
+                self.recovery_ms.get_or_insert(ms);
+            }
+            if flags & (INACTIVE | WARM_RESET | HOT_RESET) != 0 {
+                self.unclean |= START_RESET;
+            }
+        }
+        if flags & READY != 0 && self.ready_ms.is_none() {
+            self.ready_ms = Some(ms);
         }
         if flags & RECEIVER_DETECT != 0 {
             LINK_INT_FLAG.write(RECEIVER_DETECT);
@@ -385,7 +454,7 @@ impl Port {
                 wait_ms(2);
                 stop(&mut self.trial);
                 wait_ms(20);
-                start(&mut self.trial, self.serve);
+                start(&mut self.trial, self.serve, self.link_cfg);
             }
         }
         if flags & EQUALISATION != 0 {
@@ -421,7 +490,7 @@ impl Port {
             LINK_INT_FLAG.write(flags & (GO_U2 | GO_U3));
         }
         if flags & LEAVE_LOW_POWER != 0 {
-            LINK_CFG.write(0x142);
+            LINK_CFG.write(self.link_cfg | 0x2);
             power(0, &mut self.trial);
             LINK_INT_FLAG.write(LEAVE_LOW_POWER);
         }
@@ -430,7 +499,7 @@ impl Port {
             power(2, &mut self.trial);
             stop(&mut self.trial);
             wait_ms(20);
-            start(&mut self.trial, self.serve);
+            start(&mut self.trial, self.serve, self.link_cfg);
             LINK_CTRL.write(LINK_CTRL.read() | CTRL_WARM_RESET);
             let waiting = now();
             while LINK_STATUS.read() & STATUS_WARM_RESET != 0 && ticks_since(waiting) < 200 * TICKS_PER_MS {
@@ -479,6 +548,8 @@ impl Port {
             self.status_seen |= new;
         }
         if status & USB_LINK_PACKET != 0 {
+            // acknowledged first, for the same reason as a transaction below
+            USB_STATUS.write(USB_LINK_PACKET);
             // a port configuration packet is answered with its response
             if LMP_RX_DATA0.read() & 0x1E0 == 0xA0 {
                 LMP_TX_DATA0.write(0x2C0);
@@ -486,31 +557,21 @@ impl Port {
                 LMP_TX_DATA2.write(0);
                 self.trial.ended |= CONFIGURED;
             }
-            USB_STATUS.write(USB_LINK_PACKET);
         }
         if status & USB_TIMESTAMP != 0 {
             USB_STATUS.write(USB_TIMESTAMP);
         }
         if enumerate && status & USB_TRANSACTION != 0 {
+            // Acknowledged before it is handled: an event that arrives meanwhile sets the
+            // bit again. Cleared afterwards, that event would be lost and the transfer
+            // would wait for ever.
+            USB_STATUS.write(USB_TRANSACTION);
             if status & USB_ENDPOINT == 0 {
                 let bulk = self.serve == Serve::Commands;
-                endpoint0(
-                    &mut self.ep0,
-                    status & USB_DIRECTION_IN != 0,
-                    bulk,
-                    &mut self.trial,
-                    |trial, kind| {
-                        let seen = &mut self.requests_seen[usize::from(kind & 0x7F)];
-                        if !*seen {
-                            *seen = true;
-                            trial.note(kind, ms);
-                        }
-                    },
-                );
+                endpoint0(&mut self.ep0, status & USB_DIRECTION_IN != 0, bulk, &mut self.trial, ms);
             } else if self.serve == Serve::Commands && status & USB_ENDPOINT == 2 << 8 {
                 arrived = bulk_event(status & USB_DIRECTION_IN != 0, command);
             }
-            USB_STATUS.write(USB_TRANSACTION);
         }
         arrived
     }
@@ -534,4 +595,43 @@ pub fn try_link(milliseconds: u32, enumerate: bool) -> Trial {
         port.turn(&mut |_, _| false);
     }
     port.stop()
+}
+
+/// Brings the link up `survey.starts` times, the control endpoint answering, and notes how
+/// each start went. The USB 2 device must be off meanwhile.
+pub fn survey(survey: Survey) -> Trial {
+    let link_cfg = if survey.link_cfg == 0 { LINK_CFG_USUAL } else { u32::from(survey.link_cfg) };
+    let mut result = Trial::new();
+    result.survey = RECORD_SURVEY;
+    for _ in 0..survey.starts {
+        let mut port = Port::start_with(Serve::Control, link_cfg);
+        while port.ms() < survey.on_ms && port.trial.ended & LINK_DISABLED == 0 {
+            feed_watchdog();
+            port.turn(&mut |_, _| false);
+        }
+        let mut kind = port.unclean;
+        if port.ready_ms.is_some() {
+            kind |= START_READY;
+        }
+        // when the link was ready, in units of 4 ms up to 60, and when it first went to
+        // Recovery after that, in units of 4 ms
+        let ready = port.ready_ms.map_or(15, |ms| (ms / 4).min(15));
+        let recovery = port.recovery_ms.map_or(0xFFF, |ms| (ms / 4).min(0xFFE));
+        let seen = port.stop();
+        if seen.ended & ADDRESSED != 0 {
+            kind |= START_ADDRESSED;
+        }
+        if seen.ended & SET_UP != 0 {
+            kind |= START_SET_UP;
+        }
+        result.note(kind, recovery | (ready << 12));
+        result.ended |= seen.ended;
+        result.link_status = seen.link_status;
+        result.link_cfg = seen.link_cfg;
+        let off = now();
+        while ticks_since(off) < survey.off_ms * TICKS_PER_MS {
+            feed_watchdog();
+        }
+    }
+    result
 }

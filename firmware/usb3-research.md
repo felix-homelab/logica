@@ -842,11 +842,24 @@ examples have them **[O]**:
   Configuration, the host turned away while a command is handled and told when the next may
   come): commands and their 64-byte replies cross, also after the link was idle for 8 s.
   With the link up `LINK_STATUS` reads `0x109` and `LINK_CTRL` `0x1000`.
-- **Open:** about one bring-up in three, the link reports ready, enters Recovery a
-  millisecond later (flag 1), then SS.Inactive, and the host sends warm resets; the rounds
-  repeat until one holds. Polling took 9 to 10 ms in those runs, 1 to 2 ms in the good ones.
-  Whether the cause is in the start sequence, in how the warm reset is answered, or in the
-  cable and port is not known.
+- Unclean starts, and what ended them. With the events polled, about one start in two went
+  wrong in one of two ways: Recovery right after "ready" (flag 1), 12 ms later SS.Inactive
+  and warm resets from the host, round after round; or the host stopped for more than a
+  second in the middle of the enumeration. Neither happened any more (128 starts) with two
+  changes. `USB_STATUS` bits 0 and 1 are written **before** the event is handled, so an
+  event that arrives during the handling sets the bit again (section 1.7: writing 1 does
+  clear bit 0). And an endpoint 0 event that carries neither a setup packet nor a status
+  stage is taken as the host's data only when data is awaited; before, such an event sent
+  `USB_FC_CTRL = 0x41` and armed the endpoint again, in the middle of whatever transfer was
+  running. Which change cured which fault is not separated.
+- A link in Recovery was never seen to return to U0: each time SS.Inactive followed 12 ms
+  later. Whether the block needs something from firmware for Recovery is open.
+- The loop must be quick: with 200 µs of waiting right after the port capability packet is
+  written, every start fails the first way. Without the port capability packet every start
+  fails too, so the block does not send it by itself.
+- `LINK_CFG` `0x040`, `0x100`, `0x240` instead of `0x140` (de-emphasis −6 dB, equalisation
+  off, no de-emphasis): no difference in how often a start was clean, on a short cable.
+- Flags the examples do not enable can be cleared or left set: no difference seen.
 - Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
   enough on this board: the device did not come back when USB 2 was started again. With
   `0x06` written while it is off, it does.

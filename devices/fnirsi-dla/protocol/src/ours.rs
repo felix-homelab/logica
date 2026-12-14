@@ -476,6 +476,14 @@ pub fn parse_usb3(raw: &[u8]) -> Result<Usb3Registers, Error> {
 /// command came for 10 s after the change. 1 to 3 leave the USB 3 block alone and only take the device off
 /// USB 2 for that long: 1 plainly, 2 with the USB 2 block's engine reset meanwhile, 3 coming
 /// back by a reset of the chip.
+/// `0xD9` with mode 7: bring the USB 3 link up `starts` times (16 are kept), each for `on`
+/// tenths of a second with `off` tenths between, starting with the link configuration
+/// `link_cfg` (0 for the usual one), and note how each start went.
+pub fn survey_usb3(starts: u8, on: u8, off: u8, link_cfg: u16) -> [u8; 8] {
+    let [low, high] = link_cfg.to_le_bytes();
+    [MARK, TRY_USB3, on, 7, starts, off, low, high]
+}
+
 pub fn try_usb3(tenths: u8, mode: u8) -> [u8; 4] {
     [MARK, TRY_USB3, tenths, mode]
 }
@@ -523,6 +531,16 @@ pub struct Usb3Trial {
     /// How the firmware came back on USB 2: 1 it started USB 2 again and the host spoke,
     /// 2 the host stayed silent and the chip was reset, 3 by a reset of the chip as asked.
     pub came_back: u8,
+    /// Whether the events are a survey's starts: the kind then says how the start went (1
+    /// ready, 2 Recovery after that, 4 addressed, 8 configuration set, 16 reset by the host)
+    /// and the time holds when the link was ready (top four bits, units of 4 ms) and when it
+    /// first went to Recovery after that (the other twelve, units of 4 ms, `0xFFF` never).
+    pub survey: bool,
+    /// Whether the events are the last ones of the try and not the first: so with an
+    /// endpoint served, where every event of the control endpoint is noted (`0x70` the host
+    /// took the data, `0x71` it ended the request, `0x72` its data arrived, `0x73` an event
+    /// nothing was waiting for).
+    pub last: bool,
     pub link_status: u32,
     pub link_cfg: u32,
     /// What was reported and how many milliseconds after the block was switched on.
@@ -572,6 +590,8 @@ pub fn parse_usb3_trial(raw: &[u8]) -> Result<Usb3Trial, Error> {
         ended: reply[4],
         count: reply[5],
         came_back: reply[6],
+        survey: reply[7] == 1,
+        last: reply[7] == 2,
         link_status: word(8),
         link_cfg: word(12),
         events,
@@ -771,6 +791,13 @@ mod tests {
         rest.extend_from_slice(&[20, 1, 0, 10, 0x23, 0x01]);
         let trial = parse_usb3_trial(&reply(READ_USB3_TRIAL, 1, &rest)).unwrap();
         assert_eq!((trial.count, trial.events.len(), trial.came_back), (18, 16, 2), "sixteen are kept");
+        assert!(!trial.survey && !trial.last);
+        for (kind, survey, last) in [(1, true, false), (2, false, true)] {
+            rest[4] = kind;
+            let trial = parse_usb3_trial(&reply(READ_USB3_TRIAL, 1, &rest)).unwrap();
+            assert_eq!((trial.survey, trial.last), (survey, last));
+        }
+        assert_eq!(survey_usb3(16, 10, 30, 0x0140), [0x0A, 0xD9, 10, 7, 16, 30, 0x40, 0x01]);
         assert_eq!(trial.events[..2], [(20, 1), (10, 0x0123)]);
         assert_eq!((trial.link_status, trial.link_cfg), (0x1009, 0x0142));
         assert_ne!(trial.ended & TRIAL_LINK_READY, 0);

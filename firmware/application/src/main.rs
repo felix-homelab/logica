@@ -27,11 +27,11 @@ mod image {
         ticks_since, wait_ms,
     };
     use crate::usb2::Usb2;
-    use crate::usb3_block::{Port, Serve, try_link};
+    use crate::usb3_block::{Port, Serve, survey, try_link};
     use logica_dla_firmware::Hardware;
     use logica_dla_firmware::usb3::{
         BACK_BY_RESET_AFTER_SILENCE, BACK_BY_RESET_AS_ASKED, BACK_BY_USB2, MODE_AWAY, MODE_AWAY_CHIP_RESET,
-        MODE_ENUMERATE, MODE_LEAVE, MODE_LINK, MODE_STAY, Trial,
+        MODE_ENUMERATE, MODE_LEAVE, MODE_LINK, MODE_STAY, MODE_SURVEY, Trial,
     };
 
     /// Entered from the start-up code with the stack set and interrupts off.
@@ -69,6 +69,7 @@ mod image {
                 let mut trial = match mode {
                     MODE_LINK | MODE_ENUMERATE => try_link(milliseconds, mode == MODE_ENUMERATE),
                     MODE_STAY => on_usb3(&mut commands, &mut chip),
+                    MODE_SURVEY => survey(commands.usb3_survey()),
                     _ => {
                         wait_ms(milliseconds);
                         Trial::new()
