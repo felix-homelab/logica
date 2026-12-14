@@ -890,6 +890,22 @@ examples have them **[O]**:
     3.4 µs for each packet. Sixteen packets in one burst would then leave at about
     270 MB/s, twelve at about 260; with the bursts cut into fours the limit is about
     210 MB/s, whatever firmware does.
+  - Plugged into the computer's own port (Intel xHCI) and not through a hub (Realtek,
+    `0bda:5487`), the same firmware gave 215 MB/s in place of 202. The host still takes four
+    packets and stops the burst, so that is not the hub's doing.
+  - With the polling and the handler in RAM (the `.data` section) and a short path for the
+    usual case (the burst has gone whole: one write arms the next, then the ERDY, 0.3 to
+    0.4 µs after the event): **220 to 227 MB/s** steadily with four packets, 16.7 to 17 µs from an
+    arming to its event. For a time the same image gave 259 to 266 MB/s (14.6 µs), over 8 GB; an
+    hour later it gave 228. What changed is not known; nothing in the firmware did.
+  - When a burst looks cut short at its event, the register is read again for up to 3 µs
+    before the burst is continued. Without that, continuing at once sent a packet twice
+    once in 10 GB and ended in a failed transfer more often; with it 32 GB passed without
+    a wrong word, and one run ended in a failed transfer.
+  - Sixteen packets armed and continued after each stop of the host reach 242 MB/s, but
+    every second or third run of 512 MB ends in a failed transfer; with four armed that is
+    rare. Leaving the block's registers alone at a stop and only sending the ERDY does not
+    work: the event stays set, and nothing more is sent.
   - With the ERDY left out when a stopped burst is continued, the host does not come back
     by itself (only the ERDY repeated after 5 ms moves it): after a stop the endpoint is
     in flow control. Whether the stop after four packets is the host's or the block's is

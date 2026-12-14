@@ -77,6 +77,9 @@ pub const STREAM_ENDED: u8 = 0x75;
 /// event that followed it, on average, and those from an event to the arming that answered.
 pub const STREAM_AWAY_TICKS: u8 = 0x76;
 pub const STREAM_BUSY_TICKS: u8 = 0x77;
+/// After the stream's end, in place of the time: how often a burst looked cut short at its
+/// event and was whole a moment later.
+pub const STREAM_UNSETTLED: u8 = 0x78;
 /// The host took nothing of the stream for a while and was told again that it waits. The
 /// time is the burst's number.
 pub const STREAM_NUDGED: u8 = 0x74;

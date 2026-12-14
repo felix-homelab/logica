@@ -346,12 +346,16 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   burst the block's count of unsent packets is sometimes one too high, which sent a packet
   twice (or one from behind the buffer): the firmware counts by the sequence number now.
   And a "ready" the host has missed is sent again after 5 ms.
-- **202 MB/s** with the stream's endpoint looked at up to 64 times for each look at the
-  link and the other endpoints. Five runs of 512 MB, every word right. The firmware
-  measures where the time goes: 1.1 µs from a burst's end to the next arming, about 5 µs
-  until the computer answers, and 3.4 µs for each packet. FNIRSI's firmware sustains
-  250 MB/s. With bursts cut into four packets about 210 MB/s is the limit; bursts of
-  twelve or more would pass 250. What cuts them is not found yet.
+- **220 to 227 MB/s, at times 260** (the same day, the analyser plugged into the computer's own
+  port; through a hub it was 202). The stream's polling and its handler run from RAM, and
+  the usual case takes one write and 0.3 µs from a burst's end to the "ready" for the
+  next. FNIRSI's firmware sustains 250 MB/s. For about 8 GB this firmware gave 259 to
+  266 MB/s; later the same image gave 220 to 228, steadily. What changed between the two
+  is not known. 32 GB went without a wrong word.
+- The firmware measures where the time goes: 0.3 to 0.4 µs are its own, the rest of the
+  17 µs a burst of four takes is the computer's answer and the packets. The computer cuts
+  every burst after four packets, also on its own port. Bursts of sixteen that are
+  continued after each cut reach 242 MB/s but often end in a failed transfer.
 - **Open:** with bursts of sixteen, two of about ten runs of 512 MB ended with the computer
   reporting a failed transfer, at a place where the firmware had noted nothing unusual.
   With bursts of four this was not seen. The pattern comes from memory; nothing is sampled

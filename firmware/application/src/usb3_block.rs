@@ -15,8 +15,8 @@ use logica_dla_firmware::usb3::{
     ADDRESSED, CONFIGURED, DESCRIPTOR_EVENT, HOST_PRESENT, LINK_DISABLED, LINK_READY, RECORD_LAST,
     RECORD_SURVEY, REQUEST_EVENT, SET_UP, STAGE_DATA_OUT, STAGE_IN_TAKEN, STAGE_STATUS, STAGE_UNEXPECTED,
     START_ADDRESSED, START_READY, START_RECOVERY, START_RESET, START_SET_UP, STAYED_BUSY, STREAM_AWAY_TICKS,
-    STREAM_BUSY_TICKS, STREAM_ENDED, STREAM_MISCOUNTED, STREAM_NUDGED, StreamTest, Survey, TRIED, Trial,
-    USB_STATUS_EVENT,
+    STREAM_BUSY_TICKS, STREAM_ENDED, STREAM_MISCOUNTED, STREAM_NUDGED, STREAM_UNSETTLED, StreamTest, Survey,
+    TRIED, Trial, USB_STATUS_EVENT,
 };
 use logica_dla_firmware::usb3_control::{BULK_BYTES, Control, EP0_BYTES, STREAM_ENDPOINT, control};
 
@@ -127,6 +127,7 @@ fn bulk_event(in_taken: bool, command: &mut dyn FnMut(&[u8], &mut [u8; REPLY_BYT
 /// Acknowledges an endpoint's event. A handler first makes the endpoint quiet, then calls
 /// this, and only then arms the endpoint again: an event that follows the arming is then
 /// neither wiped by this write nor is the one being handled reported a second time.
+#[inline(always)]
 fn acknowledge() {
     USB_STATUS.write(USB_TRANSACTION);
 }
@@ -393,12 +394,21 @@ struct Stream {
     stops: u32,
     /// The burst the host was last told of again.
     nudged: u32,
+    /// How often a burst looked cut short and was whole a moment later.
+    settled: u32,
     /// Timer ticks from an arming to the event that followed, and from an event to the
     /// arming that answered it, summed; and the number of events.
     away: u32,
     busy: u32,
     events: u32,
 }
+
+/// Full packets to send, with the bit the examples set whenever data is armed.
+#[allow(clippy::cast_possible_truncation)]
+const STREAM_SEND: u32 = (1 << 28) | (1 << 26) | BULK_BYTES as u32;
+
+/// How long the block is given to finish counting when a burst looks cut short: 3 µs.
+const SETTLE_TICKS: u32 = 3 * TICKS_PER_MS / 1000;
 
 /// How often the stream's endpoint is looked at before the loop looks at the rest: some tens
 /// of microseconds.
@@ -412,6 +422,7 @@ const STREAM_NUDGE_MS: u32 = 5;
 const STREAM_BUFFER: u32 = 0x2002_1000;
 
 /// Arms `packets` full packets on the stream endpoint and tells the host that they wait.
+#[inline(always)]
 fn arm_stream(packets: u32) {
     #[allow(clippy::cast_possible_truncation)]
     const FULL: u32 = BULK_BYTES as u32;
@@ -472,6 +483,7 @@ impl Port {
             sequence: 0,
             stops: 0,
             nudged: u32::MAX,
+            settled: 0,
             away: 0,
             busy: 0,
             events: 0,
@@ -480,6 +492,7 @@ impl Port {
     }
 
     /// Arms the next burst of the stream and tells the host.
+    #[inline(always)]
     fn send_burst(&mut self) {
         let Some(stream) = &mut self.stream else { return };
         // SAFETY: the first word of the stream's buffer; no burst is armed.
@@ -512,6 +525,8 @@ impl Port {
     /// While a stream runs, its endpoint is looked at many times for each look at everything
     /// else: the time from a burst's end to the next one's arming is what limits the rate.
     /// Gives way as soon as anything else has happened.
+    #[unsafe(link_section = ".data.stream")]
+    #[inline(never)]
     fn serve_stream(&mut self) {
         const STREAM_EVENT: u32 = USB_TRANSACTION | (1 << 8) | USB_DIRECTION_IN;
         for _ in 0..STREAM_LOOKS {
@@ -528,14 +543,57 @@ impl Port {
     }
 
     /// The host took packets of the stream.
+    #[unsafe(link_section = ".data.stream")]
+    #[inline(never)]
     fn stream_event(&mut self) {
         // What the block says of the burst, then the endpoint is made quiet and the event
         // acknowledged, and only then is anything armed again.
         let noticed = now();
-        let event = UEP1_TX_CTRL.read();
+        let mut event = UEP1_TX_CTRL.read();
+        let Some(stream) = &mut self.stream else {
+            UEP1_TX_CTRL.write(event & SEQUENCE);
+            acknowledge();
+            return;
+        };
+        // The usual case first and with as little as can be before the host is told: the
+        // burst has gone whole and another follows. One write arms it; the event is
+        // acknowledged before the "ready", which is what the host answers.
+        let mut went = (event >> 21).wrapping_sub(stream.sequence) & 0x1F;
+        if went != stream.waiting {
+            // The burst looks cut short. The event can come before the block has counted
+            // its last packet, so the register is read until it says the burst
+            // has gone, or for 3 µs.
+            let from = now();
+            while went != stream.waiting && ticks_since(from) < SETTLE_TICKS {
+                event = UEP1_TX_CTRL.read();
+                went = (event >> 21).wrapping_sub(stream.sequence) & 0x1F;
+            }
+            if went == stream.waiting {
+                stream.settled = stream.settled.wrapping_add(1);
+            }
+        }
+        if went == stream.waiting && stream.left > 1 {
+            let number = stream.number.wrapping_add(1);
+            // SAFETY: the first word of the stream's buffer; the burst has gone.
+            unsafe { write_volatile(STREAM_BUFFER as *mut u32, number) };
+            UEP1_TX_DMA.write(STREAM_BUFFER);
+            UEP1_TX_CTRL.write((event & SEQUENCE) | STREAM_SEND | (stream.packets << 16));
+            acknowledge();
+            USB_FC_CTRL.write(0x7 | (stream.packets << 6));
+            let armed = now();
+            // the timer counts down
+            stream.away = stream.away.wrapping_add(stream.armed.wrapping_sub(noticed));
+            stream.busy = stream.busy.wrapping_add(noticed.wrapping_sub(armed));
+            stream.events = stream.events.wrapping_add(1);
+            stream.armed = armed;
+            stream.sequence = (event >> 21) & 0x1F;
+            stream.waiting = stream.packets;
+            stream.left -= 1;
+            stream.number = number;
+            return;
+        }
         UEP1_TX_CTRL.write(event & SEQUENCE);
         acknowledge();
-        let Some(stream) = &mut self.stream else { return };
         stream.away = stream.away.wrapping_add(ticks_since(stream.armed));
         stream.events = stream.events.wrapping_add(1);
         // How many packets went is taken from the sequence number, which the host has
@@ -565,10 +623,11 @@ impl Port {
         stream.left -= 1;
         stream.number = stream.number.wrapping_add(1);
         if stream.left == 0 {
-            let (stops, events) = (stream.stops, stream.events.max(1));
+            let (stops, events, settled) = (stream.stops, stream.events.max(1), stream.settled);
             let (away, busy) = (stream.away / events, stream.busy / events);
             self.stream = None;
             self.trial.note_last(STREAM_ENDED, stops);
+            self.trial.note_last(STREAM_UNSETTLED, settled);
             self.trial.note_last(STREAM_AWAY_TICKS, away);
             self.trial.note_last(STREAM_BUSY_TICKS, busy);
         } else {
