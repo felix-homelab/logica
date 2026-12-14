@@ -289,6 +289,8 @@ fn show_trial(trial: &Usb3Trial) {
             let what =
                 if kind == 0x76 { "from an arming to its event" } else { "from an event to the arming" };
             println!("  {what}, on average: {:.1} µs", f64::from(ms) / 15.0);
+        } else if kind == 0x78 {
+            println!("  {ms} times a burst looked cut short at its event and was whole a moment later");
         } else if kind == 0x75 {
             println!("  the stream's last burst went; the host stopped a burst {ms} times");
         } else if kind == 0x74 {
