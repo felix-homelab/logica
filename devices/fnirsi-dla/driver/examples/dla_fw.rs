@@ -1,7 +1,7 @@
 //! A bench tool for our own MCU firmware (`firmware/application`). It is **not an engine command
 //! and is not reachable through MCP**: it is a tool for the maintainer, for finding out on the
-//! bench how the MCU and the FPGA are wired (`gateware/listen/README.md`). **It has not run
-//! against a device**: the firmware has not run on one yet.
+//! bench how the MCU and the FPGA are wired (`gateware/listen/README.md`). It has run
+//! against the firmware on a DLA-32 Plus (2026-12-14).
 //!
 //! ```text
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- describe
@@ -9,6 +9,8 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- ports
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- line PA18 float|down|up|low|high
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- scan
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- flash id|sleep|wake
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- listen
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 //! ```
 //!
@@ -24,7 +26,7 @@ use logica_device::usb::NusbTransport;
 use logica_fnirsi_dla::boot::{Link, UsbLink};
 use logica_fnirsi_dla::ours::{Firmware, FirmwareError};
 use logica_fnirsi_dla::ours_wire::{
-    CAN_SET_LINES, CAN_SWITCH_FPGA_SUPPLY, Description, Mode, Port, Ports, Supply,
+    CAN_SET_LINES, CAN_SWITCH_FPGA_SUPPLY, Description, Flash, Heard, Mode, Port, Ports, Supply, TICKS_PER_MS,
 };
 
 const USAGE: &str = "\
@@ -34,6 +36,8 @@ usage: dla_fw <subcommand>
   ports                                 the levels at the MCU's pins and which of them it drives
   line <pin> <float|down|up|low|high>   make one line to the FPGA an input, pull it, or drive it (pin: PA0 to PB23)
   scan                                  pull every line the MCU does not drive down and up, and say which follow
+  flash <id|sleep|wake>                 ask the flash with the FPGA image for its ID; before that, send it into deep power-down or wake it (FPGA supply off only)
+  listen                                switch the FPGA's supply off and on and say what crosses the flash's bus while the FPGA starts
   bootloader                            restart into the bootloader and stay there";
 
 fn main() -> ExitCode {
@@ -113,6 +117,42 @@ fn show_ports(ports: &Ports) {
     }
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" ")
+}
+
+fn show_heard(heard: &Heard) {
+    if !heard.selected {
+        println!("The FPGA did not select the flash within a second of getting its supply.");
+        return;
+    }
+    let ms = |ticks: u32| f64::from(ticks) / f64::from(TICKS_PER_MS);
+    println!("The FPGA selected the flash {:.2} ms after its supply came on.", ms(heard.ticks_to_select));
+    println!(
+        "Selected {} time(s); {:.1} ms from the first select to the last release; {} clock edges counted (a lower bound), {} pause(s).",
+        heard.selects,
+        ms(heard.ticks_selected),
+        heard.edges,
+        heard.pauses
+    );
+    if heard.ticks_selected != 0 {
+        println!(
+            "That is {:.0} kHz if no edge was missed.",
+            f64::from(heard.edges) / ms(heard.ticks_selected)
+        );
+    }
+    println!("After the first select, {} bits:", heard.first_bits);
+    println!("  to the flash:   {}", hex(&heard.to_flash));
+    println!("  from the flash: {}", hex(&heard.from_flash));
+    if heard.second_bits != 0 {
+        println!(
+            "After the second select, {} bits to the flash: {}",
+            heard.second_bits,
+            hex(&heard.second_to_flash)
+        );
+    }
+}
+
 /// What a line did when it was pulled down and then up.
 fn verdict(low: bool, high: bool) -> &'static str {
     match (low, high) {
@@ -158,6 +198,8 @@ fn run() -> Result<(), String> {
         Ports,
         Line(Port, u8, Mode),
         Scan,
+        Flash(Flash),
+        Listen,
         Bootloader,
     }
     let plan = match words.as_slice() {
@@ -171,6 +213,10 @@ fn run() -> Result<(), String> {
             Plan::Line(port, number, mode(setting)?)
         }
         ["scan"] => Plan::Scan,
+        ["flash", "id"] => Plan::Flash(Flash::Id),
+        ["flash", "sleep"] => Plan::Flash(Flash::Sleep),
+        ["flash", "wake"] => Plan::Flash(Flash::Wake),
+        ["listen"] => Plan::Listen,
         ["bootloader"] => Plan::Bootloader,
         _ => return Err(USAGE.into()),
     };
@@ -199,6 +245,14 @@ fn run() -> Result<(), String> {
             println!("{} is set and reads {}.", pin_name(port, number), if level { "high" } else { "low" });
         }
         Plan::Scan => scan(&mut firmware)?,
+        Plan::Flash(what) => {
+            let id = firmware.flash(what).map_err(failed)?;
+            println!("The flash answers the ID request with {:02x} {:02x} {:02x}.", id[0], id[1], id[2]);
+            if id.iter().all(|&byte| byte == id[0]) && (id[0] == 0xFF || id[0] == 0) {
+                println!("That is an idle line, not an ID: the flash is asleep or does not answer.");
+            }
+        }
+        Plan::Listen => show_heard(&firmware.listen().map_err(failed)?),
         Plan::Bootloader => {
             firmware.enter_bootloader().map_err(failed)?;
             println!("Sent. The analyser restarts and waits in its bootloader; dla_boot talks to it there.");

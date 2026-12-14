@@ -14,6 +14,8 @@
 //! | `0xD1` restart into the bootloader | | no reply |
 //! | `0xD2` FPGA supply | byte 2: 0 off, 1 on, 2 off and on again | byte 3: 1 while the supply is on |
 //! | `0xD3` read the ports | | byte 4: the levels at port A's pins; 8: at port B's; 12: which pins of port A the MCU drives; 16: of port B |
+//! | `0xD5` talk to the flash U38 | byte 2: 0 read its ID, 1 deep power-down, 2 release | byte 4 to 6: the ID it gives afterwards. Refused with byte 3: 1 malformed, 4 while the FPGA has its supply |
+//! | `0xD6` listen while the FPGA starts | | the supply goes off and on; byte 4: 1 if the flash was selected; 5, 6: bits recorded after the first and second select; 7: pauses; 8: selects; 12: clock edges; 16: timer ticks to the first select; 20: ticks from there to the last release; 24: 16 bytes to the flash after the first select; 40: 16 bytes from it; 56: 8 bytes to the flash after the second select |
 //! | `0xD4` set a line to the FPGA | byte 2: port, 0 A or 1 B; 3: pin; 4: 0 input, 1 pulled down, 2 pulled up, 3 driven low, 4 driven high | refused with byte 3: 1 malformed, 2 not a line to the FPGA or not one to drive, 3 the supply is off |
 //!
 //! `0x81`, `0x89` and `0x90` are the three commands FNIRSI's application and both bootloaders
@@ -33,6 +35,7 @@
 use logica_dla_bootloader::boot::STAY_MARK;
 
 use crate::Hardware;
+use crate::bus::{self, Heard};
 use crate::fpga::Fpga;
 use crate::identity::VERSION as FIRMWARE_VERSION;
 use crate::lines::{Refusal, Setting};
@@ -56,11 +59,24 @@ pub const ENTER_BOOTLOADER: u8 = 0xD1;
 pub const FPGA_SUPPLY: u8 = 0xD2;
 pub const READ_PORTS: u8 = 0xD3;
 pub const SET_LINE: u8 = 0xD4;
+pub const FLASH: u8 = 0xD5;
+pub const LISTEN: u8 = 0xD6;
+
+/// `0xD5`, byte 2.
+pub const FLASH_ID: u8 = 0;
+pub const FLASH_SLEEP: u8 = 1;
+pub const FLASH_WAKE: u8 = 2;
+/// `0xD5` refused, byte 3: the FPGA has its supply, and the bus may be its.
+pub const REFUSED_SUPPLY_ON: u8 = 4;
+/// The flash needs 20 µs after a release; a millisecond is the shortest wait there is.
+const WAKE_MS: u32 = 1;
 
 /// Describe, byte 10: the firmware switches the FPGA's supply.
 pub const CAN_SWITCH_FPGA_SUPPLY: u8 = 0x01;
 /// Describe, byte 10: the firmware reads its ports and sets single lines to the FPGA.
 pub const CAN_SET_LINES: u8 = 0x02;
+/// Describe, byte 10: the firmware talks to the flash U38 and listens on its bus.
+pub const CAN_TRY_FLASH_BUS: u8 = 0x04;
 /// `0xD2`, byte 2.
 pub const SUPPLY_OFF: u8 = 0;
 pub const SUPPLY_ON: u8 = 1;
@@ -120,7 +136,7 @@ impl Commands {
                 result[7] = patch;
                 result[8] = self.model;
                 result[9] = self.link;
-                result[10] = CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES;
+                result[10] = CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES | CAN_TRY_FLASH_BUS;
                 result[11] = u8::from(self.fpga.is_on());
             }
             ENTER_BOOTLOADER => {
@@ -157,6 +173,61 @@ impl Commands {
                     }
                 }
             }
+            FLASH => {
+                let command = match command.get(2) {
+                    Some(&FLASH_ID) => Some(None),
+                    Some(&FLASH_SLEEP) => Some(Some(bus::DEEP_POWER_DOWN)),
+                    Some(&FLASH_WAKE) => Some(Some(bus::RELEASE)),
+                    _ => None,
+                };
+                match command {
+                    None => {
+                        done = false;
+                        result[3] = 1;
+                    }
+                    Some(_) if self.fpga.is_on() => {
+                        done = false;
+                        result[3] = REFUSED_SUPPLY_ON;
+                    }
+                    Some(command) => {
+                        if let Some(command) = command {
+                            hardware.flash_exchange(&[command], &mut []);
+                            hardware.wait_ms(WAKE_MS);
+                        }
+                        let mut id = [0; 3];
+                        hardware.flash_exchange(&[bus::READ_ID], &mut id);
+                        result[4..7].copy_from_slice(&id);
+                    }
+                }
+            }
+            LISTEN => {
+                let mut heard = Heard::nothing();
+                self.fpga.restart_and_listen(hardware, &mut heard);
+                result[4] = u8::from(heard.selects != 0);
+                result[5] = heard.first_count;
+                result[6] = heard.second_count;
+                result[7] = u8::try_from(heard.pauses).unwrap_or(u8::MAX);
+                result[8..10].copy_from_slice(&heard.selects.to_le_bytes());
+                result[12..16].copy_from_slice(&heard.edges.to_le_bytes());
+                result[16..20].copy_from_slice(&heard.ticks_to_select.to_le_bytes());
+                result[20..24].copy_from_slice(&heard.ticks_selected.to_le_bytes());
+                let first = &heard.first;
+                result[24..40].copy_from_slice(&bus::bytes::<16>(
+                    first,
+                    heard.first_count,
+                    bus::SAMPLE_TO_FLASH,
+                ));
+                result[40..56].copy_from_slice(&bus::bytes::<16>(
+                    first,
+                    heard.first_count,
+                    bus::SAMPLE_FROM_FLASH,
+                ));
+                result[56..64].copy_from_slice(&bus::bytes::<8>(
+                    &heard.second,
+                    heard.second_count,
+                    bus::SAMPLE_TO_FLASH,
+                ));
+            }
             _ => return false,
         }
         result[0] = MARK;
@@ -182,6 +253,10 @@ mod tests {
         supply: Vec<Supply>,
         /// The lines that were set, in order.
         lines: Vec<Setting>,
+        /// What was sent to the flash, in order.
+        flash: Vec<Vec<u8>>,
+        /// Whether the flash is in deep power-down.
+        asleep: bool,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +289,37 @@ mod tests {
 
         fn set_line(&mut self, setting: Setting) {
             self.lines.push(setting);
+        }
+
+        fn flash_exchange(&mut self, out: &[u8], into: &mut [u8]) {
+            self.flash.push(out.to_vec());
+            match out {
+                [bus::DEEP_POWER_DOWN] => self.asleep = true,
+                [bus::RELEASE] => self.asleep = false,
+                // an ID as a flash gives it, and nothing but the idle line from one that sleeps
+                [bus::READ_ID] => {
+                    into.copy_from_slice(if self.asleep { &[0xFF; 3] } else { &[0x85, 0x20, 0x18] })
+                }
+                _ => {}
+            }
+        }
+
+        fn listen_while_fpga_starts(&mut self, heard: &mut Heard) {
+            self.supply.push(Supply::On);
+            heard.selects = 2;
+            heard.pauses = 1;
+            heard.edges = 0x0058_0000;
+            heard.ticks_to_select = 0x0001_0203;
+            heard.ticks_selected = 0x0405_0607;
+            // fast read from address 0, and the flash answering 0xFF
+            let to = [0x0B, 0, 0, 0, 0xFF];
+            for (index, sample) in heard.first.iter_mut().enumerate() {
+                let bit = to.get(index / 8).is_some_and(|byte| byte & (0x80 >> (index % 8)) != 0);
+                *sample = (u8::from(bit) * bus::SAMPLE_TO_FLASH) | bus::SAMPLE_FROM_FLASH;
+            }
+            heard.first_count = 128;
+            heard.second[..8].copy_from_slice(&[0, 0, 0, 0, 4, 4, 0, 4]);
+            heard.second_count = 8;
         }
     }
 
@@ -272,7 +378,7 @@ mod tests {
                 patch,
                 MODEL_DLA32,
                 LINK_USB2,
-                CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES
+                CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES | CAN_TRY_FLASH_BUS
             ]
         );
         assert!(reply[11..].iter().all(|&byte| byte == 0), "the supply is off until the firmware starts");
@@ -453,6 +559,51 @@ mod tests {
             assert_eq!(reply[..4], [MARK, SET_LINE, 0, reason as u8], "{command:02x?}");
         }
         assert_eq!(chip.lines, []);
+    }
+
+    #[test]
+    fn the_flash_is_asked_sent_to_sleep_and_woken_only_while_the_fpga_is_off() {
+        let (mut commands, mut chip) = firmware();
+        // the supply is off before the firmware starts it
+        let reply = send(&mut commands, &mut chip, &[MARK, FLASH, FLASH_ID]).unwrap();
+        assert_eq!(reply[..7], [MARK, FLASH, 1, 0, 0x85, 0x20, 0x18]);
+        let reply = send(&mut commands, &mut chip, &[MARK, FLASH, FLASH_SLEEP]).unwrap();
+        assert_eq!(reply[..7], [MARK, FLASH, 1, 0, 0xFF, 0xFF, 0xFF], "asleep, it gives no ID");
+        let reply = send(&mut commands, &mut chip, &[MARK, FLASH, FLASH_WAKE]).unwrap();
+        assert_eq!(reply[..7], [MARK, FLASH, 1, 0, 0x85, 0x20, 0x18]);
+        assert_eq!(chip.flash, [vec![0x9F], vec![0xB9], vec![0x9F], vec![0xAB], vec![0x9F]]);
+
+        chip.flash.clear();
+        commands.start(&mut chip);
+        for what in [FLASH_ID, FLASH_SLEEP, FLASH_WAKE] {
+            let reply = send(&mut commands, &mut chip, &[MARK, FLASH, what]).unwrap();
+            assert_eq!(reply[..4], [MARK, FLASH, 0, REFUSED_SUPPLY_ON]);
+        }
+        let reply = send(&mut commands, &mut chip, &[MARK, FLASH, 3]).unwrap();
+        assert_eq!(reply[..4], [MARK, FLASH, 0, 1]);
+        let reply = send(&mut commands, &mut chip, &[MARK, FLASH]).unwrap();
+        assert_eq!(reply[..4], [MARK, FLASH, 0, 1]);
+        assert_eq!(chip.flash, Vec::<Vec<u8>>::new(), "nothing reached the flash");
+    }
+
+    #[test]
+    fn listening_takes_the_supply_off_and_on_and_reports_what_was_heard() {
+        use crate::fpga::OFF_MS;
+
+        let (mut commands, mut chip) = firmware();
+        commands.start(&mut chip);
+        chip.supply.clear();
+        let reply = send(&mut commands, &mut chip, &[MARK, LISTEN]).unwrap();
+        assert_eq!(chip.supply, [Supply::Off, Supply::Wait(OFF_MS), Supply::On]);
+        assert_eq!(reply[..10], [MARK, LISTEN, 1, 0, 1, 128, 8, 1, 2, 0]);
+        assert_eq!(reply[12..16], 0x0058_0000u32.to_le_bytes());
+        assert_eq!(reply[16..20], 0x0001_0203u32.to_le_bytes());
+        assert_eq!(reply[20..24], 0x0405_0607u32.to_le_bytes());
+        assert_eq!(reply[24..40], [0x0B, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(reply[40..56], [0xFF; 16]);
+        assert_eq!(reply[56..64], [0x0D, 0, 0, 0, 0, 0, 0, 0]);
+        // the supply is on afterwards, and the firmware knows it
+        assert_eq!(send(&mut commands, &mut chip, &[MARK, DESCRIBE]).unwrap()[11], 1);
     }
 
     #[test]

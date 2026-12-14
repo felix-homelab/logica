@@ -3,7 +3,7 @@
 //! are only the registers. Built for anything but the chip, this program is empty, so the
 //! workspace builds and tests as usual.
 //!
-//! **It has not run on a device**, and it cannot capture (`firmware/application/README.md`).
+//! It runs on one DLA-32 Plus since 2026-12-14, and it cannot capture (`firmware/application/README.md`).
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 // Registers and packet buffers at fixed addresses.
 #![allow(unsafe_code)]

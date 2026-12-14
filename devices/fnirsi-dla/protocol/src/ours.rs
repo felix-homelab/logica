@@ -22,11 +22,15 @@ pub const ENTER_BOOTLOADER: u8 = 0xD1;
 pub const FPGA_SUPPLY: u8 = 0xD2;
 pub const READ_PORTS: u8 = 0xD3;
 pub const SET_LINE: u8 = 0xD4;
+pub const FLASH: u8 = 0xD5;
+pub const LISTEN: u8 = 0xD6;
 
 /// Description, byte 10: the firmware switches the FPGA's supply.
 pub const CAN_SWITCH_FPGA_SUPPLY: u8 = 0x01;
 /// Description, byte 10: the firmware reads its ports and sets single lines to the FPGA.
 pub const CAN_SET_LINES: u8 = 0x02;
+/// Description, byte 10: the firmware talks to the flash U38 and listens on its bus.
+pub const CAN_TRY_FLASH_BUS: u8 = 0x04;
 
 /// The model byte of a DLA-32 Plus and of a DLA-16 Plus.
 pub const MODEL_DLA32: u8 = 0xFA;
@@ -94,6 +98,90 @@ pub fn set_line(port: Port, pin: u8, mode: Mode) -> [u8; 5] {
     [MARK, SET_LINE, port as u8, pin, mode as u8]
 }
 
+/// What to ask of the flash U38, which holds the FPGA's image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Flash {
+    /// Read its ID.
+    Id = 0,
+    /// Deep power-down: it then ignores everything but the release, until it loses power.
+    Sleep = 1,
+    /// Release it from deep power-down.
+    Wake = 2,
+}
+
+/// `0xD5`: talk to the flash. Refused while the FPGA has its supply.
+pub fn flash(what: Flash) -> [u8; 3] {
+    [MARK, FLASH, what as u8]
+}
+
+/// `0xD6`: switch the FPGA's supply off and on and listen on the flash's bus meanwhile.
+pub fn listen() -> [u8; 2] {
+    [MARK, LISTEN]
+}
+
+/// The system timer's ticks in a millisecond: an eighth of the 120 MHz clock.
+pub const TICKS_PER_MS: u32 = 15_000;
+
+/// What the firmware heard on the flash's bus while the FPGA started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Heard {
+    /// Whether the FPGA selected the flash at all.
+    pub selected: bool,
+    /// Bits recorded after the first select and after the second.
+    pub first_bits: u8,
+    pub second_bits: u8,
+    /// How often the clock paused while the flash stayed selected (255: that or more).
+    pub pauses: u8,
+    /// How often the flash was selected.
+    pub selects: u16,
+    /// Clock edges counted; a lower bound.
+    pub edges: u32,
+    /// Timer ticks from the supply to the first select, and from there to the last release.
+    pub ticks_to_select: u32,
+    pub ticks_selected: u32,
+    /// The first 16 bytes to the flash and from it after the first select.
+    pub to_flash: [u8; 16],
+    pub from_flash: [u8; 16],
+    /// The first 8 bytes to the flash after the second select.
+    pub second_to_flash: [u8; 8],
+}
+
+/// Reads the reply to `0xD6`.
+pub fn parse_listen(raw: &[u8]) -> Result<Heard, Error> {
+    let reply = body(LISTEN, raw)?;
+    if reply[2] != 1 {
+        return Err(Error::Refused(Refused::Other(reply[3])));
+    }
+    let word = |at: usize| u32::from_le_bytes([reply[at], reply[at + 1], reply[at + 2], reply[at + 3]]);
+    let mut heard = Heard {
+        selected: reply[4] != 0,
+        first_bits: reply[5],
+        second_bits: reply[6],
+        pauses: reply[7],
+        selects: u16::from_le_bytes([reply[8], reply[9]]),
+        edges: word(12),
+        ticks_to_select: word(16),
+        ticks_selected: word(20),
+        to_flash: [0; 16],
+        from_flash: [0; 16],
+        second_to_flash: [0; 8],
+    };
+    heard.to_flash.copy_from_slice(&reply[24..40]);
+    heard.from_flash.copy_from_slice(&reply[40..56]);
+    heard.second_to_flash.copy_from_slice(&reply[56..64]);
+    Ok(heard)
+}
+
+/// Reads the reply to `0xD5`: the ID the flash gives afterwards.
+pub fn parse_flash(raw: &[u8]) -> Result<[u8; 3], Error> {
+    let reply = body(FLASH, raw)?;
+    if reply[2] != 1 {
+        return Err(Error::Refused(if reply[3] == 4 { Refused::SupplyOn } else { Refused::Other(reply[3]) }));
+    }
+    Ok([reply[4], reply[5], reply[6]])
+}
+
 /// Why the firmware refused a command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
@@ -103,6 +191,8 @@ pub enum Refused {
     NotALine,
     /// A line is driven only while the FPGA has its supply.
     SupplyOff,
+    /// The flash is the FPGA's while the FPGA has its supply.
+    SupplyOn,
     /// A reason this version does not know, or none.
     Other(u8),
 }
@@ -123,6 +213,9 @@ impl Refused {
             Self::Malformed => "the command names a port, pin or setting that does not exist",
             Self::NotALine => "that pin is not a line to the FPGA, or not one the MCU may drive",
             Self::SupplyOff => "a line is driven only while the FPGA has its supply",
+            Self::SupplyOn => {
+                "the flash is the FPGA's while the FPGA has its supply; switch the supply off first"
+            }
             Self::Other(_) => "the firmware does not know that argument",
         }
     }
@@ -310,6 +403,38 @@ mod tests {
         {
             assert_eq!(parse_set_line(&reply(SET_LINE, 0, &[reason])), Err(Error::Refused(refused)));
         }
+    }
+
+    #[test]
+    fn the_flash_commands_and_their_replies() {
+        assert_eq!(flash(Flash::Id), [0x0A, 0xD5, 0]);
+        assert_eq!(flash(Flash::Sleep), [0x0A, 0xD5, 1]);
+        assert_eq!(flash(Flash::Wake), [0x0A, 0xD5, 2]);
+        assert_eq!(listen(), [0x0A, 0xD6]);
+        assert_eq!(parse_flash(&reply(FLASH, 1, &[0, 0x85, 0x20, 0x18])), Ok([0x85, 0x20, 0x18]));
+        assert_eq!(parse_flash(&reply(FLASH, 0, &[4])), Err(Error::Refused(Refused::SupplyOn)));
+        assert_eq!(parse_flash(&reply(FLASH, 0, &[1])), Err(Error::Refused(Refused::Other(1))));
+    }
+
+    #[test]
+    fn what_was_heard_is_read() {
+        let mut rest = vec![0, 1, 128, 64, 2, 3, 0, 0, 0];
+        for word in [0x0058_0000u32, 30_000, 28_000_000] {
+            rest.extend_from_slice(&word.to_le_bytes());
+        }
+        rest.extend_from_slice(&[0x0B, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        rest.extend_from_slice(&[0xFF; 16]);
+        rest.extend_from_slice(&[0x0B, 0, 1, 0, 0, 0, 0, 0]);
+        let heard = parse_listen(&reply(LISTEN, 1, &rest)).unwrap();
+        assert!(heard.selected);
+        assert_eq!((heard.first_bits, heard.second_bits, heard.pauses, heard.selects), (128, 64, 2, 3));
+        assert_eq!(
+            (heard.edges, heard.ticks_to_select, heard.ticks_selected),
+            (0x0058_0000, 30_000, 28_000_000)
+        );
+        assert_eq!(heard.to_flash[..4], [0x0B, 0, 0, 0]);
+        assert_eq!(heard.from_flash, [0xFF; 16]);
+        assert_eq!(heard.second_to_flash, [0x0B, 0, 1, 0, 0, 0, 0, 0]);
     }
 
     #[test]
