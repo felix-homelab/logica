@@ -25,6 +25,14 @@ pub const LINK_DISABLED: u8 = 0x08;
 pub const STAYED_BUSY: u8 = 0x10;
 /// A far-end termination was seen: something that speaks USB 3 is at the other end.
 pub const HOST_PRESENT: u8 = 0x20;
+/// The host gave the device an address, and it set the configuration.
+pub const ADDRESSED: u8 = 0x40;
+pub const SET_UP: u8 = 0x80;
+
+/// Event kinds from here on are requests on the control endpoint: the request number in the
+/// low six bits, or with [`DESCRIPTOR_EVENT`] the type of the descriptor that was asked for.
+pub const REQUEST_EVENT: u8 = 0x80;
+pub const DESCRIPTOR_EVENT: u8 = 0x40;
 
 /// What a try does. Byte 3 of the command.
 pub const MODE_LINK: u8 = 0;
@@ -35,6 +43,9 @@ pub const MODE_AWAY: u8 = 1;
 pub const MODE_AWAY_ENGINE_RESET: u8 = 2;
 /// The same, coming back by a reset of the whole chip.
 pub const MODE_AWAY_CHIP_RESET: u8 = 3;
+/// Try the link and answer on the control endpoint, so that the host can enumerate the
+/// device. Only the link's larger events and each kind of request are noted then.
+pub const MODE_ENUMERATE: u8 = 4;
 
 /// How the firmware came back on USB 2. Byte 6 of the reply.
 pub const BACK_BY_USB2: u8 = 1;

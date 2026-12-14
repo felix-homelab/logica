@@ -66,8 +66,9 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
 - **Tries the USB 3 link** (`0xD9`, and `0xDA` for what it saw). A device is never on USB 2
   and USB 3 at once, so for a try the firmware answers, leaves USB 2, switches the USB 3
   block on, does what the link asks of firmware for up to 5 s, switches the block off and
-  comes back on USB 2. No endpoint answers on USB 3: this is the link only, written new and
-  polled, without interrupts ([below](#the-usb-3-link-2026-12-14)). If the computer does not
+  comes back on USB 2. Asked to, the control endpoint answers, so that the computer
+  enumerates the device; the bulk endpoints do not answer yet. Written new and polled,
+  without interrupts ([below](#the-usb-3-link-2026-12-14)). If the computer does not
   speak to the analyser within 3 s of USB 2 being on again, the firmware resets the chip;
   what the try saw is kept through that.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
@@ -169,6 +170,7 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- listen
 cargo run -p logica-fnirsi-dla --example dla_fw -- load <image.bin>
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 try [seconds]
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 enumerate
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away [engine|chip]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
 cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
@@ -299,6 +301,15 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   its first request gets no answer, and no endpoint answers yet.
 - At the end the link status read `0x00000109` and the link configuration `0x00000142`.
 - One try, one computer, one cable.
+- **With the control endpoint answering, the computer enumerates the analyser at SuperSpeed**
+  (`dla_fw usb3 enumerate`, the same day, first try). Link ready after 6 ms; from 110 ms on
+  the host sets the address, reads the device, configuration and object store descriptors,
+  fetches Microsoft's descriptor set, reads the strings, sends Set Isochronous Delay and
+  Set SEL (a request with data from the host), asks for the status, sets the configuration
+  and sets a feature; all done 182 ms after the block was switched on, and no reset of the
+  link follows. The descriptors are in `src/usb3_control.rs`: the USB 2 device's IDs and
+  serial number, 512-byte control packets, 1,024-byte bulk packets with their companions.
+  The two bulk endpoints are described but do not answer yet, so no command crosses USB 3.
 
 ## What is not verified
 

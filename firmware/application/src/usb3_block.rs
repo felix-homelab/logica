@@ -7,9 +7,13 @@
 //! (sections 1 and 3) from Apache-2.0 and MIT example code; the code is written new from that
 //! note. Nothing answers on any endpoint: this is the link only.
 
+use core::ptr::{read_volatile, write_volatile};
+
 use logica_dla_firmware::usb3::{
-    CONFIGURED, HOST_PRESENT, LINK_DISABLED, LINK_READY, STAYED_BUSY, TRIED, Trial, USB_STATUS_EVENT,
+    ADDRESSED, CONFIGURED, DESCRIPTOR_EVENT, HOST_PRESENT, LINK_DISABLED, LINK_READY, REQUEST_EVENT, SET_UP,
+    STAYED_BUSY, TRIED, Trial, USB_STATUS_EVENT,
 };
+use logica_dla_firmware::usb3_control::{Control, EP0_BYTES, control};
 
 use crate::ch569::{Reg, TICKS_PER_MS, feed_watchdog, now, ticks_since, wait_ms};
 
@@ -24,16 +28,109 @@ const LINK_INT_FLAG: Reg<u32> = register(0x0C);
 const LINK_STATUS: Reg<u32> = register(0x10);
 const USB_CONTROL: Reg<u32> = register(0x20);
 const USB_STATUS: Reg<u32> = register(0x24);
+const USB_FC_CTRL: Reg<u32> = register(0x44);
 const LMP_TX_DATA0: Reg<u32> = register(0x48);
 const LMP_TX_DATA1: Reg<u32> = register(0x4C);
 const LMP_TX_DATA2: Reg<u32> = register(0x50);
 const LMP_RX_DATA0: Reg<u32> = register(0x58);
 const UEP_CFG: Reg<u32> = register(0x70);
 const UEP0_DMA: Reg<u32> = register(0x74);
+const UEP0_RX_CTRL: Reg<u32> = register(0x78);
+const UEP0_TX_CTRL: Reg<u32> = register(0x7C);
 
-/// A buffer for endpoint 0 in RAMX, between the USB 2 buffers and the loader's ring. The
-/// endpoint is not enabled; the address is set so that the block has a place that is ours.
+/// The buffer of endpoint 0 in RAMX, 512 bytes between the USB 2 buffers and the loader's
+/// ring, for both directions.
 const EP0_BUFFER: u32 = 0x2002_0800;
+
+/// Endpoint 0's control registers take whole values: acknowledge one packet, send one packet
+/// (its length is added), stall.
+const EP0_TAKE_ONE: u32 = 0x0401_0000;
+const EP0_SEND_ONE: u32 = 0x1401_0000;
+const EP0_STALL: u32 = 0x0801_0000;
+/// "Ready" for endpoint 0: the host may go on with the request.
+const EP0_READY: u32 = 0x41;
+const EP0_IS_SETUP: u32 = 1 << 30;
+const EP0_IS_STATUS: u32 = 1 << 29;
+const USB_DIRECTION_IN: u32 = 1 << 12;
+const USB_ENDPOINT: u32 = 7 << 8;
+
+/// What the control endpoint remembers between the stages of a request.
+#[derive(Default)]
+struct Ep0 {
+    configuration: u8,
+    /// An address the host has set, taken over when the request is finished.
+    pending_address: Option<u8>,
+}
+
+/// Handles one event on endpoint 0 (`usb3-research.md`, section 4). Every answer is one
+/// packet: nothing this device says is longer than 512 bytes.
+fn endpoint0(state: &mut Ep0, in_taken: bool, trial: &mut Trial, mut note: impl FnMut(&mut Trial, u8)) {
+    if in_taken {
+        // the data has gone: take the host's status stage
+        USB_FC_CTRL.write(EP0_READY);
+        UEP0_RX_CTRL.write(EP0_TAKE_ONE);
+        UEP0_TX_CTRL.write(EP0_SEND_ONE);
+        return;
+    }
+    let event = UEP0_RX_CTRL.read();
+    if event & EP0_IS_SETUP != 0 {
+        let mut setup = [0u8; 8];
+        for (index, byte) in setup.iter_mut().enumerate() {
+            // SAFETY: the endpoint's buffer, which the block has filled.
+            *byte = unsafe { read_volatile((EP0_BUFFER as *const u8).add(index)) };
+        }
+        UEP0_RX_CTRL.write(0);
+        let kind = if setup[0] & 0x60 == 0 && setup[1] == 6 {
+            REQUEST_EVENT | DESCRIPTOR_EVENT | (setup[3] & 0x3F)
+        } else {
+            REQUEST_EVENT | (setup[1] & 0x3F)
+        };
+        note(trial, kind);
+        match control(&setup, state.configuration) {
+            Control::Data(data) => {
+                let data = &data[..data.len().min(EP0_BYTES)];
+                for (index, &byte) in data.iter().enumerate() {
+                    // SAFETY: at most 512 bytes into the 512-byte buffer.
+                    unsafe { write_volatile((EP0_BUFFER as *mut u8).add(index), byte) };
+                }
+                USB_FC_CTRL.write(EP0_READY);
+                UEP0_TX_CTRL.write(EP0_SEND_ONE | u32::try_from(data.len()).unwrap_or(0));
+                return;
+            }
+            Control::Stall => {
+                USB_FC_CTRL.write(EP0_READY);
+                if setup[0] & 0x80 != 0 {
+                    UEP0_TX_CTRL.write(EP0_STALL);
+                } else {
+                    UEP0_RX_CTRL.write(EP0_STALL);
+                }
+                return;
+            }
+            Control::SetAddress(address) => state.pending_address = Some(address),
+            Control::SetConfiguration(value) => {
+                state.configuration = value;
+                if value != 0 {
+                    trial.ended |= SET_UP;
+                }
+            }
+            Control::ClearHalt(_) | Control::Acknowledge | Control::TakeData => {}
+        }
+        // no data, or data from the host: one arming takes whichever comes
+        USB_FC_CTRL.write(EP0_READY);
+        UEP0_RX_CTRL.write(EP0_TAKE_ONE);
+    } else if event & EP0_IS_STATUS != 0 {
+        if let Some(address) = state.pending_address.take() {
+            USB_CONTROL.write((USB_CONTROL.read() & 0x00FF_FFFF) | (u32::from(address) << 24));
+            trial.ended |= ADDRESSED;
+        }
+        UEP0_RX_CTRL.write(0);
+        UEP0_TX_CTRL.write(0);
+    } else {
+        // data from the host: now its status stage
+        USB_FC_CTRL.write(EP0_READY);
+        UEP0_RX_CTRL.write(EP0_TAKE_ONE);
+    }
+}
 
 // Link flags, by bit.
 const READY: u32 = 1 << 0;
@@ -83,7 +180,7 @@ fn power(state: u32, trial: &mut Trial) {
     LINK_CTRL.write((LINK_CTRL.read() & !3) | state);
 }
 
-fn start(trial: &mut Trial) {
+fn start(trial: &mut Trial, enumerate: bool) {
     LINK_CFG.write(0x140);
     LINK_CTRL.write(0x12);
     if !settled() {
@@ -95,7 +192,8 @@ fn start(trial: &mut Trial) {
     }
     USB_STATUS.write(0x13);
     USB_CONTROL.write(0x0003_0021);
-    UEP_CFG.write(0);
+    // endpoint 0 both ways, or nothing
+    UEP_CFG.write(if enumerate { 0x0101 } else { 0 });
     UEP0_DMA.write(EP0_BUFFER);
     LINK_CFG.write(LINK_CFG.read() | 0x2);
     LINK_INT_CTRL.write(LINK_ENABLES);
@@ -111,12 +209,16 @@ fn stop(trial: &mut Trial) {
 }
 
 /// Switches the block on, serves the link for `milliseconds` and switches the block off. The
-/// USB 2 device must be off meanwhile.
-pub fn try_link(milliseconds: u32) -> Trial {
+/// USB 2 device must be off meanwhile. With `enumerate` the control endpoint answers too, and
+/// only the link's larger events and each kind of request are noted.
+pub fn try_link(milliseconds: u32, enumerate: bool) -> Trial {
+    const LARGER: u32 = READY | INACTIVE | DISABLED | WARM_RESET | HOT_RESET;
     let mut trial = Trial::new();
+    let mut ep0 = Ep0::default();
+    let mut requests_seen = [false; 128];
     let mut capability_due = false;
     let mut status_seen = 0;
-    start(&mut trial);
+    start(&mut trial, enumerate);
     let started = now();
     loop {
         feed_watchdog();
@@ -126,8 +228,9 @@ pub fn try_link(milliseconds: u32) -> Trial {
         }
         let flags = LINK_INT_FLAG.read();
         if flags != 0 {
+            let noted = if enumerate { flags & LARGER } else { flags };
             for bit in 0..32u8 {
-                if flags & (1 << bit) != 0 {
+                if noted & (1 << bit) != 0 {
                     trial.note(bit, ms);
                 }
             }
@@ -148,7 +251,7 @@ pub fn try_link(milliseconds: u32) -> Trial {
                 wait_ms(2);
                 stop(&mut trial);
                 wait_ms(20);
-                start(&mut trial);
+                start(&mut trial, enumerate);
             }
         }
         if flags & EQUALISATION != 0 {
@@ -193,13 +296,14 @@ pub fn try_link(milliseconds: u32) -> Trial {
             power(2, &mut trial);
             stop(&mut trial);
             wait_ms(20);
-            start(&mut trial);
+            start(&mut trial, enumerate);
             LINK_CTRL.write(LINK_CTRL.read() | CTRL_WARM_RESET);
             let waiting = now();
             while LINK_STATUS.read() & STATUS_WARM_RESET != 0 && ticks_since(waiting) < 200 * TICKS_PER_MS {
                 feed_watchdog();
             }
             LINK_CTRL.write(LINK_CTRL.read() & !CTRL_WARM_RESET);
+            ep0 = Ep0::default();
         }
         if flags & HOT_RESET != 0 {
             USB_CONTROL.write(USB_CONTROL.read() | (1 << 31));
@@ -210,6 +314,7 @@ pub fn try_link(milliseconds: u32) -> Trial {
             }
             USB_CONTROL.write(USB_CONTROL.read() & 0x00FF_FFFF);
             LINK_CTRL.write(LINK_CTRL.read() & !(1 << 16));
+            ep0 = Ep0::default();
         }
         // What this code has no answer for is cleared, so that it is noted once.
         let rest = flags
@@ -231,7 +336,7 @@ pub fn try_link(milliseconds: u32) -> Trial {
 
         let status = USB_STATUS.read();
         let new = status & 0xFF & !status_seen;
-        if new != 0 {
+        if new != 0 && !enumerate {
             for bit in 0..8u8 {
                 if new & (1 << bit) != 0 {
                     trial.note(USB_STATUS_EVENT | bit, ms);
@@ -252,8 +357,18 @@ pub fn try_link(milliseconds: u32) -> Trial {
         if status & USB_TIMESTAMP != 0 {
             USB_STATUS.write(USB_TIMESTAMP);
         }
-        // A transaction (the host's first request) is noted and left: no endpoint answers.
-        let _ = USB_TRANSACTION;
+        if enumerate && status & USB_TRANSACTION != 0 {
+            if status & USB_ENDPOINT == 0 {
+                endpoint0(&mut ep0, status & USB_DIRECTION_IN != 0, &mut trial, |trial, kind| {
+                    let seen = &mut requests_seen[usize::from(kind & 0x7F)];
+                    if !*seen {
+                        *seen = true;
+                        trial.note(kind, ms);
+                    }
+                });
+            }
+            USB_STATUS.write(USB_TRANSACTION);
+        }
     }
     trial.link_status = LINK_STATUS.read();
     trial.link_cfg = LINK_CFG.read();

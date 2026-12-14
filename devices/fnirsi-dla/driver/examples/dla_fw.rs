@@ -14,6 +14,7 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- load <image.bin> [counter|keep|both]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 try [seconds]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 enumerate
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
@@ -32,9 +33,9 @@ use logica_fnirsi_dla::boot::{Link, UsbLink};
 use logica_fnirsi_dla::ours::{Firmware, FirmwareError};
 use logica_fnirsi_dla::ours_wire::{
     CAN_LOAD_FPGA, CAN_SET_LINES, CAN_SWITCH_FPGA_SUPPLY, Description, Flash, Heard, LOAD_KEEP_COUNTER,
-    LOAD_SET_COUNTER, Loaded, Mode, Port, Ports, Supply, TICKS_PER_MS, TRIAL_CONFIGURED, TRIAL_HOST_PRESENT,
-    TRIAL_LINK_DISABLED, TRIAL_LINK_READY, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT, Usb3Trial,
-    link_flag_name,
+    LOAD_SET_COUNTER, Loaded, Mode, Port, Ports, Supply, TICKS_PER_MS, TRIAL_ADDRESSED, TRIAL_CONFIGURED,
+    TRIAL_DESCRIPTOR_EVENT, TRIAL_HOST_PRESENT, TRIAL_LINK_DISABLED, TRIAL_LINK_READY, TRIAL_REQUEST_EVENT,
+    TRIAL_SET_UP, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT, Usb3Trial, link_flag_name,
 };
 
 const USAGE: &str = "\
@@ -49,6 +50,7 @@ usage: dla_fw <subcommand>
   load <image.bin> [counter|keep|both]  load an FPGA image over USB without writing the flash: the flash is sent to sleep and the MCU answers the FPGA in its place. The flash's own image loads again after supply reload or unplugging. The last word tries the SPI block with its byte counter written once, kept written, or both
   usb3                                  registers of the MCU's USB 3 block as they read; nothing is changed
   usb3 try [seconds]                    leave USB 2, try the USB 3 link for that long (2 s unless given, at most 5), come back on USB 2 and say what the link reported. No endpoint answers on USB 3, so the computer may say that a device did not work
+  usb3 enumerate                        the same for 3 s, and the control endpoint answers: says whether the computer enumerated the analyser on USB 3 and which requests it sent
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
   usb3 last                             what the last such try reported
   bootloader                            restart into the bootloader and stay there";
@@ -229,6 +231,12 @@ fn show_trial(trial: &Usb3Trial) {
             "No USB 3 partner was found: this port or cable may be USB 2 only."
         }
     );
+    if has(TRIAL_ADDRESSED) {
+        println!("The host gave the analyser an address on USB 3.");
+    }
+    if has(TRIAL_SET_UP) {
+        println!("The host set the configuration: the analyser was enumerated on USB 3.");
+    }
     if has(TRIAL_CONFIGURED) {
         println!("The host's port configuration arrived and was answered.");
     }
@@ -238,7 +246,11 @@ fn show_trial(trial: &Usb3Trial) {
     println!("At the end: LINK_STATUS {:#010x}, LINK_CFG {:#010x}.", trial.link_status, trial.link_cfg);
     println!("{} events, the first {}:", trial.count, trial.events.len());
     for &(kind, ms) in &trial.events {
-        if kind >= TRIAL_USB_STATUS_EVENT {
+        if kind >= TRIAL_REQUEST_EVENT | TRIAL_DESCRIPTOR_EVENT {
+            println!("  {ms:>5} ms  request for descriptor type {:#04x}", kind & 0x3F);
+        } else if kind >= TRIAL_REQUEST_EVENT {
+            println!("  {ms:>5} ms  request {:#04x}", kind & 0x3F);
+        } else if kind >= TRIAL_USB_STATUS_EVENT {
             println!("  {ms:>5} ms  USB status bit {}", kind - TRIAL_USB_STATUS_EVENT);
         } else {
             println!("  {ms:>5} ms  link flag {kind:>2}: {}", link_flag_name(kind));
@@ -327,6 +339,7 @@ fn run() -> Result<(), String> {
         }
         ["usb3"] => Plan::Usb3,
         ["usb3", "try"] => Plan::Usb3Try(20, 0),
+        ["usb3", "enumerate"] => Plan::Usb3Try(30, 4),
         ["usb3", "away"] => Plan::Usb3Try(10, 1),
         ["usb3", "away", "engine"] => Plan::Usb3Try(10, 2),
         ["usb3", "away", "chip"] => Plan::Usb3Try(10, 3),
@@ -396,7 +409,7 @@ fn run() -> Result<(), String> {
         }
         Plan::Usb3Last => show_trial(&firmware.usb3_trial().map_err(failed)?),
         Plan::Usb3Try(tenths, mode) => {
-            let away_only = mode != 0;
+            let away_only = mode != 0 && mode != 4;
             firmware.try_usb3(tenths, mode).map_err(failed)?;
             println!(
                 "The analyser leaves USB 2 for {} s{}.",

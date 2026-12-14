@@ -832,6 +832,12 @@ examples have them **[O]**:
   CH569 is still not settled.
 - With no endpoint answering, the host goes to Recovery after 624 ms, then SS.Inactive and a
   warm reset, and trains again (flags 1, 2, 13, 20, 10).
+- With endpoint 0 enabled (`UEP_CFG = 0x0101`) and handled as section 4 says, a Windows host
+  enumerates the device: Set Address, the descriptors, a vendor request, Set Isochronous
+  Delay, **Set SEL with its six bytes of data**, Get Status, Set Configuration and Set
+  Feature, in 72 ms. So control requests with data from the host work when armed as section
+  4 has it (point 10 of the list, for one packet), and writing 1 to `USB_STATUS` after an
+  endpoint event, as the MIT firmware does, is enough to go on (section 1.7).
 - Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
   enough on this board: the device did not come back when USB 2 was started again. With
   `0x06` written while it is off, it does.

@@ -41,7 +41,7 @@ use crate::fpga::Fpga;
 use crate::identity::VERSION as FIRMWARE_VERSION;
 use crate::lines::{Refusal, Setting};
 use crate::load::{self, Outcome, Request};
-use crate::usb3::{MODE_AWAY_CHIP_RESET, Trial};
+use crate::usb3::{MODE_ENUMERATE, Trial};
 
 /// Every reply is this long.
 pub const REPLY_BYTES: usize = 64;
@@ -220,7 +220,7 @@ impl Commands {
             TRY_USB3 => match command.get(2) {
                 Some(&tenths)
                     if (1..=USB3_TRIAL_MOST).contains(&tenths)
-                        && command.get(3).is_none_or(|&mode| mode <= MODE_AWAY_CHIP_RESET) =>
+                        && command.get(3).is_none_or(|&mode| mode <= MODE_ENUMERATE) =>
                 {
                     let mode = command.get(3).copied().unwrap_or(crate::usb3::MODE_LINK);
                     self.usb3_trial = Some((u32::from(tenths) * 100, mode));
@@ -657,7 +657,7 @@ mod tests {
         send(&mut commands, &mut chip, &[MARK, TRY_USB3, 5, 3]).unwrap();
         assert_eq!(commands.take_usb3_trial(), Some((500, 3)), "away from USB 2 only");
         assert_eq!(
-            send(&mut commands, &mut chip, &[MARK, TRY_USB3, 5, 4]).unwrap()[..4],
+            send(&mut commands, &mut chip, &[MARK, TRY_USB3, 5, 5]).unwrap()[..4],
             [MARK, TRY_USB3, 0, 1]
         );
         assert_eq!(commands.take_usb3_trial(), None, "once");
