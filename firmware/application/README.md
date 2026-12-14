@@ -346,6 +346,10 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   burst the block's count of unsent packets is sometimes one too high, which sent a packet
   twice (or one from behind the buffer): the firmware counts by the sequence number now.
   And a "ready" the host has missed is sent again after 5 ms.
+- **202 MB/s** with the stream's endpoint looked at up to 64 times for each look at the
+  link and the other endpoints: what limits the rate is the time from the end of one burst
+  to the arming of the next, about 12 µs of the 20 µs a burst of four takes. Five runs of
+  512 MB, every word right.
 - **Open:** with bursts of sixteen, two of about ten runs of 512 MB ended with the computer
   reporting a failed transfer, at a place where the firmware had noted nothing unusual.
   With bursts of four this was not seen. The pattern comes from memory; nothing is sampled

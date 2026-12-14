@@ -394,6 +394,10 @@ struct Stream {
     nudged: u32,
 }
 
+/// How often the stream's endpoint is looked at before the loop looks at the rest: some tens
+/// of microseconds.
+const STREAM_LOOKS: u32 = 64;
+
 /// The host is told again after this long without it taking anything.
 const STREAM_NUDGE_MS: u32 = 5;
 
@@ -496,6 +500,24 @@ impl Port {
         }
     }
 
+    /// While a stream runs, its endpoint is looked at many times for each look at everything
+    /// else: the time from a burst's end to the next one's arming is what limits the rate.
+    /// Gives way as soon as anything else has happened.
+    fn serve_stream(&mut self) {
+        const STREAM_EVENT: u32 = USB_TRANSACTION | (1 << 8) | USB_DIRECTION_IN;
+        for _ in 0..STREAM_LOOKS {
+            if self.stream.is_none() {
+                return;
+            }
+            let status = USB_STATUS.read();
+            if status & (USB_TRANSACTION | USB_ENDPOINT | USB_DIRECTION_IN) == STREAM_EVENT {
+                self.stream_event();
+            } else if status & (USB_TRANSACTION | USB_LINK_PACKET) != 0 || LINK_INT_FLAG.read() != 0 {
+                return;
+            }
+        }
+    }
+
     /// The host took packets of the stream.
     fn stream_event(&mut self) {
         // What the block says of the burst, then the endpoint is made quiet and the event
@@ -554,6 +576,7 @@ impl Port {
     /// larger events and each kind of request are noted.
     pub fn turn(&mut self, command: &mut dyn FnMut(&[u8], &mut [u8; REPLY_BYTES]) -> bool) -> bool {
         const LARGER: u32 = READY | INACTIVE | DISABLED | WARM_RESET | HOT_RESET;
+        self.serve_stream();
         let enumerate = self.serve != Serve::Link;
         let ms = self.ms();
         let mut arrived = false;

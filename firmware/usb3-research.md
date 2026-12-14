@@ -882,6 +882,11 @@ examples have them **[O]**:
     with the host reporting a failed transfer ("endpoint stalled" from WinUSB) at a burst
     the firmware had armed normally; not explained.
   - An ERDY sent again after 5 ms without progress does no harm while the host is away.
+  - Polling `USB_STATUS` for the stream's endpoint up to 64 times before anything else is
+    looked at: 202 MB/s with four packets (138 with two, 105 with one). A burst of four
+    then takes 20 µs, of which the packets are about 8 µs; the rest is the way from the
+    event over the arming and the ERDY to the host's next request, and most of that is
+    not firmware's time.
 - Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
   enough on this board: the device did not come back when USB 2 was started again. With
   `0x06` written while it is off, it does.
