@@ -11,6 +11,7 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+pub mod bus;
 pub mod commands;
 pub mod fpga;
 pub mod identity;
@@ -32,4 +33,10 @@ pub trait Hardware {
     fn read_ports(&mut self) -> [u32; 4];
     /// Sets one line to the FPGA. The caller has checked that it may ([`lines::Setting::check`]).
     fn set_line(&mut self, setting: lines::Setting);
+    /// One exchange with the flash U38 as its master: selects it, sends `out`, fills `into`,
+    /// releases it and lets go of the bus. Only while the FPGA has no supply.
+    fn flash_exchange(&mut self, out: &[u8], into: &mut [u8]);
+    /// Switches the FPGA's supply on and listens on the flash's bus while the FPGA starts,
+    /// driving nothing on it. Ends with the supply on as [`Hardware::set_fpga_supply`] leaves it.
+    fn listen_while_fpga_starts(&mut self, heard: &mut bus::Heard);
 }

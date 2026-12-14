@@ -95,5 +95,14 @@ ADR 0009.
     one (Pango's "Multi-boot", UG020005, 3.9), which writes the flash but leaves the good
     image alone.
 
-  Until one of them works it is done over the JTAG port from the bench, with FNIRSI's
-  firmware running, since the FPGA has no power in the bootloader.
+  - **The first of them was tried on 2026-12-14 as far as listening goes, and nothing speaks
+    against it** ([what was measured](application/README.md#the-bus-between-the-fpga-and-its-flash-2026-12-14)):
+    the MCU's pins PA12 to PA15 are on the flash's bus, the FPGA reads its image in one fast
+    read from address 0 at 3.2 MHz, the flash goes deaf after its deep power-down command and
+    comes back after the release, and an FPGA that gets no image keeps asking without a
+    pause. Not tried: the MCU answering. It would have to give 405,000 bytes a second for
+    1.9 s without a gap, which is more than its memory holds, so the image has to come over
+    USB while it goes out.
+
+  Until that works it is done over the JTAG port from the bench, with a firmware running
+  that switches the FPGA's supply on, since the FPGA has no power in the bootloader.

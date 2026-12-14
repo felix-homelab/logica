@@ -42,6 +42,13 @@ open project treats as lines to the FPGA, which of them it drives, and the addre
 ports' level, output and pull registers. Which lines may be pulled or driven, and the
 refusals, are our own design.
 
+For the bus between the FPGA and its flash (2026-12-14): the SPI0 registers and their values
+are those of our bootloader's `u38.rs`, whose sources are in its `PROVENANCE.md`. The flash's
+commands `9F`, `B9` and `AB` and what deep power-down does are from Puya's data sheet of the
+PY25Q128HA; that the FPGA starts with a fast read at 3.125 MHz is from Pango's configuration
+guide UG020005 V2.3. Both were read for a study at the maintainer's request and are vendor
+documentation. What the bus does on this board is our own measurement (`README.md`).
+
 The commands from `0xD0` on, the mark `LGFW`, and remembering the boot selection instead of
 storing it in the flash are our own design.
 

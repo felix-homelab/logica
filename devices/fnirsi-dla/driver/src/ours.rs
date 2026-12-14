@@ -18,7 +18,7 @@ use logica_device::DeviceError;
 
 use crate::boot::Link;
 use crate::boot_wire;
-use crate::ours_wire::{self as wire, Description, Mode, Port, Ports, Refused, Supply};
+use crate::ours_wire::{self as wire, Description, Flash, Heard, Mode, Port, Ports, Refused, Supply};
 
 /// Why an operation stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +43,8 @@ fn name(command: u8) -> &'static str {
         wire::FPGA_SUPPLY => "the FPGA supply command (0xD2)",
         wire::READ_PORTS => "the port readout (0xD3)",
         wire::SET_LINE => "the line command (0xD4)",
+        wire::FLASH => "the flash command (0xD5)",
+        wire::LISTEN => "the listening command (0xD6)",
         _ => "a command",
     }
 }
@@ -77,6 +79,8 @@ impl From<DeviceError> for FirmwareError {
 
 /// Switching the supply off and on again waits 200 ms in the firmware before it answers.
 const ANSWER_WITHIN: Duration = Duration::from_secs(3);
+/// Listening takes the supply off for 200 ms and then listens for up to 4 s.
+const HEARD_WITHIN: Duration = Duration::from_secs(8);
 
 /// A firmware of ours that has been identified.
 pub struct Firmware<L: Link> {
@@ -147,6 +151,21 @@ impl<L: Link> Firmware<L> {
         Self::ask(&mut self.link, &wire::set_line(port, pin, mode), wire::parse_set_line)
     }
 
+    /// `0xD5`: asks the flash U38 for its ID, or sends it to sleep or wakes it first. The
+    /// firmware refuses while the FPGA has its supply. Gives the ID the flash answers with.
+    pub fn flash(&mut self, what: Flash) -> Result<[u8; 3], FirmwareError> {
+        Self::ask(&mut self.link, &wire::flash(what), wire::parse_flash)
+    }
+
+    /// `0xD6`: switches the FPGA's supply off and on and says what crossed the flash's bus
+    /// while the FPGA started.
+    pub fn listen(&mut self) -> Result<Heard, FirmwareError> {
+        let command = wire::listen();
+        self.link.send(&command)?;
+        let raw = self.link.receive(HEARD_WITHIN)?.ok_or(FirmwareError::NoReply { command: wire::LISTEN })?;
+        wire::parse_listen(&raw).map_err(|_| FirmwareError::BadReply { command: wire::LISTEN })
+    }
+
     /// `0xD1`: restarts into the bootloader, which then waits. There is no reply.
     pub fn enter_bootloader(mut self) -> Result<(), FirmwareError> {
         Ok(self.link.send(&wire::enter_bootloader())?)
@@ -172,6 +191,7 @@ mod tests {
         resets: u32,
         supply: Vec<bool>,
         lines: Vec<Setting>,
+        asleep: bool,
     }
 
     impl Hardware for Chip {
@@ -190,6 +210,20 @@ mod tests {
         }
         fn set_line(&mut self, setting: Setting) {
             self.lines.push(setting);
+        }
+        fn flash_exchange(&mut self, out: &[u8], into: &mut [u8]) {
+            match out {
+                [0xB9] => self.asleep = true,
+                [0xAB] => self.asleep = false,
+                _ => into.fill(if self.asleep { 0xFF } else { 0x85 }),
+            }
+        }
+        fn listen_while_fpga_starts(&mut self, heard: &mut logica_dla_firmware::bus::Heard) {
+            self.supply.push(true);
+            heard.selects = 1;
+            heard.edges = 16;
+            heard.first[..8].copy_from_slice(&[0, 0, 0, 0, 4, 0, 4, 4]);
+            heard.first_count = 16;
         }
     }
 
@@ -229,7 +263,10 @@ mod tests {
         assert_eq!(description.version, VERSION);
         assert_eq!(description.model_name(), Some(("FNIRSI DLA-32 Plus", 32)));
         assert_eq!(description.link, 2);
-        assert_eq!(description.capabilities, wire::CAN_SWITCH_FPGA_SUPPLY | wire::CAN_SET_LINES);
+        assert_eq!(
+            description.capabilities,
+            wire::CAN_SWITCH_FPGA_SUPPLY | wire::CAN_SET_LINES | wire::CAN_TRY_FLASH_BUS
+        );
         assert!(description.fpga_supply_on, "the firmware switches it on when it starts");
 
         let mut fake = Fake::new(MODEL_DLA16);
@@ -308,6 +345,31 @@ mod tests {
                 Setting { port: lines::Port::A, pin: 9, mode: lines::Mode::DriveHigh }
             ]
         );
+    }
+
+    #[test]
+    fn the_flash_is_reached_only_while_the_fpga_is_off() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        assert_eq!(
+            firmware.flash(Flash::Id),
+            Err(FirmwareError::Refused { command: wire::FLASH, refused: Refused::SupplyOn })
+        );
+        firmware.fpga_supply(Supply::Off).unwrap();
+        assert_eq!(firmware.flash(Flash::Id), Ok([0x85; 3]));
+        assert_eq!(firmware.flash(Flash::Sleep), Ok([0xFF; 3]));
+        assert_eq!(firmware.flash(Flash::Wake), Ok([0x85; 3]));
+    }
+
+    #[test]
+    fn listening_brings_back_what_the_firmware_heard() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        let heard = firmware.listen().unwrap();
+        assert!(heard.selected);
+        assert_eq!((heard.selects, heard.edges, heard.first_bits), (1, 16, 16));
+        assert_eq!(heard.to_flash[..2], [0x0B, 0x00]);
+        assert!(firmware.describe().unwrap().fpga_supply_on);
     }
 
     #[test]

@@ -42,6 +42,14 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   be driven, and only while the FPGA has its supply. Every other pin is refused, with the
   reason in the reply. With the JTAG reader of the bench on the FPGA's side, pulling one MCU
   pin and seeing which FPGA pin follows gives the board's wiring without opening anything.
+- **Tries the bus between the FPGA and its flash**, for finding out whether the MCU can give
+  the FPGA an image in the flash's place ([the firmware note](../README.md)). The MCU's pins
+  PA12 to PA15 are on that bus. `0xD5` talks to the flash U38 while the FPGA has no supply:
+  it reads its ID, sends it into deep power-down (it then ignores everything but the release,
+  until it loses power) or releases it. `0xD6` switches the FPGA's supply off and on and
+  listens while the FPGA starts, driving nothing on the bus: the first bits each way, how
+  often and how long the flash is selected, and the clock edges. Nothing is written to the
+  flash by either.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
   record asks for it. A firmware that hangs then ends in the bootloader.
 - **Does not answer what it cannot do.** FNIRSI's request for the model name (`0x10`) gets no
@@ -67,6 +75,7 @@ to it; what it does then (its light, its outputs) has not been looked at.
 src/lib.rs       the Hardware trait: the reset-surviving byte, the restart, the FPGA's supply, waiting, the ports
 src/identity.rs  the version and the model
 src/fpga.rs      the FPGA's supply: on, off, off and on again
+src/bus.rs       the bus between the FPGA and its flash: what is recorded while listening
 src/lines.rs     which pins are lines to the FPGA, and what may be done with each
 src/commands.rs  the commands
 src/main.rs      the image: start-up, the command loop, the panic handler   (chip only)
@@ -135,6 +144,8 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- supply on|off|reload
 cargo run -p logica-fnirsi-dla --example dla_fw -- ports
 cargo run -p logica-fnirsi-dla --example dla_fw -- line PA18 float|down|up|low|high
 cargo run -p logica-fnirsi-dla --example dla_fw -- scan
+cargo run -p logica-fnirsi-dla --example dla_fw -- flash id|sleep|wake
+cargo run -p logica-fnirsi-dla --example dla_fw -- listen
 cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 ```
 
@@ -180,13 +191,42 @@ driver (Zadig) `dla_fw` and the driver's list work. The installation itself was 
 WCH's driver library with a tool outside the repository, which ran this repository's update
 logic unchanged.
 
+### The bus between the FPGA and its flash (2026-12-14)
+
+With an image that had `0xD5` and `0xD6` (4,332 bytes):
+
+- **Listening with the flash awake**, twice with the same result: the FPGA selects the flash
+  12.8 ms after its supply comes on, once, for 1,874 ms, and 6,063,281 clock edges were
+  counted in that time: 3.235 MHz and 757,910 bytes, where FNIRSI's image file has 757,828.
+  One read from start to end, no second command. On PA14 the recording shows `16 00 00 00`,
+  which is the fast read `0B 00 00 00` one bit late: the recording starts after the first
+  clock edge. The flash answers on PA15, with `FF` from the first data bit on. So PA14 is the
+  line to the flash and PA15 the line from it.
+- That also says that the FPGA reads its whole image again after the supply was off and on.
+  Whether it then runs the design still takes JTAG.
+- **The flash, with the FPGA off:** its ID is `85 20 18`. After the deep power-down command
+  the ID request gives `FF FF FF`, twice.
+- **Listening with the flash asleep hung the first image that had the command.** The FPGA
+  went on clocking, and the listening loop looked at the time only when the clock stopped;
+  the firmware did not answer for 40 s, until the analyser was unplugged. The loop now looks
+  at the time every 65,536 edges (image of 4,396 bytes), and that has run.
+- **With the flash asleep the FPGA does not give up and does not start again:** it sends the
+  same fast read, gets `FF`, and keeps the flash selected and the clock running without a
+  pause for the 4 s the firmware listens (12.9 million edges), and by the hang above for at
+  least 40 s. It seems to wait for the start of an image for as long as it takes.
+- **The way back works:** supply off, release, and the ID is `85 20 18` again; the next start
+  is the 1,873 ms read as before. Unplugging does the same.
+- **A start after power-on works** (the replug above): the firmware answers on USB 2 without
+  the bootloader having used USB first.
+- After such a reload the lines follow the MCU's pulls again, PA6, PA18 and PA23 stay low and
+  PA19 changes by itself between two readings: it carries a clock. That is how a running
+  design looked after the first start, and it explains the differing readings of PA19 above.
+  It is not a proof that the design runs; that is still JTAG's to give.
+
 ## What is not verified
 
 - That the copy of initialised data and the clearing of static data in the start-up code are
   right: nothing uses them yet, so the first run does not show it.
-- That the USB 2 device comes up when the bootloader has not used it before the jump: every
-  start so far came from a bootloader that had waited on USB. A start after power-on has not
-  been tried.
 - How long the watchdog gives the firmware. The loop feeds it at every turn.
 - The FPGA's supply: that PB24 switches it, the 5 ms before the lines to the FPGA are driven
   and the pins are the open project's; that 200 ms without supply make the FPGA forget its
