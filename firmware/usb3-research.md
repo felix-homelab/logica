@@ -846,8 +846,9 @@ examples have them **[O]**:
   wrong in one of two ways: Recovery right after "ready" (flag 1), 12 ms later SS.Inactive
   and warm resets from the host, round after round; or the host stopped for more than a
   second in the middle of the enumeration. Neither happened any more (128 starts) with two
-  changes. `USB_STATUS` bits 0 and 1 are written **before** the event is handled, so an
-  event that arrives during the handling sets the bit again (section 1.7: writing 1 does
+  changes. An endpoint's handler first makes the endpoint quiet (rewrites its control register
+  without an answer), then writes 1 to `USB_STATUS` bit 0, and only then arms the endpoint
+  and sends ERDY; bit 1 is written before the packet is read (section 1.7: writing 1 does
   clear bit 0). And an endpoint 0 event that carries neither a setup packet nor a status
   stage is taken as the host's data only when data is awaited; before, such an event sent
   `USB_FC_CTRL = 0x41` and armed the endpoint again, in the middle of whatever transfer was
@@ -860,6 +861,27 @@ examples have them **[O]**:
 - `LINK_CFG` `0x040`, `0x100`, `0x240` instead of `0x140` (de-emphasis −6 dB, equalisation
   off, no de-emphasis): no difference in how often a start was clean, on a short cable.
 - Flags the examples do not enable can be cleared or left set: no difference seen.
+- Endpoint 1 IN as section 5.3 has it, with a test pattern from a 16 KiB buffer and a
+  Windows host that reads 1 MiB at a time, four reads waiting:
+  - Rates: 99 MB/s with one packet per burst, 128 to 177 MB/s with two, 186 MB/s with four,
+    180 to 198 MB/s with eight and sixteen. One event per burst is polled and answered; the
+    time between bursts is what limits the rate.
+  - This host takes **four packets and then stops the burst**: armed with 16, the event
+    comes three times with 12, 8 and 4 packets unsent. With four armed the host still stops
+    a burst now and then (5,233 times in one run of 512 MB, which is 131,072 bursts).
+  - **NumP after a stopped burst is sometimes one too high** (once in about 100,000 stops with
+    sixteen armed; with four armed it read 1 where 0 was right about 130 times in 5 GB). Continued by NumP with the
+    DMA address left alone, the block sent one packet more than the burst had, from behind
+    the buffer; continued by NumP with the address written, it sent one packet twice. The
+    host took the packet as new both times, so the sequence number had moved on. The
+    sequence number in bits 25:21 is right: packets sent = its change since the arming.
+  - Open question 9: the DMA address **may** be written when a burst is continued; the
+    firmware writes the address of the first packet that has not gone.
+  - With the count taken from the sequence number: 2 GB and ten times 512 MB without a
+    wrong word with four armed. With sixteen armed, two of about ten runs of 512 MB ended
+    with the host reporting a failed transfer ("endpoint stalled" from WinUSB) at a burst
+    the firmware had armed normally; not explained.
+  - An ERDY sent again after 5 ms without progress does no harm while the host is away.
 - Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
   enough on this board: the device did not come back when USB 2 was started again. With
   `0x06` written while it is off, it does.

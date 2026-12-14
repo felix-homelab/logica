@@ -113,6 +113,9 @@ mod image {
         loop {
             feed_watchdog();
             spoken |= port.turn(&mut |command, reply| commands.handle(chip, command, reply));
+            if let Some(test) = commands.take_stream() {
+                port.stream(test);
+            }
             if port.lost() || (!spoken && port.ms() > FIRST_COMMAND_MS) {
                 break;
             }

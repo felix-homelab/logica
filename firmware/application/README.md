@@ -69,7 +69,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   comes back on USB 2. Asked to, the control endpoint answers, so that the computer
   enumerates the device. Asked to stay, it takes its commands on USB 3 until it is told to
   leave. Asked for a survey, it brings the link up several times in a row and notes how
-  each start went. Written new and polled, without interrupts ([below](#the-usb-3-link-2026-12-14)). If the computer does not
+  each start went. On USB 3 it sends a test pattern on a stream endpoint when asked
+  (`0xDB`), for measuring how fast data leaves. Written new and polled, without interrupts ([below](#the-usb-3-link-2026-12-14)). If the computer does not
   speak to the analyser within 3 s of USB 2 being on again, the firmware resets the chip;
   what the try saw is kept through that.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
@@ -174,6 +175,7 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 try [seconds]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 enumerate
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stay
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 survey
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stream
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away [engine|chip]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
@@ -325,8 +327,9 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   Recovery right after it reported ready and the host reset it, or the host stopped in the
   middle of the enumeration for more than a second. A survey brings the link up again and
   again and notes how each start went; a trial with the control endpoint now keeps the last
-  sixteen events of that endpoint. What was changed: an event is acknowledged before it is
-  handled, not after, so that one arriving meanwhile is not wiped; and the control
+  sixteen events of that endpoint. What was changed: a handler makes its endpoint quiet, acknowledges the event and only
+  then arms the endpoint again, so that an event which follows is neither wiped nor
+  reported twice; and the control
   endpoint remembers what it waits for, so that a second report of an event it has handled
   no longer sends the host a "ready" and arms the endpoint in the middle of a transfer.
   Since then 128 starts in a row were clean, with 0.3, 1 and 3 s between them, and four of
@@ -334,6 +337,19 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   rates also moved from one build to the next. The transmitter's de-emphasis and the
   receiver's equalisation made no difference. A pause of 200 µs in the loop right after the
   link is ready makes every start fail: the block has to be served quickly.
+- **A stream leaves at 186 MB/s** (`dla_fw usb3 stream`, the same day). A third endpoint,
+  `0x81`, sends a test pattern in bursts; the computer reads it, checks every word and says
+  how fast it came: 99 MB/s one packet at a time, 128 to 177 MB/s with two, 186 MB/s with
+  four. 2 GB in one run and 5 GB in ten more were right to the last word. The computer's
+  controller takes four packets of a burst and then stops it, so longer bursts are cut
+  into fours and bring nothing here. Two faults were found on the way. After a stopped
+  burst the block's count of unsent packets is sometimes one too high, which sent a packet
+  twice (or one from behind the buffer): the firmware counts by the sequence number now.
+  And a "ready" the host has missed is sent again after 5 ms.
+- **Open:** with bursts of sixteen, two of about ten runs of 512 MB ended with the computer
+  reporting a failed transfer, at a place where the firmware had noted nothing unusual.
+  With bursts of four this was not seen. The pattern comes from memory; nothing is sampled
+  yet.
 - The firmware still starts on USB 2 and goes to USB 3 only when asked.
 
 ## What is not verified

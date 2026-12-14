@@ -488,6 +488,42 @@ pub fn try_usb3(tenths: u8, mode: u8) -> [u8; 4] {
     [MARK, TRY_USB3, tenths, mode]
 }
 
+/// The endpoint the firmware's stream leaves on, and the bytes of one of its packets.
+pub const STREAM_ENDPOINT: u8 = 0x81;
+pub const STREAM_PACKET: usize = 1024;
+pub const STREAM_TEST: u8 = 0xDB;
+
+/// `0xDB`: send a test pattern on the stream endpoint, `bursts` bursts of `packets` packets
+/// (1 to 16). On USB 3 only. The bytes are 32-bit words, least significant byte first: the
+/// first word of a burst is the burst's number from 0, every other word its place in the
+/// burst.
+pub fn stream_test(packets: u8, bursts: u32) -> [u8; 8] {
+    let [a, b, c, d] = bursts.to_le_bytes();
+    [MARK, STREAM_TEST, packets, 0, a, b, c, d]
+}
+
+/// Reads the reply to `0xDB`.
+pub fn parse_stream_test(raw: &[u8]) -> Result<(), Error> {
+    let reply = body(STREAM_TEST, raw)?;
+    if reply[2] != 1 {
+        return Err(Error::Refused(if reply[3] == 1 {
+            Refused::Malformed
+        } else {
+            Refused::Other(reply[3])
+        }));
+    }
+    Ok(())
+}
+
+/// Checks one burst of the test pattern. `None` when it is as it should be, else the place
+/// of the first word that is not.
+pub fn check_stream_burst(burst: &[u8], number: u32) -> Option<usize> {
+    burst.as_chunks::<4>().0.iter().enumerate().position(|(place, word)| {
+        let expected = if place == 0 { number } else { u32::try_from(place).unwrap_or(u32::MAX) };
+        *word != expected.to_le_bytes()
+    })
+}
+
 /// Reads the reply to `0xD9`.
 pub fn parse_try_usb3(raw: &[u8]) -> Result<(), Error> {
     let reply = body(TRY_USB3, raw)?;
@@ -798,6 +834,16 @@ mod tests {
             assert_eq!((trial.survey, trial.last), (survey, last));
         }
         assert_eq!(survey_usb3(16, 10, 30, 0x0140), [0x0A, 0xD9, 10, 7, 16, 30, 0x40, 0x01]);
+
+        assert_eq!(stream_test(16, 0x0102_0304), [0x0A, 0xDB, 16, 0, 4, 3, 2, 1]);
+        assert_eq!(parse_stream_test(&reply(STREAM_TEST, 1, &[])), Ok(()));
+        assert_eq!(parse_stream_test(&reply(STREAM_TEST, 0, &[6])), Err(Error::Refused(Refused::Other(6))));
+        let mut burst: Vec<u8> = (0..512u32).flat_map(u32::to_le_bytes).collect();
+        burst[..4].copy_from_slice(&7u32.to_le_bytes());
+        assert_eq!(check_stream_burst(&burst, 7), None);
+        assert_eq!(check_stream_burst(&burst, 8), Some(0));
+        burst[40] ^= 1;
+        assert_eq!(check_stream_burst(&burst, 7), Some(10));
         assert_eq!(trial.events[..2], [(20, 1), (10, 0x0123)]);
         assert_eq!((trial.link_status, trial.link_cfg), (0x1009, 0x0142));
         assert_ne!(trial.ended & TRIAL_LINK_READY, 0);

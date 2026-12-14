@@ -41,7 +41,8 @@ use crate::fpga::Fpga;
 use crate::identity::VERSION as FIRMWARE_VERSION;
 use crate::lines::{Refusal, Setting};
 use crate::load::{self, Outcome, Request};
-use crate::usb3::{MODE_LEAVE, MODE_SURVEY, Survey, Trial};
+use crate::usb3::{MODE_LEAVE, MODE_SURVEY, StreamTest, Survey, Trial};
+use crate::usb3_control::STREAM_BURST;
 
 /// Every reply is this long.
 pub const REPLY_BYTES: usize = 64;
@@ -69,6 +70,9 @@ pub const LOAD: u8 = 0xD7;
 pub const READ_USB3: u8 = 0xD8;
 pub const TRY_USB3: u8 = 0xD9;
 pub const READ_USB3_TRIAL: u8 = 0xDA;
+/// Send a test pattern on the stream endpoint: byte 2 the packets in a burst (1 to 16), bytes
+/// 4 to 7 the number of bursts. On USB 3 only. The reply comes at once.
+pub const STREAM_TEST: u8 = 0xDB;
 
 /// `0xD5`, byte 2.
 pub const FLASH_ID: u8 = 0;
@@ -120,6 +124,8 @@ pub struct Commands {
     usb3_tried: Option<Trial>,
     /// What the last survey command asked for.
     usb3_survey: Survey,
+    /// A test of the stream endpoint that was asked for and not started yet.
+    stream: Option<StreamTest>,
 }
 
 impl Commands {
@@ -134,6 +140,7 @@ impl Commands {
             usb3_trial: None,
             usb3_tried: None,
             usb3_survey: Survey { starts: 0, on_ms: 0, off_ms: 0, link_cfg: 0 },
+            stream: None,
         }
     }
 
@@ -148,6 +155,11 @@ impl Commands {
     /// The second value is what to do, [`crate::usb3::MODE_LINK`] and the others.
     pub fn take_usb3_trial(&mut self) -> Option<(u32, u8)> {
         self.usb3_trial.take()
+    }
+
+    /// The test of the stream endpoint the host asked for, once.
+    pub fn take_stream(&mut self) -> Option<StreamTest> {
+        self.stream.take()
     }
 
     /// What the survey that was asked for is to do.
@@ -275,6 +287,25 @@ impl Commands {
                     result[3] = REFUSED_NOT_TRIED;
                 }
             },
+            STREAM_TEST => {
+                let bursts = command
+                    .get(4..8)
+                    .map_or(0, |bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
+                match command.get(2) {
+                    Some(&packets) if (1..=STREAM_BURST).contains(&packets) && bursts != 0 => {
+                        if self.link == LINK_USB3 {
+                            self.stream = Some(StreamTest { packets, bursts });
+                        } else {
+                            done = false;
+                            result[3] = REFUSED_WRONG_LINK;
+                        }
+                    }
+                    _ => {
+                        done = false;
+                        result[3] = 1;
+                    }
+                }
+            }
             READ_USB3 => {
                 for (index, word) in hardware.read_usb3().iter().enumerate() {
                     let at = 4 + 4 * index;
@@ -711,6 +742,28 @@ mod tests {
         let reply = send(&mut commands, &mut chip, &[MARK, READ_USB3_TRIAL]).unwrap();
         assert_eq!(reply[..6], [MARK, READ_USB3_TRIAL, 1, 0, TRIED | LINK_READY, 1]);
         assert_eq!(reply[16..19], [20, 3, 0]);
+    }
+
+    #[test]
+    fn a_stream_test_is_taken_on_usb_3_only() {
+        let (mut commands, mut chip) = firmware();
+        let ask = |packets: u8, bursts: u32| {
+            let mut command = vec![MARK, STREAM_TEST, packets, 0];
+            command.extend_from_slice(&bursts.to_le_bytes());
+            command
+        };
+        assert_eq!(
+            send(&mut commands, &mut chip, &ask(16, 100)).unwrap()[..4],
+            [MARK, STREAM_TEST, 0, REFUSED_WRONG_LINK]
+        );
+        commands.set_link(LINK_USB3);
+        for bad in [ask(0, 100), ask(17, 100), ask(16, 0), vec![MARK, STREAM_TEST, 16]] {
+            assert_eq!(send(&mut commands, &mut chip, &bad).unwrap()[..4], [MARK, STREAM_TEST, 0, 1]);
+        }
+        assert_eq!(commands.take_stream(), None);
+        assert_eq!(send(&mut commands, &mut chip, &ask(16, 100)).unwrap()[..4], [MARK, STREAM_TEST, 1, 0]);
+        assert_eq!(commands.take_stream(), Some(StreamTest { packets: 16, bursts: 100 }));
+        assert_eq!(commands.take_stream(), None, "once");
     }
 
     #[test]

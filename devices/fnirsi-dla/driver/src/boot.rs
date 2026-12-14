@@ -34,6 +34,20 @@ pub trait Link {
     fn send(&mut self, command: &[u8]) -> Result<(), DeviceError>;
     /// The next reply, or `None` when none came within `timeout`.
     fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError>;
+
+    /// Reads `total` bytes from another bulk endpoint, in reads of `chunk` bytes of which
+    /// several wait at once, and hands each to `take`. A link that has only the command and
+    /// reply endpoints refuses.
+    fn read_stream(
+        &mut self,
+        _endpoint: u8,
+        _total: usize,
+        _chunk: usize,
+        _timeout: Duration,
+        _take: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), DeviceError> {
+        Err(DeviceError::new("This link has no stream endpoint."))
+    }
 }
 
 /// The link over a `logica_device` transport: commands on bulk `0x02`, replies on bulk `0x82`.
@@ -62,6 +76,41 @@ impl<T: Transport> Link for UsbLink<T> {
                 Err(DeviceError::new("The analyser did not take the command within 2 seconds."))
             }
         }
+    }
+
+    fn read_stream(
+        &mut self,
+        endpoint: u8,
+        total: usize,
+        chunk: usize,
+        timeout: Duration,
+        take: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), DeviceError> {
+        const WAITING: usize = 4;
+        let (mut asked, mut got, mut waiting) = (0, 0, 0);
+        while got < total {
+            while asked < total && waiting < WAITING {
+                let bytes = chunk.min(total - asked);
+                self.transport.submit_bulk_in(endpoint, bytes)?;
+                asked += bytes;
+                waiting += 1;
+            }
+            let Some(done) = self.transport.reap(timeout)? else {
+                self.transport.cancel_all();
+                return Err(DeviceError::new(format!(
+                    "The stream stopped after {got} of {total} bytes: nothing came for {} ms.",
+                    timeout.as_millis()
+                )));
+            };
+            waiting -= 1;
+            if done.data.is_empty() {
+                self.transport.cancel_all();
+                return Err(DeviceError::new(format!("The stream ended after {got} of {total} bytes.")));
+            }
+            got += done.data.len();
+            take(&done.data);
+        }
+        Ok(())
     }
 
     fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError> {

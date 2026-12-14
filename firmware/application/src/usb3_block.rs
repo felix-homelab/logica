@@ -14,10 +14,10 @@ use logica_dla_firmware::commands::REPLY_BYTES;
 use logica_dla_firmware::usb3::{
     ADDRESSED, CONFIGURED, DESCRIPTOR_EVENT, HOST_PRESENT, LINK_DISABLED, LINK_READY, RECORD_LAST,
     RECORD_SURVEY, REQUEST_EVENT, SET_UP, STAGE_DATA_OUT, STAGE_IN_TAKEN, STAGE_STATUS, STAGE_UNEXPECTED,
-    START_ADDRESSED, START_READY, START_RECOVERY, START_RESET, START_SET_UP, STAYED_BUSY, Survey, TRIED,
-    Trial, USB_STATUS_EVENT,
+    START_ADDRESSED, START_READY, START_RECOVERY, START_RESET, START_SET_UP, STAYED_BUSY, STREAM_ENDED,
+    STREAM_MISCOUNTED, STREAM_NUDGED, StreamTest, Survey, TRIED, Trial, USB_STATUS_EVENT,
 };
-use logica_dla_firmware::usb3_control::{BULK_BYTES, Control, EP0_BYTES, control};
+use logica_dla_firmware::usb3_control::{BULK_BYTES, Control, EP0_BYTES, STREAM_ENDPOINT, control};
 
 use crate::ch569::{Reg, TICKS_PER_MS, feed_watchdog, now, ticks_since, wait_ms};
 
@@ -41,6 +41,8 @@ const UEP_CFG: Reg<u32> = register(0x70);
 const UEP0_DMA: Reg<u32> = register(0x74);
 const UEP0_RX_CTRL: Reg<u32> = register(0x78);
 const UEP0_TX_CTRL: Reg<u32> = register(0x7C);
+const UEP1_TX_DMA: Reg<u32> = register(0x80);
+const UEP1_TX_CTRL: Reg<u32> = register(0x8C);
 // Endpoint 2 has its receive buffer's register before its send buffer's, unlike the others.
 const UEP2_RX_DMA: Reg<u32> = register(0x90);
 const UEP2_TX_DMA: Reg<u32> = register(0x94);
@@ -96,12 +98,14 @@ fn bulk_event(in_taken: bool, command: &mut dyn FnMut(&[u8], &mut [u8; REPLY_BYT
     if in_taken {
         // the reply has gone: nothing more to send until the next one
         UEP2_TX_CTRL.write(UEP2_TX_CTRL.read() & SEQUENCE);
+        acknowledge();
         return false;
     }
     let event = UEP2_RX_CTRL.read();
     let length = ((event & 0xFFFF) as usize).min(BULK_BYTES);
     // the host is turned away while the command is handled
     UEP2_RX_CTRL.write(event & SEQUENCE);
+    acknowledge();
     // SAFETY: both buffers are RAMX set aside for this endpoint pair; the block writes the one
     // and reads the other only when they are armed, which they are not here.
     let (packet, reply) = unsafe {
@@ -117,6 +121,13 @@ fn bulk_event(in_taken: bool, command: &mut dyn FnMut(&[u8], &mut [u8; REPLY_BYT
     }
     take_command(true);
     true
+}
+
+/// Acknowledges an endpoint's event. A handler first makes the endpoint quiet, then calls
+/// this, and only then arms the endpoint again: an event that follows the arming is then
+/// neither wiped by this write nor is the one being handled reported a second time.
+fn acknowledge() {
+    USB_STATUS.write(USB_TRANSACTION);
 }
 
 /// What the control endpoint remembers between the stages of a request.
@@ -146,9 +157,12 @@ enum Stage {
 fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms: u32) {
     if in_taken {
         if state.stage != Stage::DataIn {
+            acknowledge();
             trial.note_last(STAGE_UNEXPECTED, ms);
             return;
         }
+        UEP0_TX_CTRL.write(0);
+        acknowledge();
         state.stage = Stage::Status;
         trial.note_last(STAGE_IN_TAKEN, ms);
         // the data has gone: take the host's status stage
@@ -165,6 +179,7 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
             *byte = unsafe { read_volatile((EP0_BUFFER as *const u8).add(index)) };
         }
         UEP0_RX_CTRL.write(0);
+        acknowledge();
         let kind = if setup[0] & 0x60 == 0 && setup[1] == 6 {
             REQUEST_EVENT | DESCRIPTOR_EVENT | (setup[3] & 0x3F)
         } else {
@@ -202,6 +217,7 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
                 }
                 if bulk {
                     // both endpoints start their sequence again; commands may come
+                    UEP1_TX_CTRL.write(0);
                     UEP2_RX_CTRL.write(0);
                     UEP2_TX_CTRL.write(0);
                     take_command(false);
@@ -212,6 +228,7 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
                 take_command(true);
             }
             Control::ClearHalt(REPLY_ENDPOINT) if bulk => UEP2_TX_CTRL.write(0),
+            Control::ClearHalt(STREAM_ENDPOINT) if bulk => UEP1_TX_CTRL.write(0),
             Control::TakeData => state.stage = Stage::DataOut,
             Control::ClearHalt(_) | Control::Acknowledge => {}
         }
@@ -227,11 +244,15 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
         }
         UEP0_RX_CTRL.write(0);
         UEP0_TX_CTRL.write(0);
+        acknowledge();
     } else if state.stage != Stage::DataOut {
+        acknowledge();
         // an event without a setup packet, a status stage or awaited data in it: a second
         // report of one that has been handled
         trial.note_last(STAGE_UNEXPECTED, ms);
     } else {
+        UEP0_RX_CTRL.write(0);
+        acknowledge();
         state.stage = Stage::Status;
         trial.note_last(STAGE_DATA_OUT, ms);
         // data from the host: now its status stage
@@ -307,7 +328,8 @@ fn start(trial: &mut Trial, serve: Serve, link_cfg: u32) {
     UEP_CFG.write(match serve {
         Serve::Link => 0,
         Serve::Control => 0x0101,
-        Serve::Commands => 0x0505,
+        // endpoint 1 sends as well: the stream
+        Serve::Commands => 0x0705,
     });
     UEP0_DMA.write(EP0_BUFFER);
     LINK_CFG.write(LINK_CFG.read() | 0x2);
@@ -351,6 +373,41 @@ pub struct Port {
     flags_seen: u32,
     started: u32,
     partner_left: bool,
+    stream: Option<Stream>,
+}
+
+/// A test pattern on its way: the packets in a burst, the bursts still to send and the
+/// number of the next one.
+struct Stream {
+    packets: u32,
+    left: u32,
+    number: u32,
+    /// When the burst that waits was armed.
+    armed: u32,
+    /// The packets of the burst that have not gone, and the sequence number the next of
+    /// them has.
+    waiting: u32,
+    sequence: u32,
+    /// How often the host stopped a burst.
+    stops: u32,
+    /// The burst the host was last told of again.
+    nudged: u32,
+}
+
+/// The host is told again after this long without it taking anything.
+const STREAM_NUDGE_MS: u32 = 5;
+
+/// The stream's buffer: one burst of sixteen packets, in RAMX where the FPGA loader has its
+/// ring on USB 2.
+const STREAM_BUFFER: u32 = 0x2002_1000;
+
+/// Arms `packets` full packets on the stream endpoint and tells the host that they wait.
+fn arm_stream(packets: u32) {
+    #[allow(clippy::cast_possible_truncation)]
+    const FULL: u32 = BULK_BYTES as u32;
+    UEP1_TX_CTRL.write((UEP1_TX_CTRL.read() & SEQUENCE) | (1 << 28) | (1 << 26) | (packets << 16) | FULL);
+    // "ready" for endpoint 1 in, with the number of packets
+    USB_FC_CTRL.write(0x7 | (packets << 6));
 }
 
 impl Port {
@@ -380,6 +437,104 @@ impl Port {
             flags_seen: 0,
             started: now(),
             partner_left: false,
+            stream: None,
+        }
+    }
+
+    /// Starts sending a test pattern on the stream endpoint. The link must be set up.
+    pub fn stream(&mut self, test: StreamTest) {
+        let words = usize::from(test.packets) * BULK_BYTES / 4;
+        for word in 1..words {
+            // SAFETY: within the 16 KiB of RAMX set aside for the stream; the block reads
+            // them only while a burst is armed, which none is here.
+            #[allow(clippy::cast_possible_truncation)]
+            unsafe {
+                write_volatile((STREAM_BUFFER as *mut u32).add(word), word as u32);
+            }
+        }
+        UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
+        self.stream = Some(Stream {
+            packets: u32::from(test.packets),
+            left: test.bursts,
+            number: 0,
+            armed: now(),
+            waiting: 0,
+            sequence: 0,
+            stops: 0,
+            nudged: u32::MAX,
+        });
+        self.send_burst();
+    }
+
+    /// Arms the next burst of the stream and tells the host.
+    fn send_burst(&mut self) {
+        let Some(stream) = &mut self.stream else { return };
+        // SAFETY: the first word of the stream's buffer; no burst is armed.
+        unsafe { write_volatile(STREAM_BUFFER as *mut u32, stream.number) };
+        UEP1_TX_DMA.write(STREAM_BUFFER);
+        stream.waiting = stream.packets;
+        stream.sequence = (UEP1_TX_CTRL.read() >> 21) & 0x1F;
+        arm_stream(stream.packets);
+        stream.armed = now();
+    }
+
+    /// Tells the host again that the stream waits, when nothing was taken for a while: a
+    /// "ready" can be lost while the link is not in U0.
+    fn nudge_stream(&mut self) {
+        let Some(stream) = &mut self.stream else { return };
+        if ticks_since(stream.armed) < STREAM_NUDGE_MS * TICKS_PER_MS {
+            return;
+        }
+        stream.armed = now();
+        if stream.waiting != 0 {
+            USB_FC_CTRL.write(0x7 | (stream.waiting << 6));
+            // noted once for a burst, however long the host stays away
+            if stream.nudged != stream.number {
+                stream.nudged = stream.number;
+                self.trial.note_last(STREAM_NUDGED, stream.number);
+            }
+        }
+    }
+
+    /// The host took packets of the stream.
+    fn stream_event(&mut self) {
+        // What the block says of the burst, then the endpoint is made quiet and the event
+        // acknowledged, and only then is anything armed again.
+        let event = UEP1_TX_CTRL.read();
+        UEP1_TX_CTRL.write(event & SEQUENCE);
+        acknowledge();
+        let Some(stream) = &mut self.stream else { return };
+        // How many packets went is taken from the sequence number, which the host has
+        // followed. The block's own count of unsent packets is at times one too high after
+        // the host stopped a burst: resuming by it sent one packet twice.
+        let sequence = (event >> 21) & 0x1F;
+        let sent = sequence.wrapping_sub(stream.sequence) & 0x1F;
+        stream.sequence = sequence;
+        let unsent = (event >> 16) & 0x1F;
+        stream.waiting = stream.waiting.saturating_sub(sent);
+        if unsent != stream.waiting {
+            #[allow(clippy::cast_possible_truncation)]
+            self.trial.note_last(STREAM_MISCOUNTED | (unsent as u8 & 0x1F), stream.waiting);
+        }
+        if stream.waiting != 0 {
+            // The host stopped in the middle of the burst. The rest is armed from its own
+            // place in the buffer.
+            stream.stops = stream.stops.wrapping_add(1);
+            let done = stream.packets - stream.waiting;
+            #[allow(clippy::cast_possible_truncation)]
+            UEP1_TX_DMA.write(STREAM_BUFFER + done * BULK_BYTES as u32);
+            arm_stream(stream.waiting);
+            stream.armed = now();
+            return;
+        }
+        stream.left -= 1;
+        stream.number = stream.number.wrapping_add(1);
+        if stream.left == 0 {
+            let stops = stream.stops;
+            self.stream = None;
+            self.trial.note_last(STREAM_ENDED, stops);
+        } else {
+            self.send_burst();
         }
     }
 
@@ -562,17 +717,23 @@ impl Port {
             USB_STATUS.write(USB_TIMESTAMP);
         }
         if enumerate && status & USB_TRANSACTION != 0 {
-            // Acknowledged before it is handled: an event that arrives meanwhile sets the
-            // bit again. Cleared afterwards, that event would be lost and the transfer
-            // would wait for ever.
-            USB_STATUS.write(USB_TRANSACTION);
             if status & USB_ENDPOINT == 0 {
                 let bulk = self.serve == Serve::Commands;
                 endpoint0(&mut self.ep0, status & USB_DIRECTION_IN != 0, bulk, &mut self.trial, ms);
+            } else if self.serve == Serve::Commands && status & USB_ENDPOINT == 1 << 8 {
+                if status & USB_DIRECTION_IN != 0 {
+                    self.stream_event();
+                } else {
+                    acknowledge();
+                }
             } else if self.serve == Serve::Commands && status & USB_ENDPOINT == 2 << 8 {
                 arrived = bulk_event(status & USB_DIRECTION_IN != 0, command);
+            } else {
+                // an endpoint that is not served
+                acknowledge();
             }
         }
+        self.nudge_stream();
         arrived
     }
 

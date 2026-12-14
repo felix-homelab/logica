@@ -179,6 +179,24 @@ impl<L: Link> Firmware<L> {
         Self::ask(&mut self.link, &wire::survey_usb3(starts, on, off, link_cfg), wire::parse_try_usb3)
     }
 
+    /// `0xDB`: has the firmware send a test pattern on its stream endpoint, `bursts` bursts
+    /// of `packets` packets, and reads it. `take` gets the bytes as they come, in pieces that
+    /// are whole bursts. On USB 3 only.
+    pub fn stream_test(
+        &mut self,
+        packets: u8,
+        bursts: u32,
+        take: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), FirmwareError> {
+        Self::ask(&mut self.link, &wire::stream_test(packets, bursts), wire::parse_stream_test)?;
+        let burst = usize::from(packets) * wire::STREAM_PACKET;
+        let total = burst * usize::try_from(bursts).unwrap_or(usize::MAX);
+        // about a megabyte at a time, in whole bursts
+        let chunk = burst * ((1 << 20) / burst).max(1);
+        self.link.read_stream(wire::STREAM_ENDPOINT, total, chunk, ANSWER_WITHIN, take)?;
+        Ok(())
+    }
+
     /// `0xDA`: what the last try of the USB 3 link saw. Refused while none was made since
     /// the firmware started.
     pub fn usb3_trial(&mut self) -> Result<Usb3Trial, FirmwareError> {
