@@ -1,7 +1,7 @@
 //! A bench tool for our own MCU firmware (`firmware/application`). It is **not an engine command
 //! and is not reachable through MCP**: it is a tool for the maintainer, for finding out on the
-//! bench how the MCU and the FPGA are wired (`gateware/listen/README.md`). **It has not run
-//! against a device**: the firmware has not run on one yet.
+//! bench how the MCU and the FPGA are wired (`gateware/listen/README.md`). It has run
+//! against the firmware on a DLA-32 Plus (2026-12-14).
 //!
 //! ```text
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- describe

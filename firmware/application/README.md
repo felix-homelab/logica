@@ -1,7 +1,7 @@
 # The firmware
 
-**A skeleton that has not run on a device. It cannot capture, and nothing here is for
-installing.** This is the start of Logica's own firmware for the CH569 of the FNIRSI DLA-16/32
+**A skeleton. It runs on one DLA-32 Plus since 2026-12-14, where it does what is listed
+below. It cannot capture, and nothing here is for installing.** This is the start of Logica's own firmware for the CH569 of the FNIRSI DLA-16/32
 Plus: the application that [our bootloader](../bootloader/README.md) starts. Where it is going,
 and in which order, is in [the firmware note](../README.md).
 
@@ -144,24 +144,56 @@ a line that does not is held by the FPGA. The command bytes are in the protocol 
 which is tested against this firmware's own command code.
 
 On Windows the tool needs the WinUSB driver for the device. The firmware shows the
-bootloader's USB descriptors, and on the maintainer's computer Windows has bound WCH's CH375
-driver to the bootloader (2026-12-13), so it is likely to bind it to this firmware as well.
+bootloader's USB descriptors, and Windows binds WCH's CH375 driver to both where that driver
+is installed (seen 2026-12-14); Zadig gives the device WinUSB.
+
+## On a device
+
+Installed on a DLA-32 Plus on 2026-12-14 through our bootloader 0.1.0, at the maintainer's
+request, as image 0.2.0 of 2,812 bytes (CRC-32 `0x5f0b7a3f`, record kind "ours"). What it
+showed:
+
+- **It starts and answers on USB 2.** Describe gives version 0.2.0, the model byte `0xFA`
+  (DLA-32 Plus, so the factory block reads from the application), link 2 and both
+  capabilities. The driver lists it as "FNIRSI DLA-32 Plus", firmware "Logica 0.2.0", with
+  the sentence that it cannot capture.
+- **The way back works.** `0xD1` ends in the bootloader, which says it waits "because
+  firmware asked for the bootloader before it restarted the chip"; a restart from there starts
+  the firmware again. The boot selection was left alone.
+- **The supply command and the ports work.** With the supply off PB24 reads low and the four
+  lines of port A are no longer driven; with it on they are driven again.
+- **Lines follow the MCU's pulls, and the FPGA's own outputs do not.** Right after the first
+  start every line of the open project's list followed a pull down and a pull up, except
+  PA6, PA18 and PA23 (held low) and PA19 (held high): the four lines that list says the FPGA
+  drives. A line towards the FPGA (PA9) was driven high and low and read back so. PA13 and
+  a drive on PB0 were refused, as they should be.
+- **After the supply was off and on, and after every later start, the picture differs:** PA19
+  follows the pull, and PA4, PA5, PA17, PA20, PA22, PB0 to PB7, PB9, PB11, PB12 and PB14 to
+  PB16 read high even when pulled down. Something on those lines pulls up harder than the
+  MCU pulls down. Whether the FPGA holds FNIRSI's design then, or waits without one, is not
+  known: it takes the JTAG reader, which was not connected that day. Until that is read, do
+  not rely on "off and on again" reloading the FPGA.
+- With the supply off, PA10, PA11, PB8, PB10, PB13, PB18 and PB19 stay low against a pull up.
+
+On Windows the device first came up with WCH's CH375 driver, as expected; with the WinUSB
+driver (Zadig) `dla_fw` and the driver's list work. The installation itself was done through
+WCH's driver library with a tool outside the repository, which ran this repository's update
+logic unchanged.
 
 ## What is not verified
 
-- **Nothing has run on a device.** The image builds and its logic is tested on the computer.
-- That the start-up code is right for an application: the bootloader's own start-up runs, and
-  this one adds the copy of initialised data and the clearing of static data, which nothing
-  uses yet.
-- That the USB 2 device comes up when the bootloader has not used it before the jump. The
-  bootloader starts USB only when it waits.
-- That the factory block reads through the flash registers from the application the way the
-  bootloader reads the code flash.
+- That the copy of initialised data and the clearing of static data in the start-up code are
+  right: nothing uses them yet, so the first run does not show it.
+- That the USB 2 device comes up when the bootloader has not used it before the jump: every
+  start so far came from a bootloader that had waited on USB. A start after power-on has not
+  been tried.
 - How long the watchdog gives the firmware. The loop feeds it at every turn.
 - The FPGA's supply: that PB24 switches it, the 5 ms before the lines to the FPGA are driven
   and the pins are the open project's; that 200 ms without supply make the FPGA forget its
-  design is our guess. The system timer that measures both has not run under this code; if
-  it does not count, the waits get longer, not endless.
+  design is our guess. Whether the system timer counts was not measured in the first run: the
+  commands that wait came back, which they also do when it does not count. Whether the FPGA
+  loads its image again after the supply was off and on has to be read over JTAG, and the
+  bench's reader was not connected.
 - The lines: which pins go to the FPGA is the open project's list for the DLA-16 Plus. On a
   DLA-32 Plus it is unchecked, and checking it is what the two commands are for. How strong
   the MCU's pull resistors are against the FPGA's own, and so whether a pulled line always
