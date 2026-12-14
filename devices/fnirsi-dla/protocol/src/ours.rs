@@ -471,7 +471,7 @@ pub fn parse_usb3(raw: &[u8]) -> Result<Usb3Registers, Error> {
 /// `0xD9`: leave USB 2, try the USB 3 link for `tenths` tenths of a second (1 to 50) and
 /// come back on USB 2. The reply comes before the device leaves.
 ///
-/// `mode` 0 tries the link. 1 to 3 leave the USB 3 block alone and only take the device off
+/// `mode` 0 tries the link; 4 tries it and answers on the control endpoint as well. 1 to 3 leave the USB 3 block alone and only take the device off
 /// USB 2 for that long: 1 plainly, 2 with the USB 2 block's engine reset meanwhile, 3 coming
 /// back by a reset of the chip.
 pub fn try_usb3(tenths: u8, mode: u8) -> [u8; 4] {
@@ -502,6 +502,12 @@ pub const TRIAL_CONFIGURED: u8 = 0x04;
 pub const TRIAL_LINK_DISABLED: u8 = 0x08;
 pub const TRIAL_STAYED_BUSY: u8 = 0x10;
 pub const TRIAL_HOST_PRESENT: u8 = 0x20;
+pub const TRIAL_ADDRESSED: u8 = 0x40;
+pub const TRIAL_SET_UP: u8 = 0x80;
+/// Event kinds from here on are requests on the control endpoint: the request number in the
+/// low six bits, or with [`TRIAL_DESCRIPTOR_EVENT`] the type of the descriptor asked for.
+pub const TRIAL_REQUEST_EVENT: u8 = 0x80;
+pub const TRIAL_DESCRIPTOR_EVENT: u8 = 0x40;
 
 /// Event kinds from here on are bits of the USB status register; below, link flags.
 pub const TRIAL_USB_STATUS_EVENT: u8 = 0x40;

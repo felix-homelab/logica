@@ -65,7 +65,10 @@ was not is in `../usb3-research.md`.
 The try of the USB 3 link (`src/usb3_block.rs`) is written new from `../usb3-research.md`,
 sections 1 and 3: the register places, the values that start and stop the block and what each
 link flag asks for are facts from the HydraUSB3 code (Apache-2.0) and the open project (MIT).
-That the USB 2 block needs its engine reset to come back was found on a device.
+That the USB 2 block needs its engine reset to come back was found on a device. The
+SuperSpeed descriptors (`src/usb3_control.rs`) are written from the USB 3 specification's
+rules as that note's section 4 lists them, and the control endpoint's handling from the same
+section.
 
 ## Sources not used
 

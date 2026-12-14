@@ -31,7 +31,7 @@ mod image {
     use logica_dla_firmware::Hardware;
     use logica_dla_firmware::usb3::{
         BACK_BY_RESET_AFTER_SILENCE, BACK_BY_RESET_AS_ASKED, BACK_BY_USB2, MODE_AWAY, MODE_AWAY_CHIP_RESET,
-        MODE_LINK, Trial,
+        MODE_ENUMERATE, MODE_LINK, Trial,
     };
 
     /// Entered from the start-up code with the stack set and interrupts off.
@@ -66,8 +66,8 @@ mod image {
                 }
                 usb.stop(mode != MODE_AWAY);
                 wait_ms(100);
-                let mut trial = if mode == MODE_LINK {
-                    try_link(milliseconds)
+                let mut trial = if mode == MODE_LINK || mode == MODE_ENUMERATE {
+                    try_link(milliseconds, mode == MODE_ENUMERATE)
                 } else {
                     wait_ms(milliseconds);
                     Trial::new()
