@@ -15,7 +15,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   writes FNIRSI's firmware to it again. (#63)
 - **Logica's experimental firmware loads an FPGA design over USB without writing the flash.**
   A bench command for the maintainer (`dla_fw load`), not something the app offers: the
-  analyser's own design is back after unplugging. (#0000)
+  analyser's own design is back after unplugging. (#67)
 
 ## [0.2.0] - 2026-12-13
 
