@@ -52,6 +52,31 @@ the host software and are released with it (ADR 0012).
 - What the vendor's design does, as seen from outside (rates, memory, trigger, data layout), is in
   [devices/fnirsi-dla/docs/PROTOCOL.md](../devices/fnirsi-dla/docs/PROTOCOL.md).
 
+## What the finished design must do
+
+Decided by the maintainer on 2026-12-14, for the gateware and the MCU firmware together: they
+have **compression**, they are **more stable** than the stock device, and they are **better**
+than it. A design that only equals FNIRSI's is not the goal. What that means for the work:
+
+- **Compression.** The samples are compressed in the FPGA, before the memory and before the
+  link to the MCU, so that both the 512 MB of memory and the USB link hold more time of a
+  signal that is not changing all the time. A signal that changes at every sample must not
+  take more room than it does uncompressed by more than a small, known amount. The format is
+  not chosen; it is defined once in `devices/fnirsi-dla/protocol`, with a decoder and a
+  reference encoder there that the gateware's simulation is checked against.
+- **More stable.** Nothing is lost without being seen: the blocks of a capture are counted
+  and checked, so a gap is reported with its place and length (the stock stream has gaps and
+  no counter, [PROTOCOL.md](../devices/fnirsi-dla/docs/PROTOCOL.md)). A stream that the
+  computer takes too slowly ends with a reason, not with wrong samples. A transfer that fails
+  is recovered from without unplugging.
+- **Better.** The stock device's figures are the bar, each measured on the same computer and
+  port: its sustained stream of 250 MB/s, its rates and its depth. A fault of the stock device that is written
+  down in [PROTOCOL.md](../devices/fnirsi-dla/docs/PROTOCOL.md) is not repeated in ours.
+
+Each of these is open until it has been measured on a device and written down with the
+measurement; today none is met (the MCU firmware's test stream gives 219 to 262 MB/s,
+[firmware/application/README.md](../firmware/application/README.md)).
+
 ## The rule
 
 - Everything committed here is our own design under Apache-2.0, written new.
