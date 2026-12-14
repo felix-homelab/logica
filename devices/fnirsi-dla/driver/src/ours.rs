@@ -8,7 +8,8 @@
 //! adapter uses it to list such an analyser. None of it is an engine command or reachable
 //! through MCP.
 //!
-//! **Nothing here has run against a device**: the firmware has not run on one yet.
+//! It has run against the firmware on a DLA-32 Plus (2026-12-14): every command here was sent
+//! and answered as the tests expect.
 
 use std::fmt;
 use std::time::Duration;

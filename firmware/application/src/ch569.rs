@@ -8,7 +8,8 @@
 //!
 //! The timer and the FPGA's supply are not in the bootloader. Which pins they are, the order
 //! of the steps and the timer's rate are what the open firmware project's MIT source does on
-//! this board (`PROVENANCE.md`); the code is written new and has not run on a device.
+//! this board (`PROVENANCE.md`); the code is written new. It runs on a DLA-32 Plus since 2026-12-14 (`README.md`, "On a
+//! device").
 
 use core::ptr::{read_volatile, write_volatile};
 
@@ -105,8 +106,8 @@ pub fn start_timer() {
 /// More turns of the waiting loop than a millisecond can hold, whatever the loop compiles to.
 const MOST_POLLS_PER_MS: u32 = 120_000;
 
-/// Waits about this long and feeds the watchdog meanwhile. Needs [`start_timer`]. The timer
-/// has not run on a device under this code: should it not count, each millisecond ends after
+/// Waits about this long and feeds the watchdog meanwhile. Needs [`start_timer`]. Whether
+/// the timer counts has not been measured on a device: should it not count, each millisecond ends after
 /// a fixed number of turns instead, so that the firmware waits too long and does not hang.
 fn wait_ms(milliseconds: u32) {
     for _ in 0..milliseconds {

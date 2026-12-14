@@ -1,5 +1,5 @@
 //! Logica's own firmware for the WCH CH569 in the FNIRSI DLA-16/32 Plus (`README.md`).
-//! **A skeleton that has not run on a device.** It starts under our bootloader, answers on
+//! **A skeleton; it runs on one DLA-32 Plus since 2026-12-14.** It starts under our bootloader, answers on
 //! USB 2, says what it is, switches the FPGA's supply and goes back to the bootloader when
 //! asked. It cannot capture.
 //!

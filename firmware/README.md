@@ -1,8 +1,8 @@
 # Firmware
 
 **Nothing here is for installing without knowing the risk. There is an experimental bootloader,
-released as an image of its own, and the skeleton of a firmware that cannot capture and has
-not run on a device.**
+released as an image of its own, and the skeleton of a firmware that cannot capture and runs
+on one analyser.**
 
 This folder is the planned home of Logica's own bootloader and MCU firmware for the FNIRSI
 DLA-16/32 Plus; the FPGA design goes in [`gateware/`](../gateware/README.md). Both live in the same
@@ -36,8 +36,9 @@ by the firmware and the host driver alike.
 - [`application/`](application/README.md) is the skeleton of the MCU firmware (2026-12-13):
   it starts under our bootloader, answers on USB 2, says its version and the analyser's
   model, switches the FPGA's supply (so the FPGA loads its image, and loads it anew when
-  asked), and goes back to the bootloader when asked. It builds and its logic is tested on
-  the computer; **it has not run on a device**. USB 3 and the link to the FPGA are not in it,
+  asked), and goes back to the bootloader when asked. Its logic is tested on the computer, and
+  **it runs on one DLA-32 Plus since 2026-12-14**
+  ([what that showed](application/README.md#on-a-device)). USB 3 and the link to the FPGA are not in it,
   so it cannot capture.
 - **USB 3 is written by us, in Rust** (the maintainer's decision, 2026-12-13). The open
   project gets it from the HydraUSB3 library (`wch-ch56x-lib`); ours does not use that

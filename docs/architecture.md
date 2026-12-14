@@ -104,7 +104,7 @@ devices/
                device and refuses capture until the protocol is known), docs/, fixtures/
 firmware/      bootloader/ (logica-dla-bootloader: for the DLA's CH569, experimental, runs on
                one analyser), application/ (logica-dla-firmware: the skeleton of the DLA's MCU
-               firmware; cannot capture, has not run on a device)
+               firmware; cannot capture, runs on one analyser)
 gateware/      reserved: FPGA design for the FNIRSI DLA
 apps/desktop, packages/api, packages/ui
                the window (Electron main, preload, renderer; generated TypeScript types of the
