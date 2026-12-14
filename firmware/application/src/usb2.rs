@@ -102,6 +102,29 @@ impl Usb2 {
     /// Handles what has happened on the bus since the last call. `command` gets every packet
     /// that arrives on the command endpoint and says whether the reply it wrote is to be sent.
     pub fn poll(&mut self, command: impl FnOnce(&[u8], &mut [u8; REPLY_BYTES]) -> bool) {
+        self.service(true, command);
+    }
+
+    /// As [`Usb2::poll`], but what arrives on the command endpoint is data for `take`, and it
+    /// is taken only when `ready`: otherwise the packet waits in the chip, which answers
+    /// "busy" to the host meanwhile.
+    pub fn poll_data(&mut self, ready: bool, take: impl FnOnce(&[u8])) {
+        self.service(ready, |packet, _| {
+            take(packet);
+            false
+        });
+    }
+
+    /// Sends a reply that no command of this poll asked for: the end of a longer piece of work.
+    pub fn reply(&mut self, fill: impl FnOnce(&mut [u8; REPLY_BYTES])) {
+        // SAFETY: the reply buffer is RAMX set aside for this endpoint, and the chip does not
+        // read it before the reply is released below.
+        fill(unsafe { &mut *REPLY_BUFFER.cast::<[u8; REPLY_BYTES]>() });
+        UEP2_T_LEN.write(REPLY_PACKET);
+        UEP2_TX_CTRL.write((UEP2_TX_CTRL.read() & !RESPONSE) | ACK);
+    }
+
+    fn service(&mut self, ready: bool, command: impl FnOnce(&[u8], &mut [u8; REPLY_BYTES]) -> bool) {
         let flags = INT_FG.read();
         if flags & FLAG_BUS_RESET != 0 {
             self.bus_reset();
@@ -117,6 +140,9 @@ impl Usb2 {
             match status & STATUS_ENDPOINT {
                 0 => self.control_transfer(token),
                 2 if token == TOKEN_OUT => {
+                    if !ready {
+                        return;
+                    }
                     if status & STATUS_TOGGLE_OK != 0 {
                         Self::command_arrived(command);
                     }

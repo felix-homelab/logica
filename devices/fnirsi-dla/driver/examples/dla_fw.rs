@@ -11,6 +11,7 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- scan
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- flash id|sleep|wake
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- listen
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- load <image.bin> [counter|keep|both]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 //! ```
 //!
@@ -26,7 +27,8 @@ use logica_device::usb::NusbTransport;
 use logica_fnirsi_dla::boot::{Link, UsbLink};
 use logica_fnirsi_dla::ours::{Firmware, FirmwareError};
 use logica_fnirsi_dla::ours_wire::{
-    CAN_SET_LINES, CAN_SWITCH_FPGA_SUPPLY, Description, Flash, Heard, Mode, Port, Ports, Supply, TICKS_PER_MS,
+    CAN_LOAD_FPGA, CAN_SET_LINES, CAN_SWITCH_FPGA_SUPPLY, Description, Flash, Heard, LOAD_KEEP_COUNTER,
+    LOAD_SET_COUNTER, Loaded, Mode, Port, Ports, Supply, TICKS_PER_MS,
 };
 
 const USAGE: &str = "\
@@ -38,6 +40,7 @@ usage: dla_fw <subcommand>
   scan                                  pull every line the MCU does not drive down and up, and say which follow
   flash <id|sleep|wake>                 ask the flash with the FPGA image for its ID; before that, send it into deep power-down or wake it (FPGA supply off only)
   listen                                switch the FPGA's supply off and on and say what crosses the flash's bus while the FPGA starts
+  load <image.bin> [counter|keep|both]  load an FPGA image over USB without writing the flash: the flash is sent to sleep and the MCU answers the FPGA in its place. The flash's own image loads again after supply reload or unplugging. The last word tries the SPI block with its byte counter written once, kept written, or both
   bootloader                            restart into the bootloader and stay there";
 
 fn main() -> ExitCode {
@@ -153,6 +156,41 @@ fn show_heard(heard: &Heard) {
     }
 }
 
+fn show_loaded(loaded: &Loaded, image: usize) {
+    println!("The load ended after {} ms: {}.", loaded.ticks / TICKS_PER_MS, loaded.how());
+    println!(
+        "The firmware took {} of the image's {image} bytes; the FPGA clocked out {} bytes (5 of them before the image).",
+        loaded.received, loaded.sent
+    );
+    println!(
+        "While the image came in, the firmware was at least {} bytes ahead of the FPGA.",
+        loaded.least_ahead
+    );
+    println!(
+        "The SPI block at the end: counter {}, flags {:#04x}, state {:#04x}.",
+        loaded.counter, loaded.spi_flags, loaded.spi_state
+    );
+    println!("After the first select the MCU put out {}.", hex(&loaded.first_from));
+    println!(
+        "The FPGA selected the flash {} time(s). At the first release {} bytes had gone out and {} waited in the SPI block.",
+        loaded.selects, loaded.sent_first, loaded.waiting
+    );
+    if loaded.selects > 1 {
+        println!(
+            "It selected again {} us later and sent {}; the MCU put out {}.",
+            u64::from(loaded.gap_ticks) * 1000 / u64::from(TICKS_PER_MS),
+            hex(&loaded.second_to),
+            hex(&loaded.second_from)
+        );
+    }
+    if loaded.taken() {
+        println!("Whether the design runs is for you to see on the analyser: the firmware cannot tell.");
+        println!(
+            "The flash still holds its own image. Unplug the analyser, or use supply reload, and the FPGA loads that again."
+        );
+    }
+}
+
 /// What a line did when it was pulled down and then up.
 fn verdict(low: bool, high: bool) -> &'static str {
     match (low, high) {
@@ -200,6 +238,7 @@ fn run() -> Result<(), String> {
         Scan,
         Flash(Flash),
         Listen,
+        Load(Vec<u8>, u8),
         Bootloader,
     }
     let plan = match words.as_slice() {
@@ -217,6 +256,17 @@ fn run() -> Result<(), String> {
         ["flash", "sleep"] => Plan::Flash(Flash::Sleep),
         ["flash", "wake"] => Plan::Flash(Flash::Wake),
         ["listen"] => Plan::Listen,
+        ["load", path, rest @ ..] => {
+            let flags = match rest {
+                [] => 0,
+                ["counter"] => LOAD_SET_COUNTER,
+                ["keep"] => LOAD_KEEP_COUNTER,
+                ["both"] => LOAD_SET_COUNTER | LOAD_KEEP_COUNTER,
+                _ => return Err(USAGE.into()),
+            };
+            let image = std::fs::read(path).map_err(|error| format!("{path} cannot be read: {error}."))?;
+            Plan::Load(image, flags)
+        }
         ["bootloader"] => Plan::Bootloader,
         _ => return Err(USAGE.into()),
     };
@@ -253,6 +303,13 @@ fn run() -> Result<(), String> {
             }
         }
         Plan::Listen => show_heard(&firmware.listen().map_err(failed)?),
+        Plan::Load(image, flags) => {
+            if firmware.description().capabilities & CAN_LOAD_FPGA == 0 {
+                return Err("This firmware cannot load an FPGA image over USB.".into());
+            }
+            println!("Sending {} bytes. Nothing is written to the flash.", image.len());
+            show_loaded(&firmware.load_fpga(&image, flags).map_err(failed)?, image.len());
+        }
         Plan::Bootloader => {
             firmware.enter_bootloader().map_err(failed)?;
             println!("Sent. The analyser restarts and waits in its bootloader; dla_boot talks to it there.");

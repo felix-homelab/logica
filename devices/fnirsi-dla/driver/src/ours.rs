@@ -1,6 +1,7 @@
 //! The host side of our own MCU firmware (`firmware/application`). The firmware cannot capture;
 //! what it can do is here: say what it is, switch the FPGA's supply, read the MCU's ports, set
-//! single lines to the FPGA, and go back to the bootloader.
+//! single lines to the FPGA, load an FPGA image without writing the flash, and go back to the
+//! bootloader.
 //!
 //! The wire format is in [`crate::ours_wire`] (the protocol crate's `ours` module). This talks
 //! through the same [`Link`] as the bootloader's client, so the tests run it against the
@@ -18,7 +19,7 @@ use logica_device::DeviceError;
 
 use crate::boot::Link;
 use crate::boot_wire;
-use crate::ours_wire::{self as wire, Description, Flash, Heard, Mode, Port, Ports, Refused, Supply};
+use crate::ours_wire::{self as wire, Description, Flash, Heard, Loaded, Mode, Port, Ports, Refused, Supply};
 
 /// Why an operation stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +46,7 @@ fn name(command: u8) -> &'static str {
         wire::SET_LINE => "the line command (0xD4)",
         wire::FLASH => "the flash command (0xD5)",
         wire::LISTEN => "the listening command (0xD6)",
+        wire::LOAD => "the FPGA load (0xD7)",
         _ => "a command",
     }
 }
@@ -81,6 +83,12 @@ impl From<DeviceError> for FirmwareError {
 const ANSWER_WITHIN: Duration = Duration::from_secs(3);
 /// Listening takes the supply off for 200 ms and then listens for up to 4 s.
 const HEARD_WITHIN: Duration = Duration::from_secs(8);
+
+/// A load takes the supply off for 200 ms, then at most 3 s to fill and 8 s to load.
+const LOADED_WITHIN: Duration = Duration::from_secs(14);
+/// The image is sent in transfers of this size: whole packets, and small enough that one is
+/// taken well within the link's time for a transfer even while the firmware holds the host back.
+const IMAGE_CHUNK: usize = 16 * 512;
 
 /// A firmware of ours that has been identified.
 pub struct Firmware<L: Link> {
@@ -166,6 +174,37 @@ impl<L: Link> Firmware<L> {
         wire::parse_listen(&raw).map_err(|_| FirmwareError::BadReply { command: wire::LISTEN })
     }
 
+    /// `0xD7`: loads `image` into the FPGA without writing the flash. The firmware sends the
+    /// flash to sleep and answers the FPGA in its place; the flash keeps its own image, which
+    /// the FPGA loads again when its supply is next switched or the analyser is unplugged. `flags` are the wire's `LOAD_` flags.
+    ///
+    /// The result says what the firmware counted. A load the firmware ended early is a
+    /// result, not an error: the firmware drops what is left of the image.
+    pub fn load_fpga(&mut self, image: &[u8], flags: u8) -> Result<Loaded, FirmwareError> {
+        let refused = FirmwareError::Refused { command: wire::LOAD, refused: Refused::Malformed };
+        let bytes = u32::try_from(image.len()).map_err(|_| refused.clone())?;
+        self.link.send(&wire::load(bytes, flags))?;
+        // A refusal comes at once and nothing is sent after it.
+        if let Some(raw) = self.link.receive(Duration::from_millis(50))? {
+            return Self::loaded(&raw);
+        }
+        for chunk in image.chunks(IMAGE_CHUNK) {
+            if self.link.send(chunk).is_err() {
+                // the firmware has stopped taking the image: its reply says why
+                break;
+            }
+        }
+        let raw = self.link.receive(LOADED_WITHIN)?.ok_or(FirmwareError::NoReply { command: wire::LOAD })?;
+        Self::loaded(&raw)
+    }
+
+    fn loaded(raw: &[u8]) -> Result<Loaded, FirmwareError> {
+        wire::parse_load(raw).map_err(|error| match error {
+            wire::Error::Refused(refused) => FirmwareError::Refused { command: wire::LOAD, refused },
+            wire::Error::Reply(_) => FirmwareError::BadReply { command: wire::LOAD },
+        })
+    }
+
     /// `0xD1`: restarts into the bootloader, which then waits. There is no reply.
     pub fn enter_bootloader(mut self) -> Result<(), FirmwareError> {
         Ok(self.link.send(&wire::enter_bootloader())?)
@@ -231,12 +270,21 @@ mod tests {
         chip: Chip,
         commands: Commands,
         reply: Option<Vec<u8>>,
+        /// A load in progress: how long the image is, and what has arrived of it.
+        loading: Option<(u32, Vec<u8>)>,
+        /// The images that were loaded, as the chip would have passed them on.
+        loaded: Vec<Vec<u8>>,
     }
 
     impl Fake {
         fn new(model: u8) -> Self {
-            let mut fake =
-                Self { chip: Chip::default(), commands: Commands::new(model, LINK_USB2), reply: None };
+            let mut fake = Self {
+                chip: Chip::default(),
+                commands: Commands::new(model, LINK_USB2),
+                reply: None,
+                loading: None,
+                loaded: Vec::new(),
+            };
             fake.commands.start(&mut fake.chip);
             fake.chip.supply.clear();
             fake
@@ -246,8 +294,30 @@ mod tests {
     impl Link for &mut Fake {
         fn send(&mut self, command: &[u8]) -> Result<(), DeviceError> {
             let mut reply = [0; REPLY_BYTES];
+            // What the chip's part does (`firmware/application/src/ch569.rs`): the image
+            // follows the command, and the reply is sent when it has all gone out.
+            if let Some((bytes, mut image)) = self.loading.take() {
+                image.extend_from_slice(command);
+                if image.len() < bytes as usize {
+                    self.loading = Some((bytes, image));
+                    return Ok(());
+                }
+                let outcome = logica_dla_firmware::load::Outcome {
+                    ended: logica_dla_firmware::load::ENDED_RELEASED,
+                    received: bytes,
+                    sent: bytes + 5,
+                    ..Default::default()
+                };
+                self.commands.load_done(&outcome, &mut reply);
+                self.loaded.push(image);
+                self.reply = Some(reply.to_vec());
+                return Ok(());
+            }
             let deliver = self.commands.handle(&mut self.chip, command, &mut reply);
             self.reply = deliver.then(|| reply.to_vec());
+            if let Some(request) = self.commands.take_load() {
+                self.loading = Some((request.bytes, Vec::new()));
+            }
             Ok(())
         }
         fn receive(&mut self, _timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError> {
@@ -265,7 +335,10 @@ mod tests {
         assert_eq!(description.link, 2);
         assert_eq!(
             description.capabilities,
-            wire::CAN_SWITCH_FPGA_SUPPLY | wire::CAN_SET_LINES | wire::CAN_TRY_FLASH_BUS
+            wire::CAN_SWITCH_FPGA_SUPPLY
+                | wire::CAN_SET_LINES
+                | wire::CAN_TRY_FLASH_BUS
+                | wire::CAN_LOAD_FPGA
         );
         assert!(description.fpga_supply_on, "the firmware switches it on when it starts");
 
@@ -370,6 +443,31 @@ mod tests {
         assert_eq!((heard.selects, heard.edges, heard.first_bits), (1, 16, 16));
         assert_eq!(heard.to_flash[..2], [0x0B, 0x00]);
         assert!(firmware.describe().unwrap().fpga_supply_on);
+    }
+
+    #[test]
+    fn an_image_is_sent_whole_and_the_firmware_s_count_comes_back() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        firmware.fpga_supply(Supply::Off).unwrap();
+        // not a whole number of transfers, nor of packets
+        let image: Vec<u8> = (0..3 * IMAGE_CHUNK + 333).map(|i| (i % 251).to_le_bytes()[0]).collect();
+        let loaded = firmware.load_fpga(&image, wire::LOAD_KEEP_COUNTER).unwrap();
+        assert!(loaded.taken());
+        assert_eq!((loaded.received as usize, loaded.sent as usize), (image.len(), image.len() + 5));
+        assert!(firmware.describe().unwrap().fpga_supply_on, "a load switches the supply on");
+        assert_eq!(fake.loaded, [image]);
+    }
+
+    #[test]
+    fn an_image_of_no_length_is_refused_and_nothing_is_sent_after_it() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        assert_eq!(
+            firmware.load_fpga(&[], 0),
+            Err(FirmwareError::Refused { command: wire::LOAD, refused: Refused::Malformed })
+        );
+        assert!(fake.loading.is_none() && fake.loaded.is_empty());
     }
 
     #[test]

@@ -14,10 +14,15 @@
 use core::ptr::{read_volatile, write_volatile};
 
 use logica_dla_bootloader::layout::FACTORY;
+use logica_dla_bootloader::usb::BULK_BYTES;
 use logica_dla_firmware::Hardware;
-use logica_dla_firmware::bus::Heard;
+use logica_dla_firmware::bus::{self, DEEP_POWER_DOWN, Heard, READ_ID, RELEASE};
+use logica_dla_firmware::fpga::OFF_MS;
 use logica_dla_firmware::identity::FACTORY_MODEL_OFFSET;
 use logica_dla_firmware::lines::{Mode, Port, Setting};
+use logica_dla_firmware::load::{self, Outcome, Request, Ring};
+
+use crate::usb2::Usb2;
 
 /// A register of the chip, by address.
 #[derive(Clone, Copy)]
@@ -68,8 +73,16 @@ const PB_SMT: Reg<u32> = Reg::at(0x4000_107C);
 const SPI0_CTRL_MOD: Reg<u8> = Reg::at(0x4000_4000);
 const SPI0_CTRL_CFG: Reg<u8> = Reg::at(0x4000_4001);
 const SPI0_CLOCK_DIV: Reg<u8> = Reg::at(0x4000_4003);
+/// As a slave the same register holds the first byte the block answers with.
+const SPI0_SLAVE_PRE: Reg<u8> = Reg::at(0x4000_4003);
 const SPI0_BUFFER: Reg<u8> = Reg::at(0x4000_4004);
+const SPI0_RUN_FLAG: Reg<u8> = Reg::at(0x4000_4005);
 const SPI0_INT_FLAG: Reg<u8> = Reg::at(0x4000_4006);
+const SPI0_FIFO_COUNT: Reg<u8> = Reg::at(0x4000_4007);
+const SPI0_TOTAL_CNT: Reg<u16> = Reg::at(0x4000_400C);
+const SPI0_DMA_NOW: Reg<u32> = Reg::at(0x4000_4014);
+const SPI0_DMA_BEG: Reg<u32> = Reg::at(0x4000_4018);
+const SPI0_DMA_END: Reg<u32> = Reg::at(0x4000_401C);
 const STK_CTLR: Reg<u32> = Reg::at(0xE000_F000);
 const STK_CNTL: Reg<u32> = Reg::at(0xE000_F004);
 const STK_CMPLR: Reg<u32> = Reg::at(0xE000_F00C);
@@ -322,6 +335,218 @@ fn listen_while_fpga_starts(heard: &mut Heard) {
         heard.second_count = second;
     }
     fpga_lines_drive();
+}
+
+/// The ring the image passes through: RAMX behind the USB buffers, up to its end. The block's
+/// DMA walks round it and the FPGA's clock sets the pace.
+const RING: *mut u8 = 0x2002_1000 as *mut u8;
+const RING_BYTES: u32 = 0xF000;
+/// The DMA address registers hold the low 18 bits of an address.
+const DMA_ADDRESS: u32 = 0x3_FFFF;
+/// What a fast read sends before the flash answers: the command, three address bytes and one
+/// more. The MCU answers these too, with bytes that mean nothing.
+const LEAD_BYTES: u32 = 5;
+const FILLER: u8 = 0xFF;
+/// What is answered while the FPGA sends its command: bytes that can be told apart at the
+/// pins, to find out where the block's first byte comes from.
+const LEAD: [u8; LEAD_BYTES as usize] = [0xA1, 0xA2, 0xA3, 0xA4, 0xA5];
+const FIRST_BYTE: u8 = 0x5A;
+/// While the FPGA's first read is shorter than this, nothing new is put into the ring, so
+/// that the read can be answered again from the image's start.
+const HOLD_BYTES: u32 = 4_096;
+/// After the FPGA let go of the flash it is given this long to select it again.
+const RESELECT_WITHIN_MS: u32 = 100;
+/// The host is given this long to fill the ring before the FPGA is started, the FPGA this long
+/// to select the flash, and the whole load this long.
+const FILL_WITHIN_MS: u32 = 3_000;
+const LOAD_MS: u32 = 8_000;
+/// After a load that ended early, what is left of the image is taken from the host and
+/// dropped, until nothing has come for this long.
+const DROP_IDLE_MS: u32 = 500;
+/// The most the block's byte counter takes.
+const COUNTER_MOST: u16 = 4_095;
+
+fn ring_put(ring: &mut Ring, bytes: impl Iterator<Item = u8>) {
+    let mut at = ring.write_offset();
+    let mut count = 0;
+    for byte in bytes {
+        // SAFETY: `at` is below the ring's size, and the ring is RAMX nothing else uses.
+        unsafe { write_volatile(RING.add(at as usize), byte) };
+        at += 1;
+        if at == RING_BYTES {
+            at = 0;
+        }
+        count += 1;
+    }
+    ring.wrote(count);
+}
+
+/// Takes the next packet of the image from the host into the ring, when one is there and fits.
+fn take_image(usb: &mut Usb2, ring: &mut Ring, received: &mut u32, bytes: u32) {
+    let ready = ring.space() as usize >= BULK_BYTES;
+    usb.poll_data(ready, |packet| {
+        let left = (bytes - *received) as usize;
+        let packet = &packet[..packet.len().min(left)];
+        ring_put(ring, packet.iter().copied());
+        *received += u32::try_from(packet.len()).unwrap_or(0);
+    });
+}
+
+fn ring_follow(ring: &mut Ring) {
+    let now = SPI0_DMA_NOW.read() & DMA_ADDRESS;
+    ring.reader_at(now.wrapping_sub(RING as u32 & DMA_ADDRESS) % RING_BYTES);
+}
+
+/// Loads an FPGA image that the host sends: the flash is sent to sleep, the MCU answers on
+/// the flash's bus in its place, and the FPGA is started (`load.rs`). The flash stays asleep
+/// afterwards, until it is woken or loses its supply.
+pub fn load_fpga(usb: &mut Usb2, request: Request) -> Outcome {
+    let mut outcome = Outcome::default();
+    let mut ring = Ring::new(RING_BYTES);
+    let mut received = 0;
+
+    fpga_supply_off();
+    wait_ms(OFF_MS);
+    flash_exchange(&[DEEP_POWER_DOWN], &mut []);
+    let mut id = [0; 3];
+    flash_exchange(&[READ_ID], &mut id);
+    if id != [0xFF; 3] && id != [0; 3] {
+        outcome.ended = load::ENDED_FLASH_AWAKE;
+    }
+
+    // The ring is filled before the FPGA starts: from then on the FPGA does not wait.
+    ring_put(&mut ring, LEAD.into_iter());
+    let filling = STK_CNTL.read();
+    while outcome.ended == 0 && received < request.bytes && ring.space() as usize >= BULK_BYTES {
+        feed_watchdog();
+        take_image(usb, &mut ring, &mut received, request.bytes);
+        if ticks_since(filling) > FILL_WITHIN_MS * TICKS_PER_MS {
+            outcome.ended = load::ENDED_TIMED_OUT;
+        }
+    }
+
+    if outcome.ended != 0 {
+        // Nothing was started: the FPGA loads from its flash as before.
+        flash_exchange(&[RELEASE], &mut []);
+        fpga_supply_on();
+    } else {
+        // SPI0 as a slave whose DMA sends the ring round and round: the bus pins are inputs,
+        // and the block drives PA15 by itself while the FPGA selects.
+        PA_DIR.write(PA_DIR.read() & !(FLASH_SELECT | FLASH_CLOCK | FLASH_IN | (1 << 15)));
+        SPI0_CTRL_MOD.write(0x03);
+        SPI0_SLAVE_PRE.write(FIRST_BYTE);
+        SPI0_DMA_BEG.write(RING as u32);
+        SPI0_DMA_END.write(RING as u32 + RING_BYTES);
+        SPI0_CTRL_MOD.write(0x81);
+        if request.flags & load::SET_COUNTER != 0 {
+            SPI0_TOTAL_CNT.write(COUNTER_MOST);
+        }
+        SPI0_CTRL_CFG.write(0x04 | 0x01);
+
+        fpga_supply_raise();
+        let started = STK_CNTL.read();
+        let mut least_ahead = u32::MAX;
+        let mut samples = [0; 64];
+        if wait_for_select(started, SELECT_WITHIN_MS) {
+            let count = capture(&mut samples);
+            outcome.first_from = bus::bytes(&samples, count, bus::SAMPLE_FROM_FLASH);
+            outcome.selects = 1;
+            // An image may tell the FPGA how to read the flash; the FPGA then lets go after
+            // a few hundred bytes and reads again from address 0, a few microseconds later
+            // (seen on a device). The block has to start again at the ring's first byte by
+            // then, so nothing else is done here until the release or until the read is long.
+            let mut polls: u32 = 0;
+            loop {
+                if PA_PIN.read() & FLASH_SELECT != 0 {
+                    let now = SPI0_DMA_NOW.read();
+                    outcome.waiting = SPI0_FIFO_COUNT.read();
+                    SPI0_CTRL_CFG.write(0);
+                    SPI0_CTRL_MOD.write(0x03);
+                    SPI0_DMA_BEG.write(RING as u32);
+                    SPI0_DMA_NOW.write(RING as u32);
+                    SPI0_CTRL_MOD.write(0x81);
+                    SPI0_CTRL_CFG.write(0x04 | 0x01);
+                    outcome.sent_first = (now & DMA_ADDRESS).wrapping_sub(RING as u32 & DMA_ADDRESS);
+                    ring.reader_restarts();
+                    let released = STK_CNTL.read();
+                    if wait_for_select(released, RESELECT_WITHIN_MS) {
+                        outcome.selects = 2;
+                        outcome.gap_ticks = ticks_since(released);
+                        let count = capture(&mut samples);
+                        outcome.second_to = bus::bytes(&samples, count, bus::SAMPLE_TO_FLASH);
+                        outcome.second_from = bus::bytes(&samples, count, bus::SAMPLE_FROM_FLASH);
+                    } else {
+                        outcome.ended = load::ENDED_RELEASED;
+                    }
+                    break;
+                }
+                polls += 1;
+                if polls & 0xFF == 0 {
+                    feed_watchdog();
+                    ring_follow(&mut ring);
+                    if ring.read() > HOLD_BYTES {
+                        break;
+                    }
+                }
+            }
+        } else {
+            outcome.ended = load::ENDED_NOT_SELECTED;
+        }
+        while outcome.ended == 0 {
+            feed_watchdog();
+            if request.flags & load::KEEP_COUNTER != 0 {
+                SPI0_TOTAL_CNT.write(COUNTER_MOST);
+            }
+            ring_follow(&mut ring);
+            if ring.underrun() {
+                outcome.ended = load::ENDED_UNDERRUN;
+                break;
+            }
+            if received < request.bytes {
+                least_ahead = least_ahead.min(ring.ahead());
+                take_image(usb, &mut ring, &mut received, request.bytes);
+            } else {
+                // behind the image the FPGA gets filler for as long as it clocks
+                let count = ring.space().min(64) as usize;
+                ring_put(&mut ring, core::iter::repeat_n(FILLER, count));
+            }
+            if PA_PIN.read() & FLASH_SELECT != 0 {
+                // The FPGA let go: it has the image, unless it selects again.
+                let released = STK_CNTL.read();
+                if !wait_for_select(released, RESELECT_WITHIN_MS) {
+                    outcome.ended = load::ENDED_RELEASED;
+                    break;
+                }
+                outcome.selects = outcome.selects.saturating_add(1);
+            }
+            if ticks_since(started) > LOAD_MS * TICKS_PER_MS {
+                outcome.ended = load::ENDED_TIMED_OUT;
+            }
+        }
+        outcome.ticks = ticks_since(started);
+        ring_follow(&mut ring);
+        outcome.sent = ring.read();
+        outcome.least_ahead = if least_ahead == u32::MAX { 0 } else { least_ahead };
+        outcome.counter = SPI0_TOTAL_CNT.read();
+        outcome.spi_flags = SPI0_INT_FLAG.read();
+        outcome.spi_state = SPI0_RUN_FLAG.read();
+        SPI0_CTRL_CFG.write(0);
+        SPI0_CTRL_MOD.write(0x02);
+        fpga_lines_drive();
+    }
+    outcome.received = received;
+
+    // What the host still sends of the image must not be taken for commands.
+    let mut idle = STK_CNTL.read();
+    while received < request.bytes && ticks_since(idle) < DROP_IDLE_MS * TICKS_PER_MS {
+        feed_watchdog();
+        let before = received;
+        usb.poll_data(true, |packet| received += u32::try_from(packet.len()).unwrap_or(0));
+        if received != before {
+            idle = STK_CNTL.read();
+        }
+    }
+    outcome
 }
 
 const ROM_CODE_OFFSET: u8 = 0x10;

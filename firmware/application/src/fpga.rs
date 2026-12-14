@@ -14,11 +14,17 @@ pub const OFF_MS: u32 = 200;
 #[derive(Debug, Default)]
 pub struct Fpga {
     on: bool,
+    /// An image was loaded over USB, for which the flash was sent to sleep: it is woken
+    /// before the FPGA gets its supply the next time, so that the FPGA finds its image there.
+    flash_asleep: bool,
 }
+
+/// A flash that was woken is given this long before the FPGA asks it for the image.
+pub const WAKE_MS: u32 = 1;
 
 impl Fpga {
     pub const fn new() -> Self {
-        Self { on: false }
+        Self { on: false, flash_asleep: false }
     }
 
     /// Whether the firmware has the supply switched on.
@@ -30,6 +36,9 @@ impl Fpga {
     /// runs keeps its design.
     pub fn switch<H: Hardware>(&mut self, hardware: &mut H, on: bool) {
         if self.on != on {
+            if on && self.flash_asleep {
+                self.wake_flash(hardware);
+            }
             hardware.set_fpga_supply(on);
             self.on = on;
         }
@@ -42,6 +51,21 @@ impl Fpga {
         hardware.wait_ms(OFF_MS);
         hardware.listen_while_fpga_starts(heard);
         self.on = true;
+    }
+
+    /// Wakes the flash from deep power-down; a flash that is awake ignores it. Only while
+    /// the FPGA has no supply: with supply the bus is the FPGA's.
+    pub fn wake_flash<H: Hardware>(&mut self, hardware: &mut H) {
+        hardware.flash_exchange(&[crate::bus::RELEASE], &mut []);
+        hardware.wait_ms(WAKE_MS);
+        self.flash_asleep = false;
+    }
+
+    /// Notes that the chip loaded an image over USB: it switched the supply on by itself
+    /// and left the flash asleep.
+    pub fn was_loaded(&mut self) {
+        self.on = true;
+        self.flash_asleep = true;
     }
 
     /// Switches the supply off and on again, whatever it was: the FPGA loads its image anew.

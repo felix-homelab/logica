@@ -24,6 +24,7 @@ pub const READ_PORTS: u8 = 0xD3;
 pub const SET_LINE: u8 = 0xD4;
 pub const FLASH: u8 = 0xD5;
 pub const LISTEN: u8 = 0xD6;
+pub const LOAD: u8 = 0xD7;
 
 /// Description, byte 10: the firmware switches the FPGA's supply.
 pub const CAN_SWITCH_FPGA_SUPPLY: u8 = 0x01;
@@ -31,6 +32,8 @@ pub const CAN_SWITCH_FPGA_SUPPLY: u8 = 0x01;
 pub const CAN_SET_LINES: u8 = 0x02;
 /// Description, byte 10: the firmware talks to the flash U38 and listens on its bus.
 pub const CAN_TRY_FLASH_BUS: u8 = 0x04;
+/// Description, byte 10: the firmware loads an FPGA image that is sent over USB.
+pub const CAN_LOAD_FPGA: u8 = 0x08;
 
 /// The model byte of a DLA-32 Plus and of a DLA-16 Plus.
 pub const MODEL_DLA32: u8 = 0xFA;
@@ -171,6 +174,115 @@ pub fn parse_listen(raw: &[u8]) -> Result<Heard, Error> {
     heard.from_flash.copy_from_slice(&reply[40..56]);
     heard.second_to_flash.copy_from_slice(&reply[56..64]);
     Ok(heard)
+}
+
+/// Flags of `0xD7`: write the SPI block's byte counter before the load, and keep writing it
+/// meanwhile. Whether the block needs either as a slave is not documented.
+pub const LOAD_SET_COUNTER: u8 = 0x01;
+pub const LOAD_KEEP_COUNTER: u8 = 0x02;
+
+/// `0xD7`: load an FPGA image of `bytes` bytes without writing the flash. The image follows
+/// on the same endpoint; the reply comes when the load is over.
+pub fn load(bytes: u32, flags: u8) -> [u8; 8] {
+    let [a, b, c, d] = bytes.to_le_bytes();
+    [MARK, LOAD, flags, 0, a, b, c, d]
+}
+
+/// How a load ended: bits of [`Loaded::ended`].
+pub const ENDED_RELEASED: u8 = 0x01;
+pub const ENDED_UNDERRUN: u8 = 0x02;
+pub const ENDED_TIMED_OUT: u8 = 0x04;
+pub const ENDED_NOT_SELECTED: u8 = 0x08;
+pub const ENDED_FLASH_AWAKE: u8 = 0x10;
+
+/// What a load did, as the firmware counted it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Loaded {
+    pub ended: u8,
+    /// Bytes of the image the firmware took, and bytes the FPGA clocked out of it (the five
+    /// bytes before the data and any filler behind the image included).
+    pub received: u32,
+    pub sent: u32,
+    /// The least the firmware was ahead of the FPGA while the image still came in.
+    pub least_ahead: u32,
+    /// Timer ticks from the FPGA's supply to the end.
+    pub ticks: u32,
+    /// The SPI block's byte counter, flags and state at the end.
+    pub counter: u16,
+    pub spi_flags: u8,
+    pub spi_state: u8,
+    /// How often the FPGA selected the flash, bytes waiting in the SPI block at the first
+    /// release, timer ticks from there to the second select, bytes clocked out up to it.
+    pub selects: u8,
+    pub waiting: u8,
+    pub gap_ticks: u32,
+    pub sent_first: u32,
+    /// As sampled at the pins: what the MCU put out after the first select, and after the
+    /// second what the FPGA sent and what the MCU put out.
+    pub first_from: [u8; 8],
+    pub second_to: [u8; 8],
+    pub second_from: [u8; 8],
+}
+
+impl Loaded {
+    /// Whether the FPGA took the image to its end and let go of the bus. That the image then
+    /// runs is not something the firmware can see.
+    pub fn taken(&self) -> bool {
+        self.ended == ENDED_RELEASED
+    }
+
+    /// Why the load ended, in words.
+    pub fn how(&self) -> &'static str {
+        match self.ended {
+            ENDED_RELEASED => "the FPGA read to the end and let go of the bus",
+            ENDED_UNDERRUN => {
+                "the FPGA read faster than the image arrived, so it got bytes that were not the image"
+            }
+            ENDED_TIMED_OUT => {
+                "the time was up: the image did not arrive, or the FPGA went on reading without an end"
+            }
+            ENDED_NOT_SELECTED => "the FPGA did not ask for an image after its supply came on",
+            ENDED_FLASH_AWAKE => {
+                "the flash did not go to sleep, so the load was not started and the FPGA loads from the flash"
+            }
+            _ => "the firmware gave an end this program does not know",
+        }
+    }
+}
+
+/// Reads the reply to `0xD7`.
+pub fn parse_load(raw: &[u8]) -> Result<Loaded, Error> {
+    let reply = body(LOAD, raw)?;
+    if reply[2] != 1 {
+        return Err(Error::Refused(if reply[3] == 1 {
+            Refused::Malformed
+        } else {
+            Refused::Other(reply[3])
+        }));
+    }
+    let word = |at: usize| u32::from_le_bytes([reply[at], reply[at + 1], reply[at + 2], reply[at + 3]]);
+    let eight = |at: usize| {
+        let mut bytes = [0; 8];
+        bytes.copy_from_slice(&reply[at..at + 8]);
+        bytes
+    };
+    Ok(Loaded {
+        ended: reply[4],
+        received: word(8),
+        sent: word(12),
+        least_ahead: word(16),
+        ticks: word(20),
+        counter: u16::from_le_bytes([reply[24], reply[25]]),
+        spi_flags: reply[26],
+        spi_state: reply[27],
+        selects: reply[28],
+        waiting: reply[29],
+        gap_ticks: word(32),
+        sent_first: word(36),
+        first_from: eight(40),
+        second_to: eight(48),
+        second_from: eight(56),
+    })
 }
 
 /// Reads the reply to `0xD5`: the ID the flash gives afterwards.
@@ -435,6 +547,42 @@ mod tests {
         assert_eq!(heard.to_flash[..4], [0x0B, 0, 0, 0]);
         assert_eq!(heard.from_flash, [0xFF; 16]);
         assert_eq!(heard.second_to_flash, [0x0B, 0, 1, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_load_is_asked_for_and_its_end_is_read() {
+        assert_eq!(load(763_724, LOAD_KEEP_COUNTER), [0x0A, 0xD7, 2, 0, 0x4C, 0xA7, 0x0B, 0]);
+        let mut rest = vec![0, ENDED_RELEASED, 0, 0, 0];
+        for word in [763_724u32, 763_800, 40_000, 28_000_000] {
+            rest.extend_from_slice(&word.to_le_bytes());
+        }
+        rest.extend_from_slice(&[0xFF, 0x0F, 0x40, 0x80, 2, 7, 0, 0]);
+        rest.extend_from_slice(&30_000u32.to_le_bytes());
+        rest.extend_from_slice(&481u32.to_le_bytes());
+        rest.extend_from_slice(&[0x5A, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xFF, 0xFF]);
+        rest.extend_from_slice(&[0x0B, 0, 1, 0xD4, 0, 0, 0, 0]);
+        rest.extend_from_slice(&[9; 8]);
+        let loaded = parse_load(&reply(LOAD, 1, &rest)).unwrap();
+        assert!(loaded.taken());
+        assert_eq!((loaded.received, loaded.sent, loaded.least_ahead), (763_724, 763_800, 40_000));
+        assert_eq!(
+            (loaded.ticks, loaded.counter, loaded.spi_flags, loaded.spi_state),
+            (28_000_000, 0x0FFF, 0x40, 0x80)
+        );
+
+        rest[1] = ENDED_UNDERRUN;
+        let loaded = parse_load(&reply(LOAD, 1, &rest)).unwrap();
+        assert!(!loaded.taken());
+        assert_eq!(
+            (loaded.selects, loaded.waiting, loaded.gap_ticks, loaded.sent_first),
+            (2, 7, 30_000, 481)
+        );
+        assert_eq!((loaded.first_from[0], loaded.second_to[3], loaded.second_from), (0x5A, 0xD4, [9; 8]));
+        for ended in [1, 2, 4, 8, 16, 3] {
+            assert!(!Loaded { ended, ..loaded }.how().is_empty());
+        }
+        assert_eq!(parse_load(&reply(LOAD, 0, &[1])), Err(Error::Refused(Refused::Malformed)));
+        assert_eq!(parse_load(&reply(LOAD, 0, &[7])), Err(Error::Refused(Refused::Other(7))));
     }
 
     #[test]

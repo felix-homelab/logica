@@ -52,6 +52,12 @@ documentation. What the bus does on this board is our own measurement (`README.m
 The commands from `0xD0` on, the mark `LGFW`, and remembering the boot selection instead of
 storing it in the flash are our own design.
 
+The load over USB (`0xD7`, `src/load.rs`, `load_fpga` in `src/ch569.rs`) is our own design.
+The SPI block's slave mode, its FIFO direction, its DMA registers and their addresses are from
+WCH's datasheet for the CH569 (chapter 6, read as text on 2026-12-14); that DMA runs round a
+ring in slave mode without the byte counter, and what the FPGA does on the bus, were measured
+on a device with our own blink bitstream. No vendor bitstream was opened for it.
+
 ## Sources not used
 
 - WCH's example code and libraries, and the HydraUSB3 library.
