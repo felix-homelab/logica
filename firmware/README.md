@@ -48,6 +48,10 @@ by the firmware and the host driver alike.
   itself (measured 2026-12-13); see "What will be asked of it".
 - What a bootloader of ours could do, what the chip and the board allow and what has to be
   measured first is in [bootloader-research.md](bootloader-research.md) (2026-12-09).
+- What a USB 3 device stack of our own needs from the CH569 is in
+  [usb3-research.md](usb3-research.md) (2026-12-14): WCH does not document the block, so the
+  register facts come from Apache-2.0 and MIT example code, which the maintainer allowed as
+  a source of facts that day. No USB 3 code is written yet.
 - The MCU is a WCH CH569 (the vendor application is 32-bit RISC-V code; public reports name the
   part), and the vendor package, its bootloader boundary and the update risks are in
   [devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md). Through our
