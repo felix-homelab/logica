@@ -549,6 +549,7 @@ dependencies = [
  "logica-core",
  "logica-device",
  "logica-dla-bootloader",
+ "logica-dla-firmware",
  "logica-fnirsi-dla-protocol",
  "nusb",
 ]

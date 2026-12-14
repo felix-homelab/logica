@@ -17,6 +17,8 @@ logica-fnirsi-dla-protocol.workspace = true
 nusb = "0.2"
 # the host's update logic is tested against the bootloader's own command code on its simulated flash
 logica-dla-bootloader = { path = "../../../firmware/bootloader", features = ["sim"] }
+# and the host side of our firmware against the firmware's own command code
+logica-dla-firmware = { path = "../../../firmware/application" }
 
 [lints]
 workspace = true

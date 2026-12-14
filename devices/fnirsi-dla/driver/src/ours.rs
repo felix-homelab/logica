@@ -1,0 +1,331 @@
+//! The host side of our own MCU firmware (`firmware/application`). The firmware cannot capture;
+//! what it can do is here: say what it is, switch the FPGA's supply, read the MCU's ports, set
+//! single lines to the FPGA, and go back to the bootloader.
+//!
+//! The wire format is in [`crate::ours_wire`] (the protocol crate's `ours` module). This talks
+//! through the same [`Link`] as the bootloader's client, so the tests run it against the
+//! firmware's own command code. The bench tool `examples/dla_fw.rs` uses it directly, and the
+//! adapter uses it to list such an analyser. None of it is an engine command or reachable
+//! through MCP.
+//!
+//! **Nothing here has run against a device**: the firmware has not run on one yet.
+
+use std::fmt;
+use std::time::Duration;
+
+use logica_device::DeviceError;
+
+use crate::boot::Link;
+use crate::boot_wire;
+use crate::ours_wire::{self as wire, Description, Mode, Port, Ports, Refused, Supply};
+
+/// Why an operation stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FirmwareError {
+    /// The USB link failed.
+    Link(DeviceError),
+    /// The command got no reply in time.
+    NoReply { command: u8 },
+    /// The reply was not a reply to this command.
+    BadReply { command: u8 },
+    /// The device is not a firmware of ours that this code can talk to.
+    NotOurs(String),
+    /// The firmware refused the command.
+    Refused { command: u8, refused: Refused },
+}
+
+fn name(command: u8) -> &'static str {
+    match command {
+        boot_wire::VERSION => "the version request (0x81)",
+        wire::DESCRIBE => "the description request (0xD0)",
+        wire::ENTER_BOOTLOADER => "the restart into the bootloader (0xD1)",
+        wire::FPGA_SUPPLY => "the FPGA supply command (0xD2)",
+        wire::READ_PORTS => "the port readout (0xD3)",
+        wire::SET_LINE => "the line command (0xD4)",
+        _ => "a command",
+    }
+}
+
+impl fmt::Display for FirmwareError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Link(error) => write!(f, "{error}"),
+            Self::NoReply { command } => write!(
+                f,
+                "The analyser did not answer {} in time. It may have restarted, or it does not run Logica's firmware.",
+                name(*command)
+            ),
+            Self::BadReply { command } => {
+                write!(f, "The analyser answered {} with something that is not its reply.", name(*command))
+            }
+            Self::NotOurs(why) => write!(f, "{why}"),
+            Self::Refused { command, refused } => {
+                write!(f, "The firmware refused {}: {}.", name(*command), refused.reason())
+            }
+        }
+    }
+}
+
+impl std::error::Error for FirmwareError {}
+
+impl From<DeviceError> for FirmwareError {
+    fn from(error: DeviceError) -> Self {
+        Self::Link(error)
+    }
+}
+
+/// Switching the supply off and on again waits 200 ms in the firmware before it answers.
+const ANSWER_WITHIN: Duration = Duration::from_secs(3);
+
+/// A firmware of ours that has been identified.
+pub struct Firmware<L: Link> {
+    link: L,
+    description: Description,
+}
+
+impl<L: Link> Firmware<L> {
+    fn ask<T>(
+        link: &mut L,
+        command: &[u8],
+        parse: impl FnOnce(&[u8]) -> Result<T, wire::Error>,
+    ) -> Result<T, FirmwareError> {
+        let code = command[1];
+        link.send(command)?;
+        let raw = link.receive(ANSWER_WITHIN)?.ok_or(FirmwareError::NoReply { command: code })?;
+        parse(&raw).map_err(|error| match error {
+            wire::Error::Refused(refused) => FirmwareError::Refused { command: code, refused },
+            wire::Error::Reply(_) => FirmwareError::BadReply { command: code },
+        })
+    }
+
+    /// Finds out whether `link` leads to a firmware of ours: `0x81` must answer with byte 9
+    /// equal to 3, and `0xD0` with protocol version 1. Only then is a `Firmware` made.
+    pub fn identify(mut link: L) -> Result<Self, FirmwareError> {
+        link.send(boot_wire::version().as_bytes())?;
+        let raw =
+            link.receive(ANSWER_WITHIN)?.ok_or(FirmwareError::NoReply { command: boot_wire::VERSION })?;
+        if !wire::is_ours(&raw) {
+            return Err(FirmwareError::NotOurs(
+                "The analyser answered the version request, but not as Logica's firmware (byte 9 is not 3): it runs FNIRSI's firmware or waits in a bootloader.".to_string(),
+            ));
+        }
+        let description = Self::ask(&mut link, &wire::describe(), wire::parse_describe)?;
+        if description.protocol != wire::PROTOCOL_VERSION {
+            return Err(FirmwareError::NotOurs(format!(
+                "The firmware speaks protocol version {}; this program speaks {}.",
+                description.protocol,
+                wire::PROTOCOL_VERSION
+            )));
+        }
+        Ok(Self { link, description })
+    }
+
+    /// What the firmware said about itself when it was identified.
+    pub fn description(&self) -> &Description {
+        &self.description
+    }
+
+    /// `0xD0`: asks again, for what may have changed (the FPGA's supply).
+    pub fn describe(&mut self) -> Result<Description, FirmwareError> {
+        self.description = Self::ask(&mut self.link, &wire::describe(), wire::parse_describe)?;
+        Ok(self.description)
+    }
+
+    /// `0xD2`: switches the FPGA's supply; says whether it is on afterwards.
+    pub fn fpga_supply(&mut self, supply: Supply) -> Result<bool, FirmwareError> {
+        Self::ask(&mut self.link, &wire::fpga_supply(supply), wire::parse_fpga_supply)
+    }
+
+    /// `0xD3`: the levels at the MCU's pins and which of them it drives.
+    pub fn ports(&mut self) -> Result<Ports, FirmwareError> {
+        Self::ask(&mut self.link, &wire::read_ports(), wire::parse_ports)
+    }
+
+    /// `0xD4`: sets one line to the FPGA. The firmware decides whether it may.
+    pub fn set_line(&mut self, port: Port, pin: u8, mode: Mode) -> Result<(), FirmwareError> {
+        Self::ask(&mut self.link, &wire::set_line(port, pin, mode), wire::parse_set_line)
+    }
+
+    /// `0xD1`: restarts into the bootloader, which then waits. There is no reply.
+    pub fn enter_bootloader(mut self) -> Result<(), FirmwareError> {
+        Ok(self.link.send(&wire::enter_bootloader())?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Against the firmware's own command code (`Commands::handle`) on a chip that only notes
+    //! what was done to it, so that host and firmware are tested against each other.
+
+    use logica_dla_bootloader::boot::STAY_MARK;
+    use logica_dla_firmware::Hardware;
+    use logica_dla_firmware::commands::{Commands, LINK_USB2, REPLY_BYTES};
+    use logica_dla_firmware::identity::{MODEL_DLA16, MODEL_DLA32, VERSION};
+    use logica_dla_firmware::lines::Setting;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Chip {
+        reset_keep: u8,
+        resets: u32,
+        supply: Vec<bool>,
+        lines: Vec<Setting>,
+    }
+
+    impl Hardware for Chip {
+        fn set_reset_keep(&mut self, value: u8) {
+            self.reset_keep = value;
+        }
+        fn reset(&mut self) {
+            self.resets += 1;
+        }
+        fn set_fpga_supply(&mut self, on: bool) {
+            self.supply.push(on);
+        }
+        fn wait_ms(&mut self, _milliseconds: u32) {}
+        fn read_ports(&mut self) -> [u32; 4] {
+            [0x0004_0040, 0x00C0_0001, 0x0020_0E00, 0x01C0_0000]
+        }
+        fn set_line(&mut self, setting: Setting) {
+            self.lines.push(setting);
+        }
+    }
+
+    struct Fake {
+        chip: Chip,
+        commands: Commands,
+        reply: Option<Vec<u8>>,
+    }
+
+    impl Fake {
+        fn new(model: u8) -> Self {
+            let mut fake =
+                Self { chip: Chip::default(), commands: Commands::new(model, LINK_USB2), reply: None };
+            fake.commands.start(&mut fake.chip);
+            fake.chip.supply.clear();
+            fake
+        }
+    }
+
+    impl Link for &mut Fake {
+        fn send(&mut self, command: &[u8]) -> Result<(), DeviceError> {
+            let mut reply = [0; REPLY_BYTES];
+            let deliver = self.commands.handle(&mut self.chip, command, &mut reply);
+            self.reply = deliver.then(|| reply.to_vec());
+            Ok(())
+        }
+        fn receive(&mut self, _timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError> {
+            Ok(self.reply.take())
+        }
+    }
+
+    #[test]
+    fn our_firmware_is_identified_and_says_what_it_is() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        let firmware = Firmware::identify(&mut fake).unwrap();
+        let description = firmware.description();
+        assert_eq!(description.version, VERSION);
+        assert_eq!(description.model_name(), Some(("FNIRSI DLA-32 Plus", 32)));
+        assert_eq!(description.link, 2);
+        assert_eq!(description.capabilities, wire::CAN_SWITCH_FPGA_SUPPLY | wire::CAN_SET_LINES);
+        assert!(description.fpga_supply_on, "the firmware switches it on when it starts");
+
+        let mut fake = Fake::new(MODEL_DLA16);
+        assert_eq!(Firmware::identify(&mut fake).unwrap().description().model_name().unwrap().1, 16);
+    }
+
+    /// A link to something that answers `0x81` as given and nothing else.
+    struct Other(Option<Vec<u8>>, Vec<Vec<u8>>);
+
+    impl Link for &mut Other {
+        fn send(&mut self, command: &[u8]) -> Result<(), DeviceError> {
+            self.1.push(command.to_vec());
+            Ok(())
+        }
+        fn receive(&mut self, _timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError> {
+            Ok(self.0.take())
+        }
+    }
+
+    #[test]
+    fn what_is_not_our_firmware_is_asked_nothing_more() {
+        // our bootloader's answer: byte 9 is 2
+        let mut answer = vec![0; 64];
+        answer[..4].copy_from_slice(&[0x0A, 0x81, 1, 0x62]);
+        answer[9] = 2;
+        let mut other = Other(Some(answer), Vec::new());
+        assert!(matches!(Firmware::identify(&mut other), Err(FirmwareError::NotOurs(_))));
+        assert_eq!(other.1, [vec![0x0A, 0x81, 0, 0]], "only the version request was sent");
+
+        let mut silent = Other(None, Vec::new());
+        assert!(matches!(
+            Firmware::identify(&mut silent),
+            Err(FirmwareError::NoReply { command: boot_wire::VERSION })
+        ));
+    }
+
+    #[test]
+    fn the_supply_is_switched_and_described() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        assert_eq!(firmware.fpga_supply(Supply::Off), Ok(false));
+        assert!(!firmware.describe().unwrap().fpga_supply_on);
+        assert_eq!(firmware.fpga_supply(Supply::OffAndOn), Ok(true));
+        assert_eq!(firmware.fpga_supply(Supply::On), Ok(true));
+        assert_eq!(fake.chip.supply, [false, true]);
+    }
+
+    #[test]
+    fn the_ports_are_read() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        assert_eq!(
+            firmware.ports(),
+            Ok(Ports { levels: [0x0004_0040, 0x00C0_0001], driven: [0x0020_0E00, 0x01C0_0000] })
+        );
+    }
+
+    #[test]
+    fn a_line_is_set_and_the_firmware_s_refusals_come_through() {
+        use logica_dla_firmware::lines;
+
+        let mut fake = Fake::new(MODEL_DLA32);
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        assert_eq!(firmware.set_line(Port::B, 5, Mode::PullUp), Ok(()));
+        assert_eq!(firmware.set_line(Port::A, 9, Mode::DriveHigh), Ok(()));
+        let refused = |refused| Err(FirmwareError::Refused { command: wire::SET_LINE, refused });
+        assert_eq!(firmware.set_line(Port::A, 13, Mode::PullUp), refused(Refused::NotALine));
+        assert_eq!(firmware.set_line(Port::B, 0, Mode::DriveLow), refused(Refused::NotALine));
+        assert_eq!(firmware.set_line(Port::A, 40, Mode::Float), refused(Refused::Malformed));
+        firmware.fpga_supply(Supply::Off).unwrap();
+        assert_eq!(firmware.set_line(Port::A, 9, Mode::DriveHigh), refused(Refused::SupplyOff));
+        assert_eq!(
+            fake.chip.lines,
+            [
+                Setting { port: lines::Port::B, pin: 5, mode: lines::Mode::PullUp },
+                Setting { port: lines::Port::A, pin: 9, mode: lines::Mode::DriveHigh }
+            ]
+        );
+    }
+
+    #[test]
+    fn it_goes_back_to_the_bootloader() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        Firmware::identify(&mut fake).unwrap().enter_bootloader().unwrap();
+        assert_eq!((fake.chip.reset_keep, fake.chip.resets), (STAY_MARK, 1));
+    }
+
+    #[test]
+    fn every_refusal_and_failure_explains_itself() {
+        for error in [
+            FirmwareError::NoReply { command: wire::READ_PORTS },
+            FirmwareError::BadReply { command: wire::DESCRIBE },
+            FirmwareError::Refused { command: wire::SET_LINE, refused: Refused::SupplyOff },
+            FirmwareError::Refused { command: wire::FPGA_SUPPLY, refused: Refused::Other(0) },
+        ] {
+            let text = error.to_string();
+            assert!(text.ends_with('.') && text.contains("0x"), "{text}");
+        }
+    }
+}

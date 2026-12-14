@@ -16,8 +16,9 @@ written against a guess.
 2. This design is loaded over JTAG from the bench
    ([bench/nucleo.md](../../devices/fnirsi-dla/bench/nucleo.md#loading-a-design-over-jtag)).
    The flash keeps FNIRSI's image; off and on brings it back.
-3. For each MCU pin: pull it down, read the FPGA's pins over JTAG (`JTAG SAMPLE`), pull it up,
-   read again. The FPGA pin that followed is the other end of that line.
+3. For each MCU pin: pull it down (`dla_fw line PA18 down`), read the FPGA's pins over JTAG
+   (`JTAG SAMPLE`), pull it up, read again. The FPGA pin that followed is the other end of
+   that line. `dla_fw scan` first says which lines follow a pull at all.
 
 FNIRSI's design and [blink](../blink/README.md) drive four of these lines (E7, B10, A10, E8),
 and a pull cannot move a driven line. That is why this needs a design of its own.
