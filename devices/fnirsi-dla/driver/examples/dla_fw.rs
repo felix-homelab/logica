@@ -13,6 +13,9 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- listen
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- load <image.bin> [counter|keep|both]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 try [seconds]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 //! ```
 //!
@@ -29,7 +32,9 @@ use logica_fnirsi_dla::boot::{Link, UsbLink};
 use logica_fnirsi_dla::ours::{Firmware, FirmwareError};
 use logica_fnirsi_dla::ours_wire::{
     CAN_LOAD_FPGA, CAN_SET_LINES, CAN_SWITCH_FPGA_SUPPLY, Description, Flash, Heard, LOAD_KEEP_COUNTER,
-    LOAD_SET_COUNTER, Loaded, Mode, Port, Ports, Supply, TICKS_PER_MS,
+    LOAD_SET_COUNTER, Loaded, Mode, Port, Ports, Supply, TICKS_PER_MS, TRIAL_CONFIGURED, TRIAL_HOST_PRESENT,
+    TRIAL_LINK_DISABLED, TRIAL_LINK_READY, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT, Usb3Trial,
+    link_flag_name,
 };
 
 const USAGE: &str = "\
@@ -43,6 +48,9 @@ usage: dla_fw <subcommand>
   listen                                switch the FPGA's supply off and on and say what crosses the flash's bus while the FPGA starts
   load <image.bin> [counter|keep|both]  load an FPGA image over USB without writing the flash: the flash is sent to sleep and the MCU answers the FPGA in its place. The flash's own image loads again after supply reload or unplugging. The last word tries the SPI block with its byte counter written once, kept written, or both
   usb3                                  registers of the MCU's USB 3 block as they read; nothing is changed
+  usb3 try [seconds]                    leave USB 2, try the USB 3 link for that long (2 s unless given, at most 5), come back on USB 2 and say what the link reported. No endpoint answers on USB 3, so the computer may say that a device did not work
+  usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
+  usb3 last                             what the last such try reported
   bootloader                            restart into the bootloader and stay there";
 
 fn main() -> ExitCode {
@@ -193,6 +201,51 @@ fn show_loaded(loaded: &Loaded, image: usize) {
     }
 }
 
+fn show_trial(trial: &Usb3Trial) {
+    println!(
+        "{}",
+        match trial.came_back {
+            1 => "The firmware came back by starting USB 2 again.",
+            2 =>
+                "After USB 2 was started again the computer did not speak to the analyser for 3 s, so the firmware reset the chip.",
+            3 => "The firmware came back by a reset of the chip, as asked.",
+            _ => "How the firmware came back was not noted.",
+        }
+    );
+    if trial.ended == 0 {
+        println!("The USB 3 block was not touched.");
+        return;
+    }
+    let has = |bit: u8| trial.ended & bit != 0;
+    println!(
+        "{}",
+        if has(TRIAL_LINK_READY) {
+            "The USB 3 link came up: the block reported it ready."
+        } else if has(TRIAL_LINK_DISABLED) {
+            "The USB 3 link did not come up: training ended in SS.Disabled."
+        } else if has(TRIAL_HOST_PRESENT) {
+            "A USB 3 partner was found, but the link did not report ready in the time."
+        } else {
+            "No USB 3 partner was found: this port or cable may be USB 2 only."
+        }
+    );
+    if has(TRIAL_CONFIGURED) {
+        println!("The host's port configuration arrived and was answered.");
+    }
+    if has(TRIAL_STAYED_BUSY) {
+        println!("The block stayed busy at a change of its power state.");
+    }
+    println!("At the end: LINK_STATUS {:#010x}, LINK_CFG {:#010x}.", trial.link_status, trial.link_cfg);
+    println!("{} events, the first {}:", trial.count, trial.events.len());
+    for &(kind, ms) in &trial.events {
+        if kind >= TRIAL_USB_STATUS_EVENT {
+            println!("  {ms:>5} ms  USB status bit {}", kind - TRIAL_USB_STATUS_EVENT);
+        } else {
+            println!("  {ms:>5} ms  link flag {kind:>2}: {}", link_flag_name(kind));
+        }
+    }
+}
+
 /// What a line did when it was pulled down and then up.
 fn verdict(low: bool, high: bool) -> &'static str {
     match (low, high) {
@@ -242,6 +295,8 @@ fn run() -> Result<(), String> {
         Listen,
         Load(Vec<u8>, u8),
         Usb3,
+        Usb3Try(u8, u8),
+        Usb3Last,
         Bootloader,
     }
     let plan = match words.as_slice() {
@@ -271,6 +326,15 @@ fn run() -> Result<(), String> {
             Plan::Load(image, flags)
         }
         ["usb3"] => Plan::Usb3,
+        ["usb3", "try"] => Plan::Usb3Try(20, 0),
+        ["usb3", "away"] => Plan::Usb3Try(10, 1),
+        ["usb3", "away", "engine"] => Plan::Usb3Try(10, 2),
+        ["usb3", "away", "chip"] => Plan::Usb3Try(10, 3),
+        ["usb3", "try", seconds] => match seconds.parse::<u8>() {
+            Ok(seconds) if (1..=5).contains(&seconds) => Plan::Usb3Try(seconds * 10, 0),
+            _ => return Err("A try lasts 1 to 5 whole seconds.".into()),
+        },
+        ["usb3", "last"] => Plan::Usb3Last,
         ["bootloader"] => Plan::Bootloader,
         _ => return Err(USAGE.into()),
     };
@@ -329,6 +393,30 @@ fn run() -> Result<(), String> {
             ] {
                 println!("  {name:<14} {value:#010x}");
             }
+        }
+        Plan::Usb3Last => show_trial(&firmware.usb3_trial().map_err(failed)?),
+        Plan::Usb3Try(tenths, mode) => {
+            let away_only = mode != 0;
+            firmware.try_usb3(tenths, mode).map_err(failed)?;
+            println!(
+                "The analyser leaves USB 2 for {} s{}.",
+                f32::from(tenths) / 10.0,
+                if away_only { " and does nothing else" } else { " and tries the USB 3 link" }
+            );
+            std::thread::sleep(std::time::Duration::from_millis(u64::from(tenths) * 100 + 500));
+            // it comes back as a new device: wait for it, then ask
+            let mut found = None;
+            for _ in 0..80 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                if let Ok(Some(transport)) = NusbTransport::open(0x1a86, 0x5537)
+                    && let Ok(firmware) = Firmware::identify(UsbLink::new(transport))
+                {
+                    found = Some(firmware);
+                    break;
+                }
+            }
+            let mut firmware = found.ok_or("The analyser did not come back on USB 2 within 20 s. Unplug it and plug it in again; usb3 last then says nothing, the try is forgotten.")?;
+            show_trial(&firmware.usb3_trial().map_err(failed)?);
         }
         Plan::Bootloader => {
             firmware.enter_bootloader().map_err(failed)?;

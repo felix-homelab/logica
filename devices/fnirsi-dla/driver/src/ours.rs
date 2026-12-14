@@ -21,6 +21,7 @@ use crate::boot::Link;
 use crate::boot_wire;
 use crate::ours_wire::{
     self as wire, Description, Flash, Heard, Loaded, Mode, Port, Ports, Refused, Supply, Usb3Registers,
+    Usb3Trial,
 };
 
 /// Why an operation stopped.
@@ -50,6 +51,8 @@ fn name(command: u8) -> &'static str {
         wire::LISTEN => "the listening command (0xD6)",
         wire::LOAD => "the FPGA load (0xD7)",
         wire::READ_USB3 => "the USB 3 register readout (0xD8)",
+        wire::TRY_USB3 => "the USB 3 link trial (0xD9)",
+        wire::READ_USB3_TRIAL => "the request for what the USB 3 link trial saw (0xDA)",
         _ => "a command",
     }
 }
@@ -160,6 +163,20 @@ impl<L: Link> Firmware<L> {
     /// `0xD8`: registers of the MCU's USB 3 block as they read.
     pub fn usb3_registers(&mut self) -> Result<Usb3Registers, FirmwareError> {
         Self::ask(&mut self.link, &wire::read_usb3(), wire::parse_usb3)
+    }
+
+    /// `0xD9`: the firmware leaves USB 2, tries the USB 3 link for `tenths` tenths of a
+    /// second and comes back on USB 2. This link is gone after the reply: the analyser has to
+    /// be opened anew, and [`Firmware::usb3_trial`] then says what the link reported.
+    /// `mode` is the wire's: 0 tries the link, 1 to 3 only take the device off USB 2.
+    pub fn try_usb3(mut self, tenths: u8, mode: u8) -> Result<(), FirmwareError> {
+        Self::ask(&mut self.link, &wire::try_usb3(tenths, mode), wire::parse_try_usb3)
+    }
+
+    /// `0xDA`: what the last try of the USB 3 link saw. Refused while none was made since
+    /// the firmware started.
+    pub fn usb3_trial(&mut self) -> Result<Usb3Trial, FirmwareError> {
+        Self::ask(&mut self.link, &wire::read_usb3_trial(), wire::parse_usb3_trial)
     }
 
     /// `0xD4`: sets one line to the FPGA. The firmware decides whether it may.
@@ -326,6 +343,14 @@ mod tests {
             }
             let deliver = self.commands.handle(&mut self.chip, command, &mut reply);
             self.reply = deliver.then(|| reply.to_vec());
+            // the chip's part of a USB 3 trial: here a link that came up after 30 ms
+            if self.commands.take_usb3_trial().is_some() {
+                let mut trial = logica_dla_firmware::usb3::Trial::new();
+                trial.ended = logica_dla_firmware::usb3::TRIED | logica_dla_firmware::usb3::LINK_READY;
+                trial.note(20, 0);
+                trial.note(0, 30);
+                self.commands.usb3_tried(trial);
+            }
             if let Some(request) = self.commands.take_load() {
                 self.loading = Some((request.bytes, Vec::new()));
             }
@@ -351,6 +376,7 @@ mod tests {
                 | wire::CAN_TRY_FLASH_BUS
                 | wire::CAN_LOAD_FPGA
                 | wire::CAN_READ_USB3
+                | wire::CAN_TRY_USB3
         );
         assert!(description.fpga_supply_on, "the firmware switches it on when it starts");
 
@@ -415,6 +441,25 @@ mod tests {
         let mut firmware = Firmware::identify(&mut fake).unwrap();
         let registers = firmware.usb3_registers().unwrap();
         assert_eq!((registers.link_cfg, registers.link_status, registers.uep_cfg), (0x1000, 0x1004, 0x1007));
+    }
+
+    #[test]
+    fn the_usb_3_link_is_tried_and_what_it_saw_is_read_afterwards() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        assert_eq!(
+            firmware.usb3_trial(),
+            Err(FirmwareError::Refused { command: wire::READ_USB3_TRIAL, refused: Refused::Other(5) })
+        );
+        firmware.try_usb3(20, 0).unwrap();
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        let trial = firmware.usb3_trial().unwrap();
+        assert_ne!(trial.ended & wire::TRIAL_LINK_READY, 0);
+        assert_eq!(trial.events, [(20, 0), (0, 30)]);
+        assert_eq!(
+            Firmware::identify(&mut fake).unwrap().try_usb3(0, 0),
+            Err(FirmwareError::Refused { command: wire::TRY_USB3, refused: Refused::Malformed })
+        );
     }
 
     #[test]

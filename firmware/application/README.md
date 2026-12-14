@@ -63,6 +63,13 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
 - **Reads out the USB 3 block** (`0xD8`): eight of its registers as they read, changing
   nothing. The firmware does not use the block yet; this is the first tool for writing a USB 3
   device of our own ([usb3-research.md](../usb3-research.md#read-on-a-device)).
+- **Tries the USB 3 link** (`0xD9`, and `0xDA` for what it saw). A device is never on USB 2
+  and USB 3 at once, so for a try the firmware answers, leaves USB 2, switches the USB 3
+  block on, does what the link asks of firmware for up to 5 s, switches the block off and
+  comes back on USB 2. No endpoint answers on USB 3: this is the link only, written new and
+  polled, without interrupts ([below](#the-usb-3-link-2026-12-14)). If the computer does not
+  speak to the analyser within 3 s of USB 2 being on again, the firmware resets the chip;
+  what the try saw is kept through that.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
   record asks for it. A firmware that hangs then ends in the bootloader.
 - **Does not answer what it cannot do.** FNIRSI's request for the model name (`0x10`) gets no
@@ -161,6 +168,9 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- flash id|sleep|wake
 cargo run -p logica-fnirsi-dla --example dla_fw -- listen
 cargo run -p logica-fnirsi-dla --example dla_fw -- load <image.bin>
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 try [seconds]
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away [engine|chip]
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
 cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 ```
 
@@ -268,6 +278,27 @@ built on the maintainer's computer), sent with `dla_fw load`:
 - **The design runs, and unplugging brings FNIRSI's design back.** The firmware cannot see
   either; the maintainer saw both on the analyser the same day: the blink design's light
   after the load, and FNIRSI's design after the analyser was unplugged and plugged in.
+
+### The USB 3 link (2026-12-14)
+
+On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
+
+- **Leaving USB 2 and coming back needs the USB 2 block's engine reset.** Switched off by
+  clearing its control register alone, as the firmware first did it, the device did not come
+  back when it was switched on again: three times, the analyser had to be unplugged. With
+  "clear all" and "reset the engine" written while it is off, it comes back (`usb3 away
+  engine`), and so it does by a reset of the chip (`usb3 away chip`). The firmware now always
+  resets the engine. The first attempt's self-recovery did not work either, because the block
+  reported a bus reset with no host there; only a request counts now.
+- **The link comes up.** The block reports Rx.Detect and the host's termination at once, the
+  end of the Polling handshake after 7 ms and the link ready (U0) after 12 ms. The host's
+  port configuration packet arrives in the same millisecond and is answered; timestamp
+  packets arrive. All of it polled from the main loop, with the block's interrupts off.
+- **Then the host gives up on a device that says nothing:** after 624 ms the link goes to
+  Recovery, SS.Inactive and a warm reset, and trains again. That is what a host does when
+  its first request gets no answer, and no endpoint answers yet.
+- At the end the link status read `0x00000109` and the link configuration `0x00000142`.
+- One try, one computer, one cable.
 
 ## What is not verified
 

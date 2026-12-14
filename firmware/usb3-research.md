@@ -814,6 +814,28 @@ never touched by it or by our bootloader, they read **[O]**:
 | `USB_STATUS` | `0` | |
 | `UEP_CFG` | `0` | No endpoint enabled |
 
+The same day the firmware tried the link (`0xD9`, `dla_fw usb3 try`; `src/usb3_block.rs`),
+polled, with both interrupts off in the interrupt controller and the enables written as the
+examples have them **[O]**:
+
+- The start sequence of section 3.1 and the per-flag actions of section 3.2 bring the link to
+  U0 in 12 ms against a Windows host: flags 20 and 10 at once, 11 after 7 ms, 0 after 12 ms.
+  **So the flags are set with the interrupts off in the controller, and a polled link works**
+  (points 3 and 11 of the list above, for this host).
+- The Port Configuration packet arrives in the same millisecond as "ready" (`USB_STATUS` bit
+  1) and is answered as section 3.2 says; `USB_STATUS` bit 3 (timestamp) follows.
+- Flags the examples do not enable are set all the same: 7 (entered U0), 1 (Recovery), and
+  bit 16, which no source names, together with "ready".
+- With the link in U0, `LINK_STATUS` read `0x109`: bit 0 (partner present), bit 3 (U0 and
+  initialised, as on the CH32H417), and bit 8. Bits 11:8 would be "U1" by the analogy, read
+  two seconds in and after the host had reset the link several times; what they hold on the
+  CH569 is still not settled.
+- With no endpoint answering, the host goes to Recovery after 624 ms, then SS.Inactive and a
+  warm reset, and trains again (flags 1, 2, 13, 20, 10).
+- Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
+  enough on this board: the device did not come back when USB 2 was started again. With
+  `0x06` written while it is off, it does.
+
 So after reset the block is in the state the examples call switched off, and the register
 places and the "off" values agree with what was collected. Whether `LINK_STATUS` bits 11:8
 follow the link once the block runs is still open (point 4 of the list above); this read-out

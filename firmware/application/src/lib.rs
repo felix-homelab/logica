@@ -17,6 +17,7 @@ pub mod fpga;
 pub mod identity;
 pub mod lines;
 pub mod load;
+pub mod usb3;
 
 /// What the commands need from the chip.
 pub trait Hardware {
