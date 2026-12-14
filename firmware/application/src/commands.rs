@@ -41,7 +41,7 @@ use crate::fpga::Fpga;
 use crate::identity::VERSION as FIRMWARE_VERSION;
 use crate::lines::{Refusal, Setting};
 use crate::load::{self, Outcome, Request};
-use crate::usb3::{MODE_LEAVE, Trial};
+use crate::usb3::{MODE_LEAVE, MODE_SURVEY, Survey, Trial};
 
 /// Every reply is this long.
 pub const REPLY_BYTES: usize = 64;
@@ -118,12 +118,23 @@ pub struct Commands {
     /// A try of the USB 3 link that was asked for, in milliseconds, and the last one done.
     usb3_trial: Option<(u32, u8)>,
     usb3_tried: Option<Trial>,
+    /// What the last survey command asked for.
+    usb3_survey: Survey,
 }
 
 impl Commands {
     /// `model` is the model byte from the factory block and `link` the USB link the host is on.
     pub const fn new(model: u8, link: u8) -> Self {
-        Self { model, link, stay: false, fpga: Fpga::new(), load: None, usb3_trial: None, usb3_tried: None }
+        Self {
+            model,
+            link,
+            stay: false,
+            fpga: Fpga::new(),
+            load: None,
+            usb3_trial: None,
+            usb3_tried: None,
+            usb3_survey: Survey { starts: 0, on_ms: 0, off_ms: 0, link_cfg: 0 },
+        }
     }
 
     /// Notes the USB link the host is on now, [`LINK_USB2`] or [`LINK_USB3`].
@@ -137,6 +148,11 @@ impl Commands {
     /// The second value is what to do, [`crate::usb3::MODE_LINK`] and the others.
     pub fn take_usb3_trial(&mut self) -> Option<(u32, u8)> {
         self.usb3_trial.take()
+    }
+
+    /// What the survey that was asked for is to do.
+    pub fn usb3_survey(&self) -> Survey {
+        self.usb3_survey
     }
 
     pub fn usb3_tried(&mut self, trial: Trial) {
@@ -229,11 +245,19 @@ impl Commands {
             TRY_USB3 => match command.get(2) {
                 Some(&tenths)
                     if (1..=USB3_TRIAL_MOST).contains(&tenths)
-                        && command.get(3).is_none_or(|&mode| mode <= MODE_LEAVE) =>
+                        && command.get(3).is_none_or(|&mode| mode <= MODE_SURVEY) =>
                 {
                     let mode = command.get(3).copied().unwrap_or(crate::usb3::MODE_LINK);
                     if (mode == MODE_LEAVE) == (self.link == LINK_USB3) {
                         self.usb3_trial = Some((u32::from(tenths) * 100, mode));
+                        if let Some(&[starts, off, low, high]) = command.get(4..8) {
+                            self.usb3_survey = Survey {
+                                starts,
+                                on_ms: u32::from(tenths) * 100,
+                                off_ms: u32::from(off) * 100,
+                                link_cfg: u16::from_le_bytes([low, high]),
+                            };
+                        }
                     } else {
                         done = false;
                         result[3] = REFUSED_WRONG_LINK;
@@ -675,7 +699,7 @@ mod tests {
         send(&mut commands, &mut chip, &[MARK, TRY_USB3, 5, 3]).unwrap();
         assert_eq!(commands.take_usb3_trial(), Some((500, 3)), "away from USB 2 only");
         assert_eq!(
-            send(&mut commands, &mut chip, &[MARK, TRY_USB3, 5, 7]).unwrap()[..4],
+            send(&mut commands, &mut chip, &[MARK, TRY_USB3, 5, 8]).unwrap()[..4],
             [MARK, TRY_USB3, 0, 1]
         );
         assert_eq!(commands.take_usb3_trial(), None, "once");
@@ -687,6 +711,16 @@ mod tests {
         let reply = send(&mut commands, &mut chip, &[MARK, READ_USB3_TRIAL]).unwrap();
         assert_eq!(reply[..6], [MARK, READ_USB3_TRIAL, 1, 0, TRIED | LINK_READY, 1]);
         assert_eq!(reply[16..19], [20, 3, 0]);
+    }
+
+    #[test]
+    fn a_survey_is_asked_for_with_its_numbers() {
+        let (mut commands, mut chip) = firmware();
+        let reply =
+            send(&mut commands, &mut chip, &[MARK, TRY_USB3, 4, MODE_SURVEY, 12, 3, 0x40, 0x02]).unwrap();
+        assert_eq!(reply[..4], [MARK, TRY_USB3, 1, 0]);
+        assert_eq!(commands.take_usb3_trial(), Some((400, MODE_SURVEY)));
+        assert_eq!(commands.usb3_survey(), Survey { starts: 12, on_ms: 400, off_ms: 300, link_cfg: 0x0240 });
     }
 
     #[test]

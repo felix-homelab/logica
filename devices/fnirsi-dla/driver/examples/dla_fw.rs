@@ -54,6 +54,7 @@ usage: dla_fw <subcommand>
   usb3 try [seconds]                    leave USB 2, try the USB 3 link for that long (2 s unless given, at most 5), come back on USB 2 and say what the link reported. No endpoint answers on USB 3, so the computer may say that a device did not work
   usb3 enumerate                        the same for 3 s, and the control endpoint answers: says whether the computer enumerated the analyser on USB 3 and which requests it sent
   usb3 stay                             go to USB 3 and take the commands there: every subcommand then works over USB 3. The analyser goes back to USB 2 after usb3 leave, when the link is lost, or when no command came for 10 s
+  usb3 survey [cfg] [starts] [on] [off]  bring the USB 3 link up again and again and say how each start went. cfg is the link configuration register's start value in hexadecimal (0 for the usual 0x140), then the number of starts (16 are kept) and the tenths of a second on and off (16, 5 and 3)
   usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
   usb3 last                             what the last such try reported
@@ -248,9 +249,45 @@ fn show_trial(trial: &Usb3Trial) {
         println!("The block stayed busy at a change of its power state.");
     }
     println!("At the end: LINK_STATUS {:#010x}, LINK_CFG {:#010x}.", trial.link_status, trial.link_cfg);
-    println!("{} events, the first {}:", trial.count, trial.events.len());
+    if trial.survey {
+        let mut clean = 0;
+        for &(kind, ms) in &trial.events {
+            let ready = (ms >> 12) * 4;
+            let recovery = match ms & 0xFFF {
+                0xFFF => "no Recovery".to_string(),
+                units => format!("Recovery at about {} ms", units * 4),
+            };
+            let went = if kind & 0x1B == 0x09 {
+                clean += 1;
+                "clean: ready and enumerated"
+            } else if kind & 0x01 == 0 {
+                "the link was never ready"
+            } else if kind & 0x08 != 0 {
+                "enumerated, after the link fell back first"
+            } else {
+                "not enumerated: the link fell back"
+            };
+            println!("  ready at about {ready:>2} ms, {recovery}, flags {kind:#04x}: {went}");
+        }
+        println!("{clean} of {} starts were clean.", trial.events.len());
+        return;
+    }
+    println!(
+        "{} events, the {} {}:",
+        trial.count,
+        if trial.last { "last" } else { "first" },
+        trial.events.len()
+    );
     for &(kind, ms) in &trial.events {
-        if kind >= TRIAL_REQUEST_EVENT | TRIAL_DESCRIPTOR_EVENT {
+        if let 0x70..=0x73 = kind {
+            let what = [
+                "the host took the data",
+                "the host ended the request",
+                "the host's data arrived",
+                "an event nothing was waiting for",
+            ];
+            println!("  {ms:>5} ms    {}", what[usize::from(kind - 0x70)]);
+        } else if kind >= TRIAL_REQUEST_EVENT | TRIAL_DESCRIPTOR_EVENT {
             println!("  {ms:>5} ms  request for descriptor type {:#04x}", kind & 0x3F);
         } else if kind >= TRIAL_REQUEST_EVENT {
             println!("  {ms:>5} ms  request {:#04x}", kind & 0x3F);
@@ -311,7 +348,9 @@ fn run() -> Result<(), String> {
         Listen,
         Load(Vec<u8>, u8),
         Usb3,
-        Usb3Try(u8, u8),
+        /// Tenths of a second, the mode, and for a survey the starts, the tenths off and the link
+        /// configuration.
+        Usb3Try(u8, u8, Option<(u8, u8, u16)>),
         Usb3Last,
         Bootloader,
     }
@@ -342,15 +381,30 @@ fn run() -> Result<(), String> {
             Plan::Load(image, flags)
         }
         ["usb3"] => Plan::Usb3,
-        ["usb3", "try"] => Plan::Usb3Try(20, 0),
-        ["usb3", "enumerate"] => Plan::Usb3Try(30, 4),
-        ["usb3", "stay"] => Plan::Usb3Try(1, 5),
-        ["usb3", "leave"] => Plan::Usb3Try(1, 6),
-        ["usb3", "away"] => Plan::Usb3Try(10, 1),
-        ["usb3", "away", "engine"] => Plan::Usb3Try(10, 2),
-        ["usb3", "away", "chip"] => Plan::Usb3Try(10, 3),
+        ["usb3", "try"] => Plan::Usb3Try(20, 0, None),
+        ["usb3", "enumerate"] => Plan::Usb3Try(30, 4, None),
+        ["usb3", "stay"] => Plan::Usb3Try(1, 5, None),
+        ["usb3", "survey", numbers @ ..] if numbers.len() <= 4 => {
+            // the link configuration in hexadecimal, then starts, tenths on and tenths off
+            let mut values = [0u16, 16, 5, 3];
+            for (index, (value, text)) in values.iter_mut().zip(numbers).enumerate() {
+                let parsed = if index == 0 {
+                    u16::from_str_radix(text.trim_start_matches("0x"), 16).ok()
+                } else {
+                    text.parse().ok().filter(|count| (1..=50).contains(count))
+                };
+                *value = parsed.ok_or("usb3 survey takes the link configuration in hexadecimal (0 for the usual one), then the starts, the tenths of a second on and off, each 1 to 50.")?;
+            }
+            let [link_cfg, starts, on, off] = values;
+            let byte = |value: u16| u8::try_from(value).unwrap_or(u8::MAX);
+            Plan::Usb3Try(byte(on), 7, Some((byte(starts), byte(off), link_cfg)))
+        }
+        ["usb3", "leave"] => Plan::Usb3Try(1, 6, None),
+        ["usb3", "away"] => Plan::Usb3Try(10, 1, None),
+        ["usb3", "away", "engine"] => Plan::Usb3Try(10, 2, None),
+        ["usb3", "away", "chip"] => Plan::Usb3Try(10, 3, None),
         ["usb3", "try", seconds] => match seconds.parse::<u8>() {
-            Ok(seconds) if (1..=5).contains(&seconds) => Plan::Usb3Try(seconds * 10, 0),
+            Ok(seconds) if (1..=5).contains(&seconds) => Plan::Usb3Try(seconds * 10, 0, None),
             _ => return Err("A try lasts 1 to 5 whole seconds.".into()),
         },
         ["usb3", "last"] => Plan::Usb3Last,
@@ -414,19 +468,29 @@ fn run() -> Result<(), String> {
             }
         }
         Plan::Usb3Last => show_trial(&firmware.usb3_trial().map_err(failed)?),
-        Plan::Usb3Try(tenths, mode) => {
+        Plan::Usb3Try(tenths, mode, survey) => {
             let away_only = mode != 0 && mode != 4;
-            firmware.try_usb3(tenths, mode).map_err(failed)?;
+            let mut away = u64::from(tenths) * 100;
+            if let Some((starts, off, link_cfg)) = survey {
+                firmware.survey_usb3(starts, tenths, off, link_cfg).map_err(failed)?;
+                away = u64::from(starts) * (away + u64::from(off) * 100 + 50);
+            } else {
+                firmware.try_usb3(tenths, mode).map_err(failed)?;
+            }
             match mode {
                 5 => println!("The analyser leaves USB 2 and comes up on USB 3."),
                 6 => println!("The analyser leaves USB 3 and comes back on USB 2."),
+                7 => println!(
+                    "The analyser leaves USB 2 and brings the USB 3 link up again and again, for {} s.",
+                    away / 1000
+                ),
                 _ => println!(
                     "The analyser leaves USB 2 for {} s{}.",
                     f32::from(tenths) / 10.0,
                     if away_only { " and does nothing else" } else { " and tries the USB 3 link" }
                 ),
             }
-            std::thread::sleep(std::time::Duration::from_millis(u64::from(tenths) * 100 + 500));
+            std::thread::sleep(std::time::Duration::from_millis(away + 500));
             // it comes back as a new device: wait for it, then ask
             let mut found = None;
             for _ in 0..80 {

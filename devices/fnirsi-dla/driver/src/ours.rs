@@ -173,6 +173,12 @@ impl<L: Link> Firmware<L> {
         Self::ask(&mut self.link, &wire::try_usb3(tenths, mode), wire::parse_try_usb3)
     }
 
+    /// `0xD9`, mode 7: a survey of the USB 3 link's starts (the wire's `survey_usb3`). As
+    /// with a try, this link is gone after the reply.
+    pub fn survey_usb3(mut self, starts: u8, on: u8, off: u8, link_cfg: u16) -> Result<(), FirmwareError> {
+        Self::ask(&mut self.link, &wire::survey_usb3(starts, on, off, link_cfg), wire::parse_try_usb3)
+    }
+
     /// `0xDA`: what the last try of the USB 3 link saw. Refused while none was made since
     /// the firmware started.
     pub fn usb3_trial(&mut self) -> Result<Usb3Trial, FirmwareError> {
