@@ -14,8 +14,9 @@ use logica_dla_firmware::commands::REPLY_BYTES;
 use logica_dla_firmware::usb3::{
     ADDRESSED, CONFIGURED, DESCRIPTOR_EVENT, HOST_PRESENT, LINK_DISABLED, LINK_READY, RECORD_LAST,
     RECORD_SURVEY, REQUEST_EVENT, SET_UP, STAGE_DATA_OUT, STAGE_IN_TAKEN, STAGE_STATUS, STAGE_UNEXPECTED,
-    START_ADDRESSED, START_READY, START_RECOVERY, START_RESET, START_SET_UP, STAYED_BUSY, STREAM_ENDED,
-    STREAM_MISCOUNTED, STREAM_NUDGED, StreamTest, Survey, TRIED, Trial, USB_STATUS_EVENT,
+    START_ADDRESSED, START_READY, START_RECOVERY, START_RESET, START_SET_UP, STAYED_BUSY, STREAM_AWAY_TICKS,
+    STREAM_BUSY_TICKS, STREAM_ENDED, STREAM_MISCOUNTED, STREAM_NUDGED, StreamTest, Survey, TRIED, Trial,
+    USB_STATUS_EVENT,
 };
 use logica_dla_firmware::usb3_control::{BULK_BYTES, Control, EP0_BYTES, STREAM_ENDPOINT, control};
 
@@ -392,6 +393,11 @@ struct Stream {
     stops: u32,
     /// The burst the host was last told of again.
     nudged: u32,
+    /// Timer ticks from an arming to the event that followed, and from an event to the
+    /// arming that answered it, summed; and the number of events.
+    away: u32,
+    busy: u32,
+    events: u32,
 }
 
 /// How often the stream's endpoint is looked at before the loop looks at the rest: some tens
@@ -466,6 +472,9 @@ impl Port {
             sequence: 0,
             stops: 0,
             nudged: u32::MAX,
+            away: 0,
+            busy: 0,
+            events: 0,
         });
         self.send_burst();
     }
@@ -522,10 +531,13 @@ impl Port {
     fn stream_event(&mut self) {
         // What the block says of the burst, then the endpoint is made quiet and the event
         // acknowledged, and only then is anything armed again.
+        let noticed = now();
         let event = UEP1_TX_CTRL.read();
         UEP1_TX_CTRL.write(event & SEQUENCE);
         acknowledge();
         let Some(stream) = &mut self.stream else { return };
+        stream.away = stream.away.wrapping_add(ticks_since(stream.armed));
+        stream.events = stream.events.wrapping_add(1);
         // How many packets went is taken from the sequence number, which the host has
         // followed. The block's own count of unsent packets is at times one too high after
         // the host stopped a burst: resuming by it sent one packet twice.
@@ -547,16 +559,23 @@ impl Port {
             UEP1_TX_DMA.write(STREAM_BUFFER + done * BULK_BYTES as u32);
             arm_stream(stream.waiting);
             stream.armed = now();
+            stream.busy = stream.busy.wrapping_add(ticks_since(noticed));
             return;
         }
         stream.left -= 1;
         stream.number = stream.number.wrapping_add(1);
         if stream.left == 0 {
-            let stops = stream.stops;
+            let (stops, events) = (stream.stops, stream.events.max(1));
+            let (away, busy) = (stream.away / events, stream.busy / events);
             self.stream = None;
             self.trial.note_last(STREAM_ENDED, stops);
+            self.trial.note_last(STREAM_AWAY_TICKS, away);
+            self.trial.note_last(STREAM_BUSY_TICKS, busy);
         } else {
             self.send_burst();
+            if let Some(stream) = &mut self.stream {
+                stream.busy = stream.busy.wrapping_add(ticks_since(noticed));
+            }
         }
     }
 

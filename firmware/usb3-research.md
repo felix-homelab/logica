@@ -883,10 +883,20 @@ examples have them **[O]**:
     the firmware had armed normally; not explained.
   - An ERDY sent again after 5 ms without progress does no harm while the host is away.
   - Polling `USB_STATUS` for the stream's endpoint up to 64 times before anything else is
-    looked at: 202 MB/s with four packets (138 with two, 105 with one). A burst of four
-    then takes 20 µs, of which the packets are about 8 µs; the rest is the way from the
-    event over the arming and the ERDY to the host's next request, and most of that is
-    not firmware's time.
+    looked at: 202 MB/s with four packets (138 with two, 105 with one).
+  - Where the time goes, measured by the firmware with its timer: from an event to the
+    next arming 1.1 µs; from an arming to its event 8.3 µs with one packet, 12.7 µs with
+    two, 18.6 µs with four. That is about 5 µs for the ERDY and the host's answer to it and
+    3.4 µs for each packet. Sixteen packets in one burst would then leave at about
+    270 MB/s, twelve at about 260; with the bursts cut into fours the limit is about
+    210 MB/s, whatever firmware does.
+  - With the ERDY left out when a stopped burst is continued, the host does not come back
+    by itself (only the ERDY repeated after 5 ms moves it): after a stop the endpoint is
+    in flow control. Whether the stop after four packets is the host's or the block's is
+    not found.
+  - Armed without bit 28 of `UEP1_TX_CTRL`, the first read fails at once at the host
+    ("endpoint stalled" from WinUSB), with 1, 4 or 16 packets: the bit is needed, and it is
+    not what cuts a burst.
 - Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
   enough on this board: the device did not come back when USB 2 was started again. With
   `0x06` written while it is off, it does.
