@@ -1,7 +1,9 @@
 # Facts for the HSPI link between the FPGA and the CH569
 
-**A research note, not a design. Nothing in it was tried on a device.** The FPGA transmitter and
-the firmware's receiver it prepares are not written yet ([the firmware note](README.md)).
+**A research note, not a design.** It was written before either end of the link existed. Since
+then a design of ours sends frames ([gateware/send](../gateware/send/README.md)) and the
+firmware receives them on a DLA-32 Plus; what that showed is in section 9 and carries the mark
+**[M]**. Everything else is still untried.
 
 Written on 2026-12-15 by an AI agent (Claude) as a research task at the maintainer's request. No
 vendor binary was opened and nothing was disassembled. This is a facts document, not a design: it
@@ -20,6 +22,7 @@ Every statement carries one of these marks.
 | **[E-fw]** | Seen in example code: `hydrausb3/hydrausb3_fw` (Apache-2.0), the example `HydraUSB3_DualBoard_HSPI` (two CH569 boards, one sends, one receives). |
 | **[E-mit]** | Seen in example code: the local clone of `megabyte1024/fnirsi-dla-firmware` (MIT), which runs on the DLA-16 Plus. It is the only source with an FPGA on the other end of the link. |
 | **[O]** | Our own repository: a measurement or a fact the maintainer wrote down. |
+| **[M]** | Measured on a DLA-32 Plus with our own firmware and our own FPGA design on 2026-12-15 (section 9). |
 | **[I]** | Inference of this document. Not stated by any source. |
 
 **The most important findings first.**
@@ -306,7 +309,8 @@ The receiving CH569 still sets "received" (`RB_HSPI_IF_R_DONE`); `R8_HSPI_RTX_ST
 `RB_HSPI_CRC_ERR` or `RB_HSPI_NUM_MIS` set **[D]**. The receive sequence number does not go up
 and the buffer toggle does not flip, since both do so only after a good frame **[D]**; no
 acknowledge is sent. Whether the bad frame's data was written to the buffer is not stated; assume
-it was **[I]**. What the examples do next: put the buffer addresses back and report
+it was **[I]**. For a frame with an unexpected number it was, and the toggle did flip **[M]**
+(section 9). What the examples do next: put the buffer addresses back and report
 **[E-fw]**, **[E-lib]**; the open firmware also sets the sequence number back to 0 on some paths
 **[E-mit]**. The sender has to be brought back in step by the application: the block has no
 means to tell it which number is expected.
@@ -691,7 +695,8 @@ protocol, not the block's.
 
 ## 8. What could not be established
 
-To be measured on hardware, or decided by trying:
+To be measured on hardware, or decided by trying. Since this list was written, section 9
+answers 3, 4 and 5, and parts of 2, 6, 10 and 13, for the one case that was run.
 
 1. **Setup and hold times** of `HD` and `HRVLD` against `HRCLK`, and of the MCU's outputs
    against `HTCLK`. Not in the datasheet. Until measured: change data on the edge the receiver
@@ -735,6 +740,54 @@ To be measured on hardware, or decided by trying:
 17. **How FNIRSI's own design uses the link** (width, acknowledge, frame size): not looked at,
     and not needed for a design of our own on both ends.
 18. **The 8-bit and 16-bit modes** beyond what the datasheet says: not needed here.
+
+## 9. What the device showed
+
+One DLA-32 Plus, 2026-12-15, our firmware's bench command (`0xDC`) and our send design: the
+FPGA as the lower end sending, the CH569 as the upper end receiving and never sending; 32
+bits; `CFG` `0x0B` or `0x4B` (no acknowledge mode, dual DMA, without and with the receive
+toggle), `AUX` `0x21`; a link clock of 25 MHz made in the FPGA from its own 50 MHz oscillator,
+running all the time; data changing where that clock falls. About 26,000 frames of 4,096
+bytes and 3,000 of 1,024 bytes, none flagged. All of it **[M]**; the runs are in
+[application/README.md](application/README.md#the-link-to-the-fpga-2026-12-15).
+
+- **The frame of section 2 is right**: header, payload, CRC word, with `TLL2B` 0 for payloads
+  of 1,024 and 4,096 bytes.
+- **The CRC of section 2.3 is right** (question 5): reflected, start value all ones, inverted,
+  over the header and the payload, sent as one word. The block accepts it; this is the second
+  source that was missing.
+- **A clock of the sender's own is enough** (question 2, in part): 25 MHz, with no relation to
+  the MCU's clock. Faster was not tried, and neither was a clock that stops.
+- **Seven periods between the ready and the header are enough** (question 6, in part); fewer
+  were not tried. Between frames the send design drops its request with valid, waits for the
+  ready to fall and asks again: a frame of 1,024 words every 1,041 periods, so about eight
+  periods for all of that.
+- **The block receives back to back by itself**: after one frame the next is taken with no
+  register written in between, with the toggle (into the other buffer) and without (into
+  buffer 0 again, over the frame before, **without an overflow flag**). 4,096 bytes every
+  41.6 µs is 98 MB/s. That is at 25 MHz with bit 5 of `AUX` and `RB_HSPI_DUDMA` set; what the
+  two bits change is still open (question 10).
+- **`R16_HSPI_RX_LEN0/1` reads the payload's bytes plus one, in 12 bits** (question 3): 1,025
+  for 1,024 bytes, 1 for 4,096. It fits the 5 the open firmware expects for 4 bytes. The
+  coding of `TLL2B` for lengths that are not whole words is still open.
+- **Behind the payload the DMA writes the CRC word and twelve bytes of zero** (question 4):
+  one more unit of 16 bytes. A buffer for 4,096 bytes of payload must be 4,112 bytes long.
+  What is written for a frame with a wrong CRC was not seen.
+- **The address registers read back bits 16 to 0**: `0x20028000` reads `0x00008000`.
+- **The user fields follow the frame's number, not the buffer**: a frame received with an
+  even number has its 26 bits in `UDF0`, one with an odd number in `UDF1`, also when the
+  toggle and the number are out of step.
+- **A frame with an unexpected number is stored all the same.** The block flags it (status
+  bit 2), writes it into the buffer and, with the toggle on, flips the buffer; the number
+  does not move. So the datasheet's "only after a good frame" (section 3.3) holds for the
+  number and not for the toggle in this case. The block then flags every later frame until
+  firmware writes the number the sender is at; writing the number with bit 4 clear leaves
+  the toggle as it is, as section 5.6 says.
+- **With the block enabled, it drives the ready** on `HTACK` (PA10) for each request; the
+  pins were set up as section 1.4 says, so question 13 is open for pins that are not.
+- **Polling works but can miss a flag**: firmware that reads the flag in a loop saw a frame
+  11 µs after its credit and 42 µs for 4,096 bytes, and with frames 11 µs apart it missed
+  about one flag in 255.
 
 ## Provenance
 

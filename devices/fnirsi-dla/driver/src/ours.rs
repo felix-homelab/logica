@@ -20,8 +20,8 @@ use logica_device::DeviceError;
 use crate::boot::Link;
 use crate::boot_wire;
 use crate::ours_wire::{
-    self as wire, Description, Flash, Heard, Loaded, Mode, Port, Ports, Refused, Supply, Usb3Registers,
-    Usb3Trial,
+    self as wire, Description, Flash, Heard, HspiBurst, HspiFrames, HspiRegisters, Loaded, Mode, Port, Ports,
+    Refused, Supply, Usb3Registers, Usb3Trial,
 };
 
 /// Why an operation stopped.
@@ -53,6 +53,8 @@ fn name(command: u8) -> &'static str {
         wire::READ_USB3 => "the USB 3 register readout (0xD8)",
         wire::TRY_USB3 => "the USB 3 link trial (0xD9)",
         wire::READ_USB3_TRIAL => "the request for what the USB 3 link trial saw (0xDA)",
+        wire::STREAM_TEST => "the stream test (0xDB)",
+        wire::HSPI => "the command for the link to the FPGA (0xDC)",
         _ => "a command",
     }
 }
@@ -208,6 +210,69 @@ impl<L: Link> Firmware<L> {
         Self::ask(&mut self.link, &wire::set_line(port, pin, mode), wire::parse_set_line)
     }
 
+    /// `0xDC`: the registers of the MCU's HSPI block, the link to the FPGA, as they read.
+    pub fn hspi_registers(&mut self) -> Result<HspiRegisters, FirmwareError> {
+        Self::ask(&mut self.link, &wire::hspi_read(), wire::parse_hspi_registers)
+    }
+
+    /// `0xDC`: switches the HSPI block on to receive, with these values for its two
+    /// configuration registers ([`wire::HSPI_CFG_PLAIN`], [`wire::HSPI_AUX_PLAIN`]). The MCU
+    /// then drives its clock towards the FPGA. Refused while the FPGA has no supply.
+    pub fn hspi_start(&mut self, cfg: u8, aux: u8) -> Result<HspiRegisters, FirmwareError> {
+        Self::ask(&mut self.link, &wire::hspi_start(cfg, aux), wire::parse_hspi_registers)
+    }
+
+    /// `0xDC`: switches the HSPI block off.
+    pub fn hspi_stop(&mut self) -> Result<HspiRegisters, FirmwareError> {
+        Self::ask(&mut self.link, &wire::hspi_stop(), wire::parse_hspi_registers)
+    }
+
+    /// `0xDC`: gives the FPGA `frames` credits one after the other and checks the frame each
+    /// brings, as the send design (`gateware/send`) makes them: `words` payload words each
+    /// (0: the payload is not looked at). The firmware stops at the first frame that does
+    /// not come within `within_ms` milliseconds. Refused while the block is off.
+    pub fn hspi_frames(
+        &mut self,
+        frames: u8,
+        words: u16,
+        within_ms: u8,
+    ) -> Result<HspiFrames, FirmwareError> {
+        Self::ask(&mut self.link, &wire::hspi_frames(frames, words, within_ms), wire::parse_hspi_frames)
+    }
+
+    /// `0xDC`: gives the FPGA `credits` credits at once and counts the frames that come back
+    /// to back, until all came or none came for `within_ms` milliseconds. The payload is not
+    /// looked at. Refused while the block is off.
+    pub fn hspi_burst(&mut self, credits: u8, within_ms: u8) -> Result<HspiBurst, FirmwareError> {
+        Self::ask(&mut self.link, &wire::hspi_burst(credits, within_ms), wire::parse_hspi_burst)
+    }
+
+    /// `0xDC`: reads `bytes` bytes of receive buffer 0 or 1 from `offset`, in as many pieces
+    /// as that takes. What the block wrote there last.
+    pub fn hspi_buffer(&mut self, buffer: u8, offset: u16, bytes: u16) -> Result<Vec<u8>, FirmwareError> {
+        let end = offset.saturating_add(bytes).min(wire::HSPI_BUFFER_BYTES);
+        let mut read = Vec::with_capacity(usize::from(bytes));
+        let mut at = offset;
+        while at < end {
+            // the last piece is moved back so that it ends with the buffer
+            let from = at.min(wire::HSPI_BUFFER_BYTES - wire::HSPI_PIECE_BYTES);
+            let (_, _, piece) =
+                Self::ask(&mut self.link, &wire::hspi_buffer(buffer, from), wire::parse_hspi_buffer)?;
+            let skip = at - from;
+            let take = (end - at).min(wire::HSPI_PIECE_BYTES - skip);
+            read.extend_from_slice(&piece[usize::from(skip)..][..usize::from(take)]);
+            at += take;
+        }
+        Ok(read)
+    }
+
+    /// `0xDC`: writes one register of the HSPI block, named by its offset. The firmware takes
+    /// only those that cannot do harm, without their reserved bits, and only while the block
+    /// is on. Gives the registers afterwards.
+    pub fn hspi_write(&mut self, offset: u8, value: u32) -> Result<HspiRegisters, FirmwareError> {
+        Self::ask(&mut self.link, &wire::hspi_write(offset, value), wire::parse_hspi_registers)
+    }
+
     /// `0xD5`: asks the flash U38 for its ID, or sends it to sleep or wakes it first. The
     /// firmware refuses while the FPGA has its supply. Gives the ID the flash answers with.
     pub fn flash(&mut self, what: Flash) -> Result<[u8; 3], FirmwareError> {
@@ -268,6 +333,7 @@ mod tests {
     use logica_dla_bootloader::boot::STAY_MARK;
     use logica_dla_firmware::Hardware;
     use logica_dla_firmware::commands::{Commands, LINK_USB2, REPLY_BYTES};
+    use logica_dla_firmware::hspi::{self, Config, Frame, Register, Registers};
     use logica_dla_firmware::identity::{MODEL_DLA16, MODEL_DLA32, VERSION};
     use logica_dla_firmware::lines::Setting;
 
@@ -280,6 +346,13 @@ mod tests {
         supply: Vec<bool>,
         lines: Vec<Setting>,
         asleep: bool,
+        /// The HSPI block: what it was switched on with, the count of the next frame, the
+        /// frame that does not come, the first receive buffer, and what was written.
+        link: Option<Config>,
+        count: u16,
+        silent_at: Option<u16>,
+        buffer: Vec<u8>,
+        written: Vec<(Register, u32)>,
     }
 
     impl Hardware for Chip {
@@ -315,6 +388,65 @@ mod tests {
             heard.edges = 16;
             heard.first[..8].copy_from_slice(&[0, 0, 0, 0, 4, 0, 4, 4]);
             heard.first_count = 16;
+        }
+        fn hspi_start(&mut self, config: Config) {
+            self.link = Some(config);
+            self.buffer = vec![0xEE; usize::from(hspi::BUFFER_BYTES)];
+        }
+        fn hspi_stop(&mut self) {
+            self.link = None;
+        }
+        fn hspi_registers(&mut self) -> Registers {
+            Registers {
+                cfg: self.link.map_or(0x82, |config| config.cfg),
+                ctrl: if self.link.is_some() { 0x03 } else { 0x18 },
+                aux: self.link.map_or(0, |config| config.aux),
+                rx_addr: [0x2002_8000, 0x2002_9040],
+                udf: [u32::from(self.count), 0],
+                ..Registers::default()
+            }
+        }
+        fn hspi_write(&mut self, register: Register, value: u32) {
+            self.written.push((register, value));
+        }
+        /// The send design's next frame, into the first buffer; its number is always even
+        /// here, so its count reads from the first user field.
+        fn hspi_credit(&mut self, _within_ms: u32) -> Frame {
+            if self.silent_at == Some(self.count) {
+                return Frame::default();
+            }
+            for index in 0..256 {
+                let at = 4 * usize::from(index);
+                self.buffer[at..at + 4].copy_from_slice(&hspi::word(self.count, index).to_le_bytes());
+            }
+            let frame = Frame {
+                arrived: true,
+                flags: hspi::FLAG_RECEIVED,
+                udf: [u32::from(self.count), 0],
+                rx_len: [5, 0],
+                ticks: 900,
+                ..Frame::default()
+            };
+            self.count += 1;
+            frame
+        }
+        fn hspi_burst(&mut self, credits: u8, within_ms: u32) -> hspi::Burst {
+            let mut burst = hspi::Burst::new(credits, 0);
+            let mut ticks = 0;
+            while !burst.full() {
+                let frame = self.hspi_credit(within_ms);
+                if !frame.arrived {
+                    burst.gave_up(frame.flags, frame.status);
+                    break;
+                }
+                ticks += frame.ticks;
+                burst.frame(frame.flags, frame.status, 0, frame.udf, ticks);
+            }
+            burst
+        }
+        fn hspi_buffer(&mut self, _buffer: u8, offset: u16, into: &mut [u8]) {
+            let from = usize::from(offset);
+            into.copy_from_slice(&self.buffer[from..from + into.len()]);
         }
     }
 
@@ -401,6 +533,7 @@ mod tests {
                 | wire::CAN_LOAD_FPGA
                 | wire::CAN_READ_USB3
                 | wire::CAN_TRY_USB3
+                | wire::CAN_HSPI
         );
         assert!(description.fpga_supply_on, "the firmware switches it on when it starts");
 
@@ -456,6 +589,75 @@ mod tests {
         assert_eq!(
             firmware.ports(),
             Ok(Ports { levels: [0x0004_0040, 0x00C0_0001], driven: [0x0020_0E00, 0x01C0_0000] })
+        );
+    }
+
+    #[test]
+    fn the_link_is_switched_on_frames_are_counted_and_the_buffer_is_read() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        assert!(firmware.description().capabilities & wire::CAN_HSPI != 0);
+        assert!(!firmware.hspi_registers().unwrap().is_on());
+        assert_eq!(
+            firmware.hspi_frames(1, 0, 10),
+            Err(FirmwareError::Refused { command: wire::HSPI, refused: Refused::HspiOff })
+        );
+
+        let registers = firmware.hspi_start(wire::HSPI_CFG_PLAIN, wire::HSPI_AUX_PLAIN).unwrap();
+        assert!(registers.is_on());
+        assert_eq!((registers.cfg, registers.aux), (0x0B, 0x21));
+        assert_eq!(registers.rx_addr, [0x2002_8000, 0x2002_9040]);
+
+        let frames = firmware.hspi_frames(12, wire::HSPI_SEND_WORDS, 10).unwrap();
+        assert_eq!((frames.asked, frames.arrived, frames.good), (12, 12, 12));
+        assert_eq!((frames.first_user, frames.last_user, frames.bad), (0, 11, None));
+        assert_eq!((frames.slowest, frames.fastest, frames.rx_len), (900, 900, [5, 0]));
+        assert!(!frames.timed_out);
+
+        let burst = firmware.hspi_burst(100, 5).unwrap();
+        assert_eq!((burst.asked, burst.arrived, burst.good), (100, 100, 100));
+        assert_eq!((burst.first_user, burst.last_user), (12, 111));
+        assert_eq!((burst.ticks, burst.longest_gap), (90_000, 900));
+        assert!(!burst.timed_out);
+        firmware.hspi_frames(1, wire::HSPI_SEND_WORDS, 10).unwrap();
+
+        // the last frame's payload, read across the pieces' edges and up to the buffer's end
+        let read = firmware.hspi_buffer(0, 52, 12).unwrap();
+        assert_eq!(read, [13, 0, 112, 0, 14, 0, 112, 0, 15, 0, 112, 0], "words 13 to 15 of frame 112");
+        let all = firmware.hspi_buffer(0, 0, wire::HSPI_BUFFER_BYTES).unwrap();
+        assert_eq!(all.len(), 4112);
+        assert_eq!(all[1020..1028], [255, 0, 112, 0, 0xEE, 0xEE, 0xEE, 0xEE], "the last word, then nothing");
+        assert_eq!(firmware.hspi_buffer(0, 4100, 100).unwrap(), [0xEE; 12], "not past the end");
+
+        assert!(firmware.hspi_write(0x2B, 0).unwrap().is_on());
+        assert_eq!(
+            firmware.hspi_write(0x02, 0x0F),
+            Err(FirmwareError::Refused { command: wire::HSPI, refused: Refused::Malformed })
+        );
+        assert!(!firmware.hspi_stop().unwrap().is_on());
+        let _ = firmware;
+        assert_eq!(fake.chip.written, [(Register::RxSc, 0)]);
+    }
+
+    #[test]
+    fn a_frame_that_does_not_come_is_a_result_and_the_supply_takes_the_link_down() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        fake.chip.silent_at = Some(2);
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        firmware.hspi_start(wire::HSPI_CFG_PLAIN, wire::HSPI_AUX_PLAIN).unwrap();
+        let frames = firmware.hspi_frames(5, wire::HSPI_SEND_WORDS, 10).unwrap();
+        assert_eq!((frames.asked, frames.arrived, frames.good), (5, 2, 2));
+        assert!(frames.timed_out);
+        let burst = firmware.hspi_burst(5, 10).unwrap();
+        assert_eq!((burst.asked, burst.arrived), (5, 0));
+        assert!(burst.timed_out);
+
+        firmware.fpga_supply(Supply::OffAndOn).unwrap();
+        assert!(!firmware.hspi_registers().unwrap().is_on());
+        firmware.fpga_supply(Supply::Off).unwrap();
+        assert_eq!(
+            firmware.hspi_start(wire::HSPI_CFG_PLAIN, wire::HSPI_AUX_PLAIN),
+            Err(FirmwareError::Refused { command: wire::HSPI, refused: Refused::FpgaSupplyOff })
         );
     }
 

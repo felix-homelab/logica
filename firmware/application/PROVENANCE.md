@@ -74,6 +74,15 @@ SuperSpeed descriptors (`src/usb3_control.rs`) are written from the USB 3 specif
 rules as that note's section 4 lists them, and the control endpoint's handling from the same
 section.
 
+The receiver on the HSPI block (`src/hspi.rs`, the block's part of `src/ch569.rs`, `0xDC`) is
+written new, on 2026-12-15 by an AI agent (Claude) at the maintainer's request ("continue
+with the work"), from `../hspi-research.md` alone: the register places and bits, the order
+of the start, and that the block can be polled. That note records its own sources (WCH's
+datasheet, and the HydraUSB3 code and the open project for facts). No source file of another
+project was opened to write this code. The frames it checks are those of our own send design
+(`gateware/send`). What the block did on the device that day (README, "The link to the
+FPGA") is our own measurement.
+
 ## Sources not used
 
 - WCH's example code and libraries. The HydraUSB3 code was not used for anything but the

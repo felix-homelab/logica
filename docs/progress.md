@@ -93,10 +93,13 @@ Logica
     │   │   ├── [x] A failed stream does not block the next one
     │   │   ├── [ ] Why the stream's rate changes between runs
     │   │   └── [ ] Samples instead of a test pattern
-    │   ├── [ ] The link to the FPGA (HSPI)
-    │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md);
-    │   │   │       nothing in it has been tried on a device
-    │   │   ├── [ ] Receiving frames from the FPGA
+    │   ├── [~] The link to the FPGA (HSPI)
+    │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md),
+    │   │   │       with what the device showed of it
+    │   │   ├── [x] Receiving frames from the FPGA: a bench command that switches the block
+    │   │   │       on, gives credits and checks the send design's frames. On a device:
+    │   │   │       frames of up to 4,096 bytes arrive right, back to back at 98 MB/s
+    │   │   ├── [ ] Passing what arrives on to USB 3 while the next frame comes in
     │   │   ├── [ ] Sending to the FPGA (settings, start and stop)
     │   │   └── [ ] Flow control between the two
     │   └── [ ] Capture: Stream, the trigger, the outputs, the threshold, the memory
@@ -121,10 +124,10 @@ Logica
     │   │   │   ├── [ ] More than one sample in a clock
     │   │   │   └── [ ] Run on the FPGA
     │   │   ├── [~] The link to the MCU (HSPI)
-    │   │   │   ├── [~] send: frames with known contents for every credit, on a 25 MHz
-    │   │   │   │       clock of its own. Passes its check in simulation; on a device a
-    │   │   │   │       slow build's frames were read off the MCU's pins and are right;
-    │   │   │   │       the MCU's block has received none yet
+    │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
+    │   │   │   │       clock of its own. Passes its check in simulation; on a device the
+    │   │   │   │       MCU's block receives its frames, every word right
+    │   │   │   ├── [ ] A link clock faster than 25 MHz
     │   │   │   ├── [ ] The packer's blocks as frames, at the link's full speed
     │   │   │   └── [ ] Taking settings from the MCU
     │   │   ├── [ ] The trigger
@@ -154,8 +157,8 @@ Logica
 
 ## The shortest way to a first sample
 
-1. A design that sends frames to the MCU over the link, and firmware that receives and checks
-   them. This needs a new firmware on the analyser, which only the maintainer installs.
+1. Done: a design that sends frames to the MCU over the link, and firmware that receives and
+   checks them.
 2. A sampler in front of the packer, and the packer's blocks on the link.
 3. The firmware passing those blocks on over USB 3, and the driver decoding them.
 

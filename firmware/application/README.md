@@ -73,6 +73,19 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   (`0xDB`), for measuring how fast data leaves. Written new and polled, without interrupts ([below](#the-usb-3-link-2026-12-14)). If the computer does not
   speak to the analyser within 3 s of USB 2 being on again, the firmware resets the chip;
   what the try saw is kept through that.
+- **Receives frames from the FPGA, for the bench** (`0xDC`). It runs on the analyser
+  ([below](#the-link-to-the-fpga-2026-12-15)). The host switches the chip's
+  HSPI block on to receive and names its two configuration bytes; the firmware then gives
+  the FPGA one credit after the other (a change of PB23), waits for the frame each brings
+  and checks it: what the block says of it (CRC, number, overflow), that its count follows
+  the one before, and its payload words. The frames are those of our send design
+  ([gateware/send](../../gateware/send/README.md)). It can also give many credits at once
+  and count the frames that come back to back, which is how the link's speed and what the
+  block does between frames are found out. The host can also read the block's
+  registers and the two receive buffers, and write the registers that cannot do harm: not
+  the buffers' addresses, not the interrupt enables, not the bit that sends a frame. Polled,
+  without interrupts. The block goes off before the FPGA loses its supply. What the block
+  needs is in [hspi-research.md](../hspi-research.md); this command is how it gets tried.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
   record asks for it. A firmware that hangs then ends in the bootloader.
 - **Does not answer what it cannot do.** FNIRSI's request for the model name (`0x10`) gets no
@@ -87,8 +100,9 @@ The commands and their bytes are in the head of `src/commands.rs`.
 
 ## What it does not do
 
-Capture, the outputs, the threshold, the light, USB 3, and talking to the FPGA: it gives the
-FPGA its supply and says nothing to it. The lines it drives towards the FPGA rest low. With
+Capture, the outputs, the threshold, the light, and sending anything to the FPGA: it gives
+the FPGA its supply, and takes frames from it only when the bench asks. The lines it drives
+towards the FPGA rest low unless the HSPI block is switched on. With
 FNIRSI's image in the flash, FNIRSI's design then runs beside a firmware that never speaks
 to it; what it does then (its light, its outputs) has not been looked at.
 
@@ -131,7 +145,8 @@ that both use is the way out of that.
 
 ## Installing it
 
-Only the maintainer does, on an analyser that has our bootloader, with the flasher
+Only the maintainer does, or an assistant the maintainer has told to for that one
+installation, on an analyser that has our bootloader, with the flasher
 (`--kind ours` writes the record's kind; `--bin` of the image script writes the file):
 
 ```
@@ -144,6 +159,7 @@ cargo run -p logica-fnirsi-dla --example dla_boot -- restart --write
 
 `leave` is needed because FNIRSI's firmware, asked for the bootloader by `enter`, stores that
 in the flash. The way back is the same with FNIRSI's firmware, from the app or the flasher.
+From our own firmware it is shorter: `dla_fw bootloader`, then `install` and `restart`.
 
 If the firmware does not answer, the analyser does not come back by itself. An installation
 keeps the flags of the record in force, and FNIRSI's record does not ask for the watchdog,
@@ -180,6 +196,13 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stream
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away [engine|chip]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi burst [credits] [ms]
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi buffer [0|1] [offset] [bytes]
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi set <offset> <value>
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi off
 cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 ```
 
@@ -224,6 +247,64 @@ On Windows the device first came up with WCH's CH375 driver, as expected; with t
 driver (Zadig) `dla_fw` and the driver's list work. The installation itself was done through
 WCH's driver library with a tool outside the repository, which ran this repository's update
 logic unchanged.
+
+### The link to the FPGA (2026-12-15)
+
+The image with the receiver (17,780 bytes, CRC-32 `0xe6e08cb9`) was installed by an AI
+assistant (Claude), which the maintainer had allowed for this one installation, with this
+repository's tools over WinUSB: `dla_fw bootloader`, `dla_boot install --kind ours --write`,
+`dla_boot restart --write`. The flash held the image of `main` before (14,560 bytes, CRC-32
+`0xf5d1d4ee`), which `dla_boot verify` confirmed against a build of it.
+
+Then the [send design](../../gateware/send/README.md) was loaded with `dla_fw load` and the
+block switched on. **The first frame arrived as sent**, and so did every one after it:
+
+```text
+> dla_fw hspi frames 1
+1 of 1 frames arrived, 1 of them with nothing wrong, in 0.00 s.
+Their counts run from 0 to 0. From the credit to the block's flag: 11 to 11 us.
+> dla_fw hspi burst 255 20        (the build with frames of 1,024 words)
+255 of 255 frames arrived back to back, 255 of them taken by the block with their counts in order.
+Their counts run from 200 to 454. From the first credit to the last frame: 10.620 ms; the longest time between two: 0.042 ms.
+```
+
+What the runs showed:
+
+- **The block takes the frames of our design**, on a 25 MHz clock the FPGA makes by itself,
+  32 bits wide, with the header's two top bits 0, seven periods between the ready and the
+  header, and the CRC as the open project's design makes it. No frame was flagged for its
+  CRC, its number or an overflow. The data pins were floating inputs and the four lines
+  to the FPGA outputs, as the firmware has them anyway; with the block on, it is the block
+  that answers a request with the ready on PA10. Whether it would take pins that are not
+  set up so was not tried.
+- **It takes them back to back without firmware doing anything in between**: 255 credits at
+  once, 255 frames. With frames of 1,024 payload words that took 10.62 ms every time, which
+  is **98 MB/s** (4,096 bytes every 41.6 µs; the frame itself is 1,033 periods of 40 ns).
+  With 256 words, 2.79 ms for 255 frames, 94 MB/s.
+- **Both buffers work.** With the receive toggle in `CFG` (`0x4B`) the frames go to buffer 0
+  and buffer 1 in turn; without it (`0x0B`) every frame lands in buffer 0 and buffer 1 is
+  never written, and the block raises no overflow when a frame replaces one nobody read.
+- **Soak:** 15,300 frames of 4,096 bytes in bursts and 10,200 of them one at a time with
+  every payload word compared (42 MB): none wrong. The FPGA's count at the end, 26,465
+  frames since it was loaded, is what the firmware had asked for.
+- **Facts about the block**, for [hspi-research.md](../hspi-research.md), which has them
+  under "What the device showed": the length register reads the payload's bytes plus one
+  (1,025 for 1,024 bytes, 1 for 4,096); behind the payload the block writes the CRC word
+  and twelve bytes of zero; the address registers read back bits 16 to 0 of what was
+  written; the two user-field registers follow the low bit of the frame's number, not the
+  buffer; a frame with a number the block did not expect is stored all the same, flips the
+  buffer and is flagged, and the number stays.
+- **Switching the block on again sets its number to 0 while the FPGA counts on**, so every
+  frame after a second `hspi on` is flagged for its number until the FPGA is loaded anew
+  or the number is written to the FPGA's (`dla_fw hspi set 0x2b <number>`). A capture
+  design has to start its numbers when the MCU says so.
+- **The polling loop misses a flag now and then when frames are short**: with 256-word
+  frames (11 µs each), each burst of 255 showed one gap of 33 µs and counted 254 or 253
+  flags; the block's number and the FPGA's count say all 255 arrived. With 1,024-word
+  frames (42 µs) none was missed.
+
+Afterwards the block was switched off and FNIRSI's design loaded again
+(`dla_fw supply reload`).
 
 ### The bus between the FPGA and its flash (2026-12-14)
 
@@ -373,6 +454,12 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
 - The firmware still starts on USB 2 and goes to USB 3 only when asked.
 
 ## What is not verified
+
+- **Of the link to the FPGA: everything but receiving good frames at 25 MHz.** Not tried:
+  a frame with a wrong CRC, the acknowledge mode, a link clock faster than 25 MHz or one
+  made from the MCU's clock, fewer than seven periods after the ready, interrupts instead
+  of polling, sending to the FPGA, and passing what arrives on to USB. What holds the
+  polling loop up for a few tens of microseconds about once in 3 ms is not known either.
 
 - That the copy of initialised data and the clearing of static data in the start-up code are
   right: nothing uses them yet, so the first run does not show it.

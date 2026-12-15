@@ -4,7 +4,7 @@
 //! asked. It cannot capture.
 //!
 //! This library is everything that does not touch a register: what the firmware says about
-//! itself ([`identity`]), the FPGA's supply ([`fpga`]), the lines to the FPGA ([`lines`]) and the commands
+//! itself ([`identity`]), the FPGA's supply ([`fpga`]), the lines to the FPGA ([`lines`]), frames from the FPGA ([`hspi`]) and the commands
 //! ([`commands`]). The chip is behind [`Hardware`], so
 //! all of it is tested on the computer. The program next to it (`main.rs` and its modules) is
 //! the start-up code, the registers and the USB 2 device, and is only built for the chip.
@@ -14,6 +14,7 @@
 pub mod bus;
 pub mod commands;
 pub mod fpga;
+pub mod hspi;
 pub mod identity;
 pub mod lines;
 pub mod load;
@@ -46,4 +47,26 @@ pub trait Hardware {
     /// Switches the FPGA's supply on and listens on the flash's bus while the FPGA starts,
     /// driving nothing on it. Ends with the supply on as [`Hardware::set_fpga_supply`] leaves it.
     fn listen_while_fpga_starts(&mut self, heard: &mut bus::Heard);
+    /// Switches the HSPI block on to receive: the pins, the two configuration bytes, the two
+    /// receive buffers, numbers and flags cleared, no interrupt. From then on the chip
+    /// drives its clock towards the FPGA. Only while the FPGA has its supply.
+    fn hspi_start(&mut self, config: hspi::Config);
+    /// Switches the HSPI block off; the lines to the FPGA are plain port pins again.
+    fn hspi_stop(&mut self);
+    /// The HSPI block's registers as they read. Reading changes nothing.
+    fn hspi_registers(&mut self) -> hspi::Registers;
+    /// Writes one register of the HSPI block. The caller has cleaned the value
+    /// ([`hspi::Register::clean`]).
+    fn hspi_write(&mut self, register: hspi::Register, value: u32);
+    /// Changes the level of the credit line, which asks the FPGA for one frame, and waits
+    /// until the block says that a frame was received, at most this long. Clears the
+    /// block's flags afterwards. The watchdog is fed meanwhile.
+    fn hspi_credit(&mut self, within_ms: u32) -> hspi::Frame;
+    /// Changes the level of the credit line this many times, which asks the FPGA for as
+    /// many frames back to back, and counts the frames the block reports
+    /// ([`hspi::Burst::frame`]) until all came or none came for this long. The watchdog is
+    /// fed meanwhile.
+    fn hspi_burst(&mut self, credits: u8, within_ms: u32) -> hspi::Burst;
+    /// Copies from a receive buffer (0 or 1). The caller keeps within [`hspi::BUFFER_BYTES`].
+    fn hspi_buffer(&mut self, buffer: u8, offset: u16, into: &mut [u8]);
 }

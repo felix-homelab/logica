@@ -18,6 +18,7 @@ use logica_dla_bootloader::usb::BULK_BYTES;
 use logica_dla_firmware::Hardware;
 use logica_dla_firmware::bus::{self, DEEP_POWER_DOWN, Heard, READ_ID, RELEASE};
 use logica_dla_firmware::fpga::OFF_MS;
+use logica_dla_firmware::hspi::{Burst, Config, FLAG_RECEIVED, Frame, Register, Registers, SC_TOGGLE};
 use logica_dla_firmware::identity::FACTORY_MODEL_OFFSET;
 use logica_dla_firmware::lines::{Mode, Port, Setting};
 use logica_dla_firmware::load::{self, Outcome, Request, Ring};
@@ -181,7 +182,9 @@ fn fpga_lines_drive() {
 }
 
 fn fpga_supply_off() {
-    // First let go of what the MCU drives into the FPGA, then take the supply away.
+    // First let go of what the MCU drives into the FPGA, then take the supply away. The
+    // HSPI block drives the same pins, so it goes off before them.
+    hspi_stop();
     PA_DIR.write(PA_DIR.read() & !PA_TO_FPGA);
     PB_CLR.write(PB_TO_FPGA);
 }
@@ -613,6 +616,174 @@ pub fn factory_model_bytes() -> [u8; 2] {
     }
 }
 
+/// The HSPI block (`firmware/hspi-research.md`, "The register map"). Nothing here has run on
+/// a device yet.
+const HSPI: usize = 0x4000_6000;
+const HSPI_CFG: Reg<u8> = Reg::at(HSPI);
+const HSPI_CTRL: Reg<u8> = Reg::at(HSPI + 0x01);
+const HSPI_INT_EN: Reg<u8> = Reg::at(HSPI + 0x02);
+const HSPI_AUX: Reg<u8> = Reg::at(HSPI + 0x03);
+const HSPI_RX_ADDR: [Reg<u32>; 2] = [Reg::at(HSPI + 0x0C), Reg::at(HSPI + 0x10)];
+const HSPI_RX_LEN: [Reg<u16>; 2] = [Reg::at(HSPI + 0x16), Reg::at(HSPI + 0x1A)];
+const HSPI_BURST_CFG: Reg<u16> = Reg::at(HSPI + 0x1C);
+const HSPI_UDF: [Reg<u32>; 2] = [Reg::at(HSPI + 0x20), Reg::at(HSPI + 0x24)];
+const HSPI_INT_FLAG: Reg<u8> = Reg::at(HSPI + 0x28);
+const HSPI_RTX_STATUS: Reg<u8> = Reg::at(HSPI + 0x29);
+const HSPI_TX_SC: Reg<u8> = Reg::at(HSPI + 0x2A);
+const HSPI_RX_SC: Reg<u8> = Reg::at(HSPI + 0x2B);
+/// `R8_HSPI_CTRL`: the block on, and its DMA.
+const HSPI_ENABLE: u8 = 0x01;
+const HSPI_DMA: u8 = 0x02;
+/// `R8_HSPI_CTRL` as a reset leaves it: off, with its logic and its flags held in reset.
+const HSPI_HELD: u8 = 0x18;
+/// The two receive buffers: RAMX the image loader's ring also passes through, which is
+/// never in use at the same time, well behind the stream's buffer. Each takes the largest
+/// payload and 16 bytes more, and starts at a multiple of 16.
+const HSPI_BUFFERS: [u32; 2] = [0x2002_8000, 0x2002_9040];
+/// The data lines, `HD0` to `HD31`, at the chip's pins (`pinout.md`, "The MCU's pins").
+const PA_HSPI_DATA: u32 = 0x3F | (1 << 16) | (1 << 17) | (1 << 20) | (1 << 22);
+const PB_HSPI_DATA: u32 = 0x003F_FFFF;
+/// The credit line: a change of its level asks the send design for one frame.
+const PB_CREDIT: u32 = 1 << 23;
+
+/// Switches the block on to receive, in the order of the datasheet's procedure and the
+/// examples (`hspi-research.md`, "Start").
+fn hspi_start(config: Config) {
+    hspi_stop();
+    // The data lines are inputs without a resistor; the block drives them only if it sends,
+    // which this firmware never asks of it. The four lines from the FPGA stay inputs pulled
+    // down and the four to it outputs, as the firmware has them since the supply came on.
+    PA_DIR.write(PA_DIR.read() & !PA_HSPI_DATA);
+    PA_PU.write(PA_PU.read() & !PA_HSPI_DATA);
+    PA_PD.write(PA_PD.read() & !PA_HSPI_DATA);
+    PB_DIR.write(PB_DIR.read() & !PB_HSPI_DATA);
+    PB_PU.write(PB_PU.read() & !PB_HSPI_DATA);
+    PB_PD.write(PB_PD.read() & !PB_HSPI_DATA);
+    // The examples wait a microsecond between the pins and the block.
+    wait_ms(1);
+    HSPI_CFG.write(config.cfg);
+    HSPI_AUX.write(config.aux);
+    HSPI_INT_EN.write(0);
+    HSPI_CTRL.write(0); // the logic and the flags out of reset, the block still off
+    for (register, address) in HSPI_RX_ADDR.iter().zip(HSPI_BUFFERS) {
+        register.write(address);
+    }
+    HSPI_BURST_CFG.write(0);
+    HSPI_UDF[0].write(0);
+    HSPI_UDF[1].write(0);
+    // Number 0 and buffer 0 in both directions: writing 1 to a toggle bit flips it.
+    for register in [HSPI_TX_SC, HSPI_RX_SC] {
+        if register.read() & SC_TOGGLE != 0 {
+            register.write(SC_TOGGLE);
+        }
+        register.write(0);
+    }
+    HSPI_INT_FLAG.write(0x0F);
+    HSPI_CTRL.write(HSPI_ENABLE | HSPI_DMA);
+}
+
+fn hspi_stop() {
+    HSPI_INT_EN.write(0);
+    HSPI_CTRL.write(HSPI_HELD);
+}
+
+fn hspi_registers() -> Registers {
+    Registers {
+        cfg: HSPI_CFG.read(),
+        ctrl: HSPI_CTRL.read(),
+        int_en: HSPI_INT_EN.read(),
+        aux: HSPI_AUX.read(),
+        rx_addr: HSPI_RX_ADDR.map(Reg::read),
+        rx_len: HSPI_RX_LEN.map(Reg::read),
+        udf: HSPI_UDF.map(Reg::read),
+        int_flag: HSPI_INT_FLAG.read(),
+        status: HSPI_RTX_STATUS.read(),
+        tx_sc: HSPI_TX_SC.read(),
+        rx_sc: HSPI_RX_SC.read(),
+    }
+}
+
+// The casts keep the bits the register has; the caller has cleaned the value to those.
+#[allow(clippy::cast_possible_truncation)]
+fn hspi_write(register: Register, value: u32) {
+    let at = HSPI + usize::from(register.offset());
+    match register {
+        Register::RxLen0 | Register::RxLen1 => Reg::<u16>::at(at).write(value as u16),
+        Register::Udf0 | Register::Udf1 => Reg::<u32>::at(at).write(value),
+        Register::Cfg | Register::Ctrl | Register::Aux | Register::IntFlag | Register::RxSc => {
+            Reg::<u8>::at(at).write(value as u8);
+        }
+    }
+}
+
+/// One credit, and the frame it brings or the time running out.
+fn hspi_credit(within_ms: u32) -> Frame {
+    let sc_before = HSPI_RX_SC.read();
+    let start = now();
+    PB_OUT.write(PB_OUT.read() ^ PB_CREDIT);
+    let mut flags;
+    let mut ticks;
+    loop {
+        flags = HSPI_INT_FLAG.read();
+        ticks = ticks_since(start);
+        if flags & FLAG_RECEIVED != 0 || ticks >= within_ms * TICKS_PER_MS {
+            break;
+        }
+        feed_watchdog();
+    }
+    let frame = Frame {
+        arrived: flags & FLAG_RECEIVED != 0,
+        flags,
+        status: HSPI_RTX_STATUS.read(),
+        sc_before,
+        sc_after: HSPI_RX_SC.read(),
+        udf: HSPI_UDF.map(Reg::read),
+        rx_len: HSPI_RX_LEN.map(Reg::read),
+        ticks,
+    };
+    // a flag is cleared by writing 1 to it
+    HSPI_INT_FLAG.write(flags & 0x0F);
+    frame
+}
+
+/// All credits at once, then the frames as the block reports them.
+fn hspi_burst(credits: u8, within_ms: u32) -> Burst {
+    let mut burst = Burst::new(credits, HSPI_RX_SC.read());
+    let start = now();
+    for _ in 0..credits {
+        PB_OUT.write(PB_OUT.read() ^ PB_CREDIT);
+        // The FPGA looks at the line every 20 ns. Two more reads of the port keep the level
+        // there for longer than that, however short the loop compiles.
+        let _ = PB_PIN.read();
+        let _ = PB_PIN.read();
+    }
+    let mut last = start;
+    while !burst.full() {
+        let flags = HSPI_INT_FLAG.read();
+        if flags & FLAG_RECEIVED != 0 {
+            let status = HSPI_RTX_STATUS.read();
+            let (sc, udf) = (HSPI_RX_SC.read(), HSPI_UDF.map(Reg::read));
+            // a flag is cleared by writing 1 to it
+            HSPI_INT_FLAG.write(flags & 0x0F);
+            last = now();
+            burst.frame(flags, status, sc, udf, start.wrapping_sub(last));
+        } else if ticks_since(last) >= within_ms * TICKS_PER_MS {
+            burst.gave_up(flags, HSPI_RTX_STATUS.read());
+            break;
+        }
+        feed_watchdog();
+    }
+    burst
+}
+
+fn hspi_buffer(buffer: u8, offset: u16, into: &mut [u8]) {
+    let from = (HSPI_BUFFERS[usize::from(buffer & 1)] + u32::from(offset)) as *const u8;
+    for (at, byte) in into.iter_mut().enumerate() {
+        // SAFETY: the caller keeps within the buffer, which is RAMX set aside for it.
+        *byte = unsafe { read_volatile(from.add(at)) };
+    }
+}
+
 /// The chip, as the firmware's commands see it.
 pub struct Chip;
 
@@ -652,6 +823,34 @@ impl Hardware for Chip {
 
     fn listen_while_fpga_starts(&mut self, heard: &mut Heard) {
         listen_while_fpga_starts(heard);
+    }
+
+    fn hspi_start(&mut self, config: Config) {
+        hspi_start(config);
+    }
+
+    fn hspi_stop(&mut self) {
+        hspi_stop();
+    }
+
+    fn hspi_registers(&mut self) -> Registers {
+        hspi_registers()
+    }
+
+    fn hspi_write(&mut self, register: Register, value: u32) {
+        hspi_write(register, value);
+    }
+
+    fn hspi_credit(&mut self, within_ms: u32) -> Frame {
+        hspi_credit(within_ms)
+    }
+
+    fn hspi_burst(&mut self, credits: u8, within_ms: u32) -> Burst {
+        hspi_burst(credits, within_ms)
+    }
+
+    fn hspi_buffer(&mut self, buffer: u8, offset: u16, into: &mut [u8]) {
+        hspi_buffer(buffer, offset, into);
     }
 
     fn set_line(&mut self, setting: Setting) {
