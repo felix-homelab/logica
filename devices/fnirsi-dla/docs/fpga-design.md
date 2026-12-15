@@ -305,8 +305,10 @@ vendor start path.
    handlers write are now read from the disassembly (above), but the exact value and meaning of several
    (`0x5B`, `0x96`, `0x99`, `0x41`) are not yet pinned down. See the open questions in
    [mcu-firmware.md](mcu-firmware.md).
-2. On the board: which supply voltage the memory gets (1.35 V or 1.5 V), what the driven pins A7, P8
-   and U4 are for, and where the FPGA's mode and configuration pins are. The FPGA loads itself
+2. On the board: which supply voltage the memory gets (1.35 V or 1.5 V), what the driven pins P8
+   and U4 are for, and what levels the FPGA's mode pins have. Where the mode and configuration
+   pins are is known since 2026-12-15 ([pinout.md](pinout.md#what-pangos-suite-calls-the-pins)).
+   The FPGA loads itself
    from the flash U38 once the MCU switches its supply on (measured 2026-12-13,
    [pinout.md](pinout.md#the-pins-the-fpga-loads-itself-through-dla-32-plus)); how an image is
    loaded without the flash and without the JTAG header is open. The memory's part number, the pinout

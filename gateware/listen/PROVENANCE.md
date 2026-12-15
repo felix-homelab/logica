@@ -21,3 +21,12 @@ bitstream, dump or disassembly was read.
   of the link's lines the FPGA sends and which the MCU sends. Its Verilog was not used.
 
 The design, the testbench and what the light shows are ours.
+
+## The first build (2026-12-15)
+
+Built by an AI agent (Claude) at the maintainer's request on the maintainer's build server,
+which runs Pango Design Suite 2024.2-SP2 on Linux, from commit `e4e89fa`; nothing in the
+design was changed for it. Read for the README: the build's log, and the reports the suite
+wrote beside the bitstream (the pin list, and the list of port settings it chose itself).
+The reports and the bitstream are the suite's output and are not committed. No device was
+touched.

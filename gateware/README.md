@@ -17,7 +17,8 @@ the host software and are released with it (ADR 0012).
   loaded over JTAG from the bench it runs and steps the light; its check in a simulator passes.
 - [`listen/`](listen/README.md) is a second small design: it drives none of the lines to the
   MCU, so that the bench can find out which MCU pin reaches which FPGA pin. Its check in a
-  simulator passes (2026-12-13); it has not been built or loaded.
+  simulator passes (2026-12-13) and it builds to a bitstream (2026-12-15, with version
+  2024.2-SP2 of the suite on Linux); it has not been loaded.
 - [`packer/`](packer/README.md) is the first part of the capture path: the encoder of the
   packed sample stream. It is a part without pins, not a design to load. In a simulator it
   gives the same blocks as the reference encoder, word for word (2026-12-14); it has not
@@ -42,7 +43,10 @@ the host software and are released with it (ADR 0012).
   and its other pins are very likely the DLA-16 Plus's, which megabyte1024's open project
   made known; both lists are in [pinout.md](../devices/fnirsi-dla/docs/pinout.md). Not known: which
   supply voltage the board gives the memory (1.35 V or 1.5 V), what three more driven pins
-  (A7, P8, U4) are for, and where the FPGA's mode pins are. The MCU does not load the FPGA: it
+  (P8, U4) are for. Where the FPGA's mode pins are and what A7 is (the suite's own name for
+  it is `INIT_FLAG_N`) is known since 2026-12-15 from the pin list the suite writes with a
+  build ([pinout.md](../devices/fnirsi-dla/docs/pinout.md#what-pangos-suite-calls-the-pins)).
+  The MCU does not load the FPGA: it
   switches the FPGA's supply on, and the FPGA fetches its image from the flash by itself
   (measured 2026-12-13, [pinout.md](../devices/fnirsi-dla/docs/pinout.md)).
 - The open project builds its DLA-16 design with **Pango Design Suite 2022.2-SP3**. That is a
