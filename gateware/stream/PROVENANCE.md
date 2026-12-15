@@ -27,3 +27,9 @@ agent over USB with `dla_fw load`, without a flash write, into the maintainer's 
 which runs our firmware with the HSPI receiver. The blocks were read with `dla_fw hspi blocks`
 and the probe with `dla_fw hspi lines`; afterwards the flash's design was loaded again with
 `dla_fw supply reload`. The light was not looked at.
+
+Two builds that are not committed were loaded the same way: one that counts the MCU's clock
+against the oscillator, and the send design clocked from the MCU's clock. To find the name of
+Pango's output DDR primitive a build script that builds nothing listed the names of the
+suite's files on the build server; no file of the suite was opened, and none of its guides
+was read.

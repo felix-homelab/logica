@@ -26,9 +26,13 @@ module stream_tb;
     // Clocks before the first credit. Its parity against the link's clock decides whether
     // the packer becomes ready in a clock in which a sample is due; check.sh runs both.
     parameter START = 2000;
+    parameter MCU_CLOCK = 1;  // the link on the MCU's clock (120 MHz here) or on the oscillator
 
     reg clk = 1'b0;
     always #10 clk = ~clk;  // 50 MHz
+    // The MCU's HSPI clock: 120 MHz, with no relation to the oscillator.
+    reg mclk = 1'b0;
+    always #4.1667 mclk = ~mclk;
 
     reg         mcu_ready = 1'b0;
     reg         credit = 1'b0;
@@ -39,10 +43,11 @@ module stream_tb;
 
     stream_top #(
         .DIVIDE(DIVIDE),
+        .MCU_CLOCK(MCU_CLOCK),
         .TICK_BITS(4)
     ) dut (
         .clk_50m(clk),
-        .from_mcu({credit, mcu_ready, 3'b010}),
+        .from_mcu({credit, mcu_ready, 2'b01, mclk}),
         .to_mcu(to_mcu),
         .mcu_data(mcu_data),
         .led_red_n(led_red_n),

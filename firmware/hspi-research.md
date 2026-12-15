@@ -747,7 +747,8 @@ One DLA-32 Plus, 2026-12-15, our firmware's bench command (`0xDC`) and our send 
 FPGA as the lower end sending, the CH569 as the upper end receiving and never sending; 32
 bits; `CFG` `0x0B` or `0x4B` (no acknowledge mode, dual DMA, without and with the receive
 toggle), `AUX` `0x21`; a link clock of 25 MHz made in the FPGA from its own 50 MHz oscillator,
-running all the time; data changing where that clock falls. About 26,000 frames of 4,096
+running all the time, and later of 60 MHz made from `HTCLK`; data changing where that clock
+falls. About 26,000 frames of 4,096
 bytes and 3,000 of 1,024 bytes, none flagged. All of it **[M]**; the runs are in
 [application/README.md](application/README.md#the-link-to-the-fpga-2026-12-15).
 
@@ -757,7 +758,14 @@ bytes and 3,000 of 1,024 bytes, none flagged. All of it **[M]**; the runs are in
   over the header and the payload, sent as one word. The block accepts it; this is the second
   source that was missing.
 - **A clock of the sender's own is enough** (question 2, in part): 25 MHz, with no relation to
-  the MCU's clock. Faster was not tried, and neither was a clock that stops.
+  the MCU's clock. A clock that stops was not tried.
+- **`HTCLK` runs at 120.0 MHz while the block is on and stops while it is off**, measured on
+  the FPGA's pin D13 against its 50 MHz oscillator.
+- **60 MHz works** (question 2, in part): the sender clocked by `HTCLK` and making `HRCLK` at
+  half its rate, the words changing where `HRCLK` falls. Frames of 4,096 bytes back to back
+  every 17.4 µs, **236 MB/s**; about 24,000 frames without a flag, after one frame flagged for
+  its CRC in the very first run, which did not come back. 120 MHz, with `HRCLK` sent back
+  through an output register as the open project does, was not tried.
 - **Seven periods between the ready and the header are enough** (question 6, in part); fewer
   were not tried. Between frames the send design drops its request with valid, waits for the
   ready to fall and asks again: a frame of 1,024 words every 1,041 periods, so about eight
@@ -786,8 +794,8 @@ bytes and 3,000 of 1,024 bytes, none flagged. All of it **[M]**; the runs are in
 - **With the block enabled, it drives the ready** on `HTACK` (PA10) for each request; the
   pins were set up as section 1.4 says, so question 13 is open for pins that are not.
 - **Polling works but can miss a flag**: firmware that reads the flag in a loop saw a frame
-  11 µs after its credit and 42 µs for 4,096 bytes, and with frames 11 µs apart it missed
-  about one flag in 255.
+  11 µs after its credit and 42 µs for 4,096 bytes at 25 MHz, and with frames 11 µs apart it
+  missed about one flag in 255; with frames of 1,024 bytes at 60 MHz, about three.
 
 ## Provenance
 

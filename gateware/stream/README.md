@@ -26,11 +26,18 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   reader instead of passing on wrong samples.
 - **Two buffers of a block each** between the packer and the link: one is filled while the
   other goes out. A block goes out when the MCU has given a credit and a buffer is full.
-- **The link** is the send design's: a 25 MHz clock of its own, a header whose 26 free bits
-  hold the count of frames sent, 256 payload words (one block), the CRC-32.
-- **The light**: blue, on and off about every 0.7 s, while the design is loaded; green for
-  about 0.3 s after a frame went out; red for as long after samples were dropped. The PWM
-  outputs are held low.
+- **The link** is the send design's sender: a header whose 26 free bits hold the count of
+  frames sent, 256 payload words (one block), the CRC-32. It runs on the clock the MCU's HSPI
+  block puts out (120 MHz on D13, only while the block is on) and makes the link's clock from
+  it at half that, **60 MHz**: 240 MB/s raw. `MCU_CLOCK` = 0 runs it on the oscillator
+  instead, a 25 MHz link as in the send design.
+- **Two clocks, crossed at the buffers.** Samples, packer and the filling of the buffers run
+  on the 50 MHz oscillator, the link on the MCU's clock. Each buffer has a toggle on each
+  side ("filled", "gone out"), and each side sees the other's through two registers, so a
+  buffer can only look full or empty later than it became so, never sooner.
+- **The light**: blue, on and off about every 0.7 s, while the design is loaded; green for a
+  moment after each frame, which looks like a glow while frames go; red for about 0.3 s after
+  samples were dropped. The PWM outputs are held low.
 - `PROBE` = 1 puts the design's state on the 32 data lines between frames instead of letting
   them go, for `dla_fw hspi lines` (the bits are in `stream_top.v`, at `probe`). The MCU only
   reads those lines, so nothing fights. It found the fault below; it is 0 by default.
@@ -42,7 +49,7 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
 | [`rtl/stream_top.v`](rtl/stream_top.v) | the design: the samples, the drops, the two buffers, the light |
 | [`../send/rtl/hspi_sender.v`](../send/rtl/hspi_sender.v) | the sender, taken from the send design |
 | [`../packer/rtl/packed_encoder.v`](../packer/rtl/packed_encoder.v) | the packer, 32 channels wide |
-| [`constraints/stream.fdc`](constraints/stream.fdc) | the pins and the clock, as the send design's |
+| [`constraints/stream.fdc`](constraints/stream.fdc) | the pins as the send design's, and both clocks |
 | [`sim/stream_tb.v`](sim/stream_tb.v) | the simulation, with a model of the MCU's block |
 | [`sim/check.sh`](sim/check.sh) | runs it and hands the blocks to the reference decoder |
 | [`build.tcl`](build.tcl) | the build with Pango Design Suite |
@@ -58,11 +65,15 @@ It needs cargo and Icarus Verilog. The testbench asks for frames faster than blo
 one at a time with long pauses, so that samples are dropped, then fast again. It checks each
 frame as the MCU's block would (header, number, count, CRC) and writes the blocks to a file;
 `stream_check` (an example of the protocol crate) then decodes them with the reference decoder
-and checks that every block is good and in order and every sample is the pattern's. It runs
-three times: a sample every 3 clocks, and every 2 clocks with the first credit at an even and
-at an odd clock (see the fault below). Nine copies of the design with one thing wrong each
-(drops not told, told in the wrong clock, samples taken before the drop is told, the buffers
-mixed up or written over, the pattern or the index wrong) all fail it.
+and checks that every block is good and in order and every sample is the pattern's. The
+testbench has its own 120 MHz MCU clock, unrelated to the oscillator. It runs five times:
+with the link on the MCU's clock a sample every 3 clocks, and every 2 clocks with the first
+credit at an even and at an odd clock (see the fault below); with the link on the oscillator
+every 3 and every 2. Ten copies of the design with one thing wrong each (drops not told,
+told in the wrong clock, samples taken before the drop is told, the buffers mixed up,
+written over or let go too soon, the pattern or the index wrong) all fail it. What a
+simulator cannot show is whether the crossing between the clocks is safe: that rests on
+the two registers on each side and on the device.
 
 ## Building it
 
@@ -74,11 +85,11 @@ pds_shell.exe -file gateware/stream/build.tcl -work_dir gateware/stream/build
 The script takes the sender and the packer from their folders, so the archive for the build
 server has to hold `gateware/send` and `gateware/packer` as well.
 
-Built on 2026-12-15 with Pango Design Suite 2024.2-SP2: 891 registers, 1,244 LUTs and 3 block
-RAMs of the PGL22G; 7.9 ns to spare of the 20 ns period. `stream_top.bin` (as committed,
-1 MS/s) is 763,724 bytes, SHA-256
-`42d545dbdb900e2631a2dbb2b1063a010c63daad3037fbc3107d5e0c9a21c146`; with `DIVIDE` 2,
-`3233e3f0a47cf820d65a9221fe1445c297e6bc4968cc8f89f39bbf34462e470a`.
+Built on 2026-12-15 with Pango Design Suite 2024.2-SP2: 890 registers, 1,229 LUTs and 3 block
+RAMs of the PGL22G; 2.0 ns to spare in the worse of the two clocks (the MCU's 8.33 ns).
+`stream_top.bin` (as committed, 1 MS/s, link at 60 MHz) is 763,724 bytes, SHA-256
+`15779aa1d4f7750b754a0490418a1ad0c2d3781717ff227b68a7dc479fdc2b3c`; with `DIVIDE` 2,
+`4f0985a5611665788b951e53318ffa625dc4b3ea53518930ae41f5b398a9cd1f`.
 
 ## On a device (2026-12-15)
 
@@ -87,6 +98,9 @@ HSPI receiver ([its results](../../firmware/application/README.md#the-link-to-th
 `dla_fw hspi blocks` switches the block on, takes blocks one frame at a time, reads each from
 the MCU's receive buffer and checks it with the reference decoder, then asks for 255 frames at
 once and checks one more block after them:
+
+First with the link on the oscillator at 25 MHz (`MCU_CLOCK` 0, which was then the only
+clock):
 
 ```text
 > dla_fw hspi blocks 8             (DIVIDE 2: 25 MS/s)
@@ -103,10 +117,9 @@ once and checks one more block after them:
 9 blocks read and right, 2 of them runs: 3143 samples, each the pattern's; 1075271 samples the design says it dropped.
 ```
 
-- **Every block was right and every sample in it the pattern's.** With the design as
-  committed: 25 loads, 693 blocks read one at a time and checked, at 1 MS/s and at
-  25 MS/s, plain blocks and blocks of runs. Before the fix below no block that came was
-  wrong either.
+- **Every block was right and every sample in it the pattern's**: 25 loads, 693 blocks read
+  one at a time and checked, at 1 MS/s and at 25 MS/s, plain blocks and blocks of runs.
+  Before the fix below no block that came was wrong either.
 - **Drops are reported where they happen**: between two blocks read 25 ms apart the design
   drops what it cannot keep, and the next block says how many; the decoder's count and the
   pattern agree on every one.
@@ -117,6 +130,26 @@ once and checks one more block after them:
   At 1 MS/s the same burst takes 103 ms: the samples are then what holds it up.
 - The firmware's polling counts 254 of the 255 frames of a burst; the next block's number
   shows that all 255 went (the same as with the send design).
+
+Then with the link on the MCU's clock at 60 MHz, the design as committed:
+
+- **Every block right again**: 17 loads, 637 blocks read and checked (one run of 301), at
+  1 MS/s and 25 MS/s.
+- **At 25 MS/s the link no longer holds anything up**: a burst of 255 now takes 4.17 ms,
+  longer than at 25 MHz, because it waits for blocks to fill. With the slower link, samples
+  were dropped all through the burst and every drop pushed out the block in work half
+  full; now the link takes the blocks as fast as they fill, whole. What the link itself
+  carries at 60 MHz was measured with frames of 4,096 bytes (below): 236 MB/s.
+- The polling counts 252 of 255 frames in a burst: frames now come every few microseconds.
+
+The 60 MHz link was tried first with the send design, clocked from the MCU's clock in a
+build that is not committed: bursts of 255 frames of 4,096 bytes took 4.43 ms each,
+**236 MB/s** (at 25 MHz: 98 MB/s), and 7,650 frames checked one at a time and 15,300 in
+bursts were right, in five loads. In the very first run after the first load the first
+frame was flagged for its CRC; that did not come back and is not explained. Before that a
+build that only counts the MCU's clock against the oscillator showed it at 120.0 MHz
+(2,516,717 periods in 2^20 periods of 50 MHz) while the MCU's block is on, and stopped while
+it is off.
 
 **A fault it found:** the first build hung in 10 of 15 loads at 25 MS/s, always at the first
 frame after samples were dropped. Read through `PROBE`, the design was telling the packer of
@@ -135,6 +168,9 @@ The light was not looked at. Afterwards the flash's design was loaded again
 
 - **The inputs.** The samples are made here. Which pin of each input pair to sample, the
   threshold, and sampling faster than one sample in a clock are the next parts.
+- **A link at 120 MHz**, the MCU's clock itself, as the open project runs it. That needs the
+  clock sent back to the MCU through an output DDR register or an inverted clock, with
+  their timing; the suite's documentation of the primitive is not among what is installed.
 - **The MCU passing the blocks on over USB 3.** Here the host reads them out of the MCU's
   buffer one at a time over USB 2; at speed the firmware has to hand them on as they come.
 - **Starting and stopping.** Sampling starts with the first credit and never stops; the
