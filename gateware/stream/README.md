@@ -164,6 +164,11 @@ makes the old logic fail. After the fix: 15 loads of 15 right at 25 MS/s, and 8 
 The light was not looked at. Afterwards the flash's design was loaded again
 (`dla_fw supply reload`).
 
+**Over USB 3 as well:** with our firmware's relay the MCU hands the blocks on to its stream
+endpoint as they come. 935,232 blocks at 25 MS/s reached the host whole, every sample
+right and none dropped
+([firmware/application](../../firmware/application/README.md#passing-the-fpgas-blocks-on-over-usb-3-2026-12-15)).
+
 ## Not done
 
 - **The inputs.** The samples are made here. Which pin of each input pair to sample, the
@@ -171,8 +176,6 @@ The light was not looked at. Afterwards the flash's design was loaded again
 - **A link at 120 MHz**, the MCU's clock itself, as the open project runs it. That needs the
   clock sent back to the MCU through an output DDR register or an inverted clock, with
   their timing; the suite's documentation of the primitive is not among what is installed.
-- **The MCU passing the blocks on over USB 3.** Here the host reads them out of the MCU's
-  buffer one at a time over USB 2; at speed the firmware has to hand them on as they come.
 - **Starting and stopping.** Sampling starts with the first credit and never stops; the
   packer's `finish` is not used; the frame numbers start at the load, so the MCU's block has
   to be switched on before the first frame (the bench command sets the block's number to

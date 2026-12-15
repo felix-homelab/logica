@@ -6,21 +6,28 @@
 //! stop it and what each flag asks for are the facts collected in `firmware/usb3-research.md`
 //! (sections 1 and 3) from Apache-2.0 and MIT example code; the code is written new from that
 //! note. Nothing answers on any endpoint: this is the link only.
+//!
+//! The stream endpoint sends a test pattern, or relays the frames that come from the FPGA
+//! over the HSPI block: the block writes each frame's payload into the next 1,024 bytes of a
+//! ring in RAMX, and the endpoint sends its bursts out of the same ring, so that nothing is
+//! copied. The FPGA sends a frame for every credit; a credit is given only when the block
+//! has been pointed at the frame's place and that place is free.
 
 use core::ptr::{read_volatile, write_volatile};
 
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::REPLY_BYTES;
+use logica_dla_firmware::hspi::{SC_NUMBER, SC_TOGGLE};
 use logica_dla_firmware::usb3::{
     ADDRESSED, CONFIGURED, DESCRIPTOR_EVENT, HOST_PRESENT, LINK_DISABLED, LINK_READY, RECORD_LAST,
     RECORD_SURVEY, REQUEST_EVENT, SET_UP, STAGE_DATA_OUT, STAGE_IN_TAKEN, STAGE_STATUS, STAGE_UNEXPECTED,
     START_ADDRESSED, START_READY, START_RECOVERY, START_RESET, START_SET_UP, STAYED_BUSY, STREAM_AWAY_TICKS,
     STREAM_BUSY_TICKS, STREAM_ENDED, STREAM_GIVEN_UP, STREAM_MISCOUNTED, STREAM_NUDGED, STREAM_RESET,
-    STREAM_UNSETTLED, StreamTest, Survey, TRIED, Trial, USB_STATUS_EVENT,
+    STREAM_STARVED, STREAM_TROUBLE, STREAM_UNSETTLED, StreamTest, Survey, TRIED, Trial, USB_STATUS_EVENT,
 };
 use logica_dla_firmware::usb3_control::{BULK_BYTES, Control, EP0_BYTES, STREAM_ENDPOINT, control};
 
-use crate::ch569::{Reg, TICKS_PER_MS, feed_watchdog, now, ticks_since, wait_ms};
+use crate::ch569::{Reg, TICKS_PER_MS, feed_watchdog, now, relay, ticks_since, wait_ms};
 
 const fn register(offset: usize) -> Reg<u32> {
     Reg::at(0x4000_8000 + offset)
@@ -384,12 +391,16 @@ pub struct Port {
     stream: Option<Stream>,
 }
 
-/// A test pattern on its way: the packets in a burst, the bursts still to send and the
-/// number of the next one.
+/// A stream on its way: the packets in a burst, the bursts still to send and the number of
+/// the next one.
 struct Stream {
     packets: u32,
     left: u32,
     number: u32,
+    /// Where the burst that waits starts.
+    base: u32,
+    /// The FPGA's frames, when they are what is sent.
+    relay: Option<Relay>,
     /// When the burst that waits was armed.
     armed: u32,
     /// The packets of the burst that have not gone, and the sequence number the next of
@@ -411,6 +422,67 @@ struct Stream {
     away: u32,
     busy: u32,
     events: u32,
+}
+
+/// The FPGA's frames on their way through the ring. Frame k (from 0) goes to the ring's
+/// slot k modulo `slots`, and to the block's buffer register `(k + first) % 2`: the block
+/// takes the two in turn, from the one it was at when the relay started. All counts are of
+/// frames from the relay's start.
+struct Relay {
+    slots: u32,
+    first: u32,
+    /// Frames that came good, by the block's receive number.
+    received: u32,
+    /// The receive number at the last look.
+    number: u8,
+    /// Frames the block has been pointed at a place for, and credits given: as many.
+    pointed: u32,
+    /// Frames the host has taken: their slots may be filled again.
+    taken: u32,
+    /// Frames asked for in all: the stream's packets.
+    wanted: u32,
+    /// How often the block reported trouble, and how often a burst waited for frames.
+    trouble: u32,
+    starved: u32,
+}
+
+/// The ring the FPGA's frames pass through: up to 48 slots of 1,024 bytes in RAMX, where the
+/// test pattern's buffer, the loader's ring and the HSPI commands' buffers are, none of which
+/// is in use meanwhile. The block writes 16 bytes behind a payload; those of the last slot
+/// fall behind the ring, before 0x2002_D010, which nothing uses.
+const RING: u32 = 0x2002_1000;
+const RING_SLOTS: u32 = 48;
+
+/// Where frame `k` goes.
+#[inline(always)]
+fn slot_address(relay: &Relay, k: u32) -> u32 {
+    #[allow(clippy::cast_possible_truncation)]
+    const SLOT: u32 = BULK_BYTES as u32;
+    RING + (k % relay.slots) * SLOT
+}
+
+/// Looks at the HSPI block: counts the frames that came, points the block's free buffer
+/// register at the next place that is free, and gives a credit for every frame it was
+/// pointed for. At most two frames are on their way, one for each register.
+#[unsafe(link_section = ".data.stream")]
+#[inline(never)]
+fn relay_look(relay: &mut Relay) {
+    let number = relay::sequence() & SC_NUMBER;
+    relay.received = relay.received.wrapping_add(u32::from(number.wrapping_sub(relay.number) & SC_NUMBER));
+    relay.number = number;
+    if relay::trouble() {
+        relay.trouble = relay.trouble.wrapping_add(1);
+    }
+    // Frame j's register is free once frame j - 2 has come; its slot, and the next one that
+    // the 16 bytes behind its payload reach, once the host has taken what was there.
+    while relay.pointed < relay.wanted
+        && relay.pointed < relay.received + 2
+        && relay.pointed + 1 < relay.taken + relay.slots
+    {
+        relay::point(relay.pointed + relay.first, slot_address(relay, relay.pointed));
+        relay.pointed += 1;
+        relay::credit();
+    }
 }
 
 /// Full packets to send, with the bit the examples set whenever data is armed.
@@ -475,22 +547,46 @@ impl Port {
         }
     }
 
-    /// Starts sending a test pattern on the stream endpoint. The link must be set up.
+    /// Starts sending on the stream endpoint: a test pattern, or the frames that come from
+    /// the FPGA. The link must be set up; for a relay the HSPI block must be on, with its two
+    /// buffers in turn.
     pub fn stream(&mut self, test: StreamTest) {
-        let words = usize::from(test.packets) * BULK_BYTES / 4;
-        for word in 1..words {
-            // SAFETY: within the 16 KiB of RAMX set aside for the stream; the block reads
-            // them only while a burst is armed, which none is here.
-            #[allow(clippy::cast_possible_truncation)]
-            unsafe {
-                write_volatile((STREAM_BUFFER as *mut u32).add(word), word as u32);
+        let packets = u32::from(test.packets);
+        let relay = if test.relay {
+            let sequence = relay::sequence();
+            let mut relay = Relay {
+                slots: packets * (RING_SLOTS / packets),
+                first: u32::from(sequence & SC_TOGGLE != 0),
+                received: 0,
+                number: sequence & SC_NUMBER,
+                pointed: 0,
+                taken: 0,
+                wanted: packets.saturating_mul(test.bursts),
+                trouble: 0,
+                starved: 0,
+            };
+            let _ = relay::trouble();
+            relay_look(&mut relay);
+            Some(relay)
+        } else {
+            let words = usize::from(test.packets) * BULK_BYTES / 4;
+            for word in 1..words {
+                // SAFETY: within the 16 KiB of RAMX set aside for the stream; the block reads
+                // them only while a burst is armed, which none is here.
+                #[allow(clippy::cast_possible_truncation)]
+                unsafe {
+                    write_volatile((STREAM_BUFFER as *mut u32).add(word), word as u32);
+                }
             }
-        }
+            None
+        };
         UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
         self.stream = Some(Stream {
-            packets: u32::from(test.packets),
+            packets,
             left: test.bursts,
             number: 0,
+            base: STREAM_BUFFER,
+            relay,
             armed: now(),
             waiting: 0,
             sequence: 0,
@@ -506,13 +602,23 @@ impl Port {
         self.send_burst();
     }
 
-    /// Arms the next burst of the stream and tells the host.
+    /// Arms the next burst of the stream and tells the host. In a relay, only once all its
+    /// frames have come; until then no burst waits.
     #[inline(always)]
     fn send_burst(&mut self) {
         let Some(stream) = &mut self.stream else { return };
-        // SAFETY: the first word of the stream's buffer; no burst is armed.
-        unsafe { write_volatile(STREAM_BUFFER as *mut u32, stream.number) };
-        UEP1_TX_DMA.write(STREAM_BUFFER);
+        if let Some(relay) = &stream.relay {
+            let first = stream.number * stream.packets;
+            if relay.received < first + stream.packets {
+                stream.waiting = 0;
+                return;
+            }
+            stream.base = slot_address(relay, first);
+        } else {
+            // SAFETY: the first word of the stream's buffer; no burst is armed.
+            unsafe { write_volatile(STREAM_BUFFER as *mut u32, stream.number) };
+        }
+        UEP1_TX_DMA.write(stream.base);
         stream.waiting = stream.packets;
         stream.sequence = (UEP1_TX_CTRL.read() >> 21) & 0x1F;
         arm_stream(stream.packets);
@@ -537,7 +643,7 @@ impl Port {
         }
         if stream.idle >= STREAM_GIVE_UP_MS / STREAM_NUDGE_MS {
             let number = stream.number;
-            self.stream = None;
+            self.end_stream();
             UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
             self.trial.note_last(STREAM_GIVEN_UP, number);
             return;
@@ -552,16 +658,33 @@ impl Port {
         }
     }
 
+    /// Ends the stream, and a relay with it: the HSPI block's buffers are pointed back where
+    /// the commands read them. Frames still on their way go there.
+    fn end_stream(&mut self) -> Option<Stream> {
+        let stream = self.stream.take();
+        if stream.as_ref().is_some_and(|stream| stream.relay.is_some()) {
+            relay::done();
+        }
+        stream
+    }
+
     /// While a stream runs, its endpoint is looked at many times for each look at everything
     /// else: the time from a burst's end to the next one's arming is what limits the rate.
-    /// Gives way as soon as anything else has happened.
+    /// A relay's HSPI block is looked at as often, and a burst whose frames have all come is
+    /// armed. Gives way as soon as anything else has happened.
     #[unsafe(link_section = ".data.stream")]
     #[inline(never)]
     fn serve_stream(&mut self) {
         const STREAM_EVENT: u32 = USB_TRANSACTION | (1 << 8) | USB_DIRECTION_IN;
         for _ in 0..STREAM_LOOKS {
-            if self.stream.is_none() {
+            let Some(stream) = &mut self.stream else {
                 return;
+            };
+            if let Some(relay) = &mut stream.relay {
+                relay_look(relay);
+                if stream.waiting == 0 && relay.received >= (stream.number + 1) * stream.packets {
+                    self.send_burst();
+                }
             }
             let status = USB_STATUS.read();
             if status & (USB_TRANSACTION | USB_ENDPOINT | USB_DIRECTION_IN) == STREAM_EVENT {
@@ -602,7 +725,7 @@ impl Port {
                 stream.settled = stream.settled.wrapping_add(1);
             }
         }
-        if went == stream.waiting && stream.left > 1 {
+        if went == stream.waiting && stream.left > 1 && stream.relay.is_none() {
             let number = stream.number.wrapping_add(1);
             // SAFETY: the first word of the stream's buffer; the burst has gone.
             unsafe { write_volatile(STREAM_BUFFER as *mut u32, number) };
@@ -644,7 +767,7 @@ impl Port {
             stream.stops = stream.stops.wrapping_add(1);
             let done = stream.packets - stream.waiting;
             #[allow(clippy::cast_possible_truncation)]
-            UEP1_TX_DMA.write(STREAM_BUFFER + done * BULK_BYTES as u32);
+            UEP1_TX_DMA.write(stream.base + done * BULK_BYTES as u32);
             arm_stream(stream.waiting);
             stream.armed = now();
             stream.busy = stream.busy.wrapping_add(ticks_since(noticed));
@@ -652,16 +775,30 @@ impl Port {
         }
         stream.left -= 1;
         stream.number = stream.number.wrapping_add(1);
+        if let Some(relay) = &mut stream.relay {
+            relay.taken += stream.packets;
+        }
         if stream.left == 0 {
             let (stops, events, settled) = (stream.stops, stream.events.max(1), stream.settled);
             let (away, busy) = (stream.away / events, stream.busy / events);
-            self.stream = None;
+            let relayed = stream.relay.as_ref().map(|relay| (relay.trouble, relay.starved));
+            self.end_stream();
             self.trial.note_last(STREAM_ENDED, stops);
             self.trial.note_last(STREAM_UNSETTLED, settled);
             self.trial.note_last(STREAM_AWAY_TICKS, away);
             self.trial.note_last(STREAM_BUSY_TICKS, busy);
+            if let Some((trouble, starved)) = relayed {
+                self.trial.note_last(STREAM_TROUBLE, trouble);
+                self.trial.note_last(STREAM_STARVED, starved);
+            }
         } else {
             self.send_burst();
+            if let Some(stream) = &mut self.stream
+                && stream.waiting == 0
+                && let Some(relay) = &mut stream.relay
+            {
+                relay.starved = relay.starved.wrapping_add(1);
+            }
             if let Some(stream) = &mut self.stream {
                 stream.busy = stream.busy.wrapping_add(ticks_since(noticed));
             }
@@ -852,7 +989,7 @@ impl Port {
                 let bulk = self.serve == Serve::Commands;
                 endpoint0(&mut self.ep0, status & USB_DIRECTION_IN != 0, bulk, &mut self.trial, ms);
                 if core::mem::take(&mut self.ep0.stream_reset)
-                    && let Some(stream) = self.stream.take()
+                    && let Some(stream) = self.end_stream()
                 {
                     self.trial.note_last(STREAM_RESET, stream.number);
                 }

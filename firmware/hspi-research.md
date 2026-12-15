@@ -766,6 +766,12 @@ bytes and 3,000 of 1,024 bytes, none flagged. All of it **[M]**; the runs are in
   every 17.4 µs, **236 MB/s**; about 24,000 frames without a flag, after one frame flagged for
   its CRC in the very first run, which did not come back. 120 MHz, with `HRCLK` sent back
   through an output register as the open project does, was not tried.
+- **Moving the buffer addresses while frames come works** (section 5.4): with the toggle on,
+  the firmware writes the register of the buffer just filled with the place of the frame
+  after next, while the block fills the other one, and gives the credit for that frame only
+  then. About 935,000 frames of 1,024 bytes went into a ring of 48 places in RAMX this way
+  and on to USB 3, every one where it should be. The block's receive number counted them
+  without a miss.
 - **Seven periods between the ready and the header are enough** (question 6, in part); fewer
   were not tried. Between frames the send design drops its request with valid, waits for the
   ready to fall and asks again: a frame of 1,024 words every 1,041 periods, so about eight

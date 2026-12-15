@@ -21,6 +21,7 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
@@ -44,12 +45,13 @@ use logica_device::usb::NusbTransport;
 use logica_fnirsi_dla::boot::{Link, UsbLink};
 use logica_fnirsi_dla::ours::{Firmware, FirmwareError};
 use logica_fnirsi_dla::ours_wire::{
-    CAN_HSPI, CAN_LOAD_FPGA, CAN_SET_LINES, CAN_SWITCH_FPGA_SUPPLY, Description, Flash, HSPI_AUX_PLAIN,
-    HSPI_BUFFER_BYTES, HSPI_CFG_PLAIN, HSPI_SEND_WORDS, HSPI_WRONG_COUNT, HSPI_WRONG_CRC, HSPI_WRONG_NUMBER,
-    HSPI_WRONG_OVERFLOW, HSPI_WRONG_WORD, Heard, HspiFrames, HspiRegisters, LOAD_KEEP_COUNTER,
-    LOAD_SET_COUNTER, Loaded, Mode, Port, Ports, Supply, TICKS_PER_MS, TRIAL_ADDRESSED, TRIAL_CONFIGURED,
-    TRIAL_DESCRIPTOR_EVENT, TRIAL_HOST_PRESENT, TRIAL_LINK_DISABLED, TRIAL_LINK_READY, TRIAL_REQUEST_EVENT,
-    TRIAL_SET_UP, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT, Usb3Trial, link_flag_name,
+    CAN_HSPI, CAN_LOAD_FPGA, CAN_RELAY, CAN_SET_LINES, CAN_SWITCH_FPGA_SUPPLY, Description, Flash,
+    HSPI_AUX_PLAIN, HSPI_BUFFER_BYTES, HSPI_CFG_PLAIN, HSPI_CFG_TOGGLE, HSPI_SEND_WORDS, HSPI_WRONG_COUNT,
+    HSPI_WRONG_CRC, HSPI_WRONG_NUMBER, HSPI_WRONG_OVERFLOW, HSPI_WRONG_WORD, Heard, HspiFrames,
+    HspiRegisters, LOAD_KEEP_COUNTER, LOAD_SET_COUNTER, Loaded, Mode, Port, Ports, Supply, TICKS_PER_MS,
+    TRIAL_ADDRESSED, TRIAL_CONFIGURED, TRIAL_DESCRIPTOR_EVENT, TRIAL_HOST_PRESENT, TRIAL_LINK_DISABLED,
+    TRIAL_LINK_READY, TRIAL_REQUEST_EVENT, TRIAL_SET_UP, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT,
+    Usb3Trial, link_flag_name,
 };
 use logica_fnirsi_dla::{sent, tell};
 use logica_fnirsi_dla_protocol::packed::{BLOCK_BYTES, StreamCheck, block_from_bytes, holds_runs};
@@ -74,6 +76,7 @@ usage: dla_fw <subcommand>
   usb3 stay                             go to USB 3 and take the commands there: every subcommand then works over USB 3. The analyser goes back to USB 2 after usb3 leave, when the link is lost, or when no command came for 10 s
   usb3 survey [cfg] [starts] [on] [off]  bring the USB 3 link up again and again and say how each start went. cfg is the link configuration register's start value in hexadecimal (0 for the usual 0x140), then the number of starts (16 are kept) and the tenths of a second on and off (16, 5 and 3)
   usb3 stream [megabytes] [packets]     on USB 3: have a test pattern sent on the stream endpoint (256 MB in bursts of 4 packets), check it and say how fast it came
+  usb3 relay [blocks] [packets]         on USB 3, with the stream design freshly loaded (gateware/stream): switch the HSPI block on, have the firmware pass that many of the FPGA's blocks (16,384) on to the stream endpoint in bursts of 4 packets, check every block and sample, and say how fast they came
   usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
   usb3 last                             what the last such try reported
@@ -322,6 +325,10 @@ fn show_trial(trial: &Usb3Trial) {
             println!("  burst {ms:>5}: the host took nothing for two seconds; the stream was given up");
         } else if kind == 0x7A {
             println!("  burst {ms:>5}: the host started the stream's endpoint again, which ended the stream");
+        } else if kind == 0x7B {
+            println!("  the HSPI block reported a bad frame or an overflow {ms} times during the relay");
+        } else if kind == 0x7C {
+            println!("  {ms} times a burst of the relay could have gone before its frames had all come");
         } else if kind == 0x74 {
             println!("  burst {ms:>5}: nothing was taken for a while; the host was told again");
         } else if let 0x70..=0x73 = kind {
@@ -638,6 +645,62 @@ fn read_stream<L: Link>(firmware: &mut Firmware<L>, count: u32) -> Result<(), St
     Ok(())
 }
 
+/// On USB 3, with the stream design freshly loaded: has the firmware pass about `blocks` of
+/// the FPGA's blocks on to the stream endpoint and checks every one with [`StreamCheck`].
+fn relay<L: Link>(firmware: &mut Firmware<L>, blocks: u32, packets: u8) -> Result<(), String> {
+    if firmware.description().link != 3 {
+        return Err("The relay runs on USB 3: load the design, then usb3 stay.".into());
+    }
+    if firmware.description().capabilities & CAN_RELAY == 0 {
+        return Err("This firmware cannot pass the FPGA's frames on to its stream endpoint.".into());
+    }
+    // The block's frame number starts at 0, as does a freshly loaded design's.
+    firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
+    let bursts = blocks.div_ceil(u32::from(packets));
+    let mut check = StreamCheck::new();
+    let mut wrong: Option<String> = None;
+    let mut bytes = 0usize;
+    let started = std::time::Instant::now();
+    let result = firmware.stream_relay(packets, bursts, &mut |piece| {
+        bytes += piece.len();
+        if wrong.is_some() {
+            return;
+        }
+        for (place, packet) in piece.chunks(BLOCK_BYTES).enumerate() {
+            let Ok(packet) = <&[u8; BLOCK_BYTES]>::try_from(packet) else {
+                wrong = Some(format!("A packet of {} bytes came.", packet.len()));
+                return;
+            };
+            let block = block_from_bytes(packet);
+            if let Err(error) = check.take(&block) {
+                let at = u64::from(check.blocks) + u64::from(check.lost_blocks);
+                wrong = Some(format!("The block after the {at} before it ({place} in its piece): {error}"));
+                return;
+            }
+        }
+    });
+    let seconds = started.elapsed().as_secs_f64();
+    let _ = firmware.hspi_stop();
+    #[allow(clippy::cast_precision_loss)]
+    let megabytes = bytes as f64 / 1e6;
+    println!(
+        "{} blocks, {megabytes:.1} MB in {seconds:.2} s in bursts of {packets}: {:.1} MB/s.",
+        bytes / BLOCK_BYTES,
+        megabytes / seconds
+    );
+    #[allow(clippy::cast_precision_loss)]
+    let rate = check.samples as f64 / seconds / 1e6;
+    println!(
+        "{} blocks right, {} of them runs: {} samples, each the pattern's ({rate:.1} MS/s arrived); {} the design says it dropped; {} blocks lost on the way.",
+        check.blocks, check.run_blocks, check.samples, check.dropped, check.lost_blocks
+    );
+    result.map_err(failed)?;
+    match wrong {
+        Some(wrong) => Err(wrong),
+        None => Ok(()),
+    }
+}
+
 /// With a slow build of the send design loaded: gives it a credit and the MCU's ready by hand,
 /// reads the frame off the pins and checks it, `count` times.
 fn read_sent<L: Link>(firmware: &mut Firmware<L>, count: u32, words: usize) -> Result<(), String> {
@@ -881,6 +944,7 @@ fn run() -> Result<(), String> {
         Usb3Last,
         /// Megabytes and the packets in a burst.
         Stream(u32, u8),
+        Relay(u32, u8),
         Hspi,
         HspiOn(u8, u8),
         HspiOff,
@@ -939,6 +1003,18 @@ fn run() -> Result<(), String> {
             match (megabytes, packets) {
                 (Some(megabytes), Some(packets)) => Plan::Stream(megabytes, packets),
                 _ => return Err("usb3 stream takes the megabytes to send, 1 to 2048, and the packets in a burst, 1 to 16.".into()),
+            }
+        }
+        ["usb3", "relay"] => Plan::Relay(16_384, 4),
+        ["usb3", "relay", blocks, rest @ ..] if rest.len() <= 1 => {
+            let blocks = blocks.parse().ok().filter(|count| (1..=16_777_216).contains(count));
+            let packets = match rest.first() {
+                Some(text) => text.parse().ok().filter(|count| (1..=16).contains(count)),
+                None => Some(4),
+            };
+            match (blocks, packets) {
+                (Some(blocks), Some(packets)) => Plan::Relay(blocks, packets),
+                _ => return Err("usb3 relay takes the blocks to pass on, 1 to 16,777,216, and the packets in a burst, 1 to 16.".into()),
             }
         }
         ["usb3", "survey", numbers @ ..] if numbers.len() <= 4 => {
@@ -1140,6 +1216,7 @@ fn run() -> Result<(), String> {
             }
             result.map_err(failed)?;
         }
+        Plan::Relay(blocks, packets) => relay(&mut firmware, blocks, packets)?,
         Plan::Usb3Try(tenths, mode, survey) => {
             let away_only = mode != 0 && mode != 4;
             let mut away = u64::from(tenths) * 100;
