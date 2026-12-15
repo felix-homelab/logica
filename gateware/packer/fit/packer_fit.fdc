@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The clock and three pins for packer_fit_top, for Pango Design Suite. The pins are only
+# there so that the design can be placed: the oscillator's pin, one line from the MCU and the
+# red light's pin (devices/fnirsi-dla/docs/pinout.md). Nothing is loaded.
+#
+# The period asked for is 10 ns, 100 MHz; the timing report says what is reached.
+
+create_clock -name {clk} [get_ports {clk}] -period {10} -waveform {0 5}
+
+define_attribute {n:clk} {PAP_CLOCK_DEDICATED_ROUTE} {FALSE}
+define_attribute {p:clk} {PAP_IO_DIRECTION} {INPUT}
+define_attribute {p:clk} {PAP_IO_LOC} {B15}
+define_attribute {p:clk} {PAP_IO_VCCIO} {3.3}
+define_attribute {p:clk} {PAP_IO_STANDARD} {LVCMOS33}
+
+define_attribute {p:serial_in} {PAP_IO_DIRECTION} {INPUT}
+define_attribute {p:serial_in} {PAP_IO_LOC} {C6}
+define_attribute {p:serial_in} {PAP_IO_VCCIO} {3.3}
+define_attribute {p:serial_in} {PAP_IO_STANDARD} {LVCMOS33}
+
+define_attribute {p:serial_out} {PAP_IO_DIRECTION} {OUTPUT}
+define_attribute {p:serial_out} {PAP_IO_LOC} {C2}
+define_attribute {p:serial_out} {PAP_IO_VCCIO} {3.3}
+define_attribute {p:serial_out} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:serial_out} {PAP_IO_DRIVE} {4}
+define_attribute {p:serial_out} {PAP_IO_SLEW} {SLOW}

@@ -19,3 +19,11 @@ was touched for it and nothing was built. No vendor bitstream, dump or disassemb
   and our layout is a different one.
 
 The encoder, the testbench and the vectors are ours.
+
+## Placed and routed (2026-12-15)
+
+The wrapper, the constraints and the build script in `fit/` were written by an AI agent
+(Claude) at the maintainer's request and run on the maintainer's build server (Pango Design
+Suite 2024.2-SP2 on Linux). The form of the constraints is that of
+[blink](../blink/README.md)'s. Read for the README: the builds' logs and the suite's timing
+reports, which are its output and are not committed. No device was touched.
