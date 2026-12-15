@@ -20,8 +20,8 @@ use logica_device::DeviceError;
 use crate::boot::Link;
 use crate::boot_wire;
 use crate::ours_wire::{
-    self as wire, Description, Flash, Heard, HspiBurst, HspiFrames, HspiRegisters, Loaded, Mode, Port, Ports,
-    Refused, Supply, Usb3Registers, Usb3Trial,
+    self as wire, Description, Flash, Heard, HspiBurst, HspiFrames, HspiRegisters, HspiSent, Loaded, Mode,
+    Port, Ports, Refused, Supply, Usb3Registers, Usb3Trial,
 };
 
 /// Why an operation stopped.
@@ -269,6 +269,15 @@ impl<L: Link> Firmware<L> {
         Self::ask(&mut self.link, &wire::hspi_burst(credits, within_ms), wire::parse_hspi_burst)
     }
 
+    /// `0xDC`: has the firmware send one frame to the FPGA with these free bits and 1 to
+    /// [`wire::HSPI_SEND_MOST`] payload words, and says what the block did. Refused while the
+    /// block is off, and refused here as malformed for another number of words.
+    pub fn hspi_send(&mut self, user: u32, words: &[u32]) -> Result<HspiSent, FirmwareError> {
+        let command = wire::hspi_send(user, words)
+            .ok_or(FirmwareError::Refused { command: wire::HSPI, refused: Refused::Malformed })?;
+        Self::ask(&mut self.link, &command, wire::parse_hspi_sent)
+    }
+
     /// `0xDC`: reads `bytes` bytes of receive buffer 0 or 1 from `offset`, in as many pieces
     /// as that takes. What the block wrote there last.
     pub fn hspi_buffer(&mut self, buffer: u8, offset: u16, bytes: u16) -> Result<Vec<u8>, FirmwareError> {
@@ -375,6 +384,8 @@ mod tests {
         silent_at: Option<u16>,
         buffer: Vec<u8>,
         written: Vec<(Register, u32)>,
+        /// The frames sent to the FPGA.
+        sent: Vec<(u32, Vec<u32>)>,
     }
 
     impl Hardware for Chip {
@@ -465,6 +476,10 @@ mod tests {
                 burst.frame(frame.flags, frame.status, 0, frame.udf, ticks);
             }
             burst
+        }
+        fn hspi_send(&mut self, user: u32, words: &[u32]) -> hspi::Sent {
+            self.sent.push((user, words.to_vec()));
+            hspi::Sent { done: true, flags: hspi::FLAG_SENT, sc_after: 1, ticks: 60, ..hspi::Sent::default() }
         }
         fn hspi_buffer(&mut self, _buffer: u8, offset: u16, into: &mut [u8]) {
             let from = usize::from(offset);
@@ -682,6 +697,22 @@ mod tests {
             firmware.hspi_start(wire::HSPI_CFG_PLAIN, wire::HSPI_AUX_PLAIN),
             Err(FirmwareError::Refused { command: wire::HSPI, refused: Refused::FpgaSupplyOff })
         );
+    }
+
+    #[test]
+    fn a_frame_goes_to_the_fpga_through_the_firmware() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        let off = Err(FirmwareError::Refused { command: wire::HSPI, refused: Refused::HspiOff });
+        assert_eq!(firmware.hspi_send(1, &[2]), off);
+        firmware.hspi_start(wire::HSPI_CFG_PLAIN, wire::HSPI_AUX_PLAIN).unwrap();
+        let sent = firmware.hspi_send(0x0300_0007, &[0xAABB_CCDD, 5]).unwrap();
+        assert!(sent.done);
+        assert_eq!((sent.flags, sent.sc_before, sent.sc_after, sent.ticks), (1, 0, 1, 60));
+        let malformed = Err(FirmwareError::Refused { command: wire::HSPI, refused: Refused::Malformed });
+        assert_eq!(firmware.hspi_send(0, &[]), malformed);
+        assert_eq!(firmware.hspi_send(0, &[0; 15]), malformed);
+        assert_eq!(fake.chip.sent, [(0x0300_0007, vec![0xAABB_CCDD, 5])], "26 free bits, every word");
     }
 
     #[test]

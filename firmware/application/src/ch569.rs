@@ -18,7 +18,9 @@ use logica_dla_bootloader::usb::BULK_BYTES;
 use logica_dla_firmware::Hardware;
 use logica_dla_firmware::bus::{self, DEEP_POWER_DOWN, Heard, READ_ID, RELEASE};
 use logica_dla_firmware::fpga::OFF_MS;
-use logica_dla_firmware::hspi::{Burst, Config, FLAG_RECEIVED, Frame, Register, Registers, SC_TOGGLE};
+use logica_dla_firmware::hspi::{
+    Burst, Config, FLAG_RECEIVED, FLAG_SENT, Frame, Register, Registers, SC_TOGGLE, SEND_WAIT_MS, Sent,
+};
 use logica_dla_firmware::identity::FACTORY_MODEL_OFFSET;
 use logica_dla_firmware::lines::{Mode, Port, Setting};
 use logica_dla_firmware::load::{self, Outcome, Request, Ring};
@@ -776,6 +778,55 @@ fn hspi_burst(credits: u8, within_ms: u32) -> Burst {
     burst
 }
 
+/// Where a frame to the FPGA is put for the block to send: RAMX behind the relay's ring.
+const HSPI_SEND_BUFFER: u32 = 0x2002_D100;
+const HSPI_TX_ADDR: [Reg<u32>; 2] = [Reg::at(HSPI + 0x04), Reg::at(HSPI + 0x08)];
+const HSPI_DMA_LEN: [Reg<u16>; 2] = [Reg::at(HSPI + 0x14), Reg::at(HSPI + 0x18)];
+/// `R8_HSPI_CTRL`: send one frame; the block clears it.
+const HSPI_SEND_NOW: u8 = 0x04;
+
+/// One frame to the FPGA, as the datasheet's procedure has it (`hspi-research.md`, "Sending"):
+/// the payload in RAMX, both address and length registers, both user fields, the flag
+/// cleared, then the block told to send; then its flag, or the time running out.
+fn hspi_send(user: u32, words: &[u32]) -> Sent {
+    for (at, &word) in words.iter().enumerate() {
+        // SAFETY: 56 bytes at most, in RAMX that nothing else uses while a frame is sent.
+        unsafe { write_volatile((HSPI_SEND_BUFFER as *mut u32).add(at), word) };
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    let length = (words.len() * 4 - 1) as u16;
+    for (address, size) in HSPI_TX_ADDR.iter().zip(HSPI_DMA_LEN.iter()) {
+        address.write(HSPI_SEND_BUFFER);
+        size.write(length);
+    }
+    HSPI_UDF[0].write(user);
+    HSPI_UDF[1].write(user);
+    let sc_before = HSPI_TX_SC.read();
+    HSPI_INT_FLAG.write(FLAG_SENT);
+    let start = now();
+    HSPI_CTRL.write(HSPI_CTRL.read() | HSPI_SEND_NOW);
+    let mut flags;
+    let mut ticks;
+    loop {
+        flags = HSPI_INT_FLAG.read();
+        ticks = ticks_since(start);
+        if flags & FLAG_SENT != 0 || ticks >= SEND_WAIT_MS * TICKS_PER_MS {
+            break;
+        }
+        feed_watchdog();
+    }
+    let sent = Sent {
+        done: flags & FLAG_SENT != 0,
+        flags,
+        status: HSPI_RTX_STATUS.read(),
+        sc_before,
+        sc_after: HSPI_TX_SC.read(),
+        ticks,
+    };
+    HSPI_INT_FLAG.write(FLAG_SENT);
+    sent
+}
+
 fn hspi_buffer(buffer: u8, offset: u16, into: &mut [u8]) {
     let from = (HSPI_BUFFERS[usize::from(buffer & 1)] + u32::from(offset)) as *const u8;
     for (at, byte) in into.iter_mut().enumerate() {
@@ -903,6 +954,10 @@ impl Hardware for Chip {
 
     fn hspi_burst(&mut self, credits: u8, within_ms: u32) -> Burst {
         hspi_burst(credits, within_ms)
+    }
+
+    fn hspi_send(&mut self, user: u32, words: &[u32]) -> Sent {
+        hspi_send(user, words)
     }
 
     fn hspi_buffer(&mut self, buffer: u8, offset: u16, into: &mut [u8]) {

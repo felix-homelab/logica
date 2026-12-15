@@ -151,6 +151,39 @@ impl Registers {
     }
 }
 
+/// The most payload words of a frame the host has the firmware send: what fits behind the
+/// command's eight bytes.
+pub const MOST_SEND_WORDS: usize = 14;
+/// A frame to the FPGA is waited for at most this long, in milliseconds.
+pub const SEND_WAIT_MS: u32 = 10;
+/// `R8_HSPI_INT_FLAG`: a frame was sent.
+pub const FLAG_SENT: u8 = 0x01;
+
+/// What sending one frame to the FPGA did: whether the block said it was sent before the time
+/// was up, its flags and status then, and its send sequence register before and after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Sent {
+    pub done: bool,
+    pub flags: u8,
+    pub status: u8,
+    pub sc_before: u8,
+    pub sc_after: u8,
+    /// From the start to the block's flag, in ticks of the system timer.
+    pub ticks: u32,
+}
+
+impl Sent {
+    /// Into a reply, from byte 4.
+    pub fn write(&self, reply: &mut [u8; 64]) {
+        reply[4] = u8::from(self.done);
+        reply[5] = self.flags;
+        reply[6] = self.status;
+        reply[7] = self.sc_before;
+        reply[8] = self.sc_after;
+        reply[12..16].copy_from_slice(&self.ticks.to_le_bytes());
+    }
+}
+
 /// What the chip saw of one frame: the registers before the credit and after the frame, as
 /// they read. Nothing in it is interpreted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -545,11 +578,26 @@ pub(crate) mod tests {
         pub skip_after: Option<u32>,
         pub written: Vec<(Register, u32)>,
         pub credits: u32,
+        /// The frames sent to the FPGA: the free bits and the payload.
+        pub sent: Vec<(u32, Vec<u32>)>,
     }
 
     impl Link {
         pub fn sending(words: u16) -> Self {
             Self { words, buffers: [vec![0xEE; 4112], vec![0xEE; 4112]], ..Self::default() }
+        }
+
+        pub fn send(&mut self, user: u32, words: &[u32]) -> Sent {
+            #[allow(clippy::cast_possible_truncation)]
+            let before = self.sent.len() as u8 & 0x0F;
+            self.sent.push((user, words.to_vec()));
+            Sent {
+                done: true,
+                flags: FLAG_SENT,
+                sc_before: before,
+                sc_after: (before + 1) & 0x0F,
+                ..Sent::default()
+            }
         }
 
         pub fn registers(&self) -> Registers {
@@ -662,6 +710,9 @@ pub(crate) mod tests {
         }
         fn hspi_burst(&mut self, credits: u8, _: u32) -> Burst {
             self.0.burst(credits)
+        }
+        fn hspi_send(&mut self, user: u32, words: &[u32]) -> Sent {
+            self.0.send(user, words)
         }
     }
 
