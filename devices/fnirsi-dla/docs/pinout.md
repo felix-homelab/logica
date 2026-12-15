@@ -247,7 +247,58 @@ data line wide.
 | A7 | driven high, as it is all the time | not known |
 | A15 | goes high 0.13 s after the start | not known; data line 7 to the MCU in the list above |
 
-The names are inferences from what the pins did, not from a pin list of the part: which
-function Pango gives each ball is in no document we have. The FPGA's mode pins, and the data
-line from the FPGA to the flash, were not found this way. The same flash is on the MCU's SPI
+The names in this table are inferences from what the pins did. Pango's own names for the
+pins are known since 2026-12-15 and agree with the first two rows
+([below](#what-pangos-suite-calls-the-pins)). The FPGA's mode pins, and the data
+line from the FPGA to the flash, were not found by watching. The same flash is on the MCU's SPI
 pins PA12 to PA14 (the open project), so the two share those wires.
+
+## What Pango's suite calls the pins
+
+With every build, Pango Design Suite writes a list of the part's pins with the name of each
+and the second uses it has. This is from the list of our own
+[listen](../../../gateware/listen/README.md) build of 2026-12-15 (version 2024.2-SP2, part
+PGL22G, package MBG324); the list is the suite's output and is not in this repository. The
+names are Pango's. What each name means is read off the name alone, not from a document or
+a measurement, unless the last column says so. It is the part's list, so it holds for both models.
+
+### The pins for loading
+
+| Pin | Pango's name | On this board |
+|---|---|---|
+| C9 | `CFG_CLK` | the clock to the flash, as watched on 2026-12-13 |
+| B8 | `FCS_N` | the flash's chip select, as watched |
+| A4 | `D1` | the data from the flash, as watched |
+| B4 | `D0` | very likely the data to the flash, which watching did not find; not measured |
+| A7 | `INIT_FLAG_N` | driven high all the time, in every readout; by its name the FPGA's sign that it is ready to load or that loading failed |
+| B9, A9, C4 | `MODE_0`, `MODE_1`, `MODE_2` | the mode pins; their levels on this board have not been read |
+| A8 | `CS_N` | chip select of the loading modes in which the FPGA is the slave; not looked at |
+| B7 | `RWSEL` | read or write in the parallel slave mode; not looked at |
+| D4 | `CSO_DOUT` | data out for a chain of FPGAs; not looked at |
+| D9 | `IO_STATUS_C` | not looked at |
+| B10 | `FCS2_N` | a second flash's chip select; here `hspi_request_out` to the MCU |
+| E8 | `BUSY` | busy in the parallel slave mode; here `hspi_ready_out` to the MCU |
+
+A15, which goes high 0.13 s after the start, has no loading use by this list: its second use
+is a clock input of a PLL (`PLL0_CLKIN1`). Why it moves at the start is still not known.
+
+### The data and address lines of the wide loading modes
+
+By these names the part can also be loaded over up to 32 data lines, and can read a
+parallel flash with an address. This board loads from a serial flash over one line, so these second uses are
+idle here, but they are why the suite calls most pins our designs use "share pins".
+
+| Pango's name | Pins | On this board |
+|---|---|---|
+| `D0` to `D7` | B4, A4, B3, A3, B2, A2, B1, A1 | `D0`, `D1` as above; B1 and A1 are PWM outputs 2 and 3 |
+| `D8` to `D15` | C1, C2, G4, F4, D1, D2, E1, E2 | the light (C2, G4, F4), PWM outputs 0 and 1 (D1, D2), the threshold (E1, E2) |
+| `D16` to `D31` | B17, A17, F11, G11, E15, E16, F12, G12, B18, A18, C18, C17, D18, D17, E18, E17 | lines of the MCU link |
+| `ADR0` to `ADR14` | A17 to E17, the pins of `D17` to `D31` in the same order | the same lines |
+| `ADR16` to `ADR25` | F14, F18, F17, G14, G13, F16, G16, H14, H13, G18 | inputs of the DLA-32 Plus among them (F17, F18, F16, G16, H13, H14, G18) |
+| `BFOE_N`, `BADRVO_N`, `BFWE_N`, `BFCE_N` | B11, A11, B12, A10 | lines of the MCU link |
+| `VS0`, `VS1` | A13, B13 | not used by any design we know |
+
+The clock pins: the oscillator's pin B15 is `PLL0_CLKIN0`, an input of a PLL and not one of
+the pins the suite routes to the clock network by itself, which is what place and route
+remarks on in [blink](../../../gateware/blink/README.md). `hspi_clk_in` (D13) has no clock
+use at all in this list; its second use is `VAUX0`.

@@ -88,9 +88,18 @@ and the second confirmed:
 - The suite wants a drive strength and a slew on every output. They are set: slow, 4 mA, and
   8 mA for the light.
 - Most of the pins used are "share pins", pins with a second use while the FPGA is being
-  loaded. The suite only notes it; what that use is on this board is not known.
+  loaded. The suite only notes it. The pin list it writes names the uses
+  ([pinout.md](../../devices/fnirsi-dla/docs/pinout.md#what-pangos-suite-calls-the-pins)):
+  the light and the PWM pins are data lines of the wide loading modes, which this board,
+  loading from a serial flash, does not use.
 - The eleven outputs have no timing constraint, which the suite warns about. They do not need
   one: seven never change and the light changes three times a second.
+
+It also builds with version 2024.2-SP2 on Linux (2026-12-15, the maintainer's build server;
+the shell is `pds_shell` there): `generate_bitstream/blink_top.bin` is 763,724 bytes, SHA-256
+`9b4e53834a0ce92f063ddeebaeae2a23b4e5abc54503ea47131b59585082d9a2`, the same file from two
+builds. That image has not been loaded; the one that ran on the analyser was built with
+2022.2, and the two have not been compared.
 
 Still open from the build: what the suite does with the pins the design does not name. Pango's
 guide says they follow the bitstream setting "Unused IO Status". The suite offers `UNUSED`,

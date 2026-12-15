@@ -263,6 +263,17 @@ The facts are written up in
 host script are MIT (building on the open project's code) but are not part of this repository; the
 host driver is not changed by any of this.
 
+## The suite's pin list (2026-12-15)
+
+Pango Design Suite 2024.2-SP2 writes a list of the part's pins with every build: each ball,
+its bank, Pango's name for it with its second uses, and the port of the design on it. The
+list of our own `gateware/listen` build of 2026-12-15, made on the maintainer's build server,
+was read by an AI agent (Claude) at the maintainer's request, as a source of facts about the
+part. Taken from it: Pango's names of the pins for loading and of the data and address lines
+of the wide loading modes, in [pinout.md](pinout.md#what-pangos-suite-calls-the-pins), set in
+tables of our own. The list is the suite's output and is not committed. No vendor bitstream,
+dump or disassembly was read for it.
+
 ## Unverified
 
 The protocol note's [Unknown list](PROTOCOL.md#unknown) is the complete list. Nothing in this

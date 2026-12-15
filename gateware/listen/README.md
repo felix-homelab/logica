@@ -1,7 +1,7 @@
 # Listen: a design that drives none of the lines to the MCU
 
-**Written and checked in a simulator. Never built and never loaded: Pango Design Suite is not
-on the computer it was written on. Nothing here is for installing.**
+**Written, checked in a simulator and built to a bitstream (2026-12-15). Never loaded.
+Nothing here is for installing.**
 
 A design for the FPGA of the FNIRSI DLA-16/32 Plus that makes every line between the FPGA and
 the MCU an input. It is there for one job: finding out which MCU pin reaches which FPGA pin on
@@ -41,12 +41,13 @@ Every line of the MCU link is an input: the 32 data lines, the five the MCU send
 four the FPGA sends in other designs. The memory, the inputs and the threshold are not named
 and are left to the build's setting for unused pins, as in blink.
 
-Two things are not known and decide how well the mapping works:
+Two things decide how well the mapping works:
 
-- **Whether the suite gives an input a pull of its own.** The constraints ask for none and do
-  not name one, because we do not know how the suite's constraint files name it. If the FPGA
-  pulls too, a line reads the stronger of the two pulls, and the first build's pin report has
-  to be read for it.
+- **Whether the suite gives an input a pull of its own.** By the first build's report it does
+  not: the constraints name no pull, and the suite lists what it then chose for each of the
+  41 lines and the clock as `BUS_KEEPER` `NONE` and no hysteresis. `BUS_KEEPER` is the suite's name for
+  the setting; that `NONE` means neither a pull nor a keeper is our reading of the word and
+  has not been measured on a pin.
 - **How strong the MCU's pulls are.** Untried.
 
 Our firmware drives six lines towards the FPGA low at rest (PA9, PA10, PA11, PA21, PB22,
@@ -87,9 +88,27 @@ pds_shell.exe -file gateware/listen/build.tcl -work_dir gateware/listen/build
 powershell -File devices/fnirsi-dla/bench/nucleo/load-design.ps1 -File gateware/listen/build/generate_bitstream/listen_top.bin
 ```
 
-**Not done yet.** The clock, the light and the PWM constraints are blink's, which build. The
-41 input constraints are new and have the form of blink's clock input. What the first build
-has to show: that the suite takes 41 inputs that feed only a comparison, and what it reports
-for their pulls.
+On Linux the shell is `pds_shell`, with the same two arguments.
+
+**It builds** (2026-12-15, Pango Design Suite 2024.2-SP2 on Linux, on the maintainer's build
+server, from commit `e4e89fa`; **not loaded yet**). What the first build showed:
+
+- The suite takes the 41 inputs that feed only a comparison. The pin list it writes has every
+  line of the MCU link as an input and seven outputs: the light and the four PWM pins.
+- The design takes 175 registers and 84 LUTs, and the timing has 12.6 ns to spare in the
+  20 ns clock period after placement.
+- `generate_bitstream/listen_top.bin` is 763,724 bytes, SHA-256
+  `d8cedc08a86a3e5bac5840814442e09bdb9bd17b161e84d497322ae326039866`. A second build of the
+  same sources gave the same file, byte for byte. The `.sbit` beside it is the same image
+  behind a 1,636-byte header that holds the time of the build, so it differs every time.
+- The suite warns, and none of it needs an answer here: no timing constraint on the inputs
+  and outputs (the lines are asynchronous and the outputs slow), no `BUS_KEEPER` set (above),
+  pins with a second use while the FPGA is loaded
+  ([what those uses are](../../devices/fnirsi-dla/docs/pinout.md#what-pangos-suite-calls-the-pins)),
+  and the oscillator's pin B15 not being one of the part's clock pins, as in blink.
+- Before it runs the script, the suite reads it once in a pass in which `[info script]` is
+  empty. It then reports the design and the constraints as not readable (`Flow-0049`,
+  `Flow-0163`, four lines that start with `E:`) and goes on; the run proper finds them.
+  These four lines are in every build's log and are not a fault.
 
 It is not to be written to the flash.
