@@ -274,9 +274,14 @@ What this settles and what it does not:
 - **The FPGA's pins of the MCU link are the DLA-16 Plus's on the DLA-32 Plus too**, all 41,
   each tested on its own. That part of the table above is no longer taken on trust.
 - **PB22 reaches none of these pins.** Our firmware, after the open project, drives it as a
-  line to the FPGA. Where it goes on this board is not known.
-- That the MCU's pin for a signal is the pin its HSPI block uses for it has not been compared
-  with WCH's data sheet here; the table is the wiring only.
+  line to the FPGA. Where it goes on this board is not known. By WCH's data sheet it is a
+  plain port pin with no second function.
+- **Every line is on the pin the MCU's HSPI block uses for it**, by WCH's data sheet: the
+  data line n is the block's `HDn`, and the eight other lines are its clock, request, valid
+  and ready of each direction
+  ([hspi-research.md](../../../firmware/hspi-research.md#13-compared-with-the-boards-wiring)).
+  `mcu_credit_in` on PB23 is no line of the block; the open project uses it for its own
+  flow control.
 - One analyser was measured. A DLA-16 Plus was not.
 
 ### The pins the FPGA loads itself through (DLA-32 Plus)
