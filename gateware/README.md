@@ -28,8 +28,8 @@ the host software and are released with it (ADR 0012).
 - [`packer/`](packer/README.md) is the first part of the capture path: the encoder of the
   packed sample stream. It is a part without pins, not a design to load. In a simulator it
   gives the same blocks as the reference encoder, word for word (2026-12-14). Placed and
-  routed for the PGL22G it takes about 5 % of the LUTs and two or three block RAMs and reaches
-  110 MHz when asked for 100 MHz and about 133 MHz at most (2026-12-15); it takes one sample in a clock cycle and has not run on an FPGA.
+  routed for the PGL22G it takes under 5 % of the LUTs and two or three block RAMs and reaches
+  116 MHz when asked for 100 MHz and about 160 MHz at most (2026-12-15); it takes one sample in a clock cycle and has not run on an FPGA.
 - Verilog and Pango Design Suite are what that first design uses, not a decision: no hardware
   description language or toolchain is chosen for the real design, and no layout is decided.
 - The part is a **Pango PGL22G in the MBG324 package** (the open firmware project names it; the
