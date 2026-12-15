@@ -1,0 +1,160 @@
+# Where the project stands
+
+A map of the whole project as a tree: what works, what is in progress and what has not been
+started. It describes the commit it is in, not a release. A change that moves a line of this
+map changes the map in the same pull request.
+
+How to read it:
+
+- `[x]` done: it works, and the line says how that is known.
+- `[~]` in progress: part of it works; the lines below it say which part.
+- `[ ]` not started.
+- "on a device" means one FNIRSI DLA-32 Plus, the maintainer's. Nothing here has run on a
+  DLA-16 Plus.
+
+Details are in the document each branch names.
+
+```text
+Logica
+│
+├── [x] The application
+│   ├── [x] Engine (crates/core, protocols, formats, device, engine)
+│   │   ├── [x] Capture store with chunked transitions; time is the sample index
+│   │   ├── [x] Sessions, the command API, events
+│   │   ├── [x] Undo history: every mutating command has its inverse
+│   │   ├── [x] Device leases for hardware commands
+│   │   └── [x] The contract is defined once; the TypeScript types are generated from it
+│   ├── [x] Protocols
+│   │   ├── [x] Decoders: UART, SPI, I²C, I²S, CAN, JTAG, SWD, PWM, NEC infrared, DHT,
+│   │   │       WS2812, 1-Wire, DMX512
+│   │   ├── [x] Protocols of one's own, described as JSON
+│   │   ├── [x] Stacked decoders: SPI flash on SPI, I²C EEPROM on I²C, suggested with the reason
+│   │   ├── [x] Detection with the evidence in words, bus grouping
+│   │   ├── [x] Streaming decode while a capture runs
+│   │   └── [x] Generators, for tests and the virtual analyser
+│   ├── [x] Analysis
+│   │   ├── [x] Frequency, period, duty cycle, pulse widths; a byte analyser
+│   │   ├── [x] Search over edges, decoded data and values
+│   │   └── [x] Virtual analog channels: ADC over SPI, I²C or a parallel bus, PWM level,
+│   │           PDM, math on those; export as CSV
+│   ├── [x] Files
+│   │   ├── [x] Opens .lacap, FNIRSI .demo, sigrok .sr, VCD
+│   │   └── [x] Saves .lacap, one file that survives an interrupted save
+│   ├── [x] MCP server: open, capture, decode, search, measure, render, point out;
+│   │       every agent action is recorded and can be undone
+│   ├── [x] Command line: inspect, convert, open, mcp (also headless over stdio)
+│   ├── [~] Desktop window (Electron, React; being rebuilt, docs/development/ui.md)
+│   │   ├── [x] Start screen: open a file, the analysers found, how an agent connects
+│   │   ├── [x] Captures as tabs; save, save as, close with a question
+│   │   ├── [x] Waveform: level-of-detail drawing, zoom and pan, cursors, markers, trigger,
+│   │   │       minimap, decoded data in the rows, virtual analog rows
+│   │   ├── [x] Measure a stretch, snapping to edges
+│   │   ├── [x] Decoders from the toolbar, stacked decoders from the decoder they read
+│   │   ├── [x] Analyser panel, live capture, settings dialog, command palette, themes
+│   │   ├── [x] Firmware update dialog for an analyser in our bootloader
+│   │   ├── [ ] Saved capture presets
+│   │   ├── [ ] The analysis views in detail; how panels dock; the minimum window size
+│   │   └── [ ] How components are documented and checked by eye
+│   └── [x] Packaging: installers per system, a smoke test of the packaged app, end-to-end tests
+│
+├── [~] Devices on their makers' firmware
+│   ├── [x] FNIRSI DLA-32 Plus (devices/fnirsi-dla)
+│   │   ├── [x] Buffer and Stream capture, 1 MS/s to 1 GS/s
+│   │   ├── [x] Trigger with 16 levels and a chosen position; threshold
+│   │   ├── [x] The four PWM outputs, switched only by the person
+│   │   ├── [x] Tested for capture on Windows and macOS
+│   │   └── [ ] Linux: not run with this driver
+│   ├── [~] FNIRSI DLA-16 Plus: model check and limits, tested against recorded USB traffic;
+│   │       never run on hardware
+│   ├── [~] Saleae Logic Pro 16 (devices/saleae-logic-pro16)
+│   │   ├── [x] Recognised and listed; bitstream and firmware loaded from the installed Logic 2
+│   │   ├── [~] One channel at one rate decoded from the stream; not verified on hardware
+│   │   └── [ ] Other channels and rates, the mixed digital and analog stream
+│   ├── [x] Virtual analyser (logica-vla): live capture without hardware, every system
+│   └── [x] Synthetic device, in process, for tests and benchmarks
+│
+└── [~] The DLA with firmware and gateware of our own
+    │   Goal: compression, more stable than the stock device, and better than it
+    │   (gateware/README.md). No sample has yet gone from an input through our FPGA
+    │   design and our firmware to the computer.
+    │
+    ├── [x] Bootloader for the MCU (firmware/bootloader)
+    │   ├── [x] Checks the application at every start; flash commands over USB 2;
+    │   │       can replace itself; fits the 4 KiB the board leaves
+    │   ├── [x] Runs on a device; FNIRSI's firmware was put back through it
+    │   └── [x] The app lists an analyser that waits in it and writes firmware to it
+    │
+    ├── [~] MCU firmware (firmware/application)
+    │   ├── [x] Starts under the bootloader; clock; USB 2; identity; the way back to the
+    │   │       bootloader without a flash write; watchdog. Runs on a device
+    │   ├── [x] The host lists an analyser that runs it and says why it cannot capture
+    │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
+    │   ├── [x] Loads an FPGA design over USB without writing the flash, by answering the
+    │   │       FPGA in the flash's place. Done on a device, with our own designs
+    │   ├── [~] USB 3, written by us in Rust (firmware/usb3-research.md)
+    │   │   ├── [x] Link comes up; the computer enumerates it; commands work over it
+    │   │   ├── [x] A test stream leaves at 219 to 262 MB/s (the stock device: 250)
+    │   │   ├── [x] A failed stream does not block the next one
+    │   │   ├── [ ] Why the stream's rate changes between runs
+    │   │   └── [ ] Samples instead of a test pattern
+    │   ├── [ ] The link to the FPGA (HSPI)
+    │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md);
+    │   │   │       nothing in it has been tried on a device
+    │   │   ├── [ ] Receiving frames from the FPGA
+    │   │   ├── [ ] Sending to the FPGA (settings, start and stop)
+    │   │   └── [ ] Flow control between the two
+    │   └── [ ] Capture: Stream, the trigger, the outputs, the threshold, the memory
+    │
+    ├── [~] Gateware for the FPGA (gateware/)
+    │   ├── [x] Tools: Pango Design Suite builds our designs on the maintainer's build
+    │   │       server; a build repeated gives the same image
+    │   ├── [x] Simulation: every design has a check that passes and that fails for
+    │   │       copies with one thing wrong
+    │   ├── [x] Small designs for the bench, each built and run on a device
+    │   │   ├── [x] blink: steps the light; proved the tools, the oscillator and loading
+    │   │   ├── [x] listen: drives no line to the MCU; showed that the MCU's pulls move
+    │   │   │       the lines
+    │   │   └── [x] tell: reports the lines' levels to the MCU; with it every line between
+    │   │           the MCU and the FPGA was found over USB
+    │   ├── [~] The capture path
+    │   │   ├── [ ] Sampling the inputs (at 1 GS/s, several samples in each clock)
+    │   │   ├── [~] packer: the encoder of the packed stream
+    │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
+    │   │   │   ├── [x] Placed and routed: about 5 % of the LUTs, two or three block RAMs,
+    │   │   │   │       133 MHz at most
+    │   │   │   ├── [ ] More than one sample in a clock
+    │   │   │   └── [ ] Run on the FPGA
+    │   │   ├── [ ] The link to the MCU (HSPI): sending blocks, taking settings
+    │   │   ├── [ ] The trigger
+    │   │   └── [ ] The DDR3 memory as the sample buffer (512 MB; last)
+    │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
+    │
+    ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
+    │   ├── [x] The parts: MCU, FPGA, memory, flash
+    │   ├── [x] FPGA pins: the 32 inputs (measured over JTAG)
+    │   ├── [x] FPGA pins: all 41 lines to the MCU, with the MCU's pin of each (measured
+    │   │       with tell); they are the pins the MCU's HSPI block uses
+    │   ├── [x] FPGA pins for loading and the mode pins, by Pango's names
+    │   ├── [x] Who loads the FPGA: it reads the flash itself once the MCU gives it supply
+    │   ├── [x] The stock device from outside: USB protocol, rates, memory, trigger, its faults
+    │   ├── [x] The packed stream of our own: layout, decoder, reference encoder
+    │   ├── [~] The pins of the memory, the threshold, the outputs: the DLA-16 Plus's list,
+    │   │       which every readout agrees with; not tested one by one
+    │   └── [ ] Not known: the memory's supply voltage; what PB22 and the FPGA's pins P8
+    │           and U4 are for; the levels of the mode pins; the HSPI block's timing limits
+    │
+    └── [ ] The goal, each part measured on a device
+        ├── [ ] Compression: a signal that stands still takes less memory and less of the link
+        ├── [ ] More stable: counted and checked blocks, a gap reported with its place,
+        │       a slow computer ends a stream with a reason
+        └── [ ] Better: the stock device's stream rate, sample rates and depth, or more
+```
+
+## The shortest way to a first sample
+
+1. A design that sends frames to the MCU over the link, and firmware that receives and checks
+   them. This needs a new firmware on the analyser, which only the maintainer installs.
+2. A sampler in front of the packer, and the packer's blocks on the link.
+3. The firmware passing those blocks on over USB 3, and the driver decoding them.
+
+After that: the sample rates above one sample in a clock, the trigger, and the memory.

@@ -243,6 +243,7 @@ docs/        user guide, architecture, file formats, development, decisions
 - For developers: [architecture](docs/architecture.md), [file formats](docs/formats/README.md),
   [building](docs/development/building.md), [testing](docs/development/testing.md),
   [writing a driver](docs/development/drivers.md), [decisions](docs/adr/README.md).
+- Where the project stands, as a tree: [progress](docs/progress.md).
 - What changed: [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing and support

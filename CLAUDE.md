@@ -3,6 +3,8 @@
 Read `README.md` and [docs/architecture.md](docs/architecture.md) before changing anything, and
 the document of the area you touch. The docs say what the code does; if the code needs to differ
 from them, update the doc in the same change and say why. Decisions are in `docs/adr/`.
+[docs/progress.md](docs/progress.md) is the map of where the whole project stands; a change that
+moves a line of it changes it in the same pull request.
 
 ## Layout
 
