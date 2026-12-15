@@ -56,8 +56,10 @@ by the firmware and the host driver alike.
 - What the link to the FPGA needs is in [hspi-research.md](hspi-research.md) (2026-12-15):
   the CH569's HSPI block is documented by WCH, and the note has the signals and their pins,
   the frame with its header and CRC, the handshake, the registers and what firmware does to
-  receive and to send. The board wires the FPGA to exactly the block's pins. Nothing in it
-  has been tried on a device, and neither end of the link is written yet.
+  receive and to send. The board wires the FPGA to exactly the block's pins. Receiving is
+  tried on a device: the block takes frames from a design of ours at 25 MHz
+  ([application/README.md](application/README.md#the-link-to-the-fpga-2026-12-15)).
+  Sending to the FPGA is not written.
 - The MCU is a WCH CH569 (the vendor application is 32-bit RISC-V code; public reports name the
   part), and the vendor package, its bootloader boundary and the update risks are in
   [devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md). Through our

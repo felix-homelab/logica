@@ -1150,11 +1150,11 @@ fn run() -> Result<(), String> {
                     ms(burst.longest_gap)
                 );
                 if burst.ticks != 0 {
+                    let each = f64::from(burst.arrived) / (ms(burst.ticks) / 1000.0);
                     println!(
-                        "With {HSPI_SEND_WORDS} payload words in each, that is {:.1} MB/s.",
-                        f64::from(burst.arrived) * f64::from(HSPI_SEND_WORDS) * 4.0
-                            / 1_048_576.0
-                            / (ms(burst.ticks) / 1000.0)
+                        "That is {each:.0} frames a second: {:.1} MB/s if a frame has {HSPI_SEND_WORDS} payload words, {:.1} MB/s if it has 1,024.",
+                        each * f64::from(HSPI_SEND_WORDS) * 4.0 / 1e6,
+                        each * 4096.0 / 1e6
                     );
                 }
             }

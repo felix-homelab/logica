@@ -2,9 +2,10 @@
 
 **Built and loaded over USB on one DLA-32 Plus (2026-12-15). A build with a link clock of
 20 Hz was read off the MCU's pins there: 43 frames, each with its header, payload and CRC as
-intended. No frame has been received by the MCU's HSPI block: the firmware on that analyser
-has no receiver yet, so whether the block accepts these frames is not known. Nothing here is
-for installing.**
+intended. The MCU's HSPI block receives its frames at 25 MHz, one at a time and back to
+back, with every word right
+([the firmware's results](../../firmware/application/README.md#the-link-to-the-fpga-2026-12-15)).
+Nothing here is for installing.**
 
 A design for the FPGA of the FNIRSI DLA-16/32 Plus, and the first of ours that uses the link
 to the MCU as the MCU's HSPI block wants it
@@ -149,10 +150,10 @@ line has 20 ns either side of the edge, and the suite is not asked to keep them 
 
 ## Not done
 
-- **The receiving end.** The firmware has to switch its HSPI block on, give credits and check
-  the frames. Only then is it known whether the CRC, the header's top bits, the seven
-  periods and a clock of 25 MHz are what the block wants. That the design sends what we
-  meant it to send is known from the pins.
+- **A frame the block should refuse.** The design sends only good frames, so what the MCU's
+  block does with a wrong CRC has not been seen.
+- **Starting the numbers anew.** The frame number starts at 0 when the design is loaded and
+  never again; a block that is switched on a second time expects 0 and flags every frame.
 - Faster than 25 MHz. The link carries 120 MHz in the open project's design, clocked from
   the MCU's clock; this design does not use that clock.
 - Frames from the MCU, and the acknowledge.

@@ -80,7 +80,8 @@ with the work"), from `../hspi-research.md` alone: the register places and bits,
 of the start, and that the block can be polled. That note records its own sources (WCH's
 datasheet, and the HydraUSB3 code and the open project for facts). No source file of another
 project was opened to write this code. The frames it checks are those of our own send design
-(`gateware/send`).
+(`gateware/send`). What the block did on the device that day (README, "The link to the
+FPGA") is our own measurement.
 
 ## Sources not used
 

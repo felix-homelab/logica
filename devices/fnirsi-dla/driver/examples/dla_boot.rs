@@ -1,8 +1,8 @@
 //! A standalone flasher for our own bootloader (`firmware/bootloader`). It is **not an engine
 //! command and is not reachable through MCP**: it is a tool for the maintainer. The app's
 //! firmware update (ADR 0016) uses the same update logic, not this program. Its reading
-//! commands have run against a DLA-32 Plus; its writing commands were only run there through
-//! the app.
+//! commands, `install` and `restart` have run against a DLA-32 Plus; its other writing
+//! commands were only run there through the app.
 //!
 //! ```text
 //! cargo run -p logica-fnirsi-dla --example dla_boot -- describe
