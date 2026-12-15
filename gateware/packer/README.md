@@ -120,5 +120,6 @@ corner; one run for each width, asked for 100 MHz):
   once and is a different piece of work; this one fixes the behaviour it has to match.
 - A run of 8 channels longer than a token holds (2^24 samples) is not in the check: it would
   take the simulator too long. The same logic is checked with 16 channels.
-- Nothing is connected to it: no sampling, no memory, no link to the MCU. It has not run
-  on an FPGA.
+- No inputs and no memory. It runs on an FPGA inside the [stream design](../stream/README.md),
+  32 channels wide, with a test pattern for samples and its blocks going to the MCU over
+  the link; that is the only width that has run.

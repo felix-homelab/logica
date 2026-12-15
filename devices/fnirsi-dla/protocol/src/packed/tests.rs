@@ -289,3 +289,61 @@ fn a_last_plain_sample_that_does_not_fit_the_runs_makes_the_block_plain() {
     assert_eq!(blocks[0][0] & FLAG_RUNS, FLAG_RUNS);
     assert_eq!(blocks[0][USED], 250);
 }
+
+#[test]
+fn the_stream_pattern_stands_still_and_changes_in_turn() {
+    assert_eq!(stream_pattern(0), 0);
+    assert_eq!(stream_pattern(1_023), 0);
+    assert_eq!(stream_pattern(1_024), 1_024);
+    assert_eq!(stream_pattern(2_047), 2_047);
+    assert_eq!(stream_pattern(2_048), 2_048);
+    assert_eq!(stream_pattern(3_000), 2_048);
+    assert_eq!(stream_pattern((1 << 32) + 1_500), 1_500, "the design keeps 32 bits");
+}
+
+#[test]
+fn the_stream_check_takes_the_pattern_with_drops_and_lost_blocks() {
+    let mut blocks = Vec::new();
+    let mut encoder = Encoder::new(Width::W32);
+    let mut index = 0u64;
+    for round in 0..6 {
+        for _ in 0..1_500 {
+            encoder.push(stream_pattern(index), &mut |block| blocks.push(*block));
+            index += 1;
+        }
+        // samples dropped by the analyser
+        encoder.drop_samples(100 + round, &mut |block| blocks.push(*block));
+        index += 100 + round;
+    }
+    encoder.finish(&mut |block| blocks.push(*block));
+
+    let mut check = StreamCheck::new();
+    for block in &blocks {
+        check.take(block).unwrap();
+    }
+    assert_eq!(check.blocks as usize, blocks.len());
+    assert!(check.run_blocks > 0 && check.run_blocks < check.blocks, "both kinds of block");
+    assert_eq!(check.samples, 9_000);
+    assert_eq!(check.dropped, 6 * 100 + 15, "the last block says so of the last drop too");
+    assert_eq!(check.lost_blocks, 0);
+
+    // one block missing on the way: the check goes on
+    let mut check = StreamCheck::new();
+    for (place, block) in blocks.iter().enumerate() {
+        if place != 3 {
+            check.take(block).unwrap();
+        }
+    }
+    assert_eq!(check.lost_blocks, 1);
+
+    // a sample that is not the pattern's
+    let mut wrong = Encoder::new(Width::W32);
+    let mut bad = Vec::new();
+    for index in 0..300 {
+        let sample = if index == 1_100 - 1_000 { 7 } else { stream_pattern(index) };
+        wrong.push(sample, &mut |block| bad.push(*block));
+    }
+    wrong.finish(&mut |block| bad.push(*block));
+    let found = bad.iter().map(|block| StreamCheck::new().take(block)).find_map(Result::err);
+    assert_eq!(found, Some(StreamWrong::Sample { index: 100, found: 7, expected: 0 }));
+}

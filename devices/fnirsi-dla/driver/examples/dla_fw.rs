@@ -25,6 +25,7 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi burst [credits] [ms]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi blocks [count]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi buffer [0|1] [offset] [bytes]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi set <offset> <value>
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi off
@@ -51,6 +52,7 @@ use logica_fnirsi_dla::ours_wire::{
     TRIAL_SET_UP, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT, Usb3Trial, link_flag_name,
 };
 use logica_fnirsi_dla::{sent, tell};
+use logica_fnirsi_dla_protocol::packed::{BLOCK_BYTES, StreamCheck, block_from_bytes, holds_runs};
 
 const USAGE: &str = "\
 usage: dla_fw <subcommand>
@@ -61,6 +63,8 @@ usage: dla_fw <subcommand>
   scan                                  pull every line the MCU does not drive down and up, and say which follow
   map                                   with the tell design loaded (gateware/tell): set each line to the FPGA high alone and say which pin of the FPGA saw it
   sent [frames] [words]                 with a slow build of the send design loaded (gateware/send, its link clock at a few hertz): ask for that many frames (3) by hand, read each off the MCU's pins and check its header, its payload words (4) and its CRC
+  hspi lines                            the levels of the link's 32 data lines, read on the MCU's pins, as one word
+  hspi blocks [count]                   with the stream design loaded (gateware/stream): switch the HSPI block on, take that many blocks (20) one frame at a time, read each from the MCU's buffer and check it and every sample in it; then 255 frames back to back, and one more block read and checked
   flash <id|sleep|wake>                 ask the flash with the FPGA image for its ID; before that, send it into deep power-down or wake it (FPGA supply off only)
   listen                                switch the FPGA's supply off and on and say what crosses the flash's bus while the FPGA starts
   load <image.bin> [counter|keep|both]  load an FPGA image over USB without writing the flash: the flash is sent to sleep and the MCU answers the FPGA in its place. The flash's own image loads again after supply reload or unplugging. The last word tries the SPI block with its byte counter written once, kept written, or both
@@ -574,6 +578,66 @@ fn told<L: Link>(firmware: &mut Firmware<L>, wires: &tell::Wires) -> Result<u64,
     Err("The FPGA's frames stopped, or the readings came too slowly for them three times in a row.".into())
 }
 
+/// With the stream design loaded: takes `count` blocks one frame at a time, each read from
+/// receive buffer 0 and checked with [`StreamCheck`], then a burst, then one more block.
+fn read_stream<L: Link>(firmware: &mut Firmware<L>, count: u32) -> Result<(), String> {
+    // No buffer toggle: every frame lands in buffer 0.
+    firmware.hspi_start(HSPI_CFG_PLAIN, HSPI_AUX_PLAIN).map_err(failed)?;
+    let mut check = StreamCheck::new();
+    let one = |firmware: &mut Firmware<L>, check: &mut StreamCheck, place: u32| -> Result<(), String> {
+        let burst = firmware.hspi_burst(1, 50).map_err(failed)?;
+        if burst.arrived != 1 {
+            return Err(format!("Frame {place} did not come (INT_FLAG {:#04x}).", burst.flags));
+        }
+        if burst.crc_errors != 0 || burst.overflows != 0 {
+            return Err(format!("The block flagged frame {place}: STATUS {:#04x}.", burst.status));
+        }
+        if burst.number_errors != 0 {
+            // The block's number started at 0 when it was switched on; the design's counts
+            // from its load. The frame is stored all the same: go on with the design's.
+            let number = (burst.first_user + 1) & 0xF;
+            println!("  the block's frame number was not the design's; it is set to {number} now");
+            firmware.hspi_write(0x2B, number).map_err(failed)?;
+        }
+        // a block is 1,024 bytes (BLOCK_BYTES)
+        let bytes = firmware.hspi_buffer(0, 0, 1_024).map_err(failed)?;
+        let bytes: &[u8; BLOCK_BYTES] =
+            bytes.as_slice().try_into().map_err(|_| "The buffer was not read whole.")?;
+        let block = block_from_bytes(bytes);
+        let taken = check.take(&block).map_err(|wrong| format!("Block {place}: {wrong}"))?;
+        let gap = match taken.gap {
+            Some(gap) if gap.blocks != 0 => format!(", after {} blocks that were not read", gap.blocks),
+            Some(gap) => format!(", {} samples dropped before it", gap.samples),
+            None => String::new(),
+        };
+        println!(
+            "  block {}: samples {} to {}, {}{gap}",
+            taken.sequence,
+            taken.first,
+            taken.first + taken.samples - 1,
+            if holds_runs(&block) { "runs" } else { "plain" },
+        );
+        Ok(())
+    };
+    for place in 0..count {
+        one(firmware, &mut check, place)?;
+    }
+    let burst = firmware.hspi_burst(255, 20).map_err(failed)?;
+    #[allow(clippy::cast_precision_loss)]
+    let ms = f64::from(burst.ticks) / f64::from(TICKS_PER_MS);
+    println!(
+        "  then 255 credits at once: {} frames in {ms:.2} ms, {} with a CRC error",
+        burst.arrived, burst.crc_errors
+    );
+    one(firmware, &mut check, count)?;
+    firmware.hspi_stop().map_err(failed)?;
+    println!(
+        "{} blocks read and right, {} of them runs: {} samples, each the pattern's; {} samples the design says it dropped.",
+        check.blocks, check.run_blocks, check.samples, check.dropped
+    );
+    Ok(())
+}
+
 /// With a slow build of the send design loaded: gives it a credit and the MCU's ready by hand,
 /// reads the frame off the pins and checks it, `count` times.
 fn read_sent<L: Link>(firmware: &mut Firmware<L>, count: u32, words: usize) -> Result<(), String> {
@@ -829,6 +893,9 @@ fn run() -> Result<(), String> {
         HspiBurst(u8, u8),
         /// Frames, and the payload words of each.
         Sent(u32, usize),
+        /// Blocks to read one at a time.
+        HspiBlocks(u32),
+        HspiLines,
         Bootloader,
     }
     let plan = match words.as_slice() {
@@ -945,6 +1012,15 @@ fn run() -> Result<(), String> {
             Plan::HspiBuffer(u8::from(buffer == 1), offset, bytes)
         }
         ["hspi", "set", offset, value] => Plan::HspiSet(hex_u8(offset)?, hex_u32(value)?),
+        ["hspi", "lines"] => Plan::HspiLines,
+        ["hspi", "blocks"] => Plan::HspiBlocks(20),
+        ["hspi", "blocks", number] => Plan::HspiBlocks(
+            number
+                .parse::<u32>()
+                .ok()
+                .filter(|value| (1..=10_000).contains(value))
+                .ok_or(format!("{number} is not a number of blocks from 1 to 10,000."))?,
+        ),
         ["sent", numbers @ ..] if numbers.len() <= 2 => {
             let number = |at: usize, default: u16| match numbers.get(at) {
                 None => Ok(default),
@@ -1121,6 +1197,7 @@ fn run() -> Result<(), String> {
         | Plan::HspiBurst(..)
         | Plan::HspiBuffer(..)
         | Plan::HspiSet(..)
+        | Plan::HspiBlocks(..)
             if firmware.description().capabilities & CAN_HSPI == 0 =>
         {
             return Err(
@@ -1181,6 +1258,11 @@ fn run() -> Result<(), String> {
         }
         Plan::HspiSet(offset, value) => show_hspi(&firmware.hspi_write(offset, value).map_err(failed)?),
         Plan::Sent(count, words) => read_sent(&mut firmware, count, words)?,
+        Plan::HspiBlocks(count) => read_stream(&mut firmware, count)?,
+        Plan::HspiLines => {
+            let word = sent::word(reading(&firmware.ports().map_err(failed)?));
+            println!("The 32 data lines read {word:#010x} (bit n is data line n).");
+        }
         Plan::Bootloader => {
             firmware.enter_bootloader().map_err(failed)?;
             println!("Sent. The analyser restarts and waits in its bootloader; dla_boot talks to it there.");
