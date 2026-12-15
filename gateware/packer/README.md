@@ -93,11 +93,15 @@ corner; one run for each width, asked for 100 MHz):
 - The figures include the wrapper: 114, 122 and 138 of the registers are its own. The
   encoder takes under 2 % of the part's registers and about 5 % of its LUTs.
 - "Reached" is what the suite's timing report estimates for a build that was asked for
-  100 MHz. The suite stops working on the timing once the request is met, so the encoder may
-  go faster when asked; that was not tried.
-- The slowest path, with 8 and with 32 channels, is the sum for dropped samples
-  (`first + samples + drop_count`, 64 bits wide), not the way of a sample; with 16 channels
-  it ends in the same register. A design that needs the encoder faster starts there.
+  100 MHz. The suite stops working on the timing once the request is met.
+- **Asked for more, the encoder as it is written reaches about 133 MHz.** With 32 channels,
+  a build asked for 150 MHz reached 133 MHz and one asked for 200 MHz reached 135 MHz; both
+  miss what they were asked for. The other widths were not tried this way.
+- The slowest paths all end in `first`, the 64-bit index of the block's first sample. Asked
+  for 100 MHz it is the sum for dropped samples (`first + samples + drop_count`); asked for
+  more it is the way from the run in work (`run_value`, `run_count`) through the decision
+  whether the sample still fits to `first + samples`. A design that needs the encoder
+  faster starts there: the index need not be summed in the cycle that decides.
 - The speed grade is the one the open project builds with and has not been read off our
   board ([blink](../blink/README.md#building-it)).
 
