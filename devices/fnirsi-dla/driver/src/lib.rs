@@ -16,6 +16,7 @@ pub mod boot;
 pub mod driver;
 pub mod firmware;
 pub mod ours;
+pub mod sent;
 pub mod setup;
 pub mod tell;
 pub mod trigger;

@@ -27,4 +27,6 @@ Built on the maintainer's build server (Pango Design Suite 2024.2-SP2) and loade
 agent over USB with `dla_fw load`, without a flash write, into the maintainer's DLA-32 Plus,
 which runs our firmware 0.2.0. The request and the ready were stepped through with
 `dla_fw line` and `dla_fw ports`; afterwards the flash's design was loaded again with
-`dla_fw supply reload`. The light was not looked at.
+`dla_fw supply reload`. The light was not looked at. The same day a build with a 20 Hz link
+clock was loaded the same way and 43 of its frames were read off the MCU's pins with
+`dla_fw sent`.

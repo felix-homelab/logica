@@ -122,9 +122,9 @@ Logica
     │   │   │   └── [ ] Run on the FPGA
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [~] send: frames with known contents for every credit, on a 25 MHz
-    │   │   │   │       clock of its own. Passes its check in simulation; on a device the
-    │   │   │   │       request and the ready were stepped through by hand; no frame
-    │   │   │   │       received yet
+    │   │   │   │       clock of its own. Passes its check in simulation; on a device a
+    │   │   │   │       slow build's frames were read off the MCU's pins and are right;
+    │   │   │   │       the MCU's block has received none yet
     │   │   │   ├── [ ] The packer's blocks as frames, at the link's full speed
     │   │   │   └── [ ] Taking settings from the MCU
     │   │   ├── [ ] The trigger
