@@ -39,14 +39,15 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   moment after each frame, which looks like a glow while frames go; red for about 0.3 s after
   samples were dropped. The PWM outputs are held low.
 - `PROBE` = 1 puts the design's state on the 32 data lines between frames instead of letting
-  them go, for `dla_fw hspi lines` (the bits are in `stream_top.v`, at `probe`). The MCU only
+  them go, for `dla_fw hspi lines` (the bits are in `stream_core.v`, at `probe`). The MCU only
   reads those lines, so nothing fights. It found the fault below; it is 0 by default.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| [`rtl/stream_top.v`](rtl/stream_top.v) | the design: the samples, the drops, the two buffers, the light |
+| [`rtl/stream_top.v`](rtl/stream_top.v) | the design: the test pattern, on the core |
+| [`rtl/stream_core.v`](rtl/stream_core.v) | what every capture design shares: the sampling clock, the drops, the packer, the two buffers, the link, the light ([gateware/inputs](../inputs/README.md) uses it too) |
 | [`../send/rtl/hspi_sender.v`](../send/rtl/hspi_sender.v) | the sender, taken from the send design |
 | [`../packer/rtl/packed_encoder.v`](../packer/rtl/packed_encoder.v) | the packer, 32 channels wide |
 | [`constraints/stream.fdc`](constraints/stream.fdc) | the pins as the send design's, and both clocks |
@@ -71,7 +72,7 @@ with the link on the MCU's clock a sample every 3 clocks, and every 2 clocks wit
 credit at an even and at an odd clock (see the fault below); with the link on the oscillator
 every 3 and every 2. Ten copies of the design with one thing wrong each (drops not told,
 told in the wrong clock, samples taken before the drop is told, the buffers mixed up,
-written over or let go too soon, the pattern or the index wrong) all fail it. What a
+written over or let go too soon, the index wrong or handed on wrong) all fail it. What a
 simulator cannot show is whether the crossing between the clocks is safe: that rests on
 the two registers on each side and on the device.
 
@@ -85,11 +86,12 @@ pds_shell.exe -file gateware/stream/build.tcl -work_dir gateware/stream/build
 The script takes the sender and the packer from their folders, so the archive for the build
 server has to hold `gateware/send` and `gateware/packer` as well.
 
-Built on 2026-12-15 with Pango Design Suite 2024.2-SP2: 890 registers, 1,229 LUTs and 3 block
-RAMs of the PGL22G; 2.0 ns to spare in the worse of the two clocks (the MCU's 8.33 ns).
-`stream_top.bin` (as committed, 1 MS/s, link at 60 MHz) is 763,724 bytes, SHA-256
-`15779aa1d4f7750b754a0490418a1ad0c2d3781717ff227b68a7dc479fdc2b3c`; with `DIVIDE` 2,
-`4f0985a5611665788b951e53318ffa625dc4b3ea53518930ae41f5b398a9cd1f`.
+Built on 2026-12-15 with Pango Design Suite 2024.2-SP2, after the core was split out: 890
+registers, 1,228 LUTs and 3 block RAMs of the PGL22G; 1.2 ns to spare in the worse of the two
+clocks (the MCU's 8.33 ns). `stream_top.bin` (as committed, 1 MS/s, link at 60 MHz) is 763,724
+bytes, SHA-256 `facc42f649d84e0ad6cabd14f5e51baffed628a6b91e400ce5b8b1031b620260`; with
+`DIVIDE` 2, `8f553d2a49319050fa06d5a8b24d5b54d7f5af75a49d78f705f903c6e689b4d7`. Both were
+loaded and relayed 16,384 blocks each over USB 3, every sample right.
 
 ## On a device (2026-12-15)
 

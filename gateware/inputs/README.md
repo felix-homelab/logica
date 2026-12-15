@@ -1,0 +1,125 @@
+# Inputs: the analyser's inputs sampled and sent to the MCU
+
+**Built and run on one DLA-32 Plus (2026-12-15): the 32 inputs are sampled at up to 25 MS/s,
+packed, sent over the link at 60 MHz and passed on over USB 3 by our firmware; the host sees
+the square waves it was given on the inputs. For the bench; nothing here is for installing.**
+
+The first design that samples what is on the analyser's inputs. Everything behind the sample
+is the stream design's core ([gateware/stream](../stream/README.md): sampling clock, packer,
+two block buffers, the link on the MCU's clock); this design adds the inputs, the input
+threshold and test signals on the four PWM outputs. Where it stands in the whole is in
+[the gateware note](../README.md).
+
+## What it does
+
+- **Reads both pins of every input** as 3.3 V CMOS, through two registers on the 50 MHz clock.
+  `input_a` is the first pin of each pair in [pinout.md](../../devices/fnirsi-dla/docs/pinout.md#the-inputs-measured),
+  `input_b` the second. One sample in a clock: up to 25 MS/s (`DIVIDE` 2), 5 MS/s by default.
+- **Sets the threshold**: an 11-bit PWM on `threshold_level` (E1) at 24.4 kHz, which the board
+  filters to a level, and its sign on `threshold_sign` (E2).
+- **Sweeps it**, with `SWEEP` = 1: 64 settings (both signs, the duty in steps of 64 from 32),
+  each for 2^22 clocks (84 ms), and the setting is part of every sample: bits 3:0 inputs 0 to 3
+  (first pin), 7:4 the same inputs' second pins, 15:8 inputs 4 to 11, 26:16 the duty, 27 the
+  sign. The host can then say for each setting what the inputs did, from the samples alone.
+- **Samples inputs 0 to 31**, first pin, with `SWEEP` = 0, at the threshold `DUTY` and `SIGN`.
+- **Drives test signals** with `TEST_OUTPUTS` = 1: 1 MHz, 500 kHz, 250 kHz and 125 kHz on PWM
+  outputs 0 to 3, for the bench where they are wired to inputs 0 to 3. These are outputs
+  (safety class `output`): built only for the bench, at the maintainer's yes, and 0 holds
+  them low.
+
+## Files
+
+| File | What it is |
+|---|---|
+| [`rtl/inputs_top.v`](rtl/inputs_top.v) | the design, on `gateware/stream/rtl/stream_core.v` |
+| [`sim/inputs_tb.v`](sim/inputs_tb.v), [`sim/check.sh`](sim/check.sh) | the check, in sweep mode and plain |
+| [`constraints/inputs.fdc`](constraints/inputs.fdc) | the stream design's pins and clocks, the threshold's two pins and all 64 input pins |
+| [`build.tcl`](build.tcl) | the build in Pango Design Suite |
+| [`PROVENANCE.md`](PROVENANCE.md) | what was looked at |
+
+## Checking it in a simulator
+
+```text
+bash gateware/inputs/sim/check.sh
+```
+
+It needs Icarus Verilog. The testbench changes the inputs at every clock and checks that each
+sample is what was on them two clocks before (in sweep mode with the setting in it), that the
+threshold's PWM is high for as many clocks of 2,048 as the setting says, with its sign, and
+that the test outputs change every 25, 50, 100 and 200 clocks. The link is not run here: the
+core has its own check (`gateware/stream/sim/check.sh`). Seven copies of the design with one
+thing wrong each (a register missing, the pins swapped, the duty or the sign wrong, the PWM a
+clock long, an output at the wrong rate, the setting left out of the samples) all fail it.
+
+## Building it
+
+```text
+mkdir gateware\inputs\build
+pds_shell.exe -file gateware/inputs/build.tcl -work_dir gateware/inputs/build
+```
+
+The archive for the build server has to hold `gateware/stream`, `gateware/send` and
+`gateware/packer` as well. Built on 2026-12-15 with Pango Design Suite 2024.2-SP2: 932
+registers, 1,265 LUTs and 3 block RAMs; 1.6 ns to spare in the worse clock. The sweep (as
+committed, 5 MS/s) is 763,724 bytes, SHA-256
+`7511bd68b35f3a0f10dadbc0137175a47ed9e686d55b5e262da15e9e94618e39`; plain at 25 MS/s,
+`DUTY` 384 and `SIGN` 0, `b352dcf3299df37ad04ac7f38f8ae0c38c43be98eb3f426c892a68cf168fb8c7`.
+
+## On a device (2026-12-15)
+
+The maintainer's DLA-32 Plus with PWM outputs 0 to 3 wired to inputs 0 to 3, our firmware
+with the relay, the design loaded with `dla_fw load`, then `dla_fw usb3 stay` and
+`dla_fw usb3 inputs`, which relays the blocks, decodes them and counts, per input, samples
+high and changes. In a sweep each setting is counted from 20 ms after it began.
+
+The sweep at 5 MS/s, 10.75 s, nothing dropped (an excerpt; `a` and `b` are the two pins,
+`1000k/40%` a change of a 1 MHz signal sampled every 200 ns):
+
+```text
+sign duty  IN0a      IN1a      IN2a      IN3a      | IN0b      IN1b      IN2b      IN3b      | IN4a-IN11a high
+   0  224  1000k/40% 500k/50%  low       125k/50%  | 1000k/40% 500k/50%  low       125k/50%  | 00000000
+   0  288  1000k/40% 500k/50%  high      125k/50%  | 1000k/40% 500k/50%  high      125k/50%  | 11111111
+   0  416  1000k/50% 500k/50%  high      125k/50%  | 1000k/50% 500k/50%  high      125k/50%  | 11111111
+   0  544  1000k/60% 500k/60%  high      125k/53%  | 1000k/60% 500k/60%  high      125k/53%  | 11111111
+   0  672  high      high      high      high      | high      high      high      high      | 11111111
+   1   32  1000k/40% 500k/20%  low       125k/2%   | 1000k/40% 500k/20%  low       125k/2%   | 00000000
+   1 1504  1000k/40% 500k/50%  low       125k/50%  | 1000k/40% 500k/50%  low       125k/50%  | 00000000
+   1 1824  1000k/40% 500k/50%  high      125k/50%  | 1000k/40% 500k/50%  high      125k/50%  | 11111111
+```
+
+(Input 2 was not connected in that run: a wrong cable, found afterwards.)
+
+- **The inputs are sampled.** The three signals that were connected came through at their
+  frequencies on their inputs and on no other.
+- **Both pins of a pair read the same** at every setting, read as 3.3 V CMOS. Which one the
+  threshold works on, if either, does not show this way.
+- **The threshold does what its name says.** With sign 0 a larger duty raises it: inputs
+  with nothing connected read low up to duty 224 and high from 288, the 3.3 V square waves
+  are clean up to about 416, turn high-heavy from about 480 and stay high from 672. With
+  sign 1 it goes the other way: open inputs turn high between 1,760 and 1,824. Where 0 V and
+  3.3 V lie in duty is therefore about 256 and 600 for sign 0, roughly 10 mV a step; more
+  than that this sweep does not say.
+
+Plain at 25 MS/s, sign 0, duty 384, after the cable was changed: 71 million samples, nothing
+dropped:
+
+```text
+IN0  1000k/52%  IN1  500k/52%   IN2  250k/51%   IN3  125k/51%   IN4  high       IN5  high       IN6  high       IN7  high
+IN8  high       IN9  high       IN10 high       IN11 high       IN12 high       IN13 high       IN14 high       IN15 high
+...
+```
+
+All four test signals at their frequencies on inputs 0 to 3, the 28 open inputs steady (high,
+at that threshold). 52 % is the sampling grid: 25 samples to a microsecond. That was the last of
+four runs from a fresh load each; in the three before it input 2 was still not connected,
+and the rest was the same. Afterwards the analyser went back to USB 2 and FNIRSI's design was loaded
+again (`dla_fw supply reload`), which leaves the outputs off.
+
+## Not done
+
+- **Faster than one sample in a clock**: the 1 GS/s of the analyser needs the input
+  deserialisers and a faster clock.
+- **Taking the threshold from the MCU**, and start and stop: the settings are parameters of
+  the build. The threshold in volts, beyond the two points above.
+- **Which pin of a pair is the one to sample**, if it matters; and the inputs of the
+  DLA-16 Plus.

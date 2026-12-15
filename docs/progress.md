@@ -119,7 +119,12 @@ Logica
     │   │   └── [x] tell: reports the lines' levels to the MCU; with it every line between
     │   │           the MCU and the FPGA was found over USB
     │   ├── [~] The capture path
-    │   │   ├── [ ] Sampling the inputs (at 1 GS/s, several samples in each clock)
+    │   │   ├── [~] Sampling the inputs
+    │   │   │   ├── [x] inputs: the 32 inputs at up to 25 MS/s, one sample in a clock; on a
+    │   │   │   │       device the PWM outputs' square waves arrive on inputs 0 to 3
+    │   │   │   ├── [x] The threshold: a PWM and a sign that move it as expected (swept)
+    │   │   │   ├── [ ] The threshold in volts, set by the MCU
+    │   │   │   └── [ ] 1 GS/s: several samples in each clock (the input deserialisers)
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] Placed and routed: under 5 % of the LUTs, two or three block RAMs,
