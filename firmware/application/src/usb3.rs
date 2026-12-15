@@ -89,6 +89,12 @@ pub const STREAM_RESET: u8 = 0x7A;
 /// The host took nothing of the stream for a while and was told again that it waits. The
 /// time is the burst's number.
 pub const STREAM_NUDGED: u8 = 0x74;
+/// After a relay's end, in place of the time: how often the HSPI block reported a frame with
+/// a wrong CRC or number, or an overflow.
+pub const STREAM_TROUBLE: u8 = 0x7B;
+/// After a relay's end, in place of the time: how often a burst could have gone and its
+/// frames had not all come yet.
+pub const STREAM_STARVED: u8 = 0x7C;
 
 /// A survey's events: one per start. The kind says how it went, the time's top four bits when the
 /// link was ready, in units of 4 ms (15 for 60 ms or more, or never), and its other twelve when
@@ -101,13 +107,15 @@ pub const START_SET_UP: u8 = 0x08;
 /// The link went to SS.Inactive or was reset by the host.
 pub const START_RESET: u8 = 0x10;
 
-/// A test of the stream endpoint: `bursts` bursts of `packets` packets of 1,024 bytes. The
-/// bytes are 32-bit words, least significant byte first: the first word of a burst is the
-/// burst's number from 0, every other word its place in the burst.
+/// What the stream endpoint is to send: `bursts` bursts of `packets` packets of 1,024 bytes.
+/// Without `relay` a test pattern: the bytes are 32-bit words, least significant byte first;
+/// the first word of a burst is the burst's number from 0, every other word its place in the
+/// burst. With `relay` the payloads of the frames that come from the FPGA, one in a packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamTest {
     pub packets: u8,
     pub bursts: u32,
+    pub relay: bool,
 }
 
 /// What a survey is asked to do.

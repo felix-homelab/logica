@@ -72,9 +72,16 @@ pub const LOAD: u8 = 0xD7;
 pub const READ_USB3: u8 = 0xD8;
 pub const TRY_USB3: u8 = 0xD9;
 pub const READ_USB3_TRIAL: u8 = 0xDA;
-/// Send a test pattern on the stream endpoint: byte 2 the packets in a burst (1 to 16), bytes
-/// 4 to 7 the number of bursts. On USB 3 only. The reply comes at once.
+/// Send on the stream endpoint: byte 2 the packets in a burst (1 to 16), byte 3 what
+/// ([`STREAM_PATTERN`] or [`STREAM_RELAY`]), bytes 4 to 7 the number of bursts. On USB 3 only.
+/// The reply comes at once.
 pub const STREAM_TEST: u8 = 0xDB;
+/// `0xDB`, byte 3: a test pattern made in the firmware.
+pub const STREAM_PATTERN: u8 = 0;
+/// `0xDB`, byte 3: the frames that come from the FPGA over the HSPI block, one 1,024-byte
+/// payload in each packet, as they came. The block has to be on with the two buffers in turn
+/// ([`crate::hspi::CFG_RX_TOGGLE`]), or the command is refused with [`REFUSED_HSPI_OFF`].
+pub const STREAM_RELAY: u8 = 1;
 /// The link to the FPGA: the HSPI block, receiving.
 pub const HSPI: u8 = 0xDC;
 
@@ -101,6 +108,9 @@ pub const CAN_READ_USB3: u8 = 0x10;
 pub const CAN_TRY_USB3: u8 = 0x20;
 /// Describe, byte 10: the firmware can receive frames from the FPGA on the HSPI block.
 pub const CAN_HSPI: u8 = 0x40;
+/// Describe, byte 10: the firmware can pass the FPGA's frames on to its stream endpoint
+/// ([`STREAM_RELAY`]).
+pub const CAN_RELAY: u8 = 0x80;
 /// `0xDC`, byte 2.
 pub const HSPI_READ: u8 = 0;
 pub const HSPI_START: u8 = 1;
@@ -263,7 +273,8 @@ impl Commands {
                     | CAN_LOAD_FPGA
                     | CAN_READ_USB3
                     | CAN_TRY_USB3
-                    | CAN_HSPI;
+                    | CAN_HSPI
+                    | CAN_RELAY;
                 result[11] = u8::from(self.fpga.is_on());
             }
             ENTER_BOOTLOADER => {
@@ -329,13 +340,22 @@ impl Commands {
                 let bursts = command
                     .get(4..8)
                     .map_or(0, |bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
-                match command.get(2) {
-                    Some(&packets) if (1..=STREAM_BURST).contains(&packets) && bursts != 0 => {
-                        if self.link == LINK_USB3 {
-                            self.stream = Some(StreamTest { packets, bursts });
-                        } else {
+                let relay = match command.get(3) {
+                    Some(&STREAM_PATTERN) => Some(false),
+                    Some(&STREAM_RELAY) => Some(true),
+                    _ => None,
+                };
+                match (command.get(2), relay) {
+                    (Some(&packets), Some(relay)) if (1..=STREAM_BURST).contains(&packets) && bursts != 0 => {
+                        let toggled = self.hspi.is_some_and(|config| config.cfg & hspi::CFG_RX_TOGGLE != 0);
+                        if self.link != LINK_USB3 {
                             done = false;
                             result[3] = REFUSED_WRONG_LINK;
+                        } else if relay && !toggled {
+                            done = false;
+                            result[3] = REFUSED_HSPI_OFF;
+                        } else {
+                            self.stream = Some(StreamTest { packets, bursts, relay });
                         }
                     }
                     _ => {
@@ -719,6 +739,7 @@ mod tests {
                     | CAN_READ_USB3
                     | CAN_TRY_USB3
                     | CAN_HSPI
+                    | CAN_RELAY
             ]
         );
         assert!(reply[11..].iter().all(|&byte| byte == 0), "the supply is off until the firmware starts");
@@ -923,8 +944,30 @@ mod tests {
         }
         assert_eq!(commands.take_stream(), None);
         assert_eq!(send(&mut commands, &mut chip, &ask(16, 100)).unwrap()[..4], [MARK, STREAM_TEST, 1, 0]);
-        assert_eq!(commands.take_stream(), Some(StreamTest { packets: 16, bursts: 100 }));
+        assert_eq!(commands.take_stream(), Some(StreamTest { packets: 16, bursts: 100, relay: false }));
         assert_eq!(commands.take_stream(), None, "once");
+        let mut unknown = ask(16, 100);
+        unknown[3] = 2;
+        assert_eq!(send(&mut commands, &mut chip, &unknown).unwrap()[..4], [MARK, STREAM_TEST, 0, 1]);
+    }
+
+    #[test]
+    fn a_relay_needs_the_hspi_block_on_with_both_buffers() {
+        let (mut commands, mut chip) = firmware();
+        let relay = |bursts: u32| {
+            let mut command = vec![MARK, STREAM_TEST, 16, STREAM_RELAY];
+            command.extend_from_slice(&bursts.to_le_bytes());
+            command
+        };
+        commands.set_link(LINK_USB3);
+        let refused = [MARK, STREAM_TEST, 0, REFUSED_HSPI_OFF];
+        assert_eq!(send(&mut commands, &mut chip, &relay(4)).unwrap()[..4], refused, "the block is off");
+        send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, 1]).unwrap();
+        send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x0B, 0x21]).unwrap();
+        assert_eq!(send(&mut commands, &mut chip, &relay(4)).unwrap()[..4], refused, "one buffer only");
+        send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
+        assert_eq!(send(&mut commands, &mut chip, &relay(4)).unwrap()[..4], [MARK, STREAM_TEST, 1, 0]);
+        assert_eq!(commands.take_stream(), Some(StreamTest { packets: 16, bursts: 4, relay: true }));
     }
 
     #[test]

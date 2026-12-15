@@ -86,6 +86,17 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   the buffers' addresses, not the interrupt enables, not the bit that sends a frame. Polled,
   without interrupts. The block goes off before the FPGA loses its supply. What the block
   needs is in [hspi-research.md](../hspi-research.md); this command is how it gets tried.
+- **Passes the FPGA's frames on over USB 3** (`0xDB` with byte 3 = 1, "relay"). It runs on
+  the analyser ([below](#passing-the-fpgas-blocks-on-over-usb-3-2026-12-15)). On USB 3, with the HSPI block on and its two buffers in turn, the block
+  writes each frame's 1,024-byte payload into the next slot of a ring of 48 in RAMX, and
+  the stream endpoint sends bursts of up to 16 packets straight out of the ring: nothing
+  is copied. A credit goes to the FPGA only once the block has been pointed at the frame's
+  slot and that slot, and the 16 bytes behind it, are free; with two buffer registers at
+  most two frames are on their way. Frames are counted by the block's receive number, not
+  its flag, which polling can miss. With the stream design
+  ([gateware/stream](../../gateware/stream/README.md)) loaded this is the capture path end
+  to end, with a test pattern in place of the inputs. A frame the block finds bad is
+  counted and not repeated; the host sees the gap in the blocks.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
   record asks for it. A firmware that hangs then ends in the bootloader.
 - **Does not answer what it cannot do.** FNIRSI's request for the model name (`0x10`) gets no
@@ -193,6 +204,7 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 enumerate
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stay
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 survey
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stream
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away [engine|chip]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
@@ -311,6 +323,39 @@ the stream design's blocks, every sample right
 ([gateware/stream](../../gateware/stream/README.md#on-a-device-2026-12-15)).
 
 Afterwards the block was switched off and FNIRSI's design loaded again
+(`dla_fw supply reload`).
+
+### Passing the FPGA's blocks on over USB 3 (2026-12-15)
+
+Installed on the maintainer's DLA-32 Plus through our bootloader at the maintainer's yes, as
+an image of 18,808 bytes (CRC-32 `0x403810ae`). The stream design
+([gateware/stream](../../gateware/stream/README.md)) with its link at 60 MHz was loaded over
+USB 2 before each run; then `dla_fw usb3 stay` and `dla_fw usb3 relay`, which switches the
+HSPI block on with its two buffers in turn, has the firmware relay the blocks and checks
+every block and every sample in it with the reference decoder:
+
+```text
+> dla_fw usb3 relay 262144         (the design at 25 MS/s)
+262144 blocks, 268.4 MB in 4.30 s in bursts of 4: 62.4 MB/s.
+262144 blocks right, 52429 of them runs: 107374442 samples, each the pattern's (25.0 MS/s arrived); 0 the design says it dropped; 0 blocks lost on the way.
+```
+
+- **The capture path runs end to end, without a loss**: at 25 MS/s, eight runs from a fresh
+  load each, 935,232 blocks and 383 million samples of 32 channels, every one right, none
+  dropped by the design and no block lost on the way; at 1 MS/s 4,096 blocks the same.
+  The samples are the design's test pattern, not the inputs.
+- **The FPGA is what holds it up, not the relay**: in 32,121 of the 32,768 bursts of the
+  last run the relay had all it could send and waited for the next frames. The blocks of
+  runs are small, so 25 MS/s of 32 channels is 62 MB/s on the wire, a quarter of what
+  the endpoint carries.
+- **The block reported no bad frame and no overflow** in any run (the firmware counts the
+  flags it sees).
+- **Bursts of 16 packets failed at the first read** ("endpoint stalled" from WinUSB), with
+  the test pattern too; bursts of 4 never did. That is what
+  [usb3-research.md](../usb3-research.md) already says of this firmware's streams since the
+  handler runs from RAM. The relay asks for bursts of 4.
+
+Afterwards the analyser went back to USB 2 and FNIRSI's design was loaded again
 (`dla_fw supply reload`).
 
 ### The bus between the FPGA and its flash (2026-12-14)
@@ -462,11 +507,12 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
 
 ## What is not verified
 
-- **Of the link to the FPGA: everything but receiving good frames at 25 MHz.** Not tried:
-  a frame with a wrong CRC, the acknowledge mode, a link clock faster than 25 MHz or one
-  made from the MCU's clock, fewer than seven periods after the ready, interrupts instead
-  of polling, sending to the FPGA, and passing what arrives on to USB. What holds the
-  polling loop up for a few tens of microseconds about once in 3 ms is not known either.
+- **Of the link to the FPGA: everything but receiving good frames at 25 and 60 MHz and
+  passing them on to USB 3.** Not tried: a frame with a wrong CRC (the relay then leaves a
+  gap and its count of frames no longer matches the block's buffers), the acknowledge
+  mode, 120 MHz, fewer than seven periods after the ready, interrupts instead of polling,
+  and sending to the FPGA. What holds the polling loop up for a few tens of microseconds
+  about once in 3 ms is not known either.
 
 - That the copy of initialised data and the clearing of static data in the start-up code are
   right: nothing uses them yet, so the first run does not show it.

@@ -509,6 +509,16 @@ pub fn stream_test(packets: u8, bursts: u32) -> [u8; 8] {
     [MARK, STREAM_TEST, packets, 0, a, b, c, d]
 }
 
+/// `0xDB`, byte 3 = 1: send the frames that come from the FPGA over the HSPI block on the
+/// stream endpoint, one 1,024-byte payload in each packet, `bursts` bursts of `packets`
+/// packets (1 to 16). On USB 3 only, with the block on and its two buffers in turn
+/// ([`HSPI_CFG_TOGGLE`]); refused with 7 otherwise. The reply is read with
+/// [`parse_stream_test`]. Firmware without [`CAN_RELAY`] sends a test pattern instead.
+pub fn stream_relay(packets: u8, bursts: u32) -> [u8; 8] {
+    let [a, b, c, d] = bursts.to_le_bytes();
+    [MARK, STREAM_TEST, packets, 1, a, b, c, d]
+}
+
 /// Reads the reply to `0xDB`.
 pub fn parse_stream_test(raw: &[u8]) -> Result<(), Error> {
     let reply = body(STREAM_TEST, raw)?;
@@ -655,10 +665,15 @@ pub fn parse_set_line(raw: &[u8]) -> Result<(), Error> {
 pub const HSPI: u8 = 0xDC;
 /// Describe, byte 10: the firmware can receive frames from the FPGA on the HSPI block.
 pub const CAN_HSPI: u8 = 0x40;
+/// Describe, byte 10: the firmware can pass the FPGA's frames on to its stream endpoint
+/// ([`stream_relay`]).
+pub const CAN_RELAY: u8 = 0x80;
 /// `R8_HSPI_CFG` for receiving without an acknowledge: 32 bits wide, dual DMA, the upper
 /// end, always into the first buffer. Bit 6 (`0x40`) fills the two buffers in turn and
 /// bit 7 (`0x80`) switches the acknowledge on.
 pub const HSPI_CFG_PLAIN: u8 = 0x0B;
+/// The same, filling the two buffers in turn.
+pub const HSPI_CFG_TOGGLE: u8 = 0x4B;
 /// `R8_HSPI_AUX` as every example sets it: the fast DMA request, and the chip's own frames
 /// changing where its clock falls.
 pub const HSPI_AUX_PLAIN: u8 = 0x21;
@@ -1236,6 +1251,7 @@ mod tests {
         assert_eq!(survey_usb3(16, 10, 30, 0x0140), [0x0A, 0xD9, 10, 7, 16, 30, 0x40, 0x01]);
 
         assert_eq!(stream_test(16, 0x0102_0304), [0x0A, 0xDB, 16, 0, 4, 3, 2, 1]);
+        assert_eq!(stream_relay(16, 0x0102_0304), [0x0A, 0xDB, 16, 1, 4, 3, 2, 1]);
         assert_eq!(parse_stream_test(&reply(STREAM_TEST, 1, &[])), Ok(()));
         assert_eq!(parse_stream_test(&reply(STREAM_TEST, 0, &[6])), Err(Error::Refused(Refused::Other(6))));
         let mut burst: Vec<u8> = (0..512u32).flat_map(u32::to_le_bytes).collect();

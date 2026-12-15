@@ -190,7 +190,29 @@ impl<L: Link> Firmware<L> {
         bursts: u32,
         take: &mut dyn FnMut(&[u8]),
     ) -> Result<(), FirmwareError> {
-        Self::ask(&mut self.link, &wire::stream_test(packets, bursts), wire::parse_stream_test)?;
+        self.stream(&wire::stream_test(packets, bursts), packets, bursts, take)
+    }
+
+    /// `0xDB`, relaying: has the firmware pass the frames that come from the FPGA on to its
+    /// stream endpoint, `bursts` bursts of `packets` packets of one payload each, and reads
+    /// them. On USB 3 only, with the HSPI block on with [`wire::HSPI_CFG_TOGGLE`].
+    pub fn stream_relay(
+        &mut self,
+        packets: u8,
+        bursts: u32,
+        take: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), FirmwareError> {
+        self.stream(&wire::stream_relay(packets, bursts), packets, bursts, take)
+    }
+
+    fn stream(
+        &mut self,
+        command: &[u8],
+        packets: u8,
+        bursts: u32,
+        take: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), FirmwareError> {
+        Self::ask(&mut self.link, command, wire::parse_stream_test)?;
         let burst = usize::from(packets) * wire::STREAM_PACKET;
         let total = burst * usize::try_from(bursts).unwrap_or(usize::MAX);
         // about a megabyte at a time, in whole bursts
@@ -534,6 +556,7 @@ mod tests {
                 | wire::CAN_READ_USB3
                 | wire::CAN_TRY_USB3
                 | wire::CAN_HSPI
+                | wire::CAN_RELAY
         );
         assert!(description.fpga_supply_on, "the firmware switches it on when it starts");
 

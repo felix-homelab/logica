@@ -784,6 +784,62 @@ fn hspi_buffer(buffer: u8, offset: u16, into: &mut [u8]) {
     }
 }
 
+/// What the stream endpoint's relay (`usb3_block`) does with the HSPI block. The block has
+/// been switched on by a command, with the two buffers in turn.
+pub mod relay {
+    use logica_dla_firmware::hspi::{FLAG_OVERFLOW, FLAG_RECEIVED, STATUS_CRC, STATUS_NUMBER};
+
+    use super::{
+        HSPI_BUFFERS, HSPI_INT_FLAG, HSPI_RTX_STATUS, HSPI_RX_ADDR, HSPI_RX_SC, PB_CREDIT, PB_OUT, PB_PIN,
+    };
+
+    /// The receive sequence register: the number of the next good frame (low 4 bits) and the
+    /// buffer it goes to (`SC_TOGGLE`).
+    #[inline(always)]
+    pub fn sequence() -> u8 {
+        HSPI_RX_SC.read()
+    }
+
+    /// Points the block's buffer `which` (0 or 1) at `address`, a multiple of 16 in RAMX.
+    #[inline(always)]
+    pub fn point(which: u32, address: u32) {
+        HSPI_RX_ADDR[(which & 1) as usize].write(address);
+    }
+
+    /// Whether a frame came with a wrong CRC or number, or a FIFO overflowed, since the last
+    /// look; the flags are cleared. Frames that come close together share one flag, so this
+    /// can miss a bad frame: the host finds it by the blocks.
+    #[inline(always)]
+    pub fn trouble() -> bool {
+        let flags = HSPI_INT_FLAG.read();
+        if flags == 0 {
+            return false;
+        }
+        let status = HSPI_RTX_STATUS.read();
+        // a flag is cleared by writing 1 to it
+        HSPI_INT_FLAG.write(flags & 0x0F);
+        flags & FLAG_OVERFLOW != 0
+            || (flags & FLAG_RECEIVED != 0 && status & (STATUS_CRC | STATUS_NUMBER) != 0)
+    }
+
+    /// One credit: the FPGA may send one more frame.
+    #[inline(always)]
+    pub fn credit() {
+        PB_OUT.write(PB_OUT.read() ^ PB_CREDIT);
+        // The FPGA samples the line every few nanoseconds; two reads of the port keep the
+        // level for longer than that, however short the loop compiles.
+        let _ = PB_PIN.read();
+        let _ = PB_PIN.read();
+    }
+
+    /// Points the two buffers back where the commands that take frames read them.
+    pub fn done() {
+        for (register, address) in HSPI_RX_ADDR.iter().zip(HSPI_BUFFERS) {
+            register.write(address);
+        }
+    }
+}
+
 /// The chip, as the firmware's commands see it.
 pub struct Chip;
 

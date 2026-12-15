@@ -92,16 +92,19 @@ Logica
     │   │   ├── [x] A test stream leaves at 219 to 262 MB/s (the stock device: 250)
     │   │   ├── [x] A failed stream does not block the next one
     │   │   ├── [ ] Why the stream's rate changes between runs
-    │   │   └── [ ] Samples instead of a test pattern
+    │   │   └── [x] The FPGA's blocks instead of a test pattern, passed on as they come:
+    │   │           25 MS/s of 32 channels arrive whole (the samples still a test pattern
+    │   │           made in the FPGA)
     │   ├── [~] The link to the FPGA (HSPI)
     │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md),
     │   │   │       with what the device showed of it
     │   │   ├── [x] Receiving frames from the FPGA: a bench command that switches the block
     │   │   │       on, gives credits and checks the send design's frames. On a device:
     │   │   │       frames of up to 4,096 bytes arrive right, back to back at 236 MB/s
-    │   │   ├── [ ] Passing what arrives on to USB 3 while the next frame comes in
-    │   │   ├── [ ] Sending to the FPGA (settings, start and stop)
-    │   │   └── [ ] Flow control between the two
+    │   │   ├── [x] Passing what arrives on to USB 3 while the next frame comes in: the
+    │   │   │       block writes into a ring that USB 3 sends from, nothing copied
+    │   │   ├── [x] Flow control between the two: a credit only for a free place
+    │   │   └── [ ] Sending to the FPGA (settings, start and stop)
     │   └── [ ] Capture: Stream, the trigger, the outputs, the threshold, the memory
     │
     ├── [~] Gateware for the FPGA (gateware/)
