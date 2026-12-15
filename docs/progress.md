@@ -124,7 +124,13 @@ Logica
     │   │   │   │       133 MHz at most
     │   │   │   ├── [ ] More than one sample in a clock
     │   │   │   └── [ ] Run on the FPGA
-    │   │   ├── [ ] The link to the MCU (HSPI): sending blocks, taking settings
+    │   │   ├── [~] The link to the MCU (HSPI)
+    │   │   │   ├── [~] send: frames with known contents for every credit, on a 25 MHz
+    │   │   │   │       clock of its own. Passes its check in simulation; on a device the
+    │   │   │   │       request and the ready were stepped through by hand; no frame
+    │   │   │   │       received yet
+    │   │   │   ├── [ ] The packer's blocks as frames, at the link's full speed
+    │   │   │   └── [ ] Taking settings from the MCU
     │   │   ├── [ ] The trigger
     │   │   └── [ ] The DDR3 memory as the sample buffer (512 MB; last)
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
