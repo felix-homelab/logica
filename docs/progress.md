@@ -93,10 +93,12 @@ Logica
     │   │   ├── [x] A failed stream does not block the next one
     │   │   ├── [ ] Why the stream's rate changes between runs
     │   │   └── [ ] Samples instead of a test pattern
-    │   ├── [ ] The link to the FPGA (HSPI)
+    │   ├── [~] The link to the FPGA (HSPI)
     │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md);
     │   │   │       nothing in it has been tried on a device
-    │   │   ├── [ ] Receiving frames from the FPGA
+    │   │   ├── [~] Receiving frames from the FPGA: a bench command that switches the block
+    │   │   │       on, gives credits and checks the send design's frames. Tested on the
+    │   │   │       computer; not installed, so not run on a device
     │   │   ├── [ ] Sending to the FPGA (settings, start and stop)
     │   │   └── [ ] Flow control between the two
     │   └── [ ] Capture: Stream, the trigger, the outputs, the threshold, the memory

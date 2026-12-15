@@ -73,6 +73,18 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   (`0xDB`), for measuring how fast data leaves. Written new and polled, without interrupts ([below](#the-usb-3-link-2026-12-14)). If the computer does not
   speak to the analyser within 3 s of USB 2 being on again, the firmware resets the chip;
   what the try saw is kept through that.
+- **Receives frames from the FPGA, for the bench** (`0xDC`). **This part has not run on a
+  device: the firmware on the maintainer's analyser is older.** The host switches the chip's
+  HSPI block on to receive and names its two configuration bytes; the firmware then gives
+  the FPGA one credit after the other (a change of PB23), waits for the frame each brings
+  and checks it: what the block says of it (CRC, number, overflow), that its count follows
+  the one before, and its payload words. The frames are those of our send design
+  ([gateware/send](../../gateware/send/README.md)). The host can also read the block's
+  registers and the two receive buffers, and write the registers that cannot do harm: not
+  the buffers' addresses, not the interrupt enables, not the bit that sends a frame. Polled,
+  without interrupts. The block goes off before the FPGA loses its supply. What the block
+  needs is in [hspi-research.md](../hspi-research.md), most of it untried; this command is
+  how it gets tried.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
   record asks for it. A firmware that hangs then ends in the bootloader.
 - **Does not answer what it cannot do.** FNIRSI's request for the model name (`0x10`) gets no
@@ -87,8 +99,9 @@ The commands and their bytes are in the head of `src/commands.rs`.
 
 ## What it does not do
 
-Capture, the outputs, the threshold, the light, USB 3, and talking to the FPGA: it gives the
-FPGA its supply and says nothing to it. The lines it drives towards the FPGA rest low. With
+Capture, the outputs, the threshold, the light, and sending anything to the FPGA: it gives
+the FPGA its supply, and takes frames from it only when the bench asks. The lines it drives
+towards the FPGA rest low unless the HSPI block is switched on. With
 FNIRSI's image in the flash, FNIRSI's design then runs beside a firmware that never speaks
 to it; what it does then (its light, its outputs) has not been looked at.
 
@@ -179,6 +192,12 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stream
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away [engine|chip]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi buffer [0|1] [offset] [bytes]
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi set <offset> <value>
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi off
 cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 ```
 
@@ -372,6 +391,15 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
 - The firmware still starts on USB 2 and goes to USB 3 only when asked.
 
 ## What is not verified
+
+- **The link to the FPGA, all of it.** The command for the HSPI block is tested on the
+  computer against a model of the block made from what we read, and the image builds; no
+  register of the block has been written on a device. Open with the first run: whether the
+  block takes the pins by itself, whether it accepts frames on a 25 MHz clock of the
+  sender's own, the CRC, the seven periods after the ready, what the length registers read,
+  how far the block writes past a payload, and how long the polling loop takes for a frame.
+  The first try, with the send design loaded: `load send_top.bin`, `hspi on`,
+  `hspi frames`, and `hspi` and `hspi buffer` for what the block holds afterwards.
 
 - That the copy of initialised data and the clearing of static data in the start-up code are
   right: nothing uses them yet, so the first run does not show it.

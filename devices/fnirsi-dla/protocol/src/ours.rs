@@ -8,7 +8,8 @@
 //! restart of [`crate::boot`] (`0x89`, `0x90`).
 //!
 //! The firmware cannot capture. What is here is what it can do: say what it is, switch the
-//! FPGA's supply, read its ports, set single lines to the FPGA, and go back to the bootloader.
+//! FPGA's supply, read its ports, set single lines to the FPGA, receive frames from the FPGA
+//! for the bench, and go back to the bootloader.
 
 use crate::boot::{MARK, REPLY_BYTES, ReplyError, VERSION};
 
@@ -312,6 +313,10 @@ pub enum Refused {
     SupplyOff,
     /// The flash is the FPGA's while the FPGA has its supply.
     SupplyOn,
+    /// The link to the FPGA is switched on only while the FPGA has its supply.
+    FpgaSupplyOff,
+    /// The command needs the HSPI block switched on.
+    HspiOff,
     /// A reason this version does not know, or none.
     Other(u8),
 }
@@ -335,6 +340,8 @@ impl Refused {
             Self::SupplyOn => {
                 "the flash is the FPGA's while the FPGA has its supply; switch the supply off first"
             }
+            Self::FpgaSupplyOff => "the link is switched on only while the FPGA has its supply",
+            Self::HspiOff => "the HSPI block is off; switch it on first",
             Self::Other(_) => "the firmware does not know that argument",
         }
     }
@@ -643,6 +650,221 @@ pub fn parse_set_line(raw: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
+/// `0xDC`: the link to the FPGA, the MCU's HSPI block, receiving
+/// (`firmware/hspi-research.md`). For the bench.
+pub const HSPI: u8 = 0xDC;
+/// Describe, byte 10: the firmware can receive frames from the FPGA on the HSPI block.
+pub const CAN_HSPI: u8 = 0x40;
+/// `R8_HSPI_CFG` for receiving without an acknowledge: 32 bits wide, dual DMA, the upper
+/// end, always into the first buffer. Bit 6 (`0x40`) fills the two buffers in turn and
+/// bit 7 (`0x80`) switches the acknowledge on.
+pub const HSPI_CFG_PLAIN: u8 = 0x0B;
+/// `R8_HSPI_AUX` as every example sets it: the fast DMA request, and the chip's own frames
+/// changing where its clock falls.
+pub const HSPI_AUX_PLAIN: u8 = 0x21;
+/// The payload words of a frame of the send design (`gateware/send`).
+pub const HSPI_SEND_WORDS: u16 = 256;
+/// A receive buffer: the largest payload and 16 bytes behind it.
+pub const HSPI_BUFFER_BYTES: u16 = 4_096 + 16;
+/// One reply to [`hspi_buffer`] holds this many bytes.
+pub const HSPI_PIECE_BYTES: u16 = 56;
+
+/// `0xDC` with 0: read the block's registers. Nothing is changed by it.
+pub fn hspi_read() -> [u8; 3] {
+    [MARK, HSPI, 0]
+}
+
+/// `0xDC` with 1: switch the block on to receive, with these values for `R8_HSPI_CFG` and
+/// `R8_HSPI_AUX`. The chip then drives its clock towards the FPGA.
+pub fn hspi_start(cfg: u8, aux: u8) -> [u8; 5] {
+    [MARK, HSPI, 1, cfg, aux]
+}
+
+/// `0xDC` with 2: switch the block off.
+pub fn hspi_stop() -> [u8; 3] {
+    [MARK, HSPI, 2]
+}
+
+/// `0xDC` with 3: give the FPGA `frames` credits, one after the frame of the one before,
+/// and check each frame: what the block says of it, that its count follows, and its first
+/// `words` payload words (0: none). A frame is waited for `within_ms` milliseconds, 1 to 100.
+pub fn hspi_frames(frames: u8, words: u16, within_ms: u8) -> [u8; 7] {
+    let [low, high] = words.to_le_bytes();
+    [MARK, HSPI, 3, frames, low, high, within_ms]
+}
+
+/// `0xDC` with 4: read [`HSPI_PIECE_BYTES`] bytes of receive buffer 0 or 1 from `offset`.
+pub fn hspi_buffer(buffer: u8, offset: u16) -> [u8; 6] {
+    let [low, high] = offset.to_le_bytes();
+    [MARK, HSPI, 4, buffer, low, high]
+}
+
+/// `0xDC` with 5: write the register at this offset in the block. The firmware takes only
+/// registers that cannot do harm, and only while the block is on.
+pub fn hspi_write(offset: u8, value: u32) -> [u8; 8] {
+    let [a, b, c, d] = value.to_le_bytes();
+    [MARK, HSPI, 5, offset, a, b, c, d]
+}
+
+/// The HSPI block's registers as they read; the names are the datasheet's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HspiRegisters {
+    pub cfg: u8,
+    pub ctrl: u8,
+    pub int_en: u8,
+    pub aux: u8,
+    pub rx_addr: [u32; 2],
+    pub rx_len: [u16; 2],
+    pub udf: [u32; 2],
+    pub int_flag: u8,
+    pub status: u8,
+    pub tx_sc: u8,
+    pub rx_sc: u8,
+}
+
+impl HspiRegisters {
+    /// Whether the block is switched on (`RB_HSPI_ENABLE`).
+    pub fn is_on(&self) -> bool {
+        self.ctrl & 0x01 != 0
+    }
+}
+
+fn hspi_refused(reason: u8) -> Error {
+    Error::Refused(match reason {
+        1 => Refused::Malformed,
+        3 => Refused::FpgaSupplyOff,
+        7 => Refused::HspiOff,
+        other => Refused::Other(other),
+    })
+}
+
+/// Reads the reply to `0xDC` with 0, 1, 2 or 5: the registers afterwards.
+pub fn parse_hspi_registers(raw: &[u8]) -> Result<HspiRegisters, Error> {
+    let reply = body(HSPI, raw)?;
+    if reply[2] != 1 {
+        return Err(hspi_refused(reply[3]));
+    }
+    let word = |at: usize| u32::from_le_bytes([reply[at], reply[at + 1], reply[at + 2], reply[at + 3]]);
+    let half = |at: usize| u16::from_le_bytes([reply[at], reply[at + 1]]);
+    Ok(HspiRegisters {
+        cfg: reply[4],
+        ctrl: reply[5],
+        int_en: reply[6],
+        aux: reply[7],
+        rx_addr: [word(8), word(12)],
+        rx_len: [half(16), half(18)],
+        udf: [word(20), word(24)],
+        int_flag: reply[28],
+        status: reply[29],
+        tx_sc: reply[30],
+        rx_sc: reply[31],
+    })
+}
+
+/// What was wrong with a frame, as bits of [`HspiFrames::bad_what`].
+pub const HSPI_WRONG_CRC: u8 = 0x01;
+pub const HSPI_WRONG_NUMBER: u8 = 0x02;
+pub const HSPI_WRONG_WORD: u8 = 0x04;
+pub const HSPI_WRONG_COUNT: u8 = 0x08;
+pub const HSPI_WRONG_OVERFLOW: u8 = 0x10;
+
+/// The frames of one [`hspi_frames`], as the firmware counted them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HspiFrames {
+    pub asked: u8,
+    /// Frames the block reported.
+    pub arrived: u8,
+    /// Of those, the ones with nothing wrong.
+    pub good: u8,
+    pub crc_errors: u8,
+    pub number_errors: u8,
+    pub overflows: u8,
+    /// Frames with a payload word that is not the send design's.
+    pub wrong_words: u8,
+    /// Frames whose count does not follow the count of the frame before.
+    pub wrong_counts: u8,
+    /// A frame did not come in time, and the firmware stopped asking.
+    pub timed_out: bool,
+    /// Registers after the last frame, or after the wait that ran out: the flags before
+    /// they were cleared, the status, the receive sequence register before the credit and
+    /// after, the two length registers and the two user fields.
+    pub flags: u8,
+    pub status: u8,
+    pub sc_before: u8,
+    pub sc_after: u8,
+    pub rx_len: [u16; 2],
+    pub udf: [u32; 2],
+    /// The header's free bits of the first and the last frame that arrived: their counts.
+    pub first_user: u32,
+    pub last_user: u32,
+    /// The first frame with something wrong: its place among those asked for, what was
+    /// wrong, and for a wrong word its index, what was read and what was expected.
+    pub bad: Option<HspiBad>,
+    /// The longest and the shortest time from a credit to the block's flag, in ticks of
+    /// [`TICKS_PER_MS`].
+    pub slowest: u32,
+    pub fastest: u32,
+}
+
+/// The first wrong frame of an [`HspiFrames`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HspiBad {
+    pub frame: u8,
+    pub what: u8,
+    pub index: u16,
+    pub got: u32,
+    pub expected: u32,
+}
+
+/// Reads the reply to `0xDC` with 3.
+pub fn parse_hspi_frames(raw: &[u8]) -> Result<HspiFrames, Error> {
+    let reply = body(HSPI, raw)?;
+    if reply[2] != 1 {
+        return Err(hspi_refused(reply[3]));
+    }
+    let word = |at: usize| u32::from_le_bytes([reply[at], reply[at + 1], reply[at + 2], reply[at + 3]]);
+    let half = |at: usize| u16::from_le_bytes([reply[at], reply[at + 1]]);
+    Ok(HspiFrames {
+        asked: reply[4],
+        arrived: reply[5],
+        good: reply[6],
+        crc_errors: reply[7],
+        number_errors: reply[8],
+        overflows: reply[9],
+        wrong_words: reply[10],
+        wrong_counts: reply[11],
+        timed_out: reply[12] != 0,
+        flags: reply[13],
+        status: reply[14],
+        sc_after: reply[15],
+        rx_len: [half(16), half(18)],
+        first_user: word(20),
+        last_user: word(24),
+        bad: (reply[28] != 0xFF).then(|| HspiBad {
+            frame: reply[28],
+            what: reply[29],
+            index: half(30),
+            got: word(32),
+            expected: word(36),
+        }),
+        slowest: word(40),
+        fastest: word(44),
+        sc_before: reply[48],
+        udf: [word(52), word(56)],
+    })
+}
+
+/// Reads the reply to `0xDC` with 4: the buffer, where the piece starts, and its bytes.
+pub fn parse_hspi_buffer(raw: &[u8]) -> Result<(u8, u16, [u8; HSPI_PIECE_BYTES as usize]), Error> {
+    let reply = body(HSPI, raw)?;
+    if reply[2] != 1 {
+        return Err(hspi_refused(reply[3]));
+    }
+    let mut piece = [0; HSPI_PIECE_BYTES as usize];
+    piece.copy_from_slice(&reply[8..]);
+    Ok((reply[4], u16::from_le_bytes([reply[6], reply[7]]), piece))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -664,6 +886,99 @@ mod tests {
         assert_eq!(read_ports(), [0x0A, 0xD3]);
         assert_eq!(set_line(Port::B, 23, Mode::DriveHigh), [0x0A, 0xD4, 1, 23, 4]);
         assert_eq!(set_line(Port::A, 6, Mode::PullDown), [0x0A, 0xD4, 0, 6, 1]);
+    }
+
+    #[test]
+    fn the_link_commands_have_the_bytes_the_firmware_documents() {
+        assert_eq!(hspi_read(), [0x0A, 0xDC, 0]);
+        assert_eq!(hspi_start(HSPI_CFG_PLAIN, HSPI_AUX_PLAIN), [0x0A, 0xDC, 1, 0x0B, 0x21]);
+        assert_eq!(hspi_stop(), [0x0A, 0xDC, 2]);
+        assert_eq!(hspi_frames(20, 256, 10), [0x0A, 0xDC, 3, 20, 0x00, 0x01, 10]);
+        assert_eq!(hspi_buffer(1, 0x0FD8), [0x0A, 0xDC, 4, 1, 0xD8, 0x0F]);
+        assert_eq!(hspi_write(0x2B, 0x1234_5678), [0x0A, 0xDC, 5, 0x2B, 0x78, 0x56, 0x34, 0x12]);
+    }
+
+    #[test]
+    fn the_links_registers_are_read_from_their_places() {
+        let mut raw = reply(HSPI, 1, &[0]);
+        raw[4..8].copy_from_slice(&[0x0B, 0x03, 0x00, 0x21]);
+        raw[8..16].copy_from_slice(&[0x00, 0x80, 0x02, 0x20, 0x40, 0x90, 0x02, 0x20]);
+        raw[16..20].copy_from_slice(&[0x05, 0x00, 0x00, 0x04]);
+        raw[20..28].copy_from_slice(&[1, 0, 0, 0, 2, 0, 0, 0]);
+        raw[28..32].copy_from_slice(&[0x02, 0x04, 0x11, 0x13]);
+        let registers = parse_hspi_registers(&raw).unwrap();
+        assert_eq!((registers.cfg, registers.ctrl, registers.int_en, registers.aux), (0x0B, 0x03, 0, 0x21));
+        assert_eq!(registers.rx_addr, [0x2002_8000, 0x2002_9040]);
+        assert_eq!((registers.rx_len, registers.udf), ([5, 0x400], [1, 2]));
+        assert_eq!(
+            (registers.int_flag, registers.status, registers.tx_sc, registers.rx_sc),
+            (2, 4, 0x11, 0x13)
+        );
+        assert!(registers.is_on());
+    }
+
+    #[test]
+    fn a_refused_link_command_says_why() {
+        for (reason, refused) in [
+            (1, Refused::Malformed),
+            (3, Refused::FpgaSupplyOff),
+            (7, Refused::HspiOff),
+            (9, Refused::Other(9)),
+        ] {
+            let raw = reply(HSPI, 0, &[reason]);
+            assert_eq!(parse_hspi_registers(&raw), Err(Error::Refused(refused)));
+            assert_eq!(parse_hspi_frames(&raw).unwrap_err(), Error::Refused(refused));
+            assert_eq!(parse_hspi_buffer(&raw).unwrap_err(), Error::Refused(refused));
+            assert!(!refused.reason().is_empty());
+        }
+        assert!(matches!(parse_hspi_frames(&reply(READ_PORTS, 1, &[0])), Err(Error::Reply(_))));
+    }
+
+    #[test]
+    fn the_count_of_frames_is_read_with_the_first_wrong_one() {
+        let mut raw = reply(HSPI, 1, &[0]);
+        raw[4..13].copy_from_slice(&[3, 3, 2, 0, 0, 0, 1, 0, 0]);
+        raw[13..16].copy_from_slice(&[0x02, 0x00, 0x07]);
+        raw[20..28].copy_from_slice(&[20, 0, 0, 0, 22, 0, 0, 0]);
+        raw[28..32].copy_from_slice(&[1, HSPI_WRONG_WORD, 0xFF, 0x00]);
+        raw[32..40].copy_from_slice(&[0xFF, 0x01, 21, 0, 0xFF, 0x00, 21, 0]);
+        raw[40..48].copy_from_slice(&[0x10, 0x27, 0, 0, 0xE8, 0x03, 0, 0]);
+        raw[48] = 0x06;
+        let frames = parse_hspi_frames(&raw).unwrap();
+        assert_eq!((frames.asked, frames.arrived, frames.good, frames.wrong_words), (3, 3, 2, 1));
+        assert!(!frames.timed_out);
+        assert_eq!((frames.first_user, frames.last_user), (20, 22));
+        assert_eq!(
+            frames.bad,
+            Some(HspiBad {
+                frame: 1,
+                what: HSPI_WRONG_WORD,
+                index: 255,
+                got: 0x0015_01FF,
+                expected: 0x0015_00FF
+            })
+        );
+        assert_eq!((frames.slowest, frames.fastest), (10_000, 1_000));
+        assert_eq!((frames.sc_before, frames.sc_after, frames.flags), (6, 7, 2));
+
+        raw[28] = 0xFF;
+        raw[12] = 1;
+        let frames = parse_hspi_frames(&raw).unwrap();
+        assert_eq!(frames.bad, None);
+        assert!(frames.timed_out);
+    }
+
+    #[test]
+    fn a_piece_of_a_buffer_comes_with_its_place() {
+        let mut raw = reply(HSPI, 1, &[0]);
+        raw[4] = 1;
+        raw[6..8].copy_from_slice(&[0xD8, 0x0F]);
+        for (at, byte) in (0u8..).zip(raw[8..].iter_mut()) {
+            *byte = at;
+        }
+        let (buffer, offset, piece) = parse_hspi_buffer(&raw).unwrap();
+        assert_eq!((buffer, offset, piece[0], piece[55]), (1, 0x0FD8, 0, 55));
+        assert_eq!(usize::from(offset) + piece.len(), usize::from(HSPI_BUFFER_BYTES));
     }
 
     #[test]
