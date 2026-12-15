@@ -387,7 +387,10 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   makes it let go later than 4,096 bytes in, which the firmware cannot answer. What the FPGA
   does with an image that arrives damaged was not tried. The times the firmware allows (3 s
   to fill, 1 s to be selected, 8 s in all, 100 ms for a second select) are generous guesses.
-- The lines: which pins go to the FPGA is the open project's list for the DLA-16 Plus. On a
-  DLA-32 Plus it is unchecked, and checking it is what the two commands are for. How strong
-  the MCU's pull resistors are against the FPGA's own, and so whether a pulled line always
-  shows at the FPGA, has not been tried.
+- The lines: which pins go to the FPGA was the open project's list for the DLA-16 Plus. On
+  one DLA-32 Plus it is measured since 2026-12-15
+  ([pinout.md](../../devices/fnirsi-dla/docs/pinout.md#the-mcus-pins-measured-on-a-dla-32-plus)):
+  every pin the firmware takes for a line reaches the FPGA pin the list gives, a pulled line
+  shows at the FPGA, and **PB22 is the one exception: the firmware drives it as a line to
+  the FPGA and it reaches no pin of the link**. The firmware is unchanged by this; what PB22
+  is for is open.

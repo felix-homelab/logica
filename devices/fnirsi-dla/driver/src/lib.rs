@@ -17,6 +17,7 @@ pub mod driver;
 pub mod firmware;
 pub mod ours;
 pub mod setup;
+pub mod tell;
 pub mod trigger;
 
 pub use logica_fnirsi_dla_protocol::boot as boot_wire;

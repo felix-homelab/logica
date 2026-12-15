@@ -1,7 +1,7 @@
 # Listen: a design that drives none of the lines to the MCU
 
-**Written, checked in a simulator and built to a bitstream (2026-12-15). Never loaded.
-Nothing here is for installing.**
+**Built and loaded over USB on one DLA-32 Plus (2026-12-15), where every line of the MCU
+link then followed the MCU's pull. Nothing here is for installing.**
 
 A design for the FPGA of the FNIRSI DLA-16/32 Plus that makes every line between the FPGA and
 the MCU an input. It is there for one job: finding out which MCU pin reaches which FPGA pin on
@@ -91,7 +91,7 @@ powershell -File devices/fnirsi-dla/bench/nucleo/load-design.ps1 -File gateware/
 On Linux the shell is `pds_shell`, with the same two arguments.
 
 **It builds** (2026-12-15, Pango Design Suite 2024.2-SP2 on Linux, on the maintainer's build
-server, from commit `e4e89fa`; **not loaded yet**). What the first build showed:
+server, from commit `e4e89fa`). What the first build showed:
 
 - The suite takes the 41 inputs that feed only a comparison. The pin list it writes has every
   line of the MCU link as an input and seven outputs: the light and the four PWM pins.
@@ -110,5 +110,14 @@ server, from commit `e4e89fa`; **not loaded yet**). What the first build showed:
   empty. It then reports the design and the constraints as not readable (`Flow-0049`,
   `Flow-0163`, four lines that start with `E:`) and goes on; the run proper finds them.
   These four lines are in every build's log and are not a fault.
+
+**It was loaded and does what it is for** (2026-12-15, one DLA-32 Plus with our firmware
+0.2.0, over USB with `dla_fw load`, no JTAG reader connected). With FNIRSI's design
+`dla_fw scan` finds lines that do not follow the MCU's pull: PA6, PA18 and PA23 are held
+low, and PA19 reads high or follows, as a clock would. With this design loaded all 36 lines
+that are scanned follow the pull. So the design drives none of them, the FPGA's inputs have
+no pull that beats the MCU's, and the MCU's weak pulls are strong enough: the two questions
+above are answered for this board. The light was not looked at. Reading the FPGA's side over
+JTAG was not needed in the end: [tell](../tell/README.md) reports it over USB.
 
 It is not to be written to the flash.

@@ -1,8 +1,8 @@
 # Gateware
 
-**Nothing here is for installing. There are two small designs, one that builds and runs when
-it is loaded from the bench and one that has only been checked in a simulator, and a first
-part of the real design, also only simulated.**
+**Nothing here is for installing. There are three small designs for the bench, which build
+and have run when loaded into the FPGA without a flash write, and a first part of the real
+design, which has been simulated and placed and routed but has not run.**
 
 This folder is the planned home of Logica's own FPGA design for the FNIRSI DLA-16/32 Plus:
 sampling, the capture memory, the trigger, the PWM outputs and the link to the MCU. The bootloader
@@ -18,7 +18,13 @@ the host software and are released with it (ADR 0012).
 - [`listen/`](listen/README.md) is a second small design: it drives none of the lines to the
   MCU, so that the bench can find out which MCU pin reaches which FPGA pin. Its check in a
   simulator passes (2026-12-13) and it builds to a bitstream (2026-12-15, with version
-  2024.2-SP2 of the suite on Linux); it has not been loaded.
+  2024.2-SP2 of the suite on Linux). Loaded over USB on a DLA-32 Plus it leaves every line
+  to the MCU's pull (2026-12-15).
+- [`tell/`](tell/README.md) is a third: it reads the lines of the MCU link and reports their
+  levels to the MCU over the four lines the FPGA sends on, so the wiring between the two can
+  be found over USB alone. Built, loaded and used on a DLA-32 Plus (2026-12-15): **every
+  line between the MCU and the FPGA is now known for that board**
+  ([pinout.md](../devices/fnirsi-dla/docs/pinout.md#the-mcus-pins-measured-on-a-dla-32-plus)).
 - [`packer/`](packer/README.md) is the first part of the capture path: the encoder of the
   packed sample stream. It is a part without pins, not a design to load. In a simulator it
   gives the same blocks as the reference encoder, word for word (2026-12-14). Placed and

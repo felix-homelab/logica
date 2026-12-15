@@ -5,12 +5,14 @@ design of our own needs this before anything else ([gateware/README.md](../../..
 
 - **DLA-16 Plus:** from megabyte1024's open firmware project, which has a working design for
   that board. See [Credit](#credit).
-- **DLA-32 Plus:** the 32 inputs are our own measurement over the JTAG port. The rest is the
-  DLA-16 Plus's list, which every readout of the DLA-32 Plus agrees with but which has not
-  been tested pin by pin there.
+- **DLA-32 Plus:** the 32 inputs are our own measurement over the JTAG port, and the 41
+  lines between the FPGA and the MCU our own measurement with a design of ours in the FPGA.
+  The rest is the DLA-16 Plus's list, which every readout of the DLA-32 Plus agrees with
+  but which has not been tested pin by pin there.
 
-How each fact was found is in the section it stands in. Neither table has been used to build a
-design by us yet.
+How each fact was found is in the section it stands in. Our small designs
+([gateware](../../../gateware/README.md)) are built on these tables: the oscillator, the light
+and the lines of the MCU link have worked in them on a DLA-32 Plus.
 
 ## Credit
 
@@ -187,7 +189,8 @@ DLA-16 Plus leaves free.
 
 ### Everything else (the DLA-16 Plus's list, compared)
 
-No pin here was tested on its own. What supports taking the DLA-16 Plus's pins for the
+No pin here was tested on its own in these readouts; the lines of the MCU link have been
+since ([below](#the-mcus-pins-measured-on-a-dla-32-plus)). What supports taking the DLA-16 Plus's pins for the
 DLA-32 Plus: the two boards carry the same parts in the same arrangement
 ([hardware.md](hardware.md#the-dla-32-plus-board)), and in sixty `SAMPLE` readouts of FNIRSI's
 design on a DLA-32 Plus (2026-12-11, the analyser idle after captures, nothing driving the
@@ -230,6 +233,51 @@ Two notes:
 
 What would turn "very likely" into "known" is a design of our own that uses these pins on a
 DLA-32 Plus: the light and the oscillator first.
+
+### The MCU's pins (measured on a DLA-32 Plus)
+
+Which pin of the MCU, a CH569, each line of the link reaches. Found on one DLA-32 Plus on
+2026-12-15 with our own design [tell](../../../gateware/tell/README.md) loaded in the FPGA
+and our firmware in the MCU: the firmware set one line high at a time, all others low, and
+the design reported which of its pins went high. Three runs agree line for line; each of the
+37 lines the design reads followed exactly one MCU pin, and with every line low it saw every
+line low. The signal names are the open project's, as above.
+
+| Signal | FPGA | MCU | Direction | How it was found |
+|---|---|---|---|---|
+| `hspi_clk_in` | D13 | PA11 | MCU to FPGA | set high by the MCU's driver, seen by the FPGA |
+| `hspi_request_in` | D15 | PA9 | MCU to FPGA | set high by the MCU's driver, seen by the FPGA |
+| `hspi_valid_in` | G11 | PA21 | MCU to FPGA | set high by the MCU's driver, seen by the FPGA |
+| `hspi_ready_in` | C6 | PA10 | MCU to FPGA | set high by the MCU's driver, seen by the FPGA |
+| `mcu_credit_in` | D6 | PB23 | MCU to FPGA | set high by the MCU's driver, seen by the FPGA |
+| `hspi_clk_out` | E7 | PA19 | FPGA to MCU | driven by the FPGA, read at the MCU |
+| `hspi_request_out` | B10 | PA18 | FPGA to MCU | driven by the FPGA, read at the MCU |
+| `hspi_valid_out` | A10 | PA6 | FPGA to MCU | driven by the FPGA, read at the MCU |
+| `hspi_ready_out` | E8 | PA23 | FPGA to MCU | driven by the FPGA, read at the MCU |
+
+The data lines were set high by the MCU's weak pull, so the FPGA's inputs have no pull of
+their own that is stronger ([listen](../../../gateware/listen/README.md)):
+
+| Bit | FPGA | MCU | Bit | FPGA | MCU | Bit | FPGA | MCU | Bit | FPGA | MCU |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | B11 | PA5 | 8 | B16 | PB20 | 16 | B18 | PB0 | 24 | D11 | PA16 |
+| 1 | A11 | PA4 | 9 | C10 | PB19 | 17 | D17 | PB1 | 25 | C11 | PB7 |
+| 2 | B12 | PA22 | 10 | E11 | PB18 | 18 | C18 | PB2 | 26 | E12 | PB8 |
+| 3 | A12 | PA3 | 11 | A16 | PB17 | 19 | E15 | PA20 | 27 | F12 | PB9 |
+| 4 | B14 | PA2 | 12 | B17 | PA17 | 20 | D18 | PB3 | 28 | D10 | PB10 |
+| 5 | A14 | PA1 | 13 | A17 | PB16 | 21 | E17 | PB4 | 29 | G12 | PB11 |
+| 6 | C15 | PA0 | 14 | C17 | PB15 | 22 | E18 | PB5 | 30 | F11 | PB12 |
+| 7 | A15 | PB21 | 15 | A18 | PB14 | 23 | E16 | PB6 | 31 | C13 | PB13 |
+
+What this settles and what it does not:
+
+- **The FPGA's pins of the MCU link are the DLA-16 Plus's on the DLA-32 Plus too**, all 41,
+  each tested on its own. That part of the table above is no longer taken on trust.
+- **PB22 reaches none of these pins.** Our firmware, after the open project, drives it as a
+  line to the FPGA. Where it goes on this board is not known.
+- That the MCU's pin for a signal is the pin its HSPI block uses for it has not been compared
+  with WCH's data sheet here; the table is the wiring only.
+- One analyser was measured. A DLA-16 Plus was not.
 
 ### The pins the FPGA loads itself through (DLA-32 Plus)
 
