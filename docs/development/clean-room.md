@@ -1,7 +1,7 @@
 # Clean-room rule for drivers, file formats, firmware and gateware
 
 Logica has a permissive licence (ADR 0009). Code from GPL projects (libsigrok and its device
-drivers, sigrok decoders, PulseView, DSView) and from vendor software (DLA_Logic, Logic 2, the
+drivers, sigrok decoders, PulseView, DSView) and from vendor software (DLA_Logic, the
 analyser's own firmware and bitstream) must not end up in it, not even translated into Rust or
 into a hardware description language.
 
@@ -14,7 +14,7 @@ the firmware and FPGA work, where the strict one would leave nothing to work fro
 |---|---|
 | Written protocol descriptions, for example `contrib/fnirsi-dla32.md` in libsigrok PR #311 and the PR discussion | Any source file of libsigrok, sigrok decoders, PulseView, DSView (`.c`, `.h`, `.cpp`, `.py`) |
 | Forum posts and articles that describe behaviour | Code snippets quoted in forums or issues |
-| Our own USB captures of any software talking to the device (Wireshark with USBPcap, usbmon, hooks that log what a program passes to its USB library) | Decompiled or disassembled vendor software (DLA_Logic, Logic 2) |
+| Our own USB captures of any software talking to the device (Wireshark with USBPcap, usbmon, hooks that log what a program passes to its USB library) | Decompiled or disassembled vendor software (DLA_Logic) |
 | Our own measurements of the device: send a setting, see what the captured data does | Source code of vendor software |
 | Published format specifications (VCD, the sigrok `.sr` layout as documented on the sigrok wiki) | |
 | Datasheets | |

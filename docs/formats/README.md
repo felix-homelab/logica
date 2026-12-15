@@ -22,7 +22,7 @@ inflate and `crc32fast` for the checksums.
 Importers for third-party formats follow the clean-room rule: published specifications and our own
 sample files only ([clean-room.md](../development/clean-room.md)).
 
-Not supported: Saleae files (`.sal`, binary export), CSV and raw binary. None is promised.
+Not supported: CSV and raw binary. None is promised.
 
 ## Save and export
 

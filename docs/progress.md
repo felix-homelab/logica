@@ -66,10 +66,6 @@ Logica
 │   │   └── [ ] Linux: not run with this driver
 │   ├── [~] FNIRSI DLA-16 Plus: model check and limits, tested against recorded USB traffic;
 │   │       never run on hardware
-│   ├── [~] Saleae Logic Pro 16 (devices/saleae-logic-pro16)
-│   │   ├── [x] Recognised and listed; bitstream and firmware loaded from the installed Logic 2
-│   │   ├── [~] One channel at one rate decoded from the stream; not verified on hardware
-│   │   └── [ ] Other channels and rates, the mixed digital and analog stream
 │   ├── [x] Virtual analyser (logica-vla): live capture without hardware, every system
 │   └── [x] Synthetic device, in process, for tests and benchmarks
 │
@@ -120,8 +116,8 @@ Logica
     │   │   ├── [ ] Sampling the inputs (at 1 GS/s, several samples in each clock)
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
-    │   │   │   ├── [x] Placed and routed: about 5 % of the LUTs, two or three block RAMs,
-    │   │   │   │       133 MHz at most
+    │   │   │   ├── [x] Placed and routed: under 5 % of the LUTs, two or three block RAMs,
+    │   │   │   │       about 160 MHz at most
     │   │   │   ├── [ ] More than one sample in a clock
     │   │   │   └── [ ] Run on the FPGA
     │   │   ├── [~] The link to the MCU (HSPI)

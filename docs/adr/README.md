@@ -19,7 +19,7 @@ same pull request as the change it allows.
 | [0011](0011-usb-transport-nusb.md) | The USB transport uses nusb |
 | [0012](0012-one-repository-one-crate-per-device.md) | One repository for host software, firmware and gateware; one crate per device |
 | [0013](0013-ui-headless-primitives-own-tokens.md) | The UI is built on headless primitives with our own design tokens |
-| [0014](0014-saleae-bitstream-from-installed-logic.md) | The Saleae bitstream and firmware are read from the installed Logic 2 at runtime |
+| 0014 | Withdrawn and removed: it was about a device whose driver is no longer in the repository |
 | [0015](0015-stacked-decoders.md) | Stacked decoders read the decoder below, not the wires |
 | [0016](0016-firmware-update-in-the-app.md) | Logica updates the firmware of an analyser that waits in our bootloader; only the person, in the app |
 | [0017](0017-bootloader-has-its-own-version.md) | The DLA's bootloader has a version and a release of its own |
@@ -39,4 +39,4 @@ decisions of that time that still hold:
 - Performance budgets are checked on a reference machine; CI only catches large regressions.
 
 New in December 2026: the DLA is the main goal and FX2 analysers stay planned as the second
-device; Saleae devices and files are not promised.
+device.
