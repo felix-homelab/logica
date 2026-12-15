@@ -122,13 +122,16 @@ Logica
     │   │   │   ├── [x] Placed and routed: under 5 % of the LUTs, two or three block RAMs,
     │   │   │   │       about 160 MHz at most
     │   │   │   ├── [ ] More than one sample in a clock
-    │   │   │   └── [ ] Run on the FPGA
+    │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
     │   │   │   │       clock of its own. Passes its check in simulation; on a device the
     │   │   │   │       MCU's block receives its frames, every word right
-    │   │   │   ├── [ ] A link clock faster than 25 MHz
-    │   │   │   ├── [ ] The packer's blocks as frames, at the link's full speed
+    │   │   │   ├── [ ] A link clock faster than 25 MHz (100 MB/s raw now; the stock
+    │   │   │   │       analyser streams about 250 MB/s, the open project clocks 120 MHz)
+    │   │   │   ├── [x] stream: the packer's blocks as frames, from a test pattern at up to
+    │   │   │   │       25 MS/s; on a device every sample checked by the host's decoder,
+    │   │   │   │       drops reported, 93 MB/s (all a 25 MHz link clock carries)
     │   │   │   └── [ ] Taking settings from the MCU
     │   │   ├── [ ] The trigger
     │   │   └── [ ] The DDR3 memory as the sample buffer (512 MB; last)
@@ -159,7 +162,8 @@ Logica
 
 1. Done: a design that sends frames to the MCU over the link, and firmware that receives and
    checks them.
-2. A sampler in front of the packer, and the packer's blocks on the link.
+2. The packer's blocks on the link: done, from a test pattern. Still to do: sampling the
+   inputs instead.
 3. The firmware passing those blocks on over USB 3, and the driver decoding them.
 
 After that: the sample rates above one sample in a clock, the trigger, and the memory.

@@ -35,7 +35,12 @@ the host software and are released with it (ADR 0012).
   packed sample stream. It is a part without pins, not a design to load. In a simulator it
   gives the same blocks as the reference encoder, word for word (2026-12-14). Placed and
   routed for the PGL22G it takes under 5 % of the LUTs and two or three block RAMs and reaches
-  116 MHz when asked for 100 MHz and about 160 MHz at most (2026-12-15); it takes one sample in a clock cycle and has not run on an FPGA.
+  116 MHz when asked for 100 MHz and about 160 MHz at most (2026-12-15); it takes one sample in a clock cycle.
+- [`stream/`](stream/README.md) puts the two together: a test pattern sampled at up to
+  25 MS/s, packed by the packer and sent one block in a frame over the link. On a DLA-32 Plus
+  the MCU's block receives the blocks and the host's reference decoder finds every sample
+  right, with dropped samples reported where they happened (2026-12-15). The inputs are not
+  sampled yet.
 - Verilog and Pango Design Suite are what that first design uses, not a decision: no hardware
   description language or toolchain is chosen for the real design, and no layout is decided.
 - The part is a **Pango PGL22G in the MBG324 package** (the open firmware project names it; the

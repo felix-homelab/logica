@@ -6,7 +6,8 @@
 //! gateware's simulation is checked against: it decides as the hardware is meant to, block by
 //! block, with two fixed buffers and no look ahead beyond them. Both use `core` only.
 //!
-//! No gateware produces this stream yet; until one does, the layout may still change.
+//! Our stream design (`gateware/stream`) produces it on a DLA-32 Plus, from a test pattern;
+//! until the capture path is finished, the layout may still change.
 
 use core::fmt;
 
@@ -133,6 +134,107 @@ pub fn crc32(words: &[u32]) -> u32 {
         }
     }
     !crc
+}
+
+/// Sample `index` of the test pattern that the stream design (`gateware/stream`) packs, 32
+/// channels wide: 1,024 samples that change at every sample, then 1,024 that do not, in turn.
+pub const fn stream_pattern(index: u64) -> u32 {
+    // the low 32 bits of the index, as the design has them
+    let low = (index & 0xFFFF_FFFF) as u32;
+    if low & (1 << 10) != 0 { low } else { low & !0x3FF }
+}
+
+/// Whether a block holds its samples as runs.
+pub const fn holds_runs(block: &Block) -> bool {
+    block[0] & FLAG_RUNS != 0
+}
+
+/// Checks the blocks of the stream design one after the other: that each is a good block,
+/// and that every sample in it is [`stream_pattern`] of its index. Blocks may be missing
+/// between two that are checked; the decoder says so and the check goes on.
+pub struct StreamCheck {
+    decoder: Decoder,
+    pub blocks: u32,
+    /// Of those, the ones that held runs.
+    pub run_blocks: u32,
+    pub samples: u64,
+    /// Samples the analyser says it dropped, and blocks that did not come here.
+    pub dropped: u64,
+    pub lost_blocks: u32,
+}
+
+/// What is wrong with a block of the stream design.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamWrong {
+    Block(PackedError),
+    /// A sample is not the pattern's.
+    Sample {
+        index: u64,
+        found: u32,
+        expected: u32,
+    },
+}
+
+impl fmt::Display for StreamWrong {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Block(error) => error.fmt(f),
+            Self::Sample { index, found, expected } => {
+                write!(f, "Sample {index} is {found:#010x}; the pattern has {expected:#010x} there.")
+            }
+        }
+    }
+}
+
+impl Default for StreamCheck {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StreamCheck {
+    pub const fn new() -> Self {
+        Self {
+            decoder: Decoder::new(Width::W32),
+            blocks: 0,
+            run_blocks: 0,
+            samples: 0,
+            dropped: 0,
+            lost_blocks: 0,
+        }
+    }
+
+    pub fn take(&mut self, block: &Block) -> Result<Taken, StreamWrong> {
+        let mut wrong = None;
+        let taken = self
+            .decoder
+            .take(block, &mut |run| {
+                if wrong.is_some() {
+                    return;
+                }
+                for index in run.index..run.index + run.count {
+                    let expected = stream_pattern(index);
+                    if run.value != expected {
+                        wrong = Some(StreamWrong::Sample { index, found: run.value, expected });
+                        return;
+                    }
+                }
+            })
+            .map_err(StreamWrong::Block)?;
+        if let Some(wrong) = wrong {
+            return Err(wrong);
+        }
+        self.blocks += 1;
+        self.run_blocks += u32::from(holds_runs(block));
+        self.samples += taken.samples;
+        if let Some(gap) = taken.gap {
+            self.lost_blocks += gap.blocks;
+            if gap.dropped {
+                self.dropped += gap.samples;
+            }
+        }
+        Ok(taken)
+    }
 }
 
 /// A block from the bytes of one packet.

@@ -201,6 +201,8 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi burst [credits] [ms]
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi buffer [0|1] [offset] [bytes]
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi blocks [count]
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi lines
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi set <offset> <value>
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi off
 cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
