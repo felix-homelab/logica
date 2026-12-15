@@ -182,6 +182,7 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- supply on|off|reload
 cargo run -p logica-fnirsi-dla --example dla_fw -- ports
 cargo run -p logica-fnirsi-dla --example dla_fw -- line PA18 float|down|up|low|high
 cargo run -p logica-fnirsi-dla --example dla_fw -- scan
+cargo run -p logica-fnirsi-dla --example dla_fw -- sent [frames] [words]
 cargo run -p logica-fnirsi-dla --example dla_fw -- flash id|sleep|wake
 cargo run -p logica-fnirsi-dla --example dla_fw -- listen
 cargo run -p logica-fnirsi-dla --example dla_fw -- load <image.bin>
