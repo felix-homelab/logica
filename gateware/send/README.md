@@ -1,8 +1,9 @@
 # Send: a design that sends frames to the MCU over the link
 
-**Built and loaded over USB on one DLA-32 Plus (2026-12-15), where the request and the MCU's
-ready were stepped through by hand. No frame of it has been received: the firmware has no
-receiver yet, so whether the MCU's block accepts these frames is not known. Nothing here is
+**Built and loaded over USB on one DLA-32 Plus (2026-12-15). A build with a link clock of
+20 Hz was read off the MCU's pins there: 43 frames, each with its header, payload and CRC as
+intended. No frame has been received by the MCU's HSPI block: the firmware on that analyser
+has no receiver yet, so whether the block accepts these frames is not known. Nothing here is
 for installing.**
 
 A design for the FPGA of the FNIRSI DLA-16/32 Plus, and the first of ours that uses the link
@@ -62,9 +63,30 @@ by hand with `dla_fw line` and `dla_fw ports`:
 - A second change of PB23 with PA10 low raises the request again; PA10 high ends it again.
 
 What that shows: the design runs, the credit line, the request and the ready are the pins
-the pinout says, and the sender's sequence gets through. **What it does not show: any word
-of a frame.** The frame lasts 10 µs and port readings come a few thousand times a second.
-The light was not looked at. Afterwards the flash's design was loaded again
+the pinout says, and the sender's sequence gets through. It does not show any word of a
+frame: the frame lasts 10 µs and port readings come a few thousand times a second.
+
+For the words, a second build was loaded with the link's clock at 20 Hz and frames of four
+payload words (`HALF` 1,250,000 and `WORDS` 4 in `send_top`'s parameters; not committed).
+`dla_fw sent` gives a credit and the ready by hand, reads the MCU's pins about 6,500 times a
+second while the frame goes out, takes the data lines' levels wherever the clock rose with
+valid high, and checks the frame on the computer
+([`sent.rs`](../../devices/fnirsi-dla/driver/src/sent.rs)):
+
+```text
+Frame 12: 3c00000f 000f0000 000f0001 000f0002 000f0003 c5c48de7
+Frame 13: 00000010 00100000 00100001 00100002 00100003 2c2e791a
+```
+
+43 frames in three runs, every one right: the two top bits 0, the number counting and
+wrapping from 15 to 0, the count, the four words, and the CRC as the computer works it out
+from the words before it. That shows what the simulator could not: **the FPGA drives all
+32 data lines, each reaches the MCU pin the pinout gives for it** (the CRCs have every line
+high and low), valid and the request frame the words as intended, and the design counts
+right on the device. It is the same logic as the 25 MHz build with a longer divider; what
+25 MHz does to the edges on these lines it does not show.
+
+The light was not looked at. After each session the flash's design was loaded again
 (`dla_fw supply reload`).
 
 ## Files
@@ -115,9 +137,11 @@ pds_shell -file gateware/send/build.tcl -work_dir gateware/send/build
 ```
 
 Built on 2026-12-15 on the maintainer's build server (Pango Design Suite 2024.2-SP2):
-194 registers, 381 LUTs, no block RAM; 12.1 ns to spare of the 20 ns period.
+194 registers, 380 LUTs, no block RAM; 12.4 ns to spare of the 20 ns period.
 `send_top.bin` is 763,724 bytes, SHA-256
-`053046ccca438087d22fb9f63ab206b76983bb54d1ce528dbfbbdd790af41b5d`.
+`df456c7b8a6e34ae0544a2f3c1609b2805238a95ae2bb8d610e7d2aaa444842e`. The slow build that was
+read off the pins has SHA-256
+`36c5a33d5810fa21f701f48b8d29f21cc58e0b33b02a62af442fd5e12b127fbb`.
 
 The 32 data lines and the four lines to the MCU are driven at 4 mA with the slow slew, which
 is enough for 25 MHz. The paths from the registers to the pins are not constrained: every
@@ -127,7 +151,8 @@ line has 20 ns either side of the edge, and the suite is not asked to keep them 
 
 - **The receiving end.** The firmware has to switch its HSPI block on, give credits and check
   the frames. Only then is it known whether the CRC, the header's top bits, the seven
-  periods and a clock of 25 MHz are right.
+  periods and a clock of 25 MHz are what the block wants. That the design sends what we
+  meant it to send is known from the pins.
 - Faster than 25 MHz. The link carries 120 MHz in the open project's design, clocked from
   the MCU's clock; this design does not use that clock.
 - Frames from the MCU, and the acknowledge.

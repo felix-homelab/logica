@@ -28,9 +28,9 @@ the host software and are released with it (ADR 0012).
 - [`send/`](send/README.md) is the first that uses the link as the MCU's HSPI block wants it:
   for every change of the MCU's credit line it sends one frame with known contents, a header
   and a CRC-32, on a 25 MHz clock of its own. It passes its check in a simulator and was
-  built and loaded over USB (2026-12-15); on the device the request and the ready were
-  stepped through by hand, and no frame has been received, because the firmware has no
-  receiver yet.
+  built and loaded over USB (2026-12-15). On the device a build with a 20 Hz link clock was
+  read off the MCU's pins: 43 frames, each as intended. The MCU's HSPI block has received
+  none yet: the firmware on the analyser has no receiver.
 - [`packer/`](packer/README.md) is the first part of the capture path: the encoder of the
   packed sample stream. It is a part without pins, not a design to load. In a simulator it
   gives the same blocks as the reference encoder, word for word (2026-12-14). Placed and

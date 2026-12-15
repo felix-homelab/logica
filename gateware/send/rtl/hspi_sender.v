@@ -71,10 +71,12 @@ module hspi_sender #(
     reg ready = 1'b0;
 
     // Counts the clocks of half a period; the clock to the MCU turns over when it runs out.
-    reg [7:0] phase = 8'd0;
-    wire      turn = phase == HALF - 1;
+    // 26 bits: HALF may be as much as a second's worth of clocks, for a link slow enough
+    // to be watched by hand.
+    reg [25:0] phase = 26'd0;
+    wire       turn = phase == HALF - 1;
     // The clock in which the clock to the MCU falls: everything else changes here.
-    wire      step = turn && link_clock;
+    wire       step = turn && link_clock;
 
     assign idle = state == IDLE;
 
@@ -84,7 +86,7 @@ module hspi_sender #(
         ready_met <= link_ready;
         ready <= ready_met;
 
-        phase <= turn ? 8'd0 : phase + 8'd1;
+        phase <= turn ? 26'd0 : phase + 26'd1;
         if (turn) link_clock <= !link_clock;
 
         sent <= 1'b0;

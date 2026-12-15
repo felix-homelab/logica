@@ -10,6 +10,7 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- line PA18 float|down|up|low|high
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- scan
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- map
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- sent [frames] [words]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- flash id|sleep|wake
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- listen
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- load <image.bin> [counter|keep|both]
@@ -40,7 +41,7 @@ use logica_fnirsi_dla::ours_wire::{
     TRIAL_DESCRIPTOR_EVENT, TRIAL_HOST_PRESENT, TRIAL_LINK_DISABLED, TRIAL_LINK_READY, TRIAL_REQUEST_EVENT,
     TRIAL_SET_UP, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT, Usb3Trial, link_flag_name,
 };
-use logica_fnirsi_dla::tell;
+use logica_fnirsi_dla::{sent, tell};
 
 const USAGE: &str = "\
 usage: dla_fw <subcommand>
@@ -50,6 +51,7 @@ usage: dla_fw <subcommand>
   line <pin> <float|down|up|low|high>   make one line to the FPGA an input, pull it, or drive it (pin: PA0 to PB23)
   scan                                  pull every line the MCU does not drive down and up, and say which follow
   map                                   with the tell design loaded (gateware/tell): set each line to the FPGA high alone and say which pin of the FPGA saw it
+  sent [frames] [words]                 with a slow build of the send design loaded (gateware/send, its link clock at a few hertz): ask for that many frames (3) by hand, read each off the MCU's pins and check its header, its payload words (4) and its CRC
   flash <id|sleep|wake>                 ask the flash with the FPGA image for its ID; before that, send it into deep power-down or wake it (FPGA supply off only)
   listen                                switch the FPGA's supply off and on and say what crosses the flash's bus while the FPGA starts
   load <image.bin> [counter|keep|both]  load an FPGA image over USB without writing the flash: the flash is sent to sleep and the MCU answers the FPGA in its place. The flash's own image loads again after supply reload or unplugging. The last word tries the SPI block with its byte counter written once, kept written, or both
@@ -424,6 +426,100 @@ fn told<L: Link>(firmware: &mut Firmware<L>, wires: &tell::Wires) -> Result<u64,
     Err("The FPGA's frames stopped, or the readings came too slowly for them three times in a row.".into())
 }
 
+/// With a slow build of the send design loaded: gives it a credit and the MCU's ready by hand,
+/// reads the frame off the pins and checks it, `count` times.
+fn read_sent<L: Link>(firmware: &mut Firmware<L>, count: u32, words: usize) -> Result<(), String> {
+    let high =
+        |ports: &Ports, port: Port, pin: u8| ports.levels[usize::from(port == Port::B)] >> pin & 1 != 0;
+    let line = |firmware: &mut Firmware<L>, port, pin, on: bool| {
+        firmware.set_line(port, pin, if on { Mode::DriveHigh } else { Mode::DriveLow }).map_err(failed)
+    };
+    // The MCU's ready low, and time for a frame that was under way to end.
+    line(firmware, Port::A, 10, false)?;
+
+    // How fast is the link's clock, and how often do the readings come?
+    let (readings, rate, _) = read_for(firmware, 1.0)?;
+    let turns = readings.windows(2).filter(|pair| (pair[0] ^ pair[1]) >> sent::CLOCK & 1 != 0).count();
+    if turns < 4 {
+        return Err("The link's clock (PA19) does not move: is a build of the send design loaded?".into());
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let half = 1.0 / turns as f64;
+    let per_half = rate * half;
+    println!(
+        "The link's clock: about {:.1} Hz. {rate:.0} readings a second, {per_half:.0} in each half period.",
+        0.5 / half
+    );
+    if per_half < 4.0 {
+        return Err("That is too fast to read off the pins. This needs a build of the send design with a slow link clock (gateware/send/README.md).".into());
+    }
+    let period = 2.0 * half;
+
+    let mut before: Option<sent::Header> = None;
+    for place in 0..count {
+        let ports = firmware.ports().map_err(failed)?;
+        if high(&ports, Port::A, sent::REQUEST) {
+            return Err("The FPGA's request (PA18) is high before a credit was given: a frame is owed from before. Load the design anew.".into());
+        }
+        // one credit: the other level on PB23
+        line(firmware, Port::B, 23, !high(&ports, Port::B, 23))?;
+        let (waiting, _, _) = read_for(firmware, 3.0 * period)?;
+        if !waiting.iter().any(|&reading| reading >> sent::REQUEST & 1 != 0) {
+            return Err("The FPGA did not raise its request (PA18) after the credit.".into());
+        }
+        line(firmware, Port::A, 10, true)?;
+        // seven periods of waiting, the header, the payload, the CRC, and the end
+        #[allow(clippy::cast_precision_loss)]
+        let (readings, _, _) = read_for(firmware, (7.0 + words as f64 + 2.0 + 5.0) * period)?;
+        line(firmware, Port::A, 10, false)?;
+        let frames = sent::frames(&readings);
+        let [frame] = frames.as_slice() else {
+            return Err(format!("{} frames were read where one was asked for.", frames.len()));
+        };
+        let text = frame.iter().map(|word| format!("{word:08x}")).collect::<Vec<_>>().join(" ");
+        println!("Frame {place}: {text}");
+        match sent::check(frame, words) {
+            Ok(header) => {
+                println!(
+                    "  right: number {}, count {}, the payload and the CRC as they should be.",
+                    header.number, header.count
+                );
+                if let Some(before) = before
+                    && (header.number != (before.number + 1) % 16 || header.count != before.count + 1)
+                {
+                    return Err(format!(
+                        "It does not follow the frame before, which had number {} and count {}.",
+                        before.number, before.count
+                    ));
+                }
+                before = Some(header);
+            }
+            Err(sent::Wrong::Words(read)) => {
+                return Err(format!(
+                    "{read} words were read; a frame has a header, {words} payload words and a CRC."
+                ));
+            }
+            Err(sent::Wrong::Top(header)) => {
+                return Err(format!("The header {header:#010x} has one of its two top bits set."));
+            }
+            Err(sent::Wrong::Payload(index, got)) => {
+                return Err(format!(
+                    "Payload word {index} reads {got:#010x}, which is not the frame's count and the word's index."
+                ));
+            }
+            Err(sent::Wrong::Crc(got, made)) => {
+                return Err(format!(
+                    "The last word is {got:#010x}; the CRC of the words before it is {made:#010x}."
+                ));
+            }
+        }
+        // the design takes its request back and waits for the ready to be low
+        read_for(firmware, 2.0 * period)?;
+    }
+    println!("{count} frames read off the pins, each as the send design should send it.");
+    Ok(())
+}
+
 /// With the tell design loaded: finds the four wires it sends on, then sets every other line
 /// to the FPGA high alone, all others low, and says which of the FPGA's pins saw it.
 fn map<L: Link>(firmware: &mut Firmware<L>) -> Result<(), String> {
@@ -573,6 +669,8 @@ fn run() -> Result<(), String> {
         Usb3Last,
         /// Megabytes and the packets in a burst.
         Stream(u32, u8),
+        /// Frames, and the payload words of each.
+        Sent(u32, usize),
         Bootloader,
     }
     let plan = match words.as_slice() {
@@ -642,6 +740,17 @@ fn run() -> Result<(), String> {
             _ => return Err("A try lasts 1 to 5 whole seconds.".into()),
         },
         ["usb3", "last"] => Plan::Usb3Last,
+        ["sent", numbers @ ..] if numbers.len() <= 2 => {
+            let number = |at: usize, default: u16| match numbers.get(at) {
+                None => Ok(default),
+                Some(text) => text
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|value| (1..=1_024).contains(value))
+                    .ok_or(format!("{text} is not a number from 1 to 1,024.")),
+            };
+            Plan::Sent(u32::from(number(0, 3)?), usize::from(number(1, 4)?))
+        }
         ["bootloader"] => Plan::Bootloader,
         _ => return Err(USAGE.into()),
     };
@@ -800,6 +909,7 @@ fn run() -> Result<(), String> {
                 show_trial(&firmware.usb3_trial().map_err(failed)?);
             }
         }
+        Plan::Sent(count, words) => read_sent(&mut firmware, count, words)?,
         Plan::Bootloader => {
             firmware.enter_bootloader().map_err(failed)?;
             println!("Sent. The analyser restarts and waits in its bootloader; dla_boot talks to it there.");
