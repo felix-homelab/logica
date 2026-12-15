@@ -13,8 +13,8 @@
 //
 // WIDTH is 8, 16 or 32: the channels of a sample.
 //
-// Simulated only. It has not been built for the FPGA, and it takes one sample in a cycle,
-// which is not enough for the analyser's top rates.
+// Simulated, and placed and routed for its size and speed (../fit). It has not run on an
+// FPGA, and it takes one sample in a cycle, which is not enough for the analyser's top rates.
 
 `timescale 1ns / 1ps
 `default_nettype none

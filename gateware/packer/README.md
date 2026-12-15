@@ -1,8 +1,8 @@
 # packer
 
-**Simulated only. This is a part, not a design to load: it has no pins, has never been built
-for the FPGA, and takes one sample in a clock cycle, which is not enough for the analyser's
-top rates.**
+**Simulated, and placed and routed for its size and speed. This is a part, not a design to
+load: it has no pins, no bitstream is made of it, and it takes one sample in a clock cycle,
+which is not enough for the analyser's top rates.**
 
 `packed_encoder` turns a row of samples into the blocks of Logica's packed sample stream
 ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)): compressed where the
@@ -33,6 +33,9 @@ It is the first part of the capture path of our own design
 | [`rtl/packed_encoder.v`](rtl/packed_encoder.v) | the encoder, in Verilog |
 | [`sim/packed_encoder_tb.v`](sim/packed_encoder_tb.v) | the check against the reference, in a simulator |
 | [`sim/check.sh`](sim/check.sh) | runs that check for 8, 16 and 32 channels |
+| [`fit/packer_fit_top.v`](fit/packer_fit_top.v) | the encoder between three pins, for the suite to place and time |
+| [`fit/packer_fit.fdc`](fit/packer_fit.fdc) | the clock asked for and those three pins |
+| [`fit/build.tcl`](fit/build.tcl) | the run of the suite, up to the timing report |
 | [`PROVENANCE.md`](PROVENANCE.md) | what was looked at to write this |
 
 ## Checking it in a simulator
@@ -58,13 +61,52 @@ not inverted, a last plain sample that does not fit taken for one that does, the
 dropped samples, the last word of a short plain block left out, no waiting for the block
 being sent, and the mark for dropped samples.
 
+## Building it for its size and speed
+
+A part without pins cannot be placed, and the suite removes logic that reaches no pin. So
+`packer_fit_top` feeds everything the encoder takes from a shift register on one pin and
+folds everything it gives into one registered bit on another: every timed path starts and
+ends in a register. With Pango Design Suite, from the repository's root:
+
+```text
+mkdir gateware/packer/build
+pds_shell -file gateware/packer/fit/build.tcl -work_dir gateware/packer/build
+```
+
+The run ends with the timing report and makes no bitstream. The channels are the default of
+`WIDTH` in `fit/packer_fit_top.v`, 32 as committed.
+
+**It fits and is fast enough for one sample in a cycle at 100 MHz** (2026-12-15, Pango Design
+Suite 2024.2-SP2 on the maintainer's build server; part PGL22G, speed grade -6, the slow
+corner; one run for each width, asked for 100 MHz):
+
+| Channels | Registers | LUTs | Block RAM | Reached |
+|---|---|---|---|---|
+| 8 | 503 | 846 | 2 of the part's 48 | 113 MHz |
+| 16 | 504 | 833 | 2 of 48 | 113 MHz |
+| 32 | 535 | 817 | 3 of 48 | 110 MHz |
+
+- **Both buffers become block RAM**, one of 18 kbit each. With 32 channels the runs are
+  twice as wide and the suite gives them two of 9 kbit; it can, we take it, because a run
+  of 32 channels is two words, so only half of that buffer's addresses are ever used. No
+  registers or LUTs hold samples.
+- The figures include the wrapper: 114, 122 and 138 of the registers are its own. The
+  encoder takes under 2 % of the part's registers and about 5 % of its LUTs.
+- "Reached" is what the suite's timing report estimates for a build that was asked for
+  100 MHz. The suite stops working on the timing once the request is met, so the encoder may
+  go faster when asked; that was not tried.
+- The slowest path, with 8 and with 32 channels, is the sum for dropped samples
+  (`first + samples + drop_count`, 64 bits wide), not the way of a sample; with 16 channels
+  it ends in the same register. A design that needs the encoder faster starts there.
+- The speed grade is the one the open project builds with and has not been read off our
+  board ([blink](../blink/README.md#building-it)).
+
 ## Not done
 
-- **It has not been built.** Whether the suite turns the two buffers into block RAM, what the
-  encoder costs and how fast it runs on the PGL22G are not known.
 - **One sample in a cycle.** The analyser samples at up to 1 GS/s, several samples in each
   cycle of any clock the FPGA can run logic at. An encoder for that takes several samples at
   once and is a different piece of work; this one fixes the behaviour it has to match.
 - A run of 8 channels longer than a token holds (2^24 samples) is not in the check: it would
   take the simulator too long. The same logic is checked with 16 channels.
-- Nothing is connected to it: no sampling, no memory, no link to the MCU.
+- Nothing is connected to it: no sampling, no memory, no link to the MCU. It has not run
+  on an FPGA.
