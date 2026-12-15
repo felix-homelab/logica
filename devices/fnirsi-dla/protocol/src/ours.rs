@@ -706,6 +706,67 @@ pub fn hspi_write(offset: u8, value: u32) -> [u8; 8] {
     [MARK, HSPI, 5, offset, a, b, c, d]
 }
 
+/// `0xDC` with 6: give the FPGA `credits` credits at once, so that it sends as many frames
+/// back to back, and count the frames as the block reports them, until all came or none
+/// came for `within_ms` milliseconds (1 to 100). The payload is not looked at.
+pub fn hspi_burst(credits: u8, within_ms: u8) -> [u8; 5] {
+    [MARK, HSPI, 6, credits, within_ms]
+}
+
+/// The frames of one [`hspi_burst`], as the firmware counted them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HspiBurst {
+    pub asked: u8,
+    pub arrived: u8,
+    /// Frames the block took and whose count follows the one before.
+    pub good: u8,
+    pub crc_errors: u8,
+    pub number_errors: u8,
+    pub overflows: u8,
+    pub wrong_counts: u8,
+    /// No frame came for the time allowed, and the firmware stopped waiting.
+    pub timed_out: bool,
+    /// The block's flags and status at the last frame, or when the wait ran out, and its
+    /// receive sequence register before the credits and at the end.
+    pub flags: u8,
+    pub status: u8,
+    pub sc_before: u8,
+    pub sc_after: u8,
+    pub first_user: u32,
+    pub last_user: u32,
+    /// From the first credit to the last frame's flag, and the longest time between two
+    /// flags, in ticks of [`TICKS_PER_MS`].
+    pub ticks: u32,
+    pub longest_gap: u32,
+}
+
+/// Reads the reply to `0xDC` with 6.
+pub fn parse_hspi_burst(raw: &[u8]) -> Result<HspiBurst, Error> {
+    let reply = body(HSPI, raw)?;
+    if reply[2] != 1 {
+        return Err(hspi_refused(reply[3]));
+    }
+    let word = |at: usize| u32::from_le_bytes([reply[at], reply[at + 1], reply[at + 2], reply[at + 3]]);
+    Ok(HspiBurst {
+        asked: reply[4],
+        arrived: reply[5],
+        good: reply[6],
+        crc_errors: reply[7],
+        number_errors: reply[8],
+        overflows: reply[9],
+        wrong_counts: reply[11],
+        timed_out: reply[12] != 0,
+        flags: reply[13],
+        status: reply[14],
+        sc_after: reply[15],
+        first_user: word(20),
+        last_user: word(24),
+        ticks: word(40),
+        longest_gap: word(44),
+        sc_before: reply[48],
+    })
+}
+
 /// The HSPI block's registers as they read; the names are the datasheet's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HspiRegisters {
@@ -896,6 +957,7 @@ mod tests {
         assert_eq!(hspi_frames(20, 256, 10), [0x0A, 0xDC, 3, 20, 0x00, 0x01, 10]);
         assert_eq!(hspi_buffer(1, 0x0FD8), [0x0A, 0xDC, 4, 1, 0xD8, 0x0F]);
         assert_eq!(hspi_write(0x2B, 0x1234_5678), [0x0A, 0xDC, 5, 0x2B, 0x78, 0x56, 0x34, 0x12]);
+        assert_eq!(hspi_burst(200, 5), [0x0A, 0xDC, 6, 200, 5]);
     }
 
     #[test]
@@ -966,6 +1028,29 @@ mod tests {
         let frames = parse_hspi_frames(&raw).unwrap();
         assert_eq!(frames.bad, None);
         assert!(frames.timed_out);
+    }
+
+    #[test]
+    fn a_burst_is_read_with_its_times() {
+        let mut raw = reply(HSPI, 1, &[0]);
+        raw[4..13].copy_from_slice(&[200, 150, 148, 1, 0, 1, 0, 0, 1]);
+        raw[13..16].copy_from_slice(&[0x06, 0x02, 0x16]);
+        raw[20..28].copy_from_slice(&[7, 0, 0, 0, 156, 0, 0, 0]);
+        raw[40..48].copy_from_slice(&[0x30, 0x75, 0, 0, 0xC8, 0, 0, 0]);
+        raw[48] = 0x10;
+        let burst = parse_hspi_burst(&raw).unwrap();
+        assert_eq!((burst.asked, burst.arrived, burst.good), (200, 150, 148));
+        assert_eq!(
+            (burst.crc_errors, burst.number_errors, burst.overflows, burst.wrong_counts),
+            (1, 0, 1, 0)
+        );
+        assert!(burst.timed_out);
+        assert_eq!((burst.flags, burst.status, burst.sc_before, burst.sc_after), (6, 2, 0x10, 0x16));
+        assert_eq!(
+            (burst.first_user, burst.last_user, burst.ticks, burst.longest_gap),
+            (7, 156, 30_000, 200)
+        );
+        assert_eq!(parse_hspi_burst(&reply(HSPI, 0, &[7])), Err(Error::Refused(Refused::HspiOff)));
     }
 
     #[test]

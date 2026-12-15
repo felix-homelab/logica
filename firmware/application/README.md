@@ -79,7 +79,9 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   the FPGA one credit after the other (a change of PB23), waits for the frame each brings
   and checks it: what the block says of it (CRC, number, overflow), that its count follows
   the one before, and its payload words. The frames are those of our send design
-  ([gateware/send](../../gateware/send/README.md)). The host can also read the block's
+  ([gateware/send](../../gateware/send/README.md)). It can also give many credits at once
+  and count the frames that come back to back, which is how the link's speed and what the
+  block does between frames are found out. The host can also read the block's
   registers and the two receive buffers, and write the registers that cannot do harm: not
   the buffers' addresses, not the interrupt enables, not the bit that sends a frame. Polled,
   without interrupts. The block goes off before the FPGA loses its supply. What the block
@@ -195,6 +197,7 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi burst [credits] [ms]
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi buffer [0|1] [offset] [bytes]
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi set <offset> <value>
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi off

@@ -62,6 +62,11 @@ pub trait Hardware {
     /// until the block says that a frame was received, at most this long. Clears the
     /// block's flags afterwards. The watchdog is fed meanwhile.
     fn hspi_credit(&mut self, within_ms: u32) -> hspi::Frame;
+    /// Changes the level of the credit line this many times, which asks the FPGA for as
+    /// many frames back to back, and counts the frames the block reports
+    /// ([`hspi::Burst::frame`]) until all came or none came for this long. The watchdog is
+    /// fed meanwhile.
+    fn hspi_burst(&mut self, credits: u8, within_ms: u32) -> hspi::Burst;
     /// Copies from a receive buffer (0 or 1). The caller keeps within [`hspi::BUFFER_BYTES`].
     fn hspi_buffer(&mut self, buffer: u8, offset: u16, into: &mut [u8]);
 }

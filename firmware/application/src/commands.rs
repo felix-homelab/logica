@@ -18,7 +18,7 @@
 //! | `0xD6` listen while the FPGA starts | | the supply goes off and on; byte 4: 1 if the flash was selected; 5, 6: bits recorded after the first and second select; 7: pauses; 8: selects; 12: clock edges; 16: timer ticks to the first select; 20: ticks from there to the last release; 24: 16 bytes to the flash after the first select; 40: 16 bytes from it; 56: 8 bytes to the flash after the second select |
 //! | `0xD7` load an FPGA image over USB | byte 2: flags ([`crate::load`]); 4: the image's length. The image follows on the same endpoint | when it is over; byte 4: how it ended; 8: bytes received; 12: bytes the FPGA took; 16: the least the ring was ahead; 20: timer ticks; 24: the SPI block's counter, flags and state; 28: how often the FPGA selected; 29 to 63: what was seen at the first release and the second select ([`crate::load::Outcome`]). Refused at once with byte 3: 1 for a length of 0 or above 16 MiB |
 //! | `0xD4` set a line to the FPGA | byte 2: port, 0 A or 1 B; 3: pin; 4: 0 input, 1 pulled down, 2 pulled up, 3 driven low, 4 driven high | refused with byte 3: 1 malformed, 2 not a line to the FPGA or not one to drive, 3 the supply is off |
-//! | `0xDC` the link to the FPGA | byte 2: 0 read the HSPI block's registers; 1 switch the block on to receive, with `R8_HSPI_CFG` in byte 3 and `R8_HSPI_AUX` in byte 4; 2 switch it off; 3 take frames: byte 3 how many, 4 and 5 the payload words to check in each, 6 the milliseconds to wait for each; 4 read a receive buffer: byte 3 which, 4 and 5 from where; 5 write a register: byte 3 its offset, 4 to 7 the value | 0, 1, 2 and 5: the registers ([`crate::hspi::Registers`]); 3: the count of the frames ([`crate::hspi::Tally`]); 4: 56 bytes of the buffer from byte 8. Refused with byte 3: 1 malformed, 3 while the FPGA has no supply, 7 while the block is off |
+//! | `0xDC` the link to the FPGA | byte 2: 0 read the HSPI block's registers; 1 switch the block on to receive, with `R8_HSPI_CFG` in byte 3 and `R8_HSPI_AUX` in byte 4; 2 switch it off; 3 take frames: byte 3 how many, 4 and 5 the payload words to check in each, 6 the milliseconds to wait for each; 4 read a receive buffer: byte 3 which, 4 and 5 from where; 5 write a register: byte 3 its offset, 4 to 7 the value; 6 take frames back to back: byte 3 how many credits to give at once, 4 the milliseconds without a frame after which to stop | 0, 1, 2 and 5: the registers ([`crate::hspi::Registers`]); 3: the count of the frames ([`crate::hspi::Tally`]); 4: 56 bytes of the buffer from byte 8; 6: the count of the frames ([`crate::hspi::Burst`]). Refused with byte 3: 1 malformed, 3 while the FPGA has no supply, 7 while the block is off |
 //!
 //! `0x81`, `0x89` and `0x90` are the three commands FNIRSI's application and both bootloaders
 //! take, so a host that knows only those can find out what answers and send it into the
@@ -108,6 +108,7 @@ pub const HSPI_STOP: u8 = 2;
 pub const HSPI_FRAMES: u8 = 3;
 pub const HSPI_BUFFER: u8 = 4;
 pub const HSPI_WRITE: u8 = 5;
+pub const HSPI_BURST: u8 = 6;
 /// `0xDC` is refused with this while the FPGA has no supply.
 pub const REFUSED_SUPPLY_OFF: u8 = 3;
 /// `0xDC` is refused with this while the HSPI block is off.
@@ -487,6 +488,19 @@ impl Commands {
                 hspi::take(hardware, config, ask).write(result);
                 return 0;
             }
+            Some(&HSPI_BURST) => {
+                let Some(&[credits, within_ms]) = command.get(3..5) else {
+                    return MALFORMED;
+                };
+                if credits == 0 || !(1..=hspi::MOST_WAIT_MS).contains(&within_ms) {
+                    return MALFORMED;
+                }
+                if self.hspi.is_none() {
+                    return REFUSED_HSPI_OFF;
+                }
+                hardware.hspi_burst(credits, u32::from(within_ms)).write(result);
+                return 0;
+            }
             Some(&HSPI_BUFFER) => {
                 let Some(&[buffer, low, high]) = command.get(3..6) else {
                     return MALFORMED;
@@ -636,6 +650,10 @@ mod tests {
         fn hspi_buffer(&mut self, buffer: u8, offset: u16, into: &mut [u8]) {
             let from = usize::from(offset);
             into.copy_from_slice(&self.link.buffers[usize::from(buffer)][from..from + into.len()]);
+        }
+
+        fn hspi_burst(&mut self, credits: u8, _: u32) -> hspi::Burst {
+            self.link.burst(credits)
         }
     }
 
@@ -1168,6 +1186,27 @@ mod tests {
         let reply = send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_FRAMES, 5, 0, 1, 10]).unwrap();
         assert_eq!(reply[4..7], [5, 1, 1]);
         assert_eq!(reply[12], 1, "timed out");
+    }
+
+    #[test]
+    fn frames_are_taken_back_to_back() {
+        let (mut commands, mut chip) = linked();
+        let reply = send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_BURST, 200, 5]).unwrap();
+        assert_eq!(reply[..4], [MARK, HSPI, 1, 0]);
+        assert_eq!(reply[4..13], [200, 200, 200, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(reply[20..28], [0, 0, 0, 0, 199, 0, 0, 0]);
+        assert_eq!(reply[40..44], (200u32 * 700).to_le_bytes(), "from the first credit to the last frame");
+        for command in [
+            &[MARK, HSPI, HSPI_BURST, 0, 5][..],
+            &[MARK, HSPI, HSPI_BURST, 10, 0],
+            &[MARK, HSPI, HSPI_BURST, 10, 101],
+            &[MARK, HSPI, HSPI_BURST, 10],
+        ] {
+            assert_eq!(send(&mut commands, &mut chip, command).unwrap()[..4], [MARK, HSPI, 0, 1]);
+        }
+        send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_STOP]).unwrap();
+        let reply = send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_BURST, 10, 5]).unwrap();
+        assert_eq!(reply[..4], [MARK, HSPI, 0, REFUSED_HSPI_OFF]);
     }
 
     #[test]

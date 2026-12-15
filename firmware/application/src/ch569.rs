@@ -18,7 +18,7 @@ use logica_dla_bootloader::usb::BULK_BYTES;
 use logica_dla_firmware::Hardware;
 use logica_dla_firmware::bus::{self, DEEP_POWER_DOWN, Heard, READ_ID, RELEASE};
 use logica_dla_firmware::fpga::OFF_MS;
-use logica_dla_firmware::hspi::{Config, FLAG_RECEIVED, Frame, Register, Registers, SC_TOGGLE};
+use logica_dla_firmware::hspi::{Burst, Config, FLAG_RECEIVED, Frame, Register, Registers, SC_TOGGLE};
 use logica_dla_firmware::identity::FACTORY_MODEL_OFFSET;
 use logica_dla_firmware::lines::{Mode, Port, Setting};
 use logica_dla_firmware::load::{self, Outcome, Request, Ring};
@@ -746,6 +746,36 @@ fn hspi_credit(within_ms: u32) -> Frame {
     frame
 }
 
+/// All credits at once, then the frames as the block reports them.
+fn hspi_burst(credits: u8, within_ms: u32) -> Burst {
+    let mut burst = Burst::new(credits, HSPI_RX_SC.read());
+    let start = now();
+    for _ in 0..credits {
+        PB_OUT.write(PB_OUT.read() ^ PB_CREDIT);
+        // The FPGA looks at the line every 20 ns. Two more reads of the port keep the level
+        // there for longer than that, however short the loop compiles.
+        let _ = PB_PIN.read();
+        let _ = PB_PIN.read();
+    }
+    let mut last = start;
+    while !burst.full() {
+        let flags = HSPI_INT_FLAG.read();
+        if flags & FLAG_RECEIVED != 0 {
+            let status = HSPI_RTX_STATUS.read();
+            let (sc, udf) = (HSPI_RX_SC.read(), HSPI_UDF.map(Reg::read));
+            // a flag is cleared by writing 1 to it
+            HSPI_INT_FLAG.write(flags & 0x0F);
+            last = now();
+            burst.frame(flags, status, sc, udf, start.wrapping_sub(last));
+        } else if ticks_since(last) >= within_ms * TICKS_PER_MS {
+            burst.gave_up(flags, HSPI_RTX_STATUS.read());
+            break;
+        }
+        feed_watchdog();
+    }
+    burst
+}
+
 fn hspi_buffer(buffer: u8, offset: u16, into: &mut [u8]) {
     let from = (HSPI_BUFFERS[usize::from(buffer & 1)] + u32::from(offset)) as *const u8;
     for (at, byte) in into.iter_mut().enumerate() {
@@ -813,6 +843,10 @@ impl Hardware for Chip {
 
     fn hspi_credit(&mut self, within_ms: u32) -> Frame {
         hspi_credit(within_ms)
+    }
+
+    fn hspi_burst(&mut self, credits: u8, within_ms: u32) -> Burst {
+        hspi_burst(credits, within_ms)
     }
 
     fn hspi_buffer(&mut self, buffer: u8, offset: u16, into: &mut [u8]) {

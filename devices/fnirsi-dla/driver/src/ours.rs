@@ -20,8 +20,8 @@ use logica_device::DeviceError;
 use crate::boot::Link;
 use crate::boot_wire;
 use crate::ours_wire::{
-    self as wire, Description, Flash, Heard, HspiFrames, HspiRegisters, Loaded, Mode, Port, Ports, Refused,
-    Supply, Usb3Registers, Usb3Trial,
+    self as wire, Description, Flash, Heard, HspiBurst, HspiFrames, HspiRegisters, Loaded, Mode, Port, Ports,
+    Refused, Supply, Usb3Registers, Usb3Trial,
 };
 
 /// Why an operation stopped.
@@ -240,6 +240,13 @@ impl<L: Link> Firmware<L> {
         Self::ask(&mut self.link, &wire::hspi_frames(frames, words, within_ms), wire::parse_hspi_frames)
     }
 
+    /// `0xDC`: gives the FPGA `credits` credits at once and counts the frames that come back
+    /// to back, until all came or none came for `within_ms` milliseconds. The payload is not
+    /// looked at. Refused while the block is off.
+    pub fn hspi_burst(&mut self, credits: u8, within_ms: u8) -> Result<HspiBurst, FirmwareError> {
+        Self::ask(&mut self.link, &wire::hspi_burst(credits, within_ms), wire::parse_hspi_burst)
+    }
+
     /// `0xDC`: reads `bytes` bytes of receive buffer 0 or 1 from `offset`, in as many pieces
     /// as that takes. What the block wrote there last.
     pub fn hspi_buffer(&mut self, buffer: u8, offset: u16, bytes: u16) -> Result<Vec<u8>, FirmwareError> {
@@ -423,6 +430,20 @@ mod tests {
             self.count += 1;
             frame
         }
+        fn hspi_burst(&mut self, credits: u8, within_ms: u32) -> hspi::Burst {
+            let mut burst = hspi::Burst::new(credits, 0);
+            let mut ticks = 0;
+            while !burst.full() {
+                let frame = self.hspi_credit(within_ms);
+                if !frame.arrived {
+                    burst.gave_up(frame.flags, frame.status);
+                    break;
+                }
+                ticks += frame.ticks;
+                burst.frame(frame.flags, frame.status, 0, frame.udf, ticks);
+            }
+            burst
+        }
         fn hspi_buffer(&mut self, _buffer: u8, offset: u16, into: &mut [u8]) {
             let from = usize::from(offset);
             into.copy_from_slice(&self.buffer[from..from + into.len()]);
@@ -593,12 +614,19 @@ mod tests {
         assert_eq!((frames.slowest, frames.fastest, frames.rx_len), (900, 900, [5, 0]));
         assert!(!frames.timed_out);
 
+        let burst = firmware.hspi_burst(100, 5).unwrap();
+        assert_eq!((burst.asked, burst.arrived, burst.good), (100, 100, 100));
+        assert_eq!((burst.first_user, burst.last_user), (12, 111));
+        assert_eq!((burst.ticks, burst.longest_gap), (90_000, 900));
+        assert!(!burst.timed_out);
+        firmware.hspi_frames(1, wire::HSPI_SEND_WORDS, 10).unwrap();
+
         // the last frame's payload, read across the pieces' edges and up to the buffer's end
         let read = firmware.hspi_buffer(0, 52, 12).unwrap();
-        assert_eq!(read, [13, 0, 11, 0, 14, 0, 11, 0, 15, 0, 11, 0], "words 13 to 15 of frame 11");
+        assert_eq!(read, [13, 0, 112, 0, 14, 0, 112, 0, 15, 0, 112, 0], "words 13 to 15 of frame 112");
         let all = firmware.hspi_buffer(0, 0, wire::HSPI_BUFFER_BYTES).unwrap();
         assert_eq!(all.len(), 4112);
-        assert_eq!(all[1020..1028], [255, 0, 11, 0, 0xEE, 0xEE, 0xEE, 0xEE], "the last word, then nothing");
+        assert_eq!(all[1020..1028], [255, 0, 112, 0, 0xEE, 0xEE, 0xEE, 0xEE], "the last word, then nothing");
         assert_eq!(firmware.hspi_buffer(0, 4100, 100).unwrap(), [0xEE; 12], "not past the end");
 
         assert!(firmware.hspi_write(0x2B, 0).unwrap().is_on());
@@ -620,6 +648,9 @@ mod tests {
         let frames = firmware.hspi_frames(5, wire::HSPI_SEND_WORDS, 10).unwrap();
         assert_eq!((frames.asked, frames.arrived, frames.good), (5, 2, 2));
         assert!(frames.timed_out);
+        let burst = firmware.hspi_burst(5, 10).unwrap();
+        assert_eq!((burst.asked, burst.arrived), (5, 0));
+        assert!(burst.timed_out);
 
         firmware.fpga_supply(Supply::OffAndOn).unwrap();
         assert!(!firmware.hspi_registers().unwrap().is_on());

@@ -23,6 +23,7 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi burst [credits] [ms]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi buffer [0|1] [offset] [bytes]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi set <offset> <value>
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi off
@@ -73,6 +74,7 @@ usage: dla_fw <subcommand>
   hspi                                  registers of the MCU's HSPI block, the link to the FPGA, as they read; nothing is changed
   hspi on [cfg] [aux]                   switch the block on to receive, with these values for R8_HSPI_CFG and R8_HSPI_AUX in hexadecimal (0b and 21 unless given: 32 bits, no acknowledge, one buffer). The MCU then drives its clock towards the FPGA
   hspi frames [count] [words] [ms]      with the send design loaded (gateware/send) and the block on: ask for that many frames (16), one credit each, and check them: what the block says of each, that their counts follow, and that many payload words (256; 0 looks at none). A frame is waited for that many milliseconds (20)
+  hspi burst [credits] [ms]             the same back to back: give that many credits at once (16, at most 255) and count the frames as the block reports them, until all came or none came for that many milliseconds (5). Says how fast they came. The payload is not looked at
   hspi buffer [0|1] [offset] [bytes]    what the block wrote into a receive buffer last (buffer 0 from its start, 64 bytes)
   hspi set <offset> <value>             write one register of the block, both in hexadecimal; the firmware takes only those that cannot do harm, and only while the block is on
   hspi off                              switch the block off
@@ -727,6 +729,8 @@ fn run() -> Result<(), String> {
         /// The buffer, from where, and how many bytes.
         HspiBuffer(u8, u16, u16),
         HspiSet(u8, u32),
+        /// Credits at once, and the milliseconds without a frame after which to stop.
+        HspiBurst(u8, u8),
         Bootloader,
     }
     let plan = match words.as_slice() {
@@ -819,6 +823,17 @@ fn run() -> Result<(), String> {
                 return Err("Ask for at least one frame and wait at least 1 ms.".into());
             }
             Plan::HspiFrames(count, u16::try_from(words).unwrap_or(0), u8::try_from(within).unwrap_or(20))
+        }
+        ["hspi", "burst", numbers @ ..] if numbers.len() <= 2 => {
+            let number = |at: usize, default: u8, most: u8| match numbers.get(at) {
+                None => Ok(default),
+                Some(text) => text
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|value| (1..=most).contains(value))
+                    .ok_or(format!("{text} is not a number from 1 to {most}.")),
+            };
+            Plan::HspiBurst(number(0, 16, 255)?, number(1, 5, 100)?)
         }
         ["hspi", "buffer", numbers @ ..] if numbers.len() <= 3 => {
             let number = |at: usize, default: u16| match numbers.get(at) {
@@ -994,6 +1009,7 @@ fn run() -> Result<(), String> {
         | Plan::HspiOn(..)
         | Plan::HspiOff
         | Plan::HspiFrames(..)
+        | Plan::HspiBurst(..)
         | Plan::HspiBuffer(..)
         | Plan::HspiSet(..)
             if firmware.description().capabilities & CAN_HSPI == 0 =>
@@ -1009,6 +1025,44 @@ fn run() -> Result<(), String> {
         }
         Plan::HspiOff => show_hspi(&firmware.hspi_stop().map_err(failed)?),
         Plan::HspiFrames(count, words, within) => hspi_frames(&mut firmware, count, words, within)?,
+        Plan::HspiBurst(credits, within) => {
+            let burst = firmware.hspi_burst(credits, within).map_err(failed)?;
+            let ms = |ticks: u32| f64::from(ticks) / f64::from(TICKS_PER_MS);
+            println!(
+                "{} of {} frames arrived back to back, {} of them taken by the block with their counts in order.",
+                burst.arrived, burst.asked, burst.good
+            );
+            if burst.arrived != 0 {
+                println!(
+                    "Their counts run from {} to {}. From the first credit to the last frame: {:.3} ms; the longest time between two: {:.3} ms.",
+                    burst.first_user,
+                    burst.last_user,
+                    ms(burst.ticks),
+                    ms(burst.longest_gap)
+                );
+                if burst.ticks != 0 {
+                    println!(
+                        "With {HSPI_SEND_WORDS} payload words in each, that is {:.1} MB/s.",
+                        f64::from(burst.arrived) * f64::from(HSPI_SEND_WORDS) * 4.0
+                            / 1_048_576.0
+                            / (ms(burst.ticks) / 1000.0)
+                    );
+                }
+            }
+            if burst.arrived != burst.good {
+                println!(
+                    "Wrong: {} with a CRC error, {} with a number mismatch, {} with an overflow, {} whose count does not follow.",
+                    burst.crc_errors, burst.number_errors, burst.overflows, burst.wrong_counts
+                );
+            }
+            if burst.timed_out {
+                println!("No frame came for {within} ms, and the firmware stopped waiting.");
+            }
+            println!(
+                "At the end: INT_FLAG {:#04x}, STATUS {:#04x}, RX_SC {:#04x} (before the credits {:#04x}).",
+                burst.flags, burst.status, burst.sc_after, burst.sc_before
+            );
+        }
         Plan::HspiBuffer(buffer, offset, bytes) => {
             let read = firmware.hspi_buffer(buffer, offset, bytes).map_err(failed)?;
             println!("Receive buffer {buffer} from byte {offset}:");

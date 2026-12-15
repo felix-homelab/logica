@@ -292,6 +292,132 @@ impl Tally {
     }
 }
 
+/// Frames taken back to back: every credit given at once, and the frames counted as the
+/// block reports them. The chip's loop does nothing but read the block and call
+/// [`Burst::frame`]; the payload is not looked at, there is no time for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Burst {
+    pub asked: u8,
+    pub arrived: u8,
+    /// Frames the block took and whose count follows the one before.
+    pub good: u8,
+    pub crc_errors: u8,
+    pub number_errors: u8,
+    pub overflows: u8,
+    pub wrong_counts: u8,
+    /// No frame came for the time allowed, and the chip stopped waiting.
+    pub timed_out: bool,
+    /// The block's flags and status at the last frame, or when the wait ran out.
+    pub flags: u8,
+    pub status: u8,
+    /// `R8_HSPI_RX_SC` before the credits and at the end.
+    pub sc_before: u8,
+    pub sc_after: u8,
+    pub first_user: u32,
+    pub last_user: u32,
+    /// From the first credit to the last frame's flag, and the longest time between two
+    /// flags, in ticks of the system timer.
+    pub ticks: u32,
+    pub longest_gap: u32,
+    before: Option<u32>,
+}
+
+impl Burst {
+    pub fn new(asked: u8, sc_before: u8) -> Self {
+        Self {
+            asked,
+            arrived: 0,
+            good: 0,
+            crc_errors: 0,
+            number_errors: 0,
+            overflows: 0,
+            wrong_counts: 0,
+            timed_out: false,
+            flags: 0,
+            status: 0,
+            sc_before,
+            sc_after: sc_before,
+            first_user: 0,
+            last_user: 0,
+            ticks: 0,
+            longest_gap: 0,
+            before: None,
+        }
+    }
+
+    /// Whether every frame that was asked for has been counted.
+    pub fn full(&self) -> bool {
+        self.arrived >= self.asked
+    }
+
+    /// Counts one frame: the block's flags and status, its sequence register after the
+    /// frame, the two user fields, and the ticks since the first credit.
+    pub fn frame(&mut self, flags: u8, status: u8, sc_after: u8, udf: [u32; 2], ticks: u32) {
+        // the block keeps the free bits by the number the frame was expected with
+        let user = udf[usize::from(self.sc_after & 1)] & USER_BITS;
+        if self.arrived == 0 {
+            self.first_user = user;
+        }
+        self.arrived = self.arrived.saturating_add(1);
+        self.longest_gap = self.longest_gap.max(ticks.wrapping_sub(self.ticks));
+        self.ticks = ticks;
+        self.flags = flags;
+        self.status = status;
+        self.sc_after = sc_after;
+        let mut wrong = false;
+        if status & STATUS_CRC != 0 {
+            self.crc_errors += 1;
+            wrong = true;
+        }
+        if status & STATUS_NUMBER != 0 {
+            self.number_errors += 1;
+            wrong = true;
+        }
+        if flags & FLAG_OVERFLOW != 0 {
+            self.overflows += 1;
+            wrong = true;
+        }
+        if wrong {
+            self.before = None;
+            return;
+        }
+        self.last_user = user;
+        if self.before.is_some_and(|before| user != (before + 1) & USER_BITS) {
+            self.wrong_counts += 1;
+        } else {
+            self.good += 1;
+        }
+        self.before = Some(user);
+    }
+
+    /// The wait ran out with these flags and this status.
+    pub fn gave_up(&mut self, flags: u8, status: u8) {
+        self.timed_out = true;
+        self.flags = flags;
+        self.status = status;
+    }
+
+    /// Into a reply, from byte 4.
+    pub fn write(&self, reply: &mut [u8; 64]) {
+        reply[4] = self.asked;
+        reply[5] = self.arrived;
+        reply[6] = self.good;
+        reply[7] = self.crc_errors;
+        reply[8] = self.number_errors;
+        reply[9] = self.overflows;
+        reply[11] = self.wrong_counts;
+        reply[12] = u8::from(self.timed_out);
+        reply[13] = self.flags;
+        reply[14] = self.status;
+        reply[15] = self.sc_after;
+        reply[20..24].copy_from_slice(&self.first_user.to_le_bytes());
+        reply[24..28].copy_from_slice(&self.last_user.to_le_bytes());
+        reply[40..44].copy_from_slice(&self.ticks.to_le_bytes());
+        reply[44..48].copy_from_slice(&self.longest_gap.to_le_bytes());
+        reply[48] = self.sc_before;
+    }
+}
+
 /// Payload word `index` of the frame with this count, as the send design makes it.
 pub fn word(count: u16, index: u16) -> u32 {
     (u32::from(count) << 16) | u32::from(index)
@@ -480,6 +606,22 @@ pub(crate) mod tests {
             frame.rx_len = [5, 0];
             frame
         }
+
+        /// As the chip's loop does it: all credits, then a frame for each until one is silent.
+        pub fn burst(&mut self, credits: u8) -> Burst {
+            let mut burst = Burst::new(credits, self.number | (u8::from(self.toggle) << 4));
+            let mut ticks = 0;
+            while !burst.full() {
+                let frame = self.credit();
+                if !frame.arrived {
+                    burst.gave_up(frame.flags, frame.status);
+                    break;
+                }
+                ticks += frame.ticks;
+                burst.frame(frame.flags, frame.status, frame.sc_after, frame.udf, ticks);
+            }
+            burst
+        }
     }
 
     /// A chip of which only the link matters.
@@ -517,6 +659,9 @@ pub(crate) mod tests {
         fn hspi_buffer(&mut self, buffer: u8, offset: u16, into: &mut [u8]) {
             let from = usize::from(offset);
             into.copy_from_slice(&self.0.buffers[usize::from(buffer)][from..from + into.len()]);
+        }
+        fn hspi_burst(&mut self, credits: u8, _: u32) -> Burst {
+            self.0.burst(credits)
         }
     }
 
@@ -611,6 +756,32 @@ pub(crate) mod tests {
         let tally = take(&mut chip, PLAIN, ask(4, 4));
         assert_eq!((tally.arrived, tally.good, tally.wrong_counts), (4, 3, 1));
         assert_eq!((tally.bad_frame, tally.bad_what), (2, WRONG_COUNT));
+    }
+
+    #[test]
+    fn frames_back_to_back_are_counted_by_what_the_block_says_and_by_their_counts() {
+        let mut link = Link::sending(256);
+        link.on = Some(TOGGLED);
+        link.count = 0x03FF_FFF0; // the count wraps within the burst
+        let burst = link.burst(40);
+        assert_eq!((burst.asked, burst.arrived, burst.good), (40, 40, 40));
+        assert_eq!((burst.first_user, burst.last_user), (0x03FF_FFF0, 0x17));
+        assert_eq!((burst.ticks, burst.longest_gap), (40 * 700, 700));
+        assert!(burst.full() && !burst.timed_out);
+        assert_eq!((burst.sc_before, burst.sc_after), (0x00, 0x08), "40 frames on: number 8, buffer 0");
+
+        // one with a CRC error, one the FPGA left out, and one that never comes
+        link.crc_at = Some(0x0400_001A);
+        link.skip_after = Some(0x0400_001C);
+        link.silent_at = Some(0x0400_0022);
+        let burst = link.burst(20);
+        assert_eq!((burst.arrived, burst.crc_errors, burst.wrong_counts), (9, 1, 1));
+        assert_eq!(burst.good, 7, "the frame after the bad one is not held against its count");
+        assert!(burst.timed_out && !burst.full());
+
+        let mut reply = [0; 64];
+        burst.write(&mut reply);
+        assert_eq!(reply[4..13], [20, 9, 7, 1, 0, 0, 0, 1, 1]);
     }
 
     #[test]
