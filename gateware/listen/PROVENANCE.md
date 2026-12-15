@@ -30,3 +30,9 @@ design was changed for it. Read for the README: the build's log, and the reports
 wrote beside the bitstream (the pin list, and the list of port settings it chose itself).
 The reports and the bitstream are the suite's output and are not committed. No device was
 touched.
+
+## On a device (2026-12-15)
+
+Loaded by the same agent, at the maintainer's request ("continue, you can test on device"),
+over USB with `dla_fw load`, without a flash write, into the maintainer's DLA-32 Plus, and
+`dla_fw scan` run against it. The light was not looked at.

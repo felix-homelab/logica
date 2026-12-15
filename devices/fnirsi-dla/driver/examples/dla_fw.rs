@@ -9,6 +9,7 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- ports
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- line PA18 float|down|up|low|high
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- scan
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- map
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- flash id|sleep|wake
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- listen
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- load <image.bin> [counter|keep|both]
@@ -39,6 +40,7 @@ use logica_fnirsi_dla::ours_wire::{
     TRIAL_DESCRIPTOR_EVENT, TRIAL_HOST_PRESENT, TRIAL_LINK_DISABLED, TRIAL_LINK_READY, TRIAL_REQUEST_EVENT,
     TRIAL_SET_UP, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT, Usb3Trial, link_flag_name,
 };
+use logica_fnirsi_dla::tell;
 
 const USAGE: &str = "\
 usage: dla_fw <subcommand>
@@ -47,6 +49,7 @@ usage: dla_fw <subcommand>
   ports                                 the levels at the MCU's pins and which of them it drives
   line <pin> <float|down|up|low|high>   make one line to the FPGA an input, pull it, or drive it (pin: PA0 to PB23)
   scan                                  pull every line the MCU does not drive down and up, and say which follow
+  map                                   with the tell design loaded (gateware/tell): set each line to the FPGA high alone and say which pin of the FPGA saw it
   flash <id|sleep|wake>                 ask the flash with the FPGA image for its ID; before that, send it into deep power-down or wake it (FPGA supply off only)
   listen                                switch the FPGA's supply off and on and say what crosses the flash's bus while the FPGA starts
   load <image.bin> [counter|keep|both]  load an FPGA image over USB without writing the flash: the flash is sent to sleep and the MCU answers the FPGA in its place. The flash's own image loads again after supply reload or unplugging. The last word tries the SPI block with its byte counter written once, kept written, or both
@@ -354,6 +357,201 @@ fn scan<L: Link>(firmware: &mut Firmware<L>) -> Result<(), String> {
     Ok(())
 }
 
+/// What bit `index` of a frame of the tell design is: the port of its top module, the pin of the
+/// FPGA by the DLA-16 Plus's list (`devices/fnirsi-dla/docs/pinout.md`), and that list's name.
+fn told_line(index: usize) -> (String, &'static str, String) {
+    const DATA: [&str; 32] = [
+        "B11", "A11", "B12", "A12", "B14", "A14", "C15", "A15", "B16", "C10", "E11", "A16", "B17", "A17",
+        "C17", "A18", "B18", "D17", "C18", "E15", "D18", "E17", "E18", "E16", "D11", "C11", "E12", "F12",
+        "D10", "G12", "F11", "C13",
+    ];
+    const SENT: [(&str, &str); 5] = [
+        ("D13", "hspi_clk_in"),
+        ("D15", "hspi_request_in"),
+        ("G11", "hspi_valid_in"),
+        ("C6", "hspi_ready_in"),
+        ("D6", "mcu_credit_in"),
+    ];
+    if index < 32 {
+        (format!("mcu_data[{index}]"), DATA[index], format!("hspi_data[{index}]"))
+    } else {
+        let (pin, name) = SENT[index - 32];
+        (format!("from_mcu[{}]", index - 32), pin, name.to_string())
+    }
+}
+
+/// The MCU's pins as one number, port A in the low half, for `tell`.
+fn reading(ports: &Ports) -> u64 {
+    u64::from(ports.levels[0]) | u64::from(ports.levels[1]) << 32
+}
+
+fn bit_name(bit: u8) -> String {
+    pin_name(if bit < 32 { Port::A } else { Port::B }, bit % 32)
+}
+
+/// Reads the MCU's pins again and again for that many seconds. Gives the readings, how many
+/// were taken in a second, and the longest time between two of them in milliseconds.
+fn read_for<L: Link>(firmware: &mut Firmware<L>, seconds: f64) -> Result<(Vec<u64>, f64, f64), String> {
+    let start = std::time::Instant::now();
+    let mut readings = Vec::new();
+    let mut last = 0.0;
+    let mut longest: f64 = 0.0;
+    loop {
+        let now = start.elapsed().as_secs_f64();
+        if now >= seconds {
+            break;
+        }
+        readings.push(reading(&firmware.ports().map_err(failed)?));
+        if readings.len() > 1 {
+            longest = longest.max(now - last);
+        }
+        last = now;
+    }
+    let rate = readings.len() as f64 / start.elapsed().as_secs_f64();
+    Ok((readings, rate, longest * 1000.0))
+}
+
+/// The lines as the FPGA sees them now: a frame that began after this was called. The first
+/// frame that is read may have begun before, so the second one counts.
+fn told<L: Link>(firmware: &mut Firmware<L>, wires: &tell::Wires) -> Result<u64, String> {
+    for _ in 0..3 {
+        // three frames and a bit: two whole ones are in it wherever it starts
+        let (readings, _, _) = read_for(firmware, 1.9)?;
+        if let Some(&lines) = tell::frames(&readings, wires).get(1) {
+            return Ok(lines);
+        }
+    }
+    Err("The FPGA's frames stopped, or the readings came too slowly for them three times in a row.".into())
+}
+
+/// With the tell design loaded: finds the four wires it sends on, then sets every other line
+/// to the FPGA high alone, all others low, and says which of the FPGA's pins saw it.
+fn map<L: Link>(firmware: &mut Firmware<L>) -> Result<(), String> {
+    let before = firmware.ports().map_err(failed)?;
+    // Every line the firmware lets us pull is a line to the FPGA; pull them all down, so that
+    // none floats while another is tried.
+    let mut pulled: Vec<(Port, u8)> = Vec::new();
+    let mut driven: Vec<(Port, u8)> = Vec::new();
+    for (index, port) in [Port::A, Port::B].into_iter().enumerate() {
+        for number in 0..32 {
+            if before.driven[index] & (1 << number) != 0 {
+                // the supply's switch and other pins that are no line to the FPGA are refused
+                if firmware.set_line(port, number, Mode::DriveLow).is_ok() {
+                    driven.push((port, number));
+                }
+            } else if firmware.set_line(port, number, Mode::PullDown).is_ok() {
+                pulled.push((port, number));
+            }
+        }
+    }
+    let result = map_lines(firmware, &pulled, &driven);
+    // Leave the lines as they were found, whatever happened: inputs without a pull, and the
+    // lines the MCU drives low.
+    for &(port, number) in &pulled {
+        firmware.set_line(port, number, Mode::Float).map_err(failed)?;
+    }
+    for &(port, number) in &driven {
+        firmware.set_line(port, number, Mode::DriveLow).map_err(failed)?;
+    }
+    println!(
+        "Every line that was pulled is an input without a pull again, and the lines the MCU drives are low."
+    );
+    result
+}
+
+fn map_lines<L: Link>(
+    firmware: &mut Firmware<L>,
+    pulled: &[(Port, u8)],
+    driven: &[(Port, u8)],
+) -> Result<(), String> {
+    let (readings, rate, longest) = read_for(firmware, 2.5)?;
+    println!(
+        "{rate:.0} readings of the pins a second, the longest wait between two {longest:.1} ms; a bit of the design's frame lasts 10.5 ms."
+    );
+    let wires = match tell::find_wires(&readings) {
+        Ok(wires) => wires,
+        Err(tell::WiresError::NotFour(bits)) => {
+            let names: Vec<String> = bits.iter().map(|&bit| bit_name(bit)).collect();
+            return Err(format!(
+                "The tell design sends on four lines, and {} of the MCU's pins changed{}{}. Is the design loaded (dla_fw load)?",
+                bits.len(),
+                if names.is_empty() { "" } else { ": " },
+                names.join(" ")
+            ));
+        }
+        Err(tell::WiresError::NoFrames(bits)) => {
+            let names: Vec<String> = bits.iter().map(|&bit| bit_name(bit)).collect();
+            return Err(format!(
+                "{} change, but not as the tell design's frames. Is that design loaded, and do the readings come fast enough?",
+                names.join(" ")
+            ));
+        }
+    };
+    println!("The four lines the FPGA sends on (its pins by the DLA-16 Plus's list):");
+    for (bit, pin, what) in [
+        (wires.number, "E7", "to_mcu[0], hspi_clk_out: changes at every bit"),
+        (wires.first, "B10", "to_mcu[1], hspi_request_out: high in a frame's first bit"),
+        (wires.bit, "A10", "to_mcu[2], hspi_valid_out: the bit"),
+        (wires.inverse, "E8", "to_mcu[3], hspi_ready_out: the bit, inverted"),
+    ] {
+        println!("  {:<5} {pin:<4} {what}", bit_name(bit));
+    }
+    let is_wire = |port: Port, number: u8| {
+        let bit = number + if port == Port::B { 32 } else { 0 };
+        [wires.number, wires.first, wires.bit, wires.inverse].contains(&bit)
+    };
+
+    let rest = told(firmware, &wires)?;
+    if rest == 0 {
+        println!("With every line low the FPGA sees every line low.");
+    } else {
+        let high: Vec<String> =
+            (0..tell::LINES).filter(|&line| rest >> line & 1 != 0).map(|line| told_line(line).0).collect();
+        println!(
+            "With every line low the FPGA still sees high: {}. No MCU pin we can set holds these low.",
+            high.join(" ")
+        );
+    }
+
+    println!("Each line set high alone, and what the FPGA saw go high with it:");
+    let mut seen_by: Vec<Vec<String>> = vec![Vec::new(); tell::LINES];
+    let lines = pulled.iter().map(|&line| (line, Mode::PullUp, Mode::PullDown, "pulled"));
+    let lines = lines.chain(driven.iter().map(|&line| (line, Mode::DriveHigh, Mode::DriveLow, "driven")));
+    for ((port, number), high, low, how) in lines {
+        if is_wire(port, number) {
+            continue;
+        }
+        firmware.set_line(port, number, high).map_err(failed)?;
+        let frame = told(firmware, &wires);
+        firmware.set_line(port, number, low).map_err(failed)?;
+        let rose = frame? & !rest;
+        let name = pin_name(port, number);
+        let saw: Vec<String> = (0..tell::LINES)
+            .filter(|&line| rose >> line & 1 != 0)
+            .map(|line| {
+                seen_by[line].push(name.clone());
+                let (port, pin, list_name) = told_line(line);
+                format!("{port} ({pin}, {list_name})")
+            })
+            .collect();
+        let saw = if saw.is_empty() {
+            "nothing: it reaches no pin of the FPGA that the design reads".to_string()
+        } else {
+            saw.join(" and ")
+        };
+        println!("  {name:<5} {how}  {saw}");
+    }
+    for (line, pins) in seen_by.iter().enumerate() {
+        let (port, pin, _) = told_line(line);
+        match pins.len() {
+            1 => {}
+            0 => println!("No MCU pin moved {port} ({pin})."),
+            _ => println!("{port} ({pin}) followed more than one MCU pin: {}.", pins.join(" ")),
+        }
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -364,6 +562,7 @@ fn run() -> Result<(), String> {
         Ports,
         Line(Port, u8, Mode),
         Scan,
+        Map,
         Flash(Flash),
         Listen,
         Load(Vec<u8>, u8),
@@ -387,6 +586,7 @@ fn run() -> Result<(), String> {
             Plan::Line(port, number, mode(setting)?)
         }
         ["scan"] => Plan::Scan,
+        ["map"] => Plan::Map,
         ["flash", "id"] => Plan::Flash(Flash::Id),
         ["flash", "sleep"] => Plan::Flash(Flash::Sleep),
         ["flash", "wake"] => Plan::Flash(Flash::Wake),
@@ -462,6 +662,7 @@ fn run() -> Result<(), String> {
             }
         }
         Plan::Ports => show_ports(&firmware.ports().map_err(failed)?),
+        Plan::Map => map(&mut firmware)?,
         Plan::Line(port, number, mode) => {
             firmware.set_line(port, number, mode).map_err(failed)?;
             let ports = firmware.ports().map_err(failed)?;

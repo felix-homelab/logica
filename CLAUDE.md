@@ -17,7 +17,7 @@ devices/fnirsi-dla protocol/ (wire format, shared with future firmware), driver/
 devices/virtual    protocol/, driver/, analyser/ (the logica-vla program), docs/
 devices/synthetic  the in-process test device
 firmware/          bootloader/ (for the DLA's CH569; experimental, installed only by the maintainer), application/ (the MCU firmware's skeleton; cannot capture, runs on one analyser)
-gateware/          blink/ (a first FPGA design for the FNIRSI DLA; builds and runs when loaded over JTAG from the bench, not for installing), listen/ (a design that drives no line to the MCU, for mapping pins; simulated and built, never loaded), packer/ (the encoder of the packed sample stream; a part, simulated against the reference in `devices/fnirsi-dla/protocol`; placed and routed for its size and speed, never run on an FPGA); the rest reserved
+gateware/          blink/ (a first FPGA design for the FNIRSI DLA; builds and runs when loaded over JTAG from the bench, not for installing), listen/ (a design that drives no line to the MCU, for mapping pins; built and loaded from the bench), tell/ (a design that reports the levels of the lines from the MCU back to it, which mapped the DLA-32 Plus's MCU pins over USB; built and loaded from the bench), packer/ (the encoder of the packed sample stream; a part, simulated against the reference in `devices/fnirsi-dla/protocol`; placed and routed for its size and speed, never run on an FPGA); the rest reserved
 apps/desktop       the Electron app: main process, preload, engine host, renderer
 packages/api       generated TypeScript contract    packages/ui   tokens and components
 ```
