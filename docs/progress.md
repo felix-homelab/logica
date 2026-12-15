@@ -104,8 +104,9 @@ Logica
     │   │   ├── [x] Passing what arrives on to USB 3 while the next frame comes in: the
     │   │   │       block writes into a ring that USB 3 sends from, nothing copied
     │   │   ├── [x] Flow control between the two: a credit only for a free place
-    │   │   └── [~] Sending to the FPGA (settings, start and stop): a command that sends
-    │   │           one frame of up to 14 words; not yet run on a device
+    │   │   └── [~] Sending to the FPGA (settings, start and stop): commands that send
+    │   │           a frame of up to 256 words, and a reset of the block when one does
+    │   │           not go; not yet run on a device
     │   └── [ ] Capture: Stream, the trigger, the outputs, the threshold, the memory
     │
     ├── [~] Gateware for the FPGA (gateware/)

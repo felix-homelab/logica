@@ -23,7 +23,7 @@ and the CRC on the 32 data lines, one word in each period of its 120 MHz clock w
 high, changing them where the clock falls. The receiver takes them where the clock rises, so it
 runs on the MCU's clock and nothing crosses between clocks. It raises ready only while its own
 sender is idle (the data lines are shared), and the sender starts only while the MCU is not
-asking. It keeps up to 15 payload words.
+asking. It keeps up to 511 payload words in a block RAM (the firmware sends at most 256).
 
 On the next credit the design sends the payload back. The 26 free bits of the frame back say
 what it saw:
@@ -32,8 +32,8 @@ what it saw:
 | --- | --- |
 | 25 | the CRC was right |
 | 24:21 | the number in the MCU's header |
-| 20:16 | the payload words (at most 15) |
-| 15:0 | the low 16 of the MCU's free bits |
+| 20:12 | the payload words |
+| 11:0 | the low 12 of the MCU's free bits |
 
 A credit while no frame waits is kept until one has come. The light is blue while it is
 loaded, green for a moment after a frame went back and red for a moment after a CRC was wrong.
@@ -41,22 +41,25 @@ The PWM outputs are held low.
 
 ## Checking it
 
-`sim/check.sh` runs the testbench. Its model of the block sends frames of 1 to 15 words, some
-with valid dropping for two periods in the middle and one with a wrong CRC. It also sends a
+`sim/check.sh` runs the testbench. Its model of the block sends frames of 1 to 15 words and of
+255 and 256, some with valid dropping for two periods in the middle and one with a wrong CRC. It also sends a
 frame while the frame back is going out, and gives a credit while a frame is still coming in.
-It checks each frame back: its length, the four fields, every word and its CRC. Each of ten
+It checks each frame back: its length, the four fields, every word and its CRC. Each of twelve
 copies with one thing wrong fails the check: words taken while valid is low, the CRC not
 checked or checked over the CRC word, ready while the sender is busy, the header taken as
 payload, the length one off, the sender starting while the MCU asks or in the clock a frame
-ends, a frame sent back twice, the words sent back from the wrong place.
+ends, a frame sent back twice, the words sent back from the wrong place, only 15 words kept, the
+length field too narrow.
 
-Built with Pango Design Suite 2024.2-SP2 it takes 445 flip-flops and 592 LUTs, with 1.8 ns of
-slack on the MCU's clock (image SHA-256 `b3f8c2ee…2cb2`, 2026-12-15).
+Built with Pango Design Suite 2024.2-SP2 it takes 422 flip-flops, 575 LUTs and one block RAM,
+with 1.8 ns of slack on the MCU's clock (image SHA-256 `e2de8ccb…c8fb`, 2026-12-15).
 
-On the bench, with our firmware with the send command (`0xDC` with 7):
+On the bench, with our firmware that can send to the FPGA (`0xDC` with 7 to 9):
 
     dla_fw load gateware/hear/build/generate_bitstream/hear_top.bin
     dla_fw hspi echo 1000
 
-`hspi echo` sends frames of 1 to 14 random words with the firmware, each followed by one credit,
-and checks the frame back's words and fields.
+`hspi echo` sends frames of random words with the firmware, mostly of 1 to 14 words and every
+eighth of 15 to 256, each followed by one credit, and checks the frame back's words and fields.
+`hspi send` with another design loaded (stream, which takes no frame) shows what the firmware
+does when a frame does not go: after 10 ms it switches the block off and on again.

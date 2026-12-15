@@ -7,9 +7,9 @@
 // The link runs on the MCU's clock, HTCLK (from_mcu[0], 120 MHz while the MCU's block is on):
 // the receiver takes the MCU's words where it rises, and the send design's sender makes the
 // clock back to the MCU at half of it. The frame sent back has the payload words that came
-// (at most 15), and in its 26 free bits:
+// (at most 511, kept in a block RAM; the MCU sends at most 256), and in its 26 free bits:
 //     [25]    the CRC was right          [24:21] the number in the MCU's header
-//     [20:16] the payload words          [15:0]  the low 16 of the MCU's free bits
+//     [20:12] the payload words          [11:0]  the low 12 of the MCU's free bits
 // A credit while no frame waits is kept until one has come.
 //
 // The light: blue while loaded, green for a moment after a frame went back, red for a moment
@@ -51,7 +51,7 @@ module hear_top #(
     wire        busy;
     wire        ready;
     wire        put;
-    wire [3:0]  put_at;
+    wire [8:0]  put_at;
     wire [31:0] put_word;
     wire        done;
     wire        good;
@@ -60,7 +60,7 @@ module hear_top #(
     wire [10:0] words;
 
     hspi_receiver #(
-        .KEEP_BITS(4)
+        .KEEP_BITS(9)
     ) receiver (
         .clk(clk),
         .allow(idle && !start),
@@ -79,7 +79,7 @@ module hear_top #(
         .words(words)
     );
 
-    reg [31:0] kept [0:15];
+    reg [31:0] kept [0:511];
     reg        waiting = 1'b0;          // a frame came and has not gone back
     reg [25:0] back_user = 26'd0;
     reg [9:0]  back_last = 10'd0;
@@ -128,11 +128,11 @@ module hear_top #(
         end
 
         if (put) kept[put_at] <= put_word;
-        word <= kept[index[3:0]];
+        word <= kept[index[8:0]];
         if (done) begin
             waiting <= 1'b1;
-            back_user <= {good, number, words > 11'd15 ? 5'd15 : words[4:0], user[15:0]};
-            back_last <= words == 11'd0 ? 10'd0 : (words > 11'd15 ? 10'd14 : words[9:0] - 10'd1);
+            back_user <= {good, number, words > 11'd511 ? 9'd511 : words[8:0], user[11:0]};
+            back_last <= words == 11'd0 ? 10'd0 : (words > 11'd511 ? 10'd510 : words[9:0] - 10'd1);
         end else if (start) begin
             waiting <= 1'b0;
         end
