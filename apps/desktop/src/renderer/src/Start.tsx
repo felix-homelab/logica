@@ -65,14 +65,6 @@ export function Start() {
             <li key={d.info.id} className="device">
               <span className="recent__text">
                 <b>{d.info.model}</b>
-                {d.info.driver === 'saleae-logic-pro16' && (
-                  <span
-                    className="device-badge"
-                    title="The bitstream upload and configuration are verified; the capture start is still being worked out."
-                  >
-                    In progress
-                  </span>
-                )}
                 {d.info.problem || d.info.waiting ? (
                   <span className="note note--wrap">{d.info.problem ?? d.info.waiting}</span>
                 ) : (
