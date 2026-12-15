@@ -46,7 +46,7 @@ packages/api       generated TypeScript contract    packages/ui   tokens and com
   person in the app (never through MCP elicitation). Writing firmware is safety class `firmware`:
   only the person in the app, only to a device that waits in our own bootloader (ADR 0016).
 - Licence is Apache-2.0 (ADR 0009). Never copy, translate or port code from GPL projects
-  (libsigrok, sigrok decoders, PulseView, DSView) or vendor software (DLA_Logic, Logic 2). Do not
+  (libsigrok, sigrok decoders, PulseView, DSView) or vendor software (DLA_Logic). Do not
   open or fetch their source files. Drivers and format importers follow the "facts only" rule in
   `docs/development/clean-room.md` and get a `PROVENANCE.md`.
 - Firmware and gateware (`firmware/`, `gateware/`): everything committed is our own code under

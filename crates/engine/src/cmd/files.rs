@@ -78,7 +78,7 @@ fn format_of(path: &Path, file: &dyn RandomAccess) -> Result<Format, CommandErro
         Err(err(
             ErrorCode::InvalidInput,
             format!(
-                "{} is not a capture format this version reads (.lacap, FNIRSI .demo, sigrok .sr, VCD). Saleae, CSV and raw binary follow in milestone M5.",
+                "{} is not a capture format this version reads (.lacap, FNIRSI .demo, sigrok .sr, VCD). CSV and raw binary are not read.",
                 path.display()
             ),
         ))

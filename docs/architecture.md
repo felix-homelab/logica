@@ -99,9 +99,6 @@ devices/
                logica-vla program), docs/
   synthetic/   logica-synthetic: an in-process device that plays generated signals, for tests,
                the scale test and benchmarks
-  saleae-logic-pro16/  protocol/ (logica-saleae-logic-pro16-protocol: the USB descriptors and the
-               published hardware figures), driver/ (logica-saleae-logic-pro16: identifies the
-               device and refuses capture until the protocol is known), docs/, fixtures/
 firmware/      bootloader/ (logica-dla-bootloader: for the DLA's CH569, experimental, runs on
                one analyser), application/ (logica-dla-firmware: the skeleton of the DLA's MCU
                firmware; cannot capture, runs on one analyser)
