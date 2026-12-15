@@ -53,6 +53,11 @@ by the firmware and the host driver alike.
   [usb3-research.md](usb3-research.md) (2026-12-14): WCH does not document the block, so the
   register facts come from Apache-2.0 and MIT example code, which the maintainer allowed as
   a source of facts that day. No USB 3 code is written yet.
+- What the link to the FPGA needs is in [hspi-research.md](hspi-research.md) (2026-12-15):
+  the CH569's HSPI block is documented by WCH, and the note has the signals and their pins,
+  the frame with its header and CRC, the handshake, the registers and what firmware does to
+  receive and to send. The board wires the FPGA to exactly the block's pins. Nothing in it
+  has been tried on a device, and neither end of the link is written yet.
 - The MCU is a WCH CH569 (the vendor application is 32-bit RISC-V code; public reports name the
   part), and the vendor package, its bootloader boundary and the update risks are in
   [devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md). Through our
