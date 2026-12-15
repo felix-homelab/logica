@@ -25,6 +25,9 @@ It is the first part of the capture path of our own design
 - `finish` sends what is in work as the capture's last block. `drop` with `drop_count` says
   that samples were not taken; the next block carries the mark and starts that much later.
   That is how a full memory is to be reported, instead of wrong samples.
+- A command is taken when `cmd_ready` is high. It is low while a block is being sent, and
+  for one cycle after a block went or samples were dropped: the index of the next block's
+  first sample is summed in that cycle, not in the one that decides that a block goes.
 
 ## Files
 
@@ -55,11 +58,12 @@ work. The testbench feeds them with pauses and takes the words with pauses, and 
 every word.
 
 It passes for all three widths (2026-12-14, Icarus Verilog 12.0): 249, 267 and 611 blocks,
-each word as the reference has it. It fails as it should for eight copies with one thing
-wrong each: a run too many in a block, a run that does not end at its longest, the checksum
+each word as the reference has it (again on 2026-12-15, with the index summed a cycle
+later). It fails as it should for nine copies with one thing wrong each: a run too many in a block, a run that does not end at its longest, the checksum
 not inverted, a last plain sample that does not fit taken for one that does, the index after
 dropped samples, the last word of a short plain block left out, no waiting for the block
-being sent, and the mark for dropped samples.
+being sent, the mark for dropped samples, and a command taken in the cycle in which the
+index is summed.
 
 ## Building it for its size and speed
 
@@ -82,26 +86,30 @@ corner; one run for each width, asked for 100 MHz):
 
 | Channels | Registers | LUTs | Block RAM | Reached |
 |---|---|---|---|---|
-| 8 | 503 | 846 | 2 of the part's 48 | 113 MHz |
-| 16 | 504 | 833 | 2 of 48 | 113 MHz |
-| 32 | 535 | 817 | 3 of 48 | 110 MHz |
+| 8 | 633 | 797 | 2 of the part's 48 | 125 MHz |
+| 16 | 633 | 774 | 2 of 48 | 119 MHz |
+| 32 | 664 | 736 | 3 of 48 | 116 MHz |
 
 - **Both buffers become block RAM**, one of 18 kbit each. With 32 channels the runs are
   twice as wide and the suite gives them two of 9 kbit; it can, we take it, because a run
   of 32 channels is two words, so only half of that buffer's addresses are ever used. No
   registers or LUTs hold samples.
 - The figures include the wrapper: 114, 122 and 138 of the registers are its own. The
-  encoder takes under 2 % of the part's registers and about 5 % of its LUTs.
+  encoder takes about 2 % of the part's registers and under 5 % of its LUTs.
 - "Reached" is what the suite's timing report estimates for a build that was asked for
   100 MHz. The suite stops working on the timing once the request is met.
-- **Asked for more, the encoder as it is written reaches about 133 MHz.** With 32 channels,
-  a build asked for 150 MHz reached 133 MHz and one asked for 200 MHz reached 135 MHz; both
-  miss what they were asked for. The other widths were not tried this way.
-- The slowest paths all end in `first`, the 64-bit index of the block's first sample. Asked
-  for 100 MHz it is the sum for dropped samples (`first + samples + drop_count`); asked for
-  more it is the way from the run in work (`run_value`, `run_count`) through the decision
-  whether the sample still fits to `first + samples`. A design that needs the encoder
-  faster starts there: the index need not be summed in the cycle that decides.
+- **Asked for more, the encoder reaches about 160 MHz.** With 32 channels, a build asked for
+  150 MHz reached 157 MHz, and one asked for 200 MHz reached 163 MHz and so missed what it
+  was asked for. The other widths were not tried this way.
+- It was slower at first: 110 to 113 MHz asked for 100 MHz, and 133 to 135 MHz at most. The
+  slowest paths all ended in `first`, the 64-bit index of the block's first sample, which was
+  summed in the cycle that decides whether a block goes. Now the sum is made a cycle later,
+  from registers, and a command waits that one cycle (`cmd_ready`). That costs about 130
+  registers and saves LUTs.
+- What is slowest now, asked for 200 MHz: the way from the block RAM's output and from the
+  word counter (`idx`) into the CRC of the block being sent, and from the run in work
+  (`run_value`) into the block RAM. A design that needs more starts with a register behind
+  the block RAM's output.
 - The speed grade is the one the open project builds with and has not been read off our
   board ([blink](../blink/README.md#building-it)).
 
