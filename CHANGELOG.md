@@ -21,7 +21,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 - **The Saleae Logic Pro 16 is no longer listed.** Its driver was never finished: the analyser
   was shown as "In progress" and could not capture. The driver and its documents are gone.
-  (#PRNUM)
+  (#88)
 
 ## [0.2.0] - 2026-12-13
 
