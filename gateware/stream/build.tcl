@@ -12,6 +12,7 @@
 set here [file normalize [file dirname [info script]]]
 
 add_design "$here/rtl/stream_top.v"
+add_design "$here/rtl/stream_core.v"
 add_design "$here/../send/rtl/hspi_sender.v"
 add_design "$here/../packer/rtl/packed_encoder.v"
 add_constraint "$here/constraints/stream.fdc"

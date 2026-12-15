@@ -16,7 +16,7 @@ mkdir -p "$work"
 for run in "3 2000 1" "2 2000 1" "2 2001 1" "3 2000 0" "2 2001 0"; do
     set -- $run
     iverilog -g2005 -P stream_tb.DIVIDE=$1 -P stream_tb.START=$2 -P stream_tb.MCU_CLOCK=$3 -o "$work/tb.vvp" \
-        gateware/stream/sim/stream_tb.v gateware/stream/rtl/stream_top.v \
+        gateware/stream/sim/stream_tb.v gateware/stream/rtl/stream_top.v gateware/stream/rtl/stream_core.v \
         gateware/send/rtl/hspi_sender.v gateware/packer/rtl/packed_encoder.v
     result=$(cd "$work" && vvp tb.vvp +blocks=blocks.hex | grep -E "^(PASS|FAIL)" || true)
     echo "a sample every $1 clocks, first credit at clock $2, link on the $([ "$3" = 1 ] && echo "MCU's clock" || echo oscillator): ${result:-FAIL: it said neither PASS nor FAIL}"

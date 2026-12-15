@@ -182,6 +182,12 @@ with the lower cell number.
 | IN14 | T11, R11 | `R2_PAD11`, `R2_PAD10` | IN30 | V11, U11 | `R2_PAD9`, `R2_PAD8` |
 | IN15 | V10, U10 | `R2_PAD3`, `R2_PAD2` | IN31 | T10, R10 | `R2_PAD1`, `R2_PAD0` |
 
+Sampled by our own design (gateware/inputs, 2026-12-15), read as 3.3 V CMOS: square waves
+from the PWM outputs on IN0 to IN3 arrived on those inputs and no other, and both pins of each
+of IN0 to IN3 read the same at every threshold that was tried. The threshold (E1 as an 11-bit
+PWM, E2 its sign) moved where the inputs switch as its names say
+([gateware/inputs](../../../gateware/inputs/README.md#on-a-device-2026-12-15)).
+
 Inputs 0 to 6, 8 and 16 to 23 are in bank R1, the others in bank R2. All sixteen input pairs
 of the DLA-16 Plus are input pairs here too, in the same order: IN6 to IN13 are its inputs 0
 to 7, and IN22 to IN29 are its inputs 8 to 15. The other sixteen inputs use pairs the

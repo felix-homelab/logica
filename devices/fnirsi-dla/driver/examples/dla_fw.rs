@@ -22,6 +22,7 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 inputs <sweep|plain> [blocks] [rate]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
@@ -54,7 +55,9 @@ use logica_fnirsi_dla::ours_wire::{
     Usb3Trial, link_flag_name,
 };
 use logica_fnirsi_dla::{sent, tell};
-use logica_fnirsi_dla_protocol::packed::{BLOCK_BYTES, StreamCheck, block_from_bytes, holds_runs};
+use logica_fnirsi_dla_protocol::packed::{
+    BLOCK_BYTES, Decoder, Run, StreamCheck, Width, block_from_bytes, holds_runs,
+};
 
 const USAGE: &str = "\
 usage: dla_fw <subcommand>
@@ -76,6 +79,8 @@ usage: dla_fw <subcommand>
   usb3 stay                             go to USB 3 and take the commands there: every subcommand then works over USB 3. The analyser goes back to USB 2 after usb3 leave, when the link is lost, or when no command came for 10 s
   usb3 survey [cfg] [starts] [on] [off]  bring the USB 3 link up again and again and say how each start went. cfg is the link configuration register's start value in hexadecimal (0 for the usual 0x140), then the number of starts (16 are kept) and the tenths of a second on and off (16, 5 and 3)
   usb3 stream [megabytes] [packets]     on USB 3: have a test pattern sent on the stream endpoint (256 MB in bursts of 4 packets), check it and say how fast it came
+  usb3 inputs <sweep|plain> [blocks] [rate]
+                                        on USB 3, with the inputs design freshly loaded (gateware/inputs): relay that many blocks (65,536) and say how each input behaved, at a sample rate of rate samples per second (5,000,000); sweep: for each threshold setting the design stepped through, plain: for the whole run
   usb3 relay [blocks] [packets]         on USB 3, with the stream design freshly loaded (gateware/stream): switch the HSPI block on, have the firmware pass that many of the FPGA's blocks (16,384) on to the stream endpoint in bursts of 4 packets, check every block and sample, and say how fast they came
   usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
@@ -701,6 +706,132 @@ fn relay<L: Link>(firmware: &mut Firmware<L>, blocks: u32, packets: u8) -> Resul
     }
 }
 
+/// How the bits of a capture behaved: samples, samples high and changes, per bit.
+#[derive(Default, Clone)]
+struct BitCount {
+    samples: u64,
+    high: [u64; 32],
+    changes: [u64; 32],
+}
+
+impl BitCount {
+    /// One bit as the bench reads it: low, high, or the frequency it changes at.
+    fn say(&self, bit: usize, rate: u32) -> String {
+        if self.samples == 0 {
+            return "-".into();
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let (changes, high, samples) = (self.changes[bit] as f64, self.high[bit] as f64, self.samples as f64);
+        if changes < 4.0 {
+            return if high > samples / 2.0 { "high".into() } else { "low".into() };
+        }
+        let hertz = changes / 2.0 / (samples / f64::from(rate));
+        format!("{:.0}k/{:.0}%", hertz / 1e3, 100.0 * high / samples)
+    }
+}
+
+/// On USB 3, with the inputs design freshly loaded: relays `blocks` blocks and says how each
+/// input behaved. In a sweep the samples carry the threshold setting in bits 16 to 27, and
+/// each setting is counted on its own, from 20 ms after it began.
+fn inputs<L: Link>(firmware: &mut Firmware<L>, sweep: bool, blocks: u32, rate: u32) -> Result<(), String> {
+    if firmware.description().link != 3 || firmware.description().capabilities & CAN_RELAY == 0 {
+        return Err("This runs on USB 3 with firmware that relays: load the design, then usb3 stay.".into());
+    }
+    firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
+    let mut decoder = Decoder::new(Width::W32);
+    let settle = u64::from(rate) / 50;
+    let mut counts: std::collections::BTreeMap<u32, BitCount> = std::collections::BTreeMap::new();
+    // the setting being counted, where it began, and the value before
+    let (mut setting, mut began) = (u32::MAX, 0u64);
+    let before = std::cell::Cell::new(None::<u32>);
+    let (mut wrong, mut dropped, mut samples) = (None::<String>, 0u64, 0u64);
+    let mut count = |run: Run| {
+        let key = if sweep { run.value >> 16 & 0xFFF } else { 0 };
+        if key != setting {
+            (setting, began) = (key, run.index);
+            before.set(None);
+        }
+        let from = run.index.max(began + if sweep { settle } else { 0 });
+        let end = run.index + run.count;
+        if end <= from {
+            before.set(Some(run.value));
+            return;
+        }
+        let entry = counts.entry(key).or_default();
+        entry.samples += end - from;
+        for bit in 0..32 {
+            if run.value >> bit & 1 != 0 {
+                entry.high[bit] += end - from;
+            }
+            if before.get().is_some_and(|value| (value ^ run.value) >> bit & 1 != 0) {
+                entry.changes[bit] += 1;
+            }
+        }
+        before.set(Some(run.value));
+    };
+    let started = std::time::Instant::now();
+    let result = firmware.stream_relay(4, blocks.div_ceil(4), &mut |piece| {
+        if wrong.is_some() {
+            return;
+        }
+        for packet in piece.chunks(BLOCK_BYTES) {
+            let Ok(packet) = <&[u8; BLOCK_BYTES]>::try_from(packet) else {
+                wrong = Some(format!("A packet of {} bytes came.", packet.len()));
+                return;
+            };
+            match decoder.take(&block_from_bytes(packet), &mut count) {
+                Ok(taken) => {
+                    samples += taken.samples;
+                    if let Some(gap) = taken.gap {
+                        dropped += gap.samples;
+                        before.set(None);
+                    }
+                }
+                Err(error) => {
+                    wrong = Some(format!("A block could not be decoded: {error:?}"));
+                    return;
+                }
+            }
+        }
+    });
+    let seconds = started.elapsed().as_secs_f64();
+    let _ = firmware.hspi_stop();
+    result.map_err(failed)?;
+    if let Some(wrong) = wrong {
+        return Err(wrong);
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let length = samples as f64 / f64::from(rate);
+    println!(
+        "{samples} samples ({length:.2} s of signal) in {seconds:.2} s; {dropped} dropped by the design."
+    );
+    if sweep {
+        println!(
+            "sign duty  IN0a      IN1a      IN2a      IN3a      | IN0b      IN1b      IN2b      IN3b      | IN4a-IN11a high"
+        );
+        for (key, entry) in &counts {
+            let line: Vec<String> = (0..8).map(|bit| format!("{:<9}", entry.say(bit, rate))).collect();
+            let high: String =
+                (8..16).map(|bit| if entry.high[bit] * 2 > entry.samples { '1' } else { '0' }).collect();
+            println!(
+                "{:>4} {:>4}  {} | {} | {high}",
+                key >> 11 & 1,
+                key & 0x7FF,
+                line[..4].join(" "),
+                line[4..].join(" ")
+            );
+        }
+    } else if let Some(entry) = counts.get(&0) {
+        for row in 0..4 {
+            let line: Vec<String> = (0..8)
+                .map(|column| format!("IN{:<2} {:<10}", row * 8 + column, entry.say(row * 8 + column, rate)))
+                .collect();
+            println!("{}", line.join(" "));
+        }
+    }
+    Ok(())
+}
+
 /// With a slow build of the send design loaded: gives it a credit and the MCU's ready by hand,
 /// reads the frame off the pins and checks it, `count` times.
 fn read_sent<L: Link>(firmware: &mut Firmware<L>, count: u32, words: usize) -> Result<(), String> {
@@ -945,6 +1076,7 @@ fn run() -> Result<(), String> {
         /// Megabytes and the packets in a burst.
         Stream(u32, u8),
         Relay(u32, u8),
+        Inputs(bool, u32, u32),
         Hspi,
         HspiOn(u8, u8),
         HspiOff,
@@ -1006,6 +1138,17 @@ fn run() -> Result<(), String> {
             }
         }
         ["usb3", "relay"] => Plan::Relay(16_384, 4),
+        ["usb3", "inputs", kind, rest @ ..] if rest.len() <= 2 && (*kind == "sweep" || *kind == "plain") => {
+            let blocks = rest.first().map_or(Some(65_536), |text| {
+                text.parse().ok().filter(|count| (1..=16_777_216).contains(count))
+            });
+            let rate =
+                rest.get(1).map_or(Some(5_000_000), |text| text.parse().ok().filter(|rate| *rate != 0));
+            match (blocks, rate) {
+                (Some(blocks), Some(rate)) => Plan::Inputs(*kind == "sweep", blocks, rate),
+                _ => return Err("usb3 inputs takes sweep or plain, the blocks to pass on, and the sample rate in samples per second.".into()),
+            }
+        }
         ["usb3", "relay", blocks, rest @ ..] if rest.len() <= 1 => {
             let blocks = blocks.parse().ok().filter(|count| (1..=16_777_216).contains(count));
             let packets = match rest.first() {
@@ -1217,6 +1360,7 @@ fn run() -> Result<(), String> {
             result.map_err(failed)?;
         }
         Plan::Relay(blocks, packets) => relay(&mut firmware, blocks, packets)?,
+        Plan::Inputs(sweep, blocks, rate) => inputs(&mut firmware, sweep, blocks, rate)?,
         Plan::Usb3Try(tenths, mode, survey) => {
             let away_only = mode != 0 && mode != 4;
             let mut away = u64::from(tenths) * 100;
