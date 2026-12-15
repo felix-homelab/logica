@@ -61,6 +61,12 @@ module packed_encoder #(
     reg                  fill_set;
     reg [31:0]           sequence;
     reg [63:0]           first;       // index of the block's first sample
+    // What a block that went, and samples that were dropped, add to `first`. The sum is made
+    // in the cycle after, from these registers, so that the decision that a block goes does
+    // not have a 64-bit sum behind it. No block can go in that cycle: see `cmd_ready`.
+    reg                  add_pending;
+    reg [63:0]           add_samples;
+    reg [63:0]           add_dropped;
     reg [63:0]           samples;     // samples in the block
     reg                  dropped;
     reg                  plain_live;  // the plain buffer still counts
@@ -96,7 +102,10 @@ module packed_encoder #(
     wire near_full = plain_live ? (place == CAP - 1) : !room;
 
     wire command = finish || drop;
-    assign cmd_ready = !out_busy;
+    // A command waits while a block is being sent, and for the one cycle in which `first`
+    // is being brought up to date: a command can send a block, and the block takes `first`.
+    // A sample cannot send one in that cycle: the block in work is empty, or one is being sent.
+    assign cmd_ready = !out_busy && !add_pending;
     assign in_ready = !command && (!out_busy || !near_full);
     wire take = in_valid && in_ready;
     wire take_command = command && cmd_ready;
@@ -154,6 +163,16 @@ module packed_encoder #(
         end
     endtask
 
+    // Moves `first` on by the samples of a block that went and by samples that were dropped,
+    // in the next cycle.
+    task add(input [63:0] gone, input [63:0] lost);
+        begin
+            add_pending <= 1'b1;
+            add_samples <= gone;
+            add_dropped <= lost;
+        end
+    endtask
+
     // Adds the sample to the runs; `fits` has said that it goes in.
     task add_to_runs;
         begin
@@ -176,6 +195,7 @@ module packed_encoder #(
             fill_set <= 1'b0;
             sequence <= 32'd0;
             first <= 64'd0;
+            add_pending <= 1'b0;
             samples <= 64'd0;
             dropped <= 1'b0;
             plain_live <= 1'b1;
@@ -196,14 +216,19 @@ module packed_encoder #(
                 if (idx == 8'd255) out_busy <= 1'b0;
             end
 
+            if (add_pending) begin
+                first <= first + add_samples + add_dropped;
+                add_pending <= 1'b0;
+            end
+
             // ---- filling ----
             if (take_command) begin
                 if (finish) begin
                     send_as_it_is(1'b1);
-                    first <= first + samples;
+                    add(samples, 64'd0);
                 end else if (drop_count != 64'd0) begin
                     if (samples != 64'd0) send_as_it_is(1'b0);
-                    first <= first + samples + drop_count;
+                    add(samples, drop_count);
                     dropped <= 1'b1;
                 end
             end else if (take && plain_live) begin
@@ -222,7 +247,7 @@ module packed_encoder #(
                     if (overflowed || !fits) begin
                         // full, and the runs did not fit: the plain block goes
                         send(1'b1, 1'b0, PAYLOAD, CAP);
-                        first <= first + CAP;
+                        add(CAP, 64'd0);
                     end else begin
                         plain_live <= 1'b0;
                     end
@@ -235,7 +260,7 @@ module packed_encoder #(
                     // the runs are full: the block goes, and this sample starts the next
                     token_mem[{fill_set, token_entry}] <= {run_count, run_value};
                     send(1'b0, 1'b0, runs_used, 16'd0);
-                    first <= first + samples;
+                    add(samples, 64'd0);
                     samples <= 64'd1;
                     run_valid <= 1'b1;
                     run_value <= in_sample;

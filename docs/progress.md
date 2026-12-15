@@ -116,8 +116,8 @@ Logica
     │   │   ├── [ ] Sampling the inputs (at 1 GS/s, several samples in each clock)
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
-    │   │   │   ├── [x] Placed and routed: about 5 % of the LUTs, two or three block RAMs,
-    │   │   │   │       133 MHz at most
+    │   │   │   ├── [x] Placed and routed: under 5 % of the LUTs, two or three block RAMs,
+    │   │   │   │       about 160 MHz at most
     │   │   │   ├── [ ] More than one sample in a clock
     │   │   │   └── [ ] Run on the FPGA
     │   │   ├── [ ] The link to the MCU (HSPI): sending blocks, taking settings
