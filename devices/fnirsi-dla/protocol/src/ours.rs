@@ -728,6 +728,53 @@ pub fn hspi_burst(credits: u8, within_ms: u8) -> [u8; 5] {
     [MARK, HSPI, 6, credits, within_ms]
 }
 
+/// The most payload words of a frame [`hspi_send`] carries.
+pub const HSPI_SEND_MOST: usize = 14;
+
+/// `0xDC` with 7: has the firmware send one frame to the FPGA, with these free bits (the low
+/// 26) and 1 to [`HSPI_SEND_MOST`] payload words. `None` for another number of words.
+pub fn hspi_send(user: u32, words: &[u32]) -> Option<Vec<u8>> {
+    if !(1..=HSPI_SEND_MOST).contains(&words.len()) {
+        return None;
+    }
+    let mut command = vec![MARK, HSPI, 7, u8::try_from(words.len()).ok()?];
+    command.extend_from_slice(&user.to_le_bytes());
+    for word in words {
+        command.extend_from_slice(&word.to_le_bytes());
+    }
+    Some(command)
+}
+
+/// What the block did with a frame of [`hspi_send`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HspiSent {
+    /// The block said it was sent within 10 ms.
+    pub done: bool,
+    pub flags: u8,
+    pub status: u8,
+    /// The send sequence register before and after.
+    pub sc_before: u8,
+    pub sc_after: u8,
+    /// In ticks of [`TICKS_PER_MS`].
+    pub ticks: u32,
+}
+
+/// Reads the reply to `0xDC` with 7.
+pub fn parse_hspi_sent(raw: &[u8]) -> Result<HspiSent, Error> {
+    let reply = body(HSPI, raw)?;
+    if reply[2] != 1 {
+        return Err(hspi_refused(reply[3]));
+    }
+    Ok(HspiSent {
+        done: reply[4] != 0,
+        flags: reply[5],
+        status: reply[6],
+        sc_before: reply[7],
+        sc_after: reply[8],
+        ticks: u32::from_le_bytes([reply[12], reply[13], reply[14], reply[15]]),
+    })
+}
+
 /// The frames of one [`hspi_burst`], as the firmware counted them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HspiBurst {
@@ -1066,6 +1113,24 @@ mod tests {
             (7, 156, 30_000, 200)
         );
         assert_eq!(parse_hspi_burst(&reply(HSPI, 0, &[7])), Err(Error::Refused(Refused::HspiOff)));
+    }
+
+    #[test]
+    fn a_frame_to_the_fpga_carries_its_free_bits_and_words() {
+        assert_eq!(
+            hspi_send(0x0102_0304, &[0x0A0B_0C0D, 1]),
+            Some(vec![0x0A, 0xDC, 7, 2, 4, 3, 2, 1, 0x0D, 0x0C, 0x0B, 0x0A, 1, 0, 0, 0])
+        );
+        assert_eq!(hspi_send(0, &[]), None);
+        assert_eq!(hspi_send(0, &[0; 15]), None);
+        assert_eq!(hspi_send(0, &[0; 14]).map(|command| command.len()), Some(64));
+        // from byte 3 of the reply
+        let mut rest = [0u8; 13];
+        rest[..6].copy_from_slice(&[0, 1, 1, 0, 3, 4]);
+        rest[9..13].copy_from_slice(&900u32.to_le_bytes());
+        let sent = parse_hspi_sent(&reply(HSPI, 1, &rest)).unwrap();
+        assert_eq!(sent, HspiSent { done: true, flags: 1, status: 0, sc_before: 3, sc_after: 4, ticks: 900 });
+        assert_eq!(parse_hspi_sent(&reply(HSPI, 0, &[7])), Err(Error::Refused(Refused::HspiOff)));
     }
 
     #[test]
