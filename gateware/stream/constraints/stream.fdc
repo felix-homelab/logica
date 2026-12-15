@@ -3,10 +3,17 @@
 # Pins and the clock of the stream design, for Pango Design Suite: the same as the send
 # design's (gateware/send/constraints/send.fdc), whose ports it has. The pins are those of
 # devices/fnirsi-dla/docs/pinout.md. The four lines to the MCU and the 32 data lines are driven
-# at the weakest drive and the slow slew: the link's clock is 25 MHz, and every line has 20 ns
-# to settle before the MCU takes it.
+# at the weakest drive and the slow slew; at a 60 MHz link clock every line still has 8 ns to
+# settle before the MCU takes it.
 
 create_clock -name {clk_50m} [get_ports {clk_50m}] -period {20} -waveform {0 10}
+
+# The MCU's HSPI clock on D13, which the link runs on: 120 MHz while the MCU's block is on. D13
+# is not a clock pin either. The two clocks have nothing to do with each other; the design
+# crosses between them only through registers made for that.
+create_clock -name {mcu_clk} [get_ports {from_mcu[0]}] -period {8.333} -waveform {0 4.166}
+define_attribute {n:from_mcu[0]} {PAP_CLOCK_DEDICATED_ROUTE} {FALSE}
+set_clock_groups -name {unrelated} -asynchronous -group [get_clocks {clk_50m}] -group [get_clocks {mcu_clk}]
 
 # The 50 MHz oscillator. B15 is not one of the part's clock pins, so the way from it to the
 # clock network is not the dedicated one, and place and route refuses that (Place-0084)

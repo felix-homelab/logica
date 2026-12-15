@@ -305,6 +305,11 @@ What the runs showed:
   flags; the block's number and the FPGA's count say all 255 arrived. With 1,024-word
   frames (42 µs) none was missed.
 
+Later the same day the link ran at **60 MHz**, from the MCU's own HSPI clock, which a design
+measured at 120.0 MHz on the FPGA's side: frames of 4,096 bytes back to back at 236 MB/s, and
+the stream design's blocks, every sample right
+([gateware/stream](../../gateware/stream/README.md#on-a-device-2026-12-15)).
+
 Afterwards the block was switched off and FNIRSI's design loaded again
 (`dla_fw supply reload`).
 

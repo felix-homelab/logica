@@ -98,7 +98,7 @@ Logica
     │   │   │       with what the device showed of it
     │   │   ├── [x] Receiving frames from the FPGA: a bench command that switches the block
     │   │   │       on, gives credits and checks the send design's frames. On a device:
-    │   │   │       frames of up to 4,096 bytes arrive right, back to back at 98 MB/s
+    │   │   │       frames of up to 4,096 bytes arrive right, back to back at 236 MB/s
     │   │   ├── [ ] Passing what arrives on to USB 3 while the next frame comes in
     │   │   ├── [ ] Sending to the FPGA (settings, start and stop)
     │   │   └── [ ] Flow control between the two
@@ -127,11 +127,12 @@ Logica
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
     │   │   │   │       clock of its own. Passes its check in simulation; on a device the
     │   │   │   │       MCU's block receives its frames, every word right
-    │   │   │   ├── [ ] A link clock faster than 25 MHz (100 MB/s raw now; the stock
-    │   │   │   │       analyser streams about 250 MB/s, the open project clocks 120 MHz)
+    │   │   │   ├── [x] A link clock faster than 25 MHz: 60 MHz from the MCU's clock,
+    │   │   │   │       236 MB/s measured (the stock analyser streams about 250 MB/s)
+    │   │   │   ├── [ ] 120 MHz, the MCU's clock itself (an output DDR register)
     │   │   │   ├── [x] stream: the packer's blocks as frames, from a test pattern at up to
-    │   │   │   │       25 MS/s; on a device every sample checked by the host's decoder,
-    │   │   │   │       drops reported, 93 MB/s (all a 25 MHz link clock carries)
+    │   │   │   │       25 MS/s, the link at 60 MHz; on a device every sample checked by the
+    │   │   │   │       host's decoder, drops reported
     │   │   │   └── [ ] Taking settings from the MCU
     │   │   ├── [ ] The trigger
     │   │   └── [ ] The DDR3 memory as the sample buffer (512 MB; last)
