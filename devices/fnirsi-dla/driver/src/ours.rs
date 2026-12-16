@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use logica_device::DeviceError;
 
-use crate::boot::Link;
+use crate::boot::{Link, Stream};
 use crate::boot_wire;
 use crate::ours_wire::{
     self as wire, Description, Flash, Heard, HspiBurst, HspiFrames, HspiRegisters, HspiSent, Loaded, Mode,
@@ -285,10 +285,39 @@ impl<L: Link> Firmware<L> {
         quiet: Duration,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, FirmwareError> {
-        Self::ask(&mut self.link, command, wire::parse_stream_test)?;
+        let code = command[1];
         let burst = usize::from(packets) * wire::STREAM_PACKET;
         let total = burst.saturating_mul(usize::try_from(bursts).unwrap_or(usize::MAX));
-        Ok(self.link.read_stream(wire::STREAM_ENDPOINT, total, chunk, quiet, take)?)
+        let stream = Stream { endpoint: wire::STREAM_ENDPOINT, total, chunk, timeout: quiet };
+        // the reply is read with the stream's reads already waiting (`command_then_stream`)
+        let (mut answered, mut refused) = (false, None);
+        let read = self.link.command_then_stream(
+            command,
+            &mut |reply| {
+                answered = true;
+                match wire::parse_stream_test(reply) {
+                    Ok(_) => Ok(()),
+                    Err(error) => {
+                        refused = Some(match error {
+                            wire::Error::Refused(refused) => {
+                                FirmwareError::Refused { command: code, refused }
+                            }
+                            wire::Error::Reply(_) => FirmwareError::BadReply { command: code },
+                        });
+                        Err(DeviceError::new("The stream was refused."))
+                    }
+                }
+            },
+            stream,
+            take,
+        );
+        if let Some(refused) = refused {
+            return Err(refused);
+        }
+        match read {
+            Err(_) if !answered => Err(FirmwareError::NoReply { command: code }),
+            read => Ok(read?),
+        }
     }
 
     /// `0xDA`: what the last try of the USB 3 link saw. Refused while none was made since

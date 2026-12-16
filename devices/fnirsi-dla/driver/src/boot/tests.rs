@@ -637,3 +637,55 @@ fn a_stream_that_stops_or_fails_has_its_endpoint_started_again() {
     assert!(error.to_string().contains("ended after 0 of 1024 bytes"), "{error}");
     assert_eq!(link.transport.cleared(), [0x81]);
 }
+
+#[test]
+fn a_command_with_a_stream_goes_once_the_streams_reads_wait() {
+    // the reads first, then the command and its reply; what of the stream comes before the
+    // reply is kept, and handed on after it
+    let mut link = UsbLink::new(ReplayTransport::new(vec![
+        Step::BulkIn { endpoint: 0x81, len: 1024, data: vec![1; 1024] },
+        Step::BulkIn { endpoint: 0x81, len: 1024, data: vec![2; 1024] },
+        Step::BulkOut { endpoint: 0x02, data: vec![0x0A, 0xDB] },
+        Step::BulkIn { endpoint: 0x82, len: 1024, data: vec![0x0A, 0xDB, 1] },
+    ]));
+    let order = std::cell::RefCell::new(Vec::new());
+    let stream = Stream { endpoint: 0x81, total: 2048, chunk: 1024, timeout: Duration::from_millis(10) };
+    let whole = link
+        .command_then_stream(
+            &[0x0A, 0xDB],
+            &mut |reply| {
+                order.borrow_mut().push(reply[2] + 100);
+                Ok(())
+            },
+            stream,
+            &mut |part| {
+                order.borrow_mut().push(part[0]);
+                true
+            },
+        )
+        .unwrap();
+    assert!(whole);
+    assert_eq!(*order.borrow(), [101, 1, 2], "the reply first, then the stream in its order");
+    assert!(link.transport.finished());
+}
+
+#[test]
+fn a_refused_command_ends_its_stream_before_it_began() {
+    // (the replay finishes transfers in the order they were made, so the stream's read
+    // brings data here; nothing of it is handed on after a refusal)
+    let mut link = UsbLink::new(ReplayTransport::new(vec![
+        Step::BulkIn { endpoint: 0x81, len: 1024, data: vec![9; 1024] },
+        Step::BulkOut { endpoint: 0x02, data: vec![0x0A, 0xDB] },
+        Step::BulkIn { endpoint: 0x82, len: 1024, data: vec![0x0A, 0xDB, 0] },
+    ]));
+    let stream = Stream { endpoint: 0x81, total: 1024, chunk: 1024, timeout: Duration::from_millis(10) };
+    let mut taken = 0;
+    let error = link
+        .command_then_stream(&[0x0A, 0xDB], &mut |_| Err(DeviceError::new("refused")), stream, &mut |_| {
+            taken += 1;
+            true
+        })
+        .unwrap_err();
+    assert_eq!((error.0.as_str(), taken), ("refused", 0));
+    assert_eq!(link.transport.cleared(), [0x81], "the waiting reads cancelled, the endpoint started again");
+}
