@@ -52,9 +52,9 @@ the host software and are released with it (ADR 0012).
   (2026-12-16).
 - [`memory/`](memory/README.md) is the plan for the DDR3 as the sample buffer: a FIFO between
   the packer and the link that blocks pass by while it is empty, for the link's stalls, then
-  Buffer mode, on a controller of our own
-  that runs the memory with its DLL on at 333 to 400 MHz instead of the open project's 100 MHz
-  (2026-12-16). Nothing of it is built yet.
+  Buffer mode, on a controller of our own that runs the memory with its DLL on at 333 to
+  400 MHz instead of the open project's 100 MHz (2026-12-16). The controller runs in the
+  simulator against our own model of the memory; the PHY, which drives the pins, is next.
 - Verilog and Pango Design Suite are what that first design uses, not a decision: no hardware
   description language or toolchain is chosen for the real design, and no layout is decided.
 - The part is a **Pango PGL22G in the MBG324 package** (the open firmware project names it; the
