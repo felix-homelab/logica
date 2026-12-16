@@ -133,8 +133,8 @@ after it, each with its start. Both ran without a drop: 539 M samples (21.6 s of
 what it did the day before: open inputs switch between duty 224 and 288 with sign 0. Inputs
 0 to 3 did the same as the open ones and showed no test signal. The day before's build, whose
 outputs are on by its parameter, sent nothing at all that morning, which it does only when
-every input stands still: the test signals did not reach inputs 0 to 3 that day, so the
-device has not shown that the start's bit switches the outputs on (the testbench has).
+every input stands still: the test signals did not reach inputs 0 to 3 that morning (the
+cables, below).
 
 The first build with the settings sent nothing either, for the same reason: with every input
 standing still one run grew without end and no block was ever full. That is why the core now
@@ -148,6 +148,18 @@ to spare; SHA-256 `358f2a81…94a9`. Loaded once: plain at 50 MS/s, 4,303,355,77
 whose threshold points came out as before (low to duty 224 with sign 0). The PWM of the
 threshold runs at 48.8 kHz now, twice as fast, which the board's filter smooths better; the
 points did not move.
+
+Later that day, with the cables from the PWM outputs to inputs 0 to 3 seen to again, the same
+build at 50 MS/s with the start's bit for the test outputs set:
+
+```text
+IN0  1000k/52%  IN1  500k/51%   IN2  250k/50%   IN3  125k/50%   IN4  high       IN5  high
+```
+
+36 million samples, nothing dropped. The build's own parameter holds the outputs low, so
+this is the start's bit switching them on, on a device. The sweep at 5 MS/s with them on
+gave the points of the day before: the square waves clean at duty 160 and 416 with sign 0,
+high from 672.
 
 ## Not done
 
