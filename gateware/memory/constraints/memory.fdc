@@ -2,8 +2,8 @@
 #
 # Pins and clocks of the memory's bench design: those of the stream design
 # (gateware/stream/constraints/stream.fdc), whose core it has, with the memory's two clocks
-# (rtl/memory_clocks.v: the logic at 100 MHz, the I/O at 400 MHz, both from the PLL and with
-# their edges together) in place of its sampling clock, and the memory's pins of
+# (rtl/memory_clocks.v: the I/O at 400 MHz from the PLL, the logic at 100 MHz divided from it
+# in the I/O) in place of its sampling clock, and the memory's pins of
 # devices/fnirsi-dla/docs/pinout.md in SSTL 1.5 (README.md, "Not known": tried first).
 
 create_clock -name {clk_50m} [get_ports {clk_50m}] -period {20} -waveform {0 10}
@@ -13,11 +13,12 @@ create_clock -name {clk_50m} [get_ports {clk_50m}] -period {20} -waveform {0 10}
 # crosses between them only through registers made for that.
 create_clock -name {mcu_clk} [get_ports {from_mcu[0]}] -period {8.333} -waveform {0 4.166}
 define_attribute {n:from_mcu[0]} {PAP_CLOCK_DEDICATED_ROUTE} {FALSE}
-# The sampling clock: 100 MHz from the PLL (rtl/sample_clock.v), twice the oscillator's. The
-# suite would infer it; it is named here so that it can be put in a group of its own. The
-# design crosses between it and the other two only through registers made for that.
-create_generated_clock -name {logic_clk} -source [get_ports {clk_50m}] [get_pins {clocks/pll:CLKOUT2}] -master_clock {clk_50m} -edges {1 2 3} -edge_shift {0.000000 -5.000000 -10.000000} -add
+# The memory's clocks: 400 MHz from the PLL, and the logic's 100 MHz divided from it in the I/O
+# (README.md, "The long test"), which also samples. The suite would infer them; they are named
+# here so that they can be put in a group of their own. The design crosses between them and
+# the other two only through registers made for that.
 create_generated_clock -name {io_clk} -source [get_ports {clk_50m}] [get_pins {clocks/pll:CLKOUT0}] -master_clock {clk_50m} -edges {1 2 3} -edge_shift {0.000000 -8.750000 -17.500000} -add
+create_generated_clock -name {logic_clk} -source [get_pins {clocks/pll:CLKOUT0}] [get_pins {clocks/divider:CLKDIVOUT}] -master_clock {io_clk} -divide_by 4 -add
 set_clock_groups -name {unrelated} -asynchronous -group [get_clocks {clk_50m}] -group [get_clocks {mcu_clk}] -group [get_clocks {logic_clk io_clk}]
 
 # The 50 MHz oscillator. B15 is not one of the part's clock pins, so the way from it to the

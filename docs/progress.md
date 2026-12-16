@@ -175,8 +175,9 @@ Logica
     │   │           gateware/memory, at 333 to 400 MHz; a FIFO for the link's stalls that
     │   │           blocks pass by while it is empty, then Buffer mode. Its controller
     │   │           runs in the simulator against our model of the memory; its PHY is built
-    │   │           and meets timing at 400 MHz; on a DLA-32 Plus it writes and reads every bit
-    │   │           at 400 MHz (bench design); a per-pin calibration and a long test are next
+    │   │           and meets timing at 400 MHz; on a DLA-32 Plus it calibrates and moves
+    │   │           15 GiB in a long test at 400 MHz, with one word in 60,000 wrong on the
+    │   │           upper byte; that byte's write timing is next
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)

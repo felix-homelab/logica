@@ -174,18 +174,20 @@ first.
   90° late, which the plan first had for DQ, cannot reach the I/O: the strobe circuit
   (`GTP_DDC_E1`) would make one, but wants wiring into the strobe's I/O cells that its model
   does not show (builds 90 to 92).
-- **CK and DQS through an output delay of a quarter clock** (25 steps of 25 ps) instead: the
-  I/O delay sits in the output path too (build 93). DQS's edges then fall in the middle of
-  DQ's bits, CK's in the middle of a command's slots, and CK and DQS stay together at the
-  memory. A command holds slots 4 to 6 and a NOP the rest; CK's delayed rise in slot 5 takes it.
+- **CK and each byte's DQS through an output delay** instead: the I/O delay sits in the output
+  path too (build 93). The plan was a quarter clock for both (25 of the model's 25 ps steps),
+  so that DQS's edges fall in the middle of DQ's bits; on the analyser that gave twenty times
+  the bad words of no delay at all, and the cell adds a delay of its own even at 0 (the long
+  test, below). A command holds slots 4 to 6 and a NOP the rest; CK's rise in slot 5 takes it.
 - **Writes**: the data of a WR leaves CWL (5) memory clocks after it, in slots 15 to 22 of the
   write's clock and the next two; DQS with its preamble and postamble, and both driven only
   then. All on the one clock, so no write delay needs learning; a parameter is there if the
   memory proves otherwise.
-- **Reads**: DQ through a delay of its own (128 steps) into a deserialiser on the memory clock.
-  A calibration with the memory's multi-purpose register (MR3, which answers a read with a
-  fixed `0101…` and needs no write) finds for each pin the middle of its eye, and then where
-  in two words of the logic a burst begins; DQS is not used for reading.
+- **Reads**: DQ through a delay of its own (128 steps) into a deserialiser on the memory clock,
+  and each pin's burst taken from where in two words of the logic it begins (its slot), with
+  one read latency for all. DQS is not used for reading. The delay turned out not to act (the
+  bench design, below), so the reads are sampled where they arrive; the calibration finds the
+  latency and the slots (the long test).
 - **Built with the controller** (build 96, a top that writes a counter through the FIFO and
   checks it, not committed): every pin placed, 49 serialisers, 16 deserialisers, 22 delays;
   the logic meets timing at up to 108 MHz for its 100, the I/O at 400 MHz; 8 % of the
@@ -233,10 +235,74 @@ five sweeps, each the same:
 - **The delays changed nothing**: in both directions, from 0 to 120 steps, every pin was good
   at the same latency and slot. By the suite's model (`MOVE` steps on its falling edge,
   `DIRECTION` 1 down, `LOAD_N` low loads; build 99) the sweep drove them as meant, and 120 of
-  the model's 25 ps steps are 3 ns, more than two bits. So either a step on the chip is much
-  smaller than the model's, or the delay is not in the read path; a build with a fixed large
-  delay settles which. Until then the read window's width is not known, only that the data
-  comes back right where the sweep looked.
+  the model's 25 ps steps are 3 ns, more than two bits. A build with the reads' delays loaded
+  at 64 steps instead of 0 (build 100) gave a bitstream identical to the byte, where a
+  different output delay changes it (build 103): **the read delays, as wired, do not reach the
+  chip**. Why is not known; the reads work without them, sampled where they arrive.
+
+## The long test (rtl/memory_check.v)
+
+The same top with `CHECK` set: it calibrates the reads (at each latency in turn, each pin takes
+the first slot at which 32 words come back right; the first latency at which every pin has one
+is kept), then fills the whole FIFO, 512 MB, and empties it again, over and over, checking
+every word, about 95 million words a second. Its report shows eight words in turn, each for
+655 µs, the word's number in its top four bits: the calibration (`8`), the pins that ever gave
+a wrong bit (`9`), the bad words of pins 0 to 7 (`a`) and 8 to 15 (`f`), the words checked in
+2^20s (`b`), and each pin's slot (`c` to `e`). `sim/memory_check_tb.v` runs it on the FIFO and
+our model of the memory: no bad word in 147,547 when every bit is right, and with one bit of
+pin 5 turned over, every word bad and pin 5 alone named. Built from the same `build.tcl` with
+`CHECK = 1` in `rtl/memory_top.v`, loaded like the sweep, and read with a longer capture:
+
+```
+LOGICA_WORDS=100000 cargo run --release -p logica-fnirsi-dla --example dla_capture -- 100000000 20000000 31
+```
+
+### On a DLA-32 Plus (2026-12-16, SSTL 1.5)
+
+Each about a billion words (15 GiB) through the memory, read with `LOGICA_WORDS`:
+
+| build | CK delay | DQS delay | latency | bad words, pins 0–7 / 8–15 | pins with a bad bit |
+|------:|---------:|----------:|--------:|---------------------------:|---------------------|
+| 102   | 25       | 25        | 6       | 261,146 (both)             | 1, 4, 6, 11 to 14   |
+| 105   | 0        | 25        | 6       | 255,439 (both)             | 1, 4, 6, 11 to 14   |
+| 106   | 25       | 0         | 6       | 15,750 (both)              | 11, 12, 14          |
+| 103   | 0        | 0         | 6       | 12,081 (both)              | 11, 12, 14          |
+| 109   | 0        | 2         | 6       | 0 / 24,311                 | 11 to 14            |
+| 110   | 0        | 4         | –       | no latency found           |                     |
+| 111   | 0        | 6         | 7       | 0 / 57,354                 | 11 to 14            |
+| 112   | 0        | 8         | 6       | 379 / 87,681               | 1, 6, 11 to 14      |
+| 107   | 0        | 12        | 7       | 4,877,602 (both)           | 1 to 14             |
+
+- **The memory works and the errors are few**, but not none: at best one word in 80,000.
+- The same build gives the same bad words on every run (the first at the same word), so
+  they come from the data or the place, not from chance.
+- CK's delay changes little; the strobes' decides, which points at the writes.
+- But not steadily: a strobe 4 steps late finds no latency at all where 2 and 6 work, and
+  the latency moves between 6 and 7 from build to build, as the slots did between the sweep
+  and the long test. What changes with every build is where the logic's clock, from the PLL
+  over the clock network, meets the memory clock in each I/O cell, where the serialisers and
+  deserialisers hand their words over. Where it meets close to an edge, a cell's words slip
+  by an I/O clock (which the calibration takes up) or sit on the edge (which it cannot).
+  So the logic's clock is now the memory clock divided by 4 in the I/O itself
+  (`GTP_IOCLKDIV`), which keeps the two together in every build.
+
+With the divided clock (builds 114 to 117, which meet timing by 513 ps):
+
+| build | DQS delay | latency | bad words, pins 0–7 / 8–15 | pins with a bad bit |
+|------:|----------:|--------:|---------------------------:|---------------------|
+| 114   | 0         | 6       | 0 / 16,139                 | 11 to 14            |
+| 115   | 2         | 6       | every word / 107,884       | 6, 9 to 14          |
+| 116   | 4         | 6       | 0 / 43,611                 | 11 to 14            |
+| 117   | 6         | 6       | 0 / 61,154                 | 11 to 14            |
+
+- **Steady now**: latency 6 and every pin at slot 6 in all four, where the same delays had
+  given 6, 7 or nothing.
+- **The upper byte wants its strobe earlier**, not later: its errors grow with the delay. The
+  strobe cannot leave before its own slot, but the bits can leave later: the next step moves
+  each DQ pin's delay, which does nothing on the reads, onto its output.
+- Build 115's pin 6 was wrong in every word after it passed the calibration: in 32 words in a
+  row, the bits the pattern gives the higher pins hardly change, so a wrong slot can look
+  right. The calibration needs a pattern in which every pin changes from word to word.
 
 ## What a first build showed (2026-12-16)
 

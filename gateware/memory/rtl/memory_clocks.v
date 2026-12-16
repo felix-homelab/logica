@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The clocks of the memory's interface (README.md, "The PHY"): from the 50 MHz oscillator the
-// PLL makes 800 MHz, and from that the memory clock (400 MHz) and the logic's clock (100 MHz),
-// with their edges together. Only CLKOUT0 reaches the I/O clock buffers, and a buffer drives
+// PLL makes 800 MHz, and from that the memory clock (400 MHz), and from that the logic's clock
+// (100 MHz), with their edges together. Only CLKOUT0 reaches the I/O clock buffers, and a buffer drives
 // the I/O of its own clock region only: the memory's pins are in two, (X0,Y0) and (X0,Y1), so
 // the memory clock goes through two buffers (PROVENANCE.md, builds 87 and 88).
+//
+// The logic's clock is the memory clock divided by 4 in the I/O of (X0,Y0), not the PLL's
+// CLKOUT2: the serialisers and deserialisers hand their words between the two clocks, and a
+// logic clock from the PLL came to the I/O cells with a delay that each build placed
+// differently, which slipped some cells' words by an I/O clock and left others on the edge
+// (README.md, "The long test"). The divider starts when the PLL has locked.
 
 `default_nettype none
 
@@ -16,7 +22,7 @@ module memory_clocks (
     output wire ready
 );
 
-    wire made_io, made_clk, locked;
+    wire made_io, locked;
 
     GTP_PLL_E1 #(
         .CLKIN_FREQ(50.0),
@@ -24,8 +30,6 @@ module memory_clocks (
         .STATIC_RATIOF(16),     // 50 MHz x 16 = 800 MHz
         .STATIC_RATIO0(2),      // 800 MHz / 2 = 400 MHz: the memory clock
         .STATIC_DUTY0(2),
-        .STATIC_RATIO2(8),      // 800 MHz / 8 = 100 MHz: the logic
-        .STATIC_DUTY2(8),
         .INTERNAL_FB("ENABLE"),
         .EXTERNAL_FB("DISABLE"),
         .BANDWIDTH("OPTIMIZED"),
@@ -34,7 +38,7 @@ module memory_clocks (
         .CLKOUT0(made_io),
         .CLKOUT0_EXT(),
         .CLKOUT1(),
-        .CLKOUT2(made_clk),
+        .CLKOUT2(),
         .CLKOUT3(),
         .CLKOUT4(),
         .CLKOUT5(),
@@ -83,8 +87,11 @@ module memory_clocks (
         .RSTODIV_PHASE(1'b0)
     );
 
-    GTP_CLKBUFG logic_buffer (.CLKIN(made_clk), .CLKOUT(clk));
     GTP_IOCLKBUF #(.GATE_EN("FALSE")) io_buffer (.CLKIN(made_io), .DI(1'b1), .CLKOUT(clk_io));
+    wire divided;
+    GTP_IOCLKDIV #(.DIV_FACTOR("4"), .GRS_EN("TRUE")) divider (
+        .CLKIN(clk_io), .RST_N(locked), .CLKDIVOUT(divided));
+    GTP_CLKBUFG logic_buffer (.CLKIN(divided), .CLKOUT(clk));
     GTP_IOCLKBUF #(.GATE_EN("FALSE")) io_a_buffer (.CLKIN(made_io), .DI(1'b1), .CLKOUT(clk_io_a));
 
     assign ready = locked;
