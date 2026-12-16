@@ -802,6 +802,16 @@ bytes and 3,000 of 1,024 bytes, none flagged. All of it **[M]**; the runs are in
 - **Polling works but can miss a flag**: firmware that reads the flag in a loop saw a frame
   11 µs after its credit and 42 µs for 4,096 bytes at 25 MHz, and with frames 11 µs apart it
   missed about one flag in 255; with frames of 1,024 bytes at 60 MHz, about three.
+- **Sending works as section 6.3 says** (2026-12-16, our firmware and our hear design, which
+  sends each frame back): 6,000 frames of 1 to 256 words went and came back with every word
+  right, the FPGA finding every CRC and number right. The send sequence register goes up by
+  one per frame. From the send bit to `RB_HSPI_IF_T_DONE` took 0.2 µs for one word, 0.3 µs
+  for 14 and 2.4 µs for 256 (1,024 bytes, about 430 MB/s), the clock being the MCU's
+  120 MHz.
+- **A frame the FPGA does not take is not given up by the block**: with a design that never
+  raises ready, no flag came within 10 ms and the send sequence register stayed. Switching
+  the block off and on again (section 6.1's steps) brings it back: it then received the
+  stream design's blocks as before.
 
 ## Provenance
 
