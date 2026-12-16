@@ -14,6 +14,7 @@ set here [file normalize [file dirname [info script]]]
 add_design "$here/rtl/memory_top.v"
 add_design "$here/rtl/memory_clocks.v"
 add_design "$here/rtl/memory_sweep.v"
+add_design "$here/rtl/memory_check.v"
 add_design "$here/rtl/ddr3_fifo.v"
 add_design "$here/rtl/ddr3_phy.v"
 add_design "$here/../stream/rtl/stream_core.v"

@@ -9,7 +9,9 @@
 `default_nettype none
 
 module memory_top #(
-    parameter WRITE_SHIFT = 0
+    parameter WRITE_SHIFT = 0,
+    parameter IN_DELAY = 0,             // the reads' delay the sweep starts from
+    parameter CHECK = 0                 // 0: sweep the read settings; 1: the long test
 ) (
     input  wire        clk_50m,
     input  wire [4:0]  from_mcu,
@@ -47,7 +49,8 @@ module memory_top #(
     wire         reset_n, cke, cs_n, ras_n, cas_n, we_n;
     wire [2:0]   ba;
     wire [14:0]  a;
-    wire [3:0]   read_shift, read_latency;
+    wire [3:0]   read_latency;
+    wire [63:0]  read_shift;
     wire [15:0]  delay_move;
     wire         delay_up, delay_load_n;
     wire [31:0]  report;
@@ -61,7 +64,7 @@ module memory_top #(
         .mem_rdvalid(rdvalid), .mem_rddata(rddata)
     );
 
-    ddr3_phy #(.WRITE_SHIFT(WRITE_SHIFT)) phy (
+    ddr3_phy #(.WRITE_SHIFT(WRITE_SHIFT), .IN_DELAY(IN_DELAY)) phy (
         .clk(clk), .clk_io(clk_io), .clk_io_a(clk_io_a), .rst(rst),
         .reset_n(reset_n), .cke(cke), .cs_n(cs_n), .ras_n(ras_n), .cas_n(cas_n), .we_n(we_n),
         .ba(ba), .a(a), .wrdata(wrdata), .rdvalid(rdvalid), .rddata(rddata),
@@ -73,13 +76,29 @@ module memory_top #(
         .ddr_dqs_p(ddr_dqs_p), .ddr_dqs_n(ddr_dqs_n), .ddr_dq(ddr_dq)
     );
 
-    memory_sweep sweep (
-        .clk(clk), .started(started),
-        .wr_valid(wr_valid), .wr_data(wr_data), .wr_ready(wr_ready),
-        .rd_data(rd_data), .rd_valid(rd_valid), .rd_ready(rd_ready), .used(used),
-        .read_shift(read_shift), .read_latency(read_latency), .delay_move(delay_move),
-        .delay_up(delay_up), .delay_load_n(delay_load_n), .report(report)
-    );
+    generate
+        if (CHECK == 0) begin : swept
+            wire [3:0] shift;
+            assign read_shift = {16{shift}};
+            memory_sweep sweep (
+                .clk(clk), .started(started),
+                .wr_valid(wr_valid), .wr_data(wr_data), .wr_ready(wr_ready),
+                .rd_data(rd_data), .rd_valid(rd_valid), .rd_ready(rd_ready), .used(used),
+                .read_shift(shift), .read_latency(read_latency), .delay_move(delay_move),
+                .delay_up(delay_up), .delay_load_n(delay_load_n), .report(report)
+            );
+        end else begin : checked
+            assign delay_move = 16'd0;
+            assign delay_up = 1'b1;
+            assign delay_load_n = 1'b1;
+            memory_check check (
+                .clk(clk), .started(started),
+                .wr_valid(wr_valid), .wr_data(wr_data), .wr_ready(wr_ready),
+                .rd_data(rd_data), .rd_valid(rd_valid), .rd_ready(rd_ready), .used(used),
+                .read_shift(read_shift), .read_latency(read_latency), .report(report)
+            );
+        end
+    endgenerate
 
     stream_core #(
         .DIVIDE(1),

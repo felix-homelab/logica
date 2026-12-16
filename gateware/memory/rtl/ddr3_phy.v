@@ -8,9 +8,12 @@
 // first (DI[0] of a serialiser, DO[0] of a deserialiser). Every pin runs on the one memory
 // clock, through the I/O clock buffer of its region (clk_io for (X0,Y0): CK, the commands,
 // the banks, DQ, DQS and DM; clk_io_a for (X0,Y1): the address, CKE and RESET#). CK and DQS
-// leave through an output delay of a quarter of the memory's clock (OUT_DELAY steps, 25 ps
-// each in the suite's model), so that DQS's edges fall in the middle of DQ's bits on a write
-// and CK's edges in the middle of the commands' slots; the two stay together at the memory.
+// leave through output delays (CK_DELAY, and DQS0_DELAY and DQS1_DELAY for the two bytes'
+// strobes; 25 ps a step in the suite's model, and the cell adds a delay of its own at 0).
+// CK's sets when the read data comes back to the deserialisers, which sample on clk_io; a
+// strobe's sets where in its byte's bits the memory takes a write. Both are found on the analyser (README.md,
+// "The long test"); a quarter of the memory's clock for both gave twenty times the errors of
+// none.
 //
 //   CK       0,1,0,1,0,1,0,1, delayed: rises a half slot into each odd slot
 //   command  slots 4, 5 and 6: CK's rise in slot 5 takes it; the other slots are a NOP
@@ -18,17 +21,20 @@
 //            CWL = 5 memory clocks after the command's, both delayed), low in 23, then let
 //            go; DQ's 8 bits in slots 15 + WRITE_SHIFT on, driven a slot either side
 //   read     the bits of all 16 pins in the last two clocks of the logic make a window of
-//            16 slots; a burst is taken from it at read_shift (0 to 8), read_latency clocks
+//            16 slots; a burst is taken from it at the pin's read_shift (0 to 8), read_latency clocks
 //            after the read's command
 //
-// The read side is found by a calibration (read_shift, read_latency and each pin's delay come
+// The read side is found by a calibration (each pin's read_shift and delay, and read_latency, come
 // in from outside). Data word bit 16 * beat + pin is pin `pin` in beat `beat`, both ways.
 
 `default_nettype none
 
 module ddr3_phy #(
     parameter WRITE_SHIFT = 0,          // slots, if the memory takes DQ elsewhere than planned
-    parameter [6:0] OUT_DELAY = 7'd25   // steps: a quarter of 2.5 ns
+    parameter [6:0] CK_DELAY = 7'd0,    // steps
+    parameter [6:0] DQS0_DELAY = 7'd0,  // steps, DQ 0 to 7
+    parameter [6:0] DQS1_DELAY = 7'd0,  // steps, DQ 8 to 15
+    parameter [6:0] IN_DELAY = 7'd0     // the reads' delay that delay_load_n loads
 ) (
     input  wire         clk,            // the logic, 100 MHz
     input  wire         clk_io,         // the memory clock, 400 MHz, region (X0,Y0)
@@ -49,11 +55,13 @@ module ddr3_phy #(
     output reg  [127:0] rddata = 128'd0,
 
     // the read side's settings, from a calibration
-    input  wire [3:0]   read_shift,     // slot of the window where a burst begins, 0 to 8
+    // each pin's slot of the window where a burst begins, 0 to 8: pins' deserialisers may
+    // begin their words an I/O clock apart (README.md, "On a DLA-32 Plus")
+    input  wire [63:0]  read_shift,
     input  wire [3:0]   read_latency,   // clocks of the logic from a RD to its data
     input  wire [15:0]  delay_move,     // a pulse moves the pin's delay a step
     input  wire         delay_up,
-    input  wire         delay_load_n,   // low: every delay back to 0
+    input  wire         delay_load_n,   // low: every delay back to IN_DELAY
 
     // the pins
     output wire         ddr_ck_p,
@@ -82,9 +90,9 @@ module ddr3_phy #(
     wire ck_p_raw, ck_n_raw;
     `OUT8(ck_p_out, clk_io, 8'b1010_1010, ck_p_raw)
     `OUT8(ck_n_out, clk_io, 8'b0101_0101, ck_n_raw)
-    GTP_IODELAY #(.DELAY_STEP(OUT_DELAY), .DELAY_DEPTH(7)) ck_p_delay (
+    GTP_IODELAY #(.DELAY_STEP(CK_DELAY), .DELAY_DEPTH(7)) ck_p_delay (
         .DO(ddr_ck_p), .DELAY_OB(), .DI(ck_p_raw), .LOAD_N(1'b1), .MOVE(1'b0), .DIRECTION(1'b0));
-    GTP_IODELAY #(.DELAY_STEP(OUT_DELAY), .DELAY_DEPTH(7)) ck_n_delay (
+    GTP_IODELAY #(.DELAY_STEP(CK_DELAY), .DELAY_DEPTH(7)) ck_n_delay (
         .DO(ddr_ck_n), .DELAY_OB(), .DI(ck_n_raw), .LOAD_N(1'b1), .MOVE(1'b0), .DIRECTION(1'b0));
 
     // ---- commands: slots 4 to 6, a NOP in the others; the rest held the whole clock ----
@@ -140,7 +148,7 @@ module ddr3_phy #(
             GTP_OSERDES #(.OSERDES_MODE("OSER8"), .WL_EXTEND("FALSE"), .GRS_EN("TRUE"), .LRS_EN("TRUE"), .TSDDR_INIT(1'b1)) ser (
                 .DO(out), .TQ(off), .DI(g < 2 ? dqs_now[7:0] : ~dqs_now[7:0]), .TI(off_of(dqs_on_now[7:0])),
                 .RCLK(clk), .SERCLK(clk_io), .OCLK(1'b0), .RST(rst));
-            GTP_IODELAY #(.DELAY_STEP(OUT_DELAY), .DELAY_DEPTH(7)) delay (
+            GTP_IODELAY #(.DELAY_STEP(g % 2 ? DQS1_DELAY : DQS0_DELAY), .DELAY_DEPTH(7)) delay (
                 .DO(delayed), .DELAY_OB(), .DI(out), .LOAD_N(1'b1), .MOVE(1'b0), .DIRECTION(1'b0));
             if (g < 2) begin : p
                 GTP_IOBUF #(.IOSTANDARD("DEFAULT"), .SLEW_RATE("FAST"), .DRIVE_STRENGTH("8"), .TERM_DDR("ON")) pin (
@@ -170,7 +178,7 @@ module ddr3_phy #(
                 .RCLK(clk), .SERCLK(clk_io), .OCLK(1'b0), .RST(rst));
             GTP_IOBUF #(.IOSTANDARD("DEFAULT"), .SLEW_RATE("FAST"), .DRIVE_STRENGTH("8"), .TERM_DDR("ON")) pin (
                 .O(in), .IO(ddr_dq[g]), .I(out), .T(off));
-            GTP_IODELAY #(.DELAY_STEP(7'd0), .DELAY_DEPTH(7)) delay (
+            GTP_IODELAY #(.DELAY_STEP(IN_DELAY), .DELAY_DEPTH(7)) delay (
                 .DO(delayed), .DELAY_OB(), .DI(in), .LOAD_N(delay_load_n), .MOVE(delay_move[g]),
                 .DIRECTION(!delay_up));
             GTP_ISERDES #(.ISERDES_MODE("IDES8"), .GRS_EN("TRUE"), .LRS_EN("TRUE")) des (
@@ -181,18 +189,18 @@ module ddr3_phy #(
 
     // ---- reads: when each burst is due, and where in the window it lies ----
     reg [15:0] reads = 16'd0;                   // bit k: a RD k + 1 clocks ago
-    reg [3:0]  shift = 4'd0;
+    reg [63:0] shift = 64'd0;
     integer pin, beat;
     reg [15:0] slots;
     always @(posedge clk) begin
         reads <= {reads[14:0], is_rd};
         window_prev <= window_now;
         rdvalid <= reads[read_latency];
-        shift <= read_shift > 4'd8 ? 4'd8 : read_shift;
         for (pin = 0; pin < 16; pin = pin + 1) begin
+            shift[pin*4 +: 4] <= read_shift[pin*4 +: 4] > 4'd8 ? 4'd8 : read_shift[pin*4 +: 4];
             slots = {window_now[pin*8 +: 8], window_prev[pin*8 +: 8]};
             for (beat = 0; beat < 8; beat = beat + 1)
-                rddata[16*beat + pin] <= (slots >> shift) >> beat;
+                rddata[16*beat + pin] <= (slots >> shift[pin*4 +: 4]) >> beat;
         end
     end
 

@@ -78,6 +78,13 @@ file of another project was opened.
 - **A lookup of the I/O delay** (build 99) printed its model's lines 40 to 90. Facts taken:
   `LOAD_N` low loads `DELAY_STEP`; a falling edge of `MOVE` moves the delay a step, down with
   `DIRECTION` 1 and up with 0, and not past its ends; `DELAY_DEPTH` is 7 or 4.
+- **A lookup of the PLL** (build 104) printed its model's parameter and port lines: each
+  output's phase can move while running (`DYNAMIC_PHASEn_EN`, `PHASEn[2:0]` in eighths of the
+  VCO's period, `CPHASEn[9:0]` in whole periods). Not used yet.
+- **A lookup of the I/O's clock primitives** (build 113) printed the parameter and port lines
+  of the suite's `GTP_IOCLK*`, `GTP_DLL*` and `GTP_DDC*` models. Fact taken and used:
+  `GTP_IOCLKDIV` divides an I/O clock by 2, 3.5, 4 or 5 (`DIV_FACTOR`), with `CLKIN`, `RST_N`
+  and `CLKDIVOUT`; builds 114 to 117 placed it (`IOCKDIV_6_65`) on the memory clock's buffer.
 - **The bench design on a DLA-32 Plus** (build 98, loaded from the bench as the other designs
   are): the sweep in README.md, read through the driver's `dla_capture`.
 
