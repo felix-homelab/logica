@@ -270,12 +270,26 @@ impl<L: Link> Firmware<L> {
     }
 
     /// `0xDC`: has the firmware send one frame to the FPGA with these free bits and 1 to
-    /// [`wire::HSPI_SEND_MOST`] payload words, and says what the block did. Refused while the
-    /// block is off, and refused here as malformed for another number of words.
+    /// [`wire::HSPI_SEND_BUFFER_WORDS`] payload words, and says what the block did: up to
+    /// [`wire::HSPI_SEND_MOST`] words in one command, more put into the firmware's send
+    /// buffer piece by piece first. Refused while the block is off, and refused here as
+    /// malformed for another number of words.
     pub fn hspi_send(&mut self, user: u32, words: &[u32]) -> Result<HspiSent, FirmwareError> {
-        let command = wire::hspi_send(user, words)
-            .ok_or(FirmwareError::Refused { command: wire::HSPI, refused: Refused::Malformed })?;
-        Self::ask(&mut self.link, &command, wire::parse_hspi_sent)
+        let malformed = || FirmwareError::Refused { command: wire::HSPI, refused: Refused::Malformed };
+        if words.len() <= wire::HSPI_SEND_MOST {
+            let command = wire::hspi_send(user, words).ok_or_else(malformed)?;
+            return Self::ask(&mut self.link, &command, wire::parse_hspi_sent);
+        }
+        if words.len() > wire::HSPI_SEND_BUFFER_WORDS {
+            return Err(malformed());
+        }
+        let count = u16::try_from(words.len()).map_err(|_| malformed())?;
+        for (piece, part) in words.chunks(wire::HSPI_SEND_MOST).enumerate() {
+            let at = u16::try_from(piece * wire::HSPI_SEND_MOST).map_err(|_| malformed())?;
+            let command = wire::hspi_put(at, part).ok_or_else(malformed)?;
+            Self::ask(&mut self.link, &command, wire::parse_hspi_put)?;
+        }
+        Self::ask(&mut self.link, &wire::hspi_send_put(user, count), wire::parse_hspi_sent)
     }
 
     /// `0xDC`: reads `bytes` bytes of receive buffer 0 or 1 from `offset`, in as many pieces
@@ -384,7 +398,8 @@ mod tests {
         silent_at: Option<u16>,
         buffer: Vec<u8>,
         written: Vec<(Register, u32)>,
-        /// The frames sent to the FPGA.
+        /// The send buffer and the frames sent to the FPGA.
+        put: Vec<u32>,
         sent: Vec<(u32, Vec<u32>)>,
     }
 
@@ -477,8 +492,13 @@ mod tests {
             }
             burst
         }
-        fn hspi_send(&mut self, user: u32, words: &[u32]) -> hspi::Sent {
-            self.sent.push((user, words.to_vec()));
+        fn hspi_put(&mut self, at: u16, words: &[u32]) {
+            self.put.resize(256, 0);
+            self.put[usize::from(at)..usize::from(at) + words.len()].copy_from_slice(words);
+        }
+        fn hspi_send(&mut self, user: u32, words: u16) -> hspi::Sent {
+            self.put.resize(256, 0);
+            self.sent.push((user, self.put[..usize::from(words)].to_vec()));
             hspi::Sent { done: true, flags: hspi::FLAG_SENT, sc_after: 1, ticks: 60, ..hspi::Sent::default() }
         }
         fn hspi_buffer(&mut self, _buffer: u8, offset: u16, into: &mut [u8]) {
@@ -711,8 +731,11 @@ mod tests {
         assert_eq!((sent.flags, sent.sc_before, sent.sc_after, sent.ticks), (1, 0, 1, 60));
         let malformed = Err(FirmwareError::Refused { command: wire::HSPI, refused: Refused::Malformed });
         assert_eq!(firmware.hspi_send(0, &[]), malformed);
-        assert_eq!(firmware.hspi_send(0, &[0; 15]), malformed);
-        assert_eq!(fake.chip.sent, [(0x0300_0007, vec![0xAABB_CCDD, 5])], "26 free bits, every word");
+        assert_eq!(firmware.hspi_send(0, &[0; 257]), malformed);
+        let long: Vec<u32> = (0..200).collect();
+        assert!(firmware.hspi_send(4, &long).unwrap().done);
+        assert_eq!(fake.chip.sent[0], (0x0300_0007, vec![0xAABB_CCDD, 5]), "26 free bits, every word");
+        assert_eq!(fake.chip.sent[1], (4, long), "a long frame put in pieces");
     }
 
     #[test]

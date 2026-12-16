@@ -377,8 +377,10 @@ pub struct Description {
     pub model: u8,
     /// The USB link the firmware runs: 2 or 3.
     pub link: u8,
-    /// What it can do: [`CAN_SWITCH_FPGA_SUPPLY`], [`CAN_SET_LINES`].
+    /// What it can do: [`CAN_SWITCH_FPGA_SUPPLY`], [`CAN_SET_LINES`] and the others of that
+    /// byte; and more, in a second byte: [`CAN_SEND_TO_FPGA`]. Older firmware has 0 there.
     pub capabilities: u8,
+    pub more_capabilities: u8,
     pub fpga_supply_on: bool,
 }
 
@@ -405,6 +407,7 @@ pub fn parse_describe(raw: &[u8]) -> Result<Description, Error> {
         model: reply[8],
         link: reply[9],
         capabilities: reply[10],
+        more_capabilities: reply[12],
         fpga_supply_on: reply[11] != 0,
     })
 }
@@ -668,6 +671,9 @@ pub const CAN_HSPI: u8 = 0x40;
 /// Describe, byte 10: the firmware can pass the FPGA's frames on to its stream endpoint
 /// ([`stream_relay`]).
 pub const CAN_RELAY: u8 = 0x80;
+/// In [`Description::more_capabilities`]: frames go to the FPGA ([`hspi_send`],
+/// [`hspi_put`], [`hspi_send_put`]).
+pub const CAN_SEND_TO_FPGA: u8 = 0x01;
 /// `R8_HSPI_CFG` for receiving without an acknowledge: 32 bits wide, dual DMA, the upper
 /// end, always into the first buffer. Bit 6 (`0x40`) fills the two buffers in turn and
 /// bit 7 (`0x80`) switches the acknowledge on.
@@ -728,8 +734,11 @@ pub fn hspi_burst(credits: u8, within_ms: u8) -> [u8; 5] {
     [MARK, HSPI, 6, credits, within_ms]
 }
 
-/// The most payload words of a frame [`hspi_send`] carries.
+/// The most payload words of a frame [`hspi_send`] carries, and the most words one
+/// [`hspi_put`] puts.
 pub const HSPI_SEND_MOST: usize = 14;
+/// The firmware's send buffer in words, and so the longest frame [`hspi_send_put`] sends.
+pub const HSPI_SEND_BUFFER_WORDS: usize = 256;
 
 /// `0xDC` with 7: has the firmware send one frame to the FPGA, with these free bits (the low
 /// 26) and 1 to [`HSPI_SEND_MOST`] payload words. `None` for another number of words.
@@ -745,7 +754,40 @@ pub fn hspi_send(user: u32, words: &[u32]) -> Option<Vec<u8>> {
     Some(command)
 }
 
-/// What the block did with a frame of [`hspi_send`].
+/// `0xDC` with 8: puts 1 to [`HSPI_SEND_MOST`] words into the firmware's send buffer from
+/// word `at`. `None` for another number of words or past the buffer's end.
+pub fn hspi_put(at: u16, words: &[u32]) -> Option<Vec<u8>> {
+    if !(1..=HSPI_SEND_MOST).contains(&words.len()) || usize::from(at) + words.len() > HSPI_SEND_BUFFER_WORDS
+    {
+        return None;
+    }
+    let mut command = vec![MARK, HSPI, 8, u8::try_from(words.len()).ok()?];
+    command.extend_from_slice(&at.to_le_bytes());
+    command.extend_from_slice(&[0, 0]);
+    for word in words {
+        command.extend_from_slice(&word.to_le_bytes());
+    }
+    Some(command)
+}
+
+/// Reads the reply to `0xDC` with 8.
+pub fn parse_hspi_put(raw: &[u8]) -> Result<(), Error> {
+    let reply = body(HSPI, raw)?;
+    if reply[2] != 1 {
+        return Err(hspi_refused(reply[3]));
+    }
+    Ok(())
+}
+
+/// `0xDC` with 9: sends the first `words` words of the send buffer (1 to
+/// [`HSPI_SEND_BUFFER_WORDS`]) as one frame with these free bits.
+pub fn hspi_send_put(user: u32, words: u16) -> [u8; 10] {
+    let [a, b, c, d] = user.to_le_bytes();
+    let [low, high] = words.to_le_bytes();
+    [MARK, HSPI, 9, 0, a, b, c, d, low, high]
+}
+
+/// What the block did with a frame of [`hspi_send`] or [`hspi_send_put`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HspiSent {
     /// The block said it was sent within 10 ms.
@@ -757,6 +799,9 @@ pub struct HspiSent {
     pub sc_after: u8,
     /// In ticks of [`TICKS_PER_MS`].
     pub ticks: u32,
+    /// The frame did not go, and the firmware switched the block off and on again (its
+    /// receive side is back at number 0 and buffer 0).
+    pub reset: bool,
 }
 
 /// Reads the reply to `0xDC` with 7.
@@ -772,6 +817,7 @@ pub fn parse_hspi_sent(raw: &[u8]) -> Result<HspiSent, Error> {
         sc_before: reply[7],
         sc_after: reply[8],
         ticks: u32::from_le_bytes([reply[12], reply[13], reply[14], reply[15]]),
+        reset: reply[9] != 0,
     })
 }
 
@@ -1129,7 +1175,23 @@ mod tests {
         rest[..6].copy_from_slice(&[0, 1, 1, 0, 3, 4]);
         rest[9..13].copy_from_slice(&900u32.to_le_bytes());
         let sent = parse_hspi_sent(&reply(HSPI, 1, &rest)).unwrap();
-        assert_eq!(sent, HspiSent { done: true, flags: 1, status: 0, sc_before: 3, sc_after: 4, ticks: 900 });
+        assert_eq!(
+            sent,
+            HspiSent { done: true, flags: 1, status: 0, sc_before: 3, sc_after: 4, ticks: 900, reset: false }
+        );
+        rest[..7].copy_from_slice(&[0, 0, 0, 0, 3, 3, 1]);
+        let sent = parse_hspi_sent(&reply(HSPI, 1, &rest)).unwrap();
+        assert!(!sent.done && sent.reset);
+        assert_eq!(
+            hspi_put(242, &[1, 2]),
+            Some(vec![0x0A, 0xDC, 8, 2, 242, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0])
+        );
+        assert_eq!(hspi_put(242, &[0; 14]).map(|command| command.len()), Some(64));
+        assert_eq!(hspi_put(243, &[0; 14]), None);
+        assert_eq!(hspi_put(0, &[]), None);
+        assert_eq!(hspi_send_put(0x0403_0201, 0x0100), [0x0A, 0xDC, 9, 0, 1, 2, 3, 4, 0, 1]);
+        assert_eq!(parse_hspi_put(&reply(HSPI, 1, &[0])), Ok(()));
+        assert_eq!(parse_hspi_put(&reply(HSPI, 0, &[1])), Err(Error::Refused(Refused::Malformed)));
         assert_eq!(parse_hspi_sent(&reply(HSPI, 0, &[7])), Err(Error::Refused(Refused::HspiOff)));
     }
 
@@ -1160,7 +1222,7 @@ mod tests {
 
     #[test]
     fn a_description_is_read() {
-        let raw = reply(DESCRIBE, 1, &[0, 1, 0, 2, 0, 0xFA, 2, 3, 1]);
+        let raw = reply(DESCRIBE, 1, &[0, 1, 0, 2, 0, 0xFA, 2, 3, 1, 1]);
         let description = parse_describe(&raw).unwrap();
         assert_eq!(
             description,
@@ -1170,6 +1232,7 @@ mod tests {
                 model: 0xFA,
                 link: 2,
                 capabilities: CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES,
+                more_capabilities: CAN_SEND_TO_FPGA,
                 fpga_supply_on: true
             }
         );

@@ -75,7 +75,7 @@ module hear_tb;
     endtask
 
     // ---- what went, for the check of what comes back ----
-    reg [31:0] sent_words [0:15];
+    reg [31:0] sent_words [0:299];
     integer    sent_count;
     reg [25:0] sent_user;
     reg        sent_good;
@@ -132,7 +132,7 @@ module hear_tb;
     integer    since_request = 0;
     integer    count = 0;
     reg        in_frame = 1'b0;
-    reg [31:0] words [0:20];
+    reg [31:0] words [0:301];
     integer    word;
 
     always @(posedge link_clock) begin
@@ -146,7 +146,7 @@ module hear_tb;
         if (valid) begin
             if (mcu_drive) fail("both ends drive the data lines");
             if (^mcu_data === 1'bx) fail("a word with a line not driven");
-            if (count > 20) fail("the frame is too long");
+            if (count > 300) fail("the frame is too long");
             words[count] = mcu_data;
             count = count + 1;
             in_frame = 1'b1;
@@ -156,8 +156,8 @@ module hear_tb;
             if (words[0][29:26] !== back[3:0]) fail("the number of the frame back is not its count");
             if (words[0][25] !== sent_good) fail("the frame back does not say rightly whether the CRC was right");
             if (words[0][24:21] !== frames[3:0] - 4'd1) fail("the frame back does not have the number that went");
-            if (words[0][20:16] !== sent_count[4:0]) fail("the frame back does not have the length that went");
-            if (words[0][15:0] !== sent_user[15:0]) fail("the frame back does not have the free bits that went");
+            if (words[0][20:12] !== sent_count[8:0]) fail("the frame back does not have the length that went");
+            if (words[0][11:0] !== sent_user[11:0]) fail("the frame back does not have the free bits that went");
             for (word = 1; word <= sent_count; word = word + 1)
                 if (words[word] !== sent_words[word - 1]) fail("a payload word came back different");
             crc = 32'hFFFF_FFFF;
@@ -175,7 +175,7 @@ module hear_tb;
         integer clocks;
         begin
             clocks = 0;
-            while (back < target && clocks < 20000) begin
+            while (back < target && clocks < 40000) begin
                 @(negedge mclk);
                 clocks = clocks + 1;
             end
@@ -218,8 +218,14 @@ module hear_tb;
         if (back != 24) fail("a frame came back that had not come, or came back twice");
         send(2, 26'h00222, 1'b0, 1'b0, 1'b0);
         wait_back(25);
+        // The longest frames the MCU sends, and one just short of them.
+        for (round = 0; round < 3; round = round + 1) begin
+            send(round == 1 ? 255 : 256, {14'd0, round[11:0] ^ 12'hC3C}, 1'b0, round == 2, 1'b0);
+            credit = ~credit;
+            wait_back(26 + round);
+        end
         repeat (2000) @(negedge mclk);
-        if (back != 25) fail("more frames came back than went");
+        if (back != 28) fail("more frames came back than went");
         $display("PASS: %0d frames went and came back", back);
         $finish;
     end

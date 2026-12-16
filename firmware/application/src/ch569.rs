@@ -778,8 +778,16 @@ fn hspi_burst(credits: u8, within_ms: u32) -> Burst {
     burst
 }
 
-/// Where a frame to the FPGA is put for the block to send: RAMX behind the relay's ring.
+/// Where a frame to the FPGA is put for the block to send: RAMX behind the relay's ring, 1 KiB.
 const HSPI_SEND_BUFFER: u32 = 0x2002_D100;
+
+fn hspi_put(at: u16, words: &[u32]) {
+    for (offset, &word) in words.iter().enumerate() {
+        // SAFETY: within the send buffer (the caller keeps within its 256 words), in RAMX
+        // that nothing else uses.
+        unsafe { write_volatile((HSPI_SEND_BUFFER as *mut u32).add(usize::from(at) + offset), word) };
+    }
+}
 const HSPI_TX_ADDR: [Reg<u32>; 2] = [Reg::at(HSPI + 0x04), Reg::at(HSPI + 0x08)];
 const HSPI_DMA_LEN: [Reg<u16>; 2] = [Reg::at(HSPI + 0x14), Reg::at(HSPI + 0x18)];
 /// `R8_HSPI_CTRL`: send one frame; the block clears it.
@@ -788,13 +796,8 @@ const HSPI_SEND_NOW: u8 = 0x04;
 /// One frame to the FPGA, as the datasheet's procedure has it (`hspi-research.md`, "Sending"):
 /// the payload in RAMX, both address and length registers, both user fields, the flag
 /// cleared, then the block told to send; then its flag, or the time running out.
-fn hspi_send(user: u32, words: &[u32]) -> Sent {
-    for (at, &word) in words.iter().enumerate() {
-        // SAFETY: 56 bytes at most, in RAMX that nothing else uses while a frame is sent.
-        unsafe { write_volatile((HSPI_SEND_BUFFER as *mut u32).add(at), word) };
-    }
-    #[allow(clippy::cast_possible_truncation)]
-    let length = (words.len() * 4 - 1) as u16;
+fn hspi_send(user: u32, words: u16) -> Sent {
+    let length = words * 4 - 1;
     for (address, size) in HSPI_TX_ADDR.iter().zip(HSPI_DMA_LEN.iter()) {
         address.write(HSPI_SEND_BUFFER);
         size.write(length);
@@ -822,6 +825,7 @@ fn hspi_send(user: u32, words: &[u32]) -> Sent {
         sc_before,
         sc_after: HSPI_TX_SC.read(),
         ticks,
+        reset: false,
     };
     HSPI_INT_FLAG.write(FLAG_SENT);
     sent
@@ -956,7 +960,11 @@ impl Hardware for Chip {
         hspi_burst(credits, within_ms)
     }
 
-    fn hspi_send(&mut self, user: u32, words: &[u32]) -> Sent {
+    fn hspi_put(&mut self, at: u16, words: &[u32]) {
+        hspi_put(at, words);
+    }
+
+    fn hspi_send(&mut self, user: u32, words: u16) -> Sent {
         hspi_send(user, words)
     }
 
