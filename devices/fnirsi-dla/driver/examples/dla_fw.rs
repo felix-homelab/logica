@@ -85,6 +85,7 @@ usage: dla_fw <subcommand>
   usb3 stream [megabytes] [packets]     on USB 3: have a test pattern sent on the stream endpoint (256 MB in bursts of 4 packets), check it and say how fast it came
   usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
                                         on USB 3, with the inputs design loaded (gateware/inputs): start it at rate samples per second (5,000,000) with the threshold's duty (384, of 2,048) and sign (0) and the test signals on the PWM outputs 0 to 3 on, relay that many blocks (65,536) and say how each input behaved; sweep: for each threshold setting the design steps through, plain: for the whole run. Then stop it
+  ... channels <8|16|32>                 after usb3 relay or usb3 inputs: only the first 8 or 16 inputs go in a sample, so a block holds 2 or 4 times as many (all 32)
   ... trigger <mask> <value> <edge> <before>
                                         after usb3 relay or usb3 inputs: wait for the first sample that has value on the lines of mask and, if edge has a line, changes on one of those; keep about before samples from before it (at most 4,088). Numbers may be 0x hexadecimal
   usb3 relay [blocks] [packets] [rate]  on USB 3, with the stream design loaded (gateware/stream): switch the HSPI block on, start the design (at rate samples per second if given), have the firmware pass that many of the FPGA's blocks (16,384) on to the stream endpoint in bursts of 4 packets, check every block and sample, and say how fast they came. A design without settings has to be freshly loaded instead
@@ -778,6 +779,7 @@ fn relay<L: Link>(
     blocks: u32,
     packets: u8,
     rate: Option<u32>,
+    width: Width,
     trigger: Option<fpga_wire::Trigger>,
 ) -> Result<(), String> {
     if firmware.description().link != 3 {
@@ -787,9 +789,10 @@ fn relay<L: Link>(
         return Err("This firmware cannot pass the FPGA's frames on to its stream endpoint.".into());
     }
     // The block's frame number starts at 0, as does the design's after a start.
-    start_design(firmware, rate.and_then(fpga_wire::divide).unwrap_or(0), 0, trigger)?;
+    let divide = rate.and_then(fpga_wire::divide).unwrap_or(0);
+    start_design(firmware, fpga_wire::rate_word(divide, width), 0, trigger)?;
     let bursts = blocks.div_ceil(u32::from(packets));
-    let mut check = StreamCheck::new();
+    let mut check = StreamCheck::with_width(width);
     let mut wrong: Option<String> = None;
     let mut bytes = 0usize;
     let started = std::time::Instant::now();
@@ -883,14 +886,22 @@ fn inputs<L: Link>(
     setting: fpga_wire::InputsSetting,
     blocks: u32,
     rate: u32,
+    width: Width,
     trigger: Option<fpga_wire::Trigger>,
 ) -> Result<(), String> {
     if firmware.description().link != 3 || firmware.description().capabilities & CAN_RELAY == 0 {
         return Err("This runs on USB 3 with firmware that relays: load the design, then usb3 stay.".into());
     }
     let sweep = setting.sweep;
-    start_design(firmware, fpga_wire::divide(rate).unwrap_or(0), setting.word(), trigger)?;
-    let mut decoder = Decoder::new(Width::W32);
+    if sweep && width != Width::W32 {
+        return Err(
+            "sweep carries its setting in bits 16 to 27 of each sample: it needs all 32 channels.".into()
+        );
+    }
+    let divide = fpga_wire::divide(rate).unwrap_or(0);
+    start_design(firmware, fpga_wire::rate_word(divide, width), setting.word(), trigger)?;
+    let mut decoder = Decoder::new(width);
+    let lines = width.bits() as usize;
     let settle = u64::from(rate) / 50;
     let mut counts: std::collections::BTreeMap<u32, BitCount> = std::collections::BTreeMap::new();
     // the setting being counted, where it began, and the value before
@@ -918,7 +929,7 @@ fn inputs<L: Link>(
         }
         let entry = counts.entry(key).or_default();
         entry.samples += end - from;
-        for bit in 0..32 {
+        for bit in 0..lines {
             if run.value >> bit & 1 != 0 {
                 entry.high[bit] += end - from;
             }
@@ -1011,7 +1022,7 @@ fn inputs<L: Link>(
             );
         }
     } else if let Some(entry) = counts.get(&0) {
-        for row in 0..4 {
+        for row in 0..lines / 8 {
             let line: Vec<String> = (0..8)
                 .map(|column| format!("IN{:<2} {:<10}", row * 8 + column, entry.say(row * 8 + column, rate)))
                 .collect();
@@ -1246,6 +1257,24 @@ fn map_lines<L: Link>(
 fn run() -> Result<(), String> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+    // `... channels <8|16|32>` at the end of usb3 relay or usb3 inputs (before a trigger)
+    let width = match words.iter().position(|word| *word == "channels") {
+        Some(at) => {
+            let width = match words.get(at + 1) {
+                Some(&"8") => Width::W8,
+                Some(&"16") => Width::W16,
+                Some(&"32") => Width::W32,
+                _ => {
+                    return Err(
+                        "channels takes 8, 16 or 32: the first that many inputs go in a sample.".into()
+                    );
+                }
+            };
+            words.drain(at..at + 2);
+            width
+        }
+        None => Width::W32,
+    };
     // `... trigger <mask> <value> <edge> <before>` at the end of usb3 relay or usb3 inputs
     let trigger = match words.iter().position(|word| *word == "trigger") {
         Some(at) => {
@@ -1592,10 +1621,10 @@ fn run() -> Result<(), String> {
             }
             result.map_err(failed)?;
         }
-        Plan::Relay(blocks, packets, rate) => relay(&mut firmware, blocks, packets, rate, trigger)?,
+        Plan::Relay(blocks, packets, rate) => relay(&mut firmware, blocks, packets, rate, width, trigger)?,
         Plan::Inputs(sweep, blocks, rate, duty, sign) => {
             let setting = fpga_wire::InputsSetting { duty, sign, test_outputs: true, sweep };
-            inputs(&mut firmware, setting, blocks, rate, trigger)?;
+            inputs(&mut firmware, setting, blocks, rate, width, trigger)?;
         }
         Plan::Usb3Try(tenths, mode, survey) => {
             let away_only = mode != 0 && mode != 4;

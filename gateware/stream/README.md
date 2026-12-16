@@ -14,8 +14,12 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
 ## What it does
 
 - **Samples.** A sample every `DIVIDE` clocks of the sampling clock (100 by default: 1 MS/s;
-  1 gives 100 MS/s, a sample in every clock; a start from the MCU sets it, below), 32
-  channels wide, from the first credit on.
+  1 gives 100 MS/s, a sample in every clock; a start from the MCU sets it, below), from the
+  first credit on.
+- **32, 16 or 8 channels**, as the start says: one packer for each width, the others held
+  in reset. With 16 or 8 only the first lines go in a sample, and a block holds 500 or 1,000
+  samples that all differ instead of 250, so the link carries 2 or 4 times the rate of
+  signals that do not pack into runs.
 - **The sampling clock** is 100 MHz from the FPGA's PLL (`rtl/sample_clock.v`, Pango's
   `GTP_PLL_E1`: the 50 MHz oscillator times 12 is the PLL's 600 MHz, divided by 6). Until
   the PLL says it has locked, the sampling side is held in reset. Before it the designs
@@ -54,7 +58,9 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   sends frames the other way, which the receiver of the hear design takes
   ([gateware/hear](../hear/README.md)); their 26 free bits say what they are
   (`devices/fnirsi-dla/protocol`, `fpga` module, has the same):
-  - **start** (1): word 0 the clocks per sample (0 keeps `DIVIDE`), word 1 a word for the top
+  - **start** (1): word 0 the clocks per sample in bits 23:0 (0 keeps `DIVIDE`) and the
+    channels in bits 25:24 (0 all 32, 1 the first 16, 2 the first 8; `fpga::rate_word`),
+    word 1 a word for the top
     (the inputs design's threshold, sign, test outputs and sweep), and for a trigger words 2
     to 5: the lines that must match, their values, the lines of which one must change, and
     the samples to keep from before (`fpga::Trigger`). Everything starts again:
@@ -96,7 +102,7 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
 | [`rtl/stream_core.v`](rtl/stream_core.v) | what every capture design shares: the sampling clock, the drops, the packer, the two buffers, the link, the light ([gateware/inputs](../inputs/README.md) uses it too) |
 | [`../send/rtl/hspi_sender.v`](../send/rtl/hspi_sender.v) | the sender, taken from the send design |
 | [`../hear/rtl/hspi_receiver.v`](../hear/rtl/hspi_receiver.v) | the receiver for the MCU's settings, taken from the hear design |
-| [`../packer/rtl/packed_encoder.v`](../packer/rtl/packed_encoder.v) | the packer, 32 channels wide |
+| [`../packer/rtl/packed_encoder.v`](../packer/rtl/packed_encoder.v) | the packer, once for each of 8, 16 and 32 channels |
 | [`constraints/stream.fdc`](constraints/stream.fdc) | the pins as the send design's, and both clocks |
 | [`sim/stream_tb.v`](sim/stream_tb.v) | the simulation, with a model of the MCU's block |
 | [`sim/check.sh`](sim/check.sh) | runs it and hands the blocks to the reference decoder |
@@ -113,8 +119,10 @@ It needs cargo and Icarus Verilog. The testbench asks for frames faster than blo
 one at a time with long pauses, so that samples are dropped, then fast again. With the link on
 the MCU's clock its model of the MCU then sends settings as the MCU's block does, and gives
 our requests no ready while it wants to send, as the upper end: a start with a wrong CRC,
-which must change nothing; a start with both buffers full and a credit right behind it; a
-start while frames are owed, after which exactly the frames asked for come; twelve frames of
+which must change nothing; a start with both buffers full and a credit right behind it, for
+8 channels; a start for 16 channels while frames are owed, after which exactly the frames
+asked for come (the decoder takes the width from the blocks and checks the pattern's low
+bits); twelve frames of
 ours asked for in the very period the MCU asks; and a stop, after which the last block comes
 and nothing more. The blocks after each start go to their own file, and the decoder checks
 each. It checks each
@@ -343,6 +351,26 @@ With it, they lost 0.19 %, in 260 drops of about 2,050 samples spread evenly ove
 with a ring twice as deep the same total in 126 drops of 4,100, so the packer was slower
 than the samples on average, not held up now and then. The packer then waited 8 cycles in
 every block (its README), and with that gone nothing is dropped.
+
+## On a device with 16 and 8 channels (2026-12-16)
+
+Three packers: stream 2,956 registers, 4,194 LUTs (24 %), 23.5 block RAMs, 0.50 ns to spare,
+`stream_top.bin` SHA-256 `b7f55e47…`; inputs 3,124 registers, 4,307 LUTs, 0.33 ns to spare,
+`inputs_top.bin` SHA-256 `e9dfb1b5…`. Loaded once each, with `channels <n>` on the bench
+command:
+
+| Design | Channels | Rate | Samples, each right | Arrived | Dropped, and said so |
+|---|---|---|---|---|---|
+| stream | 32 | 100 MS/s | 104,151,466 in 262,144 blocks | 70.9 MS/s | 42,558,662 |
+| stream | 16 | 100 MS/s | 178,945,241 in 262,144 blocks | 99.3 MS/s | 1,083,924 |
+| stream | 8 | 100 MS/s | 268,435,682 in 262,144 blocks | 99.9 MS/s | 0 |
+| stream | 16 | 50 MS/s | 44,739,833 | 49.9 MS/s | 0 |
+| stream | 8, low 8 bits `0x80`, 2,000 before | 100 MS/s | 4,194,530, trigger at 1,152 | | 0 |
+| inputs | 32 | 100 MS/s | 284,939,114 | 2.85 s of signal | 0 |
+| inputs | 16 and 8 | 100 MS/s | 569,878,283 and 569,878,209 | 5.70 s each | 0 |
+
+The pattern's stretches that change at every sample are what fill the link: at 16 channels
+they are half the bytes, at 8 a quarter, and at 8 channels 100 MS/s of them arrive whole.
 
 ## Not done
 

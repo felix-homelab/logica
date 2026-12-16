@@ -405,4 +405,27 @@ fn the_stream_check_takes_the_pattern_with_drops_and_lost_blocks() {
     wrong.finish(&mut |block| bad.push(*block));
     let found = bad.iter().map(|block| StreamCheck::new().take(block)).find_map(Result::err);
     assert_eq!(found, Some(StreamWrong::Sample { index: 100, found: 7, expected: 0 }));
+
+    // 16 channels: the pattern's low 16 bits, and a wrong bit among them is found
+    let mut narrow = Encoder::new(Width::W16);
+    let mut blocks = Vec::new();
+    for index in 0..5_000u64 {
+        let mut sample = stream_pattern(index) & 0xFFFF;
+        if index == 4_321 {
+            sample ^= 0x8000;
+        }
+        narrow.push(sample, &mut |block| blocks.push(*block));
+    }
+    narrow.finish(&mut |block| blocks.push(*block));
+    let mut check = StreamCheck::with_width(Width::W16);
+    let found = blocks.iter().map(|block| check.take(block)).find_map(Result::err);
+    assert_eq!(
+        found,
+        Some(StreamWrong::Sample {
+            index: 4_321,
+            found: (stream_pattern(4_321) & 0xFFFF) ^ 0x8000,
+            expected: stream_pattern(4_321) & 0xFFFF
+        })
+    );
+    assert!(StreamCheck::new().take(&blocks[0]).is_err(), "a check of 32 channels refuses blocks of 16");
 }
