@@ -171,7 +171,9 @@ Logica
     │   │   │       with the trigger's sample says so, and it fires only once those
     │   │   │       samples are there. On a device: the window and the trigger's place
     │   │   │       right at 1, 25, 50 and 100 MS/s
-    │   │   └── [ ] The DDR3 memory as the sample buffer (512 MB; last)
+    │   │   └── [ ] The DDR3 memory as the sample buffer (512 MB): planned in
+    │   │           gateware/memory, at 333 to 400 MHz; a FIFO for the link's stalls that
+    │   │           blocks pass by while it is empty, then Buffer mode
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
