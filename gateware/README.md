@@ -50,6 +50,9 @@ the host software and are released with it (ADR 0012).
   credit, so that the host can check the direction that settings will take. On a DLA-32 Plus
   6,000 frames of 1 to 256 words went from the MCU to the FPGA and back, every word right
   (2026-12-16).
+- [`memory/`](memory/README.md) is the plan for the DDR3 as the sample buffer: a spill buffer
+  behind the window for the link's stalls, then Buffer mode, on a controller of our own that
+  reads by oversampling (2026-12-16). Nothing of it is built yet.
 - Verilog and Pango Design Suite are what that first design uses, not a decision: no hardware
   description language or toolchain is chosen for the real design, and no layout is decided.
 - The part is a **Pango PGL22G in the MBG324 package** (the open firmware project names it; the
