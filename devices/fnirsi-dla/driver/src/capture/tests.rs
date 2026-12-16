@@ -181,6 +181,26 @@ fn the_feeder_hands_on_each_channels_edges_from_the_window_on() {
     }
 }
 
+#[test]
+fn inputs_not_enabled_give_no_edges_however_busy_they_are() {
+    // inputs 0, 2 and 31 enabled; every other input toggles at every sample
+    let mut runs = Vec::new();
+    for index in 0..100u64 {
+        let busy = if index % 2 == 1 { !0b1000_0000_0000_0000_0000_0000_0000_0101u32 } else { 0 };
+        let slow = u32::from(index >= 50) << 31 | u32::from(index >= 10) << 2;
+        runs.push(Run { index, value: busy | slow, count: 1 });
+    }
+    let mut feeder = Feeder::new(vec![0, 2, 31], [0, 2, 31].map(info).to_vec(), 1e6, 100);
+    let mut sink = Recorder::default();
+    for run in runs {
+        feeder.run(run, &mut sink).unwrap();
+    }
+    feeder.send(&mut sink).unwrap();
+    assert_eq!(sink.initial, [Level::Low; 3]);
+    assert_eq!(sink.edges, [vec![], vec![10], vec![50]], "each edge in its slot, none of the others");
+    assert_eq!(sink.end, 100);
+}
+
 /// The firmware's command code on USB 3 (`ours.rs`'s fake), with the blocks a design would
 /// send played on the stream endpoint, a packet at a time, then silence.
 struct Bench {
@@ -348,4 +368,57 @@ fn what_the_design_cannot_do_is_refused_when_configured() {
     two_edges.trigger = Some(level(&[(0, TriggerKind::Rising), (1, TriggerKind::Rising)]));
     assert!(device.configure(&two_edges).is_err());
     assert!(device.run(&mut Recorder::default(), &StopSignal::new()).is_err(), "nothing configured");
+}
+
+/// How fast blocks become edges for the engine, decoder and feeder together and the decoder
+/// alone: `cargo test --release -p logica-fnirsi-dla measure_the_feeder -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand in release"]
+fn measure_the_feeder() {
+    struct Null;
+    impl BlockSink for Null {
+        fn begin(&mut self, _: &[ChannelInfo], _: &[Level], _: f64) -> Result<(), DeviceError> {
+            Ok(())
+        }
+        fn block(&mut self, _: Block<'_>) -> Result<(), DeviceError> {
+            Ok(())
+        }
+        fn note(&mut self, _: Note) {}
+        fn trigger(&mut self, _: Sample) {}
+    }
+    for (name, value) in [
+        (
+            "every line every sample",
+            Box::new(|i: u32| if i.is_multiple_of(2) { 0 } else { u32::MAX }) as Box<dyn Fn(u32) -> u32>,
+        ),
+        ("a counter", Box::new(|i: u32| i)),
+        ("one line every sample", Box::new(|i: u32| i % 2)),
+    ] {
+        let mut blocks = Vec::new();
+        let mut encoder = Encoder::new(Width::W32);
+        for index in 0..4_000_000u32 {
+            encoder.push(value(index), &mut |block| blocks.push(*block));
+        }
+        encoder.finish(&mut |block| blocks.push(*block));
+        let started = std::time::Instant::now();
+        let mut feeder = Feeder::new((0..32).collect(), (0..32).map(info).collect(), 1e8, 4_000_000);
+        let mut decoder = Decoder::new(Width::W32);
+        for block in &blocks {
+            decoder.take(block, &mut |run| feeder.run(run, &mut Null).unwrap()).unwrap();
+            feeder.send(&mut Null).unwrap();
+        }
+        let seconds = started.elapsed().as_secs_f64();
+        let started = std::time::Instant::now();
+        let mut decoder = Decoder::new(Width::W32);
+        let mut runs = 0u64;
+        for block in &blocks {
+            decoder.take(block, &mut |run| runs += run.count).unwrap();
+        }
+        let alone = started.elapsed().as_secs_f64();
+        println!(
+            "{name}: {:.1} MS/s, the decoder alone {:.1} MS/s ({runs})",
+            4e6 / seconds / 1e6,
+            4e6 / alone / 1e6
+        );
+    }
 }

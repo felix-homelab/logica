@@ -324,6 +324,15 @@ fn a_block_is_the_same_as_bytes_and_as_words() {
 }
 
 #[test]
+fn the_checksum_a_word_at_a_time_is_the_one_a_byte_at_a_time() {
+    let words: Vec<u32> = (0..1_000u32).map(|n| n.wrapping_mul(0x9E37_79B9) ^ (n << 3)).collect();
+    for length in [1, 2, 3, 7, 255, 1_000] {
+        let bytes: Vec<u8> = words[..length].iter().flat_map(|word| word.to_le_bytes()).collect();
+        assert_eq!(crc32(&words[..length]), crate::boot::crc32(&bytes), "{length} words");
+    }
+}
+
+#[test]
 fn an_empty_capture_is_one_empty_last_block() {
     let blocks = encode(Width::W8, []);
     assert_eq!(blocks.len(), 1);

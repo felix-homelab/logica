@@ -20,6 +20,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   capture design in its FPGA, loaded from the bench, it is listed with its channels and
   captures in Stream: 100 MHz divided by a whole number, up to 32 channels, one trigger level.
   On USB 2 the list says why it cannot capture. (#107)
+- **It loses far fewer samples to a busy computer.** The blocks are checked and decoded
+  about three times faster: on a DLA-32 Plus, 50 MS/s of 32 channels that change often now
+  arrive without a drop. (#109)
 
 ### Removed
 
