@@ -168,8 +168,9 @@ Logica
     │   │   │               relays at 1 kS/s to 25 MS/s and 20 short runs, every sample right
     │   │   ├── [x] The trigger: on a pattern and an edge of any lines, with up to 4,088
     │   │   │       samples kept from before it in a ring before the packer; the block
-    │   │   │       with the trigger's sample says so. On a device: the window and the
-    │   │   │       trigger's place right at 1, 25 and 50 MS/s
+    │   │   │       with the trigger's sample says so, and it fires only once those
+    │   │   │       samples are there. On a device: the window and the trigger's place
+    │   │   │       right at 1, 25, 50 and 100 MS/s
     │   │   └── [ ] The DDR3 memory as the sample buffer (512 MB; last)
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
     │
