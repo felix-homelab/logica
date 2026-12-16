@@ -17,27 +17,27 @@
 pub const START: u32 = 1;
 /// The free bits of a stop frame.
 pub const STOP: u32 = 2;
-/// The clock the designs sample on: the board's oscillator.
-pub const CLOCK_HZ: u32 = 50_000_000;
-/// The fastest rate one sample in each clock allows is half the clock: a sample every 2 clocks.
+/// The clock the designs sample on: 100 MHz, made by the FPGA's PLL from the board's 50 MHz
+/// oscillator (gateware/stream/rtl/sample_clock.v).
+pub const CLOCK_HZ: u32 = 100_000_000;
+/// The fastest rate is half the clock: a sample every 2 clocks, so that the clocks between
+/// samples are free for telling the packer about drops and flushing it.
 pub const LEAST_DIVIDE: u32 = 2;
+/// The most clocks per sample the design's divider holds (24 bits): about 6 samples a second.
+pub const MOST_DIVIDE: u32 = (1 << 24) - 1;
 
 /// The clocks per sample for a rate in samples per second: `None` unless the rate divides the
-/// clock into 2 to 65,535 clocks exactly.
-pub fn divide(rate_hz: u32) -> Option<u16> {
+/// clock into [`LEAST_DIVIDE`] to [`MOST_DIVIDE`] clocks exactly.
+pub fn divide(rate_hz: u32) -> Option<u32> {
     if rate_hz == 0 || !CLOCK_HZ.is_multiple_of(rate_hz) {
         return None;
     }
-    let divide = CLOCK_HZ / rate_hz;
-    if divide < LEAST_DIVIDE {
-        return None;
-    }
-    u16::try_from(divide).ok()
+    Some(CLOCK_HZ / rate_hz).filter(|divide| (LEAST_DIVIDE..=MOST_DIVIDE).contains(divide))
 }
 
 /// A start's payload: the clocks per sample (0 for the design's own) and the top's word.
-pub fn start(divide: u16, top: u32) -> [u32; 2] {
-    [u32::from(divide), top]
+pub fn start(divide: u32, top: u32) -> [u32; 2] {
+    [divide, top]
 }
 
 /// What the inputs design (gateware/inputs) does after a start: its word for the top.
@@ -73,12 +73,14 @@ mod tests {
 
     #[test]
     fn a_rate_is_whole_clocks_per_sample() {
-        assert_eq!(divide(25_000_000), Some(2));
-        assert_eq!(divide(1_000_000), Some(50));
-        assert_eq!(divide(1_000), Some(50_000));
-        assert_eq!(divide(50_000_000), None, "a sample in every clock is too fast");
+        assert_eq!(divide(50_000_000), Some(2));
+        assert_eq!(divide(25_000_000), Some(4));
+        assert_eq!(divide(1_000_000), Some(100));
+        assert_eq!(divide(1_000), Some(100_000));
+        assert_eq!(divide(10), Some(10_000_000));
+        assert_eq!(divide(100_000_000), None, "a sample in every clock is too fast");
         assert_eq!(divide(3_000_000), None, "not a whole number of clocks");
-        assert_eq!(divide(500), None, "more clocks than 16 bits hold");
+        assert_eq!(divide(5), None, "more clocks than 24 bits hold");
         assert_eq!(divide(0), None);
     }
 

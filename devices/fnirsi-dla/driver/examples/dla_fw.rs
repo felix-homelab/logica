@@ -730,7 +730,7 @@ fn echo<L: Link>(firmware: &mut Firmware<L>, count: u32) -> Result<(), String> {
 /// Switches the HSPI block on and starts the capture design loaded: its count, frame numbers
 /// and samples from 0. A design without settings does not take the start; it has to be freshly
 /// loaded instead, and is said to be so.
-fn start_design<L: Link>(firmware: &mut Firmware<L>, divide: u16, top: u32) -> Result<(), String> {
+fn start_design<L: Link>(firmware: &mut Firmware<L>, divide: u32, top: u32) -> Result<(), String> {
     firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
     if firmware.description().more_capabilities & CAN_SEND_TO_FPGA == 0 {
         println!(
@@ -781,7 +781,9 @@ fn relay<L: Link>(
     let mut wrong: Option<String> = None;
     let mut bytes = 0usize;
     let started = std::time::Instant::now();
-    let result = firmware.stream_relay(packets, bursts, &mut |piece| {
+    // without a rate the design samples at its own, 1 MS/s
+    let per_second = least_blocks_per_second(rate.unwrap_or(1_000_000));
+    let result = firmware.stream_relay(packets, bursts, per_second, &mut |piece| {
         bytes += piece.len();
         if wrong.is_some() {
             return;
@@ -820,6 +822,12 @@ fn relay<L: Link>(
         Some(wrong) => Err(wrong),
         None => Ok(()),
     }
+}
+
+/// The fewest blocks a second a capture design sends at `rate`: one at least every 1.3 ms
+/// (its flush), or one with each sample when they come slower.
+fn least_blocks_per_second(rate: u32) -> u32 {
+    rate.clamp(1, 700)
 }
 
 /// How the bits of a capture behaved: samples, samples high and changes, per bit.
@@ -892,7 +900,7 @@ fn inputs<L: Link>(
         before.set(Some(run.value));
     };
     let started = std::time::Instant::now();
-    let result = firmware.stream_relay(4, blocks.div_ceil(4), &mut |piece| {
+    let result = firmware.stream_relay(4, blocks.div_ceil(4), least_blocks_per_second(rate), &mut |piece| {
         if wrong.is_some() {
             return;
         }
@@ -1280,7 +1288,7 @@ fn run() -> Result<(), String> {
                 (Some(blocks), Some(rate), Some(duty), Some(sign)) => {
                     Plan::Inputs(*kind == "sweep", blocks, rate, duty, sign)
                 }
-                _ => return Err("usb3 inputs takes sweep or plain, the blocks to pass on, the sample rate in samples per second (50 MHz divided by 2 to 65,535), the threshold's duty (0 to 2,047) and its sign (0 or 1).".into()),
+                _ => return Err("usb3 inputs takes sweep or plain, the blocks to pass on, the sample rate in samples per second (100 MHz divided by 2 to 16,777,215), the threshold's duty (0 to 2,047) and its sign (0 or 1).".into()),
             }
         }
         ["usb3", "relay", blocks, rest @ ..] if rest.len() <= 2 => {
@@ -1295,7 +1303,7 @@ fn run() -> Result<(), String> {
             };
             match (blocks, packets, rate) {
                 (Some(blocks), Some(packets), Some(rate)) => Plan::Relay(blocks, packets, rate),
-                _ => return Err("usb3 relay takes the blocks to pass on, 1 to 16,777,216, the packets in a burst, 1 to 16, and the sample rate (50 MHz divided by 2 to 65,535).".into()),
+                _ => return Err("usb3 relay takes the blocks to pass on, 1 to 16,777,216, the packets in a burst, 1 to 16, and the sample rate (100 MHz divided by 2 to 16,777,215).".into()),
             }
         }
         ["usb3", "survey", numbers @ ..] if numbers.len() <= 4 => {

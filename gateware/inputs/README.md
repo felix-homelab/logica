@@ -1,6 +1,6 @@
 # Inputs: the analyser's inputs sampled and sent to the MCU
 
-**Built and run on one DLA-32 Plus (2026-12-15): the 32 inputs are sampled at up to 25 MS/s,
+**Built and run on one DLA-32 Plus (2026-12-15; at 50 MS/s on 2026-12-16): the 32 inputs are sampled at up to 50 MS/s,
 packed, sent over the link at 60 MHz and passed on over USB 3 by our firmware; the host sees
 the square waves it was given on the inputs. For the bench; nothing here is for installing.**
 
@@ -12,9 +12,10 @@ threshold and test signals on the four PWM outputs. Where it stands in the whole
 
 ## What it does
 
-- **Reads both pins of every input** as 3.3 V CMOS, through two registers on the 50 MHz clock.
-  `input_a` is the first pin of each pair in [pinout.md](../../devices/fnirsi-dla/docs/pinout.md#the-inputs-measured),
-  `input_b` the second. One sample in a clock: up to 25 MS/s (`DIVIDE` 2), 5 MS/s by default.
+- **Reads both pins of every input** as 3.3 V CMOS, through two registers on the sampling
+  clock: 100 MHz from the PLL ([gateware/stream](../stream/README.md)), the oscillator before
+  2026-12-16. `input_a` is the first pin of each pair in [pinout.md](../../devices/fnirsi-dla/docs/pinout.md#the-inputs-measured),
+  `input_b` the second. Up to 50 MS/s (`DIVIDE` 2), 5 MS/s by default.
 - **Sets the threshold**: an 11-bit PWM on `threshold_level` (E1) at 24.4 kHz, which the board
   filters to a level, and its sign on `threshold_sign` (E2).
 - **Sweeps it**, with `SWEEP` = 1: 64 settings (both signs, the duty in steps of 64 from 32),
@@ -138,6 +139,15 @@ device has not shown that the start's bit switches the outputs on (the testbench
 The first build with the settings sent nothing either, for the same reason: with every input
 standing still one run grew without end and no block was ever full. That is why the core now
 flushes.
+
+## On a device at 100 MHz (2026-12-16)
+
+The same on the PLL's clock: 1,341 registers, 1,669 LUTs, 3 block RAMs and the PLL; 1.1 ns
+to spare; SHA-256 `358f2a81…94a9`. Loaded once: plain at 50 MS/s, 4,303,355,776 samples
+(86 s of signal) and nothing dropped, the open inputs steady; then the sweep at 5 MS/s,
+whose threshold points came out as before (low to duty 224 with sign 0). The PWM of the
+threshold runs at 48.8 kHz now, twice as fast, which the board's filter smooths better; the
+points did not move.
 
 ## Not done
 

@@ -13,9 +13,14 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
 
 ## What it does
 
-- **Samples.** A sample every `DIVIDE` clocks of the board's 50 MHz (50 by default: 1 MS/s;
-  2 gives 25 MS/s; a start from the MCU sets it, below), 32 channels wide, from the first
-  credit on. Sample n is
+- **Samples.** A sample every `DIVIDE` clocks of the sampling clock (100 by default: 1 MS/s;
+  2 gives 50 MS/s; a start from the MCU sets it, below), 32 channels wide, from the first
+  credit on.
+- **The sampling clock** is 100 MHz from the FPGA's PLL (`rtl/sample_clock.v`, Pango's
+  `GTP_PLL_E1`: the 50 MHz oscillator times 12 is the PLL's 600 MHz, divided by 6). Until
+  the PLL says it has locked, the sampling side is held in reset. Before it the designs
+  sampled on the oscillator, at up to 25 MS/s. The simulations have no model of the PLL and
+  sample on the oscillator (`SAMPLE_PLL` = 0). Sample n is
   `n[10] ? n[31:0] : {n[31:10], 10'd0}`: 1,024 samples that change at every sample, then
   1,024 that do not, so the packer makes plain blocks and blocks of runs in turn. The same
   function is `packed::stream_pattern` in `devices/fnirsi-dla/protocol`, which is what the
@@ -27,7 +32,7 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   reader instead of passing on wrong samples.
 - **Two buffers of a block each** between the packer and the link: one is filled while the
   other goes out. A block goes out when the MCU has given a credit and a buffer is full.
-- **No block waits long.** When no block has ended for 2^16 clocks (1.3 ms), the packer is
+- **No block waits long.** When no block has ended for 2^17 clocks (1.3 ms), the packer is
   told to send the block in work as it is (its `flush`). Lines that stand still would
   otherwise make one run that keeps a block from ending for minutes, and the host would see
   nothing.
@@ -40,7 +45,7 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
     nothing owed, the count of frames and the frames' numbers at 0, both buffers empty, the
     packer from its first block, the sample index at 0. Sampling begins at the next credit.
     So the MCU switches its block on (its number to 0), sends a start, and relays: no fresh
-    load of the design before each capture, and any rate of 50 MHz / 2 to 65,535 without a
+    load of the design before each capture, and any rate of 100 MHz / 2 to 16,777,215 without a
     build.
   - **stop** (2): no more samples; the block in work goes out as the capture's last.
   - Anything else, and a frame whose CRC is wrong, changes nothing.
@@ -55,7 +60,7 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   it at half that, **60 MHz**: 240 MB/s raw. `MCU_CLOCK` = 0 runs it on the oscillator
   instead, a 25 MHz link as in the send design.
 - **Two clocks, crossed at the buffers.** Samples, packer and the filling of the buffers run
-  on the 50 MHz oscillator, the link on the MCU's clock. Each buffer has a toggle on each
+  on the sampling clock, the link on the MCU's clock. Each buffer has a toggle on each
   side ("filled", "gone out"), and each side sees the other's through two registers, so a
   buffer can only look full or empty later than it became so, never sooner.
 - **The light**: blue, on and off about every 0.7 s, while the design is loaded; green for a
@@ -70,6 +75,7 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
 | File | What it is |
 |---|---|
 | [`rtl/stream_top.v`](rtl/stream_top.v) | the design: the test pattern, on the core |
+| [`rtl/sample_clock.v`](rtl/sample_clock.v) | the sampling clock: 100 MHz from the PLL |
 | [`rtl/stream_core.v`](rtl/stream_core.v) | what every capture design shares: the sampling clock, the drops, the packer, the two buffers, the link, the light ([gateware/inputs](../inputs/README.md) uses it too) |
 | [`../send/rtl/hspi_sender.v`](../send/rtl/hspi_sender.v) | the sender, taken from the send design |
 | [`../hear/rtl/hspi_receiver.v`](../hear/rtl/hspi_receiver.v) | the receiver for the MCU's settings, taken from the hear design |
@@ -225,6 +231,30 @@ the first build of the settings, twenty runs of 2,048 blocks in turn at 5 and 25
 right. Before the settings, every run needed the design loaded again. At 1 kS/s the flush
 sends a block every 1.3 ms with a sample or two in it: 0.8 MB/s for almost nothing.
 
+## On a device at 100 MHz (2026-12-16)
+
+The sampling on the PLL's 100 MHz: 1,205 registers, 1,558 LUTs, 3 block RAMs and the PLL;
+1.0 ns to spare (the PLL's clock in a group of its own in the constraints: before that the
+suite timed its crossings to the MCU's clock as if the two were related and found 1.6 ns
+short). `stream_top.bin` SHA-256 `20b380b0…5b38`. Loaded once:
+
+| Rate | Blocks | Samples | Every sample right | Dropped, and said so |
+|---|---|---|---|---|
+| 50 MS/s | 262,144 | 107,334,524 | yes | 8,698 (0.008 %) |
+| 50 MS/s | 16,384 | 6,710,090 | yes | 1,306 |
+| 25 MS/s | 16,384 | 6,711,146 | yes | 0 |
+| 1 MS/s | 16,384 | 6,711,146 | yes | 0 |
+| 1 kS/s, 2 kS/s, 10 kS/s | 256 each | 336 to 3,361 | yes | 0 |
+| 100 S/s, 500 S/s | 128 and 512 | one in each block | yes | 0 |
+
+At 50 MS/s the pattern's stretches that change at every sample come at 200 MB/s, close to
+what the link carries (236 MB/s), and now and then a few samples are dropped; the blocks say
+where and how many, and the host counted them. Below 1 kS/s every sample goes in a block of
+its own (the flush), so the host's reads have to be small enough to fill in time:
+`stream_relay` takes the fewest packets a second it can count on and sizes its reads to fill
+in half a second of them. Before that, 512 blocks at 100 S/s failed with "nothing came for
+3000 ms" although blocks were coming.
+
 ## Not done
 
 - **The inputs.** The samples are made here. Which pin of each input pair to sample, the
@@ -234,5 +264,11 @@ sends a block every 1.3 ms with a sample or two in it: 0.8 MB/s for almost nothi
   their timing; the suite's documentation of the primitive is not among what is installed.
 - **The flush's time** is fixed at 1.3 ms; at slow rates it could follow the rate, so that
   a block is not sent for a sample or two.
+- **Faster than 50 MS/s**: one sample in a clock at most, and two clocks a sample. The PLL
+  can make faster clocks; the inputs' deserialisers are the way to 1 GS/s.
+- **The PLL's own input pin.** The oscillator's pin, B15, is not among the pins the suite
+  lists for the PLL it chose, so the oscillator reaches the PLL through the general routing
+  (a note in the build log). That adds jitter to the sampling clock; how much has not been
+  measured.
 - **A stop while frames go**, on a device: the testbench has it, the bench commands send the
   stop after the relay ended.

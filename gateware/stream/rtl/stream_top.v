@@ -17,12 +17,13 @@
 `default_nettype none
 
 module stream_top #(
-    parameter DIVIDE = 50,      // a sample every DIVIDE clocks of 50 MHz, 2 or more: 1 MS/s
+    parameter SAMPLE_PLL = 1,   // 1: sample on 100 MHz from the PLL; 0: on the oscillator
+    parameter DIVIDE = 100,     // a sample every DIVIDE clocks of the sampling clock: 1 MS/s
     parameter MCU_CLOCK = 1,    // 1: the link on the MCU's clock; 0: on the oscillator
     parameter HALF = 1,         // half a period of the link's clock, in clocks of its clock
-    parameter TICK_BITS = 24,   // the light: red lasts 2^TICK_BITS clocks of 50 MHz
+    parameter TICK_BITS = 25,   // the light: red lasts 2^TICK_BITS clocks of the sampling clock
     parameter PROBE = 0,        // 1: the design's state on the data lines between frames
-    parameter FLUSH_BITS = 16   // a block goes out at the latest after 2^FLUSH_BITS clocks
+    parameter FLUSH_BITS = 17   // a block goes out at the latest after 2^FLUSH_BITS clocks
 ) (
     input  wire        clk_50m,
     input  wire [4:0]  from_mcu,
@@ -34,8 +35,12 @@ module stream_top #(
     output wire [3:0]  pwm_out
 );
 
+    wire        clk;
+    wire        clk_ready;
     wire        tick;
     wire [63:0] index;
+
+    sample_clock #(.PLL(SAMPLE_PLL)) clocks (.clk_50m(clk_50m), .clk(clk), .ready(clk_ready));
     wire [31:0] pattern = index[10] ? index[31:0] : {index[31:10], 10'd0};
 
     stream_core #(
@@ -48,6 +53,8 @@ module stream_top #(
         .FLUSH_BITS(FLUSH_BITS)
     ) core (
         .clk_50m(clk_50m),
+        .clk_sample(clk),
+        .clk_sample_ready(clk_ready),
         .from_mcu(from_mcu),
         .to_mcu(to_mcu),
         .mcu_data(mcu_data),
