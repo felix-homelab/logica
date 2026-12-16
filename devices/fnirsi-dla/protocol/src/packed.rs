@@ -110,8 +110,10 @@ impl Width {
     }
 }
 
-const CRC_TABLE: [u32; 256] = {
-    let mut table = [0u32; 256];
+/// The CRC's tables for a word at a time ("slicing by 4"): `CRC_TABLES[0]` is the usual
+/// table of a byte, and table k gives what a byte does k bytes further back.
+const CRC_TABLES: [[u32; 256]; 4] = {
+    let mut tables = [[0u32; 256]; 4];
     let mut byte = 0;
     while byte < 256 {
         #[allow(clippy::cast_possible_truncation)]
@@ -121,19 +123,30 @@ const CRC_TABLE: [u32; 256] = {
             value = if value & 1 != 0 { (value >> 1) ^ 0xEDB8_8320 } else { value >> 1 };
             bit += 1;
         }
-        table[byte] = value;
+        tables[0][byte] = value;
         byte += 1;
     }
-    table
+    let mut k = 1;
+    while k < 4 {
+        let mut byte = 0;
+        while byte < 256 {
+            let before = tables[k - 1][byte];
+            tables[k][byte] = (before >> 8) ^ tables[0][(before & 0xFF) as usize];
+            byte += 1;
+        }
+        k += 1;
+    }
+    tables
 };
 
-/// The CRC-32 (the one of Ethernet and zip) of `words` as little-endian bytes.
+/// The CRC-32 (the one of Ethernet and zip) of `words` as little-endian bytes, a word at a
+/// time: the decoder checks every block, and a byte at a time was a third of its work.
 pub fn crc32(words: &[u32]) -> u32 {
+    let [t0, t1, t2, t3] = &CRC_TABLES;
     let mut crc = u32::MAX;
-    for word in words {
-        for byte in word.to_le_bytes() {
-            crc = CRC_TABLE[usize::from(crc.to_le_bytes()[0] ^ byte)] ^ (crc >> 8);
-        }
+    for &word in words {
+        let [a, b, c, d] = (crc ^ word).to_le_bytes();
+        crc = t3[usize::from(a)] ^ t2[usize::from(b)] ^ t1[usize::from(c)] ^ t0[usize::from(d)];
     }
     !crc
 }
@@ -668,18 +681,30 @@ impl Decoder {
                 sink(Run { index, value, count });
                 index += count;
             }
-        } else {
-            let bits = width.bits() as usize;
-            let sample = |place: usize| (payload[place * bits / 32] >> (place * bits % 32)) & width.mask();
-            let mut from = 0;
-            for place in 1..=plain_samples {
-                if place == plain_samples || sample(place) != sample(from) {
-                    let count = (place - from) as u64;
-                    sink(Run { index, value: sample(from), count });
-                    index += count;
-                    from = place;
+        } else if plain_samples != 0 {
+            // equal samples in a row as one run; the samples read a word at a time
+            let bits = width.bits();
+            let per_word = (32 / bits) as usize;
+            let mask = width.mask();
+            let mut value = payload[0] & mask;
+            let mut count = 0u64;
+            for (place, &word) in payload.iter().enumerate() {
+                let in_word = per_word.min(plain_samples - place * per_word);
+                let mut rest = word;
+                for _ in 0..in_word {
+                    let sample = rest & mask;
+                    rest = rest.checked_shr(bits).unwrap_or(0);
+                    if sample != value {
+                        sink(Run { index, value, count });
+                        index += count;
+                        value = sample;
+                        count = 0;
+                    }
+                    count += 1;
                 }
             }
+            sink(Run { index, value, count });
+            index += count;
         }
 
         let last = flags & FLAG_LAST != 0;

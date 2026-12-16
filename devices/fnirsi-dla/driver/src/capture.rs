@@ -141,6 +141,9 @@ pub fn design_trigger(trigger: &Trigger, samples: Sample) -> Result<fpga_wire::T
 pub struct Feeder {
     /// The input of each enabled channel, in the order of the slots.
     lines: Vec<u32>,
+    /// The enabled inputs as bits, and each one's slot.
+    enabled: u32,
+    slot_of: [usize; 32],
     infos: Vec<ChannelInfo>,
     rate_hz: f64,
     wanted: Sample,
@@ -160,8 +163,18 @@ pub struct Feeder {
 impl Feeder {
     pub fn new(lines: Vec<u32>, infos: Vec<ChannelInfo>, rate_hz: f64, wanted: Sample) -> Self {
         let slots = lines.len();
+        let mut slot_of = [0; 32];
+        let mut enabled = 0;
+        for (slot, &line) in lines.iter().enumerate() {
+            if line < 32 {
+                slot_of[line as usize] = slot;
+                enabled |= 1 << line;
+            }
+        }
         Self {
             lines,
+            enabled,
+            slot_of,
             infos,
             rate_hz,
             wanted,
@@ -212,15 +225,13 @@ impl Feeder {
             self.end = self.wanted;
             return Ok(());
         }
-        let changed = run.value ^ self.last;
-        if changed != 0 {
-            for (slot, &line) in self.lines.iter().enumerate() {
-                if changed >> line & 1 != 0 {
-                    self.edges[slot].push(at);
-                    self.gathered += 1;
-                }
-            }
-            self.last = run.value;
+        let mut changed = (run.value ^ self.last) & self.enabled;
+        self.last = run.value;
+        while changed != 0 {
+            let line = changed.trailing_zeros() as usize;
+            changed &= changed - 1;
+            self.edges[self.slot_of[line]].push(at);
+            self.gathered += 1;
         }
         self.end = (at + run.count).min(self.wanted);
         if self.gathered >= EDGES_AT_ONCE {
@@ -414,7 +425,7 @@ impl<L: Link + Send> OurAnalyser<L> {
             sink.note(Note {
                 level: NoteLevel::Warning,
                 message: format!(
-                    "The analyser dropped {} samples in {} places because the link could not carry them; the levels are held across each.",
+                    "The analyser dropped {} samples in {} places because they came faster than the link and the computer took them; the levels are held across each.",
                     feeder.dropped, feeder.drops
                 ),
             });
