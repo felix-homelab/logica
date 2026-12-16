@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// The memory's bench design (README.md, "The bench design"): the DDR3 FIFO and its PHY, swept
+// through the PHY's read settings by rtl/memory_sweep.v, whose report the stream core
+// (gateware/stream/rtl/stream_core.v) samples on the memory's 100 MHz logic clock and sends
+// to the MCU like any capture. The host reads the sweep with
+// `LOGICA_WORDS=... dla_capture 100000000 ...` (README.md).
+
+`default_nettype none
+
+module memory_top #(
+    parameter WRITE_SHIFT = 0
+) (
+    input  wire        clk_50m,
+    input  wire [4:0]  from_mcu,
+    output wire [3:0]  to_mcu,
+    inout  wire [31:0] mcu_data,
+    output wire        led_red_n,
+    output wire        led_green_n,
+    output wire        led_blue_n,
+    output wire [3:0]  pwm_out,
+
+    output wire        ddr_ck_p,
+    output wire        ddr_ck_n,
+    output wire        ddr_cke,
+    output wire        ddr_reset_n,
+    output wire        ddr_cs_n,
+    output wire        ddr_ras_n,
+    output wire        ddr_cas_n,
+    output wire        ddr_we_n,
+    output wire        ddr_odt,
+    output wire [2:0]  ddr_ba,
+    output wire [14:0] ddr_a,
+    output wire [1:0]  ddr_dm,
+    inout  wire [1:0]  ddr_dqs_p,
+    inout  wire [1:0]  ddr_dqs_n,
+    inout  wire [15:0] ddr_dq
+);
+
+    wire clk, clk_io, clk_io_a, ready;
+    memory_clocks clocks (.clk_50m(clk_50m), .clk(clk), .clk_io(clk_io), .clk_io_a(clk_io_a), .ready(ready));
+    wire rst = !ready;
+
+    wire         started, wr_valid, wr_ready, rd_valid, rd_ready, rdvalid;
+    wire [127:0] wr_data, rd_data, wrdata, rddata;
+    wire [25:0]  used;
+    wire         reset_n, cke, cs_n, ras_n, cas_n, we_n;
+    wire [2:0]   ba;
+    wire [14:0]  a;
+    wire [3:0]   read_shift, read_latency;
+    wire [15:0]  delay_move;
+    wire         delay_up, delay_load_n;
+    wire [31:0]  report;
+
+    ddr3_fifo fifo (
+        .clk(clk), .rst(rst), .ready(started),
+        .wr_valid(wr_valid), .wr_data(wr_data), .wr_ready(wr_ready),
+        .rd_data(rd_data), .rd_valid(rd_valid), .rd_ready(rd_ready), .used(used),
+        .mem_reset_n(reset_n), .mem_cke(cke), .mem_cs_n(cs_n), .mem_ras_n(ras_n),
+        .mem_cas_n(cas_n), .mem_we_n(we_n), .mem_ba(ba), .mem_a(a), .mem_wrdata(wrdata),
+        .mem_rdvalid(rdvalid), .mem_rddata(rddata)
+    );
+
+    ddr3_phy #(.WRITE_SHIFT(WRITE_SHIFT)) phy (
+        .clk(clk), .clk_io(clk_io), .clk_io_a(clk_io_a), .rst(rst),
+        .reset_n(reset_n), .cke(cke), .cs_n(cs_n), .ras_n(ras_n), .cas_n(cas_n), .we_n(we_n),
+        .ba(ba), .a(a), .wrdata(wrdata), .rdvalid(rdvalid), .rddata(rddata),
+        .read_shift(read_shift), .read_latency(read_latency), .delay_move(delay_move),
+        .delay_up(delay_up), .delay_load_n(delay_load_n),
+        .ddr_ck_p(ddr_ck_p), .ddr_ck_n(ddr_ck_n), .ddr_cke(ddr_cke), .ddr_reset_n(ddr_reset_n),
+        .ddr_cs_n(ddr_cs_n), .ddr_ras_n(ddr_ras_n), .ddr_cas_n(ddr_cas_n), .ddr_we_n(ddr_we_n),
+        .ddr_odt(ddr_odt), .ddr_ba(ddr_ba), .ddr_a(ddr_a), .ddr_dm(ddr_dm),
+        .ddr_dqs_p(ddr_dqs_p), .ddr_dqs_n(ddr_dqs_n), .ddr_dq(ddr_dq)
+    );
+
+    memory_sweep sweep (
+        .clk(clk), .started(started),
+        .wr_valid(wr_valid), .wr_data(wr_data), .wr_ready(wr_ready),
+        .rd_data(rd_data), .rd_valid(rd_valid), .rd_ready(rd_ready), .used(used),
+        .read_shift(read_shift), .read_latency(read_latency), .delay_move(delay_move),
+        .delay_up(delay_up), .delay_load_n(delay_load_n), .report(report)
+    );
+
+    stream_core #(
+        .DIVIDE(1),
+        .MCU_CLOCK(1),
+        .SETTINGS(1)
+    ) core (
+        .clk_50m(clk_50m),
+        .clk_sample(clk),
+        .clk_sample_ready(ready),
+        .from_mcu(from_mcu),
+        .to_mcu(to_mcu),
+        .mcu_data(mcu_data),
+        .led_red_n(led_red_n),
+        .led_green_n(led_green_n),
+        .led_blue_n(led_blue_n),
+        .sample(report),
+        .tick(),
+        .index(),
+        .setting(),
+        .setting_given()
+    );
+
+    assign pwm_out = 4'b0000;
+
+endmodule
+
+`default_nettype wire

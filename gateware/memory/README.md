@@ -1,8 +1,9 @@
 # memory (being built)
 
 **The plan for using the board's DDR3 as the sample buffer, the facts it rests on, and its
-first part: the controller, run against a model of the memory in the simulator. Nothing runs
-on a device yet.** It was brought forward on the maintainer's question
+parts so far: the controller, run against a model of the memory in the simulator; the PHY;
+and a bench design with which the memory writes and reads every bit at 400 MHz on a DLA-32
+Plus. Not yet in a capture design.** It was brought forward on the maintainer's question
 (2026-12-16) whether the DDR3 should take up what the USB link cannot carry for a while, and
 aimed at the memory's own speed on the next question: why run it at only 100 MHz.
 
@@ -194,6 +195,48 @@ first.
   DQS reach it about together. If writes fail where reads pass, it comes in.
 - For the simulator: stand-ins of our own for the serialiser, deserialiser and delay, made
   from the facts, and a model of the memory's pins, with the delays a board adds.
+
+## The bench design (rtl/memory_top.v, rtl/memory_sweep.v)
+
+The FIFO and the PHY on the memory, swept through the PHY's read settings, with the result
+sent to the host through the stream design's core as a capture of 32 channels. For each
+setting the sweep writes 32 words through the FIFO, reads them back and reports which of the
+16 data pins gave back every bit:
+
+```
+31:29 101   28 direction   27:24 read latency   23:20 slot   19:16 delay / 8   15:0 pin n good
+```
+
+The settings run through both directions of the delays (which way `DIRECTION` counts is not
+known), delays 0 to 120 for all pins alike, latencies 0 to 15 and slots 0 to 8, about 6 ms a
+sweep; each sweep begins with `FACE_nnnn`. Built and loaded from the bench like the stream
+design ([stream/README.md](../stream/README.md)), then read with
+
+```
+LOGICA_WORDS=5000 cargo run --release -p logica-fnirsi-dla --example dla_capture -- 100000000 2000000 31
+```
+
+which prints each change of the word with its sample. Where a pin is good at a latency and
+slot over a run of delays is its read window; a latency and slot with all 16 pins good, at
+some delay, mean that writes and reads both work.
+
+### On a DLA-32 Plus (2026-12-16, build 98, SSTL 1.5)
+
+**The memory runs at 400 MHz with the DLL on, writes and reads, on the first build.** Over
+five sweeps, each the same:
+
+- Every one of the 16 pins gives back every bit of every word, at read latency 6 and no other:
+  pins 0 to 4 and 10 to 15 at slot 4 (`b643fc1f`), pins 5 to 9 at slot 6 (`b66303e0`). The
+  second group comes a memory clock later; most likely their deserialisers began their words
+  an I/O clock apart when reset let go. So each pin needs a slot of its own, which a
+  calibration finds the way the sweep did.
+- **The delays changed nothing**: in both directions, from 0 to 120 steps, every pin was good
+  at the same latency and slot. By the suite's model (`MOVE` steps on its falling edge,
+  `DIRECTION` 1 down, `LOAD_N` low loads; build 99) the sweep drove them as meant, and 120 of
+  the model's 25 ps steps are 3 ns, more than two bits. So either a step on the chip is much
+  smaller than the model's, or the delay is not in the read path; a build with a fixed large
+  delay settles which. Until then the read window's width is not known, only that the data
+  comes back right where the sweep looked.
 
 ## What a first build showed (2026-12-16)
 
