@@ -14,12 +14,17 @@
 // it waits the window is `idle`, so a stop before the trigger ends the capture with an empty
 // last block.
 //
-// After the trigger, a sample that finds the ring full is dropped and counted; the count goes
-// into the ring as an entry of its own (bit 32 set) in the next clock without a sample in
-// which there is room, and before any later sample. When the packer reaches it, it is told
-// that many samples were dropped there (its `drop`). So drops reach the blocks at their place
-// however far behind the packer is. Samples come at most every second clock (the core's
-// divider), so there is always a clock for that entry.
+// After the trigger, a sample that finds the ring full is dropped and counted. An entry of the
+// ring holds a sample and the count of samples dropped just before it, so the count goes in
+// with the next sample that finds room, or on its own in a clock without a sample (at a stop
+// it must not wait for one). When the packer reaches it, it is told that many samples were
+// dropped there (its `drop`), then takes the sample. So drops reach the blocks at their place
+// however far behind the packer is, and a sample can come in every clock.
+//
+// Once full, the ring drops samples until half of it is free again. Each drop ends the block
+// the packer has in work, so taking a sample whenever one place came free would put a drop
+// before nearly every sample and a sample in nearly every block, and the link could never
+// catch up again (on a device at 100 MS/s it did not: a block for every few samples).
 //
 // The ring is read one entry ahead into a register (`head`) and one behind it, so that the
 // packer can take a sample in every clock.
@@ -62,7 +67,9 @@ module sample_window #(
     reg [1:0] state = WAIT;
 
     // ---- the ring ----
-    reg [32:0]          ring [0:DEPTH-1];
+    // an entry: [65] a sample in it, [64] samples dropped before it, [63:32] how many,
+    // [31:0] the sample
+    reg [65:0]          ring [0:DEPTH-1];
     reg [RING_BITS-1:0] wp = {RING_BITS{1'b0}};
     reg [RING_BITS-1:0] rp = {RING_BITS{1'b0}};
     wire [RING_BITS-1:0] used = wp - rp;            // written and not yet read
@@ -73,43 +80,51 @@ module sample_window #(
     reg [31:0] before = 32'd0;          // the sample before, for an edge
     reg        have_before = 1'b0;
     reg [63:0] trigger_index = 64'd0;
-    wire [31:0] piece = missed[63:32] != 32'd0 ? 32'hFFFF_FFFF : missed[31:0];
-    wire write_sample = tick && missed == 64'd0 && !full;
-    wire write_gap = !tick && missed != 64'd0 && !full;
+    // More than an entry's count can hold: an entry with the count alone, and the sample due
+    // is dropped too (for that to happen the ring has to stay full for 43 s at 100 MS/s).
+    wire        huge = missed[63:32] != 32'd0;
+    wire [31:0] piece = huge ? 32'hFFFF_FFFF : missed[31:0];
+    reg  dropping = 1'b0;               // full, and not yet half empty again
+    wire refuse = full || dropping;
+    wire write_sample = tick && !huge && !refuse;
+    wire write_gap = !write_sample && missed != 64'd0 && !refuse;
     assign lost = tick && !write_sample;
     wire matches = ((sample ^ value) & mask) == 32'd0
                 && (edge_lines == 32'd0 || (have_before && ((sample ^ before) & edge_lines) != 32'd0));
 
     // ---- reading: head, the one behind it, and a read under way ----
-    reg [32:0] head = 33'd0;
+    reg [65:0] head = 66'd0;
     reg        head_v = 1'b0;
-    reg [32:0] next = 33'd0;
+    reg [65:0] next = 66'd0;
     reg        next_v = 1'b0;
     reg        reading = 1'b0;          // the ring's output holds an entry in this clock
-    reg [32:0] read_out = 33'd0;
+    reg [65:0] read_out = 66'd0;
     reg [63:0] head_index = 64'd0;      // the index of the head's sample, or of a gap's first
     reg        marked = 1'b0;           // the packer has been told of the trigger
 
     wire [RING_BITS+1:0] kept = used + head_v + next_v + reading;
     wire [RING_BITS:0]   keep = pre > MOST_PRE ? MOST_PRE : pre[RING_BITS:0];
-    wire head_gap = head[32];
+    wire head_gap = head[64];           // told before the head's sample
+    wire head_has = head[65];
     wire at_trigger = armed && !marked && head_index == trigger_index;
     wire discard = state == WAIT && !fired && head_v && kept > keep;
     assign skip = state == BEGIN && head_index != 64'd0;
     assign drop = state == RUN && head_v && head_gap;
-    assign trigger = state == RUN && head_v && !head_gap && at_trigger;
-    assign in_valid = state == RUN && head_v && !head_gap && !at_trigger;
+    assign trigger = state == RUN && head_v && !head_gap && head_has && at_trigger;
+    assign in_valid = state == RUN && head_v && !head_gap && head_has && !at_trigger;
     assign in_sample = head[31:0];
-    assign count = skip ? head_index : {32'd0, head[31:0]};
+    assign count = skip ? head_index : {32'd0, head[63:32]};
     assign idle = state == WAIT || (state == RUN && used == 0 && !head_v && !next_v && !reading
                                      && missed == 64'd0);
-    wire pop = discard || (drop && cmd_ready) || (in_valid && in_ready);
+    wire told = drop && cmd_ready;
+    // the head goes once nothing in it is left to hand on
+    wire pop = discard || (told && !head_has) || (in_valid && in_ready);
     // Entries held after this clock, apart from a read now asked for: room for two.
     wire [1:0] held = head_v + next_v + reading - pop;
     wire issue = used != 0 && held < 2'd2;
 
     always @(posedge clk) begin
-        if (write_sample || write_gap) ring[wp] <= write_sample ? {1'b0, sample} : {1'b1, piece};
+        if (write_sample || write_gap) ring[wp] <= {write_sample, missed != 64'd0, piece, sample};
         if (issue) read_out <= ring[rp];
     end
 
@@ -120,6 +135,7 @@ module sample_window #(
             wp <= {RING_BITS{1'b0}};
             rp <= {RING_BITS{1'b0}};
             missed <= 64'd0;
+            dropping <= 1'b0;
             have_before <= 1'b0;
             head_v <= 1'b0;
             next_v <= 1'b0;
@@ -129,7 +145,10 @@ module sample_window #(
         end else begin
             // writing
             if (write_sample || write_gap) wp <= wp + 1'b1;
-            if (write_gap) missed <= missed - {32'd0, piece};
+            if (full) dropping <= 1'b1;
+            else if (used < DEPTH / 2) dropping <= 1'b0;
+            if (write_sample) missed <= 64'd0;
+            else if (write_gap) missed <= missed - {32'd0, piece} + {63'd0, lost};
             else if (lost) missed <= missed + 64'd1;
             if (tick) begin
                 before <= sample;
@@ -143,8 +162,10 @@ module sample_window #(
             // reading
             if (issue) rp <= rp + 1'b1;
             reading <= issue;
+            if (told) head_index <= head_index + {32'd0, head[63:32]};
+            else if (pop) head_index <= head_index + 64'd1;
+            if (told && head_has) head[64] <= 1'b0;   // the sample stays, told of
             if (pop) begin
-                head_index <= head_index + ((drop && !discard) ? {32'd0, head[31:0]} : 64'd1);
                 if (next_v) begin
                     head <= next;
                     next_v <= reading;

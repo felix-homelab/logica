@@ -122,7 +122,7 @@ Logica
     │   │           the MCU and the FPGA was found over USB
     │   ├── [~] The capture path
     │   │   ├── [~] Sampling the inputs
-    │   │   │   ├── [x] inputs: the 32 inputs at up to 50 MS/s, one sample in a clock; on a
+    │   │   │   ├── [x] inputs: the 32 inputs at up to 100 MS/s, one sample in a clock; on a
     │   │   │   │       device the PWM outputs' square waves arrive on inputs 0 to 3
     │   │   │   ├── [x] The threshold: a PWM and a sign that move it as expected (swept)
     │   │   │   ├── [x] Rate, threshold, sign, sweep and test outputs from the MCU's start, one
@@ -130,6 +130,8 @@ Logica
     │   │   │   ├── [ ] The threshold in volts
     │   │   │   ├── [x] A sampling clock of 100 MHz from the FPGA's PLL: 50 MS/s of 32
     │   │   │   │       channels on a device, every sample right or reported dropped
+    │   │   │   ├── [x] A sample in every clock: 100 MS/s of 32 channels; on a device the
+    │   │   │   │       inputs' square waves arrive whole, 285 million samples in 2.85 s
     │   │   │   └── [ ] 1 GS/s: several samples in each clock (the input deserialisers)
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation

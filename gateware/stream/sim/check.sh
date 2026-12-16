@@ -14,7 +14,7 @@ mkdir -p "$work"
 # The link on the MCU's clock: a sample every 3 clocks, and every 2 with the first credit at
 # an even and at an odd clock. Then the link on the oscillator.
 # The last two with a flush after 1,024 clocks instead of 65,536.
-for run in "3 2000 1 16" "2 2000 1 16" "2 2001 1 16" "3 2000 0 16" "2 2001 0 16" "3 2000 1 10" "2 2001 0 10"; do
+for run in "3 2000 1 16" "2 2000 1 16" "2 2001 1 16" "1 2000 1 16" "3 2000 0 16" "2 2001 0 16" "1 2001 0 16" "3 2000 1 10" "2 2001 0 10"; do
     set -- $run
     iverilog -g2005 -P stream_tb.DIVIDE=$1 -P stream_tb.START=$2 -P stream_tb.MCU_CLOCK=$3 -P stream_tb.FLUSH_BITS=$4 -o "$work/tb.vvp" \
         gateware/stream/sim/stream_tb.v gateware/stream/rtl/stream_top.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/sample_window.v gateware/stream/rtl/stream_core.v \
