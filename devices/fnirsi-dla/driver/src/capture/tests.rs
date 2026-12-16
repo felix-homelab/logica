@@ -156,7 +156,7 @@ fn the_feeder_hands_on_each_channels_edges_from_the_window_on() {
     for block in &blocks {
         let taken = decoder.take(block, &mut |run| feeder.run(run, &mut sink).unwrap()).unwrap();
         if let Some(gap) = taken.gap {
-            feeder.dropped(gap.samples);
+            feeder.dropped(gap.at, gap.samples);
         }
         if taken.trigger {
             sink.trigger(taken.first - feeder.base().unwrap());
@@ -169,7 +169,9 @@ fn the_feeder_hands_on_each_channels_edges_from_the_window_on() {
     assert!(feeder.done());
     assert_eq!((feeder.samples(), sink.end), (wanted, wanted), "no more than asked for");
     assert_eq!(sink.trigger, Some(500), "the trigger counts from the window's first sample");
-    assert_eq!((feeder.dropped, feeder.drops), (300, 1));
+    assert_eq!((feeder.dropped, feeder.drops, feeder.first_drop), (300, 1, Some(2_000)));
+    let note = feeder.drop_note().unwrap();
+    assert!(note.contains("300 samples in one place, 2.000 ms into the capture"), "{note}");
     assert_eq!(sink.rate, 1e6);
     for (slot, &line) in lines.iter().enumerate() {
         for at in 0..wanted {

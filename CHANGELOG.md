@@ -23,6 +23,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **It loses far fewer samples to a busy computer.** The blocks are checked and decoded
   about three times faster: on a DLA-32 Plus, 50 MS/s of 32 channels that change often now
   arrive without a drop. (#109)
+- **A capture no longer drops samples at its start, and a drop says where it was.** The
+  computer's reads wait before the analyser starts sending, and the note on dropped samples
+  says how far into the capture the first one was. (#110)
 
 ### Removed
 
