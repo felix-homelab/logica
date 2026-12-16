@@ -7,9 +7,11 @@
 // is high, and `index` is the index of that sample. stream_top.v feeds it a test pattern,
 // gateware/inputs the analyser's inputs.
 //
-// A sample that comes while the packer cannot take it is dropped and counted, and the packer
-// is told before it takes the next one: the blocks then say where samples are missing and how
-// many. When no block has ended for 2^FLUSH_BITS clocks (1.3 ms at 100 MHz), the block in work
+// The samples go through a window (sample_window.v): a ring in block RAM that keeps the samples
+// before a trigger and lets the packer fall behind for a while. A sample that finds the ring
+// full is dropped and counted, and the packer is told at that place: the blocks then say where
+// samples are missing and how many. With a trigger set, the capture holds the samples kept
+// before it and everything after, and the block that starts with the trigger's sample says so. When no block has ended for 2^FLUSH_BITS clocks (1.3 ms at 100 MHz), the block in work
 // is sent as it is: lines that stand still would otherwise keep a block of runs from ending for
 // minutes.
 //
@@ -32,7 +34,10 @@
 // on the MCU's clock): its 26 free bits say what the frame is, its payload words carry the
 // values (devices/fnirsi-dla/protocol, `fpga_settings`, has the same):
 //     1, start: word 0 the sampling clock's clocks per sample (0: DIVIDE; 24 bits, 2 or
-//         more), word 1 the top's word.
+//         more), word 1 the top's word, and for a trigger words 2 to 5: the lines that must
+//         match, their values, the lines of which one must change, and the samples kept
+//         before (16 bits). Without words 2 to 5, or with no line in either, no trigger: the
+//         capture begins with the first sample.
 //         Everything starts again: no frame owed, the count of frames and the frame's number
 //         at 0, both buffers empty, the packer from its first block, the sample index at 0.
 //         Sampling begins at the next credit.
@@ -56,7 +61,8 @@ module stream_core #(
     // being let go, for `dla_fw hspi lines`. The MCU only reads them, so nothing fights.
     parameter PROBE = 0,
     // 1: take settings from the MCU (above). Only with the link on the MCU's clock.
-    parameter SETTINGS = 1
+    parameter SETTINGS = 1,
+    parameter RING_BITS = 12    // the window: 2^RING_BITS samples
 ) (
     input  wire        clk_50m,
     input  wire        clk_sample,
@@ -115,6 +121,15 @@ module stream_core #(
     reg        restarting_here = 1'b0;
     reg [23:0] start_divide;            // the link's side's
     reg [31:0] start_setting;           // the link's side's
+    reg [31:0] start_mask;              // the link's side's, and the three below
+    reg [31:0] start_value;
+    reg [31:0] start_edge;
+    reg [15:0] start_pre;
+    reg        armed_trigger = 1'b0;
+    reg [31:0] trigger_mask = 32'd0;
+    reg [31:0] trigger_value = 32'd0;
+    reg [31:0] trigger_edge = 32'd0;
+    reg [15:0] trigger_pre = 16'd0;
     reg        stop_asked;              // the link's side's
     reg        stop_met = 1'b0;
     reg        stop_seen = 1'b0;
@@ -122,27 +137,58 @@ module stream_core #(
     reg        finishing = 1'b0;        // the packer is yet to be told to finish
 
     reg [23:0] divide = DIVIDE;
+    // divide less one, set with it: tick is then a compare alone (with the subtraction in it,
+    // the path from divide to the window's count of dropped samples was too long at 100 MHz)
+    reg [23:0] divide_last = DIVIDE - 1;
     reg [23:0] divider = 24'd0;
-    assign     tick = running && divider == divide - 24'd1;
+    assign     tick = running && divider == divide_last;
+    wire [23:0] divide_asked = start_divide == 24'd0 ? DIVIDE : (start_divide < 24'd2 ? 24'd2 : start_divide);
     reg [63:0] next_index = 64'd0;      // the index of the sample that is due
     assign     index = next_index;
-    reg [63:0] missed = 64'd0;          // dropped, and not yet told to the packer
 
-    wire in_ready;
-    wire cmd_ready;
-    // The packer is told of dropped samples before it takes another; no sample goes with it.
-    // Never in a clock in which a sample is due: that sample would be missed too, and with a
-    // sample every 2 clocks and the packer ready every other clock, telling would never end
-    // (it did, on the device). Samples are never due two clocks running, so the next clock
-    // does.
-    wire tell = missed != 64'd0 && cmd_ready && !tick;
-    wire take = tick && !tell && missed == 64'd0 && in_ready;
-    // After a stop, once the count of dropped samples is told.
-    wire finish = finishing && missed == 64'd0 && cmd_ready && !rst;
-    // Clocks since a block ended; when they run out, the block in work goes. Like telling,
-    // never in a clock in which a sample is due.
+    wire        in_ready;
+    wire        cmd_ready;
+    wire        win_valid;
+    wire [31:0] win_sample;
+    wire        win_skip;
+    wire        win_trigger;
+    wire        win_drop;
+    wire [63:0] win_count;
+    wire        win_idle;
+    wire        win_lost;
+    wire        win_fired;
+    wire        win_command = win_skip || win_trigger || win_drop;
+    // After a stop, once the window has handed on everything.
+    wire finish = finishing && win_idle && cmd_ready && !rst;
+    // Clocks since a block ended; when they run out, the block in work goes.
     reg [FLUSH_BITS-1:0] quiet = {FLUSH_BITS{1'b0}};
-    wire flush = &quiet && running && !finishing && missed == 64'd0 && cmd_ready && !tick && !rst;
+    wire flush = &quiet && running && !finishing && !win_command && cmd_ready && !rst;
+
+    sample_window #(
+        .RING_BITS(RING_BITS)
+    ) window (
+        .clk(clk),
+        .rst(rst),
+        .tick(tick),
+        .sample(sample),
+        .index(next_index),
+        .armed(armed_trigger),
+        .mask(trigger_mask),
+        .value(trigger_value),
+        .edge_lines(trigger_edge),
+        .pre(trigger_pre),
+        .in_valid(win_valid),
+        .in_sample(win_sample),
+        .in_ready(in_ready),
+        .skip(win_skip),
+        .trigger(win_trigger),
+        .drop(win_drop),
+        .count(win_count),
+        .cmd_ready(cmd_ready && !finish && !flush),
+        .idle(win_idle),
+        .lost(win_lost),
+        .fired(win_fired)
+    );
 
     // The two buffers of 256 words. `filled[b]` turns over when buffer b has been filled,
     // `emptied[b]` (on the link's side) when it has gone out: b is full while they differ.
@@ -164,13 +210,15 @@ module stream_core #(
     ) packer (
         .clk(clk),
         .rst(rst),
-        .in_valid(take),
-        .in_sample(sample),
+        .in_valid(win_valid),
+        .in_sample(win_sample),
         .in_ready(in_ready),
         .finish(finish),
         .flush(flush),
-        .drop(tell),
-        .drop_count(missed),
+        .skip(win_skip),
+        .trigger(win_trigger),
+        .drop(win_drop),
+        .drop_count(win_count),
         .cmd_ready(cmd_ready),
         .out_valid(out_valid),
         .out_word(out_word),
@@ -194,9 +242,6 @@ module stream_core #(
 
         if (running) divider <= tick ? 24'd0 : divider + 24'd1;
         if (tick) next_index <= next_index + 64'd1;
-        // A sample that is due and not taken is missed; telling the packer clears the count.
-        if (tell) missed <= 64'd0;
-        else if (tick && !take) missed <= missed + 64'd1;
         if (finish) finishing <= 1'b0;
         if (flush || (out_valid && out_ready && out_end) || !running) quiet <= {FLUSH_BITS{1'b0}};
         else if (!(&quiet)) quiet <= quiet + 1'b1;
@@ -235,12 +280,17 @@ module stream_core #(
             finishing <= 1'b0;
             divider <= 24'd0;
             next_index <= 64'd0;
-            missed <= 64'd0;
             fill <= 1'b0;
             fill_at <= 8'd0;
-            divide <= start_divide == 24'd0 ? DIVIDE : (start_divide < 24'd2 ? 24'd2 : start_divide);
+            divide <= divide_asked;
+            divide_last <= divide_asked - 24'd1;
             setting <= start_setting;
             setting_given <= 1'b1;
+            armed_trigger <= start_mask != 32'd0 || start_edge != 32'd0;
+            trigger_mask <= start_mask;
+            trigger_value <= start_value;
+            trigger_edge <= start_edge;
+            trigger_pre <= start_pre;
         end else if (restarting_here && !rst) begin
             restarting_here <= 1'b0;
             restart_done <= restart_seen;
@@ -248,7 +298,7 @@ module stream_core #(
         if (rst) filled <= emptied_seen;
 
         counter <= counter + 1'b1;
-        if (tick && !take) red_left <= {TICK_BITS{1'b1}};
+        if (win_lost) red_left <= {TICK_BITS{1'b1}};
         else if (red_left != {TICK_BITS{1'b0}}) red_left <= red_left - 1'b1;
     end
 
@@ -280,18 +330,22 @@ module stream_core #(
     wire        rx_busy;
     wire        rx_ready;
     wire        rx_put;
-    wire [1:0]  rx_put_at;
+    wire [2:0]  rx_put_at;
     wire [31:0] rx_put_word;
     wire        rx_done;
     wire        rx_good;
     wire [3:0]  rx_number;
     wire [25:0] rx_user;
     wire [10:0] rx_words;
-    reg  [31:0] got [0:3];              // the first two payload words; then the CRC
+    reg  [31:0] got [0:7];              // the first six payload words; then the CRC
     initial restart_asked = 1'b0;
     initial stop_asked = 1'b0;
     initial start_divide = 24'd0;
     initial start_setting = 32'd0;
+    initial start_mask = 32'd0;
+    initial start_value = 32'd0;
+    initial start_edge = 32'd0;
+    initial start_pre = 16'd0;
     reg         restart_back_met = 1'b0;
     reg         restart_back = 1'b0;
     // From a start until the oscillator's side says it is done: nothing goes out.
@@ -307,7 +361,7 @@ module stream_core #(
                         && !rx_busy && !rx_done && !zero;
 
     hspi_receiver #(
-        .KEEP_BITS(2)
+        .KEEP_BITS(3)
     ) receiver (
         .clk(link_clk),
         .allow(SETTINGS != 0 && idle && !start),
@@ -389,6 +443,10 @@ module stream_core #(
         if (rx_done && rx_good && rx_user == 26'd1) begin
             start_divide <= rx_words >= 11'd1 ? got[0][23:0] : 24'd0;
             start_setting <= rx_words >= 11'd2 ? got[1] : 32'd0;
+            start_mask <= rx_words >= 11'd6 ? got[2] : 32'd0;
+            start_value <= rx_words >= 11'd6 ? got[3] : 32'd0;
+            start_edge <= rx_words >= 11'd6 ? got[4] : 32'd0;
+            start_pre <= rx_words >= 11'd6 ? got[5][15:0] : 16'd0;
             restart_asked <= !restart_asked;
             owed <= 8'd0;
             frames <= 26'd0;
@@ -409,7 +467,7 @@ module stream_core #(
     wire green = green_left != 8'd0;
     wire red = red_left != {TICK_BITS{1'b0}};
 
-    wire [31:0] probe = {owed, fill_at, 1'b0, tell, idle, missed != 64'd0, out_ready, out_valid,
+    wire [31:0] probe = {owed, fill_at, win_fired, win_drop, idle, !win_idle, out_ready, out_valid,
                          cmd_ready, in_ready, running, owed != 8'd0, empty_next, fill, full_here};
     assign to_mcu = {rx_ready, link_valid, link_request, link_clock};
     // The probe only while the MCU does not send.

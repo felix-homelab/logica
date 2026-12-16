@@ -17,9 +17,9 @@ mkdir -p "$work"
 for run in "3 2000 1 16" "2 2000 1 16" "2 2001 1 16" "3 2000 0 16" "2 2001 0 16" "3 2000 1 10" "2 2001 0 10"; do
     set -- $run
     iverilog -g2005 -P stream_tb.DIVIDE=$1 -P stream_tb.START=$2 -P stream_tb.MCU_CLOCK=$3 -P stream_tb.FLUSH_BITS=$4 -o "$work/tb.vvp" \
-        gateware/stream/sim/stream_tb.v gateware/stream/rtl/stream_top.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/stream_core.v \
+        gateware/stream/sim/stream_tb.v gateware/stream/rtl/stream_top.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/sample_window.v gateware/stream/rtl/stream_core.v \
         gateware/send/rtl/hspi_sender.v gateware/hear/rtl/hspi_receiver.v gateware/packer/rtl/packed_encoder.v
-    result=$(cd "$work" && vvp tb.vvp +blocks=blocks.hex +blocks2=blocks2.hex +blocks3=blocks3.hex | grep -E "^(PASS|FAIL)" || true)
+    result=$(cd "$work" && vvp tb.vvp +blocks=blocks.hex +blocks2=blocks2.hex +blocks3=blocks3.hex +blocks4=blocks4.hex +blocks5=blocks5.hex | grep -E "^(PASS|FAIL)" || true)
     echo "a sample every $1 clocks, first credit at clock $2, link on the $([ "$3" = 1 ] && echo "MCU's clock" || echo oscillator), flush after 2^$4 clocks: ${result:-FAIL: it said neither PASS nor FAIL}"
     case "$result" in PASS*) ;; *) exit 1 ;; esac
     cargo run -q -p logica-fnirsi-dla-protocol --example stream_check -- "$work/blocks.hex"
@@ -27,5 +27,12 @@ for run in "3 2000 1 16" "2 2000 1 16" "2 2001 1 16" "3 2000 0 16" "2 2001 0 16"
     if [ "$3" = 1 ]; then
         cargo run -q -p logica-fnirsi-dla-protocol --example stream_check -- "$work/blocks2.hex"
         cargo run -q -p logica-fnirsi-dla-protocol --example stream_check -- "$work/blocks3.hex"
+        # the two with a trigger: where they begin and where the trigger is
+        window=$(cargo run -q -p logica-fnirsi-dla-protocol --example stream_check -- "$work/blocks4.hex")
+        echo "$window"
+        case "$window" in *"from sample 2072, the trigger at 3072"*) ;; *) echo "FAIL: not the window asked for"; exit 1 ;; esac
+        window=$(cargo run -q -p logica-fnirsi-dla-protocol --example stream_check -- "$work/blocks5.hex")
+        echo "$window"
+        case "$window" in *"from sample 0, the trigger at 2048"*) ;; *) echo "FAIL: not the window asked for"; exit 1 ;; esac
     fi
 done

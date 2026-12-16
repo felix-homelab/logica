@@ -85,6 +85,8 @@ usage: dla_fw <subcommand>
   usb3 stream [megabytes] [packets]     on USB 3: have a test pattern sent on the stream endpoint (256 MB in bursts of 4 packets), check it and say how fast it came
   usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
                                         on USB 3, with the inputs design loaded (gateware/inputs): start it at rate samples per second (5,000,000) with the threshold's duty (384, of 2,048) and sign (0) and the test signals on the PWM outputs 0 to 3 on, relay that many blocks (65,536) and say how each input behaved; sweep: for each threshold setting the design steps through, plain: for the whole run. Then stop it
+  ... trigger <mask> <value> <edge> <before>
+                                        after usb3 relay or usb3 inputs: wait for the first sample that has value on the lines of mask and, if edge has a line, changes on one of those; keep about before samples from before it (at most 4,088). Numbers may be 0x hexadecimal
   usb3 relay [blocks] [packets] [rate]  on USB 3, with the stream design loaded (gateware/stream): switch the HSPI block on, start the design (at rate samples per second if given), have the firmware pass that many of the FPGA's blocks (16,384) on to the stream endpoint in bursts of 4 packets, check every block and sample, and say how fast they came. A design without settings has to be freshly loaded instead
   usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
@@ -730,7 +732,12 @@ fn echo<L: Link>(firmware: &mut Firmware<L>, count: u32) -> Result<(), String> {
 /// Switches the HSPI block on and starts the capture design loaded: its count, frame numbers
 /// and samples from 0. A design without settings does not take the start; it has to be freshly
 /// loaded instead, and is said to be so.
-fn start_design<L: Link>(firmware: &mut Firmware<L>, divide: u32, top: u32) -> Result<(), String> {
+fn start_design<L: Link>(
+    firmware: &mut Firmware<L>,
+    divide: u32,
+    top: u32,
+    trigger: Option<fpga_wire::Trigger>,
+) -> Result<(), String> {
     firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
     if firmware.description().more_capabilities & CAN_SEND_TO_FPGA == 0 {
         println!(
@@ -738,7 +745,11 @@ fn start_design<L: Link>(firmware: &mut Firmware<L>, divide: u32, top: u32) -> R
         );
         return Ok(());
     }
-    match firmware.fpga_start(divide, top) {
+    let started = match trigger {
+        Some(trigger) => firmware.fpga_start_triggered(divide, top, trigger),
+        None => firmware.fpga_start(divide, top),
+    };
+    match started {
         Ok(_) => Ok(()),
         Err(FirmwareError::NotTaken) => {
             println!(
@@ -767,6 +778,7 @@ fn relay<L: Link>(
     blocks: u32,
     packets: u8,
     rate: Option<u32>,
+    trigger: Option<fpga_wire::Trigger>,
 ) -> Result<(), String> {
     if firmware.description().link != 3 {
         return Err("The relay runs on USB 3: load the design, then usb3 stay.".into());
@@ -775,7 +787,7 @@ fn relay<L: Link>(
         return Err("This firmware cannot pass the FPGA's frames on to its stream endpoint.".into());
     }
     // The block's frame number starts at 0, as does the design's after a start.
-    start_design(firmware, rate.and_then(fpga_wire::divide).unwrap_or(0), 0)?;
+    start_design(firmware, rate.and_then(fpga_wire::divide).unwrap_or(0), 0, trigger)?;
     let bursts = blocks.div_ceil(u32::from(packets));
     let mut check = StreamCheck::new();
     let mut wrong: Option<String> = None;
@@ -817,6 +829,15 @@ fn relay<L: Link>(
         "{} blocks right, {} of them runs: {} samples, each the pattern's ({rate:.1} MS/s arrived); {} the design says it dropped; {} blocks lost on the way.",
         check.blocks, check.run_blocks, check.samples, check.dropped, check.lost_blocks
     );
+    if trigger.is_some() {
+        match (check.first, check.trigger) {
+            (Some(first), Some(fired)) => println!(
+                "The capture begins at sample {first}; the trigger fired at sample {fired}, {} samples later.",
+                fired - first
+            ),
+            _ => println!("No block said that the trigger fired."),
+        }
+    }
     result.map_err(failed)?;
     match wrong {
         Some(wrong) => Err(wrong),
@@ -862,12 +883,13 @@ fn inputs<L: Link>(
     setting: fpga_wire::InputsSetting,
     blocks: u32,
     rate: u32,
+    trigger: Option<fpga_wire::Trigger>,
 ) -> Result<(), String> {
     if firmware.description().link != 3 || firmware.description().capabilities & CAN_RELAY == 0 {
         return Err("This runs on USB 3 with firmware that relays: load the design, then usb3 stay.".into());
     }
     let sweep = setting.sweep;
-    start_design(firmware, fpga_wire::divide(rate).unwrap_or(0), setting.word())?;
+    start_design(firmware, fpga_wire::divide(rate).unwrap_or(0), setting.word(), trigger)?;
     let mut decoder = Decoder::new(Width::W32);
     let settle = u64::from(rate) / 50;
     let mut counts: std::collections::BTreeMap<u32, BitCount> = std::collections::BTreeMap::new();
@@ -875,7 +897,13 @@ fn inputs<L: Link>(
     let (mut setting, mut began) = (u32::MAX, 0u64);
     let before = std::cell::Cell::new(None::<u32>);
     let (mut wrong, mut dropped, mut samples) = (None::<String>, 0u64, 0u64);
+    // the block's first value, for the trigger's sample
+    let first_value = std::cell::Cell::new(None::<u32>);
+    let (mut window, mut fired) = (None::<u64>, None::<(u64, Option<u32>, Option<u32>)>);
     let mut count = |run: Run| {
+        if first_value.get().is_none() {
+            first_value.set(Some(run.value));
+        }
         let key = if sweep { run.value >> 16 & 0xFFF } else { 0 };
         if key != setting {
             (setting, began) = (key, run.index);
@@ -909,8 +937,14 @@ fn inputs<L: Link>(
                 wrong = Some(format!("A packet of {} bytes came.", packet.len()));
                 return;
             };
+            let value_before = before.get();
+            first_value.set(None);
             match decoder.take(&block_from_bytes(packet), &mut count) {
                 Ok(taken) => {
+                    window.get_or_insert(taken.first);
+                    if taken.trigger && fired.is_none() {
+                        fired = Some((taken.first, value_before, first_value.get()));
+                    }
                     samples += taken.samples;
                     if let Some(gap) = taken.gap {
                         dropped += gap.samples;
@@ -936,6 +970,18 @@ fn inputs<L: Link>(
     println!(
         "{samples} samples ({length:.2} s of signal) in {seconds:.2} s; {dropped} dropped by the design."
     );
+    if trigger.is_some() {
+        let hex = |value: Option<u32>| value.map_or("-".to_string(), |value| format!("{value:08x}"));
+        match (window, fired) {
+            (Some(first), Some((at, was, is))) => println!(
+                "The capture begins at sample {first}; the trigger fired at sample {at}, {} samples later: the inputs were {} before it and {} at it.",
+                at - first,
+                hex(was),
+                hex(is)
+            ),
+            _ => println!("No block said that the trigger fired."),
+        }
+    }
     if sweep {
         println!(
             "sign duty  IN0a      IN1a      IN2a      IN3a      | IN0b      IN1b      IN2b      IN3b      | IN4a-IN11a high"
@@ -1187,7 +1233,24 @@ fn map_lines<L: Link>(
 
 fn run() -> Result<(), String> {
     let words: Vec<String> = std::env::args().skip(1).collect();
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+    // `... trigger <mask> <value> <edge> <before>` at the end of usb3 relay or usb3 inputs
+    let trigger = match words.iter().position(|word| *word == "trigger") {
+        Some(at) => {
+            let number = |text: &str| match text.strip_prefix("0x") {
+                Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                None => text.parse().ok(),
+            };
+            let given: Vec<Option<u32>> = words[at + 1..].iter().map(|text| number(text)).collect();
+            let [Some(mask), Some(value), Some(edge), Some(before)] = given.as_slice() else {
+                return Err("trigger takes the lines that must match, their values, the lines of which one must change (each a number, 0x for hexadecimal) and the samples kept from before it.".into());
+            };
+            words.truncate(at);
+            let before = u16::try_from(*before).unwrap_or(u16::MAX).min(fpga_wire::MOST_BEFORE);
+            Some(fpga_wire::Trigger { mask: *mask, value: *value, edge: *edge, before })
+        }
+        None => None,
+    };
     // Read the words first, so that a wrong one does not need the analyser.
     enum Plan {
         Describe,
@@ -1517,10 +1580,10 @@ fn run() -> Result<(), String> {
             }
             result.map_err(failed)?;
         }
-        Plan::Relay(blocks, packets, rate) => relay(&mut firmware, blocks, packets, rate)?,
+        Plan::Relay(blocks, packets, rate) => relay(&mut firmware, blocks, packets, rate, trigger)?,
         Plan::Inputs(sweep, blocks, rate, duty, sign) => {
             let setting = fpga_wire::InputsSetting { duty, sign, test_outputs: true, sweep };
-            inputs(&mut firmware, setting, blocks, rate)?;
+            inputs(&mut firmware, setting, blocks, rate, trigger)?;
         }
         Plan::Usb3Try(tenths, mode, survey) => {
             let away_only = mode != 0 && mode != 4;

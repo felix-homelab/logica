@@ -49,8 +49,13 @@ fn check(path: &str) -> Result<String, String> {
     if check.lost_blocks != 0 {
         return Err(format!("{} blocks are missing between the ones that came", check.lost_blocks));
     }
+    let window = match (check.first, check.trigger) {
+        (Some(first), Some(trigger)) => format!(", from sample {first}, the trigger at {trigger}"),
+        (Some(first), None) if first != 0 => format!(", from sample {first}"),
+        _ => String::new(),
+    };
     Ok(format!(
-        "{} blocks ({} of them runs), {} samples, {} dropped by the design and said so",
+        "{} blocks ({} of them runs), {} samples, {} dropped by the design and said so{window}",
         check.blocks, check.run_blocks, check.samples, check.dropped
     ))
 }

@@ -26,7 +26,10 @@ It is the first part of the capture path of our own design
   that samples were not taken; the next block carries the mark and starts that much later.
   That is how a full memory is to be reported, instead of wrong samples. `flush` sends what
   is in work now if it holds a sample, and goes on (`Encoder::flush` in the reference): for
-  lines that stand still, whose one run would keep a block from ending for minutes.
+  lines that stand still, whose one run would keep a block from ending for minutes. `skip`
+  with `drop_count` says that the capture begins that much later, as a trigger's window does
+  (no mark: those samples are not part of the capture). `trigger` sends what is in work, and
+  the next block, which starts with the trigger's sample, carries flag bit 5.
 - A command is taken when `cmd_ready` is high. It is low while a block is being sent, and
   for one cycle after a block went or samples were dropped: the index of the next block's
   first sample is summed in that cycle, not in the one that decides that a block goes.
@@ -56,7 +59,8 @@ makes of them (`packed_vectors`, an example of the protocol crate): stretches th
 every sample, now and then, or not at all; dropped samples, also twice in a row and with a
 count of 0; a run longer than a token of 16 channels holds; a first block whose last plain
 sample is the one that does not fit the runs; three captures and a finish with nothing in
-work. The testbench feeds them with pauses and takes the words with pauses, and compares
+work; flushes; captures that begin later (`skip`, before the first sample and right after a
+finish); triggers in the middle of a block, right after one ended and with nothing in work. The testbench feeds them with pauses and takes the words with pauses, and compares
 every word.
 
 It passes for all three widths (2026-12-14, Icarus Verilog 12.0): 249, 267 and 611 blocks,

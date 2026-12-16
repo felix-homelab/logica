@@ -328,6 +328,17 @@ impl<L: Link> Firmware<L> {
         self.fpga_frame(crate::fpga_wire::START, &crate::fpga_wire::start(divide, top))
     }
 
+    /// Sends a capture design a start that waits for `trigger` (gateware/stream/rtl/sample_window.v):
+    /// no block comes before it fires.
+    pub fn fpga_start_triggered(
+        &mut self,
+        divide: u32,
+        top: u32,
+        trigger: crate::fpga_wire::Trigger,
+    ) -> Result<HspiSent, FirmwareError> {
+        self.fpga_frame(crate::fpga_wire::START, &crate::fpga_wire::start_triggered(divide, top, trigger))
+    }
+
     /// Sends a capture design a stop ([`crate::fpga_wire::STOP`]).
     pub fn fpga_stop(&mut self) -> Result<HspiSent, FirmwareError> {
         self.fpga_frame(crate::fpga_wire::STOP, &[0])
@@ -794,7 +805,9 @@ mod tests {
         firmware.hspi_start(wire::HSPI_CFG_TOGGLE, wire::HSPI_AUX_PLAIN).unwrap();
         assert!(firmware.fpga_start(2, 0x1180).unwrap().done);
         assert!(firmware.fpga_stop().unwrap().done);
-        assert_eq!(fake.chip.sent, [(1, vec![2, 0x1180]), (2, vec![0])]);
+        let rising = crate::fpga_wire::Trigger::rising(0, 500);
+        assert!(firmware.fpga_start_triggered(4, 0, rising).unwrap().done);
+        assert_eq!(fake.chip.sent, [(1, vec![2, 0x1180]), (2, vec![0]), (1, vec![4, 0, 1, 1, 1, 500])]);
     }
 
     #[test]

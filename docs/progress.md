@@ -155,7 +155,10 @@ Logica
     │   │   │               design) begins anew without a fresh load, a stop sends the last
     │   │   │               block; ours gives way to the MCU's frames. On a device: one load,
     │   │   │               relays at 1 kS/s to 25 MS/s and 20 short runs, every sample right
-    │   │   ├── [ ] The trigger
+    │   │   ├── [x] The trigger: on a pattern and an edge of any lines, with up to 4,088
+    │   │   │       samples kept from before it in a ring before the packer; the block
+    │   │   │       with the trigger's sample says so. On a device: the window and the
+    │   │   │       trigger's place right at 1, 25 and 50 MS/s
     │   │   └── [ ] The DDR3 memory as the sample buffer (512 MB; last)
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
     │
@@ -188,4 +191,4 @@ Logica
    inputs instead.
 3. The firmware passing those blocks on over USB 3, and the driver decoding them.
 
-After that: the sample rates above one sample in a clock, the trigger, and the memory.
+After that: the sample rates above one sample in a clock and the memory.
