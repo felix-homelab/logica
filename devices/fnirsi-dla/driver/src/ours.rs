@@ -201,13 +201,23 @@ impl<L: Link> Firmware<L> {
     /// `0xDB`, relaying: has the firmware pass the frames that come from the FPGA on to its
     /// stream endpoint, `bursts` bursts of `packets` packets of one payload each, and reads
     /// them. On USB 3 only, with the HSPI block on with [`wire::HSPI_CFG_TOGGLE`].
+    ///
+    /// `per_second` is the fewest packets a second the design is sure to send: the reads are
+    /// made small enough to fill within half a second of that, as each must fill within the
+    /// time a reply is waited for. A capture design sends a block at least every 1.3 ms, or
+    /// with every sample when they come slower (gateware/stream).
     pub fn stream_relay(
         &mut self,
         packets: u8,
         bursts: u32,
+        per_second: u32,
         take: &mut dyn FnMut(&[u8]),
     ) -> Result<(), FirmwareError> {
-        self.stream(&wire::stream_relay(packets, bursts), packets, bursts, take)
+        let burst = usize::from(packets) * wire::STREAM_PACKET;
+        let half_second =
+            usize::try_from(per_second / 2).unwrap_or(usize::MAX).saturating_mul(wire::STREAM_PACKET);
+        let chunk = burst * (half_second.min(1 << 20) / burst).max(1);
+        self.stream_in(&wire::stream_relay(packets, bursts), packets, bursts, chunk, take)
     }
 
     fn stream(
@@ -217,11 +227,23 @@ impl<L: Link> Firmware<L> {
         bursts: u32,
         take: &mut dyn FnMut(&[u8]),
     ) -> Result<(), FirmwareError> {
+        // about a megabyte at a time, in whole bursts
+        let burst = usize::from(packets) * wire::STREAM_PACKET;
+        let chunk = burst * ((1 << 20) / burst).max(1);
+        self.stream_in(command, packets, bursts, chunk, take)
+    }
+
+    fn stream_in(
+        &mut self,
+        command: &[u8],
+        packets: u8,
+        bursts: u32,
+        chunk: usize,
+        take: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), FirmwareError> {
         Self::ask(&mut self.link, command, wire::parse_stream_test)?;
         let burst = usize::from(packets) * wire::STREAM_PACKET;
         let total = burst * usize::try_from(bursts).unwrap_or(usize::MAX);
-        // about a megabyte at a time, in whole bursts
-        let chunk = burst * ((1 << 20) / burst).max(1);
         self.link.read_stream(wire::STREAM_ENDPOINT, total, chunk, ANSWER_WITHIN, take)?;
         Ok(())
     }
@@ -302,7 +324,7 @@ impl<L: Link> Firmware<L> {
     /// just before puts its frame number back to 0, as the start does the design's. An error
     /// when the design did not take the frame: one without settings never answers, and the
     /// firmware then switches the block off and on again.
-    pub fn fpga_start(&mut self, divide: u16, top: u32) -> Result<HspiSent, FirmwareError> {
+    pub fn fpga_start(&mut self, divide: u32, top: u32) -> Result<HspiSent, FirmwareError> {
         self.fpga_frame(crate::fpga_wire::START, &crate::fpga_wire::start(divide, top))
     }
 

@@ -37,13 +37,13 @@ the host software and are released with it (ADR 0012).
   routed for the PGL22G it takes under 5 % of the LUTs and two or three block RAMs and reaches
   116 MHz when asked for 100 MHz and about 160 MHz at most (2026-12-15); it takes one sample in a clock cycle.
 - [`stream/`](stream/README.md) puts the two together: a test pattern sampled at up to
-  25 MS/s, packed by the packer and sent one block in a frame over the link, which runs at
+  50 MS/s on 100 MHz from the FPGA's PLL, packed by the packer and sent one block in a frame over the link, which runs at
   60 MHz on the MCU's clock (236 MB/s, measured). On a DLA-32 Plus
   the MCU's block receives the blocks and the host's reference decoder finds every sample
   right, with dropped samples reported where they happened (2026-12-15). Its core
   (`stream_core.v`) is what every capture design is built on.
 - [`inputs/`](inputs/README.md) samples the analyser's 32 inputs on that core, at up to
-  25 MS/s, with the input threshold as a PWM, and can sweep the threshold. On a DLA-32 Plus the
+  50 MS/s, with the input threshold as a PWM, and can sweep the threshold. On a DLA-32 Plus the
   host saw the square waves the PWM outputs put on inputs 0 to 3, through our firmware's
   relay over USB 3 (2026-12-15).
 - [`hear/`](hear/README.md) receives frames from the MCU and sends each back on the next

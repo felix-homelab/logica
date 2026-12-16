@@ -34,6 +34,7 @@ module inputs_tb;
 
     inputs_top #(
         .DIVIDE(3),
+        .SAMPLE_PLL(0),
         .SWEEP(SWEEP),
         .DUTY(700),
         .SIGN(1),

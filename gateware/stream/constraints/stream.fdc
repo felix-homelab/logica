@@ -13,7 +13,11 @@ create_clock -name {clk_50m} [get_ports {clk_50m}] -period {20} -waveform {0 10}
 # crosses between them only through registers made for that.
 create_clock -name {mcu_clk} [get_ports {from_mcu[0]}] -period {8.333} -waveform {0 4.166}
 define_attribute {n:from_mcu[0]} {PAP_CLOCK_DEDICATED_ROUTE} {FALSE}
-set_clock_groups -name {unrelated} -asynchronous -group [get_clocks {clk_50m}] -group [get_clocks {mcu_clk}]
+# The sampling clock: 100 MHz from the PLL (rtl/sample_clock.v), twice the oscillator's. The
+# suite would infer it; it is named here so that it can be put in a group of its own. The
+# design crosses between it and the other two only through registers made for that.
+create_generated_clock -name {sample_clk} -source [get_ports {clk_50m}] [get_pins {clocks/made.pll:CLKOUT0}] -master_clock {clk_50m} -edges {1 2 3} -edge_shift {0.000000 -5.000000 -10.000000} -add
+set_clock_groups -name {unrelated} -asynchronous -group [get_clocks {clk_50m}] -group [get_clocks {mcu_clk}] -group [get_clocks {sample_clk}]
 
 # The 50 MHz oscillator. B15 is not one of the part's clock pins, so the way from it to the
 # clock network is not the dedicated one, and place and route refuses that (Place-0084)

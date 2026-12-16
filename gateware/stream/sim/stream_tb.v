@@ -58,7 +58,8 @@ module stream_tb;
         .DIVIDE(DIVIDE),
         .MCU_CLOCK(MCU_CLOCK),
         .TICK_BITS(4),
-        .FLUSH_BITS(FLUSH_BITS)
+        .FLUSH_BITS(FLUSH_BITS),
+        .SAMPLE_PLL(0)
     ) dut (
         .clk_50m(clk),
         .from_mcu({credit, mcu_ready, mcu_valid, mcu_request, mclk}),

@@ -6,13 +6,12 @@
 //
 // Each input reaches two pins of the FPGA (devices/fnirsi-dla/docs/pinout.md, "The inputs
 // (measured)"); `input_a` is the first pin of each pair as that table lists it, `input_b` the
-// second. Both are read as 3.3 V CMOS and go through two registers on the 50 MHz clock
-// before they are sampled.
+// second. Both are read as 3.3 V CMOS and go through two registers on the sampling clock
+// (100 MHz from the PLL, gateware/stream/rtl/sample_clock.v) before they are sampled.
 //
 // The input threshold is a PWM on `threshold_level`, filtered on the board, with its sign on
 // `threshold_sign`; which duty gives which threshold is not known yet. With SWEEP = 1 the
-// design steps the threshold through 64 settings, each held for 2^STEP_BITS clocks
-// (about 84 ms), and puts the setting into every sample, so that the host can tell from the
+// design steps the threshold through 64 settings, each held for about 84 ms, and puts the setting into every sample, so that the host can tell from the
 // samples alone at which settings the inputs follow what drives them:
 //     [3:0]   inputs 0 to 3, first pin       [15:8]  inputs 4 to 11, first pin
 //     [7:4]   inputs 0 to 3, second pin      [26:16] the duty, of 2,048   [27] the sign
@@ -31,15 +30,16 @@
 `default_nettype none
 
 module inputs_top #(
-    parameter DIVIDE = 10,          // a sample every DIVIDE clocks of 50 MHz: 5 MS/s
+    parameter SAMPLE_PLL = 1,       // 1: sample on 100 MHz from the PLL; 0: on the oscillator
+    parameter DIVIDE = 20,          // a sample every DIVIDE clocks of the sampling clock
     parameter SWEEP = 0,
     parameter DUTY = 384,           // the threshold's PWM, of 2,048, when not sweeping: right
     parameter SIGN = 0,             // for 3.3 V logic (README.md)
-    parameter STEP_BITS = 22,       // a sweep's setting lasts 2^STEP_BITS clocks
+    parameter STEP_BITS = 23,       // a sweep's setting lasts 2^STEP_BITS clocks
     parameter TEST_OUTPUTS = 0,
     parameter MCU_CLOCK = 1,
     parameter HALF = 1,
-    parameter TICK_BITS = 24,
+    parameter TICK_BITS = 25,
     parameter PROBE = 0
 ) (
     input  wire        clk_50m,
@@ -56,7 +56,11 @@ module inputs_top #(
     input  wire [31:0] input_b
 );
 
-    wire clk = clk_50m;
+    // The test outputs' periods and the PWM are counted in clocks of the sampling clock.
+    localparam MHZ = SAMPLE_PLL != 0 ? 100 : 50;
+    wire clk;
+    wire clk_ready;
+    sample_clock #(.PLL(SAMPLE_PLL)) clocks (.clk_50m(clk_50m), .clk(clk), .ready(clk_ready));
 
     // The inputs, through two registers each.
     reg [31:0] a_met = 32'd0;
@@ -76,8 +80,8 @@ module inputs_top #(
     wire                sign = sweeping ? step[5] : (setting_given ? setting[11] : (SIGN != 0));
     wire                outputs_on = setting_given ? setting[12] : (TEST_OUTPUTS != 0);
 
-    // The test outputs: each toggles after 25, 50, 100 or 200 clocks.
-    reg [7:0] out_count = 8'd0;
+    // The test outputs: each toggles after half a microsecond, one, two or four.
+    reg [8:0] out_count = 9'd0;
     reg [3:0] outs = 4'd0;
 
     always @(posedge clk) begin
@@ -90,11 +94,11 @@ module inputs_top #(
         step_left <= step_left + 1'b1;
         if (step_left == {STEP_BITS{1'b1}}) step <= step + 6'd1;
 
-        out_count <= out_count == 8'd199 ? 8'd0 : out_count + 8'd1;
-        if (out_count % 25 == 24) outs[0] <= !outs[0];
-        if (out_count % 50 == 49) outs[1] <= !outs[1];
-        if (out_count % 100 == 99) outs[2] <= !outs[2];
-        if (out_count == 8'd199) outs[3] <= !outs[3];
+        out_count <= out_count == 4 * MHZ - 1 ? 9'd0 : out_count + 9'd1;
+        if (out_count % (MHZ / 2) == MHZ / 2 - 1) outs[0] <= !outs[0];
+        if (out_count % MHZ == MHZ - 1) outs[1] <= !outs[1];
+        if (out_count % (2 * MHZ) == 2 * MHZ - 1) outs[2] <= !outs[2];
+        if (out_count == 4 * MHZ - 1) outs[3] <= !outs[3];
     end
 
     wire [31:0] swept = {4'd0, sign, duty, a_now[11:4], b_now[3:0], a_now[3:0]};
@@ -111,6 +115,8 @@ module inputs_top #(
         .SETTINGS(MCU_CLOCK)
     ) core (
         .clk_50m(clk_50m),
+        .clk_sample(clk),
+        .clk_sample_ready(clk_ready),
         .from_mcu(from_mcu),
         .to_mcu(to_mcu),
         .mcu_data(mcu_data),

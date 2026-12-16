@@ -9,13 +9,17 @@
 //
 // A sample that comes while the packer cannot take it is dropped and counted, and the packer
 // is told before it takes the next one: the blocks then say where samples are missing and how
-// many. When no block has ended for 2^FLUSH_BITS clocks (1.3 ms), the block in work is sent as
-// it is: lines that stand still would otherwise keep a block of runs from ending for minutes.
+// many. When no block has ended for 2^FLUSH_BITS clocks (1.3 ms at 100 MHz), the block in work
+// is sent as it is: lines that stand still would otherwise keep a block of runs from ending for
+// minutes.
 //
 // Two clocks. The samples, the packer and the filling of the two block buffers run on the
-// board's 50 MHz oscillator. The link runs on `link_clk`: with MCU_CLOCK = 1 (the default) the
+// sampling clock, `clk_sample`: 100 MHz from the FPGA's PLL in the designs (sample_clock.v),
+// the oscillator in the simulations. Until `clk_sample_ready` (the PLL's lock) that side is
+// held in reset. The link runs on `link_clk`: with MCU_CLOCK = 1 (the default) the
 // clock the MCU's HSPI block puts out on its HTCLK line, 120 MHz with our firmware and running
-// only while the block is on; with MCU_CLOCK = 0 the oscillator, as in the send design. The
+// only while the block is on; with MCU_CLOCK = 0 the board's 50 MHz oscillator, as in the
+// send design. The
 // sender makes the link's clock from it at half its rate: 60 MHz or 25 MHz. The buffers are
 // where the two meet: each has a flag in each clock, a toggle, that says it was filled or
 // emptied, and each side sees the other's through two registers, so it only ever sees a
@@ -27,7 +31,8 @@
 // Settings come from the MCU, as frames the other way (with SETTINGS = 1, which needs the link
 // on the MCU's clock): its 26 free bits say what the frame is, its payload words carry the
 // values (devices/fnirsi-dla/protocol, `fpga_settings`, has the same):
-//     1, start: word 0 the clocks of 50 MHz per sample (0: DIVIDE), word 1 the top's word.
+//     1, start: word 0 the sampling clock's clocks per sample (0: DIVIDE; 24 bits, 2 or
+//         more), word 1 the top's word.
 //         Everything starts again: no frame owed, the count of frames and the frame's number
 //         at 0, both buffers empty, the packer from its first block, the sample index at 0.
 //         Sampling begins at the next credit.
@@ -42,11 +47,11 @@
 `default_nettype none
 
 module stream_core #(
-    parameter DIVIDE = 50,      // a sample every DIVIDE clocks of 50 MHz, 2 or more: 1 MS/s
+    parameter DIVIDE = 100,     // a sample every DIVIDE clocks of `clk_sample`, 2 or more
     parameter MCU_CLOCK = 1,    // 1: the link on the MCU's clock; 0: on the oscillator
     parameter HALF = 1,         // half a period of the link's clock, in clocks of `link_clk`
-    parameter TICK_BITS = 24,   // the light: red lasts 2^TICK_BITS clocks of 50 MHz
-    parameter FLUSH_BITS = 16,  // a block goes out at the latest after 2^FLUSH_BITS clocks
+    parameter TICK_BITS = 25,   // the light: red lasts 2^TICK_BITS clocks of `clk_sample`
+    parameter FLUSH_BITS = 17,  // a block goes out at the latest after 2^FLUSH_BITS clocks
     // 1: between frames the data lines show the design's state (`probe` below) instead of
     // being let go, for `dla_fw hspi lines`. The MCU only reads them, so nothing fights.
     parameter PROBE = 0,
@@ -54,6 +59,8 @@ module stream_core #(
     parameter SETTINGS = 1
 ) (
     input  wire        clk_50m,
+    input  wire        clk_sample,
+    input  wire        clk_sample_ready,
     // What the MCU sends: its clock, its request and valid for its frames, its ready for our
     // frames, and the credit line.
     input  wire [4:0]  from_mcu,
@@ -68,12 +75,12 @@ module stream_core #(
     output wire        tick,
     output wire [63:0] index,
     // The top's word of the latest start, and whether a start has come since the design was
-    // loaded: until then the top goes by its parameters. In the oscillator's clock.
+    // loaded: until then the top goes by its parameters. In the sampling clock.
     output reg  [31:0] setting = 32'd0,
     output reg         setting_given = 1'b0
 );
 
-    wire clk = clk_50m;
+    wire clk = clk_sample;
     wire link_clk = MCU_CLOCK != 0 ? from_mcu[0] : clk_50m;
     wire mcu_request = from_mcu[1];
     wire mcu_valid = from_mcu[2];
@@ -81,12 +88,12 @@ module stream_core #(
     wire credit_pin = from_mcu[4];
 
     // The packer's registers have no values of their own: it is held in reset for the
-    // design's first 16 clocks.
+    // design's first 16 clocks once the sampling clock is good.
     reg [3:0] reset_left = 4'hF;
     wire      rst = reset_left != 4'h0;
 
     // =====================================================================================
-    // The oscillator's side: samples, packer, filling the buffers
+    // The sampling side: samples, packer, filling the buffers
     // =====================================================================================
 
     // Sampling starts at the first credit after the design was loaded or a start came. The
@@ -106,7 +113,7 @@ module stream_core #(
     reg        restart_seen = 1'b0;
     reg        restart_done = 1'b0;
     reg        restarting_here = 1'b0;
-    reg [15:0] start_divide;            // the link's side's
+    reg [23:0] start_divide;            // the link's side's
     reg [31:0] start_setting;           // the link's side's
     reg        stop_asked;              // the link's side's
     reg        stop_met = 1'b0;
@@ -114,9 +121,9 @@ module stream_core #(
     reg        stop_done = 1'b0;
     reg        finishing = 1'b0;        // the packer is yet to be told to finish
 
-    reg [15:0] divide = DIVIDE;
-    reg [15:0] divider = 16'd0;
-    assign     tick = running && divider == divide - 16'd1;
+    reg [23:0] divide = DIVIDE;
+    reg [23:0] divider = 24'd0;
+    assign     tick = running && divider == divide - 24'd1;
     reg [63:0] next_index = 64'd0;      // the index of the sample that is due
     assign     index = next_index;
     reg [63:0] missed = 64'd0;          // dropped, and not yet told to the packer
@@ -175,7 +182,8 @@ module stream_core #(
     reg [TICK_BITS-1:0] red_left = {TICK_BITS{1'b0}};
 
     always @(posedge clk) begin
-        if (rst) reset_left <= reset_left - 4'h1;
+        if (!clk_sample_ready) reset_left <= 4'hF;
+        else if (rst) reset_left <= reset_left - 4'h1;
 
         go_met <= go;
         go_seen <= go_met;
@@ -184,7 +192,7 @@ module stream_core #(
             running <= 1'b1;
         end
 
-        if (running) divider <= tick ? 16'd0 : divider + 16'd1;
+        if (running) divider <= tick ? 24'd0 : divider + 24'd1;
         if (tick) next_index <= next_index + 64'd1;
         // A sample that is due and not taken is missed; telling the packer clears the count.
         if (tell) missed <= 64'd0;
@@ -225,12 +233,12 @@ module stream_core #(
             reset_left <= 4'hF;
             running <= 1'b0;
             finishing <= 1'b0;
-            divider <= 16'd0;
+            divider <= 24'd0;
             next_index <= 64'd0;
             missed <= 64'd0;
             fill <= 1'b0;
             fill_at <= 8'd0;
-            divide <= start_divide == 16'd0 ? DIVIDE : (start_divide < 16'd2 ? 16'd2 : start_divide);
+            divide <= start_divide == 24'd0 ? DIVIDE : (start_divide < 24'd2 ? 24'd2 : start_divide);
             setting <= start_setting;
             setting_given <= 1'b1;
         end else if (restarting_here && !rst) begin
@@ -282,7 +290,7 @@ module stream_core #(
     reg  [31:0] got [0:3];              // the first two payload words; then the CRC
     initial restart_asked = 1'b0;
     initial stop_asked = 1'b0;
-    initial start_divide = 16'd0;
+    initial start_divide = 24'd0;
     initial start_setting = 32'd0;
     reg         restart_back_met = 1'b0;
     reg         restart_back = 1'b0;
@@ -379,7 +387,7 @@ module stream_core #(
             armed <= 1'b0;
         end
         if (rx_done && rx_good && rx_user == 26'd1) begin
-            start_divide <= rx_words >= 11'd1 ? got[0][15:0] : 16'd0;
+            start_divide <= rx_words >= 11'd1 ? got[0][23:0] : 24'd0;
             start_setting <= rx_words >= 11'd2 ? got[1] : 32'd0;
             restart_asked <= !restart_asked;
             owed <= 8'd0;
