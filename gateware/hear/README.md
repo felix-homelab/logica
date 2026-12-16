@@ -59,7 +59,24 @@ On the bench, with our firmware that can send to the FPGA (`0xDC` with 7 to 9):
     dla_fw load gateware/hear/build/generate_bitstream/hear_top.bin
     dla_fw hspi echo 1000
 
+## On a device (2026-12-16)
+
+Loaded into the maintainer's DLA-32 Plus with `dla_fw load`, without a flash write, running our
+firmware 0.2.0 with the send commands (19,960 bytes, CRC-32 `0x2aa20b32`):
+
+- `hspi echo 20`, `hspi echo 1000` and `hspi echo 5000`: 6,020 frames went to the FPGA and came
+  back, about 150,000 words, every word right; the FPGA found every CRC and number right.
+  Frames of 15 to 256 words were among them.
+- `hspi send` of 1, 14 and 256 words: the block said each was sent after 0.2, 0.3 and 2.4 µs.
+- A run of `hspi echo` straight after another fails at its first frame with the block's
+  number error (status `0x04`): `hspi echo` switches the block off and on, which puts the MCU's
+  receive number back to 0, while the design counts on. Loading the design again before each
+  run is the way round, as for the stream design's relay; the capture designs will start
+  their count again when the MCU tells them to start.
+
 `hspi echo` sends frames of random words with the firmware, mostly of 1 to 14 words and every
 eighth of 15 to 256, each followed by one credit, and checks the frame back's words and fields.
 `hspi send` with another design loaded (stream, which takes no frame) shows what the firmware
-does when a frame does not go: after 10 ms it switches the block off and on again.
+does when a frame does not go: after 10 ms it switches the block off and on again. On the
+device that happened for frames of 4 and 256 words, and `hspi blocks 20` then read the
+stream design's blocks right, as it does without the failed send.

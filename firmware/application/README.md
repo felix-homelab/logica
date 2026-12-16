@@ -95,7 +95,9 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   switches the block off and on again and says so. The FPGA must be ready to receive: our
   hear design ([gateware/hear](../../gateware/hear/README.md)) is, and sends each frame back
   on the next credit. The second capability byte of `0xD0` (byte 12) says that a firmware
-  can send.
+  can send. On the analyser (2026-12-16) 6,000 frames of 1 to 256 words went to the hear
+  design and came back right, and a frame the stream design did not take had the block
+  switched off and on, after which it received as before.
 - **Passes the FPGA's frames on over USB 3** (`0xDB` with byte 3 = 1, "relay"). It runs on
   the analyser ([below](#passing-the-fpgas-blocks-on-over-usb-3-2026-12-15)). On USB 3, with the HSPI block on and its two buffers in turn, the block
   writes each frame's 1,024-byte payload into the next slot of a ring of 48 in RAMX, and

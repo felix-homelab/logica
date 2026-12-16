@@ -16,3 +16,10 @@ another project was opened to write it.
   stream design's pins and clocks).
 
 The receiver, the echo, the testbench and its model of the block are ours.
+
+## On a device (2026-12-16)
+
+Built on the maintainer's build server (Pango Design Suite 2024.2-SP2) and loaded by the same
+agent with `dla_fw load`, without a flash write, into the maintainer's DLA-32 Plus, after the
+maintainer said yes to installing the firmware with the send commands. Afterwards the flash's
+design was loaded again with `dla_fw supply reload`. The results are in the README.

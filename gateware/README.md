@@ -47,8 +47,9 @@ the host software and are released with it (ADR 0012).
   host saw the square waves the PWM outputs put on inputs 0 to 3, through our firmware's
   relay over USB 3 (2026-12-15).
 - [`hear/`](hear/README.md) receives frames from the MCU and sends each back on the next
-  credit, so that the host can check the direction that settings will take. Checked in
-  simulation and built; on a device it needs our firmware with the send command.
+  credit, so that the host can check the direction that settings will take. On a DLA-32 Plus
+  6,000 frames of 1 to 256 words went from the MCU to the FPGA and back, every word right
+  (2026-12-16).
 - Verilog and Pango Design Suite are what that first design uses, not a decision: no hardware
   description language or toolchain is chosen for the real design, and no layout is decided.
 - The part is a **Pango PGL22G in the MBG324 package** (the open firmware project names it; the
