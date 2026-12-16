@@ -1,12 +1,13 @@
 # The firmware
 
 **A skeleton. It runs on one DLA-32 Plus since 2026-12-14, where it does what is listed
-below. It cannot capture, and nothing here is for installing.** This is the start of Logica's own firmware for the CH569 of the FNIRSI DLA-16/32
+below. With a capture design of ours loaded from the bench it captures on USB 3, and nothing
+here is for installing.** This is the start of Logica's own firmware for the CH569 of the FNIRSI DLA-16/32
 Plus: the application that [our bootloader](../bootloader/README.md) starts. Where it is going,
 and in which order, is in [the firmware note](../README.md).
 
-An analyser that runs it is of no use yet: it answers a few commands, gives the FPGA its
-supply and does nothing else.
+An analyser that runs it captures only on the bench: the capture design is loaded with the
+bench tool, there is no threshold in volts, and only the inputs design takes a capture's start.
 FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's file, with
 "Update firmware…" in the app (ADR 0016).
 
@@ -193,9 +194,14 @@ chip's factory bootloader, with the case open
 ## From the computer
 
 Logica lists an analyser that runs this firmware with its model and the firmware's version,
-says that it cannot capture, and offers "Update firmware…", which sends it into the bootloader
-and writes FNIRSI's firmware (the driver's `adapter.rs`). Opening it for a capture is refused
-with the same sentence.
+and offers "Update firmware…", which sends it into the bootloader and writes FNIRSI's firmware
+(the driver's `adapter.rs`). On USB 3 it is listed with its channels and captures in Stream
+(the driver's `capture.rs`): 100 MHz divided by a whole number, 8, 16 or 32 channels as the
+highest enabled one needs, one trigger level of levels and one edge, up to 4,088 samples before
+it. The FPGA has to hold a capture design of ours (`gateware/inputs`, loaded with `dla_fw load`
+and moved to USB 3 with `dla_fw usb3 stay`); a start it does not take is refused with that
+sentence. On USB 2 the list says why it cannot capture, and opening it is refused with the same
+sentence.
 
 For the bench there is a tool of its own, which is not an engine command and not reachable
 through MCP:

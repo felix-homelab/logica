@@ -1,0 +1,167 @@
+//! Captures through the engine's driver interface from an analyser that runs Logica's firmware
+//! with the inputs design (`gateware/inputs`) in its FPGA, on USB 3: lists it, opens it,
+//! configures a Stream and runs it into a sink that counts each channel's edges.
+//!
+//! ```text
+//! cargo run --release -p logica-fnirsi-dla --example dla_capture -- [rate] [samples] [channels] [trigger]
+//! ```
+//!
+//! rate in samples per second (1,000,000), samples per channel (10,000,000), the highest
+//! channel (3: channels 0 to 3) and, as a trigger, `rise<n>` or `fall<n>` on channel n with
+//! 10 % of the samples before it. The design's test outputs stay off unless
+//! `LOGICA_TEST_OUTPUTS=1` is set: then PWM0 to PWM3 put out 1 MHz, 500, 250 and 125 kHz, which
+//! wired to IN0 to IN3 gives each channel a known frequency. They are a hardware output: only
+//! with the outputs wired to the inputs and nothing else on them.
+
+use std::process::ExitCode;
+use std::time::Instant;
+
+use logica_core::Sample;
+use logica_core::capture::{ChannelInfo, Note};
+use logica_core::store::Level;
+use logica_device::Device;
+use logica_device::usb::NusbTransport;
+use logica_device::{
+    Block, BlockSink, CaptureConfig, CaptureMode, DeviceError, StopSignal, Trigger, TriggerCondition,
+    TriggerKind, TriggerLevel, VirtualDriver,
+};
+use logica_fnirsi_dla::FnirsiDlaEngineDriver;
+use logica_fnirsi_dla::boot::UsbLink;
+use logica_fnirsi_dla::capture::OurAnalyser;
+use logica_fnirsi_dla::fpga_wire::InputsSetting;
+use logica_fnirsi_dla::ours::Firmware;
+
+#[derive(Default)]
+struct Counter {
+    edges: Vec<u64>,
+    first_edge: Vec<Option<Sample>>,
+    initial: Vec<Level>,
+    end: Sample,
+    trigger: Option<Sample>,
+    notes: Vec<String>,
+}
+
+impl BlockSink for Counter {
+    fn begin(&mut self, channels: &[ChannelInfo], initial: &[Level], _rate: f64) -> Result<(), DeviceError> {
+        self.edges = vec![0; channels.len()];
+        self.first_edge = vec![None; channels.len()];
+        self.initial = initial.to_vec();
+        Ok(())
+    }
+
+    fn block(&mut self, block: Block<'_>) -> Result<(), DeviceError> {
+        match block {
+            Block::Transitions { slot, edges } => {
+                self.edges[slot] += edges.len() as u64;
+                self.first_edge[slot].get_or_insert(edges[0]);
+            }
+            Block::Advance { end } => self.end = end,
+            _ => return Err(DeviceError::new("expected edges and advances")),
+        }
+        Ok(())
+    }
+
+    fn note(&mut self, note: Note) {
+        self.notes.push(note.message);
+    }
+
+    fn trigger(&mut self, at: Sample) {
+        self.trigger = Some(at);
+    }
+}
+
+fn main() -> ExitCode {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let number =
+        |at: usize, default: u64| words.get(at).and_then(|word| word.parse().ok()).unwrap_or(default);
+    let rate = number(0, 1_000_000);
+    let samples = number(1, 10_000_000);
+    let highest = u32::try_from(number(2, 3)).unwrap_or(3);
+    let trigger = words.get(3).and_then(|word| {
+        let (kind, line) = if let Some(line) = word.strip_prefix("rise") {
+            (TriggerKind::Rising, line)
+        } else {
+            (TriggerKind::Falling, word.strip_prefix("fall")?)
+        };
+        Some(Trigger {
+            levels: vec![TriggerLevel {
+                conditions: vec![TriggerCondition { channel: line.parse().ok()?, kind }],
+                count: 1,
+                continuous: false,
+            }],
+            position_percent: Some(10.0),
+        })
+    });
+    match run(rate, samples, highest, trigger) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            println!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Result<(), String> {
+    let driver = FnirsiDlaEngineDriver;
+    let listed = driver.enumerate();
+    let Some(info) = listed.first() else {
+        return Err("No FNIRSI DLA is connected.".into());
+    };
+    println!(
+        "{} with {} ({}), {} channels{}",
+        info.model,
+        info.firmware.as_deref().unwrap_or("unknown firmware"),
+        info.link_speed.as_deref().unwrap_or("link unknown"),
+        info.channels,
+        info.waiting.as_deref().map(|why| format!(": {why}")).unwrap_or_default()
+    );
+    let mut device: Box<dyn Device> = if std::env::var("LOGICA_TEST_OUTPUTS").is_ok_and(|value| value == "1")
+    {
+        // the bench only: the analyser opened directly, with the design's test outputs on
+        let transport =
+            NusbTransport::open(0x1a86, 0x5537).map_err(|error| error.0)?.ok_or("The DLA went away.")?;
+        let firmware = Firmware::identify(UsbLink::new(transport)).map_err(|error| error.to_string())?;
+        println!("The test outputs are on: PWM0 to PWM3 put out 1 MHz, 500, 250 and 125 kHz.");
+        Box::new(
+            OurAnalyser::new(firmware, info.clone())
+                .with_setting(InputsSetting { test_outputs: true, ..InputsSetting::LOGIC_3V3 }),
+        )
+    } else {
+        driver.open(&info.id).map_err(|error| error.0)?
+    };
+    let config = CaptureConfig {
+        channels: (0..=highest).collect(),
+        sample_rate_hz: rate as f64,
+        samples,
+        mode: CaptureMode::Stream,
+        threshold_volts: None,
+        trigger,
+    };
+    device.configure(&config).map_err(|error| error.0)?;
+    let mut sink = Counter::default();
+    let started = Instant::now();
+    let outcome = device.run(&mut sink, &StopSignal::new()).map_err(|error| error.0)?;
+    let seconds = started.elapsed().as_secs_f64();
+    device.close();
+    println!(
+        "{} samples ({:.2} s of signal) in {seconds:.2} s{}.",
+        outcome.samples,
+        outcome.samples as f64 / rate as f64,
+        if outcome.stopped { ", stopped early" } else { "" }
+    );
+    for (slot, edges) in sink.edges.iter().enumerate() {
+        let hz = *edges as f64 / 2.0 / (sink.end as f64 / rate as f64);
+        println!(
+            "CH{slot}: starts {:?}, {edges} edges ({:.0} Hz), the first at {:?}",
+            sink.initial[slot], hz, sink.first_edge[slot]
+        );
+    }
+    if let Some(at) = sink.trigger {
+        println!("The trigger at sample {at}.");
+    }
+    for note in &sink.notes {
+        println!("Note: {note}");
+    }
+    Ok(())
+}

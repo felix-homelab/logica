@@ -102,4 +102,6 @@ changes for the merger, which is not measured at high rates.
 
 A device's own firmware and FPGA design, where Logica provides them, live in `firmware/` and
 `gateware/` at the top of the repository, under the rule in
-[clean-room.md](clean-room.md#firmware-and-gateware). Neither exists yet.
+[clean-room.md](clean-room.md#firmware-and-gateware). For the FNIRSI DLA, the driver captures
+with ours as well as with FNIRSI's: `adapter.rs` asks which runs, and `capture.rs` is the
+device on our firmware and capture design.

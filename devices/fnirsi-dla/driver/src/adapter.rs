@@ -3,8 +3,9 @@
 //!
 //! An analyser that waits in our own bootloader (`firmware/bootloader/`) has the same USB ID as
 //! one that runs its firmware. It is listed too, as a device that cannot capture and says why,
-//! and [`VirtualDriver::firmware`] opens it for an update. So is an analyser that runs our own
-//! firmware (`firmware/application/`), which cannot capture yet.
+//! and [`VirtualDriver::firmware`] opens it for an update. An analyser that runs our own
+//! firmware (`firmware/application/`) captures with a capture design of ours in its FPGA, on
+//! USB 3 (`capture.rs`); on USB 2 it is listed as one that cannot, and says why.
 
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use logica_device::{
 };
 
 use super::boot::{Bootloader, Link, UsbLink};
+use super::capture::{OurAnalyser, can_capture};
 use super::driver::{FnirsiDla, identity};
 use super::firmware::{DlaFirmware, plan_unseen};
 use super::ours::Firmware;
@@ -77,7 +79,7 @@ fn in_our_bootloader(transport: &mut dyn Transport) -> bool {
 /// The sentence for an analyser that runs our firmware.
 fn our_firmware_note(version: [u8; 3]) -> String {
     format!(
-        "It runs Logica's own firmware {}.{}.{}, which cannot capture yet. Write FNIRSI's firmware with \"Update firmware…\" to capture with it.",
+        "It runs Logica's own firmware {}.{}.{}, which captures on USB 3 with a capture design of Logica's in its FPGA; load one and move it to USB 3 (dla_fw load, dla_fw usb3 stay), or write FNIRSI's firmware with \"Update firmware…\".",
         version[0], version[1], version[2]
     )
 }
@@ -86,9 +88,20 @@ fn our_firmware_note(version: [u8; 3]) -> String {
 fn our_firmware_info(transport: NusbTransport) -> Option<DeviceInfo> {
     let (port, link_speed) = (transport.port_path(), transport.link_speed());
     let firmware = Firmware::identify(UsbLink::new(transport)).ok()?;
-    let description = firmware.description();
+    Some(our_firmware_listing(firmware.description(), port, link_speed))
+}
+
+/// What the list says of an analyser with our firmware: one that captures on USB 3 with the
+/// capture design, or one that cannot and says why.
+fn our_firmware_listing(
+    description: &ours_wire::Description,
+    port: Option<String>,
+    link_speed: Option<String>,
+) -> DeviceInfo {
     let version = description.version;
-    Some(DeviceInfo {
+    let channels = description.model_name().map_or(32, |(_, channels)| u32::from(channels));
+    let captures = can_capture(description.link, description.capabilities, description.more_capabilities);
+    DeviceInfo {
         id: identity(None, port.as_deref()),
         driver: "fnirsi-dla".to_string(),
         model: description.model_name().map_or("FNIRSI DLA-16/32 Plus", |(name, _)| name).to_string(),
@@ -96,12 +109,11 @@ fn our_firmware_info(transport: NusbTransport) -> Option<DeviceInfo> {
         firmware: Some(format!("Logica {}.{}.{}", version[0], version[1], version[2])),
         port,
         link_speed,
-        // none that it can capture
-        channels: 0,
+        channels: if captures { channels } else { 0 },
         updatable: false,
         problem: None,
-        waiting: Some(our_firmware_note(version)),
-    })
+        waiting: (!captures).then(|| our_firmware_note(version)),
+    }
 }
 
 /// The analyser as the list shows it while it waits in our bootloader.
@@ -189,9 +201,19 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
         let mut transport =
             Self::open_transport()?.ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
         if what_runs(&mut transport) == Runs::OurFirmware {
-            return Err(DeviceError::new(
-                "The analyser runs Logica's own firmware, which cannot capture yet. Write FNIRSI's firmware with \"Update firmware…\" to capture with it.",
-            ));
+            let (port, link_speed) = (transport.port_path(), transport.link_speed());
+            let firmware = Firmware::identify(UsbLink::new(transport))
+                .map_err(|error| DeviceError::new(error.to_string()))?;
+            let info = our_firmware_listing(firmware.description(), port, link_speed);
+            if let Some(why) = info.waiting {
+                return Err(DeviceError::new(why));
+            }
+            if info.id != id {
+                return Err(DeviceError::new(
+                    "The connected DLA is a different device; reconnect it or refresh the device list.",
+                ));
+            }
+            return Ok(Box::new(OurAnalyser::new(firmware, info)));
         }
         let device = FnirsiDla.open(Box::new(transport))?;
         if device.info().id != id {
@@ -349,8 +371,29 @@ mod tests {
     #[test]
     fn the_note_for_our_firmware_says_why_and_what_to_do() {
         let note = our_firmware_note([0, 2, 0]);
-        assert!(
-            note.contains("0.2.0") && note.contains("cannot capture") && note.contains("Update firmware")
-        );
+        assert!(note.contains("0.2.0") && note.contains("USB 3") && note.contains("Update firmware"));
+    }
+
+    fn described(link: u8) -> ours_wire::Description {
+        ours_wire::Description {
+            protocol: ours_wire::PROTOCOL_VERSION,
+            version: [0, 2, 0],
+            model: ours_wire::MODEL_DLA16,
+            link,
+            capabilities: ours_wire::CAN_RELAY,
+            more_capabilities: ours_wire::CAN_SEND_TO_FPGA,
+            fpga_supply_on: true,
+        }
+    }
+
+    #[test]
+    fn our_firmware_on_usb_3_is_listed_as_one_that_captures() {
+        let on_usb3 = our_firmware_listing(&described(3), Some("1-2".into()), None);
+        assert_eq!((on_usb3.channels, on_usb3.waiting.as_deref()), (16, None), "the model's channels");
+        assert_eq!(on_usb3.firmware.as_deref(), Some("Logica 0.2.0"));
+        let on_usb2 = our_firmware_listing(&described(2), Some("1-2".into()), None);
+        assert_eq!(on_usb2.channels, 0);
+        assert!(on_usb2.waiting.is_some_and(|why| why.contains("USB 3")));
+        assert_eq!(on_usb2.id, on_usb3.id, "the same analyser on either link");
     }
 }

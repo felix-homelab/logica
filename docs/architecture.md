@@ -100,8 +100,8 @@ devices/
   synthetic/   logica-synthetic: an in-process device that plays generated signals, for tests,
                the scale test and benchmarks
 firmware/      bootloader/ (logica-dla-bootloader: for the DLA's CH569, experimental, runs on
-               one analyser), application/ (logica-dla-firmware: the skeleton of the DLA's MCU
-               firmware; cannot capture, runs on one analyser)
+               one analyser), application/ (logica-dla-firmware: the DLA's MCU firmware; runs
+               on one analyser, captures on USB 3 with a capture design from the bench)
 gateware/      reserved: FPGA design for the FNIRSI DLA
 apps/desktop, packages/api, packages/ui
                the window (Electron main, preload, renderer; generated TypeScript types of the

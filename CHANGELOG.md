@@ -16,6 +16,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **Logica's experimental firmware loads an FPGA design over USB without writing the flash.**
   A bench command for the maintainer (`dla_fw load`), not something the app offers: the
   analyser's own design is back after unplugging. (#67)
+- **An FNIRSI DLA with Logica's experimental firmware captures on USB 3.** With Logica's
+  capture design in its FPGA, loaded from the bench, it is listed with its channels and
+  captures in Stream: 100 MHz divided by a whole number, up to 32 channels, one trigger level.
+  On USB 2 the list says why it cannot capture. (#107)
 
 ### Removed
 

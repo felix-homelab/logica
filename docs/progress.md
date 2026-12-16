@@ -83,7 +83,8 @@ Logica
     ├── [~] MCU firmware (firmware/application)
     │   ├── [x] Starts under the bootloader; clock; USB 2; identity; the way back to the
     │   │       bootloader without a flash write; watchdog. Runs on a device
-    │   ├── [x] The host lists an analyser that runs it and says why it cannot capture
+    │   ├── [x] The host lists an analyser that runs it; on USB 2 it says why it cannot
+    │   │       capture
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
     │   ├── [x] Loads an FPGA design over USB without writing the flash, by answering the
     │   │       FPGA in the flash's place. Done on a device, with our own designs
@@ -107,7 +108,13 @@ Logica
     │   │   └── [x] Sending to the FPGA: commands that send a frame of up to 256 words,
     │   │           and a reset of the block when one does not go. On a device: 6,000
     │   │           frames echoed right, 2.4 µs for 1,024 bytes; the reset brings it back
-    │   └── [ ] Capture: Stream, the trigger, the outputs, the threshold, the memory
+    │   └── [~] Capture: Stream, the trigger, the outputs, the threshold, the memory
+    │       ├── [x] The driver captures in Stream with the inputs design loaded, on USB 3:
+    │       │       rates, 8/16/32 channels, one trigger level; on a device 100 MS/s of
+    │       │       32 channels arrive whole, the square waves at their frequencies
+    │       ├── [ ] The design loaded by the driver, not from the bench
+    │       ├── [ ] The threshold in volts and the outputs from the app
+    │       └── [ ] Buffer mode: the analyser's memory
     │
     ├── [~] Gateware for the FPGA (gateware/)
     │   ├── [x] Tools: Pango Design Suite builds our designs on the maintainer's build
