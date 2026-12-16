@@ -63,6 +63,18 @@ file of another project was opened.
   last, and `TI[k]` holds the tristate of bits 2k and 2k+1; in the memory modes the bits leave
   on a separate `OCLK`. In `IDES8` the input is taken on both edges of `DESCLK` and the first
   bit taken comes out at `DO[0]`.
+- **A lookup of the strobe circuit** (build 89) printed, of `GTP_DDC_E1` and `GTP_DLL`, the
+  lines that assign their clock outputs. Facts taken: `WCLK` is the write clock's source
+  through a delay line of 128 taps at `DELAY_STEP0`; `WCLK_DELAY` the same source delayed by
+  `DELAY_STEP1` (the DLL's) and an offset; the source is `CLKB` in full rate and the I/O clock
+  on `CLKA` otherwise; `DQSI_DELAY` is the read strobe through such a line.
+- **Trial builds of our own design** (builds 87, 88 and 90 to 96, not committed), whose
+  messages and reports from the suite gave: an I/O clock buffer drives the I/O of its own clock
+  region only, and the memory's pins lie in two, (X0,Y0) and (X0,Y1), whose rows the suite's
+  clock report lists; only the PLL's `CLKOUT0` reaches the I/O clock buffers (`CLKOUT1` is
+  refused), and one output may feed two; the strobe circuit's `WCLK` may drive only a
+  serialiser's `OCLK`, and its `GATE_IN` and `GATE_OUT` must both be wired, `GATE_OUT` to an
+  I/O cell; the I/O delay may sit in an output's path, between a serialiser and the pin.
 
 No guide of the suite was read. Which of these primitives the PGL22G has, and at which
 clock rates, is to be confirmed by a build before the design depends on it.

@@ -159,25 +159,37 @@ counts as RESET# low too. (tMRD and tRTP are one clock of the logic and cannot b
 The first run of these found every wait a clock longer than it needed to be; they were made
 exact, which took the throughput from 0.87 to 0.90 words a clock.
 
-## The PHY (next)
+## The PHY (rtl/ddr3_phy.v, rtl/memory_clocks.v)
 
-The part that drives the pins, from the facts in [PROVENANCE.md](PROVENANCE.md); not written
-yet. Every pin goes through a serialiser (`OSER8`) or deserialiser (`IDES8`): a clock of the
-logic is 8 bit slots on a pin, `DI[0]` and `DO[0]` the first.
+The part that drives the pins, from the facts in [PROVENANCE.md](PROVENANCE.md); written and
+built, not yet simulated or run. Every pin goes through a serialiser (`OSER8`) or
+deserialiser (`IDES8`): a clock of the logic is 8 bit slots on a pin, `DI[0]` and `DO[0]` the
+first.
 
-- **CK, the commands, the address and DQS on the memory clock; DQ and DM on the one 90° late.**
-  CK is `0,1,0,1,…`, so that it rises in the middle of the slot pair a command holds; a command
-  fills the first pair of a clock of the logic and a NOP the other three. DQS's edges then fall
-  on CK's grid and DQ's changes between them, so that each edge is in the middle of a bit, as
-  a write needs.
-- **Writes**: the data of a WR in clock n leaves CWL (5) memory clocks after it, in the slots
-  of clocks n + 1 and n + 2; DQS with its preamble and postamble, and both driven only then.
-  Where exactly the 90° serialiser's slots fall against the others' is learnt by writing and
-  reading back, not assumed: a write delay in slots.
+- **One memory clock, two I/O clock buffers.** Only the PLL's `CLKOUT0` reaches the I/O clock
+  buffers, and a buffer drives the I/O of its own clock region only (builds 87 and 88). The
+  memory's pins are in two regions: CK, the commands, the banks, DQ, DQS and DM in (X0,Y0),
+  the address, CKE and RESET# in (X0,Y1); each gets a buffer of the same clock. A second clock
+  90° late, which the plan first had for DQ, cannot reach the I/O: the strobe circuit
+  (`GTP_DDC_E1`) would make one, but wants wiring into the strobe's I/O cells that its model
+  does not show (builds 90 to 92).
+- **CK and DQS through an output delay of a quarter clock** (25 steps of 25 ps) instead: the
+  I/O delay sits in the output path too (build 93). DQS's edges then fall in the middle of
+  DQ's bits, CK's in the middle of a command's slots, and CK and DQS stay together at the
+  memory. A command holds slots 4 to 6 and a NOP the rest; CK's delayed rise in slot 5 takes it.
+- **Writes**: the data of a WR leaves CWL (5) memory clocks after it, in slots 15 to 22 of the
+  write's clock and the next two; DQS with its preamble and postamble, and both driven only
+  then. All on the one clock, so no write delay needs learning; a parameter is there if the
+  memory proves otherwise.
 - **Reads**: DQ through a delay of its own (128 steps) into a deserialiser on the memory clock.
   A calibration with the memory's multi-purpose register (MR3, which answers a read with a
   fixed `0101…` and needs no write) finds for each pin the middle of its eye, and then where
   in two words of the logic a burst begins; DQS is not used for reading.
+- **Built with the controller** (build 96, a top that writes a counter through the FIFO and
+  checks it, not committed): every pin placed, 49 serialisers, 16 deserialisers, 22 delays;
+  the logic meets timing at up to 108 MHz for its 100, the I/O at 400 MHz; 8 % of the
+  FPGA's LUTs. The first build missed by 38 ps on the controller's choice of a command, which
+  is why it counts its free words.
 - **Write levelling** is left out at first: the memory is the only one on its bus, so CK and
   DQS reach it about together. If writes fail where reads pass, it comes in.
 - For the simulator: stand-ins of our own for the serialiser, deserialiser and delay, made
@@ -196,9 +208,11 @@ clocks were not constrained, so it says nothing yet of their timing.
 - **The memory's supply**: 1.35 V or 1.5 V decides the pins' standard (SSTL 1.35 or 1.5). The
   board has test points `DDR_VREF` (TP21) and `DDR_VTT` (TP22): half the supply on either,
   0.675 V or 0.75 V, would settle it. A measurement for the maintainer.
-- **How fast the I/O goes** with the memory modes and the strobe circuits, and how those are
-  wired: to be found with builds and the suite's models, and on a device. The first PHY takes
-  the other way, the per-pin delays, because it needs no strobe circuit.
+- **Whether the PHY works on the memory**: it meets timing in the suite, but which way the
+  delays' `DIRECTION` counts, whether a serialiser's `TI` of 1 lets the pin go, and how many
+  slots the serialisers and deserialisers add are not stated by the facts so far. A bench
+  design and the calibration find them. The strobe circuit stays unused until its wiring is
+  known.
 - **The board's traces** between the FPGA and the memory: whether they hold 400 MHz is shown
   only on a device; 333 MHz is the step back.
 
