@@ -106,8 +106,12 @@ module packed_encoder #(
     wire same = run_valid && run_value == in_sample && !(&run_count);
     wire room = run_words + 2 * TOKEN <= PAYLOAD;
     wire fits = !run_valid || same || room;
-    // The next sample may end the block.
-    wire near_full = plain_live ? (place == CAP - 1) : !room;
+    // The next sample ends the block: it fills the plain buffer and the runs did not fit, or
+    // it does not fit the runs. While a block is still being sent it has to wait. (Waiting
+    // whenever the plain buffer was full or there was no room for a new run, whatever the
+    // sample, cost 8 cycles a block at a sample in every cycle: a block is 256 cycles to send
+    // and the plain buffer holds 250 samples of 32 channels.)
+    wire near_full = plain_live ? (place == CAP - 1 && (overflowed || !fits)) : !fits;
 
     wire command = finish || drop || flush || skip || trigger;
     // A command waits while a block is being sent, and for the one cycle in which `first`

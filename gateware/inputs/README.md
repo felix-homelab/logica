@@ -1,6 +1,6 @@
 # Inputs: the analyser's inputs sampled and sent to the MCU
 
-**Built and run on one DLA-32 Plus (2026-12-15; at 50 MS/s on 2026-12-16): the 32 inputs are sampled at up to 50 MS/s,
+**Built and run on one DLA-32 Plus (2026-12-15; at 100 MS/s on 2026-12-16): the 32 inputs are sampled at up to 100 MS/s,
 packed, sent over the link at 60 MHz and passed on over USB 3 by our firmware; the host sees
 the square waves it was given on the inputs. For the bench; nothing here is for installing.**
 
@@ -15,7 +15,8 @@ threshold and test signals on the four PWM outputs. Where it stands in the whole
 - **Reads both pins of every input** as 3.3 V CMOS, through two registers on the sampling
   clock: 100 MHz from the PLL ([gateware/stream](../stream/README.md)), the oscillator before
   2026-12-16. `input_a` is the first pin of each pair in [pinout.md](../../devices/fnirsi-dla/docs/pinout.md#the-inputs-measured),
-  `input_b` the second. Up to 50 MS/s (`DIVIDE` 2), 5 MS/s by default.
+  `input_b` the second. Up to 100 MS/s (`DIVIDE` 1, a sample in every clock), 5 MS/s by
+  default.
 - **Sets the threshold**: an 11-bit PWM on `threshold_level` (E1) at 24.4 kHz, which the board
   filters to a level, and its sign on `threshold_sign` (E2).
 - **Sweeps it**, with `SWEEP` = 1: 64 settings (both signs, the duty in steps of 64 from 32),

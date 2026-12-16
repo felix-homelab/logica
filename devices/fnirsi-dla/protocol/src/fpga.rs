@@ -21,9 +21,9 @@ pub const STOP: u32 = 2;
 /// The clock the designs sample on: 100 MHz, made by the FPGA's PLL from the board's 50 MHz
 /// oscillator (gateware/stream/rtl/sample_clock.v).
 pub const CLOCK_HZ: u32 = 100_000_000;
-/// The fastest rate is half the clock: a sample every 2 clocks, so that the clocks between
-/// samples are free for telling the packer about drops and flushing it.
-pub const LEAST_DIVIDE: u32 = 2;
+/// The fastest rate is the clock: a sample in every clock (the window before the packer takes
+/// one in every clock, with the drops before it).
+pub const LEAST_DIVIDE: u32 = 1;
 /// The most clocks per sample the design's divider holds (24 bits): about 6 samples a second.
 pub const MOST_DIVIDE: u32 = (1 << 24) - 1;
 
@@ -120,7 +120,8 @@ mod tests {
         assert_eq!(divide(1_000_000), Some(100));
         assert_eq!(divide(1_000), Some(100_000));
         assert_eq!(divide(10), Some(10_000_000));
-        assert_eq!(divide(100_000_000), None, "a sample in every clock is too fast");
+        assert_eq!(divide(100_000_000), Some(1), "a sample in every clock");
+        assert_eq!(divide(200_000_000), None, "faster than the clock");
         assert_eq!(divide(3_000_000), None, "not a whole number of clocks");
         assert_eq!(divide(5), None, "more clocks than 24 bits hold");
         assert_eq!(divide(0), None);

@@ -14,8 +14,8 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
 ## What it does
 
 - **Samples.** A sample every `DIVIDE` clocks of the sampling clock (100 by default: 1 MS/s;
-  2 gives 50 MS/s; a start from the MCU sets it, below), 32 channels wide, from the first
-  credit on.
+  1 gives 100 MS/s, a sample in every clock; a start from the MCU sets it, below), 32
+  channels wide, from the first credit on.
 - **The sampling clock** is 100 MHz from the FPGA's PLL (`rtl/sample_clock.v`, Pango's
   `GTP_PLL_E1`: the 50 MHz oscillator times 12 is the PLL's 600 MHz, divided by 6). Until
   the PLL says it has locked, the sampling side is held in reset. Before it the designs
@@ -29,10 +29,14 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   RAM. The packer may fall that far behind before a sample is lost, which absorbs the
   link's bursts.
 - **Drops what cannot be taken, and says so.** A sample that finds the ring full is counted
-  as dropped; the count goes into the ring in its place, and when the packer gets there it
-  is told, and the next block says where samples are missing and how many. That is how the
-  stream is meant to report a full memory or a slow reader instead of passing on wrong
-  samples.
+  as dropped; the count goes into the ring with the next sample (an entry holds a sample and
+  the drops before it, so a sample can come in every clock), and when the packer gets there
+  it is told, and the next block says where samples are missing and how many. Once full,
+  the ring drops until half of it is free: each drop ends a block, and taking a sample
+  whenever one place came free put a drop before nearly every sample, a block for every few
+  samples, and the link never caught up (on a device at 100 MS/s, half the samples were
+  lost so). That is how the stream is meant to report a full memory or a slow reader
+  instead of passing on wrong samples.
 - **A trigger**, set with the start: the first sample that has a value on chosen lines and,
   if asked, changed on one of chosen lines since the sample before. Until then the ring keeps
   the newest samples, up to 4,088, and nothing goes to the packer or the link. When it fires
@@ -118,9 +122,9 @@ frame as the MCU's block would (header, number, count, CRC) and writes the block
 `stream_check` (an example of the protocol crate) then decodes them with the reference decoder
 and checks that every block is good and in order and every sample is the pattern's. The
 testbench has its own 120 MHz MCU clock, unrelated to the oscillator. It runs seven times:
-with the link on the MCU's clock a sample every 3 clocks, and every 2 clocks with the first
-credit at an even and at an odd clock (see the fault below); with the link on the oscillator
-every 3 and every 2; and twice with a flush after 1,024 clocks, in which a block must end
+with the link on the MCU's clock a sample every 3 clocks, every 2 clocks with the first
+credit at an even and at an odd clock (see the fault below), and in every clock; with the
+link on the oscillator every 3, every 2 and in every clock; and twice with a flush after 1,024 clocks, in which a block must end
 within that time whenever the packer could send one. Ten copies of the design with one thing
 wrong each (drops not told, told in the wrong clock, samples taken before the drop is told,
 the buffers mixed up, written over or let go too soon, the index wrong or handed on wrong)
@@ -133,12 +137,15 @@ the stop, each into its own file: on a pattern (the low 12 bits `0xC00`, which s
 is first) with 1,000 samples kept before it and credits so slow that the ring overflows,
 which the decoder must find as drops at their place, every sample the pattern's, from
 sample 2,072 with the trigger at 3,072; and on a falling edge (sample 2,048) with 4,000
-asked for before it, from sample 0. Ten wrong copies of the window fail (discarding after
-the trigger fired, no mark, no skip to the window's start, drops fed as samples or one
-short or not counted, the edge ignored, the mark one sample late, a third entry held, a
-drop written in a sample's clock); two pass, as guards the testbench cannot tell from the
-right design: finishing with entries still in the ring (the read ahead keeps the head full
-then), and firing on a sample that was not kept (none is dropped before the trigger). Three copies pass, and why: a guard
+asked for before it, a sample in every clock, from sample 0. In the overflow at most three
+drops may be told to the packer. Thirteen wrong copies of the window fail (discarding after
+the trigger fired, no mark, no skip to the window's start, drops not told, one short, not
+counted, told twice, or the count kept after it went in, the sample after a drop lost, the
+edge ignored, the mark one sample late, a third entry held, no dropping until half free);
+three pass, as guards the testbench cannot tell from the right design: finishing with
+entries still in the ring (the read ahead keeps the head full then), firing on a sample
+that was not kept (none is dropped before the trigger), and the index not moved by a drop
+(drops come only after the trigger's sample, and after it the index is not used). Three copies pass, and why: a guard
 against a credit and a start reaching the sampling side in the same clock, which the
 testbench cannot time; ours starting while the MCU asks, which the giving way then takes
 back; and the flush's timer not started again by a block, which only costs small blocks. What a
@@ -308,6 +315,35 @@ dropped; a rising edge of IN0 (the 1 MHz test output) fired where the inputs wen
 `fffffffe` to `ffffffff`, and IN3 falling with IN2 low where they went from `ffffffff` to
 `fffffff0`.
 
+## On a device at 100 MS/s (2026-12-16)
+
+A sample in every clock, with the window's entries carrying the drops before their sample,
+the ring dropping until half free once full, and the packer waiting only for a sample that
+ends its block. Stream: 1,910 registers, 2,329 LUTs, 19.5 block RAMs (16 the window, whose
+entries are 66 bits), 0.29 ns to spare, `stream_top.bin` SHA-256 `3d8d02aa…`. Inputs: 2,078
+registers, 2,473 LUTs, 1.10 ns to spare, `inputs_top.bin` SHA-256 `bd08a704…`.
+
+| Design | Rate | Samples | Dropped, and said so |
+|---|---|---|---|
+| inputs, the test outputs on IN0 to IN3 | 100 MS/s | 284,939,123 in 2.85 s, twice | 0 |
+| inputs, IN1 rising with IN0 high, 1,000 before | 100 MS/s | 71,230,593 | 0 |
+| stream, every sample checked | 100 MS/s | 104,144,600 in 262,144 blocks | 42,839,960 |
+| stream, low 20 bits `0x80000`, 4,088 before | 100 MS/s | 1,641,379, from 520,200, trigger at 524,288 | 553,169 |
+| stream | 50 MS/s | 107,374,442 in 262,144 blocks | 0 (86,153 in the run before) |
+| stream | 1 MS/s, 1 kS/s | 6,711,146 and 336 | 0 |
+
+The square waves on the inputs pack into runs and go whole at 100 MS/s. The stream's
+pattern has stretches that change at every sample, 400 MB/s at 100 MS/s, more than the link
+carries; 70.8 MS/s of it arrived, every sample right, and the rest was reported where it was
+dropped.
+
+Two steps there showed on the device first. Without dropping until half free, the inputs at
+100 MS/s lost half their samples: a drop before nearly every sample, and as many short blocks.
+With it, they lost 0.19 %, in 260 drops of about 2,050 samples spread evenly over the run;
+with a ring twice as deep the same total in 126 drops of 4,100, so the packer was slower
+than the samples on average, not held up now and then. The packer then waited 8 cycles in
+every block (its README), and with that gone nothing is dropped.
+
 ## Not done
 
 - **The inputs.** The samples are made here. Which pin of each input pair to sample, the
@@ -317,8 +353,9 @@ dropped; a rising edge of IN0 (the 1 MHz test output) fired where the inputs wen
   their timing; the suite's documentation of the primitive is not among what is installed.
 - **The flush's time** is fixed at 1.3 ms; at slow rates it could follow the rate, so that
   a block is not sent for a sample or two.
-- **Faster than 50 MS/s**: one sample in a clock at most, and two clocks a sample. The PLL
-  can make faster clocks; the inputs' deserialisers are the way to 1 GS/s.
+- **Faster than 100 MS/s**: one sample in a clock at most. The PLL can make faster clocks;
+  the inputs' deserialisers are the way to 1 GS/s, with several samples in a clock through
+  the window and the packer.
 - **The PLL's own input pin.** The oscillator's pin, B15, is not among the pins the suite
   lists for the PLL it chose, so the oscillator reaches the PLL through the general routing
   (a note in the build log). That adds jitter to the sampling clock; how much has not been

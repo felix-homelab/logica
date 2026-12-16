@@ -18,10 +18,15 @@ It is the first part of the capture path of our own design
   runs, and sends the runs when they fit. That is the choice the reference encoder makes
   (`devices/fnirsi-dla/protocol`, `packed::Encoder`); the two give the same words.
 - There are two pairs of buffers: one block is sent, word by word on `out_word`, while the
-  next is filled. `in_ready` goes low only when a block is full while the one before is still
-  being sent. A block is 256 words and can hold as few as 250 samples (32 channels, changing
-  at every sample), so whoever takes the words must take them a little faster than samples
-  come, or the samples have to wait.
+  next is filled. `in_ready` goes low only when the sample offered would end the block in
+  work while the one before is still being sent. A block is 256 words and can hold as few as
+  250 samples (32 channels, changing at every sample), so whoever takes the words must take
+  them a little faster than samples come, or the samples have to wait. Until 2026-12-16 it
+  went low whenever the plain buffer was one sample from full or the runs had no room for a
+  new run, whatever the sample: at a sample in every cycle that cost 8 cycles in every block
+  of runs (a block takes 256 cycles to send, and the plain buffer is full after 250), 0.2 %
+  of the samples at 100 MS/s. Fed square waves in every cycle with the words always taken,
+  it now waits in none of 2,000,000 cycles; it waited in 3,984 before.
 - `finish` sends what is in work as the capture's last block. `drop` with `drop_count` says
   that samples were not taken; the next block carries the mark and starts that much later.
   That is how a full memory is to be reported, instead of wrong samples. `flush` sends what

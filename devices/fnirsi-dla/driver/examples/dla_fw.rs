@@ -900,6 +900,7 @@ fn inputs<L: Link>(
     // the block's first value, for the trigger's sample
     let first_value = std::cell::Cell::new(None::<u32>);
     let (mut window, mut fired) = (None::<u64>, None::<(u64, Option<u32>, Option<u32>)>);
+    let mut gaps = Vec::<(u64, u64)>::new();
     let mut count = |run: Run| {
         if first_value.get().is_none() {
             first_value.set(Some(run.value));
@@ -948,6 +949,7 @@ fn inputs<L: Link>(
                     samples += taken.samples;
                     if let Some(gap) = taken.gap {
                         dropped += gap.samples;
+                        gaps.push((gap.at, gap.samples));
                         before.set(None);
                     }
                 }
@@ -970,6 +972,16 @@ fn inputs<L: Link>(
     println!(
         "{samples} samples ({length:.2} s of signal) in {seconds:.2} s; {dropped} dropped by the design."
     );
+    if let (Some(first), Some(last)) = (gaps.first(), gaps.last()) {
+        println!(
+            "Dropped in {} places: the first {} at sample {}, the last {} at sample {}.",
+            gaps.len(),
+            first.1,
+            first.0,
+            last.1,
+            last.0
+        );
+    }
     if trigger.is_some() {
         let hex = |value: Option<u32>| value.map_or("-".to_string(), |value| format!("{value:08x}"));
         match (window, fired) {
@@ -1351,7 +1363,7 @@ fn run() -> Result<(), String> {
                 (Some(blocks), Some(rate), Some(duty), Some(sign)) => {
                     Plan::Inputs(*kind == "sweep", blocks, rate, duty, sign)
                 }
-                _ => return Err("usb3 inputs takes sweep or plain, the blocks to pass on, the sample rate in samples per second (100 MHz divided by 2 to 16,777,215), the threshold's duty (0 to 2,047) and its sign (0 or 1).".into()),
+                _ => return Err("usb3 inputs takes sweep or plain, the blocks to pass on, the sample rate in samples per second (100 MHz divided by 1 to 16,777,215), the threshold's duty (0 to 2,047) and its sign (0 or 1).".into()),
             }
         }
         ["usb3", "relay", blocks, rest @ ..] if rest.len() <= 2 => {
@@ -1366,7 +1378,7 @@ fn run() -> Result<(), String> {
             };
             match (blocks, packets, rate) {
                 (Some(blocks), Some(packets), Some(rate)) => Plan::Relay(blocks, packets, rate),
-                _ => return Err("usb3 relay takes the blocks to pass on, 1 to 16,777,216, the packets in a burst, 1 to 16, and the sample rate (100 MHz divided by 2 to 16,777,215).".into()),
+                _ => return Err("usb3 relay takes the blocks to pass on, 1 to 16,777,216, the packets in a burst, 1 to 16, and the sample rate (100 MHz divided by 1 to 16,777,215).".into()),
             }
         }
         ["usb3", "survey", numbers @ ..] if numbers.len() <= 4 => {

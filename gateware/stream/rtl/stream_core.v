@@ -33,7 +33,7 @@
 // Settings come from the MCU, as frames the other way (with SETTINGS = 1, which needs the link
 // on the MCU's clock): its 26 free bits say what the frame is, its payload words carry the
 // values (devices/fnirsi-dla/protocol, `fpga_settings`, has the same):
-//     1, start: word 0 the sampling clock's clocks per sample (0: DIVIDE; 24 bits, 2 or
+//     1, start: word 0 the sampling clock's clocks per sample (0: DIVIDE; 24 bits, 1 or
 //         more), word 1 the top's word, and for a trigger words 2 to 5: the lines that must
 //         match, their values, the lines of which one must change, and the samples kept
 //         before (16 bits). Without words 2 to 5, or with no line in either, no trigger: the
@@ -52,7 +52,7 @@
 `default_nettype none
 
 module stream_core #(
-    parameter DIVIDE = 100,     // a sample every DIVIDE clocks of `clk_sample`, 2 or more
+    parameter DIVIDE = 100,     // a sample every DIVIDE clocks of `clk_sample`, 1 or more
     parameter MCU_CLOCK = 1,    // 1: the link on the MCU's clock; 0: on the oscillator
     parameter HALF = 1,         // half a period of the link's clock, in clocks of `link_clk`
     parameter TICK_BITS = 25,   // the light: red lasts 2^TICK_BITS clocks of `clk_sample`
@@ -142,7 +142,7 @@ module stream_core #(
     reg [23:0] divide_last = DIVIDE - 1;
     reg [23:0] divider = 24'd0;
     assign     tick = running && divider == divide_last;
-    wire [23:0] divide_asked = start_divide == 24'd0 ? DIVIDE : (start_divide < 24'd2 ? 24'd2 : start_divide);
+    wire [23:0] divide_asked = start_divide == 24'd0 ? DIVIDE : start_divide;
     reg [63:0] next_index = 64'd0;      // the index of the sample that is due
     assign     index = next_index;
 

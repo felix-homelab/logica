@@ -239,6 +239,9 @@ module stream_tb;
     always @(negedge clk) if (led_red_n === 1'b0) red_seen = 1'b1;
     integer round;
     integer after_start;
+    // Drops told to the packer: each ends a block, so an overflow has to come as few of them.
+    integer drops_told = 0;
+    always @(posedge clk) if (dut.core.win_drop && dut.core.cmd_ready) drops_told = drops_told + 1;
     integer trigger_frames;
 
     initial begin
@@ -359,6 +362,7 @@ module stream_tb;
         extra[5] = 32'd1000;
         red_seen = 1'b0;
         mcu_send(26'd1, 32'd4, 32'd0, 6, 1'b0);
+        drops_told = 0;
         credit = ~credit;
         repeat (4 * 2900) @(negedge clk);
         if (frames != 0) fail("a block came before the trigger");
@@ -373,6 +377,10 @@ module stream_tb;
         end
         wait_frames(24, 400000);
         if (!red_seen) fail("the window did not overflow, which this part is for");
+        // With the ring dropping until half of it is free, each overflow is one count (two
+        // here); taking a sample whenever a place came free gave six, and at a sample in every
+        // clock a drop before nearly every sample.
+        if (drops_told > 3) fail("an overflow came as many small drops, each ending a block");
         mcu_send(26'd2, 32'd0, 32'd0, 1, 1'b0);
         repeat (6) begin
             credit = ~credit;
@@ -383,7 +391,7 @@ module stream_tb;
         trigger_frames = frames;
 
         // A trigger on a falling edge of line 10, first at sample 2,048, with 4,000 samples
-        // asked for before it: the capture begins at sample 0.
+        // asked for before it: the capture begins at sample 0. A sample in every clock.
         if (!$value$plusargs("blocks5=%s", path)) path = "blocks5.hex";
         out = $fopen(path, "w");
         frames = 0;
@@ -391,7 +399,7 @@ module stream_tb;
         extra[3] = 32'd0;
         extra[4] = 32'h0000_0400;
         extra[5] = 32'd4000;
-        mcu_send(26'd1, 32'd3, 32'd0, 6, 1'b0);
+        mcu_send(26'd1, 32'd1, 32'd0, 6, 1'b0);
         for (round = 0; round < 8; round = round + 1) begin
             credit = ~credit;
             repeat (50) @(negedge clk);
