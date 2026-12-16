@@ -1,7 +1,16 @@
 # Provenance: memory
 
 Rule: [docs/development/clean-room.md](../../docs/development/clean-room.md#firmware-and-gateware).
-Nothing of the design is written yet; this records where the facts of the plan come from.
+This records where the facts of the plan come from, and how the controller and the model of
+the memory were written.
+
+## The controller and the model (2026-12-16)
+
+`rtl/ddr3_fifo.v` and `sim/ddr3_model.v` were written by an AI agent (Claude) from the rules of
+DDR3 as JEDEC's standard for it states them (the commands, the start-up, the mode registers'
+fields, the timings of DDR3-800 and of a 4 Gbit part with a 2 KB page) and from the facts of
+the part in our own documents. No controller or model of another project, and none of the
+suite's, was opened; the two check each other, and the testbench checks the data.
 
 ## What was looked at (2026-12-16)
 
@@ -35,12 +44,25 @@ file of another project was opened.
   - `GTP_IOCLKBUF` buffers a clock for the I/O; `GTP_IOCLKDIV` divides one by 2, 3.5, 4 or 5;
     `GTP_IOCLKDELAY` delays one by an 8-bit setting and names the PGL family ("LOGOS").
   - `GTP_DDC_E1` and `GTP_DLL` are the strobe circuits of a memory interface, and `GTP_DDRC`
-    and `GTP_DDRPHY` a hard controller and PHY; the plan uses none of them.
+    and `GTP_DDRPHY` a hard controller and PHY; the plan does not use the last two.
 
 - **A probe build** (build 82, not committed) instantiated `GTP_PLL_E1`, `GTP_IOCLKBUF`,
   three `GTP_ISERDES` in `IDES8` and a `GTP_OSERDES` in `OSER8` on the memory's pins with
   `SSTL15_I`; the suite placed and routed it. The port and parameter names used are the ones
   printed above.
+
+- **Three more lookups** (builds 83 to 85) printed, of the PLL's model `GTP_PLL_E1`, its
+  parameter lines and the lines of its first output divider where the phase is applied; of
+  `GTP_OSERDES` its parameter lines. Facts taken: an output's fine phase (`STATIC_PHASEn`,
+  0 to 7) picks one of eight phases of the VCO, so it moves the output in eighths of the VCO's
+  period; its coarse phase (`STATIC_CPHASEn`, 2 to 513) holds the output's divider back by
+  that many VCO periods less 2; and the phase is applied only with `PHASE_ADJUSTn_EN` set.
+- **A lookup of the serialiser and deserialiser** (build 86) printed chosen line ranges of the
+  models of `GTP_OSERDES` and `GTP_ISERDES` where the bits are shifted. Facts taken: in
+  `OSER8` the eight bits leave two in each period of the I/O clock, `DI[0]` first and `DI[7]`
+  last, and `TI[k]` holds the tristate of bits 2k and 2k+1; in the memory modes the bits leave
+  on a separate `OCLK`. In `IDES8` the input is taken on both edges of `DESCLK` and the first
+  bit taken comes out at `DO[0]`.
 
 No guide of the suite was read. Which of these primitives the PGL22G has, and at which
 clock rates, is to be confirmed by a build before the design depends on it.

@@ -173,7 +173,8 @@ Logica
     │   │   │       right at 1, 25, 50 and 100 MS/s
     │   │   └── [ ] The DDR3 memory as the sample buffer (512 MB): planned in
     │   │           gateware/memory, at 333 to 400 MHz; a FIFO for the link's stalls that
-    │   │           blocks pass by while it is empty, then Buffer mode
+    │   │           blocks pass by while it is empty, then Buffer mode. Its controller
+    │   │           runs in the simulator against our model of the memory; the PHY is next
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
