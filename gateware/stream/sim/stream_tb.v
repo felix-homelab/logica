@@ -15,8 +15,11 @@
 // after which the count, the frames' numbers and the samples begin again (into a second file,
 // +blocks2; a start with both buffers full goes into a third, +blocks3); frames asked for in
 // the period in which the MCU asks, which must give way; and a stop, after which the block in
-// work comes as the last one. It ends with "PASS" or stops at the first
-// thing that is wrong.
+// work comes as the last one. Then two captures with a trigger: on a pattern, with 1,000
+// samples kept before it and credits so slow that the window overflows and drops (+blocks4),
+// and on a falling edge with more samples asked for before it than there are (+blocks5).
+// check.sh has the decoder say where each began and where its trigger is. It ends with
+// "PASS" or stops at the first thing that is wrong.
 //
 //   iverilog -g2005 -o stream_tb.vvp gateware/stream/sim/stream_tb.v gateware/stream/rtl/stream_top.v gateware/send/rtl/hspi_sender.v gateware/packer/rtl/packed_encoder.v
 //   vvp stream_tb.vvp +blocks=blocks.hex
@@ -168,6 +171,15 @@ module stream_tb;
 
     // ---- the MCU sends: request, our ready, 10 periods, then header, words, CRC ----
     integer mcu_frames = 0;
+    // Words 2 to 5 of the MCU's next frame (a start's trigger).
+    reg [31:0] extra [2:5];
+    initial begin
+        extra[2] = 32'd0;
+        extra[3] = 32'd0;
+        extra[4] = 32'd0;
+        extra[5] = 32'd0;
+    end
+
     task mcu_send(input [25:0] user, input [31:0] word0, input [31:0] word1, input integer count,
                   input bad);
         integer at, waited;
@@ -190,7 +202,7 @@ module stream_tb;
                 if (at == 0) value = {2'b00, mcu_frames[3:0], user};
                 else if (at == 1) value = word0;
                 else if (at == 2 && count >= 2) value = word1;
-                else if (at <= count) value = at;
+                else if (at <= count) value = (at >= 3 && at <= 6) ? extra[at - 1] : at;
                 if (at == count + 1) value = bad ? ~sum ^ 32'h4 : ~sum;
                 else begin
                     crc = sum;
@@ -211,12 +223,12 @@ module stream_tb;
         end
     endtask
 
-    // Clocks in which the packer could have ended a block and did not.
+    // Clocks in which the packer held samples and could have ended a block and did not.
     integer waiting_clocks = 0;
     always @(posedge clk) begin
         if (dut.core.out_valid && dut.core.out_ready && dut.core.out_end || !dut.core.running)
             waiting_clocks = 0;
-        else if (dut.core.out_ready && !dut.core.packer.out_busy)
+        else if (dut.core.out_ready && !dut.core.packer.out_busy && dut.core.packer.samples != 64'd0)
             waiting_clocks = waiting_clocks + 1;
         if (FLUSH_BITS < 12 && waiting_clocks > (1 << FLUSH_BITS) + 600)
             fail("no block ended for longer than the flush allows");
@@ -226,6 +238,8 @@ module stream_tb;
     reg             red_seen = 1'b0;
     always @(negedge clk) if (led_red_n === 1'b0) red_seen = 1'b1;
     integer round;
+    integer after_start;
+    integer trigger_frames;
 
     initial begin
         if (!$value$plusargs("blocks=%s", path)) path = "blocks.hex";
@@ -331,7 +345,68 @@ module stream_tb;
         if (frames < 33) fail("the last block did not come after the stop");
         if (frames > 40) fail("more frames came after the stop than were asked for");
         $fclose(out);
-        $display("PASS: 82 frames, then %0d after a start", frames);
+        after_start = frames;
+
+        // A trigger on a pattern: the low 12 bits 0xC00, which sample 3,072 is first; 1,000
+        // samples kept before it. Nothing comes before the trigger; after it the credits come
+        // so slowly that the window overflows, and its drops have to reach the blocks.
+        if (!$value$plusargs("blocks4=%s", path)) path = "blocks4.hex";
+        out = $fopen(path, "w");
+        frames = 0;
+        extra[2] = 32'h0000_0FFF;
+        extra[3] = 32'h0000_0C00;
+        extra[4] = 32'd0;
+        extra[5] = 32'd1000;
+        red_seen = 1'b0;
+        mcu_send(26'd1, 32'd4, 32'd0, 6, 1'b0);
+        credit = ~credit;
+        repeat (4 * 2900) @(negedge clk);
+        if (frames != 0) fail("a block came before the trigger");
+        if (dut.core.window.fired) fail("the trigger fired early");
+        repeat (4 * 400) @(negedge clk);
+        if (!dut.core.window.fired) fail("the trigger did not fire");
+        if (dut.core.window.trigger_index !== 64'd3072) fail("the trigger fired on another sample than 3,072");
+        wait_frames(1, 400000);
+        for (round = 1; round < 24; round = round + 1) begin
+            credit = ~credit;
+            repeat (round < 12 ? 60000 : 300) @(negedge clk);
+        end
+        wait_frames(24, 400000);
+        if (!red_seen) fail("the window did not overflow, which this part is for");
+        mcu_send(26'd2, 32'd0, 32'd0, 1, 1'b0);
+        repeat (6) begin
+            credit = ~credit;
+            repeat (3000) @(negedge clk);
+        end
+        repeat (60000) @(negedge clk);
+        $fclose(out);
+        trigger_frames = frames;
+
+        // A trigger on a falling edge of line 10, first at sample 2,048, with 4,000 samples
+        // asked for before it: the capture begins at sample 0.
+        if (!$value$plusargs("blocks5=%s", path)) path = "blocks5.hex";
+        out = $fopen(path, "w");
+        frames = 0;
+        extra[2] = 32'h0000_0400;
+        extra[3] = 32'd0;
+        extra[4] = 32'h0000_0400;
+        extra[5] = 32'd4000;
+        mcu_send(26'd1, 32'd3, 32'd0, 6, 1'b0);
+        for (round = 0; round < 8; round = round + 1) begin
+            credit = ~credit;
+            repeat (50) @(negedge clk);
+        end
+        wait_frames(8, 400000);
+        if (dut.core.window.trigger_index !== 64'd2048) fail("the edge fired on another sample than 2,048");
+        mcu_send(26'd2, 32'd0, 32'd0, 1, 1'b0);
+        repeat (4) begin
+            credit = ~credit;
+            repeat (3000) @(negedge clk);
+        end
+        repeat (20000) @(negedge clk);
+        $fclose(out);
+        $display("PASS: 82 frames, then %0d after a start, %0d and %0d with a trigger", after_start,
+                 trigger_frames, frames);
         $finish;
     end
 

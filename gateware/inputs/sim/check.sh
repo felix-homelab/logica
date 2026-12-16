@@ -13,7 +13,7 @@ status=0
 for run in "1 0 0" "0 0 0" "0 1 0x12C" "0 1 0x1DDC" "0 1 0x2000"; do
     set -- $run
     iverilog -g2005 -P inputs_tb.SWEEP=$1 -P inputs_tb.GIVEN=$2 -P inputs_tb.SETTING=$(($3)) -o "$work/tb.vvp" \
-        gateware/inputs/sim/inputs_tb.v gateware/inputs/rtl/inputs_top.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/stream_core.v \
+        gateware/inputs/sim/inputs_tb.v gateware/inputs/rtl/inputs_top.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/sample_window.v gateware/stream/rtl/stream_core.v \
         gateware/send/rtl/hspi_sender.v gateware/hear/rtl/hspi_receiver.v gateware/packer/rtl/packed_encoder.v
     result="$(vvp -n "$work/tb.vvp" | grep -E "PASS|FAIL" || true)"
     echo "sweep $1, setting given $2 ($3): ${result:-FAIL: it said neither PASS nor FAIL}"

@@ -213,6 +213,29 @@ fn a_flush_sends_the_block_in_work_and_the_next_goes_on_from_there() {
 }
 
 #[test]
+fn a_capture_with_a_trigger_begins_at_its_window_and_marks_the_trigger_sample() {
+    let mut blocks = Vec::new();
+    let mut encoder = Encoder::new(Width::W32);
+    encoder.skip(5000, &mut |block| blocks.push(*block));
+    for index in 5000..6000u32 {
+        encoder.push(index / 100, &mut |block| blocks.push(*block));
+    }
+    encoder.trigger(&mut |block| blocks.push(*block));
+    for index in 6000..9000u32 {
+        encoder.push(index / 100, &mut |block| blocks.push(*block));
+    }
+    encoder.finish(&mut |block| blocks.push(*block));
+    let (decoded, taken) = decode(Width::W32, &blocks);
+    assert_eq!(decoded.first(), Some(&(5000, 50)), "the window begins at its first sample");
+    assert_eq!(decoded.len(), 4000);
+    assert!(taken.iter().all(|report| report.gap.is_none()), "a window's start is not a gap");
+    let triggered: Vec<u64> =
+        taken.iter().filter(|report| report.trigger).map(|report| report.first).collect();
+    assert_eq!(triggered, [6000], "one block, and it starts at the trigger's sample");
+    assert_eq!(decoded[1000], (6000, 60));
+}
+
+#[test]
 fn blocks_that_are_not_as_the_layout_says_are_refused() {
     let blocks = encode(Width::W16, [1, 1, 2]);
     let good = blocks[0];
@@ -241,9 +264,18 @@ fn blocks_that_are_not_as_the_layout_says_are_refused() {
     let mut used = good;
     used[USED] = 251;
     assert!(matches!(take(&sealed(used)), Err(PackedError::Malformed(_))));
+    // The capture's first block may begin anywhere (a trigger's window); a later one may not.
     let mut later = good;
     later[FIRST_LOW] = 9;
-    let error = take(&sealed(later)).unwrap_err();
+    assert_eq!(take(&sealed(later)).unwrap().first, 9);
+    let mut decoder = Decoder::new(Width::W16);
+    let mut open = good;
+    open[0] &= !FLAG_LAST;
+    let first = decoder.take(&sealed(open), &mut |_| {}).unwrap();
+    let mut next = good;
+    next[SEQUENCE] = 1;
+    next[FIRST_LOW] = u32::try_from(first.samples).unwrap() + 9;
+    let error = decoder.take(&sealed(next), &mut |_| {}).unwrap_err();
     assert!(error.to_string().contains("nothing says why"), "{error}");
 
     // half a run of 32 channels
@@ -297,7 +329,7 @@ fn an_empty_capture_is_one_empty_last_block() {
     assert_eq!(blocks.len(), 1);
     let (decoded, taken) = decode(Width::W8, &blocks);
     assert!(decoded.is_empty());
-    assert_eq!(taken, [Taken { sequence: 0, first: 0, samples: 0, gap: None, last: true }]);
+    assert_eq!(taken, [Taken { sequence: 0, first: 0, samples: 0, gap: None, last: true, trigger: false }]);
 }
 
 #[test]

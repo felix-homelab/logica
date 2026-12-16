@@ -25,11 +25,21 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   1,024 that do not, so the packer makes plain blocks and blocks of runs in turn. The same
   function is `packed::stream_pattern` in `devices/fnirsi-dla/protocol`, which is what the
   host checks against.
-- **Drops what cannot be taken, and says so.** When the packer cannot take a sample (both of
-  its buffers full while the link waits), the sample is counted as dropped. The packer is
-  told how many before it takes the next one, and the next block says where samples are
-  missing and how many. That is how the stream is meant to report a full memory or a slow
-  reader instead of passing on wrong samples.
+- **A window before the packer** (`rtl/sample_window.v`): a ring of 4,096 samples in block
+  RAM. The packer may fall that far behind before a sample is lost, which absorbs the
+  link's bursts.
+- **Drops what cannot be taken, and says so.** A sample that finds the ring full is counted
+  as dropped; the count goes into the ring in its place, and when the packer gets there it
+  is told, and the next block says where samples are missing and how many. That is how the
+  stream is meant to report a full memory or a slow reader instead of passing on wrong
+  samples.
+- **A trigger**, set with the start: the first sample that has a value on chosen lines and,
+  if asked, changed on one of chosen lines since the sample before. Until then the ring keeps
+  the newest samples, up to 4,088, and nothing goes to the packer or the link. When it fires
+  the capture begins with the samples kept (its first block says at which index, flag-free:
+  the samples before are not part of it), and the block that starts with the trigger's
+  sample carries flag bit 5 ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)).
+  Without a trigger the capture begins with the first sample, as before.
 - **Two buffers of a block each** between the packer and the link: one is filled while the
   other goes out. A block goes out when the MCU has given a credit and a buffer is full.
 - **No block waits long.** When no block has ended for 2^17 clocks (1.3 ms), the packer is
@@ -41,7 +51,9 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   ([gateware/hear](../hear/README.md)); their 26 free bits say what they are
   (`devices/fnirsi-dla/protocol`, `fpga` module, has the same):
   - **start** (1): word 0 the clocks per sample (0 keeps `DIVIDE`), word 1 a word for the top
-    (the inputs design's threshold, sign, test outputs and sweep). Everything starts again:
+    (the inputs design's threshold, sign, test outputs and sweep), and for a trigger words 2
+    to 5: the lines that must match, their values, the lines of which one must change, and
+    the samples to keep from before (`fpga::Trigger`). Everything starts again:
     nothing owed, the count of frames and the frames' numbers at 0, both buffers empty, the
     packer from its first block, the sample index at 0. Sampling begins at the next credit.
     So the MCU switches its block on (its number to 0), sends a start, and relays: no fresh
@@ -76,6 +88,7 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
 |---|---|
 | [`rtl/stream_top.v`](rtl/stream_top.v) | the design: the test pattern, on the core |
 | [`rtl/sample_clock.v`](rtl/sample_clock.v) | the sampling clock: 100 MHz from the PLL |
+| [`rtl/sample_window.v`](rtl/sample_window.v) | the ring before the packer, the trigger and its window, drops in their place |
 | [`rtl/stream_core.v`](rtl/stream_core.v) | what every capture design shares: the sampling clock, the drops, the packer, the two buffers, the link, the light ([gateware/inputs](../inputs/README.md) uses it too) |
 | [`../send/rtl/hspi_sender.v`](../send/rtl/hspi_sender.v) | the sender, taken from the send design |
 | [`../hear/rtl/hspi_receiver.v`](../hear/rtl/hspi_receiver.v) | the receiver for the MCU's settings, taken from the hear design |
@@ -115,7 +128,17 @@ all fail it, and so do 16 copies with the settings or the flush wrong (a start w
 CRC taken; what was owed, the count, the frame number, the index or the buffers kept at a
 start; every credit starting sampling; no last block at a stop; a stop or the rate ignored;
 ours not giving way, or a frame that gave way not owed again; sending while the start
-crosses; no flush, or one in a clock a sample is due). Three copies pass, and why: a guard
+crosses; no flush, or one in a clock a sample is due). Two captures with a trigger follow
+the stop, each into its own file: on a pattern (the low 12 bits `0xC00`, which sample 3,072
+is first) with 1,000 samples kept before it and credits so slow that the ring overflows,
+which the decoder must find as drops at their place, every sample the pattern's, from
+sample 2,072 with the trigger at 3,072; and on a falling edge (sample 2,048) with 4,000
+asked for before it, from sample 0. Ten wrong copies of the window fail (discarding after
+the trigger fired, no mark, no skip to the window's start, drops fed as samples or one
+short or not counted, the edge ignored, the mark one sample late, a third entry held, a
+drop written in a sample's clock); two pass, as guards the testbench cannot tell from the
+right design: finishing with entries still in the ring (the read ahead keeps the head full
+then), and firing on a sample that was not kept (none is dropped before the trigger). Three copies pass, and why: a guard
 against a credit and a start reaching the sampling side in the same clock, which the
 testbench cannot time; ours starting while the MCU asks, which the giving way then takes
 back; and the flush's timer not started again by a block, which only costs small blocks. What a
@@ -254,6 +277,36 @@ its own (the flush), so the host's reads have to be small enough to fill in time
 `stream_relay` takes the fewest packets a second it can count on and sizes its reads to fill
 in half a second of them. Before that, 512 blocks at 100 S/s failed with "nothing came for
 3000 ms" although blocks were coming.
+
+## On a device with the window and the trigger (2026-12-16)
+
+1,843 registers, 2,224 LUTs, 11.5 block RAMs (8 of them the window) and the PLL; 0.84 ns to
+spare. `stream_top.bin` SHA-256 `b67e1acc…`. The first build had the window's count of
+dropped samples enabled through `tick`, which compared the divider with `divide - 1`; the
+inputs design missed 100 MHz by 0.39 ns on that path (the suite's timing report named it), so
+`divide - 1` is now a register set at the start. Loaded once, with the start's trigger words
+from `dla_fw usb3 relay ... trigger <mask> <value> <edge> <before>`:
+
+| Rate | Trigger | Blocks | Every sample right | Dropped | Begins at | Fired at |
+|---|---|---|---|---|---|---|
+| 50 MS/s | none | 262,144 | yes | 0 | 0 | |
+| 1 MS/s | low 20 bits `0x80000`, 1,000 before | 4,096 | yes | 0 | 523,288 | 524,288 |
+| 25 MS/s | line 10 falling, 4,000 before | 4,096 | yes | 0 | 0 | 2,048 |
+| 50 MS/s | low 24 bits `0x123456`, 4,088 before | 65,536 | yes | 0 | 1,188,958 | 1,193,046 |
+| 10 kS/s | any change of line 0, 100 before | 8,192 | yes | 0 | 925 | 1,025 |
+
+Whether the window takes the link's pauses at 50 MS/s is not settled: with the first build
+(the same window, before the change to `tick`) two runs of 262,144 blocks still dropped 7,949
+and 5,797 samples, about as many as without the window (the table above); with this build one
+run dropped none. On that first build, the first run after the load dropped 3.9 million in
+65,536 blocks at 50 MS/s, and one long run ended with the endpoint stalled; neither came
+again in the runs after, and neither has been explained.
+
+The inputs design (gateware/inputs) with the same core: 2,011 registers, 2,375 LUTs, 0.49 ns
+to spare, `inputs_top.bin` SHA-256 `5ec1f58c…`. 142 million samples at 50 MS/s with none
+dropped; a rising edge of IN0 (the 1 MHz test output) fired where the inputs went from
+`fffffffe` to `ffffffff`, and IN3 falling with IN2 low where they went from `ffffffff` to
+`fffffff0`.
 
 ## Not done
 

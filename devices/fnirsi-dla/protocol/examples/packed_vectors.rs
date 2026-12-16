@@ -5,7 +5,8 @@
 //! cargo run -p logica-fnirsi-dla-protocol --example packed_vectors -- <8|16|32> <folder>
 //! ```
 //!
-//! It writes `ops.hex` (a line is a kind: 0 sample, 1 drop, 2 finish, 3 flush, f the end; and 64 bits)
+//! It writes `ops.hex` (a line is a kind: 0 sample, 1 drop, 2 finish, 3 flush, 4 skip,
+//! 5 trigger, f the end; and 64 bits)
 //! and `blocks.hex` (a line is a word), and prints the number of words.
 
 use std::fmt::Write as _;
@@ -46,6 +47,10 @@ fn main() -> ExitCode {
         encoder.push(value, out);
     };
 
+    // The capture begins at a sample other than 0, as a trigger's window does.
+    let _ = writeln!(ops, "4{:016x}", 12_345);
+    encoder.skip(12_345, &mut out);
+
     // The first block: runs that fill their buffer exactly with the last sample but one, and a
     // last sample that then does not fit. The block must go out plain.
     let tokens = 250 / if width == Width::W32 { 2 } else { 1 };
@@ -59,6 +64,11 @@ fn main() -> ExitCode {
 
     // Three captures: each ends with a finish, after which the numbering goes on.
     for capture in 0..3 {
+        if capture == 2 {
+            // a capture that begins later, right after the one before ended
+            let _ = writeln!(ops, "4{:016x}", 0x1_0000_0007_u64);
+            encoder.skip(0x1_0000_0007, &mut out);
+        }
         for stretch in 0..120 {
             let length = next() % 2500 + 1;
             match next() % 4 {
@@ -91,6 +101,11 @@ fn main() -> ExitCode {
                 let _ = writeln!(ops, "1{count:016x}");
                 encoder.drop_samples(count, &mut out);
             }
+            // a trigger now and then, in the middle of a block or right after one ended
+            if stretch % 29 == 13 || stretch % 37 == 36 {
+                let _ = writeln!(ops, "5{:016x}", 0);
+                encoder.trigger(&mut out);
+            }
             // a flush now and then: in a plain stretch, in runs, after a drop, twice in a row
             if stretch % 11 == 5 || stretch % 37 == 36 {
                 let _ = writeln!(ops, "3{:016x}", 0);
@@ -114,9 +129,12 @@ fn main() -> ExitCode {
         let _ = writeln!(ops, "2{:016x}", 0);
         encoder.finish(&mut out);
     }
-    // a flush with nothing in work, then a finish with nothing in work
+    // a flush and a trigger with nothing in work, then a finish with nothing in work but the
+    // trigger's mark
     let _ = writeln!(ops, "3{:016x}", 0);
     encoder.flush(&mut out);
+    let _ = writeln!(ops, "5{:016x}", 0);
+    encoder.trigger(&mut out);
     let _ = writeln!(ops, "2{:016x}", 0);
     encoder.finish(&mut out);
     let _ = writeln!(ops, "f{:016x}", 0);
