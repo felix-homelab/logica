@@ -75,6 +75,11 @@ file of another project was opened.
   refused), and one output may feed two; the strobe circuit's `WCLK` may drive only a
   serialiser's `OCLK`, and its `GATE_IN` and `GATE_OUT` must both be wired, `GATE_OUT` to an
   I/O cell; the I/O delay may sit in an output's path, between a serialiser and the pin.
+- **A lookup of the I/O delay** (build 99) printed its model's lines 40 to 90. Facts taken:
+  `LOAD_N` low loads `DELAY_STEP`; a falling edge of `MOVE` moves the delay a step, down with
+  `DIRECTION` 1 and up with 0, and not past its ends; `DELAY_DEPTH` is 7 or 4.
+- **The bench design on a DLA-32 Plus** (build 98, loaded from the bench as the other designs
+  are): the sweep in README.md, read through the driver's `dla_capture`.
 
 No guide of the suite was read. Which of these primitives the PGL22G has, and at which
 clock rates, is to be confirmed by a build before the design depends on it.

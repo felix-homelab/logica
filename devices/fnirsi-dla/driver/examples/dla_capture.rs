@@ -12,6 +12,10 @@
 //! `LOGICA_TEST_OUTPUTS=1` is set: then PWM0 to PWM3 put out 1 MHz, 500, 250 and 125 kHz, which
 //! wired to IN0 to IN3 gives each channel a known frequency. They are a hardware output: only
 //! with the outputs wired to the inputs and nothing else on them.
+//!
+//! With `LOGICA_WORDS=<n>`, it prints the first n changes of the 32 channels taken as one word,
+//! with the sample each came at: for designs that send words rather than levels, such as the
+//! memory's bench design (`gateware/memory`), which reports its sweep that way.
 
 use std::process::ExitCode;
 use std::time::Instant;
@@ -35,6 +39,8 @@ const KEPT: Sample = 1 << 20;
 
 #[derive(Default)]
 struct Counter {
+    /// Edges are kept up to this sample: [`KEPT`], or all of them for the words.
+    keep: Sample,
     edges: Vec<u64>,
     first_edge: Vec<Option<Sample>>,
     /// Each channel's edges in the first [`KEPT`] samples, to say what it did at the trigger.
@@ -59,7 +65,8 @@ impl BlockSink for Counter {
             Block::Transitions { slot, edges } => {
                 self.edges[slot] += edges.len() as u64;
                 self.first_edge[slot].get_or_insert(edges[0]);
-                self.early[slot].extend(edges.iter().take_while(|&&edge| edge < KEPT));
+                let keep = self.keep;
+                self.early[slot].extend(edges.iter().take_while(|&&edge| edge < keep));
             }
             Block::Advance { end } => self.end = end,
             _ => return Err(DeviceError::new("expected edges and advances")),
@@ -145,7 +152,8 @@ fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Resul
         trigger,
     };
     device.configure(&config).map_err(|error| error.0)?;
-    let mut sink = Counter::default();
+    let words: Option<usize> = std::env::var("LOGICA_WORDS").ok().and_then(|value| value.parse().ok());
+    let mut sink = Counter { keep: if words.is_some() { Sample::MAX } else { KEPT }, ..Counter::default() };
     let started = Instant::now();
     let outcome = device.run(&mut sink, &StopSignal::new()).map_err(|error| error.0)?;
     let seconds = started.elapsed().as_secs_f64();
@@ -184,8 +192,41 @@ fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Resul
             }
         }
     }
+    if let Some(most) = words {
+        print_words(&sink, most);
+    }
     for note in &sink.notes {
         println!("Note: {note}");
     }
     Ok(())
+}
+
+/// The channels taken as one word, bit n from channel n: each change up to `most`, with its
+/// sample.
+fn print_words(sink: &Counter, most: usize) {
+    let mut edges: Vec<(Sample, usize)> = sink
+        .early
+        .iter()
+        .enumerate()
+        .flat_map(|(slot, edges)| edges.iter().map(move |&edge| (edge, slot)))
+        .collect();
+    edges.sort_unstable();
+    let mut word: u32 = sink
+        .initial
+        .iter()
+        .enumerate()
+        .filter(|(_, level)| **level == Level::High)
+        .fold(0, |word, (slot, _)| word | (1 << slot));
+    println!("Words: {word:08x} at the start");
+    let mut shown = 0;
+    let mut at = 0;
+    while at < edges.len() && shown < most {
+        let sample = edges[at].0;
+        while at < edges.len() && edges[at].0 == sample {
+            word ^= 1 << edges[at].1;
+            at += 1;
+        }
+        println!("{sample:>12} {word:08x}");
+        shown += 1;
+    }
 }
