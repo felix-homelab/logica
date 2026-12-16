@@ -26,8 +26,14 @@ the ones before it.
 | 255 | the CRC-32 (as in zip and Ethernet) of words 0 to 254 as bytes |
 
 Flags: bits 1:0 the channels of a sample (0: 8, 1: 16, 2: 32); bit 2 the samples are runs;
-bit 3 this is the capture's last block; bit 4 the analyser dropped samples before this block.
-The other bits are 0. Words that are not used are 0.
+bit 3 this is the capture's last block; bit 4 the analyser dropped samples before this block;
+bit 5 the block's first sample is the one the trigger fired on. The other bits are 0. Words
+that are not used are 0.
+
+The index of a sample counts from the start of the capture, one for each sample time. A
+capture with a trigger holds only a window of that: some samples before the trigger and
+everything after. Its first block (number 0) then begins at the window's first sample, not at
+0; the samples before it are not part of the capture and are no gap.
 
 ## Samples
 
@@ -35,7 +41,8 @@ A block holds its samples in one of two ways.
 
 - **Plain** (bit 2 clear): the samples one after the other, the first in the lowest bits of
   word 4. A block holds 1000 samples of 8 channels, 500 of 16 or 250 of 32; only a capture's
-  last block and a block before dropped samples may hold fewer.
+  last block, a block before dropped samples, a block before the trigger's sample and a block
+  sent early so that it does not wait (when the lines stand still) may hold fewer.
 - **Runs** (bit 2 set): each token is a value and how often it follows itself. With 8
   channels a token is one word, the value in bits 7:0 and the count less one in bits 31:8;
   with 16 channels the value in bits 15:0 and the count less one in bits 31:16; with 32
@@ -72,12 +79,13 @@ byte; the version field is there for that.
 - Bit 4: the analyser itself left samples out, as when its memory was full. The index says
   how many.
 - A first sample that does not follow the block before, with no lost block and no bit 4, is
-  an error in the stream, not a gap.
+  an error in the stream, not a gap. Block 0 is the exception: it says where the capture
+  begins.
+- Bit 5: the trigger's sample is this block's first. A capture has one at most.
 
 ## Not decided
 
 - How the stream is asked for and how a capture's settings travel (rate, channels, trigger):
   that belongs to the commands of our firmware.
-- Where the trigger's place is carried.
 - Whether the memory of the analyser holds blocks as they are sent, or samples packed in
   another way.

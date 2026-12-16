@@ -7,7 +7,8 @@
 //! changes nothing.
 //!
 //! - [`START`]: word 0 the clocks of [`CLOCK_HZ`] per sample (0: the design's own), word 1 the
-//!   word for the design's top ([`InputsSetting`] for gateware/inputs). Everything starts
+//!   word for the design's top ([`InputsSetting`] for gateware/inputs), and for a [`Trigger`]
+//!   words 2 to 5. Everything starts
 //!   again: nothing owed, the count of frames and the frames' numbers at 0, both buffers empty,
 //!   the sample index at 0. Sampling begins at the next credit. The MCU's HSPI block must be
 //!   switched on before it, as that puts its number back to 0 too.
@@ -38,6 +39,47 @@ pub fn divide(rate_hz: u32) -> Option<u32> {
 /// A start's payload: the clocks per sample (0 for the design's own) and the top's word.
 pub fn start(divide: u32, top: u32) -> [u32; 2] {
     [divide, top]
+}
+
+/// What a capture waits for (gateware/stream/rtl/sample_window.v): the first sample that has
+/// `value` on the lines of `mask` and, if `edge` has a line, differs on one of those from the
+/// sample before. The capture then holds about `before` samples from before it and everything
+/// after; the block that starts with the trigger's sample says so (`packed::Taken::trigger`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trigger {
+    pub mask: u32,
+    pub value: u32,
+    pub edge: u32,
+    /// Samples kept from before the trigger's: at most [`MOST_BEFORE`].
+    pub before: u16,
+}
+
+/// The most samples a capture design keeps from before its trigger: its window of 4,096
+/// samples, less a few for the samples that come while it is read.
+pub const MOST_BEFORE: u16 = 4088;
+
+impl Trigger {
+    /// A rising edge on one line.
+    pub const fn rising(line: u8, before: u16) -> Self {
+        let bit = 1 << (line & 31);
+        Self { mask: bit, value: bit, edge: bit, before }
+    }
+
+    /// A falling edge on one line.
+    pub const fn falling(line: u8, before: u16) -> Self {
+        let bit = 1 << (line & 31);
+        Self { mask: bit, value: 0, edge: bit, before }
+    }
+
+    /// Whether it waits for anything: with no line in the mask or the edge it fires at once.
+    pub const fn waits(&self) -> bool {
+        self.mask != 0 || self.edge != 0
+    }
+}
+
+/// A start's payload with a trigger.
+pub fn start_triggered(divide: u32, top: u32, trigger: Trigger) -> [u32; 6] {
+    [divide, top, trigger.mask, trigger.value, trigger.edge, u32::from(trigger.before.min(MOST_BEFORE))]
 }
 
 /// What the inputs design (gateware/inputs) does after a start: its word for the top.
@@ -91,5 +133,21 @@ mod tests {
         assert_eq!(all.word(), 0x3FFF, "the duty is 11 bits");
         assert_eq!(InputsSetting { duty: 1500, sign: true, test_outputs: true, sweep: false }.word(), 0x1DDC);
         assert_eq!(start(5, 0xABC), [5, 0xABC]);
+    }
+
+    #[test]
+    fn a_trigger_goes_as_words_2_to_5() {
+        let rising = Trigger::rising(3, 100);
+        assert_eq!(rising, Trigger { mask: 8, value: 8, edge: 8, before: 100 });
+        assert!(rising.waits());
+        assert_eq!(
+            Trigger::falling(35, 0),
+            Trigger { mask: 8, value: 0, edge: 8, before: 0 },
+            "line 35 is 3"
+        );
+        assert_eq!(start_triggered(4, 0x180, rising), [4, 0x180, 8, 8, 8, 100]);
+        let all = Trigger { mask: 0xF, value: 0x5, edge: 0, before: 60_000 };
+        assert_eq!(start_triggered(2, 0, all)[5], u32::from(MOST_BEFORE), "the window holds no more");
+        assert!(!Trigger { mask: 0, value: 7, edge: 0, before: 9 }.waits());
     }
 }

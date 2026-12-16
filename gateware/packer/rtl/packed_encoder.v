@@ -34,9 +34,14 @@ module packed_encoder #(
     // finish: what is in work goes out as the capture's last block.
     // drop: drop_count samples were not taken here; the next block says so.
     // flush: what is in work goes out now, if it holds a sample (for lines that stand still).
+    // skip: the capture's samples begin drop_count later (a trigger's window); for its start.
+    // trigger: what is in work goes out, and the next block starts with the next sample, the
+    //     one the trigger fired on, and says so.
     input  wire             finish,
     input  wire             drop,
     input  wire             flush,
+    input  wire             skip,
+    input  wire             trigger,
     input  wire [63:0]      drop_count,
     output wire             cmd_ready,
 
@@ -71,6 +76,7 @@ module packed_encoder #(
     reg [63:0]           add_dropped;
     reg [63:0]           samples;     // samples in the block
     reg                  dropped;
+    reg                  marked;      // the block starts with the trigger's sample
     reg                  plain_live;  // the plain buffer still counts
     reg                  overflowed;  // the runs did not fit beside the plain samples
     reg                  run_valid;
@@ -103,7 +109,7 @@ module packed_encoder #(
     // The next sample may end the block.
     wire near_full = plain_live ? (place == CAP - 1) : !room;
 
-    wire command = finish || drop || flush;
+    wire command = finish || drop || flush || skip || trigger;
     // A command waits while a block is being sent, and for the one cycle in which `first`
     // is being brought up to date: a command can send a block, and the block takes `first`.
     // A sample cannot send one in that cycle: the block in work is empty, or one is being sent.
@@ -132,7 +138,7 @@ module packed_encoder #(
             out_busy <= 1'b1;
             o_set <= fill_set;
             o_plain <= is_plain;
-            o_flags <= {3'b000, dropped, last, !is_plain, WIDTH_CODE};
+            o_flags <= {2'b00, marked, dropped, last, !is_plain, WIDTH_CODE};
             o_sequence <= sequence;
             o_first <= first;
             o_used <= used;
@@ -144,6 +150,7 @@ module packed_encoder #(
             sequence <= sequence + 32'd1;
             samples <= 64'd0;
             dropped <= 1'b0;
+            marked <= 1'b0;
             plain_live <= 1'b1;
             overflowed <= 1'b0;
             run_valid <= 1'b0;
@@ -200,6 +207,7 @@ module packed_encoder #(
             add_pending <= 1'b0;
             samples <= 64'd0;
             dropped <= 1'b0;
+            marked <= 1'b0;
             plain_live <= 1'b1;
             overflowed <= 1'b0;
             run_valid <= 1'b0;
@@ -232,7 +240,16 @@ module packed_encoder #(
                     if (samples != 64'd0) send_as_it_is(1'b0);
                     add(samples, drop_count);
                     dropped <= 1'b1;
-                end else if (flush && !drop && samples != 64'd0) begin
+                end else if (skip && !drop && drop_count != 64'd0) begin
+                    if (samples != 64'd0) send_as_it_is(1'b0);
+                    add(samples, drop_count);
+                end else if (trigger && !drop && !skip) begin
+                    if (samples != 64'd0) begin
+                        send_as_it_is(1'b0);
+                        add(samples, 64'd0);
+                    end
+                    marked <= 1'b1;  // after send's, so that it holds for the next block
+                end else if (flush && !drop && !skip && !trigger && samples != 64'd0) begin
                     send_as_it_is(1'b0);
                     add(samples, 64'd0);
                 end

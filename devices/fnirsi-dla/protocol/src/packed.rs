@@ -30,7 +30,9 @@ const FLAG_RUNS: u32 = 1 << 2;
 const FLAG_LAST: u32 = 1 << 3;
 /// Samples were dropped before this block: the analyser could not keep up.
 const FLAG_DROPPED: u32 = 1 << 4;
-const FLAGS_KNOWN: u32 = FLAG_WIDTH | FLAG_RUNS | FLAG_LAST | FLAG_DROPPED;
+/// The block's first sample is the one the trigger fired on.
+const FLAG_TRIGGER: u32 = 1 << 5;
+const FLAGS_KNOWN: u32 = FLAG_WIDTH | FLAG_RUNS | FLAG_LAST | FLAG_DROPPED | FLAG_TRIGGER;
 
 const SEQUENCE: usize = 1;
 const FIRST_LOW: usize = 2;
@@ -161,6 +163,10 @@ pub struct StreamCheck {
     /// Samples the analyser says it dropped, and blocks that did not come here.
     pub dropped: u64,
     pub lost_blocks: u32,
+    /// The index of the capture's first sample, once a block came.
+    pub first: Option<u64>,
+    /// The index of the sample the trigger fired on, once its block came.
+    pub trigger: Option<u64>,
 }
 
 /// What is wrong with a block of the stream design.
@@ -173,6 +179,11 @@ pub enum StreamWrong {
         found: u32,
         expected: u32,
     },
+    /// A second block says that it starts at the trigger.
+    SecondTrigger {
+        first: u64,
+        again: u64,
+    },
 }
 
 impl fmt::Display for StreamWrong {
@@ -181,6 +192,9 @@ impl fmt::Display for StreamWrong {
             Self::Block(error) => error.fmt(f),
             Self::Sample { index, found, expected } => {
                 write!(f, "Sample {index} is {found:#010x}; the pattern has {expected:#010x} there.")
+            }
+            Self::SecondTrigger { first, again } => {
+                write!(f, "The trigger fired at sample {first} and again at {again}; a capture has one.")
             }
         }
     }
@@ -201,6 +215,8 @@ impl StreamCheck {
             samples: 0,
             dropped: 0,
             lost_blocks: 0,
+            first: None,
+            trigger: None,
         }
     }
 
@@ -224,6 +240,13 @@ impl StreamCheck {
         if let Some(wrong) = wrong {
             return Err(wrong);
         }
+        if taken.trigger {
+            if let Some(first) = self.trigger {
+                return Err(StreamWrong::SecondTrigger { first, again: taken.first });
+            }
+            self.trigger = Some(taken.first);
+        }
+        self.first.get_or_insert(taken.first);
         self.blocks += 1;
         self.run_blocks += u32::from(holds_runs(block));
         self.samples += taken.samples;
@@ -272,6 +295,8 @@ pub struct Encoder {
     /// Samples in the block so far.
     samples: u64,
     dropped: bool,
+    /// The block's first sample is the trigger's.
+    trigger: bool,
     plain: [u32; PAYLOAD_WORDS],
     /// The plain buffer still counts: it is not full, or the runs did not fit.
     plain_live: bool,
@@ -292,6 +317,7 @@ impl Encoder {
             first: 0,
             samples: 0,
             dropped: false,
+            trigger: false,
             plain: [0; PAYLOAD_WORDS],
             plain_live: true,
             runs: [0; PAYLOAD_WORDS],
@@ -351,6 +377,28 @@ impl Encoder {
         }
     }
 
+    /// Says that the capture's samples begin at index `count`: those before it are not part of
+    /// it, as before a trigger's window. For the start of a capture, before its first sample;
+    /// a block in work is sent first, and the reader would then see samples missing.
+    pub fn skip(&mut self, count: u64, out: &mut dyn FnMut(&Block)) {
+        if count == 0 {
+            return;
+        }
+        if self.samples != 0 {
+            self.send(false, out);
+        }
+        self.first += count;
+    }
+
+    /// Says that the next sample is the one the trigger fired on: the block in work is sent,
+    /// if it holds a sample, and the next block starts with that sample and says so.
+    pub fn trigger(&mut self, out: &mut dyn FnMut(&Block)) {
+        if self.samples != 0 {
+            self.send(false, out);
+        }
+        self.trigger = true;
+    }
+
     /// Ends the capture: what is in work goes out as the last block, which may be empty.
     pub fn finish(&mut self, out: &mut dyn FnMut(&Block)) {
         self.send(true, out);
@@ -396,6 +444,9 @@ impl Encoder {
         if self.dropped {
             flags |= FLAG_DROPPED;
         }
+        if self.trigger {
+            flags |= FLAG_TRIGGER;
+        }
         #[allow(clippy::cast_possible_truncation)]
         if plain {
             let used = (self.samples as usize * self.width.bits() as usize).div_ceil(32);
@@ -421,6 +472,7 @@ impl Encoder {
         self.first += self.samples;
         self.samples = 0;
         self.dropped = false;
+        self.trigger = false;
         self.plain = [0; PAYLOAD_WORDS];
         self.plain_live = true;
         self.run_words = 0;
@@ -462,6 +514,8 @@ pub struct Taken {
     pub gap: Option<Gap>,
     /// It was the capture's last block.
     pub last: bool,
+    /// Its first sample is the one the trigger fired on.
+    pub trigger: bool,
 }
 
 /// Why a block was not taken. The decoder is as before the block; the samples of a refused
@@ -513,12 +567,14 @@ pub struct Decoder {
     sequence: u32,
     /// The index the next sample has when nothing is missing.
     next: u64,
+    /// A block has been taken: until then the capture may begin at any index.
+    begun: bool,
     ended: bool,
 }
 
 impl Decoder {
     pub const fn new(width: Width) -> Self {
-        Self { width, sequence: 0, next: 0, ended: false }
+        Self { width, sequence: 0, next: 0, begun: false, ended: false }
     }
 
     /// The index of the next sample that is due.
@@ -570,6 +626,10 @@ impl Decoder {
         }
         let first = u64::from(block[FIRST_LOW]) | (u64::from(block[FIRST_HIGH]) << 32);
         let dropped = flags & FLAG_DROPPED != 0;
+        // The capture's first block says where its samples begin (a trigger's window).
+        if !self.begun && sequence == 0 {
+            self.next = first;
+        }
         if first < self.next {
             return Err(PackedError::Malformed("its first sample is one that has already come"));
         }
@@ -612,8 +672,9 @@ impl Decoder {
         let last = flags & FLAG_LAST != 0;
         self.sequence = sequence.wrapping_add(1);
         self.next = index;
+        self.begun = true;
         self.ended = last;
-        Ok(Taken { sequence, first, samples: index - first, gap, last })
+        Ok(Taken { sequence, first, samples: index - first, gap, last, trigger: flags & FLAG_TRIGGER != 0 })
     }
 }
 
