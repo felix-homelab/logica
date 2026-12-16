@@ -82,7 +82,10 @@ module ddr3_fifo #(
     reg [WORD_BITS:0] issued = 0;       // the next word to read from the memory
     reg [WORD_BITS:0] taken = 0;        // the next word to hand on
     assign used = wp - taken;
-    wire stored_full = (wp - taken) == (1 << WORD_BITS);
+    // words it can still take: counted down and up rather than worked out from the pointers,
+    // so that "full" is a compare with 0 on the path that chooses the command
+    reg [WORD_BITS:0] free = 1 << WORD_BITS;
+    wire stored_full = free == 0;
     wire stored = wp != issued;         // words in the memory not yet asked for
 
     // read data on its way and in the queue
@@ -90,9 +93,11 @@ module ddr3_fifo #(
     reg [127:0] queue [0:QUEUE-1];
     reg [QUEUE_BITS:0] q_wp = 0;
     reg [QUEUE_BITS:0] q_rp = 0;
-    reg [QUEUE_BITS:0] in_flight = 0;
     wire [QUEUE_BITS:0] q_used = q_wp - q_rp;
-    wire room = q_used + in_flight < QUEUE;
+    // places in the queue not yet promised to a read: one less for each read asked for, one
+    // more for each word taken; counted for the same reason as free
+    reg [QUEUE_BITS:0] q_free = QUEUE;
+    wire room = q_free != 0;
     assign rd_valid = q_used != 0;
     assign rd_data = queue[q_rp[QUEUE_BITS-1:0]];
 
@@ -223,7 +228,8 @@ module ddr3_fifo #(
             taken <= 0;
             q_wp <= 0;
             q_rp <= 0;
-            in_flight <= 0;
+            free <= 1 << WORD_BITS;
+            q_free <= QUEUE;
             refresh_count <= 0;
             refreshes_owed <= 0;
             reading <= 1'b0;
@@ -325,7 +331,8 @@ module ddr3_fifo #(
                 q_rp <= q_rp + 1'b1;
                 taken <= taken + 1'b1;
             end
-            in_flight <= in_flight + (cmd == C_READ && state == S_RUN) - mem_rdvalid;
+            free <= free - (cmd == C_WRITE && state == S_RUN) + (rd_valid && rd_ready);
+            q_free <= q_free - (cmd == C_READ && state == S_RUN) + (rd_valid && rd_ready);
         end
     end
 
