@@ -205,9 +205,14 @@ clocks were not constrained, so it says nothing yet of their timing.
 
 ## Not known
 
-- **The memory's supply**: 1.35 V or 1.5 V decides the pins' standard (SSTL 1.35 or 1.5). The
-  board has test points `DDR_VREF` (TP21) and `DDR_VTT` (TP22): half the supply on either,
-  0.675 V or 0.75 V, would settle it. A measurement for the maintainer.
+- **The memory's supply**, 1.35 V or 1.5 V: the board sets it, for the memory and the FPGA's
+  pins to it alike; the pins' standard in the constraints (SSTL 1.5 or 1.35) only tunes the
+  FPGA's input threshold and drive to it, so either choice is safe and a wrong one costs read
+  margin, about 75 mV of threshold. Settled by trying, as the maintainer proposed
+  (2026-12-16): SSTL 1.5 first, which the open project's design runs on this board with; if
+  the calibration finds the read windows narrow, a build with SSTL 1.35 to compare, and the
+  wider windows decide. A measurement at `DDR_VREF` (TP21) would settle it as well (half the
+  supply: 0.675 V or 0.75 V).
 - **Whether the PHY works on the memory**: it meets timing in the suite, but which way the
   delays' `DIRECTION` counts, whether a serialiser's `TI` of 1 lets the pin go, and how many
   slots the serialisers and deserialisers add are not stated by the facts so far. A bench
