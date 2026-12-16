@@ -31,10 +31,14 @@ use logica_fnirsi_dla::capture::OurAnalyser;
 use logica_fnirsi_dla::fpga_wire::InputsSetting;
 use logica_fnirsi_dla::ours::Firmware;
 
+const KEPT: Sample = 1 << 20;
+
 #[derive(Default)]
 struct Counter {
     edges: Vec<u64>,
     first_edge: Vec<Option<Sample>>,
+    /// Each channel's edges in the first [`KEPT`] samples, to say what it did at the trigger.
+    early: Vec<Vec<Sample>>,
     initial: Vec<Level>,
     end: Sample,
     trigger: Option<Sample>,
@@ -45,6 +49,7 @@ impl BlockSink for Counter {
     fn begin(&mut self, channels: &[ChannelInfo], initial: &[Level], _rate: f64) -> Result<(), DeviceError> {
         self.edges = vec![0; channels.len()];
         self.first_edge = vec![None; channels.len()];
+        self.early = vec![Vec::new(); channels.len()];
         self.initial = initial.to_vec();
         Ok(())
     }
@@ -54,6 +59,7 @@ impl BlockSink for Counter {
             Block::Transitions { slot, edges } => {
                 self.edges[slot] += edges.len() as u64;
                 self.first_edge[slot].get_or_insert(edges[0]);
+                self.early[slot].extend(edges.iter().take_while(|&&edge| edge < KEPT));
             }
             Block::Advance { end } => self.end = end,
             _ => return Err(DeviceError::new("expected edges and advances")),
@@ -159,6 +165,24 @@ fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Resul
     }
     if let Some(at) = sink.trigger {
         println!("The trigger at sample {at}.");
+        if at < KEPT {
+            for (slot, edges) in sink.early.iter().enumerate() {
+                let level = |sample: Sample| {
+                    let flips = edges.iter().filter(|&&edge| edge <= sample).count();
+                    u8::from(sink.initial[slot] == Level::High) ^ u8::from(flips % 2 == 1)
+                };
+                let near: Vec<i128> = edges
+                    .iter()
+                    .map(|&edge| i128::from(edge) - i128::from(at))
+                    .filter(|offset| offset.abs() <= 8)
+                    .collect();
+                println!(
+                    "CH{slot} at the trigger: {} before, {} at it; edges near it at {near:?}",
+                    level(at.saturating_sub(1)),
+                    level(at)
+                );
+            }
+        }
     }
     for note in &sink.notes {
         println!("Note: {note}");

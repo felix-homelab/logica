@@ -18,7 +18,8 @@
 // the period in which the MCU asks, which must give way; and a stop, after which the block in
 // work comes as the last one. Then two captures with a trigger: on a pattern, with 1,000
 // samples kept before it and credits so slow that the window overflows and drops (+blocks4),
-// and on a falling edge with more samples asked for before it than there are (+blocks5).
+// and on a falling edge with 2,049 samples asked for before it, which passes over the edge
+// at 2,048 that has one too few before it (+blocks5).
 // check.sh has the decoder say where each began and where its trigger is. It ends with
 // "PASS" or stops at the first thing that is wrong.
 //
@@ -399,22 +400,23 @@ module stream_tb;
         $fclose(out);
         trigger_frames = frames;
 
-        // A trigger on a falling edge of line 10, first at sample 2,048, with 4,000 samples
-        // asked for before it: the capture begins at sample 0. A sample in every clock.
+        // A trigger on a falling edge of line 10, at every 2,048th sample, with 2,049 samples
+        // asked for before it: the edge at 2,048 has one too few and is passed over, the one
+        // at 4,096 fires and the capture begins at sample 2,047. A sample in every clock.
         if (!$value$plusargs("blocks5=%s", path)) path = "blocks5.hex";
         out = $fopen(path, "w");
         frames = 0;
         extra[2] = 32'h0000_0400;
         extra[3] = 32'd0;
         extra[4] = 32'h0000_0400;
-        extra[5] = 32'd4000;
+        extra[5] = 32'd2049;
         mcu_send(26'd1, 32'd1, 32'd0, 6, 1'b0);
         for (round = 0; round < 8; round = round + 1) begin
             credit = ~credit;
             repeat (50) @(negedge clk);
         end
         wait_frames(8, 400000);
-        if (dut.core.window.trigger_index !== 64'd2048) fail("the edge fired on another sample than 2,048");
+        if (dut.core.window.trigger_index !== 64'd4096) fail("the edge fired on another sample than 4,096");
         mcu_send(26'd2, 32'd0, 32'd0, 1, 1'b0);
         repeat (4) begin
             credit = ~credit;

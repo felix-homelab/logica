@@ -54,9 +54,9 @@ pub fn rate_word(divide: u32, width: crate::packed::Width) -> u32 {
 }
 
 /// What a capture waits for (gateware/stream/rtl/sample_window.v): the first sample that has
-/// `value` on the lines of `mask` and, if `edge` has a line, differs on one of those from the
-/// sample before. The capture then holds about `before` samples from before it and everything
-/// after; the block that starts with the trigger's sample says so (`packed::Taken::trigger`).
+/// `value` on the lines of `mask`, if `edge` has a line differs on one of those from the
+/// sample before, and has `before` samples before it (a match sooner after the start is passed
+/// over). The capture then holds those `before` samples and everything after; the block that starts with the trigger's sample says so (`packed::Taken::trigger`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Trigger {
     pub mask: u32,

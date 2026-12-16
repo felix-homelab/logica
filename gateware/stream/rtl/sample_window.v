@@ -7,7 +7,8 @@
 // Before the trigger the ring keeps the newest `pre` samples and lets the older ones go: none
 // of them reaches the packer. The trigger fires on the first sample that is `value` on the
 // lines of `mask` and, if `edge` has a line set, differs on one of those lines from the sample
-// before. Then the packer is told where the capture begins (its `skip`: the index of the
+// before, and that has `pre` samples before it: a match sooner is passed over, so a capture
+// always has the samples before its trigger that were asked for. Then the packer is told where the capture begins (its `skip`: the index of the
 // oldest sample kept), takes the kept samples, is told just before the trigger's sample (its
 // `trigger`: that sample starts a block, which says so), and then everything that comes. With
 // `armed` low nothing is waited for: the capture begins with the first sample, unmarked. While
@@ -80,6 +81,7 @@ module sample_window #(
     reg [31:0] before = 32'd0;          // the sample before, for an edge
     reg        have_before = 1'b0;
     reg [63:0] trigger_index = 64'd0;
+    reg [RING_BITS:0] taken = {(RING_BITS+1){1'b0}};   // samples since the start, up to `keep`
     // More than an entry's count can hold: an entry with the count alone, and the sample due
     // is dropped too (for that to happen the ring has to stay full for 43 s at 100 MS/s).
     wire        huge = missed[63:32] != 32'd0;
@@ -104,6 +106,7 @@ module sample_window #(
 
     wire [RING_BITS+1:0] kept = used + head_v + next_v + reading;
     wire [RING_BITS:0]   keep = pre > MOST_PRE ? MOST_PRE : pre[RING_BITS:0];
+    wire                 filled = taken == keep;    // the samples before a trigger are there
     wire head_gap = head[64];           // told before the head's sample
     wire head_has = head[65];
     wire at_trigger = armed && !marked && head_index == trigger_index;
@@ -137,6 +140,7 @@ module sample_window #(
             missed <= 64'd0;
             dropping <= 1'b0;
             have_before <= 1'b0;
+            taken <= {(RING_BITS+1){1'b0}};
             head_v <= 1'b0;
             next_v <= 1'b0;
             reading <= 1'b0;
@@ -153,7 +157,8 @@ module sample_window #(
             if (tick) begin
                 before <= sample;
                 have_before <= 1'b1;
-                if (!fired && write_sample && matches) begin
+                if (write_sample && !filled) taken <= taken + 1'b1;
+                if (!fired && write_sample && matches && filled) begin
                     fired <= 1'b1;
                     trigger_index <= index;
                 end

@@ -42,8 +42,10 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   lost so). That is how the stream is meant to report a full memory or a slow reader
   instead of passing on wrong samples.
 - **A trigger**, set with the start: the first sample that has a value on chosen lines and,
-  if asked, changed on one of chosen lines since the sample before. Until then the ring keeps
-  the newest samples, up to 4,088, and nothing goes to the packer or the link. When it fires
+  if asked, changed on one of chosen lines since the sample before, and that has the samples
+  asked for before it. A match sooner after the start is passed over, so a capture always
+  holds all the samples before its trigger that it asked for. Until then the ring keeps the
+  newest samples, up to 4,088, and nothing goes to the packer or the link. When it fires
   the capture begins with the samples kept (its first block says at which index, flag-free:
   the samples before are not part of it), and the block that starts with the trigger's
   sample carries flag bit 5 ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)).
@@ -144,9 +146,12 @@ crosses; no flush, or one in a clock a sample is due). Two captures with a trigg
 the stop, each into its own file: on a pattern (the low 12 bits `0xC00`, which sample 3,072
 is first) with 1,000 samples kept before it and credits so slow that the ring overflows,
 which the decoder must find as drops at their place, every sample the pattern's, from
-sample 2,072 with the trigger at 3,072; and on a falling edge (sample 2,048) with 4,000
-asked for before it, a sample in every clock, from sample 0. In the overflow at most three
-drops may be told to the packer. Thirteen wrong copies of the window fail (discarding after
+sample 2,072 with the trigger at 3,072; and on a falling edge of line 10 (at every
+2,048th sample) with 2,049 asked for before it, a sample in every clock: the edge at 2,048
+has one too few before it and is passed over, so the trigger is at 4,096 and the capture
+from sample 2,047. In the overflow at most three
+drops may be told to the packer. Fifteen wrong copies of the window fail (firing before the
+samples asked for are there, or one sample sooner, discarding after
 the trigger fired, no mark, no skip to the window's start, drops not told, one short, not
 counted, told twice, or the count kept after it went in, the sample after a drop lost, the
 edge ignored, the mark one sample late, a third entry held, no dropping until half free);
@@ -306,7 +311,7 @@ from `dla_fw usb3 relay ... trigger <mask> <value> <edge> <before>`:
 |---|---|---|---|---|---|---|
 | 50 MS/s | none | 262,144 | yes | 0 | 0 | |
 | 1 MS/s | low 20 bits `0x80000`, 1,000 before | 4,096 | yes | 0 | 523,288 | 524,288 |
-| 25 MS/s | line 10 falling, 4,000 before | 4,096 | yes | 0 | 0 | 2,048 |
+| 25 MS/s | line 10 falling, 4,000 before | 4,096 | yes | 0 | 0 | 2,048 (before the trigger waited for its samples; now 4,096, from 96) |
 | 50 MS/s | low 24 bits `0x123456`, 4,088 before | 65,536 | yes | 0 | 1,188,958 | 1,193,046 |
 | 10 kS/s | any change of line 0, 100 before | 8,192 | yes | 0 | 925 | 1,025 |
 
@@ -371,6 +376,26 @@ command:
 
 The pattern's stretches that change at every sample are what fill the link: at 16 channels
 they are half the bytes, at 8 a quarter, and at 8 channels 100 MS/s of them arrive whole.
+
+## On a device with the trigger waiting for its window (2026-12-16)
+
+Until this build the trigger fired on the first match, even when fewer samples than asked for
+had come since the start: through the driver (`dla_capture`, 1 MS/s, a rising edge of input 2
+with 4,088 before) it fired at sample 3. Now it waits for them. Stream `stream_top.bin`
+SHA-256 `3a3ec5df…`, 0.40 ns to spare; inputs 3,137 registers, 4,376 LUTs, 0.43 ns to spare,
+`inputs_top.bin` SHA-256 `bbc56d1f…`. Each loaded once:
+
+| Design | Rate | Trigger | Begins at | Fired at |
+|---|---|---|---|---|
+| stream | 25 MS/s | line 10 falling, 4,000 before | 96 | 4,096 (2,048 passed over) |
+| stream | 25 MS/s | line 10 falling, 2,049 before | 2,047 | 4,096 (2,048 passed over) |
+| inputs, through the driver | 1 MS/s | input 2 rising, 4,088 before | | 4,088, on the edge |
+| inputs, through the driver | 1 MS/s | input 3 falling, 2,000 before | | 2,000, on the edge |
+| inputs, through the driver | 50 MS/s | input 1 falling, 4,088 before | | 4,088, on the edge |
+| inputs, through the driver | 100 MS/s | input 0 rising, 4,088 before | | 4,088, on the edge |
+
+Through the driver the capture's sample 0 is the window's first, so the trigger's place is
+the samples before it; "on the edge" is the level of that input before and at the trigger.
 
 ## Not done
 
