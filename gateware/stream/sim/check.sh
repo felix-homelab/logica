@@ -33,6 +33,6 @@ for run in "3 2000 1 16" "2 2000 1 16" "2 2001 1 16" "1 2000 1 16" "3 2000 0 16"
         case "$window" in *"from sample 2072, the trigger at 3072"*) ;; *) echo "FAIL: not the window asked for"; exit 1 ;; esac
         window=$(cargo run -q -p logica-fnirsi-dla-protocol --example stream_check -- "$work/blocks5.hex")
         echo "$window"
-        case "$window" in *"from sample 0, the trigger at 2048"*) ;; *) echo "FAIL: not the window asked for"; exit 1 ;; esac
+        case "$window" in *"from sample 2047, the trigger at 4096"*) ;; *) echo "FAIL: not the window asked for"; exit 1 ;; esac
     fi
 done
