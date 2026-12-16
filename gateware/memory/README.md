@@ -47,14 +47,27 @@ writing take a part of the peak; at 400 MHz well over 1 GB/s remain.
 
 ## The shape
 
-- **A FIFO in the memory that every block passes through**, between the packer and the link:
-  at 1 GB/s and more, writing and reading every byte fits with room to spare, and the order of
-  the blocks is the memory's order. Stalls of up to two seconds at the link's rate no longer
-  drop anything. (At 100 MHz this would have had to be a spill buffer, used only while the
-  link is slow.)
-- **Buffer mode**: the blocks go into the memory at whatever rate they come and are read out
-  after the stop, in the same format and through the same decoder: 100 MS/s of 32 channels
-  for seconds, and later rates the link could never carry.
+One element, a **FIFO of packed blocks in the memory**, between the packer and the link, with a
+**way past it while it is empty** (chosen with the maintainer, 2026-12-16):
+
+- **A block goes straight to the link while the FIFO is empty**, its write queue included, and
+  the link has room. When the link stalls, blocks go into the memory; from then on every block
+  does, until the memory has been read out to the link, and then they go straight again. So
+  the order of the blocks never changes, and only one condition decides it. Stalls of up to
+  two seconds at the link's rate no longer drop anything; at 1 GB/s and more, writing and
+  reading at once while it drains fits with room to spare.
+- **Without the memory, as today.** If the memory does not start or does not calibrate, every
+  block goes straight, and the capture works as it does now, with the window alone; the
+  capture says so. A capture never depends on the memory for working at all.
+- **Buffer mode** is the same FIFO with its reading held until the stop: the blocks go into
+  the memory at whatever rate they come and are read out afterwards, in the same format and
+  through the same decoder. 100 MS/s of 32 channels for seconds, and later rates the link
+  could never carry.
+
+Why not the two other shapes: a FIFO that every block passes through would make every capture
+depend on a calibrated memory, and a spill buffer with a path of its own would need a second
+mechanism to keep the order where the way past the FIFO needs one condition. The memory is
+needed as a FIFO for Buffer mode in any case.
 
 ## The interface, our own
 
@@ -88,7 +101,9 @@ output is not ours.
 2. **A bench design** that starts the memory, writes a pattern through all of it, reads it
    back and sends what it read through the stream core as samples, so that the host checks
    every word as it checks the stream design's pattern.
-3. **The FIFO** in the capture designs, with the drops it saves measured on a device.
+3. **The FIFO** in the capture designs, first with the way past it switched off, so that every
+   block goes through the memory and every capture checks it; then the way past it, with the
+   drops it saves measured on a device.
 4. **Buffer mode**: the start says which mode; the host reads the memory out after the stop.
 
 ## What a first build showed (2026-12-16)
