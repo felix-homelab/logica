@@ -86,6 +86,16 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   the buffers' addresses, not the interrupt enables, not the bit that sends a frame. Polled,
   without interrupts. The block goes off before the FPGA loses its supply. What the block
   needs is in [hspi-research.md](../hspi-research.md); this command is how it gets tried.
+  It can also send frames to the FPGA (`0xDC` with 7 to 9) as the datasheet's procedure has
+  it: the words in a send buffer of 256 words in RAMX, both address and length registers and
+  both free-bit fields set, then the block's send bit; it waits at most 10 ms for the block
+  to say the frame went. A frame of up to 14 words goes in one command; a longer one is put
+  into the buffer 14 words at a time and then sent. A frame that does not go in time (the
+  design loaded takes none) would leave the block asking for ever, so the firmware then
+  switches the block off and on again and says so. The FPGA must be ready to receive: our
+  hear design ([gateware/hear](../../gateware/hear/README.md)) is, and sends each frame back
+  on the next credit. The second capability byte of `0xD0` (byte 12) says that a firmware
+  can send.
 - **Passes the FPGA's frames on over USB 3** (`0xDB` with byte 3 = 1, "relay"). It runs on
   the analyser ([below](#passing-the-fpgas-blocks-on-over-usb-3-2026-12-15)). On USB 3, with the HSPI block on and its two buffers in turn, the block
   writes each frame's 1,024-byte payload into the next slot of a ring of 48 in RAMX, and
@@ -215,6 +225,8 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi burst [credits] [ms]
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi buffer [0|1] [offset] [bytes]
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi blocks [count]
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi echo [count]
+cargo run -p logica-fnirsi-dla --example dla_fw -- hspi send [words]
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi lines
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi set <offset> <value>
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi off

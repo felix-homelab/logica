@@ -104,7 +104,9 @@ Logica
     │   │   ├── [x] Passing what arrives on to USB 3 while the next frame comes in: the
     │   │   │       block writes into a ring that USB 3 sends from, nothing copied
     │   │   ├── [x] Flow control between the two: a credit only for a free place
-    │   │   └── [ ] Sending to the FPGA (settings, start and stop)
+    │   │   └── [~] Sending to the FPGA (settings, start and stop): commands that send
+    │   │           a frame of up to 256 words, and a reset of the block when one does
+    │   │           not go; not yet run on a device
     │   └── [ ] Capture: Stream, the trigger, the outputs, the threshold, the memory
     │
     ├── [~] Gateware for the FPGA (gateware/)
@@ -141,7 +143,10 @@ Logica
     │   │   │   ├── [x] stream: the packer's blocks as frames, from a test pattern at up to
     │   │   │   │       25 MS/s, the link at 60 MHz; on a device every sample checked by the
     │   │   │   │       host's decoder, drops reported
-    │   │   │   └── [ ] Taking settings from the MCU
+    │   │   │   └── [~] Taking settings from the MCU
+    │   │   │       ├── [~] hear: receives the MCU's frames, CRC checked, and echoes them;
+    │   │   │       │       passes its check in simulation, built, not yet run on a device
+    │   │   │       └── [ ] Settings in the capture designs: start and stop, rate, threshold
     │   │   ├── [ ] The trigger
     │   │   └── [ ] The DDR3 memory as the sample buffer (512 MB; last)
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control

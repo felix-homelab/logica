@@ -69,4 +69,11 @@ pub trait Hardware {
     fn hspi_burst(&mut self, credits: u8, within_ms: u32) -> hspi::Burst;
     /// Copies from a receive buffer (0 or 1). The caller keeps within [`hspi::BUFFER_BYTES`].
     fn hspi_buffer(&mut self, buffer: u8, offset: u16, into: &mut [u8]);
+    /// Writes words into the send buffer from word `at`. The caller keeps within
+    /// [`hspi::SEND_BUFFER_WORDS`].
+    fn hspi_put(&mut self, at: u16, words: &[u32]);
+    /// Sends one frame to the FPGA with these free bits (the low 26) and the first `words`
+    /// words of the send buffer (1 to [`hspi::SEND_BUFFER_WORDS`]), and waits until the block
+    /// says it went, at most [`hspi::SEND_WAIT_MS`]. The block is on.
+    fn hspi_send(&mut self, user: u32, words: u16) -> hspi::Sent;
 }

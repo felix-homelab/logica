@@ -28,6 +28,8 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi burst [credits] [ms]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi blocks [count]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi echo [count]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi send [words]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi buffer [0|1] [offset] [bytes]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi set <offset> <value>
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi off
@@ -46,13 +48,13 @@ use logica_device::usb::NusbTransport;
 use logica_fnirsi_dla::boot::{Link, UsbLink};
 use logica_fnirsi_dla::ours::{Firmware, FirmwareError};
 use logica_fnirsi_dla::ours_wire::{
-    CAN_HSPI, CAN_LOAD_FPGA, CAN_RELAY, CAN_SET_LINES, CAN_SWITCH_FPGA_SUPPLY, Description, Flash,
-    HSPI_AUX_PLAIN, HSPI_BUFFER_BYTES, HSPI_CFG_PLAIN, HSPI_CFG_TOGGLE, HSPI_SEND_WORDS, HSPI_WRONG_COUNT,
-    HSPI_WRONG_CRC, HSPI_WRONG_NUMBER, HSPI_WRONG_OVERFLOW, HSPI_WRONG_WORD, Heard, HspiFrames,
-    HspiRegisters, LOAD_KEEP_COUNTER, LOAD_SET_COUNTER, Loaded, Mode, Port, Ports, Supply, TICKS_PER_MS,
-    TRIAL_ADDRESSED, TRIAL_CONFIGURED, TRIAL_DESCRIPTOR_EVENT, TRIAL_HOST_PRESENT, TRIAL_LINK_DISABLED,
-    TRIAL_LINK_READY, TRIAL_REQUEST_EVENT, TRIAL_SET_UP, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT,
-    Usb3Trial, link_flag_name,
+    CAN_HSPI, CAN_LOAD_FPGA, CAN_RELAY, CAN_SEND_TO_FPGA, CAN_SET_LINES, CAN_SWITCH_FPGA_SUPPLY, Description,
+    Flash, HSPI_AUX_PLAIN, HSPI_BUFFER_BYTES, HSPI_CFG_PLAIN, HSPI_CFG_TOGGLE, HSPI_SEND_WORDS,
+    HSPI_WRONG_COUNT, HSPI_WRONG_CRC, HSPI_WRONG_NUMBER, HSPI_WRONG_OVERFLOW, HSPI_WRONG_WORD, Heard,
+    HspiFrames, HspiRegisters, LOAD_KEEP_COUNTER, LOAD_SET_COUNTER, Loaded, Mode, Port, Ports, Supply,
+    TICKS_PER_MS, TRIAL_ADDRESSED, TRIAL_CONFIGURED, TRIAL_DESCRIPTOR_EVENT, TRIAL_HOST_PRESENT,
+    TRIAL_LINK_DISABLED, TRIAL_LINK_READY, TRIAL_REQUEST_EVENT, TRIAL_SET_UP, TRIAL_STAYED_BUSY,
+    TRIAL_USB_STATUS_EVENT, Usb3Trial, link_flag_name,
 };
 use logica_fnirsi_dla::{sent, tell};
 use logica_fnirsi_dla_protocol::packed::{
@@ -69,6 +71,8 @@ usage: dla_fw <subcommand>
   map                                   with the tell design loaded (gateware/tell): set each line to the FPGA high alone and say which pin of the FPGA saw it
   sent [frames] [words]                 with a slow build of the send design loaded (gateware/send, its link clock at a few hertz): ask for that many frames (3) by hand, read each off the MCU's pins and check its header, its payload words (4) and its CRC
   hspi lines                            the levels of the link's 32 data lines, read on the MCU's pins, as one word
+  hspi echo [count]                     with the hear design freshly loaded (gateware/hear): send that many frames (100) of 1 to 256 words to the FPGA, each followed by a credit, and check the frame that comes back: the same words, and the CRC, number, length and free bits the FPGA saw
+  hspi send [words]                     send one frame of that many words (4, at most 256) to the FPGA, whatever design is loaded, and say what the block did: whether it went, and whether the firmware switched the block off and on because it did not
   hspi blocks [count]                   with the stream design loaded (gateware/stream): switch the HSPI block on, take that many blocks (20) one frame at a time, read each from the MCU's buffer and check it and every sample in it; then 255 frames back to back, and one more block read and checked
   flash <id|sleep|wake>                 ask the flash with the FPGA image for its ID; before that, send it into deep power-down or wake it (FPGA supply off only)
   listen                                switch the FPGA's supply off and on and say what crosses the flash's bus while the FPGA starts
@@ -650,6 +654,79 @@ fn read_stream<L: Link>(firmware: &mut Firmware<L>, count: u32) -> Result<(), St
     Ok(())
 }
 
+/// With the hear design freshly loaded: sends `count` frames to the FPGA and checks each frame
+/// it sends back (gateware/hear: the same payload; in the free bits whether the CRC was
+/// right, the MCU's number, the length and the low 16 free bits).
+fn echo<L: Link>(firmware: &mut Firmware<L>, count: u32) -> Result<(), String> {
+    // every frame back lands in buffer 0
+    firmware.hspi_start(HSPI_CFG_PLAIN, HSPI_AUX_PLAIN).map_err(failed)?;
+    let mut seed = 0x1234_5678u32;
+    let mut ticks = 0u64;
+    let mut words_sent = 0usize;
+    for round in 0..count {
+        // mostly short frames, as settings are; every eighth a long one, up to the longest
+        const LONG: [usize; 6] = [15, 64, 100, 200, 255, 256];
+        let length =
+            if round % 8 == 7 { LONG[(round / 8) as usize % LONG.len()] } else { 1 + (round % 14) as usize };
+        let words: Vec<u32> = (0..length)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                seed
+            })
+            .collect();
+        let user = (round & 0xFFF) | 0x2A_0000;
+        let sent = firmware.hspi_send(user, &words).map_err(failed)?;
+        if !sent.done {
+            return Err(format!(
+                "Frame {round} was not sent within 10 ms (INT_FLAG {:#04x}){}. Is the hear design loaded?",
+                sent.flags,
+                if sent.reset { "; the firmware switched the block off and on again" } else { "" }
+            ));
+        }
+        ticks += u64::from(sent.ticks);
+        words_sent += length;
+        let back = firmware.hspi_burst(1, 20).map_err(failed)?;
+        if back.arrived != 1 {
+            return Err(format!("Frame {round} did not come back (INT_FLAG {:#04x}).", back.flags));
+        }
+        if back.crc_errors != 0 || back.number_errors != 0 || back.overflows != 0 {
+            return Err(format!("The block flagged the frame back of {round}: STATUS {:#04x}.", back.status));
+        }
+        let said = back.first_user;
+        let (good, number, said_length, low) =
+            (said >> 25 & 1, said >> 21 & 0xF, said >> 12 & 0x1FF, said & 0xFFF);
+        if good != 1 {
+            return Err(format!("The FPGA found the CRC of frame {round} wrong."));
+        }
+        if number != u32::from(sent.sc_before & 0xF) {
+            return Err(format!(
+                "Frame {round} went with number {}, the FPGA saw {number}.",
+                sent.sc_before & 0xF
+            ));
+        }
+        if said_length as usize != length || low != round & 0xFFF {
+            return Err(format!(
+                "Frame {round}: the FPGA saw {said_length} words and free bits {low:#05x}, not {length} and {:#05x}.",
+                round & 0xFFF
+            ));
+        }
+        let bytes = firmware.hspi_buffer(0, 0, u16::try_from(4 * length).unwrap_or(0)).map_err(failed)?;
+        for (at, (four, word)) in bytes.chunks(4).zip(&words).enumerate() {
+            let got = u32::from_le_bytes([four[0], four[1], four[2], four[3]]);
+            if got != *word {
+                return Err(format!("Frame {round}, word {at}: {word:#010x} went, {got:#010x} came back."));
+            }
+        }
+    }
+    firmware.hspi_stop().map_err(failed)?;
+    #[allow(clippy::cast_precision_loss)]
+    let average = ticks as f64 / f64::from(count) / f64::from(TICKS_PER_MS) * 1000.0;
+    println!(
+        "{count} frames went to the FPGA and came back, {words_sent} words, every one right; the FPGA found every CRC and number right. Sending took {average:.1} µs on average."
+    );
+    Ok(())
+}
+
 /// On USB 3, with the stream design freshly loaded: has the firmware pass about `blocks` of
 /// the FPGA's blocks on to the stream endpoint and checks every one with [`StreamCheck`].
 fn relay<L: Link>(firmware: &mut Firmware<L>, blocks: u32, packets: u8) -> Result<(), String> {
@@ -1091,6 +1168,8 @@ fn run() -> Result<(), String> {
         Sent(u32, usize),
         /// Blocks to read one at a time.
         HspiBlocks(u32),
+        HspiEcho(u32),
+        HspiSend(u16),
         HspiLines,
         Bootloader,
     }
@@ -1233,6 +1312,18 @@ fn run() -> Result<(), String> {
         ["hspi", "set", offset, value] => Plan::HspiSet(hex_u8(offset)?, hex_u32(value)?),
         ["hspi", "lines"] => Plan::HspiLines,
         ["hspi", "blocks"] => Plan::HspiBlocks(20),
+        ["hspi", "echo"] => Plan::HspiEcho(100),
+        ["hspi", "send"] => Plan::HspiSend(4),
+        ["hspi", "send", words] => Plan::HspiSend(
+            words
+                .parse()
+                .ok()
+                .filter(|words| (1..=256).contains(words))
+                .ok_or("hspi send takes 1 to 256 words.")?,
+        ),
+        ["hspi", "echo", count] => Plan::HspiEcho(
+            count.parse().ok().filter(|count| *count != 0).ok_or("hspi echo takes the number of frames.")?,
+        ),
         ["hspi", "blocks", number] => Plan::HspiBlocks(
             number
                 .parse::<u32>()
@@ -1425,6 +1516,11 @@ fn run() -> Result<(), String> {
                 "This firmware cannot receive from the FPGA: it has no command for the HSPI block.".into()
             );
         }
+        Plan::HspiEcho(..) | Plan::HspiSend(..)
+            if firmware.description().more_capabilities & CAN_SEND_TO_FPGA == 0 =>
+        {
+            return Err("This firmware cannot send to the FPGA: it is older than the send command.".into());
+        }
         Plan::Hspi => show_hspi(&firmware.hspi_registers().map_err(failed)?),
         Plan::HspiOn(cfg, aux) => {
             show_hspi(&firmware.hspi_start(cfg, aux).map_err(failed)?);
@@ -1480,6 +1576,26 @@ fn run() -> Result<(), String> {
         Plan::HspiSet(offset, value) => show_hspi(&firmware.hspi_write(offset, value).map_err(failed)?),
         Plan::Sent(count, words) => read_sent(&mut firmware, count, words)?,
         Plan::HspiBlocks(count) => read_stream(&mut firmware, count)?,
+        Plan::HspiEcho(count) => echo(&mut firmware, count)?,
+        Plan::HspiSend(words) => {
+            let words: Vec<u32> = (0..u32::from(words)).map(|word| 0x5EED_0000 | word).collect();
+            let sent = firmware.hspi_send(0x123, &words).map_err(failed)?;
+            println!(
+                "{} words: {}; INT_FLAG {:#04x}, RTX_STATUS {:#04x}, TX_SC {:#04x} before and {:#04x} after, {:.1} µs.",
+                words.len(),
+                match (sent.done, sent.reset) {
+                    (true, _) => "the block sent the frame",
+                    (false, true) =>
+                        "not sent within 10 ms; the firmware switched the block off and on again",
+                    (false, false) => "not sent within 10 ms",
+                },
+                sent.flags,
+                sent.status,
+                sent.sc_before,
+                sent.sc_after,
+                f64::from(sent.ticks) / f64::from(TICKS_PER_MS) * 1000.0
+            );
+        }
         Plan::HspiLines => {
             let word = sent::word(reading(&firmware.ports().map_err(failed)?));
             println!("The 32 data lines read {word:#010x} (bit n is data line n).");
