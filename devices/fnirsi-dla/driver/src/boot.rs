@@ -19,6 +19,7 @@
 //! check or commit before it has identified our bootloader ([`Bootloader::identify`] is the only
 //! way to get one), it stops before the commit when a read-back differs, and it says why.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::time::Duration;
 
@@ -51,6 +52,41 @@ pub trait Link {
     ) -> Result<bool, DeviceError> {
         Err(DeviceError::new("This link has no stream endpoint."))
     }
+
+    /// Sends `command`, hands its reply to `answer` (an error there ends it), then reads a
+    /// stream as [`Self::read_stream`] does. A link that can has the stream's reads wait before
+    /// the command goes: what the command starts then does not wait for the computer, and a
+    /// capture design does not drop samples while it would (#58). Without a reply within the
+    /// stream's `timeout` it fails.
+    fn command_then_stream(
+        &mut self,
+        command: &[u8],
+        answer: &mut dyn FnMut(&[u8]) -> Result<(), DeviceError>,
+        stream: Stream,
+        take: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<bool, DeviceError> {
+        self.send(command)?;
+        let reply = self.receive(stream.timeout)?.ok_or_else(no_answer)?;
+        answer(&reply)?;
+        self.read_stream(stream.endpoint, stream.total, stream.chunk, stream.timeout, take)
+    }
+}
+
+/// A stream to read: `total` bytes from `endpoint`, in reads of `chunk`, each waited for
+/// `timeout` at a time.
+#[derive(Debug, Clone, Copy)]
+pub struct Stream {
+    pub endpoint: u8,
+    pub total: usize,
+    pub chunk: usize,
+    pub timeout: Duration,
+}
+
+/// What takes the reply to a command sent with a stream.
+type Answer<'a> = dyn FnMut(&[u8]) -> Result<(), DeviceError> + 'a;
+
+fn no_answer() -> DeviceError {
+    DeviceError::new("The analyser did not answer the command.")
 }
 
 /// The link over a `logica_device` transport: commands on bulk `0x02`, replies on bulk `0x82`.
@@ -62,6 +98,8 @@ pub struct UsbLink<T: Transport> {
 /// `0x81` with a longer packet, and a read must be whole max packets (1024 on USB 3).
 const READ_BYTES: usize = 1024;
 const SEND_TIMEOUT: Duration = Duration::from_secs(2);
+/// The least a reply sent with a stream is waited for, however short the stream's waits are.
+const REPLY_WAIT: Duration = Duration::from_secs(3);
 
 impl<T: Transport> UsbLink<T> {
     pub fn new(transport: T) -> Self {
@@ -73,6 +111,91 @@ impl<T: Transport> UsbLink<T> {
     fn restart_endpoint(&mut self, endpoint: u8) {
         self.transport.cancel_all();
         let _ = self.transport.clear_halt(endpoint);
+    }
+
+    /// A stream read, with a command sent once its first reads wait when `first` has one.
+    /// However the stream ends early, its endpoint is started again, on the computer and in
+    /// the analyser: without that the next stream fails at once.
+    fn stream(
+        &mut self,
+        first: Option<(&[u8], &mut Answer<'_>)>,
+        stream: Stream,
+        take: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<bool, DeviceError> {
+        const WAITING: usize = 4;
+        let Stream { endpoint, total, chunk, timeout } = stream;
+        let (mut asked, mut got, mut waiting) = (0, 0, 0);
+        let ask = |link: &mut Self, asked: &mut usize, waiting: &mut usize| -> Result<(), DeviceError> {
+            while *asked < total && *waiting < WAITING {
+                let bytes = chunk.min(total - *asked);
+                link.transport.submit_bulk_in(endpoint, bytes)?;
+                *asked += bytes;
+                *waiting += 1;
+            }
+            Ok(())
+        };
+        ask(self, &mut asked, &mut waiting)?;
+        // what of the stream came before the command's reply
+        let mut early = VecDeque::new();
+        if let Some((command, answer)) = first {
+            let sent = self.transport.submit_bulk_out(wire::COMMAND_ENDPOINT, command.to_vec())?;
+            let read = self.transport.submit_bulk_in(wire::REPLY_ENDPOINT, READ_BYTES)?;
+            let (mut went, mut replied) = (false, false);
+            while !(went && replied) {
+                match self.transport.reap(timeout.max(REPLY_WAIT)) {
+                    Ok(Some(done)) if done.id == sent => went = true,
+                    Ok(Some(done)) if done.id == read => {
+                        replied = true;
+                        if let Err(error) = answer(&done.data) {
+                            self.restart_endpoint(endpoint);
+                            return Err(error);
+                        }
+                    }
+                    Ok(Some(done)) => early.push_back(done),
+                    Ok(None) => {
+                        self.restart_endpoint(endpoint);
+                        return Err(no_answer());
+                    }
+                    Err(error) => {
+                        self.restart_endpoint(endpoint);
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        while got < total {
+            ask(self, &mut asked, &mut waiting)?;
+            let done = match early.pop_front() {
+                Some(done) => done,
+                None => match self.transport.reap(timeout) {
+                    Ok(Some(done)) => done,
+                    Ok(None) => {
+                        if take(&[]) {
+                            continue;
+                        }
+                        self.restart_endpoint(endpoint);
+                        return Ok(false);
+                    }
+                    Err(error) => {
+                        self.restart_endpoint(endpoint);
+                        return Err(DeviceError::new(format!(
+                            "The stream failed after {got} of {total} bytes. {error}"
+                        )));
+                    }
+                },
+            };
+            waiting -= 1;
+            if done.data.is_empty() {
+                self.restart_endpoint(endpoint);
+                return Err(DeviceError::new(format!("The stream ended after {got} of {total} bytes.")));
+            }
+            got += done.data.len();
+            if !take(&done.data) {
+                self.restart_endpoint(endpoint);
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -96,45 +219,17 @@ impl<T: Transport> Link for UsbLink<T> {
         timeout: Duration,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
-        const WAITING: usize = 4;
-        let (mut asked, mut got, mut waiting) = (0, 0, 0);
-        while got < total {
-            while asked < total && waiting < WAITING {
-                let bytes = chunk.min(total - asked);
-                self.transport.submit_bulk_in(endpoint, bytes)?;
-                asked += bytes;
-                waiting += 1;
-            }
-            // However the stream ends early, its endpoint is started again, on the computer
-            // and in the analyser: without that the next stream fails at once.
-            let done = match self.transport.reap(timeout) {
-                Ok(Some(done)) => done,
-                Ok(None) => {
-                    if take(&[]) {
-                        continue;
-                    }
-                    self.restart_endpoint(endpoint);
-                    return Ok(false);
-                }
-                Err(error) => {
-                    self.restart_endpoint(endpoint);
-                    return Err(DeviceError::new(format!(
-                        "The stream failed after {got} of {total} bytes. {error}"
-                    )));
-                }
-            };
-            waiting -= 1;
-            if done.data.is_empty() {
-                self.restart_endpoint(endpoint);
-                return Err(DeviceError::new(format!("The stream ended after {got} of {total} bytes.")));
-            }
-            got += done.data.len();
-            if !take(&done.data) {
-                self.restart_endpoint(endpoint);
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        self.stream(None, Stream { endpoint, total, chunk, timeout }, take)
+    }
+
+    fn command_then_stream(
+        &mut self,
+        command: &[u8],
+        answer: &mut dyn FnMut(&[u8]) -> Result<(), DeviceError>,
+        stream: Stream,
+        take: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<bool, DeviceError> {
+        self.stream(Some((command, answer)), stream, take)
     }
 
     fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError> {

@@ -158,6 +158,8 @@ pub struct Feeder {
     sent_end: Sample,
     pub dropped: u64,
     pub drops: u32,
+    /// Where the first samples were dropped, in the capture's samples.
+    pub first_drop: Option<Sample>,
 }
 
 impl Feeder {
@@ -186,6 +188,7 @@ impl Feeder {
             sent_end: 0,
             dropped: 0,
             drops: 0,
+            first_drop: None,
         }
     }
 
@@ -240,10 +243,27 @@ impl Feeder {
         Ok(())
     }
 
-    /// Samples the analyser dropped before `at` (an index of the stream): the levels are held.
-    pub fn dropped(&mut self, samples: u64) {
+    /// `samples` the analyser dropped from `at` on (an index of the stream): the levels are
+    /// held across them.
+    pub fn dropped(&mut self, at: u64, samples: u64) {
         self.dropped += samples;
         self.drops += 1;
+        let place = self.base.map_or(0, |base| at.saturating_sub(base));
+        self.first_drop.get_or_insert(place);
+    }
+
+    /// What the person is told of the drops, if there were any.
+    pub fn drop_note(&self) -> Option<String> {
+        let first = self.first_drop?;
+        let places = if self.drops == 1 { "one place".to_string() } else { format!("{} places", self.drops) };
+        // seconds for the person: precision is not needed
+        #[allow(clippy::cast_precision_loss)]
+        let milliseconds = first as f64 / self.rate_hz * 1e3;
+        let after = if self.drops == 1 { "" } else { "the first " };
+        Some(format!(
+            "The analyser dropped {} samples in {places}, {after}{milliseconds:.3} ms into the capture, because they came faster than the link and the computer took them; the levels are held across each.",
+            self.dropped
+        ))
     }
 
     /// Hands what was gathered to the engine.
@@ -378,7 +398,7 @@ impl<L: Link + Send> OurAnalyser<L> {
                     match taken {
                         Ok(taken) => {
                             if let Some(gap) = taken.gap {
-                                feeder.dropped(gap.samples);
+                                feeder.dropped(gap.at, gap.samples);
                             }
                             if taken.trigger && !fired {
                                 fired = true;
@@ -421,14 +441,8 @@ impl<L: Link + Send> OurAnalyser<L> {
                 message: format!("The design's stop did not go: {error}"),
             });
         }
-        if feeder.drops != 0 {
-            sink.note(Note {
-                level: NoteLevel::Warning,
-                message: format!(
-                    "The analyser dropped {} samples in {} places because they came faster than the link and the computer took them; the levels are held across each.",
-                    feeder.dropped, feeder.drops
-                ),
-            });
+        if let Some(message) = feeder.drop_note() {
+            sink.note(Note { level: NoteLevel::Warning, message });
         }
         if trigger.is_some() && !fired {
             sink.note(Note { level: NoteLevel::Info, message: "The trigger did not fire.".to_string() });
