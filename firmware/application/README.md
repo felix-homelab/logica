@@ -216,8 +216,8 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 enumerate
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stay
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 survey
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stream
-cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets]
-cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 inputs <sweep|plain> [blocks] [rate]
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets] [rate]
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away [engine|chip]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last

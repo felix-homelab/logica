@@ -20,16 +20,23 @@
 //
 // With TEST_OUTPUTS = 1 the four PWM outputs carry square waves of 1 MHz, 500 kHz, 250 kHz
 // and 125 kHz, for the bench where they are wired to inputs 0 to 3; with 0 they are held low.
+//
+// The parameters hold until the MCU sends a start (stream_core.v); then its word for the top
+// decides, and the parameters no longer count:
+//     [10:0] the threshold's duty, of 2,048     [11] its sign
+//     [12]   the test outputs on                [13] sweep (the duty and sign above unused)
+// The rate comes with the start as well. So one build serves every setting, and the outputs
+// stay low unless the start says otherwise.
 
 `default_nettype none
 
 module inputs_top #(
     parameter DIVIDE = 10,          // a sample every DIVIDE clocks of 50 MHz: 5 MS/s
-    parameter SWEEP = 1,
-    parameter DUTY = 1024,          // the threshold's PWM, of 2,048, when not sweeping
-    parameter SIGN = 1,
+    parameter SWEEP = 0,
+    parameter DUTY = 384,           // the threshold's PWM, of 2,048, when not sweeping: right
+    parameter SIGN = 0,             // for 3.3 V logic (README.md)
     parameter STEP_BITS = 22,       // a sweep's setting lasts 2^STEP_BITS clocks
-    parameter TEST_OUTPUTS = 1,
+    parameter TEST_OUTPUTS = 0,
     parameter MCU_CLOCK = 1,
     parameter HALF = 1,
     parameter TICK_BITS = 24,
@@ -61,8 +68,13 @@ module inputs_top #(
     reg [10:0]          pwm_count = 11'd0;
     reg [STEP_BITS-1:0] step_left = {STEP_BITS{1'b0}};
     reg [5:0]           step = 6'd0;
-    wire [10:0]         duty = SWEEP != 0 ? {step[4:0], 6'b100000} : DUTY[10:0];
-    wire                sign = SWEEP != 0 ? step[5] : (SIGN != 0);
+    wire [31:0]         setting;
+    wire                setting_given;
+    wire                sweeping = setting_given ? setting[13] : (SWEEP != 0);
+    wire [10:0]         duty = sweeping ? {step[4:0], 6'b100000}
+                             : (setting_given ? setting[10:0] : DUTY[10:0]);
+    wire                sign = sweeping ? step[5] : (setting_given ? setting[11] : (SIGN != 0));
+    wire                outputs_on = setting_given ? setting[12] : (TEST_OUTPUTS != 0);
 
     // The test outputs: each toggles after 25, 50, 100 or 200 clocks.
     reg [7:0] out_count = 8'd0;
@@ -86,7 +98,7 @@ module inputs_top #(
     end
 
     wire [31:0] swept = {4'd0, sign, duty, a_now[11:4], b_now[3:0], a_now[3:0]};
-    wire [31:0] sample = SWEEP != 0 ? swept : a_now;
+    wire [31:0] sample = sweeping ? swept : a_now;
     wire        tick;
     wire [63:0] index;
 
@@ -95,7 +107,8 @@ module inputs_top #(
         .MCU_CLOCK(MCU_CLOCK),
         .HALF(HALF),
         .TICK_BITS(TICK_BITS),
-        .PROBE(PROBE)
+        .PROBE(PROBE),
+        .SETTINGS(MCU_CLOCK)
     ) core (
         .clk_50m(clk_50m),
         .from_mcu(from_mcu),
@@ -106,12 +119,14 @@ module inputs_top #(
         .led_blue_n(led_blue_n),
         .sample(sample),
         .tick(tick),
-        .index(index)
+        .index(index),
+        .setting(setting),
+        .setting_given(setting_given)
     );
 
     assign threshold_level = pwm_count < duty;
     assign threshold_sign = sign;
-    assign pwm_out = TEST_OUTPUTS != 0 ? outs : 4'b0000;
+    assign pwm_out = outputs_on ? outs : 4'b0000;
 
 endmodule
 

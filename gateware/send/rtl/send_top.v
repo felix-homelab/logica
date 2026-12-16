@@ -67,6 +67,9 @@ module send_top #(
         .HALF(HALF)
     ) sender (
         .clk(clk_50m),
+        .zero(1'b0),
+        .yield(1'b0),
+        .withdrawn(),
         .start(start),
         .user({10'd0, frame}),
         .last(last),

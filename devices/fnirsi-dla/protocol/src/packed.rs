@@ -342,6 +342,15 @@ impl Encoder {
         self.dropped = true;
     }
 
+    /// Sends the block in work now, as it is, if it holds a sample: for a signal that stands
+    /// still, whose run would otherwise keep a block from ending for minutes. Nothing else
+    /// changes; the next block goes on from the next sample.
+    pub fn flush(&mut self, out: &mut dyn FnMut(&Block)) {
+        if self.samples != 0 {
+            self.send(false, out);
+        }
+    }
+
     /// Ends the capture: what is in work goes out as the last block, which may be empty.
     pub fn finish(&mut self, out: &mut dyn FnMut(&Block)) {
         self.send(true, out);

@@ -327,6 +327,10 @@ its own request, it withdraws the request as soon as it sees the MCU's request, 
 MCU's frame, and asks again later **[E-mit]**. Its MCU, before sending, waits until `HRACT` and
 `HRVLD` (PA18, PA6) have read low twice, 1 µs apart, and after 20 tries sends anyway
 **[E-mit]**. What a lower end must do in a collision is not described more closely than this.
+Our sender does the same (`gateware/send/rtl/hspi_sender.v`, its `yield`): in the capture
+designs, a request of ours that sees the MCU's request before ready takes itself back and
+the frame is owed again. Checked in simulation against a model of the upper end, 12 times in
+the very period; on a device the two have not yet been made to meet.
 
 ### 3.5 Burst mode
 

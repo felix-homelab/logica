@@ -97,6 +97,9 @@ module hear_top #(
         .HALF(HALF)
     ) sender (
         .clk(clk),
+        .zero(1'b0),
+        .yield(1'b0),
+        .withdrawn(),
         .start(start),
         .user(back_user),
         .last(back_last),

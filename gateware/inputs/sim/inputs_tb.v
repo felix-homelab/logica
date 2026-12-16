@@ -4,13 +4,22 @@
 // checks): that each sample is what was on the inputs two clocks before it, in sweep mode with
 // the threshold's setting in it; that the threshold's PWM has the duty the setting says; and
 // that the test outputs toggle every 25, 50, 100 and 200 clocks. The link is not run: no credit
-// is given, and the core is started by hand. Run by check.sh; says PASS or FAIL.
+// is given, and the core is started by hand. With GIVEN = 1 the core is also handed SETTING, as
+// a start from the MCU would (the core's own check covers how it gets there), and the duty, the
+// sign, the outputs and sweeping must follow it instead of the parameters. Run by check.sh;
+// says PASS or FAIL.
 
 `timescale 1ns / 1ps
 `default_nettype none
 
 module inputs_tb;
     parameter SWEEP = 1;
+    parameter GIVEN = 0;
+    parameter [31:0] SETTING = 32'd0;
+    localparam SWEEPING = GIVEN != 0 ? SETTING[13] : SWEEP != 0;
+    localparam [10:0] FIXED_DUTY = GIVEN != 0 ? SETTING[10:0] : 11'd700;
+    localparam FIXED_SIGN = GIVEN != 0 ? SETTING[11] : 1'b1;
+    localparam OUTPUTS = GIVEN != 0 ? SETTING[12] : 1'b1;
 
     reg clk = 1'b0;
     always #10 clk = ~clk;
@@ -28,6 +37,7 @@ module inputs_tb;
         .SWEEP(SWEEP),
         .DUTY(700),
         .SIGN(1),
+        .TEST_OUTPUTS(1),
         .STEP_BITS(13),
         .TICK_BITS(8)
     ) dut (
@@ -79,8 +89,8 @@ module inputs_tb;
         // the sample taken in this clock against the inputs two clocks before
         if (dut.tick && clocks > 8) begin
             samples <= samples + 1;
-            duty = SWEEP != 0 ? {dut.step[4:0], 6'b100000} : 11'd700;
-            if (SWEEP != 0)
+            duty = SWEEPING ? {dut.step[4:0], 6'b100000} : FIXED_DUTY;
+            if (SWEEPING)
                 expected = {4'd0, dut.step[5], duty, a_seen[1][11:4], b_seen[1][3:0], a_seen[1][3:0]};
             else
                 expected = a_seen[1];
@@ -91,7 +101,7 @@ module inputs_tb;
         end
         // the threshold: high for `duty` clocks of every 2,048
         if (dut.pwm_count == 11'd0) begin
-            duty = SWEEP != 0 ? {dut.step[4:0], 6'b100000} : 11'd700;
+            duty = SWEEPING ? {dut.step[4:0], 6'b100000} : FIXED_DUTY;
             if (clocks > 2100 && high != duty && dut.step_left > 2100) begin
                 if (failed < 4) $display("FAIL: the threshold was high %0d clocks of 2048, not %0d", high, duty);
                 failed = failed + 1;
@@ -99,11 +109,15 @@ module inputs_tb;
             high = 0;
         end
         if (threshold_level) high = high + 1;
-        if (threshold_sign !== (SWEEP != 0 ? dut.step[5] : 1'b1)) begin
+        if (threshold_sign !== (SWEEPING ? dut.step[5] : FIXED_SIGN)) begin
             if (failed < 4) $display("FAIL: the threshold's sign is %b", threshold_sign);
             failed = failed + 1;
         end
         // the test outputs
+        if (!OUTPUTS && pwm_out !== 4'b0000) begin
+            if (failed < 4) $display("FAIL: a test output is driven although the setting says off");
+            failed = failed + 1;
+        end
         for (n = 0; n < 4; n = n + 1) begin
             if (pwm_out[n] !== outs_before[n]) begin
                 if (last_change[n] >= 0 && clocks - last_change[n] != (25 << n)) begin
@@ -118,6 +132,10 @@ module inputs_tb;
 
     initial begin
         // started by hand, as the first credit would
+        if (GIVEN != 0) begin
+            force dut.core.setting = SETTING;
+            force dut.core.setting_given = 1'b1;
+        end
         #400 force dut.core.running = 1'b1;
         #(2 * 64 * 8192 * 20);
         if (to_mcu[2:1] != 2'b00) begin

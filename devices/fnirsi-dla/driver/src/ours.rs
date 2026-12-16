@@ -37,6 +37,8 @@ pub enum FirmwareError {
     NotOurs(String),
     /// The firmware refused the command.
     Refused { command: u8, refused: Refused },
+    /// A frame to the FPGA was not taken within 10 ms: the design loaded takes no settings.
+    NotTaken,
 }
 
 fn name(command: u8) -> &'static str {
@@ -75,6 +77,9 @@ impl fmt::Display for FirmwareError {
             Self::Refused { command, refused } => {
                 write!(f, "The firmware refused {}: {}.", name(*command), refused.reason())
             }
+            Self::NotTaken => f.write_str(
+                "The FPGA did not take the frame within 10 ms: the design loaded takes no settings. The firmware switched its HSPI block off and on again.",
+            ),
         }
     }
 }
@@ -290,6 +295,28 @@ impl<L: Link> Firmware<L> {
             Self::ask(&mut self.link, &command, wire::parse_hspi_put)?;
         }
         Self::ask(&mut self.link, &wire::hspi_send_put(user, count), wire::parse_hspi_sent)
+    }
+
+    /// Sends a capture design a start ([`crate::fpga_wire::START`]): `divide` clocks per sample
+    /// (0 for the design's own) and its top's word. The HSPI block must be on; switching it on
+    /// just before puts its frame number back to 0, as the start does the design's. An error
+    /// when the design did not take the frame: one without settings never answers, and the
+    /// firmware then switches the block off and on again.
+    pub fn fpga_start(&mut self, divide: u16, top: u32) -> Result<HspiSent, FirmwareError> {
+        self.fpga_frame(crate::fpga_wire::START, &crate::fpga_wire::start(divide, top))
+    }
+
+    /// Sends a capture design a stop ([`crate::fpga_wire::STOP`]).
+    pub fn fpga_stop(&mut self) -> Result<HspiSent, FirmwareError> {
+        self.fpga_frame(crate::fpga_wire::STOP, &[0])
+    }
+
+    fn fpga_frame(&mut self, kind: u32, words: &[u32]) -> Result<HspiSent, FirmwareError> {
+        let sent = self.hspi_send(kind, words)?;
+        if !sent.done {
+            return Err(FirmwareError::NotTaken);
+        }
+        Ok(sent)
     }
 
     /// `0xDC`: reads `bytes` bytes of receive buffer 0 or 1 from `offset`, in as many pieces
@@ -736,6 +763,16 @@ mod tests {
         assert!(firmware.hspi_send(4, &long).unwrap().done);
         assert_eq!(fake.chip.sent[0], (0x0300_0007, vec![0xAABB_CCDD, 5]), "26 free bits, every word");
         assert_eq!(fake.chip.sent[1], (4, long), "a long frame put in pieces");
+    }
+
+    #[test]
+    fn a_start_and_a_stop_go_to_the_fpga_as_its_frames() {
+        let mut fake = Fake::new(MODEL_DLA32);
+        let mut firmware = Firmware::identify(&mut fake).unwrap();
+        firmware.hspi_start(wire::HSPI_CFG_TOGGLE, wire::HSPI_AUX_PLAIN).unwrap();
+        assert!(firmware.fpga_start(2, 0x1180).unwrap().done);
+        assert!(firmware.fpga_stop().unwrap().done);
+        assert_eq!(fake.chip.sent, [(1, vec![2, 0x1180]), (2, vec![0])]);
     }
 
     #[test]

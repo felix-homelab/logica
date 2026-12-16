@@ -33,8 +33,10 @@ module packed_encoder #(
     // commands, taken in a cycle in which cmd_ready is high; no sample is taken with one.
     // finish: what is in work goes out as the capture's last block.
     // drop: drop_count samples were not taken here; the next block says so.
+    // flush: what is in work goes out now, if it holds a sample (for lines that stand still).
     input  wire             finish,
     input  wire             drop,
+    input  wire             flush,
     input  wire [63:0]      drop_count,
     output wire             cmd_ready,
 
@@ -101,7 +103,7 @@ module packed_encoder #(
     // The next sample may end the block.
     wire near_full = plain_live ? (place == CAP - 1) : !room;
 
-    wire command = finish || drop;
+    wire command = finish || drop || flush;
     // A command waits while a block is being sent, and for the one cycle in which `first`
     // is being brought up to date: a command can send a block, and the block takes `first`.
     // A sample cannot send one in that cycle: the block in work is empty, or one is being sent.
@@ -226,10 +228,13 @@ module packed_encoder #(
                 if (finish) begin
                     send_as_it_is(1'b1);
                     add(samples, 64'd0);
-                end else if (drop_count != 64'd0) begin
+                end else if (drop && drop_count != 64'd0) begin
                     if (samples != 64'd0) send_as_it_is(1'b0);
                     add(samples, drop_count);
                     dropped <= 1'b1;
+                end else if (flush && !drop && samples != 64'd0) begin
+                    send_as_it_is(1'b0);
+                    add(samples, 64'd0);
                 end
             end else if (take && plain_live) begin
                 if (word_fills) begin

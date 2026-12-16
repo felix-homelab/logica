@@ -14,6 +14,7 @@ set here [file normalize [file dirname [info script]]]
 add_design "$here/rtl/inputs_top.v"
 add_design "$here/../stream/rtl/stream_core.v"
 add_design "$here/../send/rtl/hspi_sender.v"
+add_design "$here/../hear/rtl/hspi_receiver.v"
 add_design "$here/../packer/rtl/packed_encoder.v"
 add_constraint "$here/constraints/inputs.fdc"
 set_arch -family Logos -device PGL22G -speedgrade -6 -package MBG324

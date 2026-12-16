@@ -125,10 +125,13 @@ Logica
     │   │   │   ├── [x] inputs: the 32 inputs at up to 25 MS/s, one sample in a clock; on a
     │   │   │   │       device the PWM outputs' square waves arrive on inputs 0 to 3
     │   │   │   ├── [x] The threshold: a PWM and a sign that move it as expected (swept)
-    │   │   │   ├── [ ] The threshold in volts, set by the MCU
+    │   │   │   ├── [x] Rate, threshold, sign, sweep and test outputs from the MCU's start, one
+    │   │   │   │       build for all; on a device rates and sweep switched on one load
+    │   │   │   ├── [ ] The threshold in volts
     │   │   │   └── [ ] 1 GS/s: several samples in each clock (the input deserialisers)
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
+    │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still
     │   │   │   ├── [x] Placed and routed: under 5 % of the LUTs, two or three block RAMs,
     │   │   │   │       about 160 MHz at most
     │   │   │   ├── [ ] More than one sample in a clock
@@ -143,10 +146,13 @@ Logica
     │   │   │   ├── [x] stream: the packer's blocks as frames, from a test pattern at up to
     │   │   │   │       25 MS/s, the link at 60 MHz; on a device every sample checked by the
     │   │   │   │       host's decoder, drops reported
-    │   │   │   └── [~] Taking settings from the MCU
+    │   │   │   └── [x] Taking settings from the MCU
     │   │   │       ├── [x] hear: receives the MCU's frames, CRC checked, and echoes them;
     │   │   │       │       on a device every frame of 1 to 256 words came back right
-    │   │   │       └── [ ] Settings in the capture designs: start and stop, rate, threshold
+    │   │   │       └── [x] Settings in the capture designs: a start (rate, a word for the
+    │   │   │               design) begins anew without a fresh load, a stop sends the last
+    │   │   │               block; ours gives way to the MCU's frames. On a device: one load,
+    │   │   │               relays at 1 kS/s to 25 MS/s and 20 short runs, every sample right
     │   │   ├── [ ] The trigger
     │   │   └── [ ] The DDR3 memory as the sample buffer (512 MB; last)
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
