@@ -175,6 +175,10 @@ macOS run.
   Plus, 16 channels and a single level on a DLA-16 Plus.
 - `dla_lab` is the measurement tool the protocol facts were established with: it sends a setting
   and shows what the captured data did.
+- `dla_capture` captures through the engine's driver interface from an analyser that runs
+  Logica's firmware with the inputs design loaded, on USB 3, and counts each channel's edges.
+  `LOGICA_TEST_OUTPUTS=1` switches on the design's square waves on PWM0 to PWM3 (bench only,
+  wired to IN0 to IN3).
 - `dla_stale` repeats the stale-capture check (#44) with PWM0 to PWM3 wired to IN0 to IN3: each
   capture drives a different 4-bit code and the tool says whether the capture is that code, one
   process per capture or one open for all. `threshold` mode needs no wiring.
@@ -185,8 +189,9 @@ The SPI flash can be read with a clip; the MCU user code cannot be read through 
 the FNIRSI bootloader is not readable over USB. [DUMPING.md](docs/DUMPING.md) explains what each
 route yields and the risks. Dumps stay local and are never committed.
 
-An own bootloader, MCU firmware and FPGA design for this analyser are planned, in
-[`firmware/`](../../firmware/README.md) and [`gateware/`](../../gateware/README.md). Nothing of
-it exists yet, and Logica does not change what is on your device. The official package and its
+An own bootloader, MCU firmware and FPGA design for this analyser are under way, in
+[`firmware/`](../../firmware/README.md) and [`gateware/`](../../gateware/README.md); they run on
+the maintainer's bench, and the driver captures with them there (`driver/src/capture.rs`).
+Logica does not change what is on your device. The official package and its
 update risks are in [FIRMWARE.md](docs/FIRMWARE.md); the MIT-licensed DLA-16 open firmware
 project is described there too, but Logica does not drive it.

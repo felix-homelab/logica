@@ -217,7 +217,47 @@ impl<L: Link> Firmware<L> {
         let half_second =
             usize::try_from(per_second / 2).unwrap_or(usize::MAX).saturating_mul(wire::STREAM_PACKET);
         let chunk = burst * (half_second.min(1 << 20) / burst).max(1);
-        self.stream_in(&wire::stream_relay(packets, bursts), packets, bursts, chunk, take)
+        Self::whole(self.stream_in(
+            &wire::stream_relay(packets, bursts),
+            packets,
+            bursts,
+            chunk,
+            ANSWER_WITHIN,
+            &mut |piece| {
+                take(piece);
+                !piece.is_empty()
+            },
+        ))
+    }
+
+    /// A stream read to its end, or the error of one that stopped.
+    fn whole(read: Result<bool, FirmwareError>) -> Result<(), FirmwareError> {
+        match read? {
+            true => Ok(()),
+            false => Err(FirmwareError::Link(DeviceError::new(format!(
+                "The stream stopped: nothing came for {} ms.",
+                ANSWER_WITHIN.as_millis()
+            )))),
+        }
+    }
+
+    /// A relay as [`Self::stream_relay`] that `take` may end early by returning false: the
+    /// reads still waiting are cancelled and the stream endpoint is started again, which
+    /// ends the firmware's relay. When nothing came for `quiet`, `take` gets an empty piece
+    /// (a design waiting for its trigger sends nothing). Returns whether every burst came.
+    pub fn relay_until(
+        &mut self,
+        packets: u8,
+        bursts: u32,
+        per_second: u32,
+        quiet: Duration,
+        take: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<bool, FirmwareError> {
+        let burst = usize::from(packets) * wire::STREAM_PACKET;
+        let half_second =
+            usize::try_from(per_second / 2).unwrap_or(usize::MAX).saturating_mul(wire::STREAM_PACKET);
+        let chunk = burst * (half_second.min(1 << 20) / burst).max(1);
+        self.stream_in(&wire::stream_relay(packets, bursts), packets, bursts, chunk, quiet, take)
     }
 
     fn stream(
@@ -230,7 +270,10 @@ impl<L: Link> Firmware<L> {
         // about a megabyte at a time, in whole bursts
         let burst = usize::from(packets) * wire::STREAM_PACKET;
         let chunk = burst * ((1 << 20) / burst).max(1);
-        self.stream_in(command, packets, bursts, chunk, take)
+        Self::whole(self.stream_in(command, packets, bursts, chunk, ANSWER_WITHIN, &mut |piece| {
+            take(piece);
+            !piece.is_empty()
+        }))
     }
 
     fn stream_in(
@@ -239,13 +282,13 @@ impl<L: Link> Firmware<L> {
         packets: u8,
         bursts: u32,
         chunk: usize,
-        take: &mut dyn FnMut(&[u8]),
-    ) -> Result<(), FirmwareError> {
+        quiet: Duration,
+        take: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<bool, FirmwareError> {
         Self::ask(&mut self.link, command, wire::parse_stream_test)?;
         let burst = usize::from(packets) * wire::STREAM_PACKET;
-        let total = burst * usize::try_from(bursts).unwrap_or(usize::MAX);
-        self.link.read_stream(wire::STREAM_ENDPOINT, total, chunk, ANSWER_WITHIN, take)?;
-        Ok(())
+        let total = burst.saturating_mul(usize::try_from(bursts).unwrap_or(usize::MAX));
+        Ok(self.link.read_stream(wire::STREAM_ENDPOINT, total, chunk, quiet, take)?)
     }
 
     /// `0xDA`: what the last try of the USB 3 link saw. Refused while none was made since
@@ -431,7 +474,7 @@ impl<L: Link> Firmware<L> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     //! Against the firmware's own command code (`Commands::handle`) on a chip that only notes
     //! what was done to it, so that host and firmware are tested against each other.
 
@@ -445,7 +488,7 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct Chip {
+    pub(crate) struct Chip {
         reset_keep: u8,
         resets: u32,
         supply: Vec<bool>,
@@ -460,7 +503,7 @@ mod tests {
         written: Vec<(Register, u32)>,
         /// The send buffer and the frames sent to the FPGA.
         put: Vec<u32>,
-        sent: Vec<(u32, Vec<u32>)>,
+        pub(crate) sent: Vec<(u32, Vec<u32>)>,
     }
 
     impl Hardware for Chip {
@@ -567,9 +610,11 @@ mod tests {
         }
     }
 
-    struct Fake {
-        chip: Chip,
-        commands: Commands,
+    /// The firmware's command code on a chip that notes what was done to it; also for the
+    /// tests of `capture.rs`.
+    pub(crate) struct Fake {
+        pub(crate) chip: Chip,
+        pub(crate) commands: Commands,
         reply: Option<Vec<u8>>,
         /// A load in progress: how long the image is, and what has arrived of it.
         loading: Option<(u32, Vec<u8>)>,
@@ -578,7 +623,7 @@ mod tests {
     }
 
     impl Fake {
-        fn new(model: u8) -> Self {
+        pub(crate) fn new(model: u8) -> Self {
             let mut fake = Self {
                 chip: Chip::default(),
                 commands: Commands::new(model, LINK_USB2),

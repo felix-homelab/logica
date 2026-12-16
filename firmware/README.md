@@ -1,8 +1,8 @@
 # Firmware
 
 **Nothing here is for installing without knowing the risk. There is an experimental bootloader,
-released as an image of its own, and the skeleton of a firmware that cannot capture and runs
-on one analyser.**
+released as an image of its own, and a firmware that runs on one analyser, where it captures
+on USB 3 with a capture design of ours loaded from the bench.**
 
 This folder is the planned home of Logica's own bootloader and MCU firmware for the FNIRSI
 DLA-16/32 Plus; the FPGA design goes in [`gateware/`](../gateware/README.md). Both live in the same
@@ -87,8 +87,9 @@ ADR 0009.
 - Flashing is an action of the person, started and confirmed by them in the app. It is never
   available to an agent through MCP, like hardware outputs.
 - The host software says which firmware it finds and keeps working with the vendor's firmware.
-  It lists an analyser that runs our firmware, says that it cannot capture yet, and can send
-  it back into the bootloader.
+  It lists an analyser that runs our firmware and can send it back into the bootloader. On
+  USB 3, with a capture design of ours in the FPGA, it captures in Stream through the driver
+  (`devices/fnirsi-dla/driver/src/capture.rs`); on USB 2 it says why it cannot.
 - An FPGA design can be tried without writing it to the flash: our firmware is to take an
   image over USB and get it into the FPGA, so that U38 keeps a known good image and
   switching the analyser off and on brings it back, with the case closed. This is decided,

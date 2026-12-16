@@ -36,16 +36,19 @@ pub trait Link {
     fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError>;
 
     /// Reads `total` bytes from another bulk endpoint, in reads of `chunk` bytes of which
-    /// several wait at once, and hands each to `take`. A link that has only the command and
-    /// reply endpoints refuses.
+    /// several wait at once, and hands each to `take`, which says whether to go on. When
+    /// nothing comes for `timeout`, `take` gets an empty piece, and saying go on waits again.
+    /// When it says no, the reads still waiting are cancelled and the endpoint is started
+    /// again (our firmware ends its stream then); returns whether all `total` bytes came. A
+    /// link that has only the command and reply endpoints refuses.
     fn read_stream(
         &mut self,
         _endpoint: u8,
         _total: usize,
         _chunk: usize,
         _timeout: Duration,
-        _take: &mut dyn FnMut(&[u8]),
-    ) -> Result<(), DeviceError> {
+        _take: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<bool, DeviceError> {
         Err(DeviceError::new("This link has no stream endpoint."))
     }
 }
@@ -91,8 +94,8 @@ impl<T: Transport> Link for UsbLink<T> {
         total: usize,
         chunk: usize,
         timeout: Duration,
-        take: &mut dyn FnMut(&[u8]),
-    ) -> Result<(), DeviceError> {
+        take: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<bool, DeviceError> {
         const WAITING: usize = 4;
         let (mut asked, mut got, mut waiting) = (0, 0, 0);
         while got < total {
@@ -107,11 +110,11 @@ impl<T: Transport> Link for UsbLink<T> {
             let done = match self.transport.reap(timeout) {
                 Ok(Some(done)) => done,
                 Ok(None) => {
+                    if take(&[]) {
+                        continue;
+                    }
                     self.restart_endpoint(endpoint);
-                    return Err(DeviceError::new(format!(
-                        "The stream stopped after {got} of {total} bytes: nothing came for {} ms.",
-                        timeout.as_millis()
-                    )));
+                    return Ok(false);
                 }
                 Err(error) => {
                     self.restart_endpoint(endpoint);
@@ -126,9 +129,12 @@ impl<T: Transport> Link for UsbLink<T> {
                 return Err(DeviceError::new(format!("The stream ended after {got} of {total} bytes.")));
             }
             got += done.data.len();
-            take(&done.data);
+            if !take(&done.data) {
+                self.restart_endpoint(endpoint);
+                return Ok(false);
+            }
         }
-        Ok(())
+        Ok(true)
     }
 
     fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError> {

@@ -1,0 +1,473 @@
+//! Capturing with our own firmware (`firmware/application/`) and a capture design in the FPGA
+//! (`gateware/inputs`): the design samples the inputs, packs them into blocks of the packed
+//! stream (`docs/packed-stream.md`) and sends them to the MCU, whose relay passes them on over
+//! USB 3. Here the blocks are decoded and handed to the engine as each channel's edges.
+//!
+//! The design has to be in the FPGA already, and the analyser on USB 3: today the bench tool
+//! loads it (`dla_fw load`, `dla_fw usb3 stay`). A start that the FPGA does not take says so.
+//! Stream only: the samples come as they are taken, from the trigger's window on when a
+//! trigger is set. What the link cannot carry is dropped in the analyser and reported with its
+//! place; the levels are held across it.
+
+use std::time::Duration;
+
+use logica_core::Sample;
+use logica_core::capture::{ChannelInfo, Note, NoteLevel};
+use logica_core::store::Level;
+use logica_device::{
+    Block, BlockSink, Capabilities, CaptureConfig, CaptureMode, Device, DeviceError, DeviceInfo, RateLimit,
+    RunOutcome, StopSignal, Trigger, TriggerKind,
+};
+
+use super::boot::Link;
+use super::fpga_wire::{self, InputsSetting};
+use super::ours::{Firmware, FirmwareError};
+use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
+use logica_fnirsi_dla_protocol::packed::{BLOCK_BYTES, Decoder, Run, Width, block_from_bytes};
+
+/// The rates offered: 100 MHz divided by a whole number.
+const RATES_HZ: [f64; 17] =
+    [100e6, 50e6, 25e6, 20e6, 10e6, 5e6, 2e6, 1e6, 500e3, 200e3, 100e3, 50e3, 20e3, 10e3, 5e3, 2e3, 1e3];
+/// As the stock driver: more than any capture needs, and what "until stopped" asks for.
+const MAX_SAMPLES: u64 = (1 << 40) - 1;
+/// Packets in a burst of the relay.
+const PACKETS: u8 = 4;
+/// Edges gathered before they go to the engine, so that a busy signal is not a message a block.
+const EDGES_AT_ONCE: usize = 16_384;
+/// How long a read waits before the stop signal is looked at again.
+const LOOK: Duration = Duration::from_millis(250);
+/// Once the samples come, a design sends a block at least every 1.3 ms: this long without one
+/// and the capture has failed. Before a trigger fires nothing comes, for as long as it takes.
+const SILENCE: Duration = Duration::from_secs(3);
+
+/// Whether the firmware described can capture with a design: on USB 3, relaying, and sending
+/// the design its start.
+pub fn can_capture(link: u8, capabilities: u8, more_capabilities: u8) -> bool {
+    link == 3 && capabilities & CAN_RELAY != 0 && more_capabilities & CAN_SEND_TO_FPGA != 0
+}
+
+/// What a capture design offers for an analyser of `channels` inputs.
+pub fn capabilities(channels: u32) -> Capabilities {
+    Capabilities {
+        channels: (0..channels).collect(),
+        channel_names: Vec::new(),
+        rates_hz: RATES_HZ.to_vec(),
+        limits: vec![RateLimit {
+            max_channels: channels,
+            max_rate_hz: 100e6,
+            modes: Vec::new(),
+            max_samples: None,
+        }],
+        max_samples: Some(MAX_SAMPLES),
+        modes: vec![CaptureMode::Stream],
+        threshold: None,
+        outputs: 0,
+        trigger_levels: 1,
+    }
+}
+
+/// The packed width that holds the enabled channels: the first 8, 16 or all 32 inputs.
+pub fn width_for(channels: &[u32]) -> Width {
+    match channels.iter().max() {
+        Some(&highest) if highest < 8 => Width::W8,
+        Some(&highest) if highest < 16 => Width::W16,
+        _ => Width::W32,
+    }
+}
+
+/// The design's trigger for the engine's: one level, each condition a line's level or edge.
+/// The design fires on the first sample that has the levels asked for and, with edges, differs
+/// on one of the edge lines from the sample before; so a level may have one edge at most (or
+/// changes on several lines, any of which will do). `samples` and the position say how many
+/// samples are kept before it.
+pub fn design_trigger(trigger: &Trigger, samples: Sample) -> Result<fpga_wire::Trigger, DeviceError> {
+    let [level] = trigger.levels.as_slice() else {
+        return Err(DeviceError::new(
+            "Logica's capture design waits for one trigger level; remove the others.",
+        ));
+    };
+    if level.count != 1 || level.continuous {
+        return Err(DeviceError::new(
+            "Logica's capture design fires on the first match; set the level's count to 1 and turn off continuous.",
+        ));
+    }
+    let (mut mask, mut value, mut edge) = (0u32, 0u32, 0u32);
+    let (mut edges, mut changes) = (0, 0);
+    for condition in &level.conditions {
+        if condition.channel >= 32 {
+            return Err(DeviceError::new(format!("There is no input {} to trigger on.", condition.channel)));
+        }
+        let bit = 1u32 << condition.channel;
+        match condition.kind {
+            TriggerKind::Low => mask |= bit,
+            TriggerKind::High => {
+                mask |= bit;
+                value |= bit;
+            }
+            TriggerKind::Rising => {
+                mask |= bit;
+                value |= bit;
+                edge |= bit;
+                edges += 1;
+            }
+            TriggerKind::Falling => {
+                mask |= bit;
+                edge |= bit;
+                edges += 1;
+            }
+            TriggerKind::Change => {
+                edge |= bit;
+                changes += 1;
+            }
+        }
+    }
+    if edges > 1 || (edges == 1 && changes > 0) {
+        return Err(DeviceError::new(
+            "Logica's capture design waits for one rising or falling edge in a level (or a change on any of several lines); keep one.",
+        ));
+    }
+    if mask == 0 && edge == 0 {
+        return Err(DeviceError::new("The trigger level has no condition; add one or remove the trigger."));
+    }
+    let percent = trigger.position_percent.unwrap_or(1.0).clamp(0.0, 100.0);
+    // The percentage of a count of samples: within u16 once clamped to MOST_BEFORE.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+    let before = ((samples as f64) * percent / 100.0).round().min(f64::from(fpga_wire::MOST_BEFORE)) as u16;
+    Ok(fpga_wire::Trigger { mask, value, edge, before })
+}
+
+/// Turns the decoded samples into each channel's edges for the engine. Sample 0 is the
+/// capture's first: the window's first sample when a trigger is set.
+pub struct Feeder {
+    /// The input of each enabled channel, in the order of the slots.
+    lines: Vec<u32>,
+    infos: Vec<ChannelInfo>,
+    rate_hz: f64,
+    wanted: Sample,
+    /// The index of the capture's first sample, once it came.
+    base: Option<u64>,
+    last: u32,
+    /// Each slot's edges since they last went.
+    edges: Vec<Vec<Sample>>,
+    gathered: usize,
+    /// Every channel is known up to here.
+    end: Sample,
+    sent_end: Sample,
+    pub dropped: u64,
+    pub drops: u32,
+}
+
+impl Feeder {
+    pub fn new(lines: Vec<u32>, infos: Vec<ChannelInfo>, rate_hz: f64, wanted: Sample) -> Self {
+        let slots = lines.len();
+        Self {
+            lines,
+            infos,
+            rate_hz,
+            wanted,
+            base: None,
+            last: 0,
+            edges: vec![Vec::new(); slots],
+            gathered: 0,
+            end: 0,
+            sent_end: 0,
+            dropped: 0,
+            drops: 0,
+        }
+    }
+
+    /// Whether every sample asked for came.
+    pub fn done(&self) -> bool {
+        self.end >= self.wanted
+    }
+
+    /// The samples every channel is known for.
+    pub fn samples(&self) -> Sample {
+        self.end
+    }
+
+    /// The first sample index the capture has: its sample 0.
+    pub fn base(&self) -> Option<u64> {
+        self.base
+    }
+
+    /// One run of equal samples, as the decoder gives them.
+    pub fn run(&mut self, run: Run, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
+        let base = match self.base {
+            Some(base) => base,
+            None => {
+                let initial: Vec<Level> = self
+                    .lines
+                    .iter()
+                    .map(|&line| if run.value >> line & 1 != 0 { Level::High } else { Level::Low })
+                    .collect();
+                sink.begin(&self.infos, &initial, self.rate_hz)?;
+                self.base = Some(run.index);
+                self.last = run.value;
+                run.index
+            }
+        };
+        let at = run.index.saturating_sub(base);
+        if at >= self.wanted {
+            self.end = self.wanted;
+            return Ok(());
+        }
+        let changed = run.value ^ self.last;
+        if changed != 0 {
+            for (slot, &line) in self.lines.iter().enumerate() {
+                if changed >> line & 1 != 0 {
+                    self.edges[slot].push(at);
+                    self.gathered += 1;
+                }
+            }
+            self.last = run.value;
+        }
+        self.end = (at + run.count).min(self.wanted);
+        if self.gathered >= EDGES_AT_ONCE {
+            self.send(sink)?;
+        }
+        Ok(())
+    }
+
+    /// Samples the analyser dropped before `at` (an index of the stream): the levels are held.
+    pub fn dropped(&mut self, samples: u64) {
+        self.dropped += samples;
+        self.drops += 1;
+    }
+
+    /// Hands what was gathered to the engine.
+    pub fn send(&mut self, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
+        for (slot, edges) in self.edges.iter_mut().enumerate() {
+            if !edges.is_empty() {
+                sink.block(Block::Transitions { slot, edges })?;
+                edges.clear();
+            }
+        }
+        self.gathered = 0;
+        if self.end > self.sent_end {
+            sink.block(Block::Advance { end: self.end })?;
+            self.sent_end = self.end;
+        }
+        Ok(())
+    }
+}
+
+/// An analyser that runs our firmware, on USB 3, with a capture design in its FPGA.
+pub struct OurAnalyser<L: Link + Send> {
+    firmware: Firmware<L>,
+    info: DeviceInfo,
+    capabilities: Capabilities,
+    config: Option<CaptureConfig>,
+    setting: InputsSetting,
+}
+
+impl<L: Link + Send> OurAnalyser<L> {
+    pub fn new(firmware: Firmware<L>, info: DeviceInfo) -> Self {
+        let capabilities = capabilities(info.channels);
+        Self { firmware, info, capabilities, config: None, setting: InputsSetting::LOGIC_3V3 }
+    }
+
+    /// The design's threshold and test outputs, for the bench (`examples/dla_capture.rs`): the
+    /// engine keeps the threshold for 3.3 V logic and the outputs off.
+    #[must_use]
+    pub fn with_setting(mut self, setting: InputsSetting) -> Self {
+        self.setting = setting;
+        self
+    }
+
+    fn capture(
+        &mut self,
+        config: &CaptureConfig,
+        sink: &mut dyn BlockSink,
+        stop: &StopSignal,
+    ) -> Result<RunOutcome, DeviceError> {
+        let width = width_for(&config.channels);
+        // The rate was checked in configure; the offered rates are whole clocks.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let rate = config.sample_rate_hz.round() as u32;
+        let divide = fpga_wire::divide(rate)
+            .ok_or_else(|| DeviceError::new("Choose one of the offered sample rates."))?;
+        let trigger =
+            config.trigger.as_ref().map(|trigger| design_trigger(trigger, config.samples)).transpose()?;
+        let infos: Vec<ChannelInfo> = config
+            .channels
+            .iter()
+            .map(|&index| ChannelInfo {
+                index,
+                name: format!("CH{index}"),
+                colour: None,
+                enabled: true,
+                threshold_volts: None,
+            })
+            .collect();
+        let mut feeder = Feeder::new(config.channels.clone(), infos, config.sample_rate_hz, config.samples);
+
+        self.firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
+        let word = fpga_wire::rate_word(divide, width);
+        let top = self.setting.word();
+        let started = match trigger {
+            Some(trigger) => self.firmware.fpga_start_triggered(word, top, trigger),
+            None => self.firmware.fpga_start(word, top),
+        };
+        match started {
+            Ok(_) => {}
+            Err(FirmwareError::NotTaken) => {
+                return Err(DeviceError::new(
+                    "The FPGA did not take the start: it holds no capture design of Logica's. Load gateware/inputs with dla_fw load, then dla_fw usb3 stay.",
+                ));
+            }
+            Err(error) => return Err(failed(error)),
+        }
+
+        // A design sends a block at least every 1.3 ms, or one for each sample when they come
+        // slower: the reads are sized for that.
+        let per_second = rate.clamp(1, 700);
+        let mut decoder = Decoder::new(width);
+        let mut wrong: Option<DeviceError> = None;
+        let mut fired = false;
+        let waits_for_trigger = trigger.is_some();
+        let mut quiet = Duration::ZERO;
+        let read = self.firmware.relay_until(
+            PACKETS,
+            u32::MAX / u32::from(PACKETS),
+            per_second,
+            LOOK,
+            &mut |piece| {
+                if piece.is_empty() {
+                    quiet += LOOK;
+                    let waiting = waits_for_trigger && feeder.base().is_none();
+                    if !waiting && quiet >= SILENCE {
+                        wrong = Some(DeviceError::new(format!(
+                            "Nothing came from the analyser for {} s: the capture design stopped sending.",
+                            SILENCE.as_secs()
+                        )));
+                        return false;
+                    }
+                    return !stop.is_stopped();
+                }
+                quiet = Duration::ZERO;
+                for packet in piece.chunks(BLOCK_BYTES) {
+                    let Ok(bytes) = <&[u8; BLOCK_BYTES]>::try_from(packet) else {
+                        wrong =
+                            Some(DeviceError::new("The analyser sent a piece that is not a whole block."));
+                        return false;
+                    };
+                    let mut failed_run = None;
+                    let taken = decoder.take(&block_from_bytes(bytes), &mut |run| {
+                        if failed_run.is_none()
+                            && let Err(error) = feeder.run(run, sink)
+                        {
+                            failed_run = Some(error);
+                        }
+                    });
+                    if let Some(error) = failed_run {
+                        wrong = Some(error);
+                        return false;
+                    }
+                    match taken {
+                        Ok(taken) => {
+                            if let Some(gap) = taken.gap {
+                                feeder.dropped(gap.samples);
+                            }
+                            if taken.trigger && !fired {
+                                fired = true;
+                                if let Some(base) = feeder.base() {
+                                    sink.trigger(taken.first - base);
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            wrong = Some(DeviceError::new(format!(
+                                "A block from the analyser could not be read: {error}"
+                            )));
+                            return false;
+                        }
+                    }
+                    if feeder.done() {
+                        break;
+                    }
+                }
+                if let Err(error) = feeder.send(sink) {
+                    wrong = Some(error);
+                    return false;
+                }
+                !feeder.done() && !stop.is_stopped()
+            },
+        );
+        // Whatever happened, the design stops; a stop that does not go is not what the person
+        // needs to hear about when the capture itself failed.
+        let stopped_design = self.firmware.fpga_stop();
+        let _ = self.firmware.hspi_stop();
+        if let Some(error) = wrong {
+            return Err(error);
+        }
+        read.map_err(failed)?;
+        if let Err(error) = stopped_design
+            && error != FirmwareError::NotTaken
+        {
+            sink.note(Note {
+                level: NoteLevel::Warning,
+                message: format!("The design's stop did not go: {error}"),
+            });
+        }
+        if feeder.drops != 0 {
+            sink.note(Note {
+                level: NoteLevel::Warning,
+                message: format!(
+                    "The analyser dropped {} samples in {} places because the link could not carry them; the levels are held across each.",
+                    feeder.dropped, feeder.drops
+                ),
+            });
+        }
+        if trigger.is_some() && !fired {
+            sink.note(Note { level: NoteLevel::Info, message: "The trigger did not fire.".to_string() });
+        }
+        Ok(RunOutcome { samples: feeder.samples(), stopped: !feeder.done() })
+    }
+}
+
+fn failed(error: FirmwareError) -> DeviceError {
+    DeviceError::new(error.to_string())
+}
+
+impl<L: Link + Send> Device for OurAnalyser<L> {
+    fn info(&self) -> &DeviceInfo {
+        &self.info
+    }
+
+    fn capabilities(&self) -> &Capabilities {
+        &self.capabilities
+    }
+
+    fn configure(&mut self, config: &CaptureConfig) -> Result<(), DeviceError> {
+        self.capabilities.check(config)?;
+        if config.mode != CaptureMode::Stream {
+            return Err(DeviceError::new("Logica's capture design streams; choose Stream."));
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let rate = config.sample_rate_hz.round() as u32;
+        if fpga_wire::divide(rate).is_none() {
+            return Err(DeviceError::new(
+                "Choose one of the offered sample rates: 100 MHz divided by a whole number.",
+            ));
+        }
+        if let Some(trigger) = &config.trigger {
+            design_trigger(trigger, config.samples)?;
+        }
+        self.config = Some(config.clone());
+        Ok(())
+    }
+
+    fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
+        let config =
+            self.config.clone().ok_or_else(|| DeviceError::new("Configure the DLA before capturing."))?;
+        self.capture(&config, sink, stop)
+    }
+
+    fn close(&mut self) {
+        self.config = None;
+    }
+}
+
+#[cfg(test)]
+mod tests;

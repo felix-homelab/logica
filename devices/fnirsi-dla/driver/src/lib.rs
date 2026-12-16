@@ -9,10 +9,12 @@
 //! [`boot`] is the host side of our own bootloader's update protocol, and [`firmware`] the update
 //! of an analyser that waits in that bootloader from FNIRSI's firmware file (ADR 0016). The
 //! standalone flasher (`examples/dla_boot.rs`) uses `boot` directly. [`ours`] is the host side of
-//! our own MCU firmware, which cannot capture yet; the bench tool `examples/dla_fw.rs` uses it.
+//! our own MCU firmware; the bench tool `examples/dla_fw.rs` uses it, and [`capture`] captures
+//! with it and a capture design of ours in the FPGA, on USB 3.
 
 pub mod adapter;
 pub mod boot;
+pub mod capture;
 pub mod driver;
 pub mod firmware;
 pub mod ours;
