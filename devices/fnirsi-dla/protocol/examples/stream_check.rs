@@ -6,12 +6,13 @@
 //! cargo run -p logica-fnirsi-dla-protocol --example stream_check -- <blocks.hex>
 //! ```
 //!
-//! The file has one 32-bit word in hexadecimal in each line, 256 lines to a block. It prints
+//! The file has one 32-bit word in hexadecimal in each line, 256 lines to a block. The first
+//! block's flags say the channels (8, 16 or 32: the pattern's low bits). It prints
 //! "PASS" and what the blocks held, or "FAIL" and the first thing that is wrong.
 
 use std::process::ExitCode;
 
-use logica_fnirsi_dla_protocol::packed::{BLOCK_WORDS, Block, StreamCheck};
+use logica_fnirsi_dla_protocol::packed::{BLOCK_WORDS, Block, StreamCheck, Width};
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -40,7 +41,12 @@ fn check(path: &str) -> Result<String, String> {
     if words.is_empty() || !words.len().is_multiple_of(BLOCK_WORDS) {
         return Err(format!("{} words are not whole blocks of {BLOCK_WORDS}", words.len()));
     }
-    let mut check = StreamCheck::new();
+    let width = match words[0] & 3 {
+        0 => Width::W8,
+        1 => Width::W16,
+        _ => Width::W32,
+    };
+    let mut check = StreamCheck::with_width(width);
     let (blocks, _) = words.as_chunks::<BLOCK_WORDS>();
     for (place, block) in blocks.iter().enumerate() {
         let block: &Block = block;
@@ -54,8 +60,9 @@ fn check(path: &str) -> Result<String, String> {
         (Some(first), None) if first != 0 => format!(", from sample {first}"),
         _ => String::new(),
     };
+    let channels = if width == Width::W32 { String::new() } else { format!(", {} channels", width.bits()) };
     Ok(format!(
-        "{} blocks ({} of them runs), {} samples, {} dropped by the design and said so{window}",
+        "{} blocks ({} of them runs), {} samples, {} dropped by the design and said so{window}{channels}",
         check.blocks, check.run_blocks, check.samples, check.dropped
     ))
 }

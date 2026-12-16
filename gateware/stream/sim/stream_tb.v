@@ -11,9 +11,10 @@
 // The test asks for frames faster than blocks fill, then one at a time with long pauses, so
 // that samples are dropped, then fast again. With the link on the MCU's clock the model then
 // sends settings as the MCU's block sends frames (hear_tb.v has the same model): a start with
-// a wrong CRC, which must change nothing; a start with another rate while frames are owed,
-// after which the count, the frames' numbers and the samples begin again (into a second file,
-// +blocks2; a start with both buffers full goes into a third, +blocks3); frames asked for in
+// a wrong CRC, which must change nothing; a start with another rate and 16 channels while
+// frames are owed, after which the count, the frames' numbers and the samples begin again
+// (into a second file, +blocks2; a start for 8 channels with both buffers full goes into a
+// third, +blocks3); frames asked for in
 // the period in which the MCU asks, which must give way; and a stop, after which the block in
 // work comes as the last one. Then two captures with a trigger: on a pattern, with 1,000
 // samples kept before it and credits so slow that the window overflows and drops (+blocks4),
@@ -223,12 +224,19 @@ module stream_tb;
         end
     endtask
 
+    // The packer in use (the core has one for each width).
+    wire        packer_busy = dut.core.width_code == 2'd0 ? dut.core.packers[0].packer.out_busy
+                            : dut.core.width_code == 2'd1 ? dut.core.packers[1].packer.out_busy
+                            : dut.core.packers[2].packer.out_busy;
+    wire [63:0] packer_samples = dut.core.width_code == 2'd0 ? dut.core.packers[0].packer.samples
+                               : dut.core.width_code == 2'd1 ? dut.core.packers[1].packer.samples
+                               : dut.core.packers[2].packer.samples;
     // Clocks in which the packer held samples and could have ended a block and did not.
     integer waiting_clocks = 0;
     always @(posedge clk) begin
         if (dut.core.out_valid && dut.core.out_ready && dut.core.out_end || !dut.core.running)
             waiting_clocks = 0;
-        else if (dut.core.out_ready && !dut.core.packer.out_busy && dut.core.packer.samples != 64'd0)
+        else if (dut.core.out_ready && !packer_busy && packer_samples != 64'd0)
             waiting_clocks = waiting_clocks + 1;
         if (FLUSH_BITS < 12 && waiting_clocks > (1 << FLUSH_BITS) + 600)
             fail("no block ended for longer than the flush allows");
@@ -289,7 +297,7 @@ module stream_tb;
         repeat (8000) @(negedge clk);
         if (!$value$plusargs("blocks3=%s", path)) path = "blocks3.hex";
         out = $fopen(path, "w");
-        mcu_send(26'd1, 32'd4, 32'h0000_0111, 2, 1'b0);
+        mcu_send(26'd1, 32'h0200_0004, 32'h0000_0111, 2, 1'b0);   // 8 channels
         credit = ~credit;
         frames = 0;
         wait_frames(1, 200000);
@@ -310,7 +318,7 @@ module stream_tb;
             credit = ~credit;
             repeat (20) @(negedge clk);
         end
-        mcu_send(26'd1, 32'd5, 32'h0000_0ABC, 2, 1'b0);
+        mcu_send(26'd1, 32'h0100_0005, 32'h0000_0ABC, 2, 1'b0);   // 16 channels
         credit = ~credit;
         $fclose(out);
         out = $fopen(path, "w");
@@ -318,6 +326,7 @@ module stream_tb;
         repeat (3000) @(negedge clk);
         if (!dut.core.setting_given || dut.core.setting !== 32'h0000_0ABC) fail("the start's word for the top did not arrive");
         if (dut.core.divide !== 16'd5) fail("the start's rate did not arrive");
+        if (dut.core.width_code !== 2'd1) fail("the start's channels did not arrive");
         red_seen = 1'b0;
         // fast, at the new rate: 20 frames in all, not one more
         for (round = 1; round < 20; round = round + 1) begin

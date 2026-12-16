@@ -156,6 +156,8 @@ pub const fn holds_runs(block: &Block) -> bool {
 /// between two that are checked; the decoder says so and the check goes on.
 pub struct StreamCheck {
     decoder: Decoder,
+    /// The lines the blocks carry: the pattern's low 8, 16 or 32 bits.
+    mask: u32,
     pub blocks: u32,
     /// Of those, the ones that held runs.
     pub run_blocks: u32,
@@ -208,8 +210,18 @@ impl Default for StreamCheck {
 
 impl StreamCheck {
     pub const fn new() -> Self {
+        Self::with_width(Width::W32)
+    }
+
+    /// For a stream of 8 or 16 channels: the pattern's low bits.
+    pub const fn with_width(width: Width) -> Self {
         Self {
-            decoder: Decoder::new(Width::W32),
+            decoder: Decoder::new(width),
+            mask: match width {
+                Width::W8 => 0xFF,
+                Width::W16 => 0xFFFF,
+                Width::W32 => u32::MAX,
+            },
             blocks: 0,
             run_blocks: 0,
             samples: 0,
@@ -222,6 +234,7 @@ impl StreamCheck {
 
     pub fn take(&mut self, block: &Block) -> Result<Taken, StreamWrong> {
         let mut wrong = None;
+        let mask = self.mask;
         let taken = self
             .decoder
             .take(block, &mut |run| {
@@ -229,7 +242,7 @@ impl StreamCheck {
                     return;
                 }
                 for index in run.index..run.index + run.count {
-                    let expected = stream_pattern(index);
+                    let expected = stream_pattern(index) & mask;
                     if run.value != expected {
                         wrong = Some(StreamWrong::Sample { index, found: run.value, expected });
                         return;

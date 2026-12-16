@@ -16,7 +16,8 @@ threshold and test signals on the four PWM outputs. Where it stands in the whole
   clock: 100 MHz from the PLL ([gateware/stream](../stream/README.md)), the oscillator before
   2026-12-16. `input_a` is the first pin of each pair in [pinout.md](../../devices/fnirsi-dla/docs/pinout.md#the-inputs-measured),
   `input_b` the second. Up to 100 MS/s (`DIVIDE` 1, a sample in every clock), 5 MS/s by
-  default.
+  default; all 32 inputs, or the first 16 or 8 as the start says (sweep needs all 32: its
+  setting is in bits 16 to 27).
 - **Sets the threshold**: an 11-bit PWM on `threshold_level` (E1) at 24.4 kHz, which the board
   filters to a level, and its sign on `threshold_sign` (E2).
 - **Sweeps it**, with `SWEEP` = 1: 64 settings (both signs, the duty in steps of 64 from 32),

@@ -132,6 +132,8 @@ Logica
     │   │   │   │       channels on a device, every sample right or reported dropped
     │   │   │   ├── [x] A sample in every clock: 100 MS/s of 32 channels; on a device the
     │   │   │   │       inputs' square waves arrive whole, 285 million samples in 2.85 s
+    │   │   │   ├── [x] 32, 16 or 8 channels, as the start says: at 8 channels 100 MS/s of a
+    │   │   │   │       signal that changes at every sample arrives whole on a device
     │   │   │   └── [ ] 1 GS/s: several samples in each clock (the input deserialisers)
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation

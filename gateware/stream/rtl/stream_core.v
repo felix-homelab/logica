@@ -33,8 +33,9 @@
 // Settings come from the MCU, as frames the other way (with SETTINGS = 1, which needs the link
 // on the MCU's clock): its 26 free bits say what the frame is, its payload words carry the
 // values (devices/fnirsi-dla/protocol, `fpga_settings`, has the same):
-//     1, start: word 0 the sampling clock's clocks per sample (0: DIVIDE; 24 bits, 1 or
-//         more), word 1 the top's word, and for a trigger words 2 to 5: the lines that must
+//     1, start: word 0 the sampling clock's clocks per sample (0: DIVIDE; bits 23:0, 1 or
+//         more) and the channels in a sample (bits 25:24: 0 all 32, 1 the first 16, 2 the
+//         first 8), word 1 the top's word, and for a trigger words 2 to 5: the lines that must
 //         match, their values, the lines of which one must change, and the samples kept
 //         before (16 bits). Without words 2 to 5, or with no line in either, no trigger: the
 //         capture begins with the first sample.
@@ -120,6 +121,9 @@ module stream_core #(
     reg        restart_done = 1'b0;
     reg        restarting_here = 1'b0;
     reg [23:0] start_divide;            // the link's side's
+    reg [1:0]  start_channels;          // the link's side's
+    // The packer in use: 0 for 8 channels, 1 for 16, 2 for 32 (as the blocks' flags say).
+    reg [1:0]  width_code = 2'd2;
     reg [31:0] start_setting;           // the link's side's
     reg [31:0] start_mask;              // the link's side's, and the three below
     reg [31:0] start_value;
@@ -205,26 +209,46 @@ module stream_core #(
     wire [1:0]  full_here = filled ^ emptied_seen;
     wire        out_ready = !rst && !full_here[fill];
 
-    packed_encoder #(
-        .WIDTH(32)
-    ) packer (
-        .clk(clk),
-        .rst(rst),
-        .in_valid(win_valid),
-        .in_sample(win_sample),
-        .in_ready(in_ready),
-        .finish(finish),
-        .flush(flush),
-        .skip(win_skip),
-        .trigger(win_trigger),
-        .drop(win_drop),
-        .drop_count(win_count),
-        .cmd_ready(cmd_ready),
-        .out_valid(out_valid),
-        .out_word(out_word),
-        .out_end(out_end),
-        .out_ready(out_ready)
-    );
+    // One packer for each width; the start chooses one, the others are held in reset. Fewer
+    // channels put more samples in a block: 250 to 1,000 when every sample differs.
+    wire [2:0]  each_in_ready;
+    wire [2:0]  each_cmd_ready;
+    wire [2:0]  each_out_valid;
+    wire [2:0]  each_out_end;
+    wire [31:0] each_out_word [0:2];
+    assign in_ready = each_in_ready[width_code];
+    assign cmd_ready = each_cmd_ready[width_code];
+    assign out_valid = each_out_valid[width_code];
+    assign out_end = each_out_end[width_code];
+    assign out_word = each_out_word[width_code];
+
+    genvar w;
+    generate
+        for (w = 0; w < 3; w = w + 1) begin : packers
+            localparam WIDTH = 8 << w;
+            wire chosen = width_code == w;
+            packed_encoder #(
+                .WIDTH(WIDTH)
+            ) packer (
+                .clk(clk),
+                .rst(rst || !chosen),
+                .in_valid(win_valid && chosen),
+                .in_sample(win_sample[WIDTH-1:0]),
+                .in_ready(each_in_ready[w]),
+                .finish(finish && chosen),
+                .flush(flush && chosen),
+                .skip(win_skip && chosen),
+                .trigger(win_trigger && chosen),
+                .drop(win_drop && chosen),
+                .drop_count(win_count),
+                .cmd_ready(each_cmd_ready[w]),
+                .out_valid(each_out_valid[w]),
+                .out_word(each_out_word[w]),
+                .out_end(each_out_end[w]),
+                .out_ready(out_ready && chosen)
+            );
+        end
+    endgenerate
 
     reg [TICK_BITS:0]   counter = {(TICK_BITS + 1) {1'b0}};
     reg [TICK_BITS-1:0] red_left = {TICK_BITS{1'b0}};
@@ -283,6 +307,7 @@ module stream_core #(
             fill <= 1'b0;
             fill_at <= 8'd0;
             divide <= divide_asked;
+            width_code <= start_channels == 2'd1 ? 2'd1 : start_channels == 2'd2 ? 2'd0 : 2'd2;
             divide_last <= divide_asked - 24'd1;
             setting <= start_setting;
             setting_given <= 1'b1;
@@ -341,6 +366,7 @@ module stream_core #(
     initial restart_asked = 1'b0;
     initial stop_asked = 1'b0;
     initial start_divide = 24'd0;
+    initial start_channels = 2'd0;
     initial start_setting = 32'd0;
     initial start_mask = 32'd0;
     initial start_value = 32'd0;
@@ -442,6 +468,7 @@ module stream_core #(
         end
         if (rx_done && rx_good && rx_user == 26'd1) begin
             start_divide <= rx_words >= 11'd1 ? got[0][23:0] : 24'd0;
+            start_channels <= rx_words >= 11'd1 ? got[0][25:24] : 2'd0;
             start_setting <= rx_words >= 11'd2 ? got[1] : 32'd0;
             start_mask <= rx_words >= 11'd6 ? got[2] : 32'd0;
             start_value <= rx_words >= 11'd6 ? got[3] : 32'd0;

@@ -41,6 +41,18 @@ pub fn start(divide: u32, top: u32) -> [u32; 2] {
     [divide, top]
 }
 
+/// A start's word 0: the clocks per sample (bits 23:0) and the channels in a sample (bits
+/// 25:24: 0 all 32, 1 the first 16, 2 the first 8). With fewer channels a block holds more
+/// samples, so the link carries a faster rate of signals that do not make runs.
+pub fn rate_word(divide: u32, width: crate::packed::Width) -> u32 {
+    let channels = match width {
+        crate::packed::Width::W32 => 0,
+        crate::packed::Width::W16 => 1,
+        crate::packed::Width::W8 => 2,
+    };
+    (divide & MOST_DIVIDE) | channels << 24
+}
+
 /// What a capture waits for (gateware/stream/rtl/sample_window.v): the first sample that has
 /// `value` on the lines of `mask` and, if `edge` has a line, differs on one of those from the
 /// sample before. The capture then holds about `before` samples from before it and everything
@@ -134,6 +146,19 @@ mod tests {
         assert_eq!(all.word(), 0x3FFF, "the duty is 11 bits");
         assert_eq!(InputsSetting { duty: 1500, sign: true, test_outputs: true, sweep: false }.word(), 0x1DDC);
         assert_eq!(start(5, 0xABC), [5, 0xABC]);
+    }
+
+    #[test]
+    fn the_channels_go_above_the_divider() {
+        use crate::packed::Width;
+        assert_eq!(rate_word(4, Width::W32), 4);
+        assert_eq!(rate_word(4, Width::W16), 0x0100_0004);
+        assert_eq!(rate_word(MOST_DIVIDE, Width::W8), 0x02FF_FFFF);
+        assert_eq!(
+            rate_word(1 << 24, Width::W8),
+            0x0200_0000,
+            "a divider too large does not reach the channels"
+        );
     }
 
     #[test]
