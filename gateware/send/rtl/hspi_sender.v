@@ -10,7 +10,11 @@
 // HALF clocks later. All of them leave through registers of the same clock, so what the MCU
 // sees does not depend on any path in here.
 //
-// It only sends. The MCU's acknowledge has to be off, and nothing the MCU sends is taken.
+// It only sends. The MCU's acknowledge has to be off, and what the MCU sends is for a receiver
+// beside it (gateware/hear). For that, a frame gives way while it has not begun: with `yield`
+// high (the MCU asks to send) before the MCU's ready, the request is taken back, the frame is
+// dropped and `withdrawn` says so; whoever asked for it asks again later. That is how the open
+// project's design gives way (firmware/hspi-research.md, section 3.4).
 
 `default_nettype none
 
@@ -23,6 +27,13 @@ module hspi_sender #(
     parameter WAIT = 7
 ) (
     input  wire        clk,
+
+    // While idle: the next frame's number is 0 again (the MCU's block starts from 0 when it
+    // is switched on).
+    input  wire        zero,
+    // The MCU asks to send: a frame not yet begun gives way. Tie low where nothing receives.
+    input  wire        yield,
+    output reg         withdrawn = 1'b0,
 
     // A frame is asked for with `start` in a clock in which `idle` is high. It has
     // `last` + 1 payload words; `word` must be the payload word number `index`, and may
@@ -90,13 +101,19 @@ module hspi_sender #(
         if (turn) link_clock <= !link_clock;
 
         sent <= 1'b0;
+        withdrawn <= 1'b0;
 
         if (state == IDLE) begin
+            if (zero) number <= 4'd0;
             if (start) begin
                 user_kept <= user;
                 last_kept <= last;
                 state <= ASKED;
             end
+        end else if (step && (state == ASKED || state == WAITING) && yield && !ready) begin
+            link_request <= 1'b0;
+            withdrawn <= 1'b1;
+            state <= IDLE;
         end else if (step) begin
             case (state)
                 ASKED: begin

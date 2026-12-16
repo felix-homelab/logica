@@ -152,8 +152,11 @@ line has 20 ns either side of the edge, and the suite is not asked to keep them 
 
 - **A frame the block should refuse.** The design sends only good frames, so what the MCU's
   block does with a wrong CRC has not been seen.
-- **Starting the numbers anew.** The frame number starts at 0 when the design is loaded and
-  never again; a block that is switched on a second time expects 0 and flags every frame.
+- **Starting the numbers anew** in this design. The frame number starts at 0 when the design
+  is loaded and never again; a block that is switched on a second time expects 0 and flags
+  every frame. The sender can set it to 0 (`zero`) and give way to the MCU (`yield`), which
+  the capture designs use at a start from the MCU ([gateware/stream](../stream/README.md));
+  this design ties both off.
 - Faster than 25 MHz. The link carries 120 MHz in the open project's design, clocked from
   the MCU's clock; this design does not use that clock.
 - Frames from the MCU, and the acknowledge.

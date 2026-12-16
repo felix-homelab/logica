@@ -21,7 +21,8 @@ module stream_top #(
     parameter MCU_CLOCK = 1,    // 1: the link on the MCU's clock; 0: on the oscillator
     parameter HALF = 1,         // half a period of the link's clock, in clocks of its clock
     parameter TICK_BITS = 24,   // the light: red lasts 2^TICK_BITS clocks of 50 MHz
-    parameter PROBE = 0         // 1: the design's state on the data lines between frames
+    parameter PROBE = 0,        // 1: the design's state on the data lines between frames
+    parameter FLUSH_BITS = 16   // a block goes out at the latest after 2^FLUSH_BITS clocks
 ) (
     input  wire        clk_50m,
     input  wire [4:0]  from_mcu,
@@ -42,7 +43,9 @@ module stream_top #(
         .MCU_CLOCK(MCU_CLOCK),
         .HALF(HALF),
         .TICK_BITS(TICK_BITS),
-        .PROBE(PROBE)
+        .PROBE(PROBE),
+        .SETTINGS(MCU_CLOCK),
+        .FLUSH_BITS(FLUSH_BITS)
     ) core (
         .clk_50m(clk_50m),
         .from_mcu(from_mcu),
@@ -53,7 +56,9 @@ module stream_top #(
         .led_blue_n(led_blue_n),
         .sample(pattern),
         .tick(tick),
-        .index(index)
+        .index(index),
+        .setting(),
+        .setting_given()
     );
 
     assign pwm_out = 4'b0000;

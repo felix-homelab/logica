@@ -9,7 +9,8 @@
 //
 // A sample that comes while the packer cannot take it is dropped and counted, and the packer
 // is told before it takes the next one: the blocks then say where samples are missing and how
-// many.
+// many. When no block has ended for 2^FLUSH_BITS clocks (1.3 ms), the block in work is sent as
+// it is: lines that stand still would otherwise keep a block of runs from ending for minutes.
 //
 // Two clocks. The samples, the packer and the filling of the two block buffers run on the
 // board's 50 MHz oscillator. The link runs on `link_clk`: with MCU_CLOCK = 1 (the default) the
@@ -23,6 +24,18 @@
 // The data lines are driven only while a frame's words go out. The frame's 26 free header
 // bits hold the count of frames sent, from 0.
 //
+// Settings come from the MCU, as frames the other way (with SETTINGS = 1, which needs the link
+// on the MCU's clock): its 26 free bits say what the frame is, its payload words carry the
+// values (devices/fnirsi-dla/protocol, `fpga_settings`, has the same):
+//     1, start: word 0 the clocks of 50 MHz per sample (0: DIVIDE), word 1 the top's word.
+//         Everything starts again: no frame owed, the count of frames and the frame's number
+//         at 0, both buffers empty, the packer from its first block, the sample index at 0.
+//         Sampling begins at the next credit.
+//     2, stop: no more samples; the block in work goes out as the capture's last.
+// Others, and frames whose CRC is wrong, change nothing. A frame from the MCU is taken only
+// while no frame of ours is under way; a frame of ours that is asked for at the moment the
+// MCU asks gives way to it and goes later (hspi_sender's `yield`).
+//
 // The light: blue, on and off about every 0.7 s, shows that the design is loaded; green for
 // a moment after a frame went out; red for about 0.3 s after samples were dropped.
 
@@ -33,12 +46,15 @@ module stream_core #(
     parameter MCU_CLOCK = 1,    // 1: the link on the MCU's clock; 0: on the oscillator
     parameter HALF = 1,         // half a period of the link's clock, in clocks of `link_clk`
     parameter TICK_BITS = 24,   // the light: red lasts 2^TICK_BITS clocks of 50 MHz
+    parameter FLUSH_BITS = 16,  // a block goes out at the latest after 2^FLUSH_BITS clocks
     // 1: between frames the data lines show the design's state (`probe` below) instead of
     // being let go, for `dla_fw hspi lines`. The MCU only reads them, so nothing fights.
-    parameter PROBE = 0
+    parameter PROBE = 0,
+    // 1: take settings from the MCU (above). Only with the link on the MCU's clock.
+    parameter SETTINGS = 1
 ) (
     input  wire        clk_50m,
-    // What the MCU sends: its clock, request and valid (not used here), its ready for our
+    // What the MCU sends: its clock, its request and valid for its frames, its ready for our
     // frames, and the credit line.
     input  wire [4:0]  from_mcu,
     // What we send: the clock, the request, valid, and our ready for the MCU's frames.
@@ -50,11 +66,17 @@ module stream_core #(
     // The sample taken in this clock if `tick` is high, and its index from 0.
     input  wire [31:0] sample,
     output wire        tick,
-    output wire [63:0] index
+    output wire [63:0] index,
+    // The top's word of the latest start, and whether a start has come since the design was
+    // loaded: until then the top goes by its parameters. In the oscillator's clock.
+    output reg  [31:0] setting = 32'd0,
+    output reg         setting_given = 1'b0
 );
 
     wire clk = clk_50m;
     wire link_clk = MCU_CLOCK != 0 ? from_mcu[0] : clk_50m;
+    wire mcu_request = from_mcu[1];
+    wire mcu_valid = from_mcu[2];
     wire mcu_ready = from_mcu[3];
     wire credit_pin = from_mcu[4];
 
@@ -67,16 +89,34 @@ module stream_core #(
     // The oscillator's side: samples, packer, filling the buffers
     // =====================================================================================
 
-    // Sampling starts at the first change of the credit line. Its level when the design
-    // starts is not a change: the first two clocks only learn it.
-    reg       start_met = 1'b0;
-    reg       start_now = 1'b0;
-    reg       start_before = 1'b0;
-    reg [1:0] start_settled = 2'd0;
+    // Sampling starts at the first credit after the design was loaded or a start came. The
+    // link's side sees both in the order they came and says so with a toggle, `go`, which
+    // crosses after the start's own: a credit right behind a start is not lost to it.
+    reg       go;                       // the link's side's, below
+    reg       go_met = 1'b0;
+    reg       go_seen = 1'b0;
+    reg       go_done = 1'b0;
     reg       running = 1'b0;
 
+    // A start from the link's side: its toggle, seen through two registers, and the settings
+    // that came with it, which do not change while the toggle crosses. The toggle back says
+    // the start is done.
+    reg        restart_asked;           // the link's side's, below
+    reg        restart_met = 1'b0;
+    reg        restart_seen = 1'b0;
+    reg        restart_done = 1'b0;
+    reg        restarting_here = 1'b0;
+    reg [15:0] start_divide;            // the link's side's
+    reg [31:0] start_setting;           // the link's side's
+    reg        stop_asked;              // the link's side's
+    reg        stop_met = 1'b0;
+    reg        stop_seen = 1'b0;
+    reg        stop_done = 1'b0;
+    reg        finishing = 1'b0;        // the packer is yet to be told to finish
+
+    reg [15:0] divide = DIVIDE;
     reg [15:0] divider = 16'd0;
-    assign     tick = running && divider == DIVIDE - 1;
+    assign     tick = running && divider == divide - 16'd1;
     reg [63:0] next_index = 64'd0;      // the index of the sample that is due
     assign     index = next_index;
     reg [63:0] missed = 64'd0;          // dropped, and not yet told to the packer
@@ -90,6 +130,12 @@ module stream_core #(
     // does.
     wire tell = missed != 64'd0 && cmd_ready && !tick;
     wire take = tick && !tell && missed == 64'd0 && in_ready;
+    // After a stop, once the count of dropped samples is told.
+    wire finish = finishing && missed == 64'd0 && cmd_ready && !rst;
+    // Clocks since a block ended; when they run out, the block in work goes. Like telling,
+    // never in a clock in which a sample is due.
+    reg [FLUSH_BITS-1:0] quiet = {FLUSH_BITS{1'b0}};
+    wire flush = &quiet && running && !finishing && missed == 64'd0 && cmd_ready && !tick && !rst;
 
     // The two buffers of 256 words. `filled[b]` turns over when buffer b has been filled,
     // `emptied[b]` (on the link's side) when it has gone out: b is full while they differ.
@@ -114,7 +160,8 @@ module stream_core #(
         .in_valid(take),
         .in_sample(sample),
         .in_ready(in_ready),
-        .finish(1'b0),
+        .finish(finish),
+        .flush(flush),
         .drop(tell),
         .drop_count(missed),
         .cmd_ready(cmd_ready),
@@ -130,17 +177,21 @@ module stream_core #(
     always @(posedge clk) begin
         if (rst) reset_left <= reset_left - 4'h1;
 
-        start_met <= credit_pin;
-        start_now <= start_met;
-        start_before <= start_now;
-        if (start_settled != 2'd3) start_settled <= start_settled + 2'd1;
-        if (start_settled == 2'd3 && start_now != start_before) running <= 1'b1;
+        go_met <= go;
+        go_seen <= go_met;
+        if (go_seen != go_done && !rst && !restarting_here && restart_seen == restart_done) begin
+            go_done <= go_seen;
+            running <= 1'b1;
+        end
 
         if (running) divider <= tick ? 16'd0 : divider + 16'd1;
         if (tick) next_index <= next_index + 64'd1;
         // A sample that is due and not taken is missed; telling the packer clears the count.
         if (tell) missed <= 64'd0;
         else if (tick && !take) missed <= missed + 64'd1;
+        if (finish) finishing <= 1'b0;
+        if (flush || (out_valid && out_ready && out_end) || !running) quiet <= {FLUSH_BITS{1'b0}};
+        else if (!(&quiet)) quiet <= quiet + 1'b1;
 
         emptied_met <= emptied;
         emptied_seen <= emptied_met;
@@ -154,6 +205,39 @@ module stream_core #(
                 filled[fill] <= !filled[fill];
             end
         end
+
+        // A stop: no more samples, and the block in work goes out.
+        stop_met <= stop_asked;
+        stop_seen <= stop_met;
+        if (stop_seen != stop_done) begin
+            stop_done <= stop_seen;
+            if (running) finishing <= 1'b1;
+            running <= 1'b0;
+        end
+
+        // A start: everything as when the design was loaded, with the new settings. The link's
+        // side sends nothing meanwhile, so the buffers are made empty by taking its flags over;
+        // the toggle back goes once the packer is out of its reset.
+        restart_met <= restart_asked;
+        restart_seen <= restart_met;
+        if (restart_seen != restart_done && !restarting_here) begin
+            restarting_here <= 1'b1;
+            reset_left <= 4'hF;
+            running <= 1'b0;
+            finishing <= 1'b0;
+            divider <= 16'd0;
+            next_index <= 64'd0;
+            missed <= 64'd0;
+            fill <= 1'b0;
+            fill_at <= 8'd0;
+            divide <= start_divide == 16'd0 ? DIVIDE : (start_divide < 16'd2 ? 16'd2 : start_divide);
+            setting <= start_setting;
+            setting_given <= 1'b1;
+        end else if (restarting_here && !rst) begin
+            restarting_here <= 1'b0;
+            restart_done <= restart_seen;
+        end
+        if (rst) filled <= emptied_seen;
 
         counter <= counter + 1'b1;
         if (tick && !take) red_left <= {TICK_BITS{1'b1}};
@@ -182,8 +266,57 @@ module stream_core #(
     wire [9:0]  word_index;
     reg  [31:0] word = 32'd0;
     reg  [25:0] frames = 26'd0;
-    // Not in the clock in which `sent` is high: the buffer is let go in that one.
-    wire        start = idle && !sent && owed != 8'd0 && full_there[empty_next];
+    wire        withdrawn;
+
+    // ---- the MCU's frames ----
+    wire        rx_busy;
+    wire        rx_ready;
+    wire        rx_put;
+    wire [1:0]  rx_put_at;
+    wire [31:0] rx_put_word;
+    wire        rx_done;
+    wire        rx_good;
+    wire [3:0]  rx_number;
+    wire [25:0] rx_user;
+    wire [10:0] rx_words;
+    reg  [31:0] got [0:3];              // the first two payload words; then the CRC
+    initial restart_asked = 1'b0;
+    initial stop_asked = 1'b0;
+    initial start_divide = 16'd0;
+    initial start_setting = 32'd0;
+    reg         restart_back_met = 1'b0;
+    reg         restart_back = 1'b0;
+    // From a start until the oscillator's side says it is done: nothing goes out.
+    wire        restarting = restart_asked != restart_back;
+    reg         zero = 1'b0;            // the sender's number back to 0
+    initial go = 1'b0;
+    reg         armed = 1'b1;           // the next credit starts sampling
+
+    // Not in the clock in which `sent` is high: the buffer is let go in that one. Not while
+    // the MCU asks or sends, nor in the clock in which its frame ends: that frame may be a
+    // start.
+    wire        start = idle && !sent && owed != 8'd0 && full_there[empty_next] && !restarting
+                        && !rx_busy && !rx_done && !zero;
+
+    hspi_receiver #(
+        .KEEP_BITS(2)
+    ) receiver (
+        .clk(link_clk),
+        .allow(SETTINGS != 0 && idle && !start),
+        .busy(rx_busy),
+        .mcu_request(SETTINGS != 0 && mcu_request),
+        .mcu_valid(mcu_valid),
+        .mcu_data(mcu_data),
+        .ready(rx_ready),
+        .put(rx_put),
+        .put_at(rx_put_at),
+        .put_word(rx_put_word),
+        .done(rx_done),
+        .good(rx_good),
+        .number(rx_number),
+        .user(rx_user),
+        .words(rx_words)
+    );
     wire        link_clock;
     wire        link_request;
     wire        link_valid;
@@ -194,6 +327,9 @@ module stream_core #(
         .HALF(HALF)
     ) sender (
         .clk(link_clk),
+        .zero(zero),
+        .yield(SETTINGS != 0 && mcu_request),
+        .withdrawn(withdrawn),
         .start(start),
         .user(frames),
         .last(10'd255),
@@ -216,10 +352,11 @@ module stream_core #(
         credit_now <= credit_met;
         credit_before <= credit_now;
         if (settled != 2'd3) settled <= settled + 2'd1;
-        // A credit while 255 frames are owed is lost; the MCU does not give that many.
-        if (credit && !start) begin
+        // A credit while 255 frames are owed is lost; the MCU does not give that many. A
+        // frame that gave way to the MCU's is owed again.
+        if ((credit || withdrawn) && !start) begin
             if (owed != 8'hFF) owed <= owed + 8'd1;
-        end else if (start && !credit) begin
+        end else if (start && !credit && !withdrawn) begin
             owed <= owed - 8'd1;
         end
 
@@ -233,6 +370,29 @@ module stream_core #(
             frames <= frames + 26'd1;
         end
 
+        restart_back_met <= restart_done;
+        restart_back <= restart_back_met;
+        zero <= 1'b0;
+        if (rx_put) got[rx_put_at] <= rx_put_word;
+        if (credit && armed) begin
+            go <= !go;
+            armed <= 1'b0;
+        end
+        if (rx_done && rx_good && rx_user == 26'd1) begin
+            start_divide <= rx_words >= 11'd1 ? got[0][15:0] : 16'd0;
+            start_setting <= rx_words >= 11'd2 ? got[1] : 32'd0;
+            restart_asked <= !restart_asked;
+            owed <= 8'd0;
+            frames <= 26'd0;
+            empty_next <= 1'b0;
+            zero <= 1'b1;
+            armed <= 1'b1;
+        end
+        if (rx_done && rx_good && rx_user == 26'd2) begin
+            stop_asked <= !stop_asked;
+            armed <= 1'b0;
+        end
+
         // Green for 255 clocks of the link's: a blink, to the eye a glow while frames go.
         if (sent) green_left <= 8'hFF;
         else if (green_left != 8'd0) green_left <= green_left - 8'd1;
@@ -243,8 +403,9 @@ module stream_core #(
 
     wire [31:0] probe = {owed, fill_at, 1'b0, tell, idle, missed != 64'd0, out_ready, out_valid,
                          cmd_ready, in_ready, running, owed != 8'd0, empty_next, fill, full_here};
-    assign to_mcu = {1'b0, link_valid, link_request, link_clock};
-    assign mcu_data = link_drive ? link_data : (PROBE != 0 ? probe : 32'bz);
+    assign to_mcu = {rx_ready, link_valid, link_request, link_clock};
+    // The probe only while the MCU does not send.
+    assign mcu_data = link_drive ? link_data : (PROBE != 0 && !rx_busy ? probe : 32'bz);
     assign led_red_n   = !red;
     assign led_green_n = !green;
     assign led_blue_n  = !(counter[TICK_BITS] && !green && !red);

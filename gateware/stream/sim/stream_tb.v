@@ -9,8 +9,14 @@
 // them to the reference decoder, which checks the blocks and every sample in them.
 //
 // The test asks for frames faster than blocks fill, then one at a time with long pauses, so
-// that samples are dropped, then fast again. It ends with "PASS" or stops at the first thing
-// that is wrong.
+// that samples are dropped, then fast again. With the link on the MCU's clock the model then
+// sends settings as the MCU's block sends frames (hear_tb.v has the same model): a start with
+// a wrong CRC, which must change nothing; a start with another rate while frames are owed,
+// after which the count, the frames' numbers and the samples begin again (into a second file,
+// +blocks2; a start with both buffers full goes into a third, +blocks3); frames asked for in
+// the period in which the MCU asks, which must give way; and a stop, after which the block in
+// work comes as the last one. It ends with "PASS" or stops at the first
+// thing that is wrong.
 //
 //   iverilog -g2005 -o stream_tb.vvp gateware/stream/sim/stream_tb.v gateware/stream/rtl/stream_top.v gateware/send/rtl/hspi_sender.v gateware/packer/rtl/packed_encoder.v
 //   vvp stream_tb.vvp +blocks=blocks.hex
@@ -27,6 +33,9 @@ module stream_tb;
     // the packer becomes ready in a clock in which a sample is due; check.sh runs both.
     parameter START = 2000;
     parameter MCU_CLOCK = 1;  // the link on the MCU's clock (120 MHz here) or on the oscillator
+    // A block goes out at the latest after 2^FLUSH_BITS clocks: check.sh runs one case with a
+    // short time, in which a block must end within it whenever the packer could send one.
+    parameter FLUSH_BITS = 16;
 
     reg clk = 1'b0;
     always #10 clk = ~clk;  // 50 MHz
@@ -36,6 +45,10 @@ module stream_tb;
 
     reg         mcu_ready = 1'b0;
     reg         credit = 1'b0;
+    reg         mcu_request = 1'b0;
+    reg         mcu_valid = 1'b0;
+    reg         mcu_drive = 1'b0;
+    reg  [31:0] mcu_out = 32'd0;
     wire [3:0]  to_mcu;
     wire [31:0] mcu_data;
     wire        led_red_n, led_green_n, led_blue_n;
@@ -44,10 +57,11 @@ module stream_tb;
     stream_top #(
         .DIVIDE(DIVIDE),
         .MCU_CLOCK(MCU_CLOCK),
-        .TICK_BITS(4)
+        .TICK_BITS(4),
+        .FLUSH_BITS(FLUSH_BITS)
     ) dut (
         .clk_50m(clk),
-        .from_mcu({credit, mcu_ready, 2'b01, mclk}),
+        .from_mcu({credit, mcu_ready, mcu_valid, mcu_request, mclk}),
         .to_mcu(to_mcu),
         .mcu_data(mcu_data),
         .led_red_n(led_red_n),
@@ -59,6 +73,8 @@ module stream_tb;
     wire link_clock = to_mcu[0];
     wire request = to_mcu[1];
     wire valid = to_mcu[2];
+    wire our_ready = to_mcu[3];
+    assign mcu_data = mcu_drive ? mcu_out : 32'bz;
 
     integer frames = 0;
     integer out;
@@ -97,7 +113,8 @@ module stream_tb;
     integer    word;
 
     always @(posedge link_clock) begin
-        if (request) begin
+        // The MCU is the upper end: while it asks to send, it gives our request no ready.
+        if (request && (!mcu_request || mcu_ready)) begin
             since_request = since_request + 1;
             if (since_request > 2) mcu_ready <= 1'b1;
         end else begin
@@ -107,12 +124,13 @@ module stream_tb;
 
         if (valid) begin
             if (!mcu_ready) fail("valid without the MCU's ready");
+            if (mcu_drive) fail("both ends drive the data lines");
             if (^mcu_data === 1'bx) fail("a word with a line not driven");
             if (count > WORDS + 1) fail("the frame is too long");
             words[count] = mcu_data;
             count = count + 1;
             in_frame = 1'b1;
-        end else if (mcu_data !== 32'bz) begin
+        end else if (!mcu_drive && mcu_data !== 32'bz) begin
             fail("the data lines are driven outside a frame");
         end
 
@@ -146,6 +164,62 @@ module stream_tb;
             if (frames < target) fail("a frame that was asked for did not come");
         end
     endtask
+
+    // ---- the MCU sends: request, our ready, 10 periods, then header, words, CRC ----
+    integer mcu_frames = 0;
+    task mcu_send(input [25:0] user, input [31:0] word0, input [31:0] word1, input integer count,
+                  input bad);
+        integer at, waited;
+        reg [31:0] value;
+        reg [31:0] sum;
+        begin
+            @(negedge mclk);
+            // not while it receives one of ours
+            while (mcu_ready) @(negedge mclk);
+            mcu_request = 1'b1;
+            waited = 0;
+            while (!our_ready) begin
+                @(negedge mclk);
+                waited = waited + 1;
+                if (waited > 20000) fail("no ready for the MCU's frame");
+            end
+            repeat (10) @(negedge mclk);
+            sum = 32'hFFFF_FFFF;
+            for (at = 0; at < count + 2; at = at + 1) begin
+                if (at == 0) value = {2'b00, mcu_frames[3:0], user};
+                else if (at == 1) value = word0;
+                else if (at == 2 && count >= 2) value = word1;
+                else if (at <= count) value = at;
+                if (at == count + 1) value = bad ? ~sum ^ 32'h4 : ~sum;
+                else begin
+                    crc = sum;
+                    crc_word(value);
+                    sum = crc;
+                end
+                mcu_drive = 1'b1;
+                mcu_out = value;
+                mcu_valid = 1'b1;
+                @(negedge mclk);
+            end
+            mcu_valid = 1'b0;
+            mcu_drive = 1'b0;
+            @(negedge mclk);
+            mcu_request = 1'b0;
+            mcu_frames = mcu_frames + 1;
+            repeat (4) @(negedge mclk);
+        end
+    endtask
+
+    // Clocks in which the packer could have ended a block and did not.
+    integer waiting_clocks = 0;
+    always @(posedge clk) begin
+        if (dut.core.out_valid && dut.core.out_ready && dut.core.out_end || !dut.core.running)
+            waiting_clocks = 0;
+        else if (dut.core.out_ready && !dut.core.packer.out_busy)
+            waiting_clocks = waiting_clocks + 1;
+        if (FLUSH_BITS < 12 && waiting_clocks > (1 << FLUSH_BITS) + 600)
+            fail("no block ended for longer than the flush allows");
+    end
 
     reg [8*200-1:0] path;
     reg             red_seen = 1'b0;
@@ -183,7 +257,80 @@ module stream_tb;
         repeat (5000) @(negedge clk);
         if (frames != 82) fail("more frames came than were asked for");
         $fclose(out);
-        $display("PASS: %0d frames", frames);
+        if (MCU_CLOCK == 0) begin
+            $display("PASS: %0d frames", frames);
+            $finish;
+        end
+
+        // A start whose CRC is wrong changes nothing: the next frame has the next count.
+        mcu_send(26'd1, 32'd5, 32'h0000_0ABC, 2, 1'b1);
+        repeat (2000) @(negedge clk);
+        if (dut.core.setting_given) fail("a start with a wrong CRC was taken");
+        // Both buffers full and nothing owed, then a start and a credit right behind it: the
+        // frame that comes is the new capture's first block, not one of the old (+blocks3).
+        repeat (8000) @(negedge clk);
+        if (!$value$plusargs("blocks3=%s", path)) path = "blocks3.hex";
+        out = $fopen(path, "w");
+        mcu_send(26'd1, 32'd4, 32'h0000_0111, 2, 1'b0);
+        credit = ~credit;
+        frames = 0;
+        wait_frames(1, 200000);
+        if (dut.core.setting !== 32'h0000_0111) fail("the first start's word for the top did not arrive");
+        repeat (3) begin
+            credit = ~credit;
+            repeat (50) @(negedge clk);
+        end
+        wait_frames(4, 200000);
+        $fclose(out);
+        if (!$value$plusargs("blocks2=%s", path)) path = "blocks2.hex";
+        out = $fopen(path, "w");
+        // Frames owed, then a start: what was owed is forgotten, and a credit right behind the
+        // start gets a frame of the new capture only. The frames that came before the start
+        // are not kept.
+        repeat (2000) @(negedge clk);
+        repeat (6) begin
+            credit = ~credit;
+            repeat (20) @(negedge clk);
+        end
+        mcu_send(26'd1, 32'd5, 32'h0000_0ABC, 2, 1'b0);
+        credit = ~credit;
+        $fclose(out);
+        out = $fopen(path, "w");
+        frames = 0;
+        repeat (3000) @(negedge clk);
+        if (!dut.core.setting_given || dut.core.setting !== 32'h0000_0ABC) fail("the start's word for the top did not arrive");
+        if (dut.core.divide !== 16'd5) fail("the start's rate did not arrive");
+        red_seen = 1'b0;
+        // fast, at the new rate: 20 frames in all, not one more
+        for (round = 1; round < 20; round = round + 1) begin
+            credit = ~credit;
+            repeat (50) @(negedge clk);
+        end
+        wait_frames(20, 400000);
+        if (red_seen) fail("samples were dropped although frames were owed");
+        repeat (40000) @(negedge clk);
+        if (frames != 20) fail("after the start, more frames came than were asked for");
+        // The MCU asks in the period in which ours asks: ours gives way and goes after the
+        // MCU's frame, which is of a kind that changes nothing.
+        for (round = 0; round < 12; round = round + 1) begin
+            credit = ~credit;
+            @(posedge request);
+            mcu_send(26'd3, round, 32'd0, 1 + round % 3, 1'b0);
+            wait_frames(21 + round, 400000);
+        end
+        // A stop: what is in work comes as the last block, then nothing more.
+        mcu_send(26'd2, 32'd0, 32'd0, 1, 1'b0);
+        repeat (2000) @(negedge clk);
+        if (dut.core.running) fail("sampling goes on after a stop");
+        for (round = 0; round < 8; round = round + 1) begin
+            credit = ~credit;
+            repeat (3000) @(negedge clk);
+        end
+        repeat (20000) @(negedge clk);
+        if (frames < 33) fail("the last block did not come after the stop");
+        if (frames > 40) fail("more frames came after the stop than were asked for");
+        $fclose(out);
+        $display("PASS: 82 frames, then %0d after a start", frames);
         $finish;
     end
 

@@ -11,6 +11,7 @@
 //! driver and, later, the firmware in this repository can share one definition.
 
 pub mod boot;
+pub mod fpga;
 pub mod mcu;
 pub mod ours;
 pub mod packed;

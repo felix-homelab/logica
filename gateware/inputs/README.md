@@ -24,8 +24,14 @@ threshold and test signals on the four PWM outputs. Where it stands in the whole
 - **Samples inputs 0 to 31**, first pin, with `SWEEP` = 0, at the threshold `DUTY` and `SIGN`.
 - **Drives test signals** with `TEST_OUTPUTS` = 1: 1 MHz, 500 kHz, 250 kHz and 125 kHz on PWM
   outputs 0 to 3, for the bench where they are wired to inputs 0 to 3. These are outputs
-  (safety class `output`): built only for the bench, at the maintainer's yes, and 0 holds
-  them low.
+  (safety class `output`): only on the bench, at the maintainer's yes, and 0 holds them low.
+- **Takes its settings from the MCU** (the stream core's start, [gateware/stream](../stream/README.md)).
+  The parameters hold until a start comes; then the start's rate and its word for the top
+  decide: bits 10:0 the threshold's duty, 11 its sign, 12 the test outputs, 13 sweep
+  (`fpga::InputsSetting` in `devices/fnirsi-dla/protocol`). So one build serves every rate
+  and threshold, and its defaults are the safe ones: plain sampling at 5 MS/s, duty 384 and
+  sign 0 (right for 3.3 V logic), the outputs low. `dla_fw usb3 inputs` sends the start, with
+  the test outputs on.
 
 ## Files
 
@@ -58,8 +64,8 @@ mkdir gateware\inputs\build
 pds_shell.exe -file gateware/inputs/build.tcl -work_dir gateware/inputs/build
 ```
 
-The archive for the build server has to hold `gateware/stream`, `gateware/send` and
-`gateware/packer` as well. Built on 2026-12-15 with Pango Design Suite 2024.2-SP2: 932
+The archive for the build server has to hold `gateware/stream`, `gateware/send`,
+`gateware/hear` and `gateware/packer` as well. Built on 2026-12-15 with Pango Design Suite 2024.2-SP2: 932
 registers, 1,265 LUTs and 3 block RAMs; 1.6 ns to spare in the worse clock. The sweep (as
 committed, 5 MS/s) is 763,724 bytes, SHA-256
 `7511bd68b35f3a0f10dadbc0137175a47ed9e686d55b5e262da15e9e94618e39`; plain at 25 MS/s,
@@ -115,11 +121,28 @@ four runs from a fresh load each; in the three before it input 2 was still not c
 and the rest was the same. Afterwards the analyser went back to USB 2 and FNIRSI's design was loaded
 again (`dla_fw supply reload`), which leaves the outputs off.
 
+With the settings (2026-12-16): 1,296 registers, 1,629 LUTs and 3 block RAMs; 1.6 ns to
+spare; SHA-256 `74407df8…ab6b`.
+
+## On a device with settings (2026-12-16)
+
+Loaded once; `dla_fw usb3 inputs plain 16384 25000000` and `usb3 inputs sweep 16384 5000000`
+after it, each with its start. Both ran without a drop: 539 M samples (21.6 s of signal) at
+25 MS/s, and 108 M at 5 MS/s in the sweep, which the start switched on. The sweep showed
+what it did the day before: open inputs switch between duty 224 and 288 with sign 0. Inputs
+0 to 3 did the same as the open ones and showed no test signal. The day before's build, whose
+outputs are on by its parameter, sent nothing at all that morning, which it does only when
+every input stands still: the test signals did not reach inputs 0 to 3 that day, so the
+device has not shown that the start's bit switches the outputs on (the testbench has).
+
+The first build with the settings sent nothing either, for the same reason: with every input
+standing still one run grew without end and no block was ever full. That is why the core now
+flushes.
+
 ## Not done
 
 - **Faster than one sample in a clock**: the 1 GS/s of the analyser needs the input
   deserialisers and a faster clock.
-- **Taking the threshold from the MCU**, and start and stop: the settings are parameters of
-  the build. The threshold in volts, beyond the two points above.
+- **The threshold in volts**, beyond the two points above, and set from the app.
 - **Which pin of a pair is the one to sample**, if it matters; and the inputs of the
   DLA-16 Plus.

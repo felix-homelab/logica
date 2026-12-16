@@ -14,7 +14,8 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
 ## What it does
 
 - **Samples.** A sample every `DIVIDE` clocks of the board's 50 MHz (50 by default: 1 MS/s;
-  2 gives 25 MS/s), 32 channels wide, from the first credit on. Sample n is
+  2 gives 25 MS/s; a start from the MCU sets it, below), 32 channels wide, from the first
+  credit on. Sample n is
   `n[10] ? n[31:0] : {n[31:10], 10'd0}`: 1,024 samples that change at every sample, then
   1,024 that do not, so the packer makes plain blocks and blocks of runs in turn. The same
   function is `packed::stream_pattern` in `devices/fnirsi-dla/protocol`, which is what the
@@ -26,6 +27,28 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   reader instead of passing on wrong samples.
 - **Two buffers of a block each** between the packer and the link: one is filled while the
   other goes out. A block goes out when the MCU has given a credit and a buffer is full.
+- **No block waits long.** When no block has ended for 2^16 clocks (1.3 ms), the packer is
+  told to send the block in work as it is (its `flush`). Lines that stand still would
+  otherwise make one run that keeps a block from ending for minutes, and the host would see
+  nothing.
+- **Settings from the MCU** (`SETTINGS` = 1, which needs the link on the MCU's clock). The MCU
+  sends frames the other way, which the receiver of the hear design takes
+  ([gateware/hear](../hear/README.md)); their 26 free bits say what they are
+  (`devices/fnirsi-dla/protocol`, `fpga` module, has the same):
+  - **start** (1): word 0 the clocks per sample (0 keeps `DIVIDE`), word 1 a word for the top
+    (the inputs design's threshold, sign, test outputs and sweep). Everything starts again:
+    nothing owed, the count of frames and the frames' numbers at 0, both buffers empty, the
+    packer from its first block, the sample index at 0. Sampling begins at the next credit.
+    So the MCU switches its block on (its number to 0), sends a start, and relays: no fresh
+    load of the design before each capture, and any rate of 50 MHz / 2 to 65,535 without a
+    build.
+  - **stop** (2): no more samples; the block in work goes out as the capture's last.
+  - Anything else, and a frame whose CRC is wrong, changes nothing.
+
+  A frame from the MCU is taken only while none of ours is under way. One of ours that is
+  asked for in the moment the MCU asks gives way, as the research note says the open
+  project's design does (`hspi_sender`'s `yield`): it takes its request back and goes after
+  the MCU's frame.
 - **The link** is the send design's sender: a header whose 26 free bits hold the count of
   frames sent, 256 payload words (one block), the CRC-32. It runs on the clock the MCU's HSPI
   block puts out (120 MHz on D13, only while the block is on) and makes the link's clock from
@@ -49,6 +72,7 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
 | [`rtl/stream_top.v`](rtl/stream_top.v) | the design: the test pattern, on the core |
 | [`rtl/stream_core.v`](rtl/stream_core.v) | what every capture design shares: the sampling clock, the drops, the packer, the two buffers, the link, the light ([gateware/inputs](../inputs/README.md) uses it too) |
 | [`../send/rtl/hspi_sender.v`](../send/rtl/hspi_sender.v) | the sender, taken from the send design |
+| [`../hear/rtl/hspi_receiver.v`](../hear/rtl/hspi_receiver.v) | the receiver for the MCU's settings, taken from the hear design |
 | [`../packer/rtl/packed_encoder.v`](../packer/rtl/packed_encoder.v) | the packer, 32 channels wide |
 | [`constraints/stream.fdc`](constraints/stream.fdc) | the pins as the send design's, and both clocks |
 | [`sim/stream_tb.v`](sim/stream_tb.v) | the simulation, with a model of the MCU's block |
@@ -63,16 +87,32 @@ bash gateware/stream/sim/check.sh
 ```
 
 It needs cargo and Icarus Verilog. The testbench asks for frames faster than blocks fill, then
-one at a time with long pauses, so that samples are dropped, then fast again. It checks each
+one at a time with long pauses, so that samples are dropped, then fast again. With the link on
+the MCU's clock its model of the MCU then sends settings as the MCU's block does, and gives
+our requests no ready while it wants to send, as the upper end: a start with a wrong CRC,
+which must change nothing; a start with both buffers full and a credit right behind it; a
+start while frames are owed, after which exactly the frames asked for come; twelve frames of
+ours asked for in the very period the MCU asks; and a stop, after which the last block comes
+and nothing more. The blocks after each start go to their own file, and the decoder checks
+each. It checks each
 frame as the MCU's block would (header, number, count, CRC) and writes the blocks to a file;
 `stream_check` (an example of the protocol crate) then decodes them with the reference decoder
 and checks that every block is good and in order and every sample is the pattern's. The
-testbench has its own 120 MHz MCU clock, unrelated to the oscillator. It runs five times:
+testbench has its own 120 MHz MCU clock, unrelated to the oscillator. It runs seven times:
 with the link on the MCU's clock a sample every 3 clocks, and every 2 clocks with the first
 credit at an even and at an odd clock (see the fault below); with the link on the oscillator
-every 3 and every 2. Ten copies of the design with one thing wrong each (drops not told,
-told in the wrong clock, samples taken before the drop is told, the buffers mixed up,
-written over or let go too soon, the index wrong or handed on wrong) all fail it. What a
+every 3 and every 2; and twice with a flush after 1,024 clocks, in which a block must end
+within that time whenever the packer could send one. Ten copies of the design with one thing
+wrong each (drops not told, told in the wrong clock, samples taken before the drop is told,
+the buffers mixed up, written over or let go too soon, the index wrong or handed on wrong)
+all fail it, and so do 16 copies with the settings or the flush wrong (a start with a wrong
+CRC taken; what was owed, the count, the frame number, the index or the buffers kept at a
+start; every credit starting sampling; no last block at a stop; a stop or the rate ignored;
+ours not giving way, or a frame that gave way not owed again; sending while the start
+crosses; no flush, or one in a clock a sample is due). Three copies pass, and why: a guard
+against a credit and a start reaching the sampling side in the same clock, which the
+testbench cannot time; ours starting while the MCU asks, which the giving way then takes
+back; and the flush's timer not started again by a block, which only costs small blocks. What a
 simulator cannot show is whether the crossing between the clocks is safe: that rests on
 the two registers on each side and on the device.
 
@@ -83,8 +123,12 @@ mkdir gateware\stream\build
 pds_shell.exe -file gateware/stream/build.tcl -work_dir gateware/stream/build
 ```
 
-The script takes the sender and the packer from their folders, so the archive for the build
-server has to hold `gateware/send` and `gateware/packer` as well.
+The script takes the sender, the receiver and the packer from their folders, so the archive
+for the build server has to hold `gateware/send`, `gateware/hear` and `gateware/packer` as
+well.
+
+With the settings and the flush (2026-12-16): 1,162 registers, 1,520 LUTs and 3 block RAMs;
+1.6 ns to spare. `stream_top.bin` is SHA-256 `6b3e2762…6476`; one build serves every rate.
 
 Built on 2026-12-15 with Pango Design Suite 2024.2-SP2, after the core was split out: 890
 registers, 1,228 LUTs and 3 block RAMs of the PGL22G; 1.2 ns to spare in the worse of the two
@@ -171,6 +215,16 @@ endpoint as they come. 935,232 blocks at 25 MS/s reached the host whole, every s
 right and none dropped
 ([firmware/application](../../firmware/application/README.md#passing-the-fpgas-blocks-on-over-usb-3-2026-12-15)).
 
+## On a device with settings (2026-12-16)
+
+Loaded once into the maintainer's DLA-32 Plus (firmware 0.2.0 with the send commands), then
+`dla_fw usb3 relay` again and again, each switching the block on and sending a start with its
+rate: 262,144 blocks at 25 MS/s (107 M samples), then 8,192 each at 1, 5, 25 and 10 MS/s,
+and 4,096 at 1 kS/s, every block and sample right and nothing dropped; before that, with
+the first build of the settings, twenty runs of 2,048 blocks in turn at 5 and 25 MS/s, all
+right. Before the settings, every run needed the design loaded again. At 1 kS/s the flush
+sends a block every 1.3 ms with a sample or two in it: 0.8 MB/s for almost nothing.
+
 ## Not done
 
 - **The inputs.** The samples are made here. Which pin of each input pair to sample, the
@@ -178,7 +232,7 @@ right and none dropped
 - **A link at 120 MHz**, the MCU's clock itself, as the open project runs it. That needs the
   clock sent back to the MCU through an output DDR register or an inverted clock, with
   their timing; the suite's documentation of the primitive is not among what is installed.
-- **Starting and stopping.** Sampling starts with the first credit and never stops; the
-  packer's `finish` is not used; the frame numbers start at the load, so the MCU's block has
-  to be switched on before the first frame (the bench command sets the block's number to
-  the design's if it is not).
+- **The flush's time** is fixed at 1.3 ms; at slow rates it could follow the rate, so that
+  a block is not sent for a sample or two.
+- **A stop while frames go**, on a device: the testbench has it, the bench commands send the
+  stop after the relay ended.
