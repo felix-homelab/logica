@@ -6,7 +6,7 @@
 // with pauses, both from a pseudo-random row, so that waiting on either side is tried. It
 // ends with "PASS" or stops at the first thing that is wrong.
 //
-// A line of ops.hex is a kind (0 sample, 1 drop, 2 finish, f the end) and 64 bits.
+// A line of ops.hex is a kind (0 sample, 1 drop, 2 finish, 3 flush, f the end) and 64 bits.
 
 `timescale 1ns / 1ps
 `default_nettype none
@@ -30,6 +30,7 @@ module packed_encoder_tb;
     reg [WIDTH-1:0]  in_sample = {WIDTH{1'b0}};
     reg              finish = 1'b0;
     reg              drop = 1'b0;
+    reg              flush = 1'b0;
     reg [63:0]       drop_count = 64'd0;
     reg              out_ready = 1'b0;
     wire             in_ready;
@@ -48,6 +49,7 @@ module packed_encoder_tb;
         .in_ready(in_ready),
         .finish(finish),
         .drop(drop),
+        .flush(flush),
         .drop_count(drop_count),
         .cmd_ready(cmd_ready),
         .out_valid(out_valid),
@@ -89,7 +91,7 @@ module packed_encoder_tb;
     // Whether what is on the lines was taken at this clock edge: looked at on the edge itself,
     // before the encoder's state has moved on.
     reg taken = 1'b0;
-    always @(posedge clk) taken = (in_valid && in_ready) || ((finish || drop) && cmd_ready);
+    always @(posedge clk) taken = (in_valid && in_ready) || ((finish || drop || flush) && cmd_ready);
 
     // The samples and commands that go in, changed on the falling edge.
     always @(negedge clk) begin
@@ -102,6 +104,7 @@ module packed_encoder_tb;
                 in_valid = 1'b0;
                 finish = 1'b0;
                 drop = 1'b0;
+                flush = 1'b0;
                 if (ops[op][67:64] == 4'hF) begin
                     done = 1'b1;
                 end else if (chance[11:9] != 3'd0) begin
@@ -116,6 +119,7 @@ module packed_encoder_tb;
                             drop_count = ops[op][63:0];
                         end
                         4'h2: finish = 1'b1;
+                        4'h3: flush = 1'b1;
                         default: begin
                             $display("FAIL: ops.hex has a kind nothing knows at line %0d", op);
                             $finish;

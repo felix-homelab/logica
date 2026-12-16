@@ -186,6 +186,33 @@ fn samples_the_analyser_dropped_are_marked_and_counted() {
 }
 
 #[test]
+fn a_flush_sends_the_block_in_work_and_the_next_goes_on_from_there() {
+    let mut blocks = Vec::new();
+    let mut encoder = Encoder::new(Width::W32);
+    encoder.flush(&mut |block| blocks.push(*block));
+    assert!(blocks.is_empty(), "nothing in work, nothing sent");
+    // lines that stand still: one run, sent by each flush
+    for round in 0..3u32 {
+        for _ in 0..1000 {
+            encoder.push(0xAAAA_0000 | round, &mut |block| blocks.push(*block));
+        }
+        encoder.flush(&mut |block| blocks.push(*block));
+        encoder.flush(&mut |block| blocks.push(*block));
+    }
+    assert_eq!(blocks.len(), 3, "a second flush with nothing new sends nothing");
+    for sample in 0..300 {
+        encoder.push(sample, &mut |block| blocks.push(*block));
+    }
+    encoder.finish(&mut |block| blocks.push(*block));
+    let (decoded, taken) = decode(Width::W32, &blocks);
+    assert!(taken.iter().all(|report| report.gap.is_none()), "a flush is not a gap");
+    assert_eq!(decoded.len(), 3300);
+    assert_eq!(decoded[999], (999, 0xAAAA_0000));
+    assert_eq!(decoded[1000], (1000, 0xAAAA_0001));
+    assert_eq!(decoded[3299], (3299, 299));
+}
+
+#[test]
 fn blocks_that_are_not_as_the_layout_says_are_refused() {
     let blocks = encode(Width::W16, [1, 1, 2]);
     let good = blocks[0];

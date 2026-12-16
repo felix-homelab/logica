@@ -24,7 +24,9 @@ It is the first part of the capture path of our own design
   come, or the samples have to wait.
 - `finish` sends what is in work as the capture's last block. `drop` with `drop_count` says
   that samples were not taken; the next block carries the mark and starts that much later.
-  That is how a full memory is to be reported, instead of wrong samples.
+  That is how a full memory is to be reported, instead of wrong samples. `flush` sends what
+  is in work now if it holds a sample, and goes on (`Encoder::flush` in the reference): for
+  lines that stand still, whose one run would keep a block from ending for minutes.
 - A command is taken when `cmd_ready` is high. It is low while a block is being sent, and
   for one cycle after a block went or samples were dropped: the index of the next block's
   first sample is summed in that cycle, not in the one that decides that a block goes.

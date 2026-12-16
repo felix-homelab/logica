@@ -5,7 +5,7 @@
 //! cargo run -p logica-fnirsi-dla-protocol --example packed_vectors -- <8|16|32> <folder>
 //! ```
 //!
-//! It writes `ops.hex` (a line is a kind: 0 sample, 1 drop, 2 finish, f the end; and 64 bits)
+//! It writes `ops.hex` (a line is a kind: 0 sample, 1 drop, 2 finish, 3 flush, f the end; and 64 bits)
 //! and `blocks.hex` (a line is a word), and prints the number of words.
 
 use std::fmt::Write as _;
@@ -91,6 +91,15 @@ fn main() -> ExitCode {
                 let _ = writeln!(ops, "1{count:016x}");
                 encoder.drop_samples(count, &mut out);
             }
+            // a flush now and then: in a plain stretch, in runs, after a drop, twice in a row
+            if stretch % 11 == 5 || stretch % 37 == 36 {
+                let _ = writeln!(ops, "3{:016x}", 0);
+                encoder.flush(&mut out);
+                if stretch % 22 == 5 {
+                    let _ = writeln!(ops, "3{:016x}", 0);
+                    encoder.flush(&mut out);
+                }
+            }
         }
         if capture == 1 {
             // a run longer than one token of 16 channels holds
@@ -105,7 +114,9 @@ fn main() -> ExitCode {
         let _ = writeln!(ops, "2{:016x}", 0);
         encoder.finish(&mut out);
     }
-    // a finish with nothing in work
+    // a flush with nothing in work, then a finish with nothing in work
+    let _ = writeln!(ops, "3{:016x}", 0);
+    encoder.flush(&mut out);
     let _ = writeln!(ops, "2{:016x}", 0);
     encoder.finish(&mut out);
     let _ = writeln!(ops, "f{:016x}", 0);
