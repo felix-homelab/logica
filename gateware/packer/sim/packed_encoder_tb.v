@@ -7,7 +7,7 @@
 // ends with "PASS" or stops at the first thing that is wrong.
 //
 // A line of ops.hex is a kind (0 sample, 1 drop, 2 finish, 3 flush, 4 skip, 5 trigger, f the
-// end) and 64 bits.
+// end) and 64 bits. With DOUBLE the encoder gives two words in a cycle, and both are checked.
 
 `timescale 1ns / 1ps
 `default_nettype none
@@ -15,6 +15,8 @@
 module packed_encoder_tb;
 
     parameter WIDTH = 16;
+    parameter DOUBLE = 0;
+    localparam STEP = DOUBLE != 0 ? 2 : 1;
     parameter MAX_OPS = 2000000;
     parameter MAX_WORDS = 2000000;
 
@@ -39,11 +41,12 @@ module packed_encoder_tb;
     wire             in_ready;
     wire             cmd_ready;
     wire             out_valid;
-    wire [31:0]      out_word;
+    wire [32*STEP-1:0] out_word;
     wire             out_end;
 
     packed_encoder #(
-        .WIDTH(WIDTH)
+        .WIDTH(WIDTH),
+        .DOUBLE(DOUBLE)
     ) dut (
         .clk(clk),
         .rst(rst),
@@ -73,23 +76,27 @@ module packed_encoder_tb;
     reg     done = 1'b0;
 
     // The words that come out.
+    integer k;
     always @(posedge clk) begin
         out_ready <= chance[3] | chance[7];
         if (!rst && out_valid && out_ready) begin
-            if (words >= total) begin
+            if (words + STEP > total) begin
                 $display("FAIL: word %0d came, and the reference has only %0d", words, total);
                 $finish;
             end
-            if (out_word !== expected[words]) begin
-                $display("FAIL: word %0d (block %0d, word %0d) is %08x, the reference has %08x",
-                         words, words / 256, words % 256, out_word, expected[words]);
-                $finish;
+            for (k = 0; k < STEP; k = k + 1) begin
+                if (out_word[32*k +: 32] !== expected[words + k]) begin
+                    $display("FAIL: word %0d (block %0d, word %0d) is %08x, the reference has %08x",
+                             words + k, (words + k) / 256, (words + k) % 256, out_word[32*k +: 32],
+                             expected[words + k]);
+                    $finish;
+                end
             end
-            if (out_end !== ((words % 256) == 255)) begin
+            if (out_end !== ((words % 256) == 256 - STEP)) begin
                 $display("FAIL: the end mark is wrong at word %0d", words);
                 $finish;
             end
-            words = words + 1;
+            words = words + STEP;
         end
     end
 

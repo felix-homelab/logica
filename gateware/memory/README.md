@@ -430,15 +430,27 @@ On a DLA-32 Plus (2026-12-17), every block and sample right and none lost on the
 | 24    | 25 MS/s  | 16,384  | 24.8 MS/s | 0                     |
 | 24    | 50 MS/s  | 262,144 | 49–50 MS/s | 0, twice             |
 | 24    | 100 MS/s | 262,144 | 76 MS/s   | 1,725,155, twice      |
+| N8    | 1 MS/s   | 16,384  | 1.0 MS/s  | 0                     |
+| N8    | 25 MS/s  | 16,384  | 24.9 MS/s | 0                     |
+| N8    | 50 MS/s  | 262,144 | 50.0 MS/s | 0                     |
+| N8    | 100 MS/s | 262,144 | 74–77 MS/s | 0, 3 times           |
+| N8    | 100 MS/s | 1,048,576 | 76.4 MS/s | 0                    |
+| N8    | 100 MS/s | 4,194,304 | 75.2 MS/s | 257,645,868, once the memory was full |
 
 Build 12 is without the stage, 13 with it, 24 with the stage in block RAM and the link's
-settings a clock later (below). At 50 MS/s nothing is dropped, where the stream
+settings a clock later (below). N8 (the new build server's build 8; it counts from 1 again)
+has the packer giving two words in a clock. At 50 MS/s nothing is dropped, where the stream
 design without the memory dropped 8,698 samples in as many blocks (gateware/stream): the
-link falls behind now and then, and the memory takes up what it cannot carry. At 100 MS/s
-what is left is the core's own limit, not the memory's: in the half of the pattern that
-changes at every sample, the packer puts out a 32-bit word for each sample, a word in every
-clock, and a block's few words besides its samples (about 1.6 %) do not fit; the count is the
-same at every run, whatever the link does. Samples that change less pack into fewer words.
+link falls behind now and then, and the memory takes up what it cannot carry.
+
+At 100 MS/s builds 12 to 24 dropped what the packer could not put out: in the half of the
+pattern that changes at every sample it gives a 32-bit word for each sample, and with a word
+in a clock a block's few words besides its samples (about 1.6 %) did not fit; the count was
+the same at every run, whatever the link did. With two words in a clock (gateware/packer,
+`DOUBLE`) nothing is dropped: 429 million samples, 4.3 s of sampling, every one right. The
+link carries about 76 MS/s of this pattern and the memory takes the rest, about 60 MB/s, so
+it lasts about 8 s; a run of 17 s filled it, and from then on the design dropped what did not
+fit and said so, every block that came still right.
 
 Not yet explained: in the first session after build 13 was loaded, two runs at 100 MS/s of
 the five each ended with a block whose checksum did not match its content. After loading it

@@ -11,7 +11,10 @@
 // block is sent while the next is filled. `in_ready` goes low only when a block is full
 // while the one before it is still being sent.
 //
-// WIDTH is 8, 16 or 32: the channels of a sample.
+// WIDTH is 8, 16 or 32: the channels of a sample. With DOUBLE the blocks come two words in a
+// cycle, the earlier one in the low half of `out_word`: a block of 256 words is then sent in
+// 128 cycles, so that a sample in every cycle is kept up with also where every sample
+// differs (250 samples of 32 channels in a block of 256 words).
 //
 // Simulated, and placed and routed for its size and speed (../fit). It has not run on an
 // FPGA, and it takes one sample in a cycle, which is not enough for the analyser's top rates.
@@ -20,7 +23,8 @@
 `default_nettype none
 
 module packed_encoder #(
-    parameter WIDTH = 16
+    parameter WIDTH = 16,
+    parameter DOUBLE = 0
 ) (
     input  wire             clk,
     input  wire             rst,
@@ -45,9 +49,9 @@ module packed_encoder #(
     input  wire [63:0]      drop_count,
     output wire             cmd_ready,
 
-    // the blocks, word by word; out_end marks a block's last word
+    // the blocks, word by word (two words with DOUBLE); out_end marks a block's last word
     output wire             out_valid,
-    output wire [31:0]      out_word,
+    output wire [32*(DOUBLE+1)-1:0] out_word,
     output wire             out_end,
     input  wire             out_ready
 );
@@ -60,9 +64,15 @@ module packed_encoder #(
     localparam COUNT_BITS = (WIDTH == 32) ? 32 : 32 - WIDTH;
     localparam [1:0] WIDTH_CODE = (WIDTH == 8) ? 2'd0 : (WIDTH == 16) ? 2'd1 : 2'd2;
 
-    // Two pairs of buffers, chosen by the top address bit.
-    reg [31:0]                 plain_mem [0:511];
-    reg [COUNT_BITS+WIDTH-1:0] token_mem [0:511];
+    // Two pairs of buffers, chosen by the top address bit. Each is kept as two memories, the
+    // even words of the payload and the odd ones, so that a read gives two words: with DOUBLE
+    // both go out, otherwise the one due. A run of 32 channels is two words already, and its
+    // buffer is one memory, at the run's place in the block.
+    localparam TW = COUNT_BITS + WIDTH;                // bits of a run
+    reg [31:0]   plain_lo [0:255];
+    reg [31:0]   plain_hi [0:255];
+    reg [TW-1:0] token_lo [0:255];
+    reg [TW-1:0] token_hi [0:255];
 
     // ---- the block being filled ----
     reg                  fill_set;
@@ -123,6 +133,9 @@ module packed_encoder #(
     wire take_command = command && cmd_ready;
 
     wire [7:0] runs_used = run_words + (run_valid ? TOKEN : 0);
+    // the sending side's next word counter and checksum (below)
+    wire [7:0]  idx_next;
+    wire [31:0] crc_next;
     wire [7:0] token_entry = run_words / TOKEN;
 
     function [31:0] crc32_word(input [31:0] before, input [31:0] word);
@@ -135,6 +148,23 @@ module packed_encoder #(
             crc32_word = value;
         end
     endfunction
+
+    // Writes a word of plain samples, at its place in the payload.
+    task put_plain(input set, input [7:0] at, input [31:0] value);
+        begin
+            if (at[0]) plain_hi[{set, at[7:1]}] <= value;
+            else plain_lo[{set, at[7:1]}] <= value;
+        end
+    endtask
+
+    // Writes a run, at its place among the runs.
+    task put_token(input set, input [7:0] entry, input [TW-1:0] value);
+        begin
+            if (TOKEN == 2) token_lo[{set, entry[6:0]}] <= value;
+            else if (entry[0]) token_hi[{set, entry[7:1]}] <= value;
+            else token_lo[{set, entry[7:1]}] <= value;
+        end
+    endtask
 
     // Hands the block in work to the sending side and starts an empty one in the other pair.
     task send(input is_plain, input last, input [7:0] used, input [15:0] plain_samples);
@@ -167,10 +197,10 @@ module packed_encoder #(
     task send_as_it_is(input last);
         begin
             if (plain_live && overflowed) begin
-                if ((place & (PER_WORD - 1)) != 0) plain_mem[{fill_set, plain_word}] <= acc;
+                if ((place & (PER_WORD - 1)) != 0) put_plain(fill_set, plain_word, acc);
                 send(1'b1, last, (place + PER_WORD - 1) >> PER_WORD_LOG2, {6'd0, place});
             end else begin
-                if (run_valid) token_mem[{fill_set, token_entry}] <= {run_count, run_value};
+                if (run_valid) put_token(fill_set, token_entry, {run_count, run_value});
                 send(1'b0, last, runs_used, 16'd0);
             end
         end
@@ -193,7 +223,7 @@ module packed_encoder #(
                 run_count <= run_count + 1'b1;
             end else begin
                 if (run_valid) begin
-                    token_mem[{fill_set, token_entry}] <= {run_count, run_value};
+                    put_token(fill_set, token_entry, {run_count, run_value});
                     run_words <= run_words + TOKEN;
                 end
                 run_valid <= 1'b1;
@@ -225,9 +255,9 @@ module packed_encoder #(
         end else begin
             // ---- sending ----
             if (out_valid && out_ready) begin
-                crc <= crc32_word(crc, out_word);
-                idx <= idx + 8'd1;
-                if (idx == 8'd255) out_busy <= 1'b0;
+                crc <= crc_next;
+                idx <= idx_next;
+                if (out_end) out_busy <= 1'b0;
             end
 
             if (add_pending) begin
@@ -259,7 +289,7 @@ module packed_encoder #(
                 end
             end else if (take && plain_live) begin
                 if (word_fills) begin
-                    plain_mem[{fill_set, plain_word}] <= acc_next;
+                    put_plain(fill_set, plain_word, acc_next);
                     acc <= 32'd0;
                 end else begin
                     acc <= acc_next;
@@ -284,14 +314,14 @@ module packed_encoder #(
                     samples <= samples + 64'd1;
                 end else begin
                     // the runs are full: the block goes, and this sample starts the next
-                    token_mem[{fill_set, token_entry}] <= {run_count, run_value};
+                    put_token(fill_set, token_entry, {run_count, run_value});
                     send(1'b0, 1'b0, runs_used, 16'd0);
                     add(samples, 64'd0);
                     samples <= 64'd1;
                     run_valid <= 1'b1;
                     run_value <= in_sample;
                     run_count <= {COUNT_BITS{1'b0}};
-                    if (PER_WORD == 1) plain_mem[{!fill_set, 8'd0}] <= {{(32 - WIDTH) {1'b0}}, in_sample};
+                    if (PER_WORD == 1) put_plain(!fill_set, 8'd0, {{(32 - WIDTH) {1'b0}}, in_sample});
                     else acc <= {{(32 - WIDTH) {1'b0}}, in_sample};
                 end
             end
@@ -299,43 +329,70 @@ module packed_encoder #(
     end
 
     // ---- the words of the block being sent ----
-    // The buffers are read one cycle ahead, for the word that is due next.
-    wire [7:0] idx_next = (out_valid && out_ready) ? idx + 8'd1 : idx;
+    // The buffers are read one cycle ahead, for the words that are due next: a pair of them,
+    // the even word of the payload and the odd one after it.
+    assign idx_next = (out_valid && out_ready) ? idx + (DOUBLE != 0 ? 8'd2 : 8'd1) : idx;
     wire [7:0] payload_next = idx_next - 8'd4;
     wire [7:0] payload_at = idx - 8'd4;
-    wire [7:0] token_next = payload_next / TOKEN;
-    reg [31:0]                 plain_read;
-    reg [COUNT_BITS+WIDTH-1:0] token_read;
-    always @(posedge clk) begin
-        plain_read <= plain_mem[{o_set, payload_next}];
-        token_read <= token_mem[{o_set, token_next}];
-    end
-
-    wire [31:0] token_word;
+    wire [7:0] pair_next = {o_set, payload_next[7:1]};
+    reg [63:0] plain_pair;
+    reg [63:0] token_pair;
+    always @(posedge clk) plain_pair <= {plain_hi[pair_next], plain_lo[pair_next]};
     generate
         if (TOKEN == 2) begin : g_two_words
-            assign token_word = payload_at[0] ? token_read[63:32] : token_read[31:0];
+            always @(posedge clk) token_pair <= token_lo[pair_next];
         end else begin : g_one_word
-            assign token_word = token_read;
+            always @(posedge clk) token_pair <= {token_hi[pair_next], token_lo[pair_next]};
         end
     endgenerate
+    wire [63:0] payload_pair = o_plain ? plain_pair : token_pair;
 
-    reg [31:0] word;
+    wire [8:0]  at = {1'b0, payload_at};
+    wire [31:0] header = {16'h4C50, 8'd1, o_flags};
+    wire [31:0] trailer = {o_plain_samples, 8'd0, o_used};
+    // The word at `idx`, and with DOUBLE the one after it (but for the last, the checksum).
+    reg [31:0] word_lo;
+    reg [31:0] word_hi;
     always @* begin
-        case (idx)
-            8'd0: word = {16'h4C50, 8'd1, o_flags};
-            8'd1: word = o_sequence;
-            8'd2: word = o_first[31:0];
-            8'd3: word = o_first[63:32];
-            8'd254: word = {o_plain_samples, 8'd0, o_used};
-            8'd255: word = ~crc;
-            default: word = (payload_at < o_used) ? (o_plain ? plain_read : token_word) : 32'd0;
-        endcase
+        word_hi = 32'd0;
+        if (DOUBLE != 0) begin
+            case (idx)
+                8'd0: begin word_lo = header; word_hi = o_sequence; end
+                8'd2: begin word_lo = o_first[31:0]; word_hi = o_first[63:32]; end
+                8'd254: word_lo = trailer;
+                default: begin
+                    word_lo = (at < o_used) ? payload_pair[31:0] : 32'd0;
+                    word_hi = (at + 9'd1 < o_used) ? payload_pair[63:32] : 32'd0;
+                end
+            endcase
+        end else begin
+            case (idx)
+                8'd0: word_lo = header;
+                8'd1: word_lo = o_sequence;
+                8'd2: word_lo = o_first[31:0];
+                8'd3: word_lo = o_first[63:32];
+                8'd254: word_lo = trailer;
+                8'd255: word_lo = ~crc;
+                default: word_lo = (at < o_used)
+                                   ? (payload_at[0] ? payload_pair[63:32] : payload_pair[31:0])
+                                   : 32'd0;
+            endcase
+        end
     end
+    // The checksum after the word at `idx`; with DOUBLE also after the one after it. The last
+    // pair is the trailer and the checksum of all before, the trailer included.
+    wire [31:0] crc_lo = crc32_word(crc, word_lo);
+    assign crc_next = (DOUBLE != 0) ? crc32_word(crc_lo, word_hi) : crc_lo;
 
     assign out_valid = out_busy;
-    assign out_word = word;
-    assign out_end = idx == 8'd255;
+    assign out_end = idx == ((DOUBLE != 0) ? 8'd254 : 8'd255);
+    generate
+        if (DOUBLE != 0) begin : g_pairs
+            assign out_word = {(idx == 8'd254) ? ~crc_lo : word_hi, word_lo};
+        end else begin : g_words
+            assign out_word = word_lo;
+        end
+    endgenerate
 
 endmodule
 
