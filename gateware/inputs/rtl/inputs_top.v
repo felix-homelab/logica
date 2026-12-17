@@ -2,7 +2,8 @@
 //
 // A design for the FPGA of the FNIRSI DLA-32 Plus that samples the analyser's inputs and sends
 // them to the MCU in the blocks of the packed stream, through the stream design's core
-// (gateware/stream/rtl/stream_core.v). For the bench: README.md says how it is used.
+// (gateware/stream/rtl/stream_core.v). For the bench: README.md says how it is used. What it
+// samples and puts out is in rtl/inputs_sampler.v, which inputs_memory_top shares.
 //
 // Each input reaches two pins of the FPGA (devices/fnirsi-dla/docs/pinout.md, "The inputs
 // (measured)"); `input_a` is the first pin of each pair as that table lists it, `input_b` the
@@ -62,49 +63,30 @@ module inputs_top #(
     wire clk_ready;
     sample_clock #(.PLL(SAMPLE_PLL)) clocks (.clk_50m(clk_50m), .clk(clk), .ready(clk_ready));
 
-    // The inputs, through two registers each.
-    reg [31:0] a_met = 32'd0;
-    reg [31:0] a_now = 32'd0;
-    reg [31:0] b_met = 32'd0;
-    reg [31:0] b_now = 32'd0;
-
-    // The threshold: an 11-bit PWM, and in a sweep its setting.
-    reg [10:0]          pwm_count = 11'd0;
-    reg [STEP_BITS-1:0] step_left = {STEP_BITS{1'b0}};
-    reg [5:0]           step = 6'd0;
-    wire [31:0]         setting;
-    wire                setting_given;
-    wire                sweeping = setting_given ? setting[13] : (SWEEP != 0);
-    wire [10:0]         duty = sweeping ? {step[4:0], 6'b100000}
-                             : (setting_given ? setting[10:0] : DUTY[10:0]);
-    wire                sign = sweeping ? step[5] : (setting_given ? setting[11] : (SIGN != 0));
-    wire                outputs_on = setting_given ? setting[12] : (TEST_OUTPUTS != 0);
-
-    // The test outputs: each toggles after half a microsecond, one, two or four.
-    reg [8:0] out_count = 9'd0;
-    reg [3:0] outs = 4'd0;
-
-    always @(posedge clk) begin
-        a_met <= input_a;
-        a_now <= a_met;
-        b_met <= input_b;
-        b_now <= b_met;
-
-        pwm_count <= pwm_count + 11'd1;
-        step_left <= step_left + 1'b1;
-        if (step_left == {STEP_BITS{1'b1}}) step <= step + 6'd1;
-
-        out_count <= out_count == 4 * MHZ - 1 ? 9'd0 : out_count + 9'd1;
-        if (out_count % (MHZ / 2) == MHZ / 2 - 1) outs[0] <= !outs[0];
-        if (out_count % MHZ == MHZ - 1) outs[1] <= !outs[1];
-        if (out_count % (2 * MHZ) == 2 * MHZ - 1) outs[2] <= !outs[2];
-        if (out_count == 4 * MHZ - 1) outs[3] <= !outs[3];
-    end
-
-    wire [31:0] swept = {4'd0, sign, duty, a_now[11:4], b_now[3:0], a_now[3:0]};
-    wire [31:0] sample = sweeping ? swept : a_now;
+    wire [31:0] setting;
+    wire        setting_given;
+    wire [31:0] sample;
     wire        tick;
     wire [63:0] index;
+
+    inputs_sampler #(
+        .MHZ(MHZ),
+        .SWEEP(SWEEP),
+        .DUTY(DUTY),
+        .SIGN(SIGN),
+        .STEP_BITS(STEP_BITS),
+        .TEST_OUTPUTS(TEST_OUTPUTS)
+    ) sampler (
+        .clk(clk),
+        .setting(setting),
+        .setting_given(setting_given),
+        .input_a(input_a),
+        .input_b(input_b),
+        .sample(sample),
+        .pwm_out(pwm_out),
+        .threshold_level(threshold_level),
+        .threshold_sign(threshold_sign)
+    );
 
     stream_core #(
         .DIVIDE(DIVIDE),
@@ -136,10 +118,6 @@ module inputs_top #(
         .mem_rd_ready(),
         .mem_empty(1'b1)
     );
-
-    assign threshold_level = pwm_count < duty;
-    assign threshold_sign = sign;
-    assign pwm_out = outputs_on ? outs : 4'b0000;
 
 endmodule
 

@@ -41,6 +41,8 @@ threshold and test signals on the four PWM outputs. Where it stands in the whole
 | File | What it is |
 |---|---|
 | [`rtl/inputs_top.v`](rtl/inputs_top.v) | the design, on `gateware/stream/rtl/stream_core.v` |
+| [`rtl/inputs_sampler.v`](rtl/inputs_sampler.v) | what both designs sample and put out: the inputs, the threshold, the test outputs |
+| [`rtl/inputs_memory_top.v`](rtl/inputs_memory_top.v), [`constraints/inputs_memory.fdc`](constraints/inputs_memory.fdc), [`build_memory.tcl`](build_memory.tcl) | the same with every block through the DDR3 (below, "With the memory") |
 | [`sim/inputs_tb.v`](sim/inputs_tb.v), [`sim/check.sh`](sim/check.sh) | the check, in sweep mode and plain |
 | [`constraints/inputs.fdc`](constraints/inputs.fdc) | the stream design's pins and clocks, the threshold's two pins and all 64 input pins |
 | [`build.tcl`](build.tcl) | the build in Pango Design Suite |
@@ -162,6 +164,34 @@ IN0  1000k/52%  IN1  500k/51%   IN2  250k/50%   IN3  125k/50%   IN4  high       
 this is the start's bit switching them on, on a device. The sweep at 5 MS/s with them on
 gave the points of the day before: the square waves clean at duty 160 and 416 with sign 0,
 high from 672.
+
+## With the memory (2026-12-17)
+
+`rtl/inputs_memory_top.v` is the same design with every block through the board's DDR3
+([gateware/memory](../memory/README.md), "Blocks through the memory"): what it samples and puts
+out is `rtl/inputs_sampler.v`, which both tops share; it samples on the memory's 100 MHz logic
+clock (`gateware/memory/rtl/memory_buffer.v`: the memory's clocks, controller, PHY and the
+calibration of its reads) instead of the PLL's, and its core has `MEMORY = 1`, so that the
+512 MB take up what the link cannot carry at once. Until the memory has calibrated, a few
+milliseconds after loading, samples are dropped and a start waits. Built with
+`build_memory.tcl` and `constraints/inputs_memory.fdc` (the inputs design's pins with the
+memory's clocks and pins): 8,679 LUTs, 5,059 registers, every I/O bank in use; 0.05 ns to
+spare; SHA-256 `8a954f6d…3577` (build 19).
+
+On a DLA-32 Plus, the inputs open (the cables from the PWM outputs did not reach inputs 0 to 3
+that day: the design without the memory, built from the same sources, saw no square wave
+either):
+
+| design | rate | samples | dropped |
+|---|---|---|---|
+| with the memory | 50 MS/s | 4,303,355,774 (86 s) | 0 |
+| with the memory | 100 MS/s | 8,601,221,882 (86 s) | 61,470 |
+| without (build 18) | 100 MS/s | 8,602,829,113 (86 s), twice | 61,470 each |
+
+The threshold sweep at 5 MS/s gave the same points through the memory as without it (sign 0:
+low to duty 224, high from 288; sign 1: low to 1760, high from 1824). The 61,470 samples at
+100 MS/s are the same number with and without the memory, run after run: the core's own,
+with a sample in every clock, not the link's.
 
 ## Not done
 

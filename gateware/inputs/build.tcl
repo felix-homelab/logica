@@ -12,6 +12,7 @@
 set here [file normalize [file dirname [info script]]]
 
 add_design "$here/rtl/inputs_top.v"
+add_design "$here/rtl/inputs_sampler.v"
 add_design "$here/../stream/rtl/stream_core.v"
 add_design "$here/../stream/rtl/sample_clock.v"
 add_design "$here/../stream/rtl/sample_window.v"

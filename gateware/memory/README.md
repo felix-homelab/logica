@@ -407,6 +407,9 @@ into 64; the FIFO's words are given back out a 32-bit word a clock into the buff
   pattern (`gateware/stream`) with every block through the memory, once `memory_check` has
   calibrated the reads (with `HAND_OVER` it calibrates, then lets go of the FIFO). It is
   checked like the stream design, `dla_fw usb3 relay`, which checks every block and sample.
+- **For a capture design**: `rtl/memory_buffer.v` is the memory as one part, its clocks,
+  controller, PHY and the calibration of its reads, with the FIFO's side handed over once
+  calibrated; the inputs design with the memory uses it (gateware/inputs, "With the memory").
 - **In the simulator**: `sim/stream_memory_top.v` is the same with the controller on our model
   of the memory, with the parameters and ports of `stream_top`, so that the stream design's
   testbench runs it unchanged (`-DSTREAM_TOP=stream_memory_top`); `sim/check.sh` runs four of
