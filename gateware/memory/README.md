@@ -107,7 +107,8 @@ output is not ours.
    every word as it checks the stream design's pattern.
 3. **The FIFO** in the capture designs, first with the way past it switched off, so that every
    block goes through the memory and every capture checks it; then the way past it, with the
-   drops it saves measured on a device.
+   drops it saves measured on a device. The first half is in the stream core and the bench
+   design (below, "Blocks through the memory").
 4. **Buffer mode**: the start says which mode; the host reads the memory out after the stop.
 
 ## The controller (rtl/ddr3_fifo.v)
@@ -255,7 +256,11 @@ our model of the memory: no bad word in 147,547 when every bit is right, and wit
 pin 5 turned over, every word bad and pin 5 alone named, also when the bit is wrong from the
 start so that pin 5 never finds a slot. With `CHECK = 2` it sweeps the output delays instead
 (below, "Then the strobe sweep"); the test bench checks that its 128 settings come round, each
-with every pin found and no bad word. Built from the same `build.tcl` with
+with every pin found and no bad word. With `CHECK = 4` it writes and reads at once (`MIXED`):
+while it fills it also reads, and while it empties it also writes, each on a random half of
+the clocks, so that the memory turns between writing and reading all the time, as under a
+capture; filling and emptying whole do that only twice per 512 MB. The test bench checks
+that it did both and found no bad word. Built from the same `build.tcl` with
 `CHECK = 1` in `rtl/memory_top.v`, loaded like the sweep, and read with a longer capture:
 
 ```
@@ -381,6 +386,65 @@ words, and reports two words: `6 delay latency found[15:0] 0` and
   the same test without the termination had 59,191 bad words in a billion. With 40 ohms
   (159) as well: 6.06 billion words, none wrong. 60 ohms is the controller's default now; 40
   is left as the next step if a board needs more.
+
+## Blocks through the memory (step 3, first half)
+
+The stream core (`gateware/stream/rtl/stream_core.v`) takes `MEMORY = 1`: every block goes
+through the FIFO between the packer and the two buffers the link reads. The packer's 32-bit
+words are gathered four to a word of the FIFO (the first in the low bits), a block of 256
+into 64; the FIFO's words are given back out a 32-bit word a clock into the buffers.
+
+- **A block at a time.** The words go first into a stage of two blocks, and the FIFO is offered
+  a block only once all 64 of its words are there. Offered a word every fourth clock, the
+  controller turned between writing and reading after nearly every word, each turn costing
+  clocks, and wrote too slowly: at 100 MS/s the window overflowed and 1.6 million samples were
+  dropped in 16,384 blocks, with the memory nearly empty.
+- **A start empties it.** The start waits until the FIFO and its way out are empty, taking and
+  dropping the words; the stage and the gathering are cleared. A word the FIFO handed over in
+  the very clock the start came must not land in the cleared buffers: once it did, every block
+  after the start was a word off.
+- **The bench design runs it**: `CHECK = 3` in `rtl/memory_top.v` is the stream design's test
+  pattern (`gateware/stream`) with every block through the memory, once `memory_check` has
+  calibrated the reads (with `HAND_OVER` it calibrates, then lets go of the FIFO). It is
+  checked like the stream design, `dla_fw usb3 relay`, which checks every block and sample.
+- **In the simulator**: `sim/stream_memory_top.v` is the same with the controller on our model
+  of the memory, with the parameters and ports of `stream_top`, so that the stream design's
+  testbench runs it unchanged (`-DSTREAM_TOP=stream_memory_top`); `sim/check.sh` runs four of
+  its cases and the reference decoder checks every sample of every capture.
+
+On a DLA-32 Plus (2026-12-17), every block and sample right and none lost on the way:
+
+| build | rate     | blocks  | arrived   | dropped by the design |
+| ----- | -------- | ------- | --------- | --------------------- |
+| 12    | 1 MS/s   | 16,384  | 1.0 MS/s  | 0                     |
+| 12    | 25 MS/s  | 16,384  | 25.0 MS/s | 0                     |
+| 12    | 50 MS/s  | 16,384  | 49.8 MS/s | 0                     |
+| 12    | 100 MS/s | 16,384  | 70.8 MS/s | 1,625,761             |
+| 13    | 50 MS/s  | 262,144 | 50.0 MS/s | 0, twice              |
+| 13    | 100 MS/s | 16,384  | 71 MS/s   | 103,678, 9 times      |
+| 13    | 100 MS/s | 262,144 | 71–74 MS/s | 1,725,155, 4 times   |
+
+Build 12 is without the stage, 13 with it. At 50 MS/s nothing is dropped, where the stream
+design without the memory dropped 8,698 samples in as many blocks (gateware/stream): the
+link falls behind now and then, and the memory takes up what it cannot carry. At 100 MS/s
+what is left is the core's own limit, not the memory's: in the half of the pattern that
+changes at every sample, the packer puts out a 32-bit word for each sample, a word in every
+clock, and a block's few words besides its samples (about 1.6 %) do not fit; the count is the
+same at every run, whatever the link does. Samples that change less pack into fewer words.
+
+Not yet explained: in the first session after build 13 was loaded, two runs at 100 MS/s of
+the five each ended with a block whose checksum did not match its content. After loading it
+again, 1.7 million blocks at 50 and 100 MS/s came right, and the memory itself was found right
+under the same kind of traffic (`CHECK = 4`, below). `dla_fw usb3 relay` writes such a block,
+and the one before it, to the file `LOGICA_DUMP` names, for the next time. Build 13 also misses
+the 120 MHz the constraints ask of the link's receiving side by 0.12 ns, on paths that set
+the start's settings; the link runs at 60 MHz, so that is far from mattering yet, but it has
+to be met before the link goes to 120 MHz.
+
+### Writing and reading at once (CHECK = 4, build 14, 2026-12-17)
+
+The long test with `MIXED`: 4.78 billion words (71 GiB) checked, the memory turning between
+writing and reading at random all the while, and not a wrong bit on either byte.
 
 ## What a first build showed (2026-12-16)
 

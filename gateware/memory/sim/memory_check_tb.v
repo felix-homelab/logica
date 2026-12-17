@@ -7,6 +7,8 @@
 // With BREAK 2 that bit is turned over from the start, so that no latency gives every pin a
 // slot: it has to test anyway, at the latency where the most pins found one. With SWEEP, the
 // strobe sweep: it has to step through the delays, each with every pin found and no bad word.
+// With MIXED, the long test writing and reading at once: it has to read while it fills and
+// write while it empties, and still find no bad word.
 
 `timescale 1ns/1ps
 `default_nettype none
@@ -16,6 +18,7 @@ module memory_check_tb;
     parameter READ_LATENCY = 6;
     parameter BREAK = 0;
     parameter SWEEP = 0;
+    parameter MIXED = 0;
     localparam BROKEN_PIN = 5;
 
     reg clk = 1'b0;
@@ -52,7 +55,7 @@ module memory_check_tb;
     wire broken = (BREAK == 1 && check.state >= 3'd5) || BREAK == 2;
     assign rddata_seen = rddata ^ (broken ? 128'd1 << (16*2 + BROKEN_PIN) : 128'd0);
 
-    memory_check #(.WORD_BITS(WORD_BITS), .WRITE_SWEEP(SWEEP), .SWEEP_BITS(10)) check (
+    memory_check #(.WORD_BITS(WORD_BITS), .WRITE_SWEEP(SWEEP), .SWEEP_BITS(10), .MIXED(MIXED)) check (
         .clk(clk), .started(ready),
         .wr_valid(wr_valid), .wr_data(wr_data), .wr_ready(wr_ready),
         .rd_data(rd_data), .rd_valid(rd_valid), .rd_ready(rd_ready), .used(used),
@@ -70,6 +73,12 @@ module memory_check_tb;
             step_bad <= 1'b1;
     end
     always @(posedge clk) if (check.state == 3'd6 && used == 0 && !rd_valid) fills <= fills + 1;
+    // with MIXED: words read while filling and written while emptying
+    integer read_filling = 0, written_emptying = 0;
+    always @(posedge clk) begin
+        if (check.state == 3'd5 && rd_valid && rd_ready) read_filling <= read_filling + 1;
+        if (check.state == 3'd6 && wr_valid && wr_ready) written_emptying <= written_emptying + 1;
+    end
 
     initial begin
         repeat (10) @(posedge clk);
@@ -86,6 +95,11 @@ module memory_check_tb;
             $display("FAIL: the calibration did not end");
         else if (check.checked < 4 * (1 << WORD_BITS))
             $display("FAIL: fewer than four fills checked");
+        else if (MIXED && (read_filling < (1 << WORD_BITS) || written_emptying < (1 << (WORD_BITS - 4))))
+            $display("FAIL: it did not read while filling (%0d) and write while emptying (%0d)",
+                     read_filling, written_emptying);
+        else if (!MIXED && (read_filling != 0 || written_emptying != 0))
+            $display("FAIL: it read while filling or wrote while emptying");
         else if (!BREAK && (check.bad != 0 || check.bad_pins != 0))
             $display("FAIL: bad words where every bit was right");
         else if (BREAK == 2 && check.found != ~(16'd1 << BROKEN_PIN))

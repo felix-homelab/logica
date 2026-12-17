@@ -177,7 +177,10 @@ Logica
     │   │           runs in the simulator against our model of the memory; its PHY is built
     │   │           and meets timing at 400 MHz; on a DLA-32 Plus it calibrates and moves
     │   │           116 GiB in a long test at 400 MHz without a wrong bit, once the memory
-    │   │           terminates the writes; into the capture designs is next
+    │   │           terminates the writes, and 71 GiB writing and reading at once. The
+    │   │           stream core sends every block through it: on a device the test pattern
+    │   │           right at 1 to 100 MS/s, at 50 MS/s with nothing dropped; the way past
+    │   │           it while empty and the capture designs are next
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)

@@ -65,7 +65,14 @@ module stream_top #(
         .tick(tick),
         .index(index),
         .setting(),
-        .setting_given()
+        .setting_given(),
+        .mem_wr_valid(),
+        .mem_wr_data(),
+        .mem_wr_ready(1'b0),
+        .mem_rd_valid(1'b0),
+        .mem_rd_data(128'd0),
+        .mem_rd_ready(),
+        .mem_empty(1'b1)
     );
 
     assign pwm_out = 4'b0000;

@@ -5,6 +5,12 @@
 // (gateware/stream/rtl/stream_core.v) samples on the memory's 100 MHz logic clock and sends
 // to the MCU like any capture. The host reads the sweep with
 // `LOGICA_WORDS=... dla_capture 100000000 ...` (README.md).
+//
+// With CHECK = 3 it is a capture design instead: the stream design's test pattern
+// (gateware/stream/rtl/stream_top.v), every block through the memory's FIFO (the core's
+// MEMORY = 1), once memory_check has calibrated the reads and let go of the FIFO; the host
+// checks every sample as for the stream design. CHECK = 4 is the long test writing and reading
+// at once (memory_check.v, MIXED).
 
 `default_nettype none
 
@@ -12,7 +18,8 @@ module memory_top #(
     parameter WRITE_SHIFT = 0,
     parameter IN_DELAY = 0,             // the reads' delay the sweep starts from
     parameter [14:0] RTT_NOM = 15'h0004,  // the memory's termination, 60 ohms (rtl/ddr3_fifo.v)
-    // 0: sweep the read settings; 1: the long test; 2: sweep the strobes' delays
+    // 0: sweep the read settings; 1: the long test; 2: sweep the strobes' delays; 3: the
+    // stream design through the memory; 4: the long test, writing and reading at once
     parameter CHECK = 0
 ) (
     input  wire        clk_50m,
@@ -58,6 +65,17 @@ module memory_top #(
     wire [15:0]  delay_move;
     wire         delay_up, delay_load_n;
     wire [31:0]  report;
+    // the FIFO's side the checks use; with CHECK = 3 the core's once calibrated
+    wire         chk_wr_valid, chk_rd_ready, calibrated;
+    wire [127:0] chk_wr_data;
+    wire         core_wr_valid, core_rd_ready;
+    wire [127:0] core_wr_data;
+    wire         handed = CHECK == 3 && calibrated;
+    assign wr_valid = handed ? core_wr_valid : chk_wr_valid;
+    assign wr_data = handed ? core_wr_data : chk_wr_data;
+    assign rd_ready = handed ? core_rd_ready : chk_rd_ready;
+    wire [63:0]  index;
+    wire [31:0]  pattern = index[10] ? index[31:0] : {index[31:10], 10'd0};
 
     ddr3_fifo #(.RTT_NOM(RTT_NOM)) fifo (
         .clk(clk), .rst(rst), .ready(started),
@@ -87,10 +105,11 @@ module memory_top #(
             assign read_shift = {16{shift}};
             assign dqs_move = 2'b00;
             assign dqs_load_n = 1'b1;
+            assign calibrated = 1'b0;
             memory_sweep sweep (
                 .clk(clk), .started(started),
-                .wr_valid(wr_valid), .wr_data(wr_data), .wr_ready(wr_ready),
-                .rd_data(rd_data), .rd_valid(rd_valid), .rd_ready(rd_ready), .used(used),
+                .wr_valid(chk_wr_valid), .wr_data(chk_wr_data), .wr_ready(wr_ready),
+                .rd_data(rd_data), .rd_valid(rd_valid), .rd_ready(chk_rd_ready), .used(used),
                 .read_shift(shift), .read_latency(read_latency), .delay_move(delay_move),
                 .delay_up(delay_up), .delay_load_n(delay_load_n), .report(report)
             );
@@ -98,20 +117,21 @@ module memory_top #(
             assign delay_move = 16'd0;
             assign delay_up = 1'b1;
             assign delay_load_n = 1'b1;
-            memory_check #(.WRITE_SWEEP(CHECK == 2)) check (
+            memory_check #(.WRITE_SWEEP(CHECK == 2), .HAND_OVER(CHECK == 3), .MIXED(CHECK == 4)) check (
                 .clk(clk), .started(started),
-                .wr_valid(wr_valid), .wr_data(wr_data), .wr_ready(wr_ready),
-                .rd_data(rd_data), .rd_valid(rd_valid), .rd_ready(rd_ready), .used(used),
-                .read_shift(read_shift), .read_latency(read_latency), .dqs_move(dqs_move),
-                .dqs_load_n(dqs_load_n), .report(report)
+                .wr_valid(chk_wr_valid), .wr_data(chk_wr_data), .wr_ready(wr_ready),
+                .rd_data(rd_data), .rd_valid(rd_valid), .rd_ready(chk_rd_ready), .used(used),
+                .read_shift(read_shift), .read_latency(read_latency), .calibrated(calibrated),
+                .dqs_move(dqs_move), .dqs_load_n(dqs_load_n), .report(report)
             );
         end
     endgenerate
 
     stream_core #(
-        .DIVIDE(1),
+        .DIVIDE(CHECK == 3 ? 100 : 1),
         .MCU_CLOCK(1),
-        .SETTINGS(1)
+        .SETTINGS(1),
+        .MEMORY(CHECK == 3)
     ) core (
         .clk_50m(clk_50m),
         .clk_sample(clk),
@@ -122,11 +142,18 @@ module memory_top #(
         .led_red_n(led_red_n),
         .led_green_n(led_green_n),
         .led_blue_n(led_blue_n),
-        .sample(report),
+        .sample(CHECK == 3 ? pattern : report),
         .tick(),
-        .index(),
+        .index(index),
         .setting(),
-        .setting_given()
+        .setting_given(),
+        .mem_wr_valid(core_wr_valid),
+        .mem_wr_data(core_wr_data),
+        .mem_wr_ready(handed && wr_ready),
+        .mem_rd_valid(handed && rd_valid),
+        .mem_rd_data(rd_data),
+        .mem_rd_ready(core_rd_ready),
+        .mem_empty(used == 0 && !rd_valid)
     );
 
     assign pwm_out = 4'b0000;
