@@ -138,13 +138,16 @@ Logica
     │   │   │   ├── [x] A sampling clock of 100 MHz from the FPGA's PLL: 50 MS/s of 32
     │   │   │   │       channels on a device, every sample right or reported dropped
     │   │   │   ├── [x] A sample in every clock: 100 MS/s of 32 channels; on a device the
-    │   │   │   │       inputs' square waves arrive whole, 285 million samples in 2.85 s
+    │   │   │   │       inputs' square waves arrive whole, 285 million samples in 2.85 s;
+    │   │   │   │       lines standing still, 8.6 billion in 86 s with none dropped, also
+    │   │   │   │       through the DDR3
     │   │   │   ├── [x] 32, 16 or 8 channels, as the start says: at 8 channels 100 MS/s of a
     │   │   │   │       signal that changes at every sample arrives whole on a device
     │   │   │   └── [ ] 1 GS/s: several samples in each clock (the input deserialisers)
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
-    │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still
+    │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,
+    │   │   │   │       taken with a sample, so that none is dropped for it at 100 MS/s
     │   │   │   ├── [x] Placed and routed: under 5 % of the LUTs, two or three block RAMs,
     │   │   │   │       about 160 MHz at most
     │   │   │   ├── [x] Two words in a clock (with the memory), so that a sample in every
@@ -183,8 +186,9 @@ Logica
     │   │           stream core sends every block through it: on a device the test pattern
     │   │           right at 1 to 100 MS/s with nothing dropped, at 100 MS/s for 4.3 s
     │   │           (the memory lasts about 8 s of it, the link carrying 76 MS/s). The inputs
-    │   │           design with it samples on a device (gateware/inputs, "With the
-    │   │           memory"); the way past it while empty and Buffer mode are next
+    │   │           design with it samples on a device, at 100 MS/s for 86 s with none
+    │   │           dropped (gateware/inputs, "With the memory"); the way past it while
+    │   │           empty and Buffer mode are next
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)

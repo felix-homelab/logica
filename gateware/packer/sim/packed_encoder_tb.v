@@ -7,7 +7,8 @@
 // ends with "PASS" or stops at the first thing that is wrong.
 //
 // A line of ops.hex is a kind (0 sample, 1 drop, 2 finish, 3 flush, 4 skip, 5 trigger, f the
-// end) and 64 bits. With DOUBLE the encoder gives two words in a cycle, and both are checked.
+// end) and 64 bits. A flush followed by a sample is now and then offered with it in the same
+// cycle, as the stream design does; both must then be taken at once. With DOUBLE the encoder gives two words in a cycle, and both are checked.
 
 `timescale 1ns / 1ps
 `default_nettype none
@@ -73,6 +74,7 @@ module packed_encoder_tb;
     integer words = 0;
     integer total = 0;
     reg     driven = 1'b0;  // an op is on the lines and has not been taken yet
+    reg     paired = 1'b0;  // a flush and the sample after it are on the lines together
     reg     done = 1'b0;
 
     // The words that come out.
@@ -103,14 +105,21 @@ module packed_encoder_tb;
     // Whether what is on the lines was taken at this clock edge: looked at on the edge itself,
     // before the encoder's state has moved on.
     reg taken = 1'b0;
-    always @(posedge clk) taken = (in_valid && in_ready) || ((finish || drop || flush || skip || trigger) && cmd_ready);
+    always @(posedge clk) begin
+        if (paired && (in_valid && in_ready) != (flush && cmd_ready)) begin
+            $display("FAIL: of a flush and a sample offered together only one was taken, op %0d", op);
+            $finish;
+        end
+        taken = (in_valid && in_ready) || ((finish || drop || flush || skip || trigger) && cmd_ready);
+    end
 
     // The samples and commands that go in, changed on the falling edge.
     always @(negedge clk) begin
         if (!rst && !done) begin
             if (driven && taken) begin
                 driven = 1'b0;
-                op = op + 1;
+                op = op + (paired ? 2 : 1);
+                paired = 1'b0;
             end
             if (!driven) begin
                 in_valid = 1'b0;
@@ -133,7 +142,14 @@ module packed_encoder_tb;
                             drop_count = ops[op][63:0];
                         end
                         4'h2: finish = 1'b1;
-                        4'h3: flush = 1'b1;
+                        4'h3: begin
+                            flush = 1'b1;
+                            if (ops[op + 1][67:64] == 4'h0 && chance[13]) begin
+                                paired = 1'b1;
+                                in_valid = 1'b1;
+                                in_sample = ops[op + 1][WIDTH-1:0];
+                            end
+                        end
                         4'h4: begin
                             skip = 1'b1;
                             drop_count = ops[op][63:0];
@@ -150,6 +166,8 @@ module packed_encoder_tb;
     end
 
     integer wait_cycles;
+    integer pairs_taken = 0;
+    always @(posedge clk) if (paired && flush && cmd_ready && in_valid && in_ready) pairs_taken = pairs_taken + 1;
     initial begin
         if (!$value$plusargs("ops=%s", ops_file) || !$value$plusargs("blocks=%s", blocks_file)) begin
             $display("FAIL: +ops=<file> and +blocks=<file> are needed");
@@ -175,7 +193,8 @@ module packed_encoder_tb;
             $display("FAIL: %0d words came, the reference has %0d", words, total);
             $finish;
         end
-        $display("PASS: %0d samples and commands in, %0d blocks out, as the reference", op, total / 256);
+        $display("PASS: %0d samples and commands in (%0d flushes with a sample), %0d blocks out, as the reference",
+                 op, pairs_taken, total / 256);
         $finish;
     end
 

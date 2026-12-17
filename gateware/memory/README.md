@@ -436,10 +436,21 @@ On a DLA-32 Plus (2026-12-17), every block and sample right and none lost on the
 | N8    | 100 MS/s | 262,144 | 74–77 MS/s | 0, 3 times           |
 | N8    | 100 MS/s | 1,048,576 | 76.4 MS/s | 0                    |
 | N8    | 100 MS/s | 4,194,304 | 75.2 MS/s | 257,645,868, once the memory was full |
+| N34   | 1 MS/s   | 16,384  | 1.0 MS/s  | 0                     |
+| N34   | 25 MS/s  | 16,384  | 25.0 MS/s | 0                     |
+| N34   | 50 MS/s  | 262,144 | 50.0 MS/s | 0                     |
+| N34   | 100 MS/s | 262,144 | 67–71 MS/s | 0, twice             |
+| N34   | 100 MS/s | 1,048,576 | 69.2 MS/s | 0                    |
 
 Build 12 is without the stage, 13 with it, 24 with the stage in block RAM and the link's
 settings a clock later (below). N8 (the new build server's build 8; it counts from 1 again)
-has the packer giving two words in a clock. At 50 MS/s nothing is dropped, where the stream
+has the packer giving two words in a clock. N34 takes a flush with a sample, and keeps the
+window's compares in registers (gateware/stream, "On a device with a flush taken with a
+sample"): 7,565 LUTs, 4,707 registers, the 100 MHz logic with 0.10 ns to spare on the first
+placement, where the build before missed by 62 ps; `memory_top.bin` SHA-256 `1a4c8581…`. Its
+worst path is now the FIFO's write pointer to the stage's address, no longer the window and
+the packer. A trigger through it (line 10 falling, 2,049 before) begins at 2,047 and fires at
+4,096, as without the memory. At 50 MS/s nothing is dropped, where the stream
 design without the memory dropped 8,698 samples in as many blocks (gateware/stream): the
 link falls behind now and then, and the memory takes up what it cannot carry.
 

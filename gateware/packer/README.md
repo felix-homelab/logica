@@ -47,6 +47,19 @@ It is the first part of the capture path of our own design
 - A command is taken when `cmd_ready` is high. It is low while a block is being sent, and
   for one cycle after a block went or samples were dropped: the index of the next block's
   first sample is summed in that cycle, not in the one that decides that a block goes.
+- **A flush is taken with a sample** (2026-12-17): offered together, what is in work goes
+  and the sample starts the next block, in one cycle; the other commands still take a cycle
+  of their own. Before, every flush took the cycle of a sample, and at a sample in every
+  cycle the samples never caught up again: lines standing still at 100 MS/s, flushed every
+  1.3 ms, dropped 61,470 samples in 86 s, which is one for each of the 65,536 flushes less the
+  4,096 the window before the packer holds.
+- A sample is offered alone or with a flush, and a flush without the other commands; the
+  packer does not check this (the stream design's window and core keep to it), so that
+  neither `in_ready` nor the taking of a sample waits on the logic that makes the commands:
+  the window's trigger compare and the core's end of a capture were too long a way at
+  100 MHz once a flush could take a sample. For the same reason the count of a block's
+  samples is only as wide as a block can need (`SAMPLE_BITS`, 40 bits at 32 channels) instead
+  of 64: its carry comes after that decision.
 
 ## Files
 
@@ -89,6 +102,10 @@ With `DOUBLE` (2026-12-17) it passes for all three widths as well, against the s
 (273, 294 and 634 of them from the vectors written that day), and fails for two copies with
 one thing wrong each: the checksum taking the pair's words the other way round, and the word
 after a block's odd last word of payload not left empty.
+
+The testbench now and then offers a flush together with the sample after it, as the stream
+design does, and fails if only one of them is taken: 16 to 22 such pairs in each run, all six
+passing; a copy that sends the block but leaves the sample out of the next one fails in all six.
 
 ## Building it for its size and speed
 

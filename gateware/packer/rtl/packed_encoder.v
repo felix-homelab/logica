@@ -34,7 +34,9 @@ module packed_encoder #(
     input  wire [WIDTH-1:0] in_sample,
     output wire             in_ready,
 
-    // commands, taken in a cycle in which cmd_ready is high; no sample is taken with one.
+    // commands, taken in a cycle in which cmd_ready is high. A sample is offered alone, or with
+    // a flush, which then takes it into the next block; a flush comes without other commands.
+    // The packer does not check this: a sample offered with another command is taken as well.
     // finish: what is in work goes out as the capture's last block.
     // drop: drop_count samples were not taken here; the next block says so.
     // flush: what is in work goes out now, if it holds a sample (for lines that stand still).
@@ -62,6 +64,10 @@ module packed_encoder #(
     localparam CAP = PAYLOAD * PER_WORD;               // plain samples in a block
     localparam TOKEN = (WIDTH == 32) ? 2 : 1;          // words of a run
     localparam COUNT_BITS = (WIDTH == 32) ? 32 : 32 - WIDTH;
+    // Samples a block can hold: PAYLOAD / TOKEN runs of up to 2^COUNT_BITS each (a run stops
+    // growing there), fewer than 2^(COUNT_BITS + 8); or CAP plain ones. A counter no wider
+    // keeps its carry short: it comes after the decision to take a sample, at 100 MHz.
+    localparam SAMPLE_BITS = COUNT_BITS + 8;
     localparam [1:0] WIDTH_CODE = (WIDTH == 8) ? 2'd0 : (WIDTH == 16) ? 2'd1 : 2'd2;
 
     // Two pairs of buffers, chosen by the top address bit. Each is kept as two memories, the
@@ -84,7 +90,7 @@ module packed_encoder #(
     reg                  add_pending;
     reg [63:0]           add_samples;
     reg [63:0]           add_dropped;
-    reg [63:0]           samples;     // samples in the block
+    reg [SAMPLE_BITS-1:0] samples;    // samples in the block
     reg                  dropped;
     reg                  marked;      // the block starts with the trigger's sample
     reg                  plain_live;  // the plain buffer still counts
@@ -127,10 +133,18 @@ module packed_encoder #(
     // A command waits while a block is being sent, and for the one cycle in which `first`
     // is being brought up to date: a command can send a block, and the block takes `first`.
     // A sample cannot send one in that cycle: the block in work is empty, or one is being sent.
+    // A flush is taken with a sample: what is in work goes, and the sample starts the next
+    // block. Otherwise, at a sample in every cycle, each flush would leave the samples a cycle
+    // further behind for good, and lines that stand still would drop a sample in each.
+    // Neither `in_ready` nor a sample's taking look at the other commands: they are never
+    // given with a sample (see the ports), so the samples do not wait on the logic that makes
+    // the commands (the stream design's trigger compare, or its end of a capture), which was
+    // too long a way at 100 MHz.
     assign cmd_ready = !out_busy && !add_pending;
-    assign in_ready = !command && (!out_busy || !near_full);
+    assign in_ready = (!flush || cmd_ready) && (!out_busy || !near_full);
     wire take = in_valid && in_ready;
     wire take_command = command && cmd_ready;
+    wire flush_and_take = flush && take;
 
     wire [7:0] runs_used = run_words + (run_valid ? TOKEN : 0);
     // the sending side's next word counter and checksum (below)
@@ -182,7 +196,7 @@ module packed_encoder #(
 
             fill_set <= !fill_set;
             sequence <= sequence + 32'd1;
-            samples <= 64'd0;
+            samples <= {SAMPLE_BITS{1'b0}};
             dropped <= 1'b0;
             marked <= 1'b0;
             plain_live <= 1'b1;
@@ -216,6 +230,19 @@ module packed_encoder #(
         end
     endtask
 
+    // Makes the sample the first of the block that `send` has just started, in the other pair
+    // of buffers; after `send`, so that what it sets wins.
+    task start_with_sample;
+        begin
+            samples <= {{(SAMPLE_BITS-1){1'b0}}, 1'b1};
+            run_valid <= 1'b1;
+            run_value <= in_sample;
+            run_count <= {COUNT_BITS{1'b0}};
+            if (PER_WORD == 1) put_plain(!fill_set, 8'd0, {{(32 - WIDTH) {1'b0}}, in_sample});
+            else acc <= {{(32 - WIDTH) {1'b0}}, in_sample};
+        end
+    endtask
+
     // Adds the sample to the runs; `fits` has said that it goes in.
     task add_to_runs;
         begin
@@ -239,7 +266,7 @@ module packed_encoder #(
             sequence <= 32'd0;
             first <= 64'd0;
             add_pending <= 1'b0;
-            samples <= 64'd0;
+            samples <= {SAMPLE_BITS{1'b0}};
             dropped <= 1'b0;
             marked <= 1'b0;
             plain_live <= 1'b1;
@@ -266,24 +293,29 @@ module packed_encoder #(
             end
 
             // ---- filling ----
-            if (take_command) begin
+            if (flush_and_take && samples != {SAMPLE_BITS{1'b0}}) begin
+                // the flush, and this sample starts the next block
+                send_as_it_is(1'b0);
+                add(samples, 64'd0);
+                start_with_sample;
+            end else if (take_command && !flush_and_take) begin
                 if (finish) begin
                     send_as_it_is(1'b1);
                     add(samples, 64'd0);
                 end else if (drop && drop_count != 64'd0) begin
-                    if (samples != 64'd0) send_as_it_is(1'b0);
+                    if (samples != {SAMPLE_BITS{1'b0}}) send_as_it_is(1'b0);
                     add(samples, drop_count);
                     dropped <= 1'b1;
                 end else if (skip && !drop && drop_count != 64'd0) begin
-                    if (samples != 64'd0) send_as_it_is(1'b0);
+                    if (samples != {SAMPLE_BITS{1'b0}}) send_as_it_is(1'b0);
                     add(samples, drop_count);
                 end else if (trigger && !drop && !skip) begin
-                    if (samples != 64'd0) begin
+                    if (samples != {SAMPLE_BITS{1'b0}}) begin
                         send_as_it_is(1'b0);
                         add(samples, 64'd0);
                     end
                     marked <= 1'b1;  // after send's, so that it holds for the next block
-                end else if (flush && !drop && !skip && !trigger && samples != 64'd0) begin
+                end else if (flush && !drop && !skip && !trigger && samples != {SAMPLE_BITS{1'b0}}) begin
                     send_as_it_is(1'b0);
                     add(samples, 64'd0);
                 end
@@ -298,7 +330,7 @@ module packed_encoder #(
                     if (fits) add_to_runs;
                     else overflowed <= 1'b1;
                 end
-                samples <= samples + 64'd1;
+                samples <= samples + 1'b1;
                 if (place == CAP - 1) begin
                     if (overflowed || !fits) begin
                         // full, and the runs did not fit: the plain block goes
@@ -311,18 +343,13 @@ module packed_encoder #(
             end else if (take) begin
                 if (fits) begin
                     add_to_runs;
-                    samples <= samples + 64'd1;
+                    samples <= samples + 1'b1;
                 end else begin
                     // the runs are full: the block goes, and this sample starts the next
                     put_token(fill_set, token_entry, {run_count, run_value});
                     send(1'b0, 1'b0, runs_used, 16'd0);
                     add(samples, 64'd0);
-                    samples <= 64'd1;
-                    run_valid <= 1'b1;
-                    run_value <= in_sample;
-                    run_count <= {COUNT_BITS{1'b0}};
-                    if (PER_WORD == 1) put_plain(!fill_set, 8'd0, {{(32 - WIDTH) {1'b0}}, in_sample});
-                    else acc <= {{(32 - WIDTH) {1'b0}}, in_sample};
+                    start_with_sample;
                 end
             end
         end
