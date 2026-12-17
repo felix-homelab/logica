@@ -397,6 +397,35 @@ SHA-256 `3a3ec5df…`, 0.40 ns to spare; inputs 3,137 registers, 4,376 LUTs, 0.4
 Through the driver the capture's sample 0 is the window's first, so the trigger's place is
 the samples before it; "on the edge" is the level of that input before and at the trigger.
 
+## On a device with a flush taken with a sample (2026-12-17)
+
+The packer takes its flush together with the sample of that clock
+([gateware/packer](../packer/README.md)); before, each flush took the place of a sample, and
+the inputs design dropped 61,470 samples in 86 s at 100 MS/s when its lines stood still. To
+keep 100 MHz with that, the packer's ready no longer looks at the other commands, and the
+window keeps three compares in registers of their own instead of making them in the clock
+in which it offers the head: `missed == 0`, `head_index != 0`, and the head at the
+trigger's index. That last one is worked out a clock ahead for each way the head can move
+(it stays, it goes on by one, a gap's count is told), so that only the choice among the
+three waits for the packer. Before it, with the memory's controller beside the core, the
+64-bit compare and the commands after it missed 100 MHz by 62 ps, and only one of four
+placements met it, by 2 ps. Stream: 2,821
+registers, 4,893 LUTs, 0.46 ns to spare, `stream_top.bin` SHA-256 `e24746c8…`. Loaded once:
+
+| Rate | Blocks | Samples | Arrived | Dropped by the design |
+|---|---|---|---|---|
+| 1 MS/s | 16,384, every one right | 6,711,146 | 1.0 MS/s | 0 |
+| 25 MS/s | 16,384, every one right | 6,711,146 | 24.9 MS/s | 0 |
+| 50 MS/s | 16,384, every one right | 6,711,146 | 49.6 MS/s | 0 |
+| 100 MS/s | 16,384, every one right | 6,501,279 | 67.4 MS/s | 3,017,175 |
+| 25 MS/s, line 10 falling, 2,049 before | 64, every one right | 26,475 | | 0; begins at 2,047, fired at 4,096 |
+| 25 MS/s, line 10 falling, 4,000 before | 64, every one right | 26,378 | | 0; begins at 96, fired at 4,096 |
+
+At 100 MS/s the pattern at 32 channels is more than the link carries, so the design drops
+what does not fit, as before; through the memory it does not
+([gateware/memory](../memory/README.md)). The inputs design: 0 dropped at 100 MS/s with
+and without the memory ([gateware/inputs](../inputs/README.md)).
+
 ## Not done
 
 - **The inputs.** The samples are made here. Which pin of each input pair to sample, the

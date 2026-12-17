@@ -1,7 +1,8 @@
 # Inputs: the analyser's inputs sampled and sent to the MCU
 
-**Built and run on one DLA-32 Plus (2026-12-15; at 100 MS/s on 2026-12-16): the 32 inputs are sampled at up to 100 MS/s,
-packed, sent over the link at 60 MHz and passed on over USB 3 by our firmware; the host sees
+**Built and run on one DLA-32 Plus (2026-12-15; at 100 MS/s on 2026-12-16; without a dropped
+sample at 100 MS/s, also through the DDR3, on 2026-12-17): the 32 inputs are sampled at up to
+100 MS/s, packed, sent over the link at 60 MHz and passed on over USB 3 by our firmware; the host sees
 the square waves it was given on the inputs. For the bench; nothing here is for installing.**
 
 The first design that samples what is on the analyser's inputs. Everything behind the sample
@@ -175,8 +176,10 @@ calibration of its reads) instead of the PLL's, and its core has `MEMORY = 1`, s
 512 MB take up what the link cannot carry at once. Until the memory has calibrated, a few
 milliseconds after loading, samples are dropped and a start waits. Built with
 `build_memory.tcl` and `constraints/inputs_memory.fdc` (the inputs design's pins with the
-memory's clocks and pins): 8,679 LUTs, 5,059 registers, every I/O bank in use; 0.05 ns to
-spare; SHA-256 `8a954f6d…3577` (build 19).
+memory's clocks and pins): 7,712 LUTs, 4,876 registers, every I/O bank in use; 0.33 ns to
+spare, SHA-256 `3494bd33…5efe`. Its timing is close enough that the placement matters: the
+build server's seeds (several placements, the best kept) are worth asking for; this one came
+from the second, the first stopped once it had met.
 
 On a DLA-32 Plus, the inputs open (the cables from the PWM outputs did not reach inputs 0 to 3
 that day: the design without the memory, built from the same sources, saw no square wave
@@ -186,12 +189,19 @@ either):
 |---|---|---|---|
 | with the memory | 50 MS/s | 4,303,355,774 (86 s) | 0 |
 | with the memory | 100 MS/s | 8,601,221,882 (86 s) | 61,470 |
-| without (build 18) | 100 MS/s | 8,602,829,113 (86 s), twice | 61,470 each |
+| without | 100 MS/s | 8,602,829,113 (86 s), twice | 61,470 each |
+| without, a flush taken with a sample (`2049d0ee…`) | 50 MS/s | 4,303,355,774 (86 s) | 0 |
+| without, a flush taken with a sample (`2049d0ee…`) | 100 MS/s | 8,606,711,548 (86 s), twice | 0 |
+| with the memory, a flush taken with a sample (`3494bd33…`) | 50 MS/s | 4,299,161,534 (86 s) | 0 |
+| with the memory, a flush taken with a sample (`3494bd33…`) | 100 MS/s | 8,598,323,068 (86 s), twice | 0 |
 
 The threshold sweep at 5 MS/s gave the same points through the memory as without it (sign 0:
 low to duty 224, high from 288; sign 1: low to 1760, high from 1824). The 61,470 samples at
-100 MS/s are the same number with and without the memory, run after run: the core's own,
-with a sample in every clock, not the link's.
+100 MS/s were the same number with and without the memory, run after run: the core's own,
+with a sample in every clock, not the link's. They were the packer's flushes, one every 2^17
+clocks, each of which took the place of a sample (65,536 in 86 s, less the 4,096 the window
+holds); since the packer takes a flush together with a sample
+([gateware/packer](../packer/README.md)), none is dropped.
 
 ## Not done
 
