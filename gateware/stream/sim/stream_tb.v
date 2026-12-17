@@ -379,6 +379,10 @@ module stream_tb;
         red_seen = 1'b0;
         mcu_send(26'd1, 32'd4, 32'd0, 6, 1'b0);
         drops_told = 0;
+        // The times below count from the start's end: with the memory, a start first empties
+        // it of blocks the stop before left there, which takes a while when they are many.
+        repeat (50) @(negedge clk);
+        wait (!dut.core.restarting_here);
         credit = ~credit;
         repeat (4 * 2900) @(negedge clk);
         if (frames != 0) fail("a block came before the trigger");

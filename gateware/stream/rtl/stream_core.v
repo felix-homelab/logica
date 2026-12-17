@@ -216,7 +216,7 @@ module stream_core #(
     // The two buffers of 256 words. `filled[b]` turns over when buffer b has been filled,
     // `emptied[b]` (on the link's side) when it has gone out: b is full while they differ.
     wire        out_valid;
-    wire [31:0] out_word;
+    wire [63:0] out_word;                // with the memory two words, else one (the low half)
     wire        out_end;
     reg  [31:0] blocks [0:511];
     reg         fill = 1'b0;            // the buffer being filled
@@ -226,11 +226,13 @@ module stream_core #(
     reg  [1:0]  emptied_met = 2'b00;
     reg  [1:0]  emptied_seen = 2'b00;
     wire [1:0]  full_here = filled ^ emptied_seen;
-    // With the memory: the packer's words gathered four to a word for the FIFO (`gather`, the
-    // first three; the fourth makes the word, into the stage), and the FIFO's words
-    // given out four times a word into the buffers (`giving`, words of it left: `give_left`).
-    reg  [95:0]  gather = 96'd0;
-    reg  [1:0]   gather_at = 2'd0;
+    // With the memory: the packer's words, two in a clock, gathered four to a word for the
+    // FIFO (`gather`, the first two; the next two make the word, into the stage), and the
+    // FIFO's words given out four times a word into the buffers (`giving`, words of it left:
+    // `give_left`). Two in a clock let the packer keep up with a sample in every clock where
+    // every sample differs: a block holds 250 of them, and is 256 words.
+    reg  [63:0]  gather = 64'd0;
+    reg          gather_at = 1'b0;
     // the stage: two blocks of the FIFO's words, written as gathered, offered a block at once.
     // Read a clock ahead, into `staged_word`, so that it can be a block RAM: as distributed
     // RAM its 1,167 cells crowded the placement of the designs with the memory.
@@ -260,7 +262,7 @@ module stream_core #(
     wire [2:0]  each_cmd_ready;
     wire [2:0]  each_out_valid;
     wire [2:0]  each_out_end;
-    wire [31:0] each_out_word [0:2];
+    wire [63:0] each_out_word [0:2];
     assign in_ready = each_in_ready[width_code];
     assign cmd_ready = each_cmd_ready[width_code];
     assign out_valid = each_out_valid[width_code];
@@ -272,8 +274,11 @@ module stream_core #(
         for (w = 0; w < 3; w = w + 1) begin : packers
             localparam WIDTH = 8 << w;
             wire chosen = width_code == w;
+            wire [32*(MEMORY != 0 ? 2 : 1)-1:0] word;
+            assign each_out_word[w] = word;
             packed_encoder #(
-                .WIDTH(WIDTH)
+                .WIDTH(WIDTH),
+                .DOUBLE(MEMORY != 0 ? 1 : 0)
             ) packer (
                 .clk(clk),
                 .rst(rst || !chosen),
@@ -288,7 +293,7 @@ module stream_core #(
                 .drop_count(win_count),
                 .cmd_ready(each_cmd_ready[w]),
                 .out_valid(each_out_valid[w]),
-                .out_word(each_out_word[w]),
+                .out_word(word),
                 .out_end(each_out_end[w]),
                 .out_ready(out_ready && chosen)
             );
@@ -319,7 +324,7 @@ module stream_core #(
         emptied_seen <= emptied_met;
         // The packer's words into the buffer being filled; a whole block turns it over.
         if (MEMORY == 0 && out_valid && out_ready) begin
-            blocks[{fill, fill_at}] <= out_word;
+            blocks[{fill, fill_at}] <= out_word[31:0];
             fill_at <= fill_at + 8'd1;
             if (out_end) begin
                 fill_at <= 8'd0;
@@ -335,12 +340,12 @@ module stream_core #(
             // since its last word came.
             staged_word <= stage[(rst || restarting_here) ? 7'd0 : stage_next[6:0]];
             if (out_valid && out_ready) begin
-                gather_at <= gather_at + 2'd1;
-                if (gather_at == 2'd3) begin
+                gather_at <= !gather_at;
+                if (gather_at) begin
                     stage[stage_in[6:0]] <= {out_word, gather};
                     stage_in <= stage_in + 8'd1;
                 end else begin
-                    gather[gather_at * 32 +: 32] <= out_word;
+                    gather <= out_word;
                 end
             end
             if (mem_wr_valid && mem_wr_ready) begin
@@ -366,7 +371,7 @@ module stream_core #(
                 give_left <= 3'd4;
             end
             if (rst || restarting_here) begin
-                gather_at <= 2'd0;
+                gather_at <= 1'b0;
                 stage_in <= 8'd0;
                 stage_out <= 8'd0;
                 offering <= 1'b0;

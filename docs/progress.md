@@ -147,6 +147,8 @@ Logica
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still
     │   │   │   ├── [x] Placed and routed: under 5 % of the LUTs, two or three block RAMs,
     │   │   │   │       about 160 MHz at most
+    │   │   │   ├── [x] Two words in a clock (with the memory), so that a sample in every
+    │   │   │   │       clock is kept up with also where every sample differs
     │   │   │   ├── [ ] More than one sample in a clock
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
@@ -179,7 +181,8 @@ Logica
     │   │           116 GiB in a long test at 400 MHz without a wrong bit, once the memory
     │   │           terminates the writes, and 71 GiB writing and reading at once. The
     │   │           stream core sends every block through it: on a device the test pattern
-    │   │           right at 1 to 100 MS/s, at 50 MS/s with nothing dropped. The inputs
+    │   │           right at 1 to 100 MS/s with nothing dropped, at 100 MS/s for 4.3 s
+    │   │           (the memory lasts about 8 s of it, the link carrying 76 MS/s). The inputs
     │   │           design with it samples on a device (gateware/inputs, "With the
     │   │           memory"); the way past it while empty and Buffer mode are next
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control

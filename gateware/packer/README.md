@@ -27,6 +27,15 @@ It is the first part of the capture path of our own design
   of runs (a block takes 256 cycles to send, and the plain buffer is full after 250), 0.2 %
   of the samples at 100 MS/s. Fed square waves in every cycle with the words always taken,
   it now waits in none of 2,000,000 cycles; it waited in 3,984 before.
+- **Two words in a cycle, with `DOUBLE`** (2026-12-17): `out_word` is then 64 bits, the
+  earlier word in the low half, and a block goes out in 128 cycles. A block of 32 channels
+  that change at every sample holds 250 of them in 256 words, so with one word in a cycle
+  the samples outrun the words by 2.4 % wherever every sample differs, which a signal of
+  half the sampling rate on any one input does. Each buffer is kept as two memories, the
+  even words and the odd ones, so that one read gives both; the CRC takes both words in the
+  cycle, and the last pair is the trailer and the checksum over everything before it, the
+  trailer included. The stream design uses it where the blocks go through the memory, whose
+  words are 128 bits; without the memory the link takes a word at a time anyway.
 - `finish` sends what is in work as the capture's last block. `drop` with `drop_count` says
   that samples were not taken; the next block carries the mark and starts that much later.
   That is how a full memory is to be reported, instead of wrong samples. `flush` sends what
@@ -45,7 +54,7 @@ It is the first part of the capture path of our own design
 |---|---|
 | [`rtl/packed_encoder.v`](rtl/packed_encoder.v) | the encoder, in Verilog |
 | [`sim/packed_encoder_tb.v`](sim/packed_encoder_tb.v) | the check against the reference, in a simulator |
-| [`sim/check.sh`](sim/check.sh) | runs that check for 8, 16 and 32 channels |
+| [`sim/check.sh`](sim/check.sh) | runs that check for 8, 16 and 32 channels, a word and two words in a cycle |
 | [`fit/packer_fit_top.v`](fit/packer_fit_top.v) | the encoder between three pins, for the suite to place and time |
 | [`fit/packer_fit.fdc`](fit/packer_fit.fdc) | the clock asked for and those three pins |
 | [`fit/build.tcl`](fit/build.tcl) | the run of the suite, up to the timing report |
@@ -75,6 +84,11 @@ not inverted, a last plain sample that does not fit taken for one that does, the
 dropped samples, the last word of a short plain block left out, no waiting for the block
 being sent, the mark for dropped samples, and a command taken in the cycle in which the
 index is summed.
+
+With `DOUBLE` (2026-12-17) it passes for all three widths as well, against the same blocks
+(273, 294 and 634 of them from the vectors written that day), and fails for two copies with
+one thing wrong each: the checksum taking the pair's words the other way round, and the word
+after a block's odd last word of payload not left empty.
 
 ## Building it for its size and speed
 
