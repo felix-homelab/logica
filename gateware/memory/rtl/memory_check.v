@@ -16,13 +16,25 @@
 //
 // Calibration: at each latency in turn, each slot 0 to 8 is tried with 32 words written and
 // read back; each pin takes the first slot at which it gave back all its bits. The first
-// latency at which every pin found a slot is kept. The words are those of memory_sweep.v.
+// latency at which every pin found a slot is kept; if none, after all 16, the one at which
+// the most did, so that one byte's trouble does not hide the other's (the pins without a
+// slot then show as bad). The words are those of memory_sweep.v.
+//
+// With WRITE_SWEEP, instead of filling the whole memory, it steps both strobes' output delays
+// through all 128 settings (a MOVE pulse each, LOAD_N at the end back to the start); at each it
+// calibrates again from the start, writes and reads 2^SWEEP_BITS words, and reports two words,
+// the second held until the next setting's:
+//
+//   6 delay[6:0] latency[3:0] found[15:0] 0
+//   7 delay[6:0] upper-found lower-found bad words upper[9:0] lower[8:0]   (both stop at full)
 
 `default_nettype none
 
 module memory_check #(
     parameter WORDS = 32,
-    parameter WORD_BITS = 25            // the FIFO's size: 2^WORD_BITS words
+    parameter WORD_BITS = 25,           // the FIFO's size: 2^WORD_BITS words
+    parameter WRITE_SWEEP = 0,
+    parameter SWEEP_BITS = 15           // words at each setting of the sweep: 2^SWEEP_BITS
 ) (
     input  wire         clk,
     input  wire         started,
@@ -37,12 +49,37 @@ module memory_check #(
 
     output reg  [63:0]  read_shift = 64'd0,
     output reg  [3:0]   read_latency = 4'd0,
+    output reg  [1:0]   dqs_move = 2'b00,       // a falling edge moves a byte's strobe a step
+    output reg          dqs_load_n = 1'b1,      // low: both strobes back to their start
 
     output reg  [31:0]  report = 32'd0
 );
 
+    // Beat b's 16 bits: the count's low half turned left by 2b, its high half and a constant
+    // of the beat's on top. So pin p sees bits p, p - 2, ... p - 14 of the count in its 8
+    // beats, at least two of which change from one word to the next among any 32, and a
+    // burst taken a slot or a word off cannot look right (README.md, "The long test").
     function [127:0] word_of(input [31:0] n);
-        word_of = {n ^ 32'hA5A5_0000, ~n, {n[15:0], n[31:16]} ^ 32'h3C3C_C3C3, n};
+        integer b;
+        reg [31:0] twice;
+        begin
+            twice = {n[15:0], n[15:0]};
+            for (b = 0; b < 8; b = b + 1)
+                word_of[16*b +: 16] = (twice >> (16 - 2*b)) ^ n[31:16] ^ beat_constant(b);
+        end
+    endfunction
+
+    function [15:0] beat_constant(input integer b);
+        case (b)
+            0: beat_constant = 16'h0000;
+            1: beat_constant = 16'hFFFF;
+            2: beat_constant = 16'h5A5A;
+            3: beat_constant = 16'hA5A5;
+            4: beat_constant = 16'h3C3C;
+            5: beat_constant = 16'hC3C3;
+            6: beat_constant = 16'h0FF0;
+            default: beat_constant = 16'hF00F;
+        endcase
     endfunction
 
     function [15:0] good_pins(input [127:0] got, input [127:0] want);
@@ -62,7 +99,9 @@ module memory_check #(
     reg [127:0] got = 128'd0, want = 128'd0;
 
     localparam S_WAIT = 3'd0, S_WRITE = 3'd1, S_READ = 3'd2, S_SETTLE = 3'd3, S_NEXT = 3'd4,
-               S_FILL = 3'd5, S_DRAIN = 3'd6;
+               S_FILL = 3'd5, S_DRAIN = 3'd6, S_STEP = 3'd7;
+    localparam [WORD_BITS:0] FILLED = WRITE_SWEEP ? 1 << SWEEP_BITS : 1 << WORD_BITS;
+    reg [6:0]  delay_at = 7'd0;
     reg [2:0]  state = S_WAIT;
     reg [3:0]  slot = 4'd0;
     reg [7:0]  count = 8'd0;
@@ -73,6 +112,14 @@ module memory_check #(
     reg [15:0] bad_pins = 16'd0;
     reg [27:0] bad_low = 28'd0, bad_high = 28'd0;
     reg [15:0] rotate = 16'd0;
+    // the latency at which the most pins found a slot so far, and what they found
+    reg [4:0]  best_count = 5'd0;
+    reg [3:0]  best_latency = 4'd0;
+    reg [63:0] best_shift = 64'd0;
+    reg [15:0] best_found = 16'd0;
+    reg [63:0] shift_now;
+    reg [15:0] found_now;
+    reg [4:0]  count_now;
     reg [2:0]  shown = 3'd0;
     integer pin;
 
@@ -96,11 +143,15 @@ module memory_check #(
         end
 
         case (state)
-            S_WAIT: if (started) begin
-                // every pin tried at slot 0 first
-                read_shift <= 64'd0;
-                good <= 16'hFFFF;
-                state <= S_WRITE;
+            S_WAIT: begin
+                dqs_load_n <= 1'b0;             // the strobes at their start
+                if (started) begin
+                    // every pin tried at slot 0 first
+                    dqs_load_n <= 1'b1;
+                    read_shift <= 64'd0;
+                    good <= 16'hFFFF;
+                    state <= S_WRITE;
+                end
             end
             S_WRITE: begin
                 wr_valid <= 1'b1;
@@ -126,8 +177,13 @@ module memory_check #(
             end
             S_NEXT: begin
                 // the pins good at this slot and without one yet take it
+                shift_now = read_shift;
                 for (pin = 0; pin < 16; pin = pin + 1)
-                    if (good[pin] && !found[pin]) read_shift[pin*4 +: 4] <= slot;
+                    if (good[pin] && !found[pin]) shift_now[pin*4 +: 4] = slot;
+                found_now = found | good;
+                count_now = 5'd0;
+                for (pin = 0; pin < 16; pin = pin + 1) count_now = count_now + found_now[pin];
+                read_shift <= shift_now;
                 found <= found | good;
                 good <= 16'hFFFF;
                 state <= S_WRITE;
@@ -138,33 +194,73 @@ module memory_check #(
                     slot <= slot + 1'b1;
                     for (pin = 0; pin < 16; pin = pin + 1)
                         if (!(found[pin] || good[pin])) read_shift[pin*4 +: 4] <= slot + 1'b1;
-                end else begin
+                end else if (read_latency != 4'd15) begin
                     // no slot for some pin at this latency: the next one, from the start
+                    if (count_now > best_count) begin
+                        best_count <= count_now;
+                        best_latency <= read_latency;
+                        best_shift <= shift_now;
+                        best_found <= found_now;
+                    end
                     slot <= 4'd0;
                     found <= 16'd0;
                     read_shift <= 64'd0;
                     read_latency <= read_latency + 1'b1;
+                end else begin
+                    // none had them all: the best, and test
+                    if (count_now > best_count) begin
+                        found <= found_now;
+                    end else begin
+                        read_latency <= best_latency;
+                        read_shift <= best_shift;
+                        found <= best_found;
+                    end
+                    state <= S_FILL;
                 end
             end
             S_FILL: begin                       // write until the FIFO is full
                 wr_valid <= 1'b1;
                 rd_ready <= 1'b0;
-                if (used == (1 << WORD_BITS)) begin
+                if (used == FILLED) begin
                     wr_valid <= 1'b0;
                     state <= S_DRAIN;
                 end
             end
-            default: begin                      // read until it is empty
+            S_DRAIN: begin                      // read until it is empty
                 rd_ready <= 1'b1;
                 if (used == 0 && !(rd_valid && rd_ready)) begin
                     rd_ready <= 1'b0;
-                    state <= S_FILL;
+                    state <= WRITE_SWEEP ? S_STEP : S_FILL;
+                    count <= 8'd40;
+                end
+            end
+            default: begin                      // S_STEP: report, move the strobes, again
+                if (count == 8'd40)
+                    report <= {4'h6, delay_at, read_latency, found, 1'b0};
+                if (count == 8'd20)
+                    report <= {4'h7, delay_at, &found[15:8], &found[7:0],
+                               bad_high > 28'd1023 ? 10'd1023 : bad_high[9:0],
+                               bad_low > 28'd511 ? 9'd511 : bad_low[8:0]};
+                if (delay_at == 7'd127) dqs_load_n <= !(count <= 8'd8 && count > 8'd4);
+                else dqs_move <= (count <= 8'd8 && count > 8'd4) ? 2'b11 : 2'b00;
+                if (count != 0) count <= count - 1'b1;
+                else begin
+                    delay_at <= delay_at + 1'b1;
+                    bad_low <= 28'd0;
+                    bad_high <= 28'd0;
+                    read_latency <= 4'd0;
+                    best_count <= 5'd0;
+                    slot <= 4'd0;
+                    found <= 16'd0;
+                    good <= 16'hFFFF;
+                    read_shift <= 64'd0;
+                    state <= S_WRITE;
                 end
             end
         endcase
         rotate <= rotate + 1'b1;
         if (rotate == 16'hFFFF) shown <= shown + 1'b1;
-        case (shown)
+        if (!WRITE_SWEEP) case (shown)
             3'd0: report <= {4'h8, read_latency, 8'd0, found};
             3'd1: report <= {4'h9, 3'd0, state == S_FILL, 8'd0, bad_pins};
             3'd2: report <= {4'ha, bad_low};

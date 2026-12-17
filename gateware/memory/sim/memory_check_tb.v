@@ -2,8 +2,11 @@
 //
 // The memory's long test (rtl/memory_check.v) on the FIFO (rtl/ddr3_fifo.v) and our model of
 // the memory (ddr3_model.v), with a PHY that gets every bit right: it has to calibrate, fill and
-// empty the memory over and over and find no bad word. With BREAK set, one bit of one pin is
+// empty the memory over and over and find no bad word. With BREAK 1, one bit of one pin is
 // turned over in every word read after the calibration, and it has to find that pin and only it.
+// With BREAK 2 that bit is turned over from the start, so that no latency gives every pin a
+// slot: it has to test anyway, at the latency where the most pins found one. With SWEEP, the
+// strobe sweep: it has to step through the delays, each with every pin found and no bad word.
 
 `timescale 1ns/1ps
 `default_nettype none
@@ -12,6 +15,7 @@ module memory_check_tb;
     parameter WORD_BITS = 14;
     parameter READ_LATENCY = 6;
     parameter BREAK = 0;
+    parameter SWEEP = 0;
     localparam BROKEN_PIN = 5;
 
     reg clk = 1'b0;
@@ -44,11 +48,11 @@ module memory_check_tb;
         .we_n(we_n), .ba(ba), .a(a), .wrdata(wrdata), .rdvalid(rdvalid), .rddata(rddata)
     );
 
-    // after the calibration, with BREAK, pin 5's third beat reads back turned over
-    wire broken = BREAK && check.state >= 3'd5;
+    // pin 5's third beat reads back turned over: after the calibration, or from the start
+    wire broken = (BREAK == 1 && check.state >= 3'd5) || BREAK == 2;
     assign rddata_seen = rddata ^ (broken ? 128'd1 << (16*2 + BROKEN_PIN) : 128'd0);
 
-    memory_check #(.WORD_BITS(WORD_BITS)) check (
+    memory_check #(.WORD_BITS(WORD_BITS), .WRITE_SWEEP(SWEEP), .SWEEP_BITS(10)) check (
         .clk(clk), .started(ready),
         .wr_valid(wr_valid), .wr_data(wr_data), .wr_ready(wr_ready),
         .rd_data(rd_data), .rd_valid(rd_valid), .rd_ready(rd_ready), .used(used),
@@ -56,6 +60,15 @@ module memory_check_tb;
     );
 
     integer fills = 0;
+    // the sweep's reports: how many, and whether one had a pin without a slot or a bad word
+    integer steps = 0;
+    reg step_bad = 1'b0;
+    always @(posedge clk) if (check.state == 3'd7 && check.count == 8'd19) begin
+        steps <= steps + 1;
+        if (report[31:28] != 4'h7 || report[27:21] != steps[6:0] || report[20:19] != 2'b11
+            || report[18:0] != 0)
+            step_bad <= 1'b1;
+    end
     always @(posedge clk) if (check.state == 3'd6 && used == 0 && !rd_valid) fills <= fills + 1;
 
     initial begin
@@ -64,12 +77,19 @@ module memory_check_tb;
         repeat (400000) @(posedge clk);
         $display("calibrated: latency %0d, pins %h; %0d words checked, %0d bad (%0d on pins 0 to 7, %0d on 8 to 15), bad pins %h",
                  read_latency, check.found, check.checked, check.bad, check.bad_low, check.bad_high, check.bad_pins);
-        if (check.state < 3'd5)
+        if (SWEEP) begin
+            $display("sweep: %0d settings reported", steps);
+            if (steps < 20) $display("FAIL: fewer than 20 settings");
+            else if (step_bad) $display("FAIL: a setting with a pin unfound, a bad word or the wrong delay");
+            else $display("PASS");
+        end else if (check.state < 3'd5)
             $display("FAIL: the calibration did not end");
         else if (check.checked < 4 * (1 << WORD_BITS))
             $display("FAIL: fewer than four fills checked");
         else if (!BREAK && (check.bad != 0 || check.bad_pins != 0))
             $display("FAIL: bad words where every bit was right");
+        else if (BREAK == 2 && check.found != ~(16'd1 << BROKEN_PIN))
+            $display("FAIL: the calibration did not take the latency with the most pins");
         else if (BREAK && (check.bad != check.checked || check.bad_low != check.checked
                            || check.bad_high != 0 || check.bad_pins != 16'd1 << BROKEN_PIN))
             $display("FAIL: the turned-over bit was not found where it was");

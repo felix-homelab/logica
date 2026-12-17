@@ -28,7 +28,12 @@ module ddr3_fifo #(
     parameter CKE_CLOCKS = 50000,       // then CKE low: 500 us
     parameter REFRESH_CLOCKS = 780,     // a refresh every 7.8 us
     parameter RUN = 32,                 // words in a run of writes or reads
-    parameter QUEUE_BITS = 4            // words read and not yet taken: 2^QUEUE_BITS
+    parameter QUEUE_BITS = 4,           // words read and not yet taken: 2^QUEUE_BITS
+    // the memory's termination of writes (MR1 A9, A6, A2): 0 off, 15'h0004 60 ohms,
+    // 15'h0040 120 ohms, 15'h0044 40 ohms; the PHY raises ODT around each write. Without it the
+    // upper byte loses words; with 60 ohms none in 7.76 billion (README.md, "Then the strobe
+    // sweep")
+    parameter [14:0] RTT_NOM = 15'h0004
 ) (
     input  wire         clk,
     input  wire         rst,
@@ -71,9 +76,10 @@ module ddr3_fifo #(
     localparam T_RFC = 26;      // REF to anything: 260 ns, 104
     localparam T_FAW = 5;       // four ACTs: 50 ns, 20
 
-    // ---- mode registers (JEDEC DDR3): BL8, CL 6, WR 6, DLL reset; DLL on, 34 ohm; CWL 5 ----
+    // ---- mode registers (JEDEC DDR3): BL8, CL 6, WR 6, DLL reset; DLL on, 34 ohms, RTT_NOM;
+    // CWL 5 ----
     localparam [14:0] MR0 = 15'h0520;
-    localparam [14:0] MR1 = 15'h0002;
+    localparam [14:0] MR1 = 15'h0002 | RTT_NOM;
     localparam [14:0] MR2 = 15'h0000;
     localparam [14:0] MR3 = 15'h0000;
 
