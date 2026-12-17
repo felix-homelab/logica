@@ -90,9 +90,9 @@ module inputs_tb;
         // the sample taken in this clock against the inputs two clocks before
         if (dut.tick && clocks > 8) begin
             samples <= samples + 1;
-            duty = SWEEPING ? {dut.step[4:0], 6'b100000} : FIXED_DUTY;
+            duty = SWEEPING ? {dut.sampler.step[4:0], 6'b100000} : FIXED_DUTY;
             if (SWEEPING)
-                expected = {4'd0, dut.step[5], duty, a_seen[1][11:4], b_seen[1][3:0], a_seen[1][3:0]};
+                expected = {4'd0, dut.sampler.step[5], duty, a_seen[1][11:4], b_seen[1][3:0], a_seen[1][3:0]};
             else
                 expected = a_seen[1];
             if (dut.sample !== expected) begin
@@ -101,16 +101,16 @@ module inputs_tb;
             end
         end
         // the threshold: high for `duty` clocks of every 2,048
-        if (dut.pwm_count == 11'd0) begin
-            duty = SWEEPING ? {dut.step[4:0], 6'b100000} : FIXED_DUTY;
-            if (clocks > 2100 && high != duty && dut.step_left > 2100) begin
+        if (dut.sampler.pwm_count == 11'd0) begin
+            duty = SWEEPING ? {dut.sampler.step[4:0], 6'b100000} : FIXED_DUTY;
+            if (clocks > 2100 && high != duty && dut.sampler.step_left > 2100) begin
                 if (failed < 4) $display("FAIL: the threshold was high %0d clocks of 2048, not %0d", high, duty);
                 failed = failed + 1;
             end
             high = 0;
         end
         if (threshold_level) high = high + 1;
-        if (threshold_sign !== (SWEEPING ? dut.step[5] : FIXED_SIGN)) begin
+        if (threshold_sign !== (SWEEPING ? dut.sampler.step[5] : FIXED_SIGN)) begin
             if (failed < 4) $display("FAIL: the threshold's sign is %b", threshold_sign);
             failed = failed + 1;
         end
