@@ -2,8 +2,8 @@
 
 **The plan for using the board's DDR3 as the sample buffer, the facts it rests on, and its
 parts so far: the controller, run against a model of the memory in the simulator; the PHY;
-and a bench design with which the memory writes and reads every bit at 400 MHz on a DLA-32
-Plus. Not yet in a capture design.** It was brought forward on the maintainer's question
+and bench designs with which the memory writes and reads every bit at 400 MHz on a DLA-32
+Plus, 7.76 billion words without a wrong one. Not yet in a capture design.** It was brought forward on the maintainer's question
 (2026-12-16) whether the DDR3 should take up what the USB link cannot carry for a while, and
 aimed at the memory's own speed on the next question: why run it at only 100 MHz.
 
@@ -115,7 +115,9 @@ output is not ours.
 A FIFO of 128-bit words: it starts the memory (RESET# 200 µs, CKE 500 µs, the four mode
 registers, ZQ calibration), refreshes it every 7.8 µs, and turns the FIFO's writes and reads
 into the memory's commands, one in each clock of the logic, for a PHY that is not written yet.
-At DDR3-800 it sets CL 6, CWL 5, bursts of 8, the DLL on, 34 Ω drive, no termination.
+At DDR3-800 it sets CL 6, CWL 5, bursts of 8, the DLL on, 34 Ω drive, and 60 Ω termination
+of writes (`RTT_NOM`; the PHY raises ODT around each write). Without the termination the upper
+byte lost words ("Then the strobe sweep", below).
 
 - Consecutive words go to consecutive bursts: 128 fill a row of a bank, then the next bank,
   then the next row, so that the FIFO walks the banks. A row stays open until another row of
@@ -244,13 +246,16 @@ five sweeps, each the same:
 
 The same top with `CHECK` set: it calibrates the reads (at each latency in turn, each pin takes
 the first slot at which 32 words come back right; the first latency at which every pin has one
-is kept), then fills the whole FIFO, 512 MB, and empties it again, over and over, checking
+is kept, or if none has them all, the one where the most do), then fills the whole FIFO, 512 MB, and empties it again, over and over, checking
 every word, about 95 million words a second. Its report shows eight words in turn, each for
 655 µs, the word's number in its top four bits: the calibration (`8`), the pins that ever gave
 a wrong bit (`9`), the bad words of pins 0 to 7 (`a`) and 8 to 15 (`f`), the words checked in
 2^20s (`b`), and each pin's slot (`c` to `e`). `sim/memory_check_tb.v` runs it on the FIFO and
 our model of the memory: no bad word in 147,547 when every bit is right, and with one bit of
-pin 5 turned over, every word bad and pin 5 alone named. Built from the same `build.tcl` with
+pin 5 turned over, every word bad and pin 5 alone named, also when the bit is wrong from the
+start so that pin 5 never finds a slot. With `CHECK = 2` it sweeps the output delays instead
+(below, "Then the strobe sweep"); the test bench checks that its 128 settings come round, each
+with every pin found and no bad word. Built from the same `build.tcl` with
 `CHECK = 1` in `rtl/memory_top.v`, loaded like the sweep, and read with a longer capture:
 
 ```
@@ -303,6 +308,79 @@ With the divided clock (builds 114 to 117, which meet timing by 513 ps):
 - Build 115's pin 6 was wrong in every word after it passed the calibration: in 32 words in a
   row, the bits the pattern gives the higher pins hardly change, so a wrong slot can look
   right. The calibration needs a pattern in which every pin changes from word to word.
+
+Then (builds 118 to 124):
+
+- **A delay on a DQ pin's output takes the pin from its deserialiser.** With each DQ pin's
+  delay moved to its output, no pin passed the calibration at any latency, whatever the delay
+  (builds 118 to 121); the same PHY with the old pattern failed the same way (123). The suite
+  packs such a pin as a different kind of I/O cell (`_DELO` where the working one is
+  `_DELI`), and its deserialiser no longer sees the pin. The DQ pins keep their delay on the
+  input, where it does nothing.
+- **The new pattern** (beat b of a word: the count's low half turned left by 2b, its high half
+  and a constant of the beat on top; every pin sees at least two bits that change among any
+  32 words) calibrates on the merged PHY (122: latency 6), and finds more: 59,191 bad words on
+  pins 11 to 14 where the old one found 16,139. It is the harder test, and kept.
+- So the upper byte's strobe left a slot early (`DQS1_EARLY`, since removed) and its delay
+  was to take it back in steps. Builds 125 to 128 (13 to 25 steps) and 129 to 132 (38 to 50)
+  all left the upper byte broken, every word wrong; the lower byte, unchanged, had no bad word
+  in a billion. The calibration had needed every pin to find a slot before it tested, so in
+  the first four a broken byte hid the other; it now tests at the latency where the most pins
+  found one.
+
+Then the strobe sweep (builds 137 to 145, 2026-12-17). Ten minutes of building for four
+settings is too slow to find a window whose step size is not known; with `CHECK = 2` the bench
+design does it on the chip. The strobes' output delays take `MOVE` and `LOAD_N` from the logic,
+and at each of the 128 settings the check calibrates from the start, writes and reads 32,768
+words, and reports two words: `6 delay latency found[15:0] 0` and
+`7 delay upper-found lower-found bad-upper[9:0] bad-lower[8:0]` (the counts stop at full). All
+128 take about 100 ms.
+
+- **The run-time controls act**: the bad words change with the setting (142), and with them
+  tied off they do not (145).
+- **The lower byte is clean from 0 to 10 steps and broken from 11**; the upper has a few bad
+  words in 32,768 at 0 and 2, more at the odd settings and as the delay grows (1 to 154), and
+  is broken from 11 as well. With the controls tied off, the upper has 0 to 10 at every
+  setting: the rate of the long test.
+- **A strobe a slot early is broken at every setting** (143, and two slots, 144). A slot is
+  half the memory's clock, so a strobe a slot early has its rising edges where the falling
+  ones belong; DDR3 wants the first rising edge within a quarter of a clock of the clock's
+  (tDQSS). Moving the strobe by slots is no way to move it earlier.
+- A first version found the slots again only at the latency it had calibrated, and failed every
+  pin at every setting on the chip (137 to 141) though it passed the simulation, where the
+  latency is 0. Calibrating from the start at each setting works.
+- What the upper byte misses is either DQ against its strobe, or its strobe against CK (if
+  its strobe arrives later than CK). Delaying CK was to tell them apart (`SWEEP_CK = 1` moves
+  CK's delay instead of the strobes'), but **CK's delay did not reach the chip**: with CK at 16
+  the bitstream was the same as at 0 (149 and 142), and sweeping CK changed nothing in 128
+  settings (150). The suite had packed CK's delay with a buffer of its own making; with
+  buffers in the PHY (`GTP_OUTBUF`) it does (153), and **16 steps of CK break every pin**, at
+  every strobe setting: the read data follow CK, the reads have no delay that acts, and their
+  slots move only by whole bits, so a CK moved part of a bit puts the reads' samples on the
+  bits' edges. CK stays at 0.
+- **The memory had no termination of writes.** MR1 left Rtt_Nom off and the PHY held ODT low,
+  so at 800 Mbit/s every write arrived on an unterminated line, where reflections give errors
+  that depend on the data, as these do. The controller now takes `RTT_NOM` for MR1, and the
+  PHY raises ODT for 12 of the memory's clocks from each write's command (ODTH8 is 6, ODTLon
+  3; a read's data comes at least 16 later). Builds 154 to 156 sweep the strobes with 60, 120
+  and 40 ohms; 157 with none, as the control:
+
+| build | termination | settings clean, pins 0–7 | settings clean, pins 8–15 |
+| ----- | ----------- | ------------------------ | ------------------------- |
+| 157   | none        | 12 of 128 (broken from 12) | 1 of 128                |
+| 155   | 120 Ω       | 49 of 128 (bad from 15)  | 128 of 128                |
+| 154   | 60 Ω        | 128 of 128               | 128 of 128                |
+| 156   | 40 Ω        | 128 of 128               | 128 of 128                |
+
+- **The termination was what the upper byte missed.** With 60 or 40 ohms not one of the
+  4 million words of either byte was wrong, at any of the strobe's 128 settings; without it
+  the same build has the upper byte's few bad words from the first step and both bytes broken
+  from the twelfth, as before.
+- **The long test with 60 ohms** and the strobes at 0 (build 158): latency 6, every pin found,
+  and **7.76 billion words (116 GiB) through the whole memory without a wrong bit**, where
+  the same test without the termination had 59,191 bad words in a billion. With 40 ohms
+  (159) as well: 6.06 billion words, none wrong. 60 ohms is the controller's default now; 40
+  is left as the next step if a board needs more.
 
 ## What a first build showed (2026-12-16)
 

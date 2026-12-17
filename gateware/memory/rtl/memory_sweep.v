@@ -41,8 +41,31 @@ module memory_sweep #(
 );
 
     // every pin gets changing bits in every beat, without arithmetic on the path to the pins
+    // Beat b's 16 bits: the count's low half turned left by 2b, its high half and a constant
+    // of the beat's on top. So pin p sees bits p, p - 2, ... p - 14 of the count in its 8
+    // beats, at least two of which change from one word to the next among any 32, and a
+    // burst taken a slot or a word off cannot look right (README.md, "The long test").
     function [127:0] word_of(input [31:0] n);
-        word_of = {n ^ 32'hA5A5_0000, ~n, {n[15:0], n[31:16]} ^ 32'h3C3C_C3C3, n};
+        integer b;
+        reg [31:0] twice;
+        begin
+            twice = {n[15:0], n[15:0]};
+            for (b = 0; b < 8; b = b + 1)
+                word_of[16*b +: 16] = (twice >> (16 - 2*b)) ^ n[31:16] ^ beat_constant(b);
+        end
+    endfunction
+
+    function [15:0] beat_constant(input integer b);
+        case (b)
+            0: beat_constant = 16'h0000;
+            1: beat_constant = 16'hFFFF;
+            2: beat_constant = 16'h5A5A;
+            3: beat_constant = 16'hA5A5;
+            4: beat_constant = 16'h3C3C;
+            5: beat_constant = 16'hC3C3;
+            6: beat_constant = 16'h0FF0;
+            default: beat_constant = 16'hF00F;
+        endcase
     endfunction
 
     reg [31:0] next_in = 0, next_out = 0;

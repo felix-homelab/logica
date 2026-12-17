@@ -11,7 +11,9 @@
 module memory_top #(
     parameter WRITE_SHIFT = 0,
     parameter IN_DELAY = 0,             // the reads' delay the sweep starts from
-    parameter CHECK = 0                 // 0: sweep the read settings; 1: the long test
+    parameter [14:0] RTT_NOM = 15'h0004,  // the memory's termination, 60 ohms (rtl/ddr3_fifo.v)
+    // 0: sweep the read settings; 1: the long test; 2: sweep the strobes' delays
+    parameter CHECK = 0
 ) (
     input  wire        clk_50m,
     input  wire [4:0]  from_mcu,
@@ -51,11 +53,13 @@ module memory_top #(
     wire [14:0]  a;
     wire [3:0]   read_latency;
     wire [63:0]  read_shift;
+    wire [1:0]   dqs_move;
+    wire         dqs_load_n;
     wire [15:0]  delay_move;
     wire         delay_up, delay_load_n;
     wire [31:0]  report;
 
-    ddr3_fifo fifo (
+    ddr3_fifo #(.RTT_NOM(RTT_NOM)) fifo (
         .clk(clk), .rst(rst), .ready(started),
         .wr_valid(wr_valid), .wr_data(wr_data), .wr_ready(wr_ready),
         .rd_data(rd_data), .rd_valid(rd_valid), .rd_ready(rd_ready), .used(used),
@@ -69,7 +73,8 @@ module memory_top #(
         .reset_n(reset_n), .cke(cke), .cs_n(cs_n), .ras_n(ras_n), .cas_n(cas_n), .we_n(we_n),
         .ba(ba), .a(a), .wrdata(wrdata), .rdvalid(rdvalid), .rddata(rddata),
         .read_shift(read_shift), .read_latency(read_latency), .delay_move(delay_move),
-        .delay_up(delay_up), .delay_load_n(delay_load_n),
+        .delay_up(delay_up), .delay_load_n(delay_load_n), .dqs_move(dqs_move),
+        .dqs_load_n(dqs_load_n),
         .ddr_ck_p(ddr_ck_p), .ddr_ck_n(ddr_ck_n), .ddr_cke(ddr_cke), .ddr_reset_n(ddr_reset_n),
         .ddr_cs_n(ddr_cs_n), .ddr_ras_n(ddr_ras_n), .ddr_cas_n(ddr_cas_n), .ddr_we_n(ddr_we_n),
         .ddr_odt(ddr_odt), .ddr_ba(ddr_ba), .ddr_a(ddr_a), .ddr_dm(ddr_dm),
@@ -80,6 +85,8 @@ module memory_top #(
         if (CHECK == 0) begin : swept
             wire [3:0] shift;
             assign read_shift = {16{shift}};
+            assign dqs_move = 2'b00;
+            assign dqs_load_n = 1'b1;
             memory_sweep sweep (
                 .clk(clk), .started(started),
                 .wr_valid(wr_valid), .wr_data(wr_data), .wr_ready(wr_ready),
@@ -91,11 +98,12 @@ module memory_top #(
             assign delay_move = 16'd0;
             assign delay_up = 1'b1;
             assign delay_load_n = 1'b1;
-            memory_check check (
+            memory_check #(.WRITE_SWEEP(CHECK == 2)) check (
                 .clk(clk), .started(started),
                 .wr_valid(wr_valid), .wr_data(wr_data), .wr_ready(wr_ready),
                 .rd_data(rd_data), .rd_valid(rd_valid), .rd_ready(rd_ready), .used(used),
-                .read_shift(read_shift), .read_latency(read_latency), .report(report)
+                .read_shift(read_shift), .read_latency(read_latency), .dqs_move(dqs_move),
+                .dqs_load_n(dqs_load_n), .report(report)
             );
         end
     endgenerate
