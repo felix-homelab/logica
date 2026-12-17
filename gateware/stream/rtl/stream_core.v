@@ -231,8 +231,11 @@ module stream_core #(
     // given out four times a word into the buffers (`giving`, words of it left: `give_left`).
     reg  [95:0]  gather = 96'd0;
     reg  [1:0]   gather_at = 2'd0;
-    // the stage: two blocks of the FIFO's words, written as gathered, offered a block at once
+    // the stage: two blocks of the FIFO's words, written as gathered, offered a block at once.
+    // Read a clock ahead, into `staged_word`, so that it can be a block RAM: as distributed
+    // RAM its 1,167 cells crowded the placement of the designs with the memory.
     reg  [127:0] stage [0:127];
+    reg  [127:0] staged_word = 128'd0;
     reg  [7:0]   stage_in = 8'd0;           // words gathered into it, and offered from it
     reg  [7:0]   stage_out = 8'd0;
     wire [7:0]   staged = stage_in - stage_out;
@@ -241,7 +244,9 @@ module stream_core #(
     reg  [127:0] giving = 128'd0;
     reg  [2:0]   give_left = 3'd0;
     assign mem_wr_valid = MEMORY != 0 && offering;
-    assign mem_wr_data = stage[stage_out[6:0]];
+    assign mem_wr_data = staged_word;
+    // the word offered next: the one after, once this one is taken
+    wire [7:0]   stage_next = stage_out + (mem_wr_valid && mem_wr_ready ? 8'd1 : 8'd0);
     // While a start is done the FIFO is emptied: its words are taken and dropped.
     assign mem_rd_ready = MEMORY != 0
                           && (restarting_here || give_left == 3'd0 && !rst && !full_here[fill]);
@@ -325,6 +330,10 @@ module stream_core #(
         // With the memory: the packer's words four to a word of the FIFO, and the FIFO's words
         // into the buffers, a word of the buffer a clock; 256 of them turn it over.
         if (MEMORY != 0) begin
+            // Each clock the word to offer next is read; while a block is offered its words
+            // are all written already, and when the next block is offered, it has been read
+            // since its last word came.
+            staged_word <= stage[(rst || restarting_here) ? 7'd0 : stage_next[6:0]];
             if (out_valid && out_ready) begin
                 gather_at <= gather_at + 2'd1;
                 if (gather_at == 2'd3) begin
@@ -445,6 +454,15 @@ module stream_core #(
     wire [25:0] rx_user;
     wire [10:0] rx_words;
     reg  [31:0] got [0:7];              // the first six payload words; then the CRC
+    // The receiver's words, and what its frame was, a clock later: at the link's 120 MHz the
+    // way from the receiver to the settings in one clock was too long (0.12 ns short). The
+    // order stays: a frame's last word is put before its end is told.
+    reg         put_late = 1'b0;
+    reg  [2:0]  put_at_late = 3'd0;
+    reg  [31:0] put_word_late = 32'd0;
+    reg         start_came = 1'b0;          // a good frame with user 1 ended a clock ago
+    reg         stop_came = 1'b0;           // with user 2
+    reg  [2:0]  start_words = 3'd0;         // {6 or more, 2 or more, 1 or more} words
     initial restart_asked = 1'b0;
     initial stop_asked = 1'b0;
     initial start_divide = 24'd0;
@@ -466,7 +484,7 @@ module stream_core #(
     // the MCU asks or sends, nor in the clock in which its frame ends: that frame may be a
     // start.
     wire        start = idle && !sent && owed != 8'd0 && full_there[empty_next] && !restarting
-                        && !rx_busy && !rx_done && !zero;
+                        && !rx_busy && !rx_done && !start_came && !stop_came && !zero;
 
     hspi_receiver #(
         .KEEP_BITS(3)
@@ -543,19 +561,25 @@ module stream_core #(
         restart_back_met <= restart_done;
         restart_back <= restart_back_met;
         zero <= 1'b0;
-        if (rx_put) got[rx_put_at] <= rx_put_word;
+        put_late <= rx_put;
+        put_at_late <= rx_put_at;
+        put_word_late <= rx_put_word;
+        if (put_late) got[put_at_late] <= put_word_late;
+        start_came <= rx_done && rx_good && rx_user == 26'd1;
+        stop_came <= rx_done && rx_good && rx_user == 26'd2;
+        start_words <= {rx_words >= 11'd6, rx_words >= 11'd2, rx_words >= 11'd1};
         if (credit && armed) begin
             go <= !go;
             armed <= 1'b0;
         end
-        if (rx_done && rx_good && rx_user == 26'd1) begin
-            start_divide <= rx_words >= 11'd1 ? got[0][23:0] : 24'd0;
-            start_channels <= rx_words >= 11'd1 ? got[0][25:24] : 2'd0;
-            start_setting <= rx_words >= 11'd2 ? got[1] : 32'd0;
-            start_mask <= rx_words >= 11'd6 ? got[2] : 32'd0;
-            start_value <= rx_words >= 11'd6 ? got[3] : 32'd0;
-            start_edge <= rx_words >= 11'd6 ? got[4] : 32'd0;
-            start_pre <= rx_words >= 11'd6 ? got[5][15:0] : 16'd0;
+        if (start_came) begin
+            start_divide <= start_words[0] ? got[0][23:0] : 24'd0;
+            start_channels <= start_words[0] ? got[0][25:24] : 2'd0;
+            start_setting <= start_words[1] ? got[1] : 32'd0;
+            start_mask <= start_words[2] ? got[2] : 32'd0;
+            start_value <= start_words[2] ? got[3] : 32'd0;
+            start_edge <= start_words[2] ? got[4] : 32'd0;
+            start_pre <= start_words[2] ? got[5][15:0] : 16'd0;
             restart_asked <= !restart_asked;
             owed <= 8'd0;
             frames <= 26'd0;
@@ -563,7 +587,7 @@ module stream_core #(
             zero <= 1'b1;
             armed <= 1'b1;
         end
-        if (rx_done && rx_good && rx_user == 26'd2) begin
+        if (stop_came) begin
             stop_asked <= !stop_asked;
             armed <= 1'b0;
         end

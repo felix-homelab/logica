@@ -25,5 +25,7 @@ synthesize -ads
 dev_map
 pnr
 report_timing
+# The timing report, its paths with their slack, under a name the build server keeps (.rpt).
+foreach f [glob -nocomplain report_timing/*.rtr] { file copy -force $f "$f.rpt" }
 gen_netlist
 gen_bit_stream -create_bin_file -unused_io_status UNUSED
