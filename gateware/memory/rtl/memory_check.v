@@ -27,6 +27,14 @@
 //
 //   6 delay[6:0] latency[3:0] found[15:0] 0
 //   7 delay[6:0] upper-found lower-found bad words upper[9:0] lower[8:0]   (both stop at full)
+//
+// With MIXED, the long test writes and reads at once: while it fills, it also reads, and while
+// it empties, it also writes, each on a random half of the clocks, so that the memory turns
+// between writing and reading all the time, as it does under a capture, and every word is
+// still checked.
+//
+// With HAND_OVER it only calibrates: then it lets go of the FIFO, empty, and says so with
+// `calibrated`, for a design that uses the memory (memory_top.v, CHECK = 3).
 
 `default_nettype none
 
@@ -34,7 +42,9 @@ module memory_check #(
     parameter WORDS = 32,
     parameter WORD_BITS = 25,           // the FIFO's size: 2^WORD_BITS words
     parameter WRITE_SWEEP = 0,
-    parameter SWEEP_BITS = 15           // words at each setting of the sweep: 2^SWEEP_BITS
+    parameter SWEEP_BITS = 15,          // words at each setting of the sweep: 2^SWEEP_BITS
+    parameter HAND_OVER = 0,
+    parameter MIXED = 0
 ) (
     input  wire         clk,
     input  wire         started,
@@ -49,6 +59,7 @@ module memory_check #(
 
     output reg  [63:0]  read_shift = 64'd0,
     output reg  [3:0]   read_latency = 4'd0,
+    output wire         calibrated,         // with HAND_OVER: done, and the FIFO let go
     output reg  [1:0]   dqs_move = 2'b00,       // a falling edge moves a byte's strobe a step
     output reg          dqs_load_n = 1'b1,      // low: both strobes back to their start
 
@@ -103,6 +114,7 @@ module memory_check #(
     localparam [WORD_BITS:0] FILLED = WRITE_SWEEP ? 1 << SWEEP_BITS : 1 << WORD_BITS;
     reg [6:0]  delay_at = 7'd0;
     reg [2:0]  state = S_WAIT;
+    assign calibrated = HAND_OVER != 0 && state == S_FILL;
     reg [3:0]  slot = 4'd0;
     reg [7:0]  count = 8'd0;
     reg [15:0] good = 16'hFFFF;
@@ -121,9 +133,11 @@ module memory_check #(
     reg [15:0] found_now;
     reg [4:0]  count_now;
     reg [2:0]  shown = 3'd0;
+    reg [15:0] coin = 16'hACE1;         // the random half of the clocks, with MIXED
     integer pin;
 
     always @(posedge clk) begin
+        coin <= {coin[14:0], coin[15] ^ coin[13] ^ coin[12] ^ coin[10]};
         taken <= rd_valid && rd_ready;
         got <= rd_data;
         want <= word_of(next_out);
@@ -218,9 +232,9 @@ module memory_check #(
                     state <= S_FILL;
                 end
             end
-            S_FILL: begin                       // write until the FIFO is full
+            S_FILL: if (!HAND_OVER) begin       // write until the FIFO is full
                 wr_valid <= 1'b1;
-                rd_ready <= 1'b0;
+                rd_ready <= MIXED != 0 && coin[0];
                 if (used == FILLED) begin
                     wr_valid <= 1'b0;
                     state <= S_DRAIN;
@@ -228,8 +242,11 @@ module memory_check #(
             end
             S_DRAIN: begin                      // read until it is empty
                 rd_ready <= 1'b1;
+                // a write offered stays offered until taken
+                if (!wr_valid || wr_ready) wr_valid <= MIXED != 0 && coin[0];
                 if (used == 0 && !(rd_valid && rd_ready)) begin
                     rd_ready <= 1'b0;
+                    wr_valid <= 1'b0;
                     state <= WRITE_SWEEP ? S_STEP : S_FILL;
                     count <= 8'd40;
                 end

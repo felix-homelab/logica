@@ -29,6 +29,12 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
+// The design under test: stream_top, or one with the same parameters and ports
+// (gateware/memory/sim/stream_memory_top.v, the blocks through the memory).
+`ifndef STREAM_TOP
+`define STREAM_TOP stream_top
+`endif
+
 module stream_tb;
 
     localparam WORDS = 256;
@@ -59,7 +65,7 @@ module stream_tb;
     wire        led_red_n, led_green_n, led_blue_n;
     wire [3:0]  pwm_out;
 
-    stream_top #(
+    `STREAM_TOP #(
         .DIVIDE(DIVIDE),
         .MCU_CLOCK(MCU_CLOCK),
         .TICK_BITS(4),

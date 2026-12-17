@@ -88,7 +88,7 @@ usage: dla_fw <subcommand>
   ... channels <8|16|32>                 after usb3 relay or usb3 inputs: only the first 8 or 16 inputs go in a sample, so a block holds 2 or 4 times as many (all 32)
   ... trigger <mask> <value> <edge> <before>
                                         after usb3 relay or usb3 inputs: wait for the first sample that has value on the lines of mask and, if edge has a line, changes on one of those; keep about before samples from before it (at most 4,088). Numbers may be 0x hexadecimal
-  usb3 relay [blocks] [packets] [rate]  on USB 3, with the stream design loaded (gateware/stream): switch the HSPI block on, start the design (at rate samples per second if given), have the firmware pass that many of the FPGA's blocks (16,384) on to the stream endpoint in bursts of 4 packets, check every block and sample, and say how fast they came. A design without settings has to be freshly loaded instead
+  usb3 relay [blocks] [packets] [rate]  on USB 3, with the stream design loaded (gateware/stream): switch the HSPI block on, start the design (at rate samples per second if given), have the firmware pass that many of the FPGA's blocks (16,384) on to the stream endpoint in bursts of 4 packets, check every block and sample, and say how fast they came. A design without settings has to be freshly loaded instead. With LOGICA_DUMP=<file>, a wrong block and the one before it are written there
   usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
   usb3 last                             what the last such try reported
@@ -772,6 +772,25 @@ fn stop_design<L: Link>(firmware: &mut Firmware<L>) {
     }
 }
 
+/// Writes the block before a wrong one and the wrong one to `path`, a 32-bit word a line in
+/// hexadecimal (little-endian, as the link sends them), each after a line that says which.
+fn dump_blocks(path: &std::ffi::OsStr, before: Option<&[u8; BLOCK_BYTES]>, wrong: &[u8; BLOCK_BYTES]) {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for (name, block) in [("before", before), ("wrong", Some(wrong))] {
+        let Some(block) = block else { continue };
+        let _ = writeln!(text, "# {name}");
+        let (words, _) = block.as_chunks::<4>();
+        for word in words {
+            let _ = writeln!(text, "{:08x}", u32::from_le_bytes(*word));
+        }
+    }
+    match std::fs::write(path, text) {
+        Ok(()) => println!("The wrong block and the one before it are in {}.", path.to_string_lossy()),
+        Err(error) => println!("The blocks could not be written to {}: {error}", path.to_string_lossy()),
+    }
+}
+
 /// On USB 3, with the stream design loaded: starts it and has the firmware pass about `blocks`
 /// of the FPGA's blocks on to the stream endpoint and checks every one with [`StreamCheck`].
 fn relay<L: Link>(
@@ -795,6 +814,8 @@ fn relay<L: Link>(
     let mut check = StreamCheck::with_width(width);
     let mut wrong: Option<String> = None;
     let mut bytes = 0usize;
+    // the block before, to be written out with a wrong one when LOGICA_DUMP names a file
+    let mut before: Option<[u8; BLOCK_BYTES]> = None;
     let started = std::time::Instant::now();
     // without a rate the design samples at its own, 1 MS/s
     let per_second = least_blocks_per_second(rate.unwrap_or(1_000_000));
@@ -812,8 +833,12 @@ fn relay<L: Link>(
             if let Err(error) = check.take(&block) {
                 let at = u64::from(check.blocks) + u64::from(check.lost_blocks);
                 wrong = Some(format!("The block after the {at} before it ({place} in its piece): {error}"));
+                if let Some(path) = std::env::var_os("LOGICA_DUMP") {
+                    dump_blocks(&path, before.as_ref(), packet);
+                }
                 return;
             }
+            before = Some(*packet);
         }
     });
     let seconds = started.elapsed().as_secs_f64();

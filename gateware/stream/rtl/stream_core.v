@@ -49,6 +49,15 @@
 //
 // The light: blue, on and off about every 0.7 s, shows that the design is loaded; green for
 // a moment after a frame went out; red for about 0.3 s after samples were dropped.
+//
+// With MEMORY = 1 every block goes through a FIFO in the board's DDR3 between the packer and
+// the two buffers (gateware/memory/README.md, "The shape", step 3): the packer's words, four
+// to a word of the FIFO (the first in the low bits), go to the `mem_` ports of a ddr3_fifo
+// that runs on the sampling clock, and the FIFO's words fill the buffers as the packer did. A
+// block is 256 words, 64 of the FIFO's. The FIFO is offered a whole block at a time, from a
+// stage of two: offered a word every fourth clock, its controller turned between writing and
+// reading after nearly every word and wrote too slowly for 100 MS/s. A start empties the FIFO
+// and the stage before it is done.
 
 `default_nettype none
 
@@ -63,7 +72,8 @@ module stream_core #(
     parameter PROBE = 0,
     // 1: take settings from the MCU (above). Only with the link on the MCU's clock.
     parameter SETTINGS = 1,
-    parameter RING_BITS = 12    // the window: 2^RING_BITS samples
+    parameter RING_BITS = 12,   // the window: 2^RING_BITS samples
+    parameter MEMORY = 0        // 1: the blocks go through the memory's FIFO (above)
 ) (
     input  wire        clk_50m,
     input  wire        clk_sample,
@@ -84,7 +94,16 @@ module stream_core #(
     // The top's word of the latest start, and whether a start has come since the design was
     // loaded: until then the top goes by its parameters. In the sampling clock.
     output reg  [31:0] setting = 32'd0,
-    output reg         setting_given = 1'b0
+    output reg         setting_given = 1'b0,
+    // The memory's FIFO (gateware/memory/rtl/ddr3_fifo.v), on the sampling clock; with
+    // MEMORY = 0 unused. `mem_empty`: nothing in it, nor on its way out.
+    output wire         mem_wr_valid,
+    output wire [127:0] mem_wr_data,
+    input  wire         mem_wr_ready,
+    input  wire         mem_rd_valid,
+    input  wire [127:0] mem_rd_data,
+    output wire         mem_rd_ready,
+    input  wire         mem_empty
 );
 
     wire clk = clk_sample;
@@ -207,7 +226,28 @@ module stream_core #(
     reg  [1:0]  emptied_met = 2'b00;
     reg  [1:0]  emptied_seen = 2'b00;
     wire [1:0]  full_here = filled ^ emptied_seen;
-    wire        out_ready = !rst && !full_here[fill];
+    // With the memory: the packer's words gathered four to a word for the FIFO (`gather`, the
+    // first three; the fourth makes the word, into the stage), and the FIFO's words
+    // given out four times a word into the buffers (`giving`, words of it left: `give_left`).
+    reg  [95:0]  gather = 96'd0;
+    reg  [1:0]   gather_at = 2'd0;
+    // the stage: two blocks of the FIFO's words, written as gathered, offered a block at once
+    reg  [127:0] stage [0:127];
+    reg  [7:0]   stage_in = 8'd0;           // words gathered into it, and offered from it
+    reg  [7:0]   stage_out = 8'd0;
+    wire [7:0]   staged = stage_in - stage_out;
+    // offering: from the first word of a block once all 64 are there, until its last is taken
+    reg          offering = 1'b0;
+    reg  [127:0] giving = 128'd0;
+    reg  [2:0]   give_left = 3'd0;
+    assign mem_wr_valid = MEMORY != 0 && offering;
+    assign mem_wr_data = stage[stage_out[6:0]];
+    // While a start is done the FIFO is emptied: its words are taken and dropped.
+    assign mem_rd_ready = MEMORY != 0
+                          && (restarting_here || give_left == 3'd0 && !rst && !full_here[fill]);
+    wire        out_ready = MEMORY != 0
+                            ? !rst && !restarting_here && staged != 8'd128
+                            : !rst && !full_here[fill];
 
     // One packer for each width; the start chooses one, the others are held in reset. Fewer
     // channels put more samples in a block: 250 to 1,000 when every sample differs.
@@ -273,13 +313,55 @@ module stream_core #(
         emptied_met <= emptied;
         emptied_seen <= emptied_met;
         // The packer's words into the buffer being filled; a whole block turns it over.
-        if (out_valid && out_ready) begin
+        if (MEMORY == 0 && out_valid && out_ready) begin
             blocks[{fill, fill_at}] <= out_word;
             fill_at <= fill_at + 8'd1;
             if (out_end) begin
                 fill_at <= 8'd0;
                 fill <= !fill;
                 filled[fill] <= !filled[fill];
+            end
+        end
+        // With the memory: the packer's words four to a word of the FIFO, and the FIFO's words
+        // into the buffers, a word of the buffer a clock; 256 of them turn it over.
+        if (MEMORY != 0) begin
+            if (out_valid && out_ready) begin
+                gather_at <= gather_at + 2'd1;
+                if (gather_at == 2'd3) begin
+                    stage[stage_in[6:0]] <= {out_word, gather};
+                    stage_in <= stage_in + 8'd1;
+                end else begin
+                    gather[gather_at * 32 +: 32] <= out_word;
+                end
+            end
+            if (mem_wr_valid && mem_wr_ready) begin
+                stage_out <= stage_out + 8'd1;
+                if (stage_out[5:0] == 6'd63) offering <= 1'b0;
+            end else if (!offering && staged >= 8'd64) begin
+                offering <= 1'b1;
+            end
+            // not while a start is done: a word taken in the clock in which it came would
+            // otherwise land in the cleared buffer and put every block after it a word off
+            if (give_left != 3'd0 && !restarting_here) begin
+                blocks[{fill, fill_at}] <= giving[31:0];
+                giving <= giving >> 32;
+                give_left <= give_left - 3'd1;
+                fill_at <= fill_at + 8'd1;
+                if (fill_at == 8'd255) begin
+                    fill <= !fill;
+                    filled[fill] <= !filled[fill];
+                end
+            end
+            if (mem_rd_valid && mem_rd_ready && !restarting_here) begin
+                giving <= mem_rd_data;
+                give_left <= 3'd4;
+            end
+            if (rst || restarting_here) begin
+                gather_at <= 2'd0;
+                stage_in <= 8'd0;
+                stage_out <= 8'd0;
+                offering <= 1'b0;
+                give_left <= 3'd0;
             end
         end
 
@@ -316,7 +398,7 @@ module stream_core #(
             trigger_value <= start_value;
             trigger_edge <= start_edge;
             trigger_pre <= start_pre;
-        end else if (restarting_here && !rst) begin
+        end else if (restarting_here && !rst && (MEMORY == 0 || mem_empty)) begin
             restarting_here <= 1'b0;
             restart_done <= restart_seen;
         end
