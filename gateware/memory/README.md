@@ -426,8 +426,13 @@ On a DLA-32 Plus (2026-12-17), every block and sample right and none lost on the
 | 13    | 50 MS/s  | 262,144 | 50.0 MS/s | 0, twice              |
 | 13    | 100 MS/s | 16,384  | 71 MS/s   | 103,678, 9 times      |
 | 13    | 100 MS/s | 262,144 | 71–74 MS/s | 1,725,155, 4 times   |
+| 24    | 1 MS/s   | 16,384  | 1.0 MS/s  | 0                     |
+| 24    | 25 MS/s  | 16,384  | 24.8 MS/s | 0                     |
+| 24    | 50 MS/s  | 262,144 | 49–50 MS/s | 0, twice             |
+| 24    | 100 MS/s | 262,144 | 76 MS/s   | 1,725,155, twice      |
 
-Build 12 is without the stage, 13 with it. At 50 MS/s nothing is dropped, where the stream
+Build 12 is without the stage, 13 with it, 24 with the stage in block RAM and the link's
+settings a clock later (below). At 50 MS/s nothing is dropped, where the stream
 design without the memory dropped 8,698 samples in as many blocks (gateware/stream): the
 link falls behind now and then, and the memory takes up what it cannot carry. At 100 MS/s
 what is left is the core's own limit, not the memory's: in the half of the pattern that
@@ -439,10 +444,15 @@ Not yet explained: in the first session after build 13 was loaded, two runs at 1
 the five each ended with a block whose checksum did not match its content. After loading it
 again, 1.7 million blocks at 50 and 100 MS/s came right, and the memory itself was found right
 under the same kind of traffic (`CHECK = 4`, below). `dla_fw usb3 relay` writes such a block,
-and the one before it, to the file `LOGICA_DUMP` names, for the next time. Build 13 also misses
-the 120 MHz the constraints ask of the link's receiving side by 0.12 ns, on paths that set
-the start's settings; the link runs at 60 MHz, so that is far from mattering yet, but it has
-to be met before the link goes to 120 MHz.
+and the one before it, to the file `LOGICA_DUMP` names, for the next time.
+
+Build 13 missed the 120 MHz the constraints ask of the link's receiving side by 0.12 ns, on
+paths from the receiver to the start's settings. The core now takes the receiver's words, and
+what its frame was, a clock later; that alone made it worse (0.62 ns short, build 20), because
+the stage of 128 words of 128 bits had become 1,167 cells of distributed RAM that crowded the
+placement. Read a clock ahead it is block RAM (3 of them), and build 24 meets every clock,
+120 MHz with 0.39 ns to spare and the 100 MHz logic with 0.26 ns. The build scripts copy the
+timing report to a name ending in `.rpt`, so that the build server keeps it with the bitstream.
 
 ### Writing and reading at once (CHECK = 4, build 14, 2026-12-17)
 
