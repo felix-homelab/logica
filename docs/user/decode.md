@@ -28,6 +28,12 @@ samples) and says so.
 | 1-Wire, DHT sensors, WS2812 LEDs, NEC infrared, DMX512 | built in as data files, in the same format as your own protocols |
 | Your own | pulse-code protocols described as JSON; data, not code, so they are safe to share |
 
+A protocol of your own is checked when it is added, and refused with the reason when it
+contradicts itself (a bit count of at most fewer than its least, a 0 and a 1 with the same
+timing, a checksum that sums itself) or asks for more than a decoder holds (a word or field of
+more than 64 bits, more than 64 frame shapes, an id of more than 64 characters). A preset must
+set only what its base decoder has, to values it accepts.
+
 A decoder is added with its protocol, the channel for each role (SCL, SDA, …) and its settings,
 or straight from a detection. Its data can be shown as ASCII, hex, decimal or binary. Changing a
 setting says how the number of problems changed, which is the quickest way to find the right
