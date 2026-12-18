@@ -966,10 +966,22 @@ examples have them **[O]**:
     with large reads, **242 to 245 MB/s** with reads of one burst, four or five packets.
     From an event to the next arming the relay takes 1.6 to 1.7 µs where the test pattern's
     short path takes 0.4: the relay has no short path yet.
-  - Four times in a quarter of an hour the analyser left USB 3 and came back on USB 2
-    (gateware/stream/README.md, "The link at 120 MHz"): the link was lost, once in a
-    stream and three times with nothing or little going on. Not seen again in some 400
-    streams and 70 pauses of up to 60 s; not explained.
+  - Four times in four minutes the analyser left USB 3 and came back on USB 2
+    (gateware/stream/README.md, "The link at 120 MHz"). The computer's own record says
+    more (`/usr/bin/log show` with the subsystem `com.apple.usb`: every time a device is
+    enumerated or given up on a port, with the reason): the MacBook had woken from sleep
+    at 13:50:39 and the analyser's cable was connected at 13:50:56; the losses were at
+    13:52:29, 13:53:02, 13:54:02 and 13:54:11. Two of them the host reports as "link change
+    interrupt", 3.1 s and 1.1 s after it had enumerated the analyser on USB 3: a start that
+    was not clean, of the kind the firmware's README tells of under "The link comes up
+    cleanly every time", from before two faults were mended. The other two it reports as "hardware connection lost",
+    which is also what a `usb3 leave` looks like: there the firmware gave the link up
+    (`Port::lost`), 17 s and 39 s after the start, one with nothing going on and one
+    between two streams. After 13:54:20 the link came up 28 more times that day, for up to
+    six minutes each and with some 400 streams, and none ended by itself. So the losses
+    belong to the minutes after the cable was connected to a computer just woken; whether
+    the computer's port or the analyser was unsteady then is not known, and the firmware's
+    own record of those four was not read in time.
 - Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
   enough on this board: the device did not come back when USB 2 was started again. With
   `0x06` written while it is off, it does.
