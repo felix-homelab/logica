@@ -922,7 +922,7 @@ pub(crate) mod tests {
         let mut firmware = Firmware::identify(&mut fake).unwrap();
         assert_eq!(
             firmware.usb3_trial(),
-            Err(FirmwareError::Refused { command: wire::READ_USB3_TRIAL, refused: Refused::Other(5) })
+            Err(FirmwareError::Refused { command: wire::READ_USB3_TRIAL, refused: Refused::NotTried })
         );
         firmware.try_usb3(20, 0).unwrap();
         let mut firmware = Firmware::identify(&mut fake).unwrap();
