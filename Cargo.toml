@@ -70,3 +70,9 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# The application has 60 KiB and loops that are timed in tens of nanoseconds (the stream's
+# endpoint and the relay, firmware/usb3-research.md): built for speed. The bootloader's image
+# is the same with and without this.
+[profile.firmware.package.logica-dla-firmware]
+opt-level = 3
