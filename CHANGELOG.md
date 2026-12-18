@@ -54,7 +54,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   `capture`, `device.configure` or `output.set` on a device that is not connected no longer
   leaves the agent holding its lease, a cursor of 2^64-1 in `get_decoded` is an empty page, and
   subscribing to the same resource again changes nothing. The undo history keeps the latest
-  10,000 entries instead of growing for ever. (#PR)
+  10,000 entries instead of growing for ever. (#141)
 
 ## [0.2.0] - 2026-12-13
 
