@@ -47,6 +47,7 @@ module stream_tb;
     // A block goes out at the latest after 2^FLUSH_BITS clocks: check.sh runs one case with a
     // short time, in which a block must end within it whenever the packer could send one.
     parameter FLUSH_BITS = 16;
+    parameter HALF = 0;       // as stream_top; 0: the link at the MCU's clock itself, a word in each period
 
     reg clk = 1'b0;
     always #10 clk = ~clk;  // 50 MHz
@@ -70,7 +71,8 @@ module stream_tb;
         .MCU_CLOCK(MCU_CLOCK),
         .TICK_BITS(4),
         .FLUSH_BITS(FLUSH_BITS),
-        .SAMPLE_PLL(0)
+        .SAMPLE_PLL(0),
+        .HALF(HALF)
     ) dut (
         .clk_50m(clk),
         .from_mcu({credit, mcu_ready, mcu_valid, mcu_request, mclk}),

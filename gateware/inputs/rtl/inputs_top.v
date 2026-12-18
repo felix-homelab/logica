@@ -92,6 +92,7 @@ module inputs_top #(
         .DIVIDE(DIVIDE),
         .MCU_CLOCK(MCU_CLOCK),
         .HALF(HALF),
+        .IO_REGISTERS(SAMPLE_PLL),  // the simulator has neither the PLL nor the I/O's registers
         .TICK_BITS(TICK_BITS),
         .PROBE(PROBE),
         .SETTINGS(MCU_CLOCK)

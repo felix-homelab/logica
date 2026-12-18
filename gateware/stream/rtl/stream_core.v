@@ -22,7 +22,12 @@
 // clock the MCU's HSPI block puts out on its HTCLK line, 120 MHz with our firmware and running
 // only while the block is on; with MCU_CLOCK = 0 the board's 50 MHz oscillator, as in the
 // send design. The
-// sender makes the link's clock from it at half its rate: 60 MHz or 25 MHz. The buffers are
+// sender makes the link's clock from it at half its rate: 60 MHz or 25 MHz. With HALF = 0 the
+// link's clock is the MCU's own, 120 MHz, a word in each of its periods: the clock goes back
+// to the MCU inverted through an output register of the I/O that works on both edges
+// (GTP_OSERDES, ODDR: low while `link_clk` is high), and the request, valid, the words and the
+// data lines' drive through registers of the same kind, so that all of them change where the
+// clock to the MCU falls and none depends on a path in here. The buffers are
 // where the two meet: each has a flag in each clock, a toggle, that says it was filled or
 // emptied, and each side sees the other's through two registers, so it only ever sees a
 // buffer full or empty later than it became so, never sooner.
@@ -74,7 +79,10 @@
 module stream_core #(
     parameter DIVIDE = 100,     // a sample every DIVIDE clocks of `clk_sample`, 1 or more
     parameter MCU_CLOCK = 1,    // 1: the link on the MCU's clock; 0: on the oscillator
-    parameter HALF = 1,         // half a period of the link's clock, in clocks of `link_clk`
+    parameter HALF = 1,         // half a period of the link's clock, in clocks of `link_clk`; 0: `link_clk` itself
+    // With HALF = 0: 1: the I/O's output registers (above); 0: plain logic with the same
+    // edges, for the simulator, which has no model of them.
+    parameter IO_REGISTERS = 1,
     parameter TICK_BITS = 25,   // the light: red lasts 2^TICK_BITS clocks of `clk_sample`
     parameter FLUSH_BITS = 17,  // a block goes out at the latest after 2^FLUSH_BITS clocks
     // 1: between frames the data lines show the design's state (`probe` below) instead of
@@ -487,6 +495,7 @@ module stream_core #(
     wire        rx_put;
     wire [2:0]  rx_put_at;
     wire [31:0] rx_put_word;
+    wire [31:0] data_in;                // the data lines as they are read
     wire        rx_done;
     wire        rx_good;
     wire [3:0]  rx_number;
@@ -533,7 +542,7 @@ module stream_core #(
         .busy(rx_busy),
         .mcu_request(SETTINGS != 0 && mcu_request),
         .mcu_valid(mcu_valid),
-        .mcu_data(mcu_data),
+        .mcu_data(data_in),
         .ready(rx_ready),
         .put(rx_put),
         .put_at(rx_put_at),
@@ -590,6 +599,7 @@ module stream_core #(
         filled_met <= filled;
         filled_seen <= filled_met;
         // The sender asks for word `index`, and takes it two clocks later at the earliest.
+        // With HALF = 0 it asks a word ahead and takes it one clock later.
         word <= blocks[{empty_next, word_index[7:0]}];
         if (sent) begin
             emptied[empty_next] <= !emptied[empty_next];
@@ -641,9 +651,38 @@ module stream_core #(
 
     wire [31:0] probe = {owed, fill_at, win_fired, win_drop, idle, !win_idle, out_ready, out_valid,
                          cmd_ready, in_ready, running, owed != 8'd0, empty_next, fill, full_here};
-    assign to_mcu = {rx_ready, link_valid, link_request, link_clock};
-    // The probe only while the MCU does not send.
-    assign mcu_data = link_drive ? link_data : (PROBE != 0 && !rx_busy ? probe : 32'bz);
+    assign to_mcu[3] = rx_ready;
+    generate
+        if (HALF == 0 && IO_REGISTERS != 0) begin : registered
+            // An output register that takes DI[0] and DI[1] at a rising edge of its clock
+            // and puts the first out for the half of the next period in which the clock is
+            // high, the second for the half in which it is low; TI[0] is its tristate for
+            // that period (seen on the suite's model, gateware/stream/PROVENANCE.md).
+            GTP_OSERDES #(.OSERDES_MODE("ODDR"), .WL_EXTEND("FALSE"), .GRS_EN("TRUE"), .LRS_EN("TRUE"), .TSDDR_INIT(1'b0)) clock_out (
+                .DO(to_mcu[0]), .TQ(), .DI(8'b0000_0010), .TI(4'd0),
+                .RCLK(link_clk), .SERCLK(1'b0), .OCLK(1'b0), .RST(1'b0));
+            GTP_OSERDES #(.OSERDES_MODE("ODDR"), .WL_EXTEND("FALSE"), .GRS_EN("TRUE"), .LRS_EN("TRUE"), .TSDDR_INIT(1'b0)) request_out (
+                .DO(to_mcu[1]), .TQ(), .DI({6'd0, {2{link_request}}}), .TI(4'd0),
+                .RCLK(link_clk), .SERCLK(1'b0), .OCLK(1'b0), .RST(1'b0));
+            GTP_OSERDES #(.OSERDES_MODE("ODDR"), .WL_EXTEND("FALSE"), .GRS_EN("TRUE"), .LRS_EN("TRUE"), .TSDDR_INIT(1'b0)) valid_out (
+                .DO(to_mcu[2]), .TQ(), .DI({6'd0, {2{link_valid}}}), .TI(4'd0),
+                .RCLK(link_clk), .SERCLK(1'b0), .OCLK(1'b0), .RST(1'b0));
+            genvar d;
+            for (d = 0; d < 32; d = d + 1) begin : data
+                wire out, off;
+                GTP_OSERDES #(.OSERDES_MODE("ODDR"), .WL_EXTEND("FALSE"), .GRS_EN("TRUE"), .LRS_EN("TRUE"), .TSDDR_INIT(1'b1)) ser (
+                    .DO(out), .TQ(off), .DI({6'd0, {2{link_data[d]}}}), .TI({3'd0, !link_drive}),
+                    .RCLK(link_clk), .SERCLK(1'b0), .OCLK(1'b0), .RST(1'b0));
+                GTP_IOBUF #(.IOSTANDARD("DEFAULT")) pin (
+                    .O(data_in[d]), .IO(mcu_data[d]), .I(out), .T(off));
+            end
+        end else begin : plain
+            assign to_mcu[2:0] = {link_valid, link_request, HALF == 0 ? !link_clk : link_clock};
+            // The probe only while the MCU does not send.
+            assign mcu_data = link_drive ? link_data : (PROBE != 0 && !rx_busy ? probe : 32'bz);
+            assign data_in = mcu_data;
+        end
+    endgenerate
     assign led_red_n   = !red;
     assign led_green_n = !green;
     assign led_blue_n  = !(counter[TICK_BITS] && !green && !red);

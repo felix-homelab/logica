@@ -148,6 +148,10 @@ The 32 data lines and the four lines to the MCU are driven at 4 mA with the slow
 is enough for 25 MHz. The paths from the registers to the pins are not constrained: every
 line has 20 ns either side of the edge, and the suite is not asked to keep them alike.
 
+The sender also takes `HALF = 0`, a word in every clock of `clk`, for the stream designs' link
+at 120 MHz; the clock to the MCU is then sent back by the design that has the sender
+([gateware/stream](../stream/README.md), "The link at 120 MHz"). This design keeps its 25 MHz.
+
 ## Not done
 
 - **A frame the block should refuse.** The design sends only good frames, so what the MCU's

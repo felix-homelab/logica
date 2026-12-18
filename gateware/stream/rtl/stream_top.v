@@ -20,7 +20,7 @@ module stream_top #(
     parameter SAMPLE_PLL = 1,   // 1: sample on 100 MHz from the PLL; 0: on the oscillator
     parameter DIVIDE = 100,     // a sample every DIVIDE clocks of the sampling clock: 1 MS/s
     parameter MCU_CLOCK = 1,    // 1: the link on the MCU's clock; 0: on the oscillator
-    parameter HALF = 1,         // half a period of the link's clock, in clocks of its clock
+    parameter HALF = 0,         // 0: the link at its clock's own rate (120 MHz); 1: at half of it
     parameter TICK_BITS = 25,   // the light: red lasts 2^TICK_BITS clocks of the sampling clock
     parameter PROBE = 0,        // 1: the design's state on the data lines between frames
     parameter FLUSH_BITS = 17   // a block goes out at the latest after 2^FLUSH_BITS clocks
@@ -47,6 +47,7 @@ module stream_top #(
         .DIVIDE(DIVIDE),
         .MCU_CLOCK(MCU_CLOCK),
         .HALF(HALF),
+        .IO_REGISTERS(SAMPLE_PLL),  // the simulator has neither the PLL nor the I/O's registers
         .TICK_BITS(TICK_BITS),
         .PROBE(PROBE),
         .SETTINGS(MCU_CLOCK),

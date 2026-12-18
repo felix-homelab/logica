@@ -160,7 +160,10 @@ Logica
     │   │   │   │       MCU's block receives its frames, every word right
     │   │   │   ├── [x] A link clock faster than 25 MHz: 60 MHz from the MCU's clock,
     │   │   │   │       236 MB/s measured (the stock analyser streams about 250 MB/s)
-    │   │   │   ├── [ ] 120 MHz, the MCU's clock itself (an output DDR register)
+    │   │   │   ├── [x] 120 MHz, the MCU's clock itself, through the I/O's output registers:
+    │   │   │   │       on a device 197 to 200 MB/s relayed, 79 MS/s of the test pattern at
+    │   │   │   │       100 MS/s, 168 runs right; four losses of the USB 3 link in one quarter of
+    │   │   │   │       an hour not explained; the inputs designs still at 60 MHz
     │   │   │   ├── [x] stream: the packer's blocks as frames, from a test pattern at up to
     │   │   │   │       25 MS/s, the link at 60 MHz; on a device every sample checked by the
     │   │   │   │       host's decoder, drops reported

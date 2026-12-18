@@ -80,9 +80,14 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   the MCU's frame.
 - **The link** is the send design's sender: a header whose 26 free bits hold the count of
   frames sent, 256 payload words (one block), the CRC-32. It runs on the clock the MCU's HSPI
-  block puts out (120 MHz on D13, only while the block is on) and makes the link's clock from
-  it at half that, **60 MHz**: 240 MB/s raw. `MCU_CLOCK` = 0 runs it on the oscillator
-  instead, a 25 MHz link as in the send design.
+  block puts out (120 MHz on D13, only while the block is on) and sends a word in each of
+  its periods, **120 MHz**: 480 MB/s raw (`HALF` = 0). The clock goes back to the MCU inverted
+  through an output register of the I/O that works on both edges, and the request, valid,
+  the words and the data lines' drive leave through registers of the same kind, so all of
+  them change where the clock to the MCU falls. `HALF` = 1 makes the link's clock at half
+  the MCU's instead, 60 MHz, in plain logic, as it was until 2026-12-18. `MCU_CLOCK` = 0
+  runs it on the oscillator instead. With the output registers the probe (`PROBE`) is not
+  on the data lines.
 - **Two clocks, crossed at the buffers.** Samples, packer and the filling of the buffers run
   on the sampling clock, the link on the MCU's clock. Each buffer has a toggle on each
   side ("filled", "gone out"), and each side sees the other's through two registers, so a
@@ -426,13 +431,68 @@ what does not fit, as before; through the memory it does not
 ([gateware/memory](../memory/README.md)). The inputs design: 0 dropped at 100 MS/s with
 and without the memory ([gateware/inputs](../inputs/README.md)).
 
+## The link at 120 MHz (2026-12-18)
+
+`hspi_sender` takes `HALF = 0`: a word in every clock, the header, the payload and the CRC
+as before, and `index` a word ahead, because the block RAM's word comes a clock after it is
+asked for. The clock to the MCU is then not made by the sender; `stream_core` sends its
+own clock back inverted through a `GTP_OSERDES` in the mode `ODDR` and every other line of
+the link through one more each (what that mode does was seen on the suite's model,
+[PROVENANCE.md](PROVENANCE.md)). The simulator has no model of them and gets plain logic
+with the same edges (`IO_REGISTERS = 0`), so the registers themselves are checked only by
+the build and the device.
+
+In the simulator: `check.sh` runs five more times with a word in every clock (a sample every
+3, 2 and 1 clocks, a short flush, and on the oscillator), and the memory's script four more
+(`gateware/memory/sim/check.sh`); the decoder finds every block and sample right.
+
+Built (one placement each, timing met): `stream_top` in build 61 with 0.75 ns to spare
+(`stream_top.bin` SHA-256 `8a320674…3959`), the memory's bench design with `CHECK = 3` in
+build 60 with 0.71 ns (`249e9a8a…90bc`).
+
+On a DLA-32 Plus with firmware 0.2.0, loaded with `dla_fw load` and read with
+`dla_fw usb3 relay`, every block and sample checked by the host:
+
+| build | rate | blocks | arrived | dropped by the design |
+|-------|------|--------|---------|-----------------------|
+| 60, with the memory | 1 MS/s   | 16,384    | 1.0 MS/s   | 0 |
+| 60 | 25 MS/s  | 16,384    | 24.8 MS/s  | 0 |
+| 60 | 50 MS/s  | 262,144   | 50.0 MS/s  | 0 |
+| 60 | 100 MS/s | 262,144   | 77–80 MS/s | 0, three times |
+| 60 | 100 MS/s | 1,048,576 | 79 MS/s    | 0 (429 million samples) |
+| 61, no memory | 1, 25, 50 MS/s | 16,384 to 262,144 | the rate asked for | 0 |
+| 61 | 100 MS/s | 262,144 | 79 MS/s | 28 million of 135 million, said so |
+
+A trigger begins at 2,047 and fires at 4,096 at 25 and at 100 MS/s. The settings the MCU
+sends (start, rate, trigger) arrive as before. At 100 MS/s the relay now carries 197 to
+200 MB/s, where the 60 MHz link gave about 189 MB/s and 73 to 76 MS/s: the link no longer
+holds anything up, the firmware's own test stream reaches 219 MB/s on the same port, and
+what is left is USB.
+
+Then 252 runs in a row, each design loaded anew before its share: 84 each of build 61,
+build 60 and, for comparison, the 60 MHz build 55, at 1, 25 (with a trigger), 50 and
+100 MS/s, up to 262,144 blocks a run. All were complete and right. With build 60, 12.9 GB
+in two runs of 21 s and 43 s at 100 MS/s, the memory full: every block right, 174 and 626
+million samples dropped and said so, no block lost.
+
+Before those, in about a quarter of an hour with build 61 loaded, the analyser left USB 3
+and came back on USB 2 four times: once in a run, 1 MB into it, twice between two commands
+and once while nothing was asked of it for a minute or two. The firmware leaves USB 3 by
+itself only when the link is lost (its 10 s limit ends with the first command). It did
+not happen again: not in the 252 runs, and not in 44 pauses of 1 to 60 s with build 60 and
+with build 61 loaded, before and after a run. What it was is not known; nothing ties it to
+the link's rate, and nothing rules that out.
+
+Built as committed (one placement each, timing met): the inputs design 0.14 ns to spare
+(build 62), the inputs design with the memory 0.38 ns (63), the memory's bench design
+0.65 ns (64), the send design 13.5 ns (65).
+
+The inputs designs keep `HALF = 1`: they were built but not run at 120 MHz on a device.
+
 ## Not done
 
 - **The inputs.** The samples are made here. Which pin of each input pair to sample, the
   threshold, and sampling faster than one sample in a clock are the next parts.
-- **A link at 120 MHz**, the MCU's clock itself, as the open project runs it. That needs the
-  clock sent back to the MCU through an output DDR register or an inverted clock, with
-  their timing; the suite's documentation of the primitive is not among what is installed.
 - **The flush's time** is fixed at 1.3 ms; at slow rates it could follow the rate, so that
   a block is not sent for a sample or two.
 - **Faster than 100 MS/s**: one sample in a clock at most. The PLL can make faster clocks;
