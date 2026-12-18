@@ -48,3 +48,29 @@ its own ratio, and a duty of the ratio half and half. That the result is 100 MHz
 itself confirmed: it inferred the clock on `CLKOUT0` with a 10 ns period. `sample_clock.v`
 was then written from those facts; `GTP_CLKBUFG` (a global clock buffer, an input and an
 output) is named after a model whose module line was read the same way.
+
+## The output registers of the 120 MHz link (2026-12-18)
+
+Written by the same kind of agent at the maintainer's request ("continue work without
+stopping"; "main focus is streaming mode"). The link at the MCU's own clock sends that clock
+back and the lines with it through `GTP_OSERDES` in the mode `ODDR`. Its name, modes, ports
+and parameters are the ones recorded for the memory's PHY
+([memory/PROVENANCE.md](../memory/PROVENANCE.md)), which also uses `GTP_IOBUF`. What the mode
+`ODDR` does was not read anywhere: three simulations on the build server (57 to 59, the
+first of which did not compile) ran a testbench of ours against the suite's model, found by
+name with the server's `sim_library`, and printed only the model's outputs. The model stayed
+on the server; none of it was opened, downloaded or copied. Facts taken from what it put
+out:
+
+- With the clock on `RCLK` alone (`SERCLK` and `OCLK` low) the output follows; with the
+  clock on `SERCLK` alone it does not.
+- `DI[0]` and `DI[1]` are taken at a rising edge of the clock. In the period after it the
+  output is `DI[0]` while the clock is high and `DI[1]` while it is low. `DI[2]` to `DI[7]`
+  do nothing in this mode.
+- `TI[0]` is taken at the same edge and is the tristate for that whole period; `TI[1]` to
+  `TI[3]` do nothing.
+- The suite's models look for the global reset as `GRS_INST` (a `GTP_GRS`) at the top of
+  the simulation.
+
+`stream_core.v`'s output registers were written from those facts, and the suite placed and
+routed them on the link's pins (builds 60 and 61).

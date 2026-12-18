@@ -86,6 +86,7 @@ module stream_memory_top #(
         .DIVIDE(DIVIDE),
         .MCU_CLOCK(MCU_CLOCK),
         .HALF(HALF),
+        .IO_REGISTERS(0),
         .TICK_BITS(TICK_BITS),
         .PROBE(PROBE),
         .SETTINGS(MCU_CLOCK),

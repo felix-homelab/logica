@@ -22,6 +22,7 @@ module memory_top #(
     // 0: sweep the read settings; 1: the long test; 2: sweep the strobes' delays; 3: the
     // stream design through the memory; 4: the long test, writing and reading at once
     parameter CHECK = 0,
+    parameter HALF = 0,                 // the link's clock (stream_core): 0 120 MHz, 1 60 MHz
     // With CHECK = 3: 1: a block goes past the memory while it is empty (stream_core, BYPASS);
     // 0: every block through it, so that every capture checks the memory.
     parameter BYPASS = 1,
@@ -136,6 +137,7 @@ module memory_top #(
     stream_core #(
         .DIVIDE(CHECK == 3 ? 100 : 1),
         .MCU_CLOCK(1),
+        .HALF(HALF),
         .SETTINGS(1),
         .MEMORY(CHECK == 3),
         .BYPASS(BYPASS)
