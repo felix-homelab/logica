@@ -55,6 +55,14 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   not byte values, lists of thousands of frames or fields, and a preset that sets something its
   base decoder does not have, or a value it does not accept, or whose base has no decoder of its
   own. (#147)
+- **A capture with a far-off sample is refused with a reason instead of using gigabytes.** The capture store holds at most 2^44 samples (4.9 hours at 1 GHz). A file or device that places a sample beyond that, for example a timestamp far too large, now fails with "too long to hold" instead of allocating a summary for every empty stretch. (#145)
+- **A damaged VCD file is refused at once instead of filling the memory.** A `$var` that claims
+  billions of bits, or a timestamp far beyond the rest of the file, made the import run for
+  minutes and ask for gigabytes; it now says why it cannot read the file. (#140)
+- **A design load refused on USB 3 says why.** The analyser's own firmware refuses a load
+  while it is on USB 3; the program called that an unknown argument. It now says that loading
+  a design works on USB 2 only, and names the other refusals (nothing tried yet, flash, HSPI)
+  the same way (#137)
 
 ## [0.2.0] - 2026-12-13
 

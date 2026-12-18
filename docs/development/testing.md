@@ -64,6 +64,12 @@ What has been verified for the DLA-32 Plus, and on what basis, is in
   [fixtures/README.md](../../fixtures/README.md). Every new importer gets small fixtures made by
   the respective tool, with a note on how they were made. Malformed and truncated variants are
   made inside the tests.
+- `crates/formats/tests/fuzz.rs` mutates valid inputs of every importer (bit flips, truncation,
+  extension, copied and swapped ranges, hostile length fields) from a seeded generator and asserts
+  that nothing panics, hangs or asks for an absurd allocation, and that every refusal has a
+  reason. `LOGICA_FUZZ_ITERATIONS` (default 300), `LOGICA_FUZZ_SECONDS` and `LOGICA_FUZZ_SEED` set
+  the run; a failure prints its seed. A soak:
+  `LOGICA_FUZZ_SECONDS=14400 cargo test --release -p logica-formats --test fuzz`.
 - `devices/fnirsi-dla/fixtures/`: the DLA's USB transcripts.
 
 ## CI (GitHub Actions)
