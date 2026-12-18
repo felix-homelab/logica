@@ -48,13 +48,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 - **UART, DMX512 and CAN decoders no longer stall on a capture longer than 2^53 samples.**
   Past that, the decoder read the same start bit again and again and filled the memory with
-  frames. (#143)
+  frames. (#147)
 - **A protocol of your own that contradicts itself is refused with the reason.** A word or
   field of more than 64 bits (it overflowed while decoding), a bit count whose least is above
   its most, a 0 and a 1 with the same timing, a checksum that sums itself, byte labels that are
   not byte values, lists of thousands of frames or fields, and a preset that sets something its
   base decoder does not have, or a value it does not accept, or whose base has no decoder of its
-  own. (#143)
+  own. (#147)
 
 ## [0.2.0] - 2026-12-13
 
