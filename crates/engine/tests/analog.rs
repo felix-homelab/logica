@@ -794,3 +794,145 @@ fn math_channels_combine_others_and_follow_them() {
     assert!(close(reopened["mean"].as_f64().unwrap(), 200.0, 2.0), "{reopened}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_channel_whose_decoder_was_removed_comes_back_with_undo() {
+    // found by the model test of the undo history (tests/undo_model.rs)
+    let mut e = Engine::new(EngineConfig::default());
+    let c = open_mystery_d(&mut e);
+    let d = run(&mut e, "decoder.add", json!({ "capture": c, "protocol": "pwm", "roles": { "signal": 0 } }))
+        ["decoder"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let a = run(
+        &mut e,
+        "analog.add",
+        json!({ "capture": c, "source": "pwm", "roles": {}, "decoder": d,
+        "scaling": { "kind": "range", "low": 0, "high": 100 } }),
+    )["analog"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    run(&mut e, "decoder.remove", json!({ "capture": c, "decoder": d }));
+    let kept = capture(&mut e, &c)["analog"][0].clone();
+    assert!(kept["notes"].to_string().contains("was removed"), "{kept}");
+    run(&mut e, "analog.remove", json!({ "capture": c, "analog": a }));
+    // the channel comes back as it was, still without its decoder and saying so
+    run(&mut e, "history.undo", json!({}));
+    assert_eq!(capture(&mut e, &c)["analog"][0], kept);
+    run(&mut e, "history.redo", json!({}));
+    assert!(capture(&mut e, &c)["analog"].as_array().unwrap().is_empty());
+    // a new channel still needs a decoder that is there
+    let (code, _) = fail(
+        &mut e,
+        "analog.add",
+        json!({ "capture": c, "source": "pwm", "roles": {}, "decoder": d,
+        "scaling": { "kind": "range", "low": 0, "high": 100 } }),
+    );
+    assert_eq!(code, ErrorCode::NotFound);
+}
+
+#[test]
+fn a_formula_whose_channel_was_removed_comes_back_with_undo() {
+    // found by the model test of the undo history (tests/undo_model.rs)
+    let mut e = Engine::new(EngineConfig::default());
+    let c = open_mystery_d(&mut e);
+    let hi = add(&mut e, duty(&c));
+    let lo = add(&mut e, duty(&c));
+    let math = add(
+        &mut e,
+        json!({ "capture": c, "source": "math", "roles": {}, "expression": { "abs": { "channel": hi } },
+        "scaling": { "kind": "linear", "gain": 1 } }),
+    );
+    run(&mut e, "analog.remove", json!({ "capture": c, "analog": hi }));
+    let reading = capture(&mut e, &c)["analog"].clone();
+    // the formula's channel is gone: renaming it still works, and a new formula is checked
+    run(&mut e, "analog.update", json!({ "capture": c, "analog": math, "name": "Level" }));
+    let (code, msg) = fail(
+        &mut e,
+        "analog.update",
+        json!({ "capture": c, "analog": math, "expression": { "abs": { "channel": "analog-99" } } }),
+    );
+    assert_eq!(code, ErrorCode::NotFound, "{msg}");
+    run(&mut e, "history.undo", json!({}));
+    // another formula, then back to the one reading the removed channel
+    run(
+        &mut e,
+        "analog.update",
+        json!({ "capture": c, "analog": math, "expression": { "neg": { "channel": lo } } }),
+    );
+    run(&mut e, "history.undo", json!({}));
+    assert_eq!(capture(&mut e, &c)["analog"], reading);
+    // removed, and brought back by undo
+    run(&mut e, "analog.remove", json!({ "capture": c, "analog": math }));
+    run(&mut e, "history.undo", json!({}));
+    assert_eq!(capture(&mut e, &c)["analog"], reading);
+}
+
+#[test]
+fn a_channel_whose_decoder_was_removed_keeps_saying_so_when_changed() {
+    // found by the model test of the undo history (tests/undo_model.rs)
+    let mut e = Engine::new(EngineConfig::default());
+    let c = open_mystery_d(&mut e);
+    let d = run(&mut e, "decoder.add", json!({ "capture": c, "protocol": "pwm", "roles": { "signal": 0 } }))
+        ["decoder"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let a = run(
+        &mut e,
+        "analog.add",
+        json!({ "capture": c, "source": "pwm", "roles": {}, "decoder": d,
+        "scaling": { "kind": "range", "low": 0, "high": 100 } }),
+    )["analog"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    run(&mut e, "decoder.remove", json!({ "capture": c, "decoder": d }));
+    let kept = capture(&mut e, &c)["analog"][0].clone();
+    // computed again with other settings: the note stays, and an undo brings back what was
+    run(
+        &mut e,
+        "analog.update",
+        json!({ "capture": c, "analog": a, "settings": { "activeLevel": "low" }, "replaceSettings": true }),
+    );
+    let notes = capture(&mut e, &c)["analog"][0]["notes"].to_string();
+    assert!(notes.contains("was removed"), "{notes}");
+    run(&mut e, "history.undo", json!({}));
+    assert_eq!(capture(&mut e, &c)["analog"][0], kept);
+}
+
+#[test]
+fn a_channel_saved_without_its_decoder_says_so_when_opened() {
+    // found by the model test of the undo history (tests/undo_model.rs)
+    let dir = std::env::temp_dir().join(format!("logica-engine-gone-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("gone.lacap");
+    let mut e = Engine::new(EngineConfig::default());
+    let c = open_mystery_d(&mut e);
+    let d = run(&mut e, "decoder.add", json!({ "capture": c, "protocol": "pwm", "roles": { "signal": 0 } }))
+        ["decoder"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    run(
+        &mut e,
+        "analog.add",
+        json!({ "capture": c, "source": "pwm", "roles": {}, "decoder": d,
+        "scaling": { "kind": "range", "low": 0, "high": 100 } }),
+    );
+    run(&mut e, "decoder.remove", json!({ "capture": c, "decoder": d }));
+    let kept = capture(&mut e, &c)["analog"][0].clone();
+    run(&mut e, "file.save", json!({ "capture": c, "path": path }));
+    let o = run(&mut e, "file.open", json!({ "path": path }));
+    let c2 = o["capture"]["id"].as_str().unwrap().to_string();
+    let opened = capture(&mut e, &c2)["analog"][0].clone();
+    assert_eq!(opened["notes"], kept["notes"]);
+    // and a change to it is undone to just that
+    let a = opened["id"].clone();
+    run(&mut e, "analog.update", json!({ "capture": c2, "analog": a, "name": "Fan" }));
+    run(&mut e, "history.undo", json!({}));
+    assert_eq!(capture(&mut e, &c2)["analog"][0], opened);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

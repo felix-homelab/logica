@@ -1,6 +1,8 @@
 //! Virtual analog channels (ADR 0010): sources, add, update, remove, and values for drawing and
 //! reading.
 
+use std::collections::BTreeSet;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -142,11 +144,20 @@ fn compute(e: &Engine, capture: &str, cfg: AnalogConfig) -> Result<Analog, Comma
 }
 
 /// Refuses a formula that reads an unknown channel, or the channel `id` itself, naming the chain.
-fn no_cycle(e: &Engine, capture: &str, id: &str, cfg: &AnalogConfig) -> Result<(), CommandError> {
+/// The channels in `had` may be gone: a formula keeps reading a channel that was removed after
+/// it was written (it has no value there), and an undo or redo brings such a formula back.
+fn no_cycle(
+    e: &Engine,
+    capture: &str,
+    id: &str,
+    cfg: &AnalogConfig,
+    had: &BTreeSet<String>,
+    replay: bool,
+) -> Result<(), CommandError> {
     let Some(expr) = &cfg.expression else { return Ok(()) };
     let c = e.capture(capture)?;
     for input in expr.channels() {
-        if !c.analog.contains_key(&input) && input != id {
+        if !c.analog.contains_key(&input) && input != id && !had.contains(&input) && !replay {
             return Err(err(
                 ErrorCode::NotFound,
                 format!("The formula reads {input}, which is no virtual analog channel of this capture."),
@@ -209,6 +220,13 @@ fn take_decoder(e: &Engine, cfg: &mut AnalogConfig, d: &crate::state::DecoderCon
     }
 }
 
+/// The note of a channel whose decoder was removed.
+pub(crate) fn removed_note(decoder: &str) -> String {
+    format!(
+        "Decoder {decoder} was removed; this channel keeps the channels and settings it had and follows it again if it comes back."
+    )
+}
+
 /// After a decoder was added, changed or removed: the channels reading from it follow it. They
 /// are derived data, so this is part of the decoder's command and its undo, not an entry of its own.
 pub(crate) fn follow_decoder(e: &mut Engine, capture: &str, decoder: &str) {
@@ -242,9 +260,7 @@ pub(crate) fn follow_decoder(e: &mut Engine, capture: &str, decoder: &str) {
                 Analog::compute(cfg, &c.store, &c.meta)
                     .map_err(|m| format!("The change of decoder {decoder} could not be followed: {m}"))
             }
-            None => Err(format!(
-                "Decoder {decoder} was removed; this channel keeps the channels and settings it had and follows it again if it comes back."
-            )),
+            None => Err(removed_note(decoder)),
         };
         let Ok(c) = e.capture_mut(capture) else { return };
         match next {
@@ -263,7 +279,7 @@ pub(crate) fn follow_decoder(e: &mut Engine, capture: &str, decoder: &str) {
     refresh_math(e, capture, None);
 }
 
-pub(crate) fn add(e: &mut Engine, _: &Ctx, i: AnalogAddIn) -> Result<Done, CommandError> {
+pub(crate) fn add(e: &mut Engine, ctx: &Ctx, i: AnalogAddIn) -> Result<Done, CommandError> {
     let src = logica_protocols::analog::source(&i.source);
     let name = i.name.clone().unwrap_or_else(|| {
         src.as_ref().map_or_else(
@@ -293,30 +309,45 @@ pub(crate) fn add(e: &mut Engine, _: &Ctx, i: AnalogAddIn) -> Result<Done, Comma
         expression: i.expression.clone(),
     };
     let mut cfg = cfg;
+    // the decoder it reads; gone when an undo or redo brings back a channel whose decoder was
+    // removed after it: it keeps the channels and settings it had, as it did before
+    let mut gone = None;
     if let Some(did) = &i.decoder {
         let c = e.capture(&i.capture)?;
-        let d = c.decoders.get(did).ok_or_else(|| {
-            err(ErrorCode::NotFound, format!("There is no decoder \"{did}\" on this capture to read from."))
-        })?;
-        let fits = source_for(&d.config.protocol);
-        if fits != Some(i.source.as_str()) {
-            return Err(err(
-                ErrorCode::InvalidInput,
-                match fits {
-                    Some(s) => {
-                        format!("The {} decoder is read by the source {s}, not {}.", d.config.name, i.source)
-                    }
-                    None => format!(
-                        "No virtual analog source reads a {} decoder; choose its channels instead.",
-                        d.config.name
-                    ),
-                },
-            ));
+        match c.decoders.get(did) {
+            None if ctx.replay => gone = Some(did.clone()),
+            None => {
+                return Err(err(
+                    ErrorCode::NotFound,
+                    format!("There is no decoder \"{did}\" on this capture to read from."),
+                ));
+            }
+            Some(d) => {
+                let fits = source_for(&d.config.protocol);
+                if fits != Some(i.source.as_str()) {
+                    return Err(err(
+                        ErrorCode::InvalidInput,
+                        match fits {
+                            Some(s) => format!(
+                                "The {} decoder is read by the source {s}, not {}.",
+                                d.config.name, i.source
+                            ),
+                            None => format!(
+                                "No virtual analog source reads a {} decoder; choose its channels instead.",
+                                d.config.name
+                            ),
+                        },
+                    ));
+                }
+                let dcfg = d.config.clone();
+                take_decoder(e, &mut cfg, &dcfg);
+            }
         }
-        let dcfg = d.config.clone();
-        take_decoder(e, &mut cfg, &dcfg);
     }
-    let a = compute(e, &i.capture, cfg)?;
+    let mut a = compute(e, &i.capture, cfg)?;
+    if let Some(did) = &gone {
+        a.result.notes.push(removed_note(did));
+    }
     let id = match &i.id {
         Some(id) => {
             e.reserve_id(id);
@@ -324,7 +355,7 @@ pub(crate) fn add(e: &mut Engine, _: &Ctx, i: AnalogAddIn) -> Result<Done, Comma
         }
         None => e.new_id("analog-"),
     };
-    no_cycle(e, &i.capture, &id, &a.config)?;
+    no_cycle(e, &i.capture, &id, &a.config, &BTreeSet::new(), ctx.replay)?;
     let c = e.capture_mut(&i.capture)?;
     if c.analog.contains_key(&id) {
         return Err(err(
@@ -373,7 +404,7 @@ pub struct AnalogUpdateIn {
     pub expression: Option<Expr>,
 }
 
-pub(crate) fn update(e: &mut Engine, _: &Ctx, i: AnalogUpdateIn) -> Result<Done, CommandError> {
+pub(crate) fn update(e: &mut Engine, ctx: &Ctx, i: AnalogUpdateIn) -> Result<Done, CommandError> {
     let r = AnalogRef { capture: i.capture.clone(), analog: i.analog.clone() };
     let old = find(e, &r)?;
     let before = old.config.clone();
@@ -409,14 +440,18 @@ pub(crate) fn update(e: &mut Engine, _: &Ctx, i: AnalogUpdateIn) -> Result<Done,
     if let Some(x) = &i.expression {
         cfg.expression = Some(x.clone());
     }
-    no_cycle(e, &i.capture, &i.analog, &cfg)?;
-    // a channel reading from a decoder keeps taking its channels and bus settings from it
-    if let Some(did) = cfg.decoder.clone()
-        && let Some(d) = e.capture(&i.capture)?.decoders.get(&did).map(|d| d.config.clone())
-    {
-        take_decoder(e, &mut cfg, &d);
+    let had = before.expression.as_ref().map(Expr::channels).unwrap_or_default();
+    no_cycle(e, &i.capture, &i.analog, &cfg, &had, ctx.replay)?;
+    // a channel reading from a decoder keeps taking its channels and bus settings from it; one
+    // whose decoder was removed keeps saying so
+    let mut gone = None;
+    if let Some(did) = cfg.decoder.clone() {
+        match e.capture(&i.capture)?.decoders.get(&did).map(|d| d.config.clone()) {
+            Some(d) => take_decoder(e, &mut cfg, &d),
+            None => gone = Some(did),
+        }
     }
-    let new = if cfg.source == MATH || old.needs_recompute(&cfg) {
+    let mut new = if cfg.source == MATH || old.needs_recompute(&cfg) {
         compute(e, &i.capture, cfg)?
     } else {
         // Scaling, name, unit and style apply when the series is read: nothing to compute.
@@ -426,6 +461,11 @@ pub(crate) fn update(e: &mut Engine, _: &Ctx, i: AnalogUpdateIn) -> Result<Done,
         a.config = cfg;
         a
     };
+    if let Some(note) = gone.as_deref().map(removed_note)
+        && !new.result.notes.contains(&note)
+    {
+        new.result.notes.push(note);
+    }
     e.capture_mut(&i.capture)?.analog.insert(i.analog.clone(), new);
     refresh_math(e, &i.capture, Some(&i.analog));
     let summary = AnalogSummary::of(&i.analog, &e.capture(&i.capture)?.analog[&i.analog]);

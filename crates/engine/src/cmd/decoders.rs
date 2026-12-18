@@ -108,6 +108,32 @@ fn follow_stack(e: &mut Engine, capture: &str, decoder_id: &str) {
     }
 }
 
+/// After a channel was renamed: the decoders reading it decode again, as what they decode names
+/// the channel (a UART's packets), and the decoders and channels reading them follow. Part of the
+/// rename and its undo, not an entry of its own.
+pub(crate) fn follow_channel(e: &mut Engine, capture: &str, channel: u32) {
+    let Ok(c) = e.capture(capture) else { return };
+    let reading: Vec<String> = c
+        .decoders
+        .iter()
+        .filter(|(_, d)| d.config.roles.values().any(|r| *r == Some(channel)))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in reading {
+        let Ok(c) = e.capture(capture) else { return };
+        let cfg = c.decoders[&id].config.clone();
+        // it decoded before with the same settings, so it does again
+        let Ok((result, live)) = decode_now(e, capture, &cfg) else { continue };
+        let mut d = decoder(e, capture, cfg, result);
+        d.live = live;
+        let Ok(c) = e.capture_mut(capture) else { return };
+        c.decoders.insert(id.clone(), d);
+        e.emit(Event::DecoderUpdated { capture: capture.into(), decoder: id.clone() });
+        super::analog::follow_decoder(e, capture, &id);
+        follow_stack(e, capture, &id);
+    }
+}
+
 fn channels_text(r: &Roles) -> String {
     let mut chs: Vec<u32> = r.values().flatten().copied().collect();
     chs.sort_unstable();
