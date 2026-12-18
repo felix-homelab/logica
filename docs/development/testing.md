@@ -23,7 +23,7 @@
 | Scale | `cargo test` | a 5e9-sample, 8-channel synthetic capture is created, saved, reopened and queried with peak memory under 1 GB (into a working `.lacap` on disk with an 8 MB cache budget, so chunks are evicted while capturing; peak resident memory is read from `/proc/self/status`, Linux only, skipped with a message elsewhere); a signal straddling sample 2^32 decodes identically |
 | Driver replay | `cargo test` | drivers against scripted USB traffic (below) |
 | Live capture | `cargo test` | the engine captures from a real virtual analyser on a loopback port; a live decode matches a decode of the finished capture |
-| Engine and API | `cargo test` | commands in-process; undo (every mutating command's inverse restores the state, redo reapplies it), leases (busy errors, take-over, release on disconnect), events; the generated contract is up to date |
+| Engine and API | `cargo test` | commands in-process; undo (every mutating command's inverse restores the state, redo reapplies it), leases (busy errors, take-over, release on disconnect), events; the generated contract is up to date; a model-based test of the history (`crates/engine/tests/undo_model.rs`): random sequences of every mutating command, undone and redone in any order, with failing commands and refused device commands, from seeds it prints when a case fails (a soak with `LOGICA_UNDO_SECONDS`) |
 | MCP | `cargo test` with an MCP client | tool schemas (snapshot), golden summaries of every fixture, HTTP security (token, `Origin`, 127.0.0.1), the stdio relay and headless mode, an end-to-end scenario |
 | Command line | `cargo test` | the `logica` binary's subcommands, messages and exit codes |
 | Hardware in the loop | by hand | the driver against a real DLA-32 Plus (`dla_check`, below) |

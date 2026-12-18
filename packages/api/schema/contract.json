@@ -1448,6 +1448,13 @@
       "properties": {
         "capture": {
           "type": "string"
+        },
+        "front": {
+          "description": "The capture whose tab comes to the front after closing, if it is open: what the undo of\nan open uses.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -4024,6 +4031,17 @@
         },
         "marker": {
           "type": "string"
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/View"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The view to go back to: what the undo of an add that moved the view uses."
         }
       },
       "required": [
@@ -5937,6 +5955,13 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "front": {
+          "description": "Bring this other capture's tab to the front, if it is open: what the undo of `activate`\nuses.",
+          "type": [
+            "string",
             "null"
           ]
         },

@@ -443,6 +443,11 @@ to?: (number | null)
 }
 export interface CaptureRef {
 capture: string
+/**
+ * The capture whose tab comes to the front after closing, if it is open: what the undo of
+ * an open uses.
+ */
+front?: (string | null)
 }
 export interface CaptureRenameIn {
 capture: string
@@ -753,6 +758,26 @@ note?: (string | null)
 export interface MarkerRef {
 capture: string
 marker: string
+/**
+ * The view to go back to: what the undo of an add that moved the view uses.
+ */
+view?: (View | null)
+}
+/**
+ * A tab's view (`docs/development/ui.md`): the visible range, cursors and selection.
+ */
+export interface View {
+cursorA?: (number | null)
+cursorB?: (number | null)
+from: number
+/**
+ * Selected range, start and end.
+ * 
+ * @minItems 2
+ * @maxItems 2
+ */
+selection?: ([number, number] | null)
+to: number
 }
 export interface MarkerUpdateIn {
 at?: (number | null)
@@ -952,6 +977,11 @@ clearSelection?: boolean
 cursorA?: (number | null)
 cursorB?: (number | null)
 from?: (number | null)
+/**
+ * Bring this other capture's tab to the front, if it is open: what the undo of `activate`
+ * uses.
+ */
+front?: (string | null)
 /**
  * @minItems 2
  * @maxItems 2
@@ -1643,22 +1673,6 @@ export interface Source {
  */
 detail: string
 kind: SourceKind
-}
-/**
- * A tab's view (`docs/development/ui.md`): the visible range, cursors and selection.
- */
-export interface View {
-cursorA?: (number | null)
-cursorB?: (number | null)
-from: number
-/**
- * Selected range, start and end.
- * 
- * @minItems 2
- * @maxItems 2
- */
-selection?: ([number, number] | null)
-to: number
 }
 export interface DecoderOut {
 decoder: DecoderSummary
