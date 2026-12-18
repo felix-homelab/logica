@@ -966,6 +966,57 @@ examples have them **[O]**:
     with large reads, **242 to 245 MB/s** with reads of one burst, four or five packets.
     From an event to the next arming the relay takes 1.6 to 1.7 µs where the test pattern's
     short path takes 0.4: the relay has no short path yet.
+  - **Built for size, the firmware was what held the stream back** (2026-12-18, later). The
+    profile both images share has `opt-level = "z"`, which the bootloader needs for its
+    4 KiB. With the application alone built for speed (`opt-level = 3`, 35,080 bytes in
+    place of 20,016, the bootloader's image the same byte for byte) and nothing else
+    changed, on the same MacBook:
+
+    | | built for size | built for speed |
+    | --- | --- | --- |
+    | test stream, bursts of 3 | up to 257 MB/s | 257 to 258 MB/s |
+    | test stream, bursts of 4 | 264 to 281 MB/s | 283 to 285 MB/s |
+    | test stream, bursts of 5 | 265 to 292 MB/s | 297 to 312 MB/s |
+    | relay at 100 MS/s, bursts of 4 | 226 to 245 MB/s, 91 to 98 MS/s arrive | 250.0 MB/s, 100.0 MS/s arrive |
+
+    Thirty rounds of a relay of 2 GB at 100 MS/s, test streams of 1 GB in bursts of five
+    and of four, and a relay at 25 MS/s: every relay 250.0 and 62.5 MB/s with every block
+    right, none dropped and none lost, every word of the 60 test streams right. Bursts of
+    five ran at one of two rates, 312.3 MB/s in 20 of the 30 and 297 to 305 in the rest,
+    for many streams on end; after the link has come up anew it can be either. What
+    chooses between them is not known.
+
+    Built for size the figures moved by a tenth from one build to the next with the same
+    stream code, which is what led here: 226 MB/s from one image and 250 from the next,
+    three times in turn. What the relay sends at 100 MS/s is 250 MB/s of the test pattern,
+    so it now carries all of it; how much more it could carry this design cannot show.
+  - What sets the rate once the firmware is fast, from throwaway builds that waited a
+    chosen time between a burst's event and the next arming, or armed in three writes
+    worked out beforehand:
+    - **The host takes a burst only at certain moments, about 3 µs apart.** An arming up to
+      some point costs nothing, the next 3 µs later is the whole 3 µs slower, and one that
+      falls on the edge has the host stop its bursts early (64 stops in 100,000 bursts in the
+      middle, 15,000 at the edge). So earlier is not better by itself: the relay armed
+      0.5 µs after the event gave 226 MB/s where 1.6 µs gave 242.
+    - **A burst takes more than its packets.** A packet is 2.1 µs on the wire; from one
+      burst to the next it is 11.9 µs with three packets, 14.4 with four and 16.4 or 17.2
+      with five (the firmware built for speed, nothing stopped). So what is not packets is
+      some 6 µs a burst, and longer bursts are where more would come from.
+    - **Six packets or more taken in one go still fail**, whatever is armed and whatever the
+      "ready" announces (16 armed and announced work when the host's reads are of four or
+      five packets, and fail when they are of six). The host has the six packets, right;
+      the block reports no event and its register still shows them all unsent; the host's
+      next read fails. The cable is not it: a second one gave the same figures to 1 MB/s.
+      `LINK_ERR_STATUS`, `LINK_ERR_CNT` and `LINK_HP_BUF_CTRL` read `0x200`, 1 and 8 after
+      good and failed streams alike, and writes of 1 to 16 to the last change nothing
+      (32 and more end the stream). What happens on the wire needs an analyser for USB 3.
+    - **Right at its event the block's registers are not final.** For some tens of
+      nanoseconds the sequence number can still count a packet the host has refused (armed
+      by that reading, the next burst left a packet out), and the buffer address written
+      then is at times taken 4 bursts further on (one burst of a relay then came from the
+      wrong place in the ring, once in some 100,000). The firmware's handler is past both
+      before it writes; anything quicker has to read the register until two readings agree
+      and must not write the address in the first 0.3 µs.
   - Four times in four minutes the analyser left USB 3 and came back on USB 2
     (gateware/stream/README.md, "The link at 120 MHz"). The computer's own record says
     more (`/usr/bin/log show` with the subsystem `com.apple.usb`: every time a device is
