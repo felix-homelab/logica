@@ -163,6 +163,35 @@ counts as RESET# low too. (tMRD and tRTP are one clock of the logic and cannot b
 The first run of these found every wait a clock longer than it needed to be; they were made
 exact, which took the throughput from 0.87 to 0.90 words a clock.
 
+The choice of the command is the controller's longest logic, and two things keep it short
+(2026-12-18). Whether words are in the memory that no read has asked for is a register, set by
+a write and worked out anew by a read, as the count of free words already was. And the bank's
+state (its row open, the row the same, its waits over) is looked up for the next word to read
+and the next to write side by side, and the kind of run only chooses between the two answers,
+where it chose the word first and the row compare came after it. What the controller does is
+the same: the four runs give the figures above to the word, and the rest of `check.sh` passes,
+the stream through the memory included (the build server's simulation 47 for the controller
+and the long test, the stream on the computer). One placement each, from the same sources but
+for `ddr3_fifo.v`:
+
+| design | before | after |
+|---|---|---|
+| `memory_top` (build.tcl) | 0.47 ns to spare (build 49) | 0.73 ns (build 45) |
+| `inputs_memory_top` (gateware/inputs, build_memory.tcl) | 0.21 ns (build 50) | 0.30 ns (build 46) |
+
+After it the bench design's worst path is in the packer (a token to the block's checksum), the
+controller's own (a bank's wait to another's) has 0.87 ns. A placement moves these figures by
+as much as the change does, so they say no more than that it did not cost anything; neither
+image has run on a device yet.
+
+Seven wrong copies of the changed lines (simulation 48): words taken for stored after the last
+was read, for good or for one read more; the open row looked up for the write's word only, or not compared
+for a read; the wait before a read or write, before closing and before opening a row taken
+from the other word's bank. Six fail. The wait before closing a row taken from the write's
+bank passes these runs. A row is closed only when the FIFO comes back to its bank, eight rows
+on, and then that bank's wait is mostly long over or the write's word is in the same bank; that
+it can never differ is not shown, and the testbench has no run that would catch it.
+
 ## The PHY (rtl/ddr3_phy.v, rtl/memory_clocks.v)
 
 The part that drives the pins, from the facts in [PROVENANCE.md](PROVENANCE.md); written and
