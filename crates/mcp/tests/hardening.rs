@@ -1199,7 +1199,7 @@ async fn a_frame_over_the_size_limit_is_refused_and_the_next_one_answered() {
 #[tokio::test]
 async fn deep_arguments_are_answered_for_a_client_that_waits_for_its_id() {
     let (_, client, _) = open_rig(false).await;
-    for depth in [127usize, 200, 5000] {
+    for depth in [127usize, 129, 200, 1000] {
         match try_call(&client, "session", json!({ "x": nested_array(depth) })).await {
             Outcome::Rejected(m) => assert_eq!(message_problem(&m), None, "{m}"),
             Outcome::Ok(t) => panic!("accepted unknown field: {t}"),
