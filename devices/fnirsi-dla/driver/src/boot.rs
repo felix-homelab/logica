@@ -101,6 +101,18 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(2);
 /// The least a reply sent with a stream is waited for, however short the stream's waits are.
 const REPLY_WAIT: Duration = Duration::from_secs(3);
 
+/// Whether a read of a stream asks for one burst only, with more of them waiting.
+///
+/// On macOS the host's controller takes a burst faster when it ends a read: a DLA-32 Plus on a
+/// MacBook's own port gave 277 MB/s of the firmware's test pattern with reads of one burst of
+/// four packets and 220 MB/s with reads of a megabyte, and its relay 242 against 197 MB/s
+/// (firmware/usb3-research.md, "Read on a device"). Elsewhere this was not measured, and the
+/// reads stay as large as they were.
+pub(crate) const BURST_READS: bool = cfg!(target_os = "macos");
+
+/// How many reads of a stream wait at once: more where they are one burst each.
+const WAITING: usize = if BURST_READS { 16 } else { 4 };
+
 impl<T: Transport> UsbLink<T> {
     pub fn new(transport: T) -> Self {
         Self { transport }
@@ -122,7 +134,6 @@ impl<T: Transport> UsbLink<T> {
         stream: Stream,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
-        const WAITING: usize = 4;
         let Stream { endpoint, total, chunk, timeout } = stream;
         let (mut asked, mut got, mut waiting) = (0, 0, 0);
         let ask = |link: &mut Self, asked: &mut usize, waiting: &mut usize| -> Result<(), DeviceError> {

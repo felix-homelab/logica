@@ -94,6 +94,12 @@ impl From<DeviceError> for FirmwareError {
 
 /// Switching the supply off and on again waits 200 ms in the firmware before it answers.
 const ANSWER_WITHIN: Duration = Duration::from_secs(3);
+
+/// How many bytes one read of a stream asks for: whole bursts of `burst` bytes, as many as
+/// fit in `most`, or one burst only where that is faster ([`crate::boot::BURST_READS`]).
+fn read_size(burst: usize, most: usize) -> usize {
+    if crate::boot::BURST_READS { burst } else { burst * (most / burst).max(1) }
+}
 /// Listening takes the supply off for 200 ms and then listens for up to 4 s.
 const HEARD_WITHIN: Duration = Duration::from_secs(8);
 
@@ -216,7 +222,7 @@ impl<L: Link> Firmware<L> {
         let burst = usize::from(packets) * wire::STREAM_PACKET;
         let half_second =
             usize::try_from(per_second / 2).unwrap_or(usize::MAX).saturating_mul(wire::STREAM_PACKET);
-        let chunk = burst * (half_second.min(1 << 20) / burst).max(1);
+        let chunk = read_size(burst, half_second.min(1 << 20));
         Self::whole(self.stream_in(
             &wire::stream_relay(packets, bursts),
             packets,
@@ -256,7 +262,7 @@ impl<L: Link> Firmware<L> {
         let burst = usize::from(packets) * wire::STREAM_PACKET;
         let half_second =
             usize::try_from(per_second / 2).unwrap_or(usize::MAX).saturating_mul(wire::STREAM_PACKET);
-        let chunk = burst * (half_second.min(1 << 20) / burst).max(1);
+        let chunk = read_size(burst, half_second.min(1 << 20));
         self.stream_in(&wire::stream_relay(packets, bursts), packets, bursts, chunk, quiet, take)
     }
 
@@ -269,7 +275,7 @@ impl<L: Link> Firmware<L> {
     ) -> Result<(), FirmwareError> {
         // about a megabyte at a time, in whole bursts
         let burst = usize::from(packets) * wire::STREAM_PACKET;
-        let chunk = burst * ((1 << 20) / burst).max(1);
+        let chunk = read_size(burst, 1 << 20);
         Self::whole(self.stream_in(command, packets, bursts, chunk, ANSWER_WITHIN, &mut |piece| {
             take(piece);
             !piece.is_empty()
@@ -515,6 +521,24 @@ pub(crate) mod tests {
     use logica_dla_firmware::lines::Setting;
 
     use super::*;
+
+    #[test]
+    fn a_read_asks_for_whole_bursts() {
+        for packets in 1..=16 {
+            let burst = packets * 1024;
+            for most in [0, 1024, 4096, 350 * 1024, 1 << 20] {
+                let size = super::read_size(burst, most);
+                assert!(
+                    size >= burst && size.is_multiple_of(burst),
+                    "{packets} packets, at most {most}: {size}"
+                );
+                assert!(size == burst || size <= most, "{packets} packets, at most {most}: {size}");
+                if crate::boot::BURST_READS {
+                    assert_eq!(size, burst);
+                }
+            }
+        }
+    }
 
     #[derive(Default)]
     pub(crate) struct Chip {

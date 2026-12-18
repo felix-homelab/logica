@@ -27,6 +27,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   computer's reads wait before the analyser starts sending, and the note on dropped samples
   says how far into the capture the first one was. (#113)
 
+### Changed
+
+- **On macOS, a capture from an FNIRSI DLA with Logica's experimental firmware arrives about
+  a fifth faster.** The driver reads the stream one burst at a time: on a DLA-32 Plus
+  242 MB/s reach the computer instead of 197, which is 97 MS/s of 32 channels that change
+  with every sample. Other systems read as before. (#129)
+
 ### Removed
 
 - **The Saleae Logic Pro 16 is no longer listed.** Its driver was never finished: the analyser
