@@ -46,7 +46,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
-- **A capture with a far-off sample is refused with a reason instead of using gigabytes.** The capture store holds at most 2^44 samples (4.9 hours at 1 GHz). A file or device that places a sample beyond that, for example a timestamp far too large, now fails with "too long to hold" instead of allocating a summary for every empty stretch. (#144)
+- **A capture with a far-off sample is refused with a reason instead of using gigabytes.** The capture store holds at most 2^44 samples (4.9 hours at 1 GHz). A file or device that places a sample beyond that, for example a timestamp far too large, now fails with "too long to hold" instead of allocating a summary for every empty stretch. (#145)
 - **A damaged VCD file is refused at once instead of filling the memory.** A `$var` that claims
   billions of bits, or a timestamp far beyond the rest of the file, made the import run for
   minutes and ask for gigabytes; it now says why it cannot read the file. (#140)
