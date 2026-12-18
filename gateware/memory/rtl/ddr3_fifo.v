@@ -92,7 +92,9 @@ module ddr3_fifo #(
     // so that "full" is a compare with 0 on the path that chooses the command
     reg [WORD_BITS:0] free = 1 << WORD_BITS;
     wire stored_full = free == 0;
-    wire stored = wp != issued;         // words in the memory not yet asked for
+    // words in the memory not yet asked for (wp != issued): kept in a register for the same
+    // reason, set by a write and, for a read, worked out from the pointers off that path
+    reg stored = 1'b0;
 
     // read data on its way and in the queue
     localparam QUEUE = 1 << QUEUE_BITS;
@@ -166,7 +168,18 @@ module ddr3_fifo #(
     wire [WORD_BITS:0] word = go_read ? issued : wp;
     wire [2:0]  b = bank_of(word);
     wire [14:0] row = row_of(word);
-    wire hit = open[b] && open_row[b] == row;
+    // The bank's state is looked at for both words, the next to read and the next to write,
+    // and only then chosen by go_read: comparing the open row after the choice put the row
+    // compare behind the choice of a run, on the way to wr_ready.
+    wire [2:0] b_rd = bank_of(issued);
+    wire [2:0] b_wr = bank_of(wp);
+    wire hit_rd = open[b_rd] && open_row[b_rd] == row_of(issued);
+    wire hit_wr = open[b_wr] && open_row[b_wr] == row_of(wp);
+    wire hit = go_read ? hit_rd : hit_wr;
+    wire is_open = go_read ? open[b_rd] : open[b_wr];
+    wire rw_ok = go_read ? rw_wait[b_rd] == 0 : rw_wait[b_wr] == 0;
+    wire pre_ok = go_read ? pre_wait[b_rd] == 0 : pre_wait[b_wr] == 0;
+    wire act_ok = go_read ? act_wait[b_rd] == 0 : act_wait[b_wr] == 0;
     wire turn_ok = go_read ? wr_rd_wait == 0 : rd_wr_wait == 0;
     wire faw_ok = faw[3] >= T_FAW;
     wire refresh_due = refreshes_owed != 0;
@@ -192,9 +205,9 @@ module ddr3_fifo #(
                 if (open != 0) cmd = all_pre_ok ? C_PREA : C_NOP;
                 else if (all_act_ok) cmd = C_REF;
             end else if (want) begin
-                if (hit) cmd = (rw_wait[b] == 0 && turn_ok) ? (go_read ? C_READ : C_WRITE) : C_NOP;
-                else if (open[b]) cmd = pre_wait[b] == 0 ? C_PRE : C_NOP;
-                else cmd = (act_wait[b] == 0 && faw_ok) ? C_ACT : C_NOP;
+                if (hit) cmd = (rw_ok && turn_ok) ? (go_read ? C_READ : C_WRITE) : C_NOP;
+                else if (is_open) cmd = pre_ok ? C_PRE : C_NOP;
+                else cmd = (act_ok && faw_ok) ? C_ACT : C_NOP;
             end
         end
     end
@@ -231,6 +244,7 @@ module ddr3_fifo #(
             open <= 8'd0;
             wp <= 0;
             issued <= 0;
+            stored <= 1'b0;
             taken <= 0;
             q_wp <= 0;
             q_rp <= 0;
@@ -291,9 +305,11 @@ module ddr3_fifo #(
                             if (cmd == C_WRITE) begin
                                 mem_wrdata <= wr_data;
                                 wp <= wp + 1'b1;
+                                stored <= 1'b1;
                                 wr_rd_wait <= T_WR_RD - 1;
                             end else begin
                                 issued <= issued + 1'b1;
+                                stored <= issued + 1'b1 != wp;
                                 rd_wr_wait <= T_RD_WR - 1;
                             end
                         end
