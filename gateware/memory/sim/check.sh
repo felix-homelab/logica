@@ -26,8 +26,9 @@ for run in "1 6" "2 6" "3 12" "4 3"; do
     case "$result" in PASS*) ;; *) exit 1 ;; esac
 done
 # the long test of the bench design: every bit right, one pin broken after the calibration
-# and one broken from the start; then writing and reading at once, every bit right
-for run in "0 0" "1 0" "2 0" "0 1"; do
+# and one broken from the start; one broken only in the words that try the calibration, which
+# must then not pass; then writing and reading at once, every bit right
+for run in "0 0" "1 0" "2 0" "3 0" "0 1"; do
     set -- $run
     broken=$1
     iverilog -g2005 -P memory_check_tb.BREAK=$1 -P memory_check_tb.MIXED=$2 -o "$work/check.vvp" \

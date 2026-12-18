@@ -191,7 +191,11 @@ Logica
     │   │           and meets timing at 400 MHz; on a DLA-32 Plus it calibrates and moves
     │   │           116 GiB in a long test at 400 MHz without a wrong bit, once the memory
     │   │           terminates the writes, and 71 GiB writing and reading at once; again
-    │   │           on 2026-12-18, 244 and 149 GiB, the strobes' whole sweep clean. How
+    │   │           on 2026-12-18, 244 and 149 GiB, the strobes' whole sweep clean. About
+    │   │           one load in five starts wrong, why is not known: the calibration tries
+    │   │           what it found, and a load that fails goes without the memory instead
+    │   │           of giving damaged blocks; starting again inside the design did not
+    │   │           cure it (gateware/memory, "Loads that go wrong"). How
     │   │           much room the settings have and what heat does is not known. The
     │   │           stream core sends every block through it: on a device the test pattern
     │   │           right at 1 to 100 MS/s with nothing dropped, at 100 MS/s for 4.3 s

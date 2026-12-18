@@ -5,7 +5,9 @@
 // word, and reports as it goes. The report is a word the stream core samples; it shows each of
 // eight words in turn for 2^16 clocks (655 us), the word's number in its top four bits:
 //
-//   8 latency 000 found        the calibration: the latency taken, the pins that found a slot
+//   8 latency 000 passed 0000 found
+//                               the calibration: the latency taken, whether the words read
+//                               after it were right (bit 20), the pins that found a slot
 //   9 filling 000 bad pins     the pins that ever gave back a wrong bit
 //   a bad words[27:0]          words with a wrong bit on pins 0 to 7, up to 2^28 - 1
 //   b checked[47:20]           words checked, in 2^20s
@@ -19,6 +21,11 @@
 // latency at which every pin found a slot is kept; if none, after all 16, the one at which
 // the most did, so that one byte's trouble does not hide the other's (the pins without a
 // slot then show as bad). The words are those of memory_sweep.v.
+//
+// What it found is then tried: 2^VERIFY_BITS words written and read back. 32 words can come
+// back right from a memory that then gives wrong ones (README.md, "Loads that go wrong").
+// `passed` says that every pin found a slot and every word of the trial was right; the test
+// goes on either way, so that it shows what is wrong.
 //
 // With WRITE_SWEEP, instead of filling the whole memory, it steps both strobes' output delays
 // through all 128 settings (a MOVE pulse each, LOAD_N at the end back to the start); at each it
@@ -34,7 +41,8 @@
 // still checked.
 //
 // With HAND_OVER it only calibrates: then it lets go of the FIFO, empty, and says so with
-// `calibrated`, for a design that uses the memory (memory_top.v, CHECK = 3).
+// `calibrated`, for a design that uses the memory (memory_top.v, CHECK = 3). A calibration
+// that did not pass never says so: the design then goes without the memory.
 
 `default_nettype none
 
@@ -44,7 +52,8 @@ module memory_check #(
     parameter WRITE_SWEEP = 0,
     parameter SWEEP_BITS = 15,          // words at each setting of the sweep: 2^SWEEP_BITS
     parameter HAND_OVER = 0,
-    parameter MIXED = 0
+    parameter MIXED = 0,
+    parameter VERIFY_BITS = 16          // words read to try the calibration: 2^VERIFY_BITS
 ) (
     input  wire         clk,
     input  wire         started,
@@ -60,6 +69,7 @@ module memory_check #(
     output reg  [63:0]  read_shift = 64'd0,
     output reg  [3:0]   read_latency = 4'd0,
     output wire         calibrated,         // with HAND_OVER: done, and the FIFO let go
+    output reg          passed = 1'b0,      // every pin a slot, and the words tried after it right
     output reg  [1:0]   dqs_move = 2'b00,       // a falling edge moves a byte's strobe a step
     output reg          dqs_load_n = 1'b1,      // low: both strobes back to their start
 
@@ -109,12 +119,16 @@ module memory_check #(
     reg         taken = 1'b0;
     reg [127:0] got = 128'd0, want = 128'd0;
 
-    localparam S_WAIT = 3'd0, S_WRITE = 3'd1, S_READ = 3'd2, S_SETTLE = 3'd3, S_NEXT = 3'd4,
-               S_FILL = 3'd5, S_DRAIN = 3'd6, S_STEP = 3'd7;
+    localparam S_WAIT = 4'd0, S_WRITE = 4'd1, S_READ = 4'd2, S_SETTLE = 4'd3, S_NEXT = 4'd4,
+               S_FILL = 4'd5, S_DRAIN = 4'd6, S_STEP = 4'd7, S_TRY_FILL = 4'd8,
+               S_TRY_DRAIN = 4'd9, S_TRY_END = 4'd10;
+    localparam VERIFY = WRITE_SWEEP == 0;
+    localparam [WORD_BITS:0] TRIED = VERIFY_BITS < WORD_BITS ? 1 << VERIFY_BITS : 1 << (WORD_BITS - 1);
     localparam [WORD_BITS:0] FILLED = WRITE_SWEEP ? 1 << SWEEP_BITS : 1 << WORD_BITS;
     reg [6:0]  delay_at = 7'd0;
-    reg [2:0]  state = S_WAIT;
-    assign calibrated = HAND_OVER != 0 && state == S_FILL;
+    reg [3:0]  state = S_WAIT;
+    assign calibrated = HAND_OVER != 0 && state == S_FILL && passed;
+    reg        tried_bad = 1'b0;
     reg [3:0]  slot = 4'd0;
     reg [7:0]  count = 8'd0;
     reg [15:0] good = 16'hFFFF;
@@ -145,6 +159,7 @@ module memory_check #(
         if (rd_valid && rd_ready) next_out <= next_out + 1;
         if (taken) begin
             good <= good & good_pins(got, want);
+            if (state >= S_TRY_FILL && got != want) tried_bad <= 1'b1;
             if (state == S_FILL || state == S_DRAIN) begin
                 checked <= checked + 1'b1;
                 bad_pins <= bad_pins | ~good_pins(got, want);
@@ -203,7 +218,7 @@ module memory_check #(
                 state <= S_WRITE;
                 if ((found | good) == 16'hFFFF) begin
                     found <= 16'hFFFF;
-                    state <= S_FILL;
+                    state <= VERIFY ? S_TRY_FILL : S_FILL;
                 end else if (slot != 4'd8) begin
                     slot <= slot + 1'b1;
                     for (pin = 0; pin < 16; pin = pin + 1)
@@ -251,7 +266,30 @@ module memory_check #(
                     count <= 8'd40;
                 end
             end
-            default: begin                      // S_STEP: report, move the strobes, again
+            S_TRY_FILL: begin                   // what it found, tried on more words
+                wr_valid <= 1'b1;
+                if (used >= TRIED) begin
+                    wr_valid <= 1'b0;
+                    state <= S_TRY_DRAIN;
+                end
+            end
+            S_TRY_DRAIN: begin
+                wr_valid <= 1'b0;
+                rd_ready <= 1'b1;
+                if (!wr_valid && used == 0 && !(rd_valid && rd_ready)) begin
+                    rd_ready <= 1'b0;
+                    count <= 8'd40;
+                    state <= S_TRY_END;
+                end
+            end
+            S_TRY_END: begin
+                if (count != 0) count <= count - 1'b1;
+                else begin
+                    passed <= !tried_bad;
+                    state <= S_FILL;
+                end
+            end
+            S_STEP: begin                       // report, move the strobes, again
                 if (count == 8'd40)
                     report <= {4'h6, delay_at, read_latency, found, 1'b0};
                 if (count == 8'd20)
@@ -274,11 +312,12 @@ module memory_check #(
                     state <= S_WRITE;
                 end
             end
+            default: state <= S_WAIT;
         endcase
         rotate <= rotate + 1'b1;
         if (rotate == 16'hFFFF) shown <= shown + 1'b1;
         if (!WRITE_SWEEP) case (shown)
-            3'd0: report <= {4'h8, read_latency, 8'd0, found};
+            3'd0: report <= {4'h8, read_latency, 3'd0, passed, 4'd0, found};
             3'd1: report <= {4'h9, 3'd0, state == S_FILL, 8'd0, bad_pins};
             3'd2: report <= {4'ha, bad_low};
             3'd3: report <= {4'hb, checked[47:20]};
