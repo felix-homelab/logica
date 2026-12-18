@@ -156,7 +156,11 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-The image is 2,812 bytes (2026-12-13). The limit is what runs fast: with the memory split this
+The image is 35,080 bytes (2026-12-18). It is built for speed, where the bootloader, in the same
+profile, is built for size: built for size (20,016 bytes) the stream's loops were slow enough to
+miss the moments at which the host takes a burst, and a relay carried 226 to 245 MB/s where it
+now carries the 250 MB/s a capture at 100 MS/s gives (firmware/usb3-research.md, "Read on a
+device"). The limit is what runs fast: with the memory split this
 board needs, code above 64 KiB runs several times slower
 ([bootloader/README.md](../bootloader/README.md#on-a-device)), and the link fails above it.
 The version is Logica's (ADR 0012), unlike the bootloader's, which has its own.

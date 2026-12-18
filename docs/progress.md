@@ -91,7 +91,9 @@ Logica
     │   ├── [~] USB 3, written by us in Rust (firmware/usb3-research.md)
     │   │   ├── [x] Link comes up; the computer enumerates it; commands work over it
     │   │   ├── [x] A test stream leaves at 219 to 262 MB/s (the stock device: 250); on
-    │   │   │       macOS 277 to 281 MB/s with reads of one burst
+    │   │   │       macOS 284 MB/s in bursts of four and 297 (the computer idle) to 312 (busy)
+    │   │   │       of five, with reads of one burst and the firmware built for speed; bursts
+    │   │   │       of six and more fail there
     │   │   ├── [x] A failed stream does not block the next one
     │   │   ├── [~] Why the stream's rate changes between runs: on macOS it follows the
     │   │   │       size of the host's reads; on Windows not measured again
@@ -164,9 +166,9 @@ Logica
     │   │   │   ├── [x] A link clock faster than 25 MHz: 60 MHz from the MCU's clock,
     │   │   │   │       236 MB/s measured (the stock analyser streams about 250 MB/s)
     │   │   │   ├── [x] 120 MHz, the MCU's clock itself, through the I/O's output registers:
-    │   │   │   │       on a device 197 to 200 MB/s relayed, 79 MS/s of the test pattern at
-    │   │   │   │       100 MS/s, 168 runs right; four losses of the USB 3 link in one quarter of
-    │   │   │   │       an hour not explained; the inputs designs still at 60 MHz
+    │   │   │   │       on a device 250 MB/s relayed, all of the test pattern at 100 MS/s;
+    │   │   │   │       four losses of the USB 3 link within minutes of a cable being connected
+    │   │   │   │       not explained; the inputs designs still at 60 MHz
     │   │   │   ├── [x] stream: the packer's blocks as frames, from a test pattern at up to
     │   │   │   │       25 MS/s, the link at 60 MHz; on a device every sample checked by the
     │   │   │   │       host's decoder, drops reported
