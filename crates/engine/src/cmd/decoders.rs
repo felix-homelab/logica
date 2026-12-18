@@ -96,7 +96,7 @@ fn follow_stack(e: &mut Engine, capture: &str, decoder_id: &str) {
         let Ok(c) = e.capture(capture) else { return };
         let cfg = c.decoders[&id].config.clone();
         let (result, live) = decode_now(e, capture, &cfg).unwrap_or_else(|x| {
-            let note = format!("Nothing is decoded since {name} changed: {}", x.message);
+            let note = format!("{}{}", nothing_since(&name), x.message);
             (DecodeResult { notes: vec![note], ..DecodeResult::default() }, None)
         });
         let mut d = decoder(e, capture, cfg, result);
@@ -105,6 +105,31 @@ fn follow_stack(e: &mut Engine, capture: &str, decoder_id: &str) {
         c.decoders.insert(id.clone(), d);
         e.emit(Event::DecoderUpdated { capture: capture.into(), decoder: id.clone() });
         follow_stack(e, capture, &id);
+    }
+}
+
+/// The start of the note of a stacked decoder that no longer fits the decoder it reads.
+fn nothing_since(name: &str) -> String {
+    format!("Nothing is decoded since {name} changed: ")
+}
+
+/// A decoder was renamed: the decoders reading it that say why they decode nothing name it anew.
+/// What they decode does not change.
+fn rename_in_notes(e: &mut Engine, capture: &str, decoder_id: &str, old: &str, new: &str) {
+    let Ok(c) = e.capture_mut(capture) else { return };
+    let (from, to) = (nothing_since(old), nothing_since(new));
+    let mut renamed = Vec::new();
+    for id in readers(&c.decoders, decoder_id) {
+        let Some(d) = c.decoders.get_mut(&id) else { continue };
+        for n in &mut d.result.notes {
+            if let Some(why) = n.strip_prefix(&from) {
+                *n = format!("{to}{why}");
+                renamed.push(id.clone());
+            }
+        }
+    }
+    for decoder in renamed {
+        e.emit(Event::DecoderUpdated { capture: capture.into(), decoder });
     }
 }
 
@@ -364,6 +389,8 @@ pub(crate) fn update(e: &mut Engine, _: &Ctx, i: DecoderUpdateIn) -> Result<Done
     super::analog::follow_decoder(e, &i.capture, &i.decoder);
     if !same {
         follow_stack(e, &i.capture, &i.decoder);
+    } else if let Some(name) = i.name.as_deref().filter(|n| *n != old.name) {
+        rename_in_notes(e, &i.capture, &i.decoder, &old.name, name);
     }
     let codes: std::collections::BTreeSet<ProblemCode> = before.keys().chain(after.keys()).copied().collect();
     let problem_changes = codes
