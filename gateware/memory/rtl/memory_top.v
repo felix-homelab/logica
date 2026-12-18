@@ -7,9 +7,10 @@
 // `LOGICA_WORDS=... dla_capture 100000000 ...` (README.md).
 //
 // With CHECK = 3 it is a capture design instead: the stream design's test pattern
-// (gateware/stream/rtl/stream_top.v), every block through the memory's FIFO (the core's
-// MEMORY = 1), once memory_check has calibrated the reads and let go of the FIFO; the host
-// checks every sample as for the stream design. CHECK = 4 is the long test writing and reading
+// (gateware/stream/rtl/stream_top.v), its blocks through the memory's FIFO (the core's
+// MEMORY = 1) or past it while it is empty (BYPASS), once memory_check has calibrated the
+// reads and let go of the FIFO, and all past it before; the host checks every sample as for
+// the stream design. CHECK = 4 is the long test writing and reading
 // at once (memory_check.v, MIXED).
 
 `default_nettype none
@@ -20,7 +21,12 @@ module memory_top #(
     parameter [14:0] RTT_NOM = 15'h0004,  // the memory's termination, 60 ohms (rtl/ddr3_fifo.v)
     // 0: sweep the read settings; 1: the long test; 2: sweep the strobes' delays; 3: the
     // stream design through the memory; 4: the long test, writing and reading at once
-    parameter CHECK = 0
+    parameter CHECK = 0,
+    // With CHECK = 3: 1: a block goes past the memory while it is empty (stream_core, BYPASS);
+    // 0: every block through it, so that every capture checks the memory.
+    parameter BYPASS = 1,
+    // With CHECK = 3: 0: the core is never given the memory, as if it had not calibrated.
+    parameter USE_MEMORY = 1
 ) (
     input  wire        clk_50m,
     input  wire [4:0]  from_mcu,
@@ -131,7 +137,8 @@ module memory_top #(
         .DIVIDE(CHECK == 3 ? 100 : 1),
         .MCU_CLOCK(1),
         .SETTINGS(1),
-        .MEMORY(CHECK == 3)
+        .MEMORY(CHECK == 3),
+        .BYPASS(BYPASS)
     ) core (
         .clk_50m(clk_50m),
         .clk_sample(clk),
@@ -153,7 +160,8 @@ module memory_top #(
         .mem_rd_valid(handed && rd_valid),
         .mem_rd_data(rd_data),
         .mem_rd_ready(core_rd_ready),
-        .mem_empty(used == 0 && !rd_valid)
+        .mem_empty(used == 0 && !rd_valid),
+        .mem_ok(handed && USE_MEMORY != 0)
     );
 
     assign pwm_out = 4'b0000;

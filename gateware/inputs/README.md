@@ -173,8 +173,10 @@ high from 672.
 out is `rtl/inputs_sampler.v`, which both tops share; it samples on the memory's 100 MHz logic
 clock (`gateware/memory/rtl/memory_buffer.v`: the memory's clocks, controller, PHY and the
 calibration of its reads) instead of the PLL's, and its core has `MEMORY = 1`, so that the
-512 MB take up what the link cannot carry at once. Until the memory has calibrated, a few
-milliseconds after loading, samples are dropped and a start waits. Built with
+512 MB take up what the link cannot carry at once. A block goes past the memory while it is
+empty, and every block does until the memory has calibrated, a few milliseconds after
+loading, or if it never does (gateware/memory, "The way past the memory"; with it the design
+is build 56 of 2026-12-18, 0.57 ns to spare, `cb3a3950…cbfd`, not yet run on a device). Built with
 `build_memory.tcl` and `constraints/inputs_memory.fdc` (the inputs design's pins with the
 memory's clocks and pins): 7,712 LUTs, 4,876 registers, every I/O bank in use; 0.33 ns to
 spare, SHA-256 `3494bd33…5efe`. Its timing is close enough that the placement matters: the
