@@ -207,6 +207,15 @@ pub(crate) fn disconnect(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done
     Ok(Done::never(out(&Nothing {}), format!("disconnected {}", i.device)))
 }
 
+/// Fails if `device` is not connected, without taking its lease: a call that is refused must not
+/// leave the caller holding a device it never connected.
+fn need_connected(e: &Engine, device: &str) -> Result<(), CommandError> {
+    if e.devices.contains_key(device) {
+        return Ok(());
+    }
+    Err(err(ErrorCode::InvalidInput, format!("Connect {device} first with device.connect.")))
+}
+
 fn connected_device<'a>(e: &'a mut Engine, device: &str) -> Result<&'a mut OpenDevice, CommandError> {
     e.devices
         .get_mut(device)
@@ -238,6 +247,7 @@ pub(crate) fn set_output(e: &mut Engine, ctx: &Ctx, i: OutputSetIn) -> Result<Do
         ));
     }
     entry(e, &i.device)?;
+    need_connected(e, &i.device)?;
     use_lease(e, &i.device, &ctx.actor)?;
     let d = connected_device(e, &i.device)?;
     let applied = match (d.device.as_mut(), &d.output_queue) {
@@ -259,6 +269,7 @@ pub(crate) fn set_output(e: &mut Engine, ctx: &Ctx, i: OutputSetIn) -> Result<Do
 
 pub(crate) fn configure(e: &mut Engine, ctx: &Ctx, i: DeviceConfigureIn) -> Result<Done, CommandError> {
     entry(e, &i.device)?;
+    need_connected(e, &i.device)?;
     use_lease(e, &i.device, &ctx.actor)?;
     need_free(e, &i.device)?;
     let d = connected_device(e, &i.device)?;
@@ -336,6 +347,7 @@ fn check_together(
             ));
         }
         entry(e, id)?;
+        need_connected(e, id)?;
         use_lease(e, id, &ctx.actor)?;
         need_free(e, id)?;
         let d = connected_device(e, id)?;
@@ -503,12 +515,12 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
 
 pub(crate) fn stop(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done, CommandError> {
     entry(e, &i.device)?;
-    use_lease(e, &i.device, &ctx.actor)?;
     let k = e
         .running
         .iter()
         .position(|r| r.devices.contains(&i.device))
         .ok_or_else(|| err(ErrorCode::InvalidInput, format!("No capture is running on {}.", i.device)))?;
+    use_lease(e, &i.device, &ctx.actor)?;
     let r = e.running.remove(k);
     r.stop.stop();
     e.finish_running(r);

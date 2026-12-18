@@ -166,6 +166,9 @@ pub struct Running {
 /// The devices back, by id, and how the capture went.
 pub type RunResult = (Vec<(String, Box<dyn Device>)>, Result<RunOutcome, String>);
 
+/// How many history entries the engine keeps; older ones can no longer be undone.
+pub const HISTORY_LIMIT: usize = 10_000;
+
 pub struct Engine {
     pub(crate) cfg: EngineConfig,
     pub(crate) registry: Registry,
@@ -387,6 +390,11 @@ impl Engine {
                 summary: done.summary.clone(),
             };
             self.history.push(entry);
+            // the oldest entries go: a session that runs for days must not keep every command
+            // it ever ran (and every command scans the list for the actor's redo entries)
+            if self.history.len() > HISTORY_LIMIT {
+                self.history.drain(..self.history.len() - HISTORY_LIMIT);
+            }
             self.emit(Event::CommandExecuted {
                 entry: Some(id),
                 actor: actor.clone(),
@@ -404,10 +412,12 @@ impl Engine {
     fn entry_arg(input: &Value) -> Result<Option<u64>, CommandError> {
         match input.get("entry") {
             None | Some(Value::Null) => Ok(None),
-            Some(v) => v
-                .as_u64()
-                .map(Some)
-                .ok_or_else(|| err(ErrorCode::InvalidInput, "entry must be a history entry id.")),
+            Some(v) => v.as_u64().map(Some).ok_or_else(|| {
+                err(
+                    ErrorCode::InvalidInput,
+                    "The entry must be a history entry id, a whole number from the history.",
+                )
+            }),
         }
     }
 
