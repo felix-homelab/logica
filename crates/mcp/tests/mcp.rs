@@ -320,7 +320,7 @@ async fn errors_are_instructions_the_agent_can_read() {
     let m = err(&client, "decoder", json!({ "capture": "c1" })).await;
     assert_eq!(m, "decoder needs an action: add, update, remove.");
     let m = err(&client, "measure", json!({ "action": "median", "capture": "c1" })).await;
-    assert!(m.starts_with("measure needs an action"), "{m}");
+    assert_eq!(m, "measure has no action \"median\"; it needs one of: stats, edges, between, analog.");
     let m = err(&client, "run_command", json!({})).await;
     assert!(m.contains("logica://commands"), "{m}");
     let m = err(&client, "run_command", json!({ "command": "decoder.add", "input": { "capture": 1 } })).await;

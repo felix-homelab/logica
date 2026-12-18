@@ -48,6 +48,44 @@ struct Outcome {
     image: Option<String>,
 }
 
+/// The longest message sent back, in characters. A message names what was wrong, often by echoing
+/// the input; an input of 100,000 characters must not make an answer of that size.
+const MAX_MESSAGE_CHARS: usize = 600;
+
+/// Shortens a message that echoes a long input: its start and its end (where the advice is) stay.
+pub fn bounded(message: impl Into<String>) -> String {
+    let m: String = message.into();
+    let n = m.chars().count();
+    if n <= MAX_MESSAGE_CHARS {
+        return m;
+    }
+    let head: String = m.chars().take(MAX_MESSAGE_CHARS / 2).collect();
+    let tail: String = m.chars().skip(n - MAX_MESSAGE_CHARS / 4).collect();
+    format!("{head} … ({} characters left out) … {tail}", n - MAX_MESSAGE_CHARS / 2 - MAX_MESSAGE_CHARS / 4)
+}
+
+/// Subscriptions one legacy connection may hold.
+const MAX_SUBSCRIPTIONS: usize = 256;
+
+/// Why an `action` was refused: missing, not a string, or not one of the tool's.
+fn action_problem(tool: &str, given: Option<&Value>, actions: &str) -> String {
+    match given {
+        None | Some(Value::Null) => format!("{tool} needs an action: {actions}."),
+        Some(Value::String(a)) => {
+            bounded(format!("{tool} has no action \"{a}\"; it needs one of: {actions}."))
+        }
+        Some(other) => format!(
+            "The action of {tool} must be a string, not {}; it needs one of: {actions}.",
+            match other {
+                Value::Bool(_) => "a boolean",
+                Value::Number(_) => "a number",
+                Value::Array(_) => "an array",
+                _ => "an object",
+            }
+        ),
+    }
+}
+
 fn failed(message: impl Into<String>) -> CommandError {
     CommandError::new(ErrorCode::Failed, message)
 }
@@ -98,11 +136,11 @@ impl Logica {
         let (command, action) = match &tool.kind {
             Kind::Command(c) => (*c, String::new()),
             Kind::Actions(list) => {
-                let action =
-                    args.remove("action").and_then(|a| a.as_str().map(String::from)).unwrap_or_default();
+                let given = args.remove("action");
+                let action = given.as_ref().and_then(Value::as_str).unwrap_or_default().to_string();
                 let Some((_, c)) = list.iter().find(|(a, _)| *a == action) else {
                     let names: Vec<&str> = list.iter().map(|(a, _)| *a).collect();
-                    return Err(invalid(format!("{} needs an action: {}.", tool.name, names.join(", "))));
+                    return Err(invalid(action_problem(tool.name, given.as_ref(), &names.join(", "))));
                 };
                 (*c, action)
             }
@@ -169,7 +207,8 @@ impl Logica {
         actor: &Actor,
         ctx: &RequestContext<RoleServer>,
     ) -> Result<Outcome, CommandError> {
-        let action = args.remove("action").and_then(|a| a.as_str().map(String::from)).unwrap_or_default();
+        let given = args.remove("action");
+        let action = given.as_ref().and_then(Value::as_str).unwrap_or_default().to_string();
         let device = args.get("device").and_then(Value::as_str).unwrap_or("").to_string();
         match action.as_str() {
             "stop" => {
@@ -181,7 +220,7 @@ impl Logica {
                 });
             }
             "start" => {}
-            _ => return Err(invalid("capture needs an action: start or stop.")),
+            _ => return Err(invalid(action_problem("capture", given.as_ref(), "start or stop"))),
         }
         let config = args.remove("config");
         let wait = args.remove("wait").and_then(|w| w.as_bool()).unwrap_or(true);
@@ -249,14 +288,15 @@ impl Logica {
     }
 
     async fn read(&self, actor: &Actor, uri: &str) -> Result<Value, ErrorData> {
-        let not_found = || ErrorData::resource_not_found(format!("There is no resource {uri}."), None);
+        let not_found =
+            || ErrorData::resource_not_found(bounded(format!("There is no resource {uri}.")), None);
         let target = resources::parse(uri).ok_or_else(not_found)?;
         let Some((command, input)) = resources::command(&target) else {
             return Ok((*self.contract).clone());
         };
         let out = self.run(actor, command, input).await.map_err(|e| match e.code {
-            ErrorCode::NotFound => ErrorData::resource_not_found(e.message, None),
-            _ => ErrorData::invalid_params(e.message, None),
+            ErrorCode::NotFound => ErrorData::resource_not_found(bounded(e.message), None),
+            _ => ErrorData::invalid_params(bounded(e.message), None),
         })?;
         match target {
             Target::Capture(id) => out["captures"]
@@ -264,7 +304,10 @@ impl Logica {
                 .and_then(|a| a.iter().find(|c| c["id"] == id.as_str()))
                 .cloned()
                 .ok_or_else(|| {
-                    ErrorData::resource_not_found(format!("No capture with the id \"{id}\" is open."), None)
+                    ErrorData::resource_not_found(
+                        bounded(format!("No capture with the id \"{id}\" is open.")),
+                        None,
+                    )
                 }),
             _ => Ok(out),
         }
@@ -323,8 +366,9 @@ fn tool_result(r: Result<Outcome, CommandError>) -> CallToolResult {
             result
         }
         Err(e) => {
-            let mut result = CallToolResult::error(vec![ContentBlock::text(e.message.clone())]);
-            result.structured_content = Some(json!({ "code": e.code, "message": e.message }));
+            let message = bounded(e.message);
+            let mut result = CallToolResult::error(vec![ContentBlock::text(message.clone())]);
+            result.structured_content = Some(json!({ "code": e.code, "message": message }));
             result
         }
     }
@@ -357,7 +401,13 @@ impl ServerHandler for Logica {
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let Some(tool) = tools::find(&request.name) else {
-            return Err(ErrorData::invalid_params(format!("There is no tool \"{}\".", request.name), None));
+            return Err(ErrorData::invalid_params(
+                bounded(format!(
+                    "There is no tool \"{}\". The tools are listed by tools/list.",
+                    request.name
+                )),
+                None,
+            ));
         };
         let args = request.arguments.unwrap_or_default();
         Ok(tool_result(self.call(tool, args, &ctx).await).into())
@@ -443,11 +493,25 @@ impl ServerHandler for Logica {
     ) -> Result<(), ErrorData> {
         if resources::parse(&request.uri).is_none() {
             return Err(ErrorData::resource_not_found(
-                format!("There is no resource {}.", request.uri),
+                bounded(format!("There is no resource {}.", request.uri)),
                 None,
             ));
         }
-        self.legacy_subs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(request.uri);
+        {
+            let mut subs = self.legacy_subs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            // asking again for what is subscribed changes nothing (and must not notify twice)
+            if !subs.contains(&request.uri) {
+                if subs.len() >= MAX_SUBSCRIPTIONS {
+                    return Err(ErrorData::invalid_params(
+                        format!(
+                            "This connection already has {MAX_SUBSCRIPTIONS} subscriptions, the most there can be; unsubscribe from some first."
+                        ),
+                        None,
+                    ));
+                }
+                subs.push(request.uri);
+            }
+        }
         self.start_legacy_updates(ctx.peer.clone());
         Ok(())
     }
@@ -492,7 +556,7 @@ impl ServerHandler for Logica {
         let arg =
             |k: &str| args.get(k).and_then(Value::as_str).map(String::from).filter(|s| !s.trim().is_empty());
         let text = prompts::text(&request.name, arg).ok_or_else(|| {
-            ErrorData::invalid_params(format!("There is no prompt \"{}\".", request.name), None)
+            ErrorData::invalid_params(bounded(format!("There is no prompt \"{}\".", request.name)), None)
         })?;
         let desc = prompts::PROMPTS.iter().find(|p| p.0 == request.name).map_or("", |p| p.1);
         Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)])
