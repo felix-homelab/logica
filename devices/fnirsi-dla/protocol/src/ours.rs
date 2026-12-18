@@ -262,11 +262,7 @@ impl Loaded {
 pub fn parse_load(raw: &[u8]) -> Result<Loaded, Error> {
     let reply = body(LOAD, raw)?;
     if reply[2] != 1 {
-        return Err(Error::Refused(if reply[3] == 1 {
-            Refused::Malformed
-        } else {
-            Refused::Other(reply[3])
-        }));
+        return Err(Error::Refused(Refused::of_command(reply[3])));
     }
     let word = |at: usize| u32::from_le_bytes([reply[at], reply[at + 1], reply[at + 2], reply[at + 3]]);
     let eight = |at: usize| {
@@ -297,7 +293,7 @@ pub fn parse_load(raw: &[u8]) -> Result<Loaded, Error> {
 pub fn parse_flash(raw: &[u8]) -> Result<[u8; 3], Error> {
     let reply = body(FLASH, raw)?;
     if reply[2] != 1 {
-        return Err(Error::Refused(if reply[3] == 4 { Refused::SupplyOn } else { Refused::Other(reply[3]) }));
+        return Err(Error::Refused(Refused::of_command(reply[3])));
     }
     Ok([reply[4], reply[5], reply[6]])
 }
@@ -317,6 +313,10 @@ pub enum Refused {
     FpgaSupplyOff,
     /// The command needs the HSPI block switched on.
     HspiOff,
+    /// Nothing was tried yet, so there is nothing to read.
+    NotTried,
+    /// The command is for the other USB link than the one the analyser is on.
+    WrongLink,
     /// A reason this version does not know, or none.
     Other(u8),
 }
@@ -332,6 +332,19 @@ impl Refused {
         }
     }
 
+    /// For the commands whose reasons are the same for all of them: the codes `1`, `4`, `5`, `6`
+    /// and `7` of the firmware. `2` and `3` mean different things by command and are not here.
+    fn of_command(reason: u8) -> Self {
+        match reason {
+            1 => Self::Malformed,
+            4 => Self::SupplyOn,
+            5 => Self::NotTried,
+            6 => Self::WrongLink,
+            7 => Self::HspiOff,
+            other => Self::Other(other),
+        }
+    }
+
     pub fn reason(&self) -> &'static str {
         match self {
             Self::Malformed => "the command names a port, pin or setting that does not exist",
@@ -342,6 +355,12 @@ impl Refused {
             }
             Self::FpgaSupplyOff => "the link is switched on only while the FPGA has its supply",
             Self::HspiOff => "the HSPI block is off; switch it on first",
+            Self::NotTried => "nothing was tried since the firmware started, so there is nothing to read",
+            Self::WrongLink => {
+                "loading a design, and trying USB 3, work on USB 2 only, and a stream test on USB 3 only: \
+                 the analyser answers on the other link, which a command that moves the link's lines \
+                 would cut off"
+            }
             Self::Other(_) => "the firmware does not know that argument",
         }
     }
@@ -526,11 +545,7 @@ pub fn stream_relay(packets: u8, bursts: u32) -> [u8; 8] {
 pub fn parse_stream_test(raw: &[u8]) -> Result<(), Error> {
     let reply = body(STREAM_TEST, raw)?;
     if reply[2] != 1 {
-        return Err(Error::Refused(if reply[3] == 1 {
-            Refused::Malformed
-        } else {
-            Refused::Other(reply[3])
-        }));
+        return Err(Error::Refused(Refused::of_command(reply[3])));
     }
     Ok(())
 }
@@ -548,11 +563,7 @@ pub fn check_stream_burst(burst: &[u8], number: u32) -> Option<usize> {
 pub fn parse_try_usb3(raw: &[u8]) -> Result<(), Error> {
     let reply = body(TRY_USB3, raw)?;
     if reply[2] != 1 {
-        return Err(Error::Refused(if reply[3] == 1 {
-            Refused::Malformed
-        } else {
-            Refused::Other(reply[3])
-        }));
+        return Err(Error::Refused(Refused::of_command(reply[3])));
     }
     Ok(())
 }
@@ -632,7 +643,7 @@ pub fn link_flag_name(bit: u8) -> &'static str {
 pub fn parse_usb3_trial(raw: &[u8]) -> Result<Usb3Trial, Error> {
     let reply = body(READ_USB3_TRIAL, raw)?;
     if reply[2] != 1 {
-        return Err(Error::Refused(Refused::Other(reply[3])));
+        return Err(Error::Refused(Refused::of_command(reply[3])));
     }
     let word = |at: usize| u32::from_le_bytes([reply[at], reply[at + 1], reply[at + 2], reply[at + 3]]);
     let kept = usize::from(reply[5]).min(16);
@@ -903,7 +914,7 @@ fn hspi_refused(reason: u8) -> Error {
         1 => Refused::Malformed,
         3 => Refused::FpgaSupplyOff,
         7 => Refused::HspiOff,
-        other => Refused::Other(other),
+        other => Refused::of_command(other),
     })
 }
 
@@ -1043,6 +1054,35 @@ mod tests {
         raw[..3].copy_from_slice(&[MARK, code, status]);
         raw[3..3 + rest.len()].copy_from_slice(rest);
         raw
+    }
+
+    /// The reasons the firmware defines (`REFUSED_*` in `firmware/application/src/commands.rs`)
+    /// and what the commands that share them make of each. A new code there needs a line here.
+    #[test]
+    fn every_reason_the_firmware_gives_is_named() {
+        let shared = [
+            (1, Refused::Malformed),
+            (4, Refused::SupplyOn),
+            (5, Refused::NotTried),
+            (6, Refused::WrongLink),
+            (7, Refused::HspiOff),
+            (9, Refused::Other(9)),
+        ];
+        for (code, refused) in shared {
+            let error = Error::Refused(refused);
+            assert_eq!(parse_load(&reply(LOAD, 0, &[code])).unwrap_err(), error);
+            assert_eq!(parse_flash(&reply(FLASH, 0, &[code])).unwrap_err(), error);
+            assert_eq!(parse_try_usb3(&reply(TRY_USB3, 0, &[code])).unwrap_err(), error);
+            assert_eq!(parse_stream_test(&reply(STREAM_TEST, 0, &[code])).unwrap_err(), error);
+            assert_eq!(parse_usb3_trial(&reply(READ_USB3_TRIAL, 0, &[code])).unwrap_err(), error);
+            assert!(!refused.reason().is_empty());
+        }
+        // 2 and 3 differ by command: a line, or the FPGA's supply.
+        assert_eq!(parse_set_line(&reply(SET_LINE, 0, &[2])), Err(Error::Refused(Refused::NotALine)));
+        assert_eq!(parse_set_line(&reply(SET_LINE, 0, &[3])), Err(Error::Refused(Refused::SupplyOff)));
+        let hspi = |code| parse_hspi_registers(&reply(HSPI, 0, &[code])).unwrap_err();
+        assert_eq!(hspi(3), Error::Refused(Refused::FpgaSupplyOff));
+        assert_eq!(hspi(6), Error::Refused(Refused::WrongLink));
     }
 
     #[test]
@@ -1279,7 +1319,7 @@ mod tests {
         assert_eq!(listen(), [0x0A, 0xD6]);
         assert_eq!(parse_flash(&reply(FLASH, 1, &[0, 0x85, 0x20, 0x18])), Ok([0x85, 0x20, 0x18]));
         assert_eq!(parse_flash(&reply(FLASH, 0, &[4])), Err(Error::Refused(Refused::SupplyOn)));
-        assert_eq!(parse_flash(&reply(FLASH, 0, &[1])), Err(Error::Refused(Refused::Other(1))));
+        assert_eq!(parse_flash(&reply(FLASH, 0, &[1])), Err(Error::Refused(Refused::Malformed)));
     }
 
     #[test]
@@ -1336,7 +1376,9 @@ mod tests {
             assert!(!Loaded { ended, ..loaded }.how().is_empty());
         }
         assert_eq!(parse_load(&reply(LOAD, 0, &[1])), Err(Error::Refused(Refused::Malformed)));
-        assert_eq!(parse_load(&reply(LOAD, 0, &[7])), Err(Error::Refused(Refused::Other(7))));
+        assert_eq!(parse_load(&reply(LOAD, 0, &[7])), Err(Error::Refused(Refused::HspiOff)));
+        assert_eq!(parse_load(&reply(LOAD, 0, &[6])), Err(Error::Refused(Refused::WrongLink)));
+        assert!(Refused::WrongLink.reason().contains("USB 2 only"));
     }
 
     #[test]
@@ -1381,7 +1423,7 @@ mod tests {
         assert_eq!(stream_test(16, 0x0102_0304), [0x0A, 0xDB, 16, 0, 4, 3, 2, 1]);
         assert_eq!(stream_relay(16, 0x0102_0304), [0x0A, 0xDB, 16, 1, 4, 3, 2, 1]);
         assert_eq!(parse_stream_test(&reply(STREAM_TEST, 1, &[])), Ok(()));
-        assert_eq!(parse_stream_test(&reply(STREAM_TEST, 0, &[6])), Err(Error::Refused(Refused::Other(6))));
+        assert_eq!(parse_stream_test(&reply(STREAM_TEST, 0, &[6])), Err(Error::Refused(Refused::WrongLink)));
         let mut burst: Vec<u8> = (0..512u32).flat_map(u32::to_le_bytes).collect();
         burst[..4].copy_from_slice(&7u32.to_le_bytes());
         assert_eq!(check_stream_burst(&burst, 7), None);
@@ -1393,7 +1435,7 @@ mod tests {
         assert_ne!(trial.ended & TRIAL_LINK_READY, 0);
         assert_eq!(
             parse_usb3_trial(&reply(READ_USB3_TRIAL, 0, &[5])),
-            Err(Error::Refused(Refused::Other(5)))
+            Err(Error::Refused(Refused::NotTried))
         );
         assert!((0..32).all(|bit| !link_flag_name(bit).is_empty()));
     }
