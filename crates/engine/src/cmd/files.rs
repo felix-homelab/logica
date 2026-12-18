@@ -37,6 +37,10 @@ pub struct CaptureOut {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CaptureRef {
     pub capture: String,
+    /// The capture whose tab comes to the front after closing, if it is open: what the undo of
+    /// an open uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +91,7 @@ fn format_of(path: &Path, file: &dyn RandomAccess) -> Result<Format, CommandErro
 
 pub(crate) fn open(e: &mut Engine, _: &Ctx, i: FileOpenIn) -> Result<Done, CommandError> {
     let path = PathBuf::from(&i.path);
+    let was_active = e.active.clone();
     let id = match &i.id {
         Some(id) if e.captures.contains_key(id) => {
             return Err(err(
@@ -101,7 +106,8 @@ pub(crate) fn open(e: &mut Engine, _: &Ctx, i: FileOpenIn) -> Result<Done, Comma
         None => e.new_id("c"),
     };
     let name = path.file_name().map_or_else(|| i.path.clone(), |n| n.to_string_lossy().into_owned());
-    let title = i.title.clone().unwrap_or_else(|| name.clone());
+    // a blank title is no title, as capture.rename says
+    let title = i.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| name.clone());
     let source = StdFile::open(&path).map_err(|x| io_err(&path, &x))?;
     let format = format_of(&path, &source)?;
     let budget = e.cfg.cache_budget;
@@ -182,7 +188,11 @@ pub(crate) fn open(e: &mut Engine, _: &Ctx, i: FileOpenIn) -> Result<Done, Comma
             crate::analog::Analog::compute(cfg, &c.store, &c.meta)
         };
         match made {
-            Ok(a) => {
+            Ok(mut a) => {
+                // its decoder was removed before the capture was saved: it says so, as it did
+                if let Some(did) = a.config.decoder.as_deref().filter(|d| !c.decoders.contains_key(*d)) {
+                    a.result.notes.push(super::analog::removed_note(did));
+                }
                 c.analog.insert(aid, a);
             }
             Err(x) => c.meta.notes.push(logica_core::capture::Note {
@@ -205,7 +215,7 @@ pub(crate) fn open(e: &mut Engine, _: &Ctx, i: FileOpenIn) -> Result<Done, Comma
     let canonical = FileOpenIn { path: i.path.clone(), id: Some(id.clone()), title: Some(title) };
     Ok(Done::edit(
         out(&CaptureOut { capture: summary }),
-        inv("capture.close", &CaptureRef { capture: id }),
+        inv("capture.close", &CaptureRef { capture: id, front: was_active }),
         format!("opened {name}"),
     )
     .canonical(out(&canonical)))
@@ -312,7 +322,9 @@ pub(crate) fn close(e: &mut Engine, ctx: &Ctx, i: CaptureRef) -> Result<Done, Co
         }
     }
     e.captures.remove(&i.capture);
-    if e.active.as_deref() == Some(&i.capture) {
+    if let Some(f) = i.front.filter(|f| e.captures.contains_key(f)) {
+        e.active = Some(f);
+    } else if e.active.as_deref() == Some(&i.capture) {
         e.active = e.captures.keys().next().cloned();
     }
     Ok(Done::never(out(&Nothing {}), format!("closed {title}")))

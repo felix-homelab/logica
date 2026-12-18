@@ -96,7 +96,7 @@ fn follow_stack(e: &mut Engine, capture: &str, decoder_id: &str) {
         let Ok(c) = e.capture(capture) else { return };
         let cfg = c.decoders[&id].config.clone();
         let (result, live) = decode_now(e, capture, &cfg).unwrap_or_else(|x| {
-            let note = format!("Nothing is decoded since {name} changed: {}", x.message);
+            let note = format!("{}{}", nothing_since(&name), x.message);
             (DecodeResult { notes: vec![note], ..DecodeResult::default() }, None)
         });
         let mut d = decoder(e, capture, cfg, result);
@@ -104,6 +104,57 @@ fn follow_stack(e: &mut Engine, capture: &str, decoder_id: &str) {
         let Ok(c) = e.capture_mut(capture) else { return };
         c.decoders.insert(id.clone(), d);
         e.emit(Event::DecoderUpdated { capture: capture.into(), decoder: id.clone() });
+        follow_stack(e, capture, &id);
+    }
+}
+
+/// The start of the note of a stacked decoder that no longer fits the decoder it reads.
+fn nothing_since(name: &str) -> String {
+    format!("Nothing is decoded since {name} changed: ")
+}
+
+/// A decoder was renamed: the decoders reading it that say why they decode nothing name it anew.
+/// What they decode does not change.
+fn rename_in_notes(e: &mut Engine, capture: &str, decoder_id: &str, old: &str, new: &str) {
+    let Ok(c) = e.capture_mut(capture) else { return };
+    let (from, to) = (nothing_since(old), nothing_since(new));
+    let mut renamed = Vec::new();
+    for id in readers(&c.decoders, decoder_id) {
+        let Some(d) = c.decoders.get_mut(&id) else { continue };
+        for n in &mut d.result.notes {
+            if let Some(why) = n.strip_prefix(&from) {
+                *n = format!("{to}{why}");
+                renamed.push(id.clone());
+            }
+        }
+    }
+    for decoder in renamed {
+        e.emit(Event::DecoderUpdated { capture: capture.into(), decoder });
+    }
+}
+
+/// After a channel was renamed: the decoders reading it decode again, as what they decode names
+/// the channel (a UART's packets), and the decoders and channels reading them follow. Part of the
+/// rename and its undo, not an entry of its own.
+pub(crate) fn follow_channel(e: &mut Engine, capture: &str, channel: u32) {
+    let Ok(c) = e.capture(capture) else { return };
+    let reading: Vec<String> = c
+        .decoders
+        .iter()
+        .filter(|(_, d)| d.config.roles.values().any(|r| *r == Some(channel)))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in reading {
+        let Ok(c) = e.capture(capture) else { return };
+        let cfg = c.decoders[&id].config.clone();
+        // it decoded before with the same settings, so it does again
+        let Ok((result, live)) = decode_now(e, capture, &cfg) else { continue };
+        let mut d = decoder(e, capture, cfg, result);
+        d.live = live;
+        let Ok(c) = e.capture_mut(capture) else { return };
+        c.decoders.insert(id.clone(), d);
+        e.emit(Event::DecoderUpdated { capture: capture.into(), decoder: id.clone() });
+        super::analog::follow_decoder(e, capture, &id);
         follow_stack(e, capture, &id);
     }
 }
@@ -175,7 +226,7 @@ pub struct DecoderRef {
     pub decoder: String,
 }
 
-pub(crate) fn add(e: &mut Engine, _: &Ctx, i: DecoderAddIn) -> Result<Done, CommandError> {
+pub(crate) fn add(e: &mut Engine, ctx: &Ctx, i: DecoderAddIn) -> Result<Done, CommandError> {
     let p = e.registry.get(&i.protocol).ok_or_else(|| {
         err(
             ErrorCode::NotFound,
@@ -192,7 +243,18 @@ pub(crate) fn add(e: &mut Engine, _: &Ctx, i: DecoderAddIn) -> Result<Done, Comm
         packet_line: i.packet_line.unwrap_or(false),
         input: i.input.clone(),
     };
-    let (result, live) = decode_now(e, &i.capture, &cfg)?;
+    let below = i.input.as_ref().and_then(|b| e.capture(&i.capture).ok()?.decoders.get(b));
+    let below = below.map(|b| b.config.name.clone());
+    let (result, live) = match (decode_now(e, &i.capture, &cfg), below) {
+        (Ok(done), _) => done,
+        // an undo or redo brings back a stacked decoder whose decoder changed so that it no
+        // longer fits: it stays empty and says why, as it did
+        (Err(x), Some(name)) if ctx.replay => {
+            let note = format!("{}{}", nothing_since(&name), x.message);
+            (DecodeResult { notes: vec![note], ..DecodeResult::default() }, None)
+        }
+        (Err(x), _) => return Err(x),
+    };
     // what it is on: its channels, or the decoder it reads
     let on = match &i.input {
         Some(input) => {
@@ -338,6 +400,8 @@ pub(crate) fn update(e: &mut Engine, _: &Ctx, i: DecoderUpdateIn) -> Result<Done
     super::analog::follow_decoder(e, &i.capture, &i.decoder);
     if !same {
         follow_stack(e, &i.capture, &i.decoder);
+    } else if let Some(name) = i.name.as_deref().filter(|n| *n != old.name) {
+        rename_in_notes(e, &i.capture, &i.decoder, &old.name, name);
     }
     let codes: std::collections::BTreeSet<ProblemCode> = before.keys().chain(after.keys()).copied().collect();
     let problem_changes = codes
