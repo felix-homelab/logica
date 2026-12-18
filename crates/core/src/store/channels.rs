@@ -19,7 +19,7 @@ use super::chunk::{BlobLoc, ChunkSummary, Payload};
 use super::error::{StoreError, StoreResult};
 use super::lod::FineLod;
 use super::write::{ChannelState, Completed, check_slot};
-use super::{Level, Sample};
+use super::{Level, MAX_SAMPLES, Sample};
 use crate::io::RandomAccess;
 
 /// The transitions of every channel of one capture.
@@ -42,6 +42,11 @@ impl std::fmt::Debug for CaptureStore {
             .field("finished", &self.finished)
             .finish_non_exhaustive()
     }
+}
+
+/// Refuses a capture longer than [`MAX_SAMPLES`].
+fn check_length(end: Sample) -> StoreResult<()> {
+    if end > MAX_SAMPLES { Err(StoreError::TooLong { end }) } else { Ok(()) }
 }
 
 fn io_err(context: impl Into<String>) -> impl FnOnce(io::Error) -> StoreError {
@@ -155,6 +160,10 @@ impl CaptureStore {
         let ch = &mut self.channels[slot];
         let mut result = Ok(());
         for &e in edges {
+            if e > MAX_SAMPLES {
+                result = Err(StoreError::TooLong { end: e });
+                break;
+            }
             if e < ch.written_to {
                 result = Err(StoreError::Order { slot, expected: ch.written_to, got: e });
                 break;
@@ -180,6 +189,7 @@ impl CaptureStore {
         if start != ch.written_to {
             return Err(StoreError::Order { slot, expected: ch.written_to, got: start });
         }
+        check_length(start.saturating_add(count))?;
         let mut done = Vec::new();
         ch.push_bits(words, 0, count, &mut done);
         self.after_write(slot, done)
@@ -219,6 +229,7 @@ impl CaptureStore {
         if n == 0 {
             return Ok(());
         }
+        check_length(start.saturating_add(n))?;
         let done = match unit_size {
             1 => self.take_packed::<1>(start, data, bit_of_slot),
             2 => self.take_packed::<2>(start, data, bit_of_slot),
@@ -317,6 +328,7 @@ impl CaptureStore {
     pub fn extend(&mut self, slot: usize, end: Sample) -> StoreResult<()> {
         self.check_writable()?;
         check_slot(slot, self.channels.len())?;
+        check_length(end)?;
         let mut done = Vec::new();
         self.channels[slot].fill_to(end, &mut done);
         self.after_write(slot, done)
@@ -332,6 +344,7 @@ impl CaptureStore {
     /// level.
     pub fn advance_to(&mut self, end: Sample) -> StoreResult<()> {
         self.check_writable()?;
+        check_length(end)?;
         let mut done = Vec::new();
         let mut local = Vec::new();
         for (slot, ch) in self.channels.iter_mut().enumerate() {
@@ -347,6 +360,7 @@ impl CaptureStore {
     /// added. Data already written past `end` is an error.
     pub fn finish(&mut self, end: Sample) -> StoreResult<()> {
         self.check_writable()?;
+        check_length(end)?;
         for (slot, ch) in self.channels.iter().enumerate() {
             if ch.written_to > end {
                 return Err(StoreError::Invalid(format!(
