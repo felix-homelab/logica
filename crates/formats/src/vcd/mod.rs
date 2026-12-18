@@ -14,6 +14,10 @@ use logica_core::io::RandomAccess;
 use logica_core::store::{CaptureStore, Level, Sample};
 
 const PIECE: usize = 1 << 20;
+/// The most chunk summaries (channels times chunks of samples) one file may need.
+const MAX_SUMMARIES: u64 = 1 << 19;
+/// The most channels one file may declare; a hostile `$var` size must not fill the memory.
+const MAX_CHANNELS: u64 = 1 << 16;
 const COLOURS: [&str; 4] = ["#e54242", "#ff7f00", "#007fff", "#26ad34"];
 
 /// Whitespace-separated tokens, read from the file a piece at a time.
@@ -340,6 +344,12 @@ pub fn import(
         if v.size == 0 {
             continue;
         }
+        if channels.len() as u64 + u64::from(v.size) > MAX_CHANNELS {
+            return Err(ImportError::new(format!(
+                "The VCD file declares more than {MAX_CHANNELS} signal bits (at \"{}\", {} bits wide), which this tool does not read.",
+                v.reference, v.size
+            )));
+        }
         let (left, right) = v.range.unwrap_or((i64::from(v.size) - 1, 0));
         let dir: i64 = if left >= right { 1 } else { -1 };
         for p in 0..v.size {
@@ -356,10 +366,14 @@ pub fn import(
         return Err(ImportError::new("The VCD file declares no signals that can be shown."));
     }
     // A name used in more than one scope gets its scope path.
+    let mut uses: HashMap<&str, usize> = HashMap::new();
+    for (n, _) in &channels {
+        *uses.entry(n.as_str()).or_default() += 1;
+    }
     let names: Vec<String> = channels
         .iter()
         .map(|(n, scope)| {
-            if channels.iter().filter(|(m, _)| m == n).count() > 1 {
+            if uses[n.as_str()] > 1 {
                 let mut path = scope.clone();
                 path.push(n.clone());
                 path.join(".")
@@ -375,6 +389,16 @@ pub fn import(
     let count = span + u64::from(h.changes_at_last || (h.any_change && span == 0));
     if count >= 1 << 53 {
         return Err(ImportError::new("This VCD file spans more samples than this tool can index (2^53)."));
+    }
+    // The store keeps a summary for every chunk of every channel, quiet ones included, so a stray
+    // far-away timestamp would cost memory in proportion to the time it jumps.
+    let summaries = count.div_ceil(logica_core::store::CHUNK_SAMPLES).saturating_mul(channels.len() as u64);
+    if summaries > MAX_SUMMARIES {
+        return Err(ImportError::new(format!(
+            "This VCD file spans {count} samples on {} channels, too long to hold. Is a timestamp far too large (#{})?",
+            channels.len(),
+            h.last
+        )));
     }
     let (factor, exp) = h.timescale;
     let rate = 10f64.powi(-exp) / (factor as f64 * step as f64);
@@ -528,5 +552,30 @@ mod tests {
         assert_eq!(parse_range("[5]"), Some((5, 5)));
         assert_eq!(gcd(0, 20), 20);
         assert_eq!(gcd(20, 30), 10);
+    }
+
+    fn load(text: &str) -> Result<Imported, ImportError> {
+        let file = logica_core::io::MemFile::from_bytes(text.as_bytes().to_vec());
+        import(&file, "t", &StoreTarget::memory(), &mut |_, _| {})
+    }
+
+    #[test]
+    fn a_hostile_var_size_is_refused_not_expanded() {
+        let e = load("$var wire 4294967295 ! bus $end\n$enddefinitions $end\n#0\n").unwrap_err().to_string();
+        assert!(e.contains("more than 65536 signal bits"), "{e}");
+        let ok = load("$var wire 65536 ! bus $end\n$enddefinitions $end\n#0\n0!\n");
+        assert!(ok.is_ok(), "{:?}", ok.err());
+        let two = "$var wire 40000 ! a $end\n$var wire 40000 \" b $end\n$enddefinitions $end\n#0\n";
+        assert!(load(two).is_err());
+    }
+
+    #[test]
+    fn a_timestamp_far_in_the_future_is_refused_not_stored() {
+        let head = "$var wire 1 ! a $end\n$enddefinitions $end\n#0\n0!\n#10\n1!\n";
+        let e = load(&format!("{head}#318446744073709\n")).unwrap_err().to_string();
+        assert!(e.contains("too long to hold") && e.contains("#318446744073709"), "{e}");
+        // a long quiet stretch that fits still imports
+        let ok = load(&format!("{head}#10000000000000\n")).unwrap();
+        assert_eq!(ok.store.sample_count(), 1_000_000_000_000);
     }
 }

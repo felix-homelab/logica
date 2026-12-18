@@ -44,6 +44,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   was shown as "In progress" and could not capture. The driver and its documents are gone.
   (#88)
 
+### Fixed
+
+- **A damaged VCD file is refused at once instead of filling the memory.** A `$var` that claims
+  billions of bits, or a timestamp far beyond the rest of the file, made the import run for
+  minutes and ask for gigabytes; it now says why it cannot read the file. (#135)
+
 ## [0.2.0] - 2026-12-13
 
 ### Added
