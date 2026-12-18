@@ -276,7 +276,9 @@ five sweeps, each the same:
 
 The same top with `CHECK` set: it calibrates the reads (at each latency in turn, each pin takes
 the first slot at which 32 words come back right; the first latency at which every pin has one
-is kept, or if none has them all, the one where the most do), then fills the whole FIFO, 512 MB, and empties it again, over and over, checking
+is kept, or if none has them all, the one where the most do), tries what it found on 65,536
+words more and says whether they were right (`passed`; below, "Loads that go wrong"), then
+fills the whole FIFO, 512 MB, and empties it again, over and over, checking
 every word, about 95 million words a second. Its report shows eight words in turn, each for
 655 µs, the word's number in its top four bits: the calibration (`8`), the pins that ever gave
 a wrong bit (`9`), the bad words of pins 0 to 7 (`a`) and 8 to 15 (`f`), the words checked in
@@ -611,7 +613,8 @@ What that says and what it does not:
   (two 32-bit words a clock in, one out). What holds a capture up is after the memory: the
   link, 480 MB/s since today, and then USB.
 - **At room temperature, on this one device, nothing is wrong** in 32 thousand million
-  words, and the calibration comes out the same on every load.
+  words, and the calibration comes out the same on every load. (That was two loads of
+  each build. Over many loads it is not so: the next section.)
 - **How much room there is, is not known.** The strobes' window has no edge within the
   128 settings, and the read side cannot be moved at all (the delays on the inputs do not
   reach the chip, above). So a clean test says the settings work, not how far from failing
@@ -622,6 +625,66 @@ What that says and what it does not:
   that has run for hours in a warm case was not tested, and a second device was not either.
 - **A capture does not say what the calibration found.** The stream design leaves the
   report unconnected, so a memory that calibrates badly would show only as bad blocks.
+
+## Loads that go wrong (2026-12-18)
+
+The same evening, with the same builds loaded many times over, about one load in five did
+not work, which two loads of each had not shown:
+
+| build | loads | wrong | how |
+|-------|-------|-------|-----|
+| 60, the sample buffer | 30 | 8 | damaged blocks at 100 MS/s; right at 25 and 1 MS/s, where a block goes past the memory |
+| 60 again | 46 | 8 | the same |
+| 66, the long test | 24 | 5 | two calibrated nothing (no pin a slot at any latency); one found no slot for pins 0 to 7; two calibrated, every pin at slot 6, and then read about half of all words wrong on pins 6 and 8 to 12 |
+
+A load that works, works: the long tests above ran on such loads. And a load that works
+does not always calibrate alike: mostly every pin takes slot 6, now and then some take 4
+(`4444466666444444`).
+
+**What is done about it: a load that started wrong says so and is not used.** The
+calibration tries what it found (`rtl/memory_check.v`): 65,536 words written and read
+back. `passed` says that every pin found a slot and every one of those words was right;
+only then is the memory given to the capture (`calibrated`). A capture on a load that did
+not pass goes the way past the memory, as if there were none: every block right, and at
+100 MS/s some samples dropped and said, where it used to be damaged blocks. The long
+test's report has `passed` in bit 20 of its word `8`. `sim/memory_check_tb.v` turns a bit
+over in the words of the trial only: every pin has a slot, the test finds no bad word, and
+it must still not pass.
+
+On the device (builds 91, 92 and 93: the long test, the sample buffer and the inputs
+design with the memory; timing met with 0.61, 0.51 and 0.61 ns to spare):
+
+| build | loads | result |
+|-------|-------|--------|
+| 60, the sample buffer before, again | 30 | 6 with damaged blocks or none |
+| 92, the sample buffer | 40, each with two relays of 1 GB at 100 MS/s and one at 25 MS/s | every block of all 120 relays right, none lost; one relay, the first after its load, dropped 1.1 million samples of 430 million and said so |
+| 91, the long test | 16 | 13 passed, and no bad word in their 0.33 thousand million each; 3 did not pass, and were the 3 with bad words (two with no pin a slot, one with pins 0 to 7 without) |
+| 93, the inputs design | 1 | 4 s at 100 MS/s through the driver, all 400 million samples |
+
+Whether the load that dropped was one without the memory is not seen from outside: the
+design does not say to the MCU what its calibration found.
+
+**What makes a start go wrong is not known, and starting again inside the design did not
+cure it.** 32 words coming back right is not enough to tell (the two loads above that
+calibrated and then read half their words wrong). Three ways of starting again when the
+trial fails were built and loaded, each also in a build that makes the first trial count
+as failed, so that a good start has to survive a new one:
+
+| what a new start did | builds | from a bad start | from a good start |
+|----------------------|--------|------------------|-------------------|
+| reset the controller and the memory, not the PHY | 72 | 2 of 30 loads bad, both still bad after 15 new starts | not tried |
+| the same and the PHY's serialisers and deserialisers | 70, 74; 76 forced | 4 of 30 loads bad, all 4 right after one (latency 7, not 6) | bad in 8 of 8 loads, after 15 new starts too: every pin a slot in 32 words, then every word wrong |
+| the clock divider and the PHY's cells together, counted on the oscillator | 83 forced | not seen | bad in 10 of 10, always the same: pins 0 to 7 without a slot, 8 to 15 at slot 8 |
+| the PLL reset, the divider and the cells let go with its lock | 87 forced | not seen | bad in 12 of 12: no pin a slot at any latency |
+
+So a new start from inside is one fixed state for each way of doing it and each build,
+good in one build and bad in the next, and never a new draw; what is drawn when the
+design is loaded was not reproduced. The states it lands in are the ones the bad loads
+show (no pin a slot; pins 0 to 7 without one), which points at the moment the PHY's cells
+are let go relative to the I/O clock, but that is a guess. None of the three is in the
+design. Two things are left to try: letting the cells go while the I/O clock is held
+(`GTP_IOCLKBUF` has a gate, not looked at yet), and the computer loading the design again
+when it did not pass, for which the design first has to say so to the MCU.
 
 ## What a first build showed (2026-12-16)
 
