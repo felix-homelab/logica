@@ -420,7 +420,12 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         }
     }
     let id = e.new_id("c");
-    let title = i.title.clone().unwrap_or_else(|| format!("Capture {}", id.trim_start_matches('c')));
+    // a blank title is no title, as capture.rename says
+    let title = i
+        .title
+        .clone()
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| format!("Capture {}", id.trim_start_matches('c')));
     let target = match &e.cfg.data_dir {
         Some(dir) => {
             let work = dir.join(format!("{id}.lacap"));

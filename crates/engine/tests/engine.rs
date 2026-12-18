@@ -1325,3 +1325,222 @@ mod unopened {
         assert!(message.starts_with("Shut analyser cannot be updated."), "{message}");
     }
 }
+
+// Defects found by the model test of the undo history (tests/undo_model.rs), one test each.
+
+#[test]
+fn redo_after_several_undos_goes_forward_in_order() {
+    let mut e = Engine::new(EngineConfig::default());
+    let c = open(&mut e, "1_UART_easy.demo");
+    let name = |e: &mut Engine| capture(&session(e), &c)["channels"][0]["name"].clone();
+    let first = name(&mut e);
+    for n in ["A", "B", "C"] {
+        run(&mut e, &agent(), "channel.rename", json!({ "capture": c, "channel": 0, "name": n }));
+    }
+    for _ in 0..3 {
+        run(&mut e, &agent(), "history.undo", json!({}));
+    }
+    assert_eq!(name(&mut e), first);
+    // the most recently undone first: A, then B, then C
+    for n in ["A", "B", "C"] {
+        run(&mut e, &agent(), "history.redo", json!({}));
+        assert_eq!(name(&mut e), n);
+    }
+    let (code, _) = fail(&mut e, &agent(), "history.redo", json!({}));
+    assert_eq!(code, ErrorCode::NotFound);
+    // undone out of order by entry id, redo takes the one undone last
+    let ids: Vec<Value> =
+        session(&mut e)["recent"].as_array().unwrap().iter().take(3).map(|h| h["id"].clone()).collect();
+    run(&mut e, &agent(), "history.undo", json!({}));
+    run(&mut e, &agent(), "history.undo", json!({ "entry": ids[1] }));
+    let o = run(&mut e, &agent(), "history.redo", json!({}));
+    assert_eq!(o["entry"]["id"], ids[1]);
+}
+
+/// A capture of the synthetic device, whose view starts empty while it streams.
+fn synthetic_capture(e: &mut Engine) -> String {
+    let dev = json!({ "device": "synthetic/mix" });
+    run(e, &agent(), "device.connect", dev);
+    run(
+        e,
+        &agent(),
+        "device.configure",
+        json!({ "device": "synthetic/mix", "config": { "channels": [0, 1, 2], "sampleRateHz": 1e8, "samples": 200_000, "mode": "stream" } }),
+    );
+    let o = run(e, &agent(), "capture.start", json!({ "device": "synthetic/mix", "title": "mix" }));
+    o["id"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn moving_the_view_of_a_capture_from_a_device_is_undone() {
+    let mut e = Engine::new(EngineConfig { synthetic: true, ..EngineConfig::default() });
+    let c = synthetic_capture(&mut e);
+    let view = |e: &mut Engine| capture(&session(e), &c)["view"].clone();
+    let empty = view(&mut e);
+    assert_eq!((&empty["from"], &empty["to"]), (&json!(0), &json!(0)));
+    run(&mut e, &agent(), "view.set", json!({ "capture": c, "from": 100, "to": 900 }));
+    run(&mut e, &agent(), "history.undo", json!({}));
+    assert_eq!(view(&mut e), empty);
+    run(&mut e, &agent(), "history.redo", json!({}));
+    assert_eq!(view(&mut e)["to"], 900);
+    run(&mut e, &agent(), "history.undo", json!({}));
+    // a marker that moves the empty view shows the whole capture around it, not one sample
+    run(
+        &mut e,
+        &agent(),
+        "marker.add",
+        json!({ "capture": c, "at": 150_000, "label": "here", "moveView": true }),
+    );
+    let moved = view(&mut e);
+    assert_eq!((&moved["from"], &moved["to"]), (&json!(0), &json!(200_000)));
+}
+
+#[test]
+fn undoing_a_marker_that_moved_the_view_moves_it_back() {
+    let mut e = Engine::new(EngineConfig::default());
+    let c = open(&mut e, "3_I2C_bus.demo");
+    run(&mut e, &agent(), "view.set", json!({ "capture": c, "from": 100, "to": 5000 }));
+    let before = capture(&session(&mut e), &c).clone();
+    run(
+        &mut e,
+        &agent(),
+        "marker.add",
+        json!({ "capture": c, "at": 1_000_000, "label": "x", "moveView": true }),
+    );
+    let after = capture(&session(&mut e), &c).clone();
+    assert_ne!(after["view"], before["view"]);
+    run(&mut e, &agent(), "history.undo", json!({}));
+    assert_eq!(capture(&session(&mut e), &c)["view"], before["view"]);
+    assert!(capture(&session(&mut e), &c)["markers"].as_array().unwrap().is_empty());
+    run(&mut e, &agent(), "history.redo", json!({}));
+    assert_eq!(capture(&session(&mut e), &c)["view"], after["view"]);
+    // a view to go back to must fit the capture
+    let m = after["markers"][0]["id"].clone();
+    let (code, _) = fail(
+        &mut e,
+        &agent(),
+        "marker.remove",
+        json!({ "capture": c, "marker": m, "view": { "from": 5, "to": 1 } }),
+    );
+    assert_eq!(code, ErrorCode::InvalidInput);
+}
+
+#[test]
+fn undo_brings_the_tab_that_was_in_front_back() {
+    let mut e = Engine::new(EngineConfig::default());
+    let a = open(&mut e, "1_UART_easy.demo");
+    let b = open(&mut e, "3_I2C_bus.demo");
+    let front = |e: &mut Engine| session(e)["active"].clone();
+    assert_eq!(front(&mut e), b);
+    // opening a third file and undoing it: the second is in front again, not the first
+    run(&mut e, &agent(), "file.open", json!({ "path": fixtures().join("captures/mystery_C.demo") }));
+    run(&mut e, &agent(), "history.undo", json!({}));
+    assert_eq!(front(&mut e), b);
+    run(&mut e, &agent(), "history.redo", json!({}));
+    let c = front(&mut e);
+    assert_ne!(c, b);
+    // an agent bringing a tab to the front, undone
+    run(&mut e, &agent(), "view.set", json!({ "capture": a, "activate": true }));
+    assert_eq!(front(&mut e), a);
+    run(&mut e, &agent(), "history.undo", json!({}));
+    assert_eq!(front(&mut e), c);
+    // the tab that was in front was closed since: the undo works, and the tab stays
+    run(&mut e, &agent(), "view.set", json!({ "capture": a, "activate": true }));
+    run(&mut e, &agent(), "capture.close", json!({ "capture": c }));
+    run(&mut e, &agent(), "history.undo", json!({}));
+    assert_eq!(front(&mut e), a);
+}
+
+#[test]
+fn a_device_command_that_fails_takes_no_lease() {
+    let mut e = Engine::new(EngineConfig { synthetic: true, ..EngineConfig::default() });
+    let rx = e.subscribe();
+    let (code, _) = fail(&mut e, &agent(), "capture.stop", json!({ "device": "synthetic/mix" }));
+    assert_eq!(code, ErrorCode::InvalidInput);
+    let (code, _) = fail(
+        &mut e,
+        &agent(),
+        "device.configure",
+        json!({ "device": "synthetic/mix", "config": { "channels": [0], "sampleRateHz": 1e8, "samples": 10, "mode": "stream" } }),
+    );
+    assert_eq!(code, ErrorCode::InvalidInput, "not connected");
+    let s = session(&mut e);
+    let d = s["devices"].as_array().unwrap().iter().find(|d| d["info"]["id"] == "synthetic/mix").unwrap();
+    assert!(d["holder"].is_null(), "{d}");
+    // subscribers hear that the lease went back
+    let last = rx.try_iter().filter(|x| matches!(x, Event::LeaseChanged { .. })).last();
+    assert!(matches!(last, Some(Event::LeaseChanged { holder: None, .. })), "{last:?}");
+    // the person can still use the device
+    run(&mut e, &Actor::User, "device.connect", json!({ "device": "synthetic/mix" }));
+}
+
+#[test]
+fn a_blank_title_is_no_title() {
+    let mut e = Engine::new(EngineConfig::default());
+    let o = run(
+        &mut e,
+        &agent(),
+        "file.open",
+        json!({ "path": fixtures().join("captures/1_UART_easy.demo"), "title": "  " }),
+    );
+    assert_eq!(o["capture"]["title"], "1_UART_easy.demo");
+    let c = o["capture"]["id"].clone();
+    // so renaming it can be undone
+    run(&mut e, &agent(), "capture.rename", json!({ "capture": c, "title": "Mine" }));
+    run(&mut e, &agent(), "history.undo", json!({}));
+    assert_eq!(capture(&session(&mut e), c.as_str().unwrap())["title"], "1_UART_easy.demo");
+}
+
+#[test]
+fn renaming_a_channel_renames_it_in_what_its_decoders_decoded() {
+    let mut e = Engine::new(EngineConfig::default());
+    let c = open(&mut e, "1_UART_easy.demo");
+    run(
+        &mut e,
+        &agent(),
+        "decoder.add",
+        json!({ "capture": c, "protocol": "uart", "roles": { "data": 0 }, "id": "u" }),
+    );
+    let label = |e: &mut Engine| {
+        run(e, &agent(), "decoder.frames", json!({ "capture": c, "decoder": "u", "packets": true }))["packets"][0]
+            ["packet"]["streams"][0]["label"]
+            .clone()
+    };
+    let before = label(&mut e);
+    run(&mut e, &agent(), "channel.rename", json!({ "capture": c, "channel": 0, "name": "MODEM" }));
+    assert_eq!(label(&mut e), "MODEM");
+    // removed and brought back, it decodes as it did
+    run(&mut e, &agent(), "decoder.remove", json!({ "capture": c, "decoder": "u" }));
+    run(&mut e, &agent(), "history.undo", json!({}));
+    assert_eq!(label(&mut e), "MODEM");
+    run(&mut e, &agent(), "history.undo", json!({}));
+    assert_eq!(label(&mut e), before);
+}
+
+#[test]
+fn closing_a_capture_does_not_stop_undo_at_what_was_done_to_it() {
+    let mut e = Engine::new(EngineConfig::default());
+    let a = open(&mut e, "1_UART_easy.demo");
+    let b = open(&mut e, "3_I2C_bus.demo");
+    let name = |e: &mut Engine| capture(&session(e), &a)["channels"][0]["name"].clone();
+    let first = name(&mut e);
+    run(&mut e, &agent(), "channel.rename", json!({ "capture": a, "channel": 0, "name": "X" }));
+    run(&mut e, &agent(), "channel.rename", json!({ "capture": b, "channel": 1, "name": "Y" }));
+    run(&mut e, &agent(), "channel.rename", json!({ "capture": b, "channel": 1, "name": "Z" }));
+    run(&mut e, &agent(), "history.undo", json!({}));
+    run(&mut e, &agent(), "capture.close", json!({ "capture": b }));
+    // what was done to the closed capture is skipped; the change before it is undone
+    run(&mut e, &agent(), "history.undo", json!({}));
+    assert_eq!(name(&mut e), first);
+    let (code, msg) = fail(&mut e, &agent(), "history.undo", json!({}));
+    assert_eq!(code, ErrorCode::NotFound, "{msg}");
+    let s = session(&mut e);
+    let on_b: Vec<&Value> =
+        s["recent"].as_array().unwrap().iter().filter(|h| h["done"]["input"]["capture"] == b).collect();
+    assert_eq!(on_b.len(), 3, "the two renames and the close");
+    for h in on_b {
+        assert!(h["inverse"].is_null(), "{h}");
+    }
+    let renamed = s["recent"].as_array().unwrap().iter().find(|h| h["done"]["input"]["name"] == "Y").unwrap();
+    assert!(renamed["neverBecause"].as_str().unwrap().contains("was closed"), "{renamed}");
+}

@@ -71,6 +71,9 @@ impl Default for EngineConfig {
 /// Who runs a command.
 pub struct Ctx {
     pub actor: Actor,
+    /// An undo or a redo: the command brings back what was, so it may refer to things that have
+    /// gone since (a formula reading a channel that was removed), as the state it restores did.
+    pub replay: bool,
 }
 
 /// What a command handler returns.
@@ -176,6 +179,8 @@ pub struct Engine {
     pub(crate) captures: BTreeMap<String, Capture>,
     pub(crate) active: Option<String>,
     pub(crate) history: Vec<HistoryEntry>,
+    /// Ids of undone entries in the order they were undone: redo takes an actor's latest.
+    pub(crate) undone_order: Vec<u64>,
     pub(crate) drivers: Vec<Box<dyn VirtualDriver>>,
     pub(crate) devices: BTreeMap<String, OpenDevice>,
     pub(crate) leases: BTreeMap<String, Actor>,
@@ -213,6 +218,7 @@ impl Engine {
             captures: BTreeMap::new(),
             active: None,
             history: Vec::new(),
+            undone_order: Vec::new(),
             drivers,
             devices: BTreeMap::new(),
             leases: BTreeMap::new(),
@@ -358,8 +364,17 @@ impl Engine {
                 ),
             ));
         }
-        let ctx = Ctx { actor: actor.clone() };
-        let done = crate::cmd::dispatch(self, &ctx, &inv.command, inv.input.clone())?;
+        let ctx = Ctx { actor: actor.clone(), replay: false };
+        // a command that fails takes no lease: the device commands take it before they check
+        // the rest
+        let leases = self.leases.clone();
+        let done = match crate::cmd::dispatch(self, &ctx, &inv.command, inv.input.clone()) {
+            Ok(done) => done,
+            Err(x) => {
+                self.restore_leases(leases);
+                return Err(x);
+            }
+        };
         if done.record {
             self.touch(inv);
         }
@@ -368,6 +383,14 @@ impl Engine {
             for e in self.history.iter_mut().filter(|e| e.actor == *actor && e.undone) {
                 e.discarded = true;
             }
+            if inv.command == "capture.close"
+                && let Some(closed) = inv.input.get("capture").and_then(Value::as_str)
+            {
+                self.forget_capture(closed);
+            }
+            let history = &self.history;
+            self.undone_order
+                .retain(|id| history.binary_search_by_key(id, |e| e.id).is_ok_and(|k| !history[k].discarded));
             let id = self.history.last().map_or(1, |e| e.id + 1);
             let never_because = match s.undo {
                 Undo::Never { reason } => Some(reason.to_string()),
@@ -407,6 +430,34 @@ impl Engine {
             self.changed();
         }
         Ok(done.output)
+    }
+
+    /// A capture was closed: what was done to it can no longer be undone or redone, so undo
+    /// goes on to the entries before them instead of stopping at one that fails.
+    fn forget_capture(&mut self, capture: &str) {
+        let on = |i: &Invocation| {
+            i.input.get("capture").and_then(Value::as_str) == Some(capture)
+                || (i.command == "file.open" && i.input.get("id").and_then(Value::as_str) == Some(capture))
+        };
+        for e in &mut self.history {
+            if e.inverse.is_some() && (on(&e.done) || e.inverse.as_ref().is_some_and(on)) {
+                e.inverse = None;
+                e.never_because = Some(format!("Its capture {capture} was closed."));
+                e.discarded |= e.undone;
+            }
+        }
+    }
+
+    /// Puts the leases back as they were, telling subscribers about each that changed.
+    fn restore_leases(&mut self, leases: BTreeMap<String, Actor>) {
+        let devices: std::collections::BTreeSet<String> =
+            self.leases.keys().chain(leases.keys()).cloned().collect();
+        for d in devices {
+            if self.leases.get(&d) != leases.get(&d) {
+                self.emit(Event::LeaseChanged { device: d.clone(), holder: leases.get(&d).cloned() });
+            }
+        }
+        self.leases = leases;
     }
 
     fn entry_arg(input: &Value) -> Result<Option<u64>, CommandError> {
@@ -450,10 +501,11 @@ impl Engine {
                 ),
             ));
         };
-        let ctx = Ctx { actor: actor.clone() };
+        let ctx = Ctx { actor: actor.clone(), replay: true };
         crate::cmd::dispatch(self, &ctx, &inv.command, inv.input.clone())?;
         self.touch(inv);
         self.history[idx].undone = true;
+        self.undone_order.push(self.history[idx].id);
         let entry = self.history[idx].clone();
         self.emit(Event::CommandExecuted {
             entry: Some(entry.id),
@@ -474,10 +526,17 @@ impl Engine {
                     format!("There is no history entry {id}. history.list shows the recent ones."),
                 )
             })?,
+            // the actor's most recently undone entry: after several undos, redo goes forward
+            // again in order
             None => self
-                .history
+                .undone_order
                 .iter()
-                .rposition(|e| e.actor == *actor && e.undone && !e.discarded)
+                .rev()
+                .find_map(|id| {
+                    self.history
+                        .iter()
+                        .position(|e| e.id == *id && e.actor == *actor && e.undone && !e.discarded)
+                })
                 .ok_or_else(|| err(ErrorCode::NotFound, "There is nothing of yours to redo."))?,
         };
         let e = self.history[idx].clone();
@@ -493,10 +552,12 @@ impl Engine {
                 format!("Entry {} can no longer be redone: newer actions replaced it.", e.id),
             ));
         }
-        let ctx = Ctx { actor: actor.clone() };
+        let ctx = Ctx { actor: actor.clone(), replay: true };
         crate::cmd::dispatch(self, &ctx, &e.done.command, e.done.input.clone())?;
         self.touch(&e.done);
         self.history[idx].undone = false;
+        let id = self.history[idx].id;
+        self.undone_order.retain(|x| *x != id);
         let entry = self.history[idx].clone();
         self.emit(Event::CommandExecuted {
             entry: Some(entry.id),

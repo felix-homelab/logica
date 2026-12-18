@@ -34,6 +34,9 @@ pub(crate) fn channel_rename(e: &mut Engine, _: &Ctx, i: ChannelRenameIn) -> Res
     let c = e.capture_mut(&i.capture)?;
     let k = channel_slot(c, i.channel)?;
     let old = std::mem::replace(&mut c.meta.channels[k].name, i.name.clone());
+    if old != i.name {
+        super::decoders::follow_channel(e, &i.capture, i.channel);
+    }
     let back = ChannelRenameIn { name: old.clone(), ..i.clone() };
     Ok(Done::edit(
         out(&Nothing {}),
@@ -158,6 +161,10 @@ pub struct ViewSetIn {
     /// Bring this capture's tab to the front.
     #[serde(default)]
     pub activate: bool,
+    /// Bring this other capture's tab to the front, if it is open: what the undo of `activate`
+    /// uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -166,6 +173,7 @@ pub struct ViewOut {
 }
 
 pub(crate) fn view_set(e: &mut Engine, ctx: &Ctx, i: ViewSetIn) -> Result<Done, CommandError> {
+    let was_active = e.active.clone();
     let c = e.capture_mut(&i.capture)?;
     let n = c.store.sample_count();
     let old = c.view.clone();
@@ -182,14 +190,16 @@ pub(crate) fn view_set(e: &mut Engine, ctx: &Ctx, i: ViewSetIn) -> Result<Done, 
     v.cursor_a = i.cursor_a.or(v.cursor_a);
     v.cursor_b = i.cursor_b.or(v.cursor_b);
     v.selection = i.selection.or(v.selection);
-    if v.from >= v.to || v.to > n.max(1) {
+    if !view_fits(&v, n) {
         return Err(err(
             ErrorCode::InvalidInput,
             format!("The view must be a range inside the capture: 0 to {n} samples, with from below to."),
         ));
     }
     c.view = v.clone();
-    if i.activate {
+    if let Some(f) = i.front.as_ref().filter(|f| e.captures.contains_key(*f)) {
+        e.active = Some(f.clone());
+    } else if i.activate {
         e.active = Some(i.capture.clone());
     }
     e.emit(Event::ViewChanged { capture: i.capture.clone(), actor: ctx.actor.clone() });
@@ -203,6 +213,7 @@ pub(crate) fn view_set(e: &mut Engine, ctx: &Ctx, i: ViewSetIn) -> Result<Done, 
         selection: old.selection,
         clear_selection: true,
         activate: false,
+        front: if e.active == was_active { None } else { was_active },
     };
     let mut done = Done::edit(out(&ViewOut { view: v }), inv("view.set", &back), "moved the view");
     // the person's own panning and zooming is not undo history; an agent moving the view is
@@ -238,6 +249,15 @@ pub struct MarkerOut {
 pub struct MarkerRef {
     pub capture: String,
     pub marker: String,
+    /// The view to go back to: what the undo of an add that moved the view uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<View>,
+}
+
+/// Whether a view fits a capture of `n` samples: a range inside it, or the empty view a capture
+/// from a device starts with (which an undo brings back).
+fn view_fits(v: &View, n: Sample) -> bool {
+    (v.from == 0 && v.to == 0) || (v.from < v.to && v.to <= n.max(1))
 }
 
 pub(crate) fn marker_add(e: &mut Engine, ctx: &Ctx, i: MarkerAddIn) -> Result<Done, CommandError> {
@@ -272,8 +292,10 @@ pub(crate) fn marker_add(e: &mut Engine, ctx: &Ctx, i: MarkerAddIn) -> Result<Do
         by: by.clone(),
     };
     c.markers.insert(id.clone(), m.clone());
+    let old_view = c.view.clone();
     if i.move_view {
-        let span = c.view.to.saturating_sub(c.view.from).max(1);
+        // the span shown, or the whole capture while no view is set
+        let span = if c.view.to > c.view.from { c.view.to - c.view.from } else { n }.max(1);
         let from = i.at.saturating_sub(span / 2).min(n.saturating_sub(span));
         c.view.from = from;
         c.view.to = (from + span).min(n);
@@ -282,7 +304,10 @@ pub(crate) fn marker_add(e: &mut Engine, ctx: &Ctx, i: MarkerAddIn) -> Result<Do
     let canonical = MarkerAddIn { id: Some(id.clone()), by: Some(by), ..i.clone() };
     Ok(Done::edit(
         out(&MarkerOut { marker: m }),
-        inv("marker.remove", &MarkerRef { capture: i.capture.clone(), marker: id }),
+        inv(
+            "marker.remove",
+            &MarkerRef { capture: i.capture.clone(), marker: id, view: i.move_view.then_some(old_view) },
+        ),
         format!("added the marker \"{}\"", i.label),
     )
     .canonical(out(&canonical)))
@@ -347,11 +372,20 @@ pub(crate) fn marker_update(e: &mut Engine, _: &Ctx, i: MarkerUpdateIn) -> Resul
     ))
 }
 
-pub(crate) fn marker_remove(e: &mut Engine, _: &Ctx, i: MarkerRef) -> Result<Done, CommandError> {
+pub(crate) fn marker_remove(e: &mut Engine, ctx: &Ctx, i: MarkerRef) -> Result<Done, CommandError> {
     let c = e.capture_mut(&i.capture)?;
     find_marker(c, &i.marker)?;
+    if let Some(v) = &i.view
+        && !view_fits(v, c.store.sample_count())
+    {
+        return Err(err(ErrorCode::InvalidInput, "The view to go back to is not inside the capture."));
+    }
     let m =
         c.markers.remove(&i.marker).ok_or_else(|| err(ErrorCode::NotFound, "There is no such marker."))?;
+    if let Some(v) = i.view.clone() {
+        c.view = v;
+        e.emit(Event::ViewChanged { capture: i.capture.clone(), actor: ctx.actor.clone() });
+    }
     let back = MarkerAddIn {
         capture: i.capture.clone(),
         at: m.at,
