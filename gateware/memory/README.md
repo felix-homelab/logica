@@ -583,6 +583,46 @@ How many blocks go each way on a device is not seen from outside; the design doe
 it. The inputs design with the way past the memory (build 56) has not run on a device: its
 bench command switches the test outputs on.
 
+## Speed and stability, looked at again (2026-12-18)
+
+With the link to the MCU at 120 MHz ([gateware/stream](../stream/README.md)), the three test
+designs were built again from the same source (`CHECK` 1, 2 and 4 in `rtl/memory_top.v`;
+builds 66, 67 and 68, timing met with 0.05, 0.18 and 0.65 ns to spare, one placement each),
+loaded with `dla_fw load` and read with `dla_capture` and `LOGICA_WORDS` on one DLA-32 Plus
+at room temperature:
+
+| build | test | words checked | bad words | calibration |
+|-------|------|---------------|-----------|-------------|
+| 67 | the strobes' sweep, about 40 times through its 128 settings | 32,768 at each setting | 0 at every setting | latency 6, every pin found, in all 5,206 reports |
+| 66 | the whole memory filled and emptied, 5.7 minutes | 16.4 thousand million (262 GB) | 0 | latency 6, every pin at slot 6 |
+| 66 | loaded again, 1 minute | 2.9 thousand million | 0 | the same |
+| 68 | writing and reading at once, 3.8 minutes | 10.0 thousand million | 0 | the same |
+| 68 | loaded again, 1 minute | 2.6 thousand million | 0 | the same |
+
+And as the sample buffer (build 60, `CHECK = 3`, the link at 120 MHz): 12.9 GB in two
+captures of 21 s and 43 s at 100 MS/s with the memory full and wrapping the whole time,
+every block and sample right, the dropped samples said, no block lost.
+
+What that says and what it does not:
+
+- **Speed is not the memory's to give.** It takes a 128-bit word in every 100 MHz clock,
+  1.6 GB/s, and written and read at once 0.72 GB/s each way in the simulator; the long
+  test checks 47 million words a second on the device. The stream needs 0.4 GB/s at most
+  (two 32-bit words a clock in, one out). What holds a capture up is after the memory: the
+  link, 480 MB/s since today, and then USB.
+- **At room temperature, on this one device, nothing is wrong** in 32 thousand million
+  words, and the calibration comes out the same on every load.
+- **How much room there is, is not known.** The strobes' window has no edge within the
+  128 settings, and the read side cannot be moved at all (the delays on the inputs do not
+  reach the chip, above). So a clean test says the settings work, not how far from failing
+  they are. The one way left to find the read side's room is to move the memory's clock,
+  which broke every pin at 16 steps.
+- **Nothing follows the temperature.** The calibration runs once at the start; ZQ is
+  calibrated once (no ZQCS afterwards); the refresh is the one for up to 85 °C. A design
+  that has run for hours in a warm case was not tested, and a second device was not either.
+- **A capture does not say what the calibration found.** The stream design leaves the
+  report unconnected, so a memory that calibrates badly would show only as bad blocks.
+
 ## What a first build showed (2026-12-16)
 
 A probe that is not committed (build 82, Pango Design Suite 2024.2-SP2) placed and routed on

@@ -185,7 +185,9 @@ Logica
     │   │           runs in the simulator against our model of the memory; its PHY is built
     │   │           and meets timing at 400 MHz; on a DLA-32 Plus it calibrates and moves
     │   │           116 GiB in a long test at 400 MHz without a wrong bit, once the memory
-    │   │           terminates the writes, and 71 GiB writing and reading at once. The
+    │   │           terminates the writes, and 71 GiB writing and reading at once; again
+    │   │           on 2026-12-18, 244 and 149 GiB, the strobes' whole sweep clean. How
+    │   │           much room the settings have and what heat does is not known. The
     │   │           stream core sends every block through it: on a device the test pattern
     │   │           right at 1 to 100 MS/s with nothing dropped, at 100 MS/s for 4.3 s
     │   │           (the memory lasts about 8 s of it, the link carrying 76 MS/s). The inputs
