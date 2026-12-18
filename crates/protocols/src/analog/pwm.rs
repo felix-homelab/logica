@@ -90,7 +90,7 @@ impl PwmLevel {
             Err(Pending) => {
                 // No edge yet: has the line been quiet for long enough to say so?
                 if let (None, Some((e, _)), Some(limit)) = (self.quiet, self.last, self.limit())
-                    && ed.edge_in(0, e + 1, e + limit + 1)?.is_none()
+                    && ed.edge_in(0, e + 1, e.saturating_add(limit).saturating_add(1))?.is_none()
                 {
                     self.stop(limit, out);
                 }
@@ -101,7 +101,7 @@ impl PwmLevel {
         self.next += 1;
         ed.release_index(0, self.next);
         if let (None, Some((e, _)), Some(limit)) = (self.quiet, self.last, self.limit())
-            && t > e + limit
+            && t > e.saturating_add(limit)
         {
             self.stop(limit, out);
         }
@@ -183,7 +183,7 @@ impl Machine for PwmLevel {
     fn at_end(&mut self, ed: &Edges, out: &mut Out) {
         let end = ed.known_end();
         if let (None, Some((e, _)), Some(limit)) = (self.quiet, self.last, self.limit())
-            && end > e + limit
+            && end > e.saturating_add(limit)
         {
             self.stop(limit, out);
         }

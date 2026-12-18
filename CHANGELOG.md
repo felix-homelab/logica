@@ -46,6 +46,15 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **UART, DMX512 and CAN decoders no longer stall on a capture longer than 2^53 samples.**
+  Past that, the decoder read the same start bit again and again and filled the memory with
+  frames. (#147)
+- **A protocol of your own that contradicts itself is refused with the reason.** A word or
+  field of more than 64 bits (it overflowed while decoding), a bit count whose least is above
+  its most, a 0 and a 1 with the same timing, a checksum that sums itself, byte labels that are
+  not byte values, lists of thousands of frames or fields, and a preset that sets something its
+  base decoder does not have, or a value it does not accept, or whose base has no decoder of its
+  own. (#147)
 - **A capture with a far-off sample is refused with a reason instead of using gigabytes.** The capture store holds at most 2^44 samples (4.9 hours at 1 GHz). A file or device that places a sample beyond that, for example a timestamp far too large, now fails with "too long to hold" instead of allocating a summary for every empty stretch. (#145)
 - **A damaged VCD file is refused at once instead of filling the memory.** A `$var` that claims
   billions of bits, or a timestamp far beyond the rest of the file, made the import run for

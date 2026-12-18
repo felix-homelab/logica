@@ -351,7 +351,13 @@ fn match_at(
 
 fn words_of(bits: &[u8], size: usize, msb: bool) -> Vec<u64> {
     bits.chunks_exact(size)
-        .map(|c| c.iter().enumerate().map(|(j, &b)| u64::from(b) << if msb { size - 1 - j } else { j }).sum())
+        .map(|c| {
+            c.iter().enumerate().fold(0u64, |word, (j, &b)| {
+                // a word is held in 64 bits (a config says no more); the rest would be shifted out
+                let shift = u32::try_from(if msb { size - 1 - j } else { j }).unwrap_or(u32::MAX);
+                word | u64::from(b).checked_shl(shift).unwrap_or(0)
+            })
+        })
         .collect()
 }
 

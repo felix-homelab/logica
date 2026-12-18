@@ -133,7 +133,8 @@ impl CanMachine {
             None => num::ceil(f.bit_start),
             Some(b) => b.end,
         };
-        let next = ed.lower_bound(0, resume)?;
+        // always past this start of frame, even where a float cannot tell samples apart (beyond 2^53)
+        let next = ed.lower_bound(0, resume)?.max(k + 1);
         let prev = match next.checked_sub(1) {
             Some(i) => ed.edge(0, i)?.unwrap_or(sof),
             None => self.prev,
