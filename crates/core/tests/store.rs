@@ -8,7 +8,7 @@ use std::sync::Arc;
 use logica_core::io::{MemFile, RandomAccess};
 use logica_core::store::chunk::ChunkKind;
 use logica_core::store::edges::Edge;
-use logica_core::store::{CaptureStore, MAX_OFFSETS, StoreError};
+use logica_core::store::{CaptureStore, MAX_OFFSETS, MAX_SAMPLES, StoreError};
 use logica_core::{Level, Sample};
 
 mod common;
@@ -420,4 +420,55 @@ fn an_empty_capture_is_readable_as_empty() {
     assert_eq!(s.edges_in(0, 0, 10).unwrap(), Vec::<u64>::new());
     assert!(s.lod(0, 0, 10, 5).unwrap().is_empty());
     assert!(s.merger(&[0], 0, 10).is_err());
+}
+
+/// Bytes of summaries a quiet capture keeps for its span: one 64-byte summary per chunk. Two edges far apart used
+/// to cost memory and time in proportion to the span (2^53 samples would be 32 GiB of summaries per channel).
+#[test]
+fn a_quiet_span_costs_a_summary_per_chunk_and_is_limited() {
+    let (mut s, _) = new_store(&[Level::Low], 1 << 20);
+    let span = 1u64 << 38;
+    s.push_edges(0, &[10, span]).unwrap();
+    s.finish(span + 5).unwrap();
+    let chunks = s.chunks(0).unwrap().len();
+    assert_eq!(chunks as u64, (span + 5).div_ceil(C));
+    assert!(std::mem::size_of_val(s.chunks(0).unwrap()) < 2 << 20);
+    assert_eq!(s.edges_in(0, 0, span + 5).unwrap(), vec![10, span]);
+}
+
+#[test]
+fn a_span_beyond_the_limit_is_refused_by_every_way_in_before_anything_is_allocated() {
+    let too_far = MAX_SAMPLES + 1;
+    let check = |r: Result<(), StoreError>| match r {
+        Err(e @ StoreError::TooLong { .. }) => {
+            let text = e.to_string();
+            assert!(text.contains("too long to hold"), "{text}");
+        }
+        other => panic!("expected TooLong, got {other:?}"),
+    };
+    let fresh = || new_store(&[Level::Low, Level::High], 1 << 20).0;
+    check(fresh().push_edges(0, &[10, too_far]));
+    check(fresh().push_edges(0, &[u64::MAX]));
+    check(fresh().extend(0, too_far));
+    check(fresh().advance_to(too_far));
+    check(fresh().finish(too_far));
+    check(fresh().finish(u64::MAX));
+    let mut near = fresh();
+    near.advance_to(MAX_SAMPLES - 10).unwrap();
+    check(near.push_bits(0, MAX_SAMPLES - 10, &[0], 64));
+    // A store that refused still works, and the limit itself is allowed.
+    let mut s = fresh();
+    s.push_edges(0, &[5]).unwrap();
+    check(s.push_edges(0, &[too_far]));
+    s.push_edges(0, &[9]).unwrap();
+    s.finish(MAX_SAMPLES).unwrap();
+    assert_eq!(s.edges_in(0, 0, MAX_SAMPLES).unwrap(), vec![5, 9]);
+    assert_eq!(s.chunks(0).unwrap().len() as u64, MAX_SAMPLES / C);
+}
+
+#[test]
+fn packed_samples_past_the_limit_are_refused() {
+    let (mut s, _) = new_store(&[Level::Low], 1 << 20);
+    s.advance_to(MAX_SAMPLES - 1).unwrap();
+    assert!(matches!(s.push_packed(MAX_SAMPLES - 1, 1, &[0, 1, 0], &[0]), Err(StoreError::TooLong { .. })));
 }
