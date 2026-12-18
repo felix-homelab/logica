@@ -320,3 +320,39 @@ fn blob_offsets_above_4_gib() {
     assert_eq!(o.store.edges_in(0, 0, C).unwrap(), edges);
     assert_eq!(o.store.transitions_in(0, 0, 1 << 16).unwrap(), 4999);
 }
+
+/// Replaces the index of a saved file by `edit(json)`, packed and sealed with a right checksum.
+fn with_index(bytes: &[u8], edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+    let foot = bytes.len() - 32;
+    let le = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
+    let (at, len) = (le(foot), le(foot + 8));
+    let json = miniz_oxide::inflate::decompress_to_vec(&bytes[at..at + len]).unwrap();
+    let mut v: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    edit(&mut v);
+    let packed = miniz_oxide::deflate::compress_to_vec(&serde_json::to_vec(&v).unwrap(), 6);
+    let mut out = bytes[..at].to_vec();
+    out.extend_from_slice(&packed);
+    out.extend_from_slice(&(at as u64).to_le_bytes());
+    out.extend_from_slice(&(packed.len() as u64).to_le_bytes());
+    out.extend_from_slice(&crc32fast::hash(&packed).to_le_bytes());
+    out.extend_from_slice(&bytes[foot + 20..]);
+    out
+}
+
+#[test]
+fn an_index_claiming_a_capture_beyond_the_store_limit_is_refused_with_a_reason() {
+    let count = C + 100;
+    let file = Arc::new(MemFile::new());
+    let s = record(file.clone(), &models(count), count, 1 << 30);
+    lacap::save(&s, &meta(3), &serde_json::Value::Null).unwrap();
+    let bytes = file.to_bytes();
+    for claimed in [logica_core::store::MAX_SAMPLES + 1, 1u64 << 52, u64::MAX >> 12] {
+        let hostile = with_index(&bytes, |v| v["sampleCount"] = claimed.into());
+        let e = reopen(hostile).unwrap_err();
+        assert!(matches!(e, LacapError::Store(StoreError::TooLong { .. })), "{e}");
+        assert!(e.to_string().contains("too long to hold"), "{e}");
+    }
+    // The same edit within the limit is caught by the table check, not mistaken for a long capture.
+    let wrong = with_index(&bytes, |v| v["sampleCount"] = (count + C).into());
+    assert!(matches!(reopen(wrong).unwrap_err(), LacapError::Damaged(_)));
+}

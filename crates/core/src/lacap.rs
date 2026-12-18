@@ -17,7 +17,9 @@ use crate::io::RandomAccess;
 use crate::store::blob::{self, BLOB_CHANNEL_TABLE, BLOB_HEADER, BLOB_TRAILER, u32_at, u64_at};
 use crate::store::chunk::{BlobLoc, ChunkKind, ChunkSummary};
 use crate::store::lod::CoarseLod;
-use crate::store::{CHUNK_SAMPLES, COARSE_BUCKETS, CaptureStore, Level, MAX_OFFSETS, Sample, StoreError};
+use crate::store::{
+    CHUNK_SAMPLES, COARSE_BUCKETS, CaptureStore, Level, MAX_OFFSETS, MAX_SAMPLES, Sample, StoreError,
+};
 
 pub const MAGIC: &[u8; 8] = b"LACAP\0\r\n";
 pub const FOOTER_MAGIC: &[u8; 8] = b"LACAPEND";
@@ -514,6 +516,9 @@ pub fn open(file: Arc<dyn RandomAccess>, cache_budget: usize) -> LacapResult<Ope
         return Err(LacapError::Damaged(
             "the index lists a different number of channels than it describes".into(),
         ));
+    }
+    if index.sample_count > MAX_SAMPLES {
+        return Err(LacapError::Store(StoreError::TooLong { end: index.sample_count }));
     }
     let expect_chunks = index.sample_count.div_ceil(CHUNK_SAMPLES);
     let mut channels = Vec::with_capacity(slots);
