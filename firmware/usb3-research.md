@@ -940,6 +940,36 @@ examples have them **[O]**:
   - Armed without bit 28 of `UEP1_TX_CTRL`, the first read fails at once at the host
     ("endpoint stalled" from WinUSB), with 1, 4 or 16 packets: the bit is needed, and it is
     not what cuts a burst.
+- The same firmware (0.2.0) on a MacBook's own port (Apple's xHCI, macOS, nusb), on
+  2026-12-18. Until then every figure here was from the Windows host:
+  - With reads of 1 MiB, four waiting, as on Windows: 110 MB/s with one packet per burst,
+    189 with two, 167 with three, **219.8 with four**, the same to 0.01 s in six runs of
+    1 GB, and 234 with five. From an arming to its event 13.6 µs with four packets.
+  - **The size of the host's reads sets the rate.** With four packets armed: reads of 4
+    packets (one burst, one page) 274 to 281 MB/s with 16 or more of them waiting; of 8
+    packets 250; of 12, 268; of 16, 250; of 64, 236; of 256 and more, 219 to 222. With five
+    armed, reads of one burst give 281 to 292. With four reads waiting, reads of one burst
+    are slower than large ones (174 MB/s), so both have to change together. 12 GB in six
+    runs with reads of one burst, four and five packets, without a wrong word.
+  - So the 14.6 µs and the 17 µs seen on Windows are probably this too: what the host does
+    at the end of a burst depends on where its read ends. **[I]** Why is not known. The
+    driver now reads one burst at a time with 16 reads waiting, on macOS only
+    (`BURST_READS` in the driver's `boot.rs`); on Windows it was not measured again.
+  - **Six packets or more in a burst do not work on this host at all.** With large reads
+    the first read fails at once ("not responding", `0xe00002ed`), and the firmware sees no
+    event: the host took no packet, was told again after 5 ms, and reset the endpoint.
+    With reads of one burst 0.2 to 0.5 MB/s arrive. Five packets work, and the host stops
+    about one burst of five in five before its end (after one, two or three packets).
+    Whether the host asks for fewer packets than are armed and the block then does not
+    answer, or something else, needs a firmware that arms and announces different counts.
+  - The relay of the FPGA's blocks (gateware/stream, the link at 120 MHz): 197 to 200 MB/s
+    with large reads, **242 to 245 MB/s** with reads of one burst, four or five packets.
+    From an event to the next arming the relay takes 1.6 to 1.7 µs where the test pattern's
+    short path takes 0.4: the relay has no short path yet.
+  - Four times in a quarter of an hour the analyser left USB 3 and came back on USB 2
+    (gateware/stream/README.md, "The link at 120 MHz"): the link was lost, once in a
+    stream and three times with nothing or little going on. Not seen again in some 400
+    streams and 70 pauses of up to 60 s; not explained.
 - Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
   enough on this board: the device did not come back when USB 2 was started again. With
   `0x06` written while it is off, it does.
