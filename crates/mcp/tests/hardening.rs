@@ -1102,6 +1102,27 @@ async fn text_of(client: &Client, tool: &str, args: Value) -> (String, Value) {
     (text(&r), r.structured_content.clone().unwrap_or(Value::Null))
 }
 
+#[tokio::test]
+async fn serving_ends_when_the_client_closes_its_input() {
+    let (server_side, client_side) = tokio::io::duplex(1 << 20);
+    let (r, w) = tokio::io::split(server_side);
+    let server = tokio::spawn(logica_mcp::guard::serve_lines(new_shared(false), r, w));
+    let (mut cr, mut cw) = tokio::io::split(client_side);
+    cw.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}\n").await.unwrap();
+    cw.shutdown().await.unwrap();
+    // the answer arrives, then the server ends by itself and closes its output
+    let mut everything = String::new();
+    let read = tokio::io::AsyncReadExt::read_to_string(&mut cr, &mut everything);
+    tokio::time::timeout(Duration::from_secs(10), read)
+        .await
+        .expect("the server closes its output when the input ends")
+        .unwrap();
+    assert!(everything.contains("\"id\":1"), "{everything}");
+    let ended =
+        tokio::time::timeout(Duration::from_secs(10), server).await.expect("the server ends").unwrap();
+    assert!(ended.is_ok(), "{ended:?}");
+}
+
 // ---- regressions: one test for each defect this file found (issue 139) -----------------------
 
 #[tokio::test]

@@ -296,7 +296,8 @@ where
         }
     }
     // the client is gone: let the SDK finish what it is doing
-    drop(to_sdk);
+    // the end of the input must reach the SDK as an end (dropping the half would not)
+    let _ = to_sdk.shutdown().await;
     let result = serving.await.unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
     let _ = replies.await;
     drop(out_tx);
