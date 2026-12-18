@@ -101,7 +101,7 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
 | [`rtl/stream_top.v`](rtl/stream_top.v) | the design: the test pattern, on the core |
 | [`rtl/sample_clock.v`](rtl/sample_clock.v) | the sampling clock: 100 MHz from the PLL |
 | [`rtl/sample_window.v`](rtl/sample_window.v) | the ring before the packer, the trigger and its window, drops in their place |
-| [`rtl/stream_core.v`](rtl/stream_core.v) | what every capture design shares: the sampling clock, the drops, the packer, the two buffers, the link, the light ([gateware/inputs](../inputs/README.md) uses it too); with `MEMORY = 1` every block goes through the DDR3's FIFO between the packer and the buffers ([gateware/memory](../memory/README.md), "Blocks through the memory") |
+| [`rtl/stream_core.v`](rtl/stream_core.v) | what every capture design shares: the sampling clock, the drops, the packer, the two buffers, the link, the light ([gateware/inputs](../inputs/README.md) uses it too); with `MEMORY = 1` the blocks go through the DDR3's FIFO between the packer and the buffers, or past it while it is empty ([gateware/memory](../memory/README.md), "Blocks through the memory" and "The way past the memory") |
 | [`../send/rtl/hspi_sender.v`](../send/rtl/hspi_sender.v) | the sender, taken from the send design |
 | [`../hear/rtl/hspi_receiver.v`](../hear/rtl/hspi_receiver.v) | the receiver for the MCU's settings, taken from the hear design |
 | [`../packer/rtl/packed_encoder.v`](../packer/rtl/packed_encoder.v) | the packer, once for each of 8, 16 and 32 channels |

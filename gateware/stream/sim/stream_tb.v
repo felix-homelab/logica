@@ -249,6 +249,25 @@ module stream_tb;
             fail("no block ended for longer than the flush allows");
     end
 
+    // With the memory (gateware/memory/sim/stream_memory_top.v): how many blocks went each way,
+    // and that it fits what MEMORY_WAYS allows.
+    task ways;
+        begin
+`ifdef MEMORY_WAYS
+            $display("ways: %0d blocks past the memory, %0d through it, %0d of them with a buffer free",
+                     dut.straight_blocks, dut.memory_blocks, dut.held_back);
+            if (`MEMORY_WAYS == 0 && dut.straight_blocks != 0) fail("a block went past the memory");
+            if ((`MEMORY_WAYS == 1 || `MEMORY_WAYS == 3) && dut.straight_blocks == 0)
+                fail("no block went past the memory");
+            if ((`MEMORY_WAYS == 1 || `MEMORY_WAYS == 3) && dut.memory_blocks == 0)
+                fail("no block went through the memory");
+            if (`MEMORY_WAYS == 3 && dut.held_back == 0)
+                fail("no block found a buffer free while the memory held words, which this run is for");
+            if (`MEMORY_WAYS == 2 && dut.memory_blocks != 0) fail("a block went through the memory");
+`endif
+        end
+    endtask
+
     reg [8*200-1:0] path;
     reg             red_seen = 1'b0;
     always @(negedge clk) if (led_red_n === 1'b0) red_seen = 1'b1;
@@ -291,6 +310,7 @@ module stream_tb;
         if (frames != 82) fail("more frames came than were asked for");
         $fclose(out);
         if (MCU_CLOCK == 0) begin
+            ways;
             $display("PASS: %0d frames", frames);
             $finish;
         end
@@ -434,6 +454,7 @@ module stream_tb;
         end
         repeat (20000) @(negedge clk);
         $fclose(out);
+        ways;
         $display("PASS: 82 frames, then %0d after a start, %0d and %0d with a trigger", after_start,
                  trigger_frames, frames);
         $finish;

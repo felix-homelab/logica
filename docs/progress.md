@@ -176,7 +176,7 @@ Logica
     │   │   │       with the trigger's sample says so, and it fires only once those
     │   │   │       samples are there. On a device: the window and the trigger's place
     │   │   │       right at 1, 25, 50 and 100 MS/s
-    │   │   └── [ ] The DDR3 memory as the sample buffer (512 MB): planned in
+    │   │   └── [~] The DDR3 memory as the sample buffer (512 MB): planned in
     │   │           gateware/memory, at 333 to 400 MHz; a FIFO for the link's stalls that
     │   │           blocks pass by while it is empty, then Buffer mode. Its controller
     │   │           runs in the simulator against our model of the memory; its PHY is built
@@ -187,8 +187,12 @@ Logica
     │   │           right at 1 to 100 MS/s with nothing dropped, at 100 MS/s for 4.3 s
     │   │           (the memory lasts about 8 s of it, the link carrying 76 MS/s). The inputs
     │   │           design with it samples on a device, at 100 MS/s for 86 s with none
-    │   │           dropped (gateware/inputs, "With the memory"); the way past it while
-    │   │           empty and Buffer mode are next
+    │   │           dropped (gateware/inputs, "With the memory"). A block goes past the
+    │   │           memory while it is empty, and every block does without it: on a device
+    │   │           the test pattern right at 1 to 100 MS/s with none dropped, and with the
+    │   │           memory never given the capture still works, dropping at 100 MS/s what
+    │   │           the memory saves (gateware/memory, "The way past the memory"). Buffer
+    │   │           mode is next
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)

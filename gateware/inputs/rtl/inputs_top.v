@@ -116,7 +116,8 @@ module inputs_top #(
         .mem_rd_valid(1'b0),
         .mem_rd_data(128'd0),
         .mem_rd_ready(),
-        .mem_empty(1'b1)
+        .mem_empty(1'b1),
+        .mem_ok(1'b0)
     );
 
 endmodule

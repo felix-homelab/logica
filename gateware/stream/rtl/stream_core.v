@@ -58,6 +58,16 @@
 // stage of two: offered a word every fourth clock, its controller turned between writing and
 // reading after nearly every word and wrote too slowly for 100 MS/s. A start empties the FIFO
 // and the stage before it is done.
+//
+// With BYPASS = 1 as well, a block goes straight from the stage into a buffer, past the
+// memory, when it is whole in the stage while the FIFO is empty and the buffer to fill is
+// empty too, with nothing on its way into it ("The shape": the way past the memory). The stage
+// has one way out, so the block after it waits until it has gone, 256 clocks, for which the
+// stage has just the room at two words a clock. A block that finds the FIFO holding anything,
+// or no buffer free, goes into the memory, and so does every one after it until the FIFO has
+// been read out: the order of the blocks stays. While the memory is not there (`mem_ok` low:
+// not calibrated yet, or never) every block goes straight and waits in the stage for a free
+// buffer, as the packer waits for one without the memory, and a start does not wait for it.
 
 `default_nettype none
 
@@ -73,7 +83,8 @@ module stream_core #(
     // 1: take settings from the MCU (above). Only with the link on the MCU's clock.
     parameter SETTINGS = 1,
     parameter RING_BITS = 12,   // the window: 2^RING_BITS samples
-    parameter MEMORY = 0        // 1: the blocks go through the memory's FIFO (above)
+    parameter MEMORY = 0,       // 1: the blocks go through the memory's FIFO (above)
+    parameter BYPASS = 1        // with MEMORY: 1: past the memory while it is empty (above)
 ) (
     input  wire        clk_50m,
     input  wire        clk_sample,
@@ -96,14 +107,16 @@ module stream_core #(
     output reg  [31:0] setting = 32'd0,
     output reg         setting_given = 1'b0,
     // The memory's FIFO (gateware/memory/rtl/ddr3_fifo.v), on the sampling clock; with
-    // MEMORY = 0 unused. `mem_empty`: nothing in it, nor on its way out.
+    // MEMORY = 0 unused. `mem_empty`: nothing in it, nor on its way out. `mem_ok`: it can be
+    // used (calibrated); looked at only with BYPASS = 1, without which every block waits for it.
     output wire         mem_wr_valid,
     output wire [127:0] mem_wr_data,
     input  wire         mem_wr_ready,
     input  wire         mem_rd_valid,
     input  wire [127:0] mem_rd_data,
     output wire         mem_rd_ready,
-    input  wire         mem_empty
+    input  wire         mem_empty,
+    input  wire         mem_ok
 );
 
     wire clk = clk_sample;
@@ -243,12 +256,21 @@ module stream_core #(
     wire [7:0]   staged = stage_in - stage_out;
     // offering: from the first word of a block once all 64 are there, until its last is taken
     reg          offering = 1'b0;
+    // straight: the block at the stage's way out goes into the buffer instead, from its first
+    // word until its last is taken, a word every four clocks. It is chosen only for a buffer
+    // that is empty with nothing on its way into it, which the block fills exactly, so it
+    // never has to wait once begun.
+    reg          straight = 1'b0;
     reg  [127:0] giving = 128'd0;
     reg  [2:0]   give_left = 3'd0;
     assign mem_wr_valid = MEMORY != 0 && offering;
     assign mem_wr_data = staged_word;
     // the word offered next: the one after, once this one is taken
-    wire [7:0]   stage_next = stage_out + (mem_wr_valid && mem_wr_ready ? 8'd1 : 8'd0);
+    wire         buffer_free = !full_here[fill] && fill_at == 8'd0 && give_left == 3'd0;
+    wire         may_straight = BYPASS != 0 && (!mem_ok || mem_empty) && buffer_free;
+    wire         straight_take = straight && give_left <= 3'd1;
+    wire [7:0]   stage_next = stage_out
+                              + ((mem_wr_valid && mem_wr_ready) || straight_take ? 8'd1 : 8'd0);
     // While a start is done the FIFO is emptied: its words are taken and dropped.
     assign mem_rd_ready = MEMORY != 0
                           && (restarting_here || give_left == 3'd0 && !rst && !full_here[fill]);
@@ -351,8 +373,12 @@ module stream_core #(
             if (mem_wr_valid && mem_wr_ready) begin
                 stage_out <= stage_out + 8'd1;
                 if (stage_out[5:0] == 6'd63) offering <= 1'b0;
-            end else if (!offering && staged >= 8'd64) begin
-                offering <= 1'b1;
+            end else if (straight_take) begin
+                stage_out <= stage_out + 8'd1;
+                if (stage_out[5:0] == 6'd63) straight <= 1'b0;
+            end else if (!offering && !straight && staged >= 8'd64) begin
+                if (may_straight) straight <= 1'b1;
+                else if (BYPASS == 0 || mem_ok) offering <= 1'b1;
             end
             // not while a start is done: a word taken in the clock in which it came would
             // otherwise land in the cleared buffer and put every block after it a word off
@@ -370,11 +396,18 @@ module stream_core #(
                 giving <= mem_rd_data;
                 give_left <= 3'd4;
             end
+            // a word past the memory, in the clock in which the last quarter of the one before
+            // goes into the buffer, or when none is under way
+            if (straight_take && !restarting_here) begin
+                giving <= staged_word;
+                give_left <= 3'd4;
+            end
             if (rst || restarting_here) begin
                 gather_at <= 1'b0;
                 stage_in <= 8'd0;
                 stage_out <= 8'd0;
                 offering <= 1'b0;
+                straight <= 1'b0;
                 give_left <= 3'd0;
             end
         end
@@ -412,7 +445,8 @@ module stream_core #(
             trigger_value <= start_value;
             trigger_edge <= start_edge;
             trigger_pre <= start_pre;
-        end else if (restarting_here && !rst && (MEMORY == 0 || mem_empty)) begin
+        end else if (restarting_here && !rst
+                     && (MEMORY == 0 || mem_empty || BYPASS != 0 && !mem_ok)) begin
             restarting_here <= 1'b0;
             restart_done <= restart_seen;
         end

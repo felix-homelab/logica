@@ -107,8 +107,8 @@ output is not ours.
    every word as it checks the stream design's pattern.
 3. **The FIFO** in the capture designs, first with the way past it switched off, so that every
    block goes through the memory and every capture checks it; then the way past it, with the
-   drops it saves measured on a device. The first half is in the stream core and the bench
-   design (below, "Blocks through the memory").
+   drops it saves measured on a device. Both halves are in the stream core and the bench
+   design (below, "Blocks through the memory" and "The way past the memory").
 4. **Buffer mode**: the start says which mode; the host reads the memory out after the stop.
 
 ## The controller (rtl/ddr3_fifo.v)
@@ -176,7 +176,7 @@ for `ddr3_fifo.v`:
 
 | design | before | after |
 |---|---|---|
-| `memory_top` (build.tcl) | 0.47 ns to spare (build 49) | 0.73 ns (build 45) |
+| `memory_top` (build.tcl, as it is in the repository: `CHECK = 0`, the sweep) | 0.47 ns to spare (build 49) | 0.73 ns (build 45) |
 | `inputs_memory_top` (gateware/inputs, build_memory.tcl) | 0.21 ns (build 50) | 0.30 ns (build 46) |
 
 After it the bench design's worst path is in the packer (a token to the block's checksum), the
@@ -441,7 +441,7 @@ into 64; the FIFO's words are given back out a 32-bit word a clock into the buff
   calibrated; the inputs design with the memory uses it (gateware/inputs, "With the memory").
 - **In the simulator**: `sim/stream_memory_top.v` is the same with the controller on our model
   of the memory, with the parameters and ports of `stream_top`, so that the stream design's
-  testbench runs it unchanged (`-DSTREAM_TOP=stream_memory_top`); `sim/check.sh` runs four of
+  testbench runs it unchanged (`-DSTREAM_TOP=stream_memory_top`); `sim/check.sh` runs
   its cases and the reference decoder checks every sample of every capture.
 
 On a DLA-32 Plus (2026-12-17), every block and sample right and none lost on the way:
@@ -510,6 +510,78 @@ timing report to a name ending in `.rpt`, so that the build server keeps it with
 
 The long test with `MIXED`: 4.78 billion words (71 GiB) checked, the memory turning between
 writing and reading at random all the while, and not a wrong bit on either byte.
+
+## The way past the memory (step 3, second half, 2026-12-18)
+
+With `BYPASS = 1`, the stream core's default with the memory, a block goes straight from the
+stage into a buffer of the link when three things hold as its last word reaches the stage: the
+FIFO is empty with nothing on its way out, the buffer to fill is empty, and no word is on its
+way into it. Otherwise it goes into the memory, and so does every block after it until the
+FIFO has been read out: a block never overtakes one in the memory, and that the FIFO is empty
+is the one condition that decides.
+
+- **A block that goes straight never waits once begun.** It is chosen only for an empty
+  buffer, which its 256 words fill exactly, a word of the stage every four clocks.
+- **The stage has one way out**, so the block behind waits those 256 clocks. At two words a
+  clock, where every sample differs, 128 of the stage's words come in that time and 64 leave:
+  the stage's two blocks are just enough, and the packer does not stop.
+- **Without the memory, as before it.** While the memory is not the design's (`mem_ok` low:
+  its reads not calibrated yet, or never), every block goes straight and waits in the stage
+  for a free buffer, as the packer waits for one in the design without the memory. A start no
+  longer waits for the calibration. A capture then drops what the link does not carry and says
+  so; it does not yet say that the memory is missing.
+- **Every block through the memory** is still there, `BYPASS = 0`: each capture then checks
+  the memory. `USE_MEMORY = 0` in the tops never gives the core the memory, for the bench.
+
+In the simulator (`sim/check.sh`, the stream design's testbench on `sim/stream_memory_top.v`)
+the tops count the blocks each way, and the testbench fails when a run's way was not taken:
+a sample every 3 clocks sends 75 blocks past the memory and 153 through it, a sample in every
+clock 42 and 189; with `BYPASS = 0` none goes past, with the memory never given all 162 do.
+In these runs no block ever finds a buffer free while the memory holds words, the one case in
+which the order depends on the condition. A further run holds the memory's reads up again and
+again for up to 511 clocks, as a memory busy with other things would; then blocks do, and the
+reference decoder finds every block in its place.
+
+Six wrong copies, each through these runs and the decoder: a block sent straight whatever the
+memory holds comes out of order in the run with the reads held up, and only there ("block 22
+came where block 32 or a later one was due"); a word of the stage taken a clock early damages
+a block; a buffer taken for free while it is full loses blocks. Three pass, and what they
+leave out changes nothing: the stage's next word read a clock late (a word is taken only every
+fourth clock), the buffer taken for free while a word is on its way into it (that is never so
+when its count stands at 0), and the memory's words let into the buffers while a block goes
+straight (none can come: the memory was empty and nothing is written meanwhile; the core does
+not ask for this).
+
+Built on the server, one placement each: the bench design (`CHECK = 3`) meets the 100 MHz
+with 0.40 ns to spare (build 55, `memory_top.bin` SHA-256 `1f1cd659…29fb`), the inputs design
+with the memory with 0.57 ns (build 56, `cb3a3950…cbfd`); the bench design with every block
+through the memory had 0.07 ns from the same sources (build 52).
+
+### On a DLA-32 Plus (2026-12-18)
+
+Firmware 0.2.0, the design loaded with `dla_fw load`, then `dla_fw usb3 relay` at each rate;
+every block and every sample checked by the host:
+
+| build | rate | blocks | arrived | dropped by the design |
+|-------|------|--------|---------|-----------------------|
+| 55    | 1 MS/s   | 16,384    | 1.0 MS/s   | 0 |
+| 55    | 25 MS/s  | 16,384    | 25.0 MS/s  | 0 |
+| 55    | 50 MS/s  | 262,144   | 50.0 MS/s  | 0, twice |
+| 55    | 100 MS/s | 262,144   | 73–76 MS/s | 0, twice |
+| 55    | 100 MS/s | 1,048,576 | 73–75 MS/s | 0, twice (429 million samples each) |
+| 53, the memory never given | 1 MS/s   | 16,384  | 1.0 MS/s  | 0 |
+| 53    | 25 MS/s  | 16,384  | 24.9 MS/s | 0 |
+| 53    | 50 MS/s  | 262,144 | 50.0 MS/s | 0, twice |
+| 53    | 100 MS/s | 262,144 | 73 MS/s   | 38.7 million of 142 million, twice |
+
+A trigger (line 10 falling, 2,049 before) begins at 2,047 and fires at 4,096 in both, at 25
+and at 100 MS/s. Build 53 (`fd6a91ed…`) is the bench design with `USE_MEMORY = 0`, from the
+source before one condition was taken out again: every block past the memory, on the same
+core. It shows the second point of the shape, a capture that works without the memory, and
+what the memory saves at 100 MS/s: 38.7 million samples in 1.4 s, which with it are none.
+How many blocks go each way on a device is not seen from outside; the design does not report
+it. The inputs design with the way past the memory (build 56) has not run on a device: its
+bench command switches the test outputs on.
 
 ## What a first build showed (2026-12-16)
 
