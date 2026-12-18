@@ -523,3 +523,25 @@ fn renaming_a_decoder_renames_it_where_a_decoder_reading_it_says_why_it_is_empty
     run(&mut e, &agent(), "history.undo", json!({}));
     assert_eq!(note(&mut e), before);
 }
+
+#[test]
+fn a_decoder_that_no_longer_fits_what_it_reads_comes_back_with_undo() {
+    // found by the model test of the undo history (tests/undo_model.rs)
+    let mut e = Engine::new(EngineConfig::default());
+    let (c, spi, flash) = flash_on_the_sample(&mut e);
+    run(
+        &mut e,
+        &agent(),
+        "decoder.update",
+        json!({ "capture": c, "decoder": spi, "settings": { "wordSize": 16 } }),
+    );
+    let before = decoders(&mut e, &c);
+    run(&mut e, &agent(), "decoder.remove", json!({ "capture": c, "decoder": flash }));
+    run(&mut e, &agent(), "history.undo", json!({}));
+    assert_eq!(decoders(&mut e, &c), before);
+    // a new one on it is still refused, with the reason
+    let (code, why) =
+        fail(&mut e, "decoder.add", json!({ "capture": c, "protocol": "spi-flash", "input": spi }));
+    assert_eq!(code, ErrorCode::InvalidInput);
+    assert!(why.contains("8 bits per word"), "{why}");
+}

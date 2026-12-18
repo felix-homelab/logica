@@ -226,7 +226,7 @@ pub struct DecoderRef {
     pub decoder: String,
 }
 
-pub(crate) fn add(e: &mut Engine, _: &Ctx, i: DecoderAddIn) -> Result<Done, CommandError> {
+pub(crate) fn add(e: &mut Engine, ctx: &Ctx, i: DecoderAddIn) -> Result<Done, CommandError> {
     let p = e.registry.get(&i.protocol).ok_or_else(|| {
         err(
             ErrorCode::NotFound,
@@ -243,7 +243,18 @@ pub(crate) fn add(e: &mut Engine, _: &Ctx, i: DecoderAddIn) -> Result<Done, Comm
         packet_line: i.packet_line.unwrap_or(false),
         input: i.input.clone(),
     };
-    let (result, live) = decode_now(e, &i.capture, &cfg)?;
+    let below = i.input.as_ref().and_then(|b| e.capture(&i.capture).ok()?.decoders.get(b));
+    let below = below.map(|b| b.config.name.clone());
+    let (result, live) = match (decode_now(e, &i.capture, &cfg), below) {
+        (Ok(done), _) => done,
+        // an undo or redo brings back a stacked decoder whose decoder changed so that it no
+        // longer fits: it stays empty and says why, as it did
+        (Err(x), Some(name)) if ctx.replay => {
+            let note = format!("{}{}", nothing_since(&name), x.message);
+            (DecodeResult { notes: vec![note], ..DecodeResult::default() }, None)
+        }
+        (Err(x), _) => return Err(x),
+    };
     // what it is on: its channels, or the decoder it reads
     let on = match &i.input {
         Some(input) => {
