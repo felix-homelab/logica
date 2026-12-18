@@ -90,9 +90,12 @@ Logica
     │   │       FPGA in the flash's place. Done on a device, with our own designs
     │   ├── [~] USB 3, written by us in Rust (firmware/usb3-research.md)
     │   │   ├── [x] Link comes up; the computer enumerates it; commands work over it
-    │   │   ├── [x] A test stream leaves at 219 to 262 MB/s (the stock device: 250)
+    │   │   ├── [x] A test stream leaves at 219 to 262 MB/s (the stock device: 250); on
+    │   │   │       macOS 277 to 281 MB/s with reads of one burst
     │   │   ├── [x] A failed stream does not block the next one
-    │   │   ├── [ ] Why the stream's rate changes between runs
+    │   │   ├── [~] Why the stream's rate changes between runs: on macOS it follows the
+    │   │   │       size of the host's reads; on Windows not measured again
+    │   │   ├── [ ] Bursts of more than five packets (none arrive on macOS)
     │   │   └── [x] The FPGA's blocks instead of a test pattern, passed on as they come:
     │   │           25 MS/s of 32 channels arrive whole (the samples still a test pattern
     │   │           made in the FPGA)

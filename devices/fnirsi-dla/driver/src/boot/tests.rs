@@ -587,14 +587,14 @@ fn a_stream_that_arrives_whole_leaves_its_endpoint_alone() {
 
 #[test]
 fn a_stream_the_reader_ends_has_its_endpoint_started_again() {
-    let mut link = UsbLink::new(ReplayTransport::new(vec![
+    let mut steps = vec![
         Step::BulkIn { endpoint: 0x81, len: 1024, data: vec![1; 1024] },
         Step::BulkIn { endpoint: 0x81, len: 1024, data: vec![2; 1024] },
-        // four reads wait at once: these are still waiting when the reader ends it
-        Step::BulkInPending { endpoint: 0x81, len: 1024 },
-        Step::BulkInPending { endpoint: 0x81, len: 1024 },
-        Step::BulkInPending { endpoint: 0x81, len: 1024 },
-    ]));
+    ];
+    // WAITING reads wait at once, and one more was asked for when the first came: these are
+    // still waiting when the reader ends it
+    steps.extend((0..super::WAITING - 1).map(|_| Step::BulkInPending { endpoint: 0x81, len: 1024 }));
+    let mut link = UsbLink::new(ReplayTransport::new(steps));
     let mut got = Vec::new();
     let whole = link
         .read_stream(0x81, 1 << 20, 1024, Duration::from_millis(10), &mut |part| {
