@@ -50,10 +50,8 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   JSON, JSON nested too deep, or a `tools/call` without a tool name used to get no answer or only
   "method not found"; each now gets an error with the request's id and a sentence. A command's
   input that is wrong names the field (`` `roles.data` is wrong ``), a wrong `action` says what
-  was given, and an error no longer repeats a 100,000-character id in full. A refused
-  `capture`, `device.configure` or `output.set` on a device that is not connected no longer
-  leaves the agent holding its lease, a cursor of 2^64-1 in `get_decoded` is an empty page, and
-  subscribing to the same resource again changes nothing. The undo history keeps the latest
+  was given, and an error no longer repeats a 100,000-character id in full. A cursor of 2^64-1
+  in `get_decoded` is an empty page, and subscribing to the same resource again changes nothing. The undo history keeps the latest
   10,000 entries instead of growing for ever. (#141)
 - **A capture with a far-off sample is refused with a reason instead of using gigabytes.** The capture store holds at most 2^44 samples (4.9 hours at 1 GHz). A file or device that places a sample beyond that, for example a timestamp far too large, now fails with "too long to hold" instead of allocating a summary for every empty stretch. (#145)
 - **A damaged VCD file is refused at once instead of filling the memory.** A `$var` that claims
