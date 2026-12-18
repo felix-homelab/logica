@@ -38,6 +38,16 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   Plus 250 MB/s reach a MacBook instead of 226 to 245, which is every sample of 32 channels
   that change with each one. (#132)
 
+### Fixed
+
+- **Undo and redo bring back exactly what was.** Redo after several undos goes forward in
+  order; undoing an agent's view change on a capture from a device, a marker that moved the
+  view, an agent bringing a tab to the front or opening a file brings the view and the tab in
+  front back; a virtual analog channel whose decoder or input channel was removed comes back
+  with undo; renaming a channel renames it in what its decoders decoded; undo no longer stops
+  at a change to a capture that was closed. A device command that fails no longer keeps the
+  device's lease, and a blank title on opening or capturing means the default one. (#142)
+
 ### Removed
 
 - **The Saleae Logic Pro 16 is no longer listed.** Its driver was never finished: the analyser
