@@ -19,6 +19,8 @@ pub enum StoreError {
     OutOfRange { sample: Sample, count: Sample },
     /// Writing after `finish`.
     Finished,
+    /// A capture longer than the store holds: every chunk keeps a summary in memory, quiet or not.
+    TooLong { end: Sample },
     /// A malformed request (for example a packed unit size of 0).
     Invalid(String),
 }
@@ -41,6 +43,11 @@ impl fmt::Display for StoreError {
             StoreError::OutOfRange { sample, count } => write!(
                 f,
                 "Sample {sample} is past the end of the capture, which has {count} sample(s) so far."
+            ),
+            StoreError::TooLong { end } => write!(
+                f,
+                "A capture of {end} samples is too long to hold: the limit is {} samples. Is a timestamp or a sample count far too large?",
+                super::MAX_SAMPLES
             ),
             StoreError::Finished => write!(f, "The capture is complete; no more data can be added."),
             StoreError::Invalid(m) => f.write_str(m),

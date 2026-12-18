@@ -49,6 +49,12 @@ pub const FINE_BUCKETS: usize = 1 << (CHUNK_SHIFT - FINE_SHIFT);
 /// Chunks with more transitions than this get a fine LOD.
 pub const FINE_LOD_MIN_TRANSITIONS: u32 = 4096;
 
+/// The longest capture the store holds, in samples (2^44, about 4.9 hours at 1 GHz). Every chunk keeps a 64-byte
+/// summary in memory even when it is quiet, so a channel costs 64 MiB at this length; a sample index far beyond
+/// it (a hostile file, a wrong timestamp) is refused with [`StoreError::TooLong`] instead of allocating
+/// gigabytes. Sample indices themselves stay below 2^53.
+pub const MAX_SAMPLES: Sample = 1 << 44;
+
 /// Default byte budget of the chunk cache (`docs/architecture.md`).
 pub const DEFAULT_CACHE_BUDGET: usize = 512 << 20;
 
