@@ -983,8 +983,14 @@ examples have them **[O]**:
     and of four, and a relay at 25 MS/s: every relay 250.0 and 62.5 MB/s with every block
     right, none dropped and none lost, every word of the 60 test streams right. Bursts of
     five ran at one of two rates, 312.3 MB/s in 20 of the 30 and 297 to 305 in the rest,
-    for many streams on end; after the link has come up anew it can be either. What
-    chooses between them is not known.
+    for many streams on end. **Which of the two is the computer's doing: how busy it is.**
+    With nothing else running, 16 streams in turn gave 294 to 299 MB/s; with one program
+    that only keeps a processor core busy beside them, 311 to 312, with two the same and
+    with four 310 to 311; stopped, 296 to 299 again. (The 20 fast rounds were those during
+    which a simulation happened to run on the same computer.) So some 0.8 µs of each
+    burst's 17.2 are the idle computer taking its time to answer, and a computer that is
+    decoding the capture it receives is not idle. Bursts of four do not show it
+    (284 MB/s either way).
 
     Built for size the figures moved by a tenth from one build to the next with the same
     stream code, which is what led here: 226 MB/s from one image and 250 from the next,
@@ -1000,7 +1006,8 @@ examples have them **[O]**:
       0.5 µs after the event gave 226 MB/s where 1.6 µs gave 242.
     - **A burst takes more than its packets.** A packet is 2.1 µs on the wire; from one
       burst to the next it is 11.9 µs with three packets, 14.4 with four and 16.4 or 17.2
-      with five (the firmware built for speed, nothing stopped). So what is not packets is
+      with five, by how busy the computer is (the firmware built for speed, nothing
+      stopped). So what is not packets is
       some 6 µs a burst, and longer bursts are where more would come from.
     - **Six packets or more taken in one go still fail**, whatever is armed and whatever the
       "ready" announces (16 armed and announced work when the host's reads are of four or
