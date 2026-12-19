@@ -48,6 +48,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **A VCD file with a timestamp far beyond the rest opens as a long quiet stretch.** Only a
+  span past 2^53 samples is refused, and the message names the timestamp; below that the
+  stretch costs neither memory nor file space. (#177)
 - **On macOS, a capture from an FNIRSI DLA with Logica's experimental firmware arrives about
   a fifth faster.** The driver reads the stream one burst at a time: on a DLA-32 Plus
   242 MB/s reach the computer instead of 197, which is 97 MS/s of 32 channels that change
