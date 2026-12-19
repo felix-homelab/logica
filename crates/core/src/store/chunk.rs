@@ -138,6 +138,24 @@ impl Summaries {
         }
         self.0.push(s);
     }
+
+    /// Forgets every chunk from `k` on (a channel cut back to where the others end). Returns the
+    /// level chunk `k` began with and, when chunk `k` had transitions, its summary, so its data can
+    /// be taken up again; `None` when chunk `k` was not completed.
+    pub(crate) fn cut_from(&mut self, k: u64) -> Option<(Level, Option<ChunkSummary>)> {
+        let i = self.0.partition_point(|s| s.end() <= k);
+        let mut tail = self.0.split_off(i).into_iter();
+        let mut s = tail.next()?;
+        let entry = s.entry;
+        if s.kind == ChunkKind::Quiet {
+            if s.first < k {
+                s.count = k - s.first;
+                self.0.push(s);
+            }
+            return Some((entry, None));
+        }
+        Some((entry, Some(s)))
+    }
 }
 
 impl std::ops::Deref for Summaries {
@@ -227,6 +245,24 @@ mod tests {
         assert_eq!(s.position((1 << 30) + 5), None, "not completed yet");
         assert_eq!(s.position(u64::MAX), None);
         assert_eq!(s.of((1 << 30) + 3).map(|c| c.first), Some((1 << 30) + 3));
+    }
+
+    #[test]
+    fn cutting_keeps_the_chunks_before_and_trims_a_run() {
+        let mut s = Summaries::default();
+        s.push(active(0));
+        s.push(ChunkSummary::quiet(1, 10, Level::Low));
+        s.push(active(11));
+        s.push(active(12));
+        let (entry, active_k) = s.cut_from(12).unwrap();
+        assert_eq!((entry, active_k.map(|c| c.first)), (Level::Low, Some(12)));
+        assert_eq!(s.chunk_count(), 12);
+        let (entry, active_k) = s.cut_from(5).unwrap();
+        assert_eq!((entry, active_k.is_none()), (Level::Low, true));
+        assert_eq!((s.len(), s.chunk_count()), (2, 5), "the run now ends at chunk 5");
+        assert!(s.cut_from(1).is_some());
+        assert_eq!(s.chunk_count(), 1, "a run cut at its first chunk is gone");
+        assert!(s.cut_from(1).is_none(), "chunk 1 is not completed");
     }
 
     #[test]

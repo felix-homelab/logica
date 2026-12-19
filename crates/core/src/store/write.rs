@@ -179,6 +179,56 @@ impl ChannelState {
         }
     }
 
+    /// Whether cutting this channel back to `end` reopens a completed chunk with transitions, whose
+    /// payload [`ChannelState::cut_to`] then needs: that chunk's index.
+    pub fn cut_reopens(&self, end: Sample) -> Option<u64> {
+        let k = chunk_of(end);
+        let reopens = self.written_to > end
+            && end > chunk_base(k)
+            && self.chunks.of(k).is_some_and(|s| s.kind != ChunkKind::Quiet);
+        reopens.then_some(k)
+    }
+
+    /// Forgets what was written from `end` on (`end` below `written_to`), so the channel ends
+    /// where the others do. `payload` is the payload of chunk [`ChannelState::cut_reopens`] names.
+    pub fn cut_to(&mut self, end: Sample, payload: Option<&Payload>) {
+        if self.written_to <= end {
+            return;
+        }
+        let k = chunk_of(end);
+        let within = end - chunk_base(k);
+        if k < self.chunks.chunk_count() {
+            let (entry, active) = self.chunks.cut_from(k).unwrap_or((self.level, None));
+            let data = match (active.as_ref(), payload) {
+                (Some(_), Some(Payload::Offsets(o))) => OpenData::Offsets(o.to_vec()),
+                (Some(_), Some(Payload::Bits(w))) => OpenData::Bits(w.clone()),
+                _ => OpenData::Offsets(Vec::new()),
+            };
+            self.open = Some(OpenChunk { entry, data, transitions: 0 });
+        }
+        self.level = match &mut self.open {
+            Some(open) if within > 0 => match &mut open.data {
+                OpenData::Offsets(v) => {
+                    v.retain(|&o| u64::from(o) < within);
+                    open.transitions = off32(v.len() as u64);
+                    if v.len() % 2 == 1 { !open.entry } else { open.entry }
+                }
+                OpenData::Bits(w) => {
+                    let (t, last) = bits::count_transitions(w, 0, within, open.entry);
+                    open.transitions = u32::try_from(t).unwrap_or(u32::MAX);
+                    last
+                }
+            },
+            Some(open) => {
+                let entry = open.entry;
+                self.open = None;
+                entry
+            }
+            None => self.level,
+        };
+        self.written_to = end;
+    }
+
     /// Completes the last, partial chunk at `end` (the capture's sample count).
     pub fn finish(&mut self, end: Sample, done: &mut Vec<Completed>) {
         self.fill_to(end, done);

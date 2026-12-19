@@ -13,6 +13,8 @@ use logica_device::{
 use logica_engine::{Actor, Engine, EngineConfig, Event, Invocation};
 
 const FAILING: &str = "failing/cable";
+/// Fails after its first channel ran ahead of the second.
+const AHEAD: &str = "failing/ahead";
 
 fn run(e: &mut Engine, command: &str, input: Value) -> Value {
     e.execute(&Actor::User, &Invocation { command: command.into(), input })
@@ -23,6 +25,7 @@ fn run(e: &mut Engine, command: &str, input: Value) -> Value {
 struct Failing {
     inner: Box<dyn Device>,
     info: DeviceInfo,
+    ahead: bool,
 }
 
 impl Device for Failing {
@@ -36,41 +39,55 @@ impl Device for Failing {
         self.inner.configure(c)
     }
     fn run(&mut self, sink: &mut dyn BlockSink, _: &StopSignal) -> Result<RunOutcome, DeviceError> {
-        let ch =
-            ChannelInfo { index: 0, name: "CH0".into(), colour: None, enabled: true, threshold_volts: None };
-        sink.begin(&[ch], &[Level::Low], 1e8)?;
+        let ch = |index: u32| ChannelInfo {
+            index,
+            name: format!("CH{index}"),
+            colour: None,
+            enabled: true,
+            threshold_volts: None,
+        };
+        if self.ahead {
+            sink.begin(&[ch(0), ch(1)], &[Level::Low, Level::Low], 1e8)?;
+        } else {
+            sink.begin(&[ch(0)], &[Level::Low], 1e8)?;
+        }
         sink.block(Block::Transitions { slot: 0, edges: &[10, 20, 30] })?;
         sink.block(Block::Advance { end: 1_000 })?;
+        if self.ahead {
+            // the next tile reached the first channel only
+            sink.block(Block::Transitions { slot: 0, edges: &[1_500, 2_500] })?;
+        }
         Err(DeviceError::new("The cable came loose."))
     }
     fn close(&mut self) {}
 }
 
-struct FailingDriver(Box<dyn VirtualDriver>);
+struct FailingDriver(Box<dyn VirtualDriver>, &'static str);
 
 impl VirtualDriver for FailingDriver {
     fn id(&self) -> &str {
-        "failing"
+        self.1
     }
     fn name(&self) -> &str {
         "Failing device"
     }
     fn enumerate(&self) -> Vec<DeviceInfo> {
         let mut info = self.0.enumerate().remove(0);
-        info.id = FAILING.into();
-        info.driver = "failing".into();
+        info.id = self.1.into();
+        info.driver = self.1.into();
         vec![info]
     }
     fn open(&self, _: &str) -> Result<Box<dyn Device>, DeviceError> {
         let inner = self.0.open("synthetic/mix")?;
         let info = self.enumerate().remove(0);
-        Ok(Box::new(Failing { inner, info }))
+        Ok(Box::new(Failing { inner, info, ahead: self.1 == AHEAD }))
     }
 }
 
 fn engine() -> Engine {
     let mut e = Engine::new(EngineConfig { synthetic: true, ..EngineConfig::default() });
-    e.add_driver(Box::new(FailingDriver(Box::new(logica_synthetic::SyntheticDriver))));
+    e.add_driver(Box::new(FailingDriver(Box::new(logica_synthetic::SyntheticDriver), FAILING)));
+    e.add_driver(Box::new(FailingDriver(Box::new(logica_synthetic::SyntheticDriver), AHEAD)));
     e
 }
 
@@ -161,4 +178,119 @@ fn a_failure_is_saved_and_read_back_and_a_stop_leaves_none() {
     assert!(stopped);
     assert_eq!(failure, None);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_failure_while_one_channel_ran_ahead_ends_readable_and_saveable() {
+    // issue #186: the capture stayed unfinished, "still running" to file.save, and left a 0-byte file
+    let dir = std::env::temp_dir().join(format!("logica-capture-ahead-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ahead.lacap");
+    let mut e = engine();
+    run(&mut e, "device.list", json!({}));
+    run(&mut e, "device.connect", json!({ "device": AHEAD }));
+    run(
+        &mut e,
+        "device.configure",
+        json!({ "device": AHEAD, "config": { "channels": [0, 1], "sampleRateHz": 1e8, "samples": 1_000_000, "mode": "stream" } }),
+    );
+    let o = run(&mut e, "capture.start", json!({ "device": AHEAD }));
+    let id = o["id"].as_str().unwrap().to_string();
+    let c = summary(&mut e, &id);
+    assert_eq!(c["state"], "aborted");
+    assert_eq!(c["sampleCount"], 1_000, "the samples every channel has");
+    let notes = c["notes"].to_string();
+    assert!(!notes.contains("could not be finished"), "{notes}");
+    let edges =
+        run(&mut e, "measure.edges", json!({ "capture": id, "channels": [0], "from": 0, "to": 1_000 }));
+    assert_eq!(edges["edges"].as_array().map(Vec::len), Some(3), "{edges}");
+    let saved = run(&mut e, "file.save", json!({ "capture": id, "path": path }));
+    assert!(saved["bytes"].as_u64().unwrap() > 0);
+    run(&mut e, "capture.close", json!({ "capture": id }));
+    let opened = run(&mut e, "file.open", json!({ "path": path }));
+    assert_eq!(opened["capture"]["sampleCount"], 1_000);
+    assert_eq!(opened["capture"]["failure"], "The cable came loose.");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_refused_save_leaves_no_file() {
+    let dir = std::env::temp_dir().join(format!("logica-refused-save-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("running.lacap");
+    let mut e = engine();
+    // long enough that it is still running when saved: one quiet-ish channel goes fast
+    configure(&mut e, "synthetic/mix", 1 << 52);
+    let o = run(&mut e, "capture.start", json!({ "device": "synthetic/mix", "wait": false }));
+    let id = o["id"].as_str().unwrap().to_string();
+    // the capture joins the session with its first block
+    for _ in 0..400 {
+        e.poll();
+        if run(&mut e, "session.get", json!({}))["captures"].as_array().is_some_and(|c| !c.is_empty()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let x = e
+        .execute(
+            &Actor::User,
+            &Invocation { command: "file.save".into(), input: json!({ "capture": id, "path": path }) },
+        )
+        .unwrap_err();
+    assert!(x.message.contains("still running"), "{}", x.message);
+    assert!(!path.exists(), "no empty file is left at the target");
+    run(&mut e, "capture.stop", json!({ "device": "synthetic/mix" }));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Fills a real, small disk: `LOGICA_FULL_DISK_DIR` names a folder on a volume of a few MiB (for
+/// example a disk image, `docs/development/testing.md`), and the capture's working file goes there.
+#[test]
+#[ignore = "needs a small volume in LOGICA_FULL_DISK_DIR"]
+fn a_full_disk_ends_the_capture_readable_and_saveable() {
+    let full = std::path::PathBuf::from(std::env::var("LOGICA_FULL_DISK_DIR").expect("LOGICA_FULL_DISK_DIR"));
+    let elsewhere = std::env::temp_dir().join(format!("logica-full-disk-{}", std::process::id()));
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let mut e = Engine::new(EngineConfig {
+        synthetic: true,
+        data_dir: Some(full.clone()),
+        cache_budget: 1 << 20,
+        ..EngineConfig::default()
+    });
+    let rx = e.subscribe();
+    run(&mut e, "device.list", json!({}));
+    run(&mut e, "device.connect", json!({ "device": "synthetic/mix" }));
+    run(
+        &mut e,
+        "device.configure",
+        json!({ "device": "synthetic/mix", "config": { "channels": [0, 1, 2, 3, 4, 5, 6, 7], "sampleRateHz": 1e8, "samples": 1u64 << 50, "mode": "stream" } }),
+    );
+    let o = run(&mut e, "capture.start", json!({ "device": "synthetic/mix", "wait": false }));
+    let id = o["id"].as_str().unwrap().to_string();
+    let started = std::time::Instant::now();
+    let failure = loop {
+        e.poll();
+        if let Some(Event::CaptureDone { failure, .. }) =
+            rx.try_iter().find(|ev| matches!(ev, Event::CaptureDone { .. }))
+        {
+            break failure;
+        }
+        assert!(started.elapsed().as_secs() < 600, "the disk did not fill in 10 minutes");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
+    let failure = failure.expect("a failure");
+    assert!(failure.contains("Could not write chunk") && failure.contains("kept in memory"), "{failure}");
+    let c = summary(&mut e, &id);
+    assert_eq!(c["state"], "aborted");
+    assert!(!c["notes"].to_string().contains("could not be finished"), "{c}");
+    let n = c["sampleCount"].as_u64().unwrap();
+    run(&mut e, "analysis.detect", json!({ "capture": id }));
+    run(&mut e, "measure.stats", json!({ "capture": id, "channel": 0 }));
+    let path = elsewhere.join("kept.lacap");
+    let saved = run(&mut e, "file.save", json!({ "capture": id, "path": path }));
+    eprintln!("kept {n} samples, saved {} bytes elsewhere after: {failure}", saved["bytes"]);
+    run(&mut e, "capture.close", json!({ "capture": id }));
+    let opened = run(&mut e, "file.open", json!({ "path": path }));
+    assert_eq!(opened["capture"]["sampleCount"].as_u64(), Some(n));
+    std::fs::remove_dir_all(&elsewhere).ok();
 }
