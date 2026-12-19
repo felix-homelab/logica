@@ -65,7 +65,9 @@ There is one engine per desktop (ADR 0007). When the app is not running, `logica
   entry; `history.undo` and `history.redo` work on it, by default on the actor's own last action,
   or on any entry by id. Captured data, hardware actions and file writes are not undoable and say
   so. The history keeps the latest 10,000 entries; an older one can no longer be undone and the
-  error says it is gone.
+  error says it is gone. An entry is a few small JSON values and holds no capture data; measured
+  in a soak, one costs about 1.8 KB, so a full history holds about 20 MB (older engines, before
+  the cap, grew by that much per 550 entries without end).
 - Hardware commands (`device.configure`, `capture.start`, `output.*`) need the device's lease. The
   first actor to use a device holds it; others get a clear "in use by …" error. The person can take
   the lease at any time. Analysis state has no locks: last writer wins, visible and undoable.

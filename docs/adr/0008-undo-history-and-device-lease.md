@@ -15,6 +15,10 @@ confusing results.
   the actor's own last action, or on any entry by id. A new action by an actor discards that actor's
   redo entries. Captured data, hardware actions and file writes are not undoable and say why.
   The history keeps the latest 10,000 entries; an older one can no longer be undone.
+  Memory bound: an entry holds the command, its input and its inverse as JSON, never capture
+  data, and costs about 1.8 KB in the engine (measured over a soak of capture, decode, save and
+  reopen cycles, which add about 12 entries each). A full history is therefore about 20 MB. Without
+  the cap that soak grew by about 21 KB per cycle, 100 MB per hour, until the Mac compressed it.
 - **Redo is exact.** A command that creates something (a decoder, a marker) records the id it
   created, so redo recreates the same id and later history entries still refer to it.
 - **Lease.** Hardware commands (`device.configure`, `capture.start`, `output.*`) need the device's
