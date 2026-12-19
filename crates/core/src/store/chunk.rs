@@ -47,10 +47,15 @@ pub struct BlobLoc {
     pub len: u64,
 }
 
-/// What is always resident about one chunk of one channel: about 40 bytes, plus 544 bytes of
-/// coarse LOD when the chunk is not quiet. 5e9 samples on 8 channels are 2,400 summaries.
+/// What is always resident about one chunk of one channel, or about a run of quiet chunks: about
+/// 80 bytes, plus 544 bytes of coarse LOD when the chunk is not quiet. 5e9 samples on 8 channels
+/// are at most 2,400 summaries; a quiet line is one summary however long it is.
 #[derive(Debug)]
 pub struct ChunkSummary {
+    /// The first chunk this summary covers.
+    pub first: u64,
+    /// How many chunks it covers: 1, or any number for a run of quiet chunks.
+    pub count: u64,
     pub kind: ChunkKind,
     /// Level of the sample before the chunk (for chunk 0, the level at sample 0).
     pub entry: Level,
@@ -69,9 +74,11 @@ pub struct ChunkSummary {
 }
 
 impl ChunkSummary {
-    /// A chunk without transitions at `level`.
-    pub fn quiet(level: Level) -> Self {
+    /// `count` chunks without transitions at `level` from chunk `first` on.
+    pub fn quiet(first: u64, count: u64, level: Level) -> Self {
         ChunkSummary {
+            first,
+            count,
             kind: ChunkKind::Quiet,
             entry: level,
             exit: level,
@@ -81,6 +88,62 @@ impl ChunkSummary {
             fine_at: OnceLock::new(),
             coarse: None,
         }
+    }
+
+    /// The chunk after the last one this summary covers.
+    pub fn end(&self) -> u64 {
+        self.first + self.count
+    }
+}
+
+/// The summaries of one channel's completed chunks, in chunk order and without gaps; two quiet
+/// summaries are never next to each other (`docs/architecture.md`, "Transitions, chunked").
+#[derive(Debug, Default)]
+pub struct Summaries(Vec<ChunkSummary>);
+
+impl Summaries {
+    /// Where in the list the summary of chunk `k` is, if `k` is completed. Without a run before
+    /// `k` that is position `k` itself; otherwise a binary search.
+    pub fn position(&self, k: u64) -> Option<usize> {
+        let at = usize::try_from(k).ok();
+        if let Some(s) = at.and_then(|i| self.0.get(i))
+            && s.first == k
+        {
+            return at;
+        }
+        let i = self.0.partition_point(|s| s.first <= k).checked_sub(1)?;
+        (k < self.0[i].end()).then_some(i)
+    }
+
+    /// The summary covering chunk `k`, if it is completed.
+    pub fn of(&self, k: u64) -> Option<&ChunkSummary> {
+        self.position(k).map(|i| &self.0[i])
+    }
+
+    /// Chunks completed: every chunk before this one.
+    pub fn chunk_count(&self) -> u64 {
+        self.0.last().map_or(0, ChunkSummary::end)
+    }
+
+    /// Appends the summary of the next chunk(s); a quiet one joins a quiet run before it.
+    pub fn push(&mut self, s: ChunkSummary) {
+        debug_assert_eq!(s.first, self.chunk_count());
+        if s.kind == ChunkKind::Quiet
+            && let Some(last) = self.0.last_mut()
+            && last.kind == ChunkKind::Quiet
+        {
+            debug_assert_eq!(last.exit, s.entry);
+            last.count += s.count;
+            return;
+        }
+        self.0.push(s);
+    }
+}
+
+impl std::ops::Deref for Summaries {
+    type Target = [ChunkSummary];
+    fn deref(&self) -> &[ChunkSummary] {
+        &self.0
     }
 }
 
@@ -136,6 +199,34 @@ mod tests {
             assert_eq!(ChunkKind::from_byte(k as u8), Some(k));
         }
         assert_eq!(ChunkKind::from_byte(3), None);
+    }
+
+    fn active(first: u64) -> ChunkSummary {
+        let mut s = ChunkSummary::quiet(first, 1, Level::Low);
+        s.kind = ChunkKind::Offsets;
+        s.transitions = 2;
+        s
+    }
+
+    #[test]
+    fn quiet_chunks_join_into_runs_and_every_chunk_is_found() {
+        let mut s = Summaries::default();
+        assert_eq!((s.chunk_count(), s.position(0)), (0, None));
+        s.push(active(0));
+        s.push(ChunkSummary::quiet(1, 1, Level::Low));
+        s.push(ChunkSummary::quiet(2, 1 << 30, Level::Low));
+        s.push(active((1 << 30) + 2));
+        s.push(active((1 << 30) + 3));
+        s.push(ChunkSummary::quiet((1 << 30) + 4, 1, Level::Low));
+        assert_eq!(s.len(), 5, "the two quiet pushes became one run");
+        assert_eq!(s.chunk_count(), (1 << 30) + 5);
+        for (chunk, at) in [(0, 0), (1, 1), (2, 1), (1 << 29, 1), ((1 << 30) + 1, 1), ((1 << 30) + 2, 2)] {
+            assert_eq!(s.position(chunk), Some(at), "chunk {chunk}");
+        }
+        assert_eq!(s.position((1 << 30) + 4), Some(4));
+        assert_eq!(s.position((1 << 30) + 5), None, "not completed yet");
+        assert_eq!(s.position(u64::MAX), None);
+        assert_eq!(s.of((1 << 30) + 3).map(|c| c.first), Some((1 << 30) + 3));
     }
 
     #[test]

@@ -356,3 +356,32 @@ fn an_index_claiming_a_capture_beyond_the_store_limit_is_refused_with_a_reason()
     let wrong = with_index(&bytes, |v| v["sampleCount"] = (count + C).into());
     assert!(matches!(reopen(wrong).unwrap_err(), LacapError::Damaged(_)));
 }
+
+/// A long capture with a few edges: the file still has a 40-byte record per chunk (format 1.0),
+/// and the reopened store joins the quiet records back into runs.
+#[test]
+fn quiet_runs_save_and_reopen_as_runs() {
+    let far = 1u64 << 34;
+    let count = far + 3 * C + 5;
+    let ms = vec![
+        Model { initial: Level::Low, edges: vec![5, 1000 * C + 3, far + 7, far + C] },
+        Model { initial: Level::High, edges: vec![] },
+    ];
+    let file = Arc::new(MemFile::new());
+    let s = record(file.clone(), &ms, count, 1 << 20);
+    lacap::save(&s, &meta(2), &serde_json::Value::Null).unwrap();
+    let chunks = count.div_ceil(C);
+    assert!(file.size().unwrap() > 2 * chunks * 40, "a record per chunk and channel");
+    let o = reopen(file.to_bytes()).unwrap();
+    assert_same(&s, &o.store);
+    assert_eq!(o.store.chunk_count(0).unwrap(), chunks);
+    assert_eq!(o.store.chunks(0).unwrap().len(), s.chunks(0).unwrap().len());
+    assert_eq!(o.store.chunks(1).unwrap().len(), 1, "a quiet line is one summary again");
+    for (slot, m) in ms.iter().enumerate() {
+        assert_eq!(o.store.edges_in(slot, 0, count).unwrap(), m.edges);
+        assert_eq!(o.store.level_at(slot, far + C - 1).unwrap(), m.level_at(far + C - 1));
+    }
+    let copy = MemFile::new();
+    lacap::save_as(&o.store, &o.meta, &o.session, &copy).unwrap();
+    assert_same(&s, &reopen(copy.to_bytes()).unwrap().store);
+}
