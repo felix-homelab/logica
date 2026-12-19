@@ -286,7 +286,8 @@ impl CaptureStore {
         let mut done = Vec::new();
         let ch = &mut self.channels[slot];
         let mut result = Ok(());
-        for &e in edges {
+        let mut rest = edges;
+        while let Some(&e) = rest.first() {
             if e > MAX_SAMPLES {
                 result = Err(StoreError::TooLong { end: e });
                 break;
@@ -295,7 +296,14 @@ impl CaptureStore {
                 result = Err(StoreError::Order { slot, expected: ch.written_to, got: e });
                 break;
             }
-            ch.toggle_at(e, &mut done);
+            // edges inside one chunk's list go in together; the others one at a time
+            let taken = ch.push_edge_run(rest);
+            if taken > 0 {
+                rest = &rest[taken..];
+            } else {
+                ch.toggle_at(e, &mut done);
+                rest = &rest[1..];
+            }
         }
         self.after_write(slot, done)?;
         result

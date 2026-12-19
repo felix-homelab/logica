@@ -55,10 +55,11 @@ the 2 ms polling, the events (one a poll) and the working file are not.
 
 Sustained, whole engine, `pattern32`, 60 s: 133 MS/s, 333 MB/s, steady from the first second
 (polls 7 ms apart at most, longest 26 ms: the poll's 25 ms budget). That is 3.3 times what a
-100 MS/s capture on 32 channels needs, and 1.3 times the 250 MB/s the link carries. The 410 to
-512 MB/s of the modes in #208 need more than one thread for reading and feeding (the next
-step, in #203); a signal that is all edges (`worst`, 16 per sample) is the store's limit, 140
-M edges/s, 29 MB/s of packed stream, and no mode of the analyser makes that.
+100 MS/s capture on 32 channels needs, and 1.3 times the 250 MB/s the link carries (after the
+fixes below: 315 MS/s, 789 MB/s over 60 s on `pattern32`, and 431 MS/s, 442 MB/s on `plain8`,
+steady from the first second, polls at most 37 ms long). A signal that is all edges (`worst`,
+16 per sample) is the store's limit, 140 M edges/s then and 252 after, and no mode of the
+analyser makes that.
 
 ### Every width, packed and plain, against the rates of #208 (December 2026)
 
@@ -118,6 +119,37 @@ So the host's intake takes 389 to 644 MS/s on every width (up to 1.3 GB/s of str
 times the plain 8-channel 250 MS/s) and is no longer the limit. The whole engine does 186 to
 246 MS/s because the store's append on the engine's thread is: 150 to 190 M edges/s on these
 signals, which is what each of these rows needs (about one edge a sample, 0.7 on `plain8`).
+
+Fix 3 (#203): the store's append of edges. It spent 4 to 7 ns on an edge (finding the chunk,
+filling to the edge, the bookkeeping, again for every edge). `push_edge_run` takes the edges of
+a list that fall in the open chunk together, as offsets or as raw bits, with the same state as
+one at a time. The store stage alone, M edges/s inside the append, before then after:
+`pattern32` 225 then 401, `pattern8` 212 then 403, `sparse` 166 then 351, `plain8` 182 then 359,
+`plain32` 189 then 362, `worst` (every line at every sample) 135 then 252, so its whole stage
+goes from 6.9 to 11.2 MS/s. What limited the 7 MS/s of `worst` is this append: 16 edges a
+sample at about 7 ns each, once the chunk is raw bits (every chunk with more than 2^19 edges is,
+and a dense line is), and the bits are written with a fill of the stretch before each edge and
+a write of the edge's bit. A word at a time (the edges of one 64-sample word are one mask, a
+prefix xor gives its levels) would be the next step and is not done: the append of 16 edges a
+sample is 250 M edges/s at best, 16 MS/s of 32 channels, and no mode of the analyser sends that.
+
+Whole engine, 5 s, pump 2 ms, after the three fixes, MS/s (MB/s of stream) against the targets
+(first: plain 8 channels at 250 MS/s; second: 512 MB/s, which is 1,000 MS/s on 4, 500 on 8, 250
+on 16, 125 on 32 channels):
+
+| Width | Packed pattern | Plain, busy bus | Needed for 512 MB/s |
+|---|---|---|---|
+| W4 | 398 (208) | 522 (272) | 1,000 |
+| W8 | 359 (363) | 448 (465) | 500 |
+| W16 | 339 (514) | 423 (584) | 250 |
+| W32 | 328 (827) | 393 (1,083) | 125 |
+
+The first target is met with 1.8 times headroom. 512 MB/s is met on 16 and 32 channels,
+packed and plain; on 8 channels plain is at 93 % and packed at 72 % of it, and on 4 channels
+the rates (1 GS/s) are not reached: 4 and 8 channels are limited by the cost of a sample, not of a
+byte (the host's intake alone does 585 MS/s on plain 8 and 644 on plain 4, the store's append
+takes an edge in about 2.8 ns, and these signals have 0.7 to 1 edge a sample). Not tried: decoding plain blocks a word at a time into
+edge masks instead of runs, and a store append a word at a time (above).
 
 ## The engine and the MCP tools, before and after a round of speed-ups (December 2026)
 

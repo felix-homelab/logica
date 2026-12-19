@@ -118,6 +118,71 @@ impl ChannelState {
         }
     }
 
+    /// Appends the edges at the start of `edges` that sit in the open chunk's list of offsets,
+    /// in one go, and returns how many it took (0 when the first needs the general path: it is at
+    /// sample 0, in another chunk than the write position, the chunk's last sample, or the
+    /// chunk's list is full). The edges must be ascending and at or after `written_to`; the
+    /// run ends before the first that is not, so the caller sees it. The same state as `toggle_at`
+    /// for each of them, without its per-edge bookkeeping.
+    pub fn push_edge_run(&mut self, edges: &[Sample]) -> usize {
+        let Some(&first) = edges.first() else { return 0 };
+        let chunk = chunk_of(first);
+        if first == 0 || first < self.written_to || chunk_of(self.written_to) != chunk {
+            return 0;
+        }
+        // the chunk's last sample completes it: that edge takes the general path
+        let (base, limit) = (chunk_base(chunk), chunk_base(chunk + 1) - 1);
+        let written_to = self.written_to;
+        let level = self.level;
+        let open = self.open_chunk();
+        // an edge must be at or after this: the write position, then the one after the last taken
+        let mut next = written_to;
+        let mut taken = 0;
+        match &mut open.data {
+            OpenData::Offsets(offsets) => {
+                let room = (MAX_OFFSETS as usize).saturating_sub(offsets.len());
+                for &edge in edges.iter().take(room) {
+                    if edge < next || edge >= limit {
+                        break;
+                    }
+                    next = edge + 1;
+                    taken += 1;
+                }
+                offsets.extend(edges[..taken].iter().map(|&edge| off32(edge - base)));
+            }
+            OpenData::Bits(words) => {
+                // the chunk is raw bits: the stretch before an edge is filled with the level it
+                // had, and the edge's own bit takes the new one
+                let (mut level, mut from) = (level, written_to - base);
+                for &edge in edges {
+                    if edge < next || edge >= limit {
+                        break;
+                    }
+                    let at = edge - base;
+                    bits::fill(words, from, at, level);
+                    let (word, bit) = (bits::idx(at / 64), 1u64 << (at % 64));
+                    if level == Level::Low {
+                        words[word] |= bit;
+                    } else {
+                        words[word] &= !bit;
+                    }
+                    level = !level;
+                    from = at + 1;
+                    next = edge + 1;
+                    taken += 1;
+                }
+            }
+        }
+        if taken > 0 {
+            open.transitions += u32::try_from(taken).unwrap_or(u32::MAX);
+            if taken % 2 == 1 {
+                self.level = !self.level;
+            }
+            self.written_to = next;
+        }
+        taken
+    }
+
     /// The level changes at sample `e` (at or after `written_to`). At sample 0 this sets the
     /// initial level instead: the first data defines it, and chunk 0 has no edge at offset 0.
     pub fn toggle_at(&mut self, e: Sample, done: &mut Vec<Completed>) {
@@ -374,4 +439,92 @@ fn finalise(
 /// Checks that `slot` exists.
 pub(crate) fn check_slot(slot: usize, channels: usize) -> StoreResult<()> {
     if slot < channels { Ok(()) } else { Err(StoreError::NoSuchChannel { slot, channels }) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The general path, one edge at a time.
+    fn one_by_one(edges: &[Sample]) -> (String, Vec<u64>) {
+        let mut state = ChannelState::new(Level::Low);
+        let mut done = Vec::new();
+        for &e in edges {
+            state.toggle_at(e, &mut done);
+        }
+        (format!("{state:?}"), done.iter().map(|c| c.chunk).collect())
+    }
+
+    /// What `push_edges` does: runs where the fast path takes them, the rest one at a time.
+    fn in_runs(edges: &[Sample]) -> (String, Vec<u64>) {
+        let mut state = ChannelState::new(Level::Low);
+        let mut done = Vec::new();
+        let mut rest = edges;
+        while let Some(&e) = rest.first() {
+            let taken = state.push_edge_run(rest);
+            if taken > 0 {
+                rest = &rest[taken..];
+            } else {
+                state.toggle_at(e, &mut done);
+                rest = &rest[1..];
+            }
+        }
+        (format!("{state:?}"), done.iter().map(|c| c.chunk).collect())
+    }
+
+    fn same(edges: &[Sample], what: &str) {
+        assert_eq!(one_by_one(edges), in_runs(edges), "{what}");
+    }
+
+    /// A stream of ascending edges with strides from 1 to `most`.
+    fn strided(count: usize, most: u64, seed: u64) -> Vec<Sample> {
+        let mut state = seed;
+        let mut at = 1;
+        (0..count)
+            .map(|_| {
+                state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                at += 1 + (state >> 33) % most;
+                at
+            })
+            .collect()
+    }
+
+    #[test]
+    fn edges_in_runs_leave_the_channel_as_one_by_one_does() {
+        same(&[], "nothing");
+        same(&[1], "one edge");
+        same(&[0, 1, 2, 3], "an edge at sample 0 first");
+        same(&strided(1_000, 40, 1), "a few edges");
+        same(&strided(300_000, 90, 2), "across a chunk boundary");
+        // quiet chunks between edges
+        same(&[5, 9, CHUNK_SAMPLES * 3 + 4, CHUNK_SAMPLES * 3 + 5, CHUNK_SAMPLES * 7], "quiet chunks");
+    }
+
+    #[test]
+    fn a_chunk_with_more_edges_than_a_list_holds_becomes_bits_the_same_way() {
+        // 1.2 million edges at strides of 1 to 25: over MAX_OFFSETS in the first chunk, then more
+        same(&strided(1_200_000, 25, 3), "dense");
+    }
+
+    #[test]
+    fn the_last_sample_of_a_chunk_and_the_edges_around_it() {
+        let last = CHUNK_SAMPLES - 1;
+        same(&[7, last - 1, last], "an edge on the last sample");
+        same(&[7, last, last + 1, last + 2], "and after it");
+        same(&[last], "alone");
+        same(&[CHUNK_SAMPLES, CHUNK_SAMPLES + 1], "the first of the next chunk");
+        same(&[CHUNK_SAMPLES * 2 - 1, CHUNK_SAMPLES * 2], "across two chunks");
+    }
+
+    #[test]
+    fn a_run_ends_before_an_edge_that_is_not_after_the_one_before() {
+        let mut state = ChannelState::new(Level::Low);
+        // 10, 20 go in; 20 again is not after 20: the run ends and the caller sees it
+        assert_eq!(state.push_edge_run(&[10, 20, 20, 30]), 2);
+        assert_eq!(state.written_to, 21);
+        assert_eq!(state.push_edge_run(&[20, 30]), 0, "before the write position");
+        assert_eq!(state.push_edge_run(&[25, 24]), 1);
+        assert_eq!(state.push_edge_run(&[]), 0);
+        assert_eq!(state.level, Level::High, "three edges");
+    }
 }
