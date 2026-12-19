@@ -737,7 +737,31 @@ impl Decoder {
         if block[CRC] != expected {
             return Err(PackedError::Damaged { expected, found: block[CRC] });
         }
-        let flags = head & 0xFF;
+        self.take_whole(block, sink)
+    }
+
+    /// [`Decoder::take`] for a block whose mark, version and checksum the caller has checked
+    /// already (as [`Reader`] does to tell a block from bytes that only look like one): the
+    /// checksum is a quarter of the work of a busy stream and is not done twice. A block that
+    /// does not pass those checks may be read as nonsense or refused for another reason; it
+    /// never reads out of bounds.
+    pub fn take_checked<F: FnMut(Run) + ?Sized>(
+        &mut self,
+        block: &Block,
+        sink: &mut F,
+    ) -> Result<Taken, PackedError> {
+        if self.ended {
+            return Err(PackedError::Ended);
+        }
+        self.take_whole(block, sink)
+    }
+
+    fn take_whole<F: FnMut(Run) + ?Sized>(
+        &mut self,
+        block: &Block,
+        sink: &mut F,
+    ) -> Result<Taken, PackedError> {
+        let flags = block[0] & 0xFF;
         if flags & !FLAGS_KNOWN != 0 {
             return Err(PackedError::Unknown { flags: flags & !FLAGS_KNOWN });
         }

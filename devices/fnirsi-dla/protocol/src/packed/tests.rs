@@ -784,3 +784,22 @@ fn with_the_trigger_block_lost_too_the_start_is_not_known_and_not_guessed() {
     }
     assert_eq!(decoder.start(), Start::Unknown);
 }
+
+#[test]
+fn a_block_taken_as_checked_gives_the_same_runs_taken_and_state_as_one_that_is_checked_here() {
+    for (width, seed) in [(Width::W4, 4), (Width::W8, 1), (Width::W16, 2), (Width::W32, 3)] {
+        let blocks = encode(width, mixed(width, 60_000, seed));
+        let (mut checked, mut plain) = (Decoder::new(width), Decoder::new(width));
+        for block in &blocks {
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            let one = plain.take(block, &mut |run| a.push(run));
+            let two = checked.take_checked(block, &mut |run| b.push(run));
+            assert_eq!(one, two, "{width:?}");
+            assert_eq!(a, b, "{width:?}");
+            assert_eq!(plain.next_sample(), checked.next_sample());
+        }
+        // a block after the capture's last one is refused on either path
+        let last = blocks.last().unwrap();
+        assert_eq!(checked.take_checked(last, &mut |_| {}), Err(PackedError::Ended));
+    }
+}
