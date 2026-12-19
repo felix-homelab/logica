@@ -323,7 +323,7 @@ async fn http_refuses_bad_bodies_with_a_reason_and_keeps_serving() {
         "]".repeat(300)
     );
     type Case<'a> = (&'a str, Vec<u8>, &'a [(&'a str, &'a str)], &'a str);
-    let cases: Vec<Case> = vec![
+    let cases: Vec<Case<'_>> = vec![
         ("not json", b"hello there".to_vec(), &[], "not valid JSON"),
         ("cut off", b"{\"jsonrpc\":\"2.0\",\"id\":1,\"met".to_vec(), &[], "not valid JSON"),
         ("empty", Vec::new(), &[], "not valid JSON"),

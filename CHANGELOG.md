@@ -48,7 +48,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 - **MCP over HTTP answers a bad request with what was wrong.** A body that is not JSON, nests JSON
   too deep, is not a JSON-RPC message, is over 4 MiB, or has the wrong content type is refused with
-  a sentence saying what to change, as over stdio, and the server keeps answering. (#158)
+  a sentence saying what to change, as over stdio, and the server keeps answering. (#160)
 
 - **A damaged block from Logica's own analyser design is named by its place.** The capture's
   error says which block that came from the analyser could not be read, and a block whose
