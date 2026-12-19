@@ -35,6 +35,30 @@ const count = (n: number): string => n.toLocaleString('en-US');
 const plural = (n: number, one: string): string => `${count(n)} ${one}${n === 1 ? '' : 's'}`;
 const volts = (v: number): string => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} V`;
 
+/** What the firmware field says for an analyser that runs Logica's own firmware: "Logica 0.1.0". */
+const OWN_FIRMWARE = /^Logica (\d+\.\d+\.\d+)$/;
+
+/**
+ * The version of Logica's own firmware when the analyser runs it, else null. The DLA's driver
+ * reports its firmware field as "Logica 0.1.0" for ours and as the vendor's own number ("1.3") for
+ * the stock firmware; no other driver has firmware of ours.
+ */
+export function ownFirmware(info: Pick<AboutInfo, 'driver' | 'firmware'>): { version: string } | null {
+  const m = info.driver === 'fnirsi-dla' && info.firmware ? OWN_FIRMWARE.exec(info.firmware) : null;
+  return m?.[1] ? { version: m[1] } : null;
+}
+
+/** What the badge on an analyser says and what it means, or null when it has none. */
+export function firmwareBadge(info: Pick<AboutInfo, 'driver' | 'firmware'>): { text: string; meaning: string } | null {
+  const own = ownFirmware(info);
+  return own
+    ? {
+        text: `Logica firmware ${own.version}`,
+        meaning: `This analyser runs Logica's own firmware ${own.version}, not FNIRSI's. It is the firmware that Logica's capture designs for the analyser are made for.`,
+      }
+    : null;
+}
+
 /** A length of time as people say it, in days from two days on and in years from two years on. */
 function span(seconds: number): string {
   if (seconds >= 2 * 365 * 86_400) return `${Number((seconds / (365 * 86_400)).toPrecision(2))} years`;
@@ -68,7 +92,17 @@ function memory(c: AboutCaps, mode: 'buffer' | 'stream'): Fact | null {
 export function identityFacts(info: AboutInfo): Fact[] {
   const out: Fact[] = [
     { label: 'Model', value: info.model },
-    { label: 'Firmware', value: info.firmware ?? 'Not reported', ...(info.firmware ? {} : { note: 'This analyser does not say which firmware it runs.' }) },
+    {
+      label: 'Firmware',
+      value: info.firmware ?? 'Not reported',
+      ...(ownFirmware(info)
+        ? { note: "Logica's own firmware, not FNIRSI's." }
+        : info.firmware && info.driver === 'fnirsi-dla'
+          ? { note: "FNIRSI's own firmware (stock)." }
+          : info.firmware
+            ? {}
+            : { note: 'This analyser does not say which firmware it runs.' }),
+    },
   ];
   if (info.serial) {
     out.push({
