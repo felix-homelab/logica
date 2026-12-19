@@ -14,6 +14,7 @@ confusing results.
   history with the actor of each entry. `history.undo` and `history.redo` work on it: by default on
   the actor's own last action, or on any entry by id. A new action by an actor discards that actor's
   redo entries. Captured data, hardware actions and file writes are not undoable and say why.
+  The history keeps the latest 10,000 entries; an older one can no longer be undone.
 - **Redo is exact.** A command that creates something (a decoder, a marker) records the id it
   created, so redo recreates the same id and later history entries still refer to it.
 - **Lease.** Hardware commands (`device.configure`, `capture.start`, `output.*`) need the device's

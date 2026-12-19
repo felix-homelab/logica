@@ -422,6 +422,19 @@ mod tests {
     }
 
     #[test]
+    fn edges_at_the_end_of_the_index_range_are_not_a_stop() {
+        // Near u64::MAX the stop limit (edge + two periods) must saturate, not wrap round to a
+        // small number that every later edge and the end of the capture are "beyond".
+        let t0 = u64::MAX - 400;
+        let edges = vec![t0, t0 + 40, t0 + 100, t0 + 140, t0 + 200];
+        for expected in [Settings::new(), settings(&[("expectedPeriod", 0.0001.into())])] {
+            let out = run(&src(), RATE, &[(Level::Low, edges.clone())], u64::MAX - 1, &expected);
+            assert!(out.frames.iter().all(|f| f.problems.is_empty()), "{:?}", out.frames);
+            assert_eq!(values(&out.points)[..2], [(t0, Some(0.4)), (t0 + 100, Some(0.4))]);
+        }
+    }
+
+    #[test]
     fn a_quiet_line_has_no_values() {
         let out = run(&src(), RATE, &[(Level::High, vec![])], 1000, &Settings::new());
         assert!(out.points.is_empty() && out.frames.is_empty());

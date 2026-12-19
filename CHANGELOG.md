@@ -58,11 +58,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   "method not found"; each now gets an error with the request's id and a sentence. A command's
   input that is wrong names the field (`` `roles.data` is wrong ``), a wrong `action` says what
   was given, and an error no longer repeats a 100,000-character id in full. A cursor of 2^64-1
-  in `get_decoded` is an empty page, and subscribing to the same resource again changes nothing. The undo history keeps the latest
-  10,000 entries instead of growing for ever. (#148)
+  in `get_decoded` is an empty page, and subscribing to the same resource again changes
+  nothing. The undo history keeps the latest 10,000 entries instead of growing for ever. (#148)
 - **UART, DMX512 and CAN decoders no longer stall on a capture longer than 2^53 samples.**
   Past that, the decoder read the same start bit again and again and filled the memory with
-  frames. (#147)
+  frames. A PWM measurement near the end of that range no longer takes a working signal for
+  a stopped one. (#147)
 - **A protocol of your own that contradicts itself is refused with the reason.** A word or
   field of more than 64 bits (it overflowed while decoding), a bit count whose least is above
   its most, a 0 and a 1 with the same timing, a checksum that sums itself, byte labels that are
@@ -76,7 +77,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **A design load refused on USB 3 says why.** The analyser's own firmware refuses a load
   while it is on USB 3; the program called that an unknown argument. It now says that loading
   a design works on USB 2 only, and names the other refusals (nothing tried yet, flash, HSPI)
-  the same way (#137)
+  the same way. (#137)
 - **Undo and redo bring back exactly what was.** Redo after several undos goes forward in
   order; undoing an agent's view change on a capture from a device, a marker that moved the
   view, an agent bringing a tab to the front or opening a file brings the view and the tab in
