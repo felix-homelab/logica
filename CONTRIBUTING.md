@@ -242,6 +242,9 @@ A change is done when:
 - [CLAUDE.md](CLAUDE.md) at the repository root summarises these rules for AI coding assistants.
   It changes in the same PR as the rules it summarises. Personal assistant settings stay out of the
   repository.
+- [.claude/README.md](.claude/README.md) lists the shared Claude Code skills and subagents that
+  carry these rules (change flow, verification, fuzzing, decoders, the contract, the bench). A
+  change to a rule or a command they quote changes them in the same PR.
 
 ## Repository settings
 
