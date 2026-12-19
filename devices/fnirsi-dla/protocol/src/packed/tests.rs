@@ -457,3 +457,181 @@ fn samples_that_run_past_the_last_index_are_refused() {
         assert_eq!(decoder.next_sample(), 0);
     }
 }
+
+// ------------------------------------------------------------------ the reader
+
+/// Blocks of a signal that changes at every sample: 1,000 samples of 8 channels in each.
+fn busy(blocks: usize) -> Vec<Block> {
+    encode(Width::W8, (0..blocks as u32 * 1000 - 1).map(|n| n & 0xFF))
+}
+
+fn bytes_of(blocks: &[Block]) -> Vec<u8> {
+    blocks.iter().flat_map(block_to_bytes).collect()
+}
+
+/// What a reader found of `pieces`: the blocks taken, the bytes skipped and the blocks refused.
+#[derive(Default, Debug)]
+struct Read {
+    taken: Vec<Taken>,
+    skipped: Vec<u64>,
+    refused: Vec<PackedError>,
+    samples: u64,
+}
+
+fn read(reader: &mut Reader, pieces: &[&[u8]]) -> (Read, Result<(), ReadError>) {
+    let mut found = Read::default();
+    let mut result = Ok(());
+    for piece in pieces {
+        result = reader.push(piece, &mut |item| match item {
+            Item::Run(run) => found.samples += run.count,
+            Item::Block(taken) => found.taken.push(taken),
+            Item::Refused(error) => found.refused.push(error),
+            Item::Skipped { bytes } => found.skipped.push(bytes),
+        });
+        if result.is_err() {
+            break;
+        }
+    }
+    (found, result)
+}
+
+#[test]
+fn a_block_cut_between_two_pieces_is_joined() {
+    let blocks = busy(6);
+    let bytes = bytes_of(&blocks);
+    for cut in [1, 3, 4, 1000, 1023, 1024, 1025, 2500, 3 * 1024 + 7] {
+        let mut reader = Reader::new(Width::W8);
+        let (found, result) = read(&mut reader, &[&bytes[..cut], &bytes[cut..]]);
+        assert_eq!(result, Ok(()));
+        assert_eq!(found.taken.len(), 6, "cut at {cut}");
+        assert!(found.taken.iter().all(|taken| taken.gap.is_none()));
+        assert!(found.skipped.is_empty() && found.refused.is_empty());
+        assert_eq!(found.samples, 5_999);
+        assert_eq!(reader.held(), 0);
+    }
+    // a byte at a time
+    let mut reader = Reader::new(Width::W8);
+    let singles: Vec<&[u8]> = bytes.chunks(1).collect();
+    let (found, result) = read(&mut reader, &singles);
+    assert_eq!((result, found.taken.len(), found.samples), (Ok(()), 6, 5_999));
+}
+
+#[test]
+fn garbage_of_any_length_between_blocks_is_skipped_and_the_blocks_after_it_are_taken() {
+    let blocks = busy(6);
+    for garbage in [1usize, 2, 3, 4, 5, 100, 1000, 1023, 1025, 2047, 3000] {
+        let mut bytes = bytes_of(&blocks[..3]);
+        bytes.extend((0..garbage).map(|n| (n * 7 + 1) as u8));
+        bytes.extend(bytes_of(&blocks[3..]));
+        let mut reader = Reader::new(Width::W8);
+        // in pieces of 1,500 bytes, so that the cuts fall anywhere
+        let pieces: Vec<&[u8]> = bytes.chunks(1500).collect();
+        let (found, result) = read(&mut reader, &pieces);
+        assert_eq!(result, Ok(()), "{garbage}");
+        assert_eq!(found.taken.len(), 6, "garbage of {garbage}");
+        assert_eq!(found.skipped.iter().sum::<u64>(), garbage as u64);
+        assert!(found.taken.iter().all(|taken| taken.gap.is_none()), "no block was lost");
+        assert_eq!(found.samples, 5_999);
+    }
+}
+
+#[test]
+fn a_damaged_block_in_the_middle_is_a_gap_by_its_number_and_reading_goes_on() {
+    let blocks = busy(8);
+    for damage in [0usize, 1, 3, 100, 255] {
+        let mut damaged = blocks.clone();
+        damaged[3][damage] ^= 0x0000_0100;
+        let mut reader = Reader::new(Width::W8);
+        let bytes = bytes_of(&damaged);
+        let (found, result) = read(&mut reader, &[&bytes]);
+        assert_eq!(result, Ok(()));
+        let sequences: Vec<u32> = found.taken.iter().map(|taken| taken.sequence).collect();
+        assert_eq!(sequences, [0, 1, 2, 4, 5, 6, 7], "word {damage}");
+        let gap = found.taken[3].gap.unwrap();
+        assert_eq!((gap.at, gap.samples, gap.blocks), (3_000, 1_000, 1));
+        assert_eq!(found.skipped, [1024], "the damaged block was passed over");
+    }
+}
+
+#[test]
+fn a_mark_inside_the_payload_that_fails_its_checksum_is_not_a_block() {
+    let blocks = busy(6);
+    // a block's worth of bytes that begin like a block, in the middle of garbage and in the
+    // middle of a damaged block
+    let mut fake = [0u8; 300];
+    fake[100..104].copy_from_slice(&((MAGIC << 16) | (VERSION << 8)).to_le_bytes());
+    let mut bytes = bytes_of(&blocks[..2]);
+    bytes.extend_from_slice(&fake);
+    bytes.extend(bytes_of(&blocks[2..]));
+    let mut damaged = blocks.clone();
+    damaged[4][50] = (MAGIC << 16) | (VERSION << 8) | 0x01;
+    let mut more = bytes_of(&damaged[..2]);
+    more.extend_from_slice(&fake);
+    more.extend(bytes_of(&damaged[2..]));
+    for bytes in [bytes, more] {
+        let mut reader = Reader::new(Width::W8);
+        let pieces: Vec<&[u8]> = bytes.chunks(777).collect();
+        let (found, result) = read(&mut reader, &pieces);
+        assert_eq!(result, Ok(()));
+        assert!(found.taken.iter().all(|taken| taken.samples >= 999), "only real blocks were taken");
+        assert!(found.taken.len() >= 5);
+        assert!(found.taken.iter().map(|taken| taken.sequence).is_sorted());
+    }
+}
+
+#[test]
+fn a_whole_block_that_the_decoder_refuses_is_passed_over_as_one_block() {
+    let blocks = busy(5);
+    let mut arrived = blocks.clone();
+    arrived.insert(3, blocks[1]);
+    let mut reader = Reader::new(Width::W8);
+    let (found, result) = read(&mut reader, &[&bytes_of(&arrived)]);
+    assert_eq!(result, Ok(()));
+    assert_eq!(found.taken.len(), 5);
+    assert!(matches!(found.refused.as_slice(), [PackedError::OutOfOrder { .. }]));
+    assert!(found.skipped.is_empty());
+}
+
+#[test]
+fn what_never_became_a_block_is_said_at_the_end() {
+    let blocks = busy(2);
+    let mut bytes = bytes_of(&blocks);
+    bytes.extend_from_slice(&[1, 2, 3, 4, 5]);
+    let mut reader = Reader::new(Width::W8);
+    let (found, _) = read(&mut reader, &[&bytes]);
+    assert_eq!((found.taken.len(), reader.held()), (2, 5));
+    let mut said = Vec::new();
+    reader.finish(&mut |item| said.push(item));
+    assert_eq!(said, [Item::Skipped { bytes: 5 }]);
+}
+
+#[test]
+fn a_stream_with_no_block_in_a_megabyte_ends_reading_and_stays_ended() {
+    let mut reader = Reader::new(Width::W8);
+    let junk = [0x55u8; 4096];
+    let mut result = Ok(());
+    let mut pushed = 0u64;
+    while result.is_ok() && pushed < 4 * MOST_UNREAD_IN_A_ROW {
+        result = reader.push(&junk, &mut |_| panic!("nothing in it is a block"));
+        pushed += junk.len() as u64;
+    }
+    assert!(matches!(result, Err(ReadError::NoBlockFor { .. })), "{result:?}");
+    assert!(pushed <= MOST_UNREAD_IN_A_ROW + 2 * junk.len() as u64, "it stopped soon after the limit");
+    assert_eq!(reader.push(&bytes_of(&busy(1)), &mut |_| panic!("it stays ended")), result);
+    assert!(result.unwrap_err().to_string().contains("in a row"));
+}
+
+#[test]
+fn too_many_separate_stretches_end_reading() {
+    let count = MOST_STRETCHES as usize + 10;
+    let blocks = busy(count);
+    let mut bytes = Vec::new();
+    for block in &blocks {
+        bytes.extend_from_slice(&block_to_bytes(block));
+        bytes.push(0xEE);
+    }
+    let mut reader = Reader::new(Width::W8);
+    let (found, result) = read(&mut reader, &[&bytes]);
+    assert!(matches!(result, Err(ReadError::TooManyStretches { .. })), "{result:?}");
+    assert!(found.taken.len() > 1000, "the blocks before the limit were taken");
+}

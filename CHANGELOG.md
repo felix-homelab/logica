@@ -27,6 +27,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   computer's reads wait before the analyser starts sending, and the note on dropped samples
   says how far into the capture the first one was. (#113)
 
+- **A capture goes on after a block that cannot be read.** A transfer that comes back short,
+  garbage in the stream or a damaged block no longer ends a capture on a DLA with Logica's
+  firmware: the reader finds the next block, the lost samples show as a gap, and a note says
+  how many, where, which blocks and how many bytes were passed over. It gives up only after
+  1 MiB in a row that is no block. (#168)
+
 ### Changed
 
 - **On macOS, a capture from an FNIRSI DLA with Logica's experimental firmware arrives about
