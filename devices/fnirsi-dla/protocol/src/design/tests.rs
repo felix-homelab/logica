@@ -1,0 +1,228 @@
+use super::*;
+
+fn fast() -> Report {
+    Report {
+        name: "fast".to_string(),
+        version: [0, 3, 1],
+        base_rate_hz: 1_000_000_000,
+        most_divide: (1 << 24) - 1,
+        modes: vec![
+            Mode { lanes: 4, needs_memory: true, least_divide: 1 },
+            Mode { lanes: 8, needs_memory: true, least_divide: 2 },
+            Mode { lanes: 16, needs_memory: true, least_divide: 4 },
+            Mode { lanes: 32, needs_memory: false, least_divide: 8 },
+        ],
+        inputs: 32,
+        any_inputs: true,
+        window_words: Some(4096),
+        memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
+    }
+}
+
+fn plain(report: &Report) -> Vec<u32> {
+    report.encode().unwrap()
+}
+
+#[test]
+fn a_report_reads_back_as_it_was_written() {
+    let report = fast();
+    let words = plain(&report);
+    assert!(words.len() <= MOST_WORDS);
+    assert_eq!(words[0], 0x4452_0100, "the mark DR, version 1");
+    assert_eq!(Report::decode(&words), Ok(report));
+}
+
+#[test]
+fn only_what_a_design_says_is_there_and_the_rest_is_left_out() {
+    let bare = Report {
+        name: String::new(),
+        version: [0; 3],
+        window_words: None,
+        memory: None,
+        any_inputs: false,
+        inputs: 16,
+        modes: vec![Mode { lanes: 16, needs_memory: false, least_divide: 10 }],
+        base_rate_hz: 100_000_000,
+        most_divide: 1000,
+    };
+    let words = plain(&bare);
+    // header, count, rates (3), widths (2), inputs (2), checksum
+    assert_eq!(words.len(), 2 + 3 + 2 + 2 + 1);
+    assert_eq!(Report::decode(&words), Ok(bare));
+}
+
+#[test]
+fn a_name_of_any_length_up_to_the_most_keeps_its_bytes() {
+    for length in [1, 3, 4, 5, 31, 32] {
+        let report = Report { name: "n".repeat(length), ..fast() };
+        assert_eq!(Report::decode(&plain(&report)).unwrap().name, report.name, "{length}");
+    }
+    let name = "é".repeat(16);
+    assert_eq!(Report::decode(&plain(&Report { name: name.clone(), ..fast() })).unwrap().name, name);
+    assert!(Report { name: "n".repeat(33), ..fast() }.encode().is_err());
+    assert!(Report { name: "a\0b".to_string(), ..fast() }.encode().is_err());
+}
+
+#[test]
+fn fields_that_are_not_known_are_skipped_and_known_ones_may_grow() {
+    let base = plain(&fast());
+    // fields from the encoder, then a tag 900 of three words, one of 0 words, and a longer rate
+    let mut fields = base[2..base.len() - 1].to_vec();
+    fields.extend([900 << 16 | 3, 1, 2, 3, 901 << 16]);
+    fields.extend([(u32::from(TAG_WINDOW) + 100) << 16 | 1, 77]);
+    let words = seal(&fields);
+    assert_eq!(Report::decode(&words), Ok(fast()));
+
+    // a later design widens the rate field by a word: the reader takes the two it knows
+    let mut fields = Vec::new();
+    fields.extend([u32::from(TAG_RATE) << 16 | 3, 1_000_000_000, 5000, 0xDEAD]);
+    fields.extend([u32::from(TAG_WIDTHS) << 16 | 1, 32 | 8 << 16]);
+    fields.extend([u32::from(TAG_INPUTS) << 16 | 1, 32]);
+    let read = Report::decode(&seal(&fields)).unwrap();
+    assert_eq!((read.base_rate_hz, read.most_divide), (1_000_000_000, 5000));
+    assert!(!read.any_inputs && read.memory.is_none() && read.name.is_empty());
+}
+
+#[test]
+fn words_after_the_checksum_are_ignored() {
+    let mut words = plain(&fast());
+    words.extend([0, 0, 0xFFFF_FFFF]);
+    assert_eq!(Report::decode(&words), Ok(fast()));
+}
+
+#[test]
+fn a_report_that_is_cut_or_damaged_or_not_one_is_refused_in_words() {
+    let words = plain(&fast());
+    for cut in 0..words.len() {
+        let error = Report::decode(&words[..cut]).unwrap_err();
+        assert!(matches!(error, ReportError::Truncated { .. }), "{cut}: {error:?}");
+        assert!(!error.to_string().is_empty());
+    }
+    assert_eq!(
+        Report::decode(&words[..words.len() - 1]),
+        Err(ReportError::Truncated { need: words.len(), have: words.len() - 1 })
+    );
+    let mut damaged = words.clone();
+    damaged[4] ^= 1;
+    assert!(matches!(Report::decode(&damaged), Err(ReportError::Damaged { .. })));
+    let mut block_like = words.clone();
+    block_like[0] = 0x4C50_0100;
+    assert!(matches!(Report::decode(&block_like), Err(ReportError::NotAReport { word: 0x4C50_0100 })));
+    assert!(matches!(Report::decode(&[]), Err(ReportError::Truncated { .. })));
+}
+
+#[test]
+fn a_later_layout_says_to_update_logica_and_version_0_is_wrong() {
+    let mut newer = plain(&fast());
+    newer[0] = (MARK << 16) | 2 << 8;
+    let end = newer.len() - 1;
+    newer[end] = crc32(&newer[..end]);
+    let error = Report::decode(&newer).unwrap_err();
+    assert_eq!(error, ReportError::Newer { found: 2 });
+    assert!(error.to_string().contains("Update Logica"), "{error}");
+    newer[0] = MARK << 16;
+    newer[end] = crc32(&newer[..end]);
+    assert!(matches!(Report::decode(&newer), Err(ReportError::Malformed(_))));
+}
+
+#[test]
+fn a_report_that_leaves_out_what_every_report_has_or_says_nonsense_is_refused() {
+    let rate = [u32::from(TAG_RATE) << 16 | 2, 1_000_000_000, 100];
+    let widths = [u32::from(TAG_WIDTHS) << 16 | 1, 8 | 1 << 16];
+    let inputs = [u32::from(TAG_INPUTS) << 16 | 1, 8];
+    let with = |parts: &[&[u32]]| Report::decode(&seal(&parts.concat()));
+    assert!(with(&[&rate, &widths, &inputs]).is_ok());
+    assert_eq!(with(&[&widths, &inputs]), Err(ReportError::Missing("the rates")));
+    assert_eq!(with(&[&rate, &inputs]), Err(ReportError::Missing("the widths")));
+    assert_eq!(with(&[&rate, &widths]), Err(ReportError::Missing("the inputs")));
+    // a field that is shorter than its tag has, a field that runs past the end, a tag twice
+    assert!(matches!(
+        with(&[&[u32::from(TAG_RATE) << 16 | 1, 5], &widths, &inputs]),
+        Err(ReportError::Malformed(_))
+    ));
+    assert!(matches!(
+        with(&[&rate, &widths, &inputs, &[u32::from(TAG_MEMORY) << 16]]),
+        Err(ReportError::Malformed(_))
+    ));
+    assert!(matches!(with(&[&rate, &widths, &inputs, &[999 << 16 | 5, 1]]), Err(ReportError::Malformed(_))));
+    assert!(matches!(with(&[&rate, &widths, &inputs, &inputs]), Err(ReportError::Malformed(_))));
+    // widths: not 4, 8, 16, 32; twice; faster than the divider allows; 0
+    for bad in [[5 | 1 << 16, 0], [8 | 1 << 16, 8 | 2 << 16], [8 | 200 << 16, 0], [8, 0], [0, 0]] {
+        let body: Vec<u32> = bad.iter().copied().take_while(|&w| w != 0).collect();
+        let field = [&[u32::from(TAG_WIDTHS) << 16 | body.len() as u32][..], &body].concat();
+        assert!(
+            matches!(
+                with(&[&rate, &field, &inputs]),
+                Err(ReportError::Malformed(_) | ReportError::Missing(_))
+            ),
+            "{bad:?}"
+        );
+    }
+    // no inputs, or more than 32; a rate of 0
+    for count in [0, 33] {
+        assert!(matches!(
+            with(&[&rate, &widths, &[u32::from(TAG_INPUTS) << 16 | 1, count]]),
+            Err(ReportError::Malformed(_))
+        ));
+    }
+    assert!(matches!(
+        with(&[&[u32::from(TAG_RATE) << 16 | 2, 0, 100], &widths, &inputs]),
+        Err(ReportError::Malformed(_))
+    ));
+    // a name that is not text
+    assert!(matches!(
+        with(&[&rate, &widths, &inputs, &[u32::from(TAG_NAME) << 16 | 1, 0xFFFF_FFFF]]),
+        Err(ReportError::Malformed(_))
+    ));
+    // too many words for a frame
+    let long = vec![0u32; MOST_WORDS];
+    assert!(matches!(
+        Report::decode(&seal(&[&[900 << 16 | 61][..], &long[..61]].concat())),
+        Err(ReportError::Malformed(_))
+    ));
+}
+
+#[test]
+fn the_memory_decides_which_widths_are_offered() {
+    let all = fast().offered();
+    assert_eq!(all.iter().map(|mode| mode.lanes).collect::<Vec<_>>(), [4, 8, 16, 32]);
+    for memory in [
+        Some(Memory { present: true, calibrated: false, mebibytes: 512 }),
+        Some(Memory { present: false, calibrated: true, mebibytes: 0 }),
+        None,
+    ] {
+        let offered = Report { memory, ..fast() }.offered();
+        assert_eq!(offered.iter().map(|mode| mode.lanes).collect::<Vec<_>>(), [32], "{memory:?}");
+    }
+}
+
+/// Every cut, every flipped bit and every word of noise: an error or a report, never a panic,
+/// and what is read is valid.
+#[test]
+fn nothing_a_link_delivers_makes_the_reader_panic() {
+    let words = plain(&fast());
+    let mut state = 0x1234_5678_u32;
+    let mut next = move || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        state >> 4
+    };
+    for round in 0..4000 {
+        let mut copy = words.clone();
+        for _ in 0..=round % 4 {
+            let at = next() as usize % copy.len();
+            copy[at] ^= 1 << (next() % 32);
+        }
+        // sometimes with a right checksum, so that the fields themselves are what is read
+        if round % 2 == 0 {
+            let end = (2 + copy[1] as usize).min(copy.len() - 1);
+            copy[end] = crc32(&copy[..end]);
+        }
+        if let Ok(report) = Report::decode(&copy) {
+            assert!(report.encode().is_ok() || report.name.len() > MOST_NAME_BYTES, "{report:?}");
+        }
+    }
+    for _ in 0..2000 {
+        let noise: Vec<u32> = (0..next() % 80).map(|_| next()).collect();
+        let _ = Report::decode(&noise);
+    }
+}

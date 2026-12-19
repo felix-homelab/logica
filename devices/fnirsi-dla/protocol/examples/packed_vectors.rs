@@ -2,7 +2,7 @@
 //! and commands, and the blocks the reference encoder makes of them.
 //!
 //! ```text
-//! cargo run -p logica-fnirsi-dla-protocol --example packed_vectors -- <8|16|32> <folder>
+//! cargo run -p logica-fnirsi-dla-protocol --example packed_vectors -- <4|8|16|32> <folder>
 //! ```
 //!
 //! It writes `ops.hex` (a line is a kind: 0 sample, 1 drop, 2 finish, 3 flush, 4 skip,
@@ -18,6 +18,7 @@ fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let (width, folder) = match arguments.as_slice() {
         [width, folder] => match width.as_str() {
+            "4" => (Width::W4, folder),
             "8" => (Width::W8, folder),
             "16" => (Width::W16, folder),
             "32" => (Width::W32, folder),
@@ -151,6 +152,6 @@ fn main() -> ExitCode {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("usage: packed_vectors <8|16|32> <folder>");
+    eprintln!("usage: packed_vectors <4|8|16|32> <folder>");
     ExitCode::FAILURE
 }

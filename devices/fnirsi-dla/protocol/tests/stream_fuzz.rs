@@ -54,7 +54,7 @@ impl Rng {
         self.below(100) < percent
     }
     fn width(&mut self) -> Width {
-        [Width::W8, Width::W16, Width::W32][self.below(3) as usize]
+        [Width::W4, Width::W8, Width::W16, Width::W32][self.below(4) as usize]
     }
 }
 
@@ -150,11 +150,7 @@ enum Kind {
 }
 
 fn script(rng: &mut Rng, width: Width, kind: Kind) -> (u64, Vec<Op>) {
-    let mask = match width {
-        Width::W8 => 0xFF,
-        Width::W16 => 0xFFFF,
-        Width::W32 => u32::MAX,
-    };
+    let mask = width.mask();
     // the window's start: 0, or a trigger's window far into the stream
     let skip = if rng.chance(30) { rng.range(1, 1 << 40) } else { 0 };
     let target = rng.range(0, 6_000) as usize;
@@ -215,11 +211,7 @@ fn encode(width: Width, skip: u64, ops: &[Op]) -> (Vec<Block>, Truth) {
     for &op in ops {
         match op {
             Op::Push(value) => {
-                let mask = match width {
-                    Width::W8 => 0xFF,
-                    Width::W16 => 0xFFFF,
-                    Width::W32 => u32::MAX,
-                };
+                let mask = width.mask();
                 encoder.push(value, &mut out);
                 add_span(&mut truth.spans, index, 1, value & mask);
                 index += 1;
@@ -400,8 +392,8 @@ fn decode_damaged(width: Width, arrived: &[Block]) -> Damaged {
             runs += 1;
             samples = samples.saturating_add(run.count);
         });
-        // a block never makes more runs than it has room for
-        assert!(runs <= 1000, "{runs} runs from one block");
+        // a block never makes more runs than it has room for (2,000 samples at 4 channels)
+        assert!(runs <= 2000, "{runs} runs from one block");
         match result {
             Ok(taken) => out.taken.push((place, taken)),
             Err(error) => {
@@ -667,11 +659,12 @@ fn blocks_with_a_valid_checksum_and_hostile_fields_never_panic() {
         // bounded by what a block can say
         for (_, taken) in &damaged.taken {
             let most = match width {
+                Width::W4 => (250u64) * ((1 << 28) + 1),
                 Width::W8 => (250u64) * ((1 << 24) + 1),
                 Width::W16 => (250u64) * ((1 << 16) + 1),
                 Width::W32 => 125u64 * ((1 << 32) + 1),
             };
-            assert!(taken.samples <= most.max(1000), "{} samples from one block", taken.samples);
+            assert!(taken.samples <= most.max(2000), "{} samples from one block", taken.samples);
         }
         let _ = truth;
     });
@@ -698,6 +691,36 @@ fn random_blocks_are_refused() {
             let _ = decoder.take(&block, &mut |_| {});
         }
     });
+}
+
+/// Every value of the flags byte, with a right checksum, for every width the decoder reads: a
+/// block is taken, or refused for the width or in words that say to update Logica; nothing
+/// panics and the decoder is as before after a refusal.
+#[test]
+fn every_flags_byte_is_taken_or_refused_in_plain_words() {
+    for width in [Width::W4, Width::W8, Width::W16, Width::W32] {
+        let mut good = Vec::new();
+        let mut encoder = Encoder::new(width);
+        encoder.push(1, &mut |b| good.push(*b));
+        encoder.finish(&mut |b| good.push(*b));
+        let base = good[0];
+        for flags in 0..=255u32 {
+            let mut block = base;
+            block[0] = (block[0] & !0xFF) | flags;
+            block[255] = crc32(&block[..255]);
+            let result = Decoder::new(width).take(&block, &mut |_| {});
+            if flags & 0xC0 != 0 {
+                let error = result.unwrap_err();
+                assert_eq!(error, PackedError::Unknown { flags: flags & 0xC0 }, "{flags:#04x}");
+                assert!(error.to_string().contains("Update Logica"), "{error}");
+            } else if flags & 3 != width.code() {
+                assert!(matches!(result, Err(PackedError::OtherWidth { .. })), "{flags:#04x}: {result:?}");
+            } else {
+                // a plain/runs flag that does not fit the payload is Malformed, never a panic
+                let _ = result;
+            }
+        }
+    }
 }
 
 #[test]

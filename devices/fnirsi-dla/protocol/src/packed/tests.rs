@@ -50,7 +50,7 @@ fn mixed(width: Width, length: usize, seed: u32) -> Vec<u32> {
 
 #[test]
 fn what_goes_in_comes_out_for_every_width() {
-    for (width, seed) in [(Width::W8, 1), (Width::W16, 2), (Width::W32, 3)] {
+    for (width, seed) in [(Width::W4, 4), (Width::W8, 1), (Width::W16, 2), (Width::W32, 3)] {
         let samples = mixed(width, 200_000, seed);
         let blocks = encode(width, samples.iter().copied());
         let (decoded, taken) = decode(width, &blocks);
@@ -67,7 +67,7 @@ fn what_goes_in_comes_out_for_every_width() {
 
 #[test]
 fn a_signal_that_changes_at_every_sample_costs_only_the_words_around_the_samples() {
-    for width in [Width::W8, Width::W16, Width::W32] {
+    for width in [Width::W4, Width::W8, Width::W16, Width::W32] {
         let per_block = width.plain_samples();
         let samples = (0..10 * per_block as u32).map(|n| n.wrapping_mul(0x9E37_79B9) >> 7);
         let blocks = encode(width, samples);
@@ -79,6 +79,7 @@ fn a_signal_that_changes_at_every_sample_costs_only_the_words_around_the_samples
     // 250 of 256 words are samples: 2.4 % more than the samples alone
     assert_eq!(Width::W16.plain_samples(), 500);
     assert_eq!(Width::W8.plain_samples(), 1000);
+    assert_eq!(Width::W4.plain_samples(), 2000);
     assert_eq!(Width::W32.plain_samples(), 250);
 }
 
@@ -106,6 +107,52 @@ fn a_signal_that_stands_still_takes_almost_nothing() {
 }
 
 #[test]
+fn four_channels_are_code_3_with_two_thousand_samples_to_a_block_and_a_token_of_28_bits() {
+    assert_eq!(Width::W4.code(), 3);
+    assert_eq!(Width::from_code(3), Width::W4);
+    assert_eq!((Width::W8.code(), Width::W16.code(), Width::W32.code()), (0, 1, 2));
+    for code in 0..16 {
+        let width = Width::from_code(code);
+        assert_eq!(width.code(), code & 3, "only the two low bits are the width");
+    }
+    assert_eq!((Width::W4.bits(), Width::W4.mask(), Width::W4.longest_run()), (4, 0xF, 1 << 28));
+
+    // plain: eight samples a word, the first in the lowest bits
+    let blocks = encode(Width::W4, (0..2000u32).map(|n| (n * 7 + n / 3) & 0xF));
+    assert_eq!(blocks[0][0] & 0xFF, 3, "code 3, plain");
+    assert_eq!(blocks[0][USED], 250 | (2000 << 16));
+    let samples: Vec<u32> = (0..2000u32).map(|n| (n * 7 + n / 3) & 0xF).collect();
+    assert_eq!(blocks[0][PAYLOAD], (0..8).fold(0, |word, n| word | samples[n] << (4 * n)));
+    let (decoded, _) = decode(Width::W4, &blocks);
+    assert!(decoded.iter().all(|&(index, value)| value == samples[index as usize]));
+    assert_eq!(decoded.len(), 2000);
+
+    // runs: the value in bits 3:0, the count less one in bits 31:4; bits above the width are lost
+    let blocks = encode(Width::W4, [0xA5, 0x5, 0x5, 0x3]);
+    assert_eq!(blocks[0][0] & 0xFF, 3 | 4 | 8, "code 3, runs, last");
+    assert_eq!(&blocks[0][PAYLOAD..PAYLOAD + 2], &[0x0000_0025, 0x0000_0003]);
+    assert_eq!(blocks[0][USED], 2);
+    // two tokens of the longest run and a little more: 2^28 samples and two (a block made by hand,
+    // as 2^28 samples are not pushed in a test)
+    let mut block = encode(Width::W4, [9])[0];
+    block[PAYLOAD] = 0xFFFF_FFF9;
+    block[PAYLOAD + 1] = 0x0000_0019;
+    block[USED] = 2;
+    block[CRC] = crc32(&block[..CRC]);
+    let blocks = [block];
+    let (_, taken) = decode(Width::W4, &blocks);
+    assert_eq!(taken[0].samples, (1 << 28) + 2);
+}
+
+#[test]
+fn a_block_of_another_width_is_refused_in_words_that_name_both() {
+    let four = encode(Width::W4, [1, 2, 3]);
+    let error = Decoder::new(Width::W8).take(&four[0], &mut |_| {}).unwrap_err();
+    assert_eq!(error, PackedError::OtherWidth { bits: 4 });
+    assert!(error.to_string().contains("4 channels"), "{error}");
+}
+
+#[test]
 fn a_run_longer_than_a_token_holds_goes_on_in_the_next_token() {
     let blocks = encode(Width::W16, core::iter::repeat_n(5, 65_536 + 3));
     assert_eq!(blocks.len(), 1);
@@ -115,7 +162,7 @@ fn a_run_longer_than_a_token_holds_goes_on_in_the_next_token() {
 
 #[test]
 fn a_block_of_runs_holds_at_least_what_a_plain_one_does() {
-    for (width, seed) in [(Width::W8, 11), (Width::W16, 12), (Width::W32, 13)] {
+    for (width, seed) in [(Width::W4, 14), (Width::W8, 11), (Width::W16, 12), (Width::W32, 13)] {
         let samples = mixed(width, 300_000, seed);
         let (_, taken) = decode(width, &encode(width, samples));
         let (last, full) = taken.split_last().unwrap();
@@ -255,12 +302,12 @@ fn blocks_that_are_not_as_the_layout_says_are_refused() {
 
     assert_eq!(Decoder::new(Width::W8).take(&good, &mut |_| {}), Err(PackedError::OtherWidth { bits: 16 }));
 
+    // a flag of a later layout is refused with words that say what to do
     let mut flag = good;
     flag[0] |= 1 << 7;
-    assert!(matches!(take(&sealed(flag)), Err(PackedError::Malformed(_))));
-    let mut width = good;
-    width[0] |= 3;
-    assert!(matches!(take(&sealed(width)), Err(PackedError::Malformed(_))));
+    let error = take(&sealed(flag)).unwrap_err();
+    assert_eq!(error, PackedError::Unknown { flags: 0x80 });
+    assert!(error.to_string().contains("Update Logica"), "{error}");
     let mut used = good;
     used[USED] = 251;
     assert!(matches!(take(&sealed(used)), Err(PackedError::Malformed(_))));
@@ -454,7 +501,7 @@ fn the_stream_check_takes_the_pattern_with_drops_and_lost_blocks() {
 /// `tests/stream_fuzz.rs`, seed 641) is refused with a reason, not added up with overflow.
 #[test]
 fn samples_that_run_past_the_last_index_are_refused() {
-    for width in [Width::W8, Width::W16, Width::W32] {
+    for width in [Width::W4, Width::W8, Width::W16, Width::W32] {
         let mut blocks = encode(width, [1, 1, 2]);
         let block = &mut blocks[0];
         block[2] = u32::MAX;

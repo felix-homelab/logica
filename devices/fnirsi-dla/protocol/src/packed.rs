@@ -50,6 +50,9 @@ pub type Block = [u32; BLOCK_WORDS];
 /// How many channels a sample has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Width {
+    /// Four channels in a sample: 2,000 to a plain block, a token of one word with the value in
+    /// bits 3:0 and the count less one in bits 31:4. The top mode's width, 1 GS/s on four inputs.
+    W4,
     W8,
     W16,
     W32,
@@ -59,31 +62,51 @@ impl Width {
     /// Bits of one sample.
     pub const fn bits(self) -> u32 {
         match self {
+            Self::W4 => 4,
             Self::W8 => 8,
             Self::W16 => 16,
             Self::W32 => 32,
         }
     }
 
-    const fn code(self) -> u32 {
+    /// The width's code in bits 1:0 of a block's flags: 0 for 8 channels, 1 for 16, 2 for 32
+    /// and 3 for 4. All four codes of the two bits mean something, so a block's width is never
+    /// unknown; a block of a later layout says so with a flag bit instead (`PackedError::Unknown`).
+    pub const fn code(self) -> u32 {
         match self {
             Self::W8 => 0,
             Self::W16 => 1,
             Self::W32 => 2,
+            Self::W4 => 3,
         }
     }
 
-    const fn from_code(code: u32) -> Option<Self> {
-        match code {
-            0 => Some(Self::W8),
-            1 => Some(Self::W16),
-            2 => Some(Self::W32),
+    /// The width with this code (bits 1:0 of the flags; higher bits are ignored).
+    pub const fn from_code(code: u32) -> Self {
+        match code & FLAG_WIDTH {
+            0 => Self::W8,
+            1 => Self::W16,
+            2 => Self::W32,
+            _ => Self::W4,
+        }
+    }
+
+    /// The width that holds `channels` lanes: the narrowest of 4, 8, 16 and 32 that does, or
+    /// `None` for none or more than 32.
+    pub const fn for_lanes(channels: u32) -> Option<Self> {
+        match channels {
+            1..=4 => Some(Self::W4),
+            5..=8 => Some(Self::W8),
+            9..=16 => Some(Self::W16),
+            17..=32 => Some(Self::W32),
             _ => None,
         }
     }
 
-    const fn mask(self) -> u32 {
+    /// The bits of a sample that are used.
+    pub const fn mask(self) -> u32 {
         match self {
+            Self::W4 => 0xF,
             Self::W8 => 0xFF,
             Self::W16 => 0xFFFF,
             Self::W32 => u32::MAX,
@@ -98,6 +121,7 @@ impl Width {
     /// The longest run one token holds.
     pub const fn longest_run(self) -> u64 {
         match self {
+            Self::W4 => 1 << 28,
             Self::W8 => 1 << 24,
             Self::W16 => 1 << 16,
             Self::W32 => 1 << 32,
@@ -107,7 +131,7 @@ impl Width {
     /// Words of one run token: the value and its count share a word, except at 32 channels.
     const fn token_words(self) -> usize {
         match self {
-            Self::W8 | Self::W16 => 1,
+            Self::W4 | Self::W8 | Self::W16 => 1,
             Self::W32 => 2,
         }
     }
@@ -234,11 +258,7 @@ impl StreamCheck {
     pub const fn with_width(width: Width) -> Self {
         Self {
             decoder: Decoder::new(width),
-            mask: match width {
-                Width::W8 => 0xFF,
-                Width::W16 => 0xFFFF,
-                Width::W32 => u32::MAX,
-            },
+            mask: width.mask(),
             blocks: 0,
             run_blocks: 0,
             samples: 0,
@@ -585,6 +605,9 @@ pub enum PackedError {
     Damaged { expected: u32, found: u32 },
     /// The block is for another number of channels than the capture.
     OtherWidth { bits: u32 },
+    /// A flag is set that this version of the layout does not define: the block is from a later
+    /// layout, or from a design that is wrong. `flags` holds the unknown bits.
+    Unknown { flags: u32 },
     /// A field has a value the layout does not allow.
     Malformed(&'static str),
     /// The block is an earlier one, or the same again.
@@ -609,6 +632,10 @@ impl fmt::Display for PackedError {
                     "A block of the stream has samples of {bits} channels, not what the capture was set to."
                 )
             }
+            Self::Unknown { flags } => write!(
+                f,
+                "A block of the stream sets flag bits {flags:#04x} that this version of Logica does not know, so it cannot be read. Update Logica to the version that matches the capture design in the analyser."
+            ),
             Self::Malformed(what) => write!(f, "A block of the stream is not as the layout says: {what}."),
             Self::OutOfOrder { expected, found } => {
                 write!(f, "Block {found} of the stream came where block {expected} or a later one was due.")
@@ -712,10 +739,9 @@ impl Decoder {
         }
         let flags = head & 0xFF;
         if flags & !FLAGS_KNOWN != 0 {
-            return Err(PackedError::Malformed("a flag is set that has no meaning"));
+            return Err(PackedError::Unknown { flags: flags & !FLAGS_KNOWN });
         }
-        let width =
-            Width::from_code(flags & FLAG_WIDTH).ok_or(PackedError::Malformed("the width has no meaning"))?;
+        let width = Width::from_code(flags);
         if width != self.width {
             return Err(PackedError::OtherWidth { bits: width.bits() });
         }

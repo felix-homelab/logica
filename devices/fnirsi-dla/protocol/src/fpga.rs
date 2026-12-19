@@ -12,12 +12,20 @@
 //!   again: nothing owed, the count of frames and the frames' numbers at 0, both buffers empty,
 //!   the sample index at 0. Sampling begins at the next credit. The MCU's HSPI block must be
 //!   switched on before it, as that puts its number back to 0 too.
+//!   A start may carry a lane map in words 6 to 8 ([`LaneMap`]): which input each lane of the
+//!   sample is. The trigger's words then name lanes, not inputs. A start without them (2 or 6
+//!   words) is what every design takes today: lane i is input i.
+//! - [`DESCRIBE`]: the design answers with a report ([`crate::design`]) as a frame of its own.
 //! - [`STOP`]: no more samples; the block in work goes out as the capture's last.
 
 /// The free bits of a start frame.
 pub const START: u32 = 1;
 /// The free bits of a stop frame.
 pub const STOP: u32 = 2;
+/// The free bits of a describe frame, no payload: the design answers with its report
+/// ([`crate::design::Report`]). A design that does not know it changes nothing and does not
+/// answer, which is how the host tells a design from before the report.
+pub const DESCRIBE: u32 = 3;
 /// The clock the designs sample on: 100 MHz, made by the FPGA's PLL from the board's 50 MHz
 /// oscillator (gateware/stream/rtl/sample_clock.v).
 pub const CLOCK_HZ: u32 = 100_000_000;
@@ -30,10 +38,16 @@ pub const MOST_DIVIDE: u32 = (1 << 24) - 1;
 /// The clocks per sample for a rate in samples per second: `None` unless the rate divides the
 /// clock into [`LEAST_DIVIDE`] to [`MOST_DIVIDE`] clocks exactly.
 pub fn divide(rate_hz: u32) -> Option<u32> {
-    if rate_hz == 0 || !CLOCK_HZ.is_multiple_of(rate_hz) {
+    divide_at(CLOCK_HZ, rate_hz)
+}
+
+/// The same for a design that counts in `base_rate_hz` (1 GS/s for the fast designs, whose
+/// start word then counts samples times of 1 ns, not clocks of 10 ns).
+pub fn divide_at(base_rate_hz: u32, rate_hz: u32) -> Option<u32> {
+    if rate_hz == 0 || base_rate_hz == 0 || !base_rate_hz.is_multiple_of(rate_hz) {
         return None;
     }
-    Some(CLOCK_HZ / rate_hz).filter(|divide| (LEAST_DIVIDE..=MOST_DIVIDE).contains(divide))
+    Some(base_rate_hz / rate_hz).filter(|divide| (LEAST_DIVIDE..=MOST_DIVIDE).contains(divide))
 }
 
 /// A start's payload: the clocks per sample (0 for the design's own) and the top's word.
@@ -42,10 +56,12 @@ pub fn start(divide: u32, top: u32) -> [u32; 2] {
 }
 
 /// A start's word 0: the clocks per sample (bits 23:0) and the channels in a sample (bits
-/// 25:24: 0 all 32, 1 the first 16, 2 the first 8). With fewer channels a block holds more
+/// 25:24: 0 all 32, 1 the first 16, 2 the first 8, 3 the first 4, or the lanes the lane map
+/// names). With fewer channels a block holds more
 /// samples, so the link carries a faster rate of signals that do not make runs.
 pub fn rate_word(divide: u32, width: crate::packed::Width) -> u32 {
     let channels = match width {
+        crate::packed::Width::W4 => 3,
         crate::packed::Width::W32 => 0,
         crate::packed::Width::W16 => 1,
         crate::packed::Width::W8 => 2,
@@ -92,6 +108,112 @@ impl Trigger {
 /// A start's payload with a trigger.
 pub fn start_triggered(divide: u32, top: u32, trigger: Trigger) -> [u32; 6] {
     [divide, top, trigger.mask, trigger.value, trigger.edge, u32::from(trigger.before.min(MOST_BEFORE))]
+}
+
+/// The most lanes a lane map names: a sample of 4, 8 or 16 lanes, each one of the 32 inputs.
+pub const MOST_LANES: usize = 16;
+
+/// Which input each lane of a sample carries. Lane i is bit i of a sample and of the trigger's
+/// words; `inputs[i]` is the input it is read from (0 to 31, each at most once). With 32 lanes
+/// there is nothing to choose and no map is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneMap {
+    inputs: Vec<u8>,
+}
+
+/// Why a set of inputs is not a lane map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaneMapError {
+    /// The map has this many lanes, not 4, 8 or 16.
+    Lanes(usize),
+    /// The input is not one of the 32.
+    NoSuchInput(u8),
+    /// The input is named for two lanes.
+    Twice(u8),
+    /// Bits 31:30 of a map word are set, or words are set for lanes past the last.
+    Stray,
+}
+
+impl core::fmt::Display for LaneMapError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Lanes(count) => {
+                write!(f, "A lane map has 4, 8 or 16 lanes; this one has {count}.")
+            }
+            Self::NoSuchInput(input) => write!(f, "There is no input {input}; the inputs are 0 to 31."),
+            Self::Twice(input) => write!(f, "Input {input} is named for two lanes; each input is read once."),
+            Self::Stray => write!(f, "A lane map has bits set where it has none."),
+        }
+    }
+}
+
+impl LaneMap {
+    /// A map of `inputs`, one for each lane, in lane order.
+    pub fn new(inputs: &[u8]) -> Result<Self, LaneMapError> {
+        if !matches!(inputs.len(), 4 | 8 | 16) {
+            return Err(LaneMapError::Lanes(inputs.len()));
+        }
+        let mut seen = 0u32;
+        for &input in inputs {
+            if input >= 32 {
+                return Err(LaneMapError::NoSuchInput(input));
+            }
+            if seen & (1 << input) != 0 {
+                return Err(LaneMapError::Twice(input));
+            }
+            seen |= 1 << input;
+        }
+        Ok(Self { inputs: inputs.to_vec() })
+    }
+
+    /// The input of each lane.
+    pub fn inputs(&self) -> &[u8] {
+        &self.inputs
+    }
+
+    /// The lane that reads `input`, if one does.
+    pub fn lane_of(&self, input: u8) -> Option<usize> {
+        self.inputs.iter().position(|&of| of == input)
+    }
+
+    /// Whether lane i is input i: what a start without a map means.
+    pub fn is_first(&self) -> bool {
+        self.inputs.iter().enumerate().all(|(lane, &input)| usize::from(input) == lane)
+    }
+
+    /// The three words of a start: lane i in bits `5 * (i % 6) + 4 : 5 * (i % 6)` of word
+    /// `i / 6`, so no lane straddles a word. Lanes past the last are 0, and bits 31:30 are 0.
+    pub fn words(&self) -> [u32; 3] {
+        let mut words = [0u32; 3];
+        for (lane, &input) in self.inputs.iter().enumerate() {
+            words[lane / 6] |= u32::from(input) << (5 * (lane % 6));
+        }
+        words
+    }
+
+    /// The map the words of a start say for `lanes` lanes.
+    pub fn from_words(words: [u32; 3], lanes: usize) -> Result<Self, LaneMapError> {
+        if !matches!(lanes, 4 | 8 | 16) {
+            return Err(LaneMapError::Lanes(lanes));
+        }
+        let inputs: Vec<u8> =
+            (0..lanes).map(|lane| ((words[lane / 6] >> (5 * (lane % 6))) & 0x1F) as u8).collect();
+        let map = Self::new(&inputs)?;
+        if map.words() != words {
+            return Err(LaneMapError::Stray);
+        }
+        Ok(map)
+    }
+}
+
+/// A start's payload with a lane map: the trigger's four words as for [`start_triggered`] (a
+/// trigger that waits for nothing when there is none, which fires at once) and the map's three.
+/// The trigger's mask, value and edge then name lanes.
+pub fn start_mapped(divide: u32, top: u32, trigger: Option<Trigger>, map: &LaneMap) -> [u32; 9] {
+    let trigger = trigger.unwrap_or(Trigger { mask: 0, value: 0, edge: 0, before: 0 });
+    let [a, b, c, d, e, f] = start_triggered(divide, top, trigger);
+    let [m0, m1, m2] = map.words();
+    [a, b, c, d, e, f, m0, m1, m2]
 }
 
 /// What the inputs design (gateware/inputs) does after a start: its word for the top.
@@ -152,6 +274,7 @@ mod tests {
     fn the_channels_go_above_the_divider() {
         use crate::packed::Width;
         assert_eq!(rate_word(4, Width::W32), 4);
+        assert_eq!(rate_word(1, Width::W4), 0x0300_0001);
         assert_eq!(rate_word(4, Width::W16), 0x0100_0004);
         assert_eq!(rate_word(MOST_DIVIDE, Width::W8), 0x02FF_FFFF);
         assert_eq!(
@@ -175,5 +298,82 @@ mod tests {
         let all = Trigger { mask: 0xF, value: 0x5, edge: 0, before: 60_000 };
         assert_eq!(start_triggered(2, 0, all)[5], u32::from(MOST_BEFORE), "the window holds no more");
         assert!(!Trigger { mask: 0, value: 7, edge: 0, before: 9 }.waits());
+    }
+
+    #[test]
+    fn a_design_that_counts_in_nanoseconds_divides_a_gigahertz() {
+        assert_eq!(divide_at(1_000_000_000, 1_000_000_000), Some(1));
+        assert_eq!(divide_at(1_000_000_000, 125_000_000), Some(8));
+        assert_eq!(divide_at(1_000_000_000, 200_000_000), Some(5));
+        assert_eq!(divide_at(1_000_000_000, 100_000_000), Some(10));
+        assert_eq!(divide_at(1_000_000_000, 1_000), Some(1_000_000));
+        assert_eq!(divide_at(1_000_000_000, 3_000_000), None, "not whole");
+        assert_eq!(divide_at(1_000_000_000, 10), None, "more than 24 bits");
+        assert_eq!(divide_at(1_000_000_000, 0), None);
+        assert_eq!(divide_at(0, 5), None);
+        assert_eq!(divide_at(CLOCK_HZ, 50_000_000), divide(50_000_000));
+    }
+
+    #[test]
+    fn a_lane_map_packs_six_lanes_to_a_word_and_reads_back() {
+        let inputs: Vec<u8> = (0..16).map(|lane| 31 - lane).collect();
+        let map = LaneMap::new(&inputs).unwrap();
+        let words = map.words();
+        assert_eq!(words[0] & 0x1F, 31, "lane 0 is the lowest five bits");
+        assert_eq!((words[0] >> 25) & 0x1F, 26, "lane 5 is the last in word 0");
+        assert_eq!(words[1] & 0x1F, 25, "lane 6 starts word 1");
+        assert_eq!(words[2] & 0x1F, 19, "lane 12 starts word 2");
+        assert_eq!(words[0] >> 30, 0);
+        assert_eq!(words[2] >> 20, 0, "lanes past the 16th are 0");
+        assert_eq!(LaneMap::from_words(words, 16), Ok(map.clone()));
+        assert_eq!(map.lane_of(31), Some(0));
+        assert_eq!(map.lane_of(16), Some(15));
+        assert_eq!(map.lane_of(3), None);
+        assert!(!map.is_first());
+
+        for lanes in [4, 8, 16] {
+            let first: Vec<u8> = (0..lanes).collect();
+            let map = LaneMap::new(&first).unwrap();
+            assert!(map.is_first());
+            assert_eq!(LaneMap::from_words(map.words(), usize::from(lanes)), Ok(map));
+        }
+        // any 4 inputs, in any order
+        let four = LaneMap::new(&[20, 3, 31, 0]).unwrap();
+        assert_eq!(four.words(), [20 | 3 << 5 | 31 << 10, 0, 0]);
+    }
+
+    #[test]
+    fn what_is_not_a_lane_map_is_refused_and_says_why() {
+        assert_eq!(LaneMap::new(&[0, 1, 2]), Err(LaneMapError::Lanes(3)));
+        assert_eq!(LaneMap::new(&[]), Err(LaneMapError::Lanes(0)));
+        assert_eq!(LaneMap::new(&[0; 32]), Err(LaneMapError::Lanes(32)));
+        assert_eq!(LaneMap::new(&[0, 1, 2, 32]), Err(LaneMapError::NoSuchInput(32)));
+        assert_eq!(LaneMap::new(&[0, 1, 2, 1]), Err(LaneMapError::Twice(1)));
+        assert_eq!(LaneMap::from_words([0, 0, 0], 4), Err(LaneMapError::Twice(0)));
+        assert_eq!(LaneMap::from_words([1 << 30, 0, 0], 4), Err(LaneMapError::Twice(0)));
+        let good = LaneMap::new(&[4, 5, 6, 7]).unwrap().words();
+        assert_eq!(LaneMap::from_words([good[0] | 1 << 31, 0, 0], 4), Err(LaneMapError::Stray));
+        assert_eq!(LaneMap::from_words([good[0], 1, 0], 4), Err(LaneMapError::Stray));
+        assert_eq!(LaneMap::from_words(good, 5), Err(LaneMapError::Lanes(5)));
+        for error in [
+            LaneMapError::Lanes(3),
+            LaneMapError::NoSuchInput(40),
+            LaneMapError::Twice(2),
+            LaneMapError::Stray,
+        ] {
+            assert!(error.to_string().ends_with('.'));
+        }
+    }
+
+    #[test]
+    fn a_mapped_start_is_the_triggered_start_and_three_words() {
+        let map = LaneMap::new(&[9, 8, 7, 6]).unwrap();
+        let [m0, m1, m2] = map.words();
+        let rising = Trigger::rising(2, 100);
+        assert_eq!(start_mapped(4, 0x180, Some(rising), &map), [4, 0x180, 4, 4, 4, 100, m0, m1, m2]);
+        let none = start_mapped(4, 0x180, None, &map);
+        assert_eq!(&none[2..6], &[0, 0, 0, 0], "a trigger that waits for nothing fires at once");
+        assert!(!Trigger { mask: none[2], value: none[3], edge: none[4], before: 0 }.waits());
+        assert_eq!(&start_triggered(4, 0x180, rising)[..], &start_mapped(4, 0x180, Some(rising), &map)[..6]);
     }
 }
