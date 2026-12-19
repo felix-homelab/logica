@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { CommandError, type CommandName, type Input, type Output } from '@logica/api';
 import { bridge, client, type EngineState, type McpStatus, type Settings } from './bridge.ts';
-import { captureFailure, sessionLiveNeeds, sessionNeeds, type EngineEvent } from './relevance.ts';
+import { captureFailure, captureLimit, sessionLiveNeeds, sessionNeeds, type EngineEvent } from './relevance.ts';
 import { adoptEngineView, centreOn, type Range } from './viewmath.ts';
 import { restore, type Panel, type Sizes } from './panelsize.ts';
 import { offeredCaps } from './captureplan.ts';
@@ -442,6 +442,9 @@ export function connect(): () => void {
       // a capture that ends before its first data has no tab to say so in
       const failure = captureFailure(e);
       if (failure) notify('bad', failure);
+      // the engine warns before memory or disk run out, and ends the capture there
+      const limit = captureLimit(e);
+      if (limit) notify('bad', limit);
     }),
     bridge().onEngine((s) => {
       const before = get().engine;

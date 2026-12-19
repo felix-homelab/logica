@@ -9,6 +9,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The window says when a capture nears the end of memory or disk, and can keep only the newest
+  part.** The capture guard's warning and its end of a capture appear as notices with the reason.
+  A Stream capture until stopped has "Keep only the newest part" with the seconds to keep, so it
+  can run for days. (#199)
+
 - **A capture until stopped can keep only its newest part.** `capture.start` takes
   `keep: { seconds?, megabytes? }`; the oldest samples are then dropped while it runs, with what
   the decoders found in them, and its working file gives the space back, so it can run for days
