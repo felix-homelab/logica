@@ -46,6 +46,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **`logica convert` no longer leaves a half-written output or replaces a good one when it fails,
+  and `logica <command> --help` prints the help.** A folder given as a file is named as a folder.
+  (#151)
 - **An agent that sends bad input gets an answer that says what to change.** A line that was not
   JSON, JSON nested too deep, or a `tools/call` without a tool name used to get no answer or only
   "method not found"; each now gets an error with the request's id and a sentence. A command's
