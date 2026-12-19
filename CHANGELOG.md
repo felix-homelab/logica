@@ -46,6 +46,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A damaged block from Logica's own analyser design is named by its place.** The capture's
+  error says which block that came from the analyser could not be read, and a block whose
+  samples would run past the last possible index is refused with a reason instead of crashing
+  the reader. (#149)
 - **UART, DMX512 and CAN decoders no longer stall on a capture longer than 2^53 samples.**
   Past that, the decoder read the same start bit again and again and filled the memory with
   frames. (#147)

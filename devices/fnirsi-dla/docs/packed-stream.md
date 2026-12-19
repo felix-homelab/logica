@@ -81,6 +81,7 @@ byte; the version field is there for that.
 - A first sample that does not follow the block before, with no lost block and no bit 4, is
   an error in the stream, not a gap. Block 0 is the exception: it says where the capture
   begins.
+- A block whose samples would run past the largest index (2^64 - 1) is refused.
 - Bit 5: the trigger's sample is this block's first. A capture has one at most.
 
 ## Not decided
