@@ -204,6 +204,7 @@ fn write_table(
     chunks: &[ChunkSummary],
     locs: &[(Option<BlobLoc>, Option<BlobLoc>)],
     runs: bool,
+    coarse: &dyn Fn(&ChunkSummary) -> LacapResult<Arc<CoarseLod>>,
 ) -> LacapResult<BlobLoc> {
     let len = table_len(chunks, runs);
     let count = chunks.last().map_or(0, ChunkSummary::end);
@@ -256,7 +257,8 @@ fn write_table(
             }
         }
     }
-    for lod in chunks.iter().filter_map(|c| c.coarse.as_ref()) {
+    for c in chunks.iter().filter(|c| c.kind != ChunkKind::Quiet) {
+        let lod = coarse(c)?;
         lod.counts.iter().for_each(|v| p.extend_from_slice(&v.to_le_bytes()));
         p.extend_from_slice(&lod.start_levels);
         if p.len() >= PIECE {
@@ -351,7 +353,8 @@ pub fn save(store: &CaptureStore, meta: &CaptureMeta, session: &serde_json::Valu
             chunks.iter().map(|c| (c.payload_at.get().copied(), c.fine_at.get().copied())).collect();
         let slot32 = u32::try_from(slot).unwrap_or(u32::MAX);
         let at = store.reserve(table_len(chunks, runs));
-        let loc = write_table(&*file, at, slot32, chunks, &locs, runs)?;
+        let loc =
+            write_table(&*file, at, slot32, chunks, &locs, runs, &|c| Ok(store.coarse(slot, c.first)?))?;
         tables.push([loc.offset, loc.len]);
     }
     let minor = u16::from(runs);
@@ -400,7 +403,7 @@ pub fn save_as(
             };
             locs.push((Some(payload), fine));
         }
-        let loc = write_table(dest, at, slot32, chunks, &locs, runs)?;
+        let loc = write_table(dest, at, slot32, chunks, &locs, runs, &|c| Ok(store.coarse(slot, c.first)?))?;
         at += loc.len;
         tables.push([loc.offset, loc.len]);
     }
@@ -643,7 +646,7 @@ fn read_table(
                 *v = u16::from_le_bytes(*two);
             }
             lod.start_levels.copy_from_slice(&b[COARSE_BUCKETS * 2..]);
-            c.coarse = Some(Box::new(lod));
+            c.coarse = Some(Arc::new(lod));
         }
         chunks.push(c);
     }

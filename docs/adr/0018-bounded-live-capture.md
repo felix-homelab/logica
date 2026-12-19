@@ -1,7 +1,7 @@
 # ADR 0018: Bounded live capture
 
-Status: accepted (the guard and ring captures; paged summaries are added by the change that
-builds them, issue #186)
+Status: accepted (the guard, ring captures and coarse levels of detail through the cache; paging
+the summaries themselves is not decided yet, issue #186)
 
 Amends [ADR 0004](0004-chunked-transition-storage.md) and [ADR 0005](0005-single-file-capture-container.md).
 
@@ -43,6 +43,15 @@ getting there.
 - **Disk.** A ring capture's working file is kept in segments of 1 GiB of one address space (`formats::segmented`). Blobs of dropped chunks are released (`RandomAccess::release`), and a segment whose blobs are all released is deleted. The disk holds the kept part, what was saved and at most a segment more.
 - **Saving** is a compact copy, as for every live capture. The index records `firstSample` and the tables begin with the quiet run, which a build that does not know the key shows as a flat line. `.lacap` needs no new version.
 - **Not undoable.** `keep` is part of `capture.start`, which ADR 0008 already defines as not undoable; what is dropped cannot come back.
+
+**A capture being written keeps its coarse levels of detail in the chunk cache**, not resident.
+They were 544 of the about 700 bytes a channel held per chunk with an edge (ADR 0004 kept them
+resident for every active chunk):
+
+- A completed chunk's coarse LOD goes into the cache with its payload, is written to the working file when pushed out (a LOD blob of shift 16), and is read back by readers that need it: the level at a multiple of 2^16 samples, transition counts over whole coarse buckets, saving the channel table.
+- A capture read from a file holds them with its summaries as before: they come with the channel table, whose one checksum covers them all, and that capture does not grow.
+- Measured, 32 channels at 100 MS/s with an edge on every channel in every chunk, 589 s of data (`crates/core/tests/resident.rs`): the heap beyond the cache grows 38 KB/s (0.14 GB an hour) instead of 150 KB/s (0.54 GB an hour).
+- What is left is the summaries themselves, about 104 bytes per channel and chunk with an edge. Paging them through the cache in table pages (#186, F-A) makes resident memory flat; it needs the blob places of a page's chunks fixed before the page leaves memory, and is a change of its own.
 
 ## Consequences
 

@@ -239,7 +239,10 @@ is offset 0, and every chunk can be read on its own.
 Per channel and bucket: the transition count (saturating at 65,535) and the level at the bucket
 start. Its memory follows activity, not length:
 
-- **Coarse** (buckets of 2^16 samples, 256 per chunk): resident, for every non-quiet chunk.
+- **Coarse** (buckets of 2^16 samples, 256 per chunk, 544 bytes): for every non-quiet chunk.
+  A capture being written keeps it in the chunk cache with the payload and writes it to the
+  working file when it is pushed out (a LOD blob of shift 16, which only a working file holds);
+  a capture read from a file holds it with the summary, from the channel table (ADR 0018).
 - **Fine** (buckets of 2^8 samples): only for dense chunks (more than 4,096 transitions), kept in
   the same evictable cache as payloads and stored in `.lacap`.
 - Other bucket sizes are derived by summing; sparse chunks answer from their offsets; quiet chunks
@@ -281,7 +284,7 @@ its lanes are every channel one of its frames is on.
 
 | Hot data | Cold data |
 |---|---|
-| chunk payloads and fine levels of detail in a least-recently-used cache with a byte budget (default 512 MB, adjustable); summaries and coarse levels always resident | a **backing**: chunks leaving the cache are written there and read back by offset |
+| chunk payloads and fine levels of detail in a least-recently-used cache with a byte budget (default 512 MB, adjustable), and the coarse levels of a capture being written; summaries always resident | a **backing**: chunks leaving the cache are written there and read back by offset |
 
 A payload is written to the backing only when it is pushed out of the cache (or at save), as a
 `.lacap` blob; whoever pushed it out appends it and records its place in the chunk summary. The

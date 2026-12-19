@@ -1,6 +1,6 @@
 //! Chunk summaries and payloads (`docs/architecture.md`, "Transitions, chunked").
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use super::lod::CoarseLod;
 use super::{CHUNK_BITS_BYTES, CHUNK_WORDS, Level, MAX_OFFSETS};
@@ -69,8 +69,12 @@ pub struct ChunkSummary {
     pub payload_at: OnceLock<BlobLoc>,
     /// Where the fine LOD is in the backing, once written.
     pub fine_at: OnceLock<BlobLoc>,
-    /// Coarse LOD; `None` for quiet chunks.
-    pub coarse: Option<Box<CoarseLod>>,
+    /// Coarse LOD, when it is held here: in a capture read from a file. A capture being written
+    /// keeps the coarse LODs of its completed chunks in the cache, as it does payloads, so its
+    /// resident memory does not grow by them (ADR 0018). `None` for quiet chunks.
+    pub coarse: Option<Arc<CoarseLod>>,
+    /// Where the coarse LOD is in the working file, once the cache pushed it out.
+    pub coarse_at: OnceLock<BlobLoc>,
 }
 
 impl ChunkSummary {
@@ -87,6 +91,7 @@ impl ChunkSummary {
             payload_at: OnceLock::new(),
             fine_at: OnceLock::new(),
             coarse: None,
+            coarse_at: OnceLock::new(),
         }
     }
 

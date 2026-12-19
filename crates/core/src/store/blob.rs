@@ -4,8 +4,11 @@
 //! Every blob: u32 type, u32 flags (0), u64 payload length, payload, u32 CRC-32 of the payload.
 
 use super::chunk::Payload;
-use super::lod::FineLod;
-use super::{CHUNK_BITS_BYTES, CHUNK_SAMPLES, CHUNK_WORDS, FINE_BUCKETS, FINE_SHIFT, Level, MAX_OFFSETS};
+use super::lod::{CoarseLod, FineLod};
+use super::{
+    CHUNK_BITS_BYTES, CHUNK_SAMPLES, CHUNK_WORDS, COARSE_BUCKETS, COARSE_SHIFT, FINE_BUCKETS, FINE_SHIFT,
+    Level, MAX_OFFSETS,
+};
 use super::{bits::idx, chunk::ChunkKind, chunk_base};
 
 pub const BLOB_CHUNK: u32 = 1;
@@ -131,6 +134,41 @@ pub fn encode_fine(slot: u32, chunk: u64, fine: &FineLod) -> Vec<u8> {
     fine.counts.iter().for_each(|c| p.extend_from_slice(&c.to_le_bytes()));
     p.extend_from_slice(&fine.start_levels);
     wrap(BLOB_FINE_LOD, &p)
+}
+
+/// A coarse LOD blob: a LOD blob (type 2) of 256 buckets of 2^16 samples. Only a working file
+/// holds one, where the cache pushed it out; a saved file has its coarse LODs in the channel
+/// tables and never refers to such a blob.
+pub fn encode_coarse(slot: u32, chunk: u64, c: &CoarseLod) -> Vec<u8> {
+    let mut p = Vec::with_capacity(FINE_HEADER + COARSE_BUCKETS * 2 + COARSE_BUCKETS / 8);
+    p.extend_from_slice(&slot.to_le_bytes());
+    p.extend_from_slice(&COARSE_SHIFT.to_le_bytes());
+    p.extend_from_slice(&chunk_base(chunk).to_le_bytes());
+    p.extend_from_slice(&u32::try_from(COARSE_BUCKETS).unwrap_or(0).to_le_bytes());
+    p.extend_from_slice(&0u32.to_le_bytes());
+    c.counts.iter().for_each(|v| p.extend_from_slice(&v.to_le_bytes()));
+    p.extend_from_slice(&c.start_levels);
+    wrap(BLOB_FINE_LOD, &p)
+}
+
+pub fn decode_coarse(blob: &[u8], slot: u32, chunk: u64) -> Result<CoarseLod, String> {
+    let p = unwrap(blob, BLOB_FINE_LOD)?;
+    if p.len() != FINE_HEADER + COARSE_BUCKETS * 2 + COARSE_BUCKETS / 8 {
+        return Err("the coarse LOD has the wrong length".into());
+    }
+    if u32_at(p, 0) != slot || u64_at(p, 8) != chunk_base(chunk) {
+        return Err("the coarse LOD belongs to another chunk".into());
+    }
+    if u32_at(p, 4) != COARSE_SHIFT || idx(u64::from(u32_at(p, 16))) != COARSE_BUCKETS {
+        return Err("the coarse LOD has an unknown bucket size".into());
+    }
+    let mut c = CoarseLod { counts: [0; COARSE_BUCKETS], start_levels: [0; COARSE_BUCKETS / 8] };
+    let counts_end = FINE_HEADER + COARSE_BUCKETS * 2;
+    for (v, two) in c.counts.iter_mut().zip(p[FINE_HEADER..counts_end].as_chunks::<2>().0) {
+        *v = u16::from_le_bytes(*two);
+    }
+    c.start_levels.copy_from_slice(&p[counts_end..]);
+    Ok(c)
 }
 
 pub fn decode_fine(blob: &[u8], slot: u32, chunk: u64) -> Result<FineLod, String> {
