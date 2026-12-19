@@ -73,6 +73,20 @@
 // been read out: the order of the blocks stays. While the memory is not there (`mem_ok` low:
 // not calibrated yet, or never) every block goes straight and waits in the stage for a free
 // buffer, as the packer waits for one without the memory, and a start does not wait for it.
+//
+// With WORDS = 1 the top makes the blocks itself and the window and the packers stand idle
+// (gateware/fast: several samples in each clock, more than the window and the packers take).
+// The top's blocks come word by word on the `blk_` ports, as a packer's would, and fill the
+// two buffers. The core tells the top when to sample (`run`, from the first credit after a
+// start until a stop), when everything starts again (`restart`) and when the capture's last
+// block is due (`ending`, a clock long, once the top says with `blk_idle` that it holds no
+// more samples). A start waits for `blk_idle` too before it lets the top sample again. A start
+// of 9 words or more carries a lane map in words 6 to 8 (devices/fnirsi-dla/docs/
+// packed-stream.md, "Which input each lane is"): `lane_words`, with `lanes_given`; 0 and low
+// without one. `blk_lost` lights red as the window's drops do. The start's rate, channels and
+// trigger are the top's to read or not; the core's own divider is not used. With WORDS = 0
+// (every design before gateware/fast) none of these ports is looked at and the outputs stay
+// low.
 
 `default_nettype none
 
@@ -92,7 +106,8 @@ module stream_core #(
     parameter SETTINGS = 1,
     parameter RING_BITS = 12,   // the window: 2^RING_BITS samples
     parameter MEMORY = 0,       // 1: the blocks go through the memory's FIFO (above)
-    parameter BYPASS = 1        // with MEMORY: 1: past the memory while it is empty (above)
+    parameter BYPASS = 1,       // with MEMORY: 1: past the memory while it is empty (above)
+    parameter WORDS = 0         // 1: the top makes the blocks (above); not with MEMORY
 ) (
     input  wire        clk_50m,
     input  wire        clk_sample,
@@ -124,10 +139,26 @@ module stream_core #(
     input  wire [127:0] mem_rd_data,
     output wire         mem_rd_ready,
     input  wire         mem_empty,
-    input  wire         mem_ok
+    input  wire         mem_ok,
+    // With WORDS = 1 (above), on the sampling clock; with WORDS = 0 unused, and may be left
+    // unconnected.
+    output wire         run,
+    output wire         restart,
+    output wire         ending,
+    output reg  [95:0]  lane_words = 96'd0,
+    output reg          lanes_given = 1'b0,
+    input  wire         blk_valid,
+    input  wire [31:0]  blk_word,
+    input  wire         blk_end,
+    output wire         blk_ready,
+    input  wire         blk_idle,
+    input  wire         blk_lost
 );
 
     wire clk = clk_sample;
+    // The MCU's frames: the first payload words are kept, then the CRC: 7 places, or 15 with
+    // WORDS for the lane map in words 6 to 8.
+    localparam KEEP_BITS = WORDS != 0 ? 4 : 3;
     wire link_clk = MCU_CLOCK != 0 ? from_mcu[0] : clk_50m;
     wire mcu_request = from_mcu[1];
     wire mcu_valid = from_mcu[2];
@@ -169,6 +200,7 @@ module stream_core #(
     reg [31:0] start_value;
     reg [31:0] start_edge;
     reg [15:0] start_pre;
+    reg [95:0] start_lanes;             // the link's side's: the lane map, or 0
     reg        armed_trigger = 1'b0;
     reg [31:0] trigger_mask = 32'd0;
     reg [31:0] trigger_value = 32'd0;
@@ -202,18 +234,23 @@ module stream_core #(
     wire        win_lost;
     wire        win_fired;
     wire        win_command = win_skip || win_trigger || win_drop;
-    // After a stop, once the window has handed on everything.
-    wire finish = finishing && win_idle && cmd_ready && !rst;
-    // Clocks since a block ended; when they run out, the block in work goes.
+    // After a stop, once the window has handed on everything (with WORDS, once the top holds
+    // no more samples).
+    wire finish = finishing && (WORDS != 0 ? blk_idle : win_idle && cmd_ready) && !rst;
+    // Clocks since a block ended; when they run out, the block in work goes. Not with WORDS:
+    // the top's samples come in every clock.
     reg [FLUSH_BITS-1:0] quiet = {FLUSH_BITS{1'b0}};
-    wire flush = &quiet && running && !finishing && !win_command && cmd_ready && !rst;
+    wire flush = WORDS == 0 && &quiet && running && !finishing && !win_command && cmd_ready && !rst;
+    assign run = WORDS != 0 && running;
+    assign restart = WORDS != 0 && (rst || restarting_here);
+    assign ending = WORDS != 0 && finish;
 
     sample_window #(
         .RING_BITS(RING_BITS)
     ) window (
         .clk(clk),
         .rst(rst),
-        .tick(tick),
+        .tick(WORDS == 0 && tick),
         .sample(sample),
         .index(next_index),
         .armed(armed_trigger),
@@ -295,9 +332,11 @@ module stream_core #(
     wire [63:0] each_out_word [0:2];
     assign in_ready = each_in_ready[width_code];
     assign cmd_ready = each_cmd_ready[width_code];
-    assign out_valid = each_out_valid[width_code];
-    assign out_end = each_out_end[width_code];
-    assign out_word = each_out_word[width_code];
+    // With WORDS the top's blocks instead (the packers get no samples and stay empty).
+    assign out_valid = WORDS != 0 ? blk_valid : each_out_valid[width_code];
+    assign out_end = WORDS != 0 ? blk_end : each_out_end[width_code];
+    assign out_word = WORDS != 0 ? {32'd0, blk_word} : each_out_word[width_code];
+    assign blk_ready = WORDS != 0 && out_ready;
 
     genvar w;
     generate
@@ -315,7 +354,7 @@ module stream_core #(
                 .in_valid(win_valid && chosen),
                 .in_sample(win_sample[WIDTH-1:0]),
                 .in_ready(each_in_ready[w]),
-                .finish(finish && chosen),
+                .finish(finish && chosen && WORDS == 0),
                 .flush(flush && chosen),
                 .skip(win_skip && chosen),
                 .trigger(win_trigger && chosen),
@@ -453,15 +492,18 @@ module stream_core #(
             trigger_value <= start_value;
             trigger_edge <= start_edge;
             trigger_pre <= start_pre;
+            lane_words <= start_lanes;
+            lanes_given <= start_lanes != 96'd0;
         end else if (restarting_here && !rst
-                     && (MEMORY == 0 || mem_empty || BYPASS != 0 && !mem_ok)) begin
+                     && (MEMORY == 0 || mem_empty || BYPASS != 0 && !mem_ok)
+                     && (WORDS == 0 || blk_idle)) begin
             restarting_here <= 1'b0;
             restart_done <= restart_seen;
         end
         if (rst) filled <= emptied_seen;
 
         counter <= counter + 1'b1;
-        if (win_lost) red_left <= {TICK_BITS{1'b1}};
+        if (win_lost || WORDS != 0 && blk_lost) red_left <= {TICK_BITS{1'b1}};
         else if (red_left != {TICK_BITS{1'b0}}) red_left <= red_left - 1'b1;
     end
 
@@ -493,7 +535,7 @@ module stream_core #(
     wire        rx_busy;
     wire        rx_ready;
     wire        rx_put;
-    wire [2:0]  rx_put_at;
+    wire [KEEP_BITS-1:0] rx_put_at;
     wire [31:0] rx_put_word;
     wire [31:0] data_in;                // the data lines as they are read
     wire        rx_done;
@@ -501,16 +543,16 @@ module stream_core #(
     wire [3:0]  rx_number;
     wire [25:0] rx_user;
     wire [10:0] rx_words;
-    reg  [31:0] got [0:7];              // the first six payload words; then the CRC
+    reg  [31:0] got [0:(1 << KEEP_BITS) - 1];
     // The receiver's words, and what its frame was, a clock later: at the link's 120 MHz the
     // way from the receiver to the settings in one clock was too long (0.12 ns short). The
     // order stays: a frame's last word is put before its end is told.
     reg         put_late = 1'b0;
-    reg  [2:0]  put_at_late = 3'd0;
+    reg  [KEEP_BITS-1:0] put_at_late = {KEEP_BITS{1'b0}};
     reg  [31:0] put_word_late = 32'd0;
     reg         start_came = 1'b0;          // a good frame with user 1 ended a clock ago
     reg         stop_came = 1'b0;           // with user 2
-    reg  [2:0]  start_words = 3'd0;         // {6 or more, 2 or more, 1 or more} words
+    reg  [3:0]  start_words = 4'd0;         // {9 or more, 6 or more, 2 or more, 1 or more} words
     initial restart_asked = 1'b0;
     initial stop_asked = 1'b0;
     initial start_divide = 24'd0;
@@ -520,6 +562,7 @@ module stream_core #(
     initial start_value = 32'd0;
     initial start_edge = 32'd0;
     initial start_pre = 16'd0;
+    initial start_lanes = 96'd0;
     reg         restart_back_met = 1'b0;
     reg         restart_back = 1'b0;
     // From a start until the oscillator's side says it is done: nothing goes out.
@@ -535,7 +578,7 @@ module stream_core #(
                         && !rx_busy && !rx_done && !start_came && !stop_came && !zero;
 
     hspi_receiver #(
-        .KEEP_BITS(3)
+        .KEEP_BITS(KEEP_BITS)
     ) receiver (
         .clk(link_clk),
         .allow(SETTINGS != 0 && idle && !start),
@@ -616,7 +659,8 @@ module stream_core #(
         if (put_late) got[put_at_late] <= put_word_late;
         start_came <= rx_done && rx_good && rx_user == 26'd1;
         stop_came <= rx_done && rx_good && rx_user == 26'd2;
-        start_words <= {rx_words >= 11'd6, rx_words >= 11'd2, rx_words >= 11'd1};
+        start_words <= {WORDS != 0 && rx_words >= 11'd9, rx_words >= 11'd6, rx_words >= 11'd2,
+                        rx_words >= 11'd1};
         if (credit && armed) begin
             go <= !go;
             armed <= 1'b0;
@@ -629,6 +673,7 @@ module stream_core #(
             start_value <= start_words[2] ? got[3] : 32'd0;
             start_edge <= start_words[2] ? got[4] : 32'd0;
             start_pre <= start_words[2] ? got[5][15:0] : 16'd0;
+            start_lanes <= start_words[3] ? {got[KEEP_BITS == 4 ? 8 : 0], got[KEEP_BITS == 4 ? 7 : 0], got[6]} : 96'd0;
             restart_asked <= !restart_asked;
             owed <= 8'd0;
             frames <= 26'd0;
