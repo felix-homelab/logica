@@ -377,6 +377,18 @@ fn reading_while_writing_sees_the_open_chunk() {
 }
 
 #[test]
+fn an_edge_in_the_middle_of_a_list_that_is_not_after_the_one_before_ends_it_and_keeps_the_rest() {
+    let (mut s, _) = new_store(&[Level::Low], 1 << 20);
+    let e = s.push_edges(0, &[3, 8, 8, 20]).unwrap_err();
+    assert!(matches!(e, StoreError::Order { slot: 0, expected: 9, got: 8 }));
+    // 3 and 8 were kept; the channel goes on from 9
+    s.push_edges(0, &[9, 20]).unwrap();
+    s.advance_to(30).unwrap();
+    let edges: Vec<Sample> = s.edges(0, 0, 30).unwrap().map(Result::unwrap).collect();
+    assert_eq!(edges, [3, 8, 9, 20]);
+}
+
+#[test]
 fn mistakes_get_clear_errors() {
     let (mut s, _) = new_store(&[Level::Low, Level::Low], 1 << 20);
     s.push_edges(0, &[5, 9]).unwrap();
