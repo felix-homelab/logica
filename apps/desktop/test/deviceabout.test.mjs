@@ -100,6 +100,7 @@ test('the firmware row says whose firmware it is', () => {
   assert.match(note(ours, 'Firmware'), /Logica's own firmware, not FNIRSI's/);
   assert.match(note(identityFacts(dla), 'Firmware'), /FNIRSI's own firmware/);
   assert.equal(note(identityFacts({ id: 'v', driver: 'vla', model: 'V', firmware: '1.0', channels: 8 }), 'Firmware'), undefined);
+});
 
 test('the longest stream says how long it lasts at the slowest and the fastest rate offered', () => {
   const caps = { ...dlaCaps, ratesHz: [50e6, 250e6, 1e9], maxSamples: 2 ** 40 - 1 };
