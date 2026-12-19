@@ -9,12 +9,16 @@ channels. Captures here reach several billion samples per channel and grow while
 
 ## Decision
 Store transitions per channel in fixed chunks of 2^24 samples, as chunk-relative 32-bit offsets,
-falling back to raw bits for chunks denser than the raw form, and nothing for quiet chunks. Keep a
-coarse level of detail resident for every active chunk and a fine one for dense chunks only, so LOD
-memory follows activity. Details in [architecture](../architecture.md#transitions-chunked-adr-0004).
+falling back to raw bits for chunks denser than the raw form, and nothing for quiet chunks; a run
+of quiet chunks shares one summary. Keep a coarse level of detail resident for every active chunk
+and a fine one for dense chunks only, so LOD memory follows activity. Details in [architecture](../architecture.md#transitions-chunked-adr-0004).
 
 ## Consequences
-- Length limit of 2^44 samples (4.9 hours at 1 GHz): quiet chunks have no payload but keep a 64-byte summary, so memory grows with the span, 64 MiB per channel at the limit. The store refuses a longer capture with a reason (#145); runs of quiet chunks as one summary would lift it. Otherwise memory is proportional to activity, never above the raw size.
+- Memory is proportional to activity, never above the raw size: a run of quiet chunks is one
+  summary (#166), so a quiet line costs the same for a second as for hours.
+- Length limit of 2^44 samples (4.9 hours at 1 GHz), refused with a reason beyond it (#145): the
+  `.lacap` channel table (format 1.0) has a 40-byte record per chunk, quiet ones included, and is
+  still written and read in one piece, 40 MiB per channel at the limit.
 - Appending while capturing is cheap; eviction to disk is per chunk.
 - Every reader (measurements, detectors, decoders, the waveform) goes through chunk-aware cursors
   and edge streams.

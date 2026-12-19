@@ -19,7 +19,7 @@ pub enum StoreError {
     OutOfRange { sample: Sample, count: Sample },
     /// Writing after `finish`.
     Finished,
-    /// A capture longer than the store holds: every chunk keeps a summary in memory, quiet or not.
+    /// A capture longer than the store holds ([`super::MAX_SAMPLES`]).
     TooLong { end: Sample },
     /// A malformed request (for example a packed unit size of 0).
     Invalid(String),
