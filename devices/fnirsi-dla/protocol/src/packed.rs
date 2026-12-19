@@ -12,7 +12,7 @@
 use core::fmt;
 
 mod reader;
-pub use reader::{Item, MOST_STRETCHES, MOST_UNREAD_IN_A_ROW, ReadError, Reader};
+pub use reader::{Frame, Framer, Item, MOST_STRETCHES, MOST_UNREAD_IN_A_ROW, ReadError, Reader, Sequencer};
 
 /// A block is 256 words of 32 bits: one USB 3 packet.
 pub const BLOCK_WORDS: usize = 256;

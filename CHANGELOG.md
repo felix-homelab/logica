@@ -80,6 +80,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **Capturing with our own analyser no longer depends on one host core.** The stream is framed,
+  decoded and turned into edges on three threads beside the one that reads the link, so the
+  host's intake takes 390 to 640 MS/s on every width instead of about 130; a capture that
+  fails or is stopped ends every thread and says why as before. (#219)
+
 - **A long live capture takes a quarter of the memory it took.** The coarse level of detail of
   each chunk, most of what a capture held in memory per chunk with an edge, now stays in the
   chunk cache and the working file like the samples: at 32 channels and 100 MS/s with every
