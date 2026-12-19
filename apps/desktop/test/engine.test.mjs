@@ -8,6 +8,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+
+// the engine never looks for a USB analyser that is plugged into the machine when it is tested
+process.env.LOGICA_USB = '0';
+
 const here = dirname(fileURLToPath(import.meta.url));
 const modulePath = join(here, '..', 'native', 'logica.node');
 const repo = join(here, '..', '..', '..');

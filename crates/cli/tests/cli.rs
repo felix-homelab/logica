@@ -7,6 +7,15 @@ use std::process::Command;
 use logica_cli::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, run};
 use serde_json::Value;
 
+/// The `logica` binary as a test starts it: never looking for USB analysers (`LOGICA_USB=0`), so a
+/// test run does not open an analyser that is plugged into the machine. Every test that spawns the
+/// binary goes through this (the hardening tests set it themselves).
+fn logica_bin() -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_logica"));
+    c.env("LOGICA_USB", "0");
+    c
+}
+
 fn fixture(rel: &str) -> String {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(rel).display().to_string()
 }
@@ -87,7 +96,7 @@ impl Mcp {
 
     fn start_with(data_dir: &str, name: &str, args: &[&str], env: &[(&str, &str)]) -> Mcp {
         use std::io::BufRead;
-        let mut child = Command::new(env!("CARGO_BIN_EXE_logica"))
+        let mut child = logica_bin()
             .args(args)
             .envs(env.iter().copied())
             .env("LOGICA_DATA_DIR", data_dir)
@@ -357,9 +366,8 @@ fn the_index_of_an_interrupted_save_is_the_one_before_and_says_so() {
 
 #[test]
 fn the_binary_exits_with_the_codes_and_leaves_no_working_files() {
-    let bin = env!("CARGO_BIN_EXE_logica");
     let run_bin = |args: &[&str]| {
-        let child = Command::new(bin).args(args).spawn_and_wait();
+        let child = logica_bin().args(args).spawn_and_wait();
         let leftovers = std::fs::read_dir(std::env::temp_dir())
             .unwrap()
             .flatten()
@@ -450,11 +458,7 @@ fn logica_open_hands_the_file_to_the_app() {
     let s = Scratch::new("open");
     let dir = s.0.display().to_string();
     let run = |args: &[&str]| {
-        let o = Command::new(env!("CARGO_BIN_EXE_logica"))
-            .args(args)
-            .env("LOGICA_DATA_DIR", &dir)
-            .output()
-            .unwrap();
+        let o = logica_bin().args(args).env("LOGICA_DATA_DIR", &dir).output().unwrap();
         (
             o.status.code(),
             String::from_utf8_lossy(&o.stdout).to_string(),
@@ -555,4 +559,65 @@ fn inspect_and_convert_keep_where_a_ring_capture_begins() {
         (v["firstSample"].as_u64(), v["sampleCount"].as_u64()),
         (Some(first), Some(12 * (1 << 24) + 999))
     );
+}
+
+/// A capture the guard ended at its memory limit, saved to `path`.
+fn save_guard_ended_capture(path: &str) {
+    use logica_engine::guard::GuardConfig;
+    use logica_engine::{Actor, Engine, EngineConfig, Event, Invocation};
+    let guard = GuardConfig {
+        memory_warn: 1,
+        memory_end: 2,
+        disk_warn: 0,
+        disk_end: 0,
+        every: std::time::Duration::ZERO,
+        free_space: std::sync::Arc::new(|_| Ok(u64::MAX)),
+    };
+    let mut e = Engine::new(EngineConfig { synthetic: true, guard, ..EngineConfig::default() });
+    let rx = e.subscribe();
+    let run = |e: &mut Engine, command: &str, input: Value| {
+        e.execute(&Actor::User, &Invocation { command: command.into(), input })
+            .unwrap_or_else(|x| panic!("{command}: {}", x.message))
+    };
+    let device = "synthetic/mix";
+    run(&mut e, "device.list", serde_json::json!({}));
+    run(&mut e, "device.connect", serde_json::json!({ "device": device }));
+    run(
+        &mut e,
+        "device.configure",
+        serde_json::json!({ "device": device, "config": { "channels": [0], "sampleRateHz": 1e8, "samples": 1u64 << 52, "mode": "stream" } }),
+    );
+    let id = run(&mut e, "capture.start", serde_json::json!({ "device": device, "wait": false }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let began = std::time::Instant::now();
+    loop {
+        e.poll();
+        if rx.try_iter().any(|ev| matches!(ev, Event::CaptureDone { capture, .. } if capture == id)) {
+            break;
+        }
+        assert!(began.elapsed().as_secs() < 60, "the capture did not end");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    run(&mut e, "file.save", serde_json::json!({ "capture": id, "path": path }));
+}
+
+#[test]
+fn inspect_shows_the_limit_that_ended_a_capture_as_json_and_as_text() {
+    let s = Scratch::new("limit");
+    let file = s.file("ended.lacap");
+    save_guard_ended_capture(&file);
+
+    let (code, out, err) = logica(&["inspect", "--json", &file]);
+    assert_eq!(code, EXIT_OK, "{err}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["limit"]["resource"], "memory", "{out}");
+    let why = v["limit"]["message"].as_str().unwrap().to_string();
+    assert!(v.get("failure").is_none(), "a limit is not a failure: {out}");
+
+    // the readable form says it on a line of its own, apart from the warning note
+    let (code, out, _) = logica(&["inspect", &file]);
+    assert_eq!(code, EXIT_OK);
+    assert!(out.contains(&format!("Ended      {why}")), "{out}");
 }

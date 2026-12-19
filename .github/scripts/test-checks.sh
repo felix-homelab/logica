@@ -185,7 +185,7 @@ setv 1.5.0-rc.2 >/dev/null
 expect ok 'set-version accepts a pre-release' setv --check 1.5.0-rc.2
 # the bootloader keeps its own version (ADR 0017)
 expect_output 'set-version leaves the bootloader alone' '^name = "logica-dla-bootloader" version = "0\.[0-9]+\.[0-9]+"$' \
-  bash -c "grep -A1 '^name = \"logica-dla-bootloader\"' '$r/Cargo.lock' | tr -d '\r' | paste -sd' '"
+  bash -c "grep -A1 '^name = \"logica-dla-bootloader\"' '$r/Cargo.lock' | tr -d '\r' | paste -sd' ' -"
 [ ! -f "$r/apps/desktop/package.json" ] ||
   expect_output 'apps/desktop pins the other packages' '"@logica/api": "1\.5\.0-rc\.2"' cat "$r/apps/desktop/package.json"
 cp "$r/package-lock.json" "$tmp/lock.json"

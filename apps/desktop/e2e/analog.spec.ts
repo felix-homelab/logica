@@ -2,7 +2,7 @@
 // list, drawn as a row, changed through its tag, and removed.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { fixture, setCursorA, start } from './helpers';
+import { fixture, setCursorA, settledBox, start } from './helpers';
 
 async function axe(page: Page, what: string): Promise<void> {
   const r = await new AxeBuilder({ page }).setLegacyMode(true).analyze();
@@ -75,7 +75,11 @@ test('a virtual analog channel is added, drawn, changed and removed', async () =
   // its row is made taller at its lower edge, with the pointer or the keys; undo takes it back
   const edge = page.getByRole('separator', { name: 'Height of SCL duty' });
   await expect(edge).toHaveAttribute('aria-valuenow', '160');
-  const at = (await edge.boundingBox())!;
+  // the drag starts from where the edge is once the rows and the inspector have been laid out
+  // (the waveform has been read again after the rename), and from the height it has there
+  await expect(page.getByRole('status').filter({ hasText: 'Reading the waveform' })).toHaveCount(0);
+  const at = await settledBox(edge);
+  await expect(edge).toHaveAttribute('aria-valuenow', '160');
   await page.mouse.move(at.x + 300, at.y + 3);
   await page.mouse.down();
   await page.mouse.move(at.x + 300, at.y + 3 + 60, { steps: 5 });

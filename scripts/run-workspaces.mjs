@@ -16,5 +16,8 @@ if (found.length === 0) {
   console.log(`No npm packages; nothing to ${script}.`);
   process.exit(0);
 }
-const result = spawnSync('npm', ['run', script, '--workspaces', '--if-present'], { stdio: 'inherit', shell: process.platform === 'win32' });
+// A test run never looks for or opens a USB analyser that is plugged into the machine (the
+// engine's `LOGICA_USB=0`); the analyser belongs to the person or the bench that uses it.
+const env = script === 'test' ? { ...process.env, LOGICA_USB: '0' } : process.env;
+const result = spawnSync('npm', ['run', script, '--workspaces', '--if-present'], { stdio: 'inherit', shell: process.platform === 'win32', env });
 process.exit(result.status ?? 1);

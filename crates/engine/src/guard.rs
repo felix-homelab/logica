@@ -175,9 +175,16 @@ pub fn accounted_bytes(c: &Capture) -> u64 {
     c.store.resident_bytes() + c.store.cache_stats().used as u64 + (decoders + analog) as u64
 }
 
-/// Bytes in GB (10^9) with one decimal, as disks are sold.
-pub fn gb(bytes: u64) -> String {
-    format!("{:.1} GB", bytes as f64 / 1e9)
+/// Bytes as disks are sold (10^9 to the GB), in the unit that fits: "5.0 GB", "1.0 MB", "512 bytes".
+/// A limit of a test or a small machine would read "0.0 GB" in gigabytes.
+pub fn size(bytes: u64) -> String {
+    let x = bytes as f64;
+    match bytes {
+        0..1_000 => format!("{bytes} bytes"),
+        1_000..999_950 => format!("{:.1} kB", x / 1e3),
+        999_950..999_950_000 => format!("{:.1} MB", x / 1e6),
+        _ => format!("{:.1} GB", x / 1e9),
+    }
 }
 
 /// A duration as a person says it: "40 s", "12 min", "1 h 12 min".
@@ -206,25 +213,25 @@ pub fn message(
     match (resource, stage) {
         (LimitResource::Memory, Stage::Warning) => format!(
             "Capture data takes {} of memory; Logica ends the capture at {}, so the machine keeps enough.{soon} Stop it, or close captures you do not need.",
-            gb(amount),
-            gb(end)
+            size(amount),
+            size(end)
         ),
         (LimitResource::Memory, Stage::Ended) => format!(
             "The capture was ended after {} because capture data took {} of memory, the most Logica lets it take ({}). Everything until then is kept and can be saved.",
             duration(ran),
-            gb(amount),
-            gb(end)
+            size(amount),
+            size(end)
         ),
         (LimitResource::Disk, Stage::Warning) => format!(
             "The disk with the working folder has {} free; Logica ends the capture when {} are left, so it can still be saved.{soon} Stop it, or make room on the disk.",
-            gb(amount),
-            gb(end)
+            size(amount),
+            size(end)
         ),
         (LimitResource::Disk, Stage::Ended) => format!(
             "The capture was ended after {} because the disk with the working folder had {} free; Logica keeps {} so the capture can be saved. Everything until then is kept and can be saved.",
             duration(ran),
-            gb(amount),
-            gb(end)
+            size(amount),
+            size(end)
         ),
     }
 }
@@ -271,7 +278,15 @@ mod tests {
         assert_eq!((g.disk_warn, g.memory_end, g.disk_end), (7, 9, DISK_END_FREE));
         assert_eq!(duration(42.4), "42 s");
         assert_eq!(duration(4320.0), "1 h 12 min");
-        assert_eq!(gb(4_950_000_000), "5.0 GB");
+        assert_eq!(size(4_950_000_000), "5.0 GB");
+        assert_eq!(size(1_000_000_000), "1.0 GB");
+        assert_eq!(size(999_999_999), "1.0 GB", "never 1000.0 MB");
+        assert_eq!(size(1_500_000), "1.5 MB");
+        assert_eq!(size(2_000), "2.0 kB");
+        assert_eq!(size(7), "7 bytes");
+        assert_eq!(size(0), "0 bytes");
+        let m = message(LimitResource::Memory, Stage::Ended, 3_000_000, 2_000_000, None, 5.0);
+        assert!(m.contains("3.0 MB") && m.contains("2.0 MB") && !m.contains("0.0 GB"), "{m}");
         let m = message(LimitResource::Disk, Stage::Ended, 4_900_000_000, DISK_END_FREE, None, 4320.0);
         assert!(m.starts_with("The capture was ended after 1 h 12 min because the disk"), "{m}");
         let m =

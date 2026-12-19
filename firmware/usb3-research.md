@@ -1118,6 +1118,36 @@ examples have them **[O]**:
     averaged 250 MB/s; by the hour the share went from none (05:00 to 09:00) to 4 % (22:00).
     Keeping every core busy did not bring a drop today. What slowed the computer then is not
     established.
+  - **Again with 32 reads waiting** (2026-12-19, 15:37 to 18:38, 72 cycles; firmware 0.2.0
+    from 189b0d4, gateware/memory build 96, `dla_fw` from main `dcee192` with #180; the same
+    relays as the night before, between the engine captures below; the Mac doing other
+    agents' builds and tests, its CPU 31 % on average and load 3.5, at times all ten cores):
+
+    | test pattern at | dropped of all samples | relays with a drop | the night before |
+    | --- | --- | --- | --- |
+    | 100 MS/s, 32 channels (17 GB each) | 0.33 % | 4 of 72 | 0.58 %, 116 of 533 |
+    | 100 MS/s, 16 channels | 0 | 0 of 72 | 0.12 %, 10 of 532 |
+    | 100 MS/s, 8 channels | 0 | 0 of 72 | 0.10 %, 11 of 532 |
+    | 50 MS/s, 32 channels | 0 | 0 of 72 | 0.09 %, 16 of 532 |
+    | 25 MS/s, 32 channels, trigger | 0 | 0 of 72 | 0.04 %, 4 of 532 |
+    | 1 MS/s, 32 channels | 0 | 0 of 72 | 0 |
+
+    No block was lost or wrong in the 432 relays, every trigger began at 2,047 and fired at
+    4,096. 67 of the 72 relays of 32 channels ran at 248.7 MB/s, the slowest at 215.6; the
+    four with a drop at 215.6 to 243.8.
+  - **What went with the drops** (the same run; the Mac's state logged once a second: CPU per
+    core, load, memory pressure, swap, compressed memory, disk, thermal level, power source,
+    the five busiest processes, the USB log). The four relays with a drop were the four whose
+    seconds had both: the CPU above half on average (70 % against 31 % for the other relays of
+    32 channels, load 9.2 against 4.0) and another program trying to open the analyser, which
+    the kernel refused while ours held it (`openGated ... already opened for exclusive access`:
+    `node`, `logica` and `Electron Helper` processes of other agents' tests, 188 tries over
+    the run). Of the other 68, eight had the CPU above half without such a try and thirteen a
+    try without the CPU: none of them dropped. Thermal and performance warnings: none; memory
+    pressure stayed normal; swapping, disk and compressed memory did not set the four apart;
+    20 s on battery at 17:47 brought nothing. Four cases are few, and which of the two (or
+    what the tests did besides) slows the host's reads is not established; that another
+    program's open of a device in use is enough is a guess to test next, on an idle Mac.
 - Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
   enough on this board: the device did not come back when USB 2 was started again. With
   `0x06` written while it is off, it does.

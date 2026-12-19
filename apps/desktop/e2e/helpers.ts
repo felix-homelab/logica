@@ -3,7 +3,7 @@
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron as electron, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 
 export const repo = resolve(__dirname, '..', '..', '..');
 export const fixture = (name: string): string => join(repo, 'fixtures', name);
@@ -165,4 +165,35 @@ export async function findAndAdd(page: Page): Promise<void> {
   const all = insp.getByRole('button', { name: /^Add all/ });
   if (await all.count()) await all.click();
   else await finds.getByRole('button', { name: /^Add / }).first().click();
+}
+
+/**
+ * The box of `target` once the layout has stopped moving it: the same position and size over
+ * several animation frames in a row. A drag started from a box measured while the window, the
+ * rows or the inspector were still being laid out (as happens on a busy machine) grabs the
+ * wrong place or the wrong starting height.
+ */
+export async function settledBox(target: Locator, frames = 5): Promise<{ x: number; y: number; width: number; height: number }> {
+  const handle = await target.elementHandle();
+  if (!handle) throw new Error('settledBox: the element is not there');
+  await handle.evaluate(
+    (el, need) =>
+      new Promise<void>((done) => {
+        let last = '';
+        let same = 0;
+        const tick = () => {
+          const r = el.getBoundingClientRect();
+          const now = `${r.x},${r.y},${r.width},${r.height}`;
+          same = now === last ? same + 1 : 0;
+          last = now;
+          if (same >= need) done();
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+    frames,
+  );
+  const box = await target.boundingBox();
+  if (!box) throw new Error('settledBox: the element has no box');
+  return box;
 }
