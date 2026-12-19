@@ -120,3 +120,35 @@ test('an agent cannot read or write firmware', async () => {
   await expect(page.locator('.device', { hasText: 'Pretend analyser' })).toBeVisible();
   await app.close();
 });
+
+test('an analyser that runs Logica\'s firmware carries a badge that says so, and no other does', async () => {
+  const { page } = await start([], { env: { LOGICA_TEST_OWN_FIRMWARE_DEVICE: '1', LOGICA_TEST_FIRMWARE_DEVICE: '1' } });
+  // on the start screen, next to the model
+  const row = page.locator('.device', { hasText: 'FNIRSI DLA-32 Plus' });
+  const badge = row.locator('.fwtag');
+  await expect(badge).toHaveText('Logica firmware 0.1.0');
+  await expect(badge).toHaveAttribute('title', /Logica's own firmware 0\.1\.0, not FNIRSI's/);
+  // the analyser that waits in its bootloader, and has no firmware at all, has none
+  await expect(page.locator('.device', { hasText: 'Pretend analyser' }).locator('.fwtag')).toHaveCount(0);
+  await expect(page.locator('.fwtag')).toHaveCount(1);
+  for (const theme of ['dark', 'light'] as const) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await axe(page, `the start screen with the badge (${theme})`);
+    await shot(page, `firmware-badge-start-${theme}`);
+  }
+  // in the analyser panel's header
+  await page.getByRole('button', { name: /^Analyser/ }).click();
+  const panel = page.getByRole('complementary', { name: 'Analyser' });
+  await panel.locator('.lg-select').first().getByRole('button').click();
+  // in the list of analysers it is named too, for a screen reader and where no badge fits
+  await expect(page.getByRole('option', { name: 'FNIRSI DLA-32 Plus (Logica firmware)' })).toBeVisible();
+  await expect(page.getByRole('option', { name: 'Pretend analyser', exact: true })).toBeVisible();
+  await page.getByRole('option', { name: 'FNIRSI DLA-32 Plus (Logica firmware)' }).click();
+  await expect(panel.locator('.panel__head .fwtag')).toHaveText('Logica firmware 0.1.0');
+  await expect(panel).toContainText("It runs Logica's own firmware 0.1.0");
+  for (const theme of ['dark', 'light'] as const) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await axe(page, `the analyser panel with the badge (${theme})`);
+    await shot(page, `firmware-badge-panel-${theme}`);
+  }
+});
