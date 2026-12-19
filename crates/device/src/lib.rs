@@ -316,8 +316,9 @@ pub enum Block<'a> {
     Advance { end: Sample },
 }
 
-/// Where a device's data goes.
-pub trait BlockSink {
+/// Where a device's data goes. `Send` so that a driver may feed it from a thread of its own
+/// (the DLA's intake does, `docs/architecture.md`, "Ingest").
+pub trait BlockSink: Send {
     /// Called once before any block: the enabled channels, their levels at sample 0 (where the
     /// device knows them) and the rate.
     fn begin(

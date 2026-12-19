@@ -242,6 +242,7 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 survey
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stream
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets] [rate] [counted]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 fast [blocks] [rate] [duty] [sign] [lanes <list>]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away [engine|chip]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
@@ -595,10 +596,11 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
 
 ## What is not verified
 
-- **Of the link to the FPGA: everything but receiving good frames at 25 and 60 MHz and
-  passing them on to USB 3.** Not tried: a frame with a wrong CRC (the relay then leaves a
+- **Of the link to the FPGA: everything but receiving good frames at 25, 60 and 120 MHz
+  (120 MHz since 2026-12-18, `gateware/stream/README.md`) and passing them on to USB 3.**
+  Not tried: a frame with a wrong CRC (the relay then leaves a
   gap and its count of frames no longer matches the block's buffers), the acknowledge
-  mode, 120 MHz, fewer than seven periods after the ready, interrupts instead of polling,
+  mode, fewer than seven periods after the ready, interrupts instead of polling,
   and sending to the FPGA. What holds the polling loop up for a few tens of microseconds
   about once in 3 ms is not known either.
 

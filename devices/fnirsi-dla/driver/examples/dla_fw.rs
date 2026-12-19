@@ -23,6 +23,7 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets] [rate] [counted]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 fast [blocks] [rate] [duty] [sign] [lanes <list>]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
@@ -85,7 +86,9 @@ usage: dla_fw <subcommand>
   usb3 stream [megabytes] [packets]     on USB 3: have a test pattern sent on the stream endpoint (256 MB in bursts of 4 packets), check it and say how fast it came
   usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
                                         on USB 3, with the inputs design loaded (gateware/inputs): start it at rate samples per second (5,000,000) with the threshold's duty (384, of 2,048) and sign (0) and the test signals on the PWM outputs 0 to 3 on, relay that many blocks (65,536) and say how each input behaved; sweep: for each threshold setting the design steps through, plain: for the whole run. Then stop it
-  ... channels <8|16|32>                 after usb3 relay or usb3 inputs: only the first 8 or 16 inputs go in a sample, so a block holds 2 or 4 times as many (all 32)
+  usb3 fast [blocks] [rate] [duty] [sign]
+                                        on USB 3, with the fast design's inputs build loaded (gateware/fast, fast_top): start it with the threshold's duty (384, of 2,048) and sign (0) and the lane map, WITHOUT the test outputs: PWM0 to PWM3 stay off. Relay that many blocks (65,536) and say how each lane's input behaved. rate (250,000,000) is what the build runs at, for the report only: the build fixes it. Lanes: the first 8 inputs, or `... lanes 5,31,0,17,9,2,24,12` (4, 8 or 16 inputs, each once, lane 0 first) or `... channels 4|8|16` for the first that many. For the build's test pattern (fast_pattern_top) use usb3 relay with channels 8
+  ... channels <4|8|16|32>               after usb3 relay or usb3 inputs: only the first 4, 8 or 16 inputs go in a sample, so a block holds 8, 4 or 2 times as many (all 32)
   ... trigger <mask> <value> <edge> <before>
                                         after usb3 relay or usb3 inputs: wait for the first sample that has value on the lines of mask and, if edge has a line, changes on one of those; keep about before samples from before it (at most 4,088). Numbers may be 0x hexadecimal
   usb3 relay [blocks] [packets] [rate]  on USB 3, with the stream design loaded (gateware/stream): switch the HSPI block on, start the design (at rate samples per second if given), have the firmware pass the FPGA's blocks on to the stream endpoint in bursts of 4 packets, check every block and sample, stop after that many (16,384) and say how fast they came. Firmware that relays until stopped is asked for no count and stopped by this program, so a run may pass 2^32 blocks; on firmware that cannot, the relay has a count and a run takes at most 4,294,967,295 packets. A line a minute says how far a long run is. The first wrong block ends the run. A design without settings has to be freshly loaded instead. With LOGICA_DUMP=<file>, a wrong block and the one before it are written there
@@ -738,15 +741,20 @@ fn echo<L: Link>(firmware: &mut Firmware<L>, count: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// What a start carries.
+#[derive(Clone, Copy)]
+enum Start<'a> {
+    /// The clocks per sample (with the channels), the top's word and a trigger.
+    Plain(u32, u32, Option<fpga_wire::Trigger>),
+    /// For the fast design (`gateware/fast`): the threshold's duty and sign, and the lane map.
+    /// Nothing in it switches the PWM outputs on.
+    Fast(u16, bool, &'a fpga_wire::LaneMap),
+}
+
 /// Switches the HSPI block on and starts the capture design loaded: its count, frame numbers
 /// and samples from 0. A design without settings does not take the start; it has to be freshly
 /// loaded instead, and is said to be so.
-fn start_design<L: Link>(
-    firmware: &mut Firmware<L>,
-    divide: u32,
-    top: u32,
-    trigger: Option<fpga_wire::Trigger>,
-) -> Result<(), String> {
+fn start_design<L: Link>(firmware: &mut Firmware<L>, start: Start<'_>) -> Result<(), String> {
     firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
     if firmware.description().more_capabilities & CAN_SEND_TO_FPGA == 0 {
         println!(
@@ -754,9 +762,10 @@ fn start_design<L: Link>(
         );
         return Ok(());
     }
-    let started = match trigger {
-        Some(trigger) => firmware.fpga_start_triggered(divide, top, trigger),
-        None => firmware.fpga_start(divide, top),
+    let started = match start {
+        Start::Plain(divide, top, Some(trigger)) => firmware.fpga_start_triggered(divide, top, trigger),
+        Start::Plain(divide, top, None) => firmware.fpga_start(divide, top),
+        Start::Fast(duty, sign, map) => firmware.fpga_start_fast(duty, sign, map),
     };
     match started {
         Ok(_) => Ok(()),
@@ -798,6 +807,9 @@ fn dump_blocks(path: &std::ffi::OsStr, before: Option<&[u8; BLOCK_BYTES]>, wrong
         Err(error) => println!("The blocks could not be written to {}: {error}", path.to_string_lossy()),
     }
 }
+
+/// The rate `usb3 fast` reports at unless told: the fast design's one build, 8 lanes at 250 MS/s.
+const FAST_RATE: u32 = 250_000_000;
 
 /// The most blocks `usb3 relay` takes: far more than a day at the link's rate.
 const RELAY_MOST_BLOCKS: u64 = 1 << 48;
@@ -859,7 +871,7 @@ fn relay<L: Link>(
     );
     // The block's frame number starts at 0, as does the design's after a start.
     let divide = rate.and_then(fpga_wire::divide).unwrap_or(0);
-    start_design(firmware, fpga_wire::rate_word(divide, width), 0, trigger)?;
+    start_design(firmware, Start::Plain(fpga_wire::rate_word(divide, width), 0, trigger))?;
     let mut check = StreamCheck::with_width(width);
     let mut wrong: Option<String> = None;
     let mut quiet = false;
@@ -985,6 +997,7 @@ fn inputs<L: Link>(
     rate: u32,
     width: Width,
     trigger: Option<fpga_wire::Trigger>,
+    map: Option<&fpga_wire::LaneMap>,
 ) -> Result<(), String> {
     if firmware.description().link != 3 || firmware.description().capabilities & CAN_RELAY == 0 {
         return Err("This runs on USB 3 with firmware that relays: load the design, then usb3 stay.".into());
@@ -996,9 +1009,17 @@ fn inputs<L: Link>(
         );
     }
     let divide = fpga_wire::divide(rate).unwrap_or(0);
-    start_design(firmware, fpga_wire::rate_word(divide, width), setting.word(), trigger)?;
+    match map {
+        Some(map) => start_design(firmware, Start::Fast(setting.duty, setting.sign, map))?,
+        None => start_design(
+            firmware,
+            Start::Plain(fpga_wire::rate_word(divide, width), setting.word(), trigger),
+        )?,
+    }
     let mut decoder = Decoder::new(width);
     let lines = width.bits() as usize;
+    // the input each bit of a sample is: the lane map's, or the bit's own number
+    let input_of = |bit: usize| map.map_or(bit, |map| usize::from(map.inputs()[bit]));
     let settle = u64::from(rate) / 50;
     let mut counts: std::collections::BTreeMap<u32, BitCount> = std::collections::BTreeMap::new();
     // the setting being counted, where it began, and the value before
@@ -1119,9 +1140,9 @@ fn inputs<L: Link>(
             );
         }
     } else if let Some(entry) = counts.get(&0) {
-        for row in 0..lines / 8 {
-            let line: Vec<String> = (0..8)
-                .map(|column| format!("IN{:<2} {:<10}", row * 8 + column, entry.say(row * 8 + column, rate)))
+        for row in 0..lines.div_ceil(8) {
+            let line: Vec<String> = (row * 8..(row * 8 + 8).min(lines))
+                .map(|bit| format!("IN{:<2} {:<10}", input_of(bit), entry.say(bit, rate)))
                 .collect();
             println!("{}", line.join(" "));
         }
@@ -1354,16 +1375,18 @@ fn map_lines<L: Link>(
 fn run() -> Result<(), String> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
-    // `... channels <8|16|32>` at the end of usb3 relay or usb3 inputs (before a trigger)
+    // `... channels <4|8|16|32>` at the end of usb3 relay or usb3 inputs (before a trigger)
+    let channels_given = words.contains(&"channels");
     let width = match words.iter().position(|word| *word == "channels") {
         Some(at) => {
             let width = match words.get(at + 1) {
+                Some(&"4") => Width::W4,
                 Some(&"8") => Width::W8,
                 Some(&"16") => Width::W16,
                 Some(&"32") => Width::W32,
                 _ => {
                     return Err(
-                        "channels takes 8, 16 or 32: the first that many inputs go in a sample.".into()
+                        "channels takes 4, 8, 16 or 32: the first that many inputs go in a sample.".into()
                     );
                 }
             };
@@ -1372,6 +1395,23 @@ fn run() -> Result<(), String> {
         }
         None => Width::W32,
     };
+    // `... lanes <input,input,...>` at the end of usb3 fast: the input of each lane, in order
+    let lanes = match words.iter().position(|word| *word == "lanes") {
+        Some(at) => {
+            let list =
+                words.get(at + 1).copied().ok_or("lanes takes the input of each lane, such as 5,31,0,17.")?;
+            let inputs: Result<Vec<u8>, _> = list.split(',').map(str::parse::<u8>).collect();
+            let inputs = inputs.map_err(|_| "lanes takes the input of each lane, such as 5,31,0,17: numbers 0 to 31 with commas between.")?;
+            words.drain(at..at + 2);
+            Some(inputs)
+        }
+        None => None,
+    };
+    if lanes.is_some() && !words.starts_with(&["usb3", "fast"]) {
+        return Err(
+            "lanes belongs to usb3 fast: the other subcommands take the first inputs (channels).".into()
+        );
+    }
     // `... trigger <mask> <value> <edge> <before>` at the end of usb3 relay or usb3 inputs
     let trigger = match words.iter().position(|word| *word == "trigger") {
         Some(at) => {
@@ -1417,6 +1457,8 @@ fn run() -> Result<(), String> {
         Stream(u32, u8),
         Relay(u64, u8, Option<u32>),
         Inputs(bool, u32, u32, u16, bool),
+        /// The fast design: blocks, the rate it runs at (for the report), duty, sign, lane map.
+        Fast(u32, u32, u16, bool, fpga_wire::LaneMap),
         Hspi,
         HspiOn(u8, u8),
         HspiOff,
@@ -1499,6 +1541,41 @@ fn run() -> Result<(), String> {
                 }
                 _ => return Err("usb3 inputs takes sweep or plain, the blocks to pass on, the sample rate in samples per second (100 MHz divided by 1 to 16,777,215), the threshold's duty (0 to 2,047) and its sign (0 or 1).".into()),
             }
+        }
+        ["usb3", "fast", rest @ ..] if rest.len() <= 4 => {
+            let blocks = rest.first().map_or(Some(65_536), |text| {
+                text.parse().ok().filter(|count| (1..=16_777_216).contains(count))
+            });
+            let rate = rest.get(1).map_or(Some(FAST_RATE), |text| {
+                text.parse().ok().filter(|rate| (1..=1_000_000_000).contains(rate))
+            });
+            let duty = rest.get(2).map_or(Some(384), |text| text.parse().ok().filter(|duty| *duty < 2048));
+            let sign = rest.get(3).map_or(Some(false), |text| match *text {
+                "0" => Some(false),
+                "1" => Some(true),
+                _ => None,
+            });
+            let (Some(blocks), Some(rate), Some(duty), Some(sign)) = (blocks, rate, duty, sign) else {
+                return Err("usb3 fast takes the blocks to pass on, the sample rate the build runs at (250,000,000), the threshold's duty (0 to 2,047) and its sign (0 or 1).".into());
+            };
+            if trigger.is_some() {
+                return Err("The fast design reads no trigger: leave trigger out.".into());
+            }
+            let first = |count: usize| (0..=31u8).take(count).collect::<Vec<u8>>();
+            let inputs = match (&lanes, channels_given) {
+                (Some(inputs), true) if inputs.len() != width.bits() as usize => {
+                    return Err(format!(
+                        "channels {} and {} lanes do not go together: a sample has one lane for each channel.",
+                        width.bits(),
+                        inputs.len()
+                    ));
+                }
+                (Some(inputs), _) => inputs.clone(),
+                (None, true) => first(width.bits() as usize),
+                (None, false) => first(8),
+            };
+            let map = fpga_wire::LaneMap::new(&inputs).map_err(|error| error.to_string())?;
+            Plan::Fast(blocks, rate, duty, sign, map)
         }
         ["usb3", "relay", blocks, rest @ ..] if rest.len() <= 2 => {
             let blocks = blocks.parse().ok().filter(|count| (1..=RELAY_MOST_BLOCKS).contains(count));
@@ -1731,7 +1808,12 @@ fn run() -> Result<(), String> {
         }
         Plan::Inputs(sweep, blocks, rate, duty, sign) => {
             let setting = fpga_wire::InputsSetting { duty, sign, test_outputs: true, sweep };
-            inputs(&mut firmware, setting, blocks, rate, width, trigger)?;
+            inputs(&mut firmware, setting, blocks, rate, width, trigger, None)?;
+        }
+        Plan::Fast(blocks, rate, duty, sign, map) => {
+            // the threshold only: the test outputs stay off (this path never sets them)
+            let setting = fpga_wire::InputsSetting { duty, sign, test_outputs: false, sweep: false };
+            inputs(&mut firmware, setting, blocks, rate, map.width(), None, Some(&map))?;
         }
         Plan::Usb3Try(tenths, mode, survey) => {
             let away_only = mode != 0 && mode != 4;

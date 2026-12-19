@@ -1,4 +1,4 @@
-//! The host side of the packed sample stream: blocks through the decoder into the feeder, as the
+//! The host side of the packed sample stream, at 4, 8, 16 and 32 channels in a sample: blocks through the decoder into the feeder, as the
 //! capture does it, with random signals and damaged streams (`protocol/tests/stream_fuzz.rs`
 //! tests the codec itself). The feeder must hand the engine the edges of what the analyser sent,
 //! put drops where they were, and never panic on what a faulty design sends.
@@ -45,6 +45,17 @@ impl Rng {
     }
     fn chance(&mut self, percent: u64) -> bool {
         self.below(100) < percent
+    }
+}
+
+/// Every width the analyser sends: 4, 8, 16 and 32 channels in a sample.
+const WIDTHS: [Width; 4] = [Width::W4, Width::W8, Width::W16, Width::W32];
+
+/// The bits of a sample of `width`.
+fn mask(width: Width) -> u32 {
+    match width.bits() {
+        32 => u32::MAX,
+        bits => (1 << bits) - 1,
     }
 }
 
@@ -123,7 +134,20 @@ impl BlockSink for Recorder {
                 assert!(end > self.end);
                 self.end = end;
             }
-            _ => panic!("the feeder sends edges and advances only"),
+            Block::Bits { slot, start, words, count } => {
+                // bits follow what is known, and say each sample's level: kept as edges here
+                assert_eq!(start, self.end, "bits begin where every channel is known to end");
+                assert!(count <= words.len() as u64 * 64);
+                let mut level = (self.initial[slot] == Level::High) ^ (self.edges[slot].len() % 2 == 1);
+                for k in 0..count {
+                    let bit = words[(k / 64) as usize] >> (k % 64) & 1 == 1;
+                    if bit != level {
+                        self.edges[slot].push(start + k);
+                        level = bit;
+                    }
+                }
+            }
+            Block::Packed { .. } => panic!("the feeder sends edges, bits and advances only"),
         }
         Ok(())
     }
@@ -133,19 +157,19 @@ impl BlockSink for Recorder {
     }
 }
 
-/// A stream of 16-channel samples where each line changes now and then, with analyser drops.
+/// A stream of samples of `width` where each line changes now and then, with analyser drops.
 /// Returns the blocks, the value at every index (a dropped stretch holds the level before it)
 /// and where the drops were.
-fn stream(rng: &mut Rng, length: u64) -> (Vec<Packed>, Vec<u32>, Vec<(u64, u64)>) {
+fn stream(rng: &mut Rng, width: Width, length: u64) -> (Vec<Packed>, Vec<u32>, Vec<(u64, u64)>) {
     let mut blocks = Vec::new();
-    let mut encoder = Encoder::new(Width::W16);
+    let mut encoder = Encoder::new(width);
     let mut values: Vec<u32> = Vec::new();
     let mut drops = Vec::new();
-    let mut value = rng.next() as u32 & 0xFFFF;
+    let mut value = rng.next() as u32 & mask(width);
     let busy = rng.chance(30);
     while (values.len() as u64) < length {
         if rng.chance(if busy { 60 } else { 2 }) {
-            value ^= 1 << rng.below(16);
+            value ^= 1 << rng.below(u64::from(width.bits()));
         }
         if values.len() > 10 && rng.chance(1) {
             let count = rng.range(1, 3_000);
@@ -162,9 +186,15 @@ fn stream(rng: &mut Rng, length: u64) -> (Vec<Packed>, Vec<u32>, Vec<(u64, u64)>
 }
 
 /// The capture's pipeline over `blocks`. Returns whether every block was taken.
-fn run(blocks: &[Packed], lines: &[u32], wanted: Sample, sink: &mut Recorder) -> (Feeder, bool) {
+fn run(
+    blocks: &[Packed],
+    width: Width,
+    lines: &[u32],
+    wanted: Sample,
+    sink: &mut Recorder,
+) -> (Feeder, bool) {
     let mut feeder = Feeder::new(lines.to_vec(), lines.iter().map(|&l| info(l)).collect(), 1e6, wanted);
-    let mut decoder = Decoder::new(Width::W16);
+    let mut decoder = Decoder::new(width);
     let mut clean = true;
     for block in blocks {
         match decoder.take(block, &mut |run| {
@@ -185,10 +215,11 @@ fn run(blocks: &[Packed], lines: &[u32], wanted: Sample, sink: &mut Recorder) ->
     (feeder, clean)
 }
 
-fn lines_of(rng: &mut Rng) -> Vec<u32> {
-    let mut lines: Vec<u32> = (0..16).filter(|_| rng.chance(40)).collect();
+fn lines_of(rng: &mut Rng, width: Width) -> Vec<u32> {
+    let bits = width.bits();
+    let mut lines: Vec<u32> = (0..bits).filter(|_| rng.chance(40)).collect();
     if lines.is_empty() {
-        lines.push(rng.below(16) as u32);
+        lines.push(rng.below(u64::from(bits)) as u32);
     }
     lines
 }
@@ -196,35 +227,37 @@ fn lines_of(rng: &mut Rng) -> Vec<u32> {
 #[test]
 fn the_feeder_hands_on_every_edge_and_puts_drops_where_they_were() {
     soak("the_feeder_hands_on_every_edge_and_puts_drops_where_they_were", |rng| {
-        let length = rng.range(100, 30_000);
-        let (blocks, values, drops) = stream(rng, length);
-        let lines = lines_of(rng);
-        let wanted = rng.range(1, values.len() as u64);
-        let mut sink = Recorder::default();
-        let (feeder, clean) = run(&blocks, &lines, wanted, &mut sink);
-        assert!(clean);
-        assert!(feeder.done());
-        assert_eq!(sink.end, wanted, "no more than asked for");
-        for (slot, &line) in lines.iter().enumerate() {
-            let mut level = sink.initial[slot] == Level::High;
-            assert_eq!(level, values[0] >> line & 1 == 1);
-            let mut edges = sink.edges[slot].iter().peekable();
-            for at in 0..wanted {
-                if edges.peek() == Some(&&at) {
-                    level = !level;
-                    edges.next();
+        for width in WIDTHS {
+            let length = rng.range(100, 30_000);
+            let (blocks, values, drops) = stream(rng, width, length);
+            let lines = lines_of(rng, width);
+            let wanted = rng.range(1, values.len() as u64);
+            let mut sink = Recorder::default();
+            let (feeder, clean) = run(&blocks, width, &lines, wanted, &mut sink);
+            assert!(clean);
+            assert!(feeder.done());
+            assert_eq!(sink.end, wanted, "no more than asked for");
+            for (slot, &line) in lines.iter().enumerate() {
+                let mut level = sink.initial[slot] == Level::High;
+                assert_eq!(level, values[0] >> line & 1 == 1);
+                let mut edges = sink.edges[slot].iter().peekable();
+                for at in 0..wanted {
+                    if edges.peek() == Some(&&at) {
+                        level = !level;
+                        edges.next();
+                    }
+                    assert_eq!(level, values[at as usize] >> line & 1 == 1, "line {line} at sample {at}");
                 }
-                assert_eq!(level, values[at as usize] >> line & 1 == 1, "line {line} at sample {at}");
             }
-        }
-        // the drops that lie inside what was asked for are counted, the first one in its place
-        let inside: Vec<&(u64, u64)> = drops.iter().filter(|d| d.0 < wanted).collect();
-        if let Some(first) = inside.first() {
-            assert_eq!(feeder.first_drop, Some(first.0));
-            assert!(feeder.drops as usize >= inside.len());
-        }
-        if drops.is_empty() {
-            assert_eq!((feeder.drops, feeder.dropped), (0, 0));
+            // the drops that lie inside what was asked for are counted, the first one in its place
+            let inside: Vec<&(u64, u64)> = drops.iter().filter(|d| d.0 < wanted).collect();
+            if let Some(first) = inside.first() {
+                assert_eq!(feeder.first_drop, Some(first.0));
+                assert!(feeder.drops as usize >= inside.len());
+            }
+            if drops.is_empty() {
+                assert_eq!((feeder.drops, feeder.dropped), (0, 0));
+            }
         }
     });
 }
@@ -232,34 +265,36 @@ fn the_feeder_hands_on_every_edge_and_puts_drops_where_they_were() {
 #[test]
 fn a_damaged_stream_never_panics_the_feeder_and_the_edges_stay_in_order() {
     soak("a_damaged_stream_never_panics_the_feeder_and_the_edges_stay_in_order", |rng| {
-        let length = rng.range(100, 30_000);
-        let (mut blocks, _, _) = stream(rng, length);
-        for _ in 0..rng.range(1, 4) {
-            if blocks.len() < 2 {
-                break;
+        for width in WIDTHS {
+            let length = rng.range(100, 30_000);
+            let (mut blocks, _, _) = stream(rng, width, length);
+            for _ in 0..rng.range(1, 4) {
+                if blocks.len() < 2 {
+                    break;
+                }
+                let at = rng.below(blocks.len() as u64) as usize;
+                match rng.below(6) {
+                    0 => {
+                        blocks.remove(at);
+                    }
+                    1 => blocks.insert(at, blocks[at]),
+                    2 => {
+                        let other = (at + 1).min(blocks.len() - 1);
+                        blocks.swap(at, other);
+                    }
+                    3 => blocks[at][rng.below(256) as usize] ^= 1 << rng.below(32),
+                    4 => {
+                        // a faulty design: a valid checksum, hostile fields
+                        blocks[at][rng.below(255) as usize] = rng.next() as u32;
+                        blocks[at][255] = logica_fnirsi_dla_protocol::packed::crc32(&blocks[at][..255]);
+                    }
+                    _ => blocks[at] = [rng.next() as u32; 256],
+                }
             }
-            let at = rng.below(blocks.len() as u64) as usize;
-            match rng.below(6) {
-                0 => {
-                    blocks.remove(at);
-                }
-                1 => blocks.insert(at, blocks[at]),
-                2 => {
-                    let other = (at + 1).min(blocks.len() - 1);
-                    blocks.swap(at, other);
-                }
-                3 => blocks[at][rng.below(256) as usize] ^= 1 << rng.below(32),
-                4 => {
-                    // a faulty design: a valid checksum, hostile fields
-                    blocks[at][rng.below(255) as usize] = rng.next() as u32;
-                    blocks[at][255] = logica_fnirsi_dla_protocol::packed::crc32(&blocks[at][..255]);
-                }
-                _ => blocks[at] = [rng.next() as u32; 256],
-            }
+            let lines = lines_of(rng, width);
+            let mut sink = Recorder::default();
+            let _ = run(&blocks, width, &lines, rng.range(1, 1 << 40), &mut sink);
         }
-        let lines = lines_of(rng);
-        let mut sink = Recorder::default();
-        let _ = run(&blocks, &lines, rng.range(1, 1 << 40), &mut sink);
     });
 }
 
@@ -301,48 +336,51 @@ fn a_stream_with_garbage_and_lost_bytes_gives_the_edges_of_the_blocks_that_came_
     soak(
         "a_stream_with_garbage_and_lost_bytes_gives_the_edges_of_the_blocks_that_came_and_says_what_was_lost",
         |rng| {
-            let length = rng.range(2_000, 30_000);
-            let (blocks, values, _) = stream(rng, length);
-            let bytes: Vec<u8> = blocks.iter().flat_map(block_to_bytes).collect();
-            let from = if rng.chance(50) { 0 } else { BLOCK_BYTES };
-            let (edited, touched) = edit(rng, &bytes, from);
-            // where each block's samples are, from the clean stream
-            let mut decoder = Decoder::new(Width::W16);
-            let spans: Vec<(u64, u64)> = blocks
-                .iter()
-                .map(|b| {
-                    let taken = decoder.take(b, &mut |_| {}).unwrap();
-                    (taken.first, taken.samples)
-                })
-                .collect();
-            let lines = lines_of(rng);
-            let feeder = Feeder::new(lines.clone(), lines.iter().map(|&l| info(l)).collect(), 1e6, 1 << 40);
-            let mut intake = Intake::new(Width::W16, StartRule::FromZero, feeder);
-            let mut sink = Recorder::default();
-            let mut at = 0;
-            while at < edited.len() {
-                let end = (at + rng.range(1, 5_000) as usize).min(edited.len());
-                intake.push(&edited[at..end], &mut sink).unwrap();
-                at = end;
-            }
-            // every sample of a block that was not touched has the level it was sent with
-            for (block, &(first, count)) in spans.iter().enumerate() {
-                if touched[block] || count == 0 {
-                    continue;
+            for width in WIDTHS {
+                let length = rng.range(2_000, 30_000);
+                let (blocks, values, _) = stream(rng, width, length);
+                let bytes: Vec<u8> = blocks.iter().flat_map(block_to_bytes).collect();
+                let from = if rng.chance(50) { 0 } else { BLOCK_BYTES };
+                let (edited, touched) = edit(rng, &bytes, from);
+                // where each block's samples are, from the clean stream
+                let mut decoder = Decoder::new(width);
+                let spans: Vec<(u64, u64)> = blocks
+                    .iter()
+                    .map(|b| {
+                        let taken = decoder.take(b, &mut |_| {}).unwrap();
+                        (taken.first, taken.samples)
+                    })
+                    .collect();
+                let lines = lines_of(rng, width);
+                let feeder =
+                    Feeder::new(lines.clone(), lines.iter().map(|&l| info(l)).collect(), 1e6, 1 << 40);
+                let mut intake = Intake::new(width, StartRule::FromZero, feeder);
+                let mut sink = Recorder::default();
+                let mut at = 0;
+                while at < edited.len() {
+                    let end = (at + rng.range(1, 5_000) as usize).min(edited.len());
+                    intake.push(&edited[at..end], &mut sink).unwrap();
+                    at = end;
                 }
-                for sample in first..first + count {
-                    for (slot, &line) in lines.iter().enumerate() {
-                        let level = sink.level(slot, sample);
-                        assert_eq!(
-                            level,
-                            values[sample as usize] >> line & 1 == 1,
-                            "block {block}, line {line}, sample {sample}"
-                        );
+                // every sample of a block that was not touched has the level it was sent with
+                for (block, &(first, count)) in spans.iter().enumerate() {
+                    if touched[block] || count == 0 {
+                        continue;
+                    }
+                    for sample in first..first + count {
+                        for (slot, &line) in lines.iter().enumerate() {
+                            let level = sink.level(slot, sample);
+                            assert_eq!(
+                                level,
+                                values[sample as usize] >> line & 1 == 1,
+                                "block {block}, line {line}, sample {sample}"
+                            );
+                        }
                     }
                 }
-            }
-            if touched.iter().all(|&t| !t) {
-                assert_eq!(intake.feeder.lost.places, 0, "no block was lost");
+                if touched.iter().all(|&t| !t) {
+                    assert_eq!(intake.feeder.lost.places, 0, "no block was lost");
+                }
             }
         },
     );
@@ -351,11 +389,17 @@ fn a_stream_with_garbage_and_lost_bytes_gives_the_edges_of_the_blocks_that_came_
 /// A capture with a trigger as the design sends it: `before` samples, the trigger's, then more,
 /// from index `start`. Returns the blocks, the value at every index from `start` (so at
 /// `index - start`) and the number of the block that holds the trigger.
-fn windowed(rng: &mut Rng, start: u64, before: u64, after: u64) -> (Vec<Packed>, Vec<u32>, usize) {
+fn windowed(
+    rng: &mut Rng,
+    width: Width,
+    start: u64,
+    before: u64,
+    after: u64,
+) -> (Vec<Packed>, Vec<u32>, usize) {
     let mut blocks = Vec::new();
-    let mut encoder = Encoder::new(Width::W16);
+    let mut encoder = Encoder::new(width);
     let mut values = Vec::new();
-    let mut value = rng.next() as u32 & 0xFFFF;
+    let mut value = rng.next() as u32 & mask(width);
     encoder.skip(start, &mut |b| blocks.push(*b));
     let mut trigger_block = 0;
     for n in 0..before + after {
@@ -364,7 +408,7 @@ fn windowed(rng: &mut Rng, start: u64, before: u64, after: u64) -> (Vec<Packed>,
             trigger_block = blocks.len();
         }
         if rng.chance(8) {
-            value ^= 1 << rng.below(16);
+            value ^= 1 << rng.below(u64::from(width.bits()));
         }
         encoder.push(value, &mut |b| blocks.push(*b));
         values.push(value);
@@ -376,53 +420,59 @@ fn windowed(rng: &mut Rng, start: u64, before: u64, after: u64) -> (Vec<Packed>,
 #[test]
 fn a_capture_with_a_trigger_keeps_its_start_when_block_0_or_the_trigger_block_is_lost() {
     soak("a_capture_with_a_trigger_keeps_its_start_when_block_0_or_the_trigger_block_is_lost", |rng| {
-        let (start, before) = (rng.range(0, 1 << 33), rng.range(0, 4_088));
-        let after = rng.range(3_000, 20_000);
-        let (blocks, values, trigger_block) = windowed(rng, start, before, after);
-        let bytes: Vec<u8> = blocks.iter().flat_map(block_to_bytes).collect();
-        let (edited, touched) = edit(rng, &bytes, 0);
-        let lines = lines_of(rng);
-        let feeder = Feeder::new(lines.clone(), lines.iter().map(|&l| info(l)).collect(), 1e6, 1 << 40);
-        let mut intake = Intake::new(Width::W16, StartRule::BeforeTrigger(before), feeder);
-        let mut sink = Recorder::default();
-        let mut at = 0;
-        while at < edited.len() {
-            let end = (at + rng.range(1, 5_000) as usize).min(edited.len());
-            intake.push(&edited[at..end], &mut sink).unwrap();
-            at = end;
-        }
-        let known = !touched[0] || !touched.get(trigger_block).copied().unwrap_or(true);
-        if known {
-            // block 0 or the trigger's block came: the start is where the window began
-            assert_eq!(intake.feeder.base(), Some(start));
-            assert!(!intake.feeder.start_unknown());
-            if !touched[trigger_block.min(touched.len() - 1)] {
-                assert_eq!(sink.trigger, Some(before), "the trigger is where it was asked to be");
+        for width in WIDTHS {
+            let (start, before) = (rng.range(0, 1 << 33), rng.range(0, 4_088));
+            let after = rng.range(3_000, 20_000);
+            let (blocks, values, trigger_block) = windowed(rng, width, start, before, after);
+            let bytes: Vec<u8> = blocks.iter().flat_map(block_to_bytes).collect();
+            let (edited, touched) = edit(rng, &bytes, 0);
+            let lines = lines_of(rng, width);
+            let feeder = Feeder::new(lines.clone(), lines.iter().map(|&l| info(l)).collect(), 1e6, 1 << 40);
+            let mut intake = Intake::new(width, StartRule::BeforeTrigger(before), feeder);
+            let mut sink = Recorder::default();
+            let mut at = 0;
+            while at < edited.len() {
+                let end = (at + rng.range(1, 5_000) as usize).min(edited.len());
+                intake.push(&edited[at..end], &mut sink).unwrap();
+                at = end;
             }
-            // every sample of a block that was not touched has its level at its place
-            let mut decoder = Decoder::new(Width::W16);
-            let mut first = start;
-            for (block, packed) in blocks.iter().enumerate() {
-                let taken = decoder.take(packed, &mut |_| {}).unwrap();
-                if touched[block] || taken.samples == 0 {
-                    first += taken.samples;
-                    continue;
+            let known = !touched[0] || !touched.get(trigger_block).copied().unwrap_or(true);
+            if known {
+                // block 0 or the trigger's block came: the start is where the window began
+                assert_eq!(intake.feeder.base(), Some(start));
+                assert!(!intake.feeder.start_unknown());
+                if !touched[trigger_block.min(touched.len() - 1)] {
+                    assert_eq!(sink.trigger, Some(before), "the trigger is where it was asked to be");
                 }
-                for index in taken.first..taken.first + taken.samples {
-                    for (slot, &line) in lines.iter().enumerate() {
-                        let level = sink.level(slot, index - start);
-                        assert_eq!(level, values[(index - start) as usize] >> line & 1 == 1, "block {block}");
+                // every sample of a block that was not touched has its level at its place
+                let mut decoder = Decoder::new(width);
+                let mut first = start;
+                for (block, packed) in blocks.iter().enumerate() {
+                    let taken = decoder.take(packed, &mut |_| {}).unwrap();
+                    if touched[block] || taken.samples == 0 {
+                        first += taken.samples;
+                        continue;
+                    }
+                    for index in taken.first..taken.first + taken.samples {
+                        for (slot, &line) in lines.iter().enumerate() {
+                            let level = sink.level(slot, index - start);
+                            assert_eq!(
+                                level,
+                                values[(index - start) as usize] >> line & 1 == 1,
+                                "block {block}"
+                            );
+                        }
                     }
                 }
+                let _ = first;
             }
-            let _ = first;
-        }
-        if intake.feeder.start_unknown() {
-            assert_eq!(sink.trigger, None, "no trigger place is given when the start is not known");
-            assert_eq!(
-                intake.feeder.drops, 0,
-                "nothing the analyser dropped, nothing before the first block"
-            );
+            if intake.feeder.start_unknown() {
+                assert_eq!(sink.trigger, None, "no trigger place is given when the start is not known");
+                assert_eq!(
+                    intake.feeder.drops, 0,
+                    "nothing the analyser dropped, nothing before the first block"
+                );
+            }
         }
     });
 }

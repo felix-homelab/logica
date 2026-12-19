@@ -1,0 +1,37 @@
+# Provenance: fast
+
+Rule: [docs/development/clean-room.md](../../docs/development/clean-room.md#firmware-and-gateware).
+Everything here is our own design under Apache-2.0, written new.
+
+## What was looked at
+
+Written on 2026-12-19 by an AI agent (Claude) at the maintainer's request (issue #208, its first
+gateware step). No vendor bitstream, dump or disassembly was read, no library file of the suite
+was opened, and no source file of another project was opened to write it.
+
+- **Our own designs**: the stream core (`gateware/stream/rtl/stream_core.v`, given the `WORDS`
+  mode here), its sampling clock, the inputs design's pins and threshold (`gateware/inputs`), the
+  memory's clock start and PHY (`gateware/memory/rtl/memory_clocks.v`, `ddr3_phy.v`), whose way
+  of starting the I/O clocks is followed, and the packer's CRC function (`gateware/packer`).
+- **The facts already recorded** in [gateware/memory/PROVENANCE.md](../memory/PROVENANCE.md) and
+  [gateware/stream/PROVENANCE.md](../stream/PROVENANCE.md): the names, ports and parameters of
+  `GTP_PLL_E1`, `GTP_CLKBUFG`, `GTP_IOCLKBUF`, `GTP_IOCLKDIV`, `GTP_IODELAY` and `GTP_ISERDES`,
+  that `IDES8` takes its input on both edges of `DESCLK` with the first bit at `DO[0]`, and that
+  an I/O clock buffer drives the I/O of its own region. No other primitive is used.
+- **Issue #208**: the maintainer's decisions, the inputs' banks (from
+  [fpga-design.md](../../devices/fnirsi-dla/docs/fpga-design.md)) and the facts of the timing
+  probes 102 to 104 (500 MHz from one PLL to both banks through two I/O clock buffers, a word
+  clock divided in the I/O, the probes' failing reset path).
+- **The layout** of the packed stream and of the start's lane map
+  ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)), and `fpga::LaneMap` in
+  `devices/fnirsi-dla/protocol`, whose words the testbench's map was checked against.
+
+The FIFO, the lanes, the blocks, the simulation stand-ins (`sim/fast_models.v`, written from the
+facts above, not from the suite's models) and the testbench are ours.
+
+## Builds
+
+On the maintainer's build server, Pango Design Suite 2024.2-SP2, from a local archive (SHA-256
+`f85f3172c5b32378856e441b8570a52ac8888ea39d0def9fdfe06bbe2942da67`): builds 105 (`fast_top`)
+and 106 (`fast_pattern_top`), simulations 107 and 108. The bitstreams stay out of the
+repository (README.md, "Building it", has their hashes).

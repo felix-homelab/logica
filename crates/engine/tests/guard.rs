@@ -227,3 +227,33 @@ fn without_a_working_folder_the_disk_is_not_watched() {
     assert!(limits(&before).is_empty());
     assert!(matches!(done, Event::CaptureDone { limit: None, .. }));
 }
+
+#[test]
+fn the_limit_is_a_field_of_every_summary_after_a_save_and_an_open() {
+    let dir = std::env::temp_dir().join(format!("logica-guard-roundtrip-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let free = Arc::new(AtomicU64::new(u64::MAX));
+    let mut e = Engine::new(EngineConfig {
+        synthetic: true,
+        data_dir: Some(dir.join("work")),
+        guard: guard((1, 2), (0, 0), &free),
+        ..EngineConfig::default()
+    });
+    let rx = e.subscribe();
+    let id = start(&mut e);
+    until(&mut e, &rx, |ev| matches!(ev, Event::CaptureDone { .. }));
+    let want = summary(&mut e, &id)["limit"].clone();
+    assert_eq!(want["resource"], "memory");
+
+    // saved while still open, opened, saved again, opened again: the field stays on the summary
+    let (first, second) = (dir.join("first.lacap"), dir.join("second.lacap"));
+    run(&mut e, "file.save", json!({ "capture": id, "path": first }));
+    let opened = run(&mut e, "file.open", json!({ "path": first }))["capture"].clone();
+    assert_eq!(opened["limit"], want, "opened: {opened}");
+    let reopened = opened["id"].as_str().unwrap().to_string();
+    assert_eq!(summary(&mut e, &reopened)["limit"], want, "in the session");
+    run(&mut e, "file.save", json!({ "capture": reopened, "path": second }));
+    let again = run(&mut e, "file.open", json!({ "path": second }))["capture"].clone();
+    assert_eq!(again["limit"], want, "saved from an opened file: {again}");
+    std::fs::remove_dir_all(&dir).ok();
+}

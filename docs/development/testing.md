@@ -12,6 +12,12 @@
 - Drivers and third-party format importers have a `PROVENANCE.md` that lists only sources allowed
   by [clean-room.md](clean-room.md).
 
+## Running without hardware
+
+Set `LOGICA_USB=0` for anything you run where no analyser should be touched: the engine then
+does not look for USB analysers at all (`crates/engine/src/engine.rs`; the app's own tests set
+it). It is the rule for an assistant or CI run that is not the maintainer's bench session.
+
 ## Test layers
 
 | Layer | Tool | What |
@@ -104,6 +110,10 @@ What has been verified for the DLA-32 Plus, and on what basis, is in
   `LOGICA_MCP_SOAK_ITERATIONS=2000000 cargo test --release -p logica-mcp --test hardening -- long_mixed
   --nocapture`.
 - `devices/fnirsi-dla/fixtures/`: the DLA's USB transcripts.
+- **No `.lacap` file written by an older build is kept as a fixture yet.** The `.lacap` tests
+  write their files with the build under test, so they cannot show that a newer build still
+  reads what an older one saved. A small file from an older build (with its version and how
+  it was made) is to be added under `fixtures/formats/`; it is tracked in issue #212.
 
 ## CI (GitHub Actions)
 
@@ -202,6 +212,27 @@ on Linux; DLA_Logic closed, PWM0 to PWM3 wired to IN0 to IN3.
 4. **The vendor app has the device.** Start DLA_Logic, then list devices: no analyser is listed.
    On Windows with WCH's driver bound instead of WinUSB, the message says which driver is in the
    way and how to change it.
+5. **Our firmware through an agent, for hours.** On our firmware with the sample-buffer design
+   (gateware/memory, `CHECK = 3`) loaded by the bench tool (`dla_fw load`, `dla_fw usb3 stay`;
+   the driver does not load a design yet), a script drives `logica mcp --headless` over stdio
+   in a loop: `list_devices`, `device` connect (the lease), captures at each rate and width
+   with `wait: false` and the session read once a second for the rate, one with a trigger and
+   one stopped by hand, then for each capture its state, `failure` and notes (drops, losses,
+   the start, the trigger), every channel's edge count from `measure` (`stats`, with `from`
+   and `to`) against the design's test pattern (`packed::stream_pattern`) up to the first
+   drop, the first edges of a channel by position, a decoder, a marker with undo and redo,
+   save, reopen and compare, close; between cycles, with the lease let go, the bench tool's
+   relays at the same rates. A drop note names its place in milliseconds to three decimals,
+   so the check stops 1 µs before it. The harness lives outside the repository. On
+   2026-12-19 (3 h, 73 cycles, 508 captures, 89.5·10⁹ samples, 75.5 GB saved and reopened,
+   firmware 0.2.0, design build 96, `logica` from `dcee192`): every capture complete or
+   stopped as asked with every edge where the pattern has it, every trigger at its place,
+   every save and reopen and every undo and redo equal, no block lost, no resync, no engine
+   restart; the engine took 17.6 MS/s at 32 channels, 25 at 16 and 50 at 8 (median), so at
+   100 MS/s on 32 channels the analyser's memory held the first 2.5 s and 13.4 % of each
+   capture of 3 s was dropped and said; at 16 and 8 channels (3 s each) and at 50, 25 and
+   1 MS/s nothing was dropped. Before #183 the engine took under 1 MS/s; why it takes no
+   more now is #203.
 
 The DLA-16 Plus path is covered by the replay tests with a synthetic `DL16` reply (16 channels,
 one trigger level, the 16-channel rate limits, the placeholder-serial identity and a full

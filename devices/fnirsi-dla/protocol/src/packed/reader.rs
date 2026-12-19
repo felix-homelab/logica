@@ -55,36 +55,112 @@ impl fmt::Display for ReadError {
     }
 }
 
-/// The decoder with the bytes of the stream in front of it.
-pub struct Reader {
-    decoder: Decoder,
+/// What the bytes of the stream are, found by [`Framer`] before anything is decoded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // a block is what almost every frame is
+pub enum Frame {
+    /// A block whose mark, version and checksum agree.
+    Block(super::Block),
+    /// Bytes that are not a block, passed over to find the next place that could begin one.
+    Garbage { bytes: u64 },
+    /// What was held back when the stream ended (`Framer::finish`): never became a block.
+    Tail { bytes: u64 },
+}
+
+/// The first half of reading: cuts the bytes of the stream, in pieces of any length, into
+/// blocks and what is between them, and checks each block's checksum. It does no decoding, so
+/// it can run on a thread of its own in front of a [`Sequencer`].
+pub struct Framer {
     /// The start of a block that did not come whole yet: what is left of the pieces before.
     held: [u8; BLOCK_BYTES],
     len: usize,
+}
+
+impl Default for Framer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Framer {
+    pub const fn new() -> Self {
+        Self { held: [0; BLOCK_BYTES], len: 0 }
+    }
+
+    /// Bytes held back: the start of a block that has not come whole.
+    pub const fn held(&self) -> usize {
+        self.len
+    }
+
+    /// Takes the next bytes and hands what they hold to `out` in order. A piece that ends
+    /// inside a block is carried to the next.
+    pub fn push<F: FnMut(Frame) + ?Sized>(&mut self, mut rest: &[u8], out: &mut F) {
+        loop {
+            if self.len == 0 {
+                let Some((window, _)) = rest.split_first_chunk::<BLOCK_BYTES>() else {
+                    self.held[..rest.len()].copy_from_slice(rest);
+                    self.len = rest.len();
+                    return;
+                };
+                rest = &rest[frame(window, out)..];
+            } else {
+                let take = (BLOCK_BYTES - self.len).min(rest.len());
+                self.held[self.len..self.len + take].copy_from_slice(&rest[..take]);
+                self.len += take;
+                rest = &rest[take..];
+                if self.len < BLOCK_BYTES {
+                    return;
+                }
+                let window = self.held;
+                let used = frame(&window, out);
+                self.held.copy_within(used.., 0);
+                self.len = BLOCK_BYTES - used;
+            }
+        }
+    }
+
+    /// Says what is left when the stream ends: bytes held back that never became a block.
+    pub fn finish<F: FnMut(Frame) + ?Sized>(&mut self, out: &mut F) {
+        if self.len > 0 {
+            out(Frame::Tail { bytes: self.len as u64 });
+            self.len = 0;
+        }
+    }
+}
+
+/// Looks at the bytes in front: a block (1,024 bytes used) or not one (some of the bytes passed
+/// over; a place needs four bytes to be told, so the last three are kept for the next look).
+/// Returns how many bytes it used.
+fn frame<F: FnMut(Frame) + ?Sized>(window: &[u8; BLOCK_BYTES], out: &mut F) -> usize {
+    if let Some(block) = whole_block(window) {
+        out(Frame::Block(block));
+        return BLOCK_BYTES;
+    }
+    let used = next_mark(window, 1).unwrap_or(BLOCK_BYTES - 3);
+    out(Frame::Garbage { bytes: used as u64 });
+    used
+}
+
+/// The second half of reading: takes [`Frame`]s in order, decodes the blocks and keeps the
+/// count of what could not be read, which ends reading when it is too much.
+pub struct Sequencer {
+    decoder: Decoder,
     /// Bytes passed over and not yet said so.
     skipped: u64,
     in_a_row: u64,
     stretches: u32,
     in_stretch: bool,
-    failed: Option<ReadError>,
 }
 
-impl Reader {
-    pub const fn new(width: Width) -> Self {
-        Self::with_start(width, StartRule::FromZero)
-    }
-
-    /// A reader whose decoder works out the capture's start by `rule` when block 0 is lost.
+impl Sequencer {
+    /// A sequencer whose decoder works out the capture's start by `rule` when block 0 is lost.
     pub const fn with_start(width: Width, rule: StartRule) -> Self {
         Self {
             decoder: Decoder::with_start(width, rule),
-            held: [0; BLOCK_BYTES],
-            len: 0,
             skipped: 0,
             in_a_row: 0,
             stretches: 0,
             in_stretch: false,
-            failed: None,
         }
     }
 
@@ -93,88 +169,45 @@ impl Reader {
         &self.decoder
     }
 
-    /// Bytes held back: the start of a block that has not come whole.
-    pub const fn held(&self) -> usize {
-        self.len
-    }
-
-    /// Takes the next bytes of the stream, in pieces of any length, and hands what they hold to
-    /// `out` in order. A piece that ends inside a block is carried to the next. Fails once too
-    /// much of the stream was unreadable, and then for good.
-    pub fn push(&mut self, mut rest: &[u8], out: &mut dyn FnMut(Item)) -> Result<(), ReadError> {
-        if let Some(error) = self.failed {
-            return Err(error);
-        }
-        let result = loop {
-            if self.len == 0 {
-                let Some((window, _)) = rest.split_first_chunk::<BLOCK_BYTES>() else {
-                    self.held[..rest.len()].copy_from_slice(rest);
-                    self.len = rest.len();
-                    break Ok(());
-                };
-                match self.examine(window, out) {
-                    Ok(used) => rest = &rest[used..],
-                    Err(error) => break Err(error),
+    /// Takes the next frame and hands what it holds to `out`. Fails once too much of the stream
+    /// was unreadable; the caller stops there.
+    pub fn frame<F: FnMut(Item) + ?Sized>(&mut self, frame: &Frame, out: &mut F) -> Result<(), ReadError> {
+        match frame {
+            Frame::Block(block) => {
+                if self.skipped > 0 {
+                    out(Item::Skipped { bytes: self.skipped });
+                    self.skipped = 0;
                 }
-            } else {
-                let take = (BLOCK_BYTES - self.len).min(rest.len());
-                self.held[self.len..self.len + take].copy_from_slice(&rest[..take]);
-                self.len += take;
-                rest = &rest[take..];
-                if self.len < BLOCK_BYTES {
-                    break Ok(());
-                }
-                let window = self.held;
-                match self.examine(&window, out) {
-                    Ok(used) => {
-                        self.held.copy_within(used.., 0);
-                        self.len = BLOCK_BYTES - used;
+                match self.decoder.take_checked(block, &mut |run| out(Item::Run(run))) {
+                    Ok(taken) => {
+                        self.in_a_row = 0;
+                        self.in_stretch = false;
+                        out(Item::Block(taken));
                     }
-                    Err(error) => break Err(error),
+                    Err(error) => {
+                        self.unread(BLOCK_BYTES as u64)?;
+                        out(Item::Refused(error));
+                    }
                 }
+                Ok(())
             }
-        };
-        self.failed = result.err();
-        result
+            Frame::Garbage { bytes } => {
+                self.skipped += bytes;
+                self.unread(*bytes)
+            }
+            Frame::Tail { bytes } => {
+                self.skipped += bytes;
+                Ok(())
+            }
+        }
     }
 
-    /// Says what is left when the stream ends: bytes held back that never became a block.
-    pub fn finish(&mut self, out: &mut dyn FnMut(Item)) {
-        self.skipped += self.len as u64;
-        self.len = 0;
+    /// Says what was passed over and not yet said, when the stream ends.
+    pub fn finish<F: FnMut(Item) + ?Sized>(&mut self, out: &mut F) {
         if self.skipped > 0 {
             out(Item::Skipped { bytes: self.skipped });
             self.skipped = 0;
         }
-    }
-
-    /// Looks at the bytes in front: a block (taken or refused, 1,024 bytes used) or not one (some
-    /// of the bytes passed over). Returns how many bytes it used.
-    fn examine(&mut self, window: &[u8; BLOCK_BYTES], out: &mut dyn FnMut(Item)) -> Result<usize, ReadError> {
-        if let Some(block) = whole_block(window) {
-            if self.skipped > 0 {
-                out(Item::Skipped { bytes: self.skipped });
-                self.skipped = 0;
-            }
-            match self.decoder.take(&block, &mut |run| out(Item::Run(run))) {
-                Ok(taken) => {
-                    self.in_a_row = 0;
-                    self.in_stretch = false;
-                    out(Item::Block(taken));
-                }
-                Err(error) => {
-                    self.unread(BLOCK_BYTES as u64)?;
-                    out(Item::Refused(error));
-                }
-            }
-            return Ok(BLOCK_BYTES);
-        }
-        // Not a block here: pass on to the next place that could begin one. A place needs four
-        // bytes to be told, so the last three are kept for the next look.
-        let used = next_mark(window, 1).unwrap_or(BLOCK_BYTES - 3);
-        self.skipped += used as u64;
-        self.unread(used as u64)?;
-        Ok(used)
     }
 
     fn unread(&mut self, bytes: u64) -> Result<(), ReadError> {
@@ -190,6 +223,62 @@ impl Reader {
             return Err(ReadError::NoBlockFor { bytes: self.in_a_row });
         }
         Ok(())
+    }
+}
+
+/// The decoder with the bytes of the stream in front of it: a [`Framer`] and a [`Sequencer`] on
+/// one thread.
+pub struct Reader {
+    framer: Framer,
+    sequencer: Sequencer,
+    failed: Option<ReadError>,
+}
+
+impl Reader {
+    pub const fn new(width: Width) -> Self {
+        Self::with_start(width, StartRule::FromZero)
+    }
+
+    /// A reader whose decoder works out the capture's start by `rule` when block 0 is lost.
+    pub const fn with_start(width: Width, rule: StartRule) -> Self {
+        Self { framer: Framer::new(), sequencer: Sequencer::with_start(width, rule), failed: None }
+    }
+
+    /// The decoder behind it, for the numbers it keeps.
+    pub const fn decoder(&self) -> &Decoder {
+        self.sequencer.decoder()
+    }
+
+    /// Bytes held back: the start of a block that has not come whole.
+    pub const fn held(&self) -> usize {
+        self.framer.held()
+    }
+
+    /// Takes the next bytes of the stream, in pieces of any length, and hands what they hold to
+    /// `out` in order. A piece that ends inside a block is carried to the next. Fails once too
+    /// much of the stream was unreadable, and then for good.
+    pub fn push<F: FnMut(Item) + ?Sized>(&mut self, rest: &[u8], out: &mut F) -> Result<(), ReadError> {
+        if let Some(error) = self.failed {
+            return Err(error);
+        }
+        let mut result = Ok(());
+        let sequencer = &mut self.sequencer;
+        self.framer.push(rest, &mut |frame| {
+            if result.is_ok() {
+                result = sequencer.frame(&frame, out);
+            }
+        });
+        self.failed = result.err();
+        result
+    }
+
+    /// Says what is left when the stream ends: bytes held back that never became a block.
+    pub fn finish<F: FnMut(Item) + ?Sized>(&mut self, out: &mut F) {
+        let sequencer = &mut self.sequencer;
+        self.framer.finish(&mut |frame| {
+            let _ = sequencer.frame(&frame, out);
+        });
+        self.sequencer.finish(out);
     }
 }
 

@@ -80,6 +80,22 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **Capturing 4 and 8 channels from our own analyser takes more than twice the rate on the
+  host's side.** A busy block of the stream now goes to the capture as the bits of each channel
+  that changes in it, many samples a step, instead of as an edge at a time: the engine takes
+  800 to 1,500 MS/s of 4 and 8 channels (busy, or the test pattern) instead of 340 to 500, which
+  is 1 GS/s on 4 channels and 500 MS/s on 8 with room to spare. The captured data is the same;
+  16 and 32 channels are as before. (#221)
+
+- **The capture store takes level changes nearly twice as fast.** A busy line costs 2.8 ns an
+  edge in the store instead of 4 to 7 ns, so the engine takes 330 to 520 MS/s of the analyser's
+  stream on the host's side instead of 130 to 230. (#220)
+
+- **Capturing with our own analyser no longer depends on one host core.** The stream is framed,
+  decoded and turned into edges on three threads beside the one that reads the link, so the
+  host's intake takes 390 to 640 MS/s on every width instead of about 130; a capture that
+  fails or is stopped ends every thread and says why as before. (#219)
+
 - **A long live capture takes a quarter of the memory it took.** The coarse level of detail of
   each chunk, most of what a capture held in memory per chunk with an edge, now stays in the
   chunk cache and the working file like the samples: at 32 channels and 100 MS/s with every
@@ -122,6 +138,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A live capture from the analyser is taken in at the stream's rate, not a fifth of it.** The
+  queue between the analyser's thread and the engine held 256 messages, a few milliseconds of a
+  fast stream, so the analyser's reads waited for the engine's next poll and a 100 MS/s capture
+  on 32 channels arrived at 18 MS/s. It now holds up to 64 MiB, and the same capture is taken in
+  at the speed of the engine's store. (#211)
+
 - **A capture that keeps only its newest part is summarised, searched and exported over what it
   kept.** `summarize` on such a capture, live or opened again, started at sample 0 and said
   every channel never changes level. It, and every other command with an optional range
@@ -129,6 +151,18 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   starts where the kept part does; a range that ends in the dropped part is refused with the
   reason, and one that starts there is cut and says so. `logica inspect` shows where the kept
   part begins. (#204)
+
+- **`logica inspect` says that the capture guard ended a capture, and why.** A saved capture
+  that ran into the memory or disk limit showed the limit only as a warning note in the readable
+  form; it now has a line of its own (as `inspect --json` always had it in `limit`), and a
+  capture that failed says why on a line of its own. (#207)
+
+- **The capture guard's message names small sizes in the unit that fits.** A limit of a few
+  megabytes read "0.0 GB"; it now reads "3.0 MB". (#207)
+
+- **A command on a capture that was started without waiting and has no data yet says so.** It
+  used to answer "There is no capture"; it now says the capture has started and joins the
+  session when the device delivers its first data. (#207)
 
 - **"Until I stop it" on an analyser with Logica's experimental firmware runs on past about
   4.9 hours.** The firmware's relay now runs until Logica stops it, where it used to end after
@@ -159,7 +193,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   (#184)
 - **A custom pulse-code protocol that repeats a check reports each problem once.** A frame
   that fails a check listed in a config several times used to say the same sentence once per
-  copy; it now says it once. (#164)
+  copy; it now says it once. (#165)
 - **Logica's experimental firmware refuses a stream whose packet count would wrap its 32-bit
   counters.** A stream test of more than 4,294,967,295 packets in all is answered with
   "malformed" instead of ending early or waiting for packets that never come; the host's own

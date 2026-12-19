@@ -58,8 +58,13 @@ impl EngineConfig {
     /// Whether to look for USB analysers: yes unless `LOGICA_USB` is `0` (the app's tests set
     /// that so an attached analyser does not change what they see).
     pub fn usb_from_env() -> bool {
-        std::env::var("LOGICA_USB").map_or(true, |v| v.trim() != "0")
+        usb_enabled(std::env::var("LOGICA_USB").ok().as_deref())
     }
+}
+
+/// The rule of [`EngineConfig::usb_from_env`]: on, unless the value is `0`.
+fn usb_enabled(value: Option<&str>) -> bool {
+    value.is_none_or(|v| v.trim() != "0")
 }
 
 impl Default for EngineConfig {
@@ -160,7 +165,7 @@ pub struct Running {
     pub source: Source,
     pub stop: StopSignal,
     pub handle: JoinHandle<RunResult>,
-    pub feed: mpsc::Receiver<Delivery>,
+    pub feed: crate::live::Feed,
     /// Where the store goes, until the device begins.
     pub target: Option<StoreTarget>,
     /// Samples asked for, for the progress fraction.
@@ -292,21 +297,31 @@ impl Engine {
     }
 
     pub(crate) fn capture(&self, id: &str) -> Result<&Capture, CommandError> {
-        self.captures.get(id).ok_or_else(|| {
-            err(
+        self.captures.get(id).ok_or_else(|| self.missing(id))
+    }
+
+    /// Why there is no capture `id`: not begun yet (the device has delivered nothing, so its channels
+    /// and sample rate are not known and the capture is not in the session), or never there.
+    fn missing(&self, id: &str) -> CommandError {
+        if self.running.iter().any(|r| r.capture == id && !r.begun) {
+            return err(
                 ErrorCode::NotFound,
-                format!("There is no capture \"{id}\". session.get lists the open captures."),
-            )
-        })
+                format!(
+                    "Capture \"{id}\" has started but the device has not delivered its first data yet, so it is not open. It joins the session when the first data arrives: ask session.get, then try again."
+                ),
+            );
+        }
+        err(
+            ErrorCode::NotFound,
+            format!("There is no capture \"{id}\". session.get lists the open captures."),
+        )
     }
 
     pub(crate) fn capture_mut(&mut self, id: &str) -> Result<&mut Capture, CommandError> {
-        self.captures.get_mut(id).ok_or_else(|| {
-            err(
-                ErrorCode::NotFound,
-                format!("There is no capture \"{id}\". session.get lists the open captures."),
-            )
-        })
+        if !self.captures.contains_key(id) {
+            return Err(self.missing(id));
+        }
+        Ok(self.captures.get_mut(id).expect("checked above"))
     }
 
     /// Marks the capture a command changed as unsaved. Views are not stored in files, and opening,
@@ -1014,5 +1029,17 @@ impl Engine {
             self.emit(Event::LeaseChanged { device: d, holder: None });
         }
         self.changed();
+    }
+}
+
+#[cfg(test)]
+mod usb_switch {
+    use super::usb_enabled;
+
+    #[test]
+    fn only_a_zero_keeps_the_engine_from_looking_for_usb_analysers() {
+        assert!(usb_enabled(None), "people get their analyser without setting anything");
+        assert!(usb_enabled(Some("1")) && usb_enabled(Some("")) && usb_enabled(Some("yes")));
+        assert!(!usb_enabled(Some("0")) && !usb_enabled(Some(" 0\n")), "tests set 0");
     }
 }

@@ -1,0 +1,236 @@
+use super::*;
+use logica_core::Sample;
+use logica_device::{CaptureConfig, Trigger, TriggerCondition, TriggerKind, TriggerLevel};
+
+fn fast() -> Report {
+    Report {
+        name: "fast".to_string(),
+        version: [0, 1, 0],
+        base_rate_hz: 1_000_000_000,
+        most_divide: fpga_wire::MOST_DIVIDE,
+        modes: vec![
+            Mode { lanes: 4, needs_memory: true, least_divide: 1 },
+            Mode { lanes: 8, needs_memory: true, least_divide: 2 },
+            Mode { lanes: 16, needs_memory: true, least_divide: 4 },
+            Mode { lanes: 32, needs_memory: false, least_divide: 8 },
+        ],
+        inputs: 32,
+        any_inputs: true,
+        window_words: Some(4096),
+        memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
+    }
+}
+
+fn config(channels: &[u32], rate: f64) -> CaptureConfig {
+    CaptureConfig {
+        channels: channels.to_vec(),
+        sample_rate_hz: rate,
+        samples: 1_000,
+        mode: CaptureMode::Stream,
+        threshold_volts: None,
+        trigger: None,
+    }
+}
+
+#[test]
+fn the_rates_per_channel_count_come_from_the_report() {
+    let capabilities = capabilities_from(&fast(), 32).unwrap();
+    assert_eq!(capabilities.channels.len(), 32);
+    let tops: Vec<(u32, f64)> =
+        capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
+    assert_eq!(tops, [(4, 1e9), (8, 500e6), (16, 250e6), (32, 125e6)]);
+    assert_eq!(capabilities.rates_hz[..5], [1e9, 500e6, 250e6, 200e6, 125e6]);
+    assert!(capabilities.rates_hz.contains(&100e6) && capabilities.rates_hz.contains(&1e3));
+
+    // the engine's own check, by the count of channels enabled: any N, so the count is what counts
+    let ok = |channels: &[u32], rate: f64| capabilities.check(&config(channels, rate));
+    assert!(ok(&[0, 1, 2, 3], 1e9).is_ok());
+    assert!(ok(&[7, 20, 31, 12], 1e9).is_ok(), "any four inputs");
+    assert!(ok(&[0, 1, 2, 3, 4], 1e9).is_err());
+    assert!(ok(&[0, 1, 2, 3, 4], 500e6).is_ok());
+    assert!(ok(&(0..16).collect::<Vec<_>>(), 250e6).is_ok());
+    assert!(ok(&(0..17).collect::<Vec<_>>(), 250e6).is_err());
+    assert!(ok(&(0..32).collect::<Vec<_>>(), 125e6).is_ok());
+    let error = ok(&(0..32).collect::<Vec<_>>(), 200e6).unwrap_err();
+    assert!(error.0.contains("125 MS/s"), "{error}");
+    assert!(ok(&[0], 3e6).is_err(), "not a whole number of nanoseconds");
+}
+
+#[test]
+fn a_design_of_fewer_inputs_offers_those_and_a_slower_base_its_own_rates() {
+    let sixteen = Report {
+        inputs: 16,
+        modes: vec![Mode { lanes: 16, needs_memory: false, least_divide: 10 }],
+        base_rate_hz: 1_000_000_000,
+        ..fast()
+    };
+    let capabilities = capabilities_from(&sixteen, 32).unwrap();
+    assert_eq!(capabilities.channels, (0..16).collect::<Vec<u32>>(), "no more than the design has");
+    assert_eq!(capabilities.limits.len(), 1);
+    assert_eq!(capabilities.limits[0].max_rate_hz, 100e6);
+    assert_eq!(capabilities.rates_hz[0], 100e6);
+    // the analyser with fewer inputs than the design reports
+    assert_eq!(capabilities_from(&fast(), 16).unwrap().channels.len(), 16);
+
+    let old_clock = Report { base_rate_hz: 100_000_000, most_divide: 1000, ..sixteen };
+    let capabilities = capabilities_from(&old_clock, 16).unwrap();
+    assert_eq!(capabilities.rates_hz[0], 10e6, "100 MHz over at least 10");
+    assert!(!capabilities.rates_hz.contains(&1e3) || old_clock.most_divide >= 100_000);
+    assert!(capabilities.rates_hz.iter().all(|&rate| 100e6 / rate <= 1000.0));
+}
+
+#[test]
+fn with_no_calibrated_memory_the_modes_that_need_it_are_not_offered() {
+    for memory in [Some(Memory { present: true, calibrated: false, mebibytes: 512 }), None] {
+        let report = Report { memory, ..fast() };
+        let capabilities = capabilities_from(&report, 32).unwrap();
+        assert_eq!(capabilities.limits.len(), 1);
+        assert_eq!((capabilities.limits[0].max_channels, capabilities.limits[0].max_rate_hz), (32, 125e6));
+        assert_eq!(capabilities.rates_hz[0], 125e6, "nothing above what the plain stream carries");
+        assert!(capabilities.check(&config(&[0, 1, 2, 3], 500e6)).is_err());
+        assert!(capabilities.check(&config(&[0, 1, 2, 3], 125e6)).is_ok());
+    }
+}
+
+#[test]
+fn a_report_that_offers_nothing_leaves_the_fixed_capabilities() {
+    let nothing = Report {
+        memory: None,
+        modes: vec![Mode { lanes: 4, needs_memory: true, least_divide: 1 }],
+        ..fast()
+    };
+    assert!(nothing.offered().is_empty());
+    assert!(capabilities_from(&nothing, 32).is_none());
+    // a divider that allows none of the standard rates
+    let strange = Report {
+        base_rate_hz: 7,
+        most_divide: 1,
+        modes: vec![Mode { lanes: 32, needs_memory: false, least_divide: 1 }],
+        ..fast()
+    };
+    assert!(capabilities_from(&strange, 32).is_none());
+}
+
+#[test]
+fn any_n_inputs_take_the_narrowest_width_and_say_which_input_each_lane_is() {
+    let plan = plan(&[31, 3, 20, 0], 1e9, Some(&fast())).unwrap();
+    assert_eq!((plan.width, plan.divide), (Width::W4, 1));
+    assert_eq!(plan.map.as_ref().unwrap().inputs(), [0, 3, 20, 31], "lanes in the order of the inputs");
+    assert_eq!(
+        [plan.lane_of(0), plan.lane_of(3), plan.lane_of(20), plan.lane_of(31)],
+        [Some(0), Some(1), Some(2), Some(3)]
+    );
+    assert_eq!(plan.lane_of(1), None);
+
+    // the first four need no map, and the start is as before
+    let first = plan_of(&[2, 0, 3, 1]);
+    assert_eq!((first.width, first.map.clone()), (Width::W4, None));
+
+    // fewer than the width holds: the lanes left read the lowest inputs not asked for
+    let three = plan_of(&[5, 9, 30]);
+    assert_eq!(three.width, Width::W4);
+    assert_eq!(three.map.unwrap().inputs(), [5, 9, 30, 0]);
+    let six = plan_at(&[0, 1, 2, 3, 4, 20], 500e6);
+    assert_eq!(six.width, Width::W8);
+    assert_eq!(six.map.unwrap().inputs(), [0, 1, 2, 3, 4, 20, 5, 6]);
+
+    // 16 channels at 250 MS/s, 17 at 125
+    let sixteen = plan_at(&(8..24).collect::<Vec<_>>(), 250e6);
+    assert_eq!((sixteen.width, sixteen.divide), (Width::W16, 4));
+    assert_eq!(sixteen.map.unwrap().inputs()[..2], [8, 9]);
+    let seventeen = plan_at(&(0..17).collect::<Vec<_>>(), 125e6);
+    assert_eq!((seventeen.width, seventeen.divide, seventeen.map.clone()), (Width::W32, 8, None));
+    assert_eq!(seventeen.lane_of(16), Some(16), "32 lanes are the inputs as they are");
+
+    // 200 MS/s is 1000/5
+    assert_eq!(plan_at(&[0, 1, 2, 3, 4, 5, 6, 7, 8], 200e6).divide, 5);
+}
+
+fn plan_at(channels: &[u32], rate: f64) -> Plan {
+    plan(channels, rate, Some(&fast())).unwrap()
+}
+
+fn plan_of(channels: &[u32]) -> Plan {
+    plan_at(channels, 1e9)
+}
+
+#[test]
+fn what_a_design_cannot_do_is_refused_in_words_that_say_what_to_change() {
+    let error = plan(&[0, 1, 2, 3, 4], 1e9, Some(&fast())).unwrap_err();
+    assert!(error.0.contains("8-channel mode") && error.0.contains("500"), "{error}");
+    let error = plan(&[0], 3e6, Some(&fast())).unwrap_err();
+    assert!(error.0.contains("offered sample rates"), "{error}");
+    let error = plan(&[], 1e6, Some(&fast())).unwrap_err();
+    assert!(error.0.contains("Enable at least one"), "{error}");
+    // a width above the widest offered
+    let sixteen_only = Report {
+        modes: vec![Mode { lanes: 16, needs_memory: false, least_divide: 4 }],
+        inputs: 32,
+        ..fast()
+    };
+    let error = plan(&(0..17).collect::<Vec<_>>(), 100e6, Some(&sixteen_only)).unwrap_err();
+    assert!(error.0.contains("17 channels") && error.0.contains("Enable fewer"), "{error}");
+}
+
+#[test]
+fn a_design_that_offers_only_the_first_inputs_is_asked_for_the_width_of_the_highest() {
+    let first_only = Report { any_inputs: false, ..fast() };
+    let found = plan(&[0, 6], 500e6, Some(&first_only)).unwrap();
+    assert_eq!((found.width, found.map.clone()), (Width::W8, None), "inputs 0 to 7 are the lanes");
+    assert_eq!(found.lane_of(6), Some(6));
+    // {0, 20} is two channels and needs 32 lanes: one more than the count says
+    let error = plan(&[0, 20], 500e6, Some(&first_only)).unwrap_err();
+    assert!(
+        error.0.contains("channel 20") && error.0.contains("first inputs") && error.0.contains("125"),
+        "{error}"
+    );
+    let found = plan(&[0, 20], 125e6, Some(&first_only)).unwrap();
+    assert_eq!(found.width, Width::W32);
+}
+
+#[test]
+fn a_design_that_did_not_report_keeps_the_first_inputs_and_the_100_mhz_clock() {
+    let found = plan(&[0, 9], 25e6, None).unwrap();
+    assert_eq!((found.width, found.divide, found.map.clone()), (Width::W16, 4, None));
+    assert_eq!(found.lane_of(9), Some(9));
+    assert_eq!(
+        plan(&[0, 3], 100e6, None).unwrap().width,
+        Width::W8,
+        "never the 4-channel code: an old design would not know it"
+    );
+    assert!(plan(&[0], 200e6, None).is_err());
+    assert!(plan(&[0], 3e6, None).is_err());
+}
+
+fn trigger_on(channel: u32, kind: TriggerKind) -> Trigger {
+    Trigger {
+        levels: vec![TriggerLevel {
+            conditions: vec![TriggerCondition { channel, kind }],
+            count: 1,
+            continuous: false,
+        }],
+        position_percent: Some(10.0),
+    }
+}
+
+#[test]
+fn a_trigger_names_lanes_and_one_on_an_input_not_read_is_refused() {
+    let found = plan_of(&[31, 3, 20, 0]);
+    let trigger = crate::capture::design_trigger_on(
+        &trigger_on(20, TriggerKind::Rising),
+        100_u64 as Sample,
+        |channel| found.lane_of(channel),
+    )
+    .unwrap();
+    assert_eq!((trigger.mask, trigger.value, trigger.edge, trigger.before), (1 << 2, 1 << 2, 1 << 2, 10));
+    let error = crate::capture::design_trigger_on(&trigger_on(5, TriggerKind::High), 100, |channel| {
+        found.lane_of(channel)
+    })
+    .unwrap_err();
+    assert!(error.0.contains("input 5") && error.0.contains("enable that channel"), "{error}");
+    let error = crate::capture::design_trigger_on(&trigger_on(40, TriggerKind::High), 100, |channel| {
+        found.lane_of(channel)
+    })
+    .unwrap_err();
+    assert!(error.0.contains("no input 40"), "{error}");
+}

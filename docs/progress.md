@@ -135,6 +135,18 @@ Logica
     │       ├── [x] The driver captures in Stream with the inputs design loaded, on USB 3:
     │       │       rates, 8/16/32 channels, one trigger level; on a device 100 MS/s of
     │       │       32 channels arrive whole, the square waves at their frequencies
+    │       ├── [x] Through the engine and MCP for hours: on a device 508 captures in 3 h,
+    │       │       every edge right, triggers, save and reopen, undo and redo; the engine
+    │       │       takes 17.6 MS/s at 32 channels, 50 at 8, so at 100 MS/s on 32 the
+    │       │       memory holds 2.5 s and the rest is dropped and said
+    │       │       (docs/development/testing.md, the DLA-32 Plus, 5)
+    │       ├── [x] The host's side of the stream, measured without USB (docs/development/
+    │       │       benchmarks.md): the intake on four threads takes 390 to 640 MS/s at
+    │       │       16 and 32 channels and 1,070 to 1,960 at 4 and 8 (busy narrow blocks
+    │       │       go as bits), the whole engine 310 to 400 MS/s at 16 and 32 channels
+    │       │       and 820 to 1,500 at 8 and 4 (plain 4 channels 1,502 MS/s, 8 channels
+    │       │       920; 998 MB/s at 32), where the soak above ran before these fixes;
+    │       │       not yet seen on the analyser
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [ ] The threshold in volts and the outputs from the app
     │       └── [ ] Buffer mode: the analyser's memory
@@ -166,7 +178,19 @@ Logica
     │   │   │   │       through the DDR3
     │   │   │   ├── [x] 32, 16 or 8 channels, as the start says: at 8 channels 100 MS/s of a
     │   │   │   │       signal that changes at every sample arrives whole on a device
-    │   │   │   └── [ ] 1 GS/s: several samples in each clock (the input deserialisers)
+    │   │   │   └── [ ] 1 GS/s and the modes between: several samples in each clock (the
+    │   │   │           input deserialisers). Planned in issue #208, decided by the maintainer
+    │   │   │           on 2026-12-19: on 125 MHz logic one word of 32 bits a clock gives 4
+    │   │   │           channels at 1 GS/s, 8 at 500 MS/s, 16 at 250 MS/s and 32 at
+    │   │   │           125 MS/s (not 200 on 16); 4 channels enter the packed stream as a new
+    │   │   │           width code in block version 1; any N of the 32 inputs, not the first
+    │   │   │           N; the design reports its rates and widths to the driver. The
+    │   │   │           first step is built (gateware/fast, 2026-12-19): the inputs at
+    │   │   │           1 GS/s in the I/O, 8 lanes from the lane map at 250 MS/s, a FIFO to
+    │   │   │           the core that says every drop, plain blocks; every sample right in
+    │   │   │           simulation, timing met (builds 105, 106); the host's start for it
+    │   │   │           (dla_fw usb3 fast: threshold and lane map, outputs off) is ready. Nothing
+    │   │   │           here has run on a device
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,
@@ -175,7 +199,8 @@ Logica
     │   │   │   │       about 160 MHz at most
     │   │   │   ├── [x] Two words in a clock (with the memory), so that a sample in every
     │   │   │   │       clock is kept up with also where every sample differs
-    │   │   │   ├── [ ] More than one sample in a clock
+    │   │   │   ├── [ ] More than one sample in a clock (up to eight, at most two run tokens
+    │   │   │   │       a clock; issue #208)
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
@@ -212,8 +237,9 @@ Logica
     │   │           on 2026-12-18, 244 and 149 GiB, the strobes' whole sweep clean. About
     │   │           one load in five started wrong: the PHY's cells were let go while the
     │   │           I/O clock ran, and some started an I/O clock after the others. They are
-    │   │           now let go with the clock held at its buffers, and every load of the
-    │   │           long test started the same (gateware/memory, "The cause, and the start
+    │   │           now let go with the clock held at its buffers, and all 255 loads of the
+    │   │           long test, 150 of them after three hours of streaming, started the
+    │   │           same (gateware/memory, "The cause, and the start
     │   │           with the clock held"); the calibration still tries what it found. How
     │   │           much room the settings have and what heat does is not known. The
     │   │           stream core sends every block through it: on a device the test pattern

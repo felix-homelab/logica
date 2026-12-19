@@ -41,11 +41,7 @@ fn check(path: &str) -> Result<String, String> {
     if words.is_empty() || !words.len().is_multiple_of(BLOCK_WORDS) {
         return Err(format!("{} words are not whole blocks of {BLOCK_WORDS}", words.len()));
     }
-    let width = match words[0] & 3 {
-        0 => Width::W8,
-        1 => Width::W16,
-        _ => Width::W32,
-    };
+    let width = Width::from_code(words[0]);
     let mut check = StreamCheck::with_width(width);
     let (blocks, _) = words.as_chunks::<BLOCK_WORDS>();
     for (place, block) in blocks.iter().enumerate() {

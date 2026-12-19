@@ -2,17 +2,26 @@
 //! thread and hands its blocks to a [`RelaySink`], which passes owned copies over a bounded
 //! channel. The engine applies them to the capture's store whenever it polls, so the capture is
 //! in the session, readable and decodable from its first block, and the store keeps one owner.
-//! The bound holds memory steady: a device faster than the engine waits.
+//! The bound holds memory steady: a device faster than the engine waits. It is a bound on the
+//! bytes in flight, not on the number of deliveries: a count of deliveries holds a few
+//! milliseconds of a fast stream, and the engine takes in what waits only every few
+//! milliseconds, so the device would wait for it most of the time (issue #203).
 
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::collections::VecDeque;
+use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use logica_core::capture::{ChannelInfo, Note};
 use logica_core::store::{CaptureStore, StoreResult};
 use logica_core::{Level, Sample};
 use logica_device::{Block, BlockSink, DeviceError};
 
-/// Deliveries in flight between a device and the engine.
-const QUEUE: usize = 256;
+/// The most bytes of data in flight between a device and the engine: about 80 ms of the packed
+/// test pattern at 100 MS/s on 32 channels (8 bytes an edge), so that an engine that is away for
+/// tens of milliseconds does not stall the device's reads. One delivery larger than this is
+/// still taken, alone.
+pub const QUEUE_BYTES: usize = 64 << 20;
 
 /// What a device delivered, owned so it can cross threads.
 pub enum Delivery {
@@ -46,6 +55,16 @@ pub enum Delivery {
 }
 
 impl Delivery {
+    /// The bytes of data it holds, for the queue's bound; a message has a floor of 64.
+    fn weight(&self) -> usize {
+        64 + match self {
+            Delivery::Packed { data, bits, .. } => data.len() + 4 * bits.len(),
+            Delivery::Bits { words, .. } => 8 * words.len(),
+            Delivery::Transitions { edges, .. } => 8 * edges.len(),
+            Delivery::Begin { .. } | Delivery::Advance { .. } | Delivery::Note(_) | Delivery::Trigger(_) => 0,
+        }
+    }
+
     /// Writes a data delivery into `store` (not `Begin` or `Note`).
     pub fn apply(self, store: &mut CaptureStore) -> StoreResult<()> {
         match self {
@@ -60,29 +79,139 @@ impl Delivery {
     }
 }
 
-/// The device side of the relay.
-pub struct RelaySink {
-    tx: SyncSender<Delivery>,
+struct Queue {
+    items: VecDeque<(Delivery, usize)>,
+    bytes: usize,
+    /// The device side was dropped: what is queued is the last.
+    sender_gone: bool,
+    /// The engine side was dropped: the capture is gone.
+    receiver_gone: bool,
 }
 
-pub fn relay() -> (RelaySink, Receiver<Delivery>) {
-    let (tx, rx) = sync_channel(QUEUE);
-    (RelaySink { tx }, rx)
+struct Shared {
+    queue: Mutex<Queue>,
+    /// Signalled when something was queued or the sender went.
+    arrived: Condvar,
+    /// Signalled when something was taken or the receiver went.
+    room: Condvar,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// The device side of the relay.
+pub struct RelaySink {
+    shared: Arc<Shared>,
+    limit: usize,
+}
+
+/// The engine side of the relay: what the device delivered, in order.
+pub struct Feed {
+    shared: Arc<Shared>,
+}
+
+pub fn relay() -> (RelaySink, Feed) {
+    relay_with(QUEUE_BYTES)
+}
+
+/// A relay that holds at most `limit` bytes in flight.
+pub fn relay_with(limit: usize) -> (RelaySink, Feed) {
+    let shared = Arc::new(Shared {
+        queue: Mutex::new(Queue {
+            items: VecDeque::new(),
+            bytes: 0,
+            sender_gone: false,
+            receiver_gone: false,
+        }),
+        arrived: Condvar::new(),
+        room: Condvar::new(),
+    });
+    (RelaySink { shared: shared.clone(), limit }, Feed { shared })
 }
 
 impl RelaySink {
     fn send(&self, d: Delivery) -> Result<(), DeviceError> {
+        let closed = || DeviceError::new("The capture was closed while the device was sending.");
+        let weight = d.weight();
+        let mut q = self.shared.lock();
         // a full queue waits for the engine; a closed one means the capture is gone
-        match self.tx.try_send(d) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(d)) => self
-                .tx
-                .send(d)
-                .map_err(|_| DeviceError::new("The capture was closed while the device was sending.")),
-            Err(TrySendError::Disconnected(_)) => {
-                Err(DeviceError::new("The capture was closed while the device was sending."))
-            }
+        while !q.receiver_gone && !q.items.is_empty() && q.bytes + weight > self.limit {
+            q = self.shared.room.wait(q).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
+        if q.receiver_gone {
+            return Err(closed());
+        }
+        q.bytes += weight;
+        q.items.push_back((d, weight));
+        drop(q);
+        self.shared.arrived.notify_one();
+        Ok(())
+    }
+}
+
+impl Drop for RelaySink {
+    fn drop(&mut self) {
+        self.shared.lock().sender_gone = true;
+        self.shared.arrived.notify_all();
+    }
+}
+
+impl Feed {
+    fn take(q: &mut Queue) -> Option<Delivery> {
+        let (d, weight) = q.items.pop_front()?;
+        q.bytes -= weight;
+        Some(d)
+    }
+
+    /// The next delivery if one is waiting; `Disconnected` once the device is done and
+    /// everything it delivered was taken.
+    pub fn try_recv(&self) -> Result<Delivery, TryRecvError> {
+        let mut q = self.shared.lock();
+        match Self::take(&mut q) {
+            Some(d) => {
+                drop(q);
+                self.shared.room.notify_one();
+                Ok(d)
+            }
+            None if q.sender_gone => Err(TryRecvError::Disconnected),
+            None => Err(TryRecvError::Empty),
+        }
+    }
+
+    /// Waits up to `wait` for the next delivery.
+    pub fn recv_timeout(&self, wait: Duration) -> Result<Delivery, RecvTimeoutError> {
+        let until = Instant::now() + wait;
+        let mut q = self.shared.lock();
+        loop {
+            if let Some(d) = Self::take(&mut q) {
+                drop(q);
+                self.shared.room.notify_one();
+                return Ok(d);
+            }
+            if q.sender_gone {
+                return Err(RecvTimeoutError::Disconnected);
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(RecvTimeoutError::Timeout);
+            }
+            q = self
+                .shared
+                .arrived
+                .wait_timeout(q, left)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+impl Drop for Feed {
+    fn drop(&mut self) {
+        self.shared.lock().receiver_gone = true;
+        self.shared.room.notify_all();
     }
 }
 
@@ -144,7 +273,7 @@ mod tests {
         sink.block(Block::Packed { start: 10, unit_size: 1, data: &[1; 6], bits: &[0, 1] }).unwrap();
         sink.note(Note { level: NoteLevel::Info, message: "n".into() });
         drop(sink);
-        let all: Vec<Delivery> = rx.iter().collect();
+        let all: Vec<Delivery> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         assert!(matches!(&all[0], Delivery::Begin { channels, .. } if channels.len() == 2));
         assert_eq!(all.len(), 6, "the empty edge list is not sent");
         let mut store = CaptureStore::new(
@@ -160,6 +289,89 @@ mod tests {
         store.advance_to(16).unwrap();
         assert_eq!(store.edges_in(0, 0, 16).unwrap(), vec![3, 8]);
         assert_eq!(store.edges_in(1, 0, 16).unwrap(), vec![10], "high, then six low samples");
+    }
+
+    fn edges(n: usize) -> Block<'static> {
+        Block::Transitions { slot: 0, edges: Box::leak(vec![1; n].into_boxed_slice()) }
+    }
+
+    #[test]
+    fn the_queue_holds_bytes_not_a_count_of_deliveries() {
+        // 1,000 small deliveries fit where the old count of 256 held four times fewer
+        let (mut sink, rx) = relay_with(1 << 20);
+        for _ in 0..1_000 {
+            sink.block(Block::Advance { end: 1 }).unwrap();
+        }
+        let mut n = 0;
+        while rx.try_recv().is_ok() {
+            n += 1;
+        }
+        assert_eq!(n, 1_000);
+    }
+
+    #[test]
+    fn a_full_queue_makes_the_device_wait_until_the_engine_takes() {
+        let (mut sink, rx) = relay_with(2_000);
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = sent.clone();
+        // 100 edges are 800 bytes and a message: two fit, the third waits
+        let device = std::thread::spawn(move || {
+            for _ in 0..4 {
+                sink.block(edges(100)).unwrap();
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        let waited = Instant::now();
+        while sent.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+            assert!(waited.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 2, "the bound holds the third back");
+        let mut taken = 0;
+        while taken < 4 {
+            match rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(Delivery::Transitions { edges, .. }) => {
+                    assert_eq!(edges.len(), 100);
+                    taken += 1;
+                }
+                other => panic!("unexpected {:?}", other.map(|_| ())),
+            }
+        }
+        device.join().unwrap();
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)), "done and drained");
+    }
+
+    #[test]
+    fn a_delivery_over_the_bound_still_goes_through_alone() {
+        let (mut sink, rx) = relay_with(100);
+        sink.block(edges(1_000)).unwrap();
+        assert!(matches!(rx.try_recv(), Ok(Delivery::Transitions { .. })));
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)), "the sender is still there");
+    }
+
+    #[test]
+    fn a_device_waiting_on_a_full_queue_learns_the_capture_closed() {
+        let (mut sink, rx) = relay_with(200);
+        sink.block(edges(100)).unwrap();
+        let device = std::thread::spawn(move || sink.block(edges(100)));
+        std::thread::sleep(Duration::from_millis(50));
+        drop(rx);
+        let e = device.join().unwrap().unwrap_err();
+        assert!(e.0.contains("closed"), "{e}");
+    }
+
+    #[test]
+    fn the_engine_waits_for_a_delivery_and_times_out_without_one() {
+        let (mut sink, rx) = relay();
+        assert!(matches!(rx.recv_timeout(Duration::from_millis(10)), Err(RecvTimeoutError::Timeout)));
+        let device = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            sink.block(Block::Advance { end: 5 }).unwrap();
+        });
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Delivery::Advance { end: 5 })));
+        device.join().unwrap();
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Err(RecvTimeoutError::Disconnected)));
     }
 
     #[test]

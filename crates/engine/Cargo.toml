@@ -26,6 +26,12 @@ serde_path_to_error = "0.1"
 [dev-dependencies]
 # the live-capture tests capture from a real virtual analyser on a loopback port
 logica-vla.workspace = true
+# the intake benchmark generates the packed test pattern with the stream's own encoder
+logica-fnirsi-dla-protocol.workspace = true
+
+[[bench]]
+name = "intake"
+harness = false
 
 [lints]
 workspace = true

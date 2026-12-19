@@ -61,7 +61,8 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   ([gateware/hear](../hear/README.md)); their 26 free bits say what they are
   (`devices/fnirsi-dla/protocol`, `fpga` module, has the same):
   - **start** (1): word 0 the clocks per sample in bits 23:0 (0 keeps `DIVIDE`) and the
-    channels in bits 25:24 (0 all 32, 1 the first 16, 2 the first 8; `fpga::rate_word`),
+    channels in bits 25:24 (0 all 32, 1 the first 16, 2 the first 8, 3 the first 4 for the
+    fast designs; `fpga::rate_word`),
     word 1 a word for the top
     (the inputs design's threshold, sign, test outputs and sweep), and for a trigger words 2
     to 5: the lines that must match, their values, the lines of which one must change, and
@@ -106,7 +107,7 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
 | [`rtl/stream_top.v`](rtl/stream_top.v) | the design: the test pattern, on the core |
 | [`rtl/sample_clock.v`](rtl/sample_clock.v) | the sampling clock: 100 MHz from the PLL |
 | [`rtl/sample_window.v`](rtl/sample_window.v) | the ring before the packer, the trigger and its window, drops in their place |
-| [`rtl/stream_core.v`](rtl/stream_core.v) | what every capture design shares: the sampling clock, the drops, the packer, the two buffers, the link, the light ([gateware/inputs](../inputs/README.md) uses it too); with `MEMORY = 1` the blocks go through the DDR3's FIFO between the packer and the buffers, or past it while it is empty ([gateware/memory](../memory/README.md), "Blocks through the memory" and "The way past the memory") |
+| [`rtl/stream_core.v`](rtl/stream_core.v) | what every capture design shares: the sampling clock, the drops, the packer, the two buffers, the link, the light ([gateware/inputs](../inputs/README.md) uses it too); with `MEMORY = 1` the blocks go through the DDR3's FIFO between the packer and the buffers, or past it while it is empty ([gateware/memory](../memory/README.md), "Blocks through the memory" and "The way past the memory"); with `WORDS = 1` the top makes plain blocks of several samples a clock itself and the window and the packers stand idle, and a start of 9 words gives the top its lane map ([gateware/fast](../fast/README.md)) |
 | [`../send/rtl/hspi_sender.v`](../send/rtl/hspi_sender.v) | the sender, taken from the send design |
 | [`../hear/rtl/hspi_receiver.v`](../hear/rtl/hspi_receiver.v) | the receiver for the MCU's settings, taken from the hear design |
 | [`../packer/rtl/packed_encoder.v`](../packer/rtl/packed_encoder.v) | the packer, once for each of 8, 16 and 32 channels |
@@ -464,8 +465,8 @@ On a DLA-32 Plus with firmware 0.2.0, loaded with `dla_fw load` and read with
 | 61 | 100 MS/s | 262,144 | 79 MS/s | 28 million of 135 million, said so |
 
 A trigger begins at 2,047 and fires at 4,096 at 25 and at 100 MS/s. The settings the MCU
-sends (start, rate, trigger) arrive as before. At 100 MS/s the relay now carries 197 to
-200 MB/s, where the 60 MHz link gave about 189 MB/s and 73 to 76 MS/s: the link no longer
+sends (start, rate, trigger) arrive as before. At 100 MS/s the relay then carried 197 to
+200 MB/s (242 to 245 MB/s with reads of one burst, later the same day, `firmware/usb3-research.md`), where the 60 MHz link gave about 189 MB/s and 73 to 76 MS/s: the link no longer
 holds anything up, the firmware's own test stream reaches 219 MB/s on the same port, and
 what is left is USB.
 
