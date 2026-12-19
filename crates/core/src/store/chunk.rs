@@ -99,58 +99,70 @@ impl ChunkSummary {
 /// The summaries of one channel's completed chunks, in chunk order and without gaps; two quiet
 /// summaries are never next to each other (`docs/architecture.md`, "Transitions, chunked").
 #[derive(Debug, Default)]
-pub struct Summaries(Vec<ChunkSummary>);
+pub struct Summaries {
+    list: Vec<ChunkSummary>,
+    /// How many summaries have a coarse LOD, for [`Summaries::heap_bytes`].
+    coarse: usize,
+}
 
 impl Summaries {
     /// Where in the list the summary of chunk `k` is, if `k` is completed. Without a run before
     /// `k` that is position `k` itself; otherwise a binary search.
     pub fn position(&self, k: u64) -> Option<usize> {
         let at = usize::try_from(k).ok();
-        if let Some(s) = at.and_then(|i| self.0.get(i))
+        if let Some(s) = at.and_then(|i| self.list.get(i))
             && s.first == k
         {
             return at;
         }
-        let i = self.0.partition_point(|s| s.first <= k).checked_sub(1)?;
-        (k < self.0[i].end()).then_some(i)
+        let i = self.list.partition_point(|s| s.first <= k).checked_sub(1)?;
+        (k < self.list[i].end()).then_some(i)
     }
 
     /// The summary covering chunk `k`, if it is completed.
     pub fn of(&self, k: u64) -> Option<&ChunkSummary> {
-        self.position(k).map(|i| &self.0[i])
+        self.position(k).map(|i| &self.list[i])
     }
 
     /// Chunks completed: every chunk before this one.
     pub fn chunk_count(&self) -> u64 {
-        self.0.last().map_or(0, ChunkSummary::end)
+        self.list.last().map_or(0, ChunkSummary::end)
     }
 
     /// Appends the summary of the next chunk(s); a quiet one joins a quiet run before it.
     pub fn push(&mut self, s: ChunkSummary) {
         debug_assert_eq!(s.first, self.chunk_count());
         if s.kind == ChunkKind::Quiet
-            && let Some(last) = self.0.last_mut()
+            && let Some(last) = self.list.last_mut()
             && last.kind == ChunkKind::Quiet
         {
             debug_assert_eq!(last.exit, s.entry);
             last.count += s.count;
             return;
         }
-        self.0.push(s);
+        self.coarse += usize::from(s.coarse.is_some());
+        self.list.push(s);
+    }
+
+    /// Bytes these summaries take in memory: the list with its spare room, and the coarse LODs.
+    pub fn heap_bytes(&self) -> usize {
+        self.list.capacity() * std::mem::size_of::<ChunkSummary>()
+            + self.coarse * std::mem::size_of::<CoarseLod>()
     }
 
     /// Forgets every chunk from `k` on (a channel cut back to where the others end). Returns the
     /// level chunk `k` began with and, when chunk `k` had transitions, its summary, so its data can
     /// be taken up again; `None` when chunk `k` was not completed.
     pub(crate) fn cut_from(&mut self, k: u64) -> Option<(Level, Option<ChunkSummary>)> {
-        let i = self.0.partition_point(|s| s.end() <= k);
-        let mut tail = self.0.split_off(i).into_iter();
-        let mut s = tail.next()?;
+        let i = self.list.partition_point(|s| s.end() <= k);
+        let tail = self.list.split_off(i);
+        self.coarse -= tail.iter().filter(|s| s.coarse.is_some()).count();
+        let mut s = tail.into_iter().next()?;
         let entry = s.entry;
         if s.kind == ChunkKind::Quiet {
             if s.first < k {
                 s.count = k - s.first;
-                self.0.push(s);
+                self.list.push(s);
             }
             return Some((entry, None));
         }
@@ -161,7 +173,7 @@ impl Summaries {
 impl std::ops::Deref for Summaries {
     type Target = [ChunkSummary];
     fn deref(&self) -> &[ChunkSummary] {
-        &self.0
+        &self.list
     }
 }
 

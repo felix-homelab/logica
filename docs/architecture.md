@@ -132,6 +132,12 @@ tests) and time as sample indices. Drivers get a USB `Transport`
 transports. The data folder for working captures is passed in by the app (Electron's user-data
 folder) and computed the same way by the command line; `LOGICA_DATA_DIR` overrides it.
 
+What a running capture may still use is a question for the machine, which core does not ask:
+`formats::system` reads the free space on the disk with the data folder and the size of memory,
+with our own call of each system's function (`statfs` on macOS, `statvfs` on Linux,
+`GetDiskFreeSpaceExW` and `GlobalMemoryStatusEx` on Windows, `/proc/meminfo`), and the engine compares them
+with what the store counts it holds (`CaptureStore::resident_bytes`, the cache's bytes in use).
+
 ## The command API
 
 - Each command has a name, an input and output type, a safety class (`read`, `capture`, `output`, `firmware`),
