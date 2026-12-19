@@ -144,7 +144,8 @@ pub fn analyse_capture(
     meta: &CaptureMeta,
     registry: &Registry,
 ) -> Result<CaptureAnalysis, String> {
-    let window = Window::from_store(store, meta, analysis_start(meta)).map_err(|e| e.to_string())?;
+    let window = Window::from_store(store, meta, analysis_start(meta).max(store.first_sample()))
+        .map_err(|e| e.to_string())?;
     Ok(analyse_window(&window, meta.sample_rate_hz, registry))
 }
 
