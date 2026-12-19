@@ -109,6 +109,10 @@ changes nothing for a request it refuses.
   without a `uri`), JSON nested deeper than 128 levels, and a message over 32 MiB each get an error
   with the request's `id` and a sentence that says what to change. A method the server does not
   have is named in the error. A wrong notification has nobody to answer and is dropped.
+- **Over HTTP the same check runs on every POST body**, with the status `400`. A `Content-Type` other
+  than `application/json` is answered `415` and a body over 4 MiB `413`, each with a JSON-RPC error
+  that says what to change; an unknown session id is `404` and says so. The server keeps answering
+  after each of them.
 - **Tool errors are sentences**: what was wrong, in which field (`` `roles.data` is wrong: … ``),
   and what is accepted. A wrong `action` says what was given and lists the actions. An error that
   would repeat a very long input (an id or path of thousands of characters) keeps its start and
