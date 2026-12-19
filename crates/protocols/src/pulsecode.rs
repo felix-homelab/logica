@@ -349,6 +349,14 @@ fn match_at(
     }))
 }
 
+/// Adds a problem unless the frame already has one with the same code and message: a config that
+/// repeats a check would otherwise say the same thing once for every copy.
+fn push_once(problems: &mut Vec<Problem>, p: Problem) {
+    if !problems.iter().any(|q| q.code == p.code && q.message == p.message) {
+        problems.push(p);
+    }
+}
+
 fn words_of(bits: &[u8], size: usize, msb: bool) -> Vec<u64> {
     bits.chunks_exact(size)
         .map(|c| {
@@ -520,27 +528,33 @@ impl PulseMachine {
                         }
                         let sum = idx.iter().map(|&k| bytes[k]).sum::<u64>() & 0xff;
                         if sum != bytes[*equals] {
-                            problems.push(problem(
-                                ProblemCode::Checksum,
-                                message.clone().unwrap_or_else(|| {
-                                    format!(
-                                        "Checksum {} does not match the sum {}.",
-                                        hex2(bytes[*equals]),
-                                        hex2(sum)
-                                    )
-                                }),
-                            ));
+                            push_once(
+                                &mut problems,
+                                problem(
+                                    ProblemCode::Checksum,
+                                    message.clone().unwrap_or_else(|| {
+                                        format!(
+                                            "Checksum {} does not match the sum {}.",
+                                            hex2(bytes[*equals]),
+                                            hex2(sum)
+                                        )
+                                    }),
+                                ),
+                            );
                         }
                     }
                     CheckSpec::Inverse { a, b, message } => {
                         let (Some(&x), Some(&y)) = (bytes.get(*a), bytes.get(*b)) else { continue };
                         if x ^ 0xff != y {
-                            problems.push(problem(
-                                ProblemCode::Checksum,
-                                message.clone().unwrap_or_else(|| {
-                                    format!("Byte {} should be the inverse of byte {}.", b + 1, a + 1)
-                                }),
-                            ));
+                            push_once(
+                                &mut problems,
+                                problem(
+                                    ProblemCode::Checksum,
+                                    message.clone().unwrap_or_else(|| {
+                                        format!("Byte {} should be the inverse of byte {}.", b + 1, a + 1)
+                                    }),
+                                ),
+                            );
                         }
                     }
                 }
