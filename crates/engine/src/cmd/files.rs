@@ -243,6 +243,12 @@ pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, Comma
             "This capture is still running; stop it with capture.stop, then save it.",
         ));
     }
+    if !c.store.is_finished() {
+        return Err(err(
+            ErrorCode::Failed,
+            "This capture ended without its data being completed, so it cannot be saved; its notes say why.",
+        ));
+    }
     let target = match (&i.path, c.backed_by_path, &c.path) {
         (Some(p), _, _) => PathBuf::from(p),
         (None, true, Some(p)) => p.clone(),
@@ -276,7 +282,12 @@ pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, Comma
         lacap::save(&c.store, &c.meta, &session).map_err(fail)?;
     } else {
         let f = StdFile::create(&target).map_err(|x| io_err(&target, &x))?;
-        lacap::save_as(&c.store, &c.meta, &session, &f).map_err(fail)?;
+        if let Err(x) = lacap::save_as(&c.store, &c.meta, &session, &f) {
+            // an incomplete copy is no capture: leave no file behind
+            drop(f);
+            let _ = std::fs::remove_file(&target);
+            return Err(fail(x));
+        }
     }
     let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     let title = c.meta.title.clone();

@@ -3,7 +3,9 @@
 //!
 //! The cache does no I/O. Inserting can push entries out; clean ones (already in the backing) are
 //! dropped, dirty ones (not yet written) are handed back to the caller, which appends them to the
-//! backing and records where they went.
+//! backing and records where they went. Once the backing could not be written ([`ChunkCache::hold_dirty`]),
+//! dirty items are never pushed out again: they are the only copy, so the cache grows past its budget
+//! rather than lose them.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -70,6 +72,8 @@ pub struct ChunkCache {
     entries: HashMap<CacheKey, Entry>,
     /// Least recently used first.
     order: BTreeMap<u64, CacheKey>,
+    /// Dirty items stay: the backing can no longer be written.
+    hold: bool,
 }
 
 impl ChunkCache {
@@ -82,7 +86,18 @@ impl ChunkCache {
             tick: 0,
             entries: HashMap::new(),
             order: BTreeMap::new(),
+            hold: false,
         }
+    }
+
+    /// From now on dirty items are never pushed out, only clean ones (the backing failed).
+    pub fn hold_dirty(&mut self) {
+        self.hold = true;
+    }
+
+    /// Whether dirty items are held ([`ChunkCache::hold_dirty`]).
+    pub fn holds_dirty(&self) -> bool {
+        self.hold
     }
 
     pub fn stats(&self) -> CacheStats {
@@ -122,15 +137,28 @@ impl ChunkCache {
         self.entries.insert(key, Entry { value, bytes, tick, dirty });
         self.order.insert(tick, key);
 
+        self.evict(Some(key))
+    }
+
+    /// Pushes out least recently used items until the cache is within its budget, never `keep`
+    /// (the item just inserted) and, while dirty items are held, never a dirty one. Returns the
+    /// dirty items pushed out.
+    fn evict(&mut self, keep: Option<CacheKey>) -> Vec<(CacheKey, Cached)> {
         let mut out = Vec::new();
+        let mut from = 0u64;
         while self.used > self.budget {
-            let Some((&oldest, &victim)) = self.order.iter().next() else {
+            let Some((&tick, &victim)) = self.order.range(from..).next() else {
                 break;
             };
-            if victim == key {
+            from = tick + 1;
+            if Some(victim) == keep {
+                // the newest item: everything older is gone or held
                 break;
             }
-            self.order.remove(&oldest);
+            if self.hold && self.entries.get(&victim).is_some_and(|e| e.dirty) {
+                continue;
+            }
+            self.order.remove(&tick);
             if let Some(e) = self.entries.remove(&victim) {
                 self.used -= e.bytes;
                 self.evictions += 1;
@@ -167,21 +195,15 @@ impl ChunkCache {
     /// Changes the budget; returns the dirty items pushed out.
     pub fn set_budget(&mut self, budget: usize) -> Vec<(CacheKey, Cached)> {
         self.budget = budget;
-        let mut out = Vec::new();
-        while self.used > self.budget {
-            let Some((&oldest, &victim)) = self.order.iter().next() else {
-                break;
-            };
-            self.order.remove(&oldest);
-            if let Some(e) = self.entries.remove(&victim) {
-                self.used -= e.bytes;
-                self.evictions += 1;
-                if e.dirty {
-                    out.push((victim, e.value));
-                }
-            }
+        self.evict(None)
+    }
+
+    /// Removes every item whose key `drop` selects (the chunks of a channel that was cut back).
+    pub fn remove_where(&mut self, mut drop: impl FnMut(&CacheKey) -> bool) {
+        let keys: Vec<CacheKey> = self.entries.keys().filter(|k| drop(k)).copied().collect();
+        for k in keys {
+            self.remove(&k);
         }
-        out
     }
 }
 
@@ -244,5 +266,27 @@ mod tests {
         assert_eq!(c.stats().used, 8);
         assert_eq!(c.remove(&key(0)).map(|(_, d)| d), Some(false));
         assert_eq!(c.stats().used, 0);
+    }
+
+    #[test]
+    fn held_dirty_items_are_never_pushed_out() {
+        let mut c = ChunkCache::new(40);
+        c.insert(key(0), offsets(4), true);
+        c.insert(key(1), offsets(4), false);
+        c.hold_dirty();
+        assert!(c.holds_dirty());
+        // 48 > 40: the clean item goes, the older dirty one stays
+        assert!(c.insert(key(2), offsets(4), true).is_empty());
+        assert!(c.get(&key(1)).is_none());
+        assert!(c.get(&key(0)).is_some());
+        // over the budget with only dirty items: nothing is pushed out
+        assert!(c.insert(key(3), offsets(4), true).is_empty());
+        assert_eq!(c.stats().entries, 3);
+        assert_eq!(c.stats().used, 48);
+        assert!(c.set_budget(0).is_empty());
+        assert_eq!(c.dirty_keys().len(), 3);
+        c.remove_where(|k| k.chunk >= 2);
+        assert_eq!(c.dirty_keys(), vec![key(0)]);
+        assert_eq!(c.stats().used, 16);
     }
 }
