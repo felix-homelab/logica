@@ -1,8 +1,9 @@
 # Gateware
 
-**Nothing here is for installing. There are three small designs for the bench, which build
-and have run when loaded into the FPGA without a flash write, and a first part of the real
-design, which has been simulated and placed and routed but has not run.**
+**Nothing here is for installing. These are designs for the bench, which build and have run
+when loaded into the FPGA without a flash write, and parts of the real design: the packer, which
+has been simulated and placed and routed and runs inside `stream/`, and the DDR3 controller and
+PHY in `memory/`. The status list below says what each has been shown to do on a device.**
 
 This folder is the planned home of Logica's own FPGA design for the FNIRSI DLA-16/32 Plus:
 sampling, the capture memory, the trigger, the PWM outputs and the link to the MCU. The bootloader
@@ -37,8 +38,10 @@ the host software and are released with it (ADR 0012).
   routed for the PGL22G it takes under 5 % of the LUTs and two or three block RAMs and reaches
   116 MHz when asked for 100 MHz and about 160 MHz at most (2026-12-15); it takes one sample in a clock cycle.
 - [`stream/`](stream/README.md) puts the two together: a test pattern sampled at up to
-  100 MS/s on 100 MHz from the FPGA's PLL, packed by the packer and sent one block in a frame over the link, which runs at
-  60 MHz on the MCU's clock (236 MB/s, measured). On a DLA-32 Plus
+  100 MS/s on 100 MHz from the FPGA's PLL, packed by the packer and sent one block in a frame over the link. The link
+  first ran at 60 MHz (236 MB/s, measured 2026-12-15) and since 2026-12-18 runs at 120 MHz, the MCU's own
+  clock (`stream/` and `memory/`; 197 to 245 MB/s relayed on a device, by the size of the host's reads, `firmware/usb3-research.md`). The `inputs/` designs still
+  run it at 60 MHz (what each design uses: issue #200). On a DLA-32 Plus
   the MCU's block receives the blocks and the host's reference decoder finds every sample
   right, with dropped samples reported where they happened (2026-12-15). Its core
   (`stream_core.v`) is what every capture design is built on.
@@ -50,11 +53,14 @@ the host software and are released with it (ADR 0012).
   credit, so that the host can check the direction that settings will take. On a DLA-32 Plus
   6,000 frames of 1 to 256 words went from the MCU to the FPGA and back, every word right
   (2026-12-16).
-- [`memory/`](memory/README.md) is the plan for the DDR3 as the sample buffer: a FIFO between
-  the packer and the link that blocks pass by while it is empty, for the link's stalls, then
-  Buffer mode, on a controller of our own that runs the memory with its DLL on at 333 to
+- [`memory/`](memory/README.md) is the DDR3 as the sample buffer: a FIFO between
+  the packer and the link that blocks pass by while it is empty, for the link's stalls (Buffer
+  mode is not started), on a controller of our own that runs the memory with its DLL on at 333 to
   400 MHz instead of the open project's 100 MHz (2026-12-16). The controller runs in the
-  simulator against our own model of the memory; the PHY, which drives the pins, is next.
+  simulator against our own model of the memory; the PHY that drives the pins is written, and
+  on a DLA-32 Plus the memory runs at 400 MHz without a wrong bit. A start-up fault in about
+  one load in five was fixed by holding the I/O clocks at their buffers until the cells are let
+  go (#178; [memory/README.md](memory/README.md)).
 - Verilog and Pango Design Suite are what that first design uses, not a decision: no hardware
   description language or toolchain is chosen for the real design, and no layout is decided.
 - The part is a **Pango PGL22G in the MBG324 package** (the open firmware project names it; the
@@ -106,8 +112,8 @@ than it. A design that only equals FNIRSI's is not the goal. What that means for
   layout is written down in
   [packed-stream.md](../devices/fnirsi-dla/docs/packed-stream.md) and defined once in
   `devices/fnirsi-dla/protocol`, with a decoder and a reference encoder that the gateware's
-  simulation is checked against. [`packer/`](packer/README.md) encodes it in a simulator;
-  nothing on a device produces it yet.
+  simulation is checked against. [`packer/`](packer/README.md) encodes it in a simulator and
+  inside `stream/` on a device, where the host's decoder finds every sample right.
 - **More stable.** Nothing is lost without being seen: the blocks of a capture are counted
   and checked, so a gap is reported with its place and length (the stock stream has gaps and
   no counter, [PROTOCOL.md](../devices/fnirsi-dla/docs/PROTOCOL.md)). A stream that the

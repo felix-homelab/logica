@@ -12,6 +12,12 @@
 - Drivers and third-party format importers have a `PROVENANCE.md` that lists only sources allowed
   by [clean-room.md](clean-room.md).
 
+## Running without hardware
+
+Set `LOGICA_USB=0` for anything you run where no analyser should be touched: the engine then
+does not look for USB analysers at all (`crates/engine/src/engine.rs`; the app's own tests set
+it). It is the rule for an assistant or CI run that is not the maintainer's bench session.
+
 ## Test layers
 
 | Layer | Tool | What |
@@ -104,6 +110,10 @@ What has been verified for the DLA-32 Plus, and on what basis, is in
   `LOGICA_MCP_SOAK_ITERATIONS=2000000 cargo test --release -p logica-mcp --test hardening -- long_mixed
   --nocapture`.
 - `devices/fnirsi-dla/fixtures/`: the DLA's USB transcripts.
+- **No `.lacap` file written by an older build is kept as a fixture yet.** The `.lacap` tests
+  write their files with the build under test, so they cannot show that a newer build still
+  reads what an older one saved. A small file from an older build (with its version and how
+  it was made) is to be added under `fixtures/formats/`; it is tracked in issue #212.
 
 ## CI (GitHub Actions)
 

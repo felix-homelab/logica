@@ -3,7 +3,8 @@
 **A research note, not a design.** It was written before either end of the link existed. Since
 then a design of ours sends frames ([gateware/send](../gateware/send/README.md)) and the
 firmware receives them on a DLA-32 Plus; what that showed is in section 9 and carries the mark
-**[M]**. Everything else is still untried.
+**[M]**. Everything else was untried that day; the link has since run at 60 and 120 MHz
+(section 9 and `gateware/stream/README.md`, "The link at 120 MHz", 2026-12-18).
 
 Written on 2026-12-15 by an AI agent (Claude) as a research task at the maintainer's request. No
 vendor binary was opened and nothing was disassembled. This is a facts document, not a design: it
@@ -769,7 +770,8 @@ bytes and 3,000 of 1,024 bytes, none flagged. All of it **[M]**; the runs are in
   half its rate, the words changing where `HRCLK` falls. Frames of 4,096 bytes back to back
   every 17.4 µs, **236 MB/s**; about 24,000 frames without a flag, after one frame flagged for
   its CRC in the very first run, which did not come back. 120 MHz, with `HRCLK` sent back
-  through an output register as the open project does, was not tried.
+  through an output register as the open project does, was not tried that day; it ran on 2026-12-18
+  (`gateware/stream/README.md`, "The link at 120 MHz").
 - **Moving the buffer addresses while frames come works** (section 5.4): with the toggle on,
   the firmware writes the register of the buffer just filled with the place of the frame
   after next, while the block fills the other one, and gives the credit for that frame only
