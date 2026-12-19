@@ -15,6 +15,7 @@
 pub mod adapter;
 pub mod boot;
 pub mod capture;
+pub mod design;
 pub mod driver;
 pub mod firmware;
 pub mod ours;

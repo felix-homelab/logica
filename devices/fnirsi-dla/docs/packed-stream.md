@@ -198,6 +198,16 @@ with words that say what is wrong.
   input, so that channels 0 and 20 take 32 lanes and 125 MS/s; the driver says so when that
   rate is asked for.
 
+The driver (`devices/fnirsi-dla/driver/src/design.rs`) turns a report into the engine's
+`Capabilities`: one `RateLimit` for each width offered (at most that many channels, the top rate
+of that width), so the engine's existing check by the count of enabled channels is all that
+"rates depend on the channel count" needs; the contract does not change. With a report the
+driver picks the narrowest width that holds the number of channels, builds the lane map from
+the inputs chosen (in order, with the lowest unused inputs filling the lanes left over, which
+the capture ignores) and sends none when those are the first inputs. A trigger on an input
+that is not read is refused. `OurAnalyser::with_report` takes a report; nothing asks a design
+for one yet, so every device still gets today's fixed capabilities.
+
 The report is sent by the design in answer to a describe frame; the way it reaches the host
 (the firmware's bench subcommands carry a frame today, or a command of the firmware's own, whose
 install needs the maintainer's yes) is not decided here. The layout is what the design's

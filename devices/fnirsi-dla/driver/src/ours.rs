@@ -435,6 +435,19 @@ impl<L: Link> Firmware<L> {
         self.fpga_frame(crate::fpga_wire::START, &crate::fpga_wire::start_triggered(divide, top, trigger))
     }
 
+    /// Sends a capture design a start with a lane map ([`crate::fpga_wire::LaneMap`]): lane i
+    /// reads input `map[i]`, and the trigger, if any, names lanes. A design that reported no
+    /// lane selection is not sent this, and takes only the first inputs.
+    pub fn fpga_start_mapped(
+        &mut self,
+        divide: u32,
+        top: u32,
+        trigger: Option<crate::fpga_wire::Trigger>,
+        map: &crate::fpga_wire::LaneMap,
+    ) -> Result<HspiSent, FirmwareError> {
+        self.fpga_frame(crate::fpga_wire::START, &crate::fpga_wire::start_mapped(divide, top, trigger, map))
+    }
+
     /// Sends a capture design a stop ([`crate::fpga_wire::STOP`]).
     pub fn fpga_stop(&mut self) -> Result<HspiSent, FirmwareError> {
         self.fpga_frame(crate::fpga_wire::STOP, &[0])
