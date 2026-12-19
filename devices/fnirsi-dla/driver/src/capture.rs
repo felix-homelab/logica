@@ -23,7 +23,9 @@ use super::boot::Link;
 use super::fpga_wire::{self, InputsSetting};
 use super::ours::{Firmware, FirmwareError};
 use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
-use logica_fnirsi_dla_protocol::packed::{Gap, Item, PackedError, Reader, Run, Taken, Width};
+use logica_fnirsi_dla_protocol::packed::{
+    Gap, Item, PackedError, Reader, Run, Start, StartRule, Taken, Width,
+};
 
 /// The rates offered: 100 MHz divided by a whole number.
 const RATES_HZ: [f64; 17] =
@@ -163,6 +165,14 @@ pub struct Feeder {
     /// What the stream lost on the way to the computer: blocks that did not arrive and bytes
     /// that could not be read (not what the analyser dropped itself).
     pub lost: Losses,
+    /// The capture's start is the decoder's to say (`start`), not the first run's: the runs wait
+    /// until it does.
+    awaits_start: bool,
+    pending: Vec<Run>,
+    /// The start, once the decoder said it.
+    settled: Option<Start>,
+    /// Blocks came before the start was known, the first with this number.
+    held_since: Option<u32>,
 }
 
 /// What did not come through of the stream, and why, for the note at the end.
@@ -216,7 +226,77 @@ impl Feeder {
             drops: 0,
             first_drop: None,
             lost: Losses::default(),
+            awaits_start: false,
+            pending: Vec::new(),
+            settled: None,
+            held_since: None,
         }
+    }
+
+    /// The capture's start comes from the decoder (`start`) and not from the first run: with
+    /// block 0 lost the first run is not the first sample. Runs are held until it is known.
+    #[must_use]
+    pub fn awaiting_start(mut self) -> Self {
+        self.awaits_start = true;
+        self
+    }
+
+    /// Whether the capture began at a sample that is not known: the samples that came are
+    /// placed by their indices from the first one, and the trigger has no place.
+    pub fn start_unknown(&self) -> bool {
+        self.settled == Some(Start::Unknown)
+    }
+
+    /// What the decoder says of the capture's start after block `taken`. Hands on the runs that
+    /// waited for it.
+    pub fn start(&mut self, taken: &Taken, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
+        if !self.awaits_start || self.base.is_some() {
+            return Ok(());
+        }
+        if taken.start == Start::Pending {
+            self.held_since.get_or_insert(taken.sequence);
+        }
+        self.settled = Some(taken.start);
+        let base = match taken.start {
+            Start::Known(start) => Some(start),
+            Start::Unknown => self.pending.first().map(|run| run.index),
+            Start::Pending => None,
+        };
+        let Some(base) = base else { return Ok(()) };
+        // blocks before the one that said it came first: what is missing before them is a loss
+        // that no block's gap reports
+        if let (Start::Known(start), Some(first), Some(held)) =
+            (taken.start, self.pending.first(), self.held_since)
+            && first.index > start
+        {
+            let gap = Gap { at: start, samples: first.index - start, blocks: held, dropped: false };
+            self.lost(&gap, held);
+        }
+        self.settle(base, sink)
+    }
+
+    /// Hands on the runs that waited, from `base` on.
+    fn settle(&mut self, base: u64, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
+        self.base = Some(base);
+        let runs = std::mem::take(&mut self.pending);
+        if let Some(first) = runs.first() {
+            self.begin(first, sink)?;
+        }
+        for run in runs {
+            self.place(run, base, sink)?;
+        }
+        Ok(())
+    }
+
+    fn begin(&mut self, run: &Run, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
+        let initial: Vec<Level> = self
+            .lines
+            .iter()
+            .map(|&line| if run.value >> line & 1 != 0 { Level::High } else { Level::Low })
+            .collect();
+        sink.begin(&self.infos, &initial, self.rate_hz)?;
+        self.last = run.value;
+        Ok(())
     }
 
     /// Whether every sample asked for came.
@@ -238,18 +318,32 @@ impl Feeder {
     pub fn run(&mut self, run: Run, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
         let base = match self.base {
             Some(base) => base,
+            None if self.awaits_start => match self.settled {
+                Some(Start::Known(start)) => {
+                    self.base = Some(start);
+                    self.begin(&run, sink)?;
+                    start
+                }
+                Some(Start::Unknown) => {
+                    self.base = Some(run.index);
+                    self.begin(&run, sink)?;
+                    run.index
+                }
+                _ => {
+                    self.pending.push(run);
+                    return Ok(());
+                }
+            },
             None => {
-                let initial: Vec<Level> = self
-                    .lines
-                    .iter()
-                    .map(|&line| if run.value >> line & 1 != 0 { Level::High } else { Level::Low })
-                    .collect();
-                sink.begin(&self.infos, &initial, self.rate_hz)?;
+                self.begin(&run, sink)?;
                 self.base = Some(run.index);
-                self.last = run.value;
                 run.index
             }
         };
+        self.place(run, base, sink)
+    }
+
+    fn place(&mut self, run: Run, base: u64, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
         let at = run.index.saturating_sub(base);
         if at >= self.wanted {
             self.end = self.wanted;
@@ -310,6 +404,11 @@ impl Feeder {
     /// blocks, how much could not be read and why.
     pub fn loss_note(&self) -> Option<String> {
         let lost = &self.lost;
+        if self.start_unknown() {
+            return Some(
+                "The capture's start is not known: block 0 and the block with the trigger did not come, so what came is placed by its own sample numbers from the first block, the trigger has no place, and no samples before the first block are counted as lost.".to_string(),
+            );
+        }
         if lost.places == 0 && lost.skipped_bytes == 0 && lost.refused == 0 {
             return None;
         }
@@ -350,7 +449,7 @@ impl Feeder {
                 lost.reasons.join("; ")
             );
         }
-        note += "; the levels are held across each.";
+        note += if lost.places > 0 { "; the levels are held across each." } else { "." };
         Some(note)
     }
 
@@ -394,8 +493,9 @@ pub struct Intake {
 }
 
 impl Intake {
-    pub fn new(width: Width, feeder: Feeder) -> Self {
-        Self { reader: Reader::new(width), feeder, fired: false }
+    /// `rule` says where the capture begins if block 0 does not come (`StartRule`).
+    pub fn new(width: Width, rule: StartRule, feeder: Feeder) -> Self {
+        Self { reader: Reader::with_start(width, rule), feeder: feeder.awaiting_start(), fired: false }
     }
 
     /// Whether the trigger's block came.
@@ -414,7 +514,7 @@ impl Intake {
             }
             match item {
                 Item::Run(run) => failed = feeder.run(run, sink).err(),
-                Item::Block(taken) => take(feeder, fired, &taken, sink),
+                Item::Block(taken) => failed = take(feeder, fired, &taken, sink).err(),
                 Item::Skipped { bytes } => feeder.skipped(bytes),
                 Item::Refused(error) => feeder.refused(&error),
             }
@@ -435,7 +535,13 @@ impl Intake {
 }
 
 /// What a block that was taken tells: its gap and its trigger.
-fn take(feeder: &mut Feeder, fired: &mut bool, taken: &Taken, sink: &mut dyn BlockSink) {
+fn take(
+    feeder: &mut Feeder,
+    fired: &mut bool,
+    taken: &Taken,
+    sink: &mut dyn BlockSink,
+) -> Result<(), DeviceError> {
+    feeder.start(taken, sink)?;
     if let Some(gap) = &taken.gap {
         if gap.blocks > 0 {
             feeder.lost(gap, taken.sequence);
@@ -445,10 +551,13 @@ fn take(feeder: &mut Feeder, fired: &mut bool, taken: &Taken, sink: &mut dyn Blo
     }
     if taken.trigger && !*fired {
         *fired = true;
-        if let Some(base) = feeder.base() {
+        if let Some(base) = feeder.base()
+            && !feeder.start_unknown()
+        {
             sink.trigger(taken.first - base);
         }
     }
+    Ok(())
 }
 
 /// An analyser that runs our firmware, on USB 3, with a capture design in its FPGA.
@@ -535,7 +644,10 @@ impl<L: Link + Send> OurAnalyser<L> {
         // A design sends a block at least every 1.3 ms, or one for each sample when they come
         // slower: the reads are sized for that.
         let per_second = rate.clamp(1, 700);
-        let mut intake = Intake::new(width, feeder);
+        // where the capture begins if block 0 is lost: 0, or the trigger's window before it
+        let rule = trigger
+            .map_or(StartRule::FromZero, |trigger| StartRule::BeforeTrigger(u64::from(trigger.before)));
+        let mut intake = Intake::new(width, rule, feeder);
         let mut wrong: Option<DeviceError> = None;
         let waits_for_trigger = trigger.is_some();
         let mut quiet = Duration::ZERO;
