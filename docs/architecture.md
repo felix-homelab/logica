@@ -146,7 +146,9 @@ folder) and computed the same way by the command line; `LOGICA_DATA_DIR` overrid
   `analysis.*`, `measure.*`, `decoder.*`, `protocol.*`, `analog.*` (virtual analog channels,
   ADR 0010), `search.*`, `marker.*`, `channel.*`, `output.*`, `history.*`, `lease.*`. The full list with
   schemas is the MCP resource `logica://commands`.
-- **Events** go to every attached client: `capture.progress`, `capture.done`, `decoder.updated`
+- **Events** go to every attached client: `capture.progress`, `capture.done` (`stopped` is true
+  whenever the capture ended early, a failure too; `failure` is set, with the reason, only when
+  it failed, so `stopped` without `failure` is a stop by the person), `decoder.updated`
   and `analog.updated` (also on undo, redo, open and close), `view.changed`, `lease.changed`,
   `device.disconnected`, `command.executed`, and `state.changed`, which tells a window to read the
   session again after any recorded command, undo, redo or lease change.
@@ -161,7 +163,8 @@ folder) and computed the same way by the command line; `LOGICA_DATA_DIR` overrid
 
 Inside the engine the unit is the **sample index** (`u64`). Seconds appear only at the edges
 (window, MCP output, exports). Sample indices stay below 2^53, so they are exact as JavaScript
-numbers in the window (about 104 days at 1 GS/s). The capture store holds at most 2^44 samples (4.9 hours at 1 GS/s; ADR 0004). Each capture has a sample rate, a sample count,
+numbers in the window (about 104 days at 1 GS/s); the capture store holds captures up to that
+length (ADR 0004). Each capture has a sample rate, a sample count,
 an optional trigger sample (time 0 for the person) and segments (a capture can have gaps).
 
 ### Capture
@@ -175,7 +178,8 @@ an optional trigger sample (time 0 for the person) and segments (a capture can h
 | channels | per channel: physical index, name, colour, enabled |
 | segments | covered sample ranges |
 | notes | format surprises, dropped data, artefacts; shown to the person and in MCP summaries |
-| state | capturing, complete, aborted (ended early, kept up to there: the person stopped it, or it failed; the notes say which, an Info "was stopped" or a Warning "failed: why") |
+| state | capturing, complete, aborted (ended early, kept up to there: the person stopped it, or it failed) |
+| failure | optional: why a capture ended in failure, as a sentence. Present only on an aborted capture that failed (a device error, a write error, a driver that stopped); absent for a stop by the person, for a complete capture and in files saved before it existed. Saved in the `.lacap` index; an older build ignores the key. The notes still carry the Info "was stopped" or the Warning "failed: why" |
 | artefact | a start-up artefact excluded from analysis (FNIRSI `.demo` captures) |
 | saved decoders | decoder settings found in an imported file; shown for comparison, never used by detection |
 | virtual analog channels | definitions of channels computed from the digital data (ADR 0010) |

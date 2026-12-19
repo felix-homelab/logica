@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **A capture that ended in failure says why, apart from one you stopped.** The capture's
+  summary, its saved file and the `capture.done` event carry an optional `failure` with the
+  reason; it is absent for a stop and for a complete capture. MCP summaries and the window
+  show it, and the data that arrived is kept. The state is still `aborted` for both. Part of
+  #156. (#170)
+
 - **An analyser that runs Logica's own experimental firmware is listed.** That firmware cannot
   capture yet. The list now shows such an FNIRSI DLA with its model and the firmware's
   version and says why it cannot capture, instead of showing nothing; "Update firmware…"
@@ -53,6 +59,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **A long capture on quiet lines needs far less memory.** A stretch without a change is held
   as one entry however long it is, instead of one entry for every 16.8 M samples: memory now
   follows how much the lines change, not how long the capture runs. (#168)
+- **A capture can run for about 104 days at 1 GS/s instead of 4.9 hours.** The limit is now
+  2^53 samples, the most the window can show exactly; saving and opening no longer need memory
+  for the length of a capture. A saved `.lacap` still holds 40 bytes per channel for every
+  16.8 M samples, quiet or not. (#171)
 
 ### Removed
 

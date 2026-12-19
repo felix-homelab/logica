@@ -14,7 +14,7 @@ use logica_core::io::RandomAccess;
 use logica_core::store::{CaptureStore, Level, Sample};
 
 const PIECE: usize = 1 << 20;
-/// The most chunk summaries (channels times chunks of samples) one file may need.
+/// The most chunks (channels times chunks of samples) one file may need: each is a record in a saved `.lacap`.
 const MAX_SUMMARIES: u64 = 1 << 19;
 /// The most channels one file may declare; a hostile `$var` size must not fill the memory.
 const MAX_CHANNELS: u64 = 1 << 16;
@@ -390,8 +390,9 @@ pub fn import(
     if count >= 1 << 53 {
         return Err(ImportError::new("This VCD file spans more samples than this tool can index (2^53)."));
     }
-    // The store keeps a summary for every chunk of every channel, quiet ones included, so a stray
-    // far-away timestamp would cost memory in proportion to the time it jumps.
+    // The store holds a quiet stretch as one summary, but a saved `.lacap` keeps a 40-byte record
+    // for every chunk of every channel, quiet ones included, so a stray far-away timestamp would
+    // cost file space in proportion to the time it jumps.
     let summaries = count.div_ceil(logica_core::store::CHUNK_SAMPLES).saturating_mul(channels.len() as u64);
     if summaries > MAX_SUMMARIES {
         return Err(ImportError::new(format!(
@@ -529,6 +530,7 @@ pub fn import(
         segments: logica_core::capture::whole(count),
         notes,
         state: CaptureState::Complete,
+        failure: None,
         artefact: None,
         saved_decoders: Vec::new(),
     };

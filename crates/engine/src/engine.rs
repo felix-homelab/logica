@@ -661,6 +661,7 @@ impl Engine {
             segments: whole(0),
             notes: Vec::new(),
             state: CaptureState::Capturing,
+            failure: None,
             artefact: None,
             saved_decoders: Vec::new(),
         };
@@ -752,7 +753,12 @@ impl Engine {
     fn end_live(&mut self, capture: &str, samples: Option<Sample>, stopped: bool, failed: Option<String>) {
         let Some(c) = self.captures.get_mut(capture) else {
             // closed while capturing
-            self.emit(Event::CaptureDone { capture: capture.into(), samples: 0, stopped: true });
+            self.emit(Event::CaptureDone {
+                capture: capture.into(),
+                samples: 0,
+                stopped: true,
+                failure: failed,
+            });
             self.changed();
             return;
         };
@@ -779,6 +785,7 @@ impl Engine {
         }
         let stopped = stopped || failed.is_some();
         c.meta.state = if stopped { CaptureState::Aborted } else { CaptureState::Complete };
+        c.meta.failure = failed.clone();
         c.meta.segments = whole(end);
         let mut updated = Vec::new();
         for id in crate::stack::order(&c.decoders) {
@@ -805,7 +812,7 @@ impl Engine {
         for analog in analog {
             self.emit(Event::AnalogUpdated { capture: capture.into(), analog });
         }
-        self.emit(Event::CaptureDone { capture: capture.into(), samples: end, stopped });
+        self.emit(Event::CaptureDone { capture: capture.into(), samples: end, stopped, failure: failed });
         self.changed();
     }
 
@@ -825,7 +832,12 @@ impl Engine {
             command: "capture.start".into(),
             summary: format!("the capture {capture} failed: {why}"),
         });
-        self.emit(Event::CaptureDone { capture: capture.into(), samples: 0, stopped: true });
+        self.emit(Event::CaptureDone {
+            capture: capture.into(),
+            samples: 0,
+            stopped: true,
+            failure: Some(why.into()),
+        });
     }
 
     /// The registry of built-in and custom protocols.

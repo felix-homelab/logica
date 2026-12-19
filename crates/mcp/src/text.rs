@@ -106,7 +106,7 @@ pub fn capture_line(c: &Value) -> String {
             }
         })
         .collect();
-    format!(
+    let mut line = format!(
         "{} \"{}\": {} at {} ({}), channels {}",
         s(&c["id"]),
         s(&c["title"]),
@@ -114,7 +114,12 @@ pub fn capture_line(c: &Value) -> String {
         format::rate(rate),
         format::time(c["seconds"].as_f64().unwrap_or(0.0)),
         channels.join(", ")
-    )
+    );
+    // a capture that ended in failure says why; what arrived is kept
+    if let Some(why) = c["failure"].as_str() {
+        line.push_str(&format!(", failed: {}", why.trim_end_matches(['.', ' '])));
+    }
+    line
 }
 
 /// A setting value as a person writes it: 115200, not 115200.0; text without quotes.

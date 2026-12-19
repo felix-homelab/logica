@@ -71,6 +71,7 @@ fn main() {
         segments: std::iter::once(0..count).collect(),
         notes: vec![],
         state: CaptureState::Complete,
+        failure: None,
         artefact: None,
         saved_decoders: vec![],
     };

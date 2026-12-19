@@ -610,6 +610,7 @@ impl StoreSink {
             segments: whole(end),
             notes: self.notes,
             state: if outcome.stopped { CaptureState::Aborted } else { CaptureState::Complete },
+            failure: None,
             artefact: None,
             saved_decoders: Vec::new(),
         };

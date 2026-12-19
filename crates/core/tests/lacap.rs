@@ -35,6 +35,7 @@ fn meta(channels: usize) -> CaptureMeta {
         segments: vec![0..1000, 2000..3000],
         notes: vec![Note { level: NoteLevel::Info, message: "made by a test".into() }],
         state: CaptureState::Complete,
+        failure: None,
         artefact: None,
         saved_decoders: vec![],
     }
@@ -92,6 +93,30 @@ fn save_in_place_and_save_as_round_trip() {
     assert_eq!(o3.meta.title, "Renamed");
     assert!(!o3.recovered);
     assert_same(&s, &o3.store);
+}
+
+#[test]
+fn a_failure_is_kept_in_the_index_and_a_file_without_one_opens_as_before() {
+    let count = C + 100;
+    let ms = models(count);
+    let file = Arc::new(MemFile::new());
+    let s = record(file.clone(), &ms, count, 1 << 30);
+    // no failure: the key is not written at all, which is what a file from before it looks like
+    let mut m = meta(3);
+    m.state = CaptureState::Aborted;
+    lacap::save(&s, &m, &serde_json::Value::Null).unwrap();
+    let index = lacap::read_index(&*file).unwrap().index;
+    assert!(index["capture"].get("failure").is_none(), "{index}");
+    let o = reopen(file.to_bytes()).unwrap();
+    assert_eq!(o.meta.failure, None);
+    assert_eq!(o.meta.state, CaptureState::Aborted);
+    // with one: written as a string and read back
+    m.failure = Some("The cable came loose.".into());
+    lacap::save(&s, &m, &serde_json::Value::Null).unwrap();
+    let index = lacap::read_index(&*file).unwrap().index;
+    assert_eq!(index["capture"]["failure"], "The cable came loose.");
+    let o = reopen(file.to_bytes()).unwrap();
+    assert_eq!(o.meta.failure.as_deref(), Some("The cable came loose."));
 }
 
 #[test]
@@ -346,22 +371,30 @@ fn an_index_claiming_a_capture_beyond_the_store_limit_is_refused_with_a_reason()
     let s = record(file.clone(), &models(count), count, 1 << 30);
     lacap::save(&s, &meta(3), &serde_json::Value::Null).unwrap();
     let bytes = file.to_bytes();
-    for claimed in [logica_core::store::MAX_SAMPLES + 1, 1u64 << 52, u64::MAX >> 12] {
+    for claimed in [logica_core::store::MAX_SAMPLES + 1, u64::MAX >> 10] {
         let hostile = with_index(&bytes, |v| v["sampleCount"] = claimed.into());
         let e = reopen(hostile).unwrap_err();
         assert!(matches!(e, LacapError::Store(StoreError::TooLong { .. })), "{e}");
         assert!(e.to_string().contains("too long to hold"), "{e}");
     }
-    // The same edit within the limit is caught by the table check, not mistaken for a long capture.
-    let wrong = with_index(&bytes, |v| v["sampleCount"] = (count + C).into());
-    assert!(matches!(reopen(wrong).unwrap_err(), LacapError::Damaged(_)));
+    // The same edit within the limit, far or near, is caught by the table check (which lists the
+    // chunks the capture needs), not mistaken for a long capture.
+    for claimed in [u64::MAX >> 12, count + C] {
+        let wrong = with_index(&bytes, |v| v["sampleCount"] = claimed.into());
+        let e = reopen(wrong).unwrap_err();
+        assert!(
+            matches!(e, LacapError::Damaged(_)) && e.to_string().contains("but the capture needs"),
+            "{e}"
+        );
+    }
 }
 
-/// A long capture with a few edges: the file still has a 40-byte record per chunk (format 1.0),
-/// and the reopened store joins the quiet records back into runs.
+/// A capture past the store's old limit of 2^44 samples, with a few edges: the file still has a
+/// 40-byte record per chunk (format 1.0), written and read a piece at a time, and the reopened
+/// store joins the quiet records back into runs.
 #[test]
-fn quiet_runs_save_and_reopen_as_runs() {
-    let far = 1u64 << 34;
+fn a_capture_past_2_pow_44_samples_saves_and_reopens_with_its_quiet_runs() {
+    let far = 1u64 << 44;
     let count = far + 3 * C + 5;
     let ms = vec![
         Model { initial: Level::Low, edges: vec![5, 1000 * C + 3, far + 7, far + C] },
