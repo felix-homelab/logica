@@ -188,6 +188,52 @@ fn the_feeder_hands_on_each_channels_edges_from_the_window_on() {
     }
 }
 
+/// The whole intake against the reference, sample for sample: the stream design's test pattern on
+/// every width, cut into pieces of lengths that fall inside blocks, ends as the capture holds
+/// each line's level at every sample (what the decoder's per-run and the feeder's per-edge work
+/// must not change).
+#[test]
+fn the_intake_rebuilds_the_test_pattern_sample_for_sample_whatever_the_pieces() {
+    use logica_fnirsi_dla_protocol::packed::stream_pattern;
+    let samples = 6_000u64;
+    for (width, lines) in [(Width::W32, 32u32), (Width::W16, 16), (Width::W8, 8)] {
+        let mask = if lines == 32 { u32::MAX } else { (1u32 << lines) - 1 };
+        let mut bytes = Vec::new();
+        let mut encoder = Encoder::new(width);
+        for index in 0..samples {
+            encoder.push(stream_pattern(index) & mask, &mut |block| bytes.extend(block_to_bytes(block)));
+        }
+        encoder.finish(&mut |block| bytes.extend(block_to_bytes(block)));
+        for piece in [1usize, 7, 1_000, 1_024, 1_500, 100_000] {
+            let all: Vec<u32> = (0..lines).collect();
+            let feeder = Feeder::new(all.clone(), all.iter().map(|&line| info(line)).collect(), 1e6, samples);
+            let mut intake = Intake::new(width, StartRule::FromZero, feeder);
+            let mut sink = Recorder::default();
+            for part in bytes.chunks(piece) {
+                intake.push(part, &mut sink).unwrap();
+            }
+            assert_eq!(sink.end, samples, "{lines} lines in pieces of {piece}");
+            assert!(intake.feeder.loss_note().is_none());
+            // the levels at every sample, from each line's edges in one pass
+            for line in 0..lines {
+                let mut next = 0;
+                let mut level = sink.initial[line as usize] == Level::High;
+                for at in 0..samples {
+                    while next < sink.edges[line as usize].len() && sink.edges[line as usize][next] == at {
+                        level = !level;
+                        next += 1;
+                    }
+                    assert_eq!(
+                        level,
+                        stream_pattern(at) >> line & 1 == 1,
+                        "{lines} lines, pieces of {piece}: line {line} at sample {at}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn inputs_not_enabled_give_no_edges_however_busy_they_are() {
     // inputs 0, 2 and 31 enabled; every other input toggles at every sample
