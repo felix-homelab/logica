@@ -279,6 +279,13 @@ A payload is written to the backing only when it is pushed out of the cache (or 
 `.lacap` blob; whoever pushed it out appends it and records its place in the chunk summary. The
 item just inserted is never pushed out by its own insertion.
 
+When the backing cannot be written (a full disk), nothing is lost: the items that could not be
+written go back into the cache, which from then on pushes out only items already in the backing,
+and the store records why (`write_failure`). Reads go on working; the next data is refused with that
+reason, so the engine ends the capture `aborted`, with the reason in `failure`. A channel that ran
+ahead of the others when a capture failed is cut back to the last sample every channel has
+(`finish_cut`), so the capture is finished, readable and can be saved to another disk.
+
 Backings: memory (small captures, tests) and the `.lacap` file itself. A new capture is created
 inside a working `.lacap` in the data folder: chunks evicted while capturing are appended as blobs,
 and saving only appends the channel tables, index and footer (ADR 0005,

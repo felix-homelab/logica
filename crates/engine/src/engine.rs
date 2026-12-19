@@ -629,7 +629,13 @@ impl Engine {
                     return;
                 };
                 if let Err(e) = data.apply(&mut c.store) {
-                    r.failed = Some(e.to_string());
+                    r.failed = Some(match c.store.write_failure() {
+                        // a full disk: nothing that arrived is lost (`CaptureStore::write_failure`)
+                        Some(_) => format!(
+                            "{e}. Everything until then is kept in memory and can be saved to another disk."
+                        ),
+                        None => e.to_string(),
+                    });
                     r.stop.stop();
                 }
             }
@@ -764,7 +770,9 @@ impl Engine {
         };
         let have = c.store.sample_count();
         let end = if failed.is_some() { have } else { samples.unwrap_or(have).max(have) };
-        if let Err(e) = c.store.finish(end) {
+        // a channel that ran ahead of the others when the capture failed is cut back to where
+        // they all end, so the capture is finished, readable and saveable
+        if let Err(e) = c.store.finish_cut(end) {
             c.meta.notes.push(Note {
                 level: NoteLevel::Warning,
                 message: format!("The capture could not be finished: {e}."),

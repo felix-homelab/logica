@@ -125,6 +125,22 @@ do and what should happen; note the date, the versions and anything that differe
 request that touched the area. The checks of the window (install and file associations, drag and
 drop, native dialogs, live view, updates) are written again with the redesigned window.
 
+### A full disk during a capture
+
+`crates/core/tests/write_failure.rs` fills a simulated disk on every run. The engine test
+`a_full_disk_ends_the_capture_readable_and_saveable` (`crates/engine/tests/capture_end.rs`) fills a
+real one and is ignored unless asked for. On macOS, with a 16 MiB disk image:
+
+```sh
+hdiutil create -size 16m -fs HFS+ -volname LogicaFull -layout NONE full.dmg
+hdiutil attach full.dmg -mountpoint "$PWD/full" -nobrowse
+LOGICA_FULL_DISK_DIR="$PWD/full" cargo test -p logica-engine --test capture_end full_disk -- --ignored
+hdiutil detach full && rm full.dmg
+```
+
+The capture ends `aborted` with "No space left on device" in `failure`; detection and measurements
+work on what was kept, and it saves to another disk. Never point it at a disk other programs use.
+
 ### Claude Code through `logica mcp`
 
 Setup: `cargo build -p logica-cli`, then register the binary once:
