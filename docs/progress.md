@@ -97,9 +97,9 @@ Logica
     │   ├── [~] USB 3, written by us in Rust (firmware/usb3-research.md)
     │   │   ├── [x] Link comes up; the computer enumerates it; commands work over it
     │   │   ├── [x] A test stream leaves at 219 to 262 MB/s (the stock device: 250); on
-    │   │   │       macOS 284 MB/s in bursts of four and 297 (the computer idle) to 312 (busy)
-    │   │   │       of five, with reads of one burst and the firmware built for speed; bursts
-    │   │   │       of six and more fail there
+    │   │   │       macOS 296 MiB/s in bursts of four and 311 of five, with reads of one
+    │   │   │       burst, 32 of them waiting, and the firmware built for speed; bursts of
+    │   │   │       six and more fail there
     │   │   ├── [x] A failed stream does not block the next one
     │   │   ├── [~] Why the stream's rate changes between runs: on macOS it follows the
     │   │   │       size of the host's reads and how many wait; each burst costs 4.4 µs

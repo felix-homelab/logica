@@ -62,6 +62,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   a fifth faster.** The driver reads the stream one burst at a time: on a DLA-32 Plus
   242 MB/s reach the computer instead of 197, which is 97 MS/s of 32 channels that change
   with every sample. Other systems read as before. (#129)
+- **On macOS, the stream from an FNIRSI DLA with Logica's experimental firmware keeps more
+  room to spare.** The driver keeps 32 reads waiting instead of 16: on a DLA-32 Plus the
+  firmware's test stream reaches the computer at 296 MiB/s instead of 284, and keeps its
+  fastest rate when every processor core is busy. Other systems read as before. (#180)
 - **Logica's experimental firmware for the FNIRSI DLA passes a whole capture at 100 MS/s on
   to the computer.** The firmware is now built for speed instead of for size: on a DLA-32
   Plus 250 MB/s reach a MacBook instead of 226 to 245, which is every sample of 32 channels

@@ -953,8 +953,9 @@ examples have them **[O]**:
     runs with reads of one burst, four and five packets, without a wrong word.
   - So the 14.6 µs and the 17 µs seen on Windows are probably this too: what the host does
     at the end of a burst depends on where its read ends. **[I]** Why is not known. The
-    driver now reads one burst at a time with 16 reads waiting, on macOS only
-    (`BURST_READS` in the driver's `boot.rs`); on Windows it was not measured again.
+    driver now reads one burst at a time with 32 reads waiting (16 until 2026-12-19, see
+    "Where the Mac's rate is set" below), on macOS only (`BURST_READS` and `WAITING` in the
+    driver's `boot.rs`); on Windows it was not measured again.
   - **Six packets or more in a burst do not work on this host at all.** With large reads
     the first read fails at once ("not responding", `0xe00002ed`), and the firmware sees no
     event: the host took no packet, was told again after 5 ms, and reset the endpoint.
