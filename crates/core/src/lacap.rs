@@ -107,6 +107,15 @@ struct Index {
     /// Session state saved with the capture (decoder instances, markers, notes; defined in M1).
     #[serde(default)]
     session: serde_json::Value,
+    /// Where the kept part of a ring capture begins (ADR 0018): samples before it were dropped
+    /// while capturing, and the channel tables hold them as one quiet run. Absent (0) otherwise;
+    /// older builds ignore it and show that run as a flat line.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    first_sample: Sample,
+}
+
+fn is_zero(s: &Sample) -> bool {
+    *s == 0
 }
 
 /// A capture read from a `.lacap` file.
@@ -281,6 +290,7 @@ fn write_index_and_footer(
         capture: meta.clone(),
         tables,
         session: session.clone(),
+        first_sample: store.first_sample(),
     };
     let json = serde_json::to_vec(&index)
         .map_err(|e| LacapError::Damaged(format!("the index could not be written ({e})")))?;
@@ -780,6 +790,7 @@ fn open_save(file: Arc<dyn RandomAccess>, cache_budget: usize, save: LastSave) -
             message: "The last save of this file was interrupted or is damaged; it was opened as it was at the save before. Saving again removes the unfinished part.".into(),
         });
     }
-    let store = CaptureStore::from_parts(channels, index.sample_count, file, valid_end, cache_budget);
+    let mut store = CaptureStore::from_parts(channels, index.sample_count, file, valid_end, cache_budget);
+    store.set_first_sample(index.first_sample).map_err(|e| LacapError::Damaged(e.to_string()))?;
     Ok(Opened { store, meta, session: index.session, recovered })
 }

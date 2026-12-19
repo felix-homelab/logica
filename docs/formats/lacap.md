@@ -64,6 +64,13 @@ What a chunk, its kinds and the levels of detail (LOD) mean is in
 - **Optional index keys.** `capture.failure` (why a capture ended in failure, a string) is written
   only when there is one; files without it open as before, and a reader that does not know it
   ignores it (the index reader does not refuse unknown keys), so it needs no version bump.
+  `capture.limit` (`{ resource: "memory" | "disk", message }`, the capture guard ended it, ADR 0018)
+  is the same. `firstSample` (top level) is where the kept part of a ring capture begins, a chunk
+  start: the capture kept its newest part only, its sample numbers stay those of the whole capture,
+  and every channel table begins with one quiet run (or quiet records) over the dropped chunks, at
+  the level the kept part begins with. A reader refuses levels before it; one that does not know
+  the key shows that run as a flat line. A `firstSample` that is not a chunk start within the
+  capture, or with transitions before it, is damage.
 - **Quiet stretches: run records (1.1).** A run record stands for a run of quiet chunks at one
   level, starting at the chunk after the previous record's last one; it has no blob and no coarse
   LOD. It has no position of its own, so runs can neither overlap nor leave gaps. A table with run

@@ -407,7 +407,7 @@ impl LiveDecode {
         let start = analysis_start(meta).min(store.sample_count());
         let start_levels = slots
             .iter()
-            .map(|&s| if start == 0 { store.initial_level(s) } else { store.level_at(s, start - 1) })
+            .map(|&s| store.level_before(s, start))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
         let setup = DecoderSetup {

@@ -121,8 +121,7 @@ pub(crate) fn stats(e: &mut Engine, _: &Ctx, i: MeasureStatsIn) -> Result<Done, 
     let from = i.from.unwrap_or(0).min(n);
     let to = i.to.unwrap_or(n).min(n).max(from);
     let rate = c.meta.sample_rate_hz;
-    let initial = if from == 0 { c.store.initial_level(slot) } else { c.store.level_at(slot, from - 1) }
-        .map_err(store_err)?;
+    let initial = c.store.level_before(slot, from).map_err(store_err)?;
     let mut edges = Vec::new();
     let mut end = to;
     let mut note = None;

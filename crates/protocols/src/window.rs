@@ -92,8 +92,7 @@ impl Window {
         }
         let mut channels = Vec::with_capacity(store.slots());
         for ((slot, info), mut edges) in meta.channels.iter().enumerate().zip(edges) {
-            let initial =
-                if start == 0 { store.initial_level(slot)? } else { store.level_at(slot, start - 1)? };
+            let initial = store.level_before(slot, start)?;
             // read before a later channel shortened the window
             edges.truncate(edges.partition_point(|&e| e < end));
             channels.push(WinChannel { index: info.index, slot, name: info.name.clone(), initial, edges });
