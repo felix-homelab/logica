@@ -60,6 +60,31 @@ Sustained, whole engine, `pattern32`, 60 s: 133 MS/s, 333 MB/s, steady from the 
 step, in #203); a signal that is all edges (`worst`, 16 per sample) is the store's limit, 140
 M edges/s, 29 MB/s of packed stream, and no mode of the analyser makes that.
 
+### Every width, packed and plain, against the rates of #208 (December 2026)
+
+The benchmark also takes `pattern4` (the test pattern on 4 channels) and `plain4`, `plain8`,
+`plain16`, `plain32`: a busy bus whose value changes at every third sample, too often for the
+runs to fit, so every block is a plain one (the stream a design sends when the signal is busy
+at that width). It is 0.5 to 1 edge a sample, which is what a bus does; `worst` stays the
+all-edges extreme. The rates the analyser is planned to reach (#208), and what the stock
+firmware does (250 MB/s of raw blocks: 8 channels at 250 MS/s, 4 at 500, 2 at 1 GS/s, 16 at
+125), are in MB/s of the stream: 512 MB/s is 1 GS/s on 4, 500 MS/s on 8, 250 on 16, 125 on 32.
+
+Whole engine, 5 s, pump 2 ms, before the stages of #203 were split (main at #216):
+
+| Width | Packed pattern | Plain, busy bus | Needed for 512 MB/s |
+|---|---|---|---|
+| W4 | 230 MS/s (117 MB/s) | 259 MS/s (133 MB/s) | 1,000 MS/s |
+| W8 | 190 MS/s (190 MB/s) | 236 MS/s (242 MB/s) | 500 MS/s (250 for the first target) |
+| W16 | 166 MS/s (249 MB/s) | 218 MS/s (298 MB/s) | 250 MS/s |
+| W32 | 135 MS/s (338 MB/s) | 152 MS/s (415 MB/s) | 125 MS/s |
+
+The first target, plain 8 channels at 250 MS/s, is missed by 6 %, with no headroom; 512 MB/s is
+missed on every width (80 % of it at best, plain 32). Each stage alone, plain busy bus: reader
+and decoder 930 / 526 / 446 / 239 MS/s on 4 / 8 / 16 / 32, adding the feeder 329 / 266 / 221 /
+153 MS/s, adding the store 162 / 135 / 123 / 99 MS/s on the calling thread. The store takes 183
+to 190 M edges/s on this signal.
+
 ## The engine and the MCP tools, before and after a round of speed-ups (December 2026)
 
 Machine: a development laptop (Intel Core i7-1370P, Windows 11, Rust 1.100.0), not the reference
