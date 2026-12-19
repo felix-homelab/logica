@@ -152,7 +152,7 @@ impl UartMachine {
         if let Some(last_end) = self.last_end
             && (start as f64) < last_end
         {
-            self.pos = num::ceil(last_end);
+            self.pos = num::ceil(last_end).max(start + 1);
             return Ok(true);
         }
         let t = c.t;
@@ -167,7 +167,7 @@ impl UartMachine {
                         "A pulse shorter than half a bit: noise, or the baud rate is too low.",
                     )),
             );
-            self.pos = mid(0.0);
+            self.pos = mid(0.0).max(start + 1);
             ed.release_before(self.pos);
             return Ok(true);
         }
@@ -252,7 +252,8 @@ impl UartMachine {
         }
         let last_end = start as f64 + t * (stop_at + 0.5);
         self.last_end = Some(last_end);
-        self.pos = num::ceil(last_end);
+        // beyond 2^53 samples a float cannot tell one sample from the next: still move on
+        self.pos = num::ceil(last_end).max(start + 1);
         if !stop_ok {
             // resynchronise on the next return to idle
             self.resync = Some(self.pos);
