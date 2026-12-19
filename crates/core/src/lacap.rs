@@ -107,6 +107,15 @@ struct Index {
     /// Session state saved with the capture (decoder instances, markers, notes; defined in M1).
     #[serde(default)]
     session: serde_json::Value,
+    /// Where the kept part of a ring capture begins (ADR 0018): samples before it were dropped
+    /// while capturing, and the channel tables hold them as one quiet run. Absent (0) otherwise;
+    /// older builds ignore it and show that run as a flat line.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    first_sample: Sample,
+}
+
+fn is_zero(s: &Sample) -> bool {
+    *s == 0
 }
 
 /// A capture read from a `.lacap` file.
@@ -195,6 +204,7 @@ fn write_table(
     chunks: &[ChunkSummary],
     locs: &[(Option<BlobLoc>, Option<BlobLoc>)],
     runs: bool,
+    coarse: &dyn Fn(&ChunkSummary) -> LacapResult<Arc<CoarseLod>>,
 ) -> LacapResult<BlobLoc> {
     let len = table_len(chunks, runs);
     let count = chunks.last().map_or(0, ChunkSummary::end);
@@ -247,7 +257,8 @@ fn write_table(
             }
         }
     }
-    for lod in chunks.iter().filter_map(|c| c.coarse.as_ref()) {
+    for c in chunks.iter().filter(|c| c.kind != ChunkKind::Quiet) {
+        let lod = coarse(c)?;
         lod.counts.iter().for_each(|v| p.extend_from_slice(&v.to_le_bytes()));
         p.extend_from_slice(&lod.start_levels);
         if p.len() >= PIECE {
@@ -281,6 +292,7 @@ fn write_index_and_footer(
         capture: meta.clone(),
         tables,
         session: session.clone(),
+        first_sample: store.first_sample(),
     };
     let json = serde_json::to_vec(&index)
         .map_err(|e| LacapError::Damaged(format!("the index could not be written ({e})")))?;
@@ -341,7 +353,8 @@ pub fn save(store: &CaptureStore, meta: &CaptureMeta, session: &serde_json::Valu
             chunks.iter().map(|c| (c.payload_at.get().copied(), c.fine_at.get().copied())).collect();
         let slot32 = u32::try_from(slot).unwrap_or(u32::MAX);
         let at = store.reserve(table_len(chunks, runs));
-        let loc = write_table(&*file, at, slot32, chunks, &locs, runs)?;
+        let loc =
+            write_table(&*file, at, slot32, chunks, &locs, runs, &|c| Ok(store.coarse(slot, c.first)?))?;
         tables.push([loc.offset, loc.len]);
     }
     let minor = u16::from(runs);
@@ -390,7 +403,7 @@ pub fn save_as(
             };
             locs.push((Some(payload), fine));
         }
-        let loc = write_table(dest, at, slot32, chunks, &locs, runs)?;
+        let loc = write_table(dest, at, slot32, chunks, &locs, runs, &|c| Ok(store.coarse(slot, c.first)?))?;
         at += loc.len;
         tables.push([loc.offset, loc.len]);
     }
@@ -633,7 +646,7 @@ fn read_table(
                 *v = u16::from_le_bytes(*two);
             }
             lod.start_levels.copy_from_slice(&b[COARSE_BUCKETS * 2..]);
-            c.coarse = Some(Box::new(lod));
+            c.coarse = Some(Arc::new(lod));
         }
         chunks.push(c);
     }
@@ -780,6 +793,7 @@ fn open_save(file: Arc<dyn RandomAccess>, cache_budget: usize, save: LastSave) -
             message: "The last save of this file was interrupted or is damaged; it was opened as it was at the save before. Saving again removes the unfinished part.".into(),
         });
     }
-    let store = CaptureStore::from_parts(channels, index.sample_count, file, valid_end, cache_budget);
+    let mut store = CaptureStore::from_parts(channels, index.sample_count, file, valid_end, cache_budget);
+    store.set_first_sample(index.first_sample).map_err(|e| LacapError::Damaged(e.to_string()))?;
     Ok(Opened { store, meta, session: index.session, recovered })
 }

@@ -397,7 +397,29 @@ fn seeds() -> Vec<Vec<u8>> {
         build(40, 1, 4),
         compact,
         build_runs(2),
+        build_ring(),
     ]
+}
+
+/// A ring capture (ADR 0018): its first chunks dropped, so the index has `firstSample` and the
+/// tables begin with one quiet run over what was dropped.
+fn build_ring() -> Vec<u8> {
+    let count = 5 * C + 99;
+    let models =
+        [mixed_model(9, 0, count, Level::High), Model { initial: Level::Low, edges: vec![1, 3 * C + 2] }];
+    let file = Arc::new(MemFile::new());
+    let mut s = lacap::new_capture(file.clone(), &[Level::High, Level::Low], 1 << 30).unwrap();
+    for (slot, m) in models.iter().enumerate() {
+        s.push_edges(slot, &m.edges).unwrap();
+    }
+    s.extend(0, count).unwrap();
+    s.extend(1, count).unwrap();
+    assert_eq!(s.drop_before(3 * C), 3 * C);
+    s.finish(count).unwrap();
+    let mut m = meta(3);
+    m.channels.truncate(2);
+    lacap::save(&s, &m, &serde_json::json!({})).unwrap();
+    file.to_bytes()
 }
 
 /// A format 1.1 file, saved `saves` times: long enough for run records, with runs at the start, between
@@ -443,6 +465,7 @@ fn run(bytes: Vec<u8>) -> Result<(), LacapError> {
         };
         check(o.store.edges_in(slot, 0, end).map(drop));
         check(o.store.level_at(slot, end.saturating_sub(1)).map(drop));
+        check(o.store.level_at(slot, o.store.first_sample()).map(drop));
         check(o.store.transitions_in(slot, 0, end).map(drop));
         check(o.store.lod(slot, 0, (end / 64).max(1), 64).map(drop));
     }

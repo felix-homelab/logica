@@ -239,7 +239,10 @@ is offset 0, and every chunk can be read on its own.
 Per channel and bucket: the transition count (saturating at 65,535) and the level at the bucket
 start. Its memory follows activity, not length:
 
-- **Coarse** (buckets of 2^16 samples, 256 per chunk): resident, for every non-quiet chunk.
+- **Coarse** (buckets of 2^16 samples, 256 per chunk, 544 bytes): for every non-quiet chunk.
+  A capture being written keeps it in the chunk cache with the payload and writes it to the
+  working file when it is pushed out (a LOD blob of shift 16, which only a working file holds);
+  a capture read from a file holds it with the summary, from the channel table (ADR 0018).
 - **Fine** (buckets of 2^8 samples): only for dense chunks (more than 4,096 transitions), kept in
   the same evictable cache as payloads and stored in `.lacap`.
 - Other bucket sizes are derived by summing; sparse chunks answer from their offsets; quiet chunks
@@ -281,7 +284,7 @@ its lanes are every channel one of its frames is on.
 
 | Hot data | Cold data |
 |---|---|
-| chunk payloads and fine levels of detail in a least-recently-used cache with a byte budget (default 512 MB, adjustable); summaries and coarse levels always resident | a **backing**: chunks leaving the cache are written there and read back by offset |
+| chunk payloads and fine levels of detail in a least-recently-used cache with a byte budget (default 512 MB, adjustable), and the coarse levels of a capture being written; summaries always resident | a **backing**: chunks leaving the cache are written there and read back by offset |
 
 A payload is written to the backing only when it is pushed out of the cache (or at save), as a
 `.lacap` blob; whoever pushed it out appends it and records its place in the chunk summary. The
@@ -293,6 +296,15 @@ and the store records why (`write_failure`). Reads go on working; the next data 
 reason, so the engine ends the capture `aborted`, with the reason in `failure`. A channel that ran
 ahead of the others when a capture failed is cut back to the last sample every channel has
 (`finish_cut`), so the capture is finished, readable and can be saved to another disk.
+
+**Dropping the oldest chunks** (a ring capture, ADR 0018): `drop_before` drops whole chunks at the
+head of every channel, as far as all of them completed theirs. They become one quiet run from
+chunk 0, so sample indices stay those of the whole capture and nothing is renumbered;
+`first_sample` says where the kept part begins. Reading a level before it is refused with the
+reason, edges and transitions there are none, and the level of detail draws it flat at the level
+the kept part begins with. Their payloads leave the cache and their blobs are released to the
+backing: a ring capture's working file is a `formats::segmented::SegmentedFile`, segments of
+1 GiB of one address space, and a segment whose blobs were all released is deleted.
 
 Backings: memory (small captures, tests) and the `.lacap` file itself. A new capture is created
 inside a working `.lacap` in the data folder: chunks evicted while capturing are appended as blobs,
@@ -330,6 +342,15 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   rate), and ends the capture past the end limit as a stop does, with `limit` naming the resource
   and the reason. Defaults: warn at half the machine's memory and end at three quarters; warn
   below 10 GB free and end below 5 GB. `LOGICA_GUARD` overrides them.
+- **A ring capture** (`capture.start` with `keep: { seconds?, megabytes? }`, ADR 0018) keeps only
+  its newest part: after the live decoders took in what arrived, the engine drops the oldest
+  chunks beyond it, the frames and packets decoded from them and the value-series pages no longer
+  needed. Sample numbers count from the capture's start; the summary's `firstSample` says where
+  the kept part begins. Every command that takes an optional range (detection and `summarize`,
+  measurements, search, decoded frames, virtual analog values and their export, the picture)
+  defaults to the kept part; a range that ends in the dropped part is refused with the reason, and
+  one that starts before it is cut to start where the kept part begins, with a note where the
+  answer has one. The waveform read draws the dropped part flat, as the window zooms out over it.
 - Several devices can capture into one capture; a merger lines their data up
   ([development/drivers.md](development/drivers.md#several-devices-in-one-capture)).
 - Every block carries its sample range. A capture that lost data, or cannot tell whether it did,

@@ -284,7 +284,8 @@ fn representation_switches_at_the_documented_thresholds() {
     assert_eq!(s.chunks(1).unwrap()[0].kind, ChunkKind::Bits);
     let c1 = &s.chunks(2).unwrap()[1];
     assert!(c1.has_fine);
-    assert!(c1.coarse.as_ref().unwrap().saturated(0));
+    assert!(c1.coarse.is_none(), "a capture being written keeps it in the cache");
+    assert!(s.coarse(2, 1).unwrap().saturated(0));
     assert_eq!(s.transitions_in(2, C, C + 65_536).unwrap(), 65_536, "exact despite saturation");
     assert_eq!(s.lod(2, C, 1 << 16, 2).unwrap()[0].transitions, 65_536);
     assert_eq!(s.lod(2, 0, C, 2).unwrap()[1].transitions, 65_536);
@@ -595,9 +596,10 @@ fn resident_bytes_follow_active_chunks_not_length() {
     let open = s.resident_bytes();
     s.advance_to(1101 * C).unwrap();
     let busy = s.resident_bytes();
-    // a summary, a coarse LOD of 544 bytes and the list's spare room per chunk with an edge
+    // a summary and the list's spare room per chunk with an edge; its coarse LOD of 544 bytes is
+    // in the cache with its payload (ADR 0018)
     let per = (busy - quiet) / 101;
-    assert!((544..1200).contains(&per), "{per} bytes per active chunk");
+    assert!((64..400).contains(&per), "{per} bytes per active chunk");
     assert!(open > quiet, "the chunk being written counts too");
-    assert_eq!(s.cache_stats().used as u64, 101 * 4, "payloads are in the cache, not counted here");
+    assert_eq!(s.cache_stats().used as u64, 101 * (4 + 544), "payloads and coarse LODs are in the cache");
 }

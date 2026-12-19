@@ -214,6 +214,10 @@ command exists for agents and the command line too (ADR 0001).
   with the engine's reason. One that fails after data arrived is said the same way, with the
   reason (`capture.done` with `failure`) and that what arrived is kept; a stop by the person is not
   a failure and says nothing.
+- The capture guard's warning before memory or disk run out, and its end of a capture, are said
+  in a notice with the engine's sentence (`capture.limit`, ADR 0018).
+- A Stream capture "until I stop it" can "keep only the newest part": the seconds to keep go to
+  `capture.start` as `keep`, and a note says that older samples are dropped while it runs.
 - Work that takes time (opening a file, saving, decoding, searching) is said in a card at the
   top of the window once it runs longer than 0.4 s, with the time it has run from 3 s on; a
   waveform says "Reading the waveform…" until its first data is drawn. A notice that

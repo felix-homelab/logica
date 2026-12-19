@@ -153,6 +153,12 @@ impl LiveStack {
         Ok(LiveStack { decoder: p.stacked(&setup, None)?, frames: 0, packets: 0 })
     }
 
+    /// The decoder below forgot `frames` and `packets` from its front (a ring capture).
+    pub fn shift(&mut self, frames: usize, packets: usize) {
+        self.frames = self.frames.saturating_sub(frames);
+        self.packets = self.packets.saturating_sub(packets);
+    }
+
     /// Reads what `below` holds beyond what was read before and appends what the decoder
     /// emitted to `into`. Returns whether anything was appended.
     pub fn advance(&mut self, below: &DecodeResult, into: &mut DecodeResult) -> bool {

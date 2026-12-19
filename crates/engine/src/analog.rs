@@ -152,6 +152,11 @@ impl Analog {
         }
     }
 
+    /// Forgets the points no sample from `first` on needs (a ring capture).
+    pub fn drop_before(&mut self, first: Sample) {
+        self.series.drop_before(first);
+    }
+
     /// Takes in what arrived since the last call. Returns whether anything changed.
     pub fn advance_live(&mut self, store: &CaptureStore) -> bool {
         let Some(live) = self.live.as_mut() else { return false };

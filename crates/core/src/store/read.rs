@@ -101,7 +101,9 @@ fn round_down(v: u64, shift: u32) -> u64 {
 
 impl CaptureStore {
     fn check_sample(&self, s: Sample) -> StoreResult<()> {
-        if s < self.sample_count() {
+        if s < self.first_sample() {
+            Err(StoreError::Dropped { sample: s, first: self.first_sample() })
+        } else if s < self.sample_count() {
             Ok(())
         } else {
             Err(StoreError::OutOfRange { sample: s, count: self.sample_count() })
@@ -145,13 +147,18 @@ impl CaptureStore {
             if sum.kind == ChunkKind::Quiet {
                 return Ok(sum.entry);
             }
-            if let Some(c) = &sum.coarse
-                && off.is_multiple_of(1 << COARSE_SHIFT)
-            {
-                return Ok(c.start_level(idx(off >> COARSE_SHIFT)));
+            // a coarse LOD is 544 bytes, a payload up to 2 MiB
+            if off.is_multiple_of(1 << COARSE_SHIFT) {
+                return Ok(self.coarse(slot, k)?.start_level(idx(off >> COARSE_SHIFT)));
             }
         }
         Ok(self.view(slot, k)?.level_at(off))
+    }
+
+    /// Level of `slot` just before sample `s`: the initial level at the first sample kept (0, or
+    /// where a ring capture's kept part begins, whose level the dropped part reads as).
+    pub fn level_before(&self, slot: usize, s: Sample) -> StoreResult<Level> {
+        if s <= self.first_sample() { self.initial_level(slot) } else { self.level_at(slot, s - 1) }
     }
 
     /// A cursor answering levels of `slot`, amortised O(1) for increasing positions.
@@ -182,11 +189,13 @@ impl CaptureStore {
     }
 
     /// Merged edges of `slots` after sample `start` and before `end`, in batches (`docs/architecture.md`). The
-    /// levels at `start` are [`EdgeMerger::start_levels`].
+    /// levels at `start` are [`EdgeMerger::start_levels`]; a `start` before the first sample kept
+    /// is that sample (what was dropped has no edges).
     pub fn merger(&self, slots: &[usize], start: Sample, end: Sample) -> StoreResult<EdgeMerger<'_>> {
         if slots.len() > 256 {
             return Err(StoreError::Invalid("A decoder can use at most 256 channels.".into()));
         }
+        let start = start.max(self.first_sample());
         let end = end.min(self.sample_count());
         let mut levels = Vec::with_capacity(slots.len());
         let mut iters = Vec::with_capacity(slots.len());
@@ -239,9 +248,8 @@ impl CaptureStore {
             return Ok(u64::from(s.transitions));
         }
         let (c0, c1) = (round_up(lo, COARSE_SHIFT), round_down(hi, COARSE_SHIFT));
-        if let Some(coarse) = &s.coarse
-            && c0 < c1
-        {
+        if c0 < c1 {
+            let coarse = self.coarse(slot, k)?;
             let mut sum = 0u64;
             for j in idx(c0 >> COARSE_SHIFT)..idx(c1 >> COARSE_SHIFT) {
                 sum += if coarse.saturated(j) {
@@ -297,7 +305,8 @@ impl CaptureStore {
             let b1 = b0.saturating_add(bucket).min(end);
             out.push(LodBucket {
                 transitions: self.transitions_in(slot, b0, b1)?,
-                start_level: self.level_at(slot, b0)?,
+                // what was dropped has no edges and draws at the level the kept part begins with
+                start_level: self.level_at(slot, b0.max(self.first_sample()))?,
             });
             b0 = b1;
         }

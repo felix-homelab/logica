@@ -1,6 +1,6 @@
 //! Chunk summaries and payloads (`docs/architecture.md`, "Transitions, chunked").
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use super::lod::CoarseLod;
 use super::{CHUNK_BITS_BYTES, CHUNK_WORDS, Level, MAX_OFFSETS};
@@ -69,8 +69,12 @@ pub struct ChunkSummary {
     pub payload_at: OnceLock<BlobLoc>,
     /// Where the fine LOD is in the backing, once written.
     pub fine_at: OnceLock<BlobLoc>,
-    /// Coarse LOD; `None` for quiet chunks.
-    pub coarse: Option<Box<CoarseLod>>,
+    /// Coarse LOD, when it is held here: in a capture read from a file. A capture being written
+    /// keeps the coarse LODs of its completed chunks in the cache, as it does payloads, so its
+    /// resident memory does not grow by them (ADR 0018). `None` for quiet chunks.
+    pub coarse: Option<Arc<CoarseLod>>,
+    /// Where the coarse LOD is in the working file, once the cache pushed it out.
+    pub coarse_at: OnceLock<BlobLoc>,
 }
 
 impl ChunkSummary {
@@ -87,12 +91,24 @@ impl ChunkSummary {
             payload_at: OnceLock::new(),
             fine_at: OnceLock::new(),
             coarse: None,
+            coarse_at: OnceLock::new(),
         }
     }
 
     /// The chunk after the last one this summary covers.
     pub fn end(&self) -> u64 {
         self.first + self.count
+    }
+
+    /// Bytes of the chunk's payload and fine LOD, wherever they are (the cache counts the same).
+    pub fn data_bytes(&self) -> u64 {
+        let payload = match self.kind {
+            ChunkKind::Quiet => 0,
+            ChunkKind::Offsets => u64::from(self.transitions) * 4,
+            ChunkKind::Bits => CHUNK_BITS_BYTES as u64,
+        };
+        let fine = if self.has_fine { (super::FINE_BUCKETS * 2 + super::FINE_BUCKETS / 8) as u64 } else { 0 };
+        payload + fine
     }
 }
 
@@ -148,6 +164,29 @@ impl Summaries {
     pub fn heap_bytes(&self) -> usize {
         self.list.capacity() * std::mem::size_of::<ChunkSummary>()
             + self.coarse * std::mem::size_of::<CoarseLod>()
+    }
+
+    /// Drops every chunk before `k` (at most the completed ones): they become one quiet run from chunk 0 at
+    /// the level chunk `k` begins with, which readers never read past the store's first sample.
+    /// Returns the summaries dropped that had transitions, whose blobs are no longer needed.
+    pub(crate) fn drop_head(&mut self, k: u64) -> Vec<ChunkSummary> {
+        if k == 0 || k > self.chunk_count() {
+            return Vec::new();
+        }
+        let i = self.list.partition_point(|s| s.end() <= k);
+        let mut dropped: Vec<ChunkSummary> = self.list.drain(..i).collect();
+        let entry = self.list.first().map(|s| s.entry).or(dropped.last().map(|s| s.exit)).unwrap_or_default();
+        dropped.retain(|s| s.kind != ChunkKind::Quiet);
+        self.coarse -= dropped.iter().filter(|s| s.coarse.is_some()).count();
+        match self.list.first_mut() {
+            // a quiet run across `k` reaches back to chunk 0
+            Some(s) if s.kind == ChunkKind::Quiet => {
+                s.count += s.first;
+                s.first = 0;
+            }
+            _ => self.list.insert(0, ChunkSummary::quiet(0, k, entry)),
+        }
+        dropped
     }
 
     /// Forgets every chunk from `k` on (a channel cut back to where the others end). Returns the
@@ -275,6 +314,27 @@ mod tests {
         assert!(s.cut_from(1).is_some());
         assert_eq!(s.chunk_count(), 1, "a run cut at its first chunk is gone");
         assert!(s.cut_from(1).is_none(), "chunk 1 is not completed");
+    }
+
+    #[test]
+    fn dropping_the_head_leaves_one_quiet_run_from_chunk_0() {
+        let mut s = Summaries::default();
+        s.push(active(0));
+        s.push(ChunkSummary::quiet(1, 10, Level::Low));
+        s.push(active(11));
+        s.push(active(12));
+        assert!(s.drop_head(14).is_empty(), "chunk 14 is not completed");
+        // into the quiet run: it reaches back to chunk 0
+        let dropped = s.drop_head(5);
+        assert_eq!(dropped.iter().map(|c| c.first).collect::<Vec<_>>(), vec![0]);
+        assert_eq!((s.len(), s[0].first, s[0].count), (3, 0, 11));
+        assert_eq!(s.position(3), Some(0));
+        assert_eq!(s.position(12), Some(2), "found by search once the list is shorter");
+        let dropped = s.drop_head(12);
+        assert_eq!(dropped.iter().map(|c| c.first).collect::<Vec<_>>(), vec![11]);
+        assert_eq!((s.len(), s[0].count, s.chunk_count()), (2, 12, 13));
+        assert_eq!(s.drop_head(13).len(), 1, "every completed chunk");
+        assert_eq!((s.len(), s.chunk_count(), s.heap_bytes() > 0), (1, 13, true));
     }
 
     #[test]

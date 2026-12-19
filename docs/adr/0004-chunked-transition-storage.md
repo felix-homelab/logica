@@ -11,6 +11,7 @@ channels. Captures here reach several billion samples per channel and grow while
 Store transitions per channel in fixed chunks of 2^24 samples, as chunk-relative 32-bit offsets,
 falling back to raw bits for chunks denser than the raw form, and nothing for quiet chunks; a run
 of quiet chunks shares one summary. Keep a coarse level of detail resident for every active chunk
+(a capture being written keeps it in the chunk cache instead: ADR 0018)
 and a fine one for dense chunks only, so LOD memory follows activity. Details in [architecture](../architecture.md#transitions-chunked-adr-0004).
 
 ## Consequences

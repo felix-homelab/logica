@@ -104,6 +104,21 @@ the ten or so small allocations for a frame's label and detail (Windows' allocat
 60 ns each). `render` is mostly PNG compression. Measuring a channel with a million edges in the
 window takes about 25 ms in several passes over temporary lists.
 
+## Resident memory of a long live capture (December 2026)
+
+`crates/core/tests/resident.rs` with `LOGICA_RESIDENT_SECONDS=600`, release build, this Mac: 32
+channels at 100 MS/s with an edge on every channel in every chunk (the regime of the cases (a)
+and (b) of #186), 589 s of data into a working file on disk, cache budget 8 MB. The heap is
+counted by an allocator; the cache's own bytes are taken off.
+
+| | Heap beyond the cache | Per hour | Counted by the store (`resident_bytes`) |
+|---|---|---|---|
+| Coarse LODs resident (before) | 150.5 KB/s | 0.54 GB | 121.3 KB/s |
+| Coarse LODs through the cache (ADR 0018) | 38.0 KB/s | 0.14 GB | 22.8 KB/s |
+
+The issue measured 126 to 157 KB/s for the same regime. What is left is one summary per channel
+and chunk with an edge; a ring capture (`keep`) holds steady.
+
 ## USB: the DLA-32 Plus (December 2026)
 
 Measured on Windows 11 with WinUSB and nusb, sixteen 1 MiB reads queued

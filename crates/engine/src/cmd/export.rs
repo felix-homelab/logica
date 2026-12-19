@@ -15,7 +15,7 @@ use crate::analog::Analog;
 use crate::contract::{CommandError, ErrorCode};
 use crate::engine::{Ctx, Done, Engine, err};
 
-use super::out;
+use super::{kept_range, out};
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -126,8 +126,7 @@ pub(crate) fn export(e: &mut Engine, _: &Ctx, i: AnalogExportIn) -> Result<Done,
             })
         })
         .collect::<Result<_, _>>()?;
-    let from = i.from.unwrap_or(0);
-    let to = i.to.unwrap_or(c.store.sample_count());
+    let (from, to, _) = kept_range(&c.store, i.from, i.to)?;
     if to <= from {
         return Err(err(ErrorCode::InvalidInput, "The range is empty: `to` must be after `from`."));
     }

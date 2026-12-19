@@ -22,7 +22,7 @@ use super::blob::{self, BLOB_HEADER};
 use super::cache::{CacheKey, CacheStats, Cached, ChunkCache, Part};
 use super::chunk::{BlobLoc, ChunkSummary, Payload, Summaries};
 use super::error::{StoreError, StoreResult};
-use super::lod::FineLod;
+use super::lod::{CoarseLod, FineLod};
 use super::write::{ChannelState, Completed, check_slot};
 use super::{Level, MAX_SAMPLES, Sample};
 use crate::io::RandomAccess;
@@ -32,6 +32,9 @@ pub struct CaptureStore {
     pub(crate) channels: Vec<ChannelState>,
     /// Samples readable on every channel.
     sample_count: Sample,
+    /// The first sample kept: samples before it were dropped (a ring capture, ADR 0018). A
+    /// chunk start; 0 for every other capture.
+    first: Sample,
     finished: bool,
     cache: Mutex<ChunkCache>,
     backing: Arc<dyn RandomAccess>,
@@ -74,6 +77,7 @@ impl CaptureStore {
         CaptureStore {
             channels: initial.iter().map(|&l| ChannelState::new(l)).collect(),
             sample_count: 0,
+            first: 0,
             finished: false,
             cache: Mutex::new(ChunkCache::new(cache_budget)),
             backing,
@@ -100,6 +104,7 @@ impl CaptureStore {
         CaptureStore {
             channels,
             sample_count,
+            first: 0,
             finished: true,
             cache: Mutex::new(ChunkCache::new(cache_budget)),
             backing,
@@ -120,6 +125,80 @@ impl CaptureStore {
 
     pub fn is_finished(&self) -> bool {
         self.finished
+    }
+
+    /// The first sample kept: samples before it were dropped to keep the newest part of a
+    /// capture (ADR 0018). 0 unless [`CaptureStore::drop_before`] dropped some.
+    pub fn first_sample(&self) -> Sample {
+        self.first
+    }
+
+    /// Drops the chunks that end at or before `sample` on every channel, as far as they are
+    /// completed on all of them, and returns the new first sample (a chunk start). Their data is
+    /// forgotten: out of the cache, their blobs released to the backing. Sample indices stay as
+    /// they were; what was dropped reads as nothing (no edges) and its levels are refused.
+    pub fn drop_before(&mut self, sample: Sample) -> Sample {
+        let done = self.channels.iter().map(|c| c.chunks.chunk_count()).min().unwrap_or(0);
+        let k = super::chunk_of(sample).min(done);
+        if super::chunk_base(k) <= self.first {
+            return self.first;
+        }
+        let mut released = Vec::new();
+        for ch in &mut self.channels {
+            for s in ch.chunks.drop_head(k) {
+                released.extend(s.payload_at.get().copied());
+                released.extend(s.fine_at.get().copied());
+            }
+            // the dropped run starts at the level the kept part begins with, as a saved one does
+            ch.initial = ch.chunks.first().map_or(ch.level, |s| s.entry);
+        }
+        self.lock().remove_where(|key| key.chunk < k);
+        for loc in released {
+            self.backing.release(loc.offset, loc.len);
+        }
+        self.first = super::chunk_base(k);
+        self.first
+    }
+
+    /// Marks the samples before `first` as dropped in a store read from a file (a saved ring
+    /// capture keeps its sample numbers and says where its kept part begins). Refused unless it
+    /// is a chunk start within the capture with no transitions before it.
+    pub fn set_first_sample(&mut self, first: Sample) -> StoreResult<()> {
+        let k = super::chunk_of(first);
+        let quiet_head = self.channels.iter().all(|c| {
+            c.chunks.first().is_some_and(|s| s.kind == super::chunk::ChunkKind::Quiet && s.end() >= k)
+        });
+        if first > self.sample_count || super::offset_in_chunk(first) != 0 || !(quiet_head || first == 0) {
+            return Err(StoreError::Invalid(format!(
+                "The capture says its data begins at sample {first}, which does not fit what it holds."
+            )));
+        }
+        self.first = first;
+        Ok(())
+    }
+
+    /// Where a ring capture that keeps `bytes` of chunk data begins: the first chunk start from
+    /// which the completed chunks' payloads and fine LODs of every channel (in the cache or the
+    /// file) take at most `bytes`. The chunks being written are not counted.
+    pub fn keep_bytes_from(&self, bytes: u64) -> Sample {
+        let mut sizes: Vec<(u64, u64)> = self
+            .channels
+            .iter()
+            .flat_map(|c| c.chunks.iter())
+            .filter(|s| s.kind != super::chunk::ChunkKind::Quiet)
+            .map(|s| (s.first, s.data_bytes()))
+            .collect();
+        sizes.sort_unstable();
+        let mut total: u64 = sizes.iter().map(|(_, b)| b).sum();
+        let mut from = self.first;
+        for (chunk, b) in sizes {
+            if total <= bytes {
+                break;
+            }
+            total -= b;
+            from = super::chunk_base(chunk + 1);
+        }
+        from
     }
 
     /// Level of channel `slot` at sample 0.
@@ -480,6 +559,7 @@ impl CaptureStore {
             let items = [
                 c.payload.map(|p| (Part::Payload, Cached::Payload(Arc::new(p)))),
                 c.fine.map(|f| (Part::FineLod, Cached::FineLod(Arc::new(f)))),
+                c.coarse.map(|l| (Part::CoarseLod, Cached::CoarseLod(Arc::from(l)))),
             ];
             for (part, item) in items.into_iter().flatten() {
                 let out = cache.insert(CacheKey { slot: slot32, chunk: c.chunk, part }, item, true);
@@ -536,6 +616,7 @@ impl CaptureStore {
                 (blob::encode_chunk(key.slot, key.chunk, s.entry, s.transitions, p), &s.payload_at)
             }
             Cached::FineLod(f) => (blob::encode_fine(key.slot, key.chunk, f), &s.fine_at),
+            Cached::CoarseLod(c) => (blob::encode_coarse(key.slot, key.chunk, c), &s.coarse_at),
         };
         let len = blob.len() as u64;
         let at = self.append_at.fetch_add(len, Ordering::AcqRel);
@@ -618,6 +699,30 @@ impl CaptureStore {
         // a failed write keeps its items and is recorded; this read has what it needs
         let _ = self.write_evicted(&mut cache, out);
         Ok(p)
+    }
+
+    /// The coarse LOD of a completed, non-quiet chunk: held in its summary (a capture read from a
+    /// file), or from the cache or the backing (a capture being written).
+    pub fn coarse(&self, slot: usize, chunk: u64) -> StoreResult<Arc<CoarseLod>> {
+        let s = self.summary(slot, chunk)?;
+        if let Some(c) = &s.coarse {
+            return Ok(c.clone());
+        }
+        let key = CacheKey { slot: u32::try_from(slot).unwrap_or(u32::MAX), chunk, part: Part::CoarseLod };
+        let mut cache = self.lock();
+        if let Some(Cached::CoarseLod(c)) = cache.get(&key) {
+            return Ok(c);
+        }
+        let damaged = |reason: String| StoreError::Damaged { slot, chunk, reason };
+        let loc = *s
+            .coarse_at
+            .get()
+            .ok_or_else(|| damaged("its coarse LOD is neither in memory nor in the file".into()))?;
+        let bytes = self.read_blob(slot, chunk, loc)?;
+        let c = Arc::new(blob::decode_coarse(&bytes, key.slot, chunk).map_err(damaged)?);
+        let out = cache.insert(key, Cached::CoarseLod(c.clone()), false);
+        let _ = self.write_evicted(&mut cache, out);
+        Ok(c)
     }
 
     /// The fine LOD of a dense completed chunk, from the cache or the backing.

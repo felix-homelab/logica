@@ -501,6 +501,12 @@ align?: ({
 } | null)
 device: string
 /**
+ * Keep only the newest part while capturing (a ring capture, ADR 0018): the oldest samples
+ * are dropped in whole chunks of 2^24 samples, so a capture until stopped runs on without
+ * filling memory or disk. Sample numbers stay those since the capture's start.
+ */
+keep?: (CaptureKeep | null)
+/**
  * The tab title; "Capture N" when absent.
  */
 title?: (string | null)
@@ -515,6 +521,14 @@ wait?: (boolean | null)
  * Devices do not share a clock: they are lined up at their starts, or by `align`.
  */
 with?: (string[] | null)
+}
+/**
+ * How much of a ring capture is kept: the newest seconds, the newest megabytes of sample data
+ * (1 MB = 10^6 bytes, as it is stored), or whichever is less when both are given.
+ */
+export interface CaptureKeep {
+megabytes?: (number | null)
+seconds?: (number | null)
 }
 export interface DeviceRef {
 /**
@@ -1582,6 +1596,11 @@ decoders: DecoderSummary[]
  * Why the capture ended in failure; absent for a stop by the person and a complete capture.
  */
 failure?: (string | null)
+/**
+ * Where the kept part of a ring capture begins (ADR 0018): samples before it were dropped
+ * while capturing; sample numbers stay those since the capture's start. Absent (0) otherwise.
+ */
+firstSample?: number
 id: string
 /**
  * Which limit the engine ended the capture at, before memory or disk ran out (ADR 0018);

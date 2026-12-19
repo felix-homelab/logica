@@ -104,6 +104,9 @@ pub struct ValueSeries {
     /// Only buckets that hold an entry, so memory follows the points, not the capture length.
     lod: BTreeMap<u64, Bucket>,
     len: usize,
+    /// Entries dropped from the front with their pages (a ring capture, ADR 0018); entry indices
+    /// stay those of the whole series.
+    base: usize,
 }
 
 impl ValueSeries {
@@ -174,6 +177,7 @@ impl ValueSeries {
     }
 
     fn entry(&self, i: usize) -> Point {
+        let i = i - self.base;
         let page = &self.pages[i / PAGE_POINTS];
         let x = page.xs[i % PAGE_POINTS];
         Point { sample: page.samples[i % PAGE_POINTS], x: (!x.is_nan()).then_some(x) }
@@ -184,7 +188,7 @@ impl ValueSeries {
         let p = self.pages.partition_point(|pg| pg.samples.last().is_some_and(|&s| s < sample));
         match self.pages.get(p) {
             None => self.len,
-            Some(pg) => p * PAGE_POINTS + pg.samples.partition_point(|&s| s < sample),
+            Some(pg) => self.base + p * PAGE_POINTS + pg.samples.partition_point(|&s| s < sample),
         }
     }
 
@@ -195,7 +199,22 @@ impl ValueSeries {
 
     /// The value held just before `sample`: from the last entry before it.
     pub fn held_before(&self, sample: Sample) -> Option<f64> {
-        self.lower_bound(sample).checked_sub(1).and_then(|i| self.entry(i).x)
+        self.lower_bound(sample).checked_sub(1).filter(|&i| i >= self.base).and_then(|i| self.entry(i).x)
+    }
+
+    /// Drops the whole pages of entries that no sample from `sample` on needs (the value held at
+    /// `sample` stays), with their level of detail. Returns the entries dropped.
+    pub fn drop_before(&mut self, sample: Sample) -> usize {
+        let pages =
+            self.pages.windows(2).take_while(|w| w[1].samples.first().is_some_and(|&s| s <= sample)).count();
+        if pages == 0 {
+            return 0;
+        }
+        self.pages.drain(..pages);
+        self.base += pages * PAGE_POINTS;
+        let kept = self.pages[0].samples[0] >> LOD_SHIFT;
+        self.lod = self.lod.split_off(&kept);
+        pages * PAGE_POINTS
     }
 
     /// The entries with `from <= sample < to`, in order.
@@ -388,6 +407,28 @@ mod tests {
         assert_eq!(s.push(11, f64::NAN), Err(SeriesError::NotFinite { sample: 11 }));
         assert!(s.push(11, f64::INFINITY).is_err());
         assert_eq!(s.len(), 1);
+    }
+
+    #[test]
+    fn dropping_the_front_keeps_indices_and_the_value_held() {
+        let mut s = ValueSeries::new();
+        let n = 3 * PAGE_POINTS + 5;
+        for i in 0..n as u64 {
+            s.push(3 * i, i as f64).unwrap();
+        }
+        let p = PAGE_POINTS as u64;
+        assert_eq!(s.drop_before(3 * p - 1), 0, "page 1 holds the value at that sample");
+        assert_eq!(s.drop_before(3 * p), PAGE_POINTS);
+        assert_eq!(s.drop_before(3 * (2 * p) + 1), PAGE_POINTS);
+        assert_eq!(s.drop_before(3 * (2 * p) + 1), 0, "again: nothing more");
+        assert_eq!(s.len(), n);
+        assert_eq!(s.value_at(3 * (2 * p) + 1), Some((2 * p) as f64));
+        assert_eq!(s.value_at(3), None, "dropped: no value");
+        assert_eq!(s.points(0, 3 * (2 * p) + 4).count(), 2);
+        assert_eq!(s.last().map(|q| q.sample), Some(3 * (n as u64 - 1)));
+        assert!(s.envelopes(0, 3 * p, 2).iter().all(|e| e.min.is_none()), "nothing drawn before");
+        s.push(3 * n as u64, 1.0).unwrap();
+        assert_eq!(s.len(), n + 1);
     }
 
     #[test]

@@ -17,7 +17,7 @@ use crate::contract::{CommandError, ErrorCode};
 use crate::engine::{Ctx, Done, Engine, err};
 use crate::state::Capture;
 
-use super::{Nothing, inv, out};
+use super::{Nothing, inv, kept_range, out};
 
 fn store_err(e: impl std::fmt::Display) -> CommandError {
     err(ErrorCode::Failed, e.to_string())
@@ -47,9 +47,13 @@ pub struct DetectIn {
 
 pub(crate) fn detect(e: &mut Engine, _: &Ctx, i: DetectIn) -> Result<Done, CommandError> {
     let c = e.capture(&i.capture)?;
-    let from = i.from.unwrap_or_else(|| analysis_start(&c.meta));
-    let mut w =
-        Window::from_store_range(&c.store, &c.meta, from, i.to.unwrap_or(Sample::MAX)).map_err(store_err)?;
+    // the kept part of a ring capture is the capture; after the start-up artefact in it
+    let (from, to, cut) = kept_range(&c.store, i.from, i.to)?;
+    let from = if i.from.is_some() { from } else { from.max(analysis_start(&c.meta)) };
+    let mut w = Window::from_store_range(&c.store, &c.meta, from, to).map_err(store_err)?;
+    if cut.is_some() {
+        w.note = cut;
+    }
     if let Some(only) = &i.channels {
         if only.is_empty() {
             return Err(err(
@@ -118,14 +122,14 @@ pub(crate) fn stats(e: &mut Engine, _: &Ctx, i: MeasureStatsIn) -> Result<Done, 
     let c = e.capture(&i.capture)?;
     let slot = slot_of(c, i.channel)?;
     let n = c.store.sample_count();
-    let from = i.from.unwrap_or(0).min(n);
-    let to = i.to.unwrap_or(n).min(n).max(from);
+    // a ring capture's dropped part has no levels to measure
+    let (from, to, mut note) = kept_range(&c.store, i.from, i.to)?;
+    let from = from.min(n);
+    let to = to.min(n).max(from);
     let rate = c.meta.sample_rate_hz;
-    let initial = if from == 0 { c.store.initial_level(slot) } else { c.store.level_at(slot, from - 1) }
-        .map_err(store_err)?;
+    let initial = c.store.level_before(slot, from).map_err(store_err)?;
     let mut edges = Vec::new();
     let mut end = to;
-    let mut note = None;
     for x in c.store.edges(slot, from, to).map_err(store_err)? {
         let x = x.map_err(store_err)?;
         if edges.len() >= MAX_WINDOW_EDGES {
@@ -194,8 +198,9 @@ pub(crate) fn edges(e: &mut Engine, _: &Ctx, i: MeasureEdgesIn) -> Result<Done, 
     }
     let slots: Vec<usize> = i.channels.iter().map(|&ch| slot_of(c, ch)).collect::<Result<_, _>>()?;
     let n = c.store.sample_count();
-    let start = i.cursor.or(i.from).unwrap_or(0).min(n);
-    let to = i.to.unwrap_or(n).min(n);
+    let (from, to, _) = kept_range(&c.store, i.from, i.to)?;
+    let start = i.cursor.unwrap_or(from).max(from).min(n);
+    let to = to.min(n);
     let limit = i.limit.unwrap_or(1000).clamp(64, 10_000);
     let mut o = MeasureEdgesOut { edges: Vec::new(), next_cursor: None };
     if start < to {
@@ -703,10 +708,12 @@ impl Searcher<'_> {
                     )
                 })?;
                 // `within` limits where the producer looks
-                let (mut from, mut to) = (0, n);
+                let (mut from, mut to) = (self.c.store.first_sample(), n);
                 for x in xs {
                     if let Query::Within(w) = x {
                         let (a, b) = self.range(w);
+                        // a window of time inside the dropped part has nothing to find
+                        kept_range(&self.c.store, Some(a), Some(b))?;
                         from = from.max(a);
                         to = to.min(b);
                     }
@@ -737,7 +744,7 @@ impl Searcher<'_> {
                 }
                 Ok(hits)
             }
-            q if Self::is_producer(q) => self.produce(q, 0, n, limit),
+            q if Self::is_producer(q) => self.produce(q, self.c.store.first_sample(), n, limit),
             _ => Err(err(
                 ErrorCode::InvalidInput,
                 "A search needs decoded, edge, pulse or analog to find something.",
@@ -894,7 +901,12 @@ pub struct RenderOut {
 pub(crate) fn render(e: &mut Engine, _: &Ctx, i: RenderIn) -> Result<Done, CommandError> {
     let c = e.capture(&i.capture)?;
     // the person's view when no range is given
-    let from = i.from.unwrap_or(c.view.from);
+    let first = c.store.first_sample();
+    if i.from.is_some() || i.to.is_some() {
+        // a range inside a ring capture's dropped part has nothing to draw
+        kept_range(&c.store, i.from, i.to)?;
+    }
+    let from = i.from.unwrap_or(c.view.from.max(first));
     let to = i.to.unwrap_or(if c.view.to > c.view.from { c.view.to } else { c.store.sample_count() });
     let p = crate::render::render(c, from, to.min(c.store.sample_count()), i.width.unwrap_or(1200))
         .map_err(|m| err(ErrorCode::InvalidInput, m))?;

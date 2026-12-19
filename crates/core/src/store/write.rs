@@ -1,6 +1,8 @@
 //! Writing into the store: transition lists, per-channel bit blocks and packed samples (`docs/architecture.md`,
 //! "Ingest"), and completing chunks (summary, coarse LOD, fine LOD for dense chunks).
 
+use std::sync::Arc;
+
 use super::bits::{self, idx, off32};
 use super::chunk::{ChunkKind, ChunkSummary, Payload, Summaries};
 use super::error::{StoreError, StoreResult};
@@ -31,6 +33,7 @@ pub(crate) struct Completed {
     pub chunk: u64,
     pub payload: Option<Payload>,
     pub fine: Option<FineLod>,
+    pub coarse: Option<Box<CoarseLod>>,
 }
 
 /// One channel's chunks and its write position.
@@ -78,13 +81,15 @@ impl ChannelState {
     /// Completes the open chunk with `len` samples (2^24 except at the end of a capture).
     fn complete_open(&mut self, len: u64, done: &mut Vec<Completed>) {
         let chunk = self.chunks.chunk_count();
-        let (summary, payload, fine) = match self.open.take() {
+        let (mut summary, payload, fine) = match self.open.take() {
             Some(open) => finalise(open, chunk, len, self.level),
             None => (ChunkSummary::quiet(chunk, 1, self.level), None, None),
         };
+        // the coarse LOD goes into the cache with the payload; it comes back through it
+        let coarse = summary.coarse.take().and_then(|c| Arc::try_unwrap(c).ok()).map(Box::new);
         self.chunks.push(summary);
         if payload.is_some() || fine.is_some() {
-            done.push(Completed { chunk, payload, fine });
+            done.push(Completed { chunk, payload, fine, coarse });
         }
     }
 
@@ -286,11 +291,11 @@ fn lod_from_offsets(offs: &[u32], entry: Level, shift: u32, buckets: usize) -> (
     (counts, levels)
 }
 
-fn coarse_from(counts: Vec<u16>, levels: Vec<u8>) -> Box<CoarseLod> {
+fn coarse_from(counts: Vec<u16>, levels: Vec<u8>) -> Arc<CoarseLod> {
     let mut c = CoarseLod { counts: [0; COARSE_BUCKETS], start_levels: [0; COARSE_BUCKETS / 8] };
     c.counts.copy_from_slice(&counts);
     c.start_levels.copy_from_slice(&levels);
-    Box::new(c)
+    Arc::new(c)
 }
 
 /// Builds the summary, payload and fine LOD of completed chunk `chunk` of `len` samples whose

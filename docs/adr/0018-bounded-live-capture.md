@@ -1,7 +1,7 @@
 # ADR 0018: Bounded live capture
 
-Status: accepted (the guard; ring mode and paged summaries are added by the changes that build
-them, issue #186)
+Status: accepted (the guard, ring captures and coarse levels of detail through the cache; paging
+the summaries themselves is not decided yet, issue #186)
 
 Amends [ADR 0004](0004-chunked-transition-storage.md) and [ADR 0005](0005-single-file-capture-container.md).
 
@@ -33,11 +33,32 @@ getting there.
   - That is apart from `failure`, which stays a device or write failure, and from a stop by the person, which has neither.
 - **Commands and history.** No command is involved, so there is no lease, no actor and no undo (ADR 0008): the engine ends the capture as a device failure does.
 
+**A ring capture keeps only its newest part** (`capture.start` with `keep: { seconds?, megabytes? }`), so a capture until stopped can run on without the guard ending it:
+
+- **Whole chunks.** After the decoders took in what arrived, the engine drops the oldest chunks beyond what is kept, as far as every channel completed them (`CaptureStore::drop_before`). It keeps between the amount asked and one chunk (2^24 samples, 0.17 s at 100 MS/s) more. `megabytes` counts the chunks' payloads and fine LODs, wherever they are.
+- **Sample numbers stay.** The dropped chunks become one quiet run from chunk 0 at the level the kept part begins with, and `first_sample` says where that part begins. Nothing is renumbered: the trigger, markers, cursors, decoded frames and undo entries keep meaning what they meant. This is the maintainer's choice of #186 (the alternative was to number from the kept part).
+  - Reading a level before `first_sample` is refused with the reason. Edges and transitions there are none; the level of detail draws it flat. Commands default their ranges to the kept part.
+  - Decoded frames and packets that end before it are forgotten, and a stacked decoder's place in the one it reads follows. Value series drop whole pages they no longer need.
+  - The trigger, a marker or an undo entry in the dropped part stays as it was. A measurement there says that the part was dropped; the capture gets a note when its trigger was dropped.
+- **Disk.** A ring capture's working file is kept in segments of 1 GiB of one address space (`formats::segmented`). Blobs of dropped chunks are released (`RandomAccess::release`), and a segment whose blobs are all released is deleted. The disk holds the kept part, what was saved and at most a segment more.
+- **Saving** is a compact copy, as for every live capture. The index records `firstSample` and the tables begin with the quiet run, which a build that does not know the key shows as a flat line. `.lacap` needs no new version.
+- **Not undoable.** `keep` is part of `capture.start`, which ADR 0008 already defines as not undoable; what is dropped cannot come back.
+
+**A capture being written keeps its coarse levels of detail in the chunk cache**, not resident.
+They were 544 of the about 700 bytes a channel held per chunk with an edge (ADR 0004 kept them
+resident for every active chunk):
+
+- A completed chunk's coarse LOD goes into the cache with its payload, is written to the working file when pushed out (a LOD blob of shift 16), and is read back by readers that need it: the level at a multiple of 2^16 samples, transition counts over whole coarse buckets, saving the channel table.
+- A capture read from a file holds them with its summaries as before: they come with the channel table, whose one checksum covers them all, and that capture does not grow.
+- Measured, 32 channels at 100 MS/s with an edge on every channel in every chunk, 589 s of data (`crates/core/tests/resident.rs`): the heap beyond the cache grows 38 KB/s (0.14 GB an hour) instead of 150 KB/s (0.54 GB an hour).
+- What is left is the summaries themselves, about 104 bytes per channel and chunk with an edge. Paging them through the cache in table pages (#186, F-A) makes resident memory flat; it needs the blob places of a page's chunks fixed before the page leaves memory, and is a change of its own.
+
 ## Consequences
 
 - A capture never takes the machine down with it. With a disk that keeps 5 GB free, saving to that disk works for captures whose working file is smaller than that, and a capture can always be saved to another disk.
 - Clients learn of both stages:
   - the window from the event and the summary;
   - MCP clients from the resource update of the capture's summary, and a client waiting in the capture tool from a progress message.
-- The contract grows additively: one event, one optional field on the summary, the event and `.lacap`'s capture metadata. Older builds ignore the field.
+- The contract grows additively: one event, one optional field on the summary, the event and `.lacap`'s capture metadata. Older builds ignore the field. Ring captures add `keep` to `capture.start`, `firstSample` to the summary and an optional top-level key to `.lacap`'s index.
+- A ring capture at a steady rate holds steady memory and disk. Only the decoders' problem counts and the history grow with its length.
 - The limits are what this machine allows, not what the person chose: a setting for them can follow without changing the engine.

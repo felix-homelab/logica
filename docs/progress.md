@@ -30,9 +30,10 @@ Logica
 │   │   │       entries
 │   │   ├── [x] The contract is defined once; the TypeScript types are generated from it
 │   │   ├── [x] Live capture limits: a warning, then an end with the reason, before memory or
-│   │   │       disk run out; a full disk loses nothing (ADR 0018)
-│   │   ├── [ ] Ring capture: keep the last N seconds or megabytes
-│   │   └── [ ] Resident memory flat however long a capture runs
+│   │   │       disk run out; a full disk loses nothing (ADR 0018); the window says both
+│   │   ├── [x] Ring capture: keep the last N seconds or megabytes (engine, MCP and window)
+│   │   └── [ ] Resident memory flat however long a capture runs (coarse LODs through the
+│   │           cache: a quarter of the growth is left, the summaries)
 │   ├── [x] Protocols
 │   │   ├── [x] Decoders: UART, SPI, I²C, I²S, CAN, JTAG, SWD, PWM, NEC infrared, DHT,
 │   │   │       WS2812, 1-Wire, DMX512

@@ -176,8 +176,7 @@ pub(crate) fn get(e: &mut Engine, _: &Ctx, i: WaveformIn) -> Result<Done, Comman
         })?;
         // the level before `from`, so an edge exactly at `from` is not counted twice (a view that
         // started on an edge was drawn inverted)
-        let before =
-            |s: Sample| if s == 0 { c.store.initial_level(slot) } else { c.store.level_at(slot, s - 1) };
+        let before = |s: Sample| c.store.level_before(slot, s);
         let start_level = before(i.from).map_err(fail)?;
         let total = c.store.transitions_in(slot, i.from, to).map_err(fail)?;
         if total <= edge_limit {

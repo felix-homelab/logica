@@ -490,3 +490,69 @@ fn logica_open_hands_the_file_to_the_app() {
     assert_eq!(code, Some(EXIT_USAGE));
     assert!(err.contains("open needs a file"), "{err}");
 }
+
+/// A ring capture (ADR 0018) saved to `path`: 12 chunks of 2^24 samples, the newest half second kept.
+fn save_ring_capture(path: &str) -> u64 {
+    use logica_engine::{Actor, Engine, EngineConfig, Event, Invocation};
+    let mut e = Engine::new(EngineConfig { synthetic: true, ..EngineConfig::default() });
+    let rx = e.subscribe();
+    let e = &mut e;
+    fn run(e: &mut Engine, command: &str, input: Value) -> Value {
+        e.execute(&Actor::User, &Invocation { command: command.into(), input })
+            .unwrap_or_else(|x| panic!("{command}: {}", x.message))
+    }
+    let device = "synthetic/mix";
+    run(e, "device.list", serde_json::json!({}));
+    run(e, "device.connect", serde_json::json!({ "device": device }));
+    let samples = 12u64 * (1 << 24) + 999;
+    run(
+        e,
+        "device.configure",
+        serde_json::json!({ "device": device, "config": { "channels": [0], "sampleRateHz": 1e8, "samples": samples, "mode": "stream" } }),
+    );
+    let id = run(
+        e,
+        "capture.start",
+        serde_json::json!({ "device": device, "wait": false, "keep": { "seconds": 0.5 } }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let began = std::time::Instant::now();
+    loop {
+        e.poll();
+        if rx.try_iter().any(|ev| matches!(ev, Event::CaptureDone { capture, .. } if capture == id)) {
+            break;
+        }
+        assert!(began.elapsed().as_secs() < 60, "the capture did not end");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    run(e, "file.save", serde_json::json!({ "capture": id, "path": path }));
+    let s = run(e, "session.get", serde_json::json!({}));
+    s["captures"][0]["firstSample"].as_u64().expect("a ring capture")
+}
+
+#[test]
+fn inspect_and_convert_keep_where_a_ring_capture_begins() {
+    let s = Scratch::new("ring");
+    let ring = s.file("ring.lacap");
+    let first = save_ring_capture(&ring);
+
+    let (code, out, err) = logica(&["inspect", &ring]);
+    assert_eq!(code, EXIT_OK, "{err}");
+    assert!(out.contains("Kept       from sample ") && out.contains("a ring capture"), "{out}");
+    let (_, out, _) = logica(&["inspect", "--json", &ring]);
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["firstSample"], first);
+
+    // converting keeps the sample numbers and where the kept part begins
+    let copy = s.file("copy.lacap");
+    let (code, _, err) = logica(&["convert", &ring, &copy]);
+    assert_eq!(code, EXIT_OK, "{err}");
+    let (_, out, _) = logica(&["inspect", "--json", &copy]);
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        (v["firstSample"].as_u64(), v["sampleCount"].as_u64()),
+        (Some(first), Some(12 * (1 << 24) + 999))
+    );
+}

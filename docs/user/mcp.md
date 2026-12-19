@@ -146,6 +146,11 @@ read them for clarity.
 - `logica://commands`: every command with its input schema, safety class and whether it is
   undoable.
 
+A ring capture: give the capture tool's `start` a `keep` of `{ "seconds": 60 }` or
+`{ "megabytes": 2000 }` (or both; the smaller wins) and it keeps only the newest part while it
+runs, until stopped, without filling memory or disk. Its summary line says from which sample on
+it is kept; sample numbers still count from its start.
+
 Subscriptions: `capture.done`, `capture.limit` (the capture guard's warning before memory or disk
 run out, and its end of the capture) and `decoder.updated` notify subscribed clients. A capture the
 guard ended has `limit` in its summary, with the resource and the reason; it is not a `failure`.

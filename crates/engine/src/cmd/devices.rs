@@ -293,6 +293,55 @@ pub struct CaptureStartIn {
     /// Wait until the capture ends (default). Without waiting, the capture runs on and
     /// `capture.done` follows.
     pub wait: Option<bool>,
+    /// Keep only the newest part while capturing (a ring capture, ADR 0018): the oldest samples
+    /// are dropped in whole chunks of 2^24 samples, so a capture until stopped runs on without
+    /// filling memory or disk. Sample numbers stay those since the capture's start.
+    pub keep: Option<CaptureKeep>,
+}
+
+/// How much of a ring capture is kept: the newest seconds, the newest megabytes of sample data
+/// (1 MB = 10^6 bytes, as it is stored), or whichever is less when both are given.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CaptureKeep {
+    pub seconds: Option<f64>,
+    pub megabytes: Option<u64>,
+}
+
+impl CaptureKeep {
+    fn check(&self) -> Result<(), CommandError> {
+        let bad = |m: &str| Err(err(ErrorCode::InvalidInput, m));
+        match (self.seconds, self.megabytes) {
+            (None, None) => bad("keep needs seconds or megabytes: how much of the newest part to keep."),
+            (Some(s), _) if !(s.is_finite() && s > 0.0) => bad("keep.seconds must be a positive number."),
+            (_, Some(0)) => bad("keep.megabytes must be at least 1."),
+            _ => Ok(()),
+        }
+    }
+
+    /// The first sample to keep of a capture at `rate` that has `count` samples, by its seconds.
+    pub(crate) fn first_by_seconds(&self, rate: f64, count: u64) -> u64 {
+        // a float to an integer saturates; whole chunks are dropped anyway
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let keep = self.seconds.map_or(u64::MAX, |s| (s * rate).ceil() as u64);
+        count.saturating_sub(keep)
+    }
+
+    /// A note for the capture saying what it keeps.
+    pub(crate) fn describe(&self) -> String {
+        let parts: Vec<String> = [
+            self.seconds.map(|s| format!("{s} seconds")),
+            self.megabytes.map(|m| format!("{m} MB of sample data")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        format!(
+            "This capture keeps only its newest {}: older samples are dropped while it runs, in whole \
+             chunks. Sample numbers count from the capture's start.",
+            parts.join(" or ")
+        )
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -400,6 +449,9 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
     let mut ids = vec![i.device.clone()];
     ids.extend(i.with.clone().unwrap_or_default());
     check_together(e, ctx, &ids, i.align.as_ref())?;
+    if let Some(k) = &i.keep {
+        k.check()?;
+    }
     let samples = ids.iter().filter_map(|id| e.devices.get(id).map(|d| d.samples)).min().unwrap_or(0);
     let mut devs = Vec::new();
     for id in &ids {
@@ -419,8 +471,17 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
             let work = dir.join(format!("{id}.lacap"));
             // the working folder may not exist yet (a first start)
             let _ = std::fs::create_dir_all(dir);
-            match logica_formats::fs::StdFile::create(&work) {
-                Ok(f) => StoreTarget { backing: Arc::new(f), cache_budget: e.cfg.cache_budget },
+            // a ring capture's working file is kept in segments, so what it drops leaves the disk
+            let backing: std::io::Result<Arc<dyn logica_core::io::RandomAccess>> = match &i.keep {
+                Some(_) => logica_formats::segmented::SegmentedFile::create(
+                    &work,
+                    logica_formats::segmented::SEGMENT,
+                )
+                .map(|f| Arc::new(f) as _),
+                None => logica_formats::fs::StdFile::create(&work).map(|f| Arc::new(f) as _),
+            };
+            match backing {
+                Ok(backing) => StoreTarget { backing, cache_budget: e.cfg.cache_budget },
                 Err(x) => {
                     for (d, dev) in devs {
                         if let Some(o) = e.devices.get_mut(&d) {
@@ -495,6 +556,7 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         reported: 0,
         warned: Vec::new(),
         limit: None,
+        keep: i.keep.clone(),
     };
     let wait = i.wait.unwrap_or(true);
     let mut capture = None;

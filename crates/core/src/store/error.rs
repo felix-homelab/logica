@@ -17,6 +17,8 @@ pub enum StoreError {
     NoSuchChannel { slot: usize, channels: usize },
     /// A read past the samples written so far.
     OutOfRange { sample: Sample, count: Sample },
+    /// A read before the first sample kept: a ring capture dropped it (ADR 0018).
+    Dropped { sample: Sample, first: Sample },
     /// Writing after `finish`.
     Finished,
     /// A capture longer than the store holds ([`super::MAX_SAMPLES`]).
@@ -43,6 +45,10 @@ impl fmt::Display for StoreError {
             StoreError::OutOfRange { sample, count } => write!(
                 f,
                 "Sample {sample} is past the end of the capture, which has {count} sample(s) so far."
+            ),
+            StoreError::Dropped { sample, first } => write!(
+                f,
+                "Sample {sample} was dropped: this capture keeps only its newest part, from sample {first} on."
             ),
             StoreError::TooLong { end } => write!(
                 f,

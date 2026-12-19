@@ -9,6 +9,18 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The window says when a capture nears the end of memory or disk, and can keep only the newest
+  part.** The capture guard's warning and its end of a capture appear as notices with the reason.
+  A Stream capture until stopped has "Keep only the newest part" with the seconds to keep, so it
+  can run for days. (#199)
+
+- **A capture until stopped can keep only its newest part.** `capture.start` takes
+  `keep: { seconds?, megabytes? }`; the oldest samples are then dropped while it runs, with what
+  the decoders found in them, and its working file gives the space back, so it can run for days
+  without filling memory or disk. Sample numbers still count from the capture's start; the
+  summary's `firstSample`, and the saved file, say where the kept part begins. Older releases
+  open such a file and show the dropped part as a flat line. (#198)
+
 - **A live capture is warned of, then ended, before memory or disk run out.** While a capture
   runs, Logica watches the memory its data takes and the free space on the disk with the working
   folder. It warns once (at half of the machine's memory, or below 10 GB free) with the time left
@@ -68,6 +80,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **A long live capture takes a quarter of the memory it took.** The coarse level of detail of
+  each chunk, most of what a capture held in memory per chunk with an edge, now stays in the
+  chunk cache and the working file like the samples: at 32 channels and 100 MS/s with every
+  channel busy, memory grows 0.14 GB an hour instead of 0.54 GB. (#201)
+
 - **The window offers no sample rate below 50 MS/s.** The analyser panel, the start screen and
   "About this analyser" list rates from 50 MS/s up; a Stream starts at the lowest of them the
   connection keeps up with, and "Until I stop it" on an FNIRSI DLA now runs 6 h 6 min at most
@@ -104,6 +121,14 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   (#88)
 
 ### Fixed
+
+- **A capture that keeps only its newest part is summarised, searched and exported over what it
+  kept.** `summarize` on such a capture, live or opened again, started at sample 0 and said
+  every channel never changes level. It, and every other command with an optional range
+  (measurements, search, decoded frames, virtual analog values and their CSV, the picture), now
+  starts where the kept part does; a range that ends in the dropped part is refused with the
+  reason, and one that starts there is cut and says so. `logica inspect` shows where the kept
+  part begins. (#204)
 
 - **"Until I stop it" on an analyser with Logica's experimental firmware runs on past about
   4.9 hours.** The firmware's relay now runs until Logica stops it, where it used to end after
