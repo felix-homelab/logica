@@ -75,6 +75,15 @@ What has been verified for the DLA-32 Plus, and on what basis, is in
   right again, so the damage reaches the code behind the checks. It opens each file, reads every
   channel and saves it again. Same variables; a soak:
   `LOGICA_FUZZ_SECONDS=600 cargo test --release -p logica-core --test fuzz`.
+- `devices/fnirsi-dla/protocol/tests/stream_fuzz.rs` takes the packed sample stream of our own gateware
+  apart: random, quiet, toggling and long-run signals at 8, 16 and 32 channels (with drops, a trigger
+  and a window that starts late) encode and decode back exactly, however the bytes are split;
+  flipped bits, wrong checksums, missing, repeated, swapped and garbage blocks, cuts and shifted
+  bytes are always refused or reported, with the gap at the right sample; blocks with a right checksum
+  and hostile fields never panic. `devices/fnirsi-dla/driver/tests/stream_fuzz.rs` runs the same
+  through the driver's feeder. `LOGICA_FUZZ_ITERS` (default 40), `LOGICA_FUZZ_SECONDS`,
+  `LOGICA_FUZZ_SEED`; a soak: `CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true LOGICA_FUZZ_SECONDS=600 cargo
+  test --release -p logica-fnirsi-dla-protocol --test stream_fuzz -- --test-threads=4`.
 - `devices/fnirsi-dla/fixtures/`: the DLA's USB transcripts.
 
 ## CI (GitHub Actions)

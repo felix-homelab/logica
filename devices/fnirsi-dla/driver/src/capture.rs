@@ -354,6 +354,8 @@ impl<L: Link + Send> OurAnalyser<L> {
         // slower: the reads are sized for that.
         let per_second = rate.clamp(1, 700);
         let mut decoder = Decoder::new(width);
+        // the blocks that came, to say which one was wrong
+        let mut arrived = 0u64;
         let mut wrong: Option<DeviceError> = None;
         let mut fired = false;
         let waits_for_trigger = trigger.is_some();
@@ -383,6 +385,7 @@ impl<L: Link + Send> OurAnalyser<L> {
                             Some(DeviceError::new("The analyser sent a piece that is not a whole block."));
                         return false;
                     };
+                    arrived += 1;
                     let mut failed_run = None;
                     let taken = decoder.take(&block_from_bytes(bytes), &mut |run| {
                         if failed_run.is_none()
@@ -409,7 +412,7 @@ impl<L: Link + Send> OurAnalyser<L> {
                         }
                         Err(error) => {
                             wrong = Some(DeviceError::new(format!(
-                                "A block from the analyser could not be read: {error}"
+                                "Block {arrived} that came from the analyser (counting from 1) could not be read: {error}"
                             )));
                             return false;
                         }

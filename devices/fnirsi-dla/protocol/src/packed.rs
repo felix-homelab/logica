@@ -653,21 +653,37 @@ impl Decoder {
         let first = u64::from(block[FIRST_LOW]) | (u64::from(block[FIRST_HIGH]) << 32);
         let dropped = flags & FLAG_DROPPED != 0;
         // The capture's first block says where its samples begin (a trigger's window).
-        if !self.begun && sequence == 0 {
-            self.next = first;
-        }
-        if first < self.next {
+        // (only once the block is taken does the decoder change)
+        let before = if !self.begun && sequence == 0 { first } else { self.next };
+        if first < before {
             return Err(PackedError::Malformed("its first sample is one that has already come"));
         }
-        if first != self.next && lost == 0 && !dropped {
+        if first != before && lost == 0 && !dropped {
             return Err(PackedError::Malformed("samples are missing and nothing says why"));
         }
-        let gap = (lost != 0 || dropped || first != self.next).then_some(Gap {
-            at: self.next,
-            samples: first - self.next,
+        let gap = (lost != 0 || dropped || first != before).then_some(Gap {
+            at: before,
+            samples: first - before,
             blocks: lost,
             dropped,
         });
+
+        // what the block holds must end inside the 64 bits of an index
+        let held: u64 = if runs {
+            payload
+                .chunks_exact(width.token_words())
+                .map(|token| match *token {
+                    [_, less_one] => u64::from(less_one) + 1,
+                    [both] => u64::from(both >> width.bits()) + 1,
+                    _ => unreachable!("a token is one or two words"),
+                })
+                .sum()
+        } else {
+            plain_samples as u64
+        };
+        if first.checked_add(held).is_none() {
+            return Err(PackedError::Malformed("its samples run past the last index there is"));
+        }
 
         let mut index = first;
         if runs {

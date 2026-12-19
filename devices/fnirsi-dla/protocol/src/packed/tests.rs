@@ -438,3 +438,22 @@ fn the_stream_check_takes_the_pattern_with_drops_and_lost_blocks() {
     );
     assert!(StreamCheck::new().take(&blocks[0]).is_err(), "a check of 32 channels refuses blocks of 16");
 }
+
+/// A block with a valid checksum whose samples would run past the last index (found by
+/// `tests/stream_fuzz.rs`, seed 641) is refused with a reason, not added up with overflow.
+#[test]
+fn samples_that_run_past_the_last_index_are_refused() {
+    for width in [Width::W8, Width::W16, Width::W32] {
+        let mut blocks = encode(width, [1, 1, 2]);
+        let block = &mut blocks[0];
+        block[2] = u32::MAX;
+        block[3] = u32::MAX;
+        block[255] = crc32(&block[..255]);
+        let mut decoder = Decoder::new(width);
+        let error =
+            decoder.take(block, &mut |_| panic!("nothing is handed on from a refused block")).unwrap_err();
+        assert!(matches!(error, PackedError::Malformed(why) if why.contains("last index")), "{error:?}");
+        // and the decoder is as before
+        assert_eq!(decoder.next_sample(), 0);
+    }
+}

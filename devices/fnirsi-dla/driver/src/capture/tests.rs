@@ -330,6 +330,26 @@ fn a_capture_starts_the_design_reads_its_blocks_and_stops_it() {
 }
 
 #[test]
+fn an_unreadable_block_is_named_by_its_place_and_ends_the_capture() {
+    let mut blocks = Vec::new();
+    let mut encoder = Encoder::new(Width::W16);
+    for index in 0..20_000u64 {
+        encoder.push(u32::from(index / 10 % 2 == 1) << 9, &mut |block| blocks.push(*block));
+    }
+    encoder.finish(&mut |block| blocks.push(*block));
+    assert!(blocks.len() > 3);
+    // the third block that comes is damaged
+    blocks[2][10] ^= 1;
+    let mut bench = Bench::new(MODEL_DLA32, &blocks);
+    let mut sink = Recorder::default();
+    let mut device = analyser(&mut bench);
+    device.configure(&stream_config(vec![9], 10e6, 1_000_000)).unwrap();
+    let error = device.run(&mut sink, &StopSignal::new()).unwrap_err();
+    assert!(error.0.contains("Block 3 that came from the analyser"), "{}", error.0);
+    assert!(error.0.contains("damaged"), "{}", error.0);
+}
+
+#[test]
 fn a_capture_waits_for_its_trigger_until_stopped() {
     // the design waits: nothing comes, and the person stops the capture
     let mut bench = Bench::new(MODEL_DLA32, &[]);
