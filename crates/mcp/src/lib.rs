@@ -3,6 +3,7 @@
 //! The transports (stdio here; Streamable HTTP with its lock file) only carry it.
 
 pub mod app;
+pub mod guard;
 pub mod http;
 pub mod lock;
 pub mod prompts;
@@ -15,7 +16,6 @@ pub mod tools;
 
 use std::sync::Arc;
 
-use rmcp::ServiceExt;
 use serde_json::Value;
 
 pub use server::Logica;
@@ -37,15 +37,7 @@ fn render_note(out: &Value) -> String {
 
 /// Serves one client over stdin and stdout until it disconnects (`logica mcp --headless`).
 pub async fn serve_stdio(shared: Arc<Shared>) -> std::io::Result<()> {
-    let service = Logica::new(shared)
-        .serve(rmcp::transport::stdio())
-        .await
-        .map_err(|e| std::io::Error::other(format!("The MCP connection could not start: {e}")))?;
-    service
-        .waiting()
-        .await
-        .map_err(|e| std::io::Error::other(format!("The MCP connection ended badly: {e}")))?;
-    Ok(())
+    guard::serve_lines(shared, tokio::io::stdin(), tokio::io::stdout()).await
 }
 
 /// How `logica mcp` runs.

@@ -290,11 +290,13 @@ where
         if line.trim().is_empty() {
             continue;
         }
-        let msg: Value = match serde_json::from_str(&line) {
+        let msg: Value = match crate::guard::check(&line) {
             Ok(v) => v,
-            Err(e) => {
-                let err = json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": format!("Not JSON: {e}") } });
-                let _ = ep.out.send(err.to_string());
+            Err(answer) => {
+                // a message that cannot be a request is answered here, not sent on
+                if !answer.is_null() {
+                    let _ = ep.out.send(answer.to_string());
+                }
                 continue;
             }
         };
