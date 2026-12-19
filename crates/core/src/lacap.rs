@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::capture::{CaptureMeta, Note, NoteLevel};
 use crate::io::RandomAccess;
+use crate::store::bits::idx;
 use crate::store::blob::{self, BLOB_CHANNEL_TABLE, BLOB_HEADER, BLOB_TRAILER, u32_at, u64_at};
-use crate::store::chunk::{BlobLoc, ChunkKind, ChunkSummary};
+use crate::store::chunk::{BlobLoc, ChunkKind, ChunkSummary, Summaries};
 use crate::store::lod::CoarseLod;
 use crate::store::{
     CHUNK_SAMPLES, COARSE_BUCKETS, CaptureStore, Level, MAX_OFFSETS, MAX_SAMPLES, Sample, StoreError,
@@ -147,21 +148,27 @@ pub fn new_capture(
     Ok(CaptureStore::new(initial, file, HEADER_LEN, cache_budget))
 }
 
-/// The bytes of one channel table blob, given where each chunk's blobs are.
+/// The bytes of one channel table blob, given where each summary's blobs are. The format has a
+/// record per chunk, so a run of quiet chunks is written as that many quiet records.
 fn encode_table(slot: u32, chunks: &[ChunkSummary], locs: &[(Option<BlobLoc>, Option<BlobLoc>)]) -> Vec<u8> {
+    let records = chunks.last().map_or(0, ChunkSummary::end);
     let non_quiet = chunks.iter().filter(|c| c.kind != ChunkKind::Quiet).count();
-    let mut p = Vec::with_capacity(TABLE_HEADER + chunks.len() * 40 + non_quiet * COARSE_BYTES);
+    let mut p = Vec::with_capacity(TABLE_HEADER + idx(records) * 40 + non_quiet * COARSE_BYTES);
     p.extend_from_slice(&slot.to_le_bytes());
-    p.extend_from_slice(&u32::try_from(chunks.len()).unwrap_or(u32::MAX).to_le_bytes());
+    p.extend_from_slice(&u32::try_from(records).unwrap_or(u32::MAX).to_le_bytes());
     p.extend_from_slice(&RECORD_SIZE.to_le_bytes());
     p.extend_from_slice(&0u32.to_le_bytes());
     for (c, (payload, fine)) in chunks.iter().zip(locs) {
+        let at = p.len();
         p.extend_from_slice(&[c.kind as u8, c.entry as u8, c.exit as u8, u8::from(c.has_fine)]);
         p.extend_from_slice(&c.transitions.to_le_bytes());
         for loc in [payload, fine] {
             let l = loc.unwrap_or(BlobLoc { offset: 0, len: 0 });
             p.extend_from_slice(&l.offset.to_le_bytes());
             p.extend_from_slice(&l.len.to_le_bytes());
+        }
+        for _ in 1..c.count {
+            p.extend_from_within(at..at + RECORD_SIZE as usize);
         }
     }
     for c in chunks {
@@ -271,7 +278,8 @@ pub fn save_as(
         let chunks = store.chunks(slot)?;
         let slot32 = u32::try_from(slot).unwrap_or(u32::MAX);
         let mut locs = Vec::with_capacity(chunks.len());
-        for (k, c) in (0u64..).zip(chunks) {
+        for c in chunks {
+            let k = c.first;
             if c.kind == ChunkKind::Quiet {
                 locs.push((None, None));
                 continue;
@@ -355,12 +363,7 @@ fn find_last_save(file: &dyn RandomAccess, size: u64) -> LacapResult<(Vec<u8>, u
     Err(LacapError::NoCompleteSave)
 }
 
-fn decode_table(
-    bytes: &[u8],
-    slot: usize,
-    expect_chunks: u64,
-    file_size: u64,
-) -> Result<Vec<ChunkSummary>, String> {
+fn decode_table(bytes: &[u8], slot: usize, expect_chunks: u64, file_size: u64) -> Result<Summaries, String> {
     let p = blob::unwrap(bytes, BLOB_CHANNEL_TABLE)?;
     if p.len() < TABLE_HEADER {
         return Err("its header is cut short".into());
@@ -396,12 +399,13 @@ fn decode_table(
         }
         Ok(Some(l))
     };
-    let mut chunks = Vec::with_capacity(n);
+    // quiet records join into runs, so the store needs memory for the active chunks only
+    let mut chunks = Summaries::default();
     let mut coarse_at = records_end;
     for i in 0..n {
         let r = &p[TABLE_HEADER + i * rec..TABLE_HEADER + (i + 1) * rec];
         let kind = ChunkKind::from_byte(r[0]).ok_or_else(|| format!("chunk {i} has an unknown kind"))?;
-        let mut c = ChunkSummary::quiet(level(r[1])?);
+        let mut c = ChunkSummary::quiet(i as u64, 1, level(r[1])?);
         c.kind = kind;
         c.exit = level(r[2])?;
         c.has_fine = r[3] & 1 == 1;

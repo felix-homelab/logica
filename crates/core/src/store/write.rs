@@ -2,7 +2,7 @@
 //! "Ingest"), and completing chunks (summary, coarse LOD, fine LOD for dense chunks).
 
 use super::bits::{self, idx, off32};
-use super::chunk::{ChunkKind, ChunkSummary, Payload};
+use super::chunk::{ChunkKind, ChunkSummary, Payload, Summaries};
 use super::error::{StoreError, StoreResult};
 use super::lod::{CoarseLod, FineLod};
 use super::{
@@ -38,10 +38,11 @@ pub(crate) struct Completed {
 pub(crate) struct ChannelState {
     /// Level at sample 0.
     pub initial: Level,
-    /// Completed chunks; chunk k covers samples [k * 2^24, (k + 1) * 2^24).
-    pub chunks: Vec<ChunkSummary>,
-    /// The chunk being written, always chunk `chunks.len()`. `None` means `written_to` is at the
-    /// start of that chunk and nothing of it has been written.
+    /// Completed chunks; chunk k covers samples [k * 2^24, (k + 1) * 2^24). A run of quiet chunks
+    /// is one summary.
+    pub chunks: Summaries,
+    /// The chunk being written, always chunk `chunks.chunk_count()`. `None` means `written_to` is
+    /// at the start of that chunk and nothing of it has been written.
     pub open: Option<OpenChunk>,
     /// Level of the last written sample (the initial level before anything is written).
     pub level: Level,
@@ -51,7 +52,7 @@ pub(crate) struct ChannelState {
 
 impl ChannelState {
     pub fn new(initial: Level) -> Self {
-        ChannelState { initial, chunks: Vec::new(), open: None, level: initial, written_to: 0 }
+        ChannelState { initial, chunks: Summaries::default(), open: None, level: initial, written_to: 0 }
     }
 
     fn open_chunk(&mut self) -> &mut OpenChunk {
@@ -65,10 +66,10 @@ impl ChannelState {
 
     /// Completes the open chunk with `len` samples (2^24 except at the end of a capture).
     fn complete_open(&mut self, len: u64, done: &mut Vec<Completed>) {
-        let chunk = self.chunks.len() as u64;
+        let chunk = self.chunks.chunk_count();
         let (summary, payload, fine) = match self.open.take() {
-            Some(open) => finalise(open, len, self.level),
-            None => (ChunkSummary::quiet(self.level), None, None),
+            Some(open) => finalise(open, chunk, len, self.level),
+            None => (ChunkSummary::quiet(chunk, 1, self.level), None, None),
         };
         self.chunks.push(summary);
         if payload.is_some() || fine.is_some() {
@@ -76,15 +77,17 @@ impl ChannelState {
         }
     }
 
-    /// Extends the channel at its current level up to `target`.
+    /// Extends the channel at its current level up to `target`. Whole quiet chunks join the quiet
+    /// run at the end in one step, so this costs the same however far `target` is.
     pub fn fill_to(&mut self, target: Sample, done: &mut Vec<Completed>) {
         while self.written_to < target {
             let k = chunk_of(self.written_to);
             let base = chunk_base(k);
             let end = chunk_base(k + 1);
             if self.open.is_none() && target >= end {
-                self.chunks.push(ChunkSummary::quiet(self.level));
-                self.written_to = end;
+                let n = chunk_of(target) - k;
+                self.chunks.push(ChunkSummary::quiet(k, n, self.level));
+                self.written_to = chunk_base(k + n);
                 continue;
             }
             let to = target.min(end);
@@ -180,7 +183,7 @@ impl ChannelState {
     pub fn finish(&mut self, end: Sample, done: &mut Vec<Completed>) {
         self.fill_to(end, done);
         if self.open.is_some() {
-            let len = end - chunk_base(self.chunks.len() as u64);
+            let len = end - chunk_base(self.chunks.chunk_count());
             self.complete_open(len, done);
         }
     }
@@ -229,11 +232,16 @@ fn coarse_from(counts: Vec<u16>, levels: Vec<u8>) -> Box<CoarseLod> {
     Box::new(c)
 }
 
-/// Builds the summary, payload and fine LOD of a completed chunk of `len` samples whose last
-/// sample is at level `exit`.
-fn finalise(open: OpenChunk, len: u64, exit: Level) -> (ChunkSummary, Option<Payload>, Option<FineLod>) {
+/// Builds the summary, payload and fine LOD of completed chunk `chunk` of `len` samples whose
+/// last sample is at level `exit`.
+fn finalise(
+    open: OpenChunk,
+    chunk: u64,
+    len: u64,
+    exit: Level,
+) -> (ChunkSummary, Option<Payload>, Option<FineLod>) {
     let entry = open.entry;
-    let mut summary = ChunkSummary::quiet(entry);
+    let mut summary = ChunkSummary::quiet(chunk, 1, entry);
     summary.exit = exit;
     match open.data {
         OpenData::Offsets(offs) => {
