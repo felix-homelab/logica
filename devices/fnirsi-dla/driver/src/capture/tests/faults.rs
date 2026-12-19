@@ -379,15 +379,16 @@ fn a_stalled_stream_endpoint_ends_the_capture_keeps_the_samples_and_a_new_captur
 }
 
 #[test]
-fn a_piece_that_is_not_whole_blocks_ends_the_capture_and_names_the_problem() {
+fn a_piece_that_is_not_whole_blocks_is_joined_to_the_next_and_nothing_is_lost() {
     let mut faulty = Faulty::new(&blocks_of(200_000)).with_stream(8 * BLOCK_BYTES, StreamFault::Short);
     let mut sink = Recorder::default();
-    let error = {
+    let outcome = {
         let mut device = device(&mut faulty);
-        run(&mut device, &mut sink, &StopSignal::new()).unwrap_err()
+        device.configure(&stream_config(vec![9], 10e6, 200_000)).unwrap();
+        device.run(&mut sink, &StopSignal::new()).unwrap()
     };
-    assert!(error.0.contains("not a whole block"), "{}", error.0);
-    assert!(sink.end > 0, "the whole blocks before it were kept");
+    assert_eq!(outcome, RunOutcome { samples: 200_000, stopped: false });
+    assert!(sink.notes.is_empty(), "the piece was cut, no byte was lost: {:?}", sink.notes);
     assert_quiet(&faulty);
 }
 
@@ -405,18 +406,34 @@ fn a_design_that_goes_silent_mid_capture_ends_it_after_the_silence_and_keeps_the
 }
 
 #[test]
-fn a_damaged_block_keeps_the_good_blocks_before_it_in_the_same_piece() {
+fn a_damaged_block_is_a_gap_and_the_good_blocks_around_it_in_the_same_piece_are_kept() {
     let mut blocks = blocks_of(200_000);
     // the third block is damaged; it comes in the piece with the two good ones before it
     blocks[2][10] ^= 1;
     let mut faulty = Faulty::new(&blocks);
     let mut sink = Recorder::default();
+    let outcome = {
+        let mut device = device(&mut faulty);
+        device.configure(&stream_config(vec![9], 10e6, 200_000)).unwrap();
+        device.run(&mut sink, &StopSignal::new()).unwrap()
+    };
+    assert_eq!(outcome.samples, 200_000);
+    assert!(sink.notes.iter().any(|note| note.contains("Blocks 2 did not arrive")), "{:?}", sink.notes);
+    assert_quiet(&faulty);
+}
+
+#[test]
+fn a_stream_that_is_nothing_but_garbage_ends_the_capture_after_a_megabyte_and_says_why() {
+    // a design that sends bytes that are no blocks at all
+    let junk = vec![0xA5u32; 256];
+    let mut faulty = Faulty::new(&vec![junk.try_into().unwrap(); 3_000]);
+    let mut sink = Recorder::default();
     let error = {
         let mut device = device(&mut faulty);
         run(&mut device, &mut sink, &StopSignal::new()).unwrap_err()
     };
-    assert!(error.0.contains("Block 3"), "{}", error.0);
-    assert!(sink.end > 0, "the samples of blocks 1 and 2 were handed over, not dropped with the error");
+    assert!(error.0.contains("could not be read on"), "{}", error.0);
+    assert!(error.0.contains("in a row"), "{}", error.0);
     assert_quiet(&faulty);
 }
 

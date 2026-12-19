@@ -4,7 +4,7 @@ use logica_device::RunOutcome;
 use logica_device::{TriggerCondition, TriggerLevel};
 use logica_dla_firmware::commands::LINK_USB3;
 use logica_dla_firmware::identity::MODEL_DLA32;
-use logica_fnirsi_dla_protocol::packed::{Block as Packed, Encoder};
+use logica_fnirsi_dla_protocol::packed::{BLOCK_BYTES, Block as Packed, Decoder, Encoder, Width};
 
 mod faults;
 
@@ -332,7 +332,7 @@ fn a_capture_starts_the_design_reads_its_blocks_and_stops_it() {
 }
 
 #[test]
-fn an_unreadable_block_is_named_by_its_place_and_ends_the_capture() {
+fn an_unreadable_block_is_a_gap_with_its_reason_and_the_capture_goes_on() {
     let mut blocks = Vec::new();
     let mut encoder = Encoder::new(Width::W16);
     for index in 0..20_000u64 {
@@ -340,15 +340,22 @@ fn an_unreadable_block_is_named_by_its_place_and_ends_the_capture() {
     }
     encoder.finish(&mut |block| blocks.push(*block));
     assert!(blocks.len() > 3);
-    // the third block that comes is damaged
+    // the third block that comes is damaged: its 2,500 samples are lost
     blocks[2][10] ^= 1;
     let mut bench = Bench::new(MODEL_DLA32, &blocks);
     let mut sink = Recorder::default();
     let mut device = analyser(&mut bench);
-    device.configure(&stream_config(vec![9], 10e6, 1_000_000)).unwrap();
-    let error = device.run(&mut sink, &StopSignal::new()).unwrap_err();
-    assert!(error.0.contains("Block 3 that came from the analyser"), "{}", error.0);
-    assert!(error.0.contains("damaged"), "{}", error.0);
+    device.configure(&stream_config(vec![9], 10e6, 20_000)).unwrap();
+    let outcome = device.run(&mut sink, &StopSignal::new()).unwrap();
+    assert_eq!(outcome, RunOutcome { samples: 20_000, stopped: false });
+    let note = sink.notes.iter().find(|note| note.contains("did not come through")).expect("a note");
+    assert!(note.contains("2500 samples in 1 place"), "{note}");
+    assert!(note.contains("0.500 ms into the capture"), "{note}");
+    assert!(note.contains("Blocks 2 did not arrive"), "{note}");
+    assert!(note.contains("1024 bytes were not a block"), "{note}");
+    // the levels before and after it are right
+    assert_eq!(sink.edges[0][..2], [10, 20]);
+    assert!(sink.edges[0].windows(2).all(|pair| pair[0] < pair[1]));
 }
 
 #[test]

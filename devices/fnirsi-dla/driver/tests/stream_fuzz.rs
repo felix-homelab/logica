@@ -16,8 +16,10 @@ use logica_core::Sample;
 use logica_core::capture::{ChannelInfo, Note};
 use logica_core::store::Level;
 use logica_device::{Block, BlockSink, DeviceError};
-use logica_fnirsi_dla::capture::Feeder;
-use logica_fnirsi_dla_protocol::packed::{Block as Packed, Decoder, Encoder, Width};
+use logica_fnirsi_dla::capture::{Feeder, Intake};
+use logica_fnirsi_dla_protocol::packed::{
+    BLOCK_BYTES, Block as Packed, Decoder, Encoder, Width, block_to_bytes,
+};
 
 /// SplitMix64.
 struct Rng(u64);
@@ -92,6 +94,14 @@ struct Recorder {
     initial: Vec<Level>,
     edges: Vec<Vec<Sample>>,
     end: Sample,
+}
+
+impl Recorder {
+    /// The level of `slot` at sample `at`.
+    fn level(&self, slot: usize, at: Sample) -> bool {
+        let flips = self.edges[slot].iter().filter(|&&edge| edge <= at).count();
+        (self.initial[slot] == Level::High) ^ (flips % 2 == 1)
+    }
 }
 
 impl BlockSink for Recorder {
@@ -247,4 +257,88 @@ fn a_damaged_stream_never_panics_the_feeder_and_the_edges_stay_in_order() {
         let mut sink = Recorder::default();
         let _ = run(&blocks, &lines, rng.range(1, 1 << 40), &mut sink);
     });
+}
+
+/// Edits to the bytes of the stream that do not touch its first block: garbage of any length,
+/// bytes gone, a bit flipped. Returns the bytes and which blocks were touched.
+fn edit(rng: &mut Rng, bytes: &[u8]) -> (Vec<u8>, Vec<bool>) {
+    let mut touched = vec![false; bytes.len() / BLOCK_BYTES];
+    let mut edits: Vec<(usize, usize, Vec<u8>)> = Vec::new();
+    let mut at = BLOCK_BYTES;
+    for _ in 0..rng.range(1, 4) {
+        if at >= bytes.len() {
+            break;
+        }
+        let a = rng.range(at as u64, bytes.len() as u64 - 1) as usize;
+        let (b, new): (usize, Vec<u8>) = match rng.below(3) {
+            0 => (a, (0..rng.range(1, 3_000)).map(|_| rng.next() as u8).collect()),
+            1 => ((a + rng.range(1, 3_000) as usize).min(bytes.len()), Vec::new()),
+            _ => (a + 1, vec![bytes[a] ^ (1 << rng.below(8))]),
+        };
+        // bytes taken out of a run of equal bytes leave the block before them as it was and shift
+        // the next one: a deletion touches as many bytes after it too
+        let reach = if new.is_empty() { b + (b - a) } else { b };
+        for (block, touch) in touched.iter_mut().enumerate() {
+            let (start, end) = (block * BLOCK_BYTES, (block + 1) * BLOCK_BYTES);
+            *touch |= if b == a { start < a && a < end } else { a < end && start < reach };
+        }
+        edits.push((a, b, new));
+        at = reach.max(a + 1);
+    }
+    let mut out = bytes.to_vec();
+    for (a, b, new) in edits.into_iter().rev() {
+        out.splice(a..b, new);
+    }
+    (out, touched)
+}
+
+#[test]
+fn a_stream_with_garbage_and_lost_bytes_gives_the_edges_of_the_blocks_that_came_and_says_what_was_lost() {
+    soak(
+        "a_stream_with_garbage_and_lost_bytes_gives_the_edges_of_the_blocks_that_came_and_says_what_was_lost",
+        |rng| {
+            let length = rng.range(2_000, 30_000);
+            let (blocks, values, _) = stream(rng, length);
+            let bytes: Vec<u8> = blocks.iter().flat_map(block_to_bytes).collect();
+            let (edited, touched) = edit(rng, &bytes);
+            // where each block's samples are, from the clean stream
+            let mut decoder = Decoder::new(Width::W16);
+            let spans: Vec<(u64, u64)> = blocks
+                .iter()
+                .map(|b| {
+                    let taken = decoder.take(b, &mut |_| {}).unwrap();
+                    (taken.first, taken.samples)
+                })
+                .collect();
+            let lines = lines_of(rng);
+            let feeder = Feeder::new(lines.clone(), lines.iter().map(|&l| info(l)).collect(), 1e6, 1 << 40);
+            let mut intake = Intake::new(Width::W16, feeder);
+            let mut sink = Recorder::default();
+            let mut at = 0;
+            while at < edited.len() {
+                let end = (at + rng.range(1, 5_000) as usize).min(edited.len());
+                intake.push(&edited[at..end], &mut sink).unwrap();
+                at = end;
+            }
+            // every sample of a block that was not touched has the level it was sent with
+            for (block, &(first, count)) in spans.iter().enumerate() {
+                if touched[block] || count == 0 {
+                    continue;
+                }
+                for sample in first..first + count {
+                    for (slot, &line) in lines.iter().enumerate() {
+                        let level = sink.level(slot, sample);
+                        assert_eq!(
+                            level,
+                            values[sample as usize] >> line & 1 == 1,
+                            "block {block}, line {line}, sample {sample}"
+                        );
+                    }
+                }
+            }
+            if touched.iter().all(|&t| !t) {
+                assert!(intake.feeder.loss_note().is_none());
+            }
+        },
+    );
 }

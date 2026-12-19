@@ -72,7 +72,7 @@ byte; the version field is there for that.
 ## What the reader checks
 
 - The mark, the version and the checksum. A block that fails is refused, and its samples
-  show as a gap before the next good block.
+  show as a gap before the next good block (see "Finding the next block" below).
 - The block's number against the one before. Missing numbers are lost blocks; the index of
   the next block's first sample says how many samples they held. So a gap is reported with
   its place and its length.
@@ -83,6 +83,32 @@ byte; the version field is there for that.
   begins.
 - A block whose samples would run past the largest index (2^64 - 1) is refused.
 - Bit 5: the trigger's sample is this block's first. A capture has one at most.
+
+## Finding the next block
+
+The stream has no framing of its own: the reader finds blocks by their mark, version and
+checksum. `packed::Reader` (in `protocol/`, used by the driver's `capture::Intake`) takes bytes
+in pieces of any length.
+
+- A piece that ends inside a block is held and joined to the next one, so a transfer that
+  returns short loses nothing.
+- When the 1,024 bytes in front are not a block (the mark or version is wrong, or the checksum
+  does not agree) the reader passes on to the next byte where mark and version are, and tries
+  again there. A place is taken only if the checksum over the 1,020 bytes before it agrees too,
+  so a look-alike inside a payload or in garbage (about 2^-56 by chance) is not a block. The
+  bytes passed over are counted as skipped; the block that was cut or damaged is lost and shows
+  as a gap by its number, with the samples the next good block says are missing.
+- A whole block that the decoder refuses although its checksum agrees (a repeat, another
+  width) is passed over as one block and counted as refused.
+- The capture goes on. It ends, with a reason, only when 1 MiB (1,048,576 bytes) in a row could
+  not be read, or when more than 1,024 separate stretches could not (a stretch is the bytes
+  between two good blocks). Scanning is linear in what arrives, so no input makes it spin; the
+  limits end a capture whose design sends nothing that is a block. A capture that lost
+  something says so in a note: how many samples in how many places, how far in the first was,
+  which block numbers did not arrive, how many bytes were passed over and why whole blocks were
+  refused.
+- What the reader cannot do: tell a lost block from a block that was never sent, or say what a
+  lost block held beyond its samples' number (that comes from the next block's first sample).
 
 ## Not decided
 
