@@ -26,7 +26,8 @@ Logica
 │   │   ├── [x] Hardened against bad input: seeded fuzz and soak tests for the importers, the
 │   │   │       .lacap reader, the decoders, the undo history and the MCP server (stdio and
 │   │   │       HTTP); the store holds at most 2^53 samples (a quiet stretch is one
-│   │   │       summary) and the history 10,000 entries
+│   │   │       summary in memory and one record in .lacap 1.1) and the history 10,000
+│   │   │       entries
 │   │   └── [x] The contract is defined once; the TypeScript types are generated from it
 │   ├── [x] Protocols
 │   │   ├── [x] Decoders: UART, SPI, I²C, I²S, CAN, JTAG, SWD, PWM, NEC infrared, DHT,

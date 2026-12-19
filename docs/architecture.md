@@ -280,7 +280,8 @@ item just inserted is never pushed out by its own insertion.
 Backings: memory (small captures, tests) and the `.lacap` file itself. A new capture is created
 inside a working `.lacap` in the data folder: chunks evicted while capturing are appended as blobs,
 and saving only appends the channel tables, index and footer (ADR 0005,
-[formats/lacap.md](formats/lacap.md)). An opened `.lacap` is read by offset; nothing is unpacked,
+[formats/lacap.md](formats/lacap.md)). A channel table has a record per summary: a run of quiet
+chunks is one run record (format 1.1), so a saved file, like memory, follows activity. An opened `.lacap` is read by offset; nothing is unpacked,
 and nothing is written to it until the person saves.
 
 File access is synchronous positional reads and writes behind `RandomAccess`, so level cursors and

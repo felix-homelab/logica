@@ -24,10 +24,18 @@ use crate::store::{
 pub const MAGIC: &[u8; 8] = b"LACAP\0\r\n";
 pub const FOOTER_MAGIC: &[u8; 8] = b"LACAPEND";
 pub const MAJOR: u16 = 1;
-pub const MINOR: u16 = 0;
+/// The newest minor version this build reads and writes. A file is written as 1.1 only when it
+/// has a run record; otherwise it is a 1.0 file, which older builds read too.
+pub const MINOR: u16 = 1;
 pub const HEADER_LEN: u64 = 16;
 pub const FOOTER_LEN: u64 = 32;
 const RECORD_SIZE: u32 = 40;
+/// The kind byte of a run record (format 1.1): a run of quiet chunks at one level.
+const RUN: u8 = 3;
+/// A save writes run records (and so format 1.1) only when they spare at least this many records
+/// over all channels (1.25 MiB): ordinary captures stay 1.0 files that older builds read, and a
+/// file without runs is at most that much larger than one with them.
+pub const RUNS_FROM: u64 = 1 << 15;
 const TABLE_HEADER: usize = 16;
 const COARSE_BYTES: usize = COARSE_BUCKETS * 2 + COARSE_BUCKETS / 8;
 /// An index larger than this is refused (it would be a damaged or hostile file).
@@ -53,7 +61,7 @@ impl fmt::Display for LacapError {
             LacapError::NotLacap => f.write_str("This is not a .lacap file: it does not start with the LACAP header."),
             LacapError::Newer { major, minor } => write!(
                 f,
-                "This file was saved by a newer version of Logica (format {major}.{minor}); this version reads format {MAJOR}.x. Update Logica to open it."
+                "This file was saved by a newer version of Logica (format {major}.{minor}); this version reads formats up to {MAJOR}.{MINOR}. Update Logica to open it."
             ),
             LacapError::NoCompleteSave => f.write_str(
                 "This .lacap file has no complete save in it (it may have been cut off while it was first written), so it cannot be opened.",
@@ -111,12 +119,23 @@ pub struct Opened {
     pub recovered: bool,
 }
 
-fn header() -> [u8; 16] {
+fn header(minor: u16) -> [u8; 16] {
     let mut h = [0u8; 16];
     h[..8].copy_from_slice(MAGIC);
     h[8..10].copy_from_slice(&MAJOR.to_le_bytes());
-    h[10..12].copy_from_slice(&MINOR.to_le_bytes());
+    h[10..12].copy_from_slice(&minor.to_le_bytes());
     h
+}
+
+/// Whether a save of `store` writes run records: when they spare at least [`RUNS_FROM`] records.
+/// With runs a table has one record per summary, without them one per chunk.
+fn uses_runs(store: &CaptureStore) -> LacapResult<bool> {
+    let mut spared = 0u64;
+    for slot in 0..store.slots() {
+        let chunks = store.chunks(slot)?;
+        spared += chunks.last().map_or(0, ChunkSummary::end) - chunks.len() as u64;
+    }
+    Ok(spared >= RUNS_FROM)
 }
 
 /// Where a new capture is stored: a working `.lacap` (a file in the data folder) or memory.
@@ -146,14 +165,19 @@ pub fn new_capture(
     cache_budget: usize,
 ) -> LacapResult<CaptureStore> {
     file.set_len(0)?;
-    file.write_all_at(0, &header())?;
+    file.write_all_at(0, &header(0))?;
     Ok(CaptureStore::new(initial, file, HEADER_LEN, cache_budget))
 }
 
-/// Bytes of the channel table blob of `chunks`: one record per chunk, a run of quiet chunks
-/// included, and a coarse LOD per chunk with transitions.
-fn table_len(chunks: &[ChunkSummary]) -> u64 {
-    let records = chunks.last().map_or(0, ChunkSummary::end);
+/// Records in the channel table of `chunks`: one per summary with `runs`, else one per chunk.
+fn records(chunks: &[ChunkSummary], runs: bool) -> u64 {
+    if runs { chunks.len() as u64 } else { chunks.last().map_or(0, ChunkSummary::end) }
+}
+
+/// Bytes of the channel table blob of `chunks`: its records and a coarse LOD per chunk with
+/// transitions.
+fn table_len(chunks: &[ChunkSummary], runs: bool) -> u64 {
+    let records = records(chunks, runs);
     let active = chunks.iter().filter(|c| c.kind != ChunkKind::Quiet).count() as u64;
     (BLOB_HEADER + TABLE_HEADER + BLOB_TRAILER) as u64
         + records * u64::from(RECORD_SIZE)
@@ -161,19 +185,23 @@ fn table_len(chunks: &[ChunkSummary]) -> u64 {
 }
 
 /// Writes the channel table blob of `chunks` to `file` at `at` ([`table_len`] bytes), given where
-/// each summary's blobs are. The format has a record per chunk, so a run of quiet chunks is
-/// written as that many quiet records, a piece at a time: saving needs no memory per chunk.
+/// each summary's blobs are. With `runs` a run of quiet chunks is one run record (format 1.1);
+/// without, it is that many quiet records (format 1.0), written a piece at a time: saving needs no
+/// memory per chunk either way.
 fn write_table(
     file: &dyn RandomAccess,
     at: u64,
     slot: u32,
     chunks: &[ChunkSummary],
     locs: &[(Option<BlobLoc>, Option<BlobLoc>)],
+    runs: bool,
 ) -> LacapResult<BlobLoc> {
-    let len = table_len(chunks);
+    let len = table_len(chunks, runs);
     let count = chunks.last().map_or(0, ChunkSummary::end);
-    let records = u32::try_from(count)
-        .map_err(|_| LacapError::Store(StoreError::TooLong { end: count.saturating_mul(CHUNK_SAMPLES) }))?;
+    let too_long = |_| LacapError::Store(StoreError::TooLong { end: count.saturating_mul(CHUNK_SAMPLES) });
+    let chunk_count = u32::try_from(count).map_err(too_long)?;
+    // 0 means one record per chunk, so a table without runs is byte for byte a 1.0 table.
+    let record_count = if runs { u32::try_from(chunks.len()).map_err(too_long)? } else { 0 };
     let mut crc = crc32fast::Hasher::new();
     let mut written = 0u64;
     let mut p = Vec::with_capacity(PIECE + COARSE_BYTES);
@@ -191,11 +219,20 @@ fn write_table(
     p.extend_from_slice(&(len - (BLOB_HEADER + BLOB_TRAILER) as u64).to_le_bytes());
     put(&mut p, None)?;
     p.extend_from_slice(&slot.to_le_bytes());
-    p.extend_from_slice(&records.to_le_bytes());
+    p.extend_from_slice(&chunk_count.to_le_bytes());
     p.extend_from_slice(&RECORD_SIZE.to_le_bytes());
-    p.extend_from_slice(&0u32.to_le_bytes());
+    p.extend_from_slice(&record_count.to_le_bytes());
     for (c, (payload, fine)) in chunks.iter().zip(locs) {
         let mut record = [0u8; RECORD_SIZE as usize];
+        if runs && c.count > 1 {
+            record[..3].copy_from_slice(&[RUN, c.entry as u8, c.exit as u8]);
+            record[8..16].copy_from_slice(&c.count.to_le_bytes());
+            p.extend_from_slice(&record);
+            if p.len() >= PIECE {
+                put(&mut p, Some(&mut crc))?;
+            }
+            continue;
+        }
         record[..4].copy_from_slice(&[c.kind as u8, c.entry as u8, c.exit as u8, u8::from(c.has_fine)]);
         record[4..8].copy_from_slice(&c.transitions.to_le_bytes());
         for (at, loc) in [(8, payload), (24, fine)] {
@@ -231,12 +268,13 @@ fn write_index_and_footer(
     meta: &CaptureMeta,
     session: &serde_json::Value,
     tables: Vec<[u64; 2]>,
+    minor: u16,
 ) -> LacapResult<u64> {
     let initial_levels =
         (0..store.slots()).map(|s| store.initial_level(s).map(|l| l as u8)).collect::<Result<_, _>>()?;
     let index = Index {
         format: "lacap".into(),
-        version: [MAJOR, MINOR],
+        version: [MAJOR, minor],
         chunk_size: CHUNK_SAMPLES,
         sample_count: store.sample_count(),
         initial_levels,
@@ -286,17 +324,28 @@ pub fn save(store: &CaptureStore, meta: &CaptureMeta, session: &serde_json::Valu
         file.set_len(store.append_position())?;
     }
     store.flush()?;
+    let runs = uses_runs(store)?;
+    // The header says 1.1 before the first run record is written, and stays so: an interrupted
+    // save then leaves a 1.1 header over 1.0 content, which every reader of 1.1 reads.
+    if runs {
+        let mut h = [0u8; 16];
+        file.read_exact_at(0, &mut h)?;
+        if u16::from_le_bytes([h[10], h[11]]) < 1 {
+            file.write_all_at(10, &1u16.to_le_bytes())?;
+        }
+    }
     let mut tables = Vec::with_capacity(store.slots());
     for slot in 0..store.slots() {
         let chunks = store.chunks(slot)?;
         let locs: Vec<_> =
             chunks.iter().map(|c| (c.payload_at.get().copied(), c.fine_at.get().copied())).collect();
         let slot32 = u32::try_from(slot).unwrap_or(u32::MAX);
-        let at = store.reserve(table_len(chunks));
-        let loc = write_table(&*file, at, slot32, chunks, &locs)?;
+        let at = store.reserve(table_len(chunks, runs));
+        let loc = write_table(&*file, at, slot32, chunks, &locs, runs)?;
         tables.push([loc.offset, loc.len]);
     }
-    let end = write_index_and_footer(&*file, store.append_position(), store, meta, session, tables)?;
+    let minor = u16::from(runs);
+    let end = write_index_and_footer(&*file, store.append_position(), store, meta, session, tables, minor)?;
     store.set_append_position(end);
     Ok(())
 }
@@ -309,8 +358,10 @@ pub fn save_as(
     dest: &dyn RandomAccess,
 ) -> LacapResult<()> {
     check_saveable(store, meta)?;
+    let runs = uses_runs(store)?;
+    let minor = u16::from(runs);
     dest.set_len(0)?;
-    dest.write_all_at(0, &header())?;
+    dest.write_all_at(0, &header(minor))?;
     let mut at = HEADER_LEN;
     let append = |at: &mut u64, bytes: &[u8]| -> LacapResult<BlobLoc> {
         dest.write_all_at(*at, bytes)?;
@@ -339,11 +390,11 @@ pub fn save_as(
             };
             locs.push((Some(payload), fine));
         }
-        let loc = write_table(dest, at, slot32, chunks, &locs)?;
+        let loc = write_table(dest, at, slot32, chunks, &locs, runs)?;
         at += loc.len;
         tables.push([loc.offset, loc.len]);
     }
-    write_index_and_footer(dest, at, store, meta, session, tables)?;
+    write_index_and_footer(dest, at, store, meta, session, tables, minor)?;
     Ok(())
 }
 
@@ -443,13 +494,15 @@ impl<'a> Pieces<'a> {
 }
 
 /// Reads and checks the channel table of `slot` at `loc`, a piece at a time, joining runs of quiet
-/// records into one summary: opening needs memory for the active chunks only.
+/// records into one summary: opening needs memory for the active chunks only, and with run
+/// records (`runs`: the file is format 1.1) time follows the records, not the chunks.
 fn read_table(
     file: &dyn RandomAccess,
     loc: BlobLoc,
     slot: usize,
     expect_chunks: u64,
     file_size: u64,
+    runs: bool,
 ) -> LacapResult<Summaries> {
     let damaged =
         |why: String| LacapError::Damaged(format!("the channel table of channel {slot} is unusable: {why}"));
@@ -482,16 +535,24 @@ fn read_table(
         return Err(damaged("its header is cut short".into()));
     };
     let (owner, count, rec) = (u32_at(h, 0), u64::from(u32_at(h, 4)), u32_at(h, 8));
+    // 0: one record per chunk (every 1.0 table); otherwise the number of records (1.1).
+    let listed = match u64::from(u32_at(h, 12)) {
+        0 => count,
+        n => n,
+    };
     if owner as usize != slot {
         return Err(damaged("it belongs to another channel".into()));
     }
     if count != expect_chunks {
         return Err(damaged(format!("it lists {count} chunks, but the capture needs {expect_chunks}")));
     }
+    if listed > count {
+        return Err(damaged("it lists more records than the capture has chunks".into()));
+    }
     if rec < RECORD_SIZE {
         return Err(damaged("its records are too small".into()));
     }
-    let records_end = count * u64::from(rec) + TABLE_HEADER as u64;
+    let records_end = listed * u64::from(rec) + TABLE_HEADER as u64;
     if len < records_end {
         return Err(damaged("its records are cut short".into()));
     }
@@ -513,10 +574,26 @@ fn read_table(
     };
     let mut coarse = Pieces::new(file, start + records_end, end);
     let mut chunks = Summaries::default();
-    for i in 0..count {
+    for _ in 0..listed {
+        // The chunk this record starts at: after the chunks of the records before it, so runs can
+        // neither overlap nor leave gaps.
+        let i = chunks.chunk_count();
+        if i == count {
+            return Err(damaged("it lists more records than the capture has chunks".into()));
+        }
         let Some(r) = records.take(rec)? else {
             return Err(damaged("its records are cut short".into()));
         };
+        if r[0] == RUN {
+            let run = read_run(r, i, count - i, runs).map_err(damaged)?;
+            if let Some(prev) = chunks.last().map(|x: &ChunkSummary| x.exit)
+                && prev != run.entry
+            {
+                return Err(damaged(format!("chunk {i} does not continue where chunk {} ends", i - 1)));
+            }
+            chunks.push(run);
+            continue;
+        }
         let kind =
             ChunkKind::from_byte(r[0]).ok_or_else(|| damaged(format!("chunk {i} has an unknown kind")))?;
         let mut c = ChunkSummary::quiet(i, 1, level(r[1])?);
@@ -560,7 +637,36 @@ fn read_table(
         }
         chunks.push(c);
     }
+    let covered = chunks.chunk_count();
+    if covered != count {
+        return Err(damaged(format!("its records cover {covered} of the {count} chunks the capture needs")));
+    }
     Ok(chunks)
+}
+
+/// A run record (format 1.1, `docs/formats/lacap.md`) at chunk `i`, with `left` chunks of the
+/// capture not yet covered; `runs` says whether the file's format has run records at all.
+fn read_run(r: &[u8], i: u64, left: u64, runs: bool) -> Result<ChunkSummary, String> {
+    if !runs {
+        return Err(format!("chunk {i} is a run of quiet chunks, which format 1.0 does not have"));
+    }
+    let n = u64_at(r, 8);
+    if n == 0 {
+        return Err(format!("chunk {i} is a run of no chunks"));
+    }
+    if n > left {
+        return Err(format!("the run at chunk {i} reaches past the end of the capture"));
+    }
+    let level = match r[1] {
+        0 => Level::Low,
+        1 => Level::High,
+        _ => return Err("a level is neither 0 nor 1".into()),
+    };
+    // A run is quiet: its exit is its entry, and it has no transitions, flags or blobs.
+    if r[2] != r[1] || r[3..8].iter().chain(&r[16..RECORD_SIZE as usize]).any(|&b| b != 0) {
+        return Err(format!("the record of chunk {i} contradicts itself"));
+    }
+    Ok(ChunkSummary::quiet(i, n, level))
 }
 
 /// The index of the last complete save, unpacked.
@@ -622,7 +728,17 @@ pub fn read_index(file: &dyn RandomAccess) -> LacapResult<IndexInfo> {
 
 /// Opens a `.lacap` file. Chunks stay in the file and are read when needed.
 pub fn open(file: Arc<dyn RandomAccess>, cache_budget: usize) -> LacapResult<Opened> {
-    let LastSave { json, valid_end, recovered, .. } = last_save(&*file)?;
+    let save = last_save(&*file)?;
+    let (major, minor) = save.version;
+    match open_save(file, cache_budget, save) {
+        // A newer minor may hold what this version does not know: say so rather than "damaged".
+        Err(LacapError::Damaged(_)) if minor > MINOR => Err(LacapError::Newer { major, minor }),
+        r => r,
+    }
+}
+
+fn open_save(file: Arc<dyn RandomAccess>, cache_budget: usize, save: LastSave) -> LacapResult<Opened> {
+    let LastSave { json, valid_end, recovered, version, .. } = save;
     let index: Index = serde_json::from_slice(&json)
         .map_err(|e| LacapError::Damaged(format!("the index cannot be read ({e})")))?;
     if index.format != "lacap" || index.chunk_size != CHUNK_SAMPLES {
@@ -648,7 +764,8 @@ pub fn open(file: Arc<dyn RandomAccess>, cache_budget: usize) -> LacapResult<Ope
         {
             return Err(damaged("it lies outside the file".into()));
         }
-        let chunks = read_table(&*file, BlobLoc { offset, len }, slot, expect_chunks, valid_end)?;
+        let chunks =
+            read_table(&*file, BlobLoc { offset, len }, slot, expect_chunks, valid_end, version.1 >= 1)?;
         let initial = match (chunks.first(), index.initial_levels[slot]) {
             (Some(c), _) => c.entry,
             (None, 1) => Level::High,
