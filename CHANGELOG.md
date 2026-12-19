@@ -85,6 +85,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A capture that fills the disk ends with its data kept and can be saved.** When the working
+  file could no longer grow, chunks were lost, the capture stayed unfinished, detection and
+  measurements failed and saving left an empty file. Now nothing that arrived is lost, the
+  capture ends `aborted` with the reason, analysis works on what was kept, and it saves to another
+  disk. (#193)
+
 - **"Until I stop it" on an analyser with Logica's firmware no longer ends after 3 hours at
   100 MS/s.** The 2^40 samples limit belongs to the stock FNIRSI protocol; our own path now
   reports the capture store's ceiling (2^53 samples, about 2.9 years at 100 MS/s) and the window
