@@ -296,6 +296,15 @@ fn inputs_are_checked_against_the_contract() {
     // roles may be left out (a stacked decoder has none); a protocol on channels then asks for them
     let (code, msg) = fail(&mut e, &agent(), "decoder.add", json!({ "capture": c, "protocol": "uart" }));
     assert_eq!((code, msg.as_str()), (ErrorCode::InvalidInput, "Choose a channel for the data line."));
+    // a role the decoder does not have is named, with the roles it has
+    let (code, msg) = fail(
+        &mut e,
+        &agent(),
+        "decoder.add",
+        json!({ "capture": c, "protocol": "uart", "roles": { "rx": 0 } }),
+    );
+    assert_eq!(code, ErrorCode::InvalidInput);
+    assert!(msg.contains("\"rx\" is not a role this decoder has") && msg.contains("\"data\""), "{msg}");
     let (_, msg) =
         fail(&mut e, &agent(), "marker.add", json!({ "capture": c, "at": 5, "label": "x", "colour": "red" }));
     assert!(msg.contains("unknown field `colour`"), "{msg}");

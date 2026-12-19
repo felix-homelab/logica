@@ -46,6 +46,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A decoder given a role it does not have says so.** Adding a decoder with a role name it does not
+  have (for example `rx` for UART, whose role is `data`) now names that role and lists the ones
+  the decoder has, instead of asking for a channel for the data line. (#157)
+
 - **A damaged block from Logica's own analyser design is named by its place.** The capture's
   error says which block that came from the analyser could not be read, and a block whose
   samples would run past the last possible index is refused with a reason instead of crashing

@@ -240,6 +240,19 @@ pub fn bind_role_specs(
     meta: &CaptureMeta,
     roles: &Roles,
 ) -> Result<Vec<(BoundChannel, usize)>, String> {
+    // a role the protocol does not have is a mistake worth naming, not a missing channel
+    if let Some(unknown) = roles.iter().find(|(k, ch)| ch.is_some() && !specs.iter().any(|r| &r.key == *k)) {
+        let have: Vec<String> = specs.iter().map(|r| format!("\"{}\"", r.key)).collect();
+        return Err(format!(
+            "\"{}\" is not a role this decoder has. Its roles are {}.",
+            unknown.0,
+            if have.is_empty() {
+                "none (it reads the decoder below it)".to_string()
+            } else {
+                have.join(", ")
+            }
+        ));
+    }
     let mut out = Vec::new();
     for r in specs {
         let Some(&Some(ch)) = roles.get(&r.key) else {
