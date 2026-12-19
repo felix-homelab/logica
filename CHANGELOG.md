@@ -46,6 +46,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A capture with Logica's own analyser design that fails to start switches the link to the
+  design off again, and one that fails on a damaged block keeps the samples before it.** A
+  start the analyser refused or did not answer used to leave its link to the FPGA switched on,
+  and the samples read ahead of a damaged or cut-short block were dropped with the error. A
+  command that cannot be sent now says why (unplugged, not taken) and no longer "no answer".
+  (#158)
 - **A damaged block from Logica's own analyser design is named by its place.** The capture's
   error says which block that came from the analyser could not be read, and a block whose
   samples would run past the last possible index is refused with a reason instead of crashing

@@ -6,6 +6,8 @@ use logica_dla_firmware::commands::LINK_USB3;
 use logica_dla_firmware::identity::MODEL_DLA32;
 use logica_fnirsi_dla_protocol::packed::{Block as Packed, Encoder};
 
+mod faults;
+
 #[test]
 fn the_width_holds_the_highest_enabled_input() {
     assert_eq!(width_for(&[0, 7]), Width::W8);
