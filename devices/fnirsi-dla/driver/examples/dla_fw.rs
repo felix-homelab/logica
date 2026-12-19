@@ -831,7 +831,7 @@ fn relay<L: Link>(
             };
             let block = block_from_bytes(packet);
             if let Err(error) = check.take(&block) {
-                let at = u64::from(check.blocks) + u64::from(check.lost_blocks);
+                let at = check.blocks + check.lost_blocks;
                 wrong = Some(format!("The block after the {at} before it ({place} in its piece): {error}"));
                 if let Some(path) = std::env::var_os("LOGICA_DUMP") {
                     dump_blocks(&path, before.as_ref(), packet);

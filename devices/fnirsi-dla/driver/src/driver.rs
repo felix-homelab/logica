@@ -751,6 +751,20 @@ impl FnirsiDlaDevice {
         }
         let (samples, stopped) = result?;
         stopped_device?;
+        if !stopped {
+            let buffer = (config.mode == CaptureMode::Buffer)
+                .then(|| buffer_capacity(group_width(config.mode, config.channels.len())));
+            let ceiling = if config.samples >= MAX_SAMPLES {
+                Some(format!(
+                    "the most the DLA counts: its setup command holds the number in five bytes ({MAX_SAMPLES}); start a new capture to go on"
+                ))
+            } else if buffer == Some(config.samples) {
+                Some(format!("the most its buffer holds with {} channels enabled", config.channels.len()))
+            } else {
+                None
+            };
+            sink.note(super::capture::count_note(samples, config.sample_rate_hz, ceiling.as_deref()));
+        }
         Ok(RunOutcome { samples, stopped })
     }
 }

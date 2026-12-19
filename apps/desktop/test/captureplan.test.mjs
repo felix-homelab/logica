@@ -2,7 +2,7 @@
 // choices, sample counts, and problems explained before anything starts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { captureToReplace, untilStoppedLimit, longTime, mostSamples, lengthFor, UNTIL_STOPPED_SECONDS, channelLabel, commonRates, configFor, defaultChoice, guessShared, problems, samplesFor, titleFor, togetherIssues, togetherProblems, captureSteps, currentStep, shortModel, togetherTitle } from '../src/renderer/src/captureplan.ts';
+import { captureToReplace, untilStoppedLimit, untilStoppedText, MOST_SAMPLES, longTime, mostSamples, lengthFor, UNTIL_STOPPED_SECONDS, channelLabel, commonRates, configFor, defaultChoice, guessShared, problems, samplesFor, titleFor, togetherIssues, togetherProblems, captureSteps, currentStep, shortModel, togetherTitle } from '../src/renderer/src/captureplan.ts';
 import { rate } from '../src/renderer/src/format.ts';
 
 const vla = {
@@ -50,10 +50,10 @@ test('a first choice takes every channel, a streaming device its lowest rate, a 
   assert.equal(titleFor('Virtual analyser: Second bench'), 'Live: Second bench');
 });
 
-test('the length comes to samples per channel; until stopped is a day or what the device holds', () => {
+test('the length comes to samples per channel; until stopped is what the device holds or the engine ceiling', () => {
   assert.equal(samplesFor(vla, 4e6, seconds(2.5)), 10_000_000);
   assert.equal(samplesFor(vla, 4e6, seconds(1e-9)), 1, 'never zero');
-  assert.equal(samplesFor(vla, 4e6, { untilStopped: true, seconds: 0 }), 4e6 * UNTIL_STOPPED_SECONDS);
+  assert.equal(samplesFor(vla, 4e6, { untilStopped: true, seconds: 0 }), MOST_SAMPLES, 'no device limit: the engine\'s ceiling, not a day');
   assert.equal(samplesFor(dla, 1e6, { untilStopped: true, seconds: 0 }), 1_000_000);
 });
 
@@ -220,7 +220,7 @@ test('the count ends a capture until stopped only at high rates, and then it is 
   const at100 = untilStoppedLimit(counted, 100e6);
   assert.ok(Math.abs(at100 - 10995.1) < 0.1);
   assert.equal(longTime(at100), '3 h 3 min');
-  // a device without a limit runs the day
+  // a device without a limit is stopped by the person only
   assert.equal(untilStoppedLimit({ ...dla, maxSamples: null }, 100e6), null);
 });
 
@@ -286,4 +286,20 @@ test('a new capture replaces only an unsaved, finished capture from an analyser,
   assert.equal(captureToReplace('replace', { ...live, source: { kind: 'file' }, path: 'a.demo' }), null, 'an opened file');
   assert.equal(captureToReplace('replace', { ...live, source: { kind: 'synthetic' } }), null);
   assert.equal(captureToReplace('replace', { ...live, state: 'capturing' }), null, 'still running, on another analyser');
+});
+
+// Logica's own capture design reports no count of 2^40: the engine's store (2^53 samples) is its ceiling
+const ours = { ...dla, maxSamples: 2 ** 53 - 1 };
+
+test('the stock protocol says how far the device counts; our own path does not claim a limit', () => {
+  const stock = untilStoppedText(counted, 100e6);
+  assert.match(stock, /for 3 h 3 min at most: that is as far as this device counts at this rate/);
+  assert.equal(untilStoppedText(ours, 100e6), 'The capture runs until you stop it.');
+  assert.equal(untilStoppedText({ ...dla, maxSamples: null }, 100e6), 'The capture runs until you stop it.');
+  // a day at 100 MS/s is 8.64e12 samples, over 2^40: on our path it is not what is asked for
+  assert.equal(samplesFor(ours, 100e6, { untilStopped: true, seconds: 0 }), 2 ** 53 - 1);
+  assert.equal(samplesFor(ours, 100e6, { untilStopped: true, seconds: 0 }), MOST_SAMPLES);
+  assert.ok(Number.isSafeInteger(samplesFor(ours, 100e6, { untilStopped: true, seconds: 0 })));
+  assert.equal(untilStoppedLimit(ours, 100e6), null, '2.85 years at 100 MS/s: the person stops it first');
+  assert.deepEqual(problems(ours, { mode: 'stream', rateHz: 100e6, channels: [0], thresholdVolts: null, trigger: null, title: 'Live: x' }, { untilStopped: true, seconds: 0 }, rate), []);
 });

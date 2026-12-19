@@ -30,10 +30,17 @@ use logica_fnirsi_dla_protocol::packed::{
 /// The rates offered: 100 MHz divided by a whole number.
 const RATES_HZ: [f64; 17] =
     [100e6, 50e6, 25e6, 20e6, 10e6, 5e6, 2e6, 1e6, 500e3, 200e3, 100e3, 50e3, 20e3, 10e3, 5e3, 2e3, 1e3];
-/// As the stock driver: more than any capture needs, and what "until stopped" asks for.
-const MAX_SAMPLES: u64 = (1 << 40) - 1;
+/// The longest capture on this path: the capture store's ceiling (2^53 samples, one fewer here so
+/// that the count is a safe integer in the window). Nothing on the wire or in the design counts
+/// samples: the start command carries no count and the index in a block is 64 bits, so the stock
+/// protocol's five-byte count (2^40 - 1) does not apply. It is what "until stopped" asks for.
+pub const MAX_SAMPLES: u64 = logica_core::store::MAX_SAMPLES - 1;
 /// Packets in a burst of the relay.
 const PACKETS: u8 = 4;
+/// Bursts one relay is asked for: the most whole bursts whose packets the firmware counts in 32
+/// bits. The relay is one command and ends after them (2^32 - 4 packets of 1 KiB: about 4.9 h
+/// of blocks at the link's rate, longer when the signals are quiet and the blocks hold runs).
+const RELAY_BURSTS: u32 = u32::MAX / PACKETS as u32;
 /// Edges gathered before they go to the engine, so that a busy signal is not a message a block.
 const EDGES_AT_ONCE: usize = 16_384;
 /// How long a read waits before the stop signal is looked at again.
@@ -651,32 +658,26 @@ impl<L: Link + Send> OurAnalyser<L> {
         let mut wrong: Option<DeviceError> = None;
         let waits_for_trigger = trigger.is_some();
         let mut quiet = Duration::ZERO;
-        let read = self.firmware.relay_until(
-            PACKETS,
-            u32::MAX / u32::from(PACKETS),
-            per_second,
-            LOOK,
-            &mut |piece| {
-                if piece.is_empty() {
-                    quiet += LOOK;
-                    let waiting = waits_for_trigger && intake.feeder.base().is_none();
-                    if !waiting && quiet >= SILENCE {
-                        wrong = Some(DeviceError::new(format!(
-                            "Nothing came from the analyser for {} s: the capture design stopped sending.",
-                            SILENCE.as_secs()
-                        )));
-                        return false;
-                    }
-                    return !stop.is_stopped();
-                }
-                quiet = Duration::ZERO;
-                if let Err(error) = intake.push(piece, sink) {
-                    wrong = Some(error);
+        let read = self.firmware.relay_until(PACKETS, RELAY_BURSTS, per_second, LOOK, &mut |piece| {
+            if piece.is_empty() {
+                quiet += LOOK;
+                let waiting = waits_for_trigger && intake.feeder.base().is_none();
+                if !waiting && quiet >= SILENCE {
+                    wrong = Some(DeviceError::new(format!(
+                        "Nothing came from the analyser for {} s: the capture design stopped sending.",
+                        SILENCE.as_secs()
+                    )));
                     return false;
                 }
-                !intake.feeder.done() && !stop.is_stopped()
-            },
-        );
+                return !stop.is_stopped();
+            }
+            quiet = Duration::ZERO;
+            if let Err(error) = intake.push(piece, sink) {
+                wrong = Some(error);
+                return false;
+            }
+            !intake.feeder.done() && !stop.is_stopped()
+        });
         let fired = intake.fired();
         let feeder = intake.feeder;
         // Whatever happened, the design stops; a stop that does not go is not what the person
@@ -686,7 +687,7 @@ impl<L: Link + Send> OurAnalyser<L> {
         if let Some(error) = wrong {
             return Err(error);
         }
-        read.map_err(failed)?;
+        let relay_ran_out = read.map_err(failed)?;
         if let Err(error) = stopped_design
             && error != FirmwareError::NotTaken
         {
@@ -704,8 +705,55 @@ impl<L: Link + Send> OurAnalyser<L> {
         if trigger.is_some() && !fired {
             sink.note(Note { level: NoteLevel::Info, message: "The trigger did not fire.".to_string() });
         }
+        if feeder.done() {
+            let ceiling = (config.samples >= MAX_SAMPLES).then_some(
+                "the most Logica's capture store holds; the analyser itself sets no limit, so start a new capture to go on",
+            );
+            sink.note(count_note(feeder.samples(), config.sample_rate_hz, ceiling));
+        } else if relay_ran_out && !stop.is_stopped() {
+            sink.note(Note {
+                level: NoteLevel::Warning,
+                message: format!(
+                    "The capture ended at {} samples ({}) because the analyser's relay passes on {} blocks at most in one run and they were all sent; the capture design went on sampling and what it sent after that was not kept.",
+                    feeder.samples(),
+                    lasted(feeder.samples(), config.sample_rate_hz),
+                    u64::from(RELAY_BURSTS) * u64::from(PACKETS)
+                ),
+            });
+        }
         Ok(RunOutcome { samples: feeder.samples(), stopped: !feeder.done() })
     }
+}
+
+/// How long `samples` last at `rate_hz`, as people say it.
+pub(crate) fn lasted(samples: u64, rate_hz: f64) -> String {
+    // seconds for the person: precision is not needed
+    #[allow(clippy::cast_precision_loss)]
+    let seconds = samples as f64 / rate_hz;
+    if seconds < 1.0 {
+        format!("{:.3} ms", seconds * 1e3)
+    } else if seconds < 120.0 {
+        format!("{seconds:.1} s")
+    } else if seconds < 7_200.0 {
+        format!("{:.1} min", seconds / 60.0)
+    } else if seconds < 172_800.0 {
+        format!("{:.1} h", seconds / 3_600.0)
+    } else if seconds < 86_400.0 * 730.0 {
+        format!("{:.1} days", seconds / 86_400.0)
+    } else {
+        format!("{:.1} years", seconds / (86_400.0 * 365.25))
+    }
+}
+
+/// The note for a capture that ended because its samples were all there: so no capture ends
+/// without a reason. `ceiling` is why that count was the most there is, when it was.
+pub(crate) fn count_note(samples: u64, rate_hz: f64, ceiling: Option<&str>) -> Note {
+    let how_long = lasted(samples, rate_hz);
+    let message = match ceiling {
+        Some(why) => format!("The capture ended at {samples} samples ({how_long}), {why}."),
+        None => format!("The capture ended at the {samples} samples asked for ({how_long})."),
+    };
+    Note { level: NoteLevel::Info, message }
 }
 
 fn failed(error: FirmwareError) -> DeviceError {
