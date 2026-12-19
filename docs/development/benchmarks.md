@@ -85,6 +85,21 @@ and decoder 930 / 526 / 446 / 239 MS/s on 4 / 8 / 16 / 32, adding the feeder 329
 153 MS/s, adding the store 162 / 135 / 123 / 99 MS/s on the calling thread. The store takes 183
 to 190 M edges/s on this signal.
 
+Fix 1 (#203): a block's checksum was computed twice, by the reader to tell a block from bytes
+that look like one and by the decoder. The decoder's `take_checked` skips the second. Stages
+alone (reader and decoder / adding the feeder), before then after, MS/s:
+
+| Signal | Reader and decoder | Adding the feeder | Whole engine |
+|---|---|---|---|
+| `pattern32` | 249 then 459 | 137 then 184 | 135 then 178 |
+| `pattern8` | 569 then 1,008 | 173 then 210 | 190 then 201 |
+| `plain8` | 526 then 872 | 266 then 301 | 236 then 232 |
+| `plain32` | 239 then 458 | 153 then 227 | 152 then 204 |
+
+`plain8` as a whole is not moved: its edges (0.7 a sample, 170 M edges/s at 250 MS/s) are
+close to what the store takes on the engine's thread (183 M edges/s), so the rest of the way
+is not in the reader.
+
 ## The engine and the MCP tools, before and after a round of speed-ups (December 2026)
 
 Machine: a development laptop (Intel Core i7-1370P, Windows 11, Rust 1.100.0), not the reference
