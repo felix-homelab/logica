@@ -17,6 +17,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use logica_core::Sample;
+
 use crate::contract::{CommandError, ErrorCode, Invocation};
 use crate::engine::{Ctx, Done, Engine, err};
 
@@ -80,6 +82,34 @@ pub(crate) fn contains_lower(text: &str, needle: &str) -> bool {
         b.to_ascii_lowercase() == first
             && text.get(i + 1..i + 1 + rest.len()).is_some_and(|w| w.eq_ignore_ascii_case(rest))
     })
+}
+
+/// The range a command works on, in a capture that may have dropped its oldest part (a ring
+/// capture, ADR 0018): the kept part when `from` or `to` is absent. A range that ends where the
+/// kept part begins is refused in plain words; one that starts before it is cut to start there,
+/// and the third value says so, for the answer to carry. A capture that dropped nothing passes
+/// through unchanged: `from` defaults to 0, `to` to the sample count.
+pub(crate) fn kept_range(
+    store: &logica_core::store::CaptureStore,
+    from: Option<Sample>,
+    to: Option<Sample>,
+) -> Result<(Sample, Sample, Option<String>), CommandError> {
+    let first = store.first_sample();
+    if first > 0 && to.is_some_and(|t| t <= first) {
+        return Err(err(
+            ErrorCode::InvalidInput,
+            format!(
+                "That range was dropped: this capture keeps only its newest part, from sample {first} on."
+            ),
+        ));
+    }
+    let cut = first > 0 && from.is_some_and(|f| f < first);
+    let note = cut.then(|| {
+        format!(
+            "This capture keeps only its newest part, so the range was cut to start at sample {first}, where the kept part begins."
+        )
+    });
+    Ok((from.unwrap_or(0).max(first), to.unwrap_or_else(|| store.sample_count()), note))
 }
 
 pub(crate) fn inv<T: Serialize>(command: &str, input: &T) -> Invocation {

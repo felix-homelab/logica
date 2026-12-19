@@ -346,8 +346,11 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   its newest part: after the live decoders took in what arrived, the engine drops the oldest
   chunks beyond it, the frames and packets decoded from them and the value-series pages no longer
   needed. Sample numbers count from the capture's start; the summary's `firstSample` says where
-  the kept part begins, measurements default to it, and one in the dropped part says why it
-  cannot be made.
+  the kept part begins. Every command that takes an optional range (detection and `summarize`,
+  measurements, search, decoded frames, virtual analog values and their export, the picture)
+  defaults to the kept part; a range that ends in the dropped part is refused with the reason, and
+  one that starts before it is cut to start where the kept part begins, with a note where the
+  answer has one. The waveform read draws the dropped part flat, as the window zooms out over it.
 - Several devices can capture into one capture; a merger lines their data up
   ([development/drivers.md](development/drivers.md#several-devices-in-one-capture)).
 - Every block carries its sample range. A capture that lost data, or cannot tell whether it did,
