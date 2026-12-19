@@ -154,7 +154,10 @@ pub(crate) fn get(e: &mut Engine, _: &Ctx, i: WaveformIn) -> Result<Done, Comman
         ));
     }
     if i.buckets == 0 || i.buckets > MAX_BUCKETS {
-        return Err(err(ErrorCode::InvalidInput, format!("buckets must be 1 to {MAX_BUCKETS}.")));
+        return Err(err(
+            ErrorCode::InvalidInput,
+            format!("The number of buckets must be 1 to {MAX_BUCKETS}; {} was asked for.", i.buckets),
+        ));
     }
     let span = to - i.from;
     let bucket = span.div_ceil(u64::from(i.buckets)).max(1);

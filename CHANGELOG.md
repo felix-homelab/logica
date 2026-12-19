@@ -50,6 +50,16 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   error says which block that came from the analyser could not be read, and a block whose
   samples would run past the last possible index is refused with a reason instead of crashing
   the reader. (#149)
+- **`logica convert` no longer leaves a half-written output or replaces a good one when it fails,
+  and `logica <command> --help` prints the help.** A folder given as a file is named as a folder.
+  (#151)
+- **An agent that sends bad input gets an answer that says what to change.** A line that was not
+  JSON, JSON nested too deep, or a `tools/call` without a tool name used to get no answer or only
+  "method not found"; each now gets an error with the request's id and a sentence. A command's
+  input that is wrong names the field (`` `roles.data` is wrong ``), a wrong `action` says what
+  was given, and an error no longer repeats a 100,000-character id in full. A cursor of 2^64-1
+  in `get_decoded` is an empty page, and subscribing to the same resource again changes nothing. The undo history keeps the latest
+  10,000 entries instead of growing for ever. (#148)
 - **UART, DMX512 and CAN decoders no longer stall on a capture longer than 2^53 samples.**
   Past that, the decoder read the same start bit again and again and filled the memory with
   frames. (#147)

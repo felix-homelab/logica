@@ -25,7 +25,10 @@ Works on every format Logica opens ([file formats](../formats/README.md)).
 ## `logica convert <in> <out>`
 
 Converts a capture (`.lacap`, FNIRSI `.demo`, sigrok `.sr`, VCD) to `.lacap`. An existing `<out>`
-is replaced only with `--force`. Converting to other formats does not exist yet.
+is replaced only with `--force`; a folder never is. The output is written under a working name beside
+it and moved into place when whole, so a failed conversion (a damaged input, a full disk, a folder
+that cannot be written) leaves no half-written file and keeps an existing `<out>` as it was.
+Converting to other formats does not exist yet.
 
 ## `logica open <file>`
 
@@ -46,6 +49,8 @@ For Claude Code: `claude mcp add logica -- logica mcp --headless`.
 
 ## `logica help`, `logica version`
 
+`logica help`, `logica --help` and `logica <command> --help` print the same overview of all commands.
+
 `logica version` prints the version of `logica` and of its command API.
 
 ## Exit codes
@@ -54,7 +59,11 @@ For Claude Code: `claude mcp add logica -- logica mcp --headless`.
 |---|---|
 | 0 | Done |
 | 1 | The command failed; the message says why |
-| 2 | The command line is wrong |
+| 2 | The command line is wrong: an unknown option or command, a missing or extra file |
+
+Every subcommand uses the same codes. The message is one sentence on stderr that starts with
+`logica: `; stdout holds only the result and stays empty on failure. When the reader of stdout goes
+away (`logica inspect x | head -1`), the command stops without a panic.
 
 ## Environment
 
