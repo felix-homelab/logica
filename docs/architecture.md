@@ -206,7 +206,13 @@ is offset 0, and every chunk can be read on its own.
   kept as bits, otherwise its offsets are extracted or the chunk stays quiet. So a quiet line
   delivered as bits (every `.demo` block) still costs nothing.
 - Per channel, a resident **summary** per chunk: kind, entry and exit level, transition count,
-  where the payload lives, and its coarse level of detail.
+  where the payload lives, and its coarse level of detail. A run of quiet chunks shares one
+  summary (its first chunk and how many), so a quiet stretch costs the same however long it is,
+  and memory follows activity, not length: a channel has at most two summaries per chunk with
+  transitions, plus one. The summary of a chunk is found directly when no run precedes it and
+  by a binary search otherwise. The store only appends, so a run is never split: it grows at the
+  end in one step however far the data jumps, and the next chunk with a transition starts a new
+  summary. Every reader steps over a run at once.
 - Reading: level at a sample; a level cursor (amortised O(1) for increasing positions); edges in a
   range; an incremental edge stream; merged **edge batches** for decoders (sample, channel slot and
   new level per edge, plus `end`: every edge before `end` has been delivered; a batch never splits

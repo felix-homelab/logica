@@ -113,7 +113,7 @@ impl CaptureStore {
         let ch = &self.channels[slot];
         let base = chunk_base(chunk);
         let avail = ch.written_to.saturating_sub(base).min(CHUNK_SAMPLES);
-        if let Some(s) = ch.chunks.get(idx(chunk)) {
+        if let Some(s) = ch.chunks.of(chunk) {
             let data = if s.kind == ChunkKind::Quiet {
                 ViewData::Quiet
             } else {
@@ -121,7 +121,7 @@ impl CaptureStore {
             };
             return Ok(ChunkView { chunk, entry: s.entry, len: avail, data });
         }
-        if chunk == ch.chunks.len() as u64 {
+        if chunk == ch.chunks.chunk_count() {
             if let Some(open) = &ch.open {
                 return Ok(ChunkView {
                     chunk,
@@ -141,7 +141,7 @@ impl CaptureStore {
         self.check_sample(s)?;
         let k = chunk_of(s);
         let off = s - chunk_base(k);
-        if let Some(sum) = self.channels[slot].chunks.get(idx(k)) {
+        if let Some(sum) = self.channels[slot].chunks.of(k) {
             if sum.kind == ChunkKind::Quiet {
                 return Ok(sum.entry);
             }
@@ -203,13 +203,19 @@ impl CaptureStore {
 
     /// Exact number of transitions of `slot` at samples in `[from, to)`. Uses the coarse LOD for
     /// whole 2^16 buckets, the fine LOD for whole 2^8 buckets of dense chunks, and the payload for
-    /// the rest.
+    /// the rest; a run of quiet chunks is passed over at once.
     pub fn transitions_in(&self, slot: usize, from: Sample, to: Sample) -> StoreResult<u64> {
         check_slot(slot, self.slots())?;
         let to = to.min(self.sample_count());
         let mut total = 0u64;
         let mut k = chunk_of(from);
         while from < to && chunk_base(k) < to {
+            if let Some(s) = self.channels[slot].chunks.of(k)
+                && s.kind == ChunkKind::Quiet
+            {
+                k = s.end();
+                continue;
+            }
             let base = chunk_base(k);
             let lo = from.max(base) - base;
             let hi = to.min(chunk_base(k + 1)) - base;
@@ -223,7 +229,7 @@ impl CaptureStore {
         if lo >= hi {
             return Ok(0);
         }
-        let Some(s) = self.channels[slot].chunks.get(idx(k)) else {
+        let Some(s) = self.channels[slot].chunks.of(k) else {
             return Ok(self.view(slot, k)?.transitions_in(lo, hi));
         };
         if s.kind == ChunkKind::Quiet {
@@ -258,7 +264,7 @@ impl CaptureStore {
         if lo >= hi {
             return Ok(0);
         }
-        let s = &self.channels[slot].chunks[idx(k)];
+        let s = self.summary(slot, k)?;
         let (f0, f1) = (round_up(lo, FINE_SHIFT), round_down(hi, FINE_SHIFT));
         if s.has_fine && f0 < f1 {
             let fine = self.fine_lod(slot, k)?;
@@ -371,9 +377,11 @@ impl Iterator for EdgeIter<'_> {
             let base = chunk_base(k);
             let next_chunk = chunk_base(k + 1).min(self.to);
             if !matches!(&self.view, Some(v) if v.chunk == k) {
-                let chunks = &self.store.channels[self.slot].chunks;
-                if chunks.get(idx(k)).is_some_and(|s| s.transitions == 0) {
-                    self.pos = next_chunk;
+                // a quiet chunk, or a run of them, has no edges
+                if let Some(s) = self.store.channels[self.slot].chunks.of(k)
+                    && s.transitions == 0
+                {
+                    self.pos = chunk_base(s.end()).min(self.to);
                     continue;
                 }
                 match self.store.view(self.slot, k) {
