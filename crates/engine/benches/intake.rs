@@ -12,7 +12,8 @@
 //!    thread that drops them.
 //! 4. `store`: the same, each delivery applied to a capture store on the calling thread (in
 //!    memory, then on disk): the cost of the store's append is the time spent in it.
-//! 5. `engine`: a device thread feeding a real engine capture (`capture.start`) that polls every
+//! 5. `engine`: the driver's stages (`capture::stages`, threads for framing, decoding and
+//!    feeding) feeding a real engine capture (`capture.start`) that polls every
 //!    2 ms as the MCP host's pump does, with a working file on disk. This is the whole path
 //!    except USB.
 //!
@@ -20,7 +21,7 @@
 //! (default 5) the length of stage 5 (60 for the sustained run); `LOGICA_BENCH_SIGNALS` a
 //! comma-separated subset of `pattern4,pattern8,pattern16,pattern32,sparse,worst,plain4,plain8,plain16,plain32`; `LOGICA_BENCH_DIR` where
 //! the working files go (the temporary folder); `LOGICA_BENCH_STAGES` a subset of
-//! `reader,feeder,relay,store,engine`.
+//! `generate,reader,feeder,stages,relay,store,engine`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -37,9 +38,10 @@ use logica_device::{
 };
 use logica_engine::live::relay;
 use logica_engine::{Actor, Engine, EngineConfig, Invocation};
-use logica_fnirsi_dla::capture::{Feeder, Intake};
+use logica_fnirsi_dla::capture::{Feeder, Intake, stages};
 use logica_fnirsi_dla_protocol::packed::{
-    BLOCK_BYTES, Encoder, Reader, StartRule, Width, block_to_bytes, stream_pattern,
+    BLOCK_BYTES, Decoder, Encoder, Reader, StartRule, Width, block_from_bytes, block_to_bytes, crc32,
+    stream_pattern,
 };
 use serde_json::json;
 
@@ -124,6 +126,54 @@ impl Generator {
     }
 }
 
+/// A signal's own blocks, to be played over and over as one endless stream.
+struct Template {
+    blocks: Vec<u8>,
+    /// The index of each block's first sample, and the samples in the whole template.
+    firsts: Vec<u64>,
+    samples: u64,
+}
+
+impl Template {
+    fn new(signal: Signal) -> Self {
+        let mut generator = Generator::new(signal);
+        let mut blocks = Vec::new();
+        while blocks.len() < 24 << 20 {
+            blocks.extend_from_slice(&generator.piece());
+        }
+        let mut decoder = Decoder::new(signal.width);
+        let mut firsts = Vec::new();
+        let mut samples = 0;
+        for bytes in blocks.as_chunks::<BLOCK_BYTES>().0 {
+            let block = block_from_bytes(bytes);
+            let taken = decoder.take(&block, &mut |_| {}).unwrap();
+            firsts.push(taken.first);
+            samples = taken.first + taken.samples;
+        }
+        Self { blocks, firsts, samples }
+    }
+
+    /// Piece `n` of the endless stream: `PIECE / BLOCK_BYTES` blocks, numbered on from the
+    /// piece before.
+    fn piece(&self, n: u64) -> Vec<u8> {
+        let per_piece = (PIECE / BLOCK_BYTES) as u64;
+        let mut out = Vec::with_capacity(PIECE);
+        for number in n * per_piece..(n + 1) * per_piece {
+            let at = (number % self.firsts.len() as u64) as usize;
+            let cycle = number / self.firsts.len() as u64;
+            let mut block =
+                block_from_bytes(self.blocks[at * BLOCK_BYTES..(at + 1) * BLOCK_BYTES].try_into().unwrap());
+            let first = self.firsts[at] + cycle * self.samples;
+            block[1] = number as u32;
+            block[2] = first as u32;
+            block[3] = (first >> 32) as u32;
+            block[255] = crc32(&block[..255]);
+            out.extend_from_slice(&block_to_bytes(&block));
+        }
+        out
+    }
+}
+
 fn pieces(signal: Signal, megabytes: usize) -> (Vec<Vec<u8>>, u64) {
     let mut generator = Generator::new(signal);
     let mut all = Vec::new();
@@ -148,10 +198,13 @@ fn channel_infos(n: u32) -> Vec<ChannelInfo> {
         .collect()
 }
 
-fn new_intake(signal: Signal) -> Intake {
+fn new_feeder(signal: Signal) -> Feeder {
     let lines: Vec<u32> = (0..signal.channels).collect();
-    let feeder = Feeder::new(lines, channel_infos(signal.channels), 100e6, u64::MAX >> 12);
-    Intake::new(signal.width, StartRule::FromZero, feeder)
+    Feeder::new(lines, channel_infos(signal.channels), 100e6, u64::MAX >> 12)
+}
+
+fn new_intake(signal: Signal) -> Intake {
+    Intake::new(signal.width, StartRule::FromZero, new_feeder(signal))
 }
 
 /// Counts what it is given, copies nothing.
@@ -235,6 +288,27 @@ fn best<T>(n: usize, mut f: impl FnMut() -> (f64, T)) -> (f64, T) {
     best.unwrap()
 }
 
+/// How fast the generator alone makes the stream: the engine stage's producer thread cannot
+/// give more than this, so it is the ceiling of what stage 5 can show.
+fn stage_generate(signal: Signal) {
+    let mut generator = Generator::new(signal);
+    let t = Instant::now();
+    let mut bytes = 0u64;
+    while t.elapsed() < Duration::from_secs(1) {
+        let piece = generator.piece();
+        bytes += piece.len() as u64;
+        generator.bytes = piece;
+    }
+    let seconds = t.elapsed().as_secs_f64();
+    print(&Row {
+        what: format!("{} generator alone", signal.name),
+        seconds,
+        samples: generator.next,
+        bytes,
+        extra: "the producer thread of stage 5".into(),
+    });
+}
+
 fn stage_reader(signal: Signal, data: &[Vec<u8>], samples: u64) {
     let bytes: u64 = data.iter().map(|p| p.len() as u64).sum();
     let (seconds, runs) = best(3, || {
@@ -272,6 +346,31 @@ fn stage_feeder(signal: Signal, data: &[Vec<u8>], samples: u64) {
         samples,
         bytes,
         extra: format!("{:.1} M edges, {blocks} blocks of edges", edges as f64 / 1e6),
+    });
+}
+
+/// The driver's stages (framing, decoding and feeding on threads of their own) into a sink that
+/// counts: what the host's intake gives before the engine's store.
+fn stage_stages(signal: Signal, data: &[Vec<u8>], samples: u64) {
+    let bytes: u64 = data.iter().map(|p| p.len() as u64).sum();
+    let (seconds, edges) = best(3, || {
+        let mut sink = Counting::default();
+        let t = Instant::now();
+        let ((), outcome) =
+            stages::run(signal.width, StartRule::FromZero, new_feeder(signal), &mut sink, |feed| {
+                for p in data {
+                    assert!(feed.push(p));
+                }
+            });
+        assert!(outcome.error.is_none());
+        (t.elapsed().as_secs_f64(), sink.edges)
+    });
+    print(&Row {
+        what: format!("{} stages on threads, into a counting sink", signal.name),
+        seconds,
+        samples,
+        bytes,
+        extra: format!("{:.1} M edges", edges as f64 / 1e6),
     });
 }
 
@@ -359,32 +458,55 @@ impl Device for Replay {
         Ok(())
     }
     fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
-        // a producer thread stands for the USB reads: it fills buffers ahead, as the operating
-        // system does, and this thread takes them, as the driver's read loop does
-        let (tx, rx) = sync_channel::<Vec<u8>>(64);
-        let (back_tx, back_rx) = std::sync::mpsc::channel::<Vec<u8>>();
-        let signal = self.signal;
-        let producer = std::thread::spawn(move || {
-            let mut generator = Generator::new(signal);
-            while let Ok(()) = {
-                if let Ok(buffer) = back_rx.try_recv() {
-                    generator.bytes = buffer;
+        // producer threads stand for the USB reads: they fill buffers ahead, as the operating
+        // system does, and this thread takes them in order, as the driver's read loop does. The
+        // stream is a template of the signal's own blocks, repeated with the block numbers, the
+        // indices and the checksums made anew, so that the encoder is not the ceiling.
+        const PRODUCERS: usize = 3;
+        let template = Arc::new(Template::new(self.signal));
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut receivers = Vec::new();
+        let mut producers = Vec::new();
+        for k in 0..PRODUCERS {
+            let (tx, rx) = sync_channel::<Vec<u8>>(16);
+            receivers.push(rx);
+            let (template, stopped) = (template.clone(), stopped.clone());
+            producers.push(std::thread::spawn(move || {
+                let mut piece = k as u64;
+                while !stopped.load(Ordering::Relaxed) {
+                    if tx.send(template.piece(piece)).is_err() {
+                        break;
+                    }
+                    piece += PRODUCERS as u64;
                 }
-                let piece = generator.piece();
-                tx.send(piece).map_err(|_| ())
-            } {}
-        });
-        let mut intake = new_intake(self.signal);
-        let mut samples = 0;
-        while !stop.is_stopped() {
-            let Ok(piece) = rx.recv_timeout(Duration::from_millis(100)) else { continue };
-            self.bytes.fetch_add(piece.len() as u64, Ordering::Relaxed);
-            intake.push(&piece, sink)?;
-            samples = intake.feeder.samples();
-            let _ = back_tx.send(piece);
+            }));
         }
-        drop(rx);
-        let _ = producer.join();
+        let bytes = &self.bytes;
+        // the driver's stages: this thread stands for the read loop and hands the pieces on
+        let (_, outcome) =
+            stages::run(self.signal.width, StartRule::FromZero, new_feeder(self.signal), sink, |feed| {
+                let mut next = 0usize;
+                while !stop.is_stopped() {
+                    let Ok(piece) = receivers[next % PRODUCERS].recv_timeout(Duration::from_millis(100))
+                    else {
+                        continue;
+                    };
+                    next += 1;
+                    bytes.fetch_add(piece.len() as u64, Ordering::Relaxed);
+                    if !feed.push(&piece) {
+                        break;
+                    }
+                }
+            });
+        if let Some(error) = outcome.error {
+            return Err(error);
+        }
+        let samples = outcome.feeder.samples();
+        stopped.store(true, Ordering::Relaxed);
+        drop(receivers);
+        for producer in producers {
+            let _ = producer.join();
+        }
         Ok(RunOutcome { samples, stopped: true })
     }
     fn close(&mut self) {}
@@ -526,18 +648,21 @@ fn main() {
         "LOGICA_BENCH_SIGNALS",
         "pattern4,pattern8,pattern16,pattern32,sparse,worst,plain4,plain8,plain16,plain32",
     );
-    let stages = env("LOGICA_BENCH_STAGES", "reader,feeder,relay,store,engine");
+    let stages = env("LOGICA_BENCH_STAGES", "reader,feeder,stages,relay,store,engine");
     let dir = std::path::PathBuf::from(env("LOGICA_BENCH_DIR", &std::env::temp_dir().to_string_lossy()));
     let has = |list: &str, name: &str| list.split(',').any(|s| s == name);
     println!("| Stage | Samples | Packed | Note |\n|---|---|---|---|");
     for signal in SIGNALS.iter().filter(|s| has(&signals, s.name)) {
-        if ["reader", "feeder", "relay", "store"].iter().any(|s| has(&stages, s)) {
+        if ["reader", "feeder", "stages", "relay", "store"].iter().any(|s| has(&stages, s)) {
             let (data, samples) = pieces(*signal, megabytes);
             if has(&stages, "reader") {
                 stage_reader(*signal, &data, samples);
             }
             if has(&stages, "feeder") {
                 stage_feeder(*signal, &data, samples);
+            }
+            if has(&stages, "stages") {
+                stage_stages(*signal, &data, samples);
             }
             if has(&stages, "relay") {
                 stage_relay(*signal, &data, samples);
@@ -546,6 +671,9 @@ fn main() {
                 stage_store(*signal, &data, samples, &dir, false);
                 stage_store(*signal, &data, samples, &dir, true);
             }
+        }
+        if has(&stages, "generate") {
+            stage_generate(*signal);
         }
         if has(&stages, "engine") {
             stage_engine(*signal, seconds, &dir);

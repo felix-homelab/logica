@@ -336,6 +336,12 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   flight, not a count of messages) holds memory steady (a faster device waits) while holding
   tens of milliseconds of a fast stream, so a pause of the poll does not stall the device's reads. Each poll takes in data for at most 25 ms so commands stay
   responsive.
+- Our analyser's driver reads the link on the device thread and does the rest of the intake on
+  three more, each with a queue bounded in bytes (`devices/fnirsi-dla/driver/src/capture/stages.rs`):
+  framing (blocks and their checksums), decoding (blocks to runs) and feeding (runs to each
+  channel's edges, handed to the engine's sink, which is why `BlockSink` is `Send`). A slow stage
+  holds back the one before it and the reads of the link last; order, losses and drops are
+  reported as on one thread, and a failure of any stage ends all of them and is reported once.
 - **The capture guard** (ADR 0018) looks at most once a second while a capture runs: at the
   memory the engine counts for capture data (`CaptureStore::resident_bytes`, the cache, decoded
   frames and value series) and the free space on the working folder's disk. It warns once per
