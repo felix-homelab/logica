@@ -16,9 +16,13 @@
 //! With `LOGICA_WORDS=<n>`, it prints the first n changes of the 32 channels taken as one word,
 //! with the sample each came at: for designs that send words rather than levels, such as the
 //! memory's bench design (`gateware/memory`), which reports its sweep that way.
+//!
+//! With `LOGICA_STOP_AFTER=<seconds>`, the capture is stopped that long after it started, as the
+//! person's stop does, and it says how long the stop took to end it. It says first whether the
+//! firmware relays until stopped or with a count.
 
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use logica_core::Sample;
 use logica_core::capture::{ChannelInfo, Note};
@@ -129,6 +133,15 @@ fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Resul
         info.channels,
         info.waiting.as_deref().map(|why| format!(": {why}")).unwrap_or_default()
     );
+    // asked before the device is opened, and let go: what the list does not say: how the firmware relays (both firmwares say 0.2.0)
+    if let Ok(Some(transport)) = NusbTransport::open(0x1a86, 0x5537)
+        && let Ok(firmware) = Firmware::identify(UsbLink::new(transport))
+    {
+        println!(
+            "The firmware's relay {}.",
+            if firmware.relays_until_stopped() { "runs until it is stopped" } else { "has a count" }
+        );
+    }
     let mut device: Box<dyn Device> = if std::env::var("LOGICA_TEST_OUTPUTS").is_ok_and(|value| value == "1")
     {
         // the bench only: the analyser opened directly, with the design's test outputs on
@@ -155,9 +168,28 @@ fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Resul
     let words: Option<usize> = std::env::var("LOGICA_WORDS").ok().and_then(|value| value.parse().ok());
     let mut sink = Counter { keep: if words.is_some() { Sample::MAX } else { KEPT }, ..Counter::default() };
     let started = Instant::now();
-    let outcome = device.run(&mut sink, &StopSignal::new()).map_err(|error| error.0)?;
+    let stop = StopSignal::new();
+    let stop_after: Option<f64> =
+        std::env::var("LOGICA_STOP_AFTER").ok().and_then(|value| value.parse().ok());
+    let stopped_at = std::sync::Arc::new(std::sync::Mutex::new(None::<Instant>));
+    if let Some(after) = stop_after {
+        let (stop, stopped_at) = (stop.clone(), stopped_at.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs_f64(after));
+            *stopped_at.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+            stop.stop();
+        });
+    }
+    let outcome = device.run(&mut sink, &stop).map_err(|error| error.0)?;
+    let ended = Instant::now();
     let seconds = started.elapsed().as_secs_f64();
     device.close();
+    if let Some(asked) = *stopped_at.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+        println!(
+            "Stopped {:.0} ms after the stop was asked for.",
+            ended.saturating_duration_since(asked).as_secs_f64() * 1000.0
+        );
+    }
     println!(
         "{} samples ({:.2} s of signal) in {seconds:.2} s{}.",
         outcome.samples,

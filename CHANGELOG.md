@@ -105,6 +105,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **"Until I stop it" on an analyser with Logica's experimental firmware runs on past about
+  4.9 hours.** The firmware's relay now runs until Logica stops it, where it used to end after
+  2^32 packets (about 4.9 hours at 100 MS/s on 32 channels). The firmware says that it can, and
+  Logica asks for it only then: with the firmware installed before, a capture still ends at
+  that count and says why. The bench probe shows which relay a firmware has. (#194)
+
 - **A capture that fills the disk ends with its data kept and can be saved.** When the working
   file could no longer grow, chunks were lost, the capture stayed unfinished, detection and
   measurements failed and saving left an empty file. Now nothing that arrived is lost, the

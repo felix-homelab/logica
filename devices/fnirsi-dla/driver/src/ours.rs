@@ -157,6 +157,12 @@ impl<L: Link> Firmware<L> {
         &self.description
     }
 
+    /// Whether the firmware's relay runs until it is stopped ([`wire::CAN_RELAY_UNTIL_STOPPED`]).
+    /// The firmware before it, also 0.2.0, relays at most 2^32 - 1 packets in one command.
+    pub fn relays_until_stopped(&self) -> bool {
+        self.description.more_capabilities & wire::CAN_RELAY_UNTIL_STOPPED != 0
+    }
+
     /// `0xD0`: asks again, for what may have changed (the FPGA's supply).
     pub fn describe(&mut self) -> Result<Description, FirmwareError> {
         self.description = Self::ask(&mut self.link, &wire::describe(), wire::parse_describe)?;
@@ -251,10 +257,13 @@ impl<L: Link> Firmware<L> {
     /// reads still waiting are cancelled and the stream endpoint is started again, which
     /// ends the firmware's relay. When nothing came for `quiet`, `take` gets an empty piece
     /// (a design waiting for its trigger sends nothing). Returns whether every burst came.
+    ///
+    /// `bursts` of `None` asks for a relay without a count, which only `take` ends; firmware that
+    /// cannot ([`Self::relays_until_stopped`]) refuses it.
     pub fn relay_until(
         &mut self,
         packets: u8,
-        bursts: u32,
+        bursts: Option<u32>,
         per_second: u32,
         quiet: Duration,
         take: &mut dyn FnMut(&[u8]) -> bool,
@@ -263,6 +272,7 @@ impl<L: Link> Firmware<L> {
         let half_second =
             usize::try_from(per_second / 2).unwrap_or(usize::MAX).saturating_mul(wire::STREAM_PACKET);
         let chunk = read_size(burst, half_second.min(1 << 20));
+        let bursts = bursts.unwrap_or(wire::RELAY_UNTIL_STOPPED);
         self.stream_in(&wire::stream_relay(packets, bursts), packets, bursts, chunk, quiet, take)
     }
 
@@ -293,7 +303,12 @@ impl<L: Link> Firmware<L> {
     ) -> Result<bool, FirmwareError> {
         let code = command[1];
         let burst = usize::from(packets) * wire::STREAM_PACKET;
-        let total = burst.saturating_mul(usize::try_from(bursts).unwrap_or(usize::MAX));
+        // a relay without a count has no end but the one `take` gives it
+        let total = if bursts == wire::RELAY_UNTIL_STOPPED {
+            usize::MAX
+        } else {
+            burst.saturating_mul(usize::try_from(bursts).unwrap_or(usize::MAX))
+        };
         let stream = Stream { endpoint: wire::STREAM_ENDPOINT, total, chunk, timeout: quiet };
         // the reply is read with the stream's reads already waiting (`command_then_stream`)
         let (mut answered, mut refused) = (false, None);
@@ -676,6 +691,11 @@ pub(crate) mod tests {
         loading: Option<(u32, Vec<u8>)>,
         /// The images that were loaded, as the chip would have passed them on.
         loaded: Vec<Vec<u8>>,
+        /// Plays the firmware installed before the relay until stopped (also 0.2.0): its
+        /// describe reply lacks the bit, and it refuses a relay of 0 bursts as malformed.
+        pub(crate) older: bool,
+        /// The streams the firmware was asked for, as it took them.
+        pub(crate) streams: Vec<logica_dla_firmware::usb3::StreamTest>,
     }
 
     impl Fake {
@@ -686,6 +706,8 @@ pub(crate) mod tests {
                 reply: None,
                 loading: None,
                 loaded: Vec::new(),
+                older: false,
+                streams: Vec::new(),
             };
             fake.commands.start(&mut fake.chip);
             fake.chip.supply.clear();
@@ -715,8 +737,24 @@ pub(crate) mod tests {
                 self.reply = Some(reply.to_vec());
                 return Ok(());
             }
+            let older_refuses = self.older
+                && command.len() >= 8
+                && command[1] == wire::STREAM_TEST
+                && command[4..8] == [0, 0, 0, 0];
+            if older_refuses {
+                let mut refused = vec![0; REPLY_BYTES];
+                refused[..4].copy_from_slice(&[0x0A, wire::STREAM_TEST, 0, 1]);
+                self.reply = Some(refused);
+                return Ok(());
+            }
             let deliver = self.commands.handle(&mut self.chip, command, &mut reply);
+            if self.older && command.get(1) == Some(&wire::DESCRIBE) {
+                reply[12] &= !wire::CAN_RELAY_UNTIL_STOPPED;
+            }
             self.reply = deliver.then(|| reply.to_vec());
+            if let Some(stream) = self.commands.take_stream() {
+                self.streams.push(stream);
+            }
             // the chip's part of a USB 3 trial: here a link that came up after 30 ms
             if self.commands.take_usb3_trial().is_some() {
                 let mut trial = logica_dla_firmware::usb3::Trial::new();
@@ -909,6 +947,21 @@ pub(crate) mod tests {
         let rising = crate::fpga_wire::Trigger::rising(0, 500);
         assert!(firmware.fpga_start_triggered(4, 0, rising).unwrap().done);
         assert_eq!(fake.chip.sent, [(1, vec![2, 0x1180]), (2, vec![0]), (1, vec![4, 0, 1, 1, 1, 500])]);
+    }
+
+    #[test]
+    fn the_firmware_that_relays_until_stopped_is_told_from_the_one_before() {
+        // both say 0.2.0: only the capability bit tells them apart
+        let mut fake = Fake::new(MODEL_DLA32);
+        let firmware = Firmware::identify(&mut fake).unwrap();
+        assert!(firmware.relays_until_stopped());
+        assert_eq!(firmware.description().version, VERSION);
+        let mut older = Fake::new(MODEL_DLA32);
+        older.older = true;
+        let firmware = Firmware::identify(&mut older).unwrap();
+        assert!(!firmware.relays_until_stopped());
+        assert_eq!(firmware.description().version, VERSION);
+        assert_ne!(firmware.description().more_capabilities & wire::CAN_SEND_TO_FPGA, 0);
     }
 
     #[test]
