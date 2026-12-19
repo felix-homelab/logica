@@ -145,7 +145,9 @@ fn a_device_error_mid_capture_is_a_failure_with_its_reason_and_the_data_kept() {
     assert!(stopped);
     assert_eq!(failure.as_deref(), Some("The cable came loose."));
     assert_eq!(samples, 1_000);
-    let json = serde_json::to_value(Event::CaptureDone { capture: id, samples, stopped, failure }).unwrap();
+    let json =
+        serde_json::to_value(Event::CaptureDone { capture: id, samples, stopped, failure, limit: None })
+            .unwrap();
     assert_eq!(json["failure"], "The cable came loose.");
 }
 

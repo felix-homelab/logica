@@ -8,6 +8,7 @@ pub mod commands;
 pub mod contract;
 pub mod engine;
 pub mod group;
+pub mod guard;
 pub mod live;
 pub mod math;
 pub mod render;

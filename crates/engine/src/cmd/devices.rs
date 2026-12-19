@@ -493,6 +493,8 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         begun: false,
         failed: None,
         reported: 0,
+        warned: Vec::new(),
+        limit: None,
     };
     let wait = i.wait.unwrap_or(true);
     let mut capture = None;

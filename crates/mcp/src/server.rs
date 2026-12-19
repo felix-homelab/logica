@@ -255,6 +255,15 @@ impl Logica {
                 }
                 e = events.recv() => match e {
                     Ok(Event::CaptureDone { capture, .. }) if capture == id => break,
+                    // the guard's warning reaches a client that waits, as a progress message
+                    Ok(Event::CaptureLimit { capture, message, .. }) if capture == id => {
+                        if let Some(token) = token.clone() {
+                            let fraction = expected.map_or(0.0, |t| (began.elapsed().as_secs_f64() / t).min(0.99));
+                            let note = ProgressNotificationParam::new(token, (fraction * 100.0).round())
+                                .with_message(message);
+                            let _ = ctx.peer.notify_progress(note).await;
+                        }
+                    }
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return Err(failed("The engine stopped during the capture.")),
                 },

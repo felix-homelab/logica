@@ -172,6 +172,27 @@ pub enum Event {
         /// complete capture.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failure: Option<String>,
+        /// Which limit the engine ended it at, before memory or disk ran out (ADR 0018); absent
+        /// otherwise. The capture is `aborted` and `stopped` is true.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<logica_core::capture::LimitReached>,
+    },
+    /// A running capture nears a limit (`stage` "warning", once per capture and resource) or was
+    /// ended at it (`stage` "ended", followed by `capture.done`) (ADR 0018). `amount` and
+    /// `threshold` are bytes: memory capture data takes and the limit it is ended at, or the free
+    /// space on the working folder's disk and what the engine keeps free.
+    #[serde(rename = "capture.limit")]
+    CaptureLimit {
+        capture: String,
+        resource: logica_core::capture::LimitResource,
+        stage: LimitStage,
+        amount: u64,
+        threshold: u64,
+        /// Seconds until the end at the rate of the last ten seconds, when that is known.
+        #[serde(default, rename = "secondsLeft", skip_serializing_if = "Option::is_none")]
+        seconds_left: Option<f64>,
+        /// What it means for the person, as sentences.
+        message: String,
     },
     /// Also after undo, redo, open and close.
     #[serde(rename = "decoder.updated")]
@@ -194,6 +215,14 @@ pub enum Event {
     /// Read the session again: after any recorded command, undo, redo or lease change.
     #[serde(rename = "state.changed")]
     StateChanged { revision: u64 },
+}
+
+/// How close a capture is to a limit of the capture guard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum LimitStage {
+    Warning,
+    Ended,
 }
 
 /// One entry of the engine-wide history (ADR 0008).

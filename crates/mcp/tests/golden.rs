@@ -85,3 +85,30 @@ fn a_capture_line_says_why_a_capture_failed_and_says_nothing_otherwise() {
     assert!(failed.starts_with(&stopped), "{failed}");
     assert!(failed.ends_with(", failed: The cable came loose"), "{failed}");
 }
+
+#[test]
+fn a_capture_line_says_which_limit_ended_it_and_a_limit_event_refreshes_the_summary() {
+    let mut c = json!({
+        "id": "c1", "title": "Bench", "sampleCount": 1000, "sampleRateHz": 1e8, "seconds": 1e-5,
+        "channels": [{ "index": 0, "name": "CH0" }]
+    });
+    let stopped = text::capture_line(&c);
+    c["limit"] = json!({ "resource": "disk", "message": "The capture was ended after 2 min because the disk with the working folder had 4.9 GB free." });
+    let ended = text::capture_line(&c);
+    assert!(ended.starts_with(&stopped), "{ended}");
+    assert!(ended.ends_with(", ended at a limit: The capture was ended after 2 min because the disk with the working folder had 4.9 GB free"), "{ended}");
+    assert!(!ended.contains("failed"), "a limit is not a failure: {ended}");
+    let e = logica_engine::Event::CaptureLimit {
+        capture: "c1".into(),
+        resource: logica_core::capture::LimitResource::Memory,
+        stage: logica_engine::contract::LimitStage::Warning,
+        amount: 8,
+        threshold: 12,
+        seconds_left: None,
+        message: "Capture data takes …".into(),
+    };
+    assert_eq!(
+        logica_mcp::resources::changed_by(&e),
+        vec!["logica://session".to_string(), "logica://captures/c1/summary".to_string()]
+    );
+}

@@ -448,6 +448,7 @@ mod tests {
             notes: Vec::new(),
             state: CaptureState::Complete,
             failure: None,
+            limit: None,
             artefact: None,
             saved_decoders: Vec::new(),
         };

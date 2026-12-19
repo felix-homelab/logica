@@ -99,6 +99,7 @@ impl LogicaEngine {
             data_dir: Some(work_dir.into()),
             vla_addresses: EngineConfig::vla_from_env(),
             usb: EngineConfig::usb_from_env(),
+            guard: logica_engine::guard::GuardConfig::from_env(),
             ..EngineConfig::default()
         };
         if let Some(mb) = cache_mb.filter(|mb| *mb >= 16) {
