@@ -530,6 +530,7 @@ dependencies = [
  "logica-core",
  "logica-device",
  "logica-fnirsi-dla",
+ "logica-fnirsi-dla-protocol",
  "logica-formats",
  "logica-protocols",
  "logica-synthetic",

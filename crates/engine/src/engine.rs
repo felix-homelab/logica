@@ -165,7 +165,7 @@ pub struct Running {
     pub source: Source,
     pub stop: StopSignal,
     pub handle: JoinHandle<RunResult>,
-    pub feed: mpsc::Receiver<Delivery>,
+    pub feed: crate::live::Feed,
     /// Where the store goes, until the device begins.
     pub target: Option<StoreTarget>,
     /// Samples asked for, for the progress fraction.
