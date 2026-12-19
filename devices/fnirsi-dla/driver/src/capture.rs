@@ -19,6 +19,8 @@ use logica_device::{
     RunOutcome, StopSignal, Trigger, TriggerKind,
 };
 
+pub mod stages;
+
 use super::boot::Link;
 use super::design::{Report, capabilities_from, plan};
 use super::fpga_wire::{self, InputsSetting};
@@ -696,38 +698,46 @@ impl<L: Link + Send> OurAnalyser<L> {
         // where the capture begins if block 0 is lost: 0, or the trigger's window before it
         let rule = trigger
             .map_or(StartRule::FromZero, |trigger| StartRule::BeforeTrigger(u64::from(trigger.before)));
-        let mut intake = Intake::new(width, rule, feeder);
         let mut wrong: Option<DeviceError> = None;
         let waits_for_trigger = trigger.is_some();
         let mut quiet = Duration::ZERO;
         let bursts = (!self.firmware.relays_until_stopped()).then_some(RELAY_BURSTS);
-        let read = self.firmware.relay_until(PACKETS, bursts, per_second, LOOK, &mut |piece| {
-            if piece.is_empty() {
-                quiet += LOOK;
-                let waiting = waits_for_trigger && intake.feeder.base().is_none();
-                if !waiting && quiet >= SILENCE {
-                    wrong = Some(DeviceError::new(format!(
-                        "Nothing came from the analyser for {} s: the capture design stopped sending.",
-                        SILENCE.as_secs()
-                    )));
+        let firmware = &mut self.firmware;
+        // The stream goes through the intake's stages on threads of their own (`stages`); this
+        // thread only reads the link and hands the pieces on.
+        let (read, outcome) = stages::run(width, rule, feeder, sink, |feed| {
+            firmware.relay_until(PACKETS, bursts, per_second, LOOK, &mut |piece| {
+                if feed.aborted() {
                     return false;
                 }
-                return !stop.is_stopped();
-            }
-            quiet = Duration::ZERO;
-            if let Err(error) = intake.push(piece, sink) {
-                wrong = Some(error);
-                return false;
-            }
-            !intake.feeder.done() && !stop.is_stopped()
+                if piece.is_empty() {
+                    // the link is quiet: see what the stages made of what came
+                    feed.settle();
+                    if feed.done() || feed.aborted() {
+                        return false;
+                    }
+                    quiet += LOOK;
+                    let waiting = waits_for_trigger && !feed.started();
+                    if !waiting && quiet >= SILENCE {
+                        wrong = Some(DeviceError::new(format!(
+                            "Nothing came from the analyser for {} s: the capture design stopped sending.",
+                            SILENCE.as_secs()
+                        )));
+                        return false;
+                    }
+                    return !stop.is_stopped();
+                }
+                quiet = Duration::ZERO;
+                feed.push(piece) && !feed.done() && !stop.is_stopped()
+            })
         });
-        let fired = intake.fired();
-        let feeder = intake.feeder;
+        let fired = outcome.fired;
+        let feeder = outcome.feeder;
         // Whatever happened, the design stops; a stop that does not go is not what the person
         // needs to hear about when the capture itself failed.
         let stopped_design = self.firmware.fpga_stop();
         let _ = self.firmware.hspi_stop();
-        if let Some(error) = wrong {
+        if let Some(error) = wrong.or(outcome.error) {
             return Err(error);
         }
         let relay_ran_out = read.map_err(failed)?;

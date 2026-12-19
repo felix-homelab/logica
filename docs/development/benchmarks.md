@@ -100,6 +100,25 @@ alone (reader and decoder / adding the feeder), before then after, MS/s:
 close to what the store takes on the engine's thread (183 M edges/s), so the rest of the way
 is not in the reader.
 
+Fix 2 (#203): the intake's stages on threads of their own (framing, decoding, feeding; the
+device thread only reads the link), with queues bounded in bytes. The benchmark's engine stage
+now also plays the stream from a template of blocks renumbered and re-checksummed by three
+threads, because the encoder that made it was itself the ceiling at about 200 MS/s (`generator
+alone`). The stages alone, into a counting sink, 256 MiB of stream, best of 3, MS/s (MB/s of the
+stream): the host's intake without the store.
+
+| Width | Packed pattern | Plain, busy bus | Whole engine, packed / plain |
+|---|---|---|---|
+| W4 | 431 (221) | 644 (329) | 218 / 246 |
+| W8 | 389 (389) | 585 (599) | 187 / 223 |
+| W16 | 389 (583) | 575 (786) | 186 / 223 |
+| W32 | 396 (989) | 484 (1,321) | 188 / 227 |
+
+So the host's intake takes 389 to 644 MS/s on every width (up to 1.3 GB/s of stream; 2.3 to 5
+times the plain 8-channel 250 MS/s) and is no longer the limit. The whole engine does 186 to
+246 MS/s because the store's append on the engine's thread is: 150 to 190 M edges/s on these
+signals, which is what each of these rows needs (about one edge a sample, 0.7 on `plain8`).
+
 ## The engine and the MCP tools, before and after a round of speed-ups (December 2026)
 
 Machine: a development laptop (Intel Core i7-1370P, Windows 11, Rust 1.100.0), not the reference

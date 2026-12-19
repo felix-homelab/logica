@@ -10,6 +10,7 @@ use logica_fnirsi_dla_protocol::packed::{
 };
 
 mod faults;
+mod stages;
 
 #[test]
 fn the_width_holds_the_highest_enabled_input() {
