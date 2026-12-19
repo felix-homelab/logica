@@ -130,6 +130,7 @@ impl GenCapture {
                 message: "This capture was generated, not recorded. Its timing is perfect.".into(),
             }],
             state: CaptureState::Complete,
+            failure: None,
             artefact: None,
             saved_decoders: Vec::new(),
         }

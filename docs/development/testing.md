@@ -71,8 +71,9 @@ What has been verified for the DLA-32 Plus, and on what basis, is in
   the run; a failure prints its seed. A soak:
   `LOGICA_FUZZ_SECONDS=14400 cargo test --release -p logica-formats --test fuzz`.
 - `crates/core/tests/fuzz.rs` does the same for `.lacap` reading: valid files (several saves, a compact
-  copy) are mutated, also with the index, a channel table or a chunk changed and its checksum made
-  right again, so the damage reaches the code behind the checks. It opens each file, reads every
+  copy, a format 1.1 file with run records) are mutated, also with the index, a channel table, a
+  run record or a table's record count, or a chunk changed and its checksum made right again, so
+  the damage reaches the code behind the checks. It opens each file, reads every
   channel and saves it again. Same variables; a soak:
   `LOGICA_FUZZ_SECONDS=600 cargo test --release -p logica-core --test fuzz`.
 - `devices/fnirsi-dla/protocol/tests/stream_fuzz.rs` takes the packed sample stream of our own gateware

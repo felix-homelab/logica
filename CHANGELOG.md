@@ -9,6 +9,19 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **A long, mostly quiet capture is saved as a small file.** A `.lacap` file now holds a run of
+  quiet stretches as one record, so its size follows the activity in a capture, not its length:
+  2^50 samples on two channels with a few edges take about 3 kB instead of 5 GiB. Such a file is
+  `.lacap` format 1.1; releases before this one cannot open it and say it is damaged. Captures
+  where this would save less than about 1 MB, which is nearly all of them, are still written as
+  format 1.0 and open everywhere. Files of format 1.0 open as before. (#176)
+
+- **A capture that ended in failure says why, apart from one you stopped.** The capture's
+  summary, its saved file and the `capture.done` event carry an optional `failure` with the
+  reason; it is absent for a stop and for a complete capture. MCP summaries and the window
+  show it, and the data that arrived is kept. The state is still `aborted` for both. Part of
+  #156. (#170)
+
 - **An analyser that runs Logica's own experimental firmware is listed.** That firmware cannot
   capture yet. The list now shows such an FNIRSI DLA with its model and the firmware's
   version and says why it cannot capture, instead of showing nothing; "Update firmware…"
@@ -27,8 +40,24 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   computer's reads wait before the analyser starts sending, and the note on dropped samples
   says how far into the capture the first one was. (#113)
 
+- **A capture goes on after a block that cannot be read.** A transfer that comes back short,
+  garbage in the stream or a damaged block no longer ends a capture on a DLA with Logica's
+  firmware: the reader finds the next block, the lost samples show as a gap, and a note says
+  how many, where, which blocks and how many bytes were passed over. It gives up only after
+  1 MiB in a row that is no block. (#169)
+
+- **A capture whose first block is lost keeps its start and its trigger.** On a DLA with
+  Logica's firmware, the capture begins at sample 0 without a trigger and, with one, at the
+  trigger's block less the samples asked for before it, so the lost samples are a gap at their
+  place and the trigger position and the count of dropped samples are right. If the first
+  block and the trigger's block are both lost, the capture says its start is not known
+  instead of guessing. (#172)
+
 ### Changed
 
+- **A VCD file with a timestamp far beyond the rest opens as a long quiet stretch.** Only a
+  span past 2^53 samples is refused, and the message names the timestamp; below that the
+  stretch costs neither memory nor file space. (#177)
 - **On macOS, a capture from an FNIRSI DLA with Logica's experimental firmware arrives about
   a fifth faster.** The driver reads the stream one burst at a time: on a DLA-32 Plus
   242 MB/s reach the computer instead of 197, which is 97 MS/s of 32 channels that change
@@ -37,6 +66,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   to the computer.** The firmware is now built for speed instead of for size: on a DLA-32
   Plus 250 MB/s reach a MacBook instead of 226 to 245, which is every sample of 32 channels
   that change with each one. (#132)
+- **A long capture on quiet lines needs far less memory.** A stretch without a change is held
+  as one entry however long it is, instead of one entry for every 16.8 M samples: memory now
+  follows how much the lines change, not how long the capture runs. (#168)
+- **A capture can run for about 104 days at 1 GS/s instead of 4.9 hours.** The limit is now
+  2^53 samples, the most the window can show exactly; saving and opening no longer need memory
+  for the length of a capture. (#171)
 
 ### Removed
 

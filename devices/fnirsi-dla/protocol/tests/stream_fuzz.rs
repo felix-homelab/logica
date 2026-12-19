@@ -20,8 +20,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};
 
 use logica_fnirsi_dla_protocol::packed::{
-    BLOCK_BYTES, BLOCK_WORDS, Block, Decoder, Encoder, Gap, PackedError, Run, Taken, Width, block_from_bytes,
-    block_to_bytes, crc32,
+    BLOCK_BYTES, BLOCK_WORDS, Block, Decoder, Encoder, Gap, Item, PackedError, ReadError, Reader, Run, Start,
+    StartRule, Taken, Width, block_from_bytes, block_to_bytes, crc32,
 };
 
 // ------------------------------------------------------------------ PRNG and the run loop
@@ -611,8 +611,9 @@ fn a_stream_cut_mid_block_or_with_garbage_is_seen_and_never_panics() {
         let truth_for_arrived: Vec<usize> = kept;
         check_losses(&truth, &damaged, &truth_for_arrived, "garbage between blocks");
 
-        // garbage of a length that is not a block's: the blocks after it are misaligned. Every
-        // one of them is refused, none is taken wrongly, and nothing panics.
+        // garbage of a length that is not a block's: the blocks after it are misaligned. The
+        // decoder alone refuses every one of them, none is taken wrongly, and nothing panics.
+        // (The `Reader` finds the next block again: see (d) below.)
         let extra = rng.range(1, BLOCK_BYTES as u64 - 1) as usize;
         let mut shifted = bytes[..at * BLOCK_BYTES].to_vec();
         shifted.extend((0..extra).map(|_| rng.next() as u8));
@@ -712,4 +713,223 @@ fn a_block_after_the_last_one_is_refused() {
     let error = decoder.take(&blocks[0], &mut |_| {}).unwrap_err();
     assert_eq!(error, PackedError::Ended);
     let _: Option<Gap> = None;
+}
+
+// ------------------------------------------------------------------ (d) the reader resynchronises
+
+/// What was done to the bytes of a stream, in the coordinates of the original, and which blocks
+/// it touched. Edits do not overlap.
+fn edit_stream(rng: &mut Rng, bytes: &[u8], from: usize) -> (Vec<u8>, Vec<bool>) {
+    let blocks = bytes.len() / BLOCK_BYTES;
+    let mut touched = vec![false; blocks];
+    let mut edits: Vec<(usize, usize, Vec<u8>)> = Vec::new(); // replace bytes[a..b] with the vec
+    let mut at = from;
+    for _ in 0..rng.range(1, 4) {
+        if at >= bytes.len() {
+            break;
+        }
+        let a = rng.range(at as u64, bytes.len() as u64) as usize;
+        let (b, new): (usize, Vec<u8>) = match rng.below(4) {
+            // garbage that is not a multiple of a block, with a mark and version in it now and then
+            0 | 1 => {
+                let mut junk: Vec<u8> = (0..rng.range(1, 3_000)).map(|_| rng.next() as u8).collect();
+                if rng.chance(30) && junk.len() > 8 {
+                    let place = rng.below(junk.len() as u64 - 4) as usize;
+                    junk[place..place + 4].copy_from_slice(&[0x00, 0x01, 0x50, 0x4C]);
+                }
+                (a, junk)
+            }
+            // bytes gone: a piece that came short, or a packet lost
+            2 => ((a + rng.range(1, 3_000) as usize).min(bytes.len()), Vec::new()),
+            _ => (a + 1, vec![bytes[a.min(bytes.len() - 1)] ^ (1 << rng.below(8))]),
+        };
+        if b > bytes.len() || (b == a && new.is_empty()) {
+            continue;
+        }
+        // Bytes taken out of a run of equal bytes leave the block before them as it was and
+        // shift the next one by as many bytes: so a deletion touches as many bytes after it too.
+        let reach = if new.is_empty() { b + (b - a) } else { b };
+        for (block, touch) in touched.iter_mut().enumerate() {
+            let (start, end) = (block * BLOCK_BYTES, (block + 1) * BLOCK_BYTES);
+            *touch |= if b == a { start < a && a < end } else { a < end && start < reach };
+        }
+        edits.push((a, b, new));
+        at = reach.max(a + 1);
+    }
+    let mut out = bytes.to_vec();
+    for (a, b, new) in edits.into_iter().rev() {
+        out.splice(a..b, new);
+    }
+    (out, touched)
+}
+
+/// Reads `bytes` in pieces of random length.
+fn read_in_pieces(
+    rng: &mut Rng,
+    width: Width,
+    bytes: &[u8],
+) -> (Vec<Taken>, Vec<PackedError>, Result<(), ReadError>) {
+    let mut reader = Reader::new(width);
+    let (mut taken, mut refused) = (Vec::new(), Vec::new());
+    let mut at = 0;
+    let mut result = Ok(());
+    while at < bytes.len() && result.is_ok() {
+        let piece = match rng.below(4) {
+            0 => rng.range(1, 64),
+            1 => rng.range(1, 3_000),
+            2 => BLOCK_BYTES as u64,
+            _ => rng.range(1, 70_000),
+        } as usize;
+        let end = (at + piece).min(bytes.len());
+        result = reader.push(&bytes[at..end], &mut |item| match item {
+            Item::Block(t) => taken.push(t),
+            Item::Refused(e) => refused.push(e),
+            Item::Run(_) | Item::Skipped { .. } => {}
+        });
+        at = end;
+    }
+    (taken, refused, result)
+}
+
+#[test]
+fn the_reader_does_not_depend_on_how_the_bytes_are_cut() {
+    soak("the_reader_does_not_depend_on_how_the_bytes_are_cut", |rng| {
+        let (width, blocks, truth) = one_stream(rng);
+        let bytes: Vec<u8> = blocks.iter().flat_map(block_to_bytes).collect();
+        for _ in 0..3 {
+            let (taken, refused, result) = read_in_pieces(rng, width, &bytes);
+            assert_eq!(result, Ok(()));
+            assert!(refused.is_empty());
+            assert_eq!(taken, truth);
+        }
+    });
+}
+
+#[test]
+fn a_stream_with_garbage_lost_bytes_and_flipped_bits_loses_only_the_blocks_it_touched() {
+    soak("a_stream_with_garbage_lost_bytes_and_flipped_bits_loses_only_the_blocks_it_touched", |rng| {
+        let (width, blocks, truth) = one_stream(rng);
+        let bytes: Vec<u8> = blocks.iter().flat_map(block_to_bytes).collect();
+        let from = if rng.chance(50) { 0 } else { BLOCK_BYTES };
+        let (edited, touched) = edit_stream(rng, &bytes, from);
+        let (taken, refused, result) = read_in_pieces(rng, width, &edited);
+        assert_eq!(result, Ok(()));
+        assert!(refused.is_empty(), "nothing with a valid checksum was damaged: {refused:?}");
+        // every block that was not touched was taken, and what was taken is as it was sent (a
+        // touched block can come through if what was done to it left its bytes as they were)
+        let sequences: Vec<u32> = taken.iter().map(|t| t.sequence).collect();
+        assert!(sequences.is_sorted() && sequences.windows(2).all(|w| w[0] != w[1]));
+        for n in (0..blocks.len() as u32).filter(|&n| !touched[n as usize]) {
+            assert!(sequences.contains(&n), "block {n} was not touched and did not come");
+        }
+        for t in &taken {
+            let original = &truth[t.sequence as usize];
+            assert_eq!(
+                (t.first, t.samples, t.trigger, t.last),
+                (original.first, original.samples, original.trigger, original.last)
+            );
+        }
+        // and what is missing between them is a gap, by number and by samples
+        let mut before: Option<&Taken> = None;
+        for t in &taken {
+            let lost = t.sequence - before.map_or(0, |b| b.sequence + 1);
+            if lost > 0 {
+                let gap = t.gap.expect("lost blocks are a gap");
+                assert_eq!(gap.blocks, lost);
+                assert_eq!(gap.at + gap.samples, t.first);
+                if let Some(b) = before {
+                    assert_eq!(gap.at, b.first + b.samples);
+                }
+            }
+            before = Some(t);
+        }
+    });
+}
+
+#[test]
+fn a_stream_that_is_no_stream_ends_reading_after_the_limit_and_never_spins() {
+    soak("a_stream_that_is_no_stream_ends_reading_after_the_limit_and_never_spins", |rng| {
+        let mut reader = Reader::new(rng.width());
+        let mut result = Ok(());
+        let mut pushed = 0usize;
+        // random bytes, or bytes made of marks that do not have a checksum
+        let fill = rng.chance(15);
+        while result.is_ok() && pushed < 3 << 20 {
+            let piece: Vec<u8> = (0..rng.range(1, 100_000))
+                .map(|n| if fill { [0, 1, 0x50, 0x4C][n as usize % 4] } else { rng.next() as u8 })
+                .collect();
+            pushed += piece.len();
+            result =
+                reader.push(&piece, &mut |item| assert!(matches!(item, Item::Skipped { .. }), "{item:?}"));
+        }
+        assert!(matches!(result, Err(ReadError::NoBlockFor { .. })), "{result:?} after {pushed} bytes");
+        assert!(pushed < (1 << 20) + 200_000, "it ended soon after the limit");
+    });
+}
+
+// ------------------------------------------------------------------ (e) where the capture begins
+
+#[test]
+fn the_start_is_never_wrong_whichever_blocks_are_lost() {
+    soak("the_start_is_never_wrong_whichever_blocks_are_lost", |rng| {
+        let width = rng.width();
+        let with_trigger = rng.chance(70);
+        let start = if with_trigger { rng.range(0, 1 << 40) } else { 0 };
+        let before = if with_trigger { rng.range(0, 4_088) } else { 0 };
+        let mut blocks = Vec::new();
+        let mut encoder = Encoder::new(width);
+        encoder.skip(start, &mut |b| blocks.push(*b));
+        let mut trigger_block = None;
+        let total = before + rng.range(1, 60_000);
+        let mask = u32::MAX >> (32 - width.bits());
+        let busy = if rng.chance(50) { 2 } else { 60 };
+        let mut value = rng.next() as u32 & mask;
+        for n in 0..total {
+            if with_trigger && n == before {
+                encoder.trigger(&mut |b| blocks.push(*b));
+                trigger_block = Some(blocks.len());
+            }
+            if rng.chance(busy) {
+                value = rng.next() as u32 & mask;
+            }
+            encoder.push(value, &mut |b| blocks.push(*b));
+        }
+        encoder.finish(&mut |b| blocks.push(*b));
+        let rule = if with_trigger { StartRule::BeforeTrigger(before) } else { StartRule::FromZero };
+        // each block comes or not; the first ones are lost more often than the rest
+        let kept: Vec<usize> =
+            (0..blocks.len()).filter(|&n| !rng.chance(if n < 4 { 50 } else { 15 })).collect();
+        let mut decoder = Decoder::with_start(width, rule);
+        let mut settled: Option<Start> = None;
+        let mut first_kept = None;
+        for &n in &kept {
+            let taken = decoder.take(&blocks[n], &mut |_| {}).expect("a block of the encoder is taken");
+            first_kept.get_or_insert(n);
+            match taken.start {
+                Start::Known(at) => assert_eq!(at, start, "block {n}: the start is where the window began"),
+                Start::Pending => {
+                    assert!(matches!(settled, None | Some(Start::Pending)), "it does not go back to pending");
+                }
+                Start::Unknown => {}
+            }
+            if let Some(said) = settled.filter(|&state| state != Start::Pending) {
+                assert_eq!(taken.start, said, "a start that is said stays said");
+            }
+            settled = Some(taken.start);
+            // what must be known: block 0 came, or the trigger's block, or no trigger was set
+            let trigger_came =
+                trigger_block.is_some_and(|t| kept.iter().take_while(|&&k| k <= n).any(|&k| k == t));
+            if kept[0] == 0 || trigger_came || !with_trigger {
+                assert_eq!(taken.start, Start::Known(start), "block {n}");
+            }
+            // a gap before the first block taken is from the start, and ends at its first sample
+            if first_kept == Some(n) && matches!(taken.start, Start::Known(_)) {
+                let gap_blocks = n as u32;
+                if gap_blocks > 0 {
+                    let gap = taken.gap.expect("the blocks before it are a gap");
+                    assert_eq!((gap.at, gap.at + gap.samples, gap.blocks), (start, taken.first, gap_blocks));
+                }
+            }
+        }
+    });
 }

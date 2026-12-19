@@ -146,7 +146,9 @@ folder) and computed the same way by the command line; `LOGICA_DATA_DIR` overrid
   `analysis.*`, `measure.*`, `decoder.*`, `protocol.*`, `analog.*` (virtual analog channels,
   ADR 0010), `search.*`, `marker.*`, `channel.*`, `output.*`, `history.*`, `lease.*`. The full list with
   schemas is the MCP resource `logica://commands`.
-- **Events** go to every attached client: `capture.progress`, `capture.done`, `decoder.updated`
+- **Events** go to every attached client: `capture.progress`, `capture.done` (`stopped` is true
+  whenever the capture ended early, a failure too; `failure` is set, with the reason, only when
+  it failed, so `stopped` without `failure` is a stop by the person), `decoder.updated`
   and `analog.updated` (also on undo, redo, open and close), `view.changed`, `lease.changed`,
   `device.disconnected`, `command.executed`, and `state.changed`, which tells a window to read the
   session again after any recorded command, undo, redo or lease change.
@@ -161,7 +163,8 @@ folder) and computed the same way by the command line; `LOGICA_DATA_DIR` overrid
 
 Inside the engine the unit is the **sample index** (`u64`). Seconds appear only at the edges
 (window, MCP output, exports). Sample indices stay below 2^53, so they are exact as JavaScript
-numbers in the window (about 104 days at 1 GS/s). The capture store holds at most 2^44 samples (4.9 hours at 1 GS/s; ADR 0004). Each capture has a sample rate, a sample count,
+numbers in the window (about 104 days at 1 GS/s); the capture store holds captures up to that
+length (ADR 0004). Each capture has a sample rate, a sample count,
 an optional trigger sample (time 0 for the person) and segments (a capture can have gaps).
 
 ### Capture
@@ -175,7 +178,8 @@ an optional trigger sample (time 0 for the person) and segments (a capture can h
 | channels | per channel: physical index, name, colour, enabled |
 | segments | covered sample ranges |
 | notes | format surprises, dropped data, artefacts; shown to the person and in MCP summaries |
-| state | capturing, complete, aborted (ended early, kept up to there: the person stopped it, or it failed; the notes say which, an Info "was stopped" or a Warning "failed: why") |
+| state | capturing, complete, aborted (ended early, kept up to there: the person stopped it, or it failed) |
+| failure | optional: why a capture ended in failure, as a sentence. Present only on an aborted capture that failed (a device error, a write error, a driver that stopped); absent for a stop by the person, for a complete capture and in files saved before it existed. Saved in the `.lacap` index; an older build ignores the key. The notes still carry the Info "was stopped" or the Warning "failed: why" |
 | artefact | a start-up artefact excluded from analysis (FNIRSI `.demo` captures) |
 | saved decoders | decoder settings found in an imported file; shown for comparison, never used by detection |
 | virtual analog channels | definitions of channels computed from the digital data (ADR 0010) |
@@ -203,7 +207,13 @@ is offset 0, and every chunk can be read on its own.
   kept as bits, otherwise its offsets are extracted or the chunk stays quiet. So a quiet line
   delivered as bits (every `.demo` block) still costs nothing.
 - Per channel, a resident **summary** per chunk: kind, entry and exit level, transition count,
-  where the payload lives, and its coarse level of detail.
+  where the payload lives, and its coarse level of detail. A run of quiet chunks shares one
+  summary (its first chunk and how many), so a quiet stretch costs the same however long it is,
+  and memory follows activity, not length: a channel has at most two summaries per chunk with
+  transitions, plus one. The summary of a chunk is found directly when no run precedes it and
+  by a binary search otherwise. The store only appends, so a run is never split: it grows at the
+  end in one step however far the data jumps, and the next chunk with a transition starts a new
+  summary. Every reader steps over a run at once.
 - Reading: level at a sample; a level cursor (amortised O(1) for increasing positions); edges in a
   range; an incremental edge stream; merged **edge batches** for decoders (sample, channel slot and
   new level per edge, plus `end`: every edge before `end` has been delivered; a batch never splits
@@ -270,7 +280,8 @@ item just inserted is never pushed out by its own insertion.
 Backings: memory (small captures, tests) and the `.lacap` file itself. A new capture is created
 inside a working `.lacap` in the data folder: chunks evicted while capturing are appended as blobs,
 and saving only appends the channel tables, index and footer (ADR 0005,
-[formats/lacap.md](formats/lacap.md)). An opened `.lacap` is read by offset; nothing is unpacked,
+[formats/lacap.md](formats/lacap.md)). A channel table has a record per summary: a run of quiet
+chunks is one run record (format 1.1), so a saved file, like memory, follows activity. An opened `.lacap` is read by offset; nothing is unpacked,
 and nothing is written to it until the person saves.
 
 File access is synchronous positional reads and writes behind `RandomAccess`, so level cursors and

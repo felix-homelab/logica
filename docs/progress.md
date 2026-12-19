@@ -25,7 +25,9 @@ Logica
 │   │   ├── [x] Device leases for hardware commands
 │   │   ├── [x] Hardened against bad input: seeded fuzz and soak tests for the importers, the
 │   │   │       .lacap reader, the decoders, the undo history and the MCP server (stdio and
-│   │   │       HTTP); the store holds at most 2^44 samples and the history 10,000 entries
+│   │   │       HTTP); the store holds at most 2^53 samples (a quiet stretch is one
+│   │   │       summary in memory and one record in .lacap 1.1) and the history 10,000
+│   │   │       entries
 │   │   └── [x] The contract is defined once; the TypeScript types are generated from it
 │   ├── [x] Protocols
 │   │   ├── [x] Decoders: UART, SPI, I²C, I²S, CAN, JTAG, SWD, PWM, NEC infrared, DHT,
@@ -223,8 +225,9 @@ Logica
     │   ├── [x] Who loads the FPGA: it reads the flash itself once the MCU gives it supply
     │   ├── [x] The stock device from outside: USB protocol, rates, memory, trigger, its faults
     │   ├── [x] The packed stream of our own: layout, decoder, reference encoder
-    │   │       (fuzz-tested through the protocol and the driver; a damaged block is named,
-    │   │       and a failed capture start switches the link to the design off again)
+    │   │       (fuzz-tested through the protocol and the driver; a damaged or cut block is a gap
+    │   │       with its reason and reading finds the next block, and a failed capture start
+    │   │       switches the link to the design off again)
     │   ├── [~] The pins of the memory, the threshold, the outputs: the DLA-16 Plus's list,
     │   │       which every readout agrees with; not tested one by one
     │   └── [ ] Not known: the memory's supply voltage; what PB22 and the FPGA's pins P8

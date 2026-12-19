@@ -11,6 +11,9 @@
 
 use core::fmt;
 
+mod reader;
+pub use reader::{Item, MOST_STRETCHES, MOST_UNREAD_IN_A_ROW, ReadError, Reader};
+
 /// A block is 256 words of 32 bits: one USB 3 packet.
 pub const BLOCK_WORDS: usize = 256;
 /// The words of a block that hold samples.
@@ -542,6 +545,33 @@ pub struct Taken {
     pub last: bool,
     /// Its first sample is the one the trigger fired on.
     pub trigger: bool,
+    /// Where the capture begins, as far as it is known after this block.
+    pub start: Start,
+}
+
+/// What the host asked for, from which it works out where the capture begins when its first
+/// block (number 0, which says so itself) is lost. The start of a capture without a trigger is
+/// sample index 0 (`gateware/stream`: the first credit's sample has index 0, and the index
+/// is cleared by every start). With a trigger the design keeps exactly the samples asked for
+/// before the trigger's, so the start is the trigger block's first sample less that many.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartRule {
+    /// No trigger.
+    FromZero,
+    /// A trigger, with this many samples asked for before it.
+    BeforeTrigger(u64),
+}
+
+/// Where the capture's first sample is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// This index.
+    Known(u64),
+    /// Not yet: block 0 did not come and the trigger's block has not either. It may still.
+    Pending,
+    /// Not known and not to be known: block 0 and the trigger's block are both lost. The
+    /// samples that did come have their indices; where the capture began is not said.
+    Unknown,
 }
 
 /// Why a block was not taken. The decoder is as before the block; the samples of a refused
@@ -596,16 +626,68 @@ pub struct Decoder {
     /// A block has been taken: until then the capture may begin at any index.
     begun: bool,
     ended: bool,
+    rule: StartRule,
+    start: Start,
+    /// The first sample of the first block taken while the start was pending.
+    held_from: Option<u64>,
 }
 
 impl Decoder {
     pub const fn new(width: Width) -> Self {
-        Self { width, sequence: 0, next: 0, begun: false, ended: false }
+        Self::with_start(width, StartRule::FromZero)
+    }
+
+    /// A decoder that works out where the capture begins by `rule` if block 0 does not come.
+    pub const fn with_start(width: Width, rule: StartRule) -> Self {
+        Self {
+            width,
+            sequence: 0,
+            next: 0,
+            begun: false,
+            ended: false,
+            rule,
+            start: Start::Pending,
+            held_from: None,
+        }
+    }
+
+    /// Where the capture begins, as far as the blocks taken say.
+    pub const fn start(&self) -> Start {
+        self.start
     }
 
     /// The index of the next sample that is due.
     pub const fn next_sample(&self) -> u64 {
         self.next
+    }
+
+    /// Where the capture begins, once a block says or the rule can: block 0 says so itself. With
+    /// no trigger, a later first block means the capture began at 0. With a trigger, the block
+    /// that holds the trigger's sample says it by the samples asked for before it. A block
+    /// before that cannot be placed yet; once the samples that came run past what a window
+    /// before the trigger can hold, the trigger's block is not coming (blocks never span the
+    /// trigger's sample, so none that is before it holds more than the window).
+    const fn resolve(&self, sequence: u32, first: u64, held: u64, trigger: bool) -> Start {
+        if sequence == 0 {
+            return Start::Known(first);
+        }
+        match self.rule {
+            StartRule::FromZero => Start::Known(0),
+            StartRule::BeforeTrigger(before) => {
+                if trigger {
+                    return Start::Known(first.saturating_sub(before));
+                }
+                let from = match self.held_from {
+                    Some(from) => from,
+                    None => first,
+                };
+                if first.saturating_sub(from).saturating_add(held) > before {
+                    Start::Unknown
+                } else {
+                    Start::Pending
+                }
+            }
+        }
     }
 
     /// Takes one block and hands its samples to `sink` as runs, in order. Equal samples that
@@ -652,21 +734,7 @@ impl Decoder {
         }
         let first = u64::from(block[FIRST_LOW]) | (u64::from(block[FIRST_HIGH]) << 32);
         let dropped = flags & FLAG_DROPPED != 0;
-        // The capture's first block says where its samples begin (a trigger's window).
-        // (only once the block is taken does the decoder change)
-        let before = if !self.begun && sequence == 0 { first } else { self.next };
-        if first < before {
-            return Err(PackedError::Malformed("its first sample is one that has already come"));
-        }
-        if first != before && lost == 0 && !dropped {
-            return Err(PackedError::Malformed("samples are missing and nothing says why"));
-        }
-        let gap = (lost != 0 || dropped || first != before).then_some(Gap {
-            at: before,
-            samples: first - before,
-            blocks: lost,
-            dropped,
-        });
+        let trigger = flags & FLAG_TRIGGER != 0;
 
         // what the block holds must end inside the 64 bits of an index
         let held: u64 = if runs {
@@ -684,6 +752,34 @@ impl Decoder {
         if first.checked_add(held).is_none() {
             return Err(PackedError::Malformed("its samples run past the last index there is"));
         }
+
+        // Where the capture begins: block 0 says so; if it is lost, the host's rule does.
+        let start = match self.start {
+            Start::Pending => self.resolve(sequence, first, held, trigger),
+            settled => settled,
+        };
+        // (only once the block is taken does the decoder change)
+        let before = match start {
+            Start::Known(at) if !self.begun => at,
+            Start::Known(_) => self.next,
+            // nothing says where the capture began: the first block that came is the first
+            Start::Pending | Start::Unknown if !self.begun => first,
+            Start::Pending | Start::Unknown => self.next,
+        };
+        if first < before {
+            return Err(PackedError::Malformed("its first sample is one that has already come"));
+        }
+        if first != before && lost == 0 && !dropped {
+            return Err(PackedError::Malformed("samples are missing and nothing says why"));
+        }
+        let gap = (lost != 0 || dropped || first != before).then_some(Gap {
+            at: before,
+            samples: first - before,
+            blocks: lost,
+            dropped,
+        });
+        // with no start known the blocks before the first one cannot be placed: no gap
+        let gap = if self.begun || matches!(start, Start::Known(_)) { gap } else { None };
 
         let mut index = first;
         if runs {
@@ -728,7 +824,11 @@ impl Decoder {
         self.next = index;
         self.begun = true;
         self.ended = last;
-        Ok(Taken { sequence, first, samples: index - first, gap, last, trigger: flags & FLAG_TRIGGER != 0 })
+        self.start = start;
+        if start == Start::Pending {
+            self.held_from.get_or_insert(first);
+        }
+        Ok(Taken { sequence, first, samples: index - first, gap, last, trigger, start })
     }
 }
 

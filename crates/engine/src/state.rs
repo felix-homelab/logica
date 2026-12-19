@@ -248,6 +248,9 @@ pub struct CaptureSummary {
     pub sample_count: Sample,
     pub seconds: f64,
     pub state: CaptureState,
+    /// Why the capture ended in failure; absent for a stop by the person and a complete capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
     pub trigger: Option<Sample>,
     /// Samples left out of analysis (a start-up artefact).
     pub artefact: Option<(Sample, Sample)>,
@@ -277,6 +280,7 @@ impl CaptureSummary {
             sample_count: c.store.sample_count(),
             seconds: c.seconds(c.store.sample_count()),
             state: c.meta.state,
+            failure: c.meta.failure.clone(),
             trigger: c.meta.trigger,
             artefact: c.meta.artefact.as_ref().map(|a| (a.start, a.end)),
             notes: c.meta.notes.clone(),

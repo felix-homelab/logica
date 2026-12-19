@@ -23,7 +23,9 @@ use super::boot::Link;
 use super::fpga_wire::{self, InputsSetting};
 use super::ours::{Firmware, FirmwareError};
 use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
-use logica_fnirsi_dla_protocol::packed::{BLOCK_BYTES, Decoder, Run, Width, block_from_bytes};
+use logica_fnirsi_dla_protocol::packed::{
+    Gap, Item, PackedError, Reader, Run, Start, StartRule, Taken, Width,
+};
 
 /// The rates offered: 100 MHz divided by a whole number.
 const RATES_HZ: [f64; 17] =
@@ -160,7 +162,41 @@ pub struct Feeder {
     pub drops: u32,
     /// Where the first samples were dropped, in the capture's samples.
     pub first_drop: Option<Sample>,
+    /// What the stream lost on the way to the computer: blocks that did not arrive and bytes
+    /// that could not be read (not what the analyser dropped itself).
+    pub lost: Losses,
+    /// The capture's start is the decoder's to say (`start`), not the first run's: the runs wait
+    /// until it does.
+    awaits_start: bool,
+    pending: Vec<Run>,
+    /// The start, once the decoder said it.
+    settled: Option<Start>,
+    /// Blocks came before the start was known, the first with this number.
+    held_since: Option<u32>,
 }
+
+/// What did not come through of the stream, and why, for the note at the end.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Losses {
+    /// Samples in the blocks that did not arrive.
+    pub samples: u64,
+    /// Places in the capture where blocks are missing.
+    pub places: u32,
+    /// Blocks that did not arrive.
+    pub blocks: u64,
+    /// Where the first loss was, in the capture's samples.
+    pub first: Option<Sample>,
+    /// The numbers of the first blocks that did not arrive, as first and last of each stretch.
+    pub numbers: Vec<(u32, u32)>,
+    /// Bytes of the stream that were not a block and were passed over.
+    pub skipped_bytes: u64,
+    /// Whole blocks that were refused, with the first reasons.
+    pub refused: u32,
+    pub reasons: Vec<String>,
+}
+
+/// How many stretches of missing block numbers and reasons for refusals a note names.
+const NAMED: usize = 3;
 
 impl Feeder {
     pub fn new(lines: Vec<u32>, infos: Vec<ChannelInfo>, rate_hz: f64, wanted: Sample) -> Self {
@@ -189,7 +225,78 @@ impl Feeder {
             dropped: 0,
             drops: 0,
             first_drop: None,
+            lost: Losses::default(),
+            awaits_start: false,
+            pending: Vec::new(),
+            settled: None,
+            held_since: None,
         }
+    }
+
+    /// The capture's start comes from the decoder (`start`) and not from the first run: with
+    /// block 0 lost the first run is not the first sample. Runs are held until it is known.
+    #[must_use]
+    pub fn awaiting_start(mut self) -> Self {
+        self.awaits_start = true;
+        self
+    }
+
+    /// Whether the capture began at a sample that is not known: the samples that came are
+    /// placed by their indices from the first one, and the trigger has no place.
+    pub fn start_unknown(&self) -> bool {
+        self.settled == Some(Start::Unknown)
+    }
+
+    /// What the decoder says of the capture's start after block `taken`. Hands on the runs that
+    /// waited for it.
+    pub fn start(&mut self, taken: &Taken, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
+        if !self.awaits_start || self.base.is_some() {
+            return Ok(());
+        }
+        if taken.start == Start::Pending {
+            self.held_since.get_or_insert(taken.sequence);
+        }
+        self.settled = Some(taken.start);
+        let base = match taken.start {
+            Start::Known(start) => Some(start),
+            Start::Unknown => self.pending.first().map(|run| run.index),
+            Start::Pending => None,
+        };
+        let Some(base) = base else { return Ok(()) };
+        // blocks before the one that said it came first: what is missing before them is a loss
+        // that no block's gap reports
+        if let (Start::Known(start), Some(first), Some(held)) =
+            (taken.start, self.pending.first(), self.held_since)
+            && first.index > start
+        {
+            let gap = Gap { at: start, samples: first.index - start, blocks: held, dropped: false };
+            self.lost(&gap, held);
+        }
+        self.settle(base, sink)
+    }
+
+    /// Hands on the runs that waited, from `base` on.
+    fn settle(&mut self, base: u64, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
+        self.base = Some(base);
+        let runs = std::mem::take(&mut self.pending);
+        if let Some(first) = runs.first() {
+            self.begin(first, sink)?;
+        }
+        for run in runs {
+            self.place(run, base, sink)?;
+        }
+        Ok(())
+    }
+
+    fn begin(&mut self, run: &Run, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
+        let initial: Vec<Level> = self
+            .lines
+            .iter()
+            .map(|&line| if run.value >> line & 1 != 0 { Level::High } else { Level::Low })
+            .collect();
+        sink.begin(&self.infos, &initial, self.rate_hz)?;
+        self.last = run.value;
+        Ok(())
     }
 
     /// Whether every sample asked for came.
@@ -211,18 +318,32 @@ impl Feeder {
     pub fn run(&mut self, run: Run, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
         let base = match self.base {
             Some(base) => base,
+            None if self.awaits_start => match self.settled {
+                Some(Start::Known(start)) => {
+                    self.base = Some(start);
+                    self.begin(&run, sink)?;
+                    start
+                }
+                Some(Start::Unknown) => {
+                    self.base = Some(run.index);
+                    self.begin(&run, sink)?;
+                    run.index
+                }
+                _ => {
+                    self.pending.push(run);
+                    return Ok(());
+                }
+            },
             None => {
-                let initial: Vec<Level> = self
-                    .lines
-                    .iter()
-                    .map(|&line| if run.value >> line & 1 != 0 { Level::High } else { Level::Low })
-                    .collect();
-                sink.begin(&self.infos, &initial, self.rate_hz)?;
+                self.begin(&run, sink)?;
                 self.base = Some(run.index);
-                self.last = run.value;
                 run.index
             }
         };
+        self.place(run, base, sink)
+    }
+
+    fn place(&mut self, run: Run, base: u64, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
         let at = run.index.saturating_sub(base);
         if at >= self.wanted {
             self.end = self.wanted;
@@ -250,6 +371,86 @@ impl Feeder {
         self.drops += 1;
         let place = self.base.map_or(0, |base| at.saturating_sub(base));
         self.first_drop.get_or_insert(place);
+    }
+
+    /// Blocks that did not arrive: `gap` is what the decoder says is missing before block
+    /// `sequence`. The levels are held across them.
+    pub fn lost(&mut self, gap: &Gap, sequence: u32) {
+        let place = self.base.map_or(0, |base| gap.at.saturating_sub(base));
+        let lost = &mut self.lost;
+        lost.samples += gap.samples;
+        lost.places += 1;
+        lost.blocks += u64::from(gap.blocks);
+        lost.first.get_or_insert(place);
+        if lost.numbers.len() < NAMED {
+            lost.numbers.push((sequence.wrapping_sub(gap.blocks), sequence.wrapping_sub(1)));
+        }
+    }
+
+    /// `bytes` of the stream were not a block and were passed over.
+    pub fn skipped(&mut self, bytes: u64) {
+        self.lost.skipped_bytes += bytes;
+    }
+
+    /// A whole block was refused.
+    pub fn refused(&mut self, error: &PackedError) {
+        self.lost.refused += 1;
+        if self.lost.reasons.len() < NAMED {
+            self.lost.reasons.push(error.to_string());
+        }
+    }
+
+    /// What the person is told of what the stream lost, if it lost anything: where, which
+    /// blocks, how much could not be read and why.
+    pub fn loss_note(&self) -> Option<String> {
+        let lost = &self.lost;
+        if self.start_unknown() {
+            return Some(
+                "The capture's start is not known: block 0 and the block with the trigger did not come, so what came is placed by its own sample numbers from the first block, the trigger has no place, and no samples before the first block are counted as lost.".to_string(),
+            );
+        }
+        if lost.places == 0 && lost.skipped_bytes == 0 && lost.refused == 0 {
+            return None;
+        }
+        let mut note = String::from("Part of the stream did not come through");
+        if lost.places > 0 {
+            // seconds for the person: precision is not needed
+            #[allow(clippy::cast_precision_loss)]
+            let milliseconds = lost.first.unwrap_or(0) as f64 / self.rate_hz * 1e3;
+            let numbers: Vec<String> = lost
+                .numbers
+                .iter()
+                .map(
+                    |&(first, last)| {
+                        if first == last { first.to_string() } else { format!("{first} to {last}") }
+                    },
+                )
+                .collect();
+            let more = if lost.places as usize > lost.numbers.len() { " and more" } else { "" };
+            note += &format!(
+                ": {} samples in {} place{}, the first {milliseconds:.3} ms into the capture. Blocks {}{more} did not arrive",
+                lost.samples,
+                lost.places,
+                if lost.places == 1 { "" } else { "s" },
+                numbers.join(", ")
+            );
+        }
+        if lost.skipped_bytes > 0 {
+            note += &format!(
+                ". {} bytes were not a block and were passed over to find the next one",
+                lost.skipped_bytes
+            );
+        }
+        if lost.refused > 0 {
+            note += &format!(
+                ". {} whole block{} refused ({})",
+                lost.refused,
+                if lost.refused == 1 { " was" } else { "s were" },
+                lost.reasons.join("; ")
+            );
+        }
+        note += if lost.places > 0 { "; the levels are held across each." } else { "." };
+        Some(note)
     }
 
     /// What the person is told of the drops, if there were any.
@@ -281,6 +482,82 @@ impl Feeder {
         }
         Ok(())
     }
+}
+
+/// The stream from the analyser into the engine's edges: the bytes as they come, in pieces of
+/// any length, through the reader and the decoder into the feeder.
+pub struct Intake {
+    reader: Reader,
+    pub feeder: Feeder,
+    fired: bool,
+}
+
+impl Intake {
+    /// `rule` says where the capture begins if block 0 does not come (`StartRule`).
+    pub fn new(width: Width, rule: StartRule, feeder: Feeder) -> Self {
+        Self { reader: Reader::with_start(width, rule), feeder: feeder.awaiting_start(), fired: false }
+    }
+
+    /// Whether the trigger's block came.
+    pub fn fired(&self) -> bool {
+        self.fired
+    }
+
+    /// Takes one piece of the stream. What cannot be read is passed over and noted; the capture
+    /// goes on until the reader gives up (`Reader`'s limits) or the engine's sink fails.
+    pub fn push(&mut self, piece: &[u8], sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
+        let mut failed = None;
+        let (feeder, fired) = (&mut self.feeder, &mut self.fired);
+        let result = self.reader.push(piece, &mut |item| {
+            if failed.is_some() || feeder.done() {
+                return;
+            }
+            match item {
+                Item::Run(run) => failed = feeder.run(run, sink).err(),
+                Item::Block(taken) => failed = take(feeder, fired, &taken, sink).err(),
+                Item::Skipped { bytes } => feeder.skipped(bytes),
+                Item::Refused(error) => feeder.refused(&error),
+            }
+        });
+        if let Some(error) = failed {
+            let _ = self.feeder.send(sink);
+            return Err(error);
+        }
+        if let Err(error) = result {
+            // what was read before it is kept
+            let _ = self.feeder.send(sink);
+            return Err(DeviceError::new(format!(
+                "The stream from the analyser could not be read on: {error}"
+            )));
+        }
+        self.feeder.send(sink)
+    }
+}
+
+/// What a block that was taken tells: its gap and its trigger.
+fn take(
+    feeder: &mut Feeder,
+    fired: &mut bool,
+    taken: &Taken,
+    sink: &mut dyn BlockSink,
+) -> Result<(), DeviceError> {
+    feeder.start(taken, sink)?;
+    if let Some(gap) = &taken.gap {
+        if gap.blocks > 0 {
+            feeder.lost(gap, taken.sequence);
+        } else {
+            feeder.dropped(gap.at, gap.samples);
+        }
+    }
+    if taken.trigger && !*fired {
+        *fired = true;
+        if let Some(base) = feeder.base()
+            && !feeder.start_unknown()
+        {
+            sink.trigger(taken.first - base);
+        }
+    }
+    Ok(())
 }
 
 /// An analyser that runs our firmware, on USB 3, with a capture design in its FPGA.
@@ -340,7 +617,7 @@ impl<L: Link + Send> OurAnalyser<L> {
                 threshold_volts: None,
             })
             .collect();
-        let mut feeder = Feeder::new(config.channels.clone(), infos, config.sample_rate_hz, config.samples);
+        let feeder = Feeder::new(config.channels.clone(), infos, config.sample_rate_hz, config.samples);
 
         self.firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
         let word = fpga_wire::rate_word(divide, width);
@@ -367,11 +644,11 @@ impl<L: Link + Send> OurAnalyser<L> {
         // A design sends a block at least every 1.3 ms, or one for each sample when they come
         // slower: the reads are sized for that.
         let per_second = rate.clamp(1, 700);
-        let mut decoder = Decoder::new(width);
-        // the blocks that came, to say which one was wrong
-        let mut arrived = 0u64;
+        // where the capture begins if block 0 is lost: 0, or the trigger's window before it
+        let rule = trigger
+            .map_or(StartRule::FromZero, |trigger| StartRule::BeforeTrigger(u64::from(trigger.before)));
+        let mut intake = Intake::new(width, rule, feeder);
         let mut wrong: Option<DeviceError> = None;
-        let mut fired = false;
         let waits_for_trigger = trigger.is_some();
         let mut quiet = Duration::ZERO;
         let read = self.firmware.relay_until(
@@ -382,7 +659,7 @@ impl<L: Link + Send> OurAnalyser<L> {
             &mut |piece| {
                 if piece.is_empty() {
                     quiet += LOOK;
-                    let waiting = waits_for_trigger && feeder.base().is_none();
+                    let waiting = waits_for_trigger && intake.feeder.base().is_none();
                     if !waiting && quiet >= SILENCE {
                         wrong = Some(DeviceError::new(format!(
                             "Nothing came from the analyser for {} s: the capture design stopped sending.",
@@ -393,59 +670,15 @@ impl<L: Link + Send> OurAnalyser<L> {
                     return !stop.is_stopped();
                 }
                 quiet = Duration::ZERO;
-                for packet in piece.chunks(BLOCK_BYTES) {
-                    let Ok(bytes) = <&[u8; BLOCK_BYTES]>::try_from(packet) else {
-                        wrong =
-                            Some(DeviceError::new("The analyser sent a piece that is not a whole block."));
-                        let _ = feeder.send(sink);
-                        return false;
-                    };
-                    arrived += 1;
-                    let mut failed_run = None;
-                    let taken = decoder.take(&block_from_bytes(bytes), &mut |run| {
-                        if failed_run.is_none()
-                            && let Err(error) = feeder.run(run, sink)
-                        {
-                            failed_run = Some(error);
-                        }
-                    });
-                    if let Some(error) = failed_run {
-                        wrong = Some(error);
-                        let _ = feeder.send(sink);
-                        return false;
-                    }
-                    match taken {
-                        Ok(taken) => {
-                            if let Some(gap) = taken.gap {
-                                feeder.dropped(gap.at, gap.samples);
-                            }
-                            if taken.trigger && !fired {
-                                fired = true;
-                                if let Some(base) = feeder.base() {
-                                    sink.trigger(taken.first - base);
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            wrong = Some(DeviceError::new(format!(
-                                "Block {arrived} that came from the analyser (counting from 1) could not be read: {error}"
-                            )));
-                            // the blocks before it were good: they are kept
-                            let _ = feeder.send(sink);
-                            return false;
-                        }
-                    }
-                    if feeder.done() {
-                        break;
-                    }
-                }
-                if let Err(error) = feeder.send(sink) {
+                if let Err(error) = intake.push(piece, sink) {
                     wrong = Some(error);
                     return false;
                 }
-                !feeder.done() && !stop.is_stopped()
+                !intake.feeder.done() && !stop.is_stopped()
             },
         );
+        let fired = intake.fired();
+        let feeder = intake.feeder;
         // Whatever happened, the design stops; a stop that does not go is not what the person
         // needs to hear about when the capture itself failed.
         let stopped_design = self.firmware.fpga_stop();
@@ -463,6 +696,9 @@ impl<L: Link + Send> OurAnalyser<L> {
             });
         }
         if let Some(message) = feeder.drop_note() {
+            sink.note(Note { level: NoteLevel::Warning, message });
+        }
+        if let Some(message) = feeder.loss_note() {
             sink.note(Note { level: NoteLevel::Warning, message });
         }
         if trigger.is_some() && !fired {

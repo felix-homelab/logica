@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use super::bits::idx;
 use super::blob::{self, BLOB_HEADER};
 use super::cache::{CacheKey, CacheStats, Cached, ChunkCache, Part};
-use super::chunk::{BlobLoc, ChunkSummary, Payload};
+use super::chunk::{BlobLoc, ChunkSummary, Payload, Summaries};
 use super::error::{StoreError, StoreResult};
 use super::lod::FineLod;
 use super::write::{ChannelState, Completed, check_slot};
@@ -76,7 +76,7 @@ impl CaptureStore {
 
     /// A finished store from saved summaries (opening a `.lacap`): every chunk is in `backing`.
     pub(crate) fn from_parts(
-        channels: Vec<(Level, Vec<ChunkSummary>)>,
+        channels: Vec<(Level, Summaries)>,
         sample_count: Sample,
         backing: Arc<dyn RandomAccess>,
         append_at: u64,
@@ -119,10 +119,23 @@ impl CaptureStore {
         Ok(self.channels[slot].initial)
     }
 
-    /// Completed chunks of `slot` (all of them once the store is finished).
+    /// Summaries of the completed chunks of `slot` (all of them once the store is finished), in
+    /// chunk order; a run of quiet chunks is one summary ([`ChunkSummary::count`]).
     pub fn chunks(&self, slot: usize) -> StoreResult<&[ChunkSummary]> {
         check_slot(slot, self.channels.len())?;
         Ok(&self.channels[slot].chunks)
+    }
+
+    /// The summary covering chunk `chunk` of `slot`, once that chunk is completed.
+    pub fn chunk(&self, slot: usize, chunk: u64) -> StoreResult<Option<&ChunkSummary>> {
+        check_slot(slot, self.channels.len())?;
+        Ok(self.channels[slot].chunks.of(chunk))
+    }
+
+    /// How many chunks of `slot` are completed.
+    pub fn chunk_count(&self, slot: usize) -> StoreResult<u64> {
+        check_slot(slot, self.channels.len())?;
+        Ok(self.channels[slot].chunks.chunk_count())
     }
 
     pub fn cache_stats(&self) -> CacheStats {
@@ -416,8 +429,12 @@ impl CaptureStore {
         self.cache.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn summary(&self, slot: usize, chunk: u64) -> &ChunkSummary {
-        &self.channels[slot].chunks[idx(chunk)]
+    pub(crate) fn summary(&self, slot: usize, chunk: u64) -> StoreResult<&ChunkSummary> {
+        self.channels[slot].chunks.of(chunk).ok_or_else(|| StoreError::Damaged {
+            slot,
+            chunk,
+            reason: "it is not in the channel table".into(),
+        })
     }
 
     fn write_evicted(&self, items: Vec<(CacheKey, Cached)>) -> StoreResult<()> {
@@ -430,7 +447,7 @@ impl CaptureStore {
     /// Appends one cached item to the backing and records where it went.
     fn write_item(&self, key: CacheKey, item: &Cached) -> StoreResult<BlobLoc> {
         let slot = key.slot as usize;
-        let s = self.summary(slot, key.chunk);
+        let s = self.summary(slot, key.chunk)?;
         let (blob, cell) = match item {
             Cached::Payload(p) => {
                 (blob::encode_chunk(key.slot, key.chunk, s.entry, s.transitions, p), &s.payload_at)
@@ -448,12 +465,10 @@ impl CaptureStore {
         Ok(loc)
     }
 
-    /// Appends raw bytes (a `.lacap` blob) to the backing.
-    pub(crate) fn append_raw(&self, bytes: &[u8]) -> StoreResult<BlobLoc> {
-        let len = bytes.len() as u64;
-        let at = self.append_at.fetch_add(len, Ordering::AcqRel);
-        self.backing.write_all_at(at, bytes).map_err(io_err("Could not write to the capture file"))?;
-        Ok(BlobLoc { offset: at, len })
+    /// Reserves `len` bytes at the end of the backing for a `.lacap` blob the caller writes there;
+    /// returns where they start.
+    pub(crate) fn reserve(&self, len: u64) -> u64 {
+        self.append_at.fetch_add(len, Ordering::AcqRel)
     }
 
     /// Moves the append position (after an index and footer were written behind the blobs).
@@ -498,7 +513,7 @@ impl CaptureStore {
         if let Some(Cached::Payload(p)) = cache.get(&key) {
             return Ok(p);
         }
-        let s = self.summary(slot, chunk);
+        let s = self.summary(slot, chunk)?;
         let damaged = |reason: String| StoreError::Damaged { slot, chunk, reason };
         let loc =
             *s.payload_at.get().ok_or_else(|| damaged("it is neither in memory nor in the file".into()))?;
@@ -520,7 +535,7 @@ impl CaptureStore {
         if let Some(Cached::FineLod(f)) = cache.get(&key) {
             return Ok(f);
         }
-        let s = self.summary(slot, chunk);
+        let s = self.summary(slot, chunk)?;
         let damaged = |reason: String| StoreError::Damaged { slot, chunk, reason };
         let loc = *s
             .fine_at

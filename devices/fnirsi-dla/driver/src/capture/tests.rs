@@ -4,7 +4,9 @@ use logica_device::RunOutcome;
 use logica_device::{TriggerCondition, TriggerLevel};
 use logica_dla_firmware::commands::LINK_USB3;
 use logica_dla_firmware::identity::MODEL_DLA32;
-use logica_fnirsi_dla_protocol::packed::{Block as Packed, Encoder};
+use logica_fnirsi_dla_protocol::packed::{
+    BLOCK_BYTES, Block as Packed, Decoder, Encoder, StartRule, Width, block_to_bytes,
+};
 
 mod faults;
 
@@ -332,7 +334,7 @@ fn a_capture_starts_the_design_reads_its_blocks_and_stops_it() {
 }
 
 #[test]
-fn an_unreadable_block_is_named_by_its_place_and_ends_the_capture() {
+fn an_unreadable_block_is_a_gap_with_its_reason_and_the_capture_goes_on() {
     let mut blocks = Vec::new();
     let mut encoder = Encoder::new(Width::W16);
     for index in 0..20_000u64 {
@@ -340,15 +342,22 @@ fn an_unreadable_block_is_named_by_its_place_and_ends_the_capture() {
     }
     encoder.finish(&mut |block| blocks.push(*block));
     assert!(blocks.len() > 3);
-    // the third block that comes is damaged
+    // the third block that comes is damaged: its 2,500 samples are lost
     blocks[2][10] ^= 1;
     let mut bench = Bench::new(MODEL_DLA32, &blocks);
     let mut sink = Recorder::default();
     let mut device = analyser(&mut bench);
-    device.configure(&stream_config(vec![9], 10e6, 1_000_000)).unwrap();
-    let error = device.run(&mut sink, &StopSignal::new()).unwrap_err();
-    assert!(error.0.contains("Block 3 that came from the analyser"), "{}", error.0);
-    assert!(error.0.contains("damaged"), "{}", error.0);
+    device.configure(&stream_config(vec![9], 10e6, 20_000)).unwrap();
+    let outcome = device.run(&mut sink, &StopSignal::new()).unwrap();
+    assert_eq!(outcome, RunOutcome { samples: 20_000, stopped: false });
+    let note = sink.notes.iter().find(|note| note.contains("did not come through")).expect("a note");
+    assert!(note.contains("2500 samples in 1 place"), "{note}");
+    assert!(note.contains("0.500 ms into the capture"), "{note}");
+    assert!(note.contains("Blocks 2 did not arrive"), "{note}");
+    assert!(note.contains("1024 bytes were not a block"), "{note}");
+    // the levels before and after it are right
+    assert_eq!(sink.edges[0][..2], [10, 20]);
+    assert!(sink.edges[0].windows(2).all(|pair| pair[0] < pair[1]));
 }
 
 #[test]
@@ -445,4 +454,98 @@ fn measure_the_feeder() {
             4e6 / alone / 1e6
         );
     }
+}
+
+// ---------------------------------------------------------------- where the capture begins
+
+/// A capture's blocks as a design with a trigger sends them: from index `start`, `before` samples
+/// before the trigger's and `after` from it on, line 9 toggling every 10 samples of the index.
+/// Returns the blocks and the number of the one that holds the trigger.
+fn windowed(start: u64, before: u64, after: u64) -> (Vec<Packed>, usize) {
+    let mut blocks = Vec::new();
+    let mut encoder = Encoder::new(Width::W16);
+    encoder.skip(start, &mut |b| blocks.push(*b));
+    let sample = |index: u64| u32::from(index / 10 % 2 == 1) << 9;
+    for index in start..start + before {
+        encoder.push(sample(index), &mut |b| blocks.push(*b));
+    }
+    encoder.trigger(&mut |b| blocks.push(*b));
+    let trigger_block = blocks.len();
+    for index in start + before..start + before + after {
+        encoder.push(sample(index), &mut |b| blocks.push(*b));
+    }
+    encoder.finish(&mut |b| blocks.push(*b));
+    (blocks, trigger_block)
+}
+
+/// Reads the blocks `kept` of `blocks` as a capture of `wanted` samples with `rule`.
+fn read(blocks: &[Packed], kept: &[usize], rule: StartRule, wanted: Sample) -> (Intake, Recorder) {
+    let feeder = Feeder::new(vec![9], vec![info(9)], 10e6, wanted);
+    let mut intake = Intake::new(Width::W16, rule, feeder);
+    let mut sink = Recorder::default();
+    for &n in kept {
+        intake.push(&block_to_bytes(&blocks[n]), &mut sink).unwrap();
+    }
+    (intake, sink)
+}
+
+#[test]
+fn block_0_lost_without_a_trigger_the_capture_still_begins_at_sample_0() {
+    let (blocks, _) = windowed(0, 0, 40_000);
+    let kept: Vec<usize> = (1..blocks.len()).collect();
+    let (intake, sink) = read(&blocks, &kept, StartRule::FromZero, 30_000);
+    assert_eq!(intake.feeder.base(), Some(0));
+    // the lost block holds the first 2,500 samples: its place is a loss from the capture's start
+    assert_eq!(intake.feeder.lost.first, Some(0));
+    assert_eq!(
+        (intake.feeder.lost.places, intake.feeder.lost.blocks, intake.feeder.lost.samples),
+        (1, 1, 2_500)
+    );
+    assert_eq!((intake.feeder.drops, intake.feeder.dropped), (0, 0), "nothing was dropped by the analyser");
+    assert_eq!(sink.edges[0][..3], [2_510, 2_520, 2_530], "the edges are at their own sample numbers");
+    assert!(intake.feeder.loss_note().unwrap().contains("Blocks 0 did not arrive"));
+}
+
+#[test]
+fn block_0_lost_with_the_trigger_block_present_the_start_is_the_trigger_less_the_window() {
+    let (blocks, trigger_block) = windowed(40_000, 3_000, 20_000);
+    assert!(trigger_block >= 2);
+    let kept: Vec<usize> = (trigger_block..blocks.len()).collect();
+    let (intake, sink) = read(&blocks, &kept, StartRule::BeforeTrigger(3_000), 10_000);
+    assert_eq!(intake.feeder.base(), Some(40_000));
+    assert_eq!(sink.trigger, Some(3_000), "the trigger is where it was asked to be");
+    assert_eq!(intake.feeder.lost.first, Some(0));
+    assert_eq!(intake.feeder.lost.samples, 3_000, "the window before the trigger");
+    assert_eq!((intake.feeder.drops, intake.feeder.dropped), (0, 0));
+    assert!(sink.edges[0].contains(&3_010) && !sink.edges[0].contains(&10));
+}
+
+#[test]
+fn blocks_before_a_lost_trigger_block_are_placed_once_the_trigger_block_comes() {
+    let (blocks, trigger_block) = windowed(40_000, 3_000, 20_000);
+    // block 0 is lost; the others come
+    let kept: Vec<usize> = (1..blocks.len()).collect();
+    let (intake, sink) = read(&blocks, &kept, StartRule::BeforeTrigger(3_000), 10_000);
+    assert_eq!(intake.feeder.base(), Some(40_000));
+    assert_eq!(sink.trigger, Some(3_000));
+    assert_eq!(intake.feeder.lost.places, 1);
+    assert!(intake.feeder.lost.samples > 0 && intake.feeder.lost.samples < 3_000);
+    assert!(trigger_block > 1);
+    // what came before the trigger is at its place in the window
+    let first_held = 40_000 + intake.feeder.lost.samples;
+    let expected = (first_held / 10 + 1) * 10;
+    assert_eq!(sink.edges[0].iter().find(|&&edge| edge > 0).copied(), Some(expected - 40_000));
+}
+
+#[test]
+fn with_block_0_and_the_trigger_block_lost_the_start_is_said_to_be_unknown() {
+    let (blocks, trigger_block) = windowed(40_000, 3_000, 60_000);
+    let kept: Vec<usize> = (trigger_block + 1..blocks.len()).collect();
+    let (intake, sink) = read(&blocks, &kept, StartRule::BeforeTrigger(3_000), 20_000);
+    assert!(intake.feeder.start_unknown());
+    assert_eq!(sink.trigger, None, "a trigger place that was a guess is not given");
+    assert_eq!((intake.feeder.drops, intake.feeder.dropped, intake.feeder.lost.samples), (0, 0, 0));
+    assert!(sink.end > 0, "what came is kept");
+    let note = intake.feeder.loss_note().unwrap();
+    assert!(note.contains("start is not known"), "{note}");
 }

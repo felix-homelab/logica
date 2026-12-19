@@ -1,5 +1,5 @@
-//! `.lacap` (`docs/formats/README.md`): round trips, saving in place, recovery from an interrupted save, damaged and
-//! truncated files, and blob offsets above 4 GiB.
+//! `.lacap` (`docs/formats/lacap.md`): round trips, saving in place, recovery from an interrupted save, damaged and
+//! truncated files, blob offsets above 4 GiB, and run records (format 1.1) with what a hostile file can claim in them.
 
 #![allow(clippy::cast_possible_truncation)]
 
@@ -35,6 +35,7 @@ fn meta(channels: usize) -> CaptureMeta {
         segments: vec![0..1000, 2000..3000],
         notes: vec![Note { level: NoteLevel::Info, message: "made by a test".into() }],
         state: CaptureState::Complete,
+        failure: None,
         artefact: None,
         saved_decoders: vec![],
     }
@@ -95,6 +96,30 @@ fn save_in_place_and_save_as_round_trip() {
 }
 
 #[test]
+fn a_failure_is_kept_in_the_index_and_a_file_without_one_opens_as_before() {
+    let count = C + 100;
+    let ms = models(count);
+    let file = Arc::new(MemFile::new());
+    let s = record(file.clone(), &ms, count, 1 << 30);
+    // no failure: the key is not written at all, which is what a file from before it looks like
+    let mut m = meta(3);
+    m.state = CaptureState::Aborted;
+    lacap::save(&s, &m, &serde_json::Value::Null).unwrap();
+    let index = lacap::read_index(&*file).unwrap().index;
+    assert!(index["capture"].get("failure").is_none(), "{index}");
+    let o = reopen(file.to_bytes()).unwrap();
+    assert_eq!(o.meta.failure, None);
+    assert_eq!(o.meta.state, CaptureState::Aborted);
+    // with one: written as a string and read back
+    m.failure = Some("The cable came loose.".into());
+    lacap::save(&s, &m, &serde_json::Value::Null).unwrap();
+    let index = lacap::read_index(&*file).unwrap().index;
+    assert_eq!(index["capture"]["failure"], "The cable came loose.");
+    let o = reopen(file.to_bytes()).unwrap();
+    assert_eq!(o.meta.failure.as_deref(), Some("The cable came loose."));
+}
+
+#[test]
 fn an_interrupted_save_opens_the_previous_state_and_the_next_save_cuts_it_off() {
     let count = C + 100;
     let ms = models(count);
@@ -133,7 +158,8 @@ fn the_index_reads_without_opening_and_reports_an_unfinished_save() {
     lacap::save(&s, &meta(3), &session).unwrap();
     let good = file.to_bytes();
     let i = lacap::read_index(&MemFile::from_bytes(good.clone())).unwrap();
-    assert_eq!(i.version, (lacap::MAJOR, lacap::MINOR));
+    // No run record in it, so it is a 1.0 file that older builds read too.
+    assert_eq!(i.version, (lacap::MAJOR, 0));
     assert!(!i.recovered);
     assert_eq!((i.unfinished_bytes, i.size), (0, good.len() as u64));
     assert_eq!(i.index["format"], "lacap");
@@ -346,13 +372,291 @@ fn an_index_claiming_a_capture_beyond_the_store_limit_is_refused_with_a_reason()
     let s = record(file.clone(), &models(count), count, 1 << 30);
     lacap::save(&s, &meta(3), &serde_json::Value::Null).unwrap();
     let bytes = file.to_bytes();
-    for claimed in [logica_core::store::MAX_SAMPLES + 1, 1u64 << 52, u64::MAX >> 12] {
+    for claimed in [logica_core::store::MAX_SAMPLES + 1, u64::MAX >> 10] {
         let hostile = with_index(&bytes, |v| v["sampleCount"] = claimed.into());
         let e = reopen(hostile).unwrap_err();
         assert!(matches!(e, LacapError::Store(StoreError::TooLong { .. })), "{e}");
         assert!(e.to_string().contains("too long to hold"), "{e}");
     }
-    // The same edit within the limit is caught by the table check, not mistaken for a long capture.
-    let wrong = with_index(&bytes, |v| v["sampleCount"] = (count + C).into());
-    assert!(matches!(reopen(wrong).unwrap_err(), LacapError::Damaged(_)));
+    // The same edit within the limit, far or near, is caught by the table check (which lists the
+    // chunks the capture needs), not mistaken for a long capture.
+    for claimed in [u64::MAX >> 12, count + C] {
+        let wrong = with_index(&bytes, |v| v["sampleCount"] = claimed.into());
+        let e = reopen(wrong).unwrap_err();
+        assert!(
+            matches!(e, LacapError::Damaged(_)) && e.to_string().contains("but the capture needs"),
+            "{e}"
+        );
+    }
+}
+
+/// The format minor of a file, from its header.
+fn minor(bytes: &[u8]) -> u16 {
+    u16::from_le_bytes([bytes[10], bytes[11]])
+}
+
+/// One channel slot's table blob: where it starts and how long it is.
+fn table_of(bytes: &[u8], slot: usize) -> (usize, usize) {
+    let i = lacap::read_index(&MemFile::from_bytes(bytes.to_vec())).unwrap();
+    let t = &i.index["tables"][slot];
+    (t[0].as_u64().unwrap() as usize, t[1].as_u64().unwrap() as usize)
+}
+
+/// Changes the payload of a channel table (after its blob header) and seals it with a right CRC,
+/// so the change reaches the checks behind the checksum.
+fn edit_table(bytes: &[u8], slot: usize, edit: impl FnOnce(&mut [u8])) -> Vec<u8> {
+    let (at, len) = table_of(bytes, slot);
+    let mut b = bytes.to_vec();
+    edit(&mut b[at + 16..at + len - 4]);
+    let crc = crc32fast::hash(&b[at + 16..at + len - 4]);
+    b[at + len - 4..at + len].copy_from_slice(&crc.to_le_bytes());
+    b
+}
+
+fn u32_in(t: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(t[at..at + 4].try_into().unwrap())
+}
+
+/// A finished capture of `count` samples saved once into a working file: its bytes and its store.
+fn saved(ms: &[Model], count: u64) -> (Vec<u8>, CaptureStore) {
+    let file = Arc::new(MemFile::new());
+    let s = record(file.clone(), ms, count, 1 << 20);
+    let mut m = meta(ms.len());
+    m.channels.truncate(ms.len());
+    lacap::save(&s, &m, &serde_json::Value::Null).unwrap();
+    (file.to_bytes(), s)
+}
+
+/// Reopens `bytes`, checks it holds the same signal as `s`, and that a compact copy does too and has
+/// the same version. Returns the copy.
+fn round_trip(bytes: Vec<u8>, s: &CaptureStore) -> Vec<u8> {
+    let v = minor(&bytes);
+    let o = reopen(bytes).unwrap();
+    assert_same(s, &o.store);
+    let copy = MemFile::new();
+    lacap::save_as(&o.store, &o.meta, &o.session, &copy).unwrap();
+    let copy = copy.to_bytes();
+    assert_eq!(minor(&copy), v, "save as keeps the version");
+    assert_same(s, &reopen(copy.clone()).unwrap().store);
+    copy
+}
+
+/// 2^50 samples with a few edges: a quiet line is one run record, so the file is a few kilobytes
+/// (format 1.0 needed a record per chunk: 2^26 x 40 bytes = 2.5 GiB per channel).
+#[test]
+fn a_capture_of_2_pow_50_samples_with_a_few_edges_is_a_small_file() {
+    let count = 1u64 << 50;
+    let far = count - 3 * C;
+    let ms = vec![
+        Model { initial: Level::Low, edges: vec![5, 1000 * C + 3, far + 7, far + C] },
+        Model { initial: Level::High, edges: vec![] },
+    ];
+    let (bytes, s) = saved(&ms, count);
+    let _ = std::io::Write::write_all(
+        &mut std::io::stderr(),
+        format!("2^50 samples, 2 channels, 4 edges: {} bytes\n", bytes.len()).as_bytes(),
+    );
+    assert!(bytes.len() < 8 << 10, "{} bytes", bytes.len());
+    assert_eq!(minor(&bytes), 1);
+    let i = lacap::read_index(&MemFile::from_bytes(bytes.clone())).unwrap();
+    assert_eq!(i.index["version"], serde_json::json!([1, 1]));
+    let copy = round_trip(bytes, &s);
+    assert!(copy.len() < 8 << 10);
+    let o = reopen(copy).unwrap();
+    assert_eq!(o.store.chunk_count(0).unwrap(), count / C);
+    assert_eq!(o.store.chunks(1).unwrap().len(), 1, "a quiet line is one summary");
+    for (slot, m) in ms.iter().enumerate() {
+        assert_eq!(o.store.edges_in(slot, 0, count).unwrap(), m.edges);
+        for at in [0, 6, far + 6, far + 7, far + C - 1, far + C, count - 1] {
+            assert_eq!(o.store.level_at(slot, at).unwrap(), m.level_at(at), "slot {slot} at {at}");
+        }
+    }
+}
+
+/// A capture past the store's old limit of 2^44 samples saves small as well and reopens with its
+/// quiet runs.
+#[test]
+fn a_capture_past_2_pow_44_samples_saves_small_and_reopens_with_its_quiet_runs() {
+    let far = 1u64 << 44;
+    let count = far + 3 * C + 5;
+    let ms = vec![
+        Model { initial: Level::Low, edges: vec![5, 1000 * C + 3, far + 7, far + C] },
+        Model { initial: Level::High, edges: vec![] },
+    ];
+    let (bytes, s) = saved(&ms, count);
+    assert!(bytes.len() < 8 << 10, "{} bytes", bytes.len());
+    let o = reopen(bytes.clone()).unwrap();
+    assert_eq!(o.store.chunks(0).unwrap().len(), s.chunks(0).unwrap().len());
+    round_trip(bytes, &s);
+}
+
+/// Dense, sparse and quiet chunks side by side, with runs at the start, in the middle and at the
+/// end of a channel, and a channel that is quiet throughout.
+#[test]
+fn mixed_dense_and_quiet_channels_round_trip_with_runs_at_both_ends() {
+    let chunks = lacap::RUNS_FROM + 10;
+    let count = chunks * C - 77;
+    let mid = (chunks / 2) * C;
+    let mut dense: Vec<Sample> = vec![mid + 3];
+    dense.extend((0..700_000).map(|k| mid + C + 10 + 2 * k)); // more than 2^19: a bits chunk
+    dense.push(mid + 3 * C + 9);
+    let ms = vec![
+        // a run at the start and at the end, dense and sparse chunks between
+        Model { initial: Level::High, edges: dense },
+        // edges in the first and the last chunk, a run between
+        Model { initial: Level::Low, edges: vec![1, 2, 3, count - C / 2, count - 2] },
+        Model { initial: Level::High, edges: vec![] },
+    ];
+    let (bytes, s) = saved(&ms, count);
+    assert_eq!(minor(&bytes), 1);
+    assert!(bytes.len() < 4 << 20, "{} bytes: no record per chunk", bytes.len());
+    // The table header lists the chunks and, apart, its records: one per summary.
+    for slot in 0..3 {
+        let (at, _) = table_of(&bytes, slot);
+        let t = &bytes[at + 16..];
+        assert_eq!(u64::from(u32_in(t, 4)), chunks);
+        assert_eq!(u32_in(t, 12) as usize, s.chunks(slot).unwrap().len());
+    }
+    round_trip(bytes.clone(), &s);
+    let o = reopen(bytes).unwrap();
+    for (slot, m) in ms.iter().enumerate() {
+        for at in [0, 3, 4, mid, mid + 3, mid + 4, mid + C + 11, count - C, count - 2, count - 1] {
+            assert_eq!(o.store.level_at(slot, at).unwrap(), m.level_at(at), "slot {slot} at {at}");
+        }
+        assert_eq!(o.store.transitions_in(slot, 0, count).unwrap(), m.edges.len() as u64);
+    }
+}
+
+/// Run records are written only when they spare at least `RUNS_FROM` records: below that a file is
+/// a 1.0 file, byte for byte what an older build writes and reads.
+#[test]
+fn ordinary_captures_stay_format_1_0_and_long_quiet_ones_become_1_1() {
+    for (chunks, want) in [(1, 0), (2, 0), (lacap::RUNS_FROM, 0), (lacap::RUNS_FROM + 1, 1)] {
+        let count = chunks * C;
+        let ms = vec![Model { initial: Level::High, edges: vec![] }];
+        let (bytes, s) = saved(&ms, count);
+        assert_eq!(minor(&bytes), want, "{chunks} chunks");
+        let (at, len) = table_of(&bytes, 0);
+        let t = &bytes[at + 16..at + len - 4];
+        if want == 0 {
+            assert_eq!(u32_in(t, 12), 0, "a 1.0 table: reserved, a record per chunk");
+            assert_eq!(t.len() as u64, 16 + chunks * 40);
+        } else {
+            assert_eq!((u32_in(t, 12), t.len()), (1, 16 + 40), "one run record");
+            assert_eq!(&t[16..19], &[3, 1, 1]);
+        }
+        round_trip(bytes, &s);
+    }
+    // Busy channels spare nothing: a long capture with an edge in every chunk stays 1.0.
+    let count = 40 * C;
+    let ms = vec![Model { initial: Level::Low, edges: (0..40).map(|k| k * C + 9).collect() }];
+    assert_eq!(minor(&saved(&ms, count).0), 0);
+}
+
+/// Saving in place over a 1.1 file: the header says 1.1 before the first run record and stays so.
+#[test]
+fn saving_in_place_keeps_format_1_1_and_writes_it_before_the_runs() {
+    let count = (lacap::RUNS_FROM + 3) * C;
+    let ms = vec![Model { initial: Level::Low, edges: vec![C + 1] }];
+    let (bytes, s) = saved(&ms, count);
+    assert_eq!(minor(&bytes), 1);
+    let file = Arc::new(MemFile::from_bytes(bytes));
+    let o = lacap::open(file.clone(), 1 << 20).unwrap();
+    lacap::save(&o.store, &o.meta, &serde_json::json!({ "markers": [1] })).unwrap();
+    let again = file.to_bytes();
+    assert_eq!(minor(&again), 1);
+    let o = reopen(again.clone()).unwrap();
+    assert_eq!(o.session, serde_json::json!({ "markers": [1] }));
+    assert_same(&s, &o.store);
+    // An interrupted save of runs over a 1.0 file leaves a 1.1 header over 1.0 content: it opens.
+    let short = vec![Model { initial: Level::Low, edges: vec![9] }];
+    let (one_o, s1) = saved(&short, 3 * C);
+    let mut b = one_o;
+    b[10] = 1;
+    b.extend_from_slice(&[0xAB; 100]);
+    let o = reopen(b).unwrap();
+    assert!(o.recovered);
+    assert_same(&s1, &o.store);
+}
+
+/// Every claim a hostile run record can make is refused with its reason, or, where it describes a
+/// valid capture, costs one summary.
+#[test]
+fn hostile_run_records_are_refused_with_a_reason() {
+    let chunks = lacap::RUNS_FROM + 4;
+    let count = chunks * C;
+    // records: chunk 0 (offsets), chunk 1 (offsets), a run of the rest
+    let ms = vec![Model { initial: Level::Low, edges: vec![5, C + 3] }];
+    let (good, _) = saved(&ms, count);
+    assert!(reopen(good.clone()).is_ok());
+    let run = 16 + 2 * 40;
+    let set_u64 = |t: &mut [u8], at: usize, v: u64| t[at..at + 8].copy_from_slice(&v.to_le_bytes());
+    let refused = |b: Vec<u8>, why: &str| {
+        let e = reopen(b).unwrap_err();
+        assert!(matches!(e, LacapError::Damaged(_)), "{e}");
+        let text = e.to_string();
+        assert!(
+            text.starts_with("This .lacap file is damaged: the channel table of channel 0 is unusable: "),
+            "{text}"
+        );
+        assert!(text.contains(why), "want {why:?}: {text}");
+    };
+    refused(edit_table(&good, 0, |t| set_u64(t, run + 8, 0)), "chunk 2 is a run of no chunks");
+    for n in [chunks - 1, chunks, u64::MAX >> 1, u64::MAX] {
+        refused(edit_table(&good, 0, |t| set_u64(t, run + 8, n)), "the run at chunk 2 reaches past the end");
+    }
+    let short = format!("its records cover {} of the {chunks} chunks", chunks - 1);
+    refused(edit_table(&good, 0, |t| set_u64(t, run + 8, chunks - 3)), &short);
+    refused(
+        edit_table(&good, 0, |t| t[run + 1..run + 3].copy_from_slice(&[1, 1])),
+        "chunk 2 does not continue",
+    );
+    refused(edit_table(&good, 0, |t| t[run + 2] = 1), "the record of chunk 2 contradicts itself");
+    refused(edit_table(&good, 0, |t| t[run + 1..run + 3].copy_from_slice(&[2, 2])), "neither 0 nor 1");
+    for at in [3, 4, 7, 16, 24, 39] {
+        refused(edit_table(&good, 0, |t| t[run + at] = 1), "the record of chunk 2 contradicts itself");
+    }
+    // The record count: more than the chunks, more than the blob holds, fewer than the runs need.
+    for n in [chunks as u32 + 1, u32::MAX] {
+        refused(edit_table(&good, 0, |t| t[12..16].copy_from_slice(&n.to_le_bytes())), "more records than");
+    }
+    refused(edit_table(&good, 0, |t| t[12..16].copy_from_slice(&1000u32.to_le_bytes())), "cut short");
+    refused(
+        edit_table(&good, 0, |t| t[12..16].copy_from_slice(&2u32.to_le_bytes())),
+        "its records cover 2 of",
+    );
+    // 0 (one record per chunk) with a run in it: the run reaches the end with records still listed.
+    refused(edit_table(&good, 0, |t| t[12..16].copy_from_slice(&0u32.to_le_bytes())), "");
+    // A run record in a file whose header says 1.0.
+    let mut b = good.clone();
+    b[10] = 0;
+    refused(b, "chunk 2 is a run of quiet chunks, which format 1.0 does not have");
+
+    // A newer minor that this version cannot read is reported as newer, not as damaged; one it
+    // can read opens.
+    let mut b = edit_table(&good, 0, |t| t[run] = 4);
+    b[10] = 2;
+    let e = reopen(b).unwrap_err();
+    assert!(matches!(e, LacapError::Newer { major: 1, minor: 2 }), "{e}");
+    assert!(e.to_string().contains("(format 1.2); this version reads formats up to 1.1"), "{e}");
+    let mut b = good.clone();
+    b[10] = 2;
+    assert!(reopen(b).is_ok());
+
+    // 2^53 samples in a few bytes: one run of 2^29 chunks. That is a valid quiet line and costs
+    // one summary.
+    let quiet = vec![Model { initial: Level::High, edges: vec![] }];
+    let (q, _) = saved(&quiet, count);
+    let max = logica_core::store::MAX_SAMPLES;
+    let all = max / C;
+    let b = with_index(&q, |v| v["sampleCount"] = max.into());
+    let b = edit_table(&b, 0, |t| {
+        t[4..8].copy_from_slice(&(all as u32).to_le_bytes());
+        set_u64(t, 16 + 8, all);
+    });
+    let o = reopen(b).unwrap();
+    assert_eq!(o.store.sample_count(), max);
+    assert_eq!(o.store.chunks(0).unwrap().len(), 1);
+    assert_eq!(o.store.level_at(0, max - 1).unwrap(), Level::High);
+    assert_eq!(o.store.transitions_in(0, 0, max).unwrap(), 0);
 }

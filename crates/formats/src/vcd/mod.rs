@@ -14,8 +14,6 @@ use logica_core::io::RandomAccess;
 use logica_core::store::{CaptureStore, Level, Sample};
 
 const PIECE: usize = 1 << 20;
-/// The most chunk summaries (channels times chunks of samples) one file may need.
-const MAX_SUMMARIES: u64 = 1 << 19;
 /// The most channels one file may declare; a hostile `$var` size must not fill the memory.
 const MAX_CHANNELS: u64 = 1 << 16;
 const COLOURS: [&str; 4] = ["#e54242", "#ff7f00", "#007fff", "#26ad34"];
@@ -387,16 +385,11 @@ pub fn import(
     let step = h.step.max(1);
     let span = (h.last - t0) / step;
     let count = span + u64::from(h.changes_at_last || (h.any_change && span == 0));
+    // A far timestamp below the limit is a long quiet stretch: one summary in the store and one
+    // run record in a saved `.lacap` (format 1.1), so it costs neither memory nor file space.
     if count >= 1 << 53 {
-        return Err(ImportError::new("This VCD file spans more samples than this tool can index (2^53)."));
-    }
-    // The store keeps a summary for every chunk of every channel, quiet ones included, so a stray
-    // far-away timestamp would cost memory in proportion to the time it jumps.
-    let summaries = count.div_ceil(logica_core::store::CHUNK_SAMPLES).saturating_mul(channels.len() as u64);
-    if summaries > MAX_SUMMARIES {
         return Err(ImportError::new(format!(
-            "This VCD file spans {count} samples on {} channels, too long to hold. Is a timestamp far too large (#{})?",
-            channels.len(),
+            "This VCD file spans more samples than this tool can index (2^53). Is a timestamp far too large (#{})?",
             h.last
         )));
     }
@@ -529,6 +522,7 @@ pub fn import(
         segments: logica_core::capture::whole(count),
         notes,
         state: CaptureState::Complete,
+        failure: None,
         artefact: None,
         saved_decoders: Vec::new(),
     };
@@ -570,12 +564,18 @@ mod tests {
     }
 
     #[test]
-    fn a_timestamp_far_in_the_future_is_refused_not_stored() {
-        let head = "$var wire 1 ! a $end\n$enddefinitions $end\n#0\n0!\n#10\n1!\n";
-        let e = load(&format!("{head}#318446744073709\n")).unwrap_err().to_string();
-        assert!(e.contains("too long to hold") && e.contains("#318446744073709"), "{e}");
-        // a long quiet stretch that fits still imports
-        let ok = load(&format!("{head}#10000000000000\n")).unwrap();
-        assert_eq!(ok.store.sample_count(), 1_000_000_000_000);
+    fn a_far_timestamp_is_a_quiet_stretch_and_one_past_the_limit_is_refused() {
+        let head =
+            "$var wire 1 ! a $end\n$var wire 1 \" b $end\n$enddefinitions $end\n#0\n0!\n0\"\n#10\n1!\n";
+        let far = load(&format!("{head}#318446744073709\n")).unwrap();
+        assert_eq!(far.store.sample_count(), 318_446_744_073_709);
+        assert_eq!(far.store.chunks(1).unwrap().len(), 1, "a quiet line is one summary");
+        assert_eq!(far.store.level_at(0, 318_446_744_073_708).unwrap(), Level::High);
+        // Saved, the stretch is a run record: a small file.
+        let file = logica_core::io::MemFile::new();
+        logica_core::lacap::save_as(&far.store, &far.meta, &serde_json::Value::Null, &file).unwrap();
+        assert!(file.size().unwrap() < 8 << 10, "{} bytes", file.size().unwrap());
+        let e = load(&format!("{head}#9007199254740993\n")).unwrap_err().to_string();
+        assert!(e.contains("(2^53)") && e.contains("#9007199254740993"), "{e}");
     }
 }

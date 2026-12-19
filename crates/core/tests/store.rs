@@ -217,7 +217,9 @@ fn captures_longer_than_2_pow_32_samples() {
     dense.edges.insert(0, 3);
     let models = vec![m, dense];
     let (s, _) = build(&models, count, Ingest::EdgesAtOnce, 1 << 30);
-    assert_eq!(s.chunks(0).unwrap().len() as u64, count.div_ceil(C));
+    assert_eq!(s.chunk_count(0).unwrap(), count.div_ceil(C));
+    // chunk 0, the quiet chunks 1 to 254 as one run, then the chunks around 2^32
+    assert_eq!(s.chunks(0).unwrap()[1].count, (b / C) - 2);
     check(&s, &models, count, 14);
     // the merged stream across 2^32
     let all = merged(&s, &[0, 1], b - 100, b + 100, 3);
@@ -422,18 +424,123 @@ fn an_empty_capture_is_readable_as_empty() {
     assert!(s.merger(&[0], 0, 10).is_err());
 }
 
-/// Bytes of summaries a quiet capture keeps for its span: one 64-byte summary per chunk. Two edges far apart used
-/// to cost memory and time in proportion to the span (2^53 samples would be 32 GiB of summaries per channel).
+/// Checks a long, sparse capture against its model without visiting every chunk: around every
+/// edge and every chunk boundary next to one, at random points, in windows across whole runs, and
+/// as LODs of a few buckets over the whole capture.
+fn check_sparse(store: &CaptureStore, models: &[Model], count: u64, seed: u64) {
+    assert_eq!(store.sample_count(), count);
+    let mut rng = Rng(seed);
+    for (slot, m) in models.iter().enumerate() {
+        assert_eq!(store.edges_in(slot, 0, count).unwrap(), m.edges, "slot {slot} all edges");
+        assert_eq!(store.transitions_in(slot, 0, count).unwrap(), m.edges.len() as u64);
+        let mut points: Vec<Sample> = vec![0, 1, count - 1, count / 2];
+        for &e in &m.edges {
+            let k = e / C * C;
+            for p in [e - 1, e, e + 1, k.saturating_sub(1), k, k + C - 1, k + C, k + 2 * C] {
+                points.push(p);
+            }
+        }
+        for _ in 0..300 {
+            points.push(rng.next() * rng.next() % count);
+        }
+        points.retain(|&p| p < count);
+        points.sort_unstable();
+        let mut cur = store.cursor(slot).unwrap();
+        for &p in points.iter().chain(points.iter().rev()) {
+            assert_eq!(store.level_at(slot, p).unwrap(), m.level_at(p), "slot {slot} level at {p}");
+            assert_eq!(cur.level_at(p).unwrap(), m.level_at(p), "slot {slot} cursor at {p}");
+        }
+        for w in points.windows(3) {
+            let (a, b) = (w[0], w[2]);
+            assert_eq!(store.edges_in(slot, a, b).unwrap(), m.edges_in(a, b), "slot {slot} edges {a}..{b}");
+            assert_eq!(store.transitions_in(slot, a, b).unwrap(), m.transitions_in(a, b), "{a}..{b}");
+        }
+        for (start, bucket) in [(0, count.div_ceil(300)), (5, C), (count / 3, 1 << 16)] {
+            let lod = store.lod(slot, start, bucket, 300).unwrap();
+            for (i, b) in lod.iter().enumerate() {
+                let b0 = start + i as u64 * bucket;
+                let b1 = (b0 + bucket).min(count);
+                assert_eq!(b.transitions, m.transitions_in(b0, b1), "slot {slot} lod {b0}..{b1}");
+                assert_eq!(b.start_level, m.level_at(b0), "slot {slot} lod level {b0}");
+            }
+        }
+    }
+}
+
+/// A quiet stretch is one summary however long it is: two edges 2^50 samples apart cost what two
+/// edges side by side cost, and every reader steps over the stretch at once.
 #[test]
-fn a_quiet_span_costs_a_summary_per_chunk_and_is_limited() {
+fn a_run_of_quiet_chunks_is_one_summary_and_reads_like_its_chunks() {
+    let far = 1u64 << 50;
+    let count = far + 3 * C + 5;
+    // Activity at a run's first chunk start, at the last sample of a chunk after a run, in the
+    // middle of a long one, and a last partial chunk that is quiet.
+    let edges = vec![5, 1000 * C, 1000 * C + 3, 2001 * C - 1, far + 7, far + 8, far + C];
+    let models = vec![Model { initial: Level::Low, edges }, Model { initial: Level::High, edges: vec![] }];
+    for how in [Ingest::EdgesAtOnce, Ingest::EdgesInPieces] {
+        let (s, _) = build(&models, count, how, 1 << 20);
+        assert_eq!(s.chunk_count(0).unwrap(), count.div_ceil(C));
+        let runs: Vec<(u64, u64, bool)> =
+            s.chunks(0).unwrap().iter().map(|c| (c.first, c.count, c.kind == ChunkKind::Quiet)).collect();
+        let k = far / C;
+        assert_eq!(
+            runs,
+            [
+                (0, 1, false),
+                (1, 999, true),
+                (1000, 1, false),
+                (1001, 999, true),
+                (2000, 1, false),
+                (2001, k - 2001, true),
+                (k, 1, false),
+                (k + 1, 1, false),
+                (k + 2, 2, true)
+            ],
+            "{how:?}"
+        );
+        assert_eq!(s.chunks(1).unwrap().len(), 1, "a quiet line is one summary");
+        assert!(std::mem::size_of_val(s.chunks(0).unwrap()) < 1024);
+        check_sparse(&s, &models, count, 3);
+    }
+}
+
+#[test]
+fn a_capture_far_past_2_pow_44_extends_advances_and_takes_every_kind_of_data() {
+    let old_limit = 1u64 << 44;
+    let (mut s, _) = new_store(&[Level::Low, Level::Low], 1 << 20);
+    s.push_edges(0, &[3]).unwrap();
+    s.extend(0, old_limit + 11).unwrap();
+    s.advance_to(old_limit + C + 1).unwrap();
+    assert_eq!(s.sample_count(), old_limit + C + 1);
+    // the open chunk after a run is readable while it is written
+    s.push_edges(0, &[old_limit + C + 5]).unwrap();
+    s.extend(1, old_limit + C + 6).unwrap();
+    assert_eq!(s.level_at(0, old_limit + C + 4).unwrap(), Level::High);
+    assert_eq!(s.edges_in(0, 0, old_limit + 2 * C).unwrap(), [3, old_limit + C + 5]);
+    s.advance_to(1 << 47).unwrap();
+    // bits and packed samples continue where the run ends
+    let at = 1u64 << 47;
+    s.push_bits(0, at, &[0b0110], 64).unwrap();
+    s.push_bits(1, at, &[0], 64).unwrap();
+    s.push_packed(at + 64, 1, &[0, 3, 3, 0], &[0, 1]).unwrap();
+    s.finish((1 << 48) + 9).unwrap();
+    let models = [
+        Model { initial: Level::Low, edges: vec![3, old_limit + C + 5, at + 1, at + 3, at + 65, at + 67] },
+        Model { initial: Level::Low, edges: vec![at + 65, at + 67] },
+    ];
+    check_sparse(&s, &models, (1 << 48) + 9, 5);
+    assert!(s.chunks(0).unwrap().len() <= 6 && s.chunks(1).unwrap().len() <= 3);
+}
+
+#[test]
+fn a_capture_as_long_as_the_limit_costs_a_few_summaries() {
     let (mut s, _) = new_store(&[Level::Low], 1 << 20);
-    let span = 1u64 << 38;
-    s.push_edges(0, &[10, span]).unwrap();
-    s.finish(span + 5).unwrap();
-    let chunks = s.chunks(0).unwrap().len();
-    assert_eq!(chunks as u64, (span + 5).div_ceil(C));
-    assert!(std::mem::size_of_val(s.chunks(0).unwrap()) < 2 << 20);
-    assert_eq!(s.edges_in(0, 0, span + 5).unwrap(), vec![10, span]);
+    s.push_edges(0, &[5, MAX_SAMPLES / 2, MAX_SAMPLES - 1]).unwrap();
+    s.finish(MAX_SAMPLES).unwrap();
+    assert_eq!(s.chunk_count(0).unwrap(), MAX_SAMPLES / C);
+    assert_eq!(s.chunks(0).unwrap().len(), 5);
+    let models = [Model { initial: Level::Low, edges: vec![5, MAX_SAMPLES / 2, MAX_SAMPLES - 1] }];
+    check_sparse(&s, &models, MAX_SAMPLES, 7);
 }
 
 #[test]
@@ -463,7 +570,8 @@ fn a_span_beyond_the_limit_is_refused_by_every_way_in_before_anything_is_allocat
     s.push_edges(0, &[9]).unwrap();
     s.finish(MAX_SAMPLES).unwrap();
     assert_eq!(s.edges_in(0, 0, MAX_SAMPLES).unwrap(), vec![5, 9]);
-    assert_eq!(s.chunks(0).unwrap().len() as u64, MAX_SAMPLES / C);
+    assert_eq!(s.chunk_count(0).unwrap(), MAX_SAMPLES / C);
+    assert_eq!(s.chunks(0).unwrap().len(), 2, "chunk 0 and one quiet run");
 }
 
 #[test]

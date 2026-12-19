@@ -163,7 +163,16 @@ pub enum Event {
     #[serde(rename = "capture.progress")]
     CaptureProgress { capture: String, samples: u64, fraction: Option<f64> },
     #[serde(rename = "capture.done")]
-    CaptureDone { capture: String, samples: u64, stopped: bool },
+    CaptureDone {
+        capture: String,
+        samples: u64,
+        /// True when the capture ended early for any reason, a failure too (`failure` says which).
+        stopped: bool,
+        /// Why the capture failed, as a sentence; absent for a stop by the person and for a
+        /// complete capture.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<String>,
+    },
     /// Also after undo, redo, open and close.
     #[serde(rename = "decoder.updated")]
     DecoderUpdated { capture: String, decoder: String },
