@@ -80,7 +80,7 @@ byte; the version field is there for that.
   how many.
 - A first sample that does not follow the block before, with no lost block and no bit 4, is
   an error in the stream, not a gap. Block 0 is the exception: it says where the capture
-  begins.
+  begins (and if it is lost, see "Where the capture begins" below).
 - A block whose samples would run past the largest index (2^64 - 1) is refused.
 - Bit 5: the trigger's sample is this block's first. A capture has one at most.
 
@@ -109,6 +109,28 @@ in pieces of any length.
   refused.
 - What the reader cannot do: tell a lost block from a block that was never sent, or say what a
   lost block held beyond its samples' number (that comes from the next block's first sample).
+
+## Where the capture begins
+
+Block 0 says where the capture's first sample is. If it is lost, the host works it out from
+what it asked for (`packed::StartRule`), and says so when it cannot instead of guessing.
+
+- No trigger: the capture begins at index 0. This is settled from the gateware sources: every
+  start clears the index counter (`gateware/stream/rtl/stream_core.v`, `next_index <= 0`), the
+  packer's first block takes it as its first index (`gateware/packer`), and
+  `gateware/inputs` instantiates the same `stream_core`. It has not been read back from a
+  bench capture of the inputs design, only from the sources and the simulation. The blocks
+  before the first one that came are a gap from 0, at their place.
+- A trigger, with `n` samples asked for before it: the design keeps exactly those `n` before
+  the trigger's sample (a match sooner is passed over), so the start is the index of the block
+  with flag bit 5 less `n`. Blocks that come before the trigger's wait, unplaced, until it
+  does. The whole window before it, from its start to the first block that came, is a gap.
+- Block 0 and the trigger's block both lost: the start is **unknown**. A block never holds the
+  trigger's sample in its middle, so a block before it never holds more than the `n` samples
+  asked for; once the samples that came, with no trigger block among them, are more than `n`,
+  the trigger's block is lost (or was never to come). The samples that did come keep their own
+  indices; the capture's start, the trigger's place and the samples before the first block
+  are not given, no samples before it are counted as dropped, and a note says why.
 
 ## Not decided
 
