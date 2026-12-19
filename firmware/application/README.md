@@ -302,6 +302,34 @@ driver (Zadig) `dla_fw` and the driver's list work. The installation itself was 
 WCH's driver library with a tool outside the repository, which ran this repository's update
 logic unchanged.
 
+### The relay until stopped (2026-12-19)
+
+The image of `main` at `c925dd8` (#194; 35,732 bytes, CRC-32 `0x97dce72e`, rebuilt from that
+commit byte for byte) was installed by an AI assistant (Claude), which the maintainer had allowed
+for this one installation: `dla_fw usb3 leave`, `dla_fw bootloader`, `dla_boot install --kind
+ours --write`, `dla_boot verify`, `dla_boot restart --write`. Only the application area was
+written (9 sectors from `0x1000`). The record in force before was our application of 35,136
+bytes (CRC-32 `0x037b1e2a`); afterwards the record and `dla_boot verify` gave 35,732 bytes and
+`0x97dce72e`. The firmware came back as 0.2.0 on USB 2; `dla_probe` and `dla_fw describe` now say
+"relay: until stopped" where they said "with a count" before. With the memory design
+(`gateware/memory`, build 96) loaded and `usb3 stay`, on the MacBook:
+
+- Before the install, the host of #194 on the firmware installed then fell back to the relay
+  with a count: `usb3 relay 262144 4 100000000`, every block right at 249.9 MB/s.
+- `usb3 relay 16384 4 25000000 trigger 0x400 0 0x400 2049`, twice in a row: every block right,
+  the trigger 2,049 samples after the start; each relay stopped by the host, the next taken.
+- `usb3 relay 16777216 4 100000000` (32 channels, 17 GB): every block right at 250.0 MB/s, none
+  dropped, none lost.
+- The relay with a count still works: `usb3 relay 1048576 4 100000000 counted` (250.0 MB/s)
+  and the 25 MS/s trigger run with `counted`, every block right.
+- Through the driver (`dla_capture 100000000 1000000000000 31`, `LOGICA_STOP_AFTER=5`), four
+  captures in a row asked for the relay until stopped; each ended 1 ms after the stop was asked
+  for, with about 500 million samples.
+- **Past 2^32 packets:** `usb3 relay 4500000000 4 100000000`, 32 channels, ran 18,432 s (5.1 h)
+  and passed 4,500,000,000 blocks, every one and every sample checked: 250.0 MB/s (249.9 to
+  250.1 in each of its 307 minutes), none dropped, none lost, none wrong. The firmware's 32-bit
+  counts of frames and the design's block number both wrapped on the way, at about 4 h 53 min.
+
 ### The image built for speed, with the stream guard (2026-12-19)
 
 The image of `main` at `189b0d4` (35,136 bytes, CRC-32 `0x037b1e2a`, rebuilt from that commit
@@ -576,9 +604,6 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   and sending to the FPGA. What holds the polling loop up for a few tens of microseconds
   about once in 3 ms is not known either.
 
-- The relay until stopped on a device, and a relay past 2^32 packets: tested on the computer
-  only, from counts that start just below 2^32 (`src/ring.rs`); no device has run 2^32 packets
-  yet.
 - That the copy of initialised data and the clearing of static data in the start-up code are
   right: nothing uses them yet, so the first run does not show it.
 - How long the watchdog gives the firmware. The loop feeds it at every turn.
