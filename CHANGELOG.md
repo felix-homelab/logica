@@ -55,6 +55,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **The window offers no sample rate below 50 MS/s.** The analyser panel, the start screen and
+  "About this analyser" list rates from 50 MS/s up; a Stream starts at the lowest of them the
+  connection keeps up with, and "Until I stop it" on an FNIRSI DLA now runs 6 h 6 min at most
+  instead of days. A rate remembered from before becomes 50 MS/s without an error. The engine,
+  MCP and the command line still offer every rate, and a device with nothing that fast keeps
+  its own rates. (#190)
+
 - **A VCD file with a timestamp far beyond the rest opens as a long quiet stretch.** Only a
   span past 2^53 samples is refused, and the message names the timestamp; below that the
   stretch costs neither memory nor file space. (#177)

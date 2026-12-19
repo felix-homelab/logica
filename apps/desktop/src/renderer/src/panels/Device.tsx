@@ -18,6 +18,7 @@ import {
   mostSamples,
   TRIGGER_COUNT_MAX,
   untilStoppedText,
+  withOfferedRate,
   type Caps,
   type Choice as Plan,
   type Length,
@@ -58,8 +59,9 @@ function load(d: DeviceEntry): Stored {
   try {
     const s = JSON.parse(localStorage.getItem(storeKey(d)) ?? 'null') as Stored | null;
     if (!s || !Array.isArray(s.plan?.channels)) return fresh;
-    const fits = s.plan.channels.every((c) => caps.channels.includes(c)) && caps.ratesHz.includes(s.plan.rateHz) && caps.modes.includes(s.plan.mode) && s.unit in UNIT;
-    return fits ? { ...s, plan: { ...s.plan, title: fresh.plan.title } } : fresh;
+    const fits = s.plan.channels.every((c) => caps.channels.includes(c)) && caps.modes.includes(s.plan.mode) && s.unit in UNIT;
+    // a rate that is no longer offered (the window once offered slower ones) becomes the lowest offered
+    return fits ? { ...s, plan: withOfferedRate({ ...s.plan, title: fresh.plan.title }, caps) } : fresh;
   } catch {
     return fresh;
   }
