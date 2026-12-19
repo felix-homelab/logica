@@ -36,6 +36,7 @@ fn meta(channels: usize) -> CaptureMeta {
         notes: vec![Note { level: NoteLevel::Info, message: "made by a test".into() }],
         state: CaptureState::Complete,
         failure: None,
+        limit: None,
         artefact: None,
         saved_decoders: vec![],
     }

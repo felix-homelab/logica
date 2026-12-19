@@ -72,6 +72,7 @@ fn main() {
         notes: vec![],
         state: CaptureState::Complete,
         failure: None,
+        limit: None,
         artefact: None,
         saved_decoders: vec![],
     };

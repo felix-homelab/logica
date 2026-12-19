@@ -9,6 +9,14 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **A live capture is warned of, then ended, before memory or disk run out.** While a capture
+  runs, Logica watches the memory its data takes and the free space on the disk with the working
+  folder. It warns once (at half of the machine's memory, or below 10 GB free) with the time left
+  at the current rate, and ends the capture before the end (three quarters of memory, or 5 GB
+  free), keeping everything that arrived so it can be saved. Such a capture says which limit it
+  reached in its summary, in `capture.done` and in its saved file, apart from a failure or a stop.
+  MCP clients get a `capture.limit` event and an updated summary. (#196)
+
 - **An analyser that runs Logica's own firmware carries a badge.** The start screen and the
   analyser panel show "Logica firmware 0.1.0" next to the model, with a tooltip that says what it
   means, and "About this analyser" says whose firmware it is. An analyser on FNIRSI's own

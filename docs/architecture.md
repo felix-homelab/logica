@@ -156,7 +156,9 @@ with what the store counts it holds (`CaptureStore::resident_bytes`, the cache's
   schemas is the MCP resource `logica://commands`.
 - **Events** go to every attached client: `capture.progress`, `capture.done` (`stopped` is true
   whenever the capture ended early, a failure too; `failure` is set, with the reason, only when
-  it failed, so `stopped` without `failure` is a stop by the person), `decoder.updated`
+  it failed, so `stopped` without `failure` is a stop by the person; `limit` is set when the
+  engine ended it before memory or disk ran out), `capture.limit` (the capture guard's warning
+  and end, ADR 0018), `decoder.updated`
   and `analog.updated` (also on undo, redo, open and close), `view.changed`, `lease.changed`,
   `device.disconnected`, `command.executed`, and `state.changed`, which tells a window to read the
   session again after any recorded command, undo, redo or lease change.
@@ -321,6 +323,13 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   `capturing`, so it can be drawn, measured and decoded while it grows; the bound holds memory
   steady (a faster device waits). Each poll takes in data for at most 25 ms so commands stay
   responsive.
+- **The capture guard** (ADR 0018) looks at most once a second while a capture runs: at the
+  memory the engine counts for capture data (`CaptureStore::resident_bytes`, the cache, decoded
+  frames and value series) and the free space on the working folder's disk. It warns once per
+  capture and resource (a note and a `capture.limit` event with the time left at the current
+  rate), and ends the capture past the end limit as a stop does, with `limit` naming the resource
+  and the reason. Defaults: warn at half the machine's memory and end at three quarters; warn
+  below 10 GB free and end below 5 GB. `LOGICA_GUARD` overrides them.
 - Several devices can capture into one capture; a merger lines their data up
   ([development/drivers.md](development/drivers.md#several-devices-in-one-capture)).
 - Every block carries its sample range. A capture that lost data, or cannot tell whether it did,

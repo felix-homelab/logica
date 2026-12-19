@@ -82,6 +82,7 @@ pub async fn stdio_entry(o: Options) -> std::io::Result<()> {
         data_dir: Some(o.work_dir.clone()),
         vla_addresses: logica_engine::EngineConfig::vla_from_env(),
         usb: logica_engine::EngineConfig::usb_from_env(),
+        guard: logica_engine::guard::GuardConfig::from_env(),
         ..logica_engine::EngineConfig::default()
     });
     let shared = Shared::new(engine, o.allow_outputs);

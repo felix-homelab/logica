@@ -97,7 +97,7 @@ pub fn command(t: &Target) -> Option<(&'static str, Value)> {
 /// path with other query parameters.
 pub fn changed_by(e: &Event) -> Vec<String> {
     match e {
-        Event::CaptureDone { capture, .. } => {
+        Event::CaptureDone { capture, .. } | Event::CaptureLimit { capture, .. } => {
             vec![SESSION.into(), format!("logica://captures/{capture}/summary")]
         }
         Event::DecoderUpdated { capture, decoder } => vec![

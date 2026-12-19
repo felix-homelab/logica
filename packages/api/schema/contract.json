@@ -1613,6 +1613,17 @@
         "id": {
           "type": "string"
         },
+        "limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitReached"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which limit the engine ended the capture at, before memory or disk ran out (ADR 0018);\nabsent otherwise."
+        },
         "markers": {
           "items": {
             "$ref": "#/$defs/Marker"
@@ -3024,6 +3035,17 @@
                 "null"
               ]
             },
+            "limit": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LimitReached"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which limit the engine ended it at, before memory or disk ran out (ADR 0018); absent\notherwise. The capture is `aborted` and `stopped` is true."
+            },
             "samples": {
               "format": "uint64",
               "minimum": 0,
@@ -3039,6 +3061,56 @@
             "capture",
             "samples",
             "stopped"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A running capture nears a limit (`stage` \"warning\", once per capture and resource) or was\nended at it (`stage` \"ended\", followed by `capture.done`) (ADR 0018). `amount` and\n`threshold` are bytes: memory capture data takes and the limit it is ended at, or the free\nspace on the working folder's disk and what the engine keeps free.",
+          "properties": {
+            "amount": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "capture": {
+              "type": "string"
+            },
+            "event": {
+              "const": "capture.limit",
+              "type": "string"
+            },
+            "message": {
+              "description": "What it means for the person, as sentences.",
+              "type": "string"
+            },
+            "resource": {
+              "$ref": "#/$defs/LimitResource"
+            },
+            "secondsLeft": {
+              "description": "Seconds until the end at the rate of the last ten seconds, when that is known.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "stage": {
+              "$ref": "#/$defs/LimitStage"
+            },
+            "threshold": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "capture",
+            "resource",
+            "stage",
+            "amount",
+            "threshold",
+            "message"
           ],
           "type": "object"
         },
@@ -3924,6 +3996,45 @@
         "level"
       ],
       "type": "object"
+    },
+    "LimitReached": {
+      "description": "A capture the engine ended before memory or disk ran out: which limit, and why as a sentence.\nNeither a stop by the person nor a failure of the device.",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "resource": {
+          "$ref": "#/$defs/LimitResource"
+        }
+      },
+      "required": [
+        "resource",
+        "message"
+      ],
+      "type": "object"
+    },
+    "LimitResource": {
+      "description": "What the engine watches so a live capture ends before the machine runs out (ADR 0018).",
+      "oneOf": [
+        {
+          "const": "memory",
+          "description": "Memory the engine holds for capture data.",
+          "type": "string"
+        },
+        {
+          "const": "disk",
+          "description": "Free space on the disk with the working folder.",
+          "type": "string"
+        }
+      ]
+    },
+    "LimitStage": {
+      "description": "How close a capture is to a limit of the capture guard.",
+      "enum": [
+        "warning",
+        "ended"
+      ],
+      "type": "string"
     },
     "Marker": {
       "properties": {
