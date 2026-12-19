@@ -160,7 +160,7 @@ impl Reader {
                 out(Item::Skipped { bytes: self.skipped });
                 self.skipped = 0;
             }
-            match self.decoder.take(&block, &mut |run| out(Item::Run(run))) {
+            match self.decoder.take_checked(&block, &mut |run| out(Item::Run(run))) {
                 Ok(taken) => {
                     self.in_a_row = 0;
                     self.in_stretch = false;
