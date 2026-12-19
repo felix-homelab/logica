@@ -122,6 +122,24 @@ impl Decoder {
         }
     }
 
+    /// Forgets the frames and packets that end at or before `first` (a ring capture dropped the
+    /// samples they were decoded from). Returns how many of each it forgot.
+    pub fn drop_before(&mut self, first: Sample) -> (usize, usize) {
+        let r = &mut self.result;
+        let frames = r.frames.iter().take_while(|f| f.end <= first).count();
+        let packets = r.packets.iter().take_while(|p| p.end <= first).count();
+        r.frames.drain(..frames);
+        r.packets.drain(..packets);
+        (frames, packets)
+    }
+
+    /// The decoder this one reads forgot `frames` and `packets` from its front.
+    pub fn below_dropped(&mut self, frames: usize, packets: usize) {
+        if let Some(Live::Stack(s)) = &mut self.live {
+            s.shift(frames, packets);
+        }
+    }
+
     /// The capture ended at `end`: the decoder emits what is pending and stops following.
     /// `below` as for [`Decoder::advance_live`], already finished.
     pub fn finish_live(&mut self, store: &CaptureStore, end: Sample, below: Option<&DecodeResult>) -> bool {
@@ -255,6 +273,10 @@ pub struct CaptureSummary {
     /// absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<logica_core::capture::LimitReached>,
+    /// Where the kept part of a ring capture begins (ADR 0018): samples before it were dropped
+    /// while capturing; sample numbers stay those since the capture's start. Absent (0) otherwise.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub first_sample: Sample,
     pub trigger: Option<Sample>,
     /// Samples left out of analysis (a start-up artefact).
     pub artefact: Option<(Sample, Sample)>,
@@ -286,6 +308,7 @@ impl CaptureSummary {
             state: c.meta.state,
             failure: c.meta.failure.clone(),
             limit: c.meta.limit.clone(),
+            first_sample: c.store.first_sample(),
             trigger: c.meta.trigger,
             artefact: c.meta.artefact.as_ref().map(|a| (a.start, a.end)),
             notes: c.meta.notes.clone(),
@@ -322,6 +345,10 @@ pub struct SavedSession {
     pub markers: Vec<Marker>,
     pub groups: BTreeMap<String, Vec<u32>>,
     pub hidden: Vec<u32>,
+}
+
+fn is_zero(s: &Sample) -> bool {
+    *s == 0
 }
 
 #[cfg(test)]

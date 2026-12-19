@@ -9,6 +9,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **A capture until stopped can keep only its newest part.** `capture.start` takes
+  `keep: { seconds?, megabytes? }`; the oldest samples are then dropped while it runs, with what
+  the decoders found in them, and its working file gives the space back, so it can run for days
+  without filling memory or disk. Sample numbers still count from the capture's start; the
+  summary's `firstSample`, and the saved file, say where the kept part begins. Older releases
+  open such a file and show the dropped part as a flat line. (#198)
+
 - **A live capture is warned of, then ended, before memory or disk run out.** While a capture
   runs, Logica watches the memory its data takes and the free space on the disk with the working
   folder. It warns once (at half of the machine's memory, or below 10 GB free) with the time left

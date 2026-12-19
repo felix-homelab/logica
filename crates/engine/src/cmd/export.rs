@@ -126,7 +126,7 @@ pub(crate) fn export(e: &mut Engine, _: &Ctx, i: AnalogExportIn) -> Result<Done,
             })
         })
         .collect::<Result<_, _>>()?;
-    let from = i.from.unwrap_or(0);
+    let from = i.from.unwrap_or(c.store.first_sample());
     let to = i.to.unwrap_or(c.store.sample_count());
     if to <= from {
         return Err(err(ErrorCode::InvalidInput, "The range is empty: `to` must be after `from`."));

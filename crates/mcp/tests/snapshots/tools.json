@@ -59,6 +59,28 @@
           ],
           "type": "object"
         },
+        "CaptureKeep": {
+          "additionalProperties": false,
+          "description": "How much of a ring capture is kept: the newest seconds, the newest megabytes of sample data\n(1 MB = 10^6 bytes, as it is stored), or whichever is less when both are given.",
+          "properties": {
+            "megabytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "seconds": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "CaptureMode": {
           "oneOf": [
             {
@@ -183,6 +205,17 @@
         },
         "device": {
           "type": "string"
+        },
+        "keep": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaptureKeep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Keep only the newest part while capturing (a ring capture, ADR 0018): the oldest samples\nare dropped in whole chunks of 2^24 samples, so a capture until stopped runs on without\nfilling memory or disk. Sample numbers stay those since the capture's start. For start."
         },
         "title": {
           "description": "The tab title; \"Capture N\" when absent. For start.",
