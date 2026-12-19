@@ -18,7 +18,7 @@ use logica_core::store::Level;
 use logica_device::{Block, BlockSink, DeviceError};
 use logica_fnirsi_dla::capture::{Feeder, Intake};
 use logica_fnirsi_dla_protocol::packed::{
-    BLOCK_BYTES, Block as Packed, Decoder, Encoder, Width, block_to_bytes,
+    BLOCK_BYTES, Block as Packed, Decoder, Encoder, StartRule, Width, block_to_bytes,
 };
 
 /// SplitMix64.
@@ -94,6 +94,7 @@ struct Recorder {
     initial: Vec<Level>,
     edges: Vec<Vec<Sample>>,
     end: Sample,
+    trigger: Option<Sample>,
 }
 
 impl Recorder {
@@ -127,6 +128,9 @@ impl BlockSink for Recorder {
         Ok(())
     }
     fn note(&mut self, _: Note) {}
+    fn trigger(&mut self, at: Sample) {
+        self.trigger = Some(at);
+    }
 }
 
 /// A stream of 16-channel samples where each line changes now and then, with analyser drops.
@@ -259,12 +263,12 @@ fn a_damaged_stream_never_panics_the_feeder_and_the_edges_stay_in_order() {
     });
 }
 
-/// Edits to the bytes of the stream that do not touch its first block: garbage of any length,
-/// bytes gone, a bit flipped. Returns the bytes and which blocks were touched.
-fn edit(rng: &mut Rng, bytes: &[u8]) -> (Vec<u8>, Vec<bool>) {
+/// Edits to the bytes of the stream from byte `from` on: garbage of any length, bytes gone, a
+/// bit flipped. Returns the bytes and which blocks were touched.
+fn edit(rng: &mut Rng, bytes: &[u8], from: usize) -> (Vec<u8>, Vec<bool>) {
     let mut touched = vec![false; bytes.len() / BLOCK_BYTES];
     let mut edits: Vec<(usize, usize, Vec<u8>)> = Vec::new();
-    let mut at = BLOCK_BYTES;
+    let mut at = from;
     for _ in 0..rng.range(1, 4) {
         if at >= bytes.len() {
             break;
@@ -300,7 +304,8 @@ fn a_stream_with_garbage_and_lost_bytes_gives_the_edges_of_the_blocks_that_came_
             let length = rng.range(2_000, 30_000);
             let (blocks, values, _) = stream(rng, length);
             let bytes: Vec<u8> = blocks.iter().flat_map(block_to_bytes).collect();
-            let (edited, touched) = edit(rng, &bytes);
+            let from = if rng.chance(50) { 0 } else { BLOCK_BYTES };
+            let (edited, touched) = edit(rng, &bytes, from);
             // where each block's samples are, from the clean stream
             let mut decoder = Decoder::new(Width::W16);
             let spans: Vec<(u64, u64)> = blocks
@@ -312,7 +317,7 @@ fn a_stream_with_garbage_and_lost_bytes_gives_the_edges_of_the_blocks_that_came_
                 .collect();
             let lines = lines_of(rng);
             let feeder = Feeder::new(lines.clone(), lines.iter().map(|&l| info(l)).collect(), 1e6, 1 << 40);
-            let mut intake = Intake::new(Width::W16, feeder);
+            let mut intake = Intake::new(Width::W16, StartRule::FromZero, feeder);
             let mut sink = Recorder::default();
             let mut at = 0;
             while at < edited.len() {
@@ -337,8 +342,87 @@ fn a_stream_with_garbage_and_lost_bytes_gives_the_edges_of_the_blocks_that_came_
                 }
             }
             if touched.iter().all(|&t| !t) {
-                assert!(intake.feeder.loss_note().is_none());
+                assert_eq!(intake.feeder.lost.places, 0, "no block was lost");
             }
         },
     );
+}
+
+/// A capture with a trigger as the design sends it: `before` samples, the trigger's, then more,
+/// from index `start`. Returns the blocks, the value at every index from `start` (so at
+/// `index - start`) and the number of the block that holds the trigger.
+fn windowed(rng: &mut Rng, start: u64, before: u64, after: u64) -> (Vec<Packed>, Vec<u32>, usize) {
+    let mut blocks = Vec::new();
+    let mut encoder = Encoder::new(Width::W16);
+    let mut values = Vec::new();
+    let mut value = rng.next() as u32 & 0xFFFF;
+    encoder.skip(start, &mut |b| blocks.push(*b));
+    let mut trigger_block = 0;
+    for n in 0..before + after {
+        if n == before {
+            encoder.trigger(&mut |b| blocks.push(*b));
+            trigger_block = blocks.len();
+        }
+        if rng.chance(8) {
+            value ^= 1 << rng.below(16);
+        }
+        encoder.push(value, &mut |b| blocks.push(*b));
+        values.push(value);
+    }
+    encoder.finish(&mut |b| blocks.push(*b));
+    (blocks, values, trigger_block)
+}
+
+#[test]
+fn a_capture_with_a_trigger_keeps_its_start_when_block_0_or_the_trigger_block_is_lost() {
+    soak("a_capture_with_a_trigger_keeps_its_start_when_block_0_or_the_trigger_block_is_lost", |rng| {
+        let (start, before) = (rng.range(0, 1 << 33), rng.range(0, 4_088));
+        let after = rng.range(3_000, 20_000);
+        let (blocks, values, trigger_block) = windowed(rng, start, before, after);
+        let bytes: Vec<u8> = blocks.iter().flat_map(block_to_bytes).collect();
+        let (edited, touched) = edit(rng, &bytes, 0);
+        let lines = lines_of(rng);
+        let feeder = Feeder::new(lines.clone(), lines.iter().map(|&l| info(l)).collect(), 1e6, 1 << 40);
+        let mut intake = Intake::new(Width::W16, StartRule::BeforeTrigger(before), feeder);
+        let mut sink = Recorder::default();
+        let mut at = 0;
+        while at < edited.len() {
+            let end = (at + rng.range(1, 5_000) as usize).min(edited.len());
+            intake.push(&edited[at..end], &mut sink).unwrap();
+            at = end;
+        }
+        let known = !touched[0] || !touched.get(trigger_block).copied().unwrap_or(true);
+        if known {
+            // block 0 or the trigger's block came: the start is where the window began
+            assert_eq!(intake.feeder.base(), Some(start));
+            assert!(!intake.feeder.start_unknown());
+            if !touched[trigger_block.min(touched.len() - 1)] {
+                assert_eq!(sink.trigger, Some(before), "the trigger is where it was asked to be");
+            }
+            // every sample of a block that was not touched has its level at its place
+            let mut decoder = Decoder::new(Width::W16);
+            let mut first = start;
+            for (block, packed) in blocks.iter().enumerate() {
+                let taken = decoder.take(packed, &mut |_| {}).unwrap();
+                if touched[block] || taken.samples == 0 {
+                    first += taken.samples;
+                    continue;
+                }
+                for index in taken.first..taken.first + taken.samples {
+                    for (slot, &line) in lines.iter().enumerate() {
+                        let level = sink.level(slot, index - start);
+                        assert_eq!(level, values[(index - start) as usize] >> line & 1 == 1, "block {block}");
+                    }
+                }
+            }
+            let _ = first;
+        }
+        if intake.feeder.start_unknown() {
+            assert_eq!(sink.trigger, None, "no trigger place is given when the start is not known");
+            assert_eq!(
+                intake.feeder.drops, 0,
+                "nothing the analyser dropped, nothing before the first block"
+            );
+        }
+    });
 }

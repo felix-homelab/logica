@@ -19,10 +19,11 @@ and a fine one for dense chunks only, so LOD memory follows activity. Details in
   the one sample indices have anyway, 2^53 samples (about 104 days at 1 GHz); the store refuses a
   longer capture with a reason (#145). Until #166 every quiet chunk kept its own 64-byte summary,
   which capped the store at 2^44 samples.
-- The `.lacap` channel table (format 1.0) still has a 40-byte record per chunk, quiet ones
-  included: about 40 MiB per channel for 2^44 samples on disk. Saving and opening write and read
-  it a piece at a time, so they need no memory per chunk. A run record in the table would make
-  the file follow activity too; that is a format change.
+- The `.lacap` file follows activity too: format 1.1 (#175) writes a run of quiet chunks as one
+  run record in the channel table, so 2^50 quiet samples cost 40 bytes per channel, not 2.5 GiB.
+  Format 1.0 had a 40-byte record per chunk; a file is still written as 1.0 when run records
+  would spare less than 1.25 MiB, so ordinary captures stay readable by builds before 1.1, which
+  refuse a 1.1 file as damaged ([formats/lacap.md](../formats/lacap.md)).
 - Appending while capturing is cheap; eviction to disk is per chunk.
 - Every reader (measurements, detectors, decoders, the waveform) goes through chunk-aware cursors
   and edge streams.

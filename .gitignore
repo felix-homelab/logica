@@ -33,3 +33,7 @@ apps/desktop/native/
 # pictures of the mockups, made by design/mockups/render.ps1
 design/mockups/shots/
 .DS_Store
+
+# Claude Code: local settings and agent worktrees stay out of the repository
+.claude/worktrees/
+.claude/settings.local.json

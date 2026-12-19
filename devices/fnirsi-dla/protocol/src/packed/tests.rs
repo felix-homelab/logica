@@ -338,7 +338,18 @@ fn an_empty_capture_is_one_empty_last_block() {
     assert_eq!(blocks.len(), 1);
     let (decoded, taken) = decode(Width::W8, &blocks);
     assert!(decoded.is_empty());
-    assert_eq!(taken, [Taken { sequence: 0, first: 0, samples: 0, gap: None, last: true, trigger: false }]);
+    assert_eq!(
+        taken,
+        [Taken {
+            sequence: 0,
+            first: 0,
+            samples: 0,
+            gap: None,
+            last: true,
+            trigger: false,
+            start: Start::Known(0)
+        }]
+    );
 }
 
 #[test]
@@ -634,4 +645,95 @@ fn too_many_separate_stretches_end_reading() {
     let (found, result) = read(&mut reader, &[&bytes]);
     assert!(matches!(result, Err(ReadError::TooManyStretches { .. })), "{result:?}");
     assert!(found.taken.len() > 1000, "the blocks before the limit were taken");
+}
+
+// ------------------------------------------------------------------ where the capture begins
+
+/// A capture with a trigger: `before` samples before the trigger's, `after` samples from it on,
+/// beginning at index `start`. Returns the blocks and the trigger's index.
+fn triggered(start: u64, before: u64, after: u64) -> (Vec<Block>, u64) {
+    let mut blocks = Vec::new();
+    let mut encoder = Encoder::new(Width::W8);
+    encoder.skip(start, &mut |b| blocks.push(*b));
+    for n in 0..before {
+        encoder.push((n & 0xFF) as u32, &mut |b| blocks.push(*b));
+    }
+    encoder.trigger(&mut |b| blocks.push(*b));
+    for n in 0..after {
+        encoder.push((n & 0xFF) as u32, &mut |b| blocks.push(*b));
+    }
+    encoder.finish(&mut |b| blocks.push(*b));
+    (blocks, start + before)
+}
+
+/// What a decoder with `rule` says of the blocks `kept`, one at a time.
+fn starts(rule: StartRule, blocks: &[Block], kept: &[usize]) -> Vec<Taken> {
+    let mut decoder = Decoder::with_start(Width::W8, rule);
+    kept.iter().map(|&n| decoder.take(&blocks[n], &mut |_| {}).unwrap()).collect()
+}
+
+#[test]
+fn block_0_says_where_the_capture_begins_whatever_the_rule() {
+    let (blocks, _) = triggered(50_000, 600, 5_000);
+    for rule in [StartRule::FromZero, StartRule::BeforeTrigger(600)] {
+        let taken = starts(rule, &blocks, &[0, 1, 2]);
+        assert!(taken.iter().all(|t| t.start == Start::Known(50_000)));
+        assert_eq!(taken[0].gap, None);
+    }
+}
+
+#[test]
+fn without_a_trigger_a_capture_lost_from_block_0_begins_at_0_and_the_gap_is_from_0() {
+    let blocks = encode(Width::W8, (0..10_000u32).map(|n| n & 0xFF));
+    let taken = starts(StartRule::FromZero, &blocks, &[2, 3]);
+    assert_eq!(taken[0].start, Start::Known(0));
+    assert_eq!(taken[0].gap, Some(Gap { at: 0, samples: 2_000, blocks: 2, dropped: false }));
+    assert_eq!(taken[1].gap, None);
+}
+
+#[test]
+fn with_a_trigger_the_start_is_the_trigger_blocks_index_less_the_window_asked_for() {
+    // 2,500 samples before the trigger: three blocks before the trigger's, which is the fourth
+    let (blocks, at) = triggered(7_000, 2_500, 3_000);
+    let trigger_block = blocks.iter().position(|b| b[0] & 0x20 != 0).unwrap();
+    assert!(trigger_block >= 2);
+    let rule = StartRule::BeforeTrigger(2_500);
+    // block 0 and the blocks up to the trigger's are lost
+    let taken = starts(rule, &blocks, &[trigger_block, trigger_block + 1]);
+    assert!(taken[0].trigger);
+    assert_eq!(taken[0].first, at);
+    assert_eq!(taken[0].start, Start::Known(7_000));
+    let gap = taken[0].gap.unwrap();
+    assert_eq!((gap.at, gap.samples), (7_000, 2_500), "the whole window is missing, from its start");
+    assert_eq!(gap.blocks as usize, trigger_block);
+}
+
+#[test]
+fn blocks_before_the_trigger_wait_for_the_start_and_it_is_known_once_the_trigger_block_comes() {
+    let (blocks, at) = triggered(7_000, 2_500, 3_000);
+    let trigger_block = blocks.iter().position(|b| b[0] & 0x20 != 0).unwrap();
+    // block 0 is lost; the one after it, before the trigger, comes, and then the trigger's
+    let taken = starts(StartRule::BeforeTrigger(2_500), &blocks, &[1, trigger_block]);
+    assert_eq!(taken[0].start, Start::Pending);
+    assert_eq!(taken[0].gap, None, "nothing yet says where the capture began");
+    assert_eq!(taken[1].start, Start::Known(at - 2_500));
+    assert_eq!(taken[1].gap.map(|g| g.blocks as usize), Some(trigger_block - 2), "blocks between are lost");
+}
+
+#[test]
+fn with_the_trigger_block_lost_too_the_start_is_not_known_and_not_guessed() {
+    let (blocks, _) = triggered(7_000, 2_500, 30_000);
+    let trigger_block = blocks.iter().position(|b| b[0] & 0x20 != 0).unwrap();
+    // block 0 and the trigger's block are lost: what comes after is more than a window holds
+    let kept: Vec<usize> = (trigger_block + 1..blocks.len()).collect();
+    let taken = starts(StartRule::BeforeTrigger(2_500), &blocks, &kept);
+    assert!(taken.iter().all(|t| t.start != Start::Known(0)));
+    assert_eq!(taken.last().unwrap().start, Start::Unknown);
+    assert_eq!(taken[0].gap, None, "no place is given to what is missing before the first block");
+    // and it stays so, even if a trigger flag came afterwards
+    let mut decoder = Decoder::with_start(Width::W8, StartRule::BeforeTrigger(2_500));
+    for &n in &kept {
+        decoder.take(&blocks[n], &mut |_| {}).unwrap();
+    }
+    assert_eq!(decoder.start(), Start::Unknown);
 }
