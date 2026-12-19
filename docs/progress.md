@@ -181,9 +181,12 @@ Logica
     │   │   │           channels at 1 GS/s, 8 at 500 MS/s, 16 at 250 MS/s and 32 at
     │   │   │           125 MS/s (not 200 on 16); 4 channels enter the packed stream as a new
     │   │   │           width code in block version 1; any N of the 32 inputs, not the first
-    │   │   │           N; the design reports its rates and widths to the driver. Only a
-    │   │   │           timing probe has been built (builds 102 and 103, nothing loaded);
-    │   │   │           nothing here has run on a device
+    │   │   │           N; the design reports its rates and widths to the driver. The
+    │   │   │           first step is built (gateware/fast, 2026-12-19): the inputs at
+    │   │   │           1 GS/s in the I/O, 8 lanes from the lane map at 250 MS/s, a FIFO to
+    │   │   │           the core that says every drop, plain blocks; every sample right in
+    │   │   │           simulation, timing met (builds 105, 106). Nothing here has run on a
+    │   │   │           device
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,

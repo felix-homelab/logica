@@ -49,6 +49,12 @@ the host software and are released with it (ADR 0012).
   100 MS/s, with the input threshold as a PWM, and can sweep the threshold. On a DLA-32 Plus the
   host saw the square waves the PWM outputs put on inputs 0 to 3, through our firmware's
   relay over USB 3 (2026-12-15).
+- [`fast/`](fast/README.md) is the first step to rates up to 1 GS/s (issue #208): the 32 inputs
+  deserialised in the I/O at 1 GS/s, 8 lanes chosen by the start's lane map kept at 250 MS/s
+  and packed into words on a 125 MHz clock, a FIFO with a count of what it drops to the stream
+  core's 100 MHz, and plain blocks over the link, 256 MB/s; a second build sends the test
+  pattern on the same path. Simulated with every sample checked and built with timing met
+  (2026-12-19); not yet run on a device.
 - [`hear/`](hear/README.md) receives frames from the MCU and sends each back on the next
   credit, so that the host can check the direction that settings will take. On a DLA-32 Plus
   6,000 frames of 1 to 256 words went from the MCU to the FPGA and back, every word right
