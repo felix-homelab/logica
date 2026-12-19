@@ -5,7 +5,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
 import { count, hz, rate, time } from '../format.ts';
-import { abilityFacts, aboutText, identityFacts, type Fact } from '../deviceabout.ts';
+import { abilityFacts, aboutText, identityFacts, ownFirmware, type Fact } from '../deviceabout.ts';
+import { FirmwareBadge } from '../FirmwareBadge.tsx';
 import { activate, isAgent, notify, openFirmware, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
 import {
   captureToReplace,
@@ -18,6 +19,7 @@ import {
   mostSamples,
   TRIGGER_COUNT_MAX,
   untilStoppedText,
+  withOfferedRate,
   type Caps,
   type Choice as Plan,
   type Length,
@@ -27,6 +29,7 @@ import {
   type TriggerLevel,
 } from '../captureplan.ts';
 import { alignInput, alongPlan, sharedDefault, togetherProblems, type Along } from '../together.ts';
+import { DEFAULT_KEEP, keepInput, keepText, type Keep } from '../ring.ts';
 
 type DeviceEntry = Session['devices'][number];
 
@@ -35,6 +38,8 @@ interface Stored {
   plan: Plan;
   length: Length;
   unit: Unit;
+  /** Keep only the newest part of a capture until stopped (absent in settings stored before). */
+  keep?: Keep;
 }
 
 type Unit = 'µs' | 'ms' | 's';
@@ -58,8 +63,9 @@ function load(d: DeviceEntry): Stored {
   try {
     const s = JSON.parse(localStorage.getItem(storeKey(d)) ?? 'null') as Stored | null;
     if (!s || !Array.isArray(s.plan?.channels)) return fresh;
-    const fits = s.plan.channels.every((c) => caps.channels.includes(c)) && caps.ratesHz.includes(s.plan.rateHz) && caps.modes.includes(s.plan.mode) && s.unit in UNIT;
-    return fits ? { ...s, plan: { ...s.plan, title: fresh.plan.title } } : fresh;
+    const fits = s.plan.channels.every((c) => caps.channels.includes(c)) && caps.modes.includes(s.plan.mode) && s.unit in UNIT;
+    // a rate that is no longer offered (the window once offered slower ones) becomes the lowest offered
+    return fits ? { ...s, plan: withOfferedRate({ ...s.plan, title: fresh.plan.title }, caps) } : fresh;
   } catch {
     return fresh;
   }
@@ -100,6 +106,7 @@ async function start(d: DeviceEntry, s: Stored, along: AlongDevice[] = [], align
     wait: false,
     ...(along.length ? { with: along.map((o) => o.id) } : {}),
     ...(align ? { align } : {}),
+    ...keepInput(s.plan.mode, s.length.untilStopped, s.keep),
   });
   if (r?.capture) activate(r.capture.id);
   // started from the Start screen, the capture would otherwise run behind it, unseen
@@ -354,6 +361,26 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
               onChange={(untilStopped) => setStored((s) => ({ ...s, length: { ...s.length, untilStopped } }))}
             />
           )}
+          {plan.mode === 'stream' && length.untilStopped && (
+            <>
+              <Switch
+                label="Keep only the newest part"
+                value={stored.keep?.on ?? false}
+                onChange={(on) => setStored((s) => ({ ...s, keep: { ...(s.keep ?? DEFAULT_KEEP), on } }))}
+              />
+              {stored.keep?.on && (
+                <>
+                  <NumberField
+                    label="Seconds to keep"
+                    min={1}
+                    value={stored.keep.seconds}
+                    onChange={(seconds) => setStored((s) => ({ ...s, keep: { ...(s.keep ?? DEFAULT_KEEP), seconds } }))}
+                  />
+                  <p className="note">{keepText(stored.keep.seconds)}</p>
+                </>
+              )}
+            </>
+          )}
           {!(plan.mode === 'stream' && length.untilStopped) && (
             <div className="form__pair">
               <NumberField
@@ -562,6 +589,7 @@ export function Device() {
     <div className="panel">
       <div className="panel__head">
         <h2>{device ? (devices.length > 1 ? 'Analyser' : device.info.model) : 'Analyser'}</h2>
+        {device && <FirmwareBadge info={device.info} />}
         <span className="grow" />
         {device && (
           <span className="state" role="status">
@@ -572,7 +600,7 @@ export function Device() {
       </div>
       {devices.length > 1 && device && (
         <div className="panel__row">
-          <Select label="Analyser" hideLabel value={device.info.id} options={devices.map((d) => ({ value: d.info.id, label: d.info.model }))} onChange={setChosen} />
+          <Select label="Analyser" hideLabel value={device.info.id} options={devices.map((d) => ({ value: d.info.id, label: ownFirmware(d.info) ? `${d.info.model} (Logica firmware)` : d.info.model }))} onChange={setChosen} />
         </div>
       )}
       {device?.info.problem ? (

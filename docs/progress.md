@@ -30,9 +30,10 @@ Logica
 │   │   │       entries
 │   │   ├── [x] The contract is defined once; the TypeScript types are generated from it
 │   │   ├── [x] Live capture limits: a warning, then an end with the reason, before memory or
-│   │   │       disk run out; a full disk loses nothing (ADR 0018)
-│   │   ├── [x] Ring capture: keep the last N seconds or megabytes (engine and MCP)
-│   │   └── [ ] Resident memory flat however long a capture runs (coarse LODs through the cache: a quarter of the growth left)
+│   │   │       disk run out; a full disk loses nothing (ADR 0018); the window says both
+│   │   ├── [x] Ring capture: keep the last N seconds or megabytes (engine, MCP and window)
+│   │   └── [ ] Resident memory flat however long a capture runs (coarse LODs through the
+│   │           cache: a quarter of the growth is left, the summaries)
 │   ├── [x] Protocols
 │   │   ├── [x] Decoders: UART, SPI, I²C, I²S, CAN, JTAG, SWD, PWM, NEC infrared, DHT,
 │   │   │       WS2812, 1-Wire, DMX512
@@ -111,9 +112,12 @@ Logica
     │   │   │       measured again
     │   │   ├── [ ] Bursts of more than five packets (on macOS the first arrives, then the
     │   │   │       controller reports a transaction error)
-    │   │   └── [x] The FPGA's blocks instead of a test pattern, passed on as they come:
-    │   │           25 MS/s of 32 channels arrive whole (the samples still a test pattern
-    │   │           made in the FPGA)
+    │   │   ├── [x] The FPGA's blocks instead of a test pattern, passed on as they come:
+    │   │   │       25 MS/s of 32 channels arrive whole (the samples still a test pattern
+    │   │   │       made in the FPGA)
+    │   │   └── [~] A relay without a count, until the host stops it, past 2^32 packets;
+    │   │           the host asks for it when the firmware says it can and falls back to
+    │   │           the counted one. Tested on the computer across 2^32; on a device not yet
     │   ├── [~] The link to the FPGA (HSPI)
     │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md),
     │   │   │       with what the device showed of it

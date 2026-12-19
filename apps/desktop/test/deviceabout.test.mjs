@@ -1,7 +1,7 @@
 // "About this analyser": what a device reports about itself, as rows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { abilityFacts, aboutText, identityFacts, isPlaceholderSerial } from '../src/renderer/src/deviceabout.ts';
+import { abilityFacts, aboutText, firmwareBadge, identityFacts, isPlaceholderSerial, ownFirmware } from '../src/renderer/src/deviceabout.ts';
 
 const rate = (sps) => `${sps / 1e6} MS/s`;
 const dla = { id: 'usb/2-1.4', driver: 'fnirsi-dla', model: 'FNIRSI DLA-32 Plus', serial: '0123456789', firmware: '1.3.32', port: '2-1.4', linkSpeed: 'SuperSpeed', channels: 32 };
@@ -74,4 +74,40 @@ test('the text to copy has one line per row', () => {
   const text = aboutText(dla, dlaCaps, rate);
   assert.match(text, /^Model: FNIRSI DLA-32 Plus\nFirmware: 1\.3\.32\n/);
   assert.match(text, /\nOutputs: 4 PWM outputs$/);
+});
+
+test('a DLA on Logica\'s firmware is told from one on the stock firmware by the firmware it reports', () => {
+  assert.deepEqual(ownFirmware({ driver: 'fnirsi-dla', firmware: 'Logica 0.1.0' }), { version: '0.1.0' });
+  assert.deepEqual(ownFirmware({ driver: 'fnirsi-dla', firmware: 'Logica 12.3.45' }), { version: '12.3.45' });
+  assert.equal(ownFirmware(dla), null, 'the vendor\'s number');
+  assert.equal(ownFirmware({ driver: 'fnirsi-dla', firmware: null }), null, 'waits in a bootloader: no firmware');
+  assert.equal(ownFirmware({ driver: 'fnirsi-dla' }), null);
+  assert.equal(ownFirmware({ driver: 'vla', firmware: 'Logica 0.1.0' }), null, 'only the DLA has firmware of ours');
+  assert.equal(ownFirmware({ driver: 'fnirsi-dla', firmware: 'Logica 0.1' }), null, 'not the shape the driver writes');
+  assert.equal(ownFirmware({ driver: 'fnirsi-dla', firmware: 'Logicalx 0.1.0' }), null);
+});
+
+test('the badge names the firmware and says what it means; the stock firmware has none', () => {
+  const badge = firmwareBadge({ driver: 'fnirsi-dla', firmware: 'Logica 0.1.0' });
+  assert.equal(badge.text, 'Logica firmware 0.1.0');
+  assert.match(badge.meaning, /Logica's own firmware 0\.1\.0, not FNIRSI's/);
+  assert.equal(firmwareBadge(dla), null);
+});
+
+test('the firmware row says whose firmware it is', () => {
+  const ours = identityFacts({ ...dla, firmware: 'Logica 0.1.0' });
+  assert.equal(value(ours, 'Firmware'), 'Logica 0.1.0');
+  assert.match(note(ours, 'Firmware'), /Logica's own firmware, not FNIRSI's/);
+  assert.match(note(identityFacts(dla), 'Firmware'), /FNIRSI's own firmware/);
+  assert.equal(note(identityFacts({ id: 'v', driver: 'vla', model: 'V', firmware: '1.0', channels: 8 }), 'Firmware'), undefined);
+});
+
+test('the longest stream says how long it lasts at the slowest and the fastest rate offered', () => {
+  const caps = { ...dlaCaps, ratesHz: [50e6, 250e6, 1e9], maxSamples: 2 ** 40 - 1 };
+  const facts = abilityFacts(dla, caps, rate);
+  assert.equal(value(facts, 'Sample rate'), '50 MS/s to 1000 MS/s');
+  assert.equal(note(facts, 'Longest stream'), 'That is 6 h 6 min at 50 MS/s, the slowest rate offered, and 18 min at 1000 MS/s.');
+  assert.equal(note(abilityFacts(dla, { ...caps, ratesHz: [50e6] }, rate), 'Longest stream'), 'That is 6 h 6 min at 50 MS/s.');
+  assert.match(note(abilityFacts(dla, { ...caps, maxSamples: 2 ** 35, ratesHz: [1e3, 1e9] }, rate), 'Longest stream'), /^That is 398 days at 0\.001 MS/);
+  assert.match(note(abilityFacts(dla, { ...caps, ratesHz: [1e3, 1e9] }, rate), 'Longest stream'), /^That is 35 years at 0\.001 MS\/s/);
 });
