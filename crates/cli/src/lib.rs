@@ -1,6 +1,8 @@
 //! The `logica` command (`docs/architecture.md`). The file tools run the engine in-process as the `cli` actor and
 //! go through the command API like every other client (ADR 0001).
 //!
+//! `logica <command> --help` prints the same text as `logica help`.
+//!
 //! Exit codes: 0 done, 1 the command failed (the message says why), 2 the command line is wrong.
 
 use std::fmt::Write as _;
@@ -36,7 +38,7 @@ Usage:
                                      --headless, or without a display, it becomes an engine without
                                      a window instead, which other agents then share.
                                      --allow-outputs lets that engine drive device outputs.
-  logica help                        This text.
+  logica help                        This text; so does --help after any command.
   logica version                     The version of logica and of its command API.
 
 Exporting to .sr, VCD and CSV comes in milestone M5.
@@ -53,7 +55,11 @@ type Result<T> = std::result::Result<T, Fail>;
 
 /// Runs `logica` with `args` (without the program name) and returns the exit code.
 pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let asks_for_help = args.len() > 1
+        && matches!(args[0].as_str(), "inspect" | "convert" | "open" | "mcp")
+        && args[1..].iter().take_while(|a| *a != "--").any(|a| a == "--help" || a == "-h");
     let result = match args.first().map(String::as_str) {
+        _ if asks_for_help => write_out(out, HELP),
         None | Some("help" | "--help" | "-h") => write_out(out, HELP),
         Some("version" | "--version" | "-V") => write_out(
             out,
@@ -166,11 +172,20 @@ impl Session {
     }
 
     fn open(&mut self, path: &Path) -> Result<(String, CaptureSummary)> {
+        refuse_folder(path)?;
         let o = self.call("file.open", json!({ "path": path }))?;
         let c: CaptureSummary = serde_json::from_value(o["capture"].clone())
             .map_err(|e| Fail::Failed(format!("The engine's answer could not be read: {e}.")))?;
         Ok((c.id.clone(), c))
     }
+}
+
+/// A folder is named as such, the same for every command and every format.
+fn refuse_folder(path: &Path) -> Result<()> {
+    if path.is_dir() {
+        return Err(Fail::Failed(format!("{} is a folder, not a capture file.", path.display())));
+    }
+    Ok(())
 }
 
 fn one_file(command: &str, a: &Args) -> Result<PathBuf> {
@@ -192,6 +207,7 @@ fn inspect(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<
         return Err(Fail::Usage("Choose --json or --index, not both.".into()));
     }
     if a.has("--index") {
+        refuse_folder(&path)?;
         let f = StdFile::open(&path)
             .map_err(|e| Fail::Failed(format!("{} could not be opened: {e}.", path.display())))?;
         let i = lacap::read_index(&f).map_err(|e| match e {
@@ -353,13 +369,31 @@ fn convert(args: &[String], out: &mut dyn Write) -> Result<()> {
             "The input and the output are the same file; choose another output.".into(),
         ));
     }
+    if to.is_dir() {
+        return Err(Fail::Failed(format!(
+            "{} is a folder; choose a file name ending in .lacap.",
+            to.display()
+        )));
+    }
     if to.exists() && !a.has("--force") {
         return Err(Fail::Failed(format!("{} already exists; add --force to replace it.", to.display())));
     }
     let mut s = Session::new()?;
     let (id, c) = s.open(&from)?;
-    let saved = s.call("file.save", json!({ "capture": id, "path": to }))?;
-    let size = saved["bytes"].as_u64().unwrap_or(0);
+    // Written beside the output under another name and moved into place when whole, so a failure
+    // (a full disk, a bad folder) leaves neither a half-written file nor a replaced one.
+    let partial = partial_path(&to);
+    let size = match s.call("file.save", json!({ "capture": id, "path": partial })) {
+        Ok(saved) => saved["bytes"].as_u64().unwrap_or(0),
+        Err(e) => {
+            let _ = std::fs::remove_file(&partial);
+            return Err(e);
+        }
+    };
+    if let Err(e) = std::fs::rename(&partial, &to) {
+        let _ = std::fs::remove_file(&partial);
+        return Err(Fail::Failed(format!("{} could not be written: {e}.", to.display())));
+    }
     write_out(
         out,
         &format!(
@@ -372,6 +406,12 @@ fn convert(args: &[String], out: &mut dyn Write) -> Result<()> {
             bytes(size)
         ),
     )
+}
+
+/// The working name of a conversion's output, beside it: `.<name>.<pid>.partial.lacap`.
+fn partial_path(to: &Path) -> PathBuf {
+    let name = to.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    to.with_file_name(format!(".{name}.{}.partial.lacap", std::process::id()))
 }
 
 /// `logica mcp`: an engine without a window, serving one agent over stdin and stdout. Nothing
@@ -404,6 +444,7 @@ fn mcp(args: &[String]) -> Result<()> {
 fn open(args: &[String], out: &mut dyn Write) -> Result<()> {
     let a = parse("open", args, &[])?;
     let file = one_file("open", &a)?;
+    refuse_folder(&file)?;
     let file = file
         .canonicalize()
         .map_err(|e| Fail::Failed(format!("{} could not be opened: {e}.", file.display())))?;
