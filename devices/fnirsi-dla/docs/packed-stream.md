@@ -53,13 +53,16 @@ The counters that are narrower than 64 bits, and what each does at its end:
   does not set the capture's start again. Tested by `the_block_number_wraps_...` in
   `driver/src/capture/tests.rs` (blocks hop over declared losses to get there, because 2^32
   blocks are not played in a test).
-- The relay in the firmware is one command that sends at most 2^32 - 1 packets, and the host
-  asks for 2^32 - 4 (`RELAY_BURSTS`). When they have all been sent the relay ends, and a capture
-  that is not yet complete ends with it: at 32 channels on the link's measured 250 MB/s that is
-  about 4.9 hours; quiet signals make far fewer blocks. The driver says so in a warning note
-  ("the analyser's relay passes on ... blocks at most in one run"). Going on past it needs a
-  host that asks for another relay while the design keeps sending, which loses blocks in
-  between, or a relay that counts more; neither is done.
+- The relay in the firmware runs until the host stops it, when the firmware says it can (bit 1
+  of byte 12 of its describe reply, `CAN_RELAY_UNTIL_STOPPED`): the driver then asks for a relay
+  of 0 bursts, and only the capture's end or the person's stop ends it. Its counts are 32 bits
+  that wrap and are only compared by their differences (`firmware/application/src/ring.rs`), so
+  2^32 packets are not a limit. The firmware installed before it (also 0.2.0) has only the relay
+  with a count, at most 2^32 - 1 packets, and the host asks it for 2^32 - 4 (`RELAY_BURSTS`).
+  When they have all been sent that relay ends, and a capture that is not yet complete ends
+  with it: at 32 channels on the link's measured 250 MB/s that is about 4.9 hours; quiet
+  signals make far fewer blocks. The driver says so in a warning note ("the analyser's relay
+  passes on ... blocks at most in one run"), on that firmware only.
 
 When a sample count ends a capture (the length asked for, or a ceiling), the capture carries an
 info note that says so, on this path and on the stock one.

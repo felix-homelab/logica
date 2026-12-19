@@ -85,6 +85,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **"Until I stop it" on an analyser with Logica's experimental firmware runs on past about
+  4.9 hours.** The firmware's relay now runs until Logica stops it, where it used to end after
+  2^32 packets (about 4.9 hours at 100 MS/s on 32 channels). The firmware says that it can, and
+  Logica asks for it only then: with the firmware installed before, a capture still ends at
+  that count and says why. The bench probe shows which relay a firmware has. (#PR)
+
 - **"Until I stop it" on an analyser with Logica's firmware no longer ends after 3 hours at
   100 MS/s.** The 2^40 samples limit belongs to the stock FNIRSI protocol; our own path now
   reports the capture store's ceiling (2^53 samples, about 2.9 years at 100 MS/s) and the window

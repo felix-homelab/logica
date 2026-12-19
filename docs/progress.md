@@ -107,9 +107,12 @@ Logica
     │   │   │       measured again
     │   │   ├── [ ] Bursts of more than five packets (on macOS the first arrives, then the
     │   │   │       controller reports a transaction error)
-    │   │   └── [x] The FPGA's blocks instead of a test pattern, passed on as they come:
-    │   │           25 MS/s of 32 channels arrive whole (the samples still a test pattern
-    │   │           made in the FPGA)
+    │   │   ├── [x] The FPGA's blocks instead of a test pattern, passed on as they come:
+    │   │   │       25 MS/s of 32 channels arrive whole (the samples still a test pattern
+    │   │   │       made in the FPGA)
+    │   │   └── [~] A relay without a count, until the host stops it, past 2^32 packets;
+    │   │           the host asks for it when the firmware says it can and falls back to
+    │   │           the counted one. Tested on the computer across 2^32; on a device not yet
     │   ├── [~] The link to the FPGA (HSPI)
     │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md),
     │   │   │       with what the device showed of it

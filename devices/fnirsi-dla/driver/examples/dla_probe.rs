@@ -8,11 +8,29 @@
 //! It sends the identification packets and reads the USB serial. It does not start a capture,
 //! touch the PWM outputs or write anything, so it is safe on a connected analyser. An analyser
 //! that waits in our bootloader, or one that cannot be opened, is printed with the reason.
+//!
+//! For an analyser that runs Logica's firmware it also says how the firmware relays: until it is
+//! stopped, or with a count. Both firmwares of this kind say 0.2.0; the describe reply's
+//! capability bit tells them apart.
 
 use std::process::ExitCode;
 
 use logica_device::VirtualDriver;
+use logica_device::usb::NusbTransport;
 use logica_fnirsi_dla::FnirsiDlaEngineDriver;
+use logica_fnirsi_dla::boot::UsbLink;
+use logica_fnirsi_dla::ours::Firmware;
+
+/// How our firmware relays, asked of it directly: the list does not say.
+fn relay() -> Option<&'static str> {
+    let transport = NusbTransport::open(0x1a86, 0x5537).ok()??;
+    let firmware = Firmware::identify(UsbLink::new(transport)).ok()?;
+    Some(if firmware.relays_until_stopped() {
+        "until stopped"
+    } else {
+        "with a count, at most 4,294,967,295 packets in one run"
+    })
+}
 
 fn main() -> ExitCode {
     let found = FnirsiDlaEngineDriver.enumerate();
@@ -28,6 +46,11 @@ fn main() -> ExitCode {
         println!("  port:     {:?}", info.port);
         println!("  link:     {:?}", info.link_speed);
         println!("  channels: {}", info.channels);
+        if info.firmware.as_deref().is_some_and(|firmware| firmware.starts_with("Logica "))
+            && let Some(relay) = relay()
+        {
+            println!("  relay:    {relay}");
+        }
         if let Some(problem) = info.problem {
             println!("  problem:  {problem}");
         }

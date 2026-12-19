@@ -195,8 +195,8 @@ fn a_stream_test_takes_one_to_sixteen_packets_and_a_burst_count_that_fits() {
 
 #[test]
 fn a_stream_whose_packet_count_does_not_fit_the_counters_is_refused() {
-    // The stream counts packets in 32 bits (`number * packets`): a count of bursts that
-    // makes them wrap would make the relay wait for packets that never come, or end early.
+    // A counted stream counts its packets in 32 bits: a count of bursts whose packets do not
+    // fit would end the relay early. A relay without a count is asked for with 0 bursts.
     for (packets, bursts) in [(16u8, u32::MAX), (16, u32::MAX / 16 + 1), (4, u32::MAX / 4 + 1), (2, u32::MAX)]
     {
         for kind in [STREAM_PATTERN, STREAM_RELAY] {
