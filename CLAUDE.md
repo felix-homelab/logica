@@ -60,6 +60,9 @@ packages/api       generated TypeScript contract    packages/ui   tokens and com
 - FNIRSI's example captures (`I2C.demo`, `SPI.demo`, `UART.demo`) are local-only fixtures and
   must never be committed (docs/development/testing.md).
 
+Claude Code skills and subagents that carry these rules are in `.claude/` (see
+`.claude/README.md`); change them in the same PR as a rule or command they quote.
+
 ## Branches, commits and releases
 
 [CONTRIBUTING.md](CONTRIBUTING.md) and [RELEASING.md](RELEASING.md) are the rules; this is the
