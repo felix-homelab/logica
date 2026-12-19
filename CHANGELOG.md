@@ -46,6 +46,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   how many, where, which blocks and how many bytes were passed over. It gives up only after
   1 MiB in a row that is no block. (#169)
 
+- **A capture whose first block is lost keeps its start and its trigger.** On a DLA with
+  Logica's firmware, the capture begins at sample 0 without a trigger and, with one, at the
+  trigger's block less the samples asked for before it, so the lost samples are a gap at their
+  place and the trigger position and the count of dropped samples are right. If the first
+  block and the trigger's block are both lost, the capture says its start is not known
+  instead of guessing. (#172)
+
 ### Changed
 
 - **A VCD file with a timestamp far beyond the rest opens as a long quiet stretch.** Only a

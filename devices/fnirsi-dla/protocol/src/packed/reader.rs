@@ -6,7 +6,8 @@
 use core::fmt;
 
 use super::{
-    BLOCK_BYTES, CRC, Decoder, MAGIC, PackedError, Run, Taken, VERSION, Width, block_from_bytes, crc32,
+    BLOCK_BYTES, CRC, Decoder, MAGIC, PackedError, Run, StartRule, Taken, VERSION, Width, block_from_bytes,
+    crc32,
 };
 
 /// The most bytes in a row that may be unreadable (skipped, or in blocks that were refused)
@@ -70,8 +71,13 @@ pub struct Reader {
 
 impl Reader {
     pub const fn new(width: Width) -> Self {
+        Self::with_start(width, StartRule::FromZero)
+    }
+
+    /// A reader whose decoder works out the capture's start by `rule` when block 0 is lost.
+    pub const fn with_start(width: Width, rule: StartRule) -> Self {
         Self {
-            decoder: Decoder::new(width),
+            decoder: Decoder::with_start(width, rule),
             held: [0; BLOCK_BYTES],
             len: 0,
             skipped: 0,
