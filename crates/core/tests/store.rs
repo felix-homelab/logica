@@ -580,3 +580,24 @@ fn packed_samples_past_the_limit_are_refused() {
     s.advance_to(MAX_SAMPLES - 1).unwrap();
     assert!(matches!(s.push_packed(MAX_SAMPLES - 1, 1, &[0, 1, 0], &[0]), Err(StoreError::TooLong { .. })));
 }
+
+#[test]
+fn resident_bytes_follow_active_chunks_not_length() {
+    let (mut s, _) = new_store(&[Level::Low, Level::Low], 1 << 20);
+    let empty = s.resident_bytes();
+    s.advance_to(1000 * C).unwrap();
+    let quiet = s.resident_bytes();
+    assert!(quiet - empty < 1024, "a quiet stretch is one summary per channel: {}", quiet - empty);
+    for k in 1000..1100 {
+        s.push_edges(0, &[k * C + 5]).unwrap();
+    }
+    s.push_edges(0, &[1100 * C + 1]).unwrap();
+    let open = s.resident_bytes();
+    s.advance_to(1101 * C).unwrap();
+    let busy = s.resident_bytes();
+    // a summary, a coarse LOD of 544 bytes and the list's spare room per chunk with an edge
+    let per = (busy - quiet) / 101;
+    assert!((544..1200).contains(&per), "{per} bytes per active chunk");
+    assert!(open > quiet, "the chunk being written counts too");
+    assert_eq!(s.cache_stats().used as u64, 101 * 4, "payloads are in the cache, not counted here");
+}
