@@ -2,6 +2,7 @@
 // agent connects.
 import { Button, Icon, Mark } from '@logica/ui';
 import { count, rate } from './format.ts';
+import { FirmwareBadge } from './FirmwareBadge.tsx';
 import { openDialog, openFiles, openFirmware, openSide, useDeviceWatch, useStore } from './store.ts';
 
 const fileName = (path: string): string => path.split(/[\\/]/).pop() ?? path;
@@ -64,7 +65,9 @@ export function Start() {
           {devices.map((d) => (
             <li key={d.info.id} className="device">
               <span className="recent__text">
-                <b>{d.info.model}</b>
+                <b>
+                  {d.info.model} <FirmwareBadge info={d.info} />
+                </b>
                 {d.info.problem || d.info.waiting ? (
                   <span className="note note--wrap">{d.info.problem ?? d.info.waiting}</span>
                 ) : (

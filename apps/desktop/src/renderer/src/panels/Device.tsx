@@ -5,7 +5,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
 import { count, hz, rate, time } from '../format.ts';
-import { abilityFacts, aboutText, identityFacts, type Fact } from '../deviceabout.ts';
+import { abilityFacts, aboutText, identityFacts, ownFirmware, type Fact } from '../deviceabout.ts';
+import { FirmwareBadge } from '../FirmwareBadge.tsx';
 import { activate, isAgent, notify, openFirmware, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
 import {
   captureToReplace,
@@ -18,6 +19,7 @@ import {
   mostSamples,
   TRIGGER_COUNT_MAX,
   untilStoppedText,
+  withOfferedRate,
   type Caps,
   type Choice as Plan,
   type Length,
@@ -58,8 +60,9 @@ function load(d: DeviceEntry): Stored {
   try {
     const s = JSON.parse(localStorage.getItem(storeKey(d)) ?? 'null') as Stored | null;
     if (!s || !Array.isArray(s.plan?.channels)) return fresh;
-    const fits = s.plan.channels.every((c) => caps.channels.includes(c)) && caps.ratesHz.includes(s.plan.rateHz) && caps.modes.includes(s.plan.mode) && s.unit in UNIT;
-    return fits ? { ...s, plan: { ...s.plan, title: fresh.plan.title } } : fresh;
+    const fits = s.plan.channels.every((c) => caps.channels.includes(c)) && caps.modes.includes(s.plan.mode) && s.unit in UNIT;
+    // a rate that is no longer offered (the window once offered slower ones) becomes the lowest offered
+    return fits ? { ...s, plan: withOfferedRate({ ...s.plan, title: fresh.plan.title }, caps) } : fresh;
   } catch {
     return fresh;
   }
@@ -562,6 +565,7 @@ export function Device() {
     <div className="panel">
       <div className="panel__head">
         <h2>{device ? (devices.length > 1 ? 'Analyser' : device.info.model) : 'Analyser'}</h2>
+        {device && <FirmwareBadge info={device.info} />}
         <span className="grow" />
         {device && (
           <span className="state" role="status">
@@ -572,7 +576,7 @@ export function Device() {
       </div>
       {devices.length > 1 && device && (
         <div className="panel__row">
-          <Select label="Analyser" hideLabel value={device.info.id} options={devices.map((d) => ({ value: d.info.id, label: d.info.model }))} onChange={setChosen} />
+          <Select label="Analyser" hideLabel value={device.info.id} options={devices.map((d) => ({ value: d.info.id, label: ownFirmware(d.info) ? `${d.info.model} (Logica firmware)` : d.info.model }))} onChange={setChosen} />
         </div>
       )}
       {device?.info.problem ? (
