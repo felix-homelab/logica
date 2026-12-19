@@ -288,6 +288,27 @@ driver (Zadig) `dla_fw` and the driver's list work. The installation itself was 
 WCH's driver library with a tool outside the repository, which ran this repository's update
 logic unchanged.
 
+### The image built for speed, with the stream guard (2026-12-19)
+
+The image of `main` at `189b0d4` (35,136 bytes, CRC-32 `0x037b1e2a`, rebuilt from that commit
+byte for byte) was installed by an AI assistant (Claude), which the maintainer had allowed for
+this one installation: `dla_fw usb3 leave`, `dla_fw bootloader`, `dla_boot install --kind ours
+--write`, `dla_boot restart --write`. The record in force before was our application of
+35,080 bytes (CRC-32 `0x1a184ac1`); after the install `dla_boot verify` found the flash equal
+to the file. The firmware came back as 0.2.0 on USB 2, took the memory design
+(`gateware/memory`, build 92) with `dla_fw load` and went to USB 3 at 5 Gbit/s with `usb3
+stay`. On the MacBook:
+
+- `usb3 relay 16384 4 25000000 trigger 0x400 0 0x400 2049`: every block right, the trigger
+  2,049 samples after the start, twice.
+- `usb3 relay 16777216 4 100000000` (32 channels, 17 GB): every block right at 250.0 MB/s,
+  none lost; 296,936 samples the design says it dropped. `usb3 relay 1048576 5 100000000`:
+  250.0 MB/s, none dropped, none lost.
+- A stream request whose packets times bursts wraps 32 bits (16 × `0x10000000`, 2 ×
+  `0x80000000`, 16 × `0xFFFFFFFF`) is refused as malformed, and no byte is streamed. The
+  host's sentence for that refusal speaks of "a port, pin or setting that does not exist",
+  which does not fit a stream test. A relay after it ran as before.
+
 ### The link to the FPGA (2026-12-15)
 
 The image with the receiver (17,780 bytes, CRC-32 `0xe6e08cb9`) was installed by an AI
