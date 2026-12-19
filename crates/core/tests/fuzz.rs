@@ -1,9 +1,10 @@
 //! Seeded mutation fuzzing of `.lacap` reading (`docs/development/testing.md`); the sibling of the
 //! importer fuzz in `crates/formats/tests/fuzz.rs`.
 //!
-//! Valid files are built here (one save, several saves, a quiet channel, a busy one), then mutated with a
-//! small deterministic PRNG: bit flips, truncation as after an interrupted save, extension, duplicated and
-//! swapped ranges, hostile length fields and huge numbers in the JSON index. Opening a file, reading every
+//! Valid files are built here (one save, several saves, a quiet channel, a busy one, and format 1.1 files with
+//! run records), then mutated with a small deterministic PRNG: bit flips, truncation as after an interrupted
+//! save, extension, duplicated and swapped ranges, hostile length fields, huge numbers in the JSON index, and
+//! run records and record counts changed behind a right checksum. Opening a file, reading every
 //! channel of what opened and saving it again must not panic, must not hang, must not ask the allocator for an
 //! absurd block, and must say why when it fails.
 //!
@@ -224,7 +225,7 @@ fn reseal(rng: &mut Rng, base: &[u8]) -> Vec<u8> {
     let tables: Vec<[u64; 2]> = serde_json::from_slice::<serde_json::Value>(&json).unwrap()["tables"]
         .as_array()
         .map_or(vec![], |t| t.iter().map(|p| [p[0].as_u64().unwrap(), p[1].as_u64().unwrap()]).collect());
-    match rng.below(3) {
+    match rng.below(4) {
         0 => {
             let mut j = json;
             if rng.below(2) == 0 {
@@ -260,16 +261,55 @@ fn reseal(rng: &mut Rng, base: &[u8]) -> Vec<u8> {
             scribble(rng, &mut f[at + 16..at + len - 4]);
             fix_blob_crc(&mut f, at, len);
         }
-        _ if !tables.is_empty() => {
-            // A chunk blob, found through the records of a channel table.
+        2 if !tables.is_empty() => {
+            // A record of a channel table, run records first: its count, kind, levels, or the table's
+            // record count.
             let [at, len] = tables[rng.below(tables.len())];
             let (at, len) = (at as usize, len as usize);
-            let n = u32::from_le_bytes(f[at + 16 + 4..at + 16 + 8].try_into().unwrap()) as usize;
-            let rec = u32::from_le_bytes(f[at + 16 + 8..at + 16 + 12].try_into().unwrap()) as usize;
-            let _ = len;
-            let k = rng.below(n.max(1));
+            let (chunks, records, rec) = table_shape(&f, at);
+            let runs: Vec<usize> = (0..records).filter(|&k| f[at + 32 + k * rec] == 3).collect();
+            let k = if runs.is_empty() || rng.below(4) == 0 {
+                rng.below(records.max(1))
+            } else {
+                runs[rng.below(runs.len())]
+            };
+            let r = at + 32 + k * rec;
+            if r + 40 > at + len - 4 {
+                return f;
+            }
+            match rng.below(5) {
+                0 => {
+                    let n = u64_le(&f, r + 8);
+                    let v = match rng.below(4) {
+                        0 => n.wrapping_add(1),
+                        1 => n.wrapping_sub(1),
+                        2 => u64::from(chunks) - k as u64,
+                        _ => HOSTILE[rng.below(HOSTILE.len())],
+                    };
+                    f[r + 8..r + 16].copy_from_slice(&v.to_le_bytes());
+                }
+                1 => f[r] = [0, 1, 2, 3, 4][rng.below(5)],
+                2 => f[r + 1 + rng.below(2)] = rng.below(3) as u8,
+                3 => {
+                    let v = [0, 1, (records as u32).wrapping_sub(1), records as u32 + 1, chunks, u32::MAX]
+                        [rng.below(6)];
+                    f[at + 28..at + 32].copy_from_slice(&v.to_le_bytes());
+                }
+                _ => scribble(rng, &mut f[r..r + 40]),
+            }
+            fix_blob_crc(&mut f, at, len);
+        }
+        _ if !tables.is_empty() => {
+            // A chunk blob, found through the records of a channel table.
+            let [at, _] = tables[rng.below(tables.len())];
+            let at = at as usize;
+            let (_, records, rec) = table_shape(&f, at);
+            let k = rng.below(records.max(1));
             let r = at + 16 + 16 + k * rec;
             let which = if rng.below(2) == 0 { 8 } else { 24 };
+            if f[r] == 3 || r + which + 16 > f.len() {
+                return f;
+            }
             let (loc, l) = (u64_le(&f, r + which) as usize, u64_le(&f, r + which + 8) as usize);
             if l > 20 && loc + l <= f.len() {
                 scribble(rng, &mut f[loc + 16..loc + l - 4]);
@@ -279,6 +319,16 @@ fn reseal(rng: &mut Rng, base: &[u8]) -> Vec<u8> {
         _ => {}
     }
     f
+}
+
+/// The chunk count, record count (format 1.1; 0 is one per chunk) and record size of the valid table at `at`.
+fn table_shape(f: &[u8], at: usize) -> (u32, usize, usize) {
+    let word = |o: usize| u32::from_le_bytes(f[at + 16 + o..at + 16 + o + 4].try_into().unwrap());
+    let records = match word(12) {
+        0 => word(4),
+        n => n,
+    };
+    (word(4), records as usize, word(8) as usize)
 }
 
 fn meta(channels: usize) -> CaptureMeta {
@@ -339,7 +389,42 @@ fn seeds() -> Vec<Vec<u8>> {
         drop(file);
         out.to_bytes()
     };
-    vec![build(C / 2, 1, 1), build(C + 100, 2, 2), build(2 * C + 4321, 3, 3), build(40, 1, 4), compact]
+    vec![
+        build(C / 2, 1, 1),
+        build(C + 100, 2, 2),
+        build(2 * C + 4321, 3, 3),
+        build(40, 1, 4),
+        compact,
+        build_runs(2),
+    ]
+}
+
+/// A format 1.1 file, saved `saves` times: long enough for run records, with runs at the start, between
+/// edges and at the end, a dense chunk and a channel that is quiet throughout.
+fn build_runs(saves: usize) -> Vec<u8> {
+    let chunks = lacap::RUNS_FROM + 6;
+    let count = chunks * C - 3;
+    let mid = (chunks / 2) * C;
+    let mut busy: Vec<u64> = (0..3000).map(|k| mid + 7 + 3 * k).collect();
+    busy.push(mid + 2 * C + 1);
+    let models = [
+        Model { initial: Level::Low, edges: busy },
+        Model { initial: Level::High, edges: vec![] },
+        Model { initial: Level::Low, edges: vec![2, C + 9, 4 * C, count - 2] },
+    ];
+    let levels: Vec<Level> = models.iter().map(|m| m.initial).collect();
+    let file = Arc::new(MemFile::new());
+    let mut s = lacap::new_capture(file.clone(), &levels, 1 << 30).unwrap();
+    for (slot, m) in models.iter().enumerate() {
+        s.push_edges(slot, &m.edges).unwrap();
+    }
+    s.finish(count).unwrap();
+    for i in 0..saves {
+        lacap::save(&s, &meta(3), &serde_json::json!({ "markers": [i] })).unwrap();
+    }
+    let bytes = file.to_bytes();
+    assert_eq!(bytes[10], 1, "a seed with run records");
+    bytes
 }
 
 /// Opens the file, reads every channel of what opened and saves it again.
