@@ -50,11 +50,11 @@ pub const FINE_BUCKETS: usize = 1 << (CHUNK_SHIFT - FINE_SHIFT);
 /// Chunks with more transitions than this get a fine LOD.
 pub const FINE_LOD_MIN_TRANSITIONS: u32 = 4096;
 
-/// The longest capture the store holds, in samples (2^44, about 4.9 hours at 1 GHz). A run of quiet chunks is one
-/// summary in memory, but a saved `.lacap` is still written and read with a 40-byte record per chunk in one piece
-/// (40 MiB per channel at this length); a sample index far beyond it (a hostile file, a wrong timestamp) is refused
-/// with [`StoreError::TooLong`]. Sample indices themselves stay below 2^53.
-pub const MAX_SAMPLES: Sample = 1 << 44;
+/// The longest capture the store holds, in samples: 2^53, about 104 days at 1 GHz. Sample indices stay below it so
+/// that they are exact as JavaScript numbers in the window and the command API (`docs/architecture.md`, "Time").
+/// A run of quiet chunks is one summary, so the length itself costs no memory; a sample index beyond the limit (a
+/// hostile file, a wrong timestamp) is refused with [`StoreError::TooLong`].
+pub const MAX_SAMPLES: Sample = 1 << 53;
 
 /// Default byte budget of the chunk cache (`docs/architecture.md`).
 pub const DEFAULT_CACHE_BUDGET: usize = 512 << 20;
