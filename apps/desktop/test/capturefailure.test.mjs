@@ -11,4 +11,13 @@ test('a capture that failed before its first data is said, with the reason as a 
   assert.equal(captureFailure(e('the capture c3 failed: x', { command: 'capture.stop' })), null);
   assert.equal(captureFailure(e('the capture c3 failed: x', { entry: 4 })), null);
   assert.equal(captureFailure({ event: 'capture.done', capture: 'c3' }), null);
+  // a stop by the person, a complete capture and a failure before any data (said by the activity) are not said twice
+  assert.equal(captureFailure({ event: 'capture.done', capture: 'c3', samples: 5, stopped: true }), null);
+  assert.equal(captureFailure({ event: 'capture.done', capture: 'c3', samples: 0, stopped: true, failure: 'x' }), null);
+});
+
+test('a capture that failed after data arrived says why and that the data is kept', () => {
+  const done = { event: 'capture.done', capture: 'c3', samples: 1000, stopped: true, failure: 'The cable came loose.' };
+  assert.equal(captureFailure(done), 'The capture failed: The cable came loose. What arrived until then is kept.');
+  assert.equal(captureFailure({ ...done, failure: 'no end' }), 'The capture failed: no end. What arrived until then is kept.');
 });

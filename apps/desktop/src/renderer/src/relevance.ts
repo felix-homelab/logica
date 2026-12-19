@@ -50,11 +50,23 @@ export const activityNeeds = (e: EngineEvent): boolean => e.event === 'command.e
  * Why a capture failed, when that is what the event says, as a sentence for the person; null
  * otherwise. A capture started without waiting has no command left to fail when its device
  * gives up before the first data: the engine says so in the activity, with no history entry.
+ * One that failed after data arrived ends with `capture.done` and its `failure`; the data is
+ * kept, and the sentence says so. (`capture.done` with no samples is the first case again.)
  */
-export function captureFailure(e: { event: string; command?: string; entry?: unknown; summary?: string }): string | null {
+export function captureFailure(e: {
+  event: string;
+  command?: string;
+  entry?: unknown;
+  summary?: string;
+  samples?: number;
+  failure?: string;
+}): string | null {
+  const sentence = (why: string) => `${why.trim()}${/[.!?]$/.test(why.trim()) ? '' : '.'}`;
+  if (e.event === 'capture.done' && e.failure && (e.samples ?? 0) > 0) {
+    return `The capture failed: ${sentence(e.failure)} What arrived until then is kept.`;
+  }
   if (e.event !== 'command.executed' || e.command !== 'capture.start' || (e.entry !== null && e.entry !== undefined)) return null;
   const m = /^the capture \S+ failed: (.+)$/s.exec(e.summary ?? '');
   if (!m) return null;
-  const why = m[1]!.trim();
-  return `The capture failed: ${why}${/[.!?]$/.test(why) ? '' : '.'}`;
+  return `The capture failed: ${sentence(m[1]!)}`;
 }

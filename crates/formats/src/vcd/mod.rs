@@ -530,6 +530,7 @@ pub fn import(
         segments: logica_core::capture::whole(count),
         notes,
         state: CaptureState::Complete,
+        failure: None,
         artefact: None,
         saved_decoders: Vec::new(),
     };

@@ -1603,6 +1603,13 @@
           },
           "type": "array"
         },
+        "failure": {
+          "description": "Why the capture ended in failure; absent for a stop by the person and a complete capture.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "type": "string"
         },
@@ -3010,12 +3017,20 @@
               "const": "capture.done",
               "type": "string"
             },
+            "failure": {
+              "description": "Why the capture failed, as a sentence; absent for a stop by the person and for a\ncomplete capture.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "samples": {
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
             },
             "stopped": {
+              "description": "True when the capture ended early for any reason, a failure too (`failure` says which).",
               "type": "boolean"
             }
           },

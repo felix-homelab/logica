@@ -94,6 +94,10 @@ pub struct CaptureMeta {
     pub segments: Vec<Range<Sample>>,
     pub notes: Vec<Note>,
     pub state: CaptureState,
+    /// Why the capture ended in failure, as a sentence. Only on an `aborted` capture that failed;
+    /// absent for a stop by the person, a complete capture and files saved before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
     /// A start-up artefact excluded from analysis (DLA captures).
     pub artefact: Option<Range<Sample>>,
     pub saved_decoders: Vec<SavedDecoder>,

@@ -56,6 +56,9 @@ What a chunk, its kinds and the levels of detail (LOD) mean is in
   sample count, kinds, transition counts within the limits of their kind, exit level = entry level
   flipped once per transition, each chunk's entry = the previous chunk's exit, blob places inside
   the file.
+- **Optional index keys.** `capture.failure` (why a capture ended in failure, a string) is written
+  only when there is one; files without it open as before, and a reader that does not know it
+  ignores it (the index reader does not refuse unknown keys), so it needs no version bump.
 - **Quiet stretches.** The table has a record for every chunk, so it grows with the length of a
   capture: 40 bytes per chunk of 2^24 samples per channel, about 40 MiB per channel for 2^44
   samples. Tables are written and read a piece at a time (the CRC first, then the records), and
