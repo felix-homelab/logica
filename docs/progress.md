@@ -198,10 +198,11 @@ Logica
     │   │           116 GiB in a long test at 400 MHz without a wrong bit, once the memory
     │   │           terminates the writes, and 71 GiB writing and reading at once; again
     │   │           on 2026-12-18, 244 and 149 GiB, the strobes' whole sweep clean. About
-    │   │           one load in five starts wrong, why is not known: the calibration tries
-    │   │           what it found, and a load that fails goes without the memory instead
-    │   │           of giving damaged blocks; starting again inside the design did not
-    │   │           cure it (gateware/memory, "Loads that go wrong"). How
+    │   │           one load in five started wrong: the PHY's cells were let go while the
+    │   │           I/O clock ran, and some started an I/O clock after the others. They are
+    │   │           now let go with the clock held at its buffers, and every load of the
+    │   │           long test started the same (gateware/memory, "The cause, and the start
+    │   │           with the clock held"); the calibration still tries what it found. How
     │   │           much room the settings have and what heat does is not known. The
     │   │           stream core sends every block through it: on a device the test pattern
     │   │           right at 1 to 100 MS/s with nothing dropped, at 100 MS/s for 4.3 s

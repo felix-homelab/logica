@@ -55,8 +55,8 @@ module memory_top #(
     inout  wire [15:0] ddr_dq
 );
 
-    wire clk, clk_io, clk_io_a, ready;
-    memory_clocks clocks (.clk_50m(clk_50m), .clk(clk), .clk_io(clk_io), .clk_io_a(clk_io_a), .ready(ready));
+    wire clk, clk_io, clk_io_a, ready, io_rst;
+    memory_clocks clocks (.clk_50m(clk_50m), .clk(clk), .clk_io(clk_io), .clk_io_a(clk_io_a), .io_rst(io_rst), .ready(ready));
     wire rst = !ready;
 
     wire         started, wr_valid, wr_ready, rd_valid, rd_ready, rdvalid;
@@ -94,7 +94,7 @@ module memory_top #(
     );
 
     ddr3_phy #(.WRITE_SHIFT(WRITE_SHIFT), .IN_DELAY(IN_DELAY)) phy (
-        .clk(clk), .clk_io(clk_io), .clk_io_a(clk_io_a), .rst(rst),
+        .clk(clk), .clk_io(clk_io), .clk_io_a(clk_io_a), .rst(io_rst),
         .reset_n(reset_n), .cke(cke), .cs_n(cs_n), .ras_n(ras_n), .cas_n(cas_n), .we_n(we_n),
         .ba(ba), .a(a), .wrdata(wrdata), .rdvalid(rdvalid), .rddata(rddata),
         .read_shift(read_shift), .read_latency(read_latency), .delay_move(delay_move),

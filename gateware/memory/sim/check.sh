@@ -51,6 +51,16 @@ echo "strobe sweep:"
 echo "$out" | grep -vE "^(PASS|FAIL|VCD)|finish called" | sed 's/^/  /'
 echo "  ${result:-FAIL: it said neither PASS nor FAIL}"
 case "$result" in PASS*) ;; *) exit 1 ;; esac
+# the start of the clocks and the PHY's cells, as it was and gated, on our stand-ins
+iverilog -g2005 -s memory_start_tb -o "$work/start.vvp" \
+    gateware/memory/sim/memory_start_tb.v gateware/memory/sim/start_models.v \
+    gateware/memory/rtl/memory_clocks.v
+out=$(cd "$work" && vvp -n start.vvp)
+result=$(echo "$out" | grep -E "^(PASS|FAIL)" || true)
+echo "the start of the clocks:"
+echo "$out" | grep -vE "^(PASS|FAIL|VCD)|finish called" | sed 's/^/  /'
+echo "  ${result:-FAIL: it said neither PASS nor FAIL}"
+case "$result" in PASS*) ;; *) exit 1 ;; esac
 # the stream design through the memory (sim/stream_memory_top.v): the stream design's own
 # testbench, a sample every 3 clocks and every clock, and with a flush after 1,024 clocks;
 # each with a block going past the memory while it is empty (ways 1), then with every block
