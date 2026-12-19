@@ -5,7 +5,8 @@ use logica_device::{TriggerCondition, TriggerLevel};
 use logica_dla_firmware::commands::LINK_USB3;
 use logica_dla_firmware::identity::MODEL_DLA32;
 use logica_fnirsi_dla_protocol::packed::{
-    BLOCK_BYTES, Block as Packed, Decoder, Encoder, StartRule, Width, block_to_bytes,
+    BLOCK_BYTES, BLOCK_WORDS, Block as Packed, Decoder, Encoder, MAGIC, StartRule, VERSION, Width,
+    block_to_bytes, crc32,
 };
 
 mod faults;
@@ -216,6 +217,9 @@ struct Bench {
     /// Reads cut short by the reader, and empty pieces handed out.
     ended_early: bool,
     quiet: u32,
+    /// The relay's packets are all sent once the blocks are played (the firmware's count of
+    /// packets ran out) instead of the stream going quiet.
+    runs_out: bool,
 }
 
 impl Bench {
@@ -228,7 +232,7 @@ impl Bench {
                 stream.extend_from_slice(&word.to_le_bytes());
             }
         }
-        Self { fake, stream, played: 0, ended_early: false, quiet: 0 }
+        Self { fake, stream, played: 0, ended_early: false, quiet: 0, runs_out: false }
     }
 }
 
@@ -260,6 +264,9 @@ impl Link for &mut Bench {
                     return Ok(false);
                 }
             } else {
+                if self.runs_out {
+                    return Ok(true);
+                }
                 self.quiet += 1;
                 if !take(&[]) {
                     self.ended_early = true;
@@ -548,4 +555,222 @@ fn with_block_0_and_the_trigger_block_lost_the_start_is_said_to_be_unknown() {
     assert!(sink.end > 0, "what came is kept");
     let note = intake.feeder.loss_note().unwrap();
     assert!(note.contains("start is not known"), "{note}");
+}
+
+// ---------------------------------------------------------------- long captures
+
+/// A block of 32 channels that holds one run, as a design sends a quiet signal: `count` samples
+/// of `value`, from index `first`, with block number `sequence`. Built from the layout
+/// (`docs/packed-stream.md`), so that a capture of 2^40 samples is a few hundred blocks.
+fn quiet_block(sequence: u32, first: u64, value: u32, count: u64, last: bool) -> Packed {
+    let mut block = [0u32; BLOCK_WORDS];
+    // width 32 (code 2), the payload is runs, and the last-block flag
+    block[0] = (MAGIC << 16) | (VERSION << 8) | 2 | 1 << 2 | u32::from(last) << 3;
+    block[1] = sequence;
+    block[2] = u32::try_from(first & 0xFFFF_FFFF).unwrap();
+    block[3] = u32::try_from(first >> 32).unwrap();
+    block[4] = value;
+    block[5] = u32::try_from(count - 1).unwrap();
+    block[254] = 2;
+    block[255] = crc32(&block[..255]);
+    block
+}
+
+#[test]
+fn what_this_path_counts_is_the_stores_ceiling_not_the_stock_protocols_five_bytes() {
+    let caps = capabilities(32);
+    assert_eq!(caps.max_samples, Some((1 << 53) - 1));
+    assert!(caps.max_samples > Some((1 << 40) - 1), "the stock protocol's field does not apply here");
+    assert!(caps.limits.iter().all(|limit| limit.max_samples.is_none()));
+    // one fewer than the store holds, so that it is exact as a JavaScript number
+    assert_eq!(MAX_SAMPLES + 1, logica_core::store::MAX_SAMPLES);
+    let mut bench = Bench::new(MODEL_DLA32, &[]);
+    let mut device = analyser(&mut bench);
+    device.configure(&stream_config(vec![0], 100e6, 1 << 41)).expect("past 2^40 is allowed here");
+    device.configure(&stream_config(vec![0], 100e6, MAX_SAMPLES)).expect("the ceiling itself");
+    let error = device.configure(&stream_config(vec![0], 100e6, MAX_SAMPLES + 1)).unwrap_err();
+    assert!(error.0.contains("at most 9007199254740991 samples"), "{}", error.0);
+}
+
+/// 258 blocks of 2^32 samples each, the value changing at every block: 2^40 + 2^33 samples.
+fn past_2_40() -> (Vec<Packed>, u64) {
+    let blocks = 258u32;
+    let all: Vec<Packed> =
+        (0..blocks).map(|n| quiet_block(n, u64::from(n) << 32, n % 2, 1 << 32, n + 1 == blocks)).collect();
+    (all, u64::from(blocks) << 32)
+}
+
+#[test]
+fn a_capture_runs_past_2_40_samples_through_reader_decoder_and_feeder() {
+    let (blocks, wanted) = past_2_40();
+    assert!(wanted > 1 << 40);
+    let feeder = Feeder::new(vec![0], vec![info(0)], 100e6, wanted);
+    let mut intake = Intake::new(Width::W32, StartRule::FromZero, feeder);
+    let mut sink = Recorder::default();
+    // in pieces that cut the blocks anywhere
+    let bytes: Vec<u8> = blocks.iter().flat_map(block_to_bytes).collect();
+    for piece in bytes.chunks(1_500) {
+        intake.push(piece, &mut sink).unwrap();
+    }
+    assert!(intake.feeder.done());
+    assert_eq!(intake.feeder.samples(), wanted);
+    assert_eq!(sink.end, wanted);
+    assert_eq!(sink.edges[0].len(), 257, "one edge where each block differs from the one before");
+    assert_eq!(sink.edges[0][0], 1 << 32);
+    assert_eq!(*sink.edges[0].last().unwrap(), 257 << 32);
+    assert!(sink.edges[0].last().unwrap() > &(1 << 40), "an edge past 2^40");
+    assert_eq!(intake.feeder.lost, Losses::default());
+    assert_eq!(intake.feeder.loss_note(), None);
+}
+
+#[test]
+fn a_capture_of_the_analyser_past_2_40_samples_ends_with_a_note_that_says_why() {
+    let (blocks, wanted) = past_2_40();
+    let mut bench = Bench::new(MODEL_DLA32, &blocks);
+    let mut sink = Recorder::default();
+    {
+        let mut device = analyser(&mut bench);
+        device.configure(&stream_config(vec![0, 31], 100e6, wanted)).unwrap();
+        let outcome = device.run(&mut sink, &StopSignal::new()).unwrap();
+        assert_eq!(outcome, RunOutcome { samples: wanted, stopped: false });
+    }
+    assert!(bench.ended_early);
+    let note = sink.notes.iter().find(|note| note.contains("The capture ended")).expect("a note");
+    assert!(note.contains(&format!("at the {wanted} samples asked for (3.1 h)")), "{note}");
+    assert!(!note.contains("most"), "this was not a limit: {note}");
+}
+
+/// Block numbers across the wrap of the 32-bit number, with blocks lost just before and just
+/// after it. The first blocks hop over numbers that are declared lost (a jump of up to 2^31 - 1
+/// is a loss, not a replay), because 2^32 blocks are not played in a test.
+fn across_the_wrap() -> Vec<Packed> {
+    let numbers: [u32; 11] =
+        [0, (1 << 31) - 1, u32::MAX - 4, u32::MAX - 3, u32::MAX - 1, u32::MAX, 0, 2, 3, 4, 5];
+    // each block holds 1,000 samples; lost blocks are 1,000 samples each
+    let mut first = 0u64;
+    let mut expected = 0u32;
+    let mut blocks = Vec::new();
+    for (place, &number) in numbers.iter().enumerate() {
+        first += u64::from(number.wrapping_sub(expected)) * 1_000;
+        blocks.push(quiet_block(number, first, u32::from(place % 2 == 1), 1_000, place + 1 == numbers.len()));
+        first += 1_000;
+        expected = number.wrapping_add(1);
+    }
+    blocks
+}
+
+#[test]
+fn the_block_number_wraps_and_a_lost_block_either_side_is_counted_once() {
+    let blocks = across_the_wrap();
+    let mut decoder = Decoder::new(Width::W32);
+    let taken: Vec<_> = blocks.iter().map(|block| decoder.take(block, &mut |_| {}).unwrap()).collect();
+    let lost: Vec<u32> = taken.iter().map(|t| t.gap.map_or(0, |gap| gap.blocks)).collect();
+    // hop, hop, in order, one lost before the wrap, in order, the wrap itself, one lost after it
+    assert_eq!(lost, [0, (1 << 31) - 2, (1 << 31) - 5, 0, 1, 0, 0, 1, 0, 0, 0]);
+    assert_eq!(taken[5].sequence, u32::MAX);
+    assert_eq!((taken[6].sequence, taken[6].gap), (0, None), "block 0 again follows block 2^32 - 1");
+    assert_eq!(taken[6].start, taken[5].start, "block 0 after the wrap does not set the start again");
+    // each gap is where the blocks before it end
+    assert!(taken.iter().filter_map(|t| t.gap).all(|gap| gap.samples == u64::from(gap.blocks) * 1_000));
+
+    // what the feeder makes of it
+    let feeder = Feeder::new(vec![0], vec![info(0)], 100e6, u64::MAX);
+    let mut intake = Intake::new(Width::W32, StartRule::FromZero, feeder);
+    let mut sink = Recorder::default();
+    for block in &blocks {
+        intake.push(&block_to_bytes(block), &mut sink).unwrap();
+    }
+    let lost = &intake.feeder.lost;
+    assert_eq!(lost.blocks, ((1u64 << 31) - 2) + ((1 << 31) - 5) + 1 + 1);
+    assert_eq!(lost.places, 4);
+    assert_eq!(lost.numbers, [(1, (1 << 31) - 2), (1 << 31, u32::MAX - 5), (u32::MAX - 2, u32::MAX - 2)]);
+    let note = intake.feeder.loss_note().unwrap();
+    assert!(note.contains("and more"), "{note}");
+    assert_eq!(sink.end, intake.feeder.samples());
+    assert_eq!(intake.feeder.samples(), 11_000 + lost.samples, "every sample is accounted for, none twice");
+}
+
+#[test]
+fn the_reader_finds_the_next_block_across_the_wrap_after_a_damaged_one() {
+    let mut blocks = across_the_wrap();
+    // the block with the last number before the wrap is damaged, and garbage follows it
+    blocks[5][10] ^= 1;
+    let mut bytes: Vec<u8> = Vec::new();
+    for (place, block) in blocks.iter().enumerate() {
+        bytes.extend_from_slice(&block_to_bytes(block));
+        if place == 5 {
+            bytes.extend_from_slice(&[0x5A; 333]);
+        }
+    }
+    let feeder = Feeder::new(vec![0], vec![info(0)], 100e6, u64::MAX);
+    let mut intake = Intake::new(Width::W32, StartRule::FromZero, feeder);
+    let mut sink = Recorder::default();
+    for piece in bytes.chunks(777) {
+        intake.push(piece, &mut sink).unwrap();
+    }
+    let lost = &intake.feeder.lost;
+    assert!(lost.skipped_bytes >= 1024 + 333, "the damaged block and the garbage were passed over");
+    // block 2^32 - 1 never arrived: it is a gap before block 0, and the number says so
+    assert_eq!(lost.places, 5, "two hops, a block lost before the wrap, the damaged one and one after it");
+    assert_eq!(lost.numbers[2], (u32::MAX - 2, u32::MAX - 2), "block 2^32 - 3 is the first of the late ones");
+    assert_eq!(lost.blocks, ((1u64 << 31) - 2) + ((1 << 31) - 5) + 1 + 1 + 1);
+    // and the capture went on past the wrap to its last block
+    assert_eq!(intake.feeder.samples(), 10_000 + lost.samples);
+}
+
+#[test]
+fn a_capture_that_ends_at_its_length_says_so_and_at_a_limit_says_why() {
+    let blocks: Vec<Packed> =
+        (0..4).map(|n| quiet_block(n, u64::from(n) * 1_000, n % 2, 1_000, n == 3)).collect();
+    let mut bench = Bench::new(MODEL_DLA32, &blocks);
+    let mut sink = Recorder::default();
+    {
+        let mut device = analyser(&mut bench);
+        device.configure(&stream_config(vec![0, 31], 1e6, 3_000)).unwrap();
+        device.run(&mut sink, &StopSignal::new()).unwrap();
+    }
+    assert_eq!(sink.notes, ["The capture ended at the 3000 samples asked for (3.000 ms)."]);
+
+    let at_the_ceiling = count_note(MAX_SAMPLES, 100e6, Some("the most there is"));
+    assert_eq!(at_the_ceiling.level, NoteLevel::Info);
+    assert_eq!(
+        at_the_ceiling.message,
+        "The capture ended at 9007199254740991 samples (2.9 years), the most there is."
+    );
+    assert_eq!(lasted(500, 1e6), "0.500 ms");
+    assert_eq!(lasted(90_000_000, 1e6), "90.0 s");
+    assert_eq!(lasted(600_000_000, 1e6), "10.0 min");
+    assert_eq!(lasted(1_099_511_627_776, 1e8), "3.1 h");
+    assert_eq!(lasted(1_099_511_627_776, 1e6), "12.7 days");
+}
+
+#[test]
+fn a_capture_that_the_relay_cut_short_says_so_and_is_not_called_a_stop() {
+    let blocks: Vec<Packed> =
+        (0..3).map(|n| quiet_block(n, u64::from(n) * 1_000, n % 2, 1_000, false)).collect();
+    let mut bench = Bench::new(MODEL_DLA32, &blocks);
+    bench.runs_out = true;
+    let mut sink = Recorder::default();
+    let outcome = {
+        let mut device = analyser(&mut bench);
+        device.configure(&stream_config(vec![0, 31], 1e6, 1_000_000)).unwrap();
+        device.run(&mut sink, &StopSignal::new()).unwrap()
+    };
+    assert_eq!(outcome.samples, 3_000);
+    let note = sink.notes.iter().find(|note| note.contains("relay")).expect("a note");
+    assert!(note.contains("4294967292 blocks"), "{note}");
+    assert!(note.contains("ended at 3000 samples"), "{note}");
+
+    // when the person stopped it, the relay did not end it
+    let mut bench = Bench::new(MODEL_DLA32, &blocks);
+    bench.runs_out = true;
+    let stop = StopSignal::new();
+    stop.stop();
+    let mut sink = Recorder::default();
+    {
+        let mut device = analyser(&mut bench);
+        device.configure(&stream_config(vec![0, 31], 1e6, 1_000_000)).unwrap();
+        device.run(&mut sink, &stop).unwrap();
+    }
+    assert!(!sink.notes.iter().any(|note| note.contains("relay")));
 }

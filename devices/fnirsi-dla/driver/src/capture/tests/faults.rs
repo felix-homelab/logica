@@ -388,7 +388,11 @@ fn a_piece_that_is_not_whole_blocks_is_joined_to_the_next_and_nothing_is_lost() 
         device.run(&mut sink, &StopSignal::new()).unwrap()
     };
     assert_eq!(outcome, RunOutcome { samples: 200_000, stopped: false });
-    assert!(sink.notes.is_empty(), "the piece was cut, no byte was lost: {:?}", sink.notes);
+    assert_eq!(
+        sink.notes,
+        ["The capture ended at the 200000 samples asked for (20.000 ms)."],
+        "the piece was cut, no byte was lost, and the only note says why it ended"
+    );
     assert_quiet(&faulty);
 }
 

@@ -35,6 +35,35 @@ capture with a trigger holds only a window of that: some samples before the trig
 everything after. Its first block (number 0) then begins at the window's first sample, not at
 0; the samples before it are not part of the capture and are no gap.
 
+## How long a capture can be
+
+Nothing in the stream counts samples: the start command carries no count, the design runs
+until the host stops it, and the index in words 2 and 3 is 64 bits. So on this path the driver
+reports no limit of the device (`capture.rs`, `MAX_SAMPLES`): the longest capture is the
+capture store's, 2^53 samples less one (2.85 years at 100 MS/s). The stock protocol's five-byte
+count (2^40 - 1, 3 h 3 min at 100 MS/s) is the vendor device's field and applies only to the
+stock firmware (`PROTOCOL.md`). "Until I stop it" in the window asks for the store's ceiling on
+this path and says nothing of a limit.
+
+The counters that are narrower than 64 bits, and what each does at its end:
+
+- The block number (word 1) is 32 bits and wraps from 2^32 - 1 to 0 (4 TiB of blocks). The
+  decoder reads it with a wrapping difference, so a lost block before or after the wrap is
+  counted as one, and a jump of more than 2^31 blocks is out of order. Block 0 after the wrap
+  does not set the capture's start again. Tested by `the_block_number_wraps_...` in
+  `driver/src/capture/tests.rs` (blocks hop over declared losses to get there, because 2^32
+  blocks are not played in a test).
+- The relay in the firmware is one command that sends at most 2^32 - 1 packets, and the host
+  asks for 2^32 - 4 (`RELAY_BURSTS`). When they have all been sent the relay ends, and a capture
+  that is not yet complete ends with it: at 32 channels on the link's measured 250 MB/s that is
+  about 4.9 hours; quiet signals make far fewer blocks. The driver says so in a warning note
+  ("the analyser's relay passes on ... blocks at most in one run"). Going on past it needs a
+  host that asks for another relay while the design keeps sending, which loses blocks in
+  between, or a relay that counts more; neither is done.
+
+When a sample count ends a capture (the length asked for, or a ceiling), the capture carries an
+info note that says so, on this path and on the stock one.
+
 ## Samples
 
 A block holds its samples in one of two ways.

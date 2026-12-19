@@ -92,6 +92,16 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **"Until I stop it" on an analyser with Logica's firmware no longer ends after 3 hours at
+  100 MS/s.** The 2^40 samples limit belongs to the stock FNIRSI protocol; our own path now
+  reports the capture store's ceiling (2^53 samples, about 2.9 years at 100 MS/s) and the window
+  says nothing of a limit there, nor asks any device without one for a day. A soak's block
+  counters no longer wrap at 2^32. Fixes #185. (#187)
+
+- **A capture says why it ended when a sample count ended it.** An info note names the number of
+  samples asked for, or the ceiling that was reached; on Logica's firmware a warning also says
+  when the relay's 2^32 packets were all sent before the capture was complete. (#187)
+
 - **A live capture through the MCP server keeps up with the analyser.** While a capture runs,
   the server now takes in its data every 2 ms instead of every 50 ms. A DLA-32 Plus at
   100 MS/s on 32 channels used to arrive at under 1 MS/s with the engine nearly idle, its
