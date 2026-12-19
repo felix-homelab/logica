@@ -141,6 +141,8 @@ fn soak(test: &str, case: impl Fn(&mut Rng)) {
                 .map(String::as_str)
                 .or_else(|| e.downcast_ref::<&str>().copied())
                 .unwrap_or("(no message)");
+            // the case is over: the watchdog must not call the next, slower tests a hang
+            current.store(u64::MAX, Ordering::Relaxed);
             say(&format!(
                 "\nFAILED {test} with seed {seed}: {why}\nReplay: LOGICA_FUZZ_SEED={seed} LOGICA_FUZZ_ITERS=1 \
                  cargo test -p logica-protocols --test robustness -- --exact {test}\n"
@@ -201,6 +203,9 @@ fn registry() -> &'static Registry {
 }
 
 thread_local! {
+    /// Bytes of text in the config of the custom protocol under test: the decoder repeats a
+    /// person's own labels and messages back, so a text may be that much longer than usual.
+    static CONFIG_TEXT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The custom protocol under test on this thread (target [`CUSTOM`]).
     static CUSTOM_PROTOCOL: std::cell::RefCell<Option<Arc<dyn Protocol>>> = const { std::cell::RefCell::new(None) };
 }
@@ -777,7 +782,8 @@ fn check_bounds(t: Target, sig: &Signal, d: &Decoded, what: &str) {
     // beyond 2^52 samples a sample number no longer fits a float exactly, and the timing the
     // decoders work out in floats can be off by a few samples
     let exact = sig.end < 1 << 52;
-    let text = |s: &str| assert!(s.len() < 4096, "{} ({what}): a text of {} bytes", t.id, s.len());
+    let limit = 4096 + CONFIG_TEXT.with(|c| c.get());
+    let text = |s: &str| assert!(s.len() < limit, "{} ({what}): a text of {} bytes", t.id, s.len());
     for f in &r.frames {
         text(&f.label);
         f.detail.iter().for_each(|d| text(d));
@@ -1525,6 +1531,15 @@ fn exercise(rng: &mut Rng, p: &Arc<dyn Protocol>, what: &str) -> Option<()> {
 
 /// [`exercise`], and the frames the config describes.
 fn exercise_all(rng: &mut Rng, p: &Arc<dyn Protocol>, v: &Value, what: &str) {
+    fn text_in(v: &Value) -> usize {
+        match v {
+            Value::String(s) => s.len(),
+            Value::Array(a) => a.iter().map(text_in).sum(),
+            Value::Object(o) => o.iter().map(|(k, v)| k.len() + text_in(v)).sum(),
+            _ => 0,
+        }
+    }
+    CONFIG_TEXT.with(|c| c.set(text_in(v)));
     if exercise(rng, p, what).is_some()
         && let Ok(CustomConfig::PulseCode(cfg)) = custom::validate(v, &[])
     {
@@ -1942,6 +1957,22 @@ fn mutated_configs_are_refused_with_a_reason_or_work() {
         accepted.load(std::sync::atomic::Ordering::Relaxed),
         refused.load(std::sync::atomic::Ordering::Relaxed)
     );
+}
+
+/// A config that repeats a check says each problem once, not once per copy (seed 358211314 of
+/// `mutated_configs` made a text of 4227 bytes this way).
+#[test]
+fn a_repeated_check_reports_its_problem_once() {
+    let mut doc = built_in_json("ir-nec");
+    let checks = doc["checks"].as_array().expect("ir-nec has checks").clone();
+    doc["checks"] = json!((0..100).flat_map(|_| checks.clone()).collect::<Vec<_>>());
+    doc["id"] = json!("repeated");
+    let p = load(&doc).expect("a repeated check is valid");
+    let Ok(CustomConfig::PulseCode(cfg)) = custom::validate(&doc, &[]) else { panic!("a pulse-code config") };
+    // random bits break the inverse checks; every frame's text must stay short
+    for seed in 0..8 {
+        traffic_of_config(&mut Rng::new(seed), &cfg, &p);
+    }
 }
 
 /// Frames the config describes, with random bits, corrupted, decoded in every batching.
