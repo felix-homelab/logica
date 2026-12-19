@@ -348,6 +348,12 @@ fn summary(path: &Path, c: &CaptureSummary, container: Option<((u16, u16), u64)>
             format!("a {} decoder ({}), set up in the program that saved it", d.protocol, roles.join(", ")),
         );
     }
+    if let Some(why) = &c.failure {
+        line("Failed", why.clone());
+    }
+    if let Some(l) = &c.limit {
+        line("Ended", l.message.clone());
+    }
     for n in &c.notes {
         let level = match n.level {
             logica_core::capture::NoteLevel::Info => "Note",

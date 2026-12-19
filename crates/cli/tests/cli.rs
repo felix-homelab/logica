@@ -560,3 +560,64 @@ fn inspect_and_convert_keep_where_a_ring_capture_begins() {
         (Some(first), Some(12 * (1 << 24) + 999))
     );
 }
+
+/// A capture the guard ended at its memory limit, saved to `path`.
+fn save_guard_ended_capture(path: &str) {
+    use logica_engine::guard::GuardConfig;
+    use logica_engine::{Actor, Engine, EngineConfig, Event, Invocation};
+    let guard = GuardConfig {
+        memory_warn: 1,
+        memory_end: 2,
+        disk_warn: 0,
+        disk_end: 0,
+        every: std::time::Duration::ZERO,
+        free_space: std::sync::Arc::new(|_| Ok(u64::MAX)),
+    };
+    let mut e = Engine::new(EngineConfig { synthetic: true, guard, ..EngineConfig::default() });
+    let rx = e.subscribe();
+    let run = |e: &mut Engine, command: &str, input: Value| {
+        e.execute(&Actor::User, &Invocation { command: command.into(), input })
+            .unwrap_or_else(|x| panic!("{command}: {}", x.message))
+    };
+    let device = "synthetic/mix";
+    run(&mut e, "device.list", serde_json::json!({}));
+    run(&mut e, "device.connect", serde_json::json!({ "device": device }));
+    run(
+        &mut e,
+        "device.configure",
+        serde_json::json!({ "device": device, "config": { "channels": [0], "sampleRateHz": 1e8, "samples": 1u64 << 52, "mode": "stream" } }),
+    );
+    let id = run(&mut e, "capture.start", serde_json::json!({ "device": device, "wait": false }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let began = std::time::Instant::now();
+    loop {
+        e.poll();
+        if rx.try_iter().any(|ev| matches!(ev, Event::CaptureDone { capture, .. } if capture == id)) {
+            break;
+        }
+        assert!(began.elapsed().as_secs() < 60, "the capture did not end");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    run(&mut e, "file.save", serde_json::json!({ "capture": id, "path": path }));
+}
+
+#[test]
+fn inspect_shows_the_limit_that_ended_a_capture_as_json_and_as_text() {
+    let s = Scratch::new("limit");
+    let file = s.file("ended.lacap");
+    save_guard_ended_capture(&file);
+
+    let (code, out, err) = logica(&["inspect", "--json", &file]);
+    assert_eq!(code, EXIT_OK, "{err}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["limit"]["resource"], "memory", "{out}");
+    let why = v["limit"]["message"].as_str().unwrap().to_string();
+    assert!(v.get("failure").is_none(), "a limit is not a failure: {out}");
+
+    // the readable form says it on a line of its own, apart from the warning note
+    let (code, out, _) = logica(&["inspect", &file]);
+    assert_eq!(code, EXIT_OK);
+    assert!(out.contains(&format!("Ended      {why}")), "{out}");
+}

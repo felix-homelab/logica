@@ -297,21 +297,31 @@ impl Engine {
     }
 
     pub(crate) fn capture(&self, id: &str) -> Result<&Capture, CommandError> {
-        self.captures.get(id).ok_or_else(|| {
-            err(
+        self.captures.get(id).ok_or_else(|| self.missing(id))
+    }
+
+    /// Why there is no capture `id`: not begun yet (the device has delivered nothing, so its channels
+    /// and sample rate are not known and the capture is not in the session), or never there.
+    fn missing(&self, id: &str) -> CommandError {
+        if self.running.iter().any(|r| r.capture == id && !r.begun) {
+            return err(
                 ErrorCode::NotFound,
-                format!("There is no capture \"{id}\". session.get lists the open captures."),
-            )
-        })
+                format!(
+                    "Capture \"{id}\" has started but the device has not delivered its first data yet, so it is not open. It joins the session when the first data arrives: ask session.get, then try again."
+                ),
+            );
+        }
+        err(
+            ErrorCode::NotFound,
+            format!("There is no capture \"{id}\". session.get lists the open captures."),
+        )
     }
 
     pub(crate) fn capture_mut(&mut self, id: &str) -> Result<&mut Capture, CommandError> {
-        self.captures.get_mut(id).ok_or_else(|| {
-            err(
-                ErrorCode::NotFound,
-                format!("There is no capture \"{id}\". session.get lists the open captures."),
-            )
-        })
+        if !self.captures.contains_key(id) {
+            return Err(self.missing(id));
+        }
+        Ok(self.captures.get_mut(id).expect("checked above"))
     }
 
     /// Marks the capture a command changed as unsaved. Views are not stored in files, and opening,
