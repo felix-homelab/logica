@@ -44,8 +44,8 @@ module memory_buffer #(
     inout  wire [15:0]  ddr_dq
 );
 
-    wire clk_io, clk_io_a;
-    memory_clocks clocks (.clk_50m(clk_50m), .clk(clk), .clk_io(clk_io), .clk_io_a(clk_io_a), .ready(ready));
+    wire clk_io, clk_io_a, io_rst;
+    memory_clocks clocks (.clk_50m(clk_50m), .clk(clk), .clk_io(clk_io), .clk_io_a(clk_io_a), .io_rst(io_rst), .ready(ready));
     wire rst = !ready;
 
     wire         started, fifo_wr_valid, fifo_wr_ready, fifo_rd_valid, fifo_rd_ready, rdvalid;
@@ -79,7 +79,7 @@ module memory_buffer #(
     );
 
     ddr3_phy phy (
-        .clk(clk), .clk_io(clk_io), .clk_io_a(clk_io_a), .rst(rst),
+        .clk(clk), .clk_io(clk_io), .clk_io_a(clk_io_a), .rst(io_rst),
         .reset_n(reset_n), .cke(cke), .cs_n(cs_n), .ras_n(ras_n), .cas_n(cas_n), .we_n(we_n),
         .ba(ba), .a(a), .wrdata(wrdata), .rdvalid(rdvalid), .rddata(rddata),
         .read_shift(read_shift), .read_latency(read_latency), .delay_move(16'd0),

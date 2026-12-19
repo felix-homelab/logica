@@ -664,8 +664,8 @@ design with the memory; timing met with 0.61, 0.51 and 0.61 ns to spare):
 Whether the load that dropped was one without the memory is not seen from outside: the
 design does not say to the MCU what its calibration found.
 
-**What makes a start go wrong is not known, and starting again inside the design did not
-cure it.** 32 words coming back right is not enough to tell (the two loads above that
+**What made a start go wrong was not known then, and starting again inside the design did
+not cure it.** 32 words coming back right is not enough to tell (the two loads above that
 calibrated and then read half their words wrong). Three ways of starting again when the
 trial fails were built and loaded, each also in a build that makes the first trial count
 as failed, so that a good start has to survive a new one:
@@ -682,9 +682,82 @@ good in one build and bad in the next, and never a new draw; what is drawn when 
 design is loaded was not reproduced. The states it lands in are the ones the bad loads
 show (no pin a slot; pins 0 to 7 without one), which points at the moment the PHY's cells
 are let go relative to the I/O clock, but that is a guess. None of the three is in the
-design. Two things are left to try: letting the cells go while the I/O clock is held
-(`GTP_IOCLKBUF` has a gate, not looked at yet), and the computer loading the design again
-when it did not pass, for which the design first has to say so to the MCU.
+design. Two things were left to try: letting the cells go while the I/O clock is held
+(`GTP_IOCLKBUF` has a gate), and the computer loading the design again when it did not
+pass. The first was the cure (next section).
+
+### The cause, and the start with the clock held (2026-12-19)
+
+**What went wrong was the moment the PHY's cells were let go.** Every serialiser and
+deserialiser has a counter of its own that counts the I/O clock's edges from the moment its
+reset lets go, and hands its 8 bits to or from the logic at one count of it; the divider that
+makes the logic's clock counts the same way (PROVENANCE.md, build 94). The reset was the
+PLL's lock (and the global reset at the end of loading), let go while the 400 MHz clock ran,
+and it reaches the 70-odd cells and the divider over the fabric at different times. When
+that moment falls near an edge of the I/O clock, which it does at random on each load, some
+cells start an I/O clock after the others: their words move by two slots against the rest,
+or meet the logic's clock on its edge. On the read side the calibration takes that up (it is
+why some loads put some pins at slot 4 and others at 6, two slots apart); on the write side,
+the commands and the address nothing can: a byte's data two slots off its strobe, or a
+command or a mode register taken wrong, which are the bad loads' states (nothing found, one
+byte without a slot, or calibrated and then many words wrong). Starting again from inside
+let the cells go at a time fixed by the build, hence one fixed state per build.
+
+**What is done now** (`rtl/memory_clocks.v`, `GATED`): both I/O clock buffers use their gate.
+On the oscillator, which runs on while the I/O clock is stopped, the start waits for the lock,
+holds the I/O clock at the buffers, lets the divider and the cells go while no edge comes
+(1.28 µs after the lock), opens the gates 320 ns later and tells the logic 320 ns after that:
+every cell of a region and the divider take the same first edge. The controller and the rest
+start on the logic's clock once told, so the memory's own start (RESET#, CKE, the mode
+registers, ZQ) is unchanged. `sim/memory_start_tb.v` shows the difference on stand-ins of our
+own (`sim/start_models.v`) that start as the facts say: eight serialisers whose resets reach
+them 0.4 ns apart; with the old start 1,193 of 3,190 slots had the cells apart, with the
+gated one none in 1,599. Two wrong copies (the gates always open; the cells let go after the
+gates open) fail it; a third, the cells let go in the same oscillator clock as the gates are
+told to open, passes, because a gate takes its order on two falling edges of the I/O clock,
+later than the 2.8 ns over which the testbench's resets arrive.
+
+What the memory's own start was checked against (JEDEC DDR3, as in PROVENANCE.md): RESET#
+low 200 µs with CKE low, CKE high 500 µs after RESET#, the clock running before, tXPR
+(270 ns) to the first mode register, MR2, MR3, MR1, MR0 (with DLL reset) 4 memory clocks
+apart, tMOD (12) to ZQCL, and 512 clocks of ZQ calibration, which also cover the DLL's lock
+(tDLLK, 512) before the first read; ODT low throughout. Nothing there is missing or short,
+and the model of the memory checks each of these waits. Write levelling and a read strobe
+gate are not used (the PHY reads without the strobe, and writes leave on the one clock).
+
+On a DLA-32 Plus (firmware 0.2.0, each load `dla_fw load` and `usb3 stay`, then the long
+test's report read with `dla_capture` and `LOGICA_WORDS`; a load counts as good when the
+trial passed, every pin found a slot, and no word was wrong of the first 134 to 166 million
+checked), the three builds loaded in turn:
+
+| build | start | loads | bad | how the bad ones went |
+|-------|-------|-------|-----|-----------------------|
+| 91, the long test as it was | as it was | 65 | 12 | 6 found nothing at any latency; 2 found no slot for pins 0 to 7 (`88888888…`); 4 passed the trial, every pin at slot 6, and then read 2^27 words wrong on pins 6 and 9 to 11 (3 loads) or 5, 6 and 8 to 11 |
+| 98, the same source as 95, `GATED = 0` | as it was | 25 | 3 | 2 found nothing; 1 found every pin and failed the trial, every pin with bad words |
+| 95, the long test | gated | 105 | 0 | every load latency 6, every pin at slot 6, the trial passed, no bad word in at least 134 million words |
+
+- **With the gated start every load came up the same**: latency 6 and every pin at slot 6,
+  the trial passed, no bad word. Before it, the old build and the same source without the
+  gate drew a bad load 15 times in 90 (one in six), and their good loads did not all
+  calibrate alike (`4444444466444444`, `4644666666666666`, `4444466666444444`). At that
+  rate 105 good loads in a row would come by chance less than once in a hundred million.
+- **The trial of #134 did not catch every bad load.** Four loads of build 91 passed it and
+  then read 2^27 words wrong on four to six pins (6, 9, 10 and 11, once also 5 and 8), so a
+  capture on such a load would have had damaged blocks. The trial stays; with the gated
+  start it has found nothing to refuse.
+- The capture design with the gated start (build 96, `CHECK = 3`): 15 loads, each with a
+  relay of 262,144 blocks at 100 MS/s (`dla_fw usb3 relay 262144 4 100000000`): every
+  block and sample right, none dropped, none lost, 107 million samples each.
+
+Builds 95 (the long test, 0.60 ns to spare, `memory_top.bin` SHA-256 `a0ed48ac…11a6`), 96 (the
+sample buffer, 0.40 ns, `29f89b56…d374`) and 97 (the inputs design with the memory, 0.54 ns; not
+run: its bench command switches the test outputs on), all one placement; build 98 is the long
+test from the same source with `GATED = 0` (0.74 ns, `332a9c11…56a4`), the control. The second
+gate and the divider's region are one fact the build shows: both gates were placed
+(`IOCKGATE` 2). Whether the two regions' gates open on the same edge is set by the placement,
+not by the load: the address, CKE and RESET# then lie a whole I/O clock either way of the
+commands at most, which leaves CK's edge inside their slots; every load of build 95 started
+the same, which says it is right for that build, not for every one.
 
 ## What a first build showed (2026-12-16)
 

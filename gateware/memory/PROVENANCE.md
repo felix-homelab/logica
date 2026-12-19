@@ -88,5 +88,19 @@ file of another project was opened.
 - **The bench design on a DLA-32 Plus** (build 98, loaded from the bench as the other designs
   are): the sweep in README.md, read through the driver's `dla_capture`.
 
+- **A lookup of how the I/O cells start** (2026-12-19, build 94 of the new build server, at
+  the maintainer's word that the suite's library files may be read for facts) printed, of the
+  models of `GTP_IOCLKBUF`, `GTP_IOCLKDIV`, `GTP_OSERDES` and `GTP_ISERDES`, the lines that
+  declare them and the lines with chosen words (reset, count, gate, the clocked blocks). The
+  script and its output stayed in the agent's scratch folder. Facts taken and used for the
+  gated start (`rtl/memory_clocks.v`) and the stand-ins in `sim/start_models.v`, which are our
+  own: the serialiser and the deserialiser each count the edges of their I/O clock (`SERCLK`,
+  `DESCLK`) in a counter of their own, cleared while `RST` is high (and by the global reset),
+  armed by the first rising edge after it lets go and counting from the next; in 1:8 they
+  take their word at one count of it (the serialiser from what `RCLK` registered). The
+  divider counts its `CLKIN` the same way from `RST_N`, asynchronously cleared. With
+  `GATE_EN` "TRUE" the I/O clock buffer takes `DI` on falling edges of `CLKIN` through two
+  registers and lets `CLKIN` through while they hold it high.
+
 No guide of the suite was read. Which of these primitives the PGL22G has, and at which
 clock rates, is to be confirmed by a build before the design depends on it.
