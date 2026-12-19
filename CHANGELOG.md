@@ -70,7 +70,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **A damaged block from Logica's own analyser design is named by its place.** The capture's
   error says which block that came from the analyser could not be read, and a block whose
   samples would run past the last possible index is refused with a reason instead of crashing
-  the reader. (#149)
+  the reader. (#152)
 - **`logica convert` no longer leaves a half-written output or replaces a good one when it fails,
   and `logica <command> --help` prints the help.** A folder given as a file is named as a folder.
   (#151)

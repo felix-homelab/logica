@@ -23,6 +23,9 @@ Logica
 │   │   ├── [x] Sessions, the command API, events
 │   │   ├── [x] Undo history: every mutating command has its inverse
 │   │   ├── [x] Device leases for hardware commands
+│   │   ├── [x] Hardened against bad input: seeded fuzz and soak tests for the importers, the
+│   │   │       .lacap reader, the decoders, the undo history and the MCP server (stdio and
+│   │   │       HTTP); the store holds at most 2^44 samples and the history 10,000 entries
 │   │   └── [x] The contract is defined once; the TypeScript types are generated from it
 │   ├── [x] Protocols
 │   │   ├── [x] Decoders: UART, SPI, I²C, I²S, CAN, JTAG, SWD, PWM, NEC infrared, DHT,
@@ -42,7 +45,8 @@ Logica
 │   │   └── [x] Saves .lacap, one file that survives an interrupted save
 │   ├── [x] MCP server: open, capture, decode, search, measure, render, point out;
 │   │       every agent action is recorded and can be undone
-│   ├── [x] Command line: inspect, convert, open, mcp (also headless over stdio)
+│   ├── [x] Command line: inspect, convert (whole or not at all), open, mcp (also headless
+│   │       over stdio)
 │   ├── [~] Desktop window (Electron, React; being rebuilt, docs/development/ui.md)
 │   │   ├── [x] Start screen: open a file, the analysers found, how an agent connects
 │   │   ├── [x] Captures as tabs; save, save as, close with a question
@@ -218,6 +222,8 @@ Logica
     │   ├── [x] Who loads the FPGA: it reads the flash itself once the MCU gives it supply
     │   ├── [x] The stock device from outside: USB protocol, rates, memory, trigger, its faults
     │   ├── [x] The packed stream of our own: layout, decoder, reference encoder
+    │   │       (fuzz-tested through the protocol and the driver; a damaged block is named,
+    │   │       and a failed capture start switches the link to the design off again)
     │   ├── [~] The pins of the memory, the threshold, the outputs: the DLA-16 Plus's list,
     │   │       which every readout agrees with; not tested one by one
     │   └── [ ] Not known: the memory's supply voltage; what PB22 and the FPGA's pins P8
