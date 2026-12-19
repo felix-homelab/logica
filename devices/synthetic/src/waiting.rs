@@ -134,3 +134,43 @@ impl FirmwareUpdate for Waiting {
         Ok("wrote the MCU application (APP_TEST.bin), started the firmware".into())
     }
 }
+
+pub const OWN_FIRMWARE_ID: &str = "synthetic/own-firmware";
+
+/// Offers one pretend DLA that runs Logica's own firmware but has no capture design, as the
+/// list shows a real one in that state (`devices/fnirsi-dla/driver/src/adapter.rs`), for the
+/// window's tests of the badge that says so. It cannot capture.
+pub struct OwnFirmwareDriver;
+
+impl VirtualDriver for OwnFirmwareDriver {
+    fn id(&self) -> &str {
+        "synthetic-own-firmware"
+    }
+    fn name(&self) -> &str {
+        "Pretend analyser with Logica's firmware"
+    }
+    fn hotplug(&self) -> bool {
+        true
+    }
+    fn enumerate(&self) -> Vec<DeviceInfo> {
+        vec![DeviceInfo {
+            id: OWN_FIRMWARE_ID.into(),
+            driver: "fnirsi-dla".into(),
+            model: "FNIRSI DLA-32 Plus".into(),
+            serial: None,
+            firmware: Some("Logica 0.1.0".into()),
+            port: Some("1-2.3".into()),
+            link_speed: None,
+            channels: 0,
+            updatable: false,
+            problem: None,
+            waiting: Some(
+                "It runs Logica's own firmware 0.1.0, which captures on USB 3 with a capture design of Logica's in its FPGA; load one and move it to USB 3."
+                    .into(),
+            ),
+        }]
+    }
+    fn open(&self, _: &str) -> Result<Box<dyn Device>, DeviceError> {
+        Err(DeviceError::new("The pretend analyser has no capture design and cannot capture."))
+    }
+}

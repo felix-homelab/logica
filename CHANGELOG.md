@@ -9,6 +9,19 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **A live capture is warned of, then ended, before memory or disk run out.** While a capture
+  runs, Logica watches the memory its data takes and the free space on the disk with the working
+  folder. It warns once (at half of the machine's memory, or below 10 GB free) with the time left
+  at the current rate, and ends the capture before the end (three quarters of memory, or 5 GB
+  free), keeping everything that arrived so it can be saved. Such a capture says which limit it
+  reached in its summary, in `capture.done` and in its saved file, apart from a failure or a stop.
+  MCP clients get a `capture.limit` event and an updated summary. (#196)
+
+- **An analyser that runs Logica's own firmware carries a badge.** The start screen and the
+  analyser panel show "Logica firmware 0.1.0" next to the model, with a tooltip that says what it
+  means, and "About this analyser" says whose firmware it is. An analyser on FNIRSI's own
+  firmware has no badge. (#191)
+
 - **A long, mostly quiet capture is saved as a small file.** A `.lacap` file now holds a run of
   quiet stretches as one record, so its size follows the activity in a capture, not its length:
   2^50 samples on two channels with a few edges take about 3 kB instead of 5 GiB. Such a file is
@@ -54,6 +67,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   instead of guessing. (#172)
 
 ### Changed
+
+- **The window offers no sample rate below 50 MS/s.** The analyser panel, the start screen and
+  "About this analyser" list rates from 50 MS/s up; a Stream starts at the lowest of them the
+  connection keeps up with, and "Until I stop it" on an FNIRSI DLA now runs 6 h 6 min at most
+  instead of days. A rate remembered from before becomes 50 MS/s without an error. The engine,
+  MCP and the command line still offer every rate, and a device with nothing that fast keeps
+  its own rates. (#190)
 
 - **A VCD file with a timestamp far beyond the rest opens as a long quiet stretch.** Only a
   span past 2^53 samples is refused, and the message names the timestamp; below that the

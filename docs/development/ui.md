@@ -144,6 +144,14 @@ command exists for agents and the command line too (ADR 0001).
   stopped says for how long only where the device counts the samples and the count ends it
   within a day (the stock DLA protocol at 25 MS/s and up); where the device sets no count it asks
   for the capture store's ceiling (2^53 samples), not for a day.
+  The window offers no sample rate below 50 MS/s (`MIN_OFFERED_RATE_HZ` in `captureplan.ts`); the
+  engine, the command API, MCP and the command line keep every rate. The store cuts each device's
+  rates when it reads the session, so the start screen, the panel, "About this analyser" and
+  capturing several analysers together all see the same list. A device with nothing at 50 MS/s or
+  faster (the synthetic device, a virtual analyser set up with slow rates) keeps its rates, so it
+  can still capture. A rate remembered from an earlier session that is no longer offered becomes
+  the lowest one offered. A Stream starts at the lowest offered rate the connection keeps up with
+  for the channels.
   It shows only what the device has, says what stands in the way before the start, remembers
   the settings per kind of device, and offers to take over a device an agent holds.
 - The inspector, next to the rail, for what is selected. A decoder (its group's name
@@ -224,7 +232,14 @@ command exists for agents and the command line too (ADR 0001).
   placeholder serial is said to be one), connection speed, USB port, driver and id, and under
   "What it can do" the channels, rates, modes, memory, threshold, trigger and outputs, all as
   the driver reported them. What a device does not report reads "Not reported". "Copy" puts
-  it on the clipboard as text for a report.
+  it on the clipboard as text for a report. A DLA that runs Logica's own firmware carries the
+  badge "Logica firmware 0.1.0" (`FirmwareBadge.tsx`: text with a tooltip that says what it means,
+  so not colour alone) on the start screen's list and the panel's header, and its name in the
+  panel's list of analysers says so; the firmware row of "About this analyser" says whose
+  firmware it is. The window tells the two apart by the `firmware` the driver reports: "Logica
+  x.y.z" for ours (`adapter.rs`), the vendor's own number for the stock firmware, which gets no
+  badge. No contract change: the field was already there. The e2e test uses a pretend DLA
+  (`LOGICA_TEST_OWN_FIRMWARE_DEVICE=1`).
 - Resizable panels: the side panel, the inspector (each with its own remembered width, in
   the same place) and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,

@@ -2,7 +2,7 @@
 // choices, sample counts, and problems explained before anything starts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { captureToReplace, untilStoppedLimit, untilStoppedText, MOST_SAMPLES, longTime, mostSamples, lengthFor, UNTIL_STOPPED_SECONDS, channelLabel, commonRates, configFor, defaultChoice, guessShared, problems, samplesFor, titleFor, togetherIssues, togetherProblems, captureSteps, currentStep, shortModel, togetherTitle } from '../src/renderer/src/captureplan.ts';
+import { offeredRates, offeredCaps, withOfferedRate, MIN_OFFERED_RATE_HZ, captureToReplace, untilStoppedLimit, untilStoppedText, MOST_SAMPLES, longTime, mostSamples, lengthFor, UNTIL_STOPPED_SECONDS, channelLabel, commonRates, configFor, defaultChoice, guessShared, problems, samplesFor, titleFor, togetherIssues, togetherProblems, captureSteps, currentStep, shortModel, togetherTitle } from '../src/renderer/src/captureplan.ts';
 import { rate } from '../src/renderer/src/format.ts';
 
 const vla = {
@@ -286,6 +286,54 @@ test('a new capture replaces only an unsaved, finished capture from an analyser,
   assert.equal(captureToReplace('replace', { ...live, source: { kind: 'file' }, path: 'a.demo' }), null, 'an opened file');
   assert.equal(captureToReplace('replace', { ...live, source: { kind: 'synthetic' } }), null);
   assert.equal(captureToReplace('replace', { ...live, state: 'capturing' }), null, 'still running, on another analyser');
+});
+
+test('the window offers nothing below 50 MS/s, and keeps every rate of a device that has nothing faster', () => {
+  assert.equal(MIN_OFFERED_RATE_HZ, 50e6);
+  assert.deepEqual(offeredRates([1e6, 4e6, 25e6, 40e6, 50e6, 100e6, 1e9]), [50e6, 100e6, 1e9]);
+  assert.deepEqual(offeredRates([1e6, 10e6, 25e6]), [1e6, 10e6, 25e6], 'a device with only slow rates stays usable');
+  assert.deepEqual(offeredRates([49_999_999, 50e6]), [50e6]);
+  assert.deepEqual(offeredRates([]), []);
+  const caps = { ...dla, ratesHz: [1e6, 50e6, 100e6] };
+  assert.deepEqual(offeredCaps(caps).ratesHz, [50e6, 100e6]);
+  assert.deepEqual({ ...offeredCaps(caps), ratesHz: caps.ratesHz }, caps, 'only the rates change');
+  const fast = { ...dla, ratesHz: [100e6, 250e6] };
+  assert.equal(offeredCaps(fast), fast, 'nothing to cut: the same object');
+  assert.equal(offeredCaps({ ...dla, ratesHz: [1e6] }).ratesHz.length, 1);
+});
+
+test('a remembered rate that is no longer offered falls back to the lowest one offered, without a message', () => {
+  const caps = offeredCaps({ ...dla, ratesHz: [1e6, 10e6, 50e6, 100e6, 250e6] });
+  const old = { channels: [0, 1], rateHz: 1e6, mode: 'stream', thresholdVolts: 1.6, trigger: null, title: 'Live: x' };
+  const back = withOfferedRate(old, caps);
+  assert.equal(back.rateHz, 50e6);
+  assert.deepEqual({ ...back, rateHz: old.rateHz }, old, 'everything else is kept');
+  const kept = { ...old, rateHz: 100e6 };
+  assert.equal(withOfferedRate(kept, caps), kept, 'an offered rate stays');
+  assert.deepEqual(problems(caps, back, { untilStopped: false, seconds: 0.1 }, rate).filter((p) => /not a rate/.test(p)), []);
+});
+
+test('a first choice for a stream is the lowest offered rate the connection keeps up with', () => {
+  const caps = {
+    ...dla,
+    ratesHz: [50e6, 100e6, 250e6],
+    modes: ['stream'],
+    limits: [
+      { maxChannels: 8, maxRateHz: 250e6, modes: ['stream'] },
+      { maxChannels: 32, maxRateHz: 100e6, modes: ['stream'] },
+    ],
+    channels: Array.from({ length: 32 }, (_, i) => i),
+  };
+  assert.equal(defaultChoice(caps, 'DLA').rateHz, 50e6, 'the lowest offered');
+  const tight = { ...caps, limits: [{ maxChannels: 32, maxRateHz: 40e6, modes: ['stream'] }] };
+  assert.equal(defaultChoice(tight, 'DLA').rateHz, 50e6, 'nothing fits: still the lowest offered, and the problems say why');
+});
+
+test('the longest "until I stop it" at the lowest offered rate is hours, not days', () => {
+  const counted = { ...dla, maxSamples: 2 ** 40 - 1 };
+  const lowest = untilStoppedLimit(counted, 50e6);
+  assert.equal(longTime(lowest), '6 h 6 min');
+  assert.equal(longTime(untilStoppedLimit(counted, 100e6)), '3 h 3 min');
 });
 
 // Logica's own capture design reports no count of 2^40: the engine's store (2^53 samples) is its ceiling
