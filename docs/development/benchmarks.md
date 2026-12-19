@@ -30,6 +30,36 @@ with the queue of #203 holding bytes. The pump rows are the same bench with `LOG
 | `pattern32`, pump 20 ms | 20.3 MS/s (51 MB/s) | 112 MS/s (281 MB/s) |
 | `pattern8`, pump 20 ms | 53.3 MS/s | 117 MS/s |
 
+Each stage alone, on 64 MiB of packed stream (best of 3; MS/s and MB/s of the packed bytes).
+"Reader" is `packed::Reader` and the decoder; "feeder" adds the driver's conversion of runs to
+each channel's edges; "relay" adds the owned copies into the engine's queue; "store" adds the
+store's append on the calling thread (the working file on disk costs the same as memory: the
+store writes in the background). The decoder's runs were calls through a pointer before the
+second change; the "before" is the first column.
+
+| Signal | Reader before / after | + feeder before / after | + relay | + store | Edges into the store |
+|---|---|---|---|---|---|
+| `pattern32` | 217 / 248 MS/s | 132 / 139 MS/s | 133 MS/s | 87 MS/s | 234 M/s |
+| `pattern16` | 322 / 388 MS/s | 160 / 173 MS/s | 164 MS/s | 100 MS/s | 233 M/s |
+| `pattern8` | 430 / 569 MS/s | 150 / 200 MS/s | 188 MS/s | 108 MS/s | 235 M/s |
+| `sparse` | 1,806 / 1,958 MS/s | 1,303 / 1,334 MS/s | 1,288 MS/s | 993 MS/s | 167 M/s |
+| `worst` | 123 / 147 MS/s | 35 / 36 MS/s | 28 MS/s | 7 MS/s | 140 M/s |
+
+Where the time goes (a sample of the profile of the reader, decoder and feeder on `pattern32`,
+one thread): the feeder's per-edge work 31 %, the decoder's `take` 27 %, the reader's block
+check (mark, CRC, copy) 24 %, the run hand-offs between them 14 %, the rest 4 %. Nothing is
+per sample that could be per run: a busy stream is a run for every sample, and an edge for
+nearly every sample. The store takes 234 M edges/s and the device thread's reading and
+feeding about 130 MS/s, so on this pattern the device's thread is the limit, then the store;
+the 2 ms polling, the events (one a poll) and the working file are not.
+
+Sustained, whole engine, `pattern32`, 60 s: 133 MS/s, 333 MB/s, steady from the first second
+(polls 7 ms apart at most, longest 26 ms: the poll's 25 ms budget). That is 3.3 times what a
+100 MS/s capture on 32 channels needs, and 1.3 times the 250 MB/s the link carries. The 410 to
+512 MB/s of the modes in #208 need more than one thread for reading and feeding (the next
+step, in #203); a signal that is all edges (`worst`, 16 per sample) is the store's limit, 140
+M edges/s, 29 MB/s of packed stream, and no mode of the analyser makes that.
+
 ## The engine and the MCP tools, before and after a round of speed-ups (December 2026)
 
 Machine: a development laptop (Intel Core i7-1370P, Windows 11, Rust 1.100.0), not the reference

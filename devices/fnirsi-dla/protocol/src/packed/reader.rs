@@ -101,7 +101,7 @@ impl Reader {
     /// Takes the next bytes of the stream, in pieces of any length, and hands what they hold to
     /// `out` in order. A piece that ends inside a block is carried to the next. Fails once too
     /// much of the stream was unreadable, and then for good.
-    pub fn push(&mut self, mut rest: &[u8], out: &mut dyn FnMut(Item)) -> Result<(), ReadError> {
+    pub fn push<F: FnMut(Item) + ?Sized>(&mut self, mut rest: &[u8], out: &mut F) -> Result<(), ReadError> {
         if let Some(error) = self.failed {
             return Err(error);
         }
@@ -139,7 +139,7 @@ impl Reader {
     }
 
     /// Says what is left when the stream ends: bytes held back that never became a block.
-    pub fn finish(&mut self, out: &mut dyn FnMut(Item)) {
+    pub fn finish<F: FnMut(Item) + ?Sized>(&mut self, out: &mut F) {
         self.skipped += self.len as u64;
         self.len = 0;
         if self.skipped > 0 {
@@ -150,7 +150,11 @@ impl Reader {
 
     /// Looks at the bytes in front: a block (taken or refused, 1,024 bytes used) or not one (some
     /// of the bytes passed over). Returns how many bytes it used.
-    fn examine(&mut self, window: &[u8; BLOCK_BYTES], out: &mut dyn FnMut(Item)) -> Result<usize, ReadError> {
+    fn examine<F: FnMut(Item) + ?Sized>(
+        &mut self,
+        window: &[u8; BLOCK_BYTES],
+        out: &mut F,
+    ) -> Result<usize, ReadError> {
         if let Some(block) = whole_block(window) {
             if self.skipped > 0 {
                 out(Item::Skipped { bytes: self.skipped });

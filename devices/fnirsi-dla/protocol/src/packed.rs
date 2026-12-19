@@ -692,8 +692,13 @@ impl Decoder {
     }
 
     /// Takes one block and hands its samples to `sink` as runs, in order. Equal samples that
-    /// follow each other inside the block come as one run.
-    pub fn take(&mut self, block: &Block, sink: &mut dyn FnMut(Run)) -> Result<Taken, PackedError> {
+    /// follow each other inside the block come as one run. Generic in the sink so that a run
+    /// is not a call through a pointer: a busy stream is a run for every sample.
+    pub fn take<F: FnMut(Run) + ?Sized>(
+        &mut self,
+        block: &Block,
+        sink: &mut F,
+    ) -> Result<Taken, PackedError> {
         if self.ended {
             return Err(PackedError::Ended);
         }
