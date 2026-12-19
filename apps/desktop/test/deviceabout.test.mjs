@@ -82,5 +82,6 @@ test('the longest stream says how long it lasts at the slowest and the fastest r
   assert.equal(value(facts, 'Sample rate'), '50 MS/s to 1000 MS/s');
   assert.equal(note(facts, 'Longest stream'), 'That is 6 h 6 min at 50 MS/s, the slowest rate offered, and 18 min at 1000 MS/s.');
   assert.equal(note(abilityFacts(dla, { ...caps, ratesHz: [50e6] }, rate), 'Longest stream'), 'That is 6 h 6 min at 50 MS/s.');
-  assert.match(note(abilityFacts(dla, { ...caps, ratesHz: [1e3, 1e9] }, rate), 'Longest stream'), /^That is 12726 days at 0\.001 MS\/s/);
+  assert.match(note(abilityFacts(dla, { ...caps, maxSamples: 2 ** 35, ratesHz: [1e3, 1e9] }, rate), 'Longest stream'), /^That is 398 days at 0\.001 MS/);
+  assert.match(note(abilityFacts(dla, { ...caps, ratesHz: [1e3, 1e9] }, rate), 'Longest stream'), /^That is 35 years at 0\.001 MS\/s/);
 });

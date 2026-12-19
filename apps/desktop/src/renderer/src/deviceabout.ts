@@ -35,8 +35,9 @@ const count = (n: number): string => n.toLocaleString('en-US');
 const plural = (n: number, one: string): string => `${count(n)} ${one}${n === 1 ? '' : 's'}`;
 const volts = (v: number): string => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} V`;
 
-/** A length of time as people say it, in days from two days on. */
+/** A length of time as people say it, in days from two days on and in years from two years on. */
 function span(seconds: number): string {
+  if (seconds >= 2 * 365 * 86_400) return `${Number((seconds / (365 * 86_400)).toPrecision(2))} years`;
   return seconds >= 2 * 86_400 ? `${Math.round(seconds / 86_400)} days` : longTime(seconds);
 }
 

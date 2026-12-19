@@ -333,7 +333,7 @@ test('the longest "until I stop it" at the lowest offered rate is hours, not day
   const counted = { ...dla, maxSamples: 2 ** 40 - 1 };
   const lowest = untilStoppedLimit(counted, 50e6);
   assert.equal(longTime(lowest), '6 h 6 min');
-  assert.equal(longTime(untilStoppedLimit(counted, 100e6)), '3 h 3 min
+  assert.equal(longTime(untilStoppedLimit(counted, 100e6)), '3 h 3 min');
 });
 
 // Logica's own capture design reports no count of 2^40: the engine's store (2^53 samples) is its ceiling
