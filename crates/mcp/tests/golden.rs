@@ -87,6 +87,18 @@ fn a_capture_line_says_why_a_capture_failed_and_says_nothing_otherwise() {
 }
 
 #[test]
+fn a_ring_capture_line_says_where_its_kept_part_begins() {
+    let mut c = json!({
+        "id": "c1", "title": "Ring", "sampleCount": 300_000_000u64, "sampleRateHz": 1e8, "seconds": 3.0,
+        "channels": [{ "index": 0, "name": "CH0" }]
+    });
+    let whole = text::capture_line(&c);
+    c["firstSample"] = json!(1u64 << 28);
+    let ring = text::capture_line(&c);
+    assert_eq!(ring, format!("{whole}, newest part kept from sample 268435456 (2.684 s dropped)"));
+}
+
+#[test]
 fn a_capture_line_says_which_limit_ended_it_and_a_limit_event_refreshes_the_summary() {
     let mut c = json!({
         "id": "c1", "title": "Bench", "sampleCount": 1000, "sampleRateHz": 1e8, "seconds": 1e-5,

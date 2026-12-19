@@ -115,6 +115,13 @@ pub fn capture_line(c: &Value) -> String {
         format::time(c["seconds"].as_f64().unwrap_or(0.0)),
         channels.join(", ")
     );
+    // a ring capture keeps its newest part; sample numbers still count from its start
+    if let Some(first) = c["firstSample"].as_u64().filter(|&f| f > 0) {
+        line.push_str(&format!(
+            ", newest part kept from sample {first} ({} dropped)",
+            format::time(first as f64 / rate.max(f64::MIN_POSITIVE))
+        ));
+    }
     // a capture that ended in failure says why; what arrived is kept
     if let Some(why) = c["failure"].as_str() {
         line.push_str(&format!(", failed: {}", why.trim_end_matches(['.', ' '])));

@@ -4,7 +4,7 @@
 mod analog;
 mod analysis;
 pub(crate) mod decoders;
-mod devices;
+pub(crate) mod devices;
 mod edit;
 mod export;
 mod files;

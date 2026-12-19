@@ -339,6 +339,12 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   rate), and ends the capture past the end limit as a stop does, with `limit` naming the resource
   and the reason. Defaults: warn at half the machine's memory and end at three quarters; warn
   below 10 GB free and end below 5 GB. `LOGICA_GUARD` overrides them.
+- **A ring capture** (`capture.start` with `keep: { seconds?, megabytes? }`, ADR 0018) keeps only
+  its newest part: after the live decoders took in what arrived, the engine drops the oldest
+  chunks beyond it, the frames and packets decoded from them and the value-series pages no longer
+  needed. Sample numbers count from the capture's start; the summary's `firstSample` says where
+  the kept part begins, measurements default to it, and one in the dropped part says why it
+  cannot be made.
 - Several devices can capture into one capture; a merger lines their data up
   ([development/drivers.md](development/drivers.md#several-devices-in-one-capture)).
 - Every block carries its sample range. A capture that lost data, or cannot tell whether it did,

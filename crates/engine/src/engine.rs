@@ -175,6 +175,8 @@ pub struct Running {
     pub warned: Vec<LimitResource>,
     /// The limit the guard ended it at; it is stopping.
     pub limit: Option<LimitReached>,
+    /// A ring capture: how much of the newest part it keeps.
+    pub(crate) keep: Option<crate::cmd::devices::CaptureKeep>,
 }
 
 /// The devices back, by id, and how the capture went.
@@ -747,9 +749,41 @@ impl Engine {
             artefact: None,
             saved_decoders: Vec::new(),
         };
+        let mut meta = meta;
+        if let Some(k) = &r.keep {
+            meta.notes.push(Note { level: NoteLevel::Info, message: k.describe() });
+        }
         self.add_capture(r.capture.clone(), meta, store, None, false);
         r.begun = true;
         self.changed();
+    }
+
+    /// A ring capture: drops the oldest chunks beyond what `r` keeps, with the decoded frames
+    /// and analog points that came from them only. Called after the decoders took in everything.
+    fn ring(&mut self, r: &Running) {
+        let (Some(keep), Some(c)) = (&r.keep, self.captures.get_mut(&r.capture)) else { return };
+        let count = c.store.sample_count();
+        let mut from = keep.first_by_seconds(c.meta.sample_rate_hz, count);
+        if let Some(mb) = keep.megabytes {
+            from = from.max(c.store.keep_bytes_from(mb.saturating_mul(1_000_000)));
+        }
+        let before = c.store.first_sample();
+        let first = c.store.drop_before(from);
+        if first == before {
+            return;
+        }
+        let mut shifted = Vec::new();
+        for (id, d) in &mut c.decoders {
+            shifted.push((id.clone(), d.drop_before(first)));
+        }
+        for (below, (frames, packets)) in shifted {
+            for d in c.decoders.values_mut().filter(|d| d.config.input.as_deref() == Some(below.as_str())) {
+                d.below_dropped(frames, packets);
+            }
+        }
+        for a in c.analog.values_mut() {
+            a.drop_before(first);
+        }
     }
 
     /// Advances the live decoders of `r`'s capture and reports its progress.
@@ -776,6 +810,7 @@ impl Engine {
                 }
             }
         }
+        self.ring(r);
         if samples != r.reported {
             r.reported = samples;
             let fraction = (r.samples > 0).then(|| (samples as f64 / r.samples as f64).min(1.0));
@@ -864,6 +899,24 @@ impl Engine {
                 level: NoteLevel::Warning,
                 message: format!("The capture could not be finished: {e}."),
             });
+        }
+        let first = c.store.first_sample();
+        if first > 0 {
+            let at = |s: Sample| logica_protocols::format::time(s as f64 / c.meta.sample_rate_hz);
+            c.meta.notes.push(Note {
+                level: NoteLevel::Info,
+                message: format!(
+                    "The first {first} samples ({}) were dropped to keep the newest part; what is kept \
+                     begins at sample {first}.",
+                    at(first)
+                ),
+            });
+            if c.meta.trigger.is_some_and(|t| t < first) {
+                c.meta.notes.push(Note {
+                    level: NoteLevel::Warning,
+                    message: "The trigger lies in the part that was dropped, so it is not shown.".into(),
+                });
+            }
         }
         if let Some(why) = &failed {
             c.meta.notes.push(Note {

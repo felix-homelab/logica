@@ -118,7 +118,17 @@ pub(crate) fn stats(e: &mut Engine, _: &Ctx, i: MeasureStatsIn) -> Result<Done, 
     let c = e.capture(&i.capture)?;
     let slot = slot_of(c, i.channel)?;
     let n = c.store.sample_count();
-    let from = i.from.unwrap_or(0).min(n);
+    // a ring capture's dropped part has no levels to measure
+    let first = c.store.first_sample();
+    if i.to.is_some_and(|to| to <= first) {
+        return Err(err(
+            ErrorCode::InvalidInput,
+            format!(
+                "That range was dropped: this capture keeps only its newest part, from sample {first} on."
+            ),
+        ));
+    }
+    let from = i.from.unwrap_or(0).max(first).min(n);
     let to = i.to.unwrap_or(n).min(n).max(from);
     let rate = c.meta.sample_rate_hz;
     let initial = c.store.level_before(slot, from).map_err(store_err)?;
@@ -193,7 +203,7 @@ pub(crate) fn edges(e: &mut Engine, _: &Ctx, i: MeasureEdgesIn) -> Result<Done, 
     }
     let slots: Vec<usize> = i.channels.iter().map(|&ch| slot_of(c, ch)).collect::<Result<_, _>>()?;
     let n = c.store.sample_count();
-    let start = i.cursor.or(i.from).unwrap_or(0).min(n);
+    let start = i.cursor.or(i.from).unwrap_or(0).max(c.store.first_sample()).min(n);
     let to = i.to.unwrap_or(n).min(n);
     let limit = i.limit.unwrap_or(1000).clamp(64, 10_000);
     let mut o = MeasureEdgesOut { edges: Vec::new(), next_cursor: None };
