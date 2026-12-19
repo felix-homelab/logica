@@ -82,6 +82,38 @@ export const UNTIL_STOPPED_SECONDS = 86_400;
 
 const sameRate = (a: number, b: number) => Math.abs(a - b) <= Math.max(a, b) * 1e-9;
 
+/**
+ * The slowest rate the window offers, in samples per second. Slower captures are possible in the
+ * engine (and through the command line and agents), but the window leaves them out: at low rates
+ * a capture of any length is a thin line of samples, and a Stream is best kept at rates where the
+ * link and the analyser's own counting are tested.
+ */
+export const MIN_OFFERED_RATE_HZ = 50e6;
+
+/**
+ * The rates the window offers for a device: those from 50 MS/s up. A device that offers nothing
+ * that fast keeps all its rates, so that it can still capture.
+ */
+export function offeredRates(ratesHz: number[]): number[] {
+  const fast = ratesHz.filter((r) => r >= MIN_OFFERED_RATE_HZ * (1 - 1e-9));
+  return fast.length > 0 ? fast : ratesHz;
+}
+
+/** What a device offers, with the rates cut to those the window offers. */
+export function offeredCaps<T extends { ratesHz: number[] }>(c: T): T {
+  const ratesHz = offeredRates(c.ratesHz);
+  return ratesHz.length === c.ratesHz.length ? c : { ...c, ratesHz };
+}
+
+/**
+ * A remembered choice with a rate the device no longer offers (the window once offered slower
+ * ones) moved to the lowest rate it offers now; any other choice is returned as it is.
+ */
+export function withOfferedRate(choice: Choice, c: Caps): Choice {
+  if (c.ratesHz.some((r) => sameRate(r, choice.rateHz)) || c.ratesHz.length === 0) return choice;
+  return { ...choice, rateHz: Math.min(...c.ratesHz) };
+}
+
 /** The rates every device offers, ascending; empty when they share none. */
 export function commonRates(all: Caps[]): number[] {
   if (all.length === 0) return [];
@@ -121,15 +153,16 @@ export function lengthFor(mode: 'buffer' | 'stream', length: Length): Length {
 }
 
 /**
- * A first choice for a device: every channel, and for a streaming device its lowest rate (live data
- * has to keep up); a buffering device its fastest rate for those channels.
+ * A first choice for a device: every channel, and for a streaming device its lowest rate that the
+ * connection keeps up with for those channels (live data has to keep up); a buffering device its
+ * fastest rate for those channels.
  */
 export function defaultChoice(c: Caps, model: string): Choice {
   const stream = c.modes.includes('stream');
   const channels = [...c.channels];
   const mode = stream ? 'stream' : (c.modes[0] ?? 'buffer');
   const allowed = c.ratesHz.filter((r) => r <= maxRate(c, channels.length, mode));
-  const rateHz = (stream ? c.ratesHz[0] : (allowed.at(-1) ?? c.ratesHz[0])) ?? 1e6;
+  const rateHz = (stream ? (allowed[0] ?? c.ratesHz[0]) : (allowed.at(-1) ?? c.ratesHz[0])) ?? 1e6;
   return { channels, rateHz, mode, thresholdVolts: null, trigger: null, title: titleFor(model) };
 }
 

@@ -10,6 +10,7 @@ import { bridge, client, type EngineState, type McpStatus, type Settings } from 
 import { captureFailure, sessionLiveNeeds, sessionNeeds, type EngineEvent } from './relevance.ts';
 import { adoptEngineView, centreOn, type Range } from './viewmath.ts';
 import { restore, type Panel, type Sizes } from './panelsize.ts';
+import { offeredCaps } from './captureplan.ts';
 
 export type Session = Output<'session.get'>;
 export type CaptureInfo = Session['captures'][number];
@@ -246,6 +247,11 @@ export async function run<C extends CommandName>(command: C, input: Input<C>): P
 
 // ---- the session ----
 
+/** The session with each device's rates cut to the ones the window offers (captureplan.ts). */
+function withWindowRates(session: Session): Session {
+  return { ...session, devices: session.devices.map((d) => ({ ...d, capabilities: offeredCaps(d.capabilities) })) };
+}
+
 // reads can overlap and their answers arrive in any order: only the newest asked for counts
 let asked = 0;
 let applied = 0;
@@ -255,8 +261,9 @@ export function refresh(): void {
   const n = ++asked;
   client
     .run('session.get', {})
-    .then((session) => {
+    .then((answer) => {
       if (n < applied) return;
+      const session = withWindowRates(answer);
       applied = n;
       set((s) => ({ session, failure: null, views: adoptViews(s.views, session) }));
       if (first) {

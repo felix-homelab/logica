@@ -75,3 +75,12 @@ test('the text to copy has one line per row', () => {
   assert.match(text, /^Model: FNIRSI DLA-32 Plus\nFirmware: 1\.3\.32\n/);
   assert.match(text, /\nOutputs: 4 PWM outputs$/);
 });
+
+test('the longest stream says how long it lasts at the slowest and the fastest rate offered', () => {
+  const caps = { ...dlaCaps, ratesHz: [50e6, 250e6, 1e9], maxSamples: 2 ** 40 - 1 };
+  const facts = abilityFacts(dla, caps, rate);
+  assert.equal(value(facts, 'Sample rate'), '50 MS/s to 1000 MS/s');
+  assert.equal(note(facts, 'Longest stream'), 'That is 6 h 6 min at 50 MS/s, the slowest rate offered, and 18 min at 1000 MS/s.');
+  assert.equal(note(abilityFacts(dla, { ...caps, ratesHz: [50e6] }, rate), 'Longest stream'), 'That is 6 h 6 min at 50 MS/s.');
+  assert.match(note(abilityFacts(dla, { ...caps, ratesHz: [1e3, 1e9] }, rate), 'Longest stream'), /^That is 12726 days at 0\.001 MS\/s/);
+});

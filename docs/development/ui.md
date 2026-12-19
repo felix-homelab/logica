@@ -140,7 +140,15 @@ command exists for agents and the command line too (ADR 0001).
   for a Stream), threshold and channels; a hardware trigger as steps of conditions, each with how
   often it must happen and whether it keeps triggering, and its position in a Buffer capture; the
   PWM outputs, each switched on only after a confirmation. Where the channels share the device's
-  memory, it shows the longest capture for the channels chosen.
+  memory, it shows the longest capture for the channels chosen. The window offers no sample rate
+  below 50 MS/s (`MIN_OFFERED_RATE_HZ` in `captureplan.ts`); the engine, the command API, MCP and
+  the command line keep every rate. The store cuts each device's rates when it reads the session,
+  so the start screen, the panel, "About this analyser" and capturing several analysers together
+  all see the same list. A device with nothing at 50 MS/s or faster (the synthetic device, a
+  virtual analyser set up with slow rates) keeps its rates, so it can still capture. A rate
+  remembered from an earlier session that is no longer offered becomes the lowest one offered.
+  A Stream starts at the lowest offered rate the connection keeps up with for the channels, and
+  "Until I stop it" says how long the device counts at that rate (6 h 6 min on a DLA at 50 MS/s).
   It shows only what the device has, says what stands in the way before the start, remembers
   the settings per kind of device, and offers to take over a device an agent holds.
 - The inspector, next to the rail, for what is selected. A decoder (its group's name
