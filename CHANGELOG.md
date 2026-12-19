@@ -40,6 +40,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **A long capture on quiet lines needs far less memory.** A stretch without a change is held
   as one entry however long it is, instead of one entry for every 16.8 M samples: memory now
   follows how much the lines change, not how long the capture runs. (#168)
+- **A capture can run for about 104 days at 1 GS/s instead of 4.9 hours.** The limit is now
+  2^53 samples, the most the window can show exactly; saving and opening no longer need memory
+  for the length of a capture. A saved `.lacap` still holds 40 bytes per channel for every
+  16.8 M samples, quiet or not. (#171)
 
 ### Removed
 

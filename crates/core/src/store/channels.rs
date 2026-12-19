@@ -465,12 +465,10 @@ impl CaptureStore {
         Ok(loc)
     }
 
-    /// Appends raw bytes (a `.lacap` blob) to the backing.
-    pub(crate) fn append_raw(&self, bytes: &[u8]) -> StoreResult<BlobLoc> {
-        let len = bytes.len() as u64;
-        let at = self.append_at.fetch_add(len, Ordering::AcqRel);
-        self.backing.write_all_at(at, bytes).map_err(io_err("Could not write to the capture file"))?;
-        Ok(BlobLoc { offset: at, len })
+    /// Reserves `len` bytes at the end of the backing for a `.lacap` blob the caller writes there;
+    /// returns where they start.
+    pub(crate) fn reserve(&self, len: u64) -> u64 {
+        self.append_at.fetch_add(len, Ordering::AcqRel)
     }
 
     /// Moves the append position (after an index and footer were written behind the blobs).
