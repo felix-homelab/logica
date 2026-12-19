@@ -133,7 +133,15 @@ samples: number
 } | {
 capture: string
 event: "capture.done"
+/**
+ * Why the capture failed, as a sentence; absent for a stop by the person and for a
+ * complete capture.
+ */
+failure?: (string | null)
 samples: number
+/**
+ * True when the capture ended early for any reason, a failure too (`failure` says which).
+ */
 stopped: boolean
 } | {
 capture: string
@@ -1542,6 +1550,10 @@ analog: AnalogSummary[]
 artefact?: ([number, number] | null)
 channels: ChannelEntry[]
 decoders: DecoderSummary[]
+/**
+ * Why the capture ended in failure; absent for a stop by the person and a complete capture.
+ */
+failure?: (string | null)
 id: string
 markers: Marker[]
 notes: Note[]
