@@ -20,8 +20,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};
 
 use logica_fnirsi_dla_protocol::packed::{
-    BLOCK_BYTES, BLOCK_WORDS, Block, Decoder, Encoder, Gap, Item, PackedError, ReadError, Reader, Run, Taken,
-    Width, block_from_bytes, block_to_bytes, crc32,
+    BLOCK_BYTES, BLOCK_WORDS, Block, Decoder, Encoder, Gap, Item, PackedError, ReadError, Reader, Run, Start,
+    StartRule, Taken, Width, block_from_bytes, block_to_bytes, crc32,
 };
 
 // ------------------------------------------------------------------ PRNG and the run loop
@@ -864,5 +864,72 @@ fn a_stream_that_is_no_stream_ends_reading_after_the_limit_and_never_spins() {
         }
         assert!(matches!(result, Err(ReadError::NoBlockFor { .. })), "{result:?} after {pushed} bytes");
         assert!(pushed < (1 << 20) + 200_000, "it ended soon after the limit");
+    });
+}
+
+// ------------------------------------------------------------------ (e) where the capture begins
+
+#[test]
+fn the_start_is_never_wrong_whichever_blocks_are_lost() {
+    soak("the_start_is_never_wrong_whichever_blocks_are_lost", |rng| {
+        let width = rng.width();
+        let with_trigger = rng.chance(70);
+        let start = if with_trigger { rng.range(0, 1 << 40) } else { 0 };
+        let before = if with_trigger { rng.range(0, 4_088) } else { 0 };
+        let mut blocks = Vec::new();
+        let mut encoder = Encoder::new(width);
+        encoder.skip(start, &mut |b| blocks.push(*b));
+        let mut trigger_block = None;
+        let total = before + rng.range(1, 60_000);
+        let mask = u32::MAX >> (32 - width.bits());
+        let busy = if rng.chance(50) { 2 } else { 60 };
+        let mut value = rng.next() as u32 & mask;
+        for n in 0..total {
+            if with_trigger && n == before {
+                encoder.trigger(&mut |b| blocks.push(*b));
+                trigger_block = Some(blocks.len());
+            }
+            if rng.chance(busy) {
+                value = rng.next() as u32 & mask;
+            }
+            encoder.push(value, &mut |b| blocks.push(*b));
+        }
+        encoder.finish(&mut |b| blocks.push(*b));
+        let rule = if with_trigger { StartRule::BeforeTrigger(before) } else { StartRule::FromZero };
+        // each block comes or not; the first ones are lost more often than the rest
+        let kept: Vec<usize> =
+            (0..blocks.len()).filter(|&n| !rng.chance(if n < 4 { 50 } else { 15 })).collect();
+        let mut decoder = Decoder::with_start(width, rule);
+        let mut settled: Option<Start> = None;
+        let mut first_kept = None;
+        for &n in &kept {
+            let taken = decoder.take(&blocks[n], &mut |_| {}).expect("a block of the encoder is taken");
+            first_kept.get_or_insert(n);
+            match taken.start {
+                Start::Known(at) => assert_eq!(at, start, "block {n}: the start is where the window began"),
+                Start::Pending => {
+                    assert!(matches!(settled, None | Some(Start::Pending)), "it does not go back to pending");
+                }
+                Start::Unknown => {}
+            }
+            if let Some(said) = settled.filter(|&state| state != Start::Pending) {
+                assert_eq!(taken.start, said, "a start that is said stays said");
+            }
+            settled = Some(taken.start);
+            // what must be known: block 0 came, or the trigger's block, or no trigger was set
+            let trigger_came =
+                trigger_block.is_some_and(|t| kept.iter().take_while(|&&k| k <= n).any(|&k| k == t));
+            if kept[0] == 0 || trigger_came || !with_trigger {
+                assert_eq!(taken.start, Start::Known(start), "block {n}");
+            }
+            // a gap before the first block taken is from the start, and ends at its first sample
+            if first_kept == Some(n) && matches!(taken.start, Start::Known(_)) {
+                let gap_blocks = n as u32;
+                if gap_blocks > 0 {
+                    let gap = taken.gap.expect("the blocks before it are a gap");
+                    assert_eq!((gap.at, gap.at + gap.samples, gap.blocks), (start, taken.first, gap_blocks));
+                }
+            }
+        }
     });
 }
