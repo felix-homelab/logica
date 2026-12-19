@@ -20,6 +20,7 @@ use logica_device::{
 };
 
 use super::boot::Link;
+use super::design::{Report, capabilities_from, plan};
 use super::fpga_wire::{self, InputsSetting};
 use super::ours::{Firmware, FirmwareError};
 use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
@@ -93,6 +94,16 @@ pub fn width_for(channels: &[u32]) -> Width {
 /// changes on several lines, any of which will do). `samples` and the position say how many
 /// samples are kept before it.
 pub fn design_trigger(trigger: &Trigger, samples: Sample) -> Result<fpga_wire::Trigger, DeviceError> {
+    design_trigger_on(trigger, samples, |channel| (channel < 32).then_some(channel))
+}
+
+/// The same for a design that reads lanes: `lane_of` gives the lane that carries an input, or
+/// `None` for an input that is not captured, which a trigger cannot wait on.
+pub fn design_trigger_on(
+    trigger: &Trigger,
+    samples: Sample,
+    lane_of: impl Fn(u32) -> Option<u32>,
+) -> Result<fpga_wire::Trigger, DeviceError> {
     let [level] = trigger.levels.as_slice() else {
         return Err(DeviceError::new(
             "Logica's capture design waits for one trigger level; remove the others.",
@@ -106,10 +117,17 @@ pub fn design_trigger(trigger: &Trigger, samples: Sample) -> Result<fpga_wire::T
     let (mut mask, mut value, mut edge) = (0u32, 0u32, 0u32);
     let (mut edges, mut changes) = (0, 0);
     for condition in &level.conditions {
-        if condition.channel >= 32 {
-            return Err(DeviceError::new(format!("There is no input {} to trigger on.", condition.channel)));
-        }
-        let bit = 1u32 << condition.channel;
+        let Some(lane) = lane_of(condition.channel) else {
+            return Err(DeviceError::new(if condition.channel >= 32 {
+                format!("There is no input {} to trigger on.", condition.channel)
+            } else {
+                format!(
+                    "The trigger waits on input {}, which this capture does not read; enable that channel or trigger on one that is enabled.",
+                    condition.channel
+                )
+            }));
+        };
+        let bit = 1u32 << lane;
         match condition.kind {
             TriggerKind::Low => mask |= bit,
             TriggerKind::High => {
@@ -151,7 +169,8 @@ pub fn design_trigger(trigger: &Trigger, samples: Sample) -> Result<fpga_wire::T
 /// Turns the decoded samples into each channel's edges for the engine. Sample 0 is the
 /// capture's first: the window's first sample when a trigger is set.
 pub struct Feeder {
-    /// The input of each enabled channel, in the order of the slots.
+    /// The line of each enabled channel in the samples (its input, or its lane when the design
+    /// was given a lane map), in the order of the slots.
     lines: Vec<u32>,
     /// The enabled inputs as bits, and each one's slot.
     enabled: u32,
@@ -577,12 +596,28 @@ pub struct OurAnalyser<L: Link + Send> {
     capabilities: Capabilities,
     config: Option<CaptureConfig>,
     setting: InputsSetting,
+    /// What the loaded design reported about itself, when it did.
+    report: Option<Report>,
 }
 
 impl<L: Link + Send> OurAnalyser<L> {
+    /// An analyser whose design has not reported itself: the fixed capabilities of the designs
+    /// from before the report ([`capabilities`]).
     pub fn new(firmware: Firmware<L>, info: DeviceInfo) -> Self {
         let capabilities = capabilities(info.channels);
-        Self { firmware, info, capabilities, config: None, setting: InputsSetting::LOGIC_3V3 }
+        Self { firmware, info, capabilities, config: None, setting: InputsSetting::LOGIC_3V3, report: None }
+    }
+
+    /// An analyser whose design reported itself: what it offers comes from the report, nothing
+    /// is remembered from before ([`capabilities_from`]). A report that offers nothing usable
+    /// leaves the fixed capabilities.
+    #[must_use]
+    pub fn with_report(mut self, report: Report) -> Self {
+        if let Some(capabilities) = capabilities_from(&report, self.info.channels) {
+            self.capabilities = capabilities;
+            self.report = Some(report);
+        }
+        self
     }
 
     /// The design's threshold and test outputs, for the bench (`examples/dla_capture.rs`): the
@@ -608,14 +643,16 @@ impl<L: Link + Send> OurAnalyser<L> {
         sink: &mut dyn BlockSink,
         stop: &StopSignal,
     ) -> Result<RunOutcome, DeviceError> {
-        let width = width_for(&config.channels);
         // The rate was checked in configure; the offered rates are whole clocks.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let rate = config.sample_rate_hz.round() as u32;
-        let divide = fpga_wire::divide(rate)
-            .ok_or_else(|| DeviceError::new("Choose one of the offered sample rates."))?;
-        let trigger =
-            config.trigger.as_ref().map(|trigger| design_trigger(trigger, config.samples)).transpose()?;
+        let plan = plan(&config.channels, config.sample_rate_hz, self.report.as_ref())?;
+        let (width, divide) = (plan.width, plan.divide);
+        let trigger = config
+            .trigger
+            .as_ref()
+            .map(|trigger| design_trigger_on(trigger, config.samples, |channel| plan.lane_of(channel)))
+            .transpose()?;
         let infos: Vec<ChannelInfo> = config
             .channels
             .iter()
@@ -627,14 +664,16 @@ impl<L: Link + Send> OurAnalyser<L> {
                 threshold_volts: None,
             })
             .collect();
-        let feeder = Feeder::new(config.channels.clone(), infos, config.sample_rate_hz, config.samples);
+        let lines: Vec<u32> = config.channels.iter().filter_map(|&channel| plan.lane_of(channel)).collect();
+        let feeder = Feeder::new(lines, infos, config.sample_rate_hz, config.samples);
 
         self.firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
         let word = fpga_wire::rate_word(divide, width);
         let top = self.setting.word();
-        let started = match trigger {
-            Some(trigger) => self.firmware.fpga_start_triggered(word, top, trigger),
-            None => self.firmware.fpga_start(word, top),
+        let started = match (&plan.map, trigger) {
+            (Some(map), trigger) => self.firmware.fpga_start_mapped(word, top, trigger, map),
+            (None, Some(trigger)) => self.firmware.fpga_start_triggered(word, top, trigger),
+            (None, None) => self.firmware.fpga_start(word, top),
         };
         match started {
             Ok(_) => {}
@@ -778,15 +817,9 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
         if config.mode != CaptureMode::Stream {
             return Err(DeviceError::new("Logica's capture design streams; choose Stream."));
         }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let rate = config.sample_rate_hz.round() as u32;
-        if fpga_wire::divide(rate).is_none() {
-            return Err(DeviceError::new(
-                "Choose one of the offered sample rates: 100 MHz divided by a whole number.",
-            ));
-        }
+        let plan = plan(&config.channels, config.sample_rate_hz, self.report.as_ref())?;
         if let Some(trigger) = &config.trigger {
-            design_trigger(trigger, config.samples)?;
+            design_trigger_on(trigger, config.samples, |channel| plan.lane_of(channel))?;
         }
         self.config = Some(config.clone());
         Ok(())

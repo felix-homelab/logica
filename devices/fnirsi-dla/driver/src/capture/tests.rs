@@ -869,3 +869,106 @@ fn a_relay_until_stopped_ends_at_the_persons_stop_and_the_analyser_takes_the_nex
     let stops = bench.fake.chip.sent.iter().filter(|(kind, _)| *kind == 2).count();
     assert_eq!(stops, 3, "the design was stopped after each");
 }
+
+fn fast_design() -> crate::design::Report {
+    use crate::design::{Memory, Mode, Report};
+    Report {
+        name: "fast".to_string(),
+        version: [0, 1, 0],
+        base_rate_hz: 1_000_000_000,
+        most_divide: fpga_wire::MOST_DIVIDE,
+        modes: vec![
+            Mode { lanes: 4, needs_memory: true, least_divide: 1 },
+            Mode { lanes: 8, needs_memory: true, least_divide: 2 },
+            Mode { lanes: 16, needs_memory: true, least_divide: 4 },
+            Mode { lanes: 32, needs_memory: false, least_divide: 8 },
+        ],
+        inputs: 32,
+        any_inputs: true,
+        window_words: None,
+        memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
+    }
+}
+
+#[test]
+fn four_chosen_inputs_at_1_gs_s_are_started_with_a_lane_map_and_come_back_on_their_own_channels() {
+    // inputs 20 and 5 chosen: lanes 0 and 1 (in the order of the inputs), plus two spare lanes.
+    // Lane 0 (input 5) toggles every 10 samples, lane 1 (input 20) is high from sample 100.
+    let mut blocks = Vec::new();
+    let mut encoder = Encoder::new(Width::W4);
+    for index in 0..20_000u64 {
+        encoder.push(u32::from(index / 10 % 2 == 1) | u32::from(index >= 100) << 1, &mut |b| blocks.push(*b));
+    }
+    encoder.finish(&mut |block| blocks.push(*block));
+    let mut bench = Bench::new(MODEL_DLA32, &blocks);
+    let mut sink = Recorder::default();
+    {
+        let mut device = analyser(&mut bench).with_report(fast_design());
+        // the capabilities are the design's: 4 channels at 1 GS/s
+        assert_eq!(device.capabilities().limits[0].max_rate_hz, 1e9);
+        let mut config = stream_config(vec![20, 5], 1e9, 10_000);
+        config.trigger = Some(level(&[(20, TriggerKind::High)]));
+        device.configure(&config).unwrap();
+        // five channels do not fit the 1 GS/s mode
+        let error = device.configure(&stream_config(vec![0, 1, 2, 3, 4], 1e9, 100)).unwrap_err();
+        assert!(error.0.contains("1 GS/s is not available with 5 channels"), "{error}");
+        device.configure(&stream_config(vec![20, 5], 1e9, 10_000)).unwrap();
+        let outcome = device.run(&mut sink, &StopSignal::new()).unwrap();
+        assert_eq!(outcome.samples, 10_000);
+    }
+    let sent = &bench.fake.chip.sent[0];
+    assert_eq!(sent.0, 1);
+    let word = fpga_wire::rate_word(1, Width::W4);
+    assert_eq!(word, 0x0300_0001);
+    let map = fpga_wire::LaneMap::new(&[5, 20, 0, 1]).unwrap();
+    assert_eq!(sent.1[0], word, "1 ns a sample, four channels");
+    assert_eq!(sent.1[2..6], [0, 0, 0, 0], "no trigger: one that waits for nothing");
+    assert_eq!(sent.1[6..], map.words());
+    assert_eq!(sent.1.len(), 9);
+    // slot 0 is channel 20 = lane 1, slot 1 is channel 5 = lane 0
+    assert_eq!(sink.edges[0], [100]);
+    assert_eq!(sink.edges[1][..3], [10, 20, 30]);
+    assert_eq!(sink.initial, [Level::Low, Level::Low]);
+}
+
+#[test]
+fn a_start_for_the_first_inputs_has_no_lane_map_and_a_trigger_names_lanes() {
+    let mut blocks = Vec::new();
+    let mut encoder = Encoder::new(Width::W8);
+    for _ in 0..100 {
+        encoder.push(0, &mut |b| blocks.push(*b));
+    }
+    encoder.finish(&mut |block| blocks.push(*block));
+    let mut bench = Bench::new(MODEL_DLA32, &blocks);
+    {
+        let mut device = analyser(&mut bench).with_report(fast_design());
+        let mut config = stream_config(vec![0, 1, 2, 3, 4, 5, 6, 7], 500e6, 100);
+        config.trigger = Some(level(&[(6, TriggerKind::Rising)]));
+        device.configure(&config).unwrap();
+        device.run(&mut Recorder::default(), &StopSignal::new()).unwrap();
+    }
+    let sent = &bench.fake.chip.sent[0];
+    assert_eq!(sent.1[0], fpga_wire::rate_word(2, Width::W8), "2 ns a sample");
+    assert_eq!(sent.1.len(), 6, "the start as every design reads it");
+    assert_eq!(sent.1[2..5], [1 << 6, 1 << 6, 1 << 6]);
+}
+
+#[test]
+fn a_design_that_did_not_report_is_started_as_before() {
+    let mut bench = Bench::new(MODEL_DLA32, &[]);
+    let mut device = analyser(&mut bench);
+    assert_eq!(device.capabilities().limits.len(), 1);
+    assert_eq!(device.capabilities().limits[0].max_rate_hz, 100e6);
+    assert!(
+        device.configure(&stream_config(vec![0, 1, 2, 3], 1e9, 100)).is_err(),
+        "no 1 GS/s without a report"
+    );
+    // and a report that offers nothing changes nothing
+    let nothing = crate::design::Report {
+        memory: None,
+        modes: vec![crate::design::Mode { lanes: 4, needs_memory: true, least_divide: 1 }],
+        ..fast_design()
+    };
+    let device = analyser(&mut bench).with_report(nothing);
+    assert_eq!(device.capabilities().limits[0].max_rate_hz, 100e6);
+}
