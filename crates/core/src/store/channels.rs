@@ -147,6 +147,16 @@ impl CaptureStore {
         Ok(self.channels[slot].chunks.chunk_count())
     }
 
+    /// Bytes this capture keeps in memory however long it runs, outside the cache
+    /// ([`CaptureStore::cache_stats`]): every channel's summaries and coarse LODs and the chunk it
+    /// is writing. What the engine's capture guard counts (issue #186); a count, not a measurement
+    /// of the heap.
+    pub fn resident_bytes(&self) -> u64 {
+        let channels = self.channels.capacity() * std::mem::size_of::<ChannelState>();
+        let held = self.channels.iter().map(ChannelState::heap_bytes).sum::<usize>();
+        (channels + held) as u64
+    }
+
     pub fn cache_stats(&self) -> CacheStats {
         self.lock().stats()
     }

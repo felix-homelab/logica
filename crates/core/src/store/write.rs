@@ -55,6 +55,17 @@ impl ChannelState {
         ChannelState { initial, chunks: Summaries::default(), open: None, level: initial, written_to: 0 }
     }
 
+    /// Bytes this channel keeps in memory outside the cache: its summaries with their coarse
+    /// LODs, and the chunk being written.
+    pub fn heap_bytes(&self) -> usize {
+        let open = match self.open.as_ref().map(|o| &o.data) {
+            Some(OpenData::Offsets(v)) => v.capacity() * 4,
+            Some(OpenData::Bits(w)) => w.len() * 8,
+            None => 0,
+        };
+        self.chunks.heap_bytes() + open
+    }
+
     fn open_chunk(&mut self) -> &mut OpenChunk {
         let entry = self.level;
         self.open.get_or_insert_with(|| OpenChunk {

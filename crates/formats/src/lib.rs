@@ -11,6 +11,7 @@
 pub mod demo;
 pub mod fs;
 pub mod sr;
+pub mod system;
 pub mod vcd;
 pub mod zip;
 
