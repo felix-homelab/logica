@@ -115,7 +115,7 @@ output is not ours.
 
 A FIFO of 128-bit words: it starts the memory (RESET# 200 µs, CKE 500 µs, the four mode
 registers, ZQ calibration), refreshes it every 7.8 µs, and turns the FIFO's writes and reads
-into the memory's commands, one in each clock of the logic, for a PHY that is not written yet.
+into the memory's commands, one in each clock of the logic, for the PHY below (`rtl/ddr3_phy.v`), which drives the pins.
 At DDR3-800 it sets CL 6, CWL 5, bursts of 8, the DLL on, 34 Ω drive, and 60 Ω termination
 of writes (`RTT_NOM`; the PHY raises ODT around each write). Without the termination the upper
 byte lost words ("Then the strobe sweep", below).

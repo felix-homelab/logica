@@ -170,7 +170,15 @@ Logica
     │   │   │   │       through the DDR3
     │   │   │   ├── [x] 32, 16 or 8 channels, as the start says: at 8 channels 100 MS/s of a
     │   │   │   │       signal that changes at every sample arrives whole on a device
-    │   │   │   └── [ ] 1 GS/s: several samples in each clock (the input deserialisers)
+    │   │   │   └── [ ] 1 GS/s and the modes between: several samples in each clock (the
+    │   │   │           input deserialisers). Planned in issue #208, decided by the maintainer
+    │   │   │           on 2026-12-19: on 125 MHz logic one word of 32 bits a clock gives 4
+    │   │   │           channels at 1 GS/s, 8 at 500 MS/s, 16 at 250 MS/s and 32 at
+    │   │   │           125 MS/s (not 200 on 16); 4 channels enter the packed stream as a new
+    │   │   │           width code in block version 1; any N of the 32 inputs, not the first
+    │   │   │           N; the design reports its rates and widths to the driver. Only a
+    │   │   │           timing probe has been built (builds 102 and 103, nothing loaded);
+    │   │   │           nothing here has run on a device
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,
@@ -179,7 +187,8 @@ Logica
     │   │   │   │       about 160 MHz at most
     │   │   │   ├── [x] Two words in a clock (with the memory), so that a sample in every
     │   │   │   │       clock is kept up with also where every sample differs
-    │   │   │   ├── [ ] More than one sample in a clock
+    │   │   │   ├── [ ] More than one sample in a clock (up to eight, at most two run tokens
+    │   │   │   │       a clock; issue #208)
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
