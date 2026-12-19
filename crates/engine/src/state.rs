@@ -251,6 +251,10 @@ pub struct CaptureSummary {
     /// Why the capture ended in failure; absent for a stop by the person and a complete capture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
+    /// Which limit the engine ended the capture at, before memory or disk ran out (ADR 0018);
+    /// absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<logica_core::capture::LimitReached>,
     pub trigger: Option<Sample>,
     /// Samples left out of analysis (a start-up artefact).
     pub artefact: Option<(Sample, Sample)>,
@@ -281,6 +285,7 @@ impl CaptureSummary {
             seconds: c.seconds(c.store.sample_count()),
             state: c.meta.state,
             failure: c.meta.failure.clone(),
+            limit: c.meta.limit.clone(),
             trigger: c.meta.trigger,
             artefact: c.meta.artefact.as_ref().map(|a| (a.start, a.end)),
             notes: c.meta.notes.clone(),

@@ -115,6 +115,10 @@ kind: "boolean"
 })
 export type FindingId = ("text" | "transformed-text" | "modbus" | "checksum-sum" | "checksum-xor" | "bcd" | "all-ff" | "all00" | "none")
 export type Tone = ("info" | "warn")
+/**
+ * What the engine watches so a live capture ends before the machine runs out (ADR 0018).
+ */
+export type LimitResource = ("memory" | "disk")
 export type NoteLevel = ("info" | "warning")
 /**
  * Where a capture came from.
@@ -138,11 +142,31 @@ event: "capture.done"
  * complete capture.
  */
 failure?: (string | null)
+/**
+ * Which limit the engine ended it at, before memory or disk ran out (ADR 0018); absent
+ * otherwise. The capture is `aborted` and `stopped` is true.
+ */
+limit?: (LimitReached | null)
 samples: number
 /**
  * True when the capture ended early for any reason, a failure too (`failure` says which).
  */
 stopped: boolean
+} | {
+amount: number
+capture: string
+event: "capture.limit"
+/**
+ * What it means for the person, as sentences.
+ */
+message: string
+resource: LimitResource
+/**
+ * Seconds until the end at the rate of the last ten seconds, when that is known.
+ */
+secondsLeft?: (number | null)
+stage: LimitStage
+threshold: number
 } | {
 capture: string
 decoder: string
@@ -178,6 +202,10 @@ summary: string
 event: "state.changed"
 revision: number
 })
+/**
+ * How close a capture is to a limit of the capture guard.
+ */
+export type LimitStage = ("warning" | "ended")
 export type ErrorCode = ("cancelled" | "invalid-input" | "not-found" | "busy" | "not-allowed" | "not-undoable" | "failed")
 
 export interface Contract {
@@ -1555,6 +1583,11 @@ decoders: DecoderSummary[]
  */
 failure?: (string | null)
 id: string
+/**
+ * Which limit the engine ended the capture at, before memory or disk ran out (ADR 0018);
+ * absent otherwise.
+ */
+limit?: (LimitReached | null)
 markers: Marker[]
 notes: Note[]
 path?: (string | null)
@@ -1637,6 +1670,14 @@ roles: {
 settings: {
 [k: string]: SettingValue
 }
+}
+/**
+ * A capture the engine ended before memory or disk ran out: which limit, and why as a sentence.
+ * Neither a stop by the person nor a failure of the device.
+ */
+export interface LimitReached {
+message: string
+resource: LimitResource
 }
 export interface Marker {
 /**

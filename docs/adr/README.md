@@ -23,6 +23,7 @@ same pull request as the change it allows.
 | [0015](0015-stacked-decoders.md) | Stacked decoders read the decoder below, not the wires |
 | [0016](0016-firmware-update-in-the-app.md) | Logica updates the firmware of an analyser that waits in our bootloader; only the person, in the app |
 | [0017](0017-bootloader-has-its-own-version.md) | The DLA's bootloader has a version and a release of its own |
+| [0018](0018-bounded-live-capture.md) | A live capture is ended, with its data kept, before memory or disk run out |
 
 Records 0001 to 0011 were written in the first code base and keep their numbers, because code
 comments cite them; their references were brought up to date for this repository's layout. Other

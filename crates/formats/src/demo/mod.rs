@@ -329,6 +329,7 @@ pub fn import(
         notes,
         state: CaptureState::Complete,
         failure: None,
+        limit: None,
         artefact,
         saved_decoders: saved,
     };

@@ -119,6 +119,10 @@ pub fn capture_line(c: &Value) -> String {
     if let Some(why) = c["failure"].as_str() {
         line.push_str(&format!(", failed: {}", why.trim_end_matches(['.', ' '])));
     }
+    // a capture the engine ended before memory or disk ran out says so, apart from a failure
+    if let Some(why) = c["limit"]["message"].as_str() {
+        line.push_str(&format!(", ended at a limit: {}", why.trim_end_matches(['.', ' '])));
+    }
     line
 }
 

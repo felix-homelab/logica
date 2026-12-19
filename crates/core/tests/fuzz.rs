@@ -351,6 +351,7 @@ fn meta(channels: usize) -> CaptureMeta {
         notes: vec![],
         state: CaptureState::Complete,
         failure: None,
+        limit: None,
         artefact: None,
         saved_decoders: vec![],
     }

@@ -71,6 +71,7 @@ away (`logica inspect x | head -1`), the command stops without a panic.
 |---|---|
 | `LOGICA_DATA_DIR` | The data folder (working files, the lock file) instead of the default |
 | `LOGICA_USB=0` | Do not look for USB analysers |
+| `LOGICA_GUARD` | The capture guard's limits in bytes, any of `memory-warn=…,memory-end=…,disk-warn=…,disk-end=…`; defaults: half and three quarters of the machine's memory, 10 GB and 5 GB free on the working folder's disk |
 | `LOGICA_VLA` | Where to look for virtual analysers: comma-separated `host:port`; default `127.0.0.1:7171` to `7174` |
 
 The subcommands, flags, JSON output and exit codes are a stable interface

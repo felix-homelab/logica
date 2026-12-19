@@ -77,6 +77,25 @@ pub struct SavedDecoder {
     pub options: Vec<(String, String)>,
 }
 
+/// What the engine watches so a live capture ends before the machine runs out (ADR 0018).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum LimitResource {
+    /// Memory the engine holds for capture data.
+    Memory,
+    /// Free space on the disk with the working folder.
+    Disk,
+}
+
+/// A capture the engine ended before memory or disk ran out: which limit, and why as a sentence.
+/// Neither a stop by the person nor a failure of the device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitReached {
+    pub resource: LimitResource,
+    pub message: String,
+}
+
 /// Everything about a capture except its transitions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -98,6 +117,10 @@ pub struct CaptureMeta {
     /// absent for a stop by the person, a complete capture and files saved before it existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
+    /// Which limit ended the capture, when the engine ended it to keep memory or disk from
+    /// running out (ADR 0018). Only on an `aborted` capture; absent otherwise and in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<LimitReached>,
     /// A start-up artefact excluded from analysis (DLA captures).
     pub artefact: Option<Range<Sample>>,
     pub saved_decoders: Vec<SavedDecoder>,

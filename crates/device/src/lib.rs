@@ -611,6 +611,7 @@ impl StoreSink {
             notes: self.notes,
             state: if outcome.stopped { CaptureState::Aborted } else { CaptureState::Complete },
             failure: None,
+            limit: None,
             artefact: None,
             saved_decoders: Vec::new(),
         };

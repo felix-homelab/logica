@@ -1,0 +1,43 @@
+# ADR 0018: Bounded live capture
+
+Status: accepted (the guard; ring mode and paged summaries are added by the changes that build
+them, issue #186)
+
+Amends [ADR 0004](0004-chunked-transition-storage.md) and [ADR 0005](0005-single-file-capture-container.md).
+
+## Context
+
+A live capture had no limit, no warning and no message when it filled memory or disk (#185, #186).
+Measured at 100 MS/s on 32 channels, its resident memory grows 0.3 to 0.6 GB an hour whenever its
+channels have an edge in most chunks, decoders add about ten times that, and the working file grows
+from 0.13 GiB an hour (a sparse bus) to 1.4 TiB an hour (every sample a transition). The 2^53-sample
+ceiling of the store is years away; memory or disk run out three to four orders of magnitude
+sooner. When the disk filled, chunks were lost and the capture stayed unfinished. Running out of
+memory aborted the engine process. #193 made a full disk lose nothing; this record is about not
+getting there.
+
+## Decision
+
+**The engine guards a running capture** and ends it before memory or disk run out:
+
+- **What it watches**, at most once a second while a capture runs:
+  - the memory the engine counts it holds for capture data (the store's summaries, coarse LODs and open chunks, the chunk cache, decoded frames and value series);
+  - the free space on the disk with the working folder.
+  - Counted memory, not what the system reports for the process: a count is the same on every machine and in tests. The free space comes from a platform call of our own (`formats::system`), since `core` does no I/O.
+- **Thresholds**, constants in `crates/engine/src/guard.rs`, set per engine in `EngineConfig::guard`; a host may override them with `LOGICA_GUARD`:
+  - warn when capture data takes half of the machine's memory, end at three quarters;
+  - warn when the disk has less than 10 GB free, end below 5 GB, so the capture can still be saved.
+- **A warning** comes once per capture and resource. It is a note on the capture, and a `capture.limit` event with `stage: "warning"`, the amounts, the sentence and the time left at the rate of the last ten seconds.
+- **The end** stops the capture as a stop does, keeping everything that arrived. It is a `capture.limit` event with `stage: "ended"`, then `capture.done`.
+  - The capture is `aborted` and carries `limit: { resource, message }` in its summary, its saved file and `capture.done`.
+  - That is apart from `failure`, which stays a device or write failure, and from a stop by the person, which has neither.
+- **Commands and history.** No command is involved, so there is no lease, no actor and no undo (ADR 0008): the engine ends the capture as a device failure does.
+
+## Consequences
+
+- A capture never takes the machine down with it. With a disk that keeps 5 GB free, saving to that disk works for captures whose working file is smaller than that, and a capture can always be saved to another disk.
+- Clients learn of both stages:
+  - the window from the event and the summary;
+  - MCP clients from the resource update of the capture's summary, and a client waiting in the capture tool from a progress message.
+- The contract grows additively: one event, one optional field on the summary, the event and `.lacap`'s capture metadata. Older builds ignore the field.
+- The limits are what this machine allows, not what the person chose: a setting for them can follow without changing the engine.

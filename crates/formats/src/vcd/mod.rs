@@ -523,6 +523,7 @@ pub fn import(
         notes,
         state: CaptureState::Complete,
         failure: None,
+        limit: None,
         artefact: None,
         saved_decoders: Vec::new(),
     };

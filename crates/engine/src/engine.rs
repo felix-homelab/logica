@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use logica_core::capture::{CaptureMeta, CaptureState, ChannelInfo, Note, NoteLevel, Source, whole};
+use logica_core::capture::{
+    CaptureMeta, CaptureState, ChannelInfo, LimitReached, LimitResource, Note, NoteLevel, Source, whole,
+};
 use logica_core::lacap::StoreTarget;
 use logica_core::store::{CaptureStore, DEFAULT_CACHE_BUDGET};
 use logica_core::{Level, Sample};
@@ -20,7 +22,8 @@ use logica_protocols::Registry;
 use logica_protocols::protocol::Protocol;
 
 use crate::commands::spec;
-use crate::contract::{Actor, CommandError, ErrorCode, Event, HistoryEntry, Invocation, Undo};
+use crate::contract::{Actor, CommandError, ErrorCode, Event, HistoryEntry, Invocation, LimitStage, Undo};
+use crate::guard::{GuardConfig, Stage, Watch};
 use crate::live::Delivery;
 use crate::state::Capture;
 
@@ -41,6 +44,9 @@ pub struct EngineConfig {
     /// tests do not depend on what is plugged into the machine; the app and `logica mcp` turn it
     /// on.
     pub usb: bool,
+    /// When the capture guard warns and ends a running capture (ADR 0018): this machine's
+    /// defaults unless set; the hosts use [`GuardConfig::from_env`].
+    pub guard: GuardConfig,
 }
 
 impl EngineConfig {
@@ -64,6 +70,7 @@ impl Default for EngineConfig {
             vla_addresses: Vec::new(),
             synthetic: false,
             usb: false,
+            guard: GuardConfig::default(),
         }
     }
 }
@@ -164,6 +171,10 @@ pub struct Running {
     pub failed: Option<String>,
     /// Samples in the last progress event.
     pub reported: Sample,
+    /// The limits the guard has warned of for this capture.
+    pub warned: Vec<LimitResource>,
+    /// The limit the guard ended it at; it is stopping.
+    pub limit: Option<LimitReached>,
 }
 
 /// The devices back, by id, and how the capture went.
@@ -191,6 +202,8 @@ pub struct Engine {
     /// Every device the drivers offer: driver index, info, capabilities (filled on first use).
     pub(crate) catalogue: Vec<(usize, logica_device::DeviceInfo, logica_device::Capabilities)>,
     subscribers: Vec<mpsc::Sender<Event>>,
+    /// What the capture guard saw last.
+    watch: Watch,
     revision: u64,
     next_id: u64,
 }
@@ -226,6 +239,7 @@ impl Engine {
             agents_paused: false,
             catalogue: Vec::new(),
             subscribers: Vec::new(),
+            watch: Watch::default(),
             revision: 0,
             next_id: 1,
         }
@@ -583,6 +597,67 @@ impl Engine {
                 i += 1;
             }
         }
+        if !self.running.is_empty() {
+            self.guard();
+        }
+    }
+
+    /// The capture guard (ADR 0018): compares the memory capture data takes and the free space
+    /// on the working folder's disk with the limits, at most every `guard.every`; warns once per
+    /// running capture and limit, and stops a capture past an end limit. It ends as a stopped
+    /// capture does, with the limit in `limit` ([`Engine::end_live`]).
+    fn guard(&mut self) {
+        let now = Instant::now();
+        let g = self.cfg.guard.clone();
+        if !self.watch.due(now, g.every) {
+            return;
+        }
+        let used: u64 = self.captures.values().map(crate::guard::accounted_bytes).sum();
+        let left = self.watch.record(LimitResource::Memory, now, used, g.memory_end);
+        let mut readings = vec![(LimitResource::Memory, used, g.memory_warn, g.memory_end, left)];
+        if let Some(free) = self.cfg.data_dir.as_deref().and_then(|d| (g.free_space)(d).ok()) {
+            let left = self.watch.record(LimitResource::Disk, now, free, g.disk_end);
+            readings.push((LimitResource::Disk, free, g.disk_warn, g.disk_end, left));
+        }
+        let mut events = Vec::new();
+        for r in self.running.iter_mut().filter(|r| r.begun && r.limit.is_none()) {
+            let Some(c) = self.captures.get_mut(&r.capture) else { continue };
+            for &(resource, amount, warn, end, left) in &readings {
+                let Some(stage) = crate::guard::stage(resource, amount, warn, end) else { continue };
+                if stage == Stage::Warning && r.warned.contains(&resource) {
+                    continue;
+                }
+                let ran = c.seconds(c.store.sample_count());
+                let message = crate::guard::message(resource, stage, amount, end, left, ran);
+                let stage = if stage == Stage::Ended {
+                    r.limit = Some(LimitReached { resource, message: message.clone() });
+                    r.stop.stop();
+                    LimitStage::Ended
+                } else {
+                    r.warned.push(resource);
+                    c.meta.notes.push(Note { level: NoteLevel::Warning, message: message.clone() });
+                    LimitStage::Warning
+                };
+                events.push(Event::CaptureLimit {
+                    capture: r.capture.clone(),
+                    resource,
+                    stage,
+                    amount,
+                    threshold: end,
+                    seconds_left: left.filter(|_| stage == LimitStage::Warning),
+                    message,
+                });
+                if stage == LimitStage::Ended {
+                    break;
+                }
+            }
+        }
+        if !events.is_empty() {
+            for e in events {
+                self.emit(e);
+            }
+            self.changed();
+        }
     }
 
     /// Whether a capture is running (the host polls more often then).
@@ -668,6 +743,7 @@ impl Engine {
             notes: Vec::new(),
             state: CaptureState::Capturing,
             failure: None,
+            limit: None,
             artefact: None,
             saved_decoders: Vec::new(),
         };
@@ -728,7 +804,8 @@ impl Engine {
         self.pump(&mut r, None);
         let Ok((devices, result)) = r.handle.join() else {
             if r.begun {
-                self.end_live(&r.capture, None, true, Some("The device driver stopped unexpectedly.".into()));
+                let why = Some("The device driver stopped unexpectedly.".into());
+                self.end_live(&r.capture, None, true, why, r.limit.clone());
             } else {
                 self.capture_failed(&r.capture, "the device driver stopped unexpectedly");
             }
@@ -748,15 +825,24 @@ impl Engine {
         match result {
             Ok(outcome) => {
                 let failed = r.failed.clone();
-                self.end_live(&r.capture, Some(outcome.samples), outcome.stopped, failed);
+                self.end_live(&r.capture, Some(outcome.samples), outcome.stopped, failed, r.limit.clone());
             }
-            Err(e) => self.end_live(&r.capture, None, true, Some(r.failed.clone().unwrap_or(e))),
+            Err(e) => {
+                self.end_live(&r.capture, None, true, Some(r.failed.clone().unwrap_or(e)), r.limit.clone())
+            }
         }
     }
 
     /// Ends a capture that began: the store is finished at its end, live decoders emit what is
-    /// pending, and the state says whether it is complete.
-    fn end_live(&mut self, capture: &str, samples: Option<Sample>, stopped: bool, failed: Option<String>) {
+    /// pending, and the state says whether it is complete. `limit`: the guard ended it.
+    fn end_live(
+        &mut self,
+        capture: &str,
+        samples: Option<Sample>,
+        stopped: bool,
+        failed: Option<String>,
+        limit: Option<LimitReached>,
+    ) {
         let Some(c) = self.captures.get_mut(capture) else {
             // closed while capturing
             self.emit(Event::CaptureDone {
@@ -764,6 +850,7 @@ impl Engine {
                 samples: 0,
                 stopped: true,
                 failure: failed,
+                limit,
             });
             self.changed();
             return;
@@ -785,15 +872,18 @@ impl Engine {
                     "The capture failed after {end} samples: {why} What arrived until then is kept."
                 ),
             });
+        } else if let Some(l) = &limit {
+            c.meta.notes.push(Note { level: NoteLevel::Warning, message: l.message.clone() });
         } else if stopped {
             c.meta.notes.push(Note {
                 level: NoteLevel::Info,
                 message: format!("The capture was stopped after {end} samples."),
             });
         }
-        let stopped = stopped || failed.is_some();
+        let stopped = stopped || failed.is_some() || limit.is_some();
         c.meta.state = if stopped { CaptureState::Aborted } else { CaptureState::Complete };
         c.meta.failure = failed.clone();
+        c.meta.limit = limit.clone();
         c.meta.segments = whole(end);
         let mut updated = Vec::new();
         for id in crate::stack::order(&c.decoders) {
@@ -820,7 +910,13 @@ impl Engine {
         for analog in analog {
             self.emit(Event::AnalogUpdated { capture: capture.into(), analog });
         }
-        self.emit(Event::CaptureDone { capture: capture.into(), samples: end, stopped, failure: failed });
+        self.emit(Event::CaptureDone {
+            capture: capture.into(),
+            samples: end,
+            stopped,
+            failure: failed,
+            limit,
+        });
         self.changed();
     }
 
@@ -845,6 +941,7 @@ impl Engine {
             samples: 0,
             stopped: true,
             failure: Some(why.into()),
+            limit: None,
         });
     }
 

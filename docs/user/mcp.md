@@ -146,7 +146,10 @@ read them for clarity.
 - `logica://commands`: every command with its input schema, safety class and whether it is
   undoable.
 
-Subscriptions: `capture.done` and `decoder.updated` notify subscribed clients.
+Subscriptions: `capture.done`, `capture.limit` (the capture guard's warning before memory or disk
+run out, and its end of the capture) and `decoder.updated` notify subscribed clients. A capture the
+guard ended has `limit` in its summary, with the resource and the reason; it is not a `failure`.
+While the capture tool waits, the guard's warning arrives as a progress message.
 
 ## Prompts
 
