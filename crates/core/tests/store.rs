@@ -467,11 +467,11 @@ fn check_sparse(store: &CaptureStore, models: &[Model], count: u64, seed: u64) {
     }
 }
 
-/// A quiet stretch is one summary however long it is: two edges 2^43 samples apart cost what two
+/// A quiet stretch is one summary however long it is: two edges 2^50 samples apart cost what two
 /// edges side by side cost, and every reader steps over the stretch at once.
 #[test]
 fn a_run_of_quiet_chunks_is_one_summary_and_reads_like_its_chunks() {
-    let far = 1u64 << 43;
+    let far = 1u64 << 50;
     let count = far + 3 * C + 5;
     // Activity at a run's first chunk start, at the last sample of a chunk after a run, in the
     // middle of a long one, and a last partial chunk that is quiet.
@@ -502,6 +502,34 @@ fn a_run_of_quiet_chunks_is_one_summary_and_reads_like_its_chunks() {
         assert!(std::mem::size_of_val(s.chunks(0).unwrap()) < 1024);
         check_sparse(&s, &models, count, 3);
     }
+}
+
+#[test]
+fn a_capture_far_past_2_pow_44_extends_advances_and_takes_every_kind_of_data() {
+    let old_limit = 1u64 << 44;
+    let (mut s, _) = new_store(&[Level::Low, Level::Low], 1 << 20);
+    s.push_edges(0, &[3]).unwrap();
+    s.extend(0, old_limit + 11).unwrap();
+    s.advance_to(old_limit + C + 1).unwrap();
+    assert_eq!(s.sample_count(), old_limit + C + 1);
+    // the open chunk after a run is readable while it is written
+    s.push_edges(0, &[old_limit + C + 5]).unwrap();
+    s.extend(1, old_limit + C + 6).unwrap();
+    assert_eq!(s.level_at(0, old_limit + C + 4).unwrap(), Level::High);
+    assert_eq!(s.edges_in(0, 0, old_limit + 2 * C).unwrap(), [3, old_limit + C + 5]);
+    s.advance_to(1 << 47).unwrap();
+    // bits and packed samples continue where the run ends
+    let at = 1u64 << 47;
+    s.push_bits(0, at, &[0b0110], 64).unwrap();
+    s.push_bits(1, at, &[0], 64).unwrap();
+    s.push_packed(at + 64, 1, &[0, 3, 3, 0], &[0, 1]).unwrap();
+    s.finish((1 << 48) + 9).unwrap();
+    let models = [
+        Model { initial: Level::Low, edges: vec![3, old_limit + C + 5, at + 1, at + 3, at + 65, at + 67] },
+        Model { initial: Level::Low, edges: vec![at + 65, at + 67] },
+    ];
+    check_sparse(&s, &models, (1 << 48) + 9, 5);
+    assert!(s.chunks(0).unwrap().len() <= 6 && s.chunks(1).unwrap().len() <= 3);
 }
 
 #[test]

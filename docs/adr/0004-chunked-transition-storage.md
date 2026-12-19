@@ -15,10 +15,14 @@ and a fine one for dense chunks only, so LOD memory follows activity. Details in
 
 ## Consequences
 - Memory is proportional to activity, never above the raw size: a run of quiet chunks is one
-  summary (#166), so a quiet line costs the same for a second as for hours.
-- Length limit of 2^44 samples (4.9 hours at 1 GHz), refused with a reason beyond it (#145): the
-  `.lacap` channel table (format 1.0) has a 40-byte record per chunk, quiet ones included, and is
-  still written and read in one piece, 40 MiB per channel at the limit.
+  summary (#166), so a quiet line costs the same for a second as for a month. The length limit is
+  the one sample indices have anyway, 2^53 samples (about 104 days at 1 GHz); the store refuses a
+  longer capture with a reason (#145). Until #166 every quiet chunk kept its own 64-byte summary,
+  which capped the store at 2^44 samples.
+- The `.lacap` channel table (format 1.0) still has a 40-byte record per chunk, quiet ones
+  included: about 40 MiB per channel for 2^44 samples on disk. Saving and opening write and read
+  it a piece at a time, so they need no memory per chunk. A run record in the table would make
+  the file follow activity too; that is a format change.
 - Appending while capturing is cheap; eviction to disk is per chunk.
 - Every reader (measurements, detectors, decoders, the waveform) goes through chunk-aware cursors
   and edge streams.
