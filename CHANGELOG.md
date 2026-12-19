@@ -80,6 +80,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **The capture store takes level changes nearly twice as fast.** A busy line costs 2.8 ns an
+  edge in the store instead of 4 to 7 ns, so the engine takes 330 to 520 MS/s of the analyser's
+  stream on the host's side instead of 130 to 230. (#220)
+
 - **Capturing with our own analyser no longer depends on one host core.** The stream is framed,
   decoded and turned into edges on three threads beside the one that reads the link, so the
   host's intake takes 390 to 640 MS/s on every width instead of about 130; a capture that
