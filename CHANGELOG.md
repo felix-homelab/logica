@@ -85,6 +85,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A live capture through the MCP server keeps up with the analyser.** While a capture runs,
+  the server now takes in its data every 2 ms instead of every 50 ms. A DLA-32 Plus at
+  100 MS/s on 32 channels used to arrive at under 1 MS/s with the engine nearly idle, its
+  memory filling, and longer captures dropped samples; now it arrives at about 15 MS/s.
+  (#184)
 - **A custom pulse-code protocol that repeats a check reports each problem once.** A frame
   that fails a check listed in a config several times used to say the same sentence once per
   copy; it now says it once. (#164)

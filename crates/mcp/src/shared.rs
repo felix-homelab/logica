@@ -10,8 +10,13 @@ use tokio::sync::broadcast;
 use logica_engine::contract::Safety;
 use logica_engine::{Actor, CommandError, Engine, ErrorCode, Event, Invocation};
 
-/// How often a running capture's data is taken in: 20 updates a second.
-const PUMP_EVERY: Duration = Duration::from_millis(50);
+/// How long the pump rests between two takes of a running capture's data. A device thread
+/// waits once the engine's queue of deliveries is full, so the rest bounds the rate a capture
+/// can arrive at: resting 50 ms after each take held a DLA at 100 MS/s to under 1 MS/s with the
+/// engine nearly idle; 2 ms let it reach 15 MS/s (issue 183).
+const PUMP_CAPTURING: Duration = Duration::from_millis(2);
+/// How often the pump looks whether a capture runs.
+const PUMP_IDLE: Duration = Duration::from_millis(50);
 
 /// Engine plus the event fan-out. Cheap to clone through `Arc`.
 pub struct Shared {
@@ -37,13 +42,17 @@ impl Shared {
         // keep up without any client asking; ends when the engine is dropped
         let weak = Arc::downgrade(&shared);
         std::thread::spawn(move || {
+            let mut rest = PUMP_IDLE;
             loop {
-                std::thread::sleep(PUMP_EVERY);
+                std::thread::sleep(rest);
                 let Some(s) = weak.upgrade() else { break };
                 let mut e = s.engine();
-                if e.is_capturing() {
+                rest = if e.is_capturing() {
                     e.poll();
-                }
+                    PUMP_CAPTURING
+                } else {
+                    PUMP_IDLE
+                };
             }
         });
         shared
