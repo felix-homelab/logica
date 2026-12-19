@@ -151,7 +151,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   (#184)
 - **A custom pulse-code protocol that repeats a check reports each problem once.** A frame
   that fails a check listed in a config several times used to say the same sentence once per
-  copy; it now says it once. (#164)
+  copy; it now says it once. (#165)
 - **Logica's experimental firmware refuses a stream whose packet count would wrap its 32-bit
   counters.** A stream test of more than 4,294,967,295 packets in all is answered with
   "malformed" instead of ending early or waiting for packets that never come; the host's own
