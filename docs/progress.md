@@ -134,6 +134,11 @@ Logica
     │       ├── [x] The driver captures in Stream with the inputs design loaded, on USB 3:
     │       │       rates, 8/16/32 channels, one trigger level; on a device 100 MS/s of
     │       │       32 channels arrive whole, the square waves at their frequencies
+    │       ├── [x] Through the engine and MCP for hours: on a device 508 captures in 3 h,
+    │       │       every edge right, triggers, save and reopen, undo and redo; the engine
+    │       │       takes 17.6 MS/s at 32 channels, 50 at 8, so at 100 MS/s on 32 the
+    │       │       memory holds 2.5 s and the rest is dropped and said
+    │       │       (docs/development/testing.md, the DLA-32 Plus, 5)
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [ ] The threshold in volts and the outputs from the app
     │       └── [ ] Buffer mode: the analyser's memory
@@ -211,8 +216,9 @@ Logica
     │   │           on 2026-12-18, 244 and 149 GiB, the strobes' whole sweep clean. About
     │   │           one load in five started wrong: the PHY's cells were let go while the
     │   │           I/O clock ran, and some started an I/O clock after the others. They are
-    │   │           now let go with the clock held at its buffers, and every load of the
-    │   │           long test started the same (gateware/memory, "The cause, and the start
+    │   │           now let go with the clock held at its buffers, and all 255 loads of the
+    │   │           long test, 150 of them after three hours of streaming, started the
+    │   │           same (gateware/memory, "The cause, and the start
     │   │           with the clock held"); the calibration still tries what it found. How
     │   │           much room the settings have and what heat does is not known. The
     │   │           stream core sends every block through it: on a device the test pattern

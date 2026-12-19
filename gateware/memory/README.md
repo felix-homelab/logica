@@ -770,6 +770,19 @@ not by the load: the address, CKE and RESET# then lie a whole I/O clock either w
 commands at most, which leaves CK's edge inside their slots; every load of build 95 started
 the same, which says it is right for that build, not for every one.
 
+### Loaded again after three hours of streaming (2026-12-19)
+
+Right after three hours in which build 96 streamed the test pattern at up to 250 MB/s
+(docs/development/testing.md, "The DLA-32 Plus", 5; loaded three times in them), build 95
+(the same SHA-256, fetched from the server again) was loaded 150 times in a row, 8 s apart,
+each read as before (`dla_fw load`, `usb3 stay`, `dla_capture 100000000 200000000 31` with
+`LOGICA_WORDS`), from 18:38 to 18:58, firmware 0.2.0. **All 150 came up like the 105 loads
+before them**: latency 6, every pin found and at slot 6, the trial passed, no pin with a bad
+bit and no bad word in the 134 million words each (20 thousand million in all). The gated
+start is now 255 loads of build 95 without a bad one. The temperature of the board was not
+measured, so this says the start holds after hours of work at room temperature, not what
+heat at the board's limits does.
+
 ## What a first build showed (2026-12-16)
 
 A probe that is not committed (build 82, Pango Design Suite 2024.2-SP2) placed and routed on
