@@ -44,7 +44,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   trigger's block less the samples asked for before it, so the lost samples are a gap at their
   place and the trigger position and the count of dropped samples are right. If the first
   block and the trigger's block are both lost, the capture says its start is not known
-  instead of guessing. (#PR2)
+  instead of guessing. (#172)
 
 ### Changed
 
