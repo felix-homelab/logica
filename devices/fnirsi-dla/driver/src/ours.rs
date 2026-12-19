@@ -321,7 +321,10 @@ impl<L: Link> Firmware<L> {
             return Err(refused);
         }
         match read {
-            Err(_) if !answered => Err(FirmwareError::NoReply { command: code }),
+            // only a reply that did not come is "no reply"; a link that failed says why
+            Err(error) if !answered && error == crate::boot::no_answer() => {
+                Err(FirmwareError::NoReply { command: code })
+            }
             read => Ok(read?),
         }
     }
@@ -549,7 +552,7 @@ pub(crate) mod tests {
         asleep: bool,
         /// The HSPI block: what it was switched on with, the count of the next frame, the
         /// frame that does not come, the first receive buffer, and what was written.
-        link: Option<Config>,
+        pub(crate) link: Option<Config>,
         count: u16,
         silent_at: Option<u16>,
         buffer: Vec<u8>,

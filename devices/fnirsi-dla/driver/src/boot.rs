@@ -85,7 +85,7 @@ pub struct Stream {
 /// What takes the reply to a command sent with a stream.
 type Answer<'a> = dyn FnMut(&[u8]) -> Result<(), DeviceError> + 'a;
 
-fn no_answer() -> DeviceError {
+pub(crate) fn no_answer() -> DeviceError {
     DeviceError::new("The analyser did not answer the command.")
 }
 

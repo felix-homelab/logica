@@ -20,7 +20,10 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Logica, Shared};
+use crate::{Logica, Shared, guard};
+
+/// The longest body accepted over HTTP, in bytes (the SDK's own limit, here answered with why).
+pub const MAX_BODY: usize = 4 << 20;
 
 pub const PATH: &str = "/mcp";
 
@@ -63,6 +66,72 @@ fn authorized(req: &Request<Incoming>, token: &str) -> bool {
         .is_some_and(|t| same(t.trim().as_bytes(), token.as_bytes()))
 }
 
+/// What an HTTP POST must be before the SDK sees it: JSON by its content type, no longer than
+/// [`MAX_BODY`], and a message `guard::check` accepts. What is not is answered here with why,
+/// as the stdio transport does; the SDK answers some of these with a bare "Parse error" or not
+/// at all. Other methods (the event stream, closing a session) go to the SDK as they are.
+async fn guarded(
+    mcp: &StreamableHttpService<Logica, LocalSessionManager>,
+    req: Request<Incoming>,
+) -> Response<BoxBody<Bytes, Infallible>> {
+    let refuse = |status: StatusCode, v: serde_json::Value| {
+        let mut r = Response::new(Full::new(Bytes::from(v.to_string())).boxed());
+        *r.status_mut() = status;
+        r.headers_mut()
+            .insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/json"));
+        r
+    };
+    if req.method() != http::Method::POST {
+        return mcp.handle(req).await;
+    }
+    let is_json = req
+        .headers()
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().to_ascii_lowercase().starts_with("application/json"));
+    if !is_json {
+        return refuse(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            guard::error_value(
+                serde_json::Value::Null,
+                -32600,
+                "The Content-Type must be application/json; send one JSON-RPC message as the body.".into(),
+            ),
+        );
+    }
+    let (parts, body) = req.into_parts();
+    let bytes = match http_body_util::Limited::new(body, MAX_BODY).collect().await {
+        Ok(c) => c.to_bytes(),
+        Err(_) => {
+            return refuse(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                guard::error_value(
+                    serde_json::Value::Null,
+                    -32600,
+                    format!(
+                        "The message is longer than the {MAX_BODY} bytes Logica reads over HTTP. A capture's samples never travel in a message; ask for a range or a page."
+                    ),
+                ),
+            );
+        }
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    if let Err(answer) = guard::check(&text) {
+        let answer = if answer.is_null() {
+            guard::error_value(
+                serde_json::Value::Null,
+                -32600,
+                "The notification is malformed; a notification has a \"method\" and optional \"params\"."
+                    .into(),
+            )
+        } else {
+            answer
+        };
+        return refuse(StatusCode::BAD_REQUEST, answer);
+    }
+    mcp.handle(Request::from_parts(parts, Full::new(bytes))).await
+}
+
 /// Serves MCP on 127.0.0.1 on a free port.
 pub async fn serve(shared: Arc<Shared>, token: String) -> std::io::Result<HttpServer> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
@@ -100,7 +169,7 @@ pub async fn serve(shared: Arc<Shared>, token: String) -> std::io::Result<HttpSe
                                 "A bearer token is needed; logica mcp reads it from the lock file.",
                             )
                         } else {
-                            mcp.handle(req).await
+                            guarded(&mcp, req).await
                         })
                     }
                 });

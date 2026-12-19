@@ -50,6 +50,20 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   counters.** A stream test of more than 4,294,967,295 packets in all is answered with
   "malformed" instead of ending early or waiting for packets that never come; the host's own
   requests are far below it. Takes effect once the firmware is installed. (#161)
+- **A capture with Logica's own analyser design that fails to start switches the link to the
+  design off again, and one that fails on a damaged block keeps the samples before it.** A
+  start the analyser refused or did not answer used to leave its link to the FPGA switched on,
+  and the samples read ahead of a damaged or cut-short block were dropped with the error. A
+  command that cannot be sent now says why (unplugged, not taken) and no longer "no answer".
+  (#159)
+- **MCP over HTTP answers a bad request with what was wrong.** A body that is not JSON, nests JSON
+  too deep, is not a JSON-RPC message, is over 4 MiB, or has the wrong content type is refused with
+  a sentence saying what to change, as over stdio, and the server keeps answering. (#160)
+
+- **A decoder given a role it does not have says so.** Adding a decoder with a role name it does not
+  have (for example `rx` for UART, whose role is `data`) now names that role and lists the ones
+  the decoder has, instead of asking for a channel for the data line. (#157)
+
 - **A damaged block from Logica's own analyser design is named by its place.** The capture's
   error says which block that came from the analyser could not be read, and a block whose
   samples would run past the last possible index is refused with a reason instead of crashing
