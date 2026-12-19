@@ -14,7 +14,7 @@ coarse level of detail resident for every active chunk and a fine one for dense 
 memory follows activity. Details in [architecture](../architecture.md#transitions-chunked-adr-0004).
 
 ## Consequences
-- Length limit of 2^44 samples (4.9 hours at 1 GHz): quiet chunks have no payload but keep a 64-byte summary, so memory grows with the span, 64 MiB per channel at the limit. The store refuses a longer capture with a reason (#144); runs of quiet chunks as one summary would lift it. Otherwise memory is proportional to activity, never above the raw size.
+- Length limit of 2^44 samples (4.9 hours at 1 GHz): quiet chunks have no payload but keep a 64-byte summary, so memory grows with the span, 64 MiB per channel at the limit. The store refuses a longer capture with a reason (#145); runs of quiet chunks as one summary would lift it. Otherwise memory is proportional to activity, never above the raw size.
 - Appending while capturing is cheap; eviction to disk is per chunk.
 - Every reader (measurements, detectors, decoders, the waveform) goes through chunk-aware cursors
   and edge streams.

@@ -23,8 +23,8 @@
 | Scale | `cargo test` | a 5e9-sample, 8-channel synthetic capture is created, saved, reopened and queried with peak memory under 1 GB (into a working `.lacap` on disk with an 8 MB cache budget, so chunks are evicted while capturing; peak resident memory is read from `/proc/self/status`, Linux only, skipped with a message elsewhere); a signal straddling sample 2^32 decodes identically |
 | Driver replay | `cargo test` | drivers against scripted USB traffic (below) |
 | Live capture | `cargo test` | the engine captures from a real virtual analyser on a loopback port; a live decode matches a decode of the finished capture |
-| Engine and API | `cargo test` | commands in-process; undo (every mutating command's inverse restores the state, redo reapplies it), leases (busy errors, take-over, release on disconnect), events; the generated contract is up to date; a model-based test of the history (`crates/engine/tests/undo_model.rs`): random sequences of every mutating command, undone and redone in any order, with failing commands and refused device commands, from seeds it prints when a case fails (a soak with `LOGICA_UNDO_SECONDS`) |
-| MCP | `cargo test` with an MCP client | tool schemas (snapshot), golden summaries of every fixture, HTTP security (token, `Origin`, 127.0.0.1), the stdio relay and headless mode, an end-to-end scenario |
+| Engine and API | `cargo test` | commands in-process; undo (every mutating command's inverse restores the state, redo reapplies it), leases (busy errors, take-over, release on disconnect), events; the generated contract is up to date; a model-based test of the history (`crates/engine/tests/undo_model.rs`): random sequences of every mutating command, undone and redone in any order, with failing commands and refused device commands, from seeds it prints when a case fails (a soak with `LOGICA_UNDO_SECONDS`, see below) |
+| MCP | `cargo test` with an MCP client | tool schemas (snapshot), golden summaries of every fixture, HTTP security (token, `Origin`, 127.0.0.1, bad bodies), the stdio relay and headless mode, an end-to-end scenario; `crates/mcp/tests/hardening.rs` calls every tool and command with bad input and runs a long mixed loop (`LOGICA_MCP_SOAK_ITERATIONS`, see below) |
 | Command line | `cargo test` | the `logica` binary's subcommands, messages and exit codes |
 | Hardware in the loop | by hand | the driver against a real DLA-32 Plus (`dla_check`, below) |
 | Benchmarks | `cargo bench` | ingest throughput, level-of-detail build, decode speed, and how long every MCP tool takes through a real client (`-p logica-mcp`); results in [benchmarks.md](benchmarks.md). Own harness (`harness = false`, best of 5), no benchmark crate |
@@ -84,6 +84,24 @@ What has been verified for the DLA-32 Plus, and on what basis, is in
   through the driver's feeder. `LOGICA_FUZZ_ITERS` (default 40), `LOGICA_FUZZ_SECONDS`,
   `LOGICA_FUZZ_SEED`; a soak: `CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true LOGICA_FUZZ_SECONDS=600 cargo
   test --release -p logica-fnirsi-dla-protocol --test stream_fuzz -- --test-threads=4`.
+- `crates/protocols/tests/robustness.rs`: the streaming decoders and custom protocols (row
+  "Robustness" above). `LOGICA_FUZZ_ITERS` (default 12), `LOGICA_FUZZ_SEED`, `LOGICA_FUZZ_SECONDS`,
+  `LOGICA_FUZZ_CASE_SECONDS` (the longest one case may take, default 180); a failure prints its seed and
+  the command that replays it. A soak: `CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true
+  CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true LOGICA_FUZZ_SECONDS=14400 cargo test --release -p
+  logica-protocols --test robustness -- --test-threads=4`.
+- `crates/engine/tests/undo_model.rs`: the history against a model. `LOGICA_UNDO_CASES` (default 16)
+  cases of `LOGICA_UNDO_STEPS` (default 40) steps, or `LOGICA_UNDO_SECONDS` for as many cases as fit;
+  `LOGICA_UNDO_SEED` runs one case again, `LOGICA_UNDO_FIRST` sets the first seed. A soak of an hour:
+  `LOGICA_UNDO_SECONDS=3600 LOGICA_UNDO_STEPS=200 cargo test --release -p logica-engine --test
+  undo_model -- --nocapture`.
+- `crates/mcp/tests/hardening.rs` (stdio and the tool list) and `crates/mcp/tests/http.rs` (the HTTP
+  transport: token, `Origin`, content type, body size, bad JSON) send bad input and malformed
+  frames and check that the server answers, says what was wrong and keeps working. Only the first
+  has a soak: `LOGICA_MCP_SOAK_ITERATIONS` (default 300) sets the length of its mixed loop, which
+  counts what the session holds; `LOGICA_MCP_FUZZ_MESSAGES=1` prints every distinct rejection. A soak:
+  `LOGICA_MCP_SOAK_ITERATIONS=2000000 cargo test --release -p logica-mcp --test hardening -- long_mixed
+  --nocapture`.
 - `devices/fnirsi-dla/fixtures/`: the DLA's USB transcripts.
 
 ## CI (GitHub Actions)
