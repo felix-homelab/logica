@@ -140,7 +140,10 @@ command exists for agents and the command line too (ADR 0001).
   for a Stream), threshold and channels; a hardware trigger as steps of conditions, each with how
   often it must happen and whether it keeps triggering, and its position in a Buffer capture; the
   PWM outputs, each switched on only after a confirmation. Where the channels share the device's
-  memory, it shows the longest capture for the channels chosen.
+  memory, it shows the longest capture for the channels chosen. A stream that runs until it is
+  stopped says for how long only where the device counts the samples and the count ends it
+  within a day (the stock DLA protocol at 25 MS/s and up); where the device sets no count it asks
+  for the capture store's ceiling (2^53 samples), not for a day.
   It shows only what the device has, says what stands in the way before the start, remembers
   the settings per kind of device, and offers to take over a device an agent holds.
 - The inspector, next to the rail, for what is selected. A decoder (its group's name

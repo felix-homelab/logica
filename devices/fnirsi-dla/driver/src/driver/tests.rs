@@ -434,6 +434,9 @@ fn bad_configurations_are_explained() {
     assert!(device.configure(&stream).is_ok(), "the most the device counts is accepted");
     stream.samples = 1 << 40;
     assert!(device.configure(&stream).unwrap_err().0.contains("at most"));
+    // the stock protocol's five-byte count is the device's; our own path has its own ceiling
+    assert_eq!(device.capabilities().max_samples, Some((1 << 40) - 1));
+    assert_ne!(device.capabilities().max_samples, crate::capture::capabilities(32).max_samples);
     let mut late = config(CaptureMode::Buffer, vec![0], 1000);
     late.trigger = Some(Trigger { levels: vec![rising(0)], position_percent: Some(100.0) });
     assert!(device.configure(&late).unwrap_err().0.contains("below 100 %"));
@@ -556,6 +559,7 @@ fn a_trigger_arms_the_setup_and_marks_time_zero() {
     let outcome = device.run(&mut sink, &StopSignal::new()).unwrap();
     assert_eq!(outcome.samples, 2000);
     assert_eq!(sink.trigger, Some(500), "25 % of 2000 samples");
+    assert!(sink.notes.iter().any(|n| n.contains("2000 samples asked for")), "{:?}", sink.notes);
 }
 
 #[test]
@@ -574,6 +578,8 @@ fn a_stream_is_read_to_its_length_and_then_stopped() {
     assert_eq!(outcome, RunOutcome { samples: 3000, stopped: false });
     assert_eq!(sink.levels[3], bits_of(8, 3000));
     assert!(sink.notes.iter().any(|n| n.contains("gap cannot be detected")));
+    let ended = sink.notes.iter().find(|n| n.contains("The capture ended at")).expect("why it ended");
+    assert!(ended.contains("3000 samples asked for (0.300 ms)"), "{ended}");
 }
 
 #[test]
@@ -612,6 +618,7 @@ fn a_stopped_stream_keeps_what_arrived() {
     let mut sink = TestSink { stop: stop.clone(), stop_after_first: true, ..Default::default() };
     let outcome = device.run(&mut sink, &stop).unwrap();
     assert_eq!(outcome, RunOutcome { samples: len as u64 * 8, stopped: true });
+    assert!(!sink.notes.iter().any(|n| n.contains("The capture ended at")), "the person ended it");
 }
 
 #[test]

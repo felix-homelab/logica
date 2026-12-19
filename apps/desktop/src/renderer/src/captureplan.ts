@@ -77,8 +77,18 @@ export interface Length {
 /** How many times a trigger step can be asked to happen before the next one: the count is one byte. */
 export const TRIGGER_COUNT_MAX = 255;
 
-/** The longest capture "until I stop it" asks for where the device sets no limit: a day. */
+/**
+ * How long a device's own count has to be, at the rate asked for, before the window stops saying
+ * that it ends "until I stop it": past a day the person stops it first.
+ */
 export const UNTIL_STOPPED_SECONDS = 86_400;
+
+/**
+ * The most samples per channel the engine's capture store holds (2^53, one fewer here so that it is
+ * a safe integer). "Until I stop it" asks for this where the device sets no limit, so that nothing
+ * but the person ends it (a day at 100 MS/s would be a limit nobody chose).
+ */
+export const MOST_SAMPLES = Number.MAX_SAFE_INTEGER;
 
 const sameRate = (a: number, b: number) => Math.abs(a - b) <= Math.max(a, b) * 1e-9;
 
@@ -140,12 +150,21 @@ export function titleFor(model: string): string {
 
 /**
  * How long a capture "until I stop it" can run at most, in seconds, when the device's sample
- * count ends it before a day is over; null when it does not (the person stops it first).
+ * count ends it before a day is over; null when it does not (the person stops it first, or the
+ * device sets no count: Logica's own capture design has none, the engine's store holds 2^53).
  */
 export function untilStoppedLimit(c: Caps, rateHz: number): number | null {
   if (c.maxSamples == null || !(rateHz > 0)) return null;
   const most = c.maxSamples / rateHz;
   return most < UNTIL_STOPPED_SECONDS ? most : null;
+}
+
+/** What the dialog says of a capture that runs until it is stopped, with the device's count if that ends it first. */
+export function untilStoppedText(c: Caps, rateHz: number): string {
+  const limit = untilStoppedLimit(c, rateHz);
+  return limit === null
+    ? 'The capture runs until you stop it.'
+    : `The capture runs until you stop it, for ${longTime(limit)} at most: that is as far as this device counts at this rate.`;
 }
 
 /** "3 h 3 min", "45 min", "90 s": a long time as people say it. */
@@ -159,7 +178,7 @@ export function longTime(s: number): string {
 
 /** Samples per channel the choice comes to. */
 export function samplesFor(c: Caps, rateHz: number, length: Length): number {
-  if (length.untilStopped) return c.maxSamples ?? Math.round(rateHz * UNTIL_STOPPED_SECONDS);
+  if (length.untilStopped) return c.maxSamples ?? MOST_SAMPLES;
   return Math.max(1, Math.round(length.seconds * rateHz));
 }
 

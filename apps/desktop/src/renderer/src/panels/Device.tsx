@@ -17,8 +17,7 @@ import {
   lengthFor,
   mostSamples,
   TRIGGER_COUNT_MAX,
-  untilStoppedLimit,
-  longTime,
+  untilStoppedText,
   type Caps,
   type Choice as Plan,
   type Length,
@@ -374,9 +373,7 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
           )}
           <p className="note">
             {plan.mode === 'stream' && length.untilStopped
-              ? untilStoppedLimit(caps, plan.rateHz) === null
-                ? 'The capture runs until you stop it.'
-                : `The capture runs until you stop it, for ${longTime(untilStoppedLimit(caps, plan.rateHz)!)} at most: that is as far as this device counts at this rate.`
+              ? untilStoppedText(caps, plan.rateHz)
               : // the limit is worth saying where the channels decide it or the capture comes near it
                 `${count(samples, 'sample')} per channel${
                   most && (most.byChannels || samples * 1000 >= most.samples)

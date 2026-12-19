@@ -400,7 +400,7 @@ fn the_stream_check_takes_the_pattern_with_drops_and_lost_blocks() {
     for block in &blocks {
         check.take(block).unwrap();
     }
-    assert_eq!(check.blocks as usize, blocks.len());
+    assert_eq!(check.blocks, blocks.len() as u64);
     assert!(check.run_blocks > 0 && check.run_blocks < check.blocks, "both kinds of block");
     assert_eq!(check.samples, 9_000);
     assert_eq!(check.dropped, 6 * 100 + 15, "the last block says so of the last drop too");
