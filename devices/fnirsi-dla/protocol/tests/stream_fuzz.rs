@@ -746,12 +746,15 @@ fn edit_stream(rng: &mut Rng, bytes: &[u8], from: usize) -> (Vec<u8>, Vec<bool>)
         if b > bytes.len() || (b == a && new.is_empty()) {
             continue;
         }
+        // Bytes taken out of a run of equal bytes leave the block before them as it was and
+        // shift the next one by as many bytes: so a deletion touches as many bytes after it too.
+        let reach = if new.is_empty() { b + (b - a) } else { b };
         for (block, touch) in touched.iter_mut().enumerate() {
             let (start, end) = (block * BLOCK_BYTES, (block + 1) * BLOCK_BYTES);
-            *touch |= if b == a { start < a && a < end } else { a < end && start < b };
+            *touch |= if b == a { start < a && a < end } else { a < end && start < reach };
         }
         edits.push((a, b, new));
-        at = b.max(a + 1);
+        at = reach.max(a + 1);
     }
     let mut out = bytes.to_vec();
     for (a, b, new) in edits.into_iter().rev() {
@@ -812,10 +815,13 @@ fn a_stream_with_garbage_lost_bytes_and_flipped_bits_loses_only_the_blocks_it_to
         let (taken, refused, result) = read_in_pieces(rng, width, &edited);
         assert_eq!(result, Ok(()));
         assert!(refused.is_empty(), "nothing with a valid checksum was damaged: {refused:?}");
-        // exactly the blocks that were not touched were taken, each as it was
+        // every block that was not touched was taken, and what was taken is as it was sent (a
+        // touched block can come through if what was done to it left its bytes as they were)
         let sequences: Vec<u32> = taken.iter().map(|t| t.sequence).collect();
-        let untouched: Vec<u32> = (0..blocks.len() as u32).filter(|&n| !touched[n as usize]).collect();
-        assert_eq!(sequences, untouched);
+        assert!(sequences.is_sorted() && sequences.windows(2).all(|w| w[0] != w[1]));
+        for n in (0..blocks.len() as u32).filter(|&n| !touched[n as usize]) {
+            assert!(sequences.contains(&n), "block {n} was not touched and did not come");
+        }
         for t in &taken {
             let original = &truth[t.sequence as usize];
             assert_eq!(
