@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::capture::{CaptureMeta, Note, NoteLevel};
 use crate::io::RandomAccess;
-use crate::store::bits::idx;
 use crate::store::blob::{self, BLOB_CHANNEL_TABLE, BLOB_HEADER, BLOB_TRAILER, u32_at, u64_at};
 use crate::store::chunk::{BlobLoc, ChunkKind, ChunkSummary, Summaries};
 use crate::store::lod::CoarseLod;
@@ -33,6 +32,9 @@ const TABLE_HEADER: usize = 16;
 const COARSE_BYTES: usize = COARSE_BUCKETS * 2 + COARSE_BUCKETS / 8;
 /// An index larger than this is refused (it would be a damaged or hostile file).
 const MAX_INDEX: usize = 256 << 20;
+/// Channel tables are written and read this many bytes at a time, so their size, which follows
+/// the length of a capture, never needs memory of its own.
+const PIECE: usize = 1 << 20;
 
 #[derive(Debug)]
 pub enum LacapError {
@@ -148,36 +150,78 @@ pub fn new_capture(
     Ok(CaptureStore::new(initial, file, HEADER_LEN, cache_budget))
 }
 
-/// The bytes of one channel table blob, given where each summary's blobs are. The format has a
-/// record per chunk, so a run of quiet chunks is written as that many quiet records.
-fn encode_table(slot: u32, chunks: &[ChunkSummary], locs: &[(Option<BlobLoc>, Option<BlobLoc>)]) -> Vec<u8> {
+/// Bytes of the channel table blob of `chunks`: one record per chunk, a run of quiet chunks
+/// included, and a coarse LOD per chunk with transitions.
+fn table_len(chunks: &[ChunkSummary]) -> u64 {
     let records = chunks.last().map_or(0, ChunkSummary::end);
-    let non_quiet = chunks.iter().filter(|c| c.kind != ChunkKind::Quiet).count();
-    let mut p = Vec::with_capacity(TABLE_HEADER + idx(records) * 40 + non_quiet * COARSE_BYTES);
+    let active = chunks.iter().filter(|c| c.kind != ChunkKind::Quiet).count() as u64;
+    (BLOB_HEADER + TABLE_HEADER + BLOB_TRAILER) as u64
+        + records * u64::from(RECORD_SIZE)
+        + active * COARSE_BYTES as u64
+}
+
+/// Writes the channel table blob of `chunks` to `file` at `at` ([`table_len`] bytes), given where
+/// each summary's blobs are. The format has a record per chunk, so a run of quiet chunks is
+/// written as that many quiet records, a piece at a time: saving needs no memory per chunk.
+fn write_table(
+    file: &dyn RandomAccess,
+    at: u64,
+    slot: u32,
+    chunks: &[ChunkSummary],
+    locs: &[(Option<BlobLoc>, Option<BlobLoc>)],
+) -> LacapResult<BlobLoc> {
+    let len = table_len(chunks);
+    let count = chunks.last().map_or(0, ChunkSummary::end);
+    let records = u32::try_from(count)
+        .map_err(|_| LacapError::Store(StoreError::TooLong { end: count.saturating_mul(CHUNK_SAMPLES) }))?;
+    let mut crc = crc32fast::Hasher::new();
+    let mut written = 0u64;
+    let mut p = Vec::with_capacity(PIECE + COARSE_BYTES);
+    let mut put = |p: &mut Vec<u8>, crc: Option<&mut crc32fast::Hasher>| -> LacapResult<()> {
+        if let Some(crc) = crc {
+            crc.update(p);
+        }
+        file.write_all_at(at + written, p)?;
+        written += p.len() as u64;
+        p.clear();
+        Ok(())
+    };
+    p.extend_from_slice(&BLOB_CHANNEL_TABLE.to_le_bytes());
+    p.extend_from_slice(&0u32.to_le_bytes());
+    p.extend_from_slice(&(len - (BLOB_HEADER + BLOB_TRAILER) as u64).to_le_bytes());
+    put(&mut p, None)?;
     p.extend_from_slice(&slot.to_le_bytes());
-    p.extend_from_slice(&u32::try_from(records).unwrap_or(u32::MAX).to_le_bytes());
+    p.extend_from_slice(&records.to_le_bytes());
     p.extend_from_slice(&RECORD_SIZE.to_le_bytes());
     p.extend_from_slice(&0u32.to_le_bytes());
     for (c, (payload, fine)) in chunks.iter().zip(locs) {
-        let at = p.len();
-        p.extend_from_slice(&[c.kind as u8, c.entry as u8, c.exit as u8, u8::from(c.has_fine)]);
-        p.extend_from_slice(&c.transitions.to_le_bytes());
-        for loc in [payload, fine] {
+        let mut record = [0u8; RECORD_SIZE as usize];
+        record[..4].copy_from_slice(&[c.kind as u8, c.entry as u8, c.exit as u8, u8::from(c.has_fine)]);
+        record[4..8].copy_from_slice(&c.transitions.to_le_bytes());
+        for (at, loc) in [(8, payload), (24, fine)] {
             let l = loc.unwrap_or(BlobLoc { offset: 0, len: 0 });
-            p.extend_from_slice(&l.offset.to_le_bytes());
-            p.extend_from_slice(&l.len.to_le_bytes());
+            record[at..at + 8].copy_from_slice(&l.offset.to_le_bytes());
+            record[at + 8..at + 16].copy_from_slice(&l.len.to_le_bytes());
         }
-        for _ in 1..c.count {
-            p.extend_from_within(at..at + RECORD_SIZE as usize);
-        }
-    }
-    for c in chunks {
-        if let Some(lod) = &c.coarse {
-            lod.counts.iter().for_each(|v| p.extend_from_slice(&v.to_le_bytes()));
-            p.extend_from_slice(&lod.start_levels);
+        for _ in 0..c.count {
+            p.extend_from_slice(&record);
+            if p.len() >= PIECE {
+                put(&mut p, Some(&mut crc))?;
+            }
         }
     }
-    blob::wrap(BLOB_CHANNEL_TABLE, &p)
+    for lod in chunks.iter().filter_map(|c| c.coarse.as_ref()) {
+        lod.counts.iter().for_each(|v| p.extend_from_slice(&v.to_le_bytes()));
+        p.extend_from_slice(&lod.start_levels);
+        if p.len() >= PIECE {
+            put(&mut p, Some(&mut crc))?;
+        }
+    }
+    put(&mut p, Some(&mut crc))?;
+    p.extend_from_slice(&crc.finalize().to_le_bytes());
+    put(&mut p, None)?;
+    debug_assert_eq!(written, len);
+    Ok(BlobLoc { offset: at, len })
 }
 
 fn write_index_and_footer(
@@ -248,7 +292,8 @@ pub fn save(store: &CaptureStore, meta: &CaptureMeta, session: &serde_json::Valu
         let locs: Vec<_> =
             chunks.iter().map(|c| (c.payload_at.get().copied(), c.fine_at.get().copied())).collect();
         let slot32 = u32::try_from(slot).unwrap_or(u32::MAX);
-        let loc = store.append_raw(&encode_table(slot32, chunks, &locs))?;
+        let at = store.reserve(table_len(chunks));
+        let loc = write_table(&*file, at, slot32, chunks, &locs)?;
         tables.push([loc.offset, loc.len]);
     }
     let end = write_index_and_footer(&*file, store.append_position(), store, meta, session, tables)?;
@@ -267,10 +312,10 @@ pub fn save_as(
     dest.set_len(0)?;
     dest.write_all_at(0, &header())?;
     let mut at = HEADER_LEN;
-    let mut append = |bytes: &[u8]| -> LacapResult<BlobLoc> {
-        dest.write_all_at(at, bytes)?;
-        let loc = BlobLoc { offset: at, len: bytes.len() as u64 };
-        at += loc.len;
+    let append = |at: &mut u64, bytes: &[u8]| -> LacapResult<BlobLoc> {
+        dest.write_all_at(*at, bytes)?;
+        let loc = BlobLoc { offset: *at, len: bytes.len() as u64 };
+        *at += loc.len;
         Ok(loc)
     };
     let mut tables = Vec::with_capacity(store.slots());
@@ -285,16 +330,17 @@ pub fn save_as(
                 continue;
             }
             let p = store.payload(slot, k)?;
-            let payload = append(&blob::encode_chunk(slot32, k, c.entry, c.transitions, &p))?;
+            let payload = append(&mut at, &blob::encode_chunk(slot32, k, c.entry, c.transitions, &p))?;
             let fine = if c.has_fine {
                 let f = store.fine_lod(slot, k)?;
-                Some(append(&blob::encode_fine(slot32, k, &f))?)
+                Some(append(&mut at, &blob::encode_fine(slot32, k, &f))?)
             } else {
                 None
             };
             locs.push((Some(payload), fine));
         }
-        let loc = append(&encode_table(slot32, chunks, &locs))?;
+        let loc = write_table(dest, at, slot32, chunks, &locs)?;
+        at += loc.len;
         tables.push([loc.offset, loc.len]);
     }
     write_index_and_footer(dest, at, store, meta, session, tables)?;
@@ -363,49 +409,117 @@ fn find_last_save(file: &dyn RandomAccess, size: u64) -> LacapResult<(Vec<u8>, u
     Err(LacapError::NoCompleteSave)
 }
 
-fn decode_table(bytes: &[u8], slot: usize, expect_chunks: u64, file_size: u64) -> Result<Summaries, String> {
-    let p = blob::unwrap(bytes, BLOB_CHANNEL_TABLE)?;
-    if p.len() < TABLE_HEADER {
-        return Err("its header is cut short".into());
+/// A byte range of a file, read a piece at a time.
+struct Pieces<'a> {
+    file: &'a dyn RandomAccess,
+    at: u64,
+    end: u64,
+    buf: Vec<u8>,
+    pos: usize,
+}
+
+impl<'a> Pieces<'a> {
+    fn new(file: &'a dyn RandomAccess, at: u64, end: u64) -> Self {
+        Pieces { file, at, end, buf: Vec::new(), pos: 0 }
     }
-    let count = u64::from(u32_at(p, 4));
-    let rec = usize::try_from(u32_at(p, 8)).unwrap_or(0);
-    if u32_at(p, 0) as usize != slot {
-        return Err("it belongs to another channel".into());
+
+    /// The next `n` bytes, or `None` when fewer are left.
+    fn take(&mut self, n: usize) -> LacapResult<Option<&[u8]>> {
+        if self.buf.len() - self.pos < n {
+            self.buf.drain(..self.pos);
+            self.pos = 0;
+            let old = self.buf.len();
+            let want = (self.end - self.at).min((PIECE.max(n) - old) as u64);
+            self.buf.resize(old + usize::try_from(want).unwrap_or(0), 0);
+            self.file.read_exact_at(self.at, &mut self.buf[old..])?;
+            self.at += want;
+            if self.buf.len() < n {
+                return Ok(None);
+            }
+        }
+        self.pos += n;
+        Ok(Some(&self.buf[self.pos - n..self.pos]))
+    }
+}
+
+/// Reads and checks the channel table of `slot` at `loc`, a piece at a time, joining runs of quiet
+/// records into one summary: opening needs memory for the active chunks only.
+fn read_table(
+    file: &dyn RandomAccess,
+    loc: BlobLoc,
+    slot: usize,
+    expect_chunks: u64,
+    file_size: u64,
+) -> LacapResult<Summaries> {
+    let damaged =
+        |why: String| LacapError::Damaged(format!("the channel table of channel {slot} is unusable: {why}"));
+    // The blob's header and checksum first, so that nothing damaged is interpreted.
+    let mut head = [0u8; BLOB_HEADER];
+    file.read_exact_at(loc.offset, &mut head)?;
+    if u32_at(&head, 0) != BLOB_CHANNEL_TABLE {
+        let found = u32_at(&head, 0);
+        return Err(damaged(format!("expected a blob of type {BLOB_CHANNEL_TABLE}, found type {found}")));
+    }
+    let len = u64_at(&head, 8);
+    if len != loc.len - (BLOB_HEADER + BLOB_TRAILER) as u64 {
+        return Err(damaged("the blob length does not match the table".into()));
+    }
+    let (start, end) = (loc.offset + BLOB_HEADER as u64, loc.offset + BLOB_HEADER as u64 + len);
+    let mut crc = crc32fast::Hasher::new();
+    let mut all = Pieces::new(file, start, end);
+    for _ in 0..len.div_ceil(PIECE as u64) {
+        let n = usize::try_from((end - all.at).min(PIECE as u64)).unwrap_or(PIECE);
+        crc.update(all.take(n)?.unwrap_or_default());
+    }
+    let mut tail = [0u8; BLOB_TRAILER];
+    file.read_exact_at(end, &mut tail)?;
+    if crc.finalize() != u32_at(&tail, 0) {
+        return Err(damaged("checksum mismatch".into()));
+    }
+
+    let mut records = Pieces::new(file, start, end);
+    let Some(h) = records.take(TABLE_HEADER)? else {
+        return Err(damaged("its header is cut short".into()));
+    };
+    let (owner, count, rec) = (u32_at(h, 0), u64::from(u32_at(h, 4)), u32_at(h, 8));
+    if owner as usize != slot {
+        return Err(damaged("it belongs to another channel".into()));
     }
     if count != expect_chunks {
-        return Err(format!("it lists {count} chunks, but the capture needs {expect_chunks}"));
+        return Err(damaged(format!("it lists {count} chunks, but the capture needs {expect_chunks}")));
     }
-    if rec < RECORD_SIZE as usize {
-        return Err("its records are too small".into());
+    if rec < RECORD_SIZE {
+        return Err(damaged("its records are too small".into()));
     }
-    let n = usize::try_from(count).map_err(|_| "it is too large".to_string())?;
-    let records_end = TABLE_HEADER + n * rec;
-    if p.len() < records_end {
-        return Err("its records are cut short".into());
+    let records_end = count * u64::from(rec) + TABLE_HEADER as u64;
+    if len < records_end {
+        return Err(damaged("its records are cut short".into()));
     }
+    let rec = rec as usize;
     let level = |b: u8| match b {
         0 => Ok(Level::Low),
         1 => Ok(Level::High),
-        _ => Err("a level is neither 0 nor 1".to_string()),
+        _ => Err(damaged("a level is neither 0 nor 1".to_string())),
     };
-    let loc_at = |r: &[u8], at: usize| -> Result<Option<BlobLoc>, String> {
+    let loc_at = |r: &[u8], at: usize| -> LacapResult<Option<BlobLoc>> {
         let l = BlobLoc { offset: u64_at(r, at), len: u64_at(r, at + 8) };
         if l.len == 0 {
             return Ok(None);
         }
         if l.offset < HEADER_LEN || l.offset.checked_add(l.len).is_none_or(|e| e > file_size) {
-            return Err("a chunk lies outside the file".into());
+            return Err(damaged("a chunk lies outside the file".into()));
         }
         Ok(Some(l))
     };
-    // quiet records join into runs, so the store needs memory for the active chunks only
+    let mut coarse = Pieces::new(file, start + records_end, end);
     let mut chunks = Summaries::default();
-    let mut coarse_at = records_end;
-    for i in 0..n {
-        let r = &p[TABLE_HEADER + i * rec..TABLE_HEADER + (i + 1) * rec];
-        let kind = ChunkKind::from_byte(r[0]).ok_or_else(|| format!("chunk {i} has an unknown kind"))?;
-        let mut c = ChunkSummary::quiet(i as u64, 1, level(r[1])?);
+    for i in 0..count {
+        let Some(r) = records.take(rec)? else {
+            return Err(damaged("its records are cut short".into()));
+        };
+        let kind =
+            ChunkKind::from_byte(r[0]).ok_or_else(|| damaged(format!("chunk {i} has an unknown kind")))?;
+        let mut c = ChunkSummary::quiet(i, 1, level(r[1])?);
         c.kind = kind;
         c.exit = level(r[2])?;
         c.has_fine = r[3] & 1 == 1;
@@ -420,12 +534,12 @@ fn decode_table(bytes: &[u8], slot: usize, expect_chunks: u64, file_size: u64) -
         } && c.has_fine == fine.is_some()
             && (c.transitions % 2 == 1) == (c.entry != c.exit);
         if !consistent {
-            return Err(format!("the record of chunk {i} contradicts itself"));
+            return Err(damaged(format!("the record of chunk {i} contradicts itself")));
         }
         if let Some(prev) = chunks.last().map(|x: &ChunkSummary| x.exit)
             && prev != c.entry
         {
-            return Err(format!("chunk {i} does not continue where chunk {} ends", i - 1));
+            return Err(damaged(format!("chunk {i} does not continue where chunk {} ends", i - 1)));
         }
         if let Some(l) = payload {
             let _ = c.payload_at.set(l);
@@ -434,16 +548,15 @@ fn decode_table(bytes: &[u8], slot: usize, expect_chunks: u64, file_size: u64) -
             let _ = c.fine_at.set(l);
         }
         if kind != ChunkKind::Quiet {
-            if p.len() < coarse_at + COARSE_BYTES {
-                return Err("the coarse level of detail is cut short".into());
-            }
+            let Some(b) = coarse.take(COARSE_BYTES)? else {
+                return Err(damaged("the coarse level of detail is cut short".into()));
+            };
             let mut lod = CoarseLod { counts: [0; COARSE_BUCKETS], start_levels: [0; COARSE_BUCKETS / 8] };
-            for (j, v) in lod.counts.iter_mut().enumerate() {
-                *v = u16::from_le_bytes([p[coarse_at + 2 * j], p[coarse_at + 2 * j + 1]]);
+            for (v, two) in lod.counts.iter_mut().zip(b.as_chunks::<2>().0) {
+                *v = u16::from_le_bytes(*two);
             }
-            lod.start_levels.copy_from_slice(&p[coarse_at + COARSE_BUCKETS * 2..coarse_at + COARSE_BYTES]);
+            lod.start_levels.copy_from_slice(&b[COARSE_BUCKETS * 2..]);
             c.coarse = Some(Box::new(lod));
-            coarse_at += COARSE_BYTES;
         }
         chunks.push(c);
     }
@@ -535,9 +648,7 @@ pub fn open(file: Arc<dyn RandomAccess>, cache_budget: usize) -> LacapResult<Ope
         {
             return Err(damaged("it lies outside the file".into()));
         }
-        let mut bytes = vec![0u8; usize::try_from(len).map_err(|_| damaged("it is too large".into()))?];
-        file.read_exact_at(offset, &mut bytes)?;
-        let chunks = decode_table(&bytes, slot, expect_chunks, valid_end).map_err(damaged)?;
+        let chunks = read_table(&*file, BlobLoc { offset, len }, slot, expect_chunks, valid_end)?;
         let initial = match (chunks.first(), index.initial_levels[slot]) {
             (Some(c), _) => c.entry,
             (None, 1) => Level::High,

@@ -163,7 +163,8 @@ folder) and computed the same way by the command line; `LOGICA_DATA_DIR` overrid
 
 Inside the engine the unit is the **sample index** (`u64`). Seconds appear only at the edges
 (window, MCP output, exports). Sample indices stay below 2^53, so they are exact as JavaScript
-numbers in the window (about 104 days at 1 GS/s). The capture store holds at most 2^44 samples (4.9 hours at 1 GS/s; ADR 0004). Each capture has a sample rate, a sample count,
+numbers in the window (about 104 days at 1 GS/s); the capture store holds captures up to that
+length (ADR 0004). Each capture has a sample rate, a sample count,
 an optional trigger sample (time 0 for the person) and segments (a capture can have gaps).
 
 ### Capture
