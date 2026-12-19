@@ -24,7 +24,9 @@ A capture is set up with:
 
 - **Channels**, and a name for each if you like.
 - **Sample rate**, in samples per second. A device samples all its channels at one rate. Rule of
-  thumb: at least four times the fastest signal, ten times for comfort.
+  thumb: at least four times the fastest signal, ten times for comfort. The window offers rates
+  from 50 MS/s up; the command line and agents can still ask for slower ones. A device that has
+  nothing that fast keeps all its rates.
 - **Length**, in seconds or samples.
 - **Mode**, where the device has a choice:
   - **Buffer**: the analyser records into its own memory at full speed, then sends the data. The
