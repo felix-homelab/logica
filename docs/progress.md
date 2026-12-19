@@ -141,9 +141,11 @@ Logica
     │       │       (docs/development/testing.md, the DLA-32 Plus, 5)
     │       ├── [x] The host's side of the stream, measured without USB (docs/development/
     │       │       benchmarks.md): the intake on four threads takes 390 to 640 MS/s at
-    │       │       every width, the whole engine 330 to 520 MS/s packed and plain at
-    │       │       4 to 32 channels (plain 8 channels 448 MS/s; 1,083 MB/s at 32), where
-    │       │       the soak above ran before these fixes; not yet seen on the analyser
+    │       │       16 and 32 channels and 1,070 to 1,960 at 4 and 8 (busy narrow blocks
+    │       │       go as bits), the whole engine 310 to 400 MS/s at 16 and 32 channels
+    │       │       and 820 to 1,500 at 8 and 4 (plain 4 channels 1,502 MS/s, 8 channels
+    │       │       920; 998 MB/s at 32), where the soak above ran before these fixes;
+    │       │       not yet seen on the analyser
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [ ] The threshold in volts and the outputs from the app
     │       └── [ ] Buffer mode: the analyser's memory

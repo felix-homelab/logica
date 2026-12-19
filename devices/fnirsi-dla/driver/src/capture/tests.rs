@@ -11,6 +11,7 @@ use logica_fnirsi_dla_protocol::packed::{
 
 mod faults;
 mod stages;
+mod words;
 
 #[test]
 fn the_width_holds_the_highest_enabled_input() {
@@ -104,7 +105,20 @@ impl BlockSink for Recorder {
                 assert!(end > self.end);
                 self.end = end;
             }
-            _ => panic!("the feeder sends edges and advances only"),
+            Block::Bits { slot, start, words, count } => {
+                // bits follow what is known, and say each sample's level: kept as edges here
+                assert_eq!(start, self.end, "bits begin where every channel is known to end");
+                assert!(count <= words.len() as u64 * 64);
+                let mut level = (self.initial[slot] == Level::High) ^ (self.edges[slot].len() % 2 == 1);
+                for k in 0..count {
+                    let bit = words[(k / 64) as usize] >> (k % 64) & 1 == 1;
+                    if bit != level {
+                        self.edges[slot].push(start + k);
+                        level = bit;
+                    }
+                }
+            }
+            Block::Packed { .. } => panic!("the feeder sends edges, bits and advances only"),
         }
         Ok(())
     }

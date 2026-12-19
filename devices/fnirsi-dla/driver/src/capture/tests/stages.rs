@@ -148,7 +148,7 @@ fn a_capture_that_asks_for_fewer_samples_ends_at_them_the_same_way() {
 
 /// Damage a stream in the ways a link does: lost blocks, flipped bytes, bytes that are not a
 /// block, and a stream cut inside a block.
-fn damaged(bytes: &[u8], seed: u64) -> Vec<u8> {
+pub(super) fn damaged(bytes: &[u8], seed: u64) -> Vec<u8> {
     let mut state = seed;
     let mut next = move || {
         state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
