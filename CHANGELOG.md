@@ -37,6 +37,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   to the computer.** The firmware is now built for speed instead of for size: on a DLA-32
   Plus 250 MB/s reach a MacBook instead of 226 to 245, which is every sample of 32 channels
   that change with each one. (#132)
+- **A long capture on quiet lines needs far less memory.** A stretch without a change is held
+  as one entry however long it is, instead of one entry for every 16.8 M samples: memory now
+  follows how much the lines change, not how long the capture runs. (#168)
 
 ### Removed
 
