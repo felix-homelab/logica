@@ -11,6 +11,10 @@ uses, so you can ask for exactly what you want.
 | FNIRSI DLA-16/32 Plus | 16 or 32 channels, up to 1 GS/s. [What it can do and how to set it up](../../devices/fnirsi-dla/README.md) |
 | Virtual analyser | A program that generates UART, I²C, SPI, PWM, ADC readings, clocks and noise, for trying Logica without hardware: `cargo run -p logica-vla` ([its page](../../devices/virtual/analyser/README.md)) |
 
+A DLA that runs Logica's own firmware (not FNIRSI's) carries a "Logica firmware" badge with the
+version on the start screen and in the analyser panel; one on FNIRSI's firmware has none.
+"About this analyser" says whose firmware it is.
+
 `list_devices` shows what Logica found, with each device's state, who is using it, and what it can
 do: the rates for each number of channels, the modes, the threshold range, the trigger levels and
 the outputs. If a device needs a driver or a permission, the entry says what to do.
@@ -24,7 +28,9 @@ A capture is set up with:
 
 - **Channels**, and a name for each if you like.
 - **Sample rate**, in samples per second. A device samples all its channels at one rate. Rule of
-  thumb: at least four times the fastest signal, ten times for comfort.
+  thumb: at least four times the fastest signal, ten times for comfort. The window offers rates
+  from 50 MS/s up; the command line and agents can still ask for slower ones. A device that has
+  nothing that fast keeps all its rates.
 - **Length**, in seconds or samples.
 - **Mode**, where the device has a choice:
   - **Buffer**: the analyser records into its own memory at full speed, then sends the data. The

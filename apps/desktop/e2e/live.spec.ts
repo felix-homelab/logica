@@ -76,6 +76,13 @@ test('the analyser panel checks the settings, captures live, follows the newest 
     await expect(can.locator('.facts__group', { hasText: 'Trigger' }).locator('dd')).toHaveText('None');
     await expect(can.locator('.facts__group', { hasText: 'Outputs' }).locator('dd')).toHaveText('None');
     await shot(page, 'analyser-about');
+    // the window offers nothing below 50 MS/s: the virtual analyser's 1, 4, 10 and 25 MS/s are not in the list
+    await expect(can.locator('.facts__group', { hasText: 'Sample rate' }).locator('dd')).toHaveText('100 MS/s to 1 GS/s');
+    await panel.locator('.lg-select').filter({ hasText: 'Sample rate' }).getByRole('button').click();
+    const offered = await page.getByRole('option').allTextContents();
+    expect(offered.map((o) => o.replace(/ \(fewer channels\)$/, ''))).toEqual(['100 MS/s', '250 MS/s', '500 MS/s', '1 GS/s']);
+    await shot(page, 'analyser-rates');
+    await page.keyboard.press('Escape');
 
     // a setting that cannot work is said at once, and the capture cannot start
     const go = panel.getByRole('button', { name: 'Capture', exact: true });

@@ -746,9 +746,11 @@ fn a_capture_that_ends_at_its_length_says_so_and_at_a_limit_says_why() {
 
 #[test]
 fn a_capture_that_the_relay_cut_short_says_so_and_is_not_called_a_stop() {
+    // firmware whose relay has a count: the one installed before the relay until stopped
     let blocks: Vec<Packed> =
         (0..3).map(|n| quiet_block(n, u64::from(n) * 1_000, n % 2, 1_000, false)).collect();
     let mut bench = Bench::new(MODEL_DLA32, &blocks);
+    bench.fake.older = true;
     bench.runs_out = true;
     let mut sink = Recorder::default();
     let outcome = {
@@ -761,8 +763,11 @@ fn a_capture_that_the_relay_cut_short_says_so_and_is_not_called_a_stop() {
     assert!(note.contains("4294967292 blocks"), "{note}");
     assert!(note.contains("ended at 3000 samples"), "{note}");
 
+    assert_eq!(bench.fake.streams.last().map(|stream| stream.bursts), Some(RELAY_BURSTS), "a count");
+
     // when the person stopped it, the relay did not end it
     let mut bench = Bench::new(MODEL_DLA32, &blocks);
+    bench.fake.older = true;
     bench.runs_out = true;
     let stop = StopSignal::new();
     stop.stop();
@@ -773,4 +778,48 @@ fn a_capture_that_the_relay_cut_short_says_so_and_is_not_called_a_stop() {
         device.run(&mut sink, &stop).unwrap();
     }
     assert!(!sink.notes.iter().any(|note| note.contains("relay")));
+}
+
+#[test]
+fn firmware_that_relays_until_stopped_is_asked_for_no_count_and_the_capture_ends_it() {
+    let blocks: Vec<Packed> =
+        (0..3).map(|n| quiet_block(n, u64::from(n) * 1_000, n % 2, 1_000, false)).collect();
+    let mut bench = Bench::new(MODEL_DLA32, &blocks);
+    let mut sink = Recorder::default();
+    let outcome = {
+        let mut device = analyser(&mut bench);
+        device.configure(&stream_config(vec![0, 31], 1e6, 2_500)).unwrap();
+        device.run(&mut sink, &StopSignal::new()).unwrap()
+    };
+    assert_eq!(outcome, RunOutcome { samples: 2_500, stopped: false });
+    let relay = bench.fake.streams.last().copied().expect("a relay was asked for");
+    assert!(relay.relay);
+    assert_eq!((relay.packets, relay.bursts), (PACKETS, 0), "no count: until stopped");
+    assert!(bench.ended_early, "the host ended the relay once the capture had its samples");
+    assert!(!sink.notes.iter().any(|note| note.contains("relay")), "{:?}", sink.notes);
+    assert_eq!(bench.fake.chip.sent.last(), Some(&(2, vec![0])), "the design was stopped");
+}
+
+#[test]
+fn a_relay_until_stopped_ends_at_the_persons_stop_and_the_analyser_takes_the_next_capture() {
+    let blocks: Vec<Packed> =
+        (0..3).map(|n| quiet_block(n, u64::from(n) * 1_000, n % 2, 1_000, false)).collect();
+    let mut bench = Bench::new(MODEL_DLA32, &blocks);
+    // even a relay that would run out is not called cut short when it has no count
+    bench.runs_out = true;
+    let stop = StopSignal::new();
+    stop.stop();
+    let mut device = analyser(&mut bench);
+    for round in 0..3 {
+        let mut sink = Recorder::default();
+        device.configure(&stream_config(vec![0, 31], 1e6, 1_000_000)).unwrap();
+        let outcome = device.run(&mut sink, &stop).unwrap();
+        assert!(outcome.stopped, "round {round}");
+        assert!(!sink.notes.iter().any(|note| note.contains("relay")), "round {round}: {:?}", sink.notes);
+    }
+    drop(device);
+    assert_eq!(bench.fake.streams.len(), 3, "each capture asked for its own relay");
+    assert!(bench.fake.streams.iter().all(|stream| stream.relay && stream.bursts == 0));
+    let stops = bench.fake.chip.sent.iter().filter(|(kind, _)| *kind == 2).count();
+    assert_eq!(stops, 3, "the design was stopped after each");
 }

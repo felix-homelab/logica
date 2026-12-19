@@ -4,7 +4,7 @@
 //! asked. It cannot capture.
 //!
 //! This library is everything that does not touch a register: what the firmware says about
-//! itself ([`identity`]), the FPGA's supply ([`fpga`]), the lines to the FPGA ([`lines`]), frames from the FPGA ([`hspi`]) and the commands
+//! itself ([`identity`]), the FPGA's supply ([`fpga`]), the lines to the FPGA ([`lines`]), frames from the FPGA ([`hspi`]), the counts of a relay ([`ring`]) and the commands
 //! ([`commands`]). The chip is behind [`Hardware`], so
 //! all of it is tested on the computer. The program next to it (`main.rs` and its modules) is
 //! the start-up code, the registers and the USB 2 device, and is only built for the chip.
@@ -18,6 +18,7 @@ pub mod hspi;
 pub mod identity;
 pub mod lines;
 pub mod load;
+pub mod ring;
 pub mod usb3;
 pub mod usb3_control;
 

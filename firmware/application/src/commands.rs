@@ -10,7 +10,7 @@
 //! | `0x81` version | | byte 3: `0x62` when the bootloader was asked for at the next restart, else `0x61`; bytes 4 and 5: the firmware's version, major and minor; byte 6: 1; byte 9: 3, this firmware |
 //! | `0x89` boot selection | byte 2: 1 asks for the bootloader at the next restart, 0 takes that back | |
 //! | `0x90` restart | | no reply |
-//! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply; 11: 1 while the FPGA's supply is on |
+//! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply; 11: 1 while the FPGA's supply is on; 12: more it can do, bit 0: send frames to the FPGA, bit 1: relay until stopped |
 //! | `0xD1` restart into the bootloader | | no reply |
 //! | `0xD2` FPGA supply | byte 2: 0 off, 1 on, 2 off and on again | byte 3: 1 while the supply is on |
 //! | `0xD3` read the ports | | byte 4: the levels at port A's pins; 8: at port B's; 12: which pins of port A the MCU drives; 16: of port B |
@@ -73,8 +73,11 @@ pub const READ_USB3: u8 = 0xD8;
 pub const TRY_USB3: u8 = 0xD9;
 pub const READ_USB3_TRIAL: u8 = 0xDA;
 /// Send on the stream endpoint: byte 2 the packets in a burst (1 to 16), byte 3 what
-/// ([`STREAM_PATTERN`] or [`STREAM_RELAY`]), bytes 4 to 7 the number of bursts. On USB 3 only.
-/// The reply comes at once.
+/// ([`STREAM_PATTERN`] or [`STREAM_RELAY`]), bytes 4 to 7 the number of bursts. For a relay, 0
+/// bursts is a relay without a count, which runs until the host stops it
+/// ([`CAN_RELAY_UNTIL_STOPPED`]); a test pattern needs a count. Either ends when the host starts
+/// the stream endpoint again (a cleared halt), or takes nothing of it for two seconds. On USB 3
+/// only. The reply comes at once.
 pub const STREAM_TEST: u8 = 0xDB;
 /// `0xDB`, byte 3: a test pattern made in the firmware.
 pub const STREAM_PATTERN: u8 = 0;
@@ -113,6 +116,10 @@ pub const CAN_HSPI: u8 = 0x40;
 pub const CAN_RELAY: u8 = 0x80;
 /// In byte 12 of the reply to `0xD0`: frames go to the FPGA (`0xDC` with 7 to 9).
 pub const CAN_SEND_TO_FPGA: u8 = 0x01;
+/// In byte 12 of the reply to `0xD0`: a relay of 0 bursts runs until the host stops it, past
+/// any count ([`STREAM_TEST`]). Firmware without it refuses 0 bursts as malformed, and its relay
+/// passes on at most 2^32 - 1 packets in one command.
+pub const CAN_RELAY_UNTIL_STOPPED: u8 = 0x02;
 /// `0xDC`, byte 2.
 pub const HSPI_READ: u8 = 0;
 pub const HSPI_START: u8 = 1;
@@ -295,7 +302,7 @@ impl Commands {
                     | CAN_HSPI
                     | CAN_RELAY;
                 result[11] = u8::from(self.fpga.is_on());
-                result[12] = CAN_SEND_TO_FPGA;
+                result[12] = CAN_SEND_TO_FPGA | CAN_RELAY_UNTIL_STOPPED;
             }
             ENTER_BOOTLOADER => {
                 hardware.set_reset_keep(STAY_MARK);
@@ -366,10 +373,11 @@ impl Commands {
                     _ => None,
                 };
                 match (command.get(2), relay) {
-                    // the stream counts packets in 32 bits: a count of bursts that wraps them is no stream
+                    // A counted stream counts packets in 32 bits: a count of bursts that wraps them
+                    // is no stream. A relay without a count (0 bursts) runs until it is stopped.
                     (Some(&packets), Some(relay))
                         if (1..=STREAM_BURST).contains(&packets)
-                            && bursts != 0
+                            && (bursts != 0 || relay)
                             && u32::from(packets).checked_mul(bursts).is_some() =>
                     {
                         let toggled = self.hspi.is_some_and(|config| config.cfg & hspi::CFG_RX_TOGGLE != 0);
@@ -823,7 +831,7 @@ mod tests {
             ]
         );
         assert_eq!(reply[11], 0, "the supply is off until the firmware starts");
-        assert_eq!(reply[12], CAN_SEND_TO_FPGA);
+        assert_eq!(reply[12], CAN_SEND_TO_FPGA | CAN_RELAY_UNTIL_STOPPED);
         assert!(reply[13..].iter().all(|&byte| byte == 0));
 
         let mut unknown = Commands::new(0xFF, LINK_USB2);
@@ -1143,6 +1151,45 @@ mod tests {
         send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
         assert_eq!(send(&mut commands, &mut chip, &relay(4)).unwrap()[..4], [MARK, STREAM_TEST, 1, 0]);
         assert_eq!(commands.take_stream(), Some(StreamTest { packets: 16, bursts: 4, relay: true }));
+    }
+
+    #[test]
+    fn a_relay_of_no_bursts_runs_until_stopped_and_a_pattern_needs_a_count() {
+        let (mut commands, mut chip) = firmware();
+        let ask = |packets: u8, what: u8, bursts: u32| {
+            let mut command = vec![MARK, STREAM_TEST, packets, what];
+            command.extend_from_slice(&bursts.to_le_bytes());
+            command
+        };
+        commands.set_link(LINK_USB3);
+        // the block off: refused as any relay is, not as malformed
+        assert_eq!(
+            send(&mut commands, &mut chip, &ask(4, STREAM_RELAY, 0)).unwrap()[..4],
+            [MARK, STREAM_TEST, 0, REFUSED_HSPI_OFF]
+        );
+        send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, 1]).unwrap();
+        send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
+        for packets in [1, 4, 16] {
+            assert_eq!(
+                send(&mut commands, &mut chip, &ask(packets, STREAM_RELAY, 0)).unwrap()[..4],
+                [MARK, STREAM_TEST, 1, 0]
+            );
+            assert_eq!(commands.take_stream(), Some(StreamTest { packets, bursts: 0, relay: true }));
+        }
+        assert_eq!(
+            send(&mut commands, &mut chip, &ask(4, STREAM_PATTERN, 0)).unwrap()[..4],
+            [MARK, STREAM_TEST, 0, 1],
+            "a test pattern has a count"
+        );
+        assert_eq!(commands.take_stream(), None);
+        // after a relay the next command is taken as ever: a counted relay, then describe
+        assert_eq!(
+            send(&mut commands, &mut chip, &ask(4, STREAM_RELAY, 16)).unwrap()[..4],
+            [MARK, STREAM_TEST, 1, 0]
+        );
+        assert_eq!(commands.take_stream(), Some(StreamTest { packets: 4, bursts: 16, relay: true }));
+        let reply = send(&mut commands, &mut chip, &[MARK, DESCRIBE]).unwrap();
+        assert_eq!(reply[12] & CAN_RELAY_UNTIL_STOPPED, CAN_RELAY_UNTIL_STOPPED);
     }
 
     #[test]

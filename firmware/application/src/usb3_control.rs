@@ -256,4 +256,13 @@ mod tests {
         assert_eq!(control(&[0x02, CLEAR_FEATURE, 0, 0, 0x82, 0, 0, 0], 1), Control::ClearHalt(0x82));
         assert_eq!(control(&[0x00, 9, 2, 0, 0, 0, 0, 0], 0), Control::Stall);
     }
+
+    #[test]
+    fn the_hosts_stop_of_a_stream_is_a_cleared_halt_on_the_stream_endpoint() {
+        // what a host sends when it stops a relay (the driver's `restart_endpoint`): the
+        // block's code ends the stream on it, counted or not (`usb3_block.rs`)
+        let stop = [0x02, CLEAR_FEATURE, 0, 0, STREAM_ENDPOINT, 0, 0, 0];
+        assert_eq!(control(&stop, 1), Control::ClearHalt(STREAM_ENDPOINT));
+        assert_eq!(STREAM_ENDPOINT, 0x81);
+    }
 }

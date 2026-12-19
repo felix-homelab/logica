@@ -110,6 +110,16 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   ([gateware/stream](../../gateware/stream/README.md)) loaded this is the capture path end
   to end, with a test pattern in place of the inputs. A frame the block finds bad is
   counted and not repeated; the host sees the gap in the blocks.
+  A relay of 0 bursts has no count and runs until the host stops it, which a capture that
+  runs until the person stops it needs: the relay with a count passes on at most 2^32 - 1
+  packets, about 4.9 hours at the 250 MB/s of 100 MS/s on 32 channels. The host stops either
+  by starting the stream endpoint again (a cleared halt); the relay ends at once and the next
+  command is taken as ever. The relay's counts are 32 bits that wrap, and only their
+  differences are compared, which stay within the ring; a frame's slot is followed on its own,
+  as 48 slots do not divide 2^32 (`src/ring.rs`, tested from just below 2^32 across it). Bit 1
+  of byte 12 of `0xD0` says that a firmware relays until stopped: the firmware installed before
+  it says 0.2.0 as well and refuses 0 bursts, so the host asks the bit, not the version, and
+  falls back to the relay with a count.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
   record asks for it. A firmware that hangs then ends in the bootloader.
 - **Does not answer what it cannot do.** FNIRSI's request for the model name (`0x10`) gets no
@@ -156,8 +166,8 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-The image is 35,136 bytes (2026-12-19; 35,080 before a stream test whose packet count wraps 32
-bits was refused as malformed). It is built for speed, where the bootloader, in the same
+The image is 35,732 bytes (2026-12-19, with the relay until stopped; 35,136 before it, and
+35,080 before a stream test whose packet count wraps 32 bits was refused as malformed). It is built for speed, where the bootloader, in the same
 profile, is built for size: built for size (20,016 bytes) the stream's loops were slow enough to
 miss the moments at which the host takes a burst, and a relay carried 226 to 245 MB/s where it
 now carries the 250 MB/s a capture at 100 MS/s gives (firmware/usb3-research.md, "Read on a
@@ -206,7 +216,10 @@ highest enabled one needs, one trigger level of levels and one edge, up to 4,088
 it. The FPGA has to hold a capture design of ours (`gateware/inputs`, loaded with `dla_fw load`
 and moved to USB 3 with `dla_fw usb3 stay`); a start it does not take is refused with that
 sentence. On USB 2 the list says why it cannot capture, and opening it is refused with the same
-sentence.
+sentence. A firmware that relays until stopped is asked for a relay without a count, which the
+capture's end or the person's stop ends; on the firmware before it the relay has the most
+packets it counts, and a capture it cuts short says so in a warning. `dla_probe` says which
+relay the firmware has, `dla_fw describe` too.
 
 For the bench there is a tool of its own, which is not an engine command and not reachable
 through MCP:
@@ -227,7 +240,7 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 enumerate
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stay
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 survey
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 stream
-cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets] [rate]
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets] [rate] [counted]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away [engine|chip]
@@ -561,6 +574,9 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   and sending to the FPGA. What holds the polling loop up for a few tens of microseconds
   about once in 3 ms is not known either.
 
+- The relay until stopped on a device, and a relay past 2^32 packets: tested on the computer
+  only, from counts that start just below 2^32 (`src/ring.rs`); no device has run 2^32 packets
+  yet.
 - That the copy of initialised data and the clearing of static data in the start-up code are
   right: nothing uses them yet, so the first run does not show it.
 - How long the watchdog gives the firmware. The loop feeds it at every turn.

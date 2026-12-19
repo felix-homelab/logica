@@ -18,6 +18,7 @@ use core::ptr::{read_volatile, write_volatile};
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::REPLY_BYTES;
 use logica_dla_firmware::hspi::{SC_NUMBER, SC_TOGGLE};
+use logica_dla_firmware::ring::Ring;
 use logica_dla_firmware::usb3::{
     ADDRESSED, CONFIGURED, DESCRIPTOR_EVENT, HOST_PRESENT, LINK_DISABLED, LINK_READY, RECORD_LAST,
     RECORD_SURVEY, REQUEST_EVENT, SET_UP, STAGE_DATA_OUT, STAGE_IN_TAKEN, STAGE_STATUS, STAGE_UNEXPECTED,
@@ -391,11 +392,11 @@ pub struct Port {
     stream: Option<Stream>,
 }
 
-/// A stream on its way: the packets in a burst, the bursts still to send and the number of
-/// the next one.
+/// A stream on its way: the packets in a burst, the bursts still to send (`None` for a relay
+/// that runs until the host stops it) and the number of the next one, which wraps.
 struct Stream {
     packets: u32,
-    left: u32,
+    left: Option<u32>,
     number: u32,
     /// Where the burst that waits starts.
     base: u32,
@@ -424,23 +425,16 @@ struct Stream {
     events: u32,
 }
 
-/// The FPGA's frames on their way through the ring. Frame k (from 0) goes to the ring's
-/// slot k modulo `slots`, and to the block's buffer register `(k + first) % 2`: the block
-/// takes the two in turn, from the one it was at when the relay started. All counts are of
-/// frames from the relay's start.
+/// The FPGA's frames on their way through the ring. Frame k (from 0) goes to the slot the
+/// ring's counts give it ([`Ring`]), and to the block's buffer register `(k + first) % 2`: the
+/// block takes the two in turn, from the one it was at when the relay started.
 struct Relay {
-    slots: u32,
+    /// The frames that came, were pointed for and were taken, counted from the relay's start in
+    /// 32 bits that wrap.
+    ring: Ring,
     first: u32,
-    /// Frames that came good, by the block's receive number.
-    received: u32,
     /// The receive number at the last look.
     number: u8,
-    /// Frames the block has been pointed at a place for, and credits given: as many.
-    pointed: u32,
-    /// Frames the host has taken: their slots may be filled again.
-    taken: u32,
-    /// Frames asked for in all: the stream's packets.
-    wanted: u32,
     /// How often the block reported trouble, and how often a burst waited for frames.
     trouble: u32,
     starved: u32,
@@ -451,14 +445,13 @@ struct Relay {
 /// is in use meanwhile. The block writes 16 bytes behind a payload; those of the last slot
 /// fall behind the ring, before 0x2002_D010, which nothing uses.
 const RING: u32 = 0x2002_1000;
-const RING_SLOTS: u32 = 48;
 
-/// Where frame `k` goes.
+/// Where slot `slot` of the ring is.
 #[inline(always)]
-fn slot_address(relay: &Relay, k: u32) -> u32 {
+fn slot_address(slot: u32) -> u32 {
     #[allow(clippy::cast_possible_truncation)]
     const SLOT: u32 = BULK_BYTES as u32;
-    RING + (k % relay.slots) * SLOT
+    RING + slot * SLOT
 }
 
 /// Looks at the HSPI block: counts the frames that came, points the block's free buffer
@@ -468,19 +461,15 @@ fn slot_address(relay: &Relay, k: u32) -> u32 {
 #[inline(never)]
 fn relay_look(relay: &mut Relay) {
     let number = relay::sequence() & SC_NUMBER;
-    relay.received = relay.received.wrapping_add(u32::from(number.wrapping_sub(relay.number) & SC_NUMBER));
+    relay.ring.received(u32::from(number.wrapping_sub(relay.number) & SC_NUMBER));
     relay.number = number;
     if relay::trouble() {
         relay.trouble = relay.trouble.wrapping_add(1);
     }
     // Frame j's register is free once frame j - 2 has come; its slot, and the next one that
     // the 16 bytes behind its payload reach, once the host has taken what was there.
-    while relay.pointed < relay.wanted
-        && relay.pointed < relay.received + 2
-        && relay.pointed + 1 < relay.taken + relay.slots
-    {
-        relay::point(relay.pointed + relay.first, slot_address(relay, relay.pointed));
-        relay.pointed += 1;
+    while let Some((frame, slot)) = relay.ring.point() {
+        relay::point(frame.wrapping_add(relay.first), slot_address(slot));
         relay::credit();
     }
 }
@@ -554,14 +543,12 @@ impl Port {
         let packets = u32::from(test.packets);
         let relay = if test.relay {
             let sequence = relay::sequence();
+            // no bursts: until the host stops it
+            let frames = (test.bursts != 0).then(|| packets.saturating_mul(test.bursts));
             let mut relay = Relay {
-                slots: packets * (RING_SLOTS / packets),
+                ring: Ring::new(packets, frames),
                 first: u32::from(sequence & SC_TOGGLE != 0),
-                received: 0,
                 number: sequence & SC_NUMBER,
-                pointed: 0,
-                taken: 0,
-                wanted: packets.saturating_mul(test.bursts),
                 trouble: 0,
                 starved: 0,
             };
@@ -583,7 +570,7 @@ impl Port {
         UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
         self.stream = Some(Stream {
             packets,
-            left: test.bursts,
+            left: (test.bursts != 0 || !test.relay).then_some(test.bursts),
             number: 0,
             base: STREAM_BUFFER,
             relay,
@@ -608,12 +595,11 @@ impl Port {
     fn send_burst(&mut self) {
         let Some(stream) = &mut self.stream else { return };
         if let Some(relay) = &stream.relay {
-            let first = stream.number * stream.packets;
-            if relay.received < first + stream.packets {
+            if !relay.ring.burst_ready() {
                 stream.waiting = 0;
                 return;
             }
-            stream.base = slot_address(relay, first);
+            stream.base = slot_address(relay.ring.burst_slot());
         } else {
             // SAFETY: the first word of the stream's buffer; no burst is armed.
             unsafe { write_volatile(STREAM_BUFFER as *mut u32, stream.number) };
@@ -682,7 +668,7 @@ impl Port {
             };
             if let Some(relay) = &mut stream.relay {
                 relay_look(relay);
-                if stream.waiting == 0 && relay.received >= (stream.number + 1) * stream.packets {
+                if stream.waiting == 0 && relay.ring.burst_ready() {
                     self.send_burst();
                 }
             }
@@ -725,7 +711,11 @@ impl Port {
                 stream.settled = stream.settled.wrapping_add(1);
             }
         }
-        if went == stream.waiting && stream.left > 1 && stream.relay.is_none() {
+        if went == stream.waiting
+            && let Some(left) = stream.left
+            && left > 1
+            && stream.relay.is_none()
+        {
             let number = stream.number.wrapping_add(1);
             // SAFETY: the first word of the stream's buffer; the burst has gone.
             unsafe { write_volatile(STREAM_BUFFER as *mut u32, number) };
@@ -741,7 +731,7 @@ impl Port {
             stream.armed = armed;
             stream.sequence = (event >> 21) & 0x1F;
             stream.waiting = stream.packets;
-            stream.left -= 1;
+            stream.left = Some(left - 1);
             stream.number = number;
             return;
         }
@@ -773,12 +763,14 @@ impl Port {
             stream.busy = stream.busy.wrapping_add(ticks_since(noticed));
             return;
         }
-        stream.left -= 1;
+        if let Some(left) = &mut stream.left {
+            *left -= 1;
+        }
         stream.number = stream.number.wrapping_add(1);
         if let Some(relay) = &mut stream.relay {
-            relay.taken += stream.packets;
+            relay.ring.burst_taken();
         }
-        if stream.left == 0 {
+        if stream.left == Some(0) {
             let (stops, events, settled) = (stream.stops, stream.events.max(1), stream.settled);
             let (away, busy) = (stream.away / events, stream.busy / events);
             let relayed = stream.relay.as_ref().map(|relay| (relay.trouble, relay.starved));

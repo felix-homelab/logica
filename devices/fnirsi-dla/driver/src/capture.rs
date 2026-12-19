@@ -37,9 +37,12 @@ const RATES_HZ: [f64; 17] =
 pub const MAX_SAMPLES: u64 = logica_core::store::MAX_SAMPLES - 1;
 /// Packets in a burst of the relay.
 const PACKETS: u8 = 4;
-/// Bursts one relay is asked for: the most whole bursts whose packets the firmware counts in 32
-/// bits. The relay is one command and ends after them (2^32 - 4 packets of 1 KiB: about 4.9 h
-/// of blocks at the link's rate, longer when the signals are quiet and the blocks hold runs).
+/// Bursts one relay is asked for on firmware whose relay has a count (the firmware installed
+/// before the relay until stopped, `Firmware::relays_until_stopped`): the most whole bursts
+/// whose packets it counts in 32 bits. That relay is one command and ends after them (2^32 - 4
+/// packets of 1 KiB: about 4.9 h of blocks at the link's rate, longer when the signals are quiet
+/// and the blocks hold runs). Firmware that relays until stopped is asked for no count, and only
+/// the capture's end or the person's stop ends its relay.
 const RELAY_BURSTS: u32 = u32::MAX / PACKETS as u32;
 /// Edges gathered before they go to the engine, so that a busy signal is not a message a block.
 const EDGES_AT_ONCE: usize = 16_384;
@@ -658,7 +661,8 @@ impl<L: Link + Send> OurAnalyser<L> {
         let mut wrong: Option<DeviceError> = None;
         let waits_for_trigger = trigger.is_some();
         let mut quiet = Duration::ZERO;
-        let read = self.firmware.relay_until(PACKETS, RELAY_BURSTS, per_second, LOOK, &mut |piece| {
+        let bursts = (!self.firmware.relays_until_stopped()).then_some(RELAY_BURSTS);
+        let read = self.firmware.relay_until(PACKETS, bursts, per_second, LOOK, &mut |piece| {
             if piece.is_empty() {
                 quiet += LOOK;
                 let waiting = waits_for_trigger && intake.feeder.base().is_none();
@@ -710,7 +714,7 @@ impl<L: Link + Send> OurAnalyser<L> {
                 "the most Logica's capture store holds; the analyser itself sets no limit, so start a new capture to go on",
             );
             sink.note(count_note(feeder.samples(), config.sample_rate_hz, ceiling));
-        } else if relay_ran_out && !stop.is_stopped() {
+        } else if relay_ran_out && bursts.is_some() && !stop.is_stopped() {
             sink.note(Note {
                 level: NoteLevel::Warning,
                 message: format!(
