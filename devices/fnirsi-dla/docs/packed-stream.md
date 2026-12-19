@@ -25,10 +25,15 @@ the ones before it.
 | 254 | bits 15:0 the words of 4 to 253 that are used; bits 31:16 the number of samples, in a plain block |
 | 255 | the CRC-32 (as in zip and Ethernet) of words 0 to 254 as bytes |
 
-Flags: bits 1:0 the channels of a sample (0: 8, 1: 16, 2: 32); bit 2 the samples are runs;
-bit 3 this is the capture's last block; bit 4 the analyser dropped samples before this block;
-bit 5 the block's first sample is the one the trigger fired on. The other bits are 0. Words
-that are not used are 0.
+Flags: bits 1:0 the channels of a sample (0: 8, 1: 16, 2: 32, 3: 4); bit 2 the samples are
+runs; bit 3 this is the capture's last block; bit 4 the analyser dropped samples before this
+block; bit 5 the block's first sample is the one the trigger fired on. The other bits are 0.
+Words that are not used are 0.
+
+Code 3, four channels, was added to version 1 (2026-12-19, issue #208) for the modes of up to
+1 GS/s: it keeps four channels at 1 GS/s to 512 MB/s plain, where eight would be 1,024. All four
+codes of the two bits now mean something, so a block's width is never "unknown". What a reader
+that does not know a code does, and what a newer layout does, is in "Older and newer readers".
 
 The index of a sample counts from the start of the capture, one for each sample time. A
 capture with a trigger holds only a window of that: some samples before the trigger and
@@ -72,14 +77,15 @@ info note that says so, on this path and on the stock one.
 A block holds its samples in one of two ways.
 
 - **Plain** (bit 2 clear): the samples one after the other, the first in the lowest bits of
-  word 4. A block holds 1000 samples of 8 channels, 500 of 16 or 250 of 32; only a capture's
+  word 4. A block holds 2000 samples of 4 channels, 1000 of 8, 500 of 16 or 250 of 32; only a capture's
   last block, a block before dropped samples, a block before the trigger's sample and a block
   sent early so that it does not wait (when the lines stand still) may hold fewer.
 - **Runs** (bit 2 set): each token is a value and how often it follows itself. With 8
   channels a token is one word, the value in bits 7:0 and the count less one in bits 31:8;
-  with 16 channels the value in bits 15:0 and the count less one in bits 31:16; with 32
-  channels two words, the value and then the count less one. A run longer than a token holds
-  (2^24, 2^16, 2^32 samples) goes on in the next token.
+  with 16 channels the value in bits 15:0 and the count less one in bits 31:16; with 4
+  channels the value in bits 3:0 and the count less one in bits 31:4; with 32 channels two
+  words, the value and then the count less one. A run longer than a token holds (2^28, 2^24,
+  2^16, 2^32 samples for 4, 8, 16 and 32 channels) goes on in the next token.
 
 ## How the encoder chooses
 
@@ -100,6 +106,102 @@ runs until those are full.
 Runs of whole samples are the simplest thing that meets the goal. They do badly on a bus of
 which one line toggles fast while the others rest. A later version may pack per line or per
 byte; the version field is there for that.
+
+## Older and newer readers
+
+Nothing here changes version 1 for what is already sent: a block of 8, 16 or 32 channels is
+what it was, and a reader from before code 3 reads every one of them.
+
+- **An older host and a block of 4 channels** refuses it as a block with a width it does not
+  know ("the width has no meaning", counted as one refused block; the capture goes on and ends
+  after 1 MiB in a row that could not be read). It never meets one in practice: it does not ask
+  a design for 4 channels, because it does not know the code. Nothing sends code 3 until a
+  design reports that it can ([The design reports itself](#the-design-reports-itself)).
+- **A host and a flag it does not know** (bits 7:6, or a later layout's) refuses the block and
+  says so: "A block of the stream sets flag bits 0x80 that this version of Logica does not know,
+  so it cannot be read. Update Logica to the version that matches the capture design in the
+  analyser." (`PackedError::Unknown`). A block of another width than the capture asked for says
+  how many channels it has.
+- **A block of a later version** has another version number in bits 15:8 and is not found by
+  the reader at all: it is skipped as bytes that are not a block, counted, and the capture ends
+  with the reader's limits. That is unchanged; a version change is for what could not be read
+  on at all.
+
+## Which input each lane is
+
+A sample of 4, 8 or 16 lanes need not hold inputs 0 to 3, 0 to 7 or 0 to 15. The person may
+choose any N of the 32 inputs (decided 2026-12-19), and the start frame says which input each
+lane carries: **words 6 to 8 of the start**, a lane map. The block carries no map: the host
+knows what it asked for, and a block is read the same whichever inputs fill its lanes.
+
+- Lane i is bit i of a sample, and `map[i]` is the input it is read from, 0 to 31, each input
+  at most once. Five bits a lane, six lanes to a word, lane 0 in the lowest bits; a lane does
+  not straddle two words and bits 31:30 are 0. Words: lanes 0 to 5, 6 to 11, 12 to 15 (the
+  rest of the third word is 0). A map has 4, 8 or 16 lanes, the width of the block.
+- With 32 lanes there is nothing to choose, and no map is sent.
+- The trigger's mask, value and edge (words 2 to 5) name **lanes** when a map is sent. A start
+  with a map and no trigger carries a trigger that waits for nothing (all four words 0), which
+  fires at once.
+- A start without words 6 to 8 (2 or 6 words, the start every design reads today) means lane i
+  is input i: the first 4, 8, 16 or 32 inputs. The host omits the map when the inputs chosen
+  are already the first ones, so a design that knows no map is sent what it knows.
+- A design that has the map but is sent no words 6 to 8 reads the first inputs; a design that
+  has no map ignores words past the ones it uses (the firmware passes the payload on as it is).
+  The report says whether the design takes a map (`any inputs`); the host sends one only then.
+
+## The design reports itself
+
+A design answers a **describe frame** (free bits 3, no payload words) with a report as a frame
+of its own. A report starts with the mark "DR" (0x4452), not a block's "LP", so the two are
+never taken for each other. The host builds the device's capabilities from it each time a
+device is opened or a design loaded, and keeps nothing between sessions. A design that does not
+answer (every design before this one) gets today's fixed capabilities: the first 8, 16 or 32
+inputs, 100 MS/s at most, clocks of 100 MHz.
+
+A report is words, little-endian like a block's (`devices/fnirsi-dla/protocol`, `design`):
+
+| Word | Content |
+|---|---|
+| 0 | bits 31:16 the mark 0x4452; bits 15:8 the version, 1; bits 7:0 0 |
+| 1 | `F`, the words of fields that follow (at most 61) |
+| 2 to 1+`F` | fields |
+| 2+`F` | the CRC-32 of words 0 to 1+`F` (as a block's) |
+
+A field is a header word, its tag in bits 31:16 and its body's length in words in bits 15:0,
+then the body. A reader **skips a tag it does not know** and ignores words past the ones it
+knows in a body, so a later design can add fields and grow a body without a new version; the
+version changes only for what an old reader could not skip, and a reader that meets a later
+version says to update Logica. Words after the checksum are ignored. A tag twice, a field that
+runs past the end, a body shorter than its tag's, a checksum that does not fit are errors, each
+with words that say what is wrong.
+
+| Tag | Content | |
+|---|---|---|
+| 1 | name: UTF-8 bytes, low byte first, zero padded, at most 32 | |
+| 2 | version: major bits 7:0, minor 15:8, patch 23:16 | |
+| 3 | rates: word 0 the base rate in Hz (1,000,000,000 for the fast designs), word 1 the most base clocks a sample takes | required |
+| 4 | widths, a word each: lanes in bits 7:0 (4, 8, 16, 32), flags in 15:8 (bit 0: needs the memory), the fewest base clocks a sample takes in 31:16 | required |
+| 5 | inputs: how many in bits 7:0, bit 8 set when any inputs may be chosen (the lane map) | required |
+| 6 | the window's depth in words of the ring | |
+| 7 | the memory: word 0 flags (bit 0 present, bit 1 calibrated), word 1 its size in MiB | |
+
+- A width's top rate is the base rate over its least divide: for the fast design 4 lanes at
+  divide 1 (1 GS/s), 8 at 2 (500 MS/s), 16 at 4 (250 MS/s), 32 at 8 (125 MS/s). Every rate
+  that is the base rate over a whole divide between that and the most is offered: 200 MS/s is
+  divide 5. The start's word 0 counts these base clocks (1 ns for the fast design).
+- A width that needs the memory (the plain stream is more than the link carries, 512 MB/s
+  against the link's 480 MB/s raw) is **not offered** unless the report says the memory is
+  present and calibrated (the trial of #134). A report with no memory field counts as no memory.
+  With 4 channels not offered, 4 channels capture in the 8-channel mode, at 500 MS/s at most.
+- With the choice of inputs, the rate depends on how many channels are chosen, not which. A
+  design that offers only the first inputs (bit 8 clear) is asked for the width of the highest
+  input, so that channels 0 and 20 take 32 lanes and 125 MS/s; the driver says so when that
+  rate is asked for.
+
+The report is sent by the design in answer to a describe frame; the way it reaches the host
+(the firmware's bench subcommands carry a frame today, or a command of the firmware's own, whose
+install needs the maintainer's yes) is not decided here. The layout is what the design's
+simulation and the driver are written against.
 
 ## What the reader checks
 

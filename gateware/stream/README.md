@@ -61,7 +61,8 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   ([gateware/hear](../hear/README.md)); their 26 free bits say what they are
   (`devices/fnirsi-dla/protocol`, `fpga` module, has the same):
   - **start** (1): word 0 the clocks per sample in bits 23:0 (0 keeps `DIVIDE`) and the
-    channels in bits 25:24 (0 all 32, 1 the first 16, 2 the first 8; `fpga::rate_word`),
+    channels in bits 25:24 (0 all 32, 1 the first 16, 2 the first 8, 3 the first 4 for the
+    fast designs; `fpga::rate_word`),
     word 1 a word for the top
     (the inputs design's threshold, sign, test outputs and sweep), and for a trigger words 2
     to 5: the lines that must match, their values, the lines of which one must change, and

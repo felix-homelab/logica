@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a capture design says about itself: the reply to a describe frame
+//! ([`crate::fpga::DESCRIBE`]). The host builds the device's capabilities from it each time a
+//! design is loaded and keeps nothing between sessions; the firmware only passes the frame on.
+//! The layout and the reasons are in `devices/fnirsi-dla/docs/packed-stream.md`, "The design
+//! reports itself".
+//!
+//! A report is a row of 32-bit words, little-endian on the wire like a block's:
+//!
+//! | Word | Content |
+//! |---|---|
+//! | 0 | bits 31:16 [`MARK`] ("DR", not a block's "LP"); bits 15:8 [`VERSION`]; bits 7:0 0 |
+//! | 1 | `F`, the number of words of fields that follow |
+//! | 2 to 1+`F` | the fields |
+//! | 2+`F` | the CRC-32 of words 0 to 1+`F` as bytes ([`crate::packed::crc32`]) |
+//!
+//! A field is a header word, its tag in bits 31:16 and its body's length in words in bits 15:0,
+//! and the body. A reader skips a tag it does not know, and ignores words after the ones it
+//! knows in a body it does, so a later design may add fields and widen bodies without a new
+//! version; the version changes only for what an old reader could not skip. Words after the
+//! checksum are ignored (a frame may be padded).
+
+// the fields are bit fields of a word, cut to their width on purpose
+#![allow(clippy::cast_possible_truncation)]
+
+use core::fmt;
+
+use crate::packed::crc32;
+
+/// The upper half of a report's first word: "DR".
+pub const MARK: u32 = 0x4452;
+/// The layout's version, in bits 15:8 of the first word.
+pub const VERSION: u32 = 1;
+/// The most words a report has, with its header and checksum: one frame holds it.
+pub const MOST_WORDS: usize = 64;
+/// The longest design name, in bytes.
+pub const MOST_NAME_BYTES: usize = 32;
+
+/// Tag 1: the design's name, as UTF-8 bytes, low byte first, padded with zero bytes.
+pub const TAG_NAME: u16 = 1;
+/// Tag 2: the design's version, one word: major in bits 7:0, minor in 15:8, patch in 23:16.
+pub const TAG_VERSION: u16 = 2;
+/// Tag 3 (required): the rates. Word 0 the base rate in Hz, word 1 the most base clocks a sample
+/// may take (the design's divider).
+pub const TAG_RATE: u16 = 3;
+/// Tag 4 (required): the widths, a word each: lanes in bits 7:0 (4, 8, 16 or 32), flags in
+/// 15:8 ([`MODE_NEEDS_MEMORY`]), the fewest base clocks a sample takes in bits 31:16 (the width's
+/// top rate is the base rate over it).
+pub const TAG_WIDTHS: u16 = 4;
+/// Tag 5 (required): the inputs. One word: how many in bits 7:0, bit 8 set when the person may
+/// choose any inputs for the lanes (the start frame's lane map), clear when only the first ones
+/// are offered.
+pub const TAG_INPUTS: u16 = 5;
+/// Tag 6: the window's depth, one word: words of the ring (a word holds 32 over the lanes'
+/// samples).
+pub const TAG_WINDOW: u16 = 6;
+/// Tag 7: the memory. Word 0 the flags ([`MEMORY_PRESENT`], [`MEMORY_CALIBRATED`]), word 1 its
+/// size in MiB.
+pub const TAG_MEMORY: u16 = 7;
+
+/// In a width's flags: the width's top rates need the memory in the path (the plain stream is
+/// more than the link carries), so with no calibrated memory the host must not offer them.
+pub const MODE_NEEDS_MEMORY: u8 = 0x01;
+/// In the memory's flags: the memory is on the board and the design uses it.
+pub const MEMORY_PRESENT: u32 = 0x01;
+/// In the memory's flags: its trial passed, so it holds samples without a wrong bit.
+pub const MEMORY_CALIBRATED: u32 = 0x02;
+
+/// One width the design offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mode {
+    /// Lanes in a sample: 4, 8, 16 or 32.
+    pub lanes: u8,
+    /// Needs the calibrated memory ([`MODE_NEEDS_MEMORY`]).
+    pub needs_memory: bool,
+    /// The fewest base clocks a sample takes: the width's top rate is the base rate over it.
+    pub least_divide: u16,
+}
+
+/// The design's memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Memory {
+    pub present: bool,
+    /// Its trial passed (#134).
+    pub calibrated: bool,
+    pub mebibytes: u32,
+}
+
+impl Memory {
+    /// Whether samples may go through it.
+    pub const fn usable(&self) -> bool {
+        self.present && self.calibrated
+    }
+}
+
+/// What a design reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// Empty when the design does not say.
+    pub name: String,
+    /// `[0, 0, 0]` when the design does not say.
+    pub version: [u8; 3],
+    /// The rate the design counts samples in, in Hz (1 GS/s for the fast designs).
+    pub base_rate_hz: u32,
+    /// The most base clocks a sample takes (the divider's width).
+    pub most_divide: u32,
+    pub modes: Vec<Mode>,
+    pub inputs: u8,
+    /// The person may choose any inputs (a lane map in the start), not only the first ones.
+    pub any_inputs: bool,
+    pub window_words: Option<u32>,
+    pub memory: Option<Memory>,
+}
+
+/// Why a report was not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReportError {
+    /// The words are not a report: they do not start with the mark.
+    NotAReport { word: u32 },
+    /// A later layout than this version of Logica reads.
+    Newer { found: u32 },
+    /// Fewer words than the report says it has.
+    Truncated { need: usize, have: usize },
+    /// The checksum does not fit.
+    Damaged { expected: u32, found: u32 },
+    /// A field is not as the layout says.
+    Malformed(&'static str),
+    /// A field every report has is not there.
+    Missing(&'static str),
+}
+
+impl fmt::Display for ReportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotAReport { word } => {
+                write!(f, "The design's answer is not a report: it starts with {word:#010x}.")
+            }
+            Self::Newer { found } => write!(
+                f,
+                "The capture design reports itself in layout {found}, which this version of Logica cannot read (it reads layout {VERSION}). Update Logica."
+            ),
+            Self::Truncated { need, have } => {
+                write!(f, "The design's report is cut short: it needs {need} words and {have} came.")
+            }
+            Self::Damaged { expected, found } => write!(
+                f,
+                "The design's report is damaged: its checksum is {found:#010x}, its content gives {expected:#010x}."
+            ),
+            Self::Malformed(what) => write!(f, "The design's report is not as the layout says: {what}."),
+            Self::Missing(what) => {
+                write!(f, "The design's report leaves out {what}, which every report has.")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ReportError {}
+
+/// A report from the checksummed words of its fields: for tests, and for the design's simulation
+/// to be compared with. `fields` are whole fields (a header word and its body, one after the
+/// other).
+pub fn seal(fields: &[u32]) -> Vec<u32> {
+    let mut words = vec![(MARK << 16) | (VERSION << 8), u32::try_from(fields.len()).unwrap_or(u32::MAX)];
+    words.extend_from_slice(fields);
+    words.push(crc32(&words));
+    words
+}
+
+fn field(tag: u16, body: &[u32]) -> Vec<u32> {
+    let mut words = vec![u32::from(tag) << 16 | u32::try_from(body.len()).unwrap_or(0xFFFF)];
+    words.extend_from_slice(body);
+    words
+}
+
+impl Report {
+    /// The report as the words of a frame, the way the reference says a design builds it.
+    /// `Err` for a report that could not be read back: no modes, a width that is not 4, 8, 16
+    /// or 32, a name that is too long or holds a zero byte.
+    pub fn encode(&self) -> Result<Vec<u32>, ReportError> {
+        self.check()?;
+        let mut fields = Vec::new();
+        if !self.name.is_empty() {
+            let bytes = self.name.as_bytes();
+            let body: Vec<u32> = bytes
+                .chunks(4)
+                .map(|chunk| chunk.iter().rev().fold(0u32, |word, &byte| word << 8 | u32::from(byte)))
+                .collect();
+            fields.extend(field(TAG_NAME, &body));
+        }
+        if self.version != [0; 3] {
+            let [major, minor, patch] = self.version.map(u32::from);
+            fields.extend(field(TAG_VERSION, &[major | minor << 8 | patch << 16]));
+        }
+        fields.extend(field(TAG_RATE, &[self.base_rate_hz, self.most_divide]));
+        let modes: Vec<u32> = self
+            .modes
+            .iter()
+            .map(|mode| {
+                u32::from(mode.lanes)
+                    | u32::from(if mode.needs_memory { MODE_NEEDS_MEMORY } else { 0 }) << 8
+                    | u32::from(mode.least_divide) << 16
+            })
+            .collect();
+        fields.extend(field(TAG_WIDTHS, &modes));
+        fields.extend(field(TAG_INPUTS, &[u32::from(self.inputs) | u32::from(self.any_inputs) << 8]));
+        if let Some(words) = self.window_words {
+            fields.extend(field(TAG_WINDOW, &[words]));
+        }
+        if let Some(memory) = self.memory {
+            let flags = if memory.present { MEMORY_PRESENT } else { 0 }
+                | if memory.calibrated { MEMORY_CALIBRATED } else { 0 };
+            fields.extend(field(TAG_MEMORY, &[flags, memory.mebibytes]));
+        }
+        let words = seal(&fields);
+        if words.len() > MOST_WORDS {
+            return Err(ReportError::Malformed("the report is longer than a frame holds"));
+        }
+        Ok(words)
+    }
+
+    fn check(&self) -> Result<(), ReportError> {
+        if self.name.len() > MOST_NAME_BYTES || self.name.contains('\0') {
+            return Err(ReportError::Malformed("the name is too long or holds a zero byte"));
+        }
+        if self.base_rate_hz == 0 || self.most_divide == 0 {
+            return Err(ReportError::Malformed("the base rate and the divider cannot be 0"));
+        }
+        if self.modes.is_empty() {
+            return Err(ReportError::Missing("the widths"));
+        }
+        for (place, mode) in self.modes.iter().enumerate() {
+            if !matches!(mode.lanes, 4 | 8 | 16 | 32) {
+                return Err(ReportError::Malformed("a width is not 4, 8, 16 or 32 lanes"));
+            }
+            if mode.least_divide == 0 || u32::from(mode.least_divide) > self.most_divide {
+                return Err(ReportError::Malformed("a width's fastest rate is not within the divider"));
+            }
+            if self.modes[..place].iter().any(|before| before.lanes == mode.lanes) {
+                return Err(ReportError::Malformed("a width is listed twice"));
+            }
+        }
+        if !(1..=32).contains(&self.inputs) {
+            return Err(ReportError::Malformed("the design has no inputs or more than 32"));
+        }
+        Ok(())
+    }
+
+    /// Reads the words of a report. Fields it does not know are skipped.
+    pub fn decode(words: &[u32]) -> Result<Self, ReportError> {
+        let [head, count, ..] = *words else {
+            return Err(ReportError::Truncated { need: 3, have: words.len() });
+        };
+        if head >> 16 != MARK {
+            return Err(ReportError::NotAReport { word: head });
+        }
+        let version = (head >> 8) & 0xFF;
+        if version > VERSION {
+            return Err(ReportError::Newer { found: version });
+        }
+        if version == 0 {
+            return Err(ReportError::Malformed("the layout's version is 0"));
+        }
+        let count = count as usize;
+        if count > MOST_WORDS - 3 {
+            return Err(ReportError::Malformed("the report is longer than a frame holds"));
+        }
+        let end = 2 + count;
+        if words.len() < end + 1 {
+            return Err(ReportError::Truncated { need: end + 1, have: words.len() });
+        }
+        let expected = crc32(&words[..end]);
+        if words[end] != expected {
+            return Err(ReportError::Damaged { expected, found: words[end] });
+        }
+
+        let mut report = Self {
+            name: String::new(),
+            version: [0; 3],
+            base_rate_hz: 0,
+            most_divide: 0,
+            modes: Vec::new(),
+            inputs: 0,
+            any_inputs: false,
+            window_words: None,
+            memory: None,
+        };
+        let (mut rate, mut inputs) = (false, false);
+        let mut seen = 0u32;
+        let mut at = 2;
+        while at < end {
+            let (tag, length) = ((words[at] >> 16) as u16, (words[at] & 0xFFFF) as usize);
+            if at + 1 + length > end {
+                return Err(ReportError::Malformed("a field runs past the end of the report"));
+            }
+            let body = &words[at + 1..at + 1 + length];
+            at += 1 + length;
+            if (1..=7).contains(&tag) {
+                // a tag that is known twice is a design that is wrong, not one that is newer
+                if seen & (1 << tag) != 0 {
+                    return Err(ReportError::Malformed("a field is there twice"));
+                }
+                seen |= 1 << tag;
+            }
+            let short = ReportError::Malformed("a field is shorter than its tag has");
+            match tag {
+                TAG_NAME => {
+                    let bytes: Vec<u8> = body.iter().flat_map(|word| word.to_le_bytes()).collect();
+                    let end = bytes.iter().rposition(|&byte| byte != 0).map_or(0, |last| last + 1);
+                    report.name = String::from_utf8(bytes[..end].to_vec())
+                        .map_err(|_| ReportError::Malformed("the name is not text"))?;
+                    if report.name.contains('\0') || report.name.len() > MOST_NAME_BYTES {
+                        return Err(ReportError::Malformed("the name is too long or holds a zero byte"));
+                    }
+                }
+                TAG_VERSION => {
+                    let Some(&word) = body.first() else { return Err(short) };
+                    report.version = [word as u8, (word >> 8) as u8, (word >> 16) as u8];
+                }
+                TAG_RATE => {
+                    let [hz, divide, ..] = *body else { return Err(short) };
+                    (report.base_rate_hz, report.most_divide, rate) = (hz, divide, true);
+                }
+                TAG_WIDTHS => {
+                    report.modes = body
+                        .iter()
+                        .map(|&word| Mode {
+                            lanes: word as u8,
+                            needs_memory: (word >> 8) as u8 & MODE_NEEDS_MEMORY != 0,
+                            least_divide: (word >> 16) as u16,
+                        })
+                        .collect();
+                }
+                TAG_INPUTS => {
+                    let [word, ..] = *body else { return Err(short) };
+                    report.inputs = word as u8;
+                    report.any_inputs = word & 0x100 != 0;
+                    inputs = true;
+                }
+                TAG_WINDOW => {
+                    let [words, ..] = *body else { return Err(short) };
+                    report.window_words = Some(words);
+                }
+                TAG_MEMORY => {
+                    let [flags, mebibytes, ..] = *body else { return Err(short) };
+                    report.memory = Some(Memory {
+                        present: flags & MEMORY_PRESENT != 0,
+                        calibrated: flags & MEMORY_CALIBRATED != 0,
+                        mebibytes,
+                    });
+                }
+                _ => {}
+            }
+        }
+        if !rate {
+            return Err(ReportError::Missing("the rates"));
+        }
+        if !inputs {
+            return Err(ReportError::Missing("the inputs"));
+        }
+        report.check()?;
+        Ok(report)
+    }
+
+    /// The widths to offer with the memory as the design reports it, narrowest first: a width
+    /// that needs the memory is left out unless the memory is usable (a report with no memory
+    /// field counts as no memory).
+    pub fn offered(&self) -> Vec<Mode> {
+        let memory = self.memory.is_some_and(|memory| memory.usable());
+        let mut modes: Vec<Mode> =
+            self.modes.iter().copied().filter(|mode| memory || !mode.needs_memory).collect();
+        modes.sort_by_key(|mode| mode.lanes);
+        modes
+    }
+}
+
+#[cfg(test)]
+mod tests;
