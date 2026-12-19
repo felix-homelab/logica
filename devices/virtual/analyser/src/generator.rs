@@ -447,6 +447,7 @@ mod tests {
             segments: whole(total),
             notes: Vec::new(),
             state: CaptureState::Complete,
+            failure: None,
             artefact: None,
             saved_decoders: Vec::new(),
         };

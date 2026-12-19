@@ -35,6 +35,7 @@ fn meta(channels: usize) -> CaptureMeta {
         segments: vec![0..1000, 2000..3000],
         notes: vec![Note { level: NoteLevel::Info, message: "made by a test".into() }],
         state: CaptureState::Complete,
+        failure: None,
         artefact: None,
         saved_decoders: vec![],
     }
@@ -92,6 +93,30 @@ fn save_in_place_and_save_as_round_trip() {
     assert_eq!(o3.meta.title, "Renamed");
     assert!(!o3.recovered);
     assert_same(&s, &o3.store);
+}
+
+#[test]
+fn a_failure_is_kept_in_the_index_and_a_file_without_one_opens_as_before() {
+    let count = C + 100;
+    let ms = models(count);
+    let file = Arc::new(MemFile::new());
+    let s = record(file.clone(), &ms, count, 1 << 30);
+    // no failure: the key is not written at all, which is what a file from before it looks like
+    let mut m = meta(3);
+    m.state = CaptureState::Aborted;
+    lacap::save(&s, &m, &serde_json::Value::Null).unwrap();
+    let index = lacap::read_index(&*file).unwrap().index;
+    assert!(index["capture"].get("failure").is_none(), "{index}");
+    let o = reopen(file.to_bytes()).unwrap();
+    assert_eq!(o.meta.failure, None);
+    assert_eq!(o.meta.state, CaptureState::Aborted);
+    // with one: written as a string and read back
+    m.failure = Some("The cable came loose.".into());
+    lacap::save(&s, &m, &serde_json::Value::Null).unwrap();
+    let index = lacap::read_index(&*file).unwrap().index;
+    assert_eq!(index["capture"]["failure"], "The cable came loose.");
+    let o = reopen(file.to_bytes()).unwrap();
+    assert_eq!(o.meta.failure.as_deref(), Some("The cable came loose."));
 }
 
 #[test]

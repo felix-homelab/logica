@@ -300,6 +300,7 @@ fn meta(channels: usize) -> CaptureMeta {
         segments: std::iter::once(0..1000).collect(),
         notes: vec![],
         state: CaptureState::Complete,
+        failure: None,
         artefact: None,
         saved_decoders: vec![],
     }

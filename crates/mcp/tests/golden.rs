@@ -71,3 +71,17 @@ fn summaries_of_every_fixture_match_their_reviewed_snapshots() {
         "These summaries changed: {changed:?}. If that is deliberate, run LOGICA_UPDATE_SNAPSHOTS=1 cargo test -p logica-mcp --test golden and review tests/snapshots/summaries."
     );
 }
+
+#[test]
+fn a_capture_line_says_why_a_capture_failed_and_says_nothing_otherwise() {
+    let mut c = json!({
+        "id": "c1", "title": "Bench", "sampleCount": 1000, "sampleRateHz": 1e8, "seconds": 1e-5,
+        "channels": [{ "index": 0, "name": "CH0" }]
+    });
+    let stopped = text::capture_line(&c);
+    assert!(!stopped.contains("failed"), "{stopped}");
+    c["failure"] = json!("The cable came loose.");
+    let failed = text::capture_line(&c);
+    assert!(failed.starts_with(&stopped), "{failed}");
+    assert!(failed.ends_with(", failed: The cable came loose"), "{failed}");
+}

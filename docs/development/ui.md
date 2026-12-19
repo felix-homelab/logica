@@ -200,7 +200,9 @@ command exists for agents and the command line too (ADR 0001).
   rate the other does not offer, a shared signal on a channel that is not captured, a capture
   too short to be lined up) is said before the start.
 - A capture that fails before its first data (it has no tab to say so in) is said in a notice,
-  with the engine's reason.
+  with the engine's reason. One that fails after data arrived is said the same way, with the
+  reason (`capture.done` with `failure`) and that what arrived is kept; a stop by the person is not
+  a failure and says nothing.
 - Work that takes time (opening a file, saving, decoding, searching) is said in a card at the
   top of the window once it runs longer than 0.4 s, with the time it has run from 3 s on; a
   waveform says "Reading the waveform…" until its first data is drawn. A notice that
