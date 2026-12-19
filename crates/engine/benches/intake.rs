@@ -18,7 +18,7 @@
 //!
 //! `LOGICA_BENCH_MB` (default 64) sets the packed bytes of stages 1 to 4; `LOGICA_BENCH_SECONDS`
 //! (default 5) the length of stage 5 (60 for the sustained run); `LOGICA_BENCH_SIGNALS` a
-//! comma-separated subset of `pattern32,pattern16,pattern8,sparse,worst`; `LOGICA_BENCH_DIR` where
+//! comma-separated subset of `pattern4,pattern8,pattern16,pattern32,sparse,worst,plain4,plain8,plain16,plain32`; `LOGICA_BENCH_DIR` where
 //! the working files go (the temporary folder); `LOGICA_BENCH_STAGES` a subset of
 //! `reader,feeder,relay,store,engine`.
 
@@ -77,12 +77,24 @@ fn worst(i: u64) -> u32 {
     (x ^ (x >> 31)) as u32
 }
 
-const SIGNALS: [Signal; 5] = [
+/// A busy bus the packer sends as plain blocks: the value changes at every third sample, too
+/// often for the runs to fit (a token for three samples is more words than the samples take).
+fn third(i: u64) -> u32 {
+    (i / 3) as u32
+}
+
+const SIGNALS: [Signal; 10] = [
+    Signal { name: "pattern4", width: Width::W4, channels: 4, sample: pattern },
     Signal { name: "pattern32", width: Width::W32, channels: 32, sample: pattern },
     Signal { name: "pattern16", width: Width::W16, channels: 16, sample: pattern },
     Signal { name: "pattern8", width: Width::W8, channels: 8, sample: pattern },
     Signal { name: "sparse", width: Width::W32, channels: 32, sample: sparse },
     Signal { name: "worst", width: Width::W32, channels: 32, sample: worst },
+    // every block a plain one (the runs never fit), as a busy signal at that width gives
+    Signal { name: "plain4", width: Width::W4, channels: 4, sample: third },
+    Signal { name: "plain8", width: Width::W8, channels: 8, sample: third },
+    Signal { name: "plain16", width: Width::W16, channels: 16, sample: third },
+    Signal { name: "plain32", width: Width::W32, channels: 32, sample: third },
 ];
 
 /// Packed pieces of a signal, from its first sample on, as the encoder makes them.
@@ -510,7 +522,10 @@ fn main() {
     let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
     let megabytes: usize = env("LOGICA_BENCH_MB", "64").parse().unwrap();
     let seconds: u64 = env("LOGICA_BENCH_SECONDS", "5").parse().unwrap();
-    let signals = env("LOGICA_BENCH_SIGNALS", "pattern32,pattern16,pattern8,sparse,worst");
+    let signals = env(
+        "LOGICA_BENCH_SIGNALS",
+        "pattern4,pattern8,pattern16,pattern32,sparse,worst,plain4,plain8,plain16,plain32",
+    );
     let stages = env("LOGICA_BENCH_STAGES", "reader,feeder,relay,store,engine");
     let dir = std::path::PathBuf::from(env("LOGICA_BENCH_DIR", &std::env::temp_dir().to_string_lossy()));
     let has = |list: &str, name: &str| list.split(',').any(|s| s == name);
