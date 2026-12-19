@@ -231,8 +231,12 @@ on Linux; DLA_Logic closed, PWM0 to PWM3 wired to IN0 to IN3.
    restart; the engine took 17.6 MS/s at 32 channels, 25 at 16 and 50 at 8 (median), so at
    100 MS/s on 32 channels the analyser's memory held the first 2.5 s and 13.4 % of each
    capture of 3 s was dropped and said; at 16 and 8 channels (3 s each) and at 50, 25 and
-   1 MS/s nothing was dropped. Before #183 the engine took under 1 MS/s; why it takes no
-   more now is #203.
+   1 MS/s nothing was dropped. Before #183 the engine took under 1 MS/s; why it took no
+   more was #203. After its fixes (#211, #214, #218 to #221), on 2026-12-20 with the same
+   firmware and design and `logica` from `059ba66`, one capture of 60 s (6·10⁹ samples) at
+   100 MS/s on 32, 16 and 8 channels each: every sample kept (none dropped, none lost), the
+   session's count rising 99.99 to 100.01 MS/s every second, the edges of channels 0, 3, 12
+   and 31 (those in the width) as the pattern has them; the engine used 1.4, 1.1 and 0.6 cores and at most 0.7 GB.
 
 The DLA-16 Plus path is covered by the replay tests with a synthetic `DL16` reply (16 channels,
 one trigger level, the 16-channel rate limits, the placeholder-serial identity and a full
