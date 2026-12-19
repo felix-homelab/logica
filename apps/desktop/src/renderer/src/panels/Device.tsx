@@ -5,7 +5,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
 import { count, hz, rate, time } from '../format.ts';
-import { abilityFacts, aboutText, identityFacts, type Fact } from '../deviceabout.ts';
+import { abilityFacts, aboutText, identityFacts, ownFirmware, type Fact } from '../deviceabout.ts';
+import { FirmwareBadge } from '../FirmwareBadge.tsx';
 import { activate, isAgent, notify, openFirmware, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
 import {
   captureToReplace,
@@ -565,6 +566,7 @@ export function Device() {
     <div className="panel">
       <div className="panel__head">
         <h2>{device ? (devices.length > 1 ? 'Analyser' : device.info.model) : 'Analyser'}</h2>
+        {device && <FirmwareBadge info={device.info} />}
         <span className="grow" />
         {device && (
           <span className="state" role="status">
@@ -575,7 +577,7 @@ export function Device() {
       </div>
       {devices.length > 1 && device && (
         <div className="panel__row">
-          <Select label="Analyser" hideLabel value={device.info.id} options={devices.map((d) => ({ value: d.info.id, label: d.info.model }))} onChange={setChosen} />
+          <Select label="Analyser" hideLabel value={device.info.id} options={devices.map((d) => ({ value: d.info.id, label: ownFirmware(d.info) ? `${d.info.model} (Logica firmware)` : d.info.model }))} onChange={setChosen} />
         </div>
       )}
       {device?.info.problem ? (
