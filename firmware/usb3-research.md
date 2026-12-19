@@ -1040,6 +1040,77 @@ examples have them **[O]**:
     belong to the minutes after the cable was connected to a computer just woken; whether
     the computer's port or the analyser was unsteady then is not known, and the firmware's
     own record of those four was not read in time.
+- **Where the Mac's rate is set** (2026-12-19). The same MacBook (Apple M5, its own USB-C
+  port, `AppleT8142USBXHCI`, no hub, 5 Gb/s), firmware 0.2.0 built for speed, the memory's
+  sample buffer (gateware/memory build 96) loaded. Not an idle computer: a fuzz loop on two
+  cores and a software soak without USB ran throughout, load average 4. `usb3 stream` counts
+  MiB (2^20 bytes) and `usb3 relay` MB (10^6); both are given here.
+  - **The firmware alone** (the test stream, no FPGA in the path), 1 GiB each, every word
+    right, reads of one burst with 32 waiting:
+
+    | packets in a burst | 1 | 2 | 3 | 4 | 5 |
+    | --- | --- | --- | --- | --- | --- |
+    | MiB/s | 149.2 | 218.6 | 257.8 | 296.1 | 312.2 |
+    | MB/s | 156.4 | 229.2 | 270.3 | 310.5 | 327.4 |
+    | µs from one burst to the next | 6.5 | 8.9 | 11.4 | 13.2 | 15.6 |
+
+    That is 4.4 µs for each burst and 2.25 µs for each packet in it, to within 0.2 µs. The
+    packets alone would carry about 435 MiB/s; the rest is the time between a burst's end and
+    the host taking the next (the ERDY and the host's answer, as on Windows above). **So what
+    sets the rate is the number of packets in a burst, and this host takes five at most.**
+    Bursts of 16, if they went, would give about 390 MiB/s by the same sum.
+  - **The host's reads.** Of one burst each, how many wait (bursts of four, then five, MiB/s):
+    1: 47 and 59; 2: 95 and 118; 4: 186 and 154; 8: 279 and 262; 16: 284 and 308 to 312; **32:
+    296 and 311 to 312**; 64 and 128: the same as 32. Bursts of four gave 284.0 to 284.1 with 16 and
+    296.1 to 296.3 with 32 in four rounds each, taken in turn. Larger reads with 16 waiting
+    (bursts of four, then five): two bursts 250 and 312, four 250 and 273, sixteen 250 and 251,
+    a MiB 220 and 235. 16 packets armed with reads of four packets 250, of five 238 to 243:
+    worse than arming what is read. The driver keeps 32 waiting since (#180).
+  - **What the reader does with the data** does not count: with every word checked and with
+    the data thrown away the rate was the same to 0.5 MiB/s, at 16 and 32 waiting.
+  - **A busy computer**: with ten programs that only keep a core busy (all ten), bursts of
+    five fell to 292 MiB/s with 16 waiting (308 to 312 without them) and stayed at 311 with 32; bursts of four
+    283 and 295. The relay at 100 MS/s of 32 channels (2,097,152 blocks, 2.1 GB) gave 250.0
+    MB/s with every block right and none dropped either way, idle or busy.
+  - **Six packets or more**, once more: bursts of 6, 8 and 16 each delivered their first read
+    whole and right (6,144, 8,192 and 16,384 bytes) and then failed, and a stream of four right
+    after each arrived whole at 282 to 284 MiB/s. The computer's own record (`log show`,
+    `com.apple.usb`) names the failure: `endpoint 0x81: status 0xe00002ed (transaction
+    error): 0 bytes transferred`, then 15 waiting reads aborted. So it is the controller's
+    transaction error, which this note called "not responding" above. The endpoint's
+    companion announces bursts of 16 (`bMaxBurst` 15, `STREAM_BURST` in
+    `src/usb3_control.rs`). From the host this is as far as it goes. A throwaway firmware is
+    the next step, not installed: announce `bMaxBurst` 4, so that the host never grants more
+    than five packets ahead, then arm 16 with large reads. If the block then keeps sending as
+    the host's acknowledgements come in, the 4.4 µs between bursts goes and the rate is the
+    packets' own; if it fails the same way, the fault is in the block's handling of a sixth
+    packet in flight, not in what the host asks for.
+  - **What the packed stream needs**, from the hardware soak of 2026-12-18 (13 h, 533 cycles,
+    gateware/memory build 92, bursts of four, 16 reads waiting; samples "dropped" are those
+    the design said it dropped, no block was lost or wrong in 4,257 relays):
+
+    | test pattern at | needs | dropped of all samples | relays with a drop |
+    | --- | --- | --- | --- |
+    | 100 MS/s, 32 channels (17 GB each) | 248.6 MB/s (237.1 MiB/s) | 0.58 % | 116 of 533 |
+    | 100 MS/s, 32 channels, bursts of five | 249.7 MB/s | 0.12 % | 84 of 532 |
+    | 100 MS/s, 16 channels | 149.8 MB/s | 0.12 % | 10 of 532 |
+    | 100 MS/s, 8 channels | 99.9 MB/s | 0.10 % | 11 of 532 |
+    | 50 MS/s, 32 channels | 124.9 MB/s | 0.09 % | 16 of 532 |
+    | 25 MS/s, 32 channels, trigger | 62.6 MB/s | 0.04 % | 4 of 532 |
+
+    The pattern changes with every sample half of the time and is runs the other half, 2.49
+    bytes a sample at 32 channels. The link has 310.5 MB/s in bursts of four, 1.25 times what
+    it needs, and 327.4 in bursts of five. Lines that change with every sample are plain blocks
+    of 250 samples of 32 channels in 1,024 bytes: 409.6 MB/s at 100 MS/s, which no burst size
+    this host takes can carry; about a fifth would be dropped, and said. 16 channels of them
+    need 204.8 MB/s and 8 channels 102.4, which fit.
+  - **The soak's drops were episodes, not the link's rate.** 493 of the 533 relays of 32
+    channels ran at 250 MB/s (the pattern's need), and the slowest at 179. Every cycle in which
+    the relays of 16 or 8 channels dropped (24) had the one of 32 dropping too, though they need
+    a half and a third of the rate; 75 of the 116 relays of 32 channels with a drop still
+    averaged 250 MB/s; by the hour the share went from none (05:00 to 09:00) to 4 % (22:00).
+    Keeping every core busy did not bring a drop today. What slowed the computer then is not
+    established.
 - Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
   enough on this board: the device did not come back when USB 2 was started again. With
   `0x06` written while it is off, it does.
