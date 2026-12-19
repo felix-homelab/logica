@@ -166,10 +166,25 @@ dla_fw usb3 relay 262144 8 channels 8
 `channels 8` makes the checker expect 8 channels; without a rate the start carries 0, which this
 design ignores anyway. 256 MB/s of blocks is above what the relay passed on in earlier runs (197
 to 245 MB/s, `firmware/usb3-research.md`), so drops said by the design are expected there and
-are counted apart from blocks lost or wrong. The inputs build (`fast_top`) needs a way to send a
-start with the threshold's word and a lane map without the test outputs (`usb3 inputs` switches
-them on and expects the inputs design's square waves), and a check for what is on the inputs:
-a small `dla_fw` addition, no firmware change.
+are counted apart from blocks lost or wrong. The inputs build (`fast_top`) has its own start,
+`usb3 fast`: it sends the threshold's word and a lane map and **never** the inputs design's test outputs (word 1 bit 12), so PWM0 to PWM3
+stay off; it does not go through `usb3 inputs`, which switches them on. Eight inputs, as in the
+simulation's map, or the first eight:
+
+```text
+dla_fw load target/pds-build/105/fast_top.bin
+dla_fw usb3 stay
+dla_fw usb3 fast 65536 250000000 384 0 lanes 5,31,0,17,9,2,24,12
+dla_fw usb3 fast 65536            # inputs 0 to 7
+```
+
+The arguments are the blocks to pass on, the rate for the report (the build fixes its own),
+the threshold's duty and its sign. `channels 4` or `channels 16` with or without `lanes` takes
+other widths, though this build makes only 8 lanes. The run says, for each lane's input, low,
+high or the frequency it changes at, so a signal on an input shows on the lane that the map
+gives it, and no other. The start's words are tested against the protocol crate
+(`fpga::start_fast`): word 0 no divider and the lanes' width, word 1 the threshold only, words
+2 to 5 no trigger, words 6 to 8 the map's.
 
 ## Not done
 

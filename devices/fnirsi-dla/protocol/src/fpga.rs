@@ -176,6 +176,15 @@ impl LaneMap {
         self.inputs.iter().position(|&of| of == input)
     }
 
+    /// The width of a sample of this map's lanes.
+    pub fn width(&self) -> crate::packed::Width {
+        match self.inputs.len() {
+            4 => crate::packed::Width::W4,
+            8 => crate::packed::Width::W8,
+            _ => crate::packed::Width::W16,
+        }
+    }
+
     /// Whether lane i is input i: what a start without a map means.
     pub fn is_first(&self) -> bool {
         self.inputs.iter().enumerate().all(|(lane, &input)| usize::from(input) == lane)
@@ -214,6 +223,21 @@ pub fn start_mapped(divide: u32, top: u32, trigger: Option<Trigger>, map: &LaneM
     let [a, b, c, d, e, f] = start_triggered(divide, top, trigger);
     let [m0, m1, m2] = map.words();
     [a, b, c, d, e, f, m0, m1, m2]
+}
+
+/// The top's word of a start of the fast design (gateware/fast): the threshold's duty (bits
+/// 10:0) and sign (bit 11), and nothing else. The design reads no other bit, and this one never
+/// sets bit 12, the inputs design's test outputs: **the PWM outputs stay off**.
+pub fn fast_top_word(duty: u16, sign: bool) -> u32 {
+    u32::from(duty & 0x7FF) | u32::from(sign) << 11
+}
+
+/// A start for the fast design (`gateware/fast`, `fast_top`): the threshold and the lane map,
+/// no trigger (words 2 to 5 are 0, which fires at once) and no test outputs. Word 0 carries no
+/// divider (the build fixes its rate) and the channels of the map's lanes, which the design
+/// does not read but a host that checks the blocks does.
+pub fn start_fast(duty: u16, sign: bool, map: &LaneMap) -> [u32; 9] {
+    start_mapped(rate_word(0, map.width()), fast_top_word(duty, sign), None, map)
 }
 
 /// What the inputs design (gateware/inputs) does after a start: its word for the top.
@@ -375,5 +399,54 @@ mod tests {
         assert_eq!(&none[2..6], &[0, 0, 0, 0], "a trigger that waits for nothing fires at once");
         assert!(!Trigger { mask: none[2], value: none[3], edge: none[4], before: 0 }.waits());
         assert_eq!(&start_triggered(4, 0x180, rising)[..], &start_mapped(4, 0x180, Some(rising), &map)[..6]);
+    }
+
+    #[test]
+    fn a_fast_start_has_the_threshold_the_lane_map_and_the_outputs_off() {
+        // the build 105 test's map: both banks, in no order
+        let map = LaneMap::new(&[5, 31, 0, 17, 9, 2, 24, 12]).unwrap();
+        let start = start_fast(384, false, &map);
+        assert_eq!(start[0], 0x0200_0000, "no divider, 8 channels");
+        assert_eq!(start[1], 384);
+        assert_eq!(&start[2..6], &[0, 0, 0, 0], "no trigger");
+        assert_eq!(
+            &start[6..],
+            &[0x0498_83E5, 0x198, 0],
+            "words 6 to 8, as the design's testbench packs them"
+        );
+        assert_eq!(&start[6..], &map.words());
+    }
+
+    #[test]
+    fn a_fast_start_never_switches_the_test_outputs_on() {
+        // whatever the duty, sign and map: bit 12 (the outputs) and 13 (sweep) of word 1 stay 0,
+        // and nothing above bit 11 is set
+        for duty in [0, 1, 384, 1500, 2047, 2048, 0x1000, 0x2000, u16::MAX] {
+            for sign in [false, true] {
+                let word = fast_top_word(duty, sign);
+                assert_eq!(word >> 12, 0, "duty {duty:#x}, sign {sign}");
+                assert_eq!(word & 0x7FF, u32::from(duty & 0x7FF));
+                assert_eq!(word >> 11 & 1, u32::from(sign));
+                let map = LaneMap::new(&[3, 2, 1, 0]).unwrap();
+                assert_eq!(start_fast(duty, sign, &map)[1] >> 12, 0);
+            }
+        }
+        assert_eq!(fast_top_word(384, false), InputsSetting::LOGIC_3V3.word());
+        assert_eq!(fast_top_word(2047, true), 0xFFF);
+    }
+
+    #[test]
+    fn a_fast_start_names_the_width_of_its_lanes() {
+        use crate::packed::Width;
+        for (lanes, width, channels) in [(4usize, Width::W4, 3u32), (8, Width::W8, 2), (16, Width::W16, 1)] {
+            let inputs: Vec<u8> = (0..=31u8).rev().take(lanes).collect();
+            let map = LaneMap::new(&inputs).unwrap();
+            assert_eq!(map.width(), width);
+            let start = start_fast(0, true, &map);
+            assert_eq!(start[0] >> 24, channels);
+            assert_eq!(start[0] & MOST_DIVIDE, 0);
+            assert_eq!(start[1], 0x800, "the sign alone");
+            assert_eq!(LaneMap::from_words([start[6], start[7], start[8]], lanes), Ok(map));
+        }
     }
 }

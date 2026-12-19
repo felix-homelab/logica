@@ -187,8 +187,9 @@ Logica
     │   │   │           first step is built (gateware/fast, 2026-12-19): the inputs at
     │   │   │           1 GS/s in the I/O, 8 lanes from the lane map at 250 MS/s, a FIFO to
     │   │   │           the core that says every drop, plain blocks; every sample right in
-    │   │   │           simulation, timing met (builds 105, 106). Nothing here has run on a
-    │   │   │           device
+    │   │   │           simulation, timing met (builds 105, 106); the host's start for it
+    │   │   │           (dla_fw usb3 fast: threshold and lane map, outputs off) is ready. Nothing
+    │   │   │           here has run on a device
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,

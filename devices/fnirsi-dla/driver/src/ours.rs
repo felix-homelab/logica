@@ -448,6 +448,17 @@ impl<L: Link> Firmware<L> {
         self.fpga_frame(crate::fpga_wire::START, &crate::fpga_wire::start_mapped(divide, top, trigger, map))
     }
 
+    /// Sends the fast design (`gateware/fast`) its start: the threshold and the lane map, the
+    /// PWM outputs off ([`crate::fpga_wire::start_fast`]).
+    pub fn fpga_start_fast(
+        &mut self,
+        duty: u16,
+        sign: bool,
+        map: &crate::fpga_wire::LaneMap,
+    ) -> Result<HspiSent, FirmwareError> {
+        self.fpga_frame(crate::fpga_wire::START, &crate::fpga_wire::start_fast(duty, sign, map))
+    }
+
     /// Sends a capture design a stop ([`crate::fpga_wire::STOP`]).
     pub fn fpga_stop(&mut self) -> Result<HspiSent, FirmwareError> {
         self.fpga_frame(crate::fpga_wire::STOP, &[0])
