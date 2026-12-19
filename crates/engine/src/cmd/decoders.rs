@@ -577,7 +577,8 @@ pub(crate) fn frames(e: &mut Engine, _: &Ctx, i: DecoderFramesIn) -> Result<Done
         o.total = matching.len();
         o.frames = matching.iter().skip(start).take(limit).map(|f| (*f).clone()).collect();
     }
-    if start + limit < o.total {
+    // a cursor far past the end (u64::MAX) must not overflow
+    if start.saturating_add(limit) < o.total {
         o.next_cursor = Some(start + limit);
     }
     if i.explain {

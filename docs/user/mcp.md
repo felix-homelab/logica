@@ -98,6 +98,40 @@ field, because agent APIs refuse a top-level `oneOf`.
 
 There is no tool for outputs and none for comparing captures.
 
+## Bad input and limits
+
+An agent can send anything; the server answers every request, says what was wrong and why, and
+changes nothing for a request it refuses.
+
+- **Every line is checked before it is read as MCP** (stdio, and the stdio relay). A line that is
+  not JSON, a message that is not a JSON-RPC 2.0 object, a request with a missing or mistyped
+  `params` (a `tools/call` without a `name`, `arguments` that are not an object, a `resources/read`
+  without a `uri`), JSON nested deeper than 128 levels, and a message over 32 MiB each get an error
+  with the request's `id` and a sentence that says what to change. A method the server does not
+  have is named in the error. A wrong notification has nobody to answer and is dropped.
+- **Tool errors are sentences**: what was wrong, in which field (`` `roles.data` is wrong: … ``),
+  and what is accepted. A wrong `action` says what was given and lists the actions. An error that
+  would repeat a very long input (an id or path of thousands of characters) keeps its start and
+  its end and says how much it left out (600 characters at most).
+- **Limits**: a connection holds at most 256 `resources/subscribe` subscriptions (subscribing to
+  the same URI again changes nothing); the undo history keeps 10,000 entries.
+- **Safety classes `output` and `firmware` are unreachable**: no tool maps to such a command,
+  `run_command` refuses them with the reason, with and without `--allow-outputs`.
+
+`crates/mcp/tests/hardening.rs` holds the tests for this. It calls every tool the server lists (the
+test list is the server's own, so a new tool without a test fails) and every command through
+`run_command` with missing, mistyped, out-of-range, huge, unknown and deeply nested input, sends
+malformed frames, and runs a long mixed loop of valid and invalid calls that counts what the
+session holds through the API. The loop's length is `LOGICA_MCP_SOAK_ITERATIONS` (300 by
+default); as a soak:
+
+```sh
+LOGICA_MCP_SOAK_ITERATIONS=1000000 cargo test -p logica-mcp --test hardening -- long_mixed --nocapture
+```
+
+`LOGICA_MCP_FUZZ_MESSAGES=1` with `--nocapture` prints every distinct rejection the fuzz saw, to
+read them for clarity.
+
 ## Resources
 
 - `logica://session`: devices, captures, decoders, leases.

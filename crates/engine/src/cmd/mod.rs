@@ -33,11 +33,30 @@ pub use waveform::*;
 
 fn parse<T: DeserializeOwned>(command: &str, input: Value) -> Result<T, CommandError> {
     let input = if input.is_null() { Value::Object(Default::default()) } else { input };
-    serde_json::from_value(input).map_err(|e| {
+    let given = match &input {
+        Value::Array(_) => "an array",
+        Value::String(_) => "a string",
+        Value::Number(_) => "a number",
+        Value::Bool(_) => "a boolean",
+        _ => "an object",
+    };
+    serde_path_to_error::deserialize(input).map_err(|e| {
+        // serde alone names the problem but not the field; the path does
+        let path = e.path().to_string();
+        if path == "." && given != "an object" {
+            return err(
+                ErrorCode::InvalidInput,
+                format!(
+                    "The input of {command} is not valid: it must be a JSON object with the command's fields, not {given}. Its schema is in the resource logica://commands."
+                ),
+            );
+        }
+        let which = if path == "." { String::new() } else { format!("`{path}` is wrong: ") };
         err(
             ErrorCode::InvalidInput,
             format!(
-                "The input of {command} is not valid: {e}. Its schema is in the resource logica://commands."
+                "The input of {command} is not valid: {which}{}. Its schema is in the resource logica://commands.",
+                e.inner()
             ),
         )
     })
