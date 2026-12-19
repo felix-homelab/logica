@@ -46,6 +46,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **MCP over HTTP answers a bad request with what was wrong.** A body that is not JSON, nests JSON
+  too deep, is not a JSON-RPC message, is over 4 MiB, or has the wrong content type is refused with
+  a sentence saying what to change, as over stdio, and the server keeps answering. (#160)
+
 - **A decoder given a role it does not have says so.** Adding a decoder with a role name it does not
   have (for example `rx` for UART, whose role is `data`) now names that role and lists the ones
   the decoder has, instead of asking for a channel for the data line. (#157)

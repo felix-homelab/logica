@@ -252,3 +252,156 @@ async fn the_lock_file_finds_running_engines_and_ignores_stale_ones() {
     assert_eq!(lock::new_token().unwrap().len(), 64);
     assert_ne!(lock::new_token().unwrap(), lock::new_token().unwrap());
 }
+
+// ---------------------------------------------------------------- hardening of the HTTP transport
+
+/// One POST with any body and headers; the status and what the server answers, never waiting
+/// longer than a timeout (a hang is a failure).
+async fn post(
+    port: u16,
+    token: &str,
+    headers: &[(&str, &str)],
+    body: Vec<u8>,
+) -> (u16, ::http::HeaderMap, String) {
+    let stream = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await.unwrap();
+    tokio::spawn(conn);
+    let mut b = ::http::Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("host", format!("127.0.0.1:{port}"))
+        .header("authorization", format!("Bearer {token}"))
+        .header("accept", "application/json, text/event-stream");
+    if !headers.iter().any(|(k, _)| *k == "content-type") {
+        b = b.header("content-type", "application/json");
+    }
+    for (k, v) in headers {
+        b = b.header(*k, *v);
+    }
+    let send = sender.send_request(b.body(Full::new(Bytes::from(body))).unwrap());
+    let resp = match tokio::time::timeout(Duration::from_secs(20), send).await {
+        Err(_) => panic!("the server did not answer within 20 s"),
+        Ok(Err(e)) => panic!("the connection failed: {e}"),
+        Ok(Ok(r)) => r,
+    };
+    let (status, headers) = (resp.status().as_u16(), resp.headers().clone());
+    let mut body = resp.into_body();
+    let mut text = String::new();
+    while let Ok(Some(Ok(f))) = tokio::time::timeout(Duration::from_millis(500), body.frame()).await {
+        if let Ok(d) = f.into_data() {
+            text.push_str(&String::from_utf8_lossy(&d));
+        }
+        if text.contains("\"jsonrpc\"") {
+            break;
+        }
+    }
+    (status, headers, text)
+}
+
+fn init_body() -> Vec<u8> {
+    json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "raw", "version": "1" } } })
+    .to_string()
+    .into_bytes()
+}
+
+/// What a refused request says, in the body or as a JSON-RPC error.
+fn said(text: &str) -> String {
+    serde_json::from_str::<Value>(text.trim())
+        .ok()
+        .and_then(|v| v["error"]["message"].as_str().map(str::to_string))
+        .unwrap_or_else(|| text.to_string())
+}
+
+#[tokio::test]
+async fn http_refuses_bad_bodies_with_a_reason_and_keeps_serving() {
+    let (_, server) = engine().await;
+    let (port, token) = (server.addr.port(), server.token.clone());
+    let deep = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{}0{}}}",
+        "[".repeat(300),
+        "]".repeat(300)
+    );
+    type Case<'a> = (&'a str, Vec<u8>, &'a [(&'a str, &'a str)], &'a str);
+    let cases: Vec<Case<'_>> = vec![
+        ("not json", b"hello there".to_vec(), &[], "not valid JSON"),
+        ("cut off", b"{\"jsonrpc\":\"2.0\",\"id\":1,\"met".to_vec(), &[], "not valid JSON"),
+        ("empty", Vec::new(), &[], "not valid JSON"),
+        ("deep", deep.into_bytes(), &[], "deeper than"),
+        (
+            "a batch",
+            b"[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}]".to_vec(),
+            &[],
+            "one JSON object",
+        ),
+        ("no jsonrpc", b"{\"id\":1,\"method\":\"tools/list\"}".to_vec(), &[], "JSON-RPC 2.0"),
+        ("no method", b"{\"jsonrpc\":\"2.0\",\"id\":1}".to_vec(), &[], "no \"method\""),
+        ("bad params", b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\"}".to_vec(), &[], "\"name\""),
+        ("wrong content type", init_body(), &[("content-type", "text/plain")], "application/json"),
+        ("no content type", init_body(), &[("content-type", "")], "application/json"),
+    ];
+    for (name, body, headers, needle) in cases {
+        let (status, _, text) = post(port, &token, headers, body).await;
+        assert!((400..500).contains(&status), "{name}: answered {status}: {text}");
+        let why = said(&text);
+        assert!(why.contains(needle), "{name}: the answer does not say why ({needle}): {status} {text}");
+    }
+    // still serving
+    let (status, _, text) = post(port, &token, &[], init_body()).await;
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains("\"serverInfo\""), "{text}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn http_refuses_unknown_sessions_and_requests_before_initialize_with_a_reason() {
+    let (_, server) = engine().await;
+    let (port, token) = (server.addr.port(), server.token.clone());
+    let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }).to_string().into_bytes();
+    // before initialize: no session at all
+    let (status, _, text) = post(port, &token, &[], list.clone()).await;
+    assert!((400..500).contains(&status), "{status} {text}");
+    assert!(!said(&text).trim().is_empty(), "an empty answer: {status}");
+    // an id the server never gave
+    let (status, _, text) = post(port, &token, &[("mcp-session-id", "no-such-session")], list.clone()).await;
+    assert_eq!(status, 404, "{text}");
+    assert!(said(&text).to_lowercase().contains("session"), "{text}");
+    // an id that is not even text the server could have made
+    let (status, _, _) = post(port, &token, &[("mcp-session-id", "../../etc")], list).await;
+    assert!((400..500).contains(&status), "{status}");
+    // a real session after the failures works, and a bad body inside it does not end it
+    let (status, headers, text) = post(port, &token, &[], init_body()).await;
+    assert_eq!(status, 200, "{text}");
+    let session = headers.get("mcp-session-id").expect("a session id").to_str().unwrap().to_string();
+    let (status, _, _) = post(
+        port,
+        &token,
+        &[("mcp-session-id", &session)],
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string().into_bytes(),
+    )
+    .await;
+    assert!(status == 202 || status == 200, "{status}");
+    let (status, _, text) = post(port, &token, &[("mcp-session-id", &session)], b"{broken".to_vec()).await;
+    assert!((400..500).contains(&status) && said(&text).contains("not valid JSON"), "{status} {text}");
+    let list = json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/list" }).to_string().into_bytes();
+    let (status, _, text) = post(port, &token, &[("mcp-session-id", &session)], list).await;
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains("\"tools\""), "{text}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn http_bounds_the_size_of_a_body() {
+    let (_, server) = engine().await;
+    let (port, token) = (server.addr.port(), server.token.clone());
+    let limit = logica_mcp::http::MAX_BODY;
+    let mut big = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{\"pad\":\"".to_vec();
+    big.resize(limit + 1024, b'a');
+    big.extend_from_slice(b"\"}}");
+    let (status, _, text) = post(port, &token, &[], big).await;
+    assert_eq!(status, 413, "{text}");
+    assert!(said(&text).contains(&limit.to_string()), "the answer does not name the limit: {text}");
+    let (status, _, text) = post(port, &token, &[], init_body()).await;
+    assert_eq!(status, 200, "{text}");
+    server.stop().await;
+}
