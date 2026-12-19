@@ -96,6 +96,8 @@ pub struct Ring {
 
 impl Ring {
     pub const fn new(size: u32) -> Self {
+        // a ring of no bytes would divide by zero in every position it is asked for
+        let size = if size == 0 { 1 } else { size };
         Self { size, written: 0, read: 0, last_offset: 0, underrun: false }
     }
 
@@ -128,7 +130,7 @@ impl Ring {
     }
 
     pub fn wrote(&mut self, bytes: u32) {
-        self.written += bytes;
+        self.written = self.written.saturating_add(bytes);
     }
 
     /// The reader starts again at the ring's first byte. Only right while nothing has been
@@ -141,9 +143,12 @@ impl Ring {
     /// Follows the reader to `offset`, its place in the ring now. It must be called more
     /// often than the reader takes for one round.
     pub fn reader_at(&mut self, offset: u32) {
+        // an offset past the ring's end is the reader's register misread: it wraps, as the
+        // reader does, and 32-bit sums of it cannot overflow
+        let offset = offset % self.size;
         let step = (offset + self.size - self.last_offset) % self.size;
         self.last_offset = offset;
-        self.read += step;
+        self.read = self.read.saturating_add(step);
         if self.read > self.written {
             self.underrun = true;
         }
@@ -189,6 +194,31 @@ mod tests {
         assert_eq!((ring.read(), ring.ahead(), ring.space()), (0, 1000, 0));
         ring.reader_at(10);
         assert_eq!(ring.read(), 10);
+    }
+
+    #[test]
+    fn a_ring_of_no_bytes_a_reader_offset_past_the_end_and_counters_at_their_limit_do_not_panic() {
+        let mut empty = Ring::new(0);
+        empty.wrote(5);
+        empty.reader_at(3);
+        assert_eq!(empty.write_offset(), 0);
+        let _ = (empty.ahead(), empty.space());
+
+        let mut ring = Ring::new(1000);
+        ring.wrote(10);
+        for offset in [1000, 1001, u32::MAX, 0, u32::MAX - 1] {
+            ring.reader_at(offset);
+            assert!(ring.read() < 10 + 1000 * 5, "{offset}");
+        }
+        // positions are bytes since the start: at the top of the count they stop, not wrap
+        let mut ring = Ring::new(1000);
+        ring.wrote(u32::MAX);
+        ring.wrote(u32::MAX);
+        assert_eq!(ring.written(), u32::MAX);
+        ring.reader_at(999);
+        ring.reader_at(500);
+        assert!(ring.ahead() <= ring.written());
+        assert_eq!(ring.space(), 0);
     }
 
     #[test]
