@@ -48,7 +48,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 - **`logica convert` no longer leaves a half-written output or replaces a good one when it fails,
   and `logica <command> --help` prints the help.** A folder given as a file is named as a folder.
-  (#150)
+  (#151)
 - **UART, DMX512 and CAN decoders no longer stall on a capture longer than 2^53 samples.**
   Past that, the decoder read the same start bit again and again and filled the memory with
   frames. (#147)
