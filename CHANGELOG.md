@@ -80,6 +80,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **A long live capture takes a quarter of the memory it took.** The coarse level of detail of
+  each chunk, most of what a capture held in memory per chunk with an edge, now stays in the
+  chunk cache and the working file like the samples: at 32 channels and 100 MS/s with every
+  channel busy, memory grows 0.14 GB an hour instead of 0.54 GB. (#201)
+
 - **The window offers no sample rate below 50 MS/s.** The analyser panel, the start screen and
   "About this analyser" list rates from 50 MS/s up; a Stream starts at the lowest of them the
   connection keeps up with, and "Until I stop it" on an FNIRSI DLA now runs 6 h 6 min at most

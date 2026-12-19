@@ -22,7 +22,7 @@ use super::blob::{self, BLOB_HEADER};
 use super::cache::{CacheKey, CacheStats, Cached, ChunkCache, Part};
 use super::chunk::{BlobLoc, ChunkSummary, Payload, Summaries};
 use super::error::{StoreError, StoreResult};
-use super::lod::FineLod;
+use super::lod::{CoarseLod, FineLod};
 use super::write::{ChannelState, Completed, check_slot};
 use super::{Level, MAX_SAMPLES, Sample};
 use crate::io::RandomAccess;
@@ -559,6 +559,7 @@ impl CaptureStore {
             let items = [
                 c.payload.map(|p| (Part::Payload, Cached::Payload(Arc::new(p)))),
                 c.fine.map(|f| (Part::FineLod, Cached::FineLod(Arc::new(f)))),
+                c.coarse.map(|l| (Part::CoarseLod, Cached::CoarseLod(Arc::from(l)))),
             ];
             for (part, item) in items.into_iter().flatten() {
                 let out = cache.insert(CacheKey { slot: slot32, chunk: c.chunk, part }, item, true);
@@ -615,6 +616,7 @@ impl CaptureStore {
                 (blob::encode_chunk(key.slot, key.chunk, s.entry, s.transitions, p), &s.payload_at)
             }
             Cached::FineLod(f) => (blob::encode_fine(key.slot, key.chunk, f), &s.fine_at),
+            Cached::CoarseLod(c) => (blob::encode_coarse(key.slot, key.chunk, c), &s.coarse_at),
         };
         let len = blob.len() as u64;
         let at = self.append_at.fetch_add(len, Ordering::AcqRel);
@@ -697,6 +699,30 @@ impl CaptureStore {
         // a failed write keeps its items and is recorded; this read has what it needs
         let _ = self.write_evicted(&mut cache, out);
         Ok(p)
+    }
+
+    /// The coarse LOD of a completed, non-quiet chunk: held in its summary (a capture read from a
+    /// file), or from the cache or the backing (a capture being written).
+    pub fn coarse(&self, slot: usize, chunk: u64) -> StoreResult<Arc<CoarseLod>> {
+        let s = self.summary(slot, chunk)?;
+        if let Some(c) = &s.coarse {
+            return Ok(c.clone());
+        }
+        let key = CacheKey { slot: u32::try_from(slot).unwrap_or(u32::MAX), chunk, part: Part::CoarseLod };
+        let mut cache = self.lock();
+        if let Some(Cached::CoarseLod(c)) = cache.get(&key) {
+            return Ok(c);
+        }
+        let damaged = |reason: String| StoreError::Damaged { slot, chunk, reason };
+        let loc = *s
+            .coarse_at
+            .get()
+            .ok_or_else(|| damaged("its coarse LOD is neither in memory nor in the file".into()))?;
+        let bytes = self.read_blob(slot, chunk, loc)?;
+        let c = Arc::new(blob::decode_coarse(&bytes, key.slot, chunk).map_err(damaged)?);
+        let out = cache.insert(key, Cached::CoarseLod(c.clone()), false);
+        let _ = self.write_evicted(&mut cache, out);
+        Ok(c)
     }
 
     /// The fine LOD of a dense completed chunk, from the cache or the backing.

@@ -147,10 +147,9 @@ impl CaptureStore {
             if sum.kind == ChunkKind::Quiet {
                 return Ok(sum.entry);
             }
-            if let Some(c) = &sum.coarse
-                && off.is_multiple_of(1 << COARSE_SHIFT)
-            {
-                return Ok(c.start_level(idx(off >> COARSE_SHIFT)));
+            // a coarse LOD is 544 bytes, a payload up to 2 MiB
+            if off.is_multiple_of(1 << COARSE_SHIFT) {
+                return Ok(self.coarse(slot, k)?.start_level(idx(off >> COARSE_SHIFT)));
             }
         }
         Ok(self.view(slot, k)?.level_at(off))
@@ -249,9 +248,8 @@ impl CaptureStore {
             return Ok(u64::from(s.transitions));
         }
         let (c0, c1) = (round_up(lo, COARSE_SHIFT), round_down(hi, COARSE_SHIFT));
-        if let Some(coarse) = &s.coarse
-            && c0 < c1
-        {
+        if c0 < c1 {
+            let coarse = self.coarse(slot, k)?;
             let mut sum = 0u64;
             for j in idx(c0 >> COARSE_SHIFT)..idx(c1 >> COARSE_SHIFT) {
                 sum += if coarse.saturated(j) {

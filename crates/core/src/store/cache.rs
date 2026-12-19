@@ -11,13 +11,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::chunk::Payload;
-use super::lod::FineLod;
+use super::lod::{CoarseLod, FineLod};
 
 /// Which part of a chunk an entry holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Part {
     Payload,
     FineLod,
+    CoarseLod,
 }
 
 /// Identifies one cached item: a channel slot of the store, a chunk index and the part.
@@ -33,6 +34,7 @@ pub struct CacheKey {
 pub enum Cached {
     Payload(Arc<Payload>),
     FineLod(Arc<FineLod>),
+    CoarseLod(Arc<CoarseLod>),
 }
 
 impl Cached {
@@ -40,6 +42,7 @@ impl Cached {
         match self {
             Cached::Payload(p) => p.heap_bytes(),
             Cached::FineLod(f) => f.heap_bytes(),
+            Cached::CoarseLod(_) => std::mem::size_of::<CoarseLod>(),
         }
     }
 }

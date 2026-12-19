@@ -22,7 +22,9 @@ blobs …     each: u32 type, u32 flags (0), u64 payload length, payload, u32 CR
                                       u8 entry level, 3 reserved, u32 transitions, then the u32
                                       offsets or the 2 MiB of raw bits
               type 2  LOD (fine):     u32 channel, u32 shift (8), u64 base sample, u32 buckets,
-                                      u32 reserved, u16 counts, packed start levels
+                                      u32 reserved, u16 counts, packed start levels (a working
+                                      file also holds coarse ones, shift 16 and 256 buckets,
+                                      which no table refers to)
               type 3  annotations:    reserved for cached decoder output; not written
               type 4  channel table:  u32 channel, u32 chunk count, u32 record size (40), u32
                                       record count (1.1; 0, as in every 1.0 file, means one
