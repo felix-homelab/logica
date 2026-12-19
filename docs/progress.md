@@ -115,9 +115,10 @@ Logica
     │   │   ├── [x] The FPGA's blocks instead of a test pattern, passed on as they come:
     │   │   │       25 MS/s of 32 channels arrive whole (the samples still a test pattern
     │   │   │       made in the FPGA)
-    │   │   └── [~] A relay without a count, until the host stops it, past 2^32 packets;
+    │   │   └── [x] A relay without a count, until the host stops it, past 2^32 packets;
     │   │           the host asks for it when the firmware says it can and falls back to
-    │   │           the counted one. Tested on the computer across 2^32; on a device not yet
+    │   │           the counted one. On a device 4.5 billion blocks in 5.1 h at 250 MB/s,
+    │   │           every one right; a stop ends it within 1 ms
     │   ├── [~] The link to the FPGA (HSPI)
     │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md),
     │   │   │       with what the device showed of it
