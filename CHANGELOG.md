@@ -122,6 +122,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A live capture from the analyser is taken in at the stream's rate, not a fifth of it.** The
+  queue between the analyser's thread and the engine held 256 messages, a few milliseconds of a
+  fast stream, so the analyser's reads waited for the engine's next poll and a 100 MS/s capture
+  on 32 channels arrived at 18 MS/s. It now holds up to 64 MiB, and the same capture is taken in
+  at the speed of the engine's store. (#203)
+
 - **A capture that keeps only its newest part is summarised, searched and exported over what it
   kept.** `summarize` on such a capture, live or opened again, started at sample 0 and said
   every channel never changes level. It, and every other command with an optional range

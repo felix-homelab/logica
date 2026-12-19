@@ -332,8 +332,9 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
 - The device runs on its own thread and hands its blocks over a bounded queue to the engine, which
   writes them into the capture's store whenever it polls (before every command, and every 50 ms
   while a capture runs). The capture is in the session from its first block, in the state
-  `capturing`, so it can be drawn, measured and decoded while it grows; the bound holds memory
-  steady (a faster device waits). Each poll takes in data for at most 25 ms so commands stay
+  `capturing`, so it can be drawn, measured and decoded while it grows; the bound (64 MiB of data in
+  flight, not a count of messages) holds memory steady (a faster device waits) while holding
+  tens of milliseconds of a fast stream, so a pause of the poll does not stall the device's reads. Each poll takes in data for at most 25 ms so commands stay
   responsive.
 - **The capture guard** (ADR 0018) looks at most once a second while a capture runs: at the
   memory the engine counts for capture data (`CaptureStore::resident_bytes`, the cache, decoded

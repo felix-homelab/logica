@@ -6,6 +6,30 @@ November 2026 were measured in the first code base (`logica-rust`), before the r
 ([ui.md](ui.md#performance-budgets)) are checked on a reference machine before a release; numbers
 from other machines are indications only.
 
+## The live intake of the packed stream (December 2026)
+
+Machine: an Apple M5 MacBook (10 cores, 16 GB, macOS), Rust 1.100.0, `cargo bench -p
+logica-engine --bench intake` (release, at most 4 build jobs). No hardware: the packed test
+pattern is generated with the stream's own encoder (`devices/fnirsi-dla/protocol`) and fed
+through the driver's `Intake` as fast as it is taken. Signals: `pattern32`, `pattern16`,
+`pattern8` (the stream design's test pattern on 32, 16 and 8 channels), `sparse` (a bus-like
+signal: a few lines that change now and then) and `worst` (every line random at every sample:
+16 edges a sample). Pieces are 350 KiB, what one read of the relay gives at 100 MS/s. What the
+USB reads themselves cost is not measured (needs the analyser).
+
+The whole engine: a device thread feeds a real `capture.start` capture with a working file on
+disk, and the host polls every 2 ms, as the MCP pump does. The "after" column is the same run
+with the queue of #203 holding bytes. The pump rows are the same bench with `LOGICA_BENCH_PUMP_MS`
+(a polling thread whose sleeps run long, as on a busy machine); 20 ms reproduces the soak's
+17.6 MS/s at 32 channels and about 50 at 8.
+
+| Whole engine, 6 s | Before | After |
+|---|---|---|
+| `pattern32`, pump 2 ms | 105 MS/s (264 MB/s) | 125 MS/s (313 MB/s) |
+| `pattern8`, pump 2 ms | 161 MS/s | 167 MS/s |
+| `pattern32`, pump 20 ms | 20.3 MS/s (51 MB/s) | 112 MS/s (281 MB/s) |
+| `pattern8`, pump 20 ms | 53.3 MS/s | 117 MS/s |
+
 ## The engine and the MCP tools, before and after a round of speed-ups (December 2026)
 
 Machine: a development laptop (Intel Core i7-1370P, Windows 11, Rust 1.100.0), not the reference
