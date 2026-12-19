@@ -132,6 +132,17 @@ what it asked for (`packed::StartRule`), and says so when it cannot instead of g
   indices; the capture's start, the trigger's place and the samples before the first block
   are not given, no samples before it are counted as dropped, and a note says why.
 
+On a device (2026-12-19, DLA-32 Plus, firmware 0.2.0, the memory's sample buffer, build 96,
+which has the stream design's core): captures through the driver with the reader and the
+start rules above gave every edge where the test pattern has it, with sample 0 at index 0
+without a trigger (at 100 MS/s, 8, 16 and 32 channels, up to 2·10⁹ samples) and the trigger
+at the 4,000 samples asked for before it at 25 MS/s; no sample dropped, no note
+([gateware/memory](../../../gateware/memory/README.md)). So a capture that loses nothing is
+unchanged, and the start at index 0 is read back from a bench capture of the stream core.
+The paths for a lost block 0 or bytes that are no block were not taken there: on a device
+no block was lost or damaged on the way in any capture, and nothing on the bench makes one
+be; they are covered by the tests in `protocol/` and the driver only.
+
 ## Not decided
 
 - How the stream is asked for and how a capture's settings travel (rate, channels, trigger):

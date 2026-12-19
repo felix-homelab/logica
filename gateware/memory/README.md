@@ -748,6 +748,17 @@ checked), the three builds loaded in turn:
 - The capture design with the gated start (build 96, `CHECK = 3`): 15 loads, each with a
   relay of 262,144 blocks at 100 MS/s (`dla_fw usb3 relay 262144 4 100000000`): every
   block and sample right, none dropped, none lost, 107 million samples each.
+- Build 96 once more (2026-12-19, firmware 0.2.0, the same SHA-256, fetched from the server
+  again), one load, no output switched on: it started right, and on that one load relays of
+  262,144 blocks at 100 MS/s (twice, 250 MB/s), of 16,384 blocks at 25 MS/s with the
+  trigger (line 10 falling, 2,049 before: begins at 2,047, fires at 4,096) and of 4,194,304
+  blocks at 100 MS/s (five times, 4.3 GB each) had every block and sample right, none dropped
+  and none lost. Captures through the driver, each edge of each channel checked against the
+  pattern by a throwaway bench program: at 100 MS/s 2·10⁸ samples (three times) and 2·10⁹
+  (twice) of 32 channels and 5·10⁸ of 16 and of 8, sample 0 at the pattern's index 0; at
+  25 MS/s with line 10 falling and 4,000 before, 40,000 samples (four times) and 2.5·10⁷ (twice),
+  the trigger at sample 4,000 and sample 0 at index 96. Every edge where the pattern has it,
+  no other, no drop and no note.
 
 Builds 95 (the long test, 0.60 ns to spare, `memory_top.bin` SHA-256 `a0ed48ac…11a6`), 96 (the
 sample buffer, 0.40 ns, `29f89b56…d374`) and 97 (the inputs design with the memory, 0.54 ns; not
