@@ -296,6 +296,16 @@ fn summary(path: &Path, c: &CaptureSummary, container: Option<((u16, u16), u64)>
             format::time(c.seconds)
         ),
     );
+    if c.first_sample > 0 {
+        line(
+            "Kept",
+            format!(
+                "from {}: a ring capture, the {} before it were dropped",
+                sample_at(c.first_sample),
+                format::time(c.first_sample as f64 / c.sample_rate_hz)
+            ),
+        );
+    }
     if let Some(at) = c.trigger {
         line("Trigger", format!("at {}", sample_at(at)));
     }

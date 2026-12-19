@@ -18,7 +18,7 @@ use crate::engine::{Ctx, Done, Engine, err};
 use crate::stack::{LiveStack, StackOption, options, readers, reads_decoder};
 use crate::state::{Decoder, DecoderConfig, DecoderSummary, Live};
 
-use super::{Nothing, inv, out};
+use super::{Nothing, inv, kept_range, out};
 
 /// A decoder from its configuration and decode, its channels in the protocol's role order; a
 /// stacked decoder has the channels of the decoder it reads.
@@ -532,8 +532,8 @@ pub(crate) fn frames(e: &mut Engine, _: &Ctx, i: DecoderFramesIn) -> Result<Done
     let c = e.capture(&i.capture)?;
     let d = &c.decoders[&i.decoder];
     let r = &d.result;
-    let from = i.from.unwrap_or(0);
-    let to = i.to.unwrap_or(Sample::MAX);
+    // frames of a ring capture's dropped part are gone with it: a range there says so
+    let (from, to, _) = kept_range(&c.store, i.from, i.to)?;
     let text = i.text.as_ref().map(|t| t.to_lowercase());
     let has = |s: &str| text.as_ref().is_none_or(|t| super::contains_lower(s, t));
     let limit = i.limit.unwrap_or(100).clamp(1, 1000);

@@ -122,6 +122,14 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A capture that keeps only its newest part is summarised, searched and exported over what it
+  kept.** `summarize` on such a capture, live or opened again, started at sample 0 and said
+  every channel never changes level. It, and every other command with an optional range
+  (measurements, search, decoded frames, virtual analog values and their CSV, the picture), now
+  starts where the kept part does; a range that ends in the dropped part is refused with the
+  reason, and one that starts there is cut and says so. `logica inspect` shows where the kept
+  part begins. (#204)
+
 - **`logica inspect` says that the capture guard ended a capture, and why.** A saved capture
   that ran into the memory or disk limit showed the limit only as a warning note in the readable
   form; it now has a line of its own (as `inspect --json` always had it in `limit`), and a
