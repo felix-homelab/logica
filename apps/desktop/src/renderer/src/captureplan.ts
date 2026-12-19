@@ -77,10 +77,52 @@ export interface Length {
 /** How many times a trigger step can be asked to happen before the next one: the count is one byte. */
 export const TRIGGER_COUNT_MAX = 255;
 
-/** The longest capture "until I stop it" asks for where the device sets no limit: a day. */
+/**
+ * How long a device's own count has to be, at the rate asked for, before the window stops saying
+ * that it ends "until I stop it": past a day the person stops it first.
+ */
 export const UNTIL_STOPPED_SECONDS = 86_400;
 
+/**
+ * The most samples per channel the engine's capture store holds (2^53, one fewer here so that it is
+ * a safe integer). "Until I stop it" asks for this where the device sets no limit, so that nothing
+ * but the person ends it (a day at 100 MS/s would be a limit nobody chose).
+ */
+export const MOST_SAMPLES = Number.MAX_SAFE_INTEGER;
+
 const sameRate = (a: number, b: number) => Math.abs(a - b) <= Math.max(a, b) * 1e-9;
+
+/**
+ * The slowest rate the window offers, in samples per second. Slower captures are possible in the
+ * engine (and through the command line and agents), but the window leaves them out: at low rates
+ * a capture of any length is a thin line of samples, and a Stream is best kept at rates where the
+ * link and the analyser's own counting are tested.
+ */
+export const MIN_OFFERED_RATE_HZ = 50e6;
+
+/**
+ * The rates the window offers for a device: those from 50 MS/s up. A device that offers nothing
+ * that fast keeps all its rates, so that it can still capture.
+ */
+export function offeredRates(ratesHz: number[]): number[] {
+  const fast = ratesHz.filter((r) => r >= MIN_OFFERED_RATE_HZ * (1 - 1e-9));
+  return fast.length > 0 ? fast : ratesHz;
+}
+
+/** What a device offers, with the rates cut to those the window offers. */
+export function offeredCaps<T extends { ratesHz: number[] }>(c: T): T {
+  const ratesHz = offeredRates(c.ratesHz);
+  return ratesHz.length === c.ratesHz.length ? c : { ...c, ratesHz };
+}
+
+/**
+ * A remembered choice with a rate the device no longer offers (the window once offered slower
+ * ones) moved to the lowest rate it offers now; any other choice is returned as it is.
+ */
+export function withOfferedRate(choice: Choice, c: Caps): Choice {
+  if (c.ratesHz.some((r) => sameRate(r, choice.rateHz)) || c.ratesHz.length === 0) return choice;
+  return { ...choice, rateHz: Math.min(...c.ratesHz) };
+}
 
 /** The rates every device offers, ascending; empty when they share none. */
 export function commonRates(all: Caps[]): number[] {
@@ -121,15 +163,16 @@ export function lengthFor(mode: 'buffer' | 'stream', length: Length): Length {
 }
 
 /**
- * A first choice for a device: every channel, and for a streaming device its lowest rate (live data
- * has to keep up); a buffering device its fastest rate for those channels.
+ * A first choice for a device: every channel, and for a streaming device its lowest rate that the
+ * connection keeps up with for those channels (live data has to keep up); a buffering device its
+ * fastest rate for those channels.
  */
 export function defaultChoice(c: Caps, model: string): Choice {
   const stream = c.modes.includes('stream');
   const channels = [...c.channels];
   const mode = stream ? 'stream' : (c.modes[0] ?? 'buffer');
   const allowed = c.ratesHz.filter((r) => r <= maxRate(c, channels.length, mode));
-  const rateHz = (stream ? c.ratesHz[0] : (allowed.at(-1) ?? c.ratesHz[0])) ?? 1e6;
+  const rateHz = (stream ? (allowed[0] ?? c.ratesHz[0]) : (allowed.at(-1) ?? c.ratesHz[0])) ?? 1e6;
   return { channels, rateHz, mode, thresholdVolts: null, trigger: null, title: titleFor(model) };
 }
 
@@ -140,12 +183,21 @@ export function titleFor(model: string): string {
 
 /**
  * How long a capture "until I stop it" can run at most, in seconds, when the device's sample
- * count ends it before a day is over; null when it does not (the person stops it first).
+ * count ends it before a day is over; null when it does not (the person stops it first, or the
+ * device sets no count: Logica's own capture design has none, the engine's store holds 2^53).
  */
 export function untilStoppedLimit(c: Caps, rateHz: number): number | null {
   if (c.maxSamples == null || !(rateHz > 0)) return null;
   const most = c.maxSamples / rateHz;
   return most < UNTIL_STOPPED_SECONDS ? most : null;
+}
+
+/** What the dialog says of a capture that runs until it is stopped, with the device's count if that ends it first. */
+export function untilStoppedText(c: Caps, rateHz: number): string {
+  const limit = untilStoppedLimit(c, rateHz);
+  return limit === null
+    ? 'The capture runs until you stop it.'
+    : `The capture runs until you stop it, for ${longTime(limit)} at most: that is as far as this device counts at this rate.`;
 }
 
 /** "3 h 3 min", "45 min", "90 s": a long time as people say it. */
@@ -159,7 +211,7 @@ export function longTime(s: number): string {
 
 /** Samples per channel the choice comes to. */
 export function samplesFor(c: Caps, rateHz: number, length: Length): number {
-  if (length.untilStopped) return c.maxSamples ?? Math.round(rateHz * UNTIL_STOPPED_SECONDS);
+  if (length.untilStopped) return c.maxSamples ?? MOST_SAMPLES;
   return Math.max(1, Math.round(length.seconds * rateHz));
 }
 

@@ -174,13 +174,14 @@ pub struct StreamCheck {
     decoder: Decoder,
     /// The lines the blocks carry: the pattern's low 8, 16 or 32 bits.
     mask: u32,
-    pub blocks: u32,
+    /// Counted in 64 bits: a soak of hours takes more than 2^32 blocks.
+    pub blocks: u64,
     /// Of those, the ones that held runs.
-    pub run_blocks: u32,
+    pub run_blocks: u64,
     pub samples: u64,
     /// Samples the analyser says it dropped, and blocks that did not come here.
     pub dropped: u64,
-    pub lost_blocks: u32,
+    pub lost_blocks: u64,
     /// The index of the capture's first sample, once a block came.
     pub first: Option<u64>,
     /// The index of the sample the trigger fired on, once its block came.
@@ -277,10 +278,10 @@ impl StreamCheck {
         }
         self.first.get_or_insert(taken.first);
         self.blocks += 1;
-        self.run_blocks += u32::from(holds_runs(block));
+        self.run_blocks += u64::from(holds_runs(block));
         self.samples += taken.samples;
         if let Some(gap) = taken.gap {
-            self.lost_blocks += gap.blocks;
+            self.lost_blocks += u64::from(gap.blocks);
             if gap.dropped {
                 self.dropped += gap.samples;
             }

@@ -1,7 +1,7 @@
 // What an analyser says about itself and what it can do, as the rows of "About this analyser"
 // (docs/development/ui.md). Everything comes from what the driver reported; a value a device
 // does not report is said so, never guessed. No window code here, so it is tested on its own.
-import type { Caps } from './captureplan.ts';
+import { longTime, type Caps } from './captureplan.ts';
 
 export interface AboutInfo {
   id: string;
@@ -57,6 +57,12 @@ export function firmwareBadge(info: Pick<AboutInfo, 'driver' | 'firmware'>): { t
         meaning: `This analyser runs Logica's own firmware ${own.version}, not FNIRSI's. It is the firmware that Logica's capture designs for the analyser are made for.`,
       }
     : null;
+}
+
+/** A length of time as people say it, in days from two days on and in years from two years on. */
+function span(seconds: number): string {
+  if (seconds >= 2 * 365 * 86_400) return `${Number((seconds / (365 * 86_400)).toPrecision(2))} years`;
+  return seconds >= 2 * 86_400 ? `${Math.round(seconds / 86_400)} days` : longTime(seconds);
 }
 
 /** A serial of one repeated or counting digit run is a placeholder the maker never set. */
@@ -130,8 +136,18 @@ export function abilityFacts(info: AboutInfo, c: AboutCaps, rate: (sps: number) 
   out.push({ label: 'Modes', value: c.modes.map((m) => (m === 'buffer' ? 'Buffer' : 'Stream')).join(', ') });
   for (const mode of c.modes) {
     const m = memory(c, mode);
+    const before = out.length;
     if (m && mode === 'buffer') out.push(m);
     else if (m && !out.some((f) => f.label === m.label)) out.push(c.modes.length > 1 ? { ...m, label: 'Longest stream' } : m);
+    // a count that is the only limit: how long it lasts at the rates the window offers
+    if (m && out.length > before && !m.note && mode === 'stream' && c.maxSamples != null && c.ratesHz.length) {
+      const f = out.at(-1);
+      const lo = Math.min(...c.ratesHz);
+      const hi = Math.max(...c.ratesHz);
+      if (f && f.label.startsWith('Longest')) {
+        f.note = lo === hi ? `That is ${span(c.maxSamples / lo)} at ${rate(lo)}.` : `That is ${span(c.maxSamples / lo)} at ${rate(lo)}, the slowest rate offered, and ${span(c.maxSamples / hi)} at ${rate(hi)}.`;
+      }
+    }
   }
   out.push(
     c.threshold
