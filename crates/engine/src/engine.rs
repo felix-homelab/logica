@@ -58,8 +58,13 @@ impl EngineConfig {
     /// Whether to look for USB analysers: yes unless `LOGICA_USB` is `0` (the app's tests set
     /// that so an attached analyser does not change what they see).
     pub fn usb_from_env() -> bool {
-        std::env::var("LOGICA_USB").map_or(true, |v| v.trim() != "0")
+        usb_enabled(std::env::var("LOGICA_USB").ok().as_deref())
     }
+}
+
+/// The rule of [`EngineConfig::usb_from_env`]: on, unless the value is `0`.
+fn usb_enabled(value: Option<&str>) -> bool {
+    value.is_none_or(|v| v.trim() != "0")
 }
 
 impl Default for EngineConfig {
@@ -1014,5 +1019,17 @@ impl Engine {
             self.emit(Event::LeaseChanged { device: d, holder: None });
         }
         self.changed();
+    }
+}
+
+#[cfg(test)]
+mod usb_switch {
+    use super::usb_enabled;
+
+    #[test]
+    fn only_a_zero_keeps_the_engine_from_looking_for_usb_analysers() {
+        assert!(usb_enabled(None), "people get their analyser without setting anything");
+        assert!(usb_enabled(Some("1")) && usb_enabled(Some("")) && usb_enabled(Some("yes")));
+        assert!(!usb_enabled(Some("0")) && !usb_enabled(Some(" 0\n")), "tests set 0");
     }
 }

@@ -7,6 +7,15 @@ use std::process::Command;
 use logica_cli::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, run};
 use serde_json::Value;
 
+/// The `logica` binary as a test starts it: never looking for USB analysers (`LOGICA_USB=0`), so a
+/// test run does not open an analyser that is plugged into the machine. Every test that spawns the
+/// binary goes through this (the hardening tests set it themselves).
+fn logica_bin() -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_logica"));
+    c.env("LOGICA_USB", "0");
+    c
+}
+
 fn fixture(rel: &str) -> String {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(rel).display().to_string()
 }
@@ -87,7 +96,7 @@ impl Mcp {
 
     fn start_with(data_dir: &str, name: &str, args: &[&str], env: &[(&str, &str)]) -> Mcp {
         use std::io::BufRead;
-        let mut child = Command::new(env!("CARGO_BIN_EXE_logica"))
+        let mut child = logica_bin()
             .args(args)
             .envs(env.iter().copied())
             .env("LOGICA_DATA_DIR", data_dir)
@@ -357,9 +366,8 @@ fn the_index_of_an_interrupted_save_is_the_one_before_and_says_so() {
 
 #[test]
 fn the_binary_exits_with_the_codes_and_leaves_no_working_files() {
-    let bin = env!("CARGO_BIN_EXE_logica");
     let run_bin = |args: &[&str]| {
-        let child = Command::new(bin).args(args).spawn_and_wait();
+        let child = logica_bin().args(args).spawn_and_wait();
         let leftovers = std::fs::read_dir(std::env::temp_dir())
             .unwrap()
             .flatten()
@@ -450,11 +458,7 @@ fn logica_open_hands_the_file_to_the_app() {
     let s = Scratch::new("open");
     let dir = s.0.display().to_string();
     let run = |args: &[&str]| {
-        let o = Command::new(env!("CARGO_BIN_EXE_logica"))
-            .args(args)
-            .env("LOGICA_DATA_DIR", &dir)
-            .output()
-            .unwrap();
+        let o = logica_bin().args(args).env("LOGICA_DATA_DIR", &dir).output().unwrap();
         (
             o.status.code(),
             String::from_utf8_lossy(&o.stdout).to_string(),

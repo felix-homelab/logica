@@ -37,7 +37,8 @@ function once() {
   // Chromium's own sandbox needs a set-up helper on Linux that CI runners lack; the window's
   // JavaScript sandbox (sandbox: true) is unaffected
   const extra = process.platform === 'linux' && process.env.LOGICA_SMOKE_NO_SANDBOX === '1' ? ['--no-sandbox'] : [];
-  const env = { ...process.env, LOGICA_SMOKE: '1', LOGICA_DATA_DIR: mkdtempSync(join(tmpdir(), 'logica-smoke-')) };
+  // the packaged app starts without looking for a USB analyser that is plugged into the machine
+  const env = { ...process.env, LOGICA_USB: '0', LOGICA_SMOKE: '1', LOGICA_DATA_DIR: mkdtempSync(join(tmpdir(), 'logica-smoke-')) };
   return new Promise((resolve, reject) => {
     const spawned = performance.now();
     const child = spawn(exe, [...args, ...extra], { env, stdio: ['ignore', 'pipe', 'pipe'] });
