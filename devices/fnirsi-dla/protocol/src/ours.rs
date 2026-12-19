@@ -397,7 +397,8 @@ pub struct Description {
     /// The USB link the firmware runs: 2 or 3.
     pub link: u8,
     /// What it can do: [`CAN_SWITCH_FPGA_SUPPLY`], [`CAN_SET_LINES`] and the others of that
-    /// byte; and more, in a second byte: [`CAN_SEND_TO_FPGA`]. Older firmware has 0 there.
+    /// byte; and more, in a second byte: [`CAN_SEND_TO_FPGA`] and [`CAN_RELAY_UNTIL_STOPPED`].
+    /// Older firmware has 0 there.
     pub capabilities: u8,
     pub more_capabilities: u8,
     pub fpga_supply_on: bool,
@@ -536,10 +537,18 @@ pub fn stream_test(packets: u8, bursts: u32) -> [u8; 8] {
 /// packets (1 to 16). On USB 3 only, with the block on and its two buffers in turn
 /// ([`HSPI_CFG_TOGGLE`]); refused with 7 otherwise. The reply is read with
 /// [`parse_stream_test`]. Firmware without [`CAN_RELAY`] sends a test pattern instead.
+///
+/// [`RELAY_UNTIL_STOPPED`] bursts (0) asks for a relay without a count, which runs until the
+/// host starts the stream endpoint again (a cleared halt), on firmware that says
+/// [`CAN_RELAY_UNTIL_STOPPED`]. Firmware without it refuses that as malformed (1); its relay
+/// counts packets in 32 bits, so `packets` times `bursts` must stay below 2^32.
 pub fn stream_relay(packets: u8, bursts: u32) -> [u8; 8] {
     let [a, b, c, d] = bursts.to_le_bytes();
     [MARK, STREAM_TEST, packets, 1, a, b, c, d]
 }
+
+/// The bursts of [`stream_relay`] that ask for a relay until the host stops it.
+pub const RELAY_UNTIL_STOPPED: u32 = 0;
 
 /// Reads the reply to `0xDB`.
 pub fn parse_stream_test(raw: &[u8]) -> Result<(), Error> {
@@ -685,6 +694,10 @@ pub const CAN_RELAY: u8 = 0x80;
 /// In [`Description::more_capabilities`]: frames go to the FPGA ([`hspi_send`],
 /// [`hspi_put`], [`hspi_send_put`]).
 pub const CAN_SEND_TO_FPGA: u8 = 0x01;
+/// In [`Description::more_capabilities`]: a relay runs until the host stops it
+/// ([`RELAY_UNTIL_STOPPED`]), past 2^32 packets. The firmware installed before this bit (also
+/// version 0.2.0) does not set it; the two are told apart by it, not by the version.
+pub const CAN_RELAY_UNTIL_STOPPED: u8 = 0x02;
 /// `R8_HSPI_CFG` for receiving without an acknowledge: 32 bits wide, dual DMA, the upper
 /// end, always into the first buffer. Bit 6 (`0x40`) fills the two buffers in turn and
 /// bit 7 (`0x80`) switches the acknowledge on.
@@ -1279,6 +1292,12 @@ mod tests {
         assert_eq!(description.model_name(), Some(("FNIRSI DLA-32 Plus", 32)));
         assert_eq!(Description { model: 0xFC, ..description }.model_name(), Some(("FNIRSI DLA-16 Plus", 16)));
         assert_eq!(Description { model: 0x00, ..description }.model_name(), None);
+        // the firmware that relays until stopped says so in byte 12; the one before does not
+        let mut raw = raw;
+        raw[12] = CAN_SEND_TO_FPGA | CAN_RELAY_UNTIL_STOPPED;
+        let newer = parse_describe(&raw).unwrap();
+        assert_eq!(newer.more_capabilities & CAN_RELAY_UNTIL_STOPPED, CAN_RELAY_UNTIL_STOPPED);
+        assert_eq!(description.more_capabilities & CAN_RELAY_UNTIL_STOPPED, 0);
     }
 
     #[test]
@@ -1422,6 +1441,7 @@ mod tests {
 
         assert_eq!(stream_test(16, 0x0102_0304), [0x0A, 0xDB, 16, 0, 4, 3, 2, 1]);
         assert_eq!(stream_relay(16, 0x0102_0304), [0x0A, 0xDB, 16, 1, 4, 3, 2, 1]);
+        assert_eq!(stream_relay(4, RELAY_UNTIL_STOPPED), [0x0A, 0xDB, 4, 1, 0, 0, 0, 0]);
         assert_eq!(parse_stream_test(&reply(STREAM_TEST, 1, &[])), Ok(()));
         assert_eq!(parse_stream_test(&reply(STREAM_TEST, 0, &[6])), Err(Error::Refused(Refused::WrongLink)));
         let mut burst: Vec<u8> = (0..512u32).flat_map(u32::to_le_bytes).collect();

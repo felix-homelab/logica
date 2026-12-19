@@ -614,6 +614,12 @@ mark does not end a transfer, it only makes the host wait for the next ERDY. Whe
 WCH's examples did not support packets shorter than the maximum and handled bursts wrongly; the
 library's handling of both was worked out from logs.
 
+How long a stream is, is the firmware's own count: the block knows only the burst it was armed
+with (NumP) and a sequence number that wraps at 32. Our relay
+(`firmware/application`) therefore has a count only when the host asks for one, and otherwise
+runs until the host clears the stream endpoint's halt (5.4); its own counts of frames and
+bursts are 32 bits that wrap, compared by their differences only.
+
 ### 5.4 Halt and clearing it
 
 - Halting: answer 2 (STALL) in bits 27:26 of the endpoint's control register **[E-bsp]**. No
