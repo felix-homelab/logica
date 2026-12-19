@@ -130,6 +130,18 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   reason, and one that starts there is cut and says so. `logica inspect` shows where the kept
   part begins. (#204)
 
+- **`logica inspect` says that the capture guard ended a capture, and why.** A saved capture
+  that ran into the memory or disk limit showed the limit only as a warning note in the readable
+  form; it now has a line of its own (as `inspect --json` always had it in `limit`), and a
+  capture that failed says why on a line of its own. (#207)
+
+- **The capture guard's message names small sizes in the unit that fits.** A limit of a few
+  megabytes read "0.0 GB"; it now reads "3.0 MB". (#207)
+
+- **A command on a capture that was started without waiting and has no data yet says so.** It
+  used to answer "There is no capture"; it now says the capture has started and joins the
+  session when the device delivers its first data. (#207)
+
 - **"Until I stop it" on an analyser with Logica's experimental firmware runs on past about
   4.9 hours.** The firmware's relay now runs until Logica stops it, where it used to end after
   2^32 packets (about 4.9 hours at 100 MS/s on 32 channels). The firmware says that it can, and
