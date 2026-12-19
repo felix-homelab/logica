@@ -20,6 +20,11 @@ pub trait RandomAccess: Send + Sync {
     fn set_len(&self, len: u64) -> io::Result<()>;
     /// Flushes written data to stable storage where that means something.
     fn sync(&self) -> io::Result<()>;
+    /// Says that `len` bytes from `offset` will never be read again (the chunks a ring capture
+    /// dropped, ADR 0018), so a file that can give the space back may. Nothing by default.
+    fn release(&self, offset: u64, len: u64) {
+        let _ = (offset, len);
+    }
 }
 
 /// A file held in memory.

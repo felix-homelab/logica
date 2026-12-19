@@ -10,6 +10,7 @@
 
 pub mod demo;
 pub mod fs;
+pub mod segmented;
 pub mod sr;
 pub mod system;
 pub mod vcd;

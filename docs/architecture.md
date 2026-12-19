@@ -294,6 +294,15 @@ reason, so the engine ends the capture `aborted`, with the reason in `failure`. 
 ahead of the others when a capture failed is cut back to the last sample every channel has
 (`finish_cut`), so the capture is finished, readable and can be saved to another disk.
 
+**Dropping the oldest chunks** (a ring capture, ADR 0018): `drop_before` drops whole chunks at the
+head of every channel, as far as all of them completed theirs. They become one quiet run from
+chunk 0, so sample indices stay those of the whole capture and nothing is renumbered;
+`first_sample` says where the kept part begins. Reading a level before it is refused with the
+reason, edges and transitions there are none, and the level of detail draws it flat at the level
+the kept part begins with. Their payloads leave the cache and their blobs are released to the
+backing: a ring capture's working file is a `formats::segmented::SegmentedFile`, segments of
+1 GiB of one address space, and a segment whose blobs were all released is deleted.
+
 Backings: memory (small captures, tests) and the `.lacap` file itself. A new capture is created
 inside a working `.lacap` in the data folder: chunks evicted while capturing are appended as blobs,
 and saving only appends the channel tables, index and footer (ADR 0005,
