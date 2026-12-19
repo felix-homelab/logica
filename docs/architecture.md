@@ -175,7 +175,7 @@ an optional trigger sample (time 0 for the person) and segments (a capture can h
 | channels | per channel: physical index, name, colour, enabled |
 | segments | covered sample ranges |
 | notes | format surprises, dropped data, artefacts; shown to the person and in MCP summaries |
-| state | capturing, complete, aborted |
+| state | capturing, complete, aborted (ended early, kept up to there: the person stopped it, or it failed; the notes say which, an Info "was stopped" or a Warning "failed: why") |
 | artefact | a start-up artefact excluded from analysis (FNIRSI `.demo` captures) |
 | saved decoders | decoder settings found in an imported file; shown for comparison, never used by detection |
 | virtual analog channels | definitions of channels computed from the digital data (ADR 0010) |
