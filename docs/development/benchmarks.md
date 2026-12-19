@@ -151,6 +151,47 @@ byte (the host's intake alone does 585 MS/s on plain 8 and 644 on plain 4, the s
 takes an edge in about 2.8 ns, and these signals have 0.7 to 1 edge a sample). Not tried: decoding plain blocks a word at a time into
 edge masks instead of runs, and a store append a word at a time (above).
 
+Fix 3 (#203): busy blocks as bits, not edges. After the store took edges faster (#220) the
+whole engine did 399 / 503 MS/s (packed pattern / plain busy bus) on 4 channels and 340 / 424 on
+8, a sample costing 1.7 to 2.4 ns end to end. A profile of the whole engine on `plain4` (a
+sample of every thread, 4 s) put the time in two places: the feeding thread, in the feeder's
+per-edge work (`Feeder::place`, about 63 % of the thread's time, 0.63 edges a sample), and the
+engine's thread, in the store's raw-bits append of an edge (`bits::fill` and `push_edge_run`,
+about 75 % of that thread: once a chunk holds more than 2^19 edges, every edge fills the stretch
+before it). Neither is per byte; both are per edge, and a busy narrow signal is an edge for
+every other sample. `plain8` showed the same.
+
+What changed: the feeder takes a block's runs together (`Feeder::block`). When a block's runs
+average fewer than 32 samples, it writes the samples into a byte buffer (a store of eight bytes
+a run), and every 16,384 samples hands the engine the bits of each channel that changes in
+them, 64 samples to a word (`Block::Bits`, which the store already took, through
+`push_bits`: a popcount for the edges of a word, a copy for raw bits). A channel that stands
+still costs nothing; every channel is told the end with one `Advance`. Blocks of longer runs
+(a quiet signal) stay edges, as does any capture with an input above the eighth (16 and 32
+channels), whose samples do not fit a byte. The captured data is the same sample for sample:
+the tests compare it with the edge path for every set of lines, runs of every length, lost and
+damaged blocks, lengths that end inside a run and the buffer, and through the capture store
+across its chunk boundary.
+
+Whole engine, 5 s, pump 2 ms, one run each, MS/s (MB/s of the stream) before then after; W16
+and W32 take the same path as before (the before is the benchmark of #220, the after is this
+change's run: the differences there are the machine's noise, a relay test ran beside it):
+
+| Width | Packed pattern | Plain, busy bus | Needed for 512 MB/s |
+|---|---|---|---|
+| W4 | 399 then 1,311 (209 then 676) | 503 then 1,502 (262 then 772) | 1,000 |
+| W8 | 340 then 817 (345 then 829) | 424 then 920 (441 then 956) | 500 |
+| W16 | 339 then 318 | 423 then 395 | 250 |
+| W32 | 328 then 314 | 393 then 362 | 125 |
+
+The stages alone, into a counting sink (the intake without the store): W4 1,416 packed and 1,962
+plain, W8 1,069 and 1,304 MS/s. The decoder stage is no longer behind the feeding stage, so the
+limits now are the feeding thread (the run expansion, then the bits' transposition, about 60 and
+20 % of it on `plain4`) and the engine's thread (the store's `push_bits`, about a quarter busy).
+The first target of #208 (4 channels at 1 GS/s, 500 MS/s on 8) is met on the host's side with
+a margin of 1.5 and 1.8 on busy signals, 1.3 and 1.6 on the packed pattern; the USB reads are
+still not in these numbers.
+
 ## The engine and the MCP tools, before and after a round of speed-ups (December 2026)
 
 Machine: a development laptop (Intel Core i7-1370P, Windows 11, Rust 1.100.0), not the reference

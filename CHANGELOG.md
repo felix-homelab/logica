@@ -80,6 +80,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **Capturing 4 and 8 channels from our own analyser takes more than twice the rate on the
+  host's side.** A busy block of the stream now goes to the capture as the bits of each channel
+  that changes in it, many samples a step, instead of as an edge at a time: the engine takes
+  800 to 1,500 MS/s of 4 and 8 channels (busy, or the test pattern) instead of 340 to 500, which
+  is 1 GS/s on 4 channels and 500 MS/s on 8 with room to spare. The captured data is the same;
+  16 and 32 channels are as before. (#221)
+
 - **The capture store takes level changes nearly twice as fast.** A busy line costs 2.8 ns an
   edge in the store instead of 4 to 7 ns, so the engine takes 330 to 520 MS/s of the analyser's
   stream on the host's side instead of 130 to 230. (#220)

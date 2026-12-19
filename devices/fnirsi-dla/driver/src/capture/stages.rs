@@ -20,7 +20,7 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 
 use logica_device::{BlockSink, DeviceError};
 use logica_fnirsi_dla_protocol::packed::{
-    Frame, Framer, Item, PackedError, ReadError, Run, Sequencer, StartRule, Taken, Width,
+    Frame, Framer, Item, PackedError, ReadError, Sequencer, StartRule, Taken, Width,
 };
 
 use super::{Feeder, take};
@@ -415,14 +415,8 @@ fn feeding(shared: &Shared, feeder: &mut Feeder, fired: &mut bool, sink: &mut dy
         for event in decoded.events.drain(..) {
             match event {
                 Event::Block { taken, runs } => {
-                    let mut index = taken.first;
-                    for &(value, less_one) in &decoded.runs[next..next + runs] {
-                        if failed.is_some() || feeder.done() {
-                            break;
-                        }
-                        let count = u64::from(less_one) + 1;
-                        failed = feeder.run(Run { index, value, count }, sink).err();
-                        index += count;
+                    if failed.is_none() && !feeder.done() {
+                        failed = feeder.block(taken.first, &decoded.runs[next..next + runs], sink).err();
                     }
                     next += runs;
                     if failed.is_none() && !feeder.done() {
