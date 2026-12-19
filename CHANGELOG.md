@@ -46,6 +46,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A capture with Logica's own analyser design that fails to start switches the link to the
+  design off again, and one that fails on a damaged block keeps the samples before it.** A
+  start the analyser refused or did not answer used to leave its link to the FPGA switched on,
+  and the samples read ahead of a damaged or cut-short block were dropped with the error. A
+  command that cannot be sent now says why (unplugged, not taken) and no longer "no answer".
+  (#159)
 - **MCP over HTTP answers a bad request with what was wrong.** A body that is not JSON, nests JSON
   too deep, is not a JSON-RPC message, is over 4 MiB, or has the wrong content type is refused with
   a sentence saying what to change, as over stdio, and the server keeps answering. (#160)

@@ -306,6 +306,15 @@ impl<L: Link + Send> OurAnalyser<L> {
         self
     }
 
+    /// Tells the design to stop (when `design`) and switches the HSPI block off, each as far as
+    /// the link allows: this runs after a failure, whose reason is the one to report.
+    fn stop_the_design(&mut self, design: bool) {
+        if design {
+            let _ = self.firmware.fpga_stop();
+        }
+        let _ = self.firmware.hspi_stop();
+    }
+
     fn capture(
         &mut self,
         config: &CaptureConfig,
@@ -343,11 +352,16 @@ impl<L: Link + Send> OurAnalyser<L> {
         match started {
             Ok(_) => {}
             Err(FirmwareError::NotTaken) => {
+                self.stop_the_design(false);
                 return Err(DeviceError::new(
                     "The FPGA did not take the start: it holds no capture design of Logica's. Load gateware/inputs with dla_fw load, then dla_fw usb3 stay.",
                 ));
             }
-            Err(error) => return Err(failed(error)),
+            Err(error) => {
+                // the design may have taken the start, and the block is on: stop both
+                self.stop_the_design(true);
+                return Err(failed(error));
+            }
         }
 
         // A design sends a block at least every 1.3 ms, or one for each sample when they come
@@ -383,6 +397,7 @@ impl<L: Link + Send> OurAnalyser<L> {
                     let Ok(bytes) = <&[u8; BLOCK_BYTES]>::try_from(packet) else {
                         wrong =
                             Some(DeviceError::new("The analyser sent a piece that is not a whole block."));
+                        let _ = feeder.send(sink);
                         return false;
                     };
                     arrived += 1;
@@ -396,6 +411,7 @@ impl<L: Link + Send> OurAnalyser<L> {
                     });
                     if let Some(error) = failed_run {
                         wrong = Some(error);
+                        let _ = feeder.send(sink);
                         return false;
                     }
                     match taken {
@@ -414,6 +430,8 @@ impl<L: Link + Send> OurAnalyser<L> {
                             wrong = Some(DeviceError::new(format!(
                                 "Block {arrived} that came from the analyser (counting from 1) could not be read: {error}"
                             )));
+                            // the blocks before it were good: they are kept
+                            let _ = feeder.send(sink);
                             return false;
                         }
                     }
