@@ -258,3 +258,125 @@ fn the_trigger_in_the_dropped_part_is_noted_and_a_size_limit_keeps_whole_chunks(
         edges["edges"].as_array().unwrap().iter().map(|x| x["sample"].as_u64().unwrap()).collect();
     assert_eq!(all.first().copied(), Some(first + 7), "the first kept edge: {edges}");
 }
+
+/// Every command that takes a range: with none it covers the kept part, one that ends in the
+/// dropped part is refused in plain words, one that starts in it is cut and says so.
+fn ranges_follow_the_kept_part(e: &mut Engine, id: &str, first: u64, samples: u64, what: &str) {
+    let dropped = format!("this capture keeps only its newest part, from sample {first} on.");
+    let channel = |extra: Value| {
+        let mut v = json!({ "capture": id, "channel": 0 });
+        v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        v
+    };
+
+    // the summary starts in the kept part: the edges are counted, not "never changes level"
+    let a = run(e, "analysis.detect", json!({ "capture": id }));
+    let edges = a["measurements"][0]["edgeCount"].as_u64().expect("an edge count");
+    assert!(edges > 0 && edges < 100, "{what}: {a}");
+    assert_eq!(a["window"][0], first, "{what}: {a}");
+    let cut = run(e, "analysis.detect", json!({ "capture": id, "from": 0 }));
+    assert_eq!(cut["measurements"][0]["edgeCount"], edges, "{what}");
+    assert!(cut["notes"].to_string().contains("so the range was cut to start"), "{what}: {cut}");
+    assert!(refused(e, "analysis.detect", json!({ "capture": id, "to": first })).contains(&dropped));
+    // a range given inside the kept part is left as it is
+    let inside = run(e, "analysis.detect", json!({ "capture": id, "from": first + C, "to": samples }));
+    assert!(inside["notes"].as_array().unwrap().is_empty(), "{what}: {inside}");
+
+    let stats = run(e, "measure.stats", channel(json!({})));
+    assert_eq!((stats["from"].as_u64(), stats["edges"].as_u64()), (Some(first), Some(edges)), "{what}");
+    let stats = run(e, "measure.stats", channel(json!({ "from": 0 })));
+    assert_eq!(stats["from"], first);
+    assert!(stats["note"].as_str().unwrap().contains("cut to start"), "{what}: {stats}");
+    assert!(refused(e, "measure.stats", channel(json!({ "to": first }))).contains(&dropped));
+
+    let all = run(e, "measure.edges", json!({ "capture": id, "channels": [0] }));
+    assert_eq!(all["edges"].as_array().unwrap().len() as u64, edges, "{what}");
+    let from0 = run(e, "measure.edges", json!({ "capture": id, "channels": [0], "from": 0 }));
+    assert_eq!(from0["edges"], all["edges"], "{what}");
+    assert!(
+        refused(e, "measure.edges", json!({ "capture": id, "channels": [0], "to": 10 })).contains(&dropped)
+    );
+
+    // a search: no range and one that starts early find the kept edges, one inside the dropped part is refused
+    let hits = run(
+        e,
+        "search.run",
+        json!({ "capture": id, "query": { "edge": { "channel": 0, "direction": "any" } } }),
+    );
+    assert_eq!(hits["hits"].as_array().unwrap().len() as u64, edges, "{what}: {hits}");
+    let within = json!({ "all": [ { "edge": { "channel": 0, "direction": "any" } }, { "within": { "from": 0.0, "to": 0.01, "unit": "s" } } ] });
+    assert!(refused(e, "search.run", json!({ "capture": id, "query": within })).contains(&dropped));
+
+    // an analog channel over the whole capture: its stats and CSV start where the kept part does
+    let analog = run(
+        e,
+        "analog.add",
+        json!({ "capture": id, "source": "pwm", "roles": { "signal": 0 },
+                "scaling": { "kind": "range", "low": 0, "high": 100 } }),
+    );
+    let analog = analog["analog"]["id"].as_str().unwrap().to_string();
+    let st = run(e, "analog.stats", json!({ "capture": id, "analog": analog }));
+    assert_eq!(st["from"], first, "{what}: {st}");
+    assert!(
+        refused(e, "analog.stats", json!({ "capture": id, "analog": analog, "to": first }))
+            .contains(&dropped)
+    );
+    let v = |from: u64, to: u64| json!({ "capture": id, "analog": analog, "from": from, "to": to, "buckets": 10 });
+    assert!(refused(e, "analog.values", v(0, first)).contains(&dropped));
+    assert_eq!(run(e, "analog.values", v(0, samples))["from"], first, "{what}");
+    assert!(
+        refused(e, "analog.at", json!({ "capture": id, "at": [first + 1, 3] }))
+            .contains("Sample 3 was dropped")
+    );
+    let csv = std::env::temp_dir().join(format!("logica-ring-{what}-{}.csv", std::process::id()));
+    assert!(
+        refused(e, "analog.export", json!({ "capture": id, "path": csv, "to": first })).contains(&dropped)
+    );
+    run(e, "analog.export", json!({ "capture": id, "path": csv }));
+    let text = std::fs::read_to_string(&csv).unwrap();
+    std::fs::remove_file(&csv).ok();
+    for row in text.lines().skip(1) {
+        let sample: u64 = row.split(',').nth(1).unwrap().parse().unwrap();
+        assert!(sample >= first, "{what}: the CSV has a row at {sample}, before the kept part");
+    }
+
+    // a UART decoder holds the kept part only, and a range in the dropped part is refused
+    let d = run(e, "decoder.add", json!({ "capture": id, "protocol": "uart", "roles": { "data": 0 } }));
+    let d = d["decoder"]["id"].as_str().unwrap().to_string();
+    run(e, "decoder.frames", json!({ "capture": id, "decoder": d, "from": 0 }));
+    assert!(
+        refused(e, "decoder.frames", json!({ "capture": id, "decoder": d, "to": first })).contains(&dropped)
+    );
+
+    // the picture of an unset view shows the kept part, and a range in the dropped part has none
+    let r = run(e, "render", json!({ "capture": id }));
+    assert_eq!(r["from"], first, "{what}");
+    assert!(refused(e, "render", json!({ "capture": id, "to": first })).contains(&dropped));
+}
+
+#[test]
+fn every_command_with_a_range_follows_the_kept_part_live_and_reopened() {
+    let dir = temp("ranges");
+    let mut e = engine(Some(&dir));
+    let rx = e.subscribe();
+    let samples = 20 * C;
+    configure(&mut e, TRIGGERED, &[0], samples);
+    let o = run(
+        &mut e,
+        "capture.start",
+        json!({ "device": TRIGGERED, "wait": false, "keep": { "seconds": 0.4 } }),
+    );
+    let id = o["id"].as_str().unwrap().to_string();
+    wait_done(&mut e, &rx, &id);
+    let first = summary(&mut e, &id)["firstSample"].as_u64().unwrap();
+    assert!(first > 0);
+    ranges_follow_the_kept_part(&mut e, &id, first, samples, "live");
+
+    let path = dir.join("ranges.lacap");
+    run(&mut e, "file.save", json!({ "capture": id, "path": path }));
+    let opened = run(&mut e, "file.open", json!({ "path": path }));
+    let reopened = opened["capture"]["id"].as_str().unwrap().to_string();
+    assert_eq!(summary(&mut e, &reopened)["firstSample"], first);
+    ranges_follow_the_kept_part(&mut e, &reopened, first, samples, "reopened");
+    std::fs::remove_dir_all(&dir).ok();
+}

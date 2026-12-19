@@ -122,6 +122,14 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A capture that keeps only its newest part is summarised, searched and exported over what it
+  kept.** `summarize` on such a capture, live or opened again, started at sample 0 and said
+  every channel never changes level. It, and every other command with an optional range
+  (measurements, search, decoded frames, virtual analog values and their CSV, the picture), now
+  starts where the kept part does; a range that ends in the dropped part is refused with the
+  reason, and one that starts there is cut and says so. `logica inspect` shows where the kept
+  part begins. (#203)
+
 - **"Until I stop it" on an analyser with Logica's experimental firmware runs on past about
   4.9 hours.** The firmware's relay now runs until Logica stops it, where it used to end after
   2^32 packets (about 4.9 hours at 100 MS/s on 32 channels). The firmware says that it can, and

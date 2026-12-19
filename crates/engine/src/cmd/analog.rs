@@ -16,7 +16,7 @@ use crate::contract::{CommandError, ErrorCode, Event};
 use crate::engine::{Ctx, Done, Engine, err};
 use crate::math::{Expr, MATH};
 
-use super::{Nothing, inv, out};
+use super::{Nothing, inv, kept_range, out};
 
 /// The most buckets `analog.values` draws in one call, as for `waveform.get`.
 pub const MAX_VALUE_BUCKETS: u32 = 8192;
@@ -551,9 +551,7 @@ pub struct AnalogStatsOut {
 }
 
 pub(crate) fn stats(e: &mut Engine, _: &Ctx, i: AnalogStatsIn) -> Result<Done, CommandError> {
-    let count = e.capture(&i.capture)?.store.sample_count();
-    let from = i.from.unwrap_or(0);
-    let to = i.to.unwrap_or(count);
+    let (from, to, _) = kept_range(&e.capture(&i.capture)?.store, i.from, i.to)?;
     if to <= from {
         return Err(err(ErrorCode::InvalidInput, "The range is empty: `to` must be after `from`."));
     }
@@ -633,6 +631,15 @@ pub(crate) fn at(e: &mut Engine, _: &Ctx, i: AnalogAtIn) -> Result<Done, Command
         return Err(err(ErrorCode::InvalidInput, "Give 1 to 16 samples to read the values at."));
     }
     let c = e.capture(&i.capture)?;
+    let first = c.store.first_sample();
+    if let Some(s) = i.at.iter().find(|&&s| s < first) {
+        return Err(err(
+            ErrorCode::InvalidInput,
+            format!(
+                "Sample {s} was dropped: this capture keeps only its newest part, from sample {first} on."
+            ),
+        ));
+    }
     let channels = c
         .analog
         .iter()
@@ -720,7 +727,9 @@ pub struct AnalogValuesOut {
     pub problems: Vec<AnalogProblem>,
 }
 
-pub(crate) fn values(e: &mut Engine, _: &Ctx, i: AnalogValuesIn) -> Result<Done, CommandError> {
+pub(crate) fn values(e: &mut Engine, _: &Ctx, mut i: AnalogValuesIn) -> Result<Done, CommandError> {
+    // a range that begins in a ring capture's dropped part is drawn from where the kept part does
+    (i.from, i.to, _) = kept_range(&e.capture(&i.capture)?.store, Some(i.from), Some(i.to))?;
     if i.to <= i.from {
         return Err(err(ErrorCode::InvalidInput, "The range is empty: `to` must be after `from`."));
     }

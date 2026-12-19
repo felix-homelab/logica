@@ -331,6 +331,8 @@ impl Engine {
         backed: bool,
     ) {
         let to = store.sample_count();
+        // a ring capture opens on its kept part
+        let store_first = store.first_sample();
         let unsaved = path.is_none();
         self.captures.insert(
             id.clone(),
@@ -342,7 +344,7 @@ impl Engine {
                 decoders: BTreeMap::new(),
                 analog: BTreeMap::new(),
                 markers: BTreeMap::new(),
-                view: crate::state::View { from: 0, to, ..Default::default() },
+                view: crate::state::View { from: store_first, to, ..Default::default() },
                 groups: BTreeMap::new(),
                 hidden: Default::default(),
                 // a capture from a device exists nowhere else; an opened file is on disk
