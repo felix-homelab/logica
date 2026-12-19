@@ -856,6 +856,46 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_most_frames_of_the_most_words_across_the_count_wrap_are_all_good() {
+        for config in [PLAIN, TOGGLED] {
+            let mut chip = chip(config, MOST_WORDS);
+            chip.0.count = USER_BITS - 100;
+            let tally = take(&mut chip, config, Ask::parse(255, MOST_WORDS, MOST_WAIT_MS).unwrap());
+            assert_eq!((tally.arrived, tally.good, tally.wrong_words, tally.wrong_counts), (255, 255, 0, 0));
+            assert_eq!(tally.last_user, (USER_BITS - 100 + 254) & USER_BITS);
+        }
+    }
+
+    #[test]
+    fn a_wrong_last_word_of_the_biggest_frame_is_found_and_so_is_one_in_the_last_piece() {
+        for index in [MOST_WORDS - 1, MOST_WORDS - 15, MOST_WORDS - 16] {
+            let mut chip = chip(TOGGLED, MOST_WORDS);
+            chip.0.wrong_word = Some((0, index));
+            let tally = take(&mut chip, TOGGLED, ask(1, MOST_WORDS));
+            assert_eq!((tally.wrong_words, tally.bad_index), (1, index));
+        }
+    }
+
+    #[test]
+    fn a_burst_of_the_most_credits_counts_without_overflowing_when_every_frame_is_bad() {
+        let mut burst = Burst::new(255, 0);
+        for index in 0..255u32 {
+            burst.frame(
+                FLAG_RECEIVED | FLAG_OVERFLOW,
+                STATUS_CRC | STATUS_NUMBER,
+                0x1F,
+                [index; 2],
+                index * 700,
+            );
+        }
+        assert_eq!((burst.arrived, burst.good, burst.crc_errors, burst.overflows), (255, 0, 255, 255));
+        assert!(burst.full());
+        let mut reply = [0; 64];
+        burst.write(&mut reply);
+        assert_eq!(reply[5..9], [255, 0, 255, 255]);
+    }
+
+    #[test]
     fn a_request_for_nothing_or_too_much_is_not_one() {
         assert!(Ask::parse(0, 8, 10).is_none());
         assert!(Ask::parse(1, MOST_WORDS + 1, 10).is_none());

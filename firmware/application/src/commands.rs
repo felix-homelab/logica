@@ -366,7 +366,12 @@ impl Commands {
                     _ => None,
                 };
                 match (command.get(2), relay) {
-                    (Some(&packets), Some(relay)) if (1..=STREAM_BURST).contains(&packets) && bursts != 0 => {
+                    // the stream counts packets in 32 bits: a count of bursts that wraps them is no stream
+                    (Some(&packets), Some(relay))
+                        if (1..=STREAM_BURST).contains(&packets)
+                            && bursts != 0
+                            && u32::from(packets).checked_mul(bursts).is_some() =>
+                    {
                         let toggled = self.hspi.is_some_and(|config| config.cfg & hspi::CFG_RX_TOGGLE != 0);
                         if self.link != LINK_USB3 {
                             done = false;
@@ -625,6 +630,8 @@ mod tests {
     use crate::hspi::tests::Link;
     use crate::hspi::{Frame, Registers};
     use crate::identity::MODEL_DLA32;
+
+    mod edges;
 
     /// The chip as far as the commands see it: the byte that survives a reset, and how often
     /// the chip was restarted.

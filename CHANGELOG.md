@@ -46,6 +46,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **Logica's experimental firmware refuses a stream whose packet count would wrap its 32-bit
+  counters.** A stream test of more than 4,294,967,295 packets in all is answered with
+  "malformed" instead of ending early or waiting for packets that never come; the host's own
+  requests are far below it. Takes effect once the firmware is installed. (#161)
 - **A capture with Logica's own analyser design that fails to start switches the link to the
   design off again, and one that fails on a damaged block keeps the samples before it.** A
   start the analyser refused or did not answer used to leave its link to the FPGA switched on,
