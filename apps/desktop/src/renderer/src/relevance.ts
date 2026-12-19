@@ -20,7 +20,7 @@ export interface EngineEvent {
 
 /** The session summary: anything recorded, captures, leases; views only from others. */
 export const sessionNeeds = (e: EngineEvent): boolean =>
-  ['state.changed', 'capture.done', 'lease.changed', 'device.disconnected'].includes(e.event) ||
+  ['state.changed', 'capture.done', 'capture.limit', 'lease.changed', 'device.disconnected'].includes(e.event) ||
   (e.event === 'view.changed' && e.actor !== 'user');
 
 /**
@@ -45,6 +45,16 @@ export const tableNeeds = (e: EngineEvent, capture: string, decoder: string | nu
 
 /** The activity feed: every recorded command, undo and redo. */
 export const activityNeeds = (e: EngineEvent): boolean => e.event === 'command.executed';
+
+/**
+ * What the window says when the engine warns that a running capture nears the end of memory or
+ * disk, or ends it there (ADR 0018); the engine's sentence says what, how much is left and what to
+ * do. Null for every other event.
+ */
+export function captureLimit(e: { event: string; stage?: string; message?: string }): string | null {
+  if (e.event !== 'capture.limit' || !e.message) return null;
+  return e.message.trim();
+}
 
 /**
  * Why a capture failed, when that is what the event says, as a sentence for the person; null

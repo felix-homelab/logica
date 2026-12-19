@@ -245,3 +245,45 @@ test('two analysers capture into one capture, lined up by a signal they share', 
     second.proc.kill();
   }
 });
+
+test('a capture until stopped can keep only its newest part, and the guard warns before memory runs out', async () => {
+  test.setTimeout(300_000);
+  const vla = await analyser();
+  try {
+    // a guard that warns at once and never ends the capture
+    const { app, page } = await start([], { env: { LOGICA_VLA: vla.at, LOGICA_GUARD: 'memory-warn=1,memory-end=1000000000000000000' } });
+    await expect(page.getByText('Virtual analyser: Bench').first()).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: /^Capture/ }).click();
+    const panel = page.getByRole('complementary', { name: 'Analyser' });
+    // keeping the newest part is offered only for a capture until stopped
+    await expect(panel.getByRole('switch', { name: 'Keep only the newest part' })).toHaveCount(0);
+    await panel.getByText('Until I stop it').click();
+    await panel.getByText('Keep only the newest part').click();
+    await expect(panel.getByRole('switch', { name: 'Keep only the newest part' })).toBeChecked();
+    const keep = panel.getByLabel('Seconds to keep', { exact: true });
+    await keep.fill('1');
+    await keep.press('Enter');
+    await expect(panel).toContainText('only the newest 1 s');
+    await axe(page, 'the analyser panel with a ring capture');
+    await shot(page, 'analyser-ring');
+
+    await panel.getByRole('button', { name: 'Capture', exact: true }).click();
+    const bar = page.getByRole('group', { name: 'Live capture' });
+    await expect(bar).toBeVisible();
+    // the guard's warning is said with its reason and what to do
+    await expect(page.locator('.notices')).toContainText('Capture data takes', { timeout: 30_000 });
+    await shot(page, 'capture-limit-warning');
+    // once more than a second and a chunk arrived, the oldest part is dropped while it runs
+    const first = (): Promise<number> =>
+      page.evaluate(async () => {
+        const s = (await (window as unknown as { logica: { call: (c: string, i: unknown) => Promise<{ captures: { firstSample?: number }[] }> } }).logica.call('session.get', {}));
+        return s.captures[0]?.firstSample ?? 0;
+      });
+    await expect.poll(first, { timeout: 60_000 }).toBeGreaterThan(0);
+    await bar.getByRole('button', { name: 'Stop capture' }).click();
+    await expect(bar).toHaveCount(0);
+    await app.close();
+  } finally {
+    vla.proc.kill();
+  }
+});

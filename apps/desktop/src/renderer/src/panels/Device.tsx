@@ -29,6 +29,7 @@ import {
   type TriggerLevel,
 } from '../captureplan.ts';
 import { alignInput, alongPlan, sharedDefault, togetherProblems, type Along } from '../together.ts';
+import { DEFAULT_KEEP, keepInput, keepText, type Keep } from '../ring.ts';
 
 type DeviceEntry = Session['devices'][number];
 
@@ -37,6 +38,8 @@ interface Stored {
   plan: Plan;
   length: Length;
   unit: Unit;
+  /** Keep only the newest part of a capture until stopped (absent in settings stored before). */
+  keep?: Keep;
 }
 
 type Unit = 'µs' | 'ms' | 's';
@@ -103,6 +106,7 @@ async function start(d: DeviceEntry, s: Stored, along: AlongDevice[] = [], align
     wait: false,
     ...(along.length ? { with: along.map((o) => o.id) } : {}),
     ...(align ? { align } : {}),
+    ...keepInput(s.plan.mode, s.length.untilStopped, s.keep),
   });
   if (r?.capture) activate(r.capture.id);
   // started from the Start screen, the capture would otherwise run behind it, unseen
@@ -356,6 +360,26 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
               value={length.untilStopped}
               onChange={(untilStopped) => setStored((s) => ({ ...s, length: { ...s.length, untilStopped } }))}
             />
+          )}
+          {plan.mode === 'stream' && length.untilStopped && (
+            <>
+              <Switch
+                label="Keep only the newest part"
+                value={stored.keep?.on ?? false}
+                onChange={(on) => setStored((s) => ({ ...s, keep: { ...(s.keep ?? DEFAULT_KEEP), on } }))}
+              />
+              {stored.keep?.on && (
+                <>
+                  <NumberField
+                    label="Seconds to keep"
+                    min={1}
+                    value={stored.keep.seconds}
+                    onChange={(seconds) => setStored((s) => ({ ...s, keep: { ...(s.keep ?? DEFAULT_KEEP), seconds } }))}
+                  />
+                  <p className="note">{keepText(stored.keep.seconds)}</p>
+                </>
+              )}
+            </>
           )}
           {!(plan.mode === 'stream' && length.untilStopped) && (
             <div className="form__pair">
