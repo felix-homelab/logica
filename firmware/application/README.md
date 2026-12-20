@@ -681,6 +681,12 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
 
 ## What is not verified
 
+- **The relay's short path, its arming time and asking the design: nothing of them has run on a
+  device** ([above](#waiting-for-its-installation-the-relays-short-path-and-asking-the-design)).
+  Whether 0.3 µs and two agreeing reads are enough for the block's address, what rate the relay
+  then reaches, and what a real HSPI block and an old design do with a describe frame and its
+  credit are open until the image is installed.
+
 - **Of the link to the FPGA: everything but receiving good frames at 25, 60 and 120 MHz
   (120 MHz since 2026-12-18, `gateware/stream/README.md`) and passing them on to USB 3.**
   Not tried: a frame with a wrong CRC (the relay then leaves a
