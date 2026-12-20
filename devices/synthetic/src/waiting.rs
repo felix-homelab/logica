@@ -165,7 +165,7 @@ impl VirtualDriver for OwnFirmwareDriver {
             updatable: false,
             problem: None,
             waiting: Some(
-                "It runs Logica's own firmware 0.1.0, which captures on USB 3 with a capture design of Logica's in its FPGA; load one and move it to USB 3."
+                "It runs Logica's own firmware 0.1.0, so its firmware needs no update. It cannot capture yet: that firmware captures on USB 3 with a capture design of Logica's in the FPGA, and this analyser has no design loaded or is on USB 2. Load a design and move it to USB 3 from the bench (dla_fw load, dla_fw usb3 stay)."
                     .into(),
             ),
         }]
