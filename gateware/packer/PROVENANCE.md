@@ -27,3 +27,11 @@ The wrapper, the constraints and the build script in `fit/` were written by an A
 Suite 2024.2-SP2 on Linux). The form of the constraints is that of
 [blink](../blink/README.md)'s. Read for the README: the builds' logs and the suite's timing
 reports, which are its output and are not committed. No device was touched.
+
+## The packer at a word a clock (2026-12-20)
+
+`rtl/word_packer.v`, `sim/word_packer_tb.v`, `sim/check_words.sh` and their reference in the
+protocol crate (`packed::WordEncoder`, the example `packer_check`) were written by an AI agent
+(Claude) for issue #208, from our own layout and our own encoders only; nothing else was looked
+at. Built inside the fast design on the maintainer's build server (builds 135 and 136); read for
+the README: those builds' figures and timing paths, the suite's output, not committed.

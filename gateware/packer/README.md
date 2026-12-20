@@ -1,8 +1,9 @@
 # packer
 
 **Simulated, and placed and routed for its size and speed. This is a part, not a design to
-load: it has no pins, no bitstream is made of it, and it takes one sample in a clock cycle,
-which is not enough for the analyser's top rates.**
+load: it has no pins, no bitstream is made of it. `packed_encoder` takes one sample in a clock
+cycle; since 2026-12-20 `word_packer` takes a word of up to 8 samples a clock, for the
+fast design at 1 GS/s ("At a word a clock").**
 
 `packed_encoder` turns a row of samples into the blocks of Logica's packed sample stream
 ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)): compressed where the
@@ -61,11 +62,57 @@ It is the first part of the capture path of our own design
   samples is only as wide as a block can need (`SAMPLE_BITS`, 40 bits at 32 channels) instead
   of 64: its carry comes after that decision.
 
+## At a word a clock
+
+`word_packer` (`rtl/word_packer.v`, 2026-12-20, #208 step 8) packs a capture of the fast design
+([gateware/fast](../fast/README.md), which takes it in a change of its own): whole 32-bit words of K samples (8 of 4 lanes,
+4 of 8, 2 of 16, 1 of 32) at up to one a clock of 125 MHz, 500 MB/s, into whole blocks of the
+same layout at up to a word a clock. Its reference is `packed::WordEncoder` in the protocol
+crate, which decides as `Encoder` does, a word at a time, with what a clock of 8 ns allows
+([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md), "A word at a time"): at
+most two run tokens a word, whole words in a block, a run too long for a token cut at a word,
+and a block sent by time (2^17 clocks, 1.05 ms) so that a quiet capture moves.
+
+- **Runs across and within words**: stage 1 compares each sample with the one before it in the
+  word and the first with the last of the word before; stage 2 decides plain, runs or a new
+  block from the count of changes and the room left, and works out the at most two tokens; stage
+  3 writes them, the even and the odd tokens into two banks of block RAM, so a clock writes
+  two.
+- **Two slots of a block each**: one is sent while the next fills. The sender writes a block's
+  256 words (header, number, first index, payload, count, CRC-32) only once the FIFO behind it
+  says it has room for a whole block (`out_room`), so a block once begun is never cut short.
+- **No room: words dropped between blocks.** A word that needs a new block while both slots are
+  taken is dropped and counted (`lost`), and so is every word after it until a slot is free; the
+  next block carries flag bit 4, its first index that many samples further on. Block numbers
+  are given as blocks go out, so none is skipped.
+- `active` rising begins a capture (number and index 0, the width); 16 clocks after it falls,
+  the block in work goes out as the last (an empty block of runs if there is none), and `done`
+  says nothing of the capture is left.
+
+**Checked** with `bash gateware/packer/sim/check_words.sh` (Icarus Verilog and cargo): for each
+width, a bus-like signal (stretches that change at every sample, now and then, or stand still
+for 140,000 samples), every sample changing, nothing changing, and a pattern with a period of
+37 samples, with words that come with gaps or in every clock, and with stretches without room
+behind it; and 16 lanes standing still for 300,000 samples with the real flush of 2^17 clocks
+(runs cut at the longest token). `packer_check` (an example of the protocol crate) decodes every
+block and compares each sample with the word that went in; with no word dropped the blocks must
+be `WordEncoder`'s bit for bit, and every drop must be said. **All 29 runs pass** (2026-12-20,
+Icarus Verilog 13, 48 s): the bus with gaps 185 blocks (54 of runs) and 800,000 samples of 4
+lanes bit for bit; every sample changing at a word a clock drops a few words in each plain block
+(256 words go out for 250 in: 4,264 words of 100,000 at 4 lanes), each drop said.
+
+**Built** in the fast design's builds 135 and 136 (Pango Design Suite 2024.2-SP2, from the
+change that puts it there): the word clock's worst path is the packer's (its width register into the count of run words), +0.541 ns
+at 125 MHz in 135 and +0.609 ns in 136 (134 and 135 MHz reached). Its LUTs are in the fast
+design's figures there.
+
 ## Files
 
 | File | What it is |
 |---|---|
 | [`rtl/packed_encoder.v`](rtl/packed_encoder.v) | the encoder, in Verilog |
+| [`rtl/word_packer.v`](rtl/word_packer.v) | the packer at a word of K samples a clock, for the fast design |
+| [`sim/word_packer_tb.v`](sim/word_packer_tb.v), [`sim/check_words.sh`](sim/check_words.sh) | its check against `packed::WordEncoder`, for every width |
 | [`sim/packed_encoder_tb.v`](sim/packed_encoder_tb.v) | the check against the reference, in a simulator |
 | [`sim/check.sh`](sim/check.sh) | runs that check for 8, 16 and 32 channels, a word and two words in a cycle |
 | [`fit/packer_fit_top.v`](fit/packer_fit_top.v) | the encoder between three pins, for the suite to place and time |
@@ -157,9 +204,10 @@ corner; one run for each width, asked for 100 MHz):
 
 ## Not done
 
-- **One sample in a cycle.** The analyser samples at up to 1 GS/s, several samples in each
-  cycle of any clock the FPGA can run logic at. An encoder for that takes several samples at
-  once and is a different piece of work; this one fixes the behaviour it has to match.
+- **One sample in a cycle** (`packed_encoder`). The fast design's `word_packer` takes several
+  at once; the two are separate pieces, each with its reference.
+- `word_packer` has no trigger and no skip: the fast design has no trigger yet (#208 step 7),
+  and a block that begins at a trigger in the middle of a word is not provided for.
 - A run of 8 channels longer than a token holds (2^24 samples) is not in the check: it would
   take the simulator too long. The same logic is checked with 16 channels.
 - No inputs and no memory. It runs on an FPGA inside the [stream design](../stream/README.md),
