@@ -168,7 +168,7 @@ While the capture tool waits, the guard's warning arrives as a progress message.
 - Bounded: summaries under about 2,000 tokens; lists paged with an explicit `nextCursor`.
 - Units always spelled out; sample indices included for exact follow-up.
 - Errors are instructions: "Sample rate 300 MS/s is not available with 20 channels; the maximum is
-  250 MS/s. Disable channels or lower the rate." / "The DLA-32 Plus is in use by the person; wait
+  250 MS/s. Use 16 channels or fewer for that rate, or lower the rate." / "The DLA-32 Plus is in use by the person; wait
   or ask them to hand it over."
 - Deterministic ordering, so repeated calls are comparable.
 

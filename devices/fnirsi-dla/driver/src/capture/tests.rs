@@ -9,6 +9,7 @@ use logica_fnirsi_dla_protocol::packed::{
     block_to_bytes, crc32,
 };
 
+mod fast;
 mod faults;
 mod opened;
 mod stages;
