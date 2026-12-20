@@ -944,6 +944,36 @@ With the host busy (load 6) the relay passed 235 MB/s, not 256 to 266, and 62.5 
 a second of 8 or 16 lanes filled the memory at 15 MB/s: the limit is the host's as much as the
 design's.
 
+**15 minutes of each target mode and pattern** (08:13 to 11:13, the same commands with
+`seconds 900`; load 1.4 to 7.8 at the starts, the software soak running throughout, this work's
+simulations until 08:17). Not one block lost or wrong in 2.12 billion blocks; the memory full
+(537 MB) in every typical and worst run, never used in the quiet ones:
+
+| Channels | Rate | Pattern | Blocks | MB/s (each minute) | MS/s arrived | Dropped, said |
+|---|---|---|---|---|---|---|
+| 4 | 1 GS/s | quiet | 857,964 | 1.0 | 999.6 | 0 |
+| 4 | 1 GS/s | typical, 13 (76.9 M/s) | 235,602,068 | 268.1 (266.7 to 268.3) | 848.0 | 134 billion |
+| 4 | 1 GS/s | worst, 1 | 235,303,536 | 267.7 (267.3 to 268.0) | 522.9 | 427 billion |
+| 8 | 500 MS/s | quiet | 857,964 | 1.0 | 499.8 | 0 |
+| 8 | 500 MS/s | typical, 7 (71.4 M/s) | 235,581,712 | 268.0 (266.4 to 268.3) | 456.8 | 37.7 billion |
+| 8 | 500 MS/s | worst, 1 | 235,597,984 | 268.1 (267.3 to 268.3) | 261.8 | 213 billion |
+| 16 | 250 MS/s | quiet | 857,964 | 1.0 | 249.9 | 0 |
+| 16 | 250 MS/s | typical, 3 (83.3 M/s) | 234,835,356 | 267.2 (259.7 to 268.3) | 195.4 | 48.7 billion |
+| 16 | 250 MS/s | worst, 1 | 235,681,180 | 268.2 (267.7 to 268.3) | 130.9 | 107 billion |
+| 32 | 125 MS/s | quiet | 857,964 | 1.0 | 124.9 | 0 |
+| 32 | 125 MS/s | typical, 2 (62.5 M/s) | 235,593,808 | 268.1 (266.7 to 268.3) | 65.4 | 53.3 billion |
+| 32 | 125 MS/s | worst, 1 | 235,687,420 | 268.2 (267.7 to 268.3) | 65.5 | 53.3 billion |
+
+On the quieter host the relay passed 268 MB/s steadily: at the typical bus 4 lanes kept 85 % of
+1 GS/s, 8 lanes 91 % of 500 MS/s, every drop between whole blocks and said.
+
+**An hour of 16 channels at 250 MS/s at period 4** (62.5 million changes a second, at the limit),
+from 11:13 (load 5.2): **gap-free for the 19 minutes it ran**, 285 million blocks right,
+250 MS/s, 0 dropped, 254.5 to 256.0 MB/s each minute. The maintainer stopped all bench runs at
+11:33 for a firmware installation, so the hour was not finished, the minute at each period
+around the limit on a quieter host was not run, and build 96 was not loaded again: the analyser
+was left as it was, build 135 on USB 3.
+
 **The inputs** (build 136, `3031c12a...`), nothing wired, PWM0 to PWM3 off (`usb3 fast`, which
 never switches them on; `usb3 inputs` was not run), 08:08 to 08:15, load 4.0 to 5.1, the soak
 running: 4 channels at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at 125 and at 100 MS/s, each 1,000
@@ -977,6 +1007,8 @@ every width and rate.
   where all its sample times hold.
 - A signal on the inputs at the packed rates (the Nucleo or the loopback, with the maintainer);
   the inputs build was run with nothing wired only.
+- The hour of 16 channels at 250 MS/s at the limit (stopped after 19 minutes, gap-free) and a
+  minute at each period around the limit on a quiet host: stopped for a firmware installation.
 - The trigger and the window at several samples a clock (#208 step 7).
 - A mark's count is 32 bits of words: a stall of more than 2^32 - 1 words (about 69 s at
   250 MS/s) in one stretch would say too few.

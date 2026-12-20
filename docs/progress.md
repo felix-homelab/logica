@@ -234,7 +234,8 @@ Logica
     │   │   │           125 and 100), gap-free while the signal packs: on a device about 64
     │   │   │           million changes a second (32 million at 32 channels), the relay's
     │   │   │           limit; a busier signal fills the memory, then drops whole blocks,
-    │   │   │           said; no block lost or wrong in any run; quiet inputs 1 MB/s. The
+    │   │   │           said; no block lost or wrong in any run (15 minutes of every mode;
+    │   │   │           19 gap-free minutes of 16 at 250 MS/s); quiet inputs 1 MB/s. The
     │   │   │           report says those rates in a field older hosts skip, and the driver
     │   │   │           offers them with a note when they dropped. No trigger yet (step 7)
     │   │   ├── [x] packer: the encoder of the packed stream
