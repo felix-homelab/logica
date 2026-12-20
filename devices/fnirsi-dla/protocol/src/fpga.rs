@@ -108,6 +108,18 @@ pub fn fast_rate_word(divide: u32, channels: u32) -> Option<u32> {
     Some(rate_word(divide, width) | times_code << TIMES_SHIFT)
 }
 
+/// The width of the blocks a start's word 0 asks for: its channels code (bits 25:24: 0 for 32
+/// lanes, 1 for 16, 2 for 8, 3 for 4), which is not the block's width code.
+pub const fn width_of(word: u32) -> crate::packed::Width {
+    use crate::packed::Width;
+    match (word >> 24) & 3 {
+        0 => Width::W32,
+        1 => Width::W16,
+        2 => Width::W8,
+        _ => Width::W4,
+    }
+}
+
 /// The sample times a fast start's word 0 asks each sample to hold (1, 2 or 4).
 pub const fn times_of(word: u32) -> u32 {
     match (word >> TIMES_SHIFT) & 3 {
@@ -537,6 +549,16 @@ mod tests {
         assert_eq!(fast_rate_word(0, 16), Some(0x0100_0000));
         assert_eq!(fast_rate_word(0, 32), Some(0));
         assert_eq!(fast_rate_word(8, 32), Some(8), "32 channels at 125 MS/s");
+        for (channels, width) in [
+            (1, Width::W4),
+            (2, Width::W4),
+            (4, Width::W4),
+            (8, Width::W8),
+            (16, Width::W16),
+            (32, Width::W32),
+        ] {
+            assert_eq!(width_of(fast_rate_word(4, channels).unwrap()), width, "{channels} channels");
+        }
         assert_eq!(fast_rate_word(0, 4), Some(0x0300_0000));
         assert_eq!(fast_rate_word(1, 4), Some(0x0300_0001), "4 channels at 1 GS/s");
         assert_eq!(fast_rate_word(0, 2), Some(0x0700_0000), "two times of 2 channels");

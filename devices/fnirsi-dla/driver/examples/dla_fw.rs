@@ -2066,7 +2066,7 @@ fn run() -> Result<(), String> {
         Plan::Fast(blocks, rate, duty, sign, map, word) => {
             // the threshold only: the test outputs stay off (this path never sets them)
             let setting = fpga_wire::InputsSetting { duty, sign, test_outputs: false, sweep: false };
-            let fold = (Width::from_code(word >> 24), fpga_wire::times_of(word));
+            let fold = (fpga_wire::width_of(word), fpga_wire::times_of(word));
             inputs(&mut firmware, setting, blocks, rate, fold, None, Some((&map, word)))?;
         }
         Plan::Usb3Try(tenths, mode, survey) => {
