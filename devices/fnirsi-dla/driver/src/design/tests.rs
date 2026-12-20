@@ -246,9 +246,10 @@ fn the_fast_builds_report_one_rate_a_width_and_the_driver_asks_only_those() {
     let capabilities = capabilities_from(&report, 32).unwrap();
     let tops: Vec<(u32, f64)> =
         capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
-    assert_eq!(tops, [(4, 500e6), (8, 250e6), (16, 125e6), (32, 62.5e6)]);
-    // the four tops and nothing else
-    assert_eq!(capabilities.rates_hz, [500e6, 250e6, 125e6, 62.5e6]);
+    // 2 channels or 1 at the base rate, folded, then the four tops
+    assert_eq!(tops, [(2, 1e9), (4, 500e6), (8, 250e6), (16, 125e6), (32, 62.5e6)]);
+    // the four tops and the folded rate, nothing else
+    assert_eq!(capabilities.rates_hz, [1e9, 500e6, 250e6, 125e6, 62.5e6]);
     let all: Vec<u32> = (0..32).collect();
     let plan32 = plan(&all, 62.5e6, Some(&report)).unwrap();
     assert_eq!((plan32.width, plan32.divide, plan32.map), (Width::W32, 16, None));
@@ -273,13 +274,21 @@ fn the_fast_builds_that_divide_offer_every_width_down_to_one_megasample() {
     let capabilities = capabilities_from(&report, 32).unwrap();
     let tops: Vec<(u32, f64)> =
         capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
-    assert_eq!(tops, [(4, 500e6), (8, 250e6), (16, 125e6), (32, 62.5e6)]);
-    // the offered rates a whole number of nanoseconds from 500 MS/s to 1 MS/s; 1 GS/s only folded,
-    // which the driver does not ask for, and nothing under 1 MS/s
+    // 2 channels or 1 at the base rate, folded, then the four tops
+    assert_eq!(tops, [(2, 1e9), (4, 500e6), (8, 250e6), (16, 125e6), (32, 62.5e6)]);
+    // the folded 1 GS/s, then the rates a whole number of nanoseconds from 500 MS/s to 1 MS/s,
+    // and nothing under 1 MS/s
     assert_eq!(
         capabilities.rates_hz,
-        [500e6, 250e6, 200e6, 125e6, 100e6, 62.5e6, 50e6, 25e6, 20e6, 10e6, 5e6, 2e6, 1e6]
+        [1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 62.5e6, 50e6, 25e6, 20e6, 10e6, 5e6, 2e6, 1e6]
     );
+    // 1 and 2 channels fold at 1 GS/s only; under it they take the 4-lane width as it is
+    let folded = plan(&[3, 9], 1e9, Some(&report)).unwrap();
+    assert_eq!((folded.width, folded.divide, folded.times), (Width::W4, 1, 2));
+    for (channels, rate, divide) in [(vec![3, 9], 500e6, 2), (vec![7], 200e6, 5), (vec![0, 31], 1e6, 1_000)] {
+        let plan = plan(&channels, rate, Some(&report)).unwrap();
+        assert_eq!((plan.width, plan.divide, plan.times), (Width::W4, divide, 1), "{channels:?} at {rate}");
+    }
     // each rate on the narrowest width that holds the channels, with its divide
     for (channels, rate, lanes, divide) in [
         (3u32, 250e6, 4, 4),

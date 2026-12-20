@@ -218,7 +218,10 @@ Logica
     │   │   │           minutes in each mode. 4 channels at 1 GS/s and 32 at 125 MS/s run with
     │   │   │           whole blocks dropped and said: they need the packer. The design's
     │   │   │           report (its modes, the fold) answers a describe frame in simulation,
-    │   │   │           read by the driver's reader; not yet on a device. Since builds 131,
+    │   │   │           read by the driver's reader; not yet on a device. The driver asks
+    │   │   │           for the folded modes (1 and 2 channels at 1 GS/s, unfolded in time order,
+    │   │   │           2.4 and 4.1 GS/s through the host's intake; no trigger when folded);
+    │   │   │           tested against the fake firmware, not on a device. Since builds 131,
     │   │   │           132 every width also samples at any rate of 1 GS/s divided by a whole
     │   │   │           number down to 1 MS/s (1-2-5 steps and the powers of two offered), in
     │   │   │           plain blocks; on a device top, middle and 1 MS/s of each width for

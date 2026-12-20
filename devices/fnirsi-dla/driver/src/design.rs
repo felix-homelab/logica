@@ -19,6 +19,10 @@ const RATES_HZ: [f64; 23] = [
     100e3, 50e3, 20e3, 10e3, 5e3, 2e3, 1e3,
 ];
 
+/// The clocks of a sample of a folded mode: the base rate itself (1 GS/s for the fast design).
+/// A mode that folds 2 and 1 channels takes this one rate (its flags in the report, `folds`).
+const FOLD_DIVIDE: u32 = 1;
+
 /// The capabilities a report gives for an analyser with `channels` inputs: the rates that are a
 /// whole number of the design's base clocks and that a width takes (only its top rate, for a
 /// width that says so), and for each width it offers (with the memory as it is) the top rate for
@@ -35,8 +39,9 @@ pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities>
         .filter(|&rate| {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let hz = rate as u32;
-            fpga_wire::divide_at(report.base_rate_hz, hz)
-                .is_some_and(|divide| modes.iter().any(|mode| mode.takes(divide, divider)))
+            fpga_wire::divide_at(report.base_rate_hz, hz).is_some_and(|divide| {
+                modes.iter().any(|mode| mode.takes(divide, divider) || (mode.folds && divide == FOLD_DIVIDE))
+            })
         })
         .collect();
     if rates_hz.is_empty() {
@@ -46,6 +51,15 @@ pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities>
     // the narrowest width first.
     let mut limits: Vec<RateLimit> = Vec::new();
     for mode in &modes {
+        // 2 channels or 1 on a mode that folds them: the base rate, in 4-lane blocks
+        if mode.folds && inputs >= 1 {
+            limits.push(RateLimit {
+                max_channels: 2.min(inputs),
+                max_rate_hz: f64::from(report.base_rate_hz) / f64::from(FOLD_DIVIDE),
+                modes: Vec::new(),
+                max_samples: None,
+            });
+        }
         let max_channels = u32::from(mode.lanes).min(inputs);
         if limits.last().is_some_and(|limit| limit.max_channels >= max_channels) {
             continue;
@@ -78,11 +92,31 @@ pub struct Plan {
     /// Which input each lane reads, when it is not the first inputs in order: the start then
     /// carries it.
     pub map: Option<LaneMap>,
-    /// The lane of each channel asked for, in the order asked for.
+    /// Sample times in each sample of a block: 1, or 2 or 4 when 2 or 1 channels are folded
+    /// into 4 lanes (`fpga::fast_fold`). The rate and the sample counts are of sample times.
+    pub times: u32,
+    /// The lane of each channel asked for, in the order asked for. When folded, the lane is the
+    /// channel's among the channels, in each sample time.
     lanes: Vec<(u32, u32)>,
 }
 
 impl Plan {
+    /// The design's trigger for the engine's, on this plan's lanes. A folded capture has none:
+    /// the design compares whole 4-lane samples, and a channel's level is in several lanes, one
+    /// for each of its sample times, so no mask says "this channel".
+    pub fn trigger(
+        &self,
+        trigger: &logica_device::Trigger,
+        samples: logica_core::Sample,
+    ) -> Result<fpga_wire::Trigger, DeviceError> {
+        if self.times > 1 {
+            return Err(DeviceError::new(
+                "This capture is folded to sample 1 or 2 channels at 1 GS/s, and a folded capture cannot wait for a trigger. Remove the trigger, or capture 3 or 4 channels at 500 MS/s or less.",
+            ));
+        }
+        crate::capture::design_trigger_on(trigger, samples, |channel| self.lane_of(channel))
+    }
+
     /// The lane that carries `channel` (its bit in a sample and in the trigger's words), if the
     /// capture reads it.
     pub fn lane_of(&self, channel: u32) -> Option<u32> {
@@ -100,7 +134,7 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
             DeviceError::new("Choose one of the offered sample rates: 100 MHz divided by a whole number.")
         })?;
         let lanes = channels.iter().map(|&channel| (channel, channel)).collect();
-        return Ok(Plan { width: width_for(channels), divide, map: None, lanes });
+        return Ok(Plan { width: width_for(channels), divide, map: None, times: 1, lanes });
     };
 
     let modes = report.offered();
@@ -123,6 +157,16 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
             "This design cannot capture {why}: its widest mode reads {most} lanes. Enable fewer channels."
         )));
     };
+    // 2 channels or 1 at the base rate go folded into 4-lane blocks, when no mode takes them
+    // that fast as it is
+    let folds = count <= 2
+        && fpga_wire::divide_at(report.base_rate_hz, rate) == Some(FOLD_DIVIDE)
+        && (report.any_inputs || highest < count)
+        && modes.iter().any(|mode| mode.folds)
+        && !fits.iter().any(|mode| mode.takes(FOLD_DIVIDE, report.most_divide));
+    if folds {
+        return Ok(folded_plan(report, &inputs));
+    }
     let top = f64::from(report.base_rate_hz) / f64::from(mode.least_divide);
     if rate_hz > top * (1.0 + 1e-9) {
         return Err(DeviceError::new(format!(
@@ -174,7 +218,20 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
         let lanes = (0..).zip(&inputs).map(|(lane, &input)| (input, lane)).collect();
         (Some(map).filter(|map| !map.is_first()), lanes)
     };
-    Ok(Plan { width, divide, map, lanes })
+    Ok(Plan { width, divide, map, times: 1, lanes })
+}
+
+/// The setup of 1 or 2 `inputs` (sorted) folded into 4-lane blocks at the base rate: the lanes
+/// of the map are the inputs, then the lowest others, and each channel's lane is its place among
+/// the channels.
+fn folded_plan(report: &Report, inputs: &[u32]) -> Plan {
+    let (width, times) =
+        fpga_wire::fast_fold(u32::try_from(inputs.len()).unwrap_or(0)).unwrap_or((Width::W4, 1));
+    let order: Vec<u8> = inputs.iter().filter_map(|&input| u8::try_from(input).ok()).collect();
+    let map =
+        if report.any_inputs { LaneMap::folded(&order).ok().filter(|map| !map.is_first()) } else { None };
+    let lanes = (0..).zip(inputs).map(|(lane, &input)| (input, lane)).collect();
+    Plan { width, divide: FOLD_DIVIDE, map, times, lanes }
 }
 
 #[cfg(test)]

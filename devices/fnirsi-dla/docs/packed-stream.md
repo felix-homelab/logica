@@ -222,9 +222,9 @@ with words that say what is wrong.
   wider width that has the rate asked for (3 channels at 250 MS/s on 8 lanes when 4 lanes
   sample at 500 only). The fast design's widths were each one rate up to its version 0.1.0
   (`gateware/fast`, "The modes"); since 0.2.0 they divide down to 1 MS/s and none sets the bit
-  ("The rates" there, word 1 of tag 3 then 1,000). **Bit 2 (folds)**, on 4 lanes only: the design also takes 2 and 1 channels at 2 and 4
-  times the width's top rate, folded ("One and two channels"); the driver does not ask for it
-  yet. Both bits added 2026-12-20 (#208), before any report had reached a host from a device:
+  ("The rates" there, word 1 of tag 3 then 1,000). **Bit 2 (folds)**, on 4 lanes only: the
+  design also takes 2 and 1 channels at the base rate (1 GS/s), folded ("One and two
+  channels"); the driver asks for it, below. Both bits added 2026-12-20 (#208), before any report had reached a host from a device:
   a reader that knows neither would offer rates such a design does not take.
 - A width that needs the memory (the plain stream is more than the link carries, 512 MB/s
   against the link's 480 MB/s raw) is **not offered** unless the report says the memory is
@@ -243,6 +243,23 @@ driver picks the narrowest width that holds the number of channels, builds the l
 the inputs chosen (in order, with the lowest unused inputs filling the lanes left over, which
 the capture ignores) and sends none when those are the first inputs. A trigger on an input
 that is not read is refused. `OurAnalyser::with_report` takes a report.
+
+**Folded captures (1 and 2 channels).** A report with the folds flag makes the driver offer 1 GS/s
+for up to 2 channels. When 1 or 2 channels are asked for at the base rate and no width takes
+that rate as it is, the start carries the fold (`fpga::fast_rate_word`, divide 1) and the lane
+map the channels first (`LaneMap::folded`); the blocks are 4 lanes wide. The feeder unfolds
+them (`Feeder::folded`): every index, count, gap and trigger place the decoder gives is in
+4-lane samples and becomes sample times, ×2 or ×4, so the capture's sample index and rate are
+those of the unfolded stream (1 GS/s). A busy block goes into the byte buffer through a table of
+the 16 values (each value's sample times as bytes, eight at a store, as an unfolded block's
+runs), so a fold costs no more than the width it rides on; a run of one value whose sample times
+differ is a periodic signal and is unfolded as far as the capture takes it (a run may be 2^32
+samples). Dropped samples and lost blocks are counted and placed in sample times, and the
+levels are held at the last sample time of the sample before. **A folded capture has no
+trigger:** the design compares whole 4-lane samples, and a channel's level is in one lane for
+each sample time, so no mask says "this channel high"; the driver refuses a trigger with the
+reason. A report without the flag offers no 1 GS/s for these channel counts (they capture at
+500 MS/s in the 4-lane mode, not folded).
 
 The report reaches the host through a command of the firmware's own, `0xDC` with 10 (decided
 2026-12-20, `firmware/application/README.md`): the firmware sends the describe frame with one

@@ -215,7 +215,8 @@ version 0.1.0 would have been offered 8 channels at 100 MS/s and sent 250. The r
 tops (4 channels at 1 GS/s, 32 at 125 or 100 MS/s) are not reported: they drop. The driver
 (`driver/src/design.rs`) offers, for version 0.2.0, the rates of its list from 500 MS/s down
 to 1 MS/s, each on the narrowest width that holds the channels and takes it (3 channels at
-200 MS/s on 4 lanes, at divide 5); for version 0.1.0 the four tops only. No protocol addition:
+200 MS/s on 4 lanes, at divide 5), and for 1 and 2 channels also 1 GS/s folded (it asks for
+the fold since #231); for version 0.1.0 the four tops and the fold only. No protocol addition:
 the report's layout already says a width that divides (no flag) and the most divide.
 
 Not tried on a device: the firmware installed (0.2.0) does not pass a describe frame on; the
