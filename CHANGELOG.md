@@ -16,7 +16,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   analyser's memory is full. The design says every drop, and the driver then explains in a note
   that the rate is above the mode's plain top. Inputs that stand still cost about 1 MB/s. The
   design's report lists these rates in a field that older versions of Logica skip. The design is
-  loaded from the bench; the firmware that passes its report on is not installed yet. (#PR)
+  loaded from the bench; the firmware that passes its report on is not installed yet. (#234)
 
 - **The fast capture design samples every width at lower rates too, down to 1 MS/s.** 4, 8, 16
   and 32 channels take any rate of 1 GS/s divided by a whole number up to 500, 250, 125 and
