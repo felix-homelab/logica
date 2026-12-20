@@ -84,7 +84,8 @@
 // of 9 words or more carries a lane map in words 6 to 8 (devices/fnirsi-dla/docs/
 // packed-stream.md, "Which input each lane is"): `lane_words`, with `lanes_given`; 0 and low
 // without one. `blk_lost` lights red as the window's drops do. The start's rate, channels and
-// trigger are the top's to read or not; the core's own divider is not used. With WORDS = 0
+// trigger are the top's to read or not (word 0 whole as `start_word`, gateware/fast's modes);
+// the core's own divider is not used. With WORDS = 0
 // (every design before gateware/fast) none of these ports is looked at and the outputs stay
 // low.
 
@@ -150,6 +151,9 @@ module stream_core #(
     output wire         ending,
     output reg  [95:0]  lane_words = 96'd0,
     output reg          lanes_given = 1'b0,
+    // the latest start's word 0 as it came (0 for a start without it): its rate, channels and,
+    // for gateware/fast, the sample times a sample holds (bits 27:26)
+    output reg  [31:0]  start_word = 32'd0,
     input  wire         blk_valid,
     input  wire [31:0]  blk_word,
     input  wire         blk_end,
@@ -199,6 +203,7 @@ module stream_core #(
     reg        restarting_here = 1'b0;
     reg [23:0] start_divide;            // the link's side's
     reg [1:0]  start_channels;          // the link's side's
+    reg [5:0]  start_high;              // the link's side's: word 0's bits 31:26
     // The packer in use: 0 for 8 channels, 1 for 16, 2 for 32 (as the blocks' flags say).
     reg [1:0]  width_code = 2'd2;
     reg [31:0] start_setting;           // the link's side's
@@ -515,6 +520,7 @@ module stream_core #(
             trigger_pre <= start_pre;
             lane_words <= start_lanes;
             lanes_given <= start_lanes != 96'd0;
+            start_word <= WORDS != 0 ? {start_high, start_channels, start_divide} : 32'd0;
         end else if (restarting_here && !rst
                      && (MEMORY == 0 || mem_empty || BYPASS != 0 && !mem_ok)
                      && (WORDS == 0 || blk_idle)) begin
@@ -578,6 +584,7 @@ module stream_core #(
     initial stop_asked = 1'b0;
     initial start_divide = 24'd0;
     initial start_channels = 2'd0;
+    initial start_high = 6'd0;
     initial start_setting = 32'd0;
     initial start_mask = 32'd0;
     initial start_value = 32'd0;
@@ -689,6 +696,7 @@ module stream_core #(
         if (start_came) begin
             start_divide <= start_words[0] ? got[0][23:0] : 24'd0;
             start_channels <= start_words[0] ? got[0][25:24] : 2'd0;
+            start_high <= start_words[0] && WORDS != 0 ? got[0][31:26] : 6'd0;
             start_setting <= start_words[1] ? got[1] : 32'd0;
             start_mask <= start_words[2] ? got[2] : 32'd0;
             start_value <= start_words[2] ? got[3] : 32'd0;

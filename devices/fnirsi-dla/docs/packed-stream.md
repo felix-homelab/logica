@@ -149,6 +149,34 @@ knows what it asked for, and a block is read the same whichever inputs fill its 
   has no map ignores words past the ones it uses (the firmware passes the payload on as it is).
   The report says whether the design takes a map (`any inputs`); the host sends one only then.
 
+## One and two channels: folded into 4 lanes
+
+There is no width under 4 lanes: the two bits of a block's width are all used. So 1 and 2
+channels at 1 GS/s ride in blocks of 4 lanes, **folded** (decided 2026-12-20, issue #208): each
+sample of the block holds 2 sample times of the 2 channels, or 4 of the 1, the earliest in the
+lowest bits. Lane `c + t * channels` is channel `c` at sample time `t`, so the 32-bit words are
+those a width of 2 or 1 lanes would have, the first sample lowest. A block's index, its count of
+samples and the samples said dropped count its 4-lane samples, each 2 or 4 sample times long.
+
+| Channels | At 1 GS/s in blocks | With 4 lanes, 2 or 3 unused |
+|---|---|---|
+| 2 | 256 MB/s | 512 MB/s |
+| 1 | 128 MB/s | 512 MB/s |
+
+With lanes unused (the block layout as it is, nothing new to say) 1 GS/s would be 512 MB/s,
+more than the link's 480 and the relay's 268: never without drops. Folded it is what 8 channels
+at 250 MS/s is.
+
+**This adds to the start, not to the block.** Bits 27:26 of the start's word 0 say the sample
+times a 4-lane sample holds: 0 one (as before), 1 two (2 channels), 2 four (1 channel); bits
+25:24 say 4 lanes (3) and the lane map has 4 lanes, of which the first 1 or 2 are the channels
+(`fpga::fast_rate_word`, `fpga::fast_fold`, `LaneMap::folded`). A block of a folded capture is
+a block of 4 channels in every respect; only the host, which asked for the fold, reads it
+unfolded (`fpga::unfold`, `StreamCheck::folded`). A design that does not know the bits ignores
+them and sends 4 channels; a host before the fold never sets them. Only the fast design's build
+with its modes (`gateware/fast`, `fast_modes.v`) reads them so far; the report ("describe") does
+not yet say that a design folds.
+
 ## The design reports itself
 
 A design answers a **describe frame** (free bits 3, no payload words) with a report as a frame

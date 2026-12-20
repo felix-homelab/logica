@@ -186,6 +186,25 @@ pub const fn stream_pattern(index: u64) -> u32 {
     if low & (1 << 10) != 0 { low } else { low & !0x3FF }
 }
 
+/// Block sample `index` of the test pattern on the lines of `mask` when each sample holds
+/// `times` of the pattern's samples ([`StreamCheck::folded`]): sample time t of it, of
+/// `bits / times` lines, in the bits from `t * bits / times` up. `times` other than 2 or 4 is 1.
+pub const fn folded_pattern(index: u64, mask: u32, times: u32) -> u32 {
+    if times != 2 && times != 4 {
+        return stream_pattern(index) & mask;
+    }
+    let lines = mask.count_ones() / times;
+    let lane_mask = (1u32 << lines) - 1;
+    let mut value = 0;
+    let mut time = 0;
+    while time < times {
+        let sample = stream_pattern(index * times as u64 + time as u64) & lane_mask;
+        value |= sample << (time * lines);
+        time += 1;
+    }
+    value
+}
+
 /// Whether a block holds its samples as runs.
 pub const fn holds_runs(block: &Block) -> bool {
     block[0] & FLAG_RUNS != 0
@@ -198,6 +217,10 @@ pub struct StreamCheck {
     decoder: Decoder,
     /// The lines the blocks carry: the pattern's low 8, 16 or 32 bits.
     mask: u32,
+    /// The sample times in each of the blocks' samples (1, 2 or 4; [`StreamCheck::folded`]).
+    times: u32,
+    /// Folded: the sample for bit 10 of its first time (clear, set) and its index's low 2 bits.
+    table: [[u32; 4]; 2],
     /// Counted in 64 bits: a soak of hours takes more than 2^32 blocks.
     pub blocks: u64,
     /// Of those, the ones that held runs.
@@ -256,9 +279,38 @@ impl StreamCheck {
 
     /// For a stream of 8 or 16 channels: the pattern's low bits.
     pub const fn with_width(width: Width) -> Self {
+        Self::folded(width, 1)
+    }
+
+    /// For the fast design's folded modes (`fpga::fast_fold`): each sample of the blocks holds
+    /// `times` sample times of `width / times` channels, the earliest in the lowest bits, and
+    /// the pattern counts sample times, so block sample m holds the pattern's samples
+    /// `m * times` to `m * times + times - 1`. `samples`, `dropped` and the indices still count
+    /// the blocks' samples. `times` other than 2 or 4 is 1.
+    pub const fn folded(width: Width, times: u32) -> Self {
+        let times = if times == 2 || times == 4 { times } else { 1 };
+        // Folded, the lanes are the pattern's low 1 or 2 bits, so a sample is fixed by whether
+        // its first time has bit 10 set (all its times have: `times` divides 1,024) and by its
+        // index's low 2 bits; worked out once here, it costs a look-up a sample, which a host
+        // needs at 1 GS/s.
+        let mut table = [[0u32; 4]; 2];
+        if times > 1 {
+            let mut changing = 0usize;
+            while changing < 2 {
+                let mut low = 0usize;
+                while low < 4 {
+                    let index = (low + changing * (1_024 / times as usize)) as u64;
+                    table[changing][low] = folded_pattern(index, width.mask(), times);
+                    low += 1;
+                }
+                changing += 1;
+            }
+        }
         Self {
             decoder: Decoder::new(width),
             mask: width.mask(),
+            times,
+            table,
             blocks: 0,
             run_blocks: 0,
             samples: 0,
@@ -271,7 +323,7 @@ impl StreamCheck {
 
     pub fn take(&mut self, block: &Block) -> Result<Taken, StreamWrong> {
         let mut wrong = None;
-        let mask = self.mask;
+        let (mask, times, table) = (self.mask, self.times, self.table);
         let taken = self
             .decoder
             .take(block, &mut |run| {
@@ -279,7 +331,11 @@ impl StreamCheck {
                     return;
                 }
                 for index in run.index..run.index + run.count {
-                    let expected = stream_pattern(index) & mask;
+                    let expected = if times == 1 {
+                        stream_pattern(index) & mask
+                    } else {
+                        table[usize::from((index * u64::from(times)) & 1_024 != 0)][(index & 3) as usize]
+                    };
                     if run.value != expected {
                         wrong = Some(StreamWrong::Sample { index, found: run.value, expected });
                         return;

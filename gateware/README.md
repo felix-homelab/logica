@@ -55,7 +55,9 @@ the host software and are released with it (ADR 0012).
   core's 100 MHz, and plain blocks over the link, 256 MB/s; a second build sends the test
   pattern on the same path, and two more builds send every block through the DDR3. Simulated
   with every sample checked and built with timing met; on a device (2026-12-20) the test pattern
-  through the DDR3 arrived without a drop in runs of 1 s to 60 minutes.
+  through the DDR3 arrived without a drop in runs of 1 s to 60 minutes. The builds through the
+  DDR3 take the mode from the start: 1 to 32 channels, every stock stream mode, 1 and 2 channels
+  at 1 GS/s folded into blocks of 4 lanes.
 - [`hear/`](hear/README.md) receives frames from the MCU and sends each back on the next
   credit, so that the host can check the direction that settings will take. On a DLA-32 Plus
   6,000 frames of 1 to 256 words went from the MCU to the FPGA and back, every word right

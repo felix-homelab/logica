@@ -196,7 +196,13 @@ Logica
     │   │   │           nothing is dropped from the first block: runs of 1 s to 60 minutes,
     │   │   │           900 billion samples; the relay passes 268 MB/s at most, 4.6 % above
     │   │   │           what the mode needs. The inputs' blocks arrive well formed; no signal
-    │   │   │           on the inputs yet
+    │   │   │           on the inputs yet. Every stock stream mode in one build, the mode from
+    │   │   │           the start (builds 122, 123): 16 channels at 125 MS/s, 4 at 500 MS/s,
+    │   │   │           2 and 1 at 1 GS/s folded into 4-lane blocks (an addition to the
+    │   │   │           start, packed-stream.md), 32 at 62.5 MS/s; every sample right in
+    │   │   │           simulation and on a device (BENCH_SUMMARY). 4 channels at 1 GS/s and
+    │   │   │           32 at 125 MS/s run with whole blocks dropped and said: they need the
+    │   │   │           packer
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,

@@ -28,9 +28,12 @@
 `default_nettype none
 
 module plain_blocks #(
-    parameter LANES = 8         // 4, 8, 16 or 32
+    parameter LANES = 8,        // 4, 8, 16 or 32
+    parameter MODES = 0         // 1: the width from `width`, held between a reset and the next
 ) (
     input  wire        clk,
+    // with MODES = 1, the blocks' width code (0: 8 lanes, 1: 16, 2: 32, 3: 4); else unused
+    input  wire [1:0]  width,
     input  wire        rst,
     input  wire        finish,
     // the FIFO's side (FWFT): a word of samples, or with bit 32 a mark of words dropped
@@ -45,9 +48,10 @@ module plain_blocks #(
     input  wire        out_ready
 );
 
-    localparam K = 32 / LANES;
-    localparam K_LOG2 = LANES == 4 ? 3 : LANES == 8 ? 2 : LANES == 16 ? 1 : 0;
     localparam [1:0] WIDTH_CODE = LANES == 8 ? 2'd0 : LANES == 16 ? 2'd1 : LANES == 32 ? 2'd2 : 2'd3;
+    // K = 2^k_log2 samples to a word
+    wire [1:0] width_code = MODES != 0 ? width : WIDTH_CODE;
+    wire [1:0] k_log2 = width_code == 2'd3 ? 2'd3 : width_code == 2'd0 ? 2'd2 : width_code == 2'd1 ? 2'd1 : 2'd0;
     localparam [7:0] LAST_SAMPLE_WORD = 8'd253;
 
     localparam IDLE = 3'd0, HEAD = 3'd1, BODY = 3'd2, PAD = 3'd3, TAIL = 3'd4, SUM = 3'd5;
@@ -75,7 +79,7 @@ module plain_blocks #(
 
     wire is_mark = in_valid && in_data[32];
     wire is_word = in_valid && !in_data[32];
-    wire [15:0] samples = {8'd0, used} << K_LOG2;
+    wire [15:0] samples = {8'd0, used} << k_log2;
 
     always @* begin
         case (state)
@@ -122,14 +126,14 @@ module plain_blocks #(
                     used <= 8'd0;
                     crc <= 32'hFFFF_FFFF;
                     if (is_mark) begin
-                        next_index <= next_index + ({32'd0, in_data[31:0]} << K_LOG2);
+                        next_index <= next_index + ({32'd0, in_data[31:0]} << k_log2);
                         dropped <= 1'b1;
                         lost <= 1'b1;
                     end else if (is_word || owed_last || finish) begin
                         // a block with samples, or with none as the capture's last
                         state <= HEAD;
                         first <= next_index;
-                        flags <= {3'b000, dropped, !is_word, 1'b0, WIDTH_CODE};
+                        flags <= {3'b000, dropped, !is_word, 1'b0, width_code};
                         dropped <= 1'b0;
                         if (!is_word) owed_last <= 1'b0;
                     end
@@ -138,7 +142,7 @@ module plain_blocks #(
                 BODY: begin
                     if (go) begin
                         used <= used + 8'd1;
-                        next_index <= next_index + K;
+                        next_index <= next_index + (64'd1 << k_log2);
                         if (at == LAST_SAMPLE_WORD) state <= TAIL;
                     end else if (is_mark || !in_valid && (owed_last || finish)) begin
                         state <= PAD;

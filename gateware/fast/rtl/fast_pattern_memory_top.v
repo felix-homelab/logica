@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The fast design (rtl/fast_design.v) with the memory (MEMORY = 1) and PATTERN = 1: the samples
-// are the stream design's test pattern, for the host to check every sample. 8 lanes at
-// 250 MS/s (DIVIDE 4), in plain blocks, every block through the board's DDR3 while it holds
-// any, past it while it is empty (gateware/memory/rtl/memory_buffer.v). README.md ("With the
+// are the stream design's test pattern, for the host to check every sample. The mode comes
+// from the start (MODES = 1, rtl/fast_modes.v: 1 to 32 channels, 62.5 MS/s to 1 GS/s), in plain
+// blocks, every block through the board's DDR3 while it holds any, past it while it is empty (gateware/memory/rtl/memory_buffer.v). README.md ("With the
 // memory") says how it is built and used.
 
 `default_nettype none
@@ -59,7 +59,8 @@ module fast_pattern_memory_top #(
         .DIVIDE(4),
         .PATTERN(1),
         .TICK_BITS(TICK_BITS),
-        .MEMORY(1)
+        .MEMORY(1),
+        .MODES(1)
     ) fast (
         .clk_50m(clk_50m),
         .from_mcu(from_mcu),

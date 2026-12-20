@@ -497,6 +497,70 @@ fn the_stream_check_takes_the_pattern_with_drops_and_lost_blocks() {
     assert!(StreamCheck::new().take(&blocks[0]).is_err(), "a check of 32 channels refuses blocks of 16");
 }
 
+/// The fast design's folded modes (`fpga::fast_fold`): 2 channels as two sample times in each
+/// 4-lane sample, 1 channel as four, the pattern counted in sample times.
+#[test]
+fn the_stream_check_takes_the_pattern_folded() {
+    for (times, lines) in [(2u32, 2u32), (4, 1)] {
+        let lane_mask = (1u32 << lines) - 1;
+        let fold = |index: u64| {
+            (0..times).fold(0u32, |value, time| {
+                value
+                    | (stream_pattern(index * u64::from(times) + u64::from(time)) & lane_mask)
+                        << (time * lines)
+            })
+        };
+        let mut encoder = Encoder::new(Width::W4);
+        let mut blocks = Vec::new();
+        for index in 0..5_000u64 {
+            encoder.push(fold(index), &mut |block| blocks.push(*block));
+        }
+        encoder.drop_samples(2_000, &mut |block| blocks.push(*block));
+        for index in 7_000..9_000u64 {
+            encoder.push(fold(index), &mut |block| blocks.push(*block));
+        }
+        encoder.finish(&mut |block| blocks.push(*block));
+        let mut check = StreamCheck::folded(Width::W4, times);
+        for block in &blocks {
+            check.take(block).unwrap();
+        }
+        assert_eq!(check.samples, 7_000, "{times} times: block samples");
+        assert_eq!(check.dropped, 2_000);
+        assert_eq!(folded_pattern(0, 0xF, times), fold(0));
+        assert_eq!(folded_pattern(4_321, 0xF, times), fold(4_321));
+
+        // the same blocks unfolded are not the pattern: the fold is read
+        let found =
+            blocks.iter().map(|block| StreamCheck::with_width(Width::W4).take(block)).find_map(Result::err);
+        assert!(matches!(found, Some(StreamWrong::Sample { .. })), "{times} times");
+
+        // a wrong sample time in a block sample
+        let mut wrong = Encoder::new(Width::W4);
+        let mut bad = Vec::new();
+        for index in 0..3_000u64 {
+            let mut sample = fold(index);
+            if index == 2_345 {
+                sample ^= 1 << lines; // the second sample time's first channel
+            }
+            wrong.push(sample, &mut |block| bad.push(*block));
+        }
+        wrong.finish(&mut |block| bad.push(*block));
+        let mut check = StreamCheck::folded(Width::W4, times);
+        let found = bad.iter().map(|block| check.take(block)).find_map(Result::err);
+        assert_eq!(
+            found,
+            Some(StreamWrong::Sample {
+                index: 2_345,
+                found: fold(2_345) ^ 1 << lines,
+                expected: fold(2_345)
+            })
+        );
+    }
+    // not folded: as with_width
+    assert_eq!(folded_pattern(4_321, 0xFF, 1), stream_pattern(4_321) & 0xFF);
+    assert_eq!(folded_pattern(4_321, u32::MAX, 3), stream_pattern(4_321), "3 times is 1");
+}
+
 /// A block with a valid checksum whose samples would run past the last index (found by
 /// `tests/stream_fuzz.rs`, seed 641) is refused with a reason, not added up with overflow.
 #[test]
