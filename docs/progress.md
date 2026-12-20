@@ -153,8 +153,10 @@ Logica
     │       │       on the analyser 100 MS/s at every width, the most its design sends
     │       ├── [~] The design's own report: the driver asks it when the analyser is opened
     │       │       and offers what it reports, else the fixed capabilities. The firmware's
-    │       │       command for it is built and tested on the computer, not installed; no
-    │       │       design answers yet. A capture on a design that reports 4, 8, 16 and 32
+    │       │       command for it is built and tested on the computer, not installed. The
+    │       │       fast design's builds with the modes answer, in simulation (gateware/fast);
+    │       │       a width may say it takes its top rate only, and the driver then asks
+    │       │       for no other. A capture on a design that reports 4, 8, 16 and 32
     │       │       lanes is tested against the fake firmware, every sample checked: the rate
     │       │       per channel count, any N inputs by a lane map, a trigger on lanes, a
     │       │       dropped block as a gap; not run on a device
@@ -207,7 +209,15 @@ Logica
     │   │   │           nothing is dropped from the first block: runs of 1 s to 60 minutes,
     │   │   │           900 billion samples; the relay passes 268 MB/s at most, 4.6 % above
     │   │   │           what the mode needs. The inputs' blocks arrive well formed; no signal
-    │   │   │           on the inputs yet
+    │   │   │           on the inputs yet. Every stock stream mode in one build, the mode from
+    │   │   │           the start (builds 122 to 127): 16 channels at 125 MS/s, 4 at
+    │   │   │           500 MS/s, 2 and 1 at 1 GS/s folded into 4-lane blocks (an addition to
+    │   │   │           the start, packed-stream.md), 32 at 62.5 MS/s; every sample right in
+    │   │   │           simulation and on a device, nothing dropped in runs of 1 s to 15
+    │   │   │           minutes in each mode. 4 channels at 1 GS/s and 32 at 125 MS/s run with
+    │   │   │           whole blocks dropped and said: they need the packer. The design's
+    │   │   │           report (its modes, one rate each, the fold) answers a describe frame
+    │   │   │           in simulation, read by the driver's reader; not yet on a device
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,

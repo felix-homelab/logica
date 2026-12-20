@@ -898,10 +898,10 @@ fn fast_design() -> crate::design::Report {
         base_rate_hz: 1_000_000_000,
         most_divide: fpga_wire::MOST_DIVIDE,
         modes: vec![
-            Mode { lanes: 4, needs_memory: true, least_divide: 1 },
-            Mode { lanes: 8, needs_memory: true, least_divide: 2 },
-            Mode { lanes: 16, needs_memory: true, least_divide: 4 },
-            Mode { lanes: 32, needs_memory: false, least_divide: 8 },
+            Mode { lanes: 4, needs_memory: true, least_divide: 1, only_top: false, folds: false },
+            Mode { lanes: 8, needs_memory: true, least_divide: 2, only_top: false, folds: false },
+            Mode { lanes: 16, needs_memory: true, least_divide: 4, only_top: false, folds: false },
+            Mode { lanes: 32, needs_memory: false, least_divide: 8, only_top: false, folds: false },
         ],
         inputs: 32,
         any_inputs: true,
@@ -986,7 +986,13 @@ fn a_design_that_did_not_report_is_started_as_before() {
     // and a report that offers nothing changes nothing
     let nothing = crate::design::Report {
         memory: None,
-        modes: vec![crate::design::Mode { lanes: 4, needs_memory: true, least_divide: 1 }],
+        modes: vec![crate::design::Mode {
+            lanes: 4,
+            needs_memory: true,
+            least_divide: 1,
+            only_top: false,
+            folds: false,
+        }],
         ..fast_design()
     };
     let device = analyser(&mut bench).with_report(nothing);

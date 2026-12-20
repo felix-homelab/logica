@@ -24,7 +24,7 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets] [rate] [counted]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
-//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 fast [blocks] [rate] [duty] [sign] [lanes <list>]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 fast [blocks] [rate] [duty] [sign] [lanes <list>|channels <n>]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
@@ -89,12 +89,13 @@ usage: dla_fw <subcommand>
   usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
                                         on USB 3, with the inputs design loaded (gateware/inputs): start it at rate samples per second (5,000,000) with the threshold's duty (384, of 2,048) and sign (0) and the test signals on the PWM outputs 0 to 3 on, relay that many blocks (65,536) and say how each input behaved; sweep: for each threshold setting the design steps through, plain: for the whole run. Then stop it
   usb3 fast [blocks] [rate] [duty] [sign]
-                                        on USB 3, with the fast design's inputs build loaded (gateware/fast, fast_top): start it with the threshold's duty (384, of 2,048) and sign (0) and the lane map, WITHOUT the test outputs: PWM0 to PWM3 stay off. Relay that many blocks (65,536) and say how each lane's input behaved. rate (250,000,000) is what the build runs at, for the report only: the build fixes it. Lanes: the first 8 inputs, or `... lanes 5,31,0,17,9,2,24,12` (4, 8 or 16 inputs, each once, lane 0 first) or `... channels 4|8|16` for the first that many. For the build's test pattern (fast_pattern_top) use usb3 relay with channels 8
-  ... channels <4|8|16|32>               after usb3 relay or usb3 inputs: only the first 4, 8 or 16 inputs go in a sample, so a block holds 8, 4 or 2 times as many (all 32)
+                                        on USB 3, with the fast design's inputs build loaded (gateware/fast, fast_top or fast_memory_top): start it with the threshold's duty (384, of 2,048) and sign (0) and the lane map, WITHOUT the test outputs: PWM0 to PWM3 stay off. Relay that many blocks (65,536) and say how each channel's input behaved. Channels: the first 8 inputs, or `... lanes 5,31,0,17,9,2,24,12` (1, 2, 4, 8 or 16 inputs, each once, lane 0 first) or `... channels 1|2|4|8|16|32` for the first that many. The build with the modes (fast_memory_top) takes the mode from the start: 1 and 2 channels at 1 GS/s (folded into blocks of 4 lanes), 4 at 500 MS/s, 8 at 250, 16 at 125, 32 at 62.5; rate (the mode's unless given) picks 1,000,000,000 for 4 channels and 125,000,000 for 32, more than USB carries. The one-mode builds sample 8 at 250 MS/s whatever is asked. For the test pattern (fast_pattern_top, fast_pattern_memory_top) use usb3 relay with channels
+  ... channels <1|2|4|8|16|32>          after usb3 relay, usb3 inputs or usb3 fast: only the first 4, 8 or 16 inputs go in a sample, so a block holds 8, 4 or 2 times as many (all 32). 1 and 2 are the fast design's: its blocks of 4 lanes hold 4 or 2 sample times of them
   ... trigger <mask> <value> <edge> <before>
                                         after usb3 relay or usb3 inputs: wait for the first sample that has value on the lines of mask and, if edge has a line, changes on one of those; keep about before samples from before it (at most 4,088). Numbers may be 0x hexadecimal
   usb3 relay [blocks] [packets] [rate]  on USB 3, with the stream design loaded (gateware/stream): switch the HSPI block on, start the design (at rate samples per second if given), have the firmware pass the FPGA's blocks on to the stream endpoint in bursts of 4 packets, check every block and sample, stop after that many (16,384) and say how fast they came. Firmware that relays until stopped is asked for no count and stopped by this program, so a run may pass 2^32 blocks; on firmware that cannot, the relay has a count and a run takes at most 4,294,967,295 packets. A line a minute says how far a long run is. The first wrong block ends the run. A design without settings has to be freshly loaded instead. With LOGICA_DUMP=<file>, a wrong block and the one before it are written there. With LOGICA_RELAY_ARM=<tenths of a µs>, firmware with the relay's short path arms the next burst no sooner than that after a burst's end (at least 0.3 µs, its own)
   ... counted                           after usb3 relay: ask for the relay with a count even of firmware that relays until stopped
+  ... fast                              after usb3 relay: the rate is the fast design's (1 GS/s divided by a whole number), as for 32 channels at 125,000,000 or 4 at 1,000,000,000; without a rate each mode runs at its own
   usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
   usb3 last                             what the last such try reported
@@ -756,9 +757,9 @@ fn echo<L: Link>(firmware: &mut Firmware<L>, count: u32) -> Result<(), String> {
 enum Start<'a> {
     /// The clocks per sample (with the channels), the top's word and a trigger.
     Plain(u32, u32, Option<fpga_wire::Trigger>),
-    /// For the fast design (`gateware/fast`): the threshold's duty and sign, and the lane map.
-    /// Nothing in it switches the PWM outputs on.
-    Fast(u16, bool, &'a fpga_wire::LaneMap),
+    /// For the fast design (`gateware/fast`): word 0 (its mode), the threshold's duty and sign,
+    /// and the lane map. Nothing in it switches the PWM outputs on.
+    Fast(u32, u16, bool, &'a fpga_wire::LaneMap),
 }
 
 /// Switches the HSPI block on and starts the capture design loaded: its count, frame numbers
@@ -775,7 +776,9 @@ fn start_design<L: Link>(firmware: &mut Firmware<L>, start: Start<'_>) -> Result
     let started = match start {
         Start::Plain(divide, top, Some(trigger)) => firmware.fpga_start_triggered(divide, top, trigger),
         Start::Plain(divide, top, None) => firmware.fpga_start(divide, top),
-        Start::Fast(duty, sign, map) => firmware.fpga_start_fast(duty, sign, map),
+        Start::Fast(word, duty, sign, map) => {
+            firmware.fpga_start_mapped(word, fpga_wire::fast_top_word(duty, sign), None, map)
+        }
     };
     match started {
         Ok(_) => Ok(()),
@@ -818,8 +821,17 @@ fn dump_blocks(path: &std::ffi::OsStr, before: Option<&[u8; BLOCK_BYTES]>, wrong
     }
 }
 
-/// The rate `usb3 fast` reports at unless told: the fast design's one build, 8 lanes at 250 MS/s.
-const FAST_RATE: u32 = 250_000_000;
+/// The fast design's base rate: its start's word 0 counts sample times of 1 ns.
+const FAST_BASE_HZ: u32 = 1_000_000_000;
+
+/// The rate of the fast design's mode for `channels` (gateware/fast/rtl/fast_modes.v): 2 Gbit/s
+/// of samples, as stock streams, but 1 GS/s at most; `usb3 fast` asks for it unless told.
+fn fast_rate(channels: u32) -> u32 {
+    match channels {
+        0..=2 => FAST_BASE_HZ,
+        _ => 2_000_000_000 / channels,
+    }
+}
 
 /// The most blocks `usb3 relay` takes: far more than a day at the link's rate.
 const RELAY_MOST_BLOCKS: u64 = 1 << 48;
@@ -855,6 +867,10 @@ struct RelayRun {
     packets: u8,
     rate: Option<u32>,
     counted: bool,
+    /// The channels: the first that many inputs; 1 and 2 folded (`fpga::fast_fold`).
+    channels: u32,
+    /// The rate in the fast design's sample times of 1 ns (`... fast`), not clocks of 10 ns.
+    fast_base: bool,
 }
 
 /// On USB 3, with the stream design loaded: starts it and has the firmware pass the FPGA's
@@ -864,10 +880,10 @@ struct RelayRun {
 fn relay<L: Link>(
     firmware: &mut Firmware<L>,
     run: RelayRun,
-    width: Width,
     trigger: Option<fpga_wire::Trigger>,
 ) -> Result<(), String> {
-    let RelayRun { blocks, packets, rate, counted } = run;
+    let RelayRun { blocks, packets, rate, counted, channels, fast_base } = run;
+    let (width, times) = fpga_wire::fast_fold(channels).ok_or("no such count of channels")?;
     if firmware.description().link != 3 {
         return Err("The relay runs on USB 3: load the design, then usb3 stay.".into());
     }
@@ -898,9 +914,15 @@ fn relay<L: Link>(
         }
     );
     // The block's frame number starts at 0, as does the design's after a start.
-    let divide = rate.and_then(fpga_wire::divide).unwrap_or(0);
-    start_design(firmware, Start::Plain(fpga_wire::rate_word(divide, width), 0, trigger))?;
-    let mut check = StreamCheck::with_width(width);
+    let divide = rate
+        .and_then(
+            |rate| if fast_base { fpga_wire::divide_at(FAST_BASE_HZ, rate) } else { fpga_wire::divide(rate) },
+        )
+        .unwrap_or(0);
+    // the fast design's word 0: for 1 or 2 channels the sample times each sample holds too
+    let word = fpga_wire::fast_rate_word(divide, channels).unwrap_or(fpga_wire::rate_word(divide, width));
+    start_design(firmware, Start::Plain(word, 0, trigger))?;
+    let mut check = StreamCheck::folded(width, times);
     let mut wrong: Option<String> = None;
     let mut quiet = false;
     let mut bytes = 0u64;
@@ -946,7 +968,7 @@ fn relay<L: Link>(
                 started.elapsed().as_secs_f64() / 60.0,
                 check.blocks,
                 check.lost_blocks,
-                check.dropped
+                check.dropped * u64::from(times)
             );
             (reported, reported_bytes) = (std::time::Instant::now(), bytes);
         }
@@ -963,11 +985,17 @@ fn relay<L: Link>(
         bytes / BLOCK_BYTES as u64,
         megabytes / seconds
     );
+    // folded, a block's sample is `times` samples of the channels
+    let per = u64::from(times);
     #[allow(clippy::cast_precision_loss)]
-    let rate = check.samples as f64 / seconds / 1e6;
+    let rate = (check.samples * per) as f64 / seconds / 1e6;
     println!(
-        "{} blocks right, {} of them runs: {} samples, each the pattern's ({rate:.1} MS/s arrived); {} the design says it dropped; {} blocks lost on the way.",
-        check.blocks, check.run_blocks, check.samples, check.dropped, check.lost_blocks
+        "{} blocks right, {} of them runs: {} samples of {channels} channels, each the pattern's ({rate:.1} MS/s arrived); {} the design says it dropped; {} blocks lost on the way.",
+        check.blocks,
+        check.run_blocks,
+        check.samples * per,
+        check.dropped * per,
+        check.lost_blocks
     );
     shape.report();
     if trigger.is_some() {
@@ -1125,6 +1153,35 @@ struct BitCount {
 }
 
 impl BitCount {
+    /// Counts `count` samples of a block with `value` and returns the last sample time's
+    /// channels; `before` is the one counted before, for the changes. Folded (`times` 2 or 4,
+    /// `fpga::fast_fold`), each sample holds `times` sample times of `lines` channels, the
+    /// earliest lowest, which are counted one by one: `count` of them in a row repeat the same
+    /// `times` values, so the changes between them repeat too.
+    fn count_run(&mut self, before: Option<u32>, value: u32, count: u64, times: u32, lines: usize) -> u32 {
+        let each: Vec<u32> = fpga_wire::unfold(value, times).collect();
+        let last = *each.last().unwrap_or(&value);
+        self.samples += count * each.len() as u64;
+        for bit in 0..lines {
+            let high = each.iter().filter(|time| *time >> bit & 1 != 0).count() as u64;
+            self.high[bit] += high * count;
+            let mut changes = 0;
+            let mut previous = before;
+            for time in &each {
+                if previous.is_some_and(|previous| (previous ^ time) >> bit & 1 != 0) {
+                    changes += 1;
+                }
+                previous = Some(*time);
+            }
+            // each further sample: from the last time of the one before round to the last
+            let round = (0..each.len())
+                .filter(|&at| (each[at] ^ each[(at + 1) % each.len()]) >> bit & 1 != 0)
+                .count();
+            self.changes[bit] += changes + (count - 1) * round as u64;
+        }
+        last
+    }
+
     /// One bit as the bench reads it: low, high, or the frequency it changes at.
     fn say(&self, bit: usize, rate: u32) -> String {
         if self.samples == 0 {
@@ -1148,10 +1205,12 @@ fn inputs<L: Link>(
     setting: fpga_wire::InputsSetting,
     blocks: u32,
     rate: u32,
-    width: Width,
+    (width, times): (Width, u32),
     trigger: Option<fpga_wire::Trigger>,
-    map: Option<&fpga_wire::LaneMap>,
+    // the fast design: its lane map and its start's word 0
+    fast: Option<(&fpga_wire::LaneMap, u32)>,
 ) -> Result<(), String> {
+    let map = fast.map(|(map, _)| map);
     if firmware.description().link != 3 || firmware.description().capabilities & CAN_RELAY == 0 {
         return Err("This runs on USB 3 with firmware that relays: load the design, then usb3 stay.".into());
     }
@@ -1162,17 +1221,20 @@ fn inputs<L: Link>(
         );
     }
     let divide = fpga_wire::divide(rate).unwrap_or(0);
-    match map {
-        Some(map) => start_design(firmware, Start::Fast(setting.duty, setting.sign, map))?,
+    match fast {
+        Some((map, word)) => start_design(firmware, Start::Fast(word, setting.duty, setting.sign, map))?,
         None => start_design(
             firmware,
             Start::Plain(fpga_wire::rate_word(divide, width), setting.word(), trigger),
         )?,
     }
     let mut decoder = Decoder::new(width);
-    let lines = width.bits() as usize;
+    // the channels: folded, a sample of the block holds `times` sample times of fewer
+    let lines = (width.bits() / times.max(1)) as usize;
+    let per = u64::from(times.max(1));
     // the input each bit of a sample is: the lane map's, or the bit's own number
-    let input_of = |bit: usize| map.map_or(bit, |map| usize::from(map.inputs()[bit]));
+    let input_of =
+        |bit: usize| map.and_then(|map| map.inputs().get(bit)).map_or(bit, |input| usize::from(*input));
     let settle = u64::from(rate) / 50;
     let mut counts: std::collections::BTreeMap<u32, BitCount> = std::collections::BTreeMap::new();
     // the setting being counted, where it began, and the value before
@@ -1195,20 +1257,11 @@ fn inputs<L: Link>(
         let from = run.index.max(began + if sweep { settle } else { 0 });
         let end = run.index + run.count;
         if end <= from {
-            before.set(Some(run.value));
+            before.set(fpga_wire::unfold(run.value, times).last());
             return;
         }
         let entry = counts.entry(key).or_default();
-        entry.samples += end - from;
-        for bit in 0..lines {
-            if run.value >> bit & 1 != 0 {
-                entry.high[bit] += end - from;
-            }
-            if before.get().is_some_and(|value| (value ^ run.value) >> bit & 1 != 0) {
-                entry.changes[bit] += 1;
-            }
-        }
-        before.set(Some(run.value));
+        before.set(Some(entry.count_run(before.get(), run.value, end - from, times, lines)));
     };
     let started = std::time::Instant::now();
     let result = firmware.stream_relay(4, blocks.div_ceil(4), least_blocks_per_second(rate), &mut |piece| {
@@ -1249,19 +1302,21 @@ fn inputs<L: Link>(
     if let Some(wrong) = wrong {
         return Err(wrong);
     }
+    // folded, counted in sample times of the channels
+    let (samples, dropped) = (samples * per, dropped * per);
     #[allow(clippy::cast_precision_loss)]
     let length = samples as f64 / f64::from(rate);
     println!(
-        "{samples} samples ({length:.2} s of signal) in {seconds:.2} s; {dropped} dropped by the design."
+        "{samples} samples of {lines} channels ({length:.2} s of signal) in {seconds:.2} s; {dropped} dropped by the design."
     );
     if let (Some(first), Some(last)) = (gaps.first(), gaps.last()) {
         println!(
             "Dropped in {} places: the first {} at sample {}, the last {} at sample {}.",
             gaps.len(),
-            first.1,
-            first.0,
-            last.1,
-            last.0
+            first.1 * per,
+            first.0 * per,
+            last.1 * per,
+            last.0 * per
         );
     }
     if trigger.is_some() {
@@ -1528,26 +1583,25 @@ fn map_lines<L: Link>(
 fn run() -> Result<(), String> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
-    // `... channels <4|8|16|32>` at the end of usb3 relay or usb3 inputs (before a trigger)
+    // `... channels <1|2|4|8|16|32>` at the end of usb3 relay, inputs or fast (before a trigger);
+    // 1 and 2 are the fast design's folded modes, in blocks of 4 lanes
     let channels_given = words.contains(&"channels");
-    let width = match words.iter().position(|word| *word == "channels") {
+    let channels = match words.iter().position(|word| *word == "channels") {
         Some(at) => {
-            let width = match words.get(at + 1) {
-                Some(&"4") => Width::W4,
-                Some(&"8") => Width::W8,
-                Some(&"16") => Width::W16,
-                Some(&"32") => Width::W32,
-                _ => {
-                    return Err(
-                        "channels takes 4, 8, 16 or 32: the first that many inputs go in a sample.".into()
-                    );
-                }
-            };
+            let channels = words
+                .get(at + 1)
+                .and_then(|text| text.parse::<u32>().ok())
+                .filter(|channels| fpga_wire::fast_fold(*channels).is_some())
+                .ok_or("channels takes 1, 2, 4, 8, 16 or 32: the first that many inputs go in a sample (1 and 2 only on the fast design).")?;
             words.drain(at..at + 2);
-            width
+            channels
         }
-        None => Width::W32,
+        None => 32,
     };
+    let (width, times) = fpga_wire::fast_fold(channels).unwrap_or((Width::W32, 1));
+    if times > 1 && words.starts_with(&["usb3", "inputs"]) {
+        return Err("channels 1 and 2 are the fast design's: the inputs design takes 4, 8, 16 or 32.".into());
+    }
     // `... lanes <input,input,...>` at the end of usb3 fast: the input of each lane, in order
     let lanes = match words.iter().position(|word| *word == "lanes") {
         Some(at) => {
@@ -1590,6 +1644,14 @@ fn run() -> Result<(), String> {
         }
         None => false,
     };
+    // `... fast` at the end of usb3 relay: the rate counts the fast design's 1 ns, not 10 ns
+    let fast_base = match words.iter().position(|word| *word == "fast") {
+        Some(at) if words.starts_with(&["usb3", "relay"]) => {
+            words.remove(at);
+            true
+        }
+        _ => false,
+    };
     // Read the words first, so that a wrong one does not need the analyser.
     enum Plan {
         Describe,
@@ -1611,8 +1673,8 @@ fn run() -> Result<(), String> {
         Stream(u32, u8),
         Relay(u64, u8, Option<u32>),
         Inputs(bool, u32, u32, u16, bool),
-        /// The fast design: blocks, the rate it runs at (for the report), duty, sign, lane map.
-        Fast(u32, u32, u16, bool, fpga_wire::LaneMap),
+        /// The fast design: blocks, the rate, duty, sign, lane map and the start's word 0 (the mode).
+        Fast(u32, u32, u16, bool, fpga_wire::LaneMap, u32),
         Hspi,
         HspiOn(u8, u8),
         HspiOff,
@@ -1701,8 +1763,14 @@ fn run() -> Result<(), String> {
             let blocks = rest.first().map_or(Some(65_536), |text| {
                 text.parse().ok().filter(|count| (1..=16_777_216).contains(count))
             });
-            let rate = rest.get(1).map_or(Some(FAST_RATE), |text| {
-                text.parse().ok().filter(|rate| (1..=1_000_000_000).contains(rate))
+            // the rate: the mode's own for the channels unless given
+            let fast_channels = match (&lanes, channels_given) {
+                (Some(inputs), false) => u32::try_from(inputs.len()).unwrap_or(0),
+                (_, true) => channels,
+                (None, false) => 8,
+            };
+            let rate = rest.get(1).map_or(Some(fast_rate(fast_channels)), |text| {
+                text.parse().ok().filter(|rate| fpga_wire::divide_at(FAST_BASE_HZ, *rate).is_some())
             });
             let duty = rest.get(2).map_or(Some(384), |text| text.parse().ok().filter(|duty| *duty < 2048));
             let sign = rest.get(3).map_or(Some(false), |text| match *text {
@@ -1711,26 +1779,32 @@ fn run() -> Result<(), String> {
                 _ => None,
             });
             let (Some(blocks), Some(rate), Some(duty), Some(sign)) = (blocks, rate, duty, sign) else {
-                return Err("usb3 fast takes the blocks to pass on, the sample rate the build runs at (250,000,000), the threshold's duty (0 to 2,047) and its sign (0 or 1).".into());
+                return Err("usb3 fast takes the blocks to pass on, the sample rate (1 GS/s divided by a whole number; the mode's own unless given), the threshold's duty (0 to 2,047) and its sign (0 or 1).".into());
             };
             if trigger.is_some() {
                 return Err("The fast design reads no trigger: leave trigger out.".into());
             }
-            let first = |count: usize| (0..=31u8).take(count).collect::<Vec<u8>>();
+            let first = |count: u32| (0..=31u8).take(count as usize).collect::<Vec<u8>>();
             let inputs = match (&lanes, channels_given) {
-                (Some(inputs), true) if inputs.len() != width.bits() as usize => {
+                (Some(inputs), true) if inputs.len() != channels as usize => {
                     return Err(format!(
-                        "channels {} and {} lanes do not go together: a sample has one lane for each channel.",
-                        width.bits(),
+                        "channels {channels} and {} lanes do not go together: a sample has one lane for each channel.",
                         inputs.len()
                     ));
                 }
                 (Some(inputs), _) => inputs.clone(),
-                (None, true) => first(width.bits() as usize),
-                (None, false) => first(8),
+                (None, _) => first(fast_channels),
             };
-            let map = fpga_wire::LaneMap::new(&inputs).map_err(|error| error.to_string())?;
-            Plan::Fast(blocks, rate, duty, sign, map)
+            if fpga_wire::fast_fold(fast_channels).is_none() {
+                return Err("lanes takes 1, 2, 4, 8 or 16 inputs, each once, lane 0 first.".into());
+            }
+            // 32 channels take every input and no map; the design ignores one, and the start
+            // carries the first 16 as any start must
+            let map_inputs = if fast_channels == 32 { first(16) } else { inputs };
+            let map = fpga_wire::LaneMap::folded(&map_inputs).map_err(|error| error.to_string())?;
+            let divide = fpga_wire::divide_at(FAST_BASE_HZ, rate).unwrap_or(0);
+            let word = fpga_wire::fast_rate_word(divide, fast_channels).ok_or("no such mode")?;
+            Plan::Fast(blocks, rate, duty, sign, map, word)
         }
         ["usb3", "relay", blocks, rest @ ..] if rest.len() <= 2 => {
             let blocks = blocks.parse().ok().filter(|count| (1..=RELAY_MOST_BLOCKS).contains(count));
@@ -1739,7 +1813,17 @@ fn run() -> Result<(), String> {
                 None => Some(4),
             };
             let rate = match rest.get(1) {
-                Some(text) => text.parse().ok().filter(|rate| fpga_wire::divide(*rate).is_some()).map(Some),
+                Some(text) => text
+                    .parse()
+                    .ok()
+                    .filter(|rate| {
+                        if fast_base {
+                            fpga_wire::divide_at(FAST_BASE_HZ, *rate).is_some()
+                        } else {
+                            fpga_wire::divide(*rate).is_some()
+                        }
+                    })
+                    .map(Some),
                 None => Some(None),
             };
             match (blocks, packets, rate) {
@@ -1973,16 +2057,17 @@ fn run() -> Result<(), String> {
             result.map_err(failed)?;
         }
         Plan::Relay(blocks, packets, rate) => {
-            relay(&mut firmware, RelayRun { blocks, packets, rate, counted }, width, trigger)?;
+            relay(&mut firmware, RelayRun { blocks, packets, rate, counted, channels, fast_base }, trigger)?;
         }
         Plan::Inputs(sweep, blocks, rate, duty, sign) => {
             let setting = fpga_wire::InputsSetting { duty, sign, test_outputs: true, sweep };
-            inputs(&mut firmware, setting, blocks, rate, width, trigger, None)?;
+            inputs(&mut firmware, setting, blocks, rate, (width, 1), trigger, None)?;
         }
-        Plan::Fast(blocks, rate, duty, sign, map) => {
+        Plan::Fast(blocks, rate, duty, sign, map, word) => {
             // the threshold only: the test outputs stay off (this path never sets them)
             let setting = fpga_wire::InputsSetting { duty, sign, test_outputs: false, sweep: false };
-            inputs(&mut firmware, setting, blocks, rate, map.width(), None, Some(&map))?;
+            let fold = (fpga_wire::width_of(word), fpga_wire::times_of(word));
+            inputs(&mut firmware, setting, blocks, rate, fold, None, Some((&map, word)))?;
         }
         Plan::Usb3Try(tenths, mode, survey) => {
             let away_only = mode != 0 && mode != 4;
@@ -2138,4 +2223,61 @@ fn run() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_run_counts_samples_highs_and_changes() {
+        let mut count = BitCount::default();
+        let last = count.count_run(None, 0b101, 10, 1, 8);
+        assert_eq!(last, 0b101);
+        assert_eq!(count.samples, 10);
+        assert_eq!((count.high[0], count.high[1], count.high[2]), (10, 0, 10));
+        assert_eq!(count.changes[0], 0, "nothing before it");
+        count.count_run(Some(last), 0b100, 5, 1, 8);
+        assert_eq!((count.changes[0], count.changes[2]), (1, 0));
+        // 32 lanes: the top bit counts too
+        let mut wide = BitCount::default();
+        wide.count_run(Some(0), 1 << 31, 3, 1, 32);
+        assert_eq!((wide.high[31], wide.changes[31]), (3, 1));
+    }
+
+    #[test]
+    fn a_folded_run_counts_each_sample_time() {
+        // 1 channel, four times a sample: 0,1,1,0 repeated three times is 12 sample times, 6
+        // high, and changes 0>1 and 1>0 in each, and 0>0 between them: 6, plus none from before
+        let mut count = BitCount::default();
+        let last = count.count_run(Some(0), 0b0110, 3, 4, 1);
+        assert_eq!(last, 0);
+        assert_eq!((count.samples, count.high[0], count.changes[0]), (12, 6, 6));
+        // 2 channels, two times: (ch0, ch1) = (1, 0) then (0, 1), twice; from (1, 0) before
+        let mut two = BitCount::default();
+        let last = two.count_run(Some(0b01), 0b10_01, 2, 2, 2);
+        assert_eq!(last, 0b10);
+        assert_eq!(two.samples, 4);
+        assert_eq!((two.high[0], two.high[1]), (2, 2));
+        // ch0: 1>1 (none), 1>0, then 0>1, 1>0: 3; ch1 likewise 3
+        assert_eq!((two.changes[0], two.changes[1]), (3, 3));
+        // a steady input folded: no changes, every time high
+        let mut steady = BitCount::default();
+        steady.count_run(Some(1), 0xF, 1_000, 4, 1);
+        assert_eq!((steady.samples, steady.high[0], steady.changes[0]), (4_000, 4_000, 0));
+    }
+
+    #[test]
+    fn each_mode_has_its_rate() {
+        assert_eq!(fast_rate(1), 1_000_000_000);
+        assert_eq!(fast_rate(2), 1_000_000_000);
+        assert_eq!(fast_rate(4), 500_000_000);
+        assert_eq!(fast_rate(8), 250_000_000);
+        assert_eq!(fast_rate(16), 125_000_000);
+        assert_eq!(fast_rate(32), 62_500_000);
+        for channels in [1, 2, 4, 8, 16, 32] {
+            let divide = fpga_wire::divide_at(FAST_BASE_HZ, fast_rate(channels));
+            assert!(divide.is_some(), "{channels} channels: a whole number of nanoseconds");
+        }
+    }
 }

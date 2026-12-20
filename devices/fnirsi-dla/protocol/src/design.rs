@@ -45,8 +45,8 @@ pub const TAG_VERSION: u16 = 2;
 /// may take (the design's divider).
 pub const TAG_RATE: u16 = 3;
 /// Tag 4 (required): the widths, a word each: lanes in bits 7:0 (4, 8, 16 or 32), flags in
-/// 15:8 ([`MODE_NEEDS_MEMORY`]), the fewest base clocks a sample takes in bits 31:16 (the width's
-/// top rate is the base rate over it).
+/// 15:8 ([`MODE_NEEDS_MEMORY`], [`MODE_ONLY_TOP`], [`MODE_FOLDS`]), the fewest base clocks a
+/// sample takes in bits 31:16 (the width's top rate is the base rate over it).
 pub const TAG_WIDTHS: u16 = 4;
 /// Tag 5 (required): the inputs. One word: how many in bits 7:0, bit 8 set when the person may
 /// choose any inputs for the lanes (the start frame's lane map), clear when only the first ones
@@ -62,6 +62,14 @@ pub const TAG_MEMORY: u16 = 7;
 /// In a width's flags: the width's top rates need the memory in the path (the plain stream is
 /// more than the link carries), so with no calibrated memory the host must not offer them.
 pub const MODE_NEEDS_MEMORY: u8 = 0x01;
+/// In a width's flags: the width samples at its top rate only, not at the lower rates of the
+/// divider: the start's divide must be the width's least. The fast design's widths are each one
+/// fixed rate (gateware/fast, "The modes"). Added 2026-12-20 (#208).
+pub const MODE_ONLY_TOP: u8 = 0x02;
+/// In a width's flags, for 4 lanes only: the design also takes 2 and 1 channels at 2 and 4 times
+/// the width's top rate, folded into its 4-lane samples (the start's word 0 bits 27:26,
+/// [`crate::fpga::fast_fold`]). Added 2026-12-20 (#208).
+pub const MODE_FOLDS: u8 = 0x04;
 /// In the memory's flags: the memory is on the board and the design uses it.
 pub const MEMORY_PRESENT: u32 = 0x01;
 /// In the memory's flags: its trial passed, so it holds samples without a wrong bit.
@@ -76,6 +84,21 @@ pub struct Mode {
     pub needs_memory: bool,
     /// The fewest base clocks a sample takes: the width's top rate is the base rate over it.
     pub least_divide: u16,
+    /// Only the top rate ([`MODE_ONLY_TOP`]).
+    pub only_top: bool,
+    /// 4 lanes that also fold 2 and 1 channels ([`MODE_FOLDS`]).
+    pub folds: bool,
+}
+
+impl Mode {
+    /// Whether the width samples `divide` base clocks apart, with the design's `most_divide`.
+    pub const fn takes(&self, divide: u32, most_divide: u32) -> bool {
+        if self.only_top {
+            divide == self.least_divide as u32
+        } else {
+            divide >= self.least_divide as u32 && divide <= most_divide
+        }
+    }
 }
 
 /// The design's memory.
@@ -157,6 +180,32 @@ impl fmt::Display for ReportError {
 
 impl std::error::Error for ReportError {}
 
+/// What the fast design's builds with the memory report (gateware/fast, "The modes"): 1 ns base
+/// clocks; 4 lanes at 500 MS/s that fold 2 and 1 channels at 1 GS/s, 8 at 250 MS/s, 16 at 125,
+/// 32 at 62.5, each its top rate only; any of the 32 inputs; the memory of 512 MiB, calibrated
+/// or not as it is when asked. The rates the design takes beyond these (4 lanes at 1 GS/s,
+/// 32 at 125 MS/s) drop and are not reported. `pattern`: the build that sends the test pattern.
+pub fn fast(pattern: bool, calibrated: bool) -> Report {
+    let mode = |lanes: u8, least_divide: u16| Mode {
+        lanes,
+        needs_memory: false,
+        least_divide,
+        only_top: true,
+        folds: lanes == 4,
+    };
+    Report {
+        name: if pattern { "fast pattern" } else { "fast" }.to_string(),
+        version: [0, 1, 0],
+        base_rate_hz: 1_000_000_000,
+        most_divide: 16,
+        modes: vec![mode(4, 2), mode(8, 4), mode(16, 8), mode(32, 16)],
+        inputs: 32,
+        any_inputs: true,
+        window_words: None,
+        memory: Some(Memory { present: true, calibrated, mebibytes: 512 }),
+    }
+}
+
 /// A report from the checksummed words of its fields: for tests, and for the design's simulation
 /// to be compared with. `fields` are whole fields (a header word and its body, one after the
 /// other).
@@ -197,9 +246,10 @@ impl Report {
             .modes
             .iter()
             .map(|mode| {
-                u32::from(mode.lanes)
-                    | u32::from(if mode.needs_memory { MODE_NEEDS_MEMORY } else { 0 }) << 8
-                    | u32::from(mode.least_divide) << 16
+                let flags = if mode.needs_memory { MODE_NEEDS_MEMORY } else { 0 }
+                    | if mode.only_top { MODE_ONLY_TOP } else { 0 }
+                    | if mode.folds { MODE_FOLDS } else { 0 };
+                u32::from(mode.lanes) | u32::from(flags) << 8 | u32::from(mode.least_divide) << 16
             })
             .collect();
         fields.extend(field(TAG_WIDTHS, &modes));
@@ -235,6 +285,9 @@ impl Report {
             }
             if mode.least_divide == 0 || u32::from(mode.least_divide) > self.most_divide {
                 return Err(ReportError::Malformed("a width's fastest rate is not within the divider"));
+            }
+            if mode.folds && mode.lanes != 4 {
+                return Err(ReportError::Malformed("a width that is not 4 lanes says it folds"));
             }
             if self.modes[..place].iter().any(|before| before.lanes == mode.lanes) {
                 return Err(ReportError::Malformed("a width is listed twice"));
@@ -328,6 +381,8 @@ impl Report {
                             lanes: word as u8,
                             needs_memory: (word >> 8) as u8 & MODE_NEEDS_MEMORY != 0,
                             least_divide: (word >> 16) as u16,
+                            only_top: (word >> 8) as u8 & MODE_ONLY_TOP != 0,
+                            folds: (word >> 8) as u8 & MODE_FOLDS != 0,
                         })
                         .collect();
                 }

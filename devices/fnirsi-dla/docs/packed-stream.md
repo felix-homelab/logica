@@ -149,6 +149,34 @@ knows what it asked for, and a block is read the same whichever inputs fill its 
   has no map ignores words past the ones it uses (the firmware passes the payload on as it is).
   The report says whether the design takes a map (`any inputs`); the host sends one only then.
 
+## One and two channels: folded into 4 lanes
+
+There is no width under 4 lanes: the two bits of a block's width are all used. So 1 and 2
+channels at 1 GS/s ride in blocks of 4 lanes, **folded** (decided 2026-12-20, issue #208): each
+sample of the block holds 2 sample times of the 2 channels, or 4 of the 1, the earliest in the
+lowest bits. Lane `c + t * channels` is channel `c` at sample time `t`, so the 32-bit words are
+those a width of 2 or 1 lanes would have, the first sample lowest. A block's index, its count of
+samples and the samples said dropped count its 4-lane samples, each 2 or 4 sample times long.
+
+| Channels | At 1 GS/s in blocks | With 4 lanes, 2 or 3 unused |
+|---|---|---|
+| 2 | 256 MB/s | 512 MB/s |
+| 1 | 128 MB/s | 512 MB/s |
+
+With lanes unused (the block layout as it is, nothing new to say) 1 GS/s would be 512 MB/s,
+more than the link's 480 and the relay's 268: never without drops. Folded it is what 8 channels
+at 250 MS/s is.
+
+**This adds to the start, not to the block.** Bits 27:26 of the start's word 0 say the sample
+times a 4-lane sample holds: 0 one (as before), 1 two (2 channels), 2 four (1 channel); bits
+25:24 say 4 lanes (3) and the lane map has 4 lanes, of which the first 1 or 2 are the channels
+(`fpga::fast_rate_word`, `fpga::fast_fold`, `LaneMap::folded`). A block of a folded capture is
+a block of 4 channels in every respect; only the host, which asked for the fold, reads it
+unfolded (`fpga::unfold`, `StreamCheck::folded`). A design that does not know the bits ignores
+them and sends 4 channels; a host before the fold never sets them. Only the fast design's build
+with its modes (`gateware/fast`, `fast_modes.v`) reads them so far, and its report says so
+(bit 2 of the 4-lane width's flags, "The design reports itself").
+
 ## The design reports itself
 
 A design answers a **describe frame** (free bits 3; its payload is ignored) with a report as a
@@ -180,7 +208,7 @@ with words that say what is wrong.
 | 1 | name: UTF-8 bytes, low byte first, zero padded, at most 32 | |
 | 2 | version: major bits 7:0, minor 15:8, patch 23:16 | |
 | 3 | rates: word 0 the base rate in Hz (1,000,000,000 for the fast designs), word 1 the most base clocks a sample takes | required |
-| 4 | widths, a word each: lanes in bits 7:0 (4, 8, 16, 32), flags in 15:8 (bit 0: needs the memory), the fewest base clocks a sample takes in 31:16 | required |
+| 4 | widths, a word each: lanes in bits 7:0 (4, 8, 16, 32), flags in 15:8 (bit 0: needs the memory; bit 1: its top rate only; bit 2: folds 2 and 1 channels, 4 lanes only), the fewest base clocks a sample takes in 31:16 | required |
 | 5 | inputs: how many in bits 7:0, bit 8 set when any inputs may be chosen (the lane map) | required |
 | 6 | the window's depth in words of the ring | |
 | 7 | the memory: word 0 flags (bit 0 present, bit 1 calibrated), word 1 its size in MiB | |
@@ -189,6 +217,14 @@ with words that say what is wrong.
   divide 1 (1 GS/s), 8 at 2 (500 MS/s), 16 at 4 (250 MS/s), 32 at 8 (125 MS/s). Every rate
   that is the base rate over a whole divide between that and the most is offered: 200 MS/s is
   divide 5. The start's word 0 counts these base clocks (1 ns for the fast design).
+- **A width with bit 1 (its top rate only)** samples at its least divide and no other: the
+  start's divide picks nothing else. The driver offers such a width only that rate, and takes a
+  wider width that has the rate asked for (3 channels at 250 MS/s on 8 lanes when 4 lanes
+  sample at 500 only). The fast design's widths are each one rate (`gateware/fast`, "The
+  modes"). **Bit 2 (folds)**, on 4 lanes only: the design also takes 2 and 1 channels at 2 and 4
+  times the width's top rate, folded ("One and two channels"); the driver does not ask for it
+  yet. Both bits added 2026-12-20 (#208), before any report had reached a host from a device:
+  a reader that knows neither would offer rates such a design does not take.
 - A width that needs the memory (the plain stream is more than the link carries, 512 MB/s
   against the link's 480 MB/s raw) is **not offered** unless the report says the memory is
   present and calibrated (the trial of #134). A report with no memory field counts as no memory.
@@ -215,7 +251,9 @@ came; the driver reads the rest of a longer report from the same buffer. When th
 opened (`OurAnalyser::opened`), a firmware that says it can (bit 2 of byte 12 of its describe
 reply) is asked, with the HSPI block on for that only and 20 ms for the answer. A firmware that
 cannot (the one installed today, also 0.2.0) is not asked, and a design that does not answer
-(every design so far) or that takes no frame leaves the fixed capabilities; so does a report that
+(every design before the fast design's builds with the modes, which answer from 2026-12-20, in
+simulation against this reader: `gateware/fast`, "The report") or that takes no frame leaves
+the fixed capabilities; so does a report that
 cannot be read, and the first capture then says why in a note. That firmware is built and
 tested against the driver, not installed. A design ignores the describe frame's payload; the
 layout is what the design's simulation and the driver are written against.

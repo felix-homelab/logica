@@ -14,20 +14,20 @@ use logica_fnirsi_dla_protocol::packed::Width;
 use crate::capture::{MAX_SAMPLES, capabilities, width_for};
 
 /// The rates a person is offered, as far as a design's base rate and divider allow them.
-const RATES_HZ: [f64; 22] = [
-    1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 50e6, 25e6, 20e6, 10e6, 5e6, 2e6, 1e6, 500e3, 200e3, 100e3, 50e3,
-    20e3, 10e3, 5e3, 2e3, 1e3,
+const RATES_HZ: [f64; 23] = [
+    1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 62.5e6, 50e6, 25e6, 20e6, 10e6, 5e6, 2e6, 1e6, 500e3, 200e3,
+    100e3, 50e3, 20e3, 10e3, 5e3, 2e3, 1e3,
 ];
 
 /// The capabilities a report gives for an analyser with `channels` inputs: the rates that are a
-/// whole number of the design's base clocks, and for each width it offers (with the memory as it
-/// is) the top rate for that many channels. `None` when the report offers no width, in which
+/// whole number of the design's base clocks and that a width takes (only its top rate, for a
+/// width that says so), and for each width it offers (with the memory as it is) the top rate for
+/// that many channels. `None` when the report offers no width, in which
 /// case the fixed capabilities stand.
 pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities> {
     let modes = report.offered();
     modes.last()?;
     let inputs = channels.min(u32::from(report.inputs));
-    let fastest = modes.iter().map(|mode| mode.least_divide).min()?;
     let divider = report.most_divide.min(fpga_wire::MOST_DIVIDE);
     let rates_hz: Vec<f64> = RATES_HZ
         .iter()
@@ -36,7 +36,7 @@ pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities>
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let hz = rate as u32;
             fpga_wire::divide_at(report.base_rate_hz, hz)
-                .is_some_and(|divide| divide >= u32::from(fastest) && divide <= divider)
+                .is_some_and(|divide| modes.iter().any(|mode| mode.takes(divide, divider)))
         })
         .collect();
     if rates_hz.is_empty() {
@@ -111,19 +111,18 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
         return Err(DeviceError::new("Enable at least one channel."));
     };
     let count = u32::try_from(inputs.len()).unwrap_or(u32::MAX);
-    let fit = |wanted: u32| modes.iter().find(|mode| u32::from(mode.lanes) >= wanted);
-    let (mode, why) = if report.any_inputs {
-        (fit(count), format!("{count} channels"))
+    let (wanted, why) = if report.any_inputs {
+        (count, format!("{count} channels"))
     } else {
-        (fit(highest + 1), format!("channel {highest}, as this design reads only the first inputs"))
+        (highest + 1, format!("channel {highest}, as this design reads only the first inputs"))
     };
-    let Some(mode) = mode else {
+    let fits: Vec<&Mode> = modes.iter().filter(|mode| u32::from(mode.lanes) >= wanted).collect();
+    let Some(&&mode) = fits.first() else {
         let most = modes.last().map_or(0, |mode| mode.lanes);
         return Err(DeviceError::new(format!(
             "This design cannot capture {why}: its widest mode reads {most} lanes. Enable fewer channels."
         )));
     };
-    let width = Width::for_lanes(u32::from(mode.lanes)).unwrap_or(Width::W32);
     let top = f64::from(report.base_rate_hz) / f64::from(mode.least_divide);
     if rate_hz > top * (1.0 + 1e-9) {
         return Err(DeviceError::new(format!(
@@ -141,6 +140,21 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
                 f64::from(report.base_rate_hz) / 1e6
             ))
         })?;
+    // A width that samples at its top rate only takes no other: a wider one may.
+    let Some(&&mode) = fits.iter().find(|mode| mode.takes(divide, report.most_divide)) else {
+        let rates: Vec<String> = fits
+            .iter()
+            .filter(|mode| mode.only_top)
+            .map(|mode| {
+                format!("{} MS/s", f64::from(report.base_rate_hz) / f64::from(mode.least_divide) / 1e6)
+            })
+            .collect();
+        return Err(DeviceError::new(format!(
+            "This design captures {why} at {} only, each mode at one rate; choose one of those.",
+            rates.join(" or ")
+        )));
+    };
+    let width = Width::for_lanes(u32::from(mode.lanes)).unwrap_or(Width::W32);
 
     // 32 lanes read every input as it is. Otherwise the lanes are the inputs asked for in order,
     // then the lowest inputs that were not asked for, which the capture ignores; a design that

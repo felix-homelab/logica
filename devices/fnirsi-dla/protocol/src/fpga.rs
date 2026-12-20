@@ -70,6 +70,77 @@ pub fn rate_word(divide: u32, width: crate::packed::Width) -> u32 {
     (divide & MOST_DIVIDE) | channels << 24
 }
 
+/// Where a start's word 0 says how many sample times a sample of 4 lanes holds (bits 27:26,
+/// [`fast_rate_word`]). Designs before the fast design's modes do not read these bits.
+pub const TIMES_SHIFT: u32 = 26;
+
+/// How the fast design (`gateware/fast`, its modes taken from the start) carries `channels`
+/// channels: the width of its blocks and the sample times each sample of a block holds. There
+/// is no width under 4 lanes, so 1 and 2 channels ride in blocks of 4 lanes, **folded**: a
+/// sample of the block holds 4 sample times of the one channel, or 2 of the two, the earliest
+/// in the lowest bits (lane `c + t * channels` is channel `c` at time `t`). The block's index,
+/// count and drops then count its 4-lane samples, each `times` sample times long. Folded, 1 GS/s
+/// on 2 channels is 250 MB/s in blocks and on 1 channel 125, where 4 lanes at 1 GS/s with lanes
+/// unused would be 500. `None` for a count of channels the design has no mode for.
+pub const fn fast_fold(channels: u32) -> Option<(crate::packed::Width, u32)> {
+    use crate::packed::Width;
+    match channels {
+        1 => Some((Width::W4, 4)),
+        2 => Some((Width::W4, 2)),
+        4 => Some((Width::W4, 1)),
+        8 => Some((Width::W8, 1)),
+        16 => Some((Width::W16, 1)),
+        32 => Some((Width::W32, 1)),
+        _ => None,
+    }
+}
+
+/// A start's word 0 for the fast design: [`rate_word`] for the width that carries `channels`
+/// and, in bits 27:26, the sample times in a sample: 0 for one, 1 for two (2 channels), 2 for
+/// four (1 channel). `divide` counts base clocks of 1 ns; 0 asks for the width's own rate.
+pub fn fast_rate_word(divide: u32, channels: u32) -> Option<u32> {
+    let (width, times) = fast_fold(channels)?;
+    let times_code = match times {
+        2 => 1,
+        4 => 2,
+        _ => 0,
+    };
+    Some(rate_word(divide, width) | times_code << TIMES_SHIFT)
+}
+
+/// The width of the blocks a start's word 0 asks for: its channels code (bits 25:24: 0 for 32
+/// lanes, 1 for 16, 2 for 8, 3 for 4), which is not the block's width code.
+pub const fn width_of(word: u32) -> crate::packed::Width {
+    use crate::packed::Width;
+    match (word >> 24) & 3 {
+        0 => Width::W32,
+        1 => Width::W16,
+        2 => Width::W8,
+        _ => Width::W4,
+    }
+}
+
+/// The sample times a fast start's word 0 asks each sample to hold (1, 2 or 4).
+pub const fn times_of(word: u32) -> u32 {
+    match (word >> TIMES_SHIFT) & 3 {
+        1 => 2,
+        2 => 4,
+        _ => 1,
+    }
+}
+
+/// The 4-lane sample `value` of a folded block, unfolded: its `times` sample times of
+/// `4 / times` channels each, the earliest first. With `times` other than 2 or 4 the sample is
+/// not folded, and comes as it is, of whatever width.
+pub fn unfold(value: u32, times: u32) -> impl Iterator<Item = u32> {
+    let (times, channels, mask) = match times {
+        2 => (2, 2, 0b11),
+        4 => (4, 1, 0b1),
+        _ => (1, 0, u32::MAX),
+    };
+    (0..times).map(move |time| (value >> (time * channels)) & mask)
+}
+
 /// What a capture waits for (gateware/stream/rtl/sample_window.v): the first sample that has
 /// `value` on the lines of `mask`, if `edge` has a line differs on one of those from the
 /// sample before, and has `before` samples before it (a match sooner after the start is passed
@@ -165,6 +236,25 @@ impl LaneMap {
             seen |= 1 << input;
         }
         Ok(Self { inputs: inputs.to_vec() })
+    }
+
+    /// The map for a folded mode of the fast design ([`fast_fold`]): the 1 or 2 inputs
+    /// chosen on the first lanes, the rest of the 4 lanes the lowest inputs not chosen, which
+    /// the design samples and the host does not read. 4 or more inputs as [`LaneMap::new`].
+    pub fn folded(inputs: &[u8]) -> Result<Self, LaneMapError> {
+        if !matches!(inputs.len(), 1 | 2) {
+            return Self::new(inputs);
+        }
+        let mut lanes = inputs.to_vec();
+        for spare in 0..32u8 {
+            if lanes.len() == 4 {
+                break;
+            }
+            if !inputs.contains(&spare) {
+                lanes.push(spare);
+            }
+        }
+        Self::new(&lanes)
     }
 
     /// The input of each lane.
@@ -449,5 +539,70 @@ mod tests {
             assert_eq!(start[1], 0x800, "the sign alone");
             assert_eq!(LaneMap::from_words([start[6], start[7], start[8]], lanes), Ok(map));
         }
+    }
+
+    #[test]
+    fn a_fast_mode_says_its_width_and_how_many_times_a_sample_holds() {
+        use crate::packed::Width;
+        // what the design's testbench (gateware/fast/sim/fast_tb.v) sends for each mode
+        assert_eq!(fast_rate_word(0, 8), Some(0x0200_0000));
+        assert_eq!(fast_rate_word(0, 16), Some(0x0100_0000));
+        assert_eq!(fast_rate_word(0, 32), Some(0));
+        assert_eq!(fast_rate_word(8, 32), Some(8), "32 channels at 125 MS/s");
+        for (channels, width) in [
+            (1, Width::W4),
+            (2, Width::W4),
+            (4, Width::W4),
+            (8, Width::W8),
+            (16, Width::W16),
+            (32, Width::W32),
+        ] {
+            assert_eq!(width_of(fast_rate_word(4, channels).unwrap()), width, "{channels} channels");
+        }
+        assert_eq!(fast_rate_word(0, 4), Some(0x0300_0000));
+        assert_eq!(fast_rate_word(1, 4), Some(0x0300_0001), "4 channels at 1 GS/s");
+        assert_eq!(fast_rate_word(0, 2), Some(0x0700_0000), "two times of 2 channels");
+        assert_eq!(fast_rate_word(0, 1), Some(0x0B00_0000), "four times of 1 channel");
+        for channels in [0, 3, 5, 12, 33] {
+            assert_eq!(fast_rate_word(0, channels), None, "{channels} channels");
+        }
+        for channels in [1, 2, 4, 8, 16, 32] {
+            let (width, times) = fast_fold(channels).unwrap();
+            assert_eq!(width.bits(), channels * times, "{channels} channels fill their lanes");
+            let word = fast_rate_word(5, channels).unwrap();
+            assert_eq!(times_of(word), times);
+            assert_eq!(word & MOST_DIVIDE, 5);
+            assert_eq!(word >> 24 & 3, rate_word(0, width) >> 24, "the width code as before");
+        }
+        assert_eq!(fast_fold(2), Some((Width::W4, 2)));
+        assert_eq!(times_of(rate_word(7, Width::W8)), 1, "a word from before the modes");
+    }
+
+    #[test]
+    fn a_folded_sample_unfolds_earliest_first() {
+        // 2 channels: lanes 0 and 1 the first time, lanes 2 and 3 the second
+        assert_eq!(unfold(0b10_01, 2).collect::<Vec<_>>(), vec![0b01, 0b10]);
+        // 1 channel: a lane a time
+        assert_eq!(unfold(0b0110, 4).collect::<Vec<_>>(), vec![0, 1, 1, 0]);
+        // not folded: the sample as it is
+        assert_eq!(unfold(0b1011, 1).collect::<Vec<_>>(), vec![0b1011]);
+        assert_eq!(unfold(0xDEAD_BEEF, 1).collect::<Vec<_>>(), vec![0xDEAD_BEEF], "of any width");
+        assert_eq!(unfold(0xDEAD_BEEF, 3).collect::<Vec<_>>(), vec![0xDEAD_BEEF]);
+        // bits above the 4 lanes are not read
+        assert_eq!(unfold(0xF0, 4).collect::<Vec<_>>(), vec![0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_folded_map_fills_its_four_lanes_with_inputs_not_chosen() {
+        assert_eq!(LaneMap::folded(&[5, 31]).unwrap().inputs(), &[5, 31, 0, 1]);
+        assert_eq!(LaneMap::folded(&[0]).unwrap().inputs(), &[0, 1, 2, 3]);
+        assert_eq!(LaneMap::folded(&[2]).unwrap().inputs(), &[2, 0, 1, 3]);
+        assert_eq!(LaneMap::folded(&[1, 0]).unwrap().inputs(), &[1, 0, 2, 3]);
+        assert_eq!(LaneMap::folded(&[7, 7]), Err(LaneMapError::Twice(7)));
+        assert_eq!(LaneMap::folded(&[40]), Err(LaneMapError::NoSuchInput(40)));
+        assert_eq!(LaneMap::folded(&[]), Err(LaneMapError::Lanes(0)));
+        assert_eq!(LaneMap::folded(&[1, 2, 3]), Err(LaneMapError::Lanes(3)));
+        let eight = [5, 31, 0, 17, 9, 2, 24, 12];
+        assert_eq!(LaneMap::folded(&eight), LaneMap::new(&eight));
     }
 }

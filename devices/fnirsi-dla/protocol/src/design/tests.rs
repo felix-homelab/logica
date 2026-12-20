@@ -7,10 +7,10 @@ fn fast() -> Report {
         base_rate_hz: 1_000_000_000,
         most_divide: (1 << 24) - 1,
         modes: vec![
-            Mode { lanes: 4, needs_memory: true, least_divide: 1 },
-            Mode { lanes: 8, needs_memory: true, least_divide: 2 },
-            Mode { lanes: 16, needs_memory: true, least_divide: 4 },
-            Mode { lanes: 32, needs_memory: false, least_divide: 8 },
+            Mode { lanes: 4, needs_memory: true, least_divide: 1, only_top: false, folds: false },
+            Mode { lanes: 8, needs_memory: true, least_divide: 2, only_top: false, folds: false },
+            Mode { lanes: 16, needs_memory: true, least_divide: 4, only_top: false, folds: false },
+            Mode { lanes: 32, needs_memory: false, least_divide: 8, only_top: false, folds: false },
         ],
         inputs: 32,
         any_inputs: true,
@@ -41,7 +41,7 @@ fn only_what_a_design_says_is_there_and_the_rest_is_left_out() {
         memory: None,
         any_inputs: false,
         inputs: 16,
-        modes: vec![Mode { lanes: 16, needs_memory: false, least_divide: 10 }],
+        modes: vec![Mode { lanes: 16, needs_memory: false, least_divide: 10, only_top: false, folds: false }],
         base_rate_hz: 100_000_000,
         most_divide: 1000,
     };
@@ -225,4 +225,22 @@ fn nothing_a_link_delivers_makes_the_reader_panic() {
         let noise: Vec<u32> = (0..next() % 80).map(|_| next()).collect();
         let _ = Report::decode(&noise);
     }
+}
+
+#[test]
+fn a_width_that_samples_at_its_top_only_and_one_that_folds_read_back() {
+    let report = crate::design::fast(true, false);
+    let words = plain(&report);
+    // the 4-lane width: 4 lanes, flags only-top and folds, divide 2
+    assert!(words.contains(&(4 | u32::from(MODE_ONLY_TOP | MODE_FOLDS) << 8 | 2 << 16)));
+    let read = Report::decode(&words).unwrap();
+    assert_eq!(read, report);
+    let four = read.modes[0];
+    assert!(four.takes(2, 16) && !four.takes(4, 16) && !four.takes(1, 16));
+    let open = Mode { only_top: false, ..four };
+    assert!(open.takes(2, 16) && open.takes(16, 16) && !open.takes(17, 16) && !open.takes(1, 16));
+
+    let mut eight_folds = report.clone();
+    eight_folds.modes[1].folds = true;
+    assert!(eight_folds.encode().is_err(), "only 4 lanes fold");
 }

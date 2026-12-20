@@ -48,7 +48,29 @@ module fast_tb;
 
     parameter PATTERN = 1;
     parameter MEMORY = 0;
+    // 1: the design takes its mode from the start (rtl/fast_modes.v), and MODE is the one asked
+    // for; 0: the build's one mode, 8 lanes at 250 MS/s (MODE must be 0)
+    parameter MODES = 0;
+    parameter MODE = 0;
     localparam WORDS = 256;
+    // the mode's start word 0, blocks' width code, block samples to a word, sample times in a
+    // block sample, channels, nanoseconds a sample takes (rtl/fast_modes.v)
+    localparam [31:0] START_WORD = MODE == 0 ? 32'h0200_0000 : MODE == 1 ? 32'h0100_0000
+                                 : MODE == 2 ? 32'h0000_0000 : MODE == 3 ? 32'h0300_0000
+                                 : MODE == 4 ? 32'h0700_0000 : MODE == 5 ? 32'h0B00_0000
+                                 : MODE == 6 ? 32'h0300_0001 : 32'h0000_0008;
+    localparam [1:0] WCODE = MODE == 0 ? 2'd0 : MODE == 1 ? 2'd1 : MODE == 2 || MODE == 7 ? 2'd2 : 2'd3;
+    localparam K = WCODE == 2'd0 ? 4 : WCODE == 2'd1 ? 2 : WCODE == 2'd2 ? 1 : 8;
+    localparam TIMES = MODE == 4 ? 2 : MODE == 5 ? 4 : 1;
+    localparam CH = 32 / K / TIMES;
+    localparam NS = MODE == 0 ? 4 : MODE == 1 ? 8 : MODE == 2 ? 16 : MODE == 3 ? 2 : MODE == 7 ? 8 : 1;
+    // the time a full block takes, and whether the mode is more than the core takes (500 MB/s)
+    localparam BLOCK_NS = 250 * K * TIMES * NS;
+    localparam OVER = MODE == 6 || MODE == 7;
+    // the walking one's step: 4 ns, or a sample's time where that is longer
+    localparam STEP = NS > 4 ? NS : 4;
+    // part 2's credits, one every 20 us: enough to fill the memory at the mode's rate
+    localparam ROUNDS = BLOCK_NS > 4000 ? 12 * BLOCK_NS / 4000 : 12;
 
     reg clk = 1'b0;
     always #10 clk = ~clk;  // 50 MHz, rising at 10 ns
@@ -93,7 +115,8 @@ module fast_tb;
         .PATTERN(PATTERN),
         .SIM(1),
         .TICK_BITS(4),
-        .MEMORY(MEMORY)
+        .MEMORY(MEMORY),
+        .MODES(MODES)
     ) dut (
         .clk_50m(clk),
         .from_mcu({credit, mcu_ready, mcu_valid, mcu_request, mclk}),
@@ -154,11 +177,18 @@ module fast_tb;
         end
     endtask
 
-    // ---- the lane map of the inputs' run ----
-    reg [4:0] map [0:7];
+    // ---- the lane map of the inputs' run: 16 lanes, of which the mode reads the first; with
+    // 32 lanes lane i is input i ----
+    reg [4:0] map [0:31];
+    reg [4:0] input_of [0:31];
+    integer   lane_at;
     initial begin
         map[0] = 5'd5;  map[1] = 5'd31; map[2] = 5'd0;  map[3] = 5'd17;
         map[4] = 5'd9;  map[5] = 5'd2;  map[6] = 5'd24; map[7] = 5'd12;
+        map[8] = 5'd1;  map[9] = 5'd30; map[10] = 5'd16; map[11] = 5'd8;
+        map[12] = 5'd23; map[13] = 5'd7; map[14] = 5'd15; map[15] = 5'd22;
+        // 32 lanes take every input as it is, whatever the map says
+        for (lane_at = 0; lane_at < 32; lane_at = lane_at + 1) input_of[lane_at] = CH == 32 ? lane_at : map[lane_at];
     end
 
     // ---- every block, as the layout says ----
@@ -168,18 +198,21 @@ module fast_tb;
     integer     blocks_dropped = 0;     // blocks with bit 4
     reg         ended = 1'b0;           // the last block came
     reg         cut_short = 1'b0;       // the block before held fewer than 250 words
-    integer     phase = -1;             // p of the walking one, once a lane was high
+    integer     phase = -1;             // p of the walking one in ns, once a lane rose
+    reg  [31:0] bits_before;            // the channels of the sample time before, in the block
     reg  [31:0] blk [0:WORDS - 1];
 
     task check_block;
-        integer i, used, count, n, lane, s;
+        integer i, used, count, lane, s, t, at_ns;
+        reg [63:0] n;
         reg [7:0] flags;
         reg [63:0] first;
-        reg [7:0] sample;
+        reg [31:0] sample;
+        reg [31:0] bits;
         begin
             flags = blk[0][7:0];
             if (blk[0][31:8] !== 24'h4C5001) fail("a block without the mark and version 1");
-            if (flags[2:0] !== 3'b000) fail("a block that is not plain 8 channels");
+            if (flags[2:0] !== {1'b0, WCODE}) fail("a block that is not plain, or not the mode's width");
             if (flags[7:5] !== 3'b000) fail("a flag is set that this design never sets");
             if (ended) fail("a block after the last");
             if (blk[1] !== number) fail("the block number does not follow");
@@ -187,7 +220,7 @@ module fast_tb;
             used = blk[254][7:0];
             count = blk[254][31:16];
             if (blk[254][15:8] !== 8'd0) fail("word 254 has bits 15:8 set");
-            if (count != 4 * used) fail("the samples are not 4 to a word");
+            if (count != K * used) fail("the samples are not the width's to a word");
             if (used > 250) fail("more than 250 words of samples");
             for (i = 4 + used; i < 254; i = i + 1)
                 if (blk[i] !== 32'd0) fail("a word that is not used is not 0");
@@ -196,8 +229,8 @@ module fast_tb;
             if (blk[255] !== ~crc) fail("the block's CRC-32 is wrong");
             if (flags[4]) begin
                 if (first <= next_index) fail("a block says samples were dropped, and none were");
-                // the FIFO drops whole blocks: 250 words of 4 samples
-                if ((first - next_index) % 1000 != 0) fail("samples were dropped that are not whole blocks");
+                // the FIFO drops whole blocks: 250 words of K samples
+                if ((first - next_index) % (250 * K) != 0) fail("samples were dropped that are not whole blocks");
                 samples_said_dropped = samples_said_dropped + (first - next_index);
                 blocks_dropped = blocks_dropped + 1;
             end else if (first !== next_index) begin
@@ -212,20 +245,29 @@ module fast_tb;
             end else if (used == 0) begin
                 fail("a block with no samples that is not the last");
             end
-            // the inputs: the walking one on the lanes of the map
+            // the inputs: the walking one on the channels of the map. Sample time n is at
+            // n * NS ns; channel c must be high exactly when (n * NS + p) / STEP mod 32 is its
+            // input, for one p over the whole capture, found where a channel first rises.
             if (PATTERN == 0) begin
+                bits_before = 32'd0;
                 for (i = 0; i < used; i = i + 1) begin
-                    for (s = 0; s < 4; s = s + 1) begin
-                        n = first + 4 * i + s;
-                        sample = blk[4 + i][8*s +: 8];
-                        if (phase < 0) begin
-                            for (lane = 0; lane < 8; lane = lane + 1)
-                                if (sample[lane]) phase = (map[lane] - n % 32 + 32) % 32;
-                        end
-                        if (phase >= 0) begin
-                            for (lane = 0; lane < 8; lane = lane + 1)
-                                if (sample[lane] !== ((n + phase) % 32 == map[lane]))
-                                    fail("a lane is not the input the map names for it");
+                    for (s = 0; s < K; s = s + 1) begin
+                        sample = (blk[4 + i] >> ((32 / K) * s)) & ((64'd1 << (32 / K)) - 1);
+                        for (t = 0; t < TIMES; t = t + 1) begin
+                            n = (first + K * i + s) * TIMES + t;
+                            at_ns = (n * NS) % (32 * STEP);
+                            bits = (sample >> (CH * t)) & ((64'd1 << CH) - 1);
+                            if (phase < 0 && (i > 0 || s > 0 || t > 0)) begin
+                                for (lane = 0; lane < CH; lane = lane + 1)
+                                    if (bits[lane] && !bits_before[lane])
+                                        phase = (input_of[lane] * STEP - at_ns + 32 * STEP) % (32 * STEP);
+                            end
+                            if (phase >= 0) begin
+                                for (lane = 0; lane < CH; lane = lane + 1)
+                                    if (bits[lane] !== (((at_ns + phase) / STEP) % 32 == input_of[lane]))
+                                        fail("a channel is not the input the map names for it");
+                            end
+                            bits_before = bits;
                         end
                     end
                 end
@@ -236,6 +278,10 @@ module fast_tb;
     endtask
 
     // ---- the receiving end ----
+    reg        expect_report = 1'b0;    // the next frame is the design's report
+    integer    reports = 0;
+    integer    report_words = 0;
+    integer    report_first, report_second;
     integer    since_request = 0;
     integer    count = 0;
     reg        in_frame = 1'b0;
@@ -266,7 +312,20 @@ module fast_tb;
             fail("the data lines are driven outside a frame");
         end
 
-        if (!request && in_frame) begin
+        if (!request && in_frame && expect_report) begin
+            // the report: a header that says 3, its words, the frame's CRC
+            if (words[0][25:0] !== 26'd3) fail("the report's frame does not say 3 in its free bits");
+            crc = 32'hFFFF_FFFF;
+            for (word = 0; word < count - 1; word = word + 1) crc_word(words[word]);
+            if (words[count - 1] !== ~crc) fail("the report frame's CRC is wrong");
+            for (word = 1; word < count - 1; word = word + 1)
+                $fdisplay(reports == 0 ? report_first : report_second, "%08x", words[word]);
+            report_words = count - 2;
+            reports = reports + 1;
+            expect_report = 1'b0;
+            in_frame = 1'b0;
+            count = 0;
+        end else if (!request && in_frame) begin
             if (count != WORDS + 2) fail("the frame does not have a header, 256 payload words and a CRC");
             if (words[0][25:0] !== frames[25:0]) fail("the header's free bits are not the frame's count");
             crc = 32'hFFFF_FFFF;
@@ -343,14 +402,35 @@ module fast_tb;
         end
     endtask
 
-    // ---- the inputs: a walking one in steps of 4 ns, between the I/O clock's edges ----
+    // ---- a describe frame, one credit, its report ----
+    task describe;
+        integer waited;
+        begin
+            payload[0] = 32'd0;
+            expect_report = 1'b1;
+            mcu_send(26'd3, 1);
+            repeat (20) @(negedge clk);
+            credit = ~credit;
+            waited = 0;
+            while (expect_report && waited < 20000) begin
+                @(negedge clk);
+                waited = waited + 1;
+            end
+            if (expect_report) fail("no report came for a describe");
+            repeat (100) @(negedge clk);
+            if (!dut.core.armed || dut.core.go) fail("the report's credit began sampling");
+            if (dut.core.owed !== 8'd0) fail("a credit is owed after the report");
+        end
+    endtask
+
+    // ---- the inputs: a walking one in steps of STEP ns, between the I/O clock's edges ----
     integer step = 0;
     initial begin
         #0.5;
         forever begin
             pins = 32'd1 << (step % 32);
             step = step + 1;
-            #4;
+            #(STEP);
         end
     end
 
@@ -385,6 +465,28 @@ module fast_tb;
         // the clocks start: the PLLs lock, the I/O clocks open
         repeat (300) @(negedge clk);
         if (!dut.word_ready || !dut.clk_ready) fail("the clocks did not start");
+
+        // the builds with the modes answer a describe frame with their report: as if the
+        // memory were not calibrated (the stand-in calibrates at once, so the core is told so),
+        // then as it is; the report's credit begins no sampling
+        if (MODES != 0) begin
+            report_first = $fopen("report_0.hex", "w");
+            report_second = $fopen("report_1.hex", "w");
+            round = 0;
+            while (!mem_calibrated && round < 20000) begin
+                @(negedge clk);
+                round = round + 1;
+            end
+            force dut.core.calibrated_met = 2'b00;
+            describe;
+            release dut.core.calibrated_met;
+            $fclose(report_first);
+            repeat (20) @(negedge clk);
+            describe;
+            $fclose(report_second);
+            if (frames != 0) fail("a block came for a describe");
+            $display("reports: %0d words each, before and after the memory calibrated", report_words);
+        end
         if (MEMORY != 0) begin
             round = 0;
             while (!mem_calibrated && round < 20000) begin
@@ -395,18 +497,22 @@ module fast_tb;
         end
         if (dut.core.lanes_given) fail("a lane map before a start");
 
-        // a start for 8 channels at the design's own rate, the threshold at duty 384; for the
-        // inputs with the lane map in words 6 to 8 and a trigger that waits for nothing
-        payload[0] = 32'h0200_0000;
+        // a start for the mode, the threshold at duty 384; for the inputs with the lane map in
+        // words 6 to 8 (16 lanes, of which the mode reads the first) and a trigger that waits
+        // for nothing
+        payload[0] = START_WORD;
         payload[1] = 32'd384;
         payload[2] = 32'd0; payload[3] = 32'd0; payload[4] = 32'd0; payload[5] = 32'd0;
-        payload[6] = 32'h0498_83E5;   // lanes 0 to 5: inputs 5, 31, 0, 17, 9, 2
-        payload[7] = 32'h0000_0198;   // lanes 6 and 7: inputs 24, 12
-        payload[8] = 32'd0;
+        payload[6] = 32'd0; payload[7] = 32'd0; payload[8] = 32'd0;
+        for (lane_at = 0; lane_at < 16; lane_at = lane_at + 1)
+            payload[6 + lane_at / 6] = payload[6 + lane_at / 6] | {27'd0, map[lane_at]} << (5 * (lane_at % 6));
+        if (PATTERN == 0 && CH != 32 && (payload[6] !== 32'h0498_83E5 || payload[7][9:0] !== 10'h198))
+            fail("the testbench's lane map is not what the protocol crate packs");
         mcu_send(26'd1, PATTERN != 0 ? 2 : 9);
         repeat (200) @(negedge clk);
         if (PATTERN == 0 && (!dut.core.lanes_given || dut.map_here[39:0] !== {5'd12, 5'd24, 5'd2, 5'd9, 5'd17, 5'd0, 5'd31, 5'd5}))
             fail("the start's lane map did not arrive");
+        if (MODES != 0 && dut.core.start_word !== START_WORD) fail("the start's word 0 did not arrive");
         if (PATTERN != 0 && dut.core.lanes_given) fail("a lane map from a start without one");
 
         // 1. credits ahead of the blocks: 60 frames, a credit every 500 ns for 30 us
@@ -415,32 +521,34 @@ module fast_tb;
             repeat (25) @(negedge clk);
         end
         wait_frames(60, 100000);
-        if (dut.fifo.lost != 0) fail("the FIFO dropped words although frames were owed");
-        if (samples_said_dropped != 0) fail("a block says samples were dropped although frames were owed");
+        if (!OVER && dut.fifo.lost != 0) fail("the FIFO dropped words although frames were owed");
+        if (!OVER && samples_said_dropped != 0) fail("a block says samples were dropped although frames were owed");
+        if (OVER && dut.fifo.lost == 0) fail("a mode over the core's 400 MB/s dropped nothing");
         fast_fill = most_fill;
-        // 59 blocks of 1,000 samples at 250 MS/s: 236 us
-        $display("part 1: 59 blocks in %0.1f us, %0.1f MS/s; the FIFO held %0d words at most of %0d",
-                 took / 1000.0, 59.0 * 1000.0 / took * 1000.0, fast_fill, 1 << dut.fifo.AW);
-        if (took < 59 * 4000.0 * 0.99 || took > 59 * 4000.0 * 1.01) fail("the blocks did not come at 250 MS/s");
+        // 59 full blocks at the mode's rate: 236 us for 250 MB/s, 472 for 125
+        $display("part 1: 59 blocks in %0.1f us, %0.1f MS/s of %0d channels; the FIFO held %0d words at most of %0d",
+                 took / 1000.0, 59.0 * 250.0 * K * TIMES / took * 1000.0, CH, fast_fill, 1 << dut.fifo.AW);
+        if (!OVER && (took < 59 * BLOCK_NS * 0.99 || took > 59 * BLOCK_NS * 1.01))
+            fail("the blocks did not come at the mode's rate");
 
         if (PATTERN != 0) begin
             // 2. no credits for 60 us (the buffers fill, then the FIFO), then one every 20 us
             repeat (3000) @(negedge clk);
             if (MEMORY == 0 && dut.fifo.lost == 0) fail("the FIFO did not overflow without credits");
-            if (MEMORY != 0 && dut.fifo.lost != 0) fail("the FIFO dropped although the memory had room");
+            if (MEMORY != 0 && !OVER && dut.fifo.lost != 0) fail("the FIFO dropped although the memory had room");
             if (MEMORY != 0 && dut.most_held == 0) fail("no block went into the memory without credits");
-            for (round = 0; round < 12; round = round + 1) begin
+            for (round = 0; round < ROUNDS; round = round + 1) begin
                 credit = ~credit;
                 repeat (1000) @(negedge clk);
             end
             if (dut.fifo.lost == 0) fail("the FIFO did not overflow with too few credits");
-            wait_frames(72, 100000);
+            wait_frames(60 + ROUNDS, 100000);
             // 3. credits ahead again: what waited goes, and the blocks catch up
             for (round = 0; round < 40; round = round + 1) begin
                 credit = ~credit;
                 repeat (25) @(negedge clk);
             end
-            wait_frames(112, 100000);
+            wait_frames(100 + ROUNDS, 100000);
         end
 
         // a stop: the block in work, then the last one
@@ -466,7 +574,7 @@ module fast_tb;
         $fclose(out);
         if (PATTERN == 0 && phase < 0) fail("no lane was ever high");
         if (dut.fifo.overrun) fail("a word of a block that was begun found the FIFO full");
-        if (samples_said_dropped != 4 * dut.fifo.lost)
+        if (samples_said_dropped != K * dut.fifo.lost)
             fail("the samples the blocks say were dropped are not the words the FIFO dropped");
         $display("PASS: %0d blocks, %0d of them after drops; the FIFO dropped %0d words, the blocks said %0d samples dropped",
                  frames, blocks_dropped, dut.fifo.lost, samples_said_dropped);
