@@ -9,6 +9,14 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **A capture on a design that reports its modes is tested in every width, and a rate that does
+  not fit the channels says how many channels do.** With a report of 4, 8, 16 and 32 lanes the
+  driver is tested against the fake firmware: the start word and lane map for inputs chosen from
+  anywhere, every sample on its own channel, and a dropped block as a gap with its place. "500 MS/s
+  is not available with 20 channels" now adds "Use 16 channels or fewer for that rate, or lower
+  the rate", for every device. The window needs no change: its rate list already follows the
+  channel count. Not run on a device. (#228)
+
 - **Logica's DLA firmware can ask the capture design what it offers, and its relay arms the next
   burst at once.** The driver asks the design for its report when the analyser is opened and
   offers what it reports; firmware that cannot, and designs that do not answer, keep today's

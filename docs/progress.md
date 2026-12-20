@@ -154,7 +154,10 @@ Logica
     │       ├── [~] The design's own report: the driver asks it when the analyser is opened
     │       │       and offers what it reports, else the fixed capabilities. The firmware's
     │       │       command for it is built and tested on the computer, not installed; no
-    │       │       design answers yet
+    │       │       design answers yet. A capture on a design that reports 4, 8, 16 and 32
+    │       │       lanes is tested against the fake firmware, every sample checked: the rate
+    │       │       per channel count, any N inputs by a lane map, a trigger on lanes, a
+    │       │       dropped block as a gap; not run on a device
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [ ] The threshold in volts and the outputs from the app
     │       └── [ ] Buffer mode: the analyser's memory
