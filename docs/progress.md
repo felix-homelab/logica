@@ -191,9 +191,12 @@ Logica
     │   │   │           simulation, timing met (builds 105, 106); the host's start for it
     │   │   │           (dla_fw usb3 fast: threshold and lane map, outputs off) is ready. On a
     │   │   │           device (2026-12-20) the test pattern at 250 MS/s arrives whole for
-    │   │   │           15 minutes once running, every drop said, all at the start; the
-    │   │   │           relay has little room at 256 MB/s. The inputs' blocks arrive well
-    │   │   │           formed; no signal on the inputs yet
+    │   │   │           15 minutes once running, every drop said, all at the start. With the
+    │   │   │           DDR3 in the path (builds 114, 115) and drops of whole blocks only,
+    │   │   │           nothing is dropped from the first block: runs of 1 s to 60 minutes,
+    │   │   │           900 billion samples; the relay passes 268 MB/s at most, 4.6 % above
+    │   │   │           what the mode needs. The inputs' blocks arrive well formed; no signal
+    │   │   │           on the inputs yet
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,

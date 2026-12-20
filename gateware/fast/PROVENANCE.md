@@ -35,3 +35,9 @@ On the maintainer's build server, Pango Design Suite 2024.2-SP2, from a local ar
 `f85f3172c5b32378856e441b8570a52ac8888ea39d0def9fdfe06bbe2942da67`): builds 105 (`fast_top`)
 and 106 (`fast_pattern_top`), simulations 107 and 108. The bitstreams stay out of the
 repository (README.md, "Building it", has their hashes).
+
+On 2026-12-20 the same agent added the drops of whole blocks, the builds with the memory and the
+probe word, from the same sources and the memory's own core (`gateware/memory/rtl/memory_buffer.v`,
+`ddr3_fifo.v`, `sim/ddr3_model.v`, `constraints` of `gateware/inputs`' memory build), nothing
+else. Archive SHA-256 `cb5d1dc2f3a07d6a2de493af211e00d868d3baa6243c2e11774db1c0da7622d8`:
+simulation 113, builds 114 to 117, whose bitstreams also stay out of the repository.

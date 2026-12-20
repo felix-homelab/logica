@@ -87,8 +87,8 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   the words and the data lines' drive leave through registers of the same kind, so all of
   them change where the clock to the MCU falls. `HALF` = 1 makes the link's clock at half
   the MCU's instead, 60 MHz, in plain logic, as it was until 2026-12-18. `MCU_CLOCK` = 0
-  runs it on the oscillator instead. With the output registers the probe (`PROBE`) is not
-  on the data lines.
+  runs it on the oscillator instead. With the output registers the probe is on the data
+  lines only with `PROBE` = 2 (below).
 - **Two clocks, crossed at the buffers.** Samples, packer and the filling of the buffers run
   on the sampling clock, the link on the MCU's clock. Each buffer has a toggle on each
   side ("filled", "gone out"), and each side sees the other's through two registers, so a
@@ -99,6 +99,11 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
 - `PROBE` = 1 puts the design's state on the 32 data lines between frames instead of letting
   them go, for `dla_fw hspi lines` (the bits are in `stream_core.v`, at `probe`). The MCU only
   reads those lines, so nothing fights. It found the fault below; it is 0 by default.
+  `PROBE` = 2 puts a word from the top (`top_probe`) there instead, on the plain path and,
+  since 2026-12-20, through the output registers too ([gateware/fast](../fast/README.md),
+  "With the memory").
+- With `WORDS = 1` and `MEMORY = 1` the core gathers four of the top's 32-bit block words into
+  each 128-bit word of the memory's stage, the first in the low bits.
 
 ## Files
 

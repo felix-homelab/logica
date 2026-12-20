@@ -101,6 +101,9 @@ module stream_core #(
     parameter FLUSH_BITS = 17,  // a block goes out at the latest after 2^FLUSH_BITS clocks
     // 1: between frames the data lines show the design's state (`probe` below) instead of
     // being let go, for `dla_fw hspi lines`. The MCU only reads them, so nothing fights.
+    // 2: the same with the top's word, `top_probe`. With the link's output registers (HALF = 0)
+    // the word goes through them, so it stays as it was last taken while the link's clock
+    // stands still.
     parameter PROBE = 0,
     // 1: take settings from the MCU (above). Only with the link on the MCU's clock.
     parameter SETTINGS = 1,
@@ -152,7 +155,10 @@ module stream_core #(
     input  wire         blk_end,
     output wire         blk_ready,
     input  wire         blk_idle,
-    input  wire         blk_lost
+    input  wire         blk_lost,
+    // With PROBE = 2 the word the data lines show between frames; else unused, and may be left
+    // unconnected.
+    input  wire [31:0]  top_probe
 );
 
     wire clk = clk_sample;
@@ -291,6 +297,9 @@ module stream_core #(
     // every sample differs: a block holds 250 of them, and is 256 words.
     reg  [63:0]  gather = 64'd0;
     reg          gather_at = 1'b0;
+    // With WORDS the top's words come one at a time: three gathered, the fourth makes the word.
+    reg  [95:0]  gather_three = 96'd0;
+    reg  [1:0]   gather_n = 2'd0;
     // the stage: two blocks of the FIFO's words, written as gathered, offered a block at once.
     // Read a clock ahead, into `staged_word`, so that it can be a block RAM: as distributed
     // RAM its 1,167 cells crowded the placement of the designs with the memory.
@@ -408,7 +417,18 @@ module stream_core #(
             // are all written already, and when the next block is offered, it has been read
             // since its last word came.
             staged_word <= stage[(rst || restarting_here) ? 7'd0 : stage_next[6:0]];
-            if (out_valid && out_ready) begin
+            if (WORDS != 0) begin
+                // the top's words, one in a clock at most: four to a word of the FIFO
+                if (out_valid && out_ready) begin
+                    gather_n <= gather_n + 2'd1;
+                    if (gather_n == 2'd3) begin
+                        stage[stage_in[6:0]] <= {out_word[31:0], gather_three};
+                        stage_in <= stage_in + 8'd1;
+                    end else begin
+                        gather_three <= {out_word[31:0], gather_three[95:32]};
+                    end
+                end
+            end else if (out_valid && out_ready) begin
                 gather_at <= !gather_at;
                 if (gather_at) begin
                     stage[stage_in[6:0]] <= {out_word, gather};
@@ -451,6 +471,7 @@ module stream_core #(
             end
             if (rst || restarting_here) begin
                 gather_at <= 1'b0;
+                gather_n <= 2'd0;
                 stage_in <= 8'd0;
                 stage_out <= 8'd0;
                 offering <= 1'b0;
@@ -712,11 +733,17 @@ module stream_core #(
             GTP_OSERDES #(.OSERDES_MODE("ODDR"), .WL_EXTEND("FALSE"), .GRS_EN("TRUE"), .LRS_EN("TRUE"), .TSDDR_INIT(1'b0)) valid_out (
                 .DO(to_mcu[2]), .TQ(), .DI({6'd0, {2{link_valid}}}), .TI(4'd0),
                 .RCLK(link_clk), .SERCLK(1'b0), .OCLK(1'b0), .RST(1'b0));
+            // The probe, if asked for, while neither end sends; taken over on the link's clock.
+            reg  [31:0] probe_here = 32'd0;
+            always @(posedge link_clk) probe_here <= PROBE == 2 ? top_probe : probe;
+            wire        probe_on = PROBE != 0 && !rx_busy;
+            wire [31:0] line_data = PROBE != 0 && !link_drive ? probe_here : link_data;
+            wire        line_drive = link_drive || probe_on;
             genvar d;
             for (d = 0; d < 32; d = d + 1) begin : data
                 wire out, off;
                 GTP_OSERDES #(.OSERDES_MODE("ODDR"), .WL_EXTEND("FALSE"), .GRS_EN("TRUE"), .LRS_EN("TRUE"), .TSDDR_INIT(1'b1)) ser (
-                    .DO(out), .TQ(off), .DI({6'd0, {2{link_data[d]}}}), .TI({3'd0, !link_drive}),
+                    .DO(out), .TQ(off), .DI({6'd0, {2{line_data[d]}}}), .TI({3'd0, !line_drive}),
                     .RCLK(link_clk), .SERCLK(1'b0), .OCLK(1'b0), .RST(1'b0));
                 GTP_IOBUF #(.IOSTANDARD("DEFAULT")) pin (
                     .O(data_in[d]), .IO(mcu_data[d]), .I(out), .T(off));
@@ -724,7 +751,8 @@ module stream_core #(
         end else begin : plain
             assign to_mcu[2:0] = {link_valid, link_request, HALF == 0 ? !link_clk : link_clock};
             // The probe only while the MCU does not send.
-            assign mcu_data = link_drive ? link_data : (PROBE != 0 && !rx_busy ? probe : 32'bz);
+            assign mcu_data = link_drive ? link_data
+                            : (PROBE != 0 && !rx_busy ? (PROBE == 2 ? top_probe : probe) : 32'bz);
             assign data_in = mcu_data;
         end
     endgenerate

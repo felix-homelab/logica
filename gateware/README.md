@@ -53,8 +53,9 @@ the host software and are released with it (ADR 0012).
   deserialised in the I/O at 1 GS/s, 8 lanes chosen by the start's lane map kept at 250 MS/s
   and packed into words on a 125 MHz clock, a FIFO with a count of what it drops to the stream
   core's 100 MHz, and plain blocks over the link, 256 MB/s; a second build sends the test
-  pattern on the same path. Simulated with every sample checked and built with timing met
-  (2026-12-19); not yet run on a device.
+  pattern on the same path, and two more builds send every block through the DDR3. Simulated
+  with every sample checked and built with timing met; on a device (2026-12-20) the test pattern
+  through the DDR3 arrived without a drop in runs of 1 s to 60 minutes.
 - [`hear/`](hear/README.md) receives frames from the MCU and sends each back on the next
   credit, so that the host can check the direction that settings will take. On a DLA-32 Plus
   6,000 frames of 1 to 256 words went from the MCU to the FPGA and back, every word right
