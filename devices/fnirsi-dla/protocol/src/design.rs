@@ -59,12 +59,18 @@ pub const TAG_WINDOW: u16 = 6;
 /// size in MiB.
 pub const TAG_MEMORY: u16 = 7;
 
+/// The most nanoseconds a sample of the fast design takes that its report offers: 1 MS/s. The
+/// design's divider takes up to 2^24 - 1 (the start's bits 23:0); slower rates were not tried on
+/// a device, where a block of 4 lanes then takes 2 ms and more.
+pub const FAST_MOST_DIVIDE: u32 = 1_000;
+
 /// In a width's flags: the width's top rates need the memory in the path (the plain stream is
 /// more than the link carries), so with no calibrated memory the host must not offer them.
 pub const MODE_NEEDS_MEMORY: u8 = 0x01;
 /// In a width's flags: the width samples at its top rate only, not at the lower rates of the
-/// divider: the start's divide must be the width's least. The fast design's widths are each one
-/// fixed rate (gateware/fast, "The modes"). Added 2026-12-20 (#208).
+/// divider: the start's divide must be the width's least. The fast design's widths were each one
+/// fixed rate up to its version 0.1.0 (gateware/fast, "The modes"); since 0.2.0 they divide
+/// (gateware/fast, "The rates") and no width says this. Added 2026-12-20 (#208).
 pub const MODE_ONLY_TOP: u8 = 0x02;
 /// In a width's flags, for 4 lanes only: the design also takes 2 and 1 channels at 2 and 4 times
 /// the width's top rate, folded into its 4-lane samples (the start's word 0 bits 27:26,
@@ -180,24 +186,26 @@ impl fmt::Display for ReportError {
 
 impl std::error::Error for ReportError {}
 
-/// What the fast design's builds with the memory report (gateware/fast, "The modes"): 1 ns base
-/// clocks; 4 lanes at 500 MS/s that fold 2 and 1 channels at 1 GS/s, 8 at 250 MS/s, 16 at 125,
-/// 32 at 62.5, each its top rate only; any of the 32 inputs; the memory of 512 MiB, calibrated
-/// or not as it is when asked. The rates the design takes beyond these (4 lanes at 1 GS/s,
-/// 32 at 125 MS/s) drop and are not reported. `pattern`: the build that sends the test pattern.
+/// What the fast design's builds with the memory report (gateware/fast, "The modes", "The
+/// rates"), version 0.2.0: 1 ns base clocks; 4 lanes at up to 500 MS/s that fold 2 and 1
+/// channels at 1 GS/s, 8 at up to 250 MS/s, 16 at 125, 32 at 62.5, each also at every rate of
+/// 1 GS/s divided by a whole number down to [`FAST_MOST_DIVIDE`] (1 MS/s); any of the 32
+/// inputs; the memory of 512 MiB, calibrated or not as it is when asked. The rates the design
+/// takes above the tops (4 lanes at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at 100 or 125) drop
+/// and are not reported. `pattern`: the build that sends the test pattern.
 pub fn fast(pattern: bool, calibrated: bool) -> Report {
     let mode = |lanes: u8, least_divide: u16| Mode {
         lanes,
         needs_memory: false,
         least_divide,
-        only_top: true,
+        only_top: false,
         folds: lanes == 4,
     };
     Report {
         name: if pattern { "fast pattern" } else { "fast" }.to_string(),
-        version: [0, 1, 0],
+        version: [0, 2, 0],
         base_rate_hz: 1_000_000_000,
-        most_divide: 16,
+        most_divide: FAST_MOST_DIVIDE,
         modes: vec![mode(4, 2), mode(8, 4), mode(16, 8), mode(32, 16)],
         inputs: 32,
         any_inputs: true,
