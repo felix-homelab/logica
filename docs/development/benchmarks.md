@@ -192,6 +192,34 @@ The first target of #208 (4 channels at 1 GS/s, 500 MS/s on 8) is met on the hos
 a margin of 1.5 and 1.8 on busy signals, 1.3 and 1.6 on the packed pattern; the USB reads are
 still not in these numbers.
 
+### Folded 1 and 2 channels at 1 GS/s (December 2026)
+
+The fast design's folded blocks (4 lanes, each sample 2 or 4 sample times of 2 or 1 channels,
+#208) are unfolded by the feeder onto the channels (`Feeder::folded`). The benchmark takes
+`fold2` and `fold1` (a busy signal: the 4-lane value changes every third sample, every block
+plain) and `foldrun2` and `foldrun1` (the test pattern, blocks with runs). MS/s are of sample
+times, the capture's, which is what 1 GS/s needs; MB/s are of the stream, which is a quarter or
+an eighth of that. Same machine, one run each, while another agent was building on it (load
+about 7), so a row may be off by a third; `plain4` was measured in the same run.
+
+| Signal | Stages alone, counting sink | Whole engine, 5 s, pump 2 ms | Needed |
+|---|---|---|---|
+| `plain4` (4 channels, not folded) | 1,610 MS/s (824 MB/s) | 1,222 MS/s (630 MB/s) | 1,000 |
+| `fold2`, busy, 2 channels | 2,791 MS/s (715 MB/s) | 2,405 MS/s (620 MB/s) | 1,000 |
+| `fold1`, busy, 1 channel | 4,960 MS/s (635 MB/s) | 4,072 MS/s (526 MB/s) | 1,000 |
+| `foldrun2`, pattern, 2 channels | 2,045 MS/s (523 MB/s) | 1,355 MS/s (351 MB/s) | 1,000 |
+| `foldrun1`, pattern, 1 channel | 3,272 MS/s (419 MB/s) | 2,698 MS/s (350 MB/s) | 1,000 |
+
+The first version unfolded every block into runs of sample times and went on as an unfolded
+block does: a busy block then made two or four runs of one sample time for each folded sample, and
+the engine took 525 to 690 MS/s (`fold2` 525, `fold1` 605, `foldrun2` 693), under what 1 GS/s
+needs. Now a busy block goes into the byte buffer straight from a table of the 16 values of a
+folded sample (its sample times as bytes, eight at a store as before), without making runs; only
+blocks of long runs are unfolded into runs, which are one run for a value whose times are equal
+and one for each time otherwise. The host side is no limit for 1 GS/s on 1 or 2 channels (1.4
+to 4 times what it needs); the link's 128 and 256 MB/s are. The USB reads are not in these
+numbers, and no device was used.
+
 ## The engine and the MCP tools, before and after a round of speed-ups (December 2026)
 
 Machine: a development laptop (Intel Core i7-1370P, Windows 11, Rust 1.100.0), not the reference

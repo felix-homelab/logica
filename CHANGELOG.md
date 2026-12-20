@@ -9,6 +9,15 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The DLA driver captures 1 and 2 channels at 1 GS/s from the fast design's folded blocks.**
+  When the design's report says it folds, 1 GS/s is offered for up to 2 channels. The start asks
+  for the fold and the channels' lanes, and the driver puts every sample time on its channel in
+  time order, so the capture's sample numbers and rate are those of the 1 GS/s signal. Dropped
+  samples and lost blocks are placed at the right sample. A folded capture cannot wait for a
+  trigger, and the driver says so. The host's intake takes 2.4 GS/s (2 channels) and 4.1 GS/s
+  (1 channel) of a busy signal in the benchmark. Tested against the fake firmware and a fuzz test;
+  not run on a device. (#231)
+
 - **A capture on a design that reports its modes is tested in every width, and a rate that does
   not fit the channels says how many channels do.** With a report of 4, 8, 16 and 32 lanes the
   driver is tested against the fake firmware: the start word and lane map for inputs chosen from

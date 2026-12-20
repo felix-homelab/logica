@@ -221,6 +221,18 @@ pub struct Feeder {
     held_at: Sample,
     held_after: u8,
     scratch: Vec<u64>,
+    /// Sample times in each sample of the stream: 1, or 2 or 4 when the design folds 2 or 1
+    /// channels into 4-lane samples (`fpga::fast_fold`). Every index and count the decoder gives
+    /// is in samples of the stream; the capture's are in sample times.
+    times: u64,
+    /// A folded block's runs, unfolded.
+    unfolded: Vec<(u32, u32)>,
+    /// For each value of a folded sample: its sample times as bytes (the enabled lines of each,
+    /// the earliest first) repeated to fill eight, the last of its times, and whether its times
+    /// are all the same.
+    fold_words: [u64; 16],
+    fold_last: [u32; 16],
+    fold_uniform: [bool; 16],
 }
 
 /// What did not come through of the stream, and why, for the note at the end.
@@ -285,7 +297,38 @@ impl Feeder {
             held_at: 0,
             held_after: 0,
             scratch: Vec::new(),
+            times: 1,
+            unfolded: Vec::new(),
+            fold_words: [0; 16],
+            fold_last: [0; 16],
+            fold_uniform: [true; 16],
         }
+    }
+
+    /// The samples of the stream are folded: each holds `times` sample times (2 or 4, anything
+    /// else is 1) of `4 / times` channels, the earliest in the lowest bits. `lines` then name
+    /// the channels' lanes of one sample time, from 0. The decoder's indices, counts and gaps
+    /// are turned into sample times here; what the engine gets is the unfolded stream.
+    // the values are of 4 bits and the times 2 or 4
+    #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
+    pub fn folded(mut self, times: u32) -> Self {
+        self.times = if matches!(times, 2 | 4) { u64::from(times) } else { 1 };
+        if self.times > 1 {
+            let times = times as usize;
+            let (lines, mask) = (4 / times, (1usize << (4 / times)) - 1);
+            for value in 0..16usize {
+                let part = |time: usize| (value >> (time * lines)) & mask;
+                let mut bytes = [0u8; 8];
+                for (at, byte) in bytes.iter_mut().enumerate() {
+                    *byte = (part(at % times) as u32 & self.enabled) as u8;
+                }
+                self.fold_words[value] = u64::from_ne_bytes(bytes);
+                self.fold_last[value] = part(times - 1) as u32;
+                self.fold_uniform[value] = (1..times).all(|time| part(time) == part(0));
+            }
+        }
+        self
     }
 
     /// Every run goes as edges, as it did before busy blocks could go as bits: the reference
@@ -320,8 +363,9 @@ impl Feeder {
             self.held_since.get_or_insert(taken.sequence);
         }
         self.settled = Some(taken.start);
+        let times = self.times;
         let base = match taken.start {
-            Start::Known(start) => Some(start),
+            Start::Known(start) => Some(start * times),
             Start::Unknown => self.pending.first().map(|run| run.index),
             Start::Pending => None,
         };
@@ -330,10 +374,9 @@ impl Feeder {
         // that no block's gap reports
         if let (Start::Known(start), Some(first), Some(held)) =
             (taken.start, self.pending.first(), self.held_since)
-            && first.index > start
+            && first.index > start * times
         {
-            let gap = Gap { at: start, samples: first.index - start, blocks: held, dropped: false };
-            self.lost(&gap, held);
+            self.lose(start * times, first.index - start * times, held, held);
         }
         self.settle(base, sink)
     }
@@ -418,6 +461,84 @@ impl Feeder {
         runs: &[(u32, u32)],
         sink: &mut dyn BlockSink,
     ) -> Result<(), DeviceError> {
+        if self.times == 1 {
+            return self.block_of_times(first, runs, false, sink);
+        }
+        let first = first * self.times;
+        // a busy block goes into the byte buffer as it is; for the rest (and until the capture
+        // has its start) the runs are unfolded
+        if self.base.is_some() && self.words {
+            let (mut samples, mut unfolded_runs) = (0u64, 0u64);
+            for &(value, less_one) in runs {
+                let count = (u64::from(less_one) + 1) * self.times;
+                samples += count;
+                unfolded_runs += if self.fold_uniform[value as usize & 15] { 1 } else { count };
+            }
+            if samples < SAMPLES_PER_RUN_AS_BITS * unfolded_runs {
+                return self.block_of_times(first, runs, true, sink);
+            }
+        }
+        let mut unfolded = std::mem::take(&mut self.unfolded);
+        self.unfold(runs, &mut unfolded);
+        let result = self.block_of_times(first, &unfolded, false, sink);
+        self.unfolded = unfolded;
+        result
+    }
+
+    /// `runs` of folded samples as runs of sample times, in `out`. A run of one value repeats
+    /// its sample's times, so a value whose times differ makes a run for each of them, as many
+    /// as the capture can still take (a run may be 2^32 samples long) and no more.
+    // `times` is 2 or 4
+    #[allow(clippy::cast_possible_truncation)]
+    fn unfold(&self, runs: &[(u32, u32)], out: &mut Vec<(u32, u32)>) {
+        out.clear();
+        let times = self.times as u32;
+        let (lines, mask) = (4 / times, (1u32 << (4 / times)) - 1);
+        let mut room = self.wanted.saturating_add(times.into());
+        for &(value, less_one) in runs {
+            if room == 0 {
+                break;
+            }
+            let count = u64::from(less_one) + 1;
+            let first = value & mask;
+            if (1..times).all(|time| (value >> (time * lines)) & mask == first) {
+                push_run(out, first, count * u64::from(times));
+                room = room.saturating_sub(count * u64::from(times));
+                continue;
+            }
+            // the sample's times differ: they repeat `count` times
+            let repeats = count.min(room.div_ceil(u64::from(times)));
+            if repeats == 1 {
+                // the common case, a busy signal: a run for each time, joined when equal
+                for time in 0..times {
+                    let part = (value >> (time * lines)) & mask;
+                    match out.last_mut() {
+                        Some(last) if last.0 == part && last.1 < u32::MAX => last.1 += 1,
+                        _ => out.push((part, 0)),
+                    }
+                }
+            } else {
+                for _ in 0..repeats {
+                    for time in 0..times {
+                        push_run(out, (value >> (time * lines)) & mask, 1);
+                    }
+                }
+            }
+            room = room.saturating_sub(repeats * u64::from(times));
+        }
+    }
+
+    /// `block` for `runs` that are of sample times, or (`folded`) of folded samples that the
+    /// capture has its start for and that are to go as bits. `first` is a sample time's index.
+    // as `block`: a sample is a byte, and a count in the buffer is small
+    #[allow(clippy::too_many_lines, clippy::cast_possible_truncation)]
+    fn block_of_times(
+        &mut self,
+        first: u64,
+        runs: &[(u32, u32)],
+        folded: bool,
+        sink: &mut dyn BlockSink,
+    ) -> Result<(), DeviceError> {
         let mut index = first;
         let mut rest = runs;
         // until the capture has its start, a run is placed or held the plain way
@@ -430,7 +551,7 @@ impl Feeder {
         }
         let Some(base) = self.base else { return Ok(()) };
         let samples: u64 = rest.iter().map(|&(_, less_one)| u64::from(less_one) + 1).sum();
-        if !self.words || samples >= SAMPLES_PER_RUN_AS_BITS * rest.len() as u64 {
+        if !folded && (!self.words || samples >= SAMPLES_PER_RUN_AS_BITS * rest.len() as u64) {
             for &(value, less_one) in rest {
                 if self.done() {
                     break;
@@ -459,8 +580,16 @@ impl Feeder {
         }
         let (enabled, wanted) = (u64::from(self.enabled), self.wanted);
         let (mut put, mut last) = (self.held, self.last);
+        let (fold_words, fold_last, times) = (self.fold_words, self.fold_last, self.times);
         for &(value, less_one) in rest {
-            let count = u64::from(less_one) + 1;
+            // a folded value stands for `times` bytes, its sample times, and is as many samples
+            let (count, word, after) = if folded {
+                let value = value as usize & 15;
+                ((u64::from(less_one) + 1) * times, fold_words[value].to_ne_bytes(), fold_last[value])
+            } else {
+                let word = ((u64::from(value) & enabled) * 0x0101_0101_0101_0101).to_ne_bytes();
+                (u64::from(less_one) + 1, word, value)
+            };
             let end = put + count as usize;
             if end > WORDS_AT_ONCE || at + count > wanted {
                 // the buffer fills, or the capture's length is reached: the careful way
@@ -471,25 +600,40 @@ impl Feeder {
                     self.end = wanted;
                     return Ok(());
                 }
-                self.gather(at, value, count.min(wanted - at), sink)?;
-                (put, last, at) = (self.held, value, at + count);
+                if folded {
+                    // one run of sample times at a time
+                    let mut pieces = std::mem::take(&mut self.unfolded);
+                    self.unfold(&[(value, less_one)], &mut pieces);
+                    for &(part, part_less_one) in &pieces {
+                        let part_count = u64::from(part_less_one) + 1;
+                        if at >= wanted {
+                            break;
+                        }
+                        self.gather(at, part, part_count.min(wanted - at), sink)?;
+                        at += part_count;
+                    }
+                    self.unfolded = pieces;
+                } else {
+                    self.gather(at, value, count.min(wanted - at), sink)?;
+                    at += count;
+                }
+                (put, last) = (self.held, after);
                 if self.done() {
                     return Ok(());
                 }
                 if self.held == 0 {
                     self.held_at = at;
-                    self.held_after = (value & self.enabled) as u8;
+                    self.held_after = (after & self.enabled) as u8;
                 }
                 continue;
             }
             // eight bytes a store, over the end by up to seven (the room after the samples)
-            let word = ((u64::from(value) & enabled) * 0x0101_0101_0101_0101).to_ne_bytes();
             let mut from = put;
             while from < end {
                 self.samples[from..from + 8].copy_from_slice(&word);
                 from += 8;
             }
-            (put, last, at) = (end, value, at + count);
+            (put, last, at) = (end, after, at + count);
         }
         self.held = put;
         self.last = last;
@@ -611,24 +755,37 @@ impl Feeder {
     /// `samples` the analyser dropped from `at` on (an index of the stream): the levels are
     /// held across them.
     pub fn dropped(&mut self, at: u64, samples: u64) {
+        let samples = samples * self.times;
         self.dropped += samples;
         self.drops += 1;
-        let place = self.base.map_or(0, |base| at.saturating_sub(base));
+        let place = self.base.map_or(0, |base| (at * self.times).saturating_sub(base));
         self.first_drop.get_or_insert(place);
     }
 
     /// Blocks that did not arrive: `gap` is what the decoder says is missing before block
     /// `sequence`. The levels are held across them.
     pub fn lost(&mut self, gap: &Gap, sequence: u32) {
-        let place = self.base.map_or(0, |base| gap.at.saturating_sub(base));
+        self.lose(gap.at * self.times, gap.samples * self.times, gap.blocks, sequence);
+    }
+
+    /// The same with the place and the count in sample times.
+    fn lose(&mut self, at: u64, samples: u64, blocks: u32, sequence: u32) {
+        let place = self.base.map_or(0, |base| at.saturating_sub(base));
         let lost = &mut self.lost;
-        lost.samples += gap.samples;
+        lost.samples += samples;
         lost.places += 1;
-        lost.blocks += u64::from(gap.blocks);
+        lost.blocks += u64::from(blocks);
         lost.first.get_or_insert(place);
         if lost.numbers.len() < NAMED {
-            lost.numbers.push((sequence.wrapping_sub(gap.blocks), sequence.wrapping_sub(1)));
+            lost.numbers.push((sequence.wrapping_sub(blocks), sequence.wrapping_sub(1)));
         }
+    }
+
+    /// Where a trigger in the block that starts at stream sample `first` falls in the capture:
+    /// its first sample time. `None` before the capture has its start.
+    pub fn trigger_place(&self, first: u64) -> Option<Sample> {
+        let base = self.base?;
+        Some((first * self.times).saturating_sub(base))
     }
 
     /// `bytes` of the stream were not a block and were passed over.
@@ -726,6 +883,28 @@ impl Feeder {
             self.sent_end = self.end;
         }
         Ok(())
+    }
+}
+
+/// `count` samples of `value` after `out`'s runs: joined to the last run when it is the same
+/// value, and in runs of at most 2^32 (what a run's count less one holds).
+fn push_run(out: &mut Vec<(u32, u32)>, value: u32, mut count: u64) {
+    if let Some(last) = out.last_mut()
+        && last.0 == value
+    {
+        let add = count.min(u64::from(u32::MAX - last.1));
+        // within u32: at most what was left of it
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            last.1 += add as u32;
+        }
+        count -= add;
+    }
+    while count > 0 {
+        let part = count.min(1 << 32);
+        #[allow(clippy::cast_possible_truncation)]
+        out.push((value, (part - 1) as u32));
+        count -= part;
     }
 }
 
@@ -833,10 +1012,10 @@ fn take(
     }
     if taken.trigger && !*fired {
         *fired = true;
-        if let Some(base) = feeder.base()
-            && !feeder.start_unknown()
+        if !feeder.start_unknown()
+            && let Some(place) = feeder.trigger_place(taken.first)
         {
-            sink.trigger(taken.first - base);
+            sink.trigger(place);
         }
     }
     Ok(())
@@ -936,11 +1115,8 @@ impl<L: Link + Send> OurAnalyser<L> {
         let rate = config.sample_rate_hz.round() as u32;
         let plan = plan(&config.channels, config.sample_rate_hz, self.report.as_ref())?;
         let (width, divide) = (plan.width, plan.divide);
-        let trigger = config
-            .trigger
-            .as_ref()
-            .map(|trigger| design_trigger_on(trigger, config.samples, |channel| plan.lane_of(channel)))
-            .transpose()?;
+        let trigger =
+            config.trigger.as_ref().map(|trigger| plan.trigger(trigger, config.samples)).transpose()?;
         let infos: Vec<ChannelInfo> = config
             .channels
             .iter()
@@ -953,10 +1129,14 @@ impl<L: Link + Send> OurAnalyser<L> {
             })
             .collect();
         let lines: Vec<u32> = config.channels.iter().filter_map(|&channel| plan.lane_of(channel)).collect();
-        let feeder = Feeder::new(lines, infos, config.sample_rate_hz, config.samples);
+        let feeder = Feeder::new(lines, infos, config.sample_rate_hz, config.samples).folded(plan.times);
 
         self.firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
-        let word = fpga_wire::rate_word(divide, width);
+        let word = if plan.times > 1 {
+            fpga_wire::fast_rate_word(divide, 4 / plan.times).unwrap_or(fpga_wire::rate_word(divide, width))
+        } else {
+            fpga_wire::rate_word(divide, width)
+        };
         let top = self.setting.word();
         let started = match (&plan.map, trigger) {
             (Some(map), trigger) => self.firmware.fpga_start_mapped(word, top, trigger, map),
@@ -1118,7 +1298,7 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
         }
         let plan = plan(&config.channels, config.sample_rate_hz, self.report.as_ref())?;
         if let Some(trigger) = &config.trigger {
-            design_trigger_on(trigger, config.samples, |channel| plan.lane_of(channel))?;
+            plan.trigger(trigger, config.samples)?;
         }
         self.config = Some(config.clone());
         Ok(())
