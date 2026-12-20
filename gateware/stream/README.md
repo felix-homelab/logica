@@ -73,6 +73,10 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
     load of the design before each capture, and any rate of 100 MHz / 2 to 16,777,215 without a
     build.
   - **stop** (2): no more samples; the block in work goes out as the capture's last.
+  - **describe** (3), with `REPORT` = 1 (the fast design's builds with the modes,
+    [gateware/fast](../fast/README.md), "The report"): the next credit gets the top's report
+    as a frame of its own, before any block, and begins no sampling. The stream and inputs
+    designs have `REPORT` = 0 and ignore it.
   - Anything else, and a frame whose CRC is wrong, changes nothing.
 
   A frame from the MCU is taken only while none of ours is under way. One of ours that is

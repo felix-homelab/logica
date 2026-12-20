@@ -3,7 +3,8 @@
 #
 # Runs the fast design in a simulator (sim/fast_tb.v), without and with the memory
 # (sim/memory_stand_in.v), and hands the blocks of the test pattern to the reference decoder,
-# which checks every sample (README.md). Needs cargo and
+# which checks every sample, and the builds' report to the protocol crate's reader (README.md).
+# Needs cargo and
 # Icarus Verilog (iverilog, vvp) on the path. Run from the repository's root:
 #
 #   bash gateware/fast/sim/check.sh
@@ -12,9 +13,13 @@
 set -e
 work=target/fast-sim
 mkdir -p "$work"
+# the report in the sources is the protocol crate's
+cargo run -q -p logica-fnirsi-dla-protocol --example design_report -- verilog \
+    | diff -q - gateware/fast/rtl/fast_report.v >/dev/null \
+    || { echo "FAIL: rtl/fast_report.v is not what design_report verilog writes"; exit 1; }
 files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
        gateware/fast/rtl/fast_design.v gateware/fast/rtl/fast_clocks.v gateware/fast/rtl/fast_inputs.v
-       gateware/fast/rtl/fast_lanes.v gateware/fast/rtl/fast_modes.v gateware/fast/rtl/word_fifo.v gateware/fast/rtl/plain_blocks.v
+       gateware/fast/rtl/fast_lanes.v gateware/fast/rtl/fast_modes.v gateware/fast/rtl/fast_report.v gateware/fast/rtl/word_fifo.v gateware/fast/rtl/plain_blocks.v
        gateware/stream/rtl/stream_core.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/sample_window.v
        gateware/send/rtl/hspi_sender.v gateware/hear/rtl/hspi_receiver.v gateware/packer/rtl/packed_encoder.v)
 memory_files=(gateware/fast/sim/memory_stand_in.v gateware/memory/rtl/ddr3_fifo.v gateware/memory/sim/ddr3_model.v)
@@ -39,7 +44,7 @@ for run in "${runs[@]}"; do
         -P fast_tb.MODE=$mode -o "$work/tb.vvp" "${files[@]}" "${extra[@]}"
     hex=blocks$pattern$memory$modes$mode.hex
     output=$(cd "$work" && vvp -n tb.vvp +blocks=$hex)
-    echo "$output" | grep -E "^(part|the memory|PASS|FAIL)" || true
+    echo "$output" | grep -E "^(part|the memory|reports|PASS|FAIL)" || true
     result=$(echo "$output" | grep -E "^(PASS|FAIL)" || true)
     what="the inputs, through the lane map"
     [ "$pattern" = 1 ] && what="the test pattern"
@@ -47,6 +52,14 @@ for run in "${runs[@]}"; do
     [ "$modes" = 1 ] && what="$what, mode $mode from the start (${names[$mode]})"
     echo "$what: ${result:-FAIL: it said neither PASS nor FAIL}"
     case "$result" in PASS*) ;; *) exit 1 ;; esac
+    if [ "$modes" = 1 ]; then
+        # the report, read by the protocol crate's reader, the driver's: while the memory
+        # calibrated, and after
+        for calibrated in 0 1; do
+            cargo run -q -p logica-fnirsi-dla-protocol --example design_report -- \
+                check "$work/report_$calibrated.hex" "$pattern" "$calibrated" || exit 1
+        done
+    fi
     if [ "$pattern" = 1 ]; then
         # the reference decoder: every sample, and the drops the design said
         said=$(cargo run -q -p logica-fnirsi-dla-protocol --example stream_check -- "$work/$hex" "${times[$mode]}")

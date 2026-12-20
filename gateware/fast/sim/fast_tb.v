@@ -278,6 +278,10 @@ module fast_tb;
     endtask
 
     // ---- the receiving end ----
+    reg        expect_report = 1'b0;    // the next frame is the design's report
+    integer    reports = 0;
+    integer    report_words = 0;
+    integer    report_first, report_second;
     integer    since_request = 0;
     integer    count = 0;
     reg        in_frame = 1'b0;
@@ -308,7 +312,20 @@ module fast_tb;
             fail("the data lines are driven outside a frame");
         end
 
-        if (!request && in_frame) begin
+        if (!request && in_frame && expect_report) begin
+            // the report: a header that says 3, its words, the frame's CRC
+            if (words[0][25:0] !== 26'd3) fail("the report's frame does not say 3 in its free bits");
+            crc = 32'hFFFF_FFFF;
+            for (word = 0; word < count - 1; word = word + 1) crc_word(words[word]);
+            if (words[count - 1] !== ~crc) fail("the report frame's CRC is wrong");
+            for (word = 1; word < count - 1; word = word + 1)
+                $fdisplay(reports == 0 ? report_first : report_second, "%08x", words[word]);
+            report_words = count - 2;
+            reports = reports + 1;
+            expect_report = 1'b0;
+            in_frame = 1'b0;
+            count = 0;
+        end else if (!request && in_frame) begin
             if (count != WORDS + 2) fail("the frame does not have a header, 256 payload words and a CRC");
             if (words[0][25:0] !== frames[25:0]) fail("the header's free bits are not the frame's count");
             crc = 32'hFFFF_FFFF;
@@ -385,6 +402,27 @@ module fast_tb;
         end
     endtask
 
+    // ---- a describe frame, one credit, its report ----
+    task describe;
+        integer waited;
+        begin
+            payload[0] = 32'd0;
+            expect_report = 1'b1;
+            mcu_send(26'd3, 1);
+            repeat (20) @(negedge clk);
+            credit = ~credit;
+            waited = 0;
+            while (expect_report && waited < 20000) begin
+                @(negedge clk);
+                waited = waited + 1;
+            end
+            if (expect_report) fail("no report came for a describe");
+            repeat (100) @(negedge clk);
+            if (!dut.core.armed || dut.core.go) fail("the report's credit began sampling");
+            if (dut.core.owed !== 8'd0) fail("a credit is owed after the report");
+        end
+    endtask
+
     // ---- the inputs: a walking one in steps of STEP ns, between the I/O clock's edges ----
     integer step = 0;
     initial begin
@@ -427,6 +465,28 @@ module fast_tb;
         // the clocks start: the PLLs lock, the I/O clocks open
         repeat (300) @(negedge clk);
         if (!dut.word_ready || !dut.clk_ready) fail("the clocks did not start");
+
+        // the builds with the modes answer a describe frame with their report: as if the
+        // memory were not calibrated (the stand-in calibrates at once, so the core is told so),
+        // then as it is; the report's credit begins no sampling
+        if (MODES != 0) begin
+            report_first = $fopen("report_0.hex", "w");
+            report_second = $fopen("report_1.hex", "w");
+            round = 0;
+            while (!mem_calibrated && round < 20000) begin
+                @(negedge clk);
+                round = round + 1;
+            end
+            force dut.core.calibrated_met = 2'b00;
+            describe;
+            release dut.core.calibrated_met;
+            $fclose(report_first);
+            repeat (20) @(negedge clk);
+            describe;
+            $fclose(report_second);
+            if (frames != 0) fail("a block came for a describe");
+            $display("reports: %0d words each, before and after the memory calibrated", report_words);
+        end
         if (MEMORY != 0) begin
             round = 0;
             while (!mem_calibrated && round < 20000) begin

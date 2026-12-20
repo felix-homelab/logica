@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The fast design's report (`design::fast`), for the design's sources and its simulation.
+//!
+//! `design_report verilog`: gateware/fast/rtl/fast_report.v, the words of both builds' reports,
+//! memory calibrated and not.
+//! `design_report check <file> <pattern 0|1> <calibrated 0|1>`: reads the words a simulation
+//! wrote (one hexadecimal word a line, the frame's words in order) with the reader the driver
+//! uses, says what it found and whether it is the report expected.
+
+use std::process::ExitCode;
+
+use logica_fnirsi_dla_protocol::design::{self, Report};
+
+fn words(pattern: bool, calibrated: bool) -> Vec<u32> {
+    design::fast(pattern, calibrated).encode().expect("the fast design's report encodes")
+}
+
+fn verilog() {
+    println!("// SPDX-License-Identifier: Apache-2.0");
+    println!("//");
+    println!("// The fast design's report (devices/fnirsi-dla/protocol, design::fast), written by");
+    println!("// `cargo run -p logica-fnirsi-dla-protocol --example design_report verilog`: do not edit.");
+    println!("// Constants for stream_core.v (REPORT = 1), which sends them in answer to a describe frame:");
+    println!("// two reports, the memory calibrated or not, which differ in the memory's flags and the");
+    println!("// checksum; word 0 in the lowest bits. `last` is the index of the checksum.");
+    println!();
+    println!("`default_nettype none");
+    println!();
+    println!("module fast_report #(");
+    println!("    parameter PATTERN = 0           // 1: the build that sends the test pattern");
+    println!(") (");
+    println!("    output wire [32*64-1:0] uncalibrated,");
+    println!("    output wire [32*64-1:0] calibrated,");
+    println!("    output wire [5:0]       last");
+    println!(");");
+    for pattern in [false, true] {
+        let which = if pattern { "PATTERN" } else { "INPUTS" };
+        for calibrated in [false, true] {
+            let words = words(pattern, calibrated);
+            let state = if calibrated { "CAL" } else { "UNCAL" };
+            if !calibrated {
+                println!("    localparam {which}_WORDS = {};", words.len());
+            }
+            let body: Vec<String> = words.iter().rev().map(|word| format!("32'h{word:08x}")).collect();
+            println!("    localparam [32*{}-1:0] {which}_{state} = {{", words.len());
+            for (at, chunk) in body.chunks(4).enumerate() {
+                let end = if (at + 1) * 4 >= body.len() { "" } else { "," };
+                println!("        {}{end}", chunk.join(", "));
+            }
+            println!("    }};");
+        }
+    }
+    println!("    localparam WORDS = PATTERN != 0 ? PATTERN_WORDS : INPUTS_WORDS;");
+    println!("    localparam [32*64-1:0] UNCAL = PATTERN != 0 ? PATTERN_UNCAL : INPUTS_UNCAL;");
+    println!("    localparam [32*64-1:0] CAL = PATTERN != 0 ? PATTERN_CAL : INPUTS_CAL;");
+    println!("    assign last = WORDS - 1;");
+    println!("    assign uncalibrated = UNCAL;");
+    println!("    assign calibrated = CAL;");
+    println!("endmodule");
+    println!();
+    println!("`default_nettype wire");
+}
+
+fn check(file: &str, pattern: bool, calibrated: bool) -> Result<String, String> {
+    let text = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
+    let words: Vec<u32> = text
+        .split_whitespace()
+        .map(|word| u32::from_str_radix(word, 16).map_err(|error| format!("{word}: {error}")))
+        .collect::<Result<_, _>>()?;
+    let report = Report::decode(&words).map_err(|error| error.to_string())?;
+    let expected = design::fast(pattern, calibrated);
+    let modes: Vec<String> = report
+        .modes
+        .iter()
+        .map(|mode| {
+            format!(
+                "{} lanes at {} MS/s{}{}",
+                mode.lanes,
+                f64::from(report.base_rate_hz) / f64::from(mode.least_divide) / 1e6,
+                if mode.only_top { " only" } else { "" },
+                if mode.folds { ", folds 2 and 1" } else { "" }
+            )
+        })
+        .collect();
+    let said = format!(
+        "\"{}\" {}.{}.{}: {}; {} inputs{}; memory {:?}",
+        report.name,
+        report.version[0],
+        report.version[1],
+        report.version[2],
+        modes.join(", "),
+        report.inputs,
+        if report.any_inputs { ", any" } else { "" },
+        report.memory
+    );
+    if report == expected {
+        Ok(format!("{} words, read: {said}. PASS", words.len()))
+    } else {
+        Err(format!("read {said}, which is not the report expected: {expected:?}"))
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let flag = |at: usize| args.get(at).is_some_and(|arg| arg == "1");
+    match args.first().map(String::as_str) {
+        Some("verilog") => {
+            verilog();
+            ExitCode::SUCCESS
+        }
+        Some("check") if args.len() == 4 => match check(&args[1], flag(2), flag(3)) {
+            Ok(line) => {
+                println!("{line}");
+                ExitCode::SUCCESS
+            }
+            Err(line) => {
+                println!("FAIL: {line}");
+                ExitCode::FAILURE
+            }
+        },
+        _ => {
+            eprintln!(
+                "usage: design_report verilog | design_report check <file> <pattern 0|1> <calibrated 0|1>"
+            );
+            ExitCode::FAILURE
+        }
+    }
+}

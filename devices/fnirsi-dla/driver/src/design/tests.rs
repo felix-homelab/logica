@@ -9,10 +9,10 @@ fn fast() -> Report {
         base_rate_hz: 1_000_000_000,
         most_divide: fpga_wire::MOST_DIVIDE,
         modes: vec![
-            Mode { lanes: 4, needs_memory: true, least_divide: 1 },
-            Mode { lanes: 8, needs_memory: true, least_divide: 2 },
-            Mode { lanes: 16, needs_memory: true, least_divide: 4 },
-            Mode { lanes: 32, needs_memory: false, least_divide: 8 },
+            Mode { lanes: 4, needs_memory: true, least_divide: 1, only_top: false, folds: false },
+            Mode { lanes: 8, needs_memory: true, least_divide: 2, only_top: false, folds: false },
+            Mode { lanes: 16, needs_memory: true, least_divide: 4, only_top: false, folds: false },
+            Mode { lanes: 32, needs_memory: false, least_divide: 8, only_top: false, folds: false },
         ],
         inputs: 32,
         any_inputs: true,
@@ -60,7 +60,7 @@ fn the_rates_per_channel_count_come_from_the_report() {
 fn a_design_of_fewer_inputs_offers_those_and_a_slower_base_its_own_rates() {
     let sixteen = Report {
         inputs: 16,
-        modes: vec![Mode { lanes: 16, needs_memory: false, least_divide: 10 }],
+        modes: vec![Mode { lanes: 16, needs_memory: false, least_divide: 10, only_top: false, folds: false }],
         base_rate_hz: 1_000_000_000,
         ..fast()
     };
@@ -96,7 +96,7 @@ fn with_no_calibrated_memory_the_modes_that_need_it_are_not_offered() {
 fn a_report_that_offers_nothing_leaves_the_fixed_capabilities() {
     let nothing = Report {
         memory: None,
-        modes: vec![Mode { lanes: 4, needs_memory: true, least_divide: 1 }],
+        modes: vec![Mode { lanes: 4, needs_memory: true, least_divide: 1, only_top: false, folds: false }],
         ..fast()
     };
     assert!(nothing.offered().is_empty());
@@ -105,7 +105,7 @@ fn a_report_that_offers_nothing_leaves_the_fixed_capabilities() {
     let strange = Report {
         base_rate_hz: 7,
         most_divide: 1,
-        modes: vec![Mode { lanes: 32, needs_memory: false, least_divide: 1 }],
+        modes: vec![Mode { lanes: 32, needs_memory: false, least_divide: 1, only_top: false, folds: false }],
         ..fast()
     };
     assert!(capabilities_from(&strange, 32).is_none());
@@ -164,7 +164,7 @@ fn what_a_design_cannot_do_is_refused_in_words_that_say_what_to_change() {
     assert!(error.0.contains("Enable at least one"), "{error}");
     // a width above the widest offered
     let sixteen_only = Report {
-        modes: vec![Mode { lanes: 16, needs_memory: false, least_divide: 4 }],
+        modes: vec![Mode { lanes: 16, needs_memory: false, least_divide: 4, only_top: false, folds: false }],
         inputs: 32,
         ..fast()
     };
@@ -233,4 +233,31 @@ fn a_trigger_names_lanes_and_one_on_an_input_not_read_is_refused() {
     })
     .unwrap_err();
     assert!(error.0.contains("no input 40"), "{error}");
+}
+
+#[test]
+fn the_fast_builds_report_one_rate_a_width_and_the_driver_asks_only_those() {
+    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    let capabilities = capabilities_from(&report, 32).unwrap();
+    let tops: Vec<(u32, f64)> =
+        capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
+    assert_eq!(tops, [(4, 500e6), (8, 250e6), (16, 125e6), (32, 62.5e6)]);
+    // the four tops and nothing else
+    assert_eq!(capabilities.rates_hz, [500e6, 250e6, 125e6, 62.5e6]);
+    let all: Vec<u32> = (0..32).collect();
+    let plan32 = plan(&all, 62.5e6, Some(&report)).unwrap();
+    assert_eq!((plan32.width, plan32.divide, plan32.map), (Width::W32, 16, None));
+
+    for (channels, rate, lanes, divide) in
+        [(3u32, 500e6, 4, 2), (3, 250e6, 8, 4), (8, 250e6, 8, 4), (12, 125e6, 16, 8)]
+    {
+        let chosen: Vec<u32> = (0..channels).map(|channel| channel * 2).collect();
+        let plan = plan(&chosen, rate, Some(&report)).unwrap();
+        assert_eq!((plan.width.bits(), plan.divide), (lanes, divide), "{channels} at {rate}");
+    }
+    // 3 channels at 250 MS/s: the 4-lane mode samples at 500 only, so the 8-lane mode takes it
+    let error = plan(&[0, 1, 2, 3, 4], 100e6, Some(&report)).unwrap_err();
+    assert!(error.0.contains("250 MS/s or 125 MS/s"), "{error}");
+    let error = plan(&[0, 1, 2, 3, 4], 500e6, Some(&report)).unwrap_err();
+    assert!(error.0.contains("at most 250 MS/s"), "{error}");
 }

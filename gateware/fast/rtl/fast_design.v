@@ -35,7 +35,8 @@
 //   29:26  1010, the word's mark     25:0  the most words of 16 bytes the memory held since
 //                                          the start (its high-water mark)
 //
-// With MODES = 1 (the builds with the memory) the start's word 0 chooses the mode
+// With MODES = 1 (the builds with the memory) the design also answers a describe frame with its
+// report (stream_core.v, REPORT = 1; rtl/fast_report.v), and the start's word 0 chooses the mode
 // (rtl/fast_modes.v): 1 or 2 channels at 1 GS/s, folded into blocks of 4 lanes, 4 at 500 MS/s,
 // 8 at 250, 16 at 125, 32 at 62.5, and the two that are more than USB carries, 4 at 1 GS/s and
 // 32 at 125 MS/s. The blocks' width follows; LANES and DIVIDE are then not used.
@@ -197,6 +198,17 @@ module fast_design #(
     wire [31:0] setting;
     wire        core_wr_valid, core_rd_ready;
     wire [31:0] probe;
+    // The report a describe frame gets (rtl/fast_report.v, from the protocol crate's
+    // design::fast): only the builds with the modes say what they are.
+    wire [32*64-1:0] report_uncalibrated;
+    wire [32*64-1:0] report_calibrated;
+    wire [5:0]       report_last;
+    fast_report #(.PATTERN(PATTERN)) report (
+        .uncalibrated(report_uncalibrated),
+        .calibrated(report_calibrated),
+        .last(report_last)
+    );
+
     stream_core #(
         .MCU_CLOCK(1),
         .HALF(0),                   // the link at 120 MHz, a word in every clock: 480 MB/s
@@ -206,7 +218,8 @@ module fast_design #(
         .MEMORY(MEMORY),
         .BYPASS(1),
         .PROBE(MEMORY != 0 ? 2 : 0),
-        .WORDS(1)
+        .WORDS(1),
+        .REPORT(MODES)
     ) core (
         .clk_50m(clk_50m),
         .clk_sample(clk),
@@ -242,7 +255,10 @@ module fast_design #(
         .blk_ready(blk_ready),
         .blk_idle(words_idle),
         .blk_lost(blk_lost),
-        .top_probe(probe)
+        .top_probe(probe),
+        .report_uncalibrated(report_uncalibrated),
+        .report_calibrated(report_calibrated),
+        .report_last(report_last)
     );
     assign mem_wr_valid = core_wr_valid;
     assign mem_rd_ready = core_rd_ready;
