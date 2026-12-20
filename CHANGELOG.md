@@ -14,7 +14,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   62.5 MS/s, and the design's report says so: on the DLA-32 Plus the rate list then offers
   200, 100, 50, 25, 20, 10, 5, 2 and 1 MS/s beside the top rates. A rate under 1 MS/s says it
   is the slowest. The design is loaded from the bench; the firmware that passes its report on
-  is not installed yet. (#PR)
+  is not installed yet. (#232)
 
 - **A capture on a design that reports its modes is tested in every width, and a rate that does
   not fit the channels says how many channels do.** With a report of 4, 8, 16 and 32 lanes the
