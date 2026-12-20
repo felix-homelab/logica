@@ -39,6 +39,11 @@
 // and after the stop the data lines between frames must show it (stream_core.v, PROBE = 2),
 // let go while the MCU sends.
 //
+// MODES = 1 with DIV: the mode's width at DIV ns a sample (rtl/fast_divide.v), the start's bits
+// 23:0. Part 1 must come at that rate; a rate over the core's way (about 310 MB/s) must come
+// slower and drop whole blocks, said. A slow rate (a block over 10 us) takes 3 blocks in part 1
+// and goes to the stop.
+//
 // It ends with "PASS" or stops at the first thing that is wrong.
 
 `timescale 1ns / 1ps
@@ -52,25 +57,40 @@ module fast_tb;
     // for; 0: the build's one mode, 8 lanes at 250 MS/s (MODE must be 0)
     parameter MODES = 0;
     parameter MODE = 0;
+    // with MODES = 1 and modes 0 to 3: the nanoseconds a sample takes (rtl/fast_modes.v), 0 for
+    // the mode's own (its top rate)
+    parameter DIV = 0;
     localparam WORDS = 256;
     // the mode's start word 0, blocks' width code, block samples to a word, sample times in a
     // block sample, channels, nanoseconds a sample takes (rtl/fast_modes.v)
-    localparam [31:0] START_WORD = MODE == 0 ? 32'h0200_0000 : MODE == 1 ? 32'h0100_0000
+    localparam [31:0] START_WORD = (MODE == 0 ? 32'h0200_0000 : MODE == 1 ? 32'h0100_0000
                                  : MODE == 2 ? 32'h0000_0000 : MODE == 3 ? 32'h0300_0000
                                  : MODE == 4 ? 32'h0700_0000 : MODE == 5 ? 32'h0B00_0000
-                                 : MODE == 6 ? 32'h0300_0001 : 32'h0000_0008;
+                                 : MODE == 6 ? 32'h0300_0001 : 32'h0000_0008) | DIV;
     localparam [1:0] WCODE = MODE == 0 ? 2'd0 : MODE == 1 ? 2'd1 : MODE == 2 || MODE == 7 ? 2'd2 : 2'd3;
     localparam K = WCODE == 2'd0 ? 4 : WCODE == 2'd1 ? 2 : WCODE == 2'd2 ? 1 : 8;
     localparam TIMES = MODE == 4 ? 2 : MODE == 5 ? 4 : 1;
     localparam CH = 32 / K / TIMES;
-    localparam NS = MODE == 0 ? 4 : MODE == 1 ? 8 : MODE == 2 ? 16 : MODE == 3 ? 2 : MODE == 7 ? 8 : 1;
-    // the time a full block takes, and whether the mode is more than the core takes (500 MB/s)
+    localparam NS = DIV != 0 ? DIV
+                  : MODE == 0 ? 4 : MODE == 1 ? 8 : MODE == 2 ? 16 : MODE == 3 ? 2 : MODE == 7 ? 8 : 1;
+    // the time a full block takes, and whether the mode is more than the core's way to the link
+    // takes (about 310 MB/s of samples; a mode has 4,000 / (NS K TIMES) MB/s): then its blocks
+    // come slower than the rate, and at 500 MB/s (FLOOD) the FIFO drops within part 1, at 400
+    // (32 lanes at 100 MS/s) only later
     localparam BLOCK_NS = 250 * K * TIMES * NS;
-    localparam OVER = MODE == 6 || MODE == 7;
-    // the walking one's step: 4 ns, or a sample's time where that is longer
-    localparam STEP = NS > 4 ? NS : 4;
+    localparam OVER = NS * K * TIMES < 13;
+    localparam FLOOD = NS * K * TIMES < 9;
+    // a slow rate: 3 blocks in part 1 and no part 2 or 3 (the credits of part 2 would not fall
+    // behind the blocks)
+    localparam SLOW = BLOCK_NS > 10000;
+    localparam FIRST = SLOW ? 3 : 60;
+    localparam WAIT = 100000 + (FIRST + 2) * BLOCK_NS / 20;
+    // the walking one's step: 4 ns, or a sample's time where that is longer or does not divide 4
+    // (where the first rise seen could be up to a sample late)
+    localparam STEP = NS > 4 || 4 % NS != 0 ? NS : 4;
     // part 2's credits, one every 20 us: enough to fill the memory at the mode's rate
-    localparam ROUNDS = BLOCK_NS > 4000 ? 12 * BLOCK_NS / 4000 : 12;
+    localparam ROUNDS = BLOCK_NS > 8000 ? 48 * BLOCK_NS / (20000 - BLOCK_NS)
+                      : BLOCK_NS > 4000 ? 12 * BLOCK_NS / 4000 : 12;
 
     reg clk = 1'b0;
     always #10 clk = ~clk;  // 50 MHz, rising at 10 ns
@@ -337,7 +357,7 @@ module fast_tb;
             end
             check_block;
             if (frames == 0) began = $realtime;
-            if (frames == 59) took = $realtime - began;
+            if (frames == FIRST - 1) took = $realtime - began;
             frames = frames + 1;
             in_frame = 1'b0;
             count = 0;
@@ -515,23 +535,26 @@ module fast_tb;
         if (MODES != 0 && dut.core.start_word !== START_WORD) fail("the start's word 0 did not arrive");
         if (PATTERN != 0 && dut.core.lanes_given) fail("a lane map from a start without one");
 
-        // 1. credits ahead of the blocks: 60 frames, a credit every 500 ns for 30 us
+        // 1. credits ahead of the blocks: 60 frames (3 at a slow rate), a credit every 500 ns
+        // for 30 us
         for (round = 0; round < 60; round = round + 1) begin
             credit = ~credit;
             repeat (25) @(negedge clk);
         end
-        wait_frames(60, 100000);
+        wait_frames(FIRST, WAIT);
         if (!OVER && dut.fifo.lost != 0) fail("the FIFO dropped words although frames were owed");
         if (!OVER && samples_said_dropped != 0) fail("a block says samples were dropped although frames were owed");
-        if (OVER && dut.fifo.lost == 0) fail("a mode over the core's 400 MB/s dropped nothing");
+        if (FLOOD && dut.fifo.lost == 0) fail("a mode of 500 MB/s dropped nothing");
+        if (OVER && took < (FIRST - 1) * BLOCK_NS * 1.1) fail("a mode over the core's way came at its rate");
         fast_fill = most_fill;
-        // 59 full blocks at the mode's rate: 236 us for 250 MB/s, 472 for 125
-        $display("part 1: 59 blocks in %0.1f us, %0.1f MS/s of %0d channels; the FIFO held %0d words at most of %0d",
-                 took / 1000.0, 59.0 * 250.0 * K * TIMES / took * 1000.0, CH, fast_fill, 1 << dut.fifo.AW);
-        if (!OVER && (took < 59 * BLOCK_NS * 0.99 || took > 59 * BLOCK_NS * 1.01))
+        // FIRST - 1 full blocks at the mode's rate: 59 in 236 us for 250 MB/s, 472 for 125
+        $display("part 1: %0d blocks in %0.1f us, %0.3f MS/s of %0d channels; the FIFO held %0d words at most of %0d",
+                 FIRST - 1, took / 1000.0, (FIRST - 1) * 250.0 * K * TIMES / took * 1000.0, CH, fast_fill,
+                 1 << dut.fifo.AW);
+        if (!OVER && (took < (FIRST - 1) * BLOCK_NS * 0.99 || took > (FIRST - 1) * BLOCK_NS * 1.01))
             fail("the blocks did not come at the mode's rate");
 
-        if (PATTERN != 0) begin
+        if (PATTERN != 0 && !SLOW) begin
             // 2. no credits for 60 us (the buffers fill, then the FIFO), then one every 20 us
             repeat (3000) @(negedge clk);
             if (MEMORY == 0 && dut.fifo.lost == 0) fail("the FIFO did not overflow without credits");
@@ -542,13 +565,13 @@ module fast_tb;
                 repeat (1000) @(negedge clk);
             end
             if (dut.fifo.lost == 0) fail("the FIFO did not overflow with too few credits");
-            wait_frames(60 + ROUNDS, 100000);
+            wait_frames(60 + ROUNDS, WAIT);
             // 3. credits ahead again: what waited goes, and the blocks catch up
             for (round = 0; round < 40; round = round + 1) begin
                 credit = ~credit;
                 repeat (25) @(negedge clk);
             end
-            wait_frames(100 + ROUNDS, 100000);
+            wait_frames(100 + ROUNDS, WAIT);
         end
 
         // a stop: the block in work, then the last one
@@ -566,10 +589,10 @@ module fast_tb;
         if (MEMORY != 0) begin
             $display("the memory: %0d blocks went past it, %0d through it; it held %0d words of 16 bytes at most (%0d blocks)",
                      straight_blocks, memory_blocks, dut.most_held, dut.most_held / 64);
-            if (straight_blocks == 0 || memory_blocks == 0) fail("the blocks did not take both ways");
+            if (!SLOW && (straight_blocks == 0 || memory_blocks == 0)) fail("the blocks did not take both ways");
             if (mcu_data !== {1'b1, dut.fifo.lost != 0, 4'b1010, dut.most_held})
                 fail("the data lines between frames do not show the memory's high-water mark");
-            if (PATTERN != 0 && dut.most_held < 31 * 64) fail("the memory never held nearly all it can");
+            if (PATTERN != 0 && !SLOW && dut.most_held < 31 * 64) fail("the memory never held nearly all it can");
         end
         $fclose(out);
         if (PATTERN == 0 && phase < 0) fail("no lane was ever high");
@@ -583,7 +606,7 @@ module fast_tb;
 
     // nothing goes on for ever
     initial begin
-        #5_000_000;
+        #(5_000_000 + 2 * FIRST * BLOCK_NS);
         fail("the test took too long");
     end
 

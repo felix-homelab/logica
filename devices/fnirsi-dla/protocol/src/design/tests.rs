@@ -229,7 +229,15 @@ fn nothing_a_link_delivers_makes_the_reader_panic() {
 
 #[test]
 fn a_width_that_samples_at_its_top_only_and_one_that_folds_read_back() {
-    let report = crate::design::fast(true, false);
+    let report = Report {
+        modes: crate::design::fast(true, false)
+            .modes
+            .iter()
+            .map(|&mode| Mode { only_top: true, ..mode })
+            .collect(),
+        most_divide: 16,
+        ..crate::design::fast(true, false)
+    };
     let words = plain(&report);
     // the 4-lane width: 4 lanes, flags only-top and folds, divide 2
     assert!(words.contains(&(4 | u32::from(MODE_ONLY_TOP | MODE_FOLDS) << 8 | 2 << 16)));
@@ -243,4 +251,24 @@ fn a_width_that_samples_at_its_top_only_and_one_that_folds_read_back() {
     let mut eight_folds = report.clone();
     eight_folds.modes[1].folds = true;
     assert!(eight_folds.encode().is_err(), "only 4 lanes fold");
+}
+
+#[test]
+fn the_fast_design_divides_every_width_down_to_one_megasample() {
+    let report = crate::design::fast(false, true);
+    let words = plain(&report);
+    assert_eq!(Report::decode(&words).unwrap(), report);
+    assert_eq!(report.version, [0, 2, 0], "the version that divides");
+    assert_eq!(report.most_divide, FAST_MOST_DIVIDE);
+    // no width says top rate only; the 4-lane one still folds
+    assert!(words.contains(&(4 | u32::from(MODE_FOLDS) << 8 | 2 << 16)));
+    for (mode, (lanes, least)) in report.modes.iter().zip([(4, 2), (8, 4), (16, 8), (32, 16)]) {
+        assert_eq!((mode.lanes, mode.least_divide, mode.only_top), (lanes, least, false));
+        // every whole number of nanoseconds from the top rate to 1 MS/s, and nothing faster
+        for divide in [least, least + 1, 5, 10, 20, 50, 100, 200, 500, 1_000] {
+            assert_eq!(mode.takes(divide.into(), report.most_divide), divide >= least, "{lanes} at {divide}");
+        }
+        assert!(!mode.takes(u32::from(least) - 1, report.most_divide));
+        assert!(!mode.takes(1_001, report.most_divide), "under 1 MS/s");
+    }
 }

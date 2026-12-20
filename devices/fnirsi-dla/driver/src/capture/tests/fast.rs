@@ -118,6 +118,49 @@ fn every_mode_a_design_reports_gives_every_sample_on_the_channel_that_was_chosen
 }
 
 #[test]
+fn the_fast_builds_that_divide_capture_every_width_at_lower_rates() {
+    // what the builds report since version 0.2.0 (gateware/fast, "The rates")
+    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    for (width, rate, channels) in [
+        (Width::W4, 200e6, vec![30, 7, 19]),
+        (Width::W4, 1e6, vec![0, 1, 2, 3]),
+        (Width::W8, 100e6, vec![24, 0, 30, 5, 13, 21]),
+        (Width::W16, 50e6, (0..16).map(|channel| channel * 2).collect()),
+        (Width::W32, 10e6, (0..32).collect()),
+        (Width::W32, 1e6, (0..20).collect()),
+    ] {
+        let samples = signal(3_000, width.mask());
+        let mut blocks = Vec::new();
+        let mut encoder = Encoder::new(width);
+        for &sample in &samples {
+            encoder.push(sample, &mut |block| blocks.push(*block));
+        }
+        encoder.finish(&mut |block| blocks.push(*block));
+        let mut bench = Bench::new(MODEL_DLA32, &blocks);
+        let mut sink = Recorder::default();
+        {
+            let mut device = analyser(&mut bench).with_report(report.clone());
+            device.configure(&stream_config(channels.clone(), rate, samples.len() as u64)).unwrap();
+            let outcome = device.run(&mut sink, &StopSignal::new()).unwrap();
+            assert_eq!(outcome.samples, samples.len() as u64, "{width:?} at {rate}");
+        }
+        let sent = &bench.fake.chip.sent[0];
+        let divide = (1e9 / rate) as u32;
+        assert_eq!(sent.1[0], fpga_wire::rate_word(divide, width), "{width:?}: {divide} ns a sample");
+        check(&sink, &channels, width, &samples);
+        assert!(!sink.notes.iter().any(|note| note.contains("dropped") || note.contains("did not come")));
+    }
+    // and nothing over a width's top or under 1 MS/s is sent
+    let mut bench = Bench::new(MODEL_DLA32, &[]);
+    {
+        let mut device = analyser(&mut bench).with_report(report.clone());
+        assert!(device.configure(&stream_config((0..32).collect(), 100e6, 100)).is_err());
+        assert!(device.configure(&stream_config(vec![0], 500e3, 100)).is_err());
+    }
+    assert!(bench.fake.chip.sent.is_empty(), "nothing went to the design");
+}
+
+#[test]
 fn blocks_the_design_dropped_whole_are_gaps_that_say_where_and_the_levels_are_held() {
     for (width, rate, channels) in modes() {
         // 3,001 samples, 1,000 the design dropped, 3,001 more (a block ends inside the first part)

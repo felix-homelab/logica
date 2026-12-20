@@ -176,14 +176,18 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
             if report.any_inputs { "" } else { " or use the first inputs only" },
         )));
     }
-    let divide = fpga_wire::divide_at(report.base_rate_hz, rate)
-        .filter(|&divide| divide <= report.most_divide)
-        .ok_or_else(|| {
-            DeviceError::new(format!(
-                "Choose one of the offered sample rates: {} MHz divided by a whole number.",
-                f64::from(report.base_rate_hz) / 1e6
-            ))
-        })?;
+    let divide = fpga_wire::divide_at(report.base_rate_hz, rate).ok_or_else(|| {
+        DeviceError::new(format!(
+            "Choose one of the offered sample rates: {} MHz divided by a whole number.",
+            f64::from(report.base_rate_hz) / 1e6
+        ))
+    })?;
+    if divide > report.most_divide {
+        return Err(DeviceError::new(format!(
+            "This design samples at {} MS/s at the slowest; raise the rate.",
+            f64::from(report.base_rate_hz) / f64::from(report.most_divide) / 1e6
+        )));
+    }
     // A width that samples at its top rate only takes no other: a wider one may.
     let Some(&&mode) = fits.iter().find(|mode| mode.takes(divide, report.most_divide)) else {
         let rates: Vec<String> = fits

@@ -237,7 +237,12 @@ fn a_trigger_names_lanes_and_one_on_an_input_not_read_is_refused() {
 
 #[test]
 fn the_fast_builds_report_one_rate_a_width_and_the_driver_asks_only_those() {
-    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    // the fast design up to its version 0.1.0: each width at its top rate only
+    let mut report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    report.most_divide = 16;
+    for mode in &mut report.modes {
+        mode.only_top = true;
+    }
     let capabilities = capabilities_from(&report, 32).unwrap();
     let tops: Vec<(u32, f64)> =
         capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
@@ -261,4 +266,56 @@ fn the_fast_builds_report_one_rate_a_width_and_the_driver_asks_only_those() {
     assert!(error.0.contains("250 MS/s or 125 MS/s"), "{error}");
     let error = plan(&[0, 1, 2, 3, 4], 500e6, Some(&report)).unwrap_err();
     assert!(error.0.contains("at most 250 MS/s"), "{error}");
+}
+
+#[test]
+fn the_fast_builds_that_divide_offer_every_width_down_to_one_megasample() {
+    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    let capabilities = capabilities_from(&report, 32).unwrap();
+    let tops: Vec<(u32, f64)> =
+        capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
+    // 2 channels or 1 at the base rate, folded, then the four tops
+    assert_eq!(tops, [(2, 1e9), (4, 500e6), (8, 250e6), (16, 125e6), (32, 62.5e6)]);
+    // the folded 1 GS/s, then the rates a whole number of nanoseconds from 500 MS/s to 1 MS/s,
+    // and nothing under 1 MS/s
+    assert_eq!(
+        capabilities.rates_hz,
+        [1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 62.5e6, 50e6, 25e6, 20e6, 10e6, 5e6, 2e6, 1e6]
+    );
+    // 1 and 2 channels fold at 1 GS/s only; under it they take the 4-lane width as it is
+    let folded = plan(&[3, 9], 1e9, Some(&report)).unwrap();
+    assert_eq!((folded.width, folded.divide, folded.times), (Width::W4, 1, 2));
+    for (channels, rate, divide) in [(vec![3, 9], 500e6, 2), (vec![7], 200e6, 5), (vec![0, 31], 1e6, 1_000)] {
+        let plan = plan(&channels, rate, Some(&report)).unwrap();
+        assert_eq!((plan.width, plan.divide, plan.times), (Width::W4, divide, 1), "{channels:?} at {rate}");
+    }
+    // each rate on the narrowest width that holds the channels, with its divide
+    for (channels, rate, lanes, divide) in [
+        (3u32, 250e6, 4, 4),
+        (3, 200e6, 4, 5),
+        (4, 1e6, 4, 1_000),
+        (8, 200e6, 8, 5),
+        (6, 100e6, 8, 10),
+        (8, 1e6, 8, 1_000),
+        (12, 100e6, 16, 10),
+        (16, 50e6, 16, 20),
+        (16, 1e6, 16, 1_000),
+        (32, 50e6, 32, 20),
+        (17, 10e6, 32, 100),
+        (32, 1e6, 32, 1_000),
+    ] {
+        let chosen: Vec<u32> = (0..channels).map(|channel| (channel * 7) % 32).collect();
+        let plan = plan(&chosen, rate, Some(&report)).unwrap();
+        assert_eq!((plan.width.bits(), plan.divide), (lanes, divide), "{channels} at {rate}");
+    }
+    // over a width's top: the width says its most; under 1 MS/s: the rates offered
+    let all: Vec<u32> = (0..32).collect();
+    let error = plan(&all, 100e6, Some(&report)).unwrap_err();
+    assert!(error.0.contains("at most 62.5 MS/s"), "{error}");
+    let error = plan(&[0, 1, 2, 3, 4], 500e6, Some(&report)).unwrap_err();
+    assert!(error.0.contains("at most 250 MS/s"), "{error}");
+    let error = plan(&[0], 500e3, Some(&report)).unwrap_err();
+    assert!(error.0.contains("1 MS/s at the slowest"), "{error}");
+    let error = plan(&[0], 3e6, Some(&report)).unwrap_err();
+    assert!(error.0.contains("whole number"), "{error}");
 }

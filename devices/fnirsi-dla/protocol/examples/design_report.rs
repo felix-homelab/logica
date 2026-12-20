@@ -78,7 +78,14 @@ fn check(file: &str, pattern: bool, calibrated: bool) -> Result<String, String> 
                 "{} lanes at {} MS/s{}{}",
                 mode.lanes,
                 f64::from(report.base_rate_hz) / f64::from(mode.least_divide) / 1e6,
-                if mode.only_top { " only" } else { "" },
+                if mode.only_top {
+                    " only".to_string()
+                } else {
+                    format!(
+                        " down to {} MS/s",
+                        f64::from(report.base_rate_hz) / f64::from(report.most_divide) / 1e6
+                    )
+                },
                 if mode.folds { ", folds 2 and 1" } else { "" }
             )
         })

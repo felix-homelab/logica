@@ -9,6 +9,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The fast capture design samples every width at lower rates too, down to 1 MS/s.** 4, 8, 16
+  and 32 channels take any rate of 1 GS/s divided by a whole number up to 500, 250, 125 and
+  62.5 MS/s, and the design's report says so: on the DLA-32 Plus the rate list then offers
+  200, 100, 50, 25, 20, 10, 5, 2 and 1 MS/s beside the top rates. A rate under 1 MS/s says it
+  is the slowest. The design is loaded from the bench; the firmware that passes its report on
+  is not installed yet. (#232)
+
 - **The DLA driver captures 1 and 2 channels at 1 GS/s from the fast design's folded blocks.**
   When the design's report says it folds, 1 GS/s is offered for up to 2 channels. The start asks
   for the fold and the channels' lanes, and the driver puts every sample time on its channel in

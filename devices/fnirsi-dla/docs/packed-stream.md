@@ -220,9 +220,11 @@ with words that say what is wrong.
 - **A width with bit 1 (its top rate only)** samples at its least divide and no other: the
   start's divide picks nothing else. The driver offers such a width only that rate, and takes a
   wider width that has the rate asked for (3 channels at 250 MS/s on 8 lanes when 4 lanes
-  sample at 500 only). The fast design's widths are each one rate (`gateware/fast`, "The
-  modes"). **Bit 2 (folds)**, on 4 lanes only: the design also takes 2 and 1 channels at the
-  base rate (1 GS/s), folded ("One and two channels"); the driver asks for it, below. Both bits added 2026-12-20 (#208), before any report had reached a host from a device:
+  sample at 500 only). The fast design's widths were each one rate up to its version 0.1.0
+  (`gateware/fast`, "The modes"); since 0.2.0 they divide down to 1 MS/s and none sets the bit
+  ("The rates" there, word 1 of tag 3 then 1,000). **Bit 2 (folds)**, on 4 lanes only: the
+  design also takes 2 and 1 channels at the base rate (1 GS/s), folded ("One and two
+  channels"); the driver asks for it, below. Both bits added 2026-12-20 (#208), before any report had reached a host from a device:
   a reader that knows neither would offer rates such a design does not take.
 - A width that needs the memory (the plain stream is more than the link carries, 512 MB/s
   against the link's 480 MB/s raw) is **not offered** unless the report says the memory is

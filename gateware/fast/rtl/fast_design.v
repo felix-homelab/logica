@@ -37,9 +37,10 @@
 //
 // With MODES = 1 (the builds with the memory) the design also answers a describe frame with its
 // report (stream_core.v, REPORT = 1; rtl/fast_report.v), and the start's word 0 chooses the mode
-// (rtl/fast_modes.v): 1 or 2 channels at 1 GS/s, folded into blocks of 4 lanes, 4 at 500 MS/s,
-// 8 at 250, 16 at 125, 32 at 62.5, and the two that are more than USB carries, 4 at 1 GS/s and
-// 32 at 125 MS/s. The blocks' width follows; LANES and DIVIDE are then not used.
+// (rtl/fast_modes.v): 4, 8, 16 or 32 lanes at any rate of 1 GS/s divided by a whole number, up
+// to 250 MB/s of samples without a drop (4 at 500 MS/s, 8 at 250, 16 at 125, 32 at 62.5) and
+// beyond that with whole blocks dropped and said; or 1 or 2 channels at 1 GS/s, folded into
+// blocks of 4 lanes. The blocks' width follows; LANES and DIVIDE are then not used.
 //
 // How the two sides of the FIFO meet: the core's `run` crosses to the word clock through two
 // registers and is the lanes' `active`; that crosses back the same way. The core counts the
@@ -125,9 +126,10 @@ module fast_design #(
 
     // With MODES = 1 the start's word 0 says the mode (rtl/fast_modes.v): bits 25:24 the width
     // (0: 32 lanes, 1: 16, 2: 8, 3: 4), bits 27:26 the sample times a 4-lane sample holds (1:
-    // two, 2: four), bits 23:0 the nanoseconds a sample takes, which choose between the two
-    // modes of 32 lanes (8: 125 MS/s, else 62.5) and of 4 unfolded (1: 1 GS/s, else 500 MS/s).
-    // Until a start, 8 lanes. It crosses to the word clock while `active` is low, as the map.
+    // two, 2: four; those fold at 1 GS/s), bits 23:0 the nanoseconds a sample takes (the divide):
+    // 0 for the width's top rate (8 lanes 4, 16 lanes 8, 32 lanes 16, 4 lanes 2), and under the
+    // least a width takes (8: 2, 16: 4, 32: 8, 4: 1) that least. Until a start, 8 lanes at
+    // 250 MS/s. Mode and divide cross to the word clock while `active` is low, as the map.
     wire [31:0] start_word;
     wire        setting_given;
     wire [1:0]  asked_width = start_word[25:24];
@@ -136,15 +138,24 @@ module fast_design #(
     wire [2:0]  mode_asked = !setting_given ? 3'd0
                            : asked_width == 2'd2 ? 3'd0
                            : asked_width == 2'd1 ? 3'd1
-                           : asked_width == 2'd0 ? (asked_ns == 24'd8 ? 3'd7 : 3'd2)
+                           : asked_width == 2'd0 ? 3'd2
                            : asked_times == 2'd1 ? 3'd4
-                           : asked_times == 2'd2 ? 3'd5
-                           : asked_ns == 24'd1 ? 3'd6 : 3'd3;
+                           : asked_times == 2'd2 ? 3'd5 : 3'd3;
+    wire [23:0] top_ns = mode_asked == 3'd0 ? 24'd4 : mode_asked == 3'd1 ? 24'd8
+                       : mode_asked == 3'd2 ? 24'd16 : 24'd2;
+    wire [23:0] least_ns = mode_asked == 3'd0 ? 24'd2 : mode_asked == 3'd1 ? 24'd4
+                         : mode_asked == 3'd2 ? 24'd8 : 24'd1;
+    wire [23:0] divide_asked = !setting_given || asked_ns == 24'd0 ? top_ns
+                             : asked_ns < least_ns ? least_ns : asked_ns;
     // the blocks' width code: 0 for 8 lanes, 1 for 16, 2 for 32, 3 for 4
     reg  [1:0]  width_code = 2'd0;
     reg  [2:0]  mode_word = 3'd0;
+    reg  [23:0] divide_word = 24'd4;
     always @(posedge clk_word) begin
-        if (!active) mode_word <= mode_asked;
+        if (!active) begin
+            mode_word <= mode_asked;
+            divide_word <= divide_asked;
+        end
     end
 
     wire        word_valid;
@@ -152,8 +163,8 @@ module fast_design #(
     generate
         if (MODES != 0) begin : modes
             fast_modes #(.PATTERN(PATTERN)) lanes (
-                .clk(clk_word), .active(active), .mode(mode_word), .times(times), .map(map_word),
-                .word_valid(word_valid), .word(word));
+                .clk(clk_word), .active(active), .mode(mode_word), .divide(divide_word),
+                .times(times), .map(map_word), .word_valid(word_valid), .word(word));
         end else begin : fixed
             fast_lanes #(.LANES(LANES), .DIVIDE(DIVIDE), .PATTERN(PATTERN)) lanes (
                 .clk(clk_word), .active(active), .times(times), .map(map_word),
@@ -189,7 +200,7 @@ module fast_design #(
     wire [31:0] blk_word;
     always @(posedge clk)
         width_code <= mode_asked == 3'd0 ? 2'd0 : mode_asked == 3'd1 ? 2'd1
-                    : mode_asked == 3'd2 || mode_asked == 3'd7 ? 2'd2 : 2'd3;
+                    : mode_asked == 3'd2 ? 2'd2 : 2'd3;
     plain_blocks #(.LANES(LANES), .MODES(MODES)) blocks (
         .clk(clk), .rst(restart), .finish(ending), .width(width_code),
         .in_valid(fifo_valid), .in_data(fifo_data), .in_take(fifo_take), .lost(blk_lost),
