@@ -157,7 +157,9 @@ Logica
     │       │       fast design's builds with the modes answer, in simulation (gateware/fast);
     │       │       a width may say it takes its top rate only, and the driver then asks
     │       │       for no other; since its version 0.2.0 every width divides down to
-    │       │       1 MS/s and the driver offers those rates. A capture on a design that reports 4, 8, 16 and 32
+    │       │       1 MS/s and the driver offers those rates; since 0.3.0 the faster rates
+    │       │       that pack (tag 8), offered as each width's top with a note when they
+    │       │       dropped. A capture on a design that reports 4, 8, 16 and 32
     │       │       lanes is tested against the fake firmware, every sample checked: the rate
     │       │       per channel count, any N inputs by a lane map, a trigger on lanes, a
     │       │       dropped block as a gap; not run on a device
@@ -192,7 +194,7 @@ Logica
     │   │   │   │       through the DDR3
     │   │   │   ├── [x] 32, 16 or 8 channels, as the start says: at 8 channels 100 MS/s of a
     │   │   │   │       signal that changes at every sample arrives whole on a device
-    │   │   │   └── [ ] 1 GS/s and the modes between: several samples in each clock (the
+    │   │   │   └── [~] 1 GS/s and the modes between: several samples in each clock (the
     │   │   │           input deserialisers). Planned in issue #208, decided by the maintainer
     │   │   │           on 2026-12-19: on 125 MHz logic one word of 32 bits a clock gives 4
     │   │   │           channels at 1 GS/s, 8 at 500 MS/s, 16 at 250 MS/s and 32 at
@@ -226,8 +228,15 @@ Logica
     │   │   │           number down to 1 MS/s (1-2-5 steps and the powers of two offered), in
     │   │   │           plain blocks; on a device top, middle and 1 MS/s of each width for
     │   │   │           1 s and 1 minute, 50 runs, nothing dropped, lost or wrong; the
-    │   │   │           inputs build at the same rates, nothing wired. 32 at 100 MS/s is not
-    │   │   │           offered: it is more than the relay passes and drops, said
+    │   │   │           inputs build at the same rates, nothing wired. Since builds 135, 136
+    │   │   │           every capture is packed at a word a clock, so each width samples at
+    │   │   │           twice its plain top (4 at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at
+    │   │   │           125 and 100), gap-free while the signal packs: on a device about 64
+    │   │   │           million changes a second (32 million at 32 channels), the relay's
+    │   │   │           limit; a busier signal fills the memory, then drops whole blocks,
+    │   │   │           said; no block lost or wrong in any run; quiet inputs 1 MB/s. The
+    │   │   │           report says those rates in a field older hosts skip, and the driver
+    │   │   │           offers them with a note when they dropped. No trigger yet (step 7)
     │   │   ├── [x] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,
@@ -238,7 +247,7 @@ Logica
     │   │   │   │       clock is kept up with also where every sample differs
     │   │   │   ├── [x] More than one sample in a clock (up to eight, at most two run tokens
     │   │   │   │       a clock; issue #208): word_packer, bit for bit against its reference
-    │   │   │   │       in simulation; into the fast design next
+    │   │   │   │       in simulation, in the fast design on a device at 1 GS/s
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz

@@ -2,7 +2,7 @@
 
 **Simulated, and placed and routed for its size and speed. This is a part, not a design to
 load: it has no pins, no bitstream is made of it. `packed_encoder` takes one sample in a clock
-cycle; since 2026-12-20 `word_packer` takes a word of up to 8 samples a clock, for the
+cycle; since 2026-12-20 `word_packer` takes a word of up to 8 samples a clock and runs in the
 fast design at 1 GS/s ("At a word a clock").**
 
 `packed_encoder` turns a row of samples into the blocks of Logica's packed sample stream
@@ -65,7 +65,7 @@ It is the first part of the capture path of our own design
 ## At a word a clock
 
 `word_packer` (`rtl/word_packer.v`, 2026-12-20, #208 step 8) packs a capture of the fast design
-([gateware/fast](../fast/README.md), which takes it in a change of its own): whole 32-bit words of K samples (8 of 4 lanes,
+([gateware/fast](../fast/README.md), "Packed"): whole 32-bit words of K samples (8 of 4 lanes,
 4 of 8, 2 of 16, 1 of 32) at up to one a clock of 125 MHz, 500 MB/s, into whole blocks of the
 same layout at up to a word a clock. Its reference is `packed::WordEncoder` in the protocol
 crate, which decides as `Encoder` does, a word at a time, with what a clock of 8 ns allows
@@ -101,8 +101,8 @@ Icarus Verilog 13, 48 s): the bus with gaps 185 blocks (54 of runs) and 800,000 
 lanes bit for bit; every sample changing at a word a clock drops a few words in each plain block
 (256 words go out for 250 in: 4,264 words of 100,000 at 4 lanes), each drop said.
 
-**Built** in the fast design's builds 135 and 136 (Pango Design Suite 2024.2-SP2, from the
-change that puts it there): the word clock's worst path is the packer's (its width register into the count of run words), +0.541 ns
+**Built** in the fast design's builds 135 and 136 (Pango Design Suite 2024.2-SP2): the word
+clock's worst path is the packer's (its width register into the count of run words), +0.541 ns
 at 125 MHz in 135 and +0.609 ns in 136 (134 and 135 MHz reached). Its LUTs are in the fast
 design's figures there.
 

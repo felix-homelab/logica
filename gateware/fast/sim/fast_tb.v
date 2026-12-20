@@ -44,6 +44,15 @@
 // slower and drop whole blocks, said. A slow rate (a block over 10 us) takes 3 blocks in part 1
 // and goes to the stop.
 //
+// PACKED = 1 (with MODES = 1): the packer at a word a clock (gateware/packer/rtl/word_packer.v).
+// Blocks may then be runs (their samples counted from their tokens, and with the inputs checked
+// sample by sample as the plain ones), a block may hold any number of samples, a drop is of any
+// number of words, and the capture's last block may hold samples. The rate of part 1 is not
+// checked (a block of runs holds more than 250 words' samples); the decoder checks every sample.
+// PERIOD (with PATTERN = 1): the start's word 9, the test pattern that changes every PERIOD
+// samples (rtl/fast_divide.v); 0 the stream pattern. Parts 2 and 3 then only where the pattern
+// does not pack (PERIOD 0 or 1).
+//
 // It ends with "PASS" or stops at the first thing that is wrong.
 
 `timescale 1ns / 1ps
@@ -60,7 +69,11 @@ module fast_tb;
     // with MODES = 1 and modes 0 to 3: the nanoseconds a sample takes (rtl/fast_modes.v), 0 for
     // the mode's own (its top rate)
     parameter DIV = 0;
+    parameter PACKED = 0;
+    parameter PERIOD = 0;
     localparam WORDS = 256;
+    // the pattern packs: parts 2 and 3, which need the memory to fill, are left out
+    localparam PACKS = PACKED != 0 && PERIOD > 1;
     // the mode's start word 0, blocks' width code, block samples to a word, sample times in a
     // block sample, channels, nanoseconds a sample takes (rtl/fast_modes.v)
     localparam [31:0] START_WORD = (MODE == 0 ? 32'h0200_0000 : MODE == 1 ? 32'h0100_0000
@@ -136,7 +149,9 @@ module fast_tb;
         .SIM(1),
         .TICK_BITS(4),
         .MEMORY(MEMORY),
-        .MODES(MODES)
+        .MODES(MODES),
+        .PACKED(PACKED),
+        .FLUSH_BITS(12)
     ) dut (
         .clk_50m(clk),
         .from_mcu({credit, mcu_ready, mcu_valid, mcu_request, mclk}),
@@ -223,7 +238,7 @@ module fast_tb;
     reg  [31:0] blk [0:WORDS - 1];
 
     task check_block;
-        integer i, used, count, lane, s, t, at_ns;
+        integer i, used, count, lane, s, t, at_ns, at_sample, runs_left;
         reg [63:0] n;
         reg [7:0] flags;
         reg [63:0] first;
@@ -232,7 +247,7 @@ module fast_tb;
         begin
             flags = blk[0][7:0];
             if (blk[0][31:8] !== 24'h4C5001) fail("a block without the mark and version 1");
-            if (flags[2:0] !== {1'b0, WCODE}) fail("a block that is not plain, or not the mode's width");
+            if (flags[1:0] !== WCODE || flags[2] && PACKED == 0) fail("a block that is not plain, or not the mode's width");
             if (flags[7:5] !== 3'b000) fail("a flag is set that this design never sets");
             if (ended) fail("a block after the last");
             if (blk[1] !== number) fail("the block number does not follow");
@@ -240,8 +255,14 @@ module fast_tb;
             used = blk[254][7:0];
             count = blk[254][31:16];
             if (blk[254][15:8] !== 8'd0) fail("word 254 has bits 15:8 set");
-            if (count != K * used) fail("the samples are not the width's to a word");
             if (used > 250) fail("more than 250 words of samples");
+            if (flags[2]) begin
+                // runs: the samples are the tokens' counts
+                if (count != 0) fail("a block of runs says a number of samples");
+                count = 0;
+                for (i = 0; i < used; i = i + (WCODE == 2'd2 ? 2 : 1))
+                    count = count + (WCODE == 2'd2 ? blk[5 + i] + 1 : (blk[4 + i] >> (32 / K)) + 1);
+            end else if (count != K * used) fail("the samples are not the width's to a word");
             for (i = 4 + used; i < 254; i = i + 1)
                 if (blk[i] !== 32'd0) fail("a word that is not used is not 0");
             crc = 32'hFFFF_FFFF;
@@ -249,18 +270,19 @@ module fast_tb;
             if (blk[255] !== ~crc) fail("the block's CRC-32 is wrong");
             if (flags[4]) begin
                 if (first <= next_index) fail("a block says samples were dropped, and none were");
-                // the FIFO drops whole blocks: 250 words of K samples
-                if ((first - next_index) % (250 * K) != 0) fail("samples were dropped that are not whole blocks");
+                // the FIFO drops whole blocks: 250 words of K samples; the packer any words
+                if ((first - next_index) % (PACKED != 0 ? K : 250 * K) != 0)
+                    fail("samples were dropped that are not whole blocks");
                 samples_said_dropped = samples_said_dropped + (first - next_index);
                 blocks_dropped = blocks_dropped + 1;
             end else if (first !== next_index) begin
                 fail("a block does not begin where the one before ended");
             end
             // a block short of 250 words is only the one a stop ends, right before the last
-            if (cut_short && !flags[3]) fail("a block was cut short, and not by the stop");
+            if (PACKED == 0 && cut_short && !flags[3]) fail("a block was cut short, and not by the stop");
             cut_short = used < 250 && !flags[3];
             if (flags[3]) begin
-                if (used != 0) fail("the last block holds samples");
+                if (used != 0 && PACKED == 0) fail("the last block holds samples");
                 ended = 1'b1;
             end else if (used == 0) begin
                 fail("a block with no samples that is not the last");
@@ -270,14 +292,18 @@ module fast_tb;
             // input, for one p over the whole capture, found where a channel first rises.
             if (PATTERN == 0) begin
                 bits_before = 32'd0;
-                for (i = 0; i < used; i = i + 1) begin
-                    for (s = 0; s < K; s = s + 1) begin
-                        sample = (blk[4 + i] >> ((32 / K) * s)) & ((64'd1 << (32 / K)) - 1);
+                at_sample = 0;
+                for (i = 0; i < used; i = i + (flags[2] && WCODE == 2'd2 ? 2 : 1)) begin
+                    // a plain word's K samples, or a token's run of one value
+                    runs_left = flags[2] ? (WCODE == 2'd2 ? blk[5 + i] + 1 : (blk[4 + i] >> (32 / K)) + 1) : K;
+                    for (s = 0; s < runs_left; s = s + 1) begin
+                        sample = flags[2] ? blk[4 + i] & ((64'd1 << (32 / K)) - 1)
+                                          : (blk[4 + i] >> ((32 / K) * s)) & ((64'd1 << (32 / K)) - 1);
                         for (t = 0; t < TIMES; t = t + 1) begin
-                            n = (first + K * i + s) * TIMES + t;
+                            n = (first + at_sample) * TIMES + t;
                             at_ns = (n * NS) % (32 * STEP);
                             bits = (sample >> (CH * t)) & ((64'd1 << CH) - 1);
-                            if (phase < 0 && (i > 0 || s > 0 || t > 0)) begin
+                            if (phase < 0 && (at_sample > 0 || t > 0)) begin
                                 for (lane = 0; lane < CH; lane = lane + 1)
                                     if (bits[lane] && !bits_before[lane])
                                         phase = (input_of[lane] * STEP - at_ns + 32 * STEP) % (32 * STEP);
@@ -289,6 +315,7 @@ module fast_tb;
                             end
                             bits_before = bits;
                         end
+                        at_sample = at_sample + 1;
                     end
                 end
             end
@@ -382,7 +409,7 @@ module fast_tb;
 
     // ---- the MCU sends: request, our ready, 10 periods, then header, words, CRC ----
     integer mcu_frames = 0;
-    reg [31:0] payload [0:8];
+    reg [31:0] payload [0:9];
     task mcu_send(input [25:0] user, input integer count);
         integer at, waited;
         reg [31:0] value;
@@ -454,11 +481,26 @@ module fast_tb;
         end
     end
 
-    // ---- the FIFO: how full it ever was, and what it dropped ----
+    // ---- the FIFO: how full it ever was, and what was dropped (by it, or by the packer) ----
+    wire [31:0] fifo_lost;
+    wire        fifo_overrun;
+    wire [31:0] fifo_fill_now;
+    localparam  FIFO_AW = 11;
+    generate
+        if (PACKED != 0) begin : packed_fifo
+            assign fifo_lost = dut.packing.packer.lost;
+            assign fifo_overrun = dut.packing.fifo.overrun;
+            assign fifo_fill_now = (dut.packing.fifo.w_bin - dut.packing.fifo.r_bin) & ((1 << (FIFO_AW + 1)) - 1);
+        end else begin : plain_fifo
+            assign fifo_lost = dut.plain.fifo.lost;
+            assign fifo_overrun = dut.plain.fifo.overrun;
+            assign fifo_fill_now = (dut.plain.fifo.w_bin - dut.plain.fifo.r_bin) & ((1 << (FIFO_AW + 1)) - 1);
+        end
+    endgenerate
     integer fill;
     integer most_fill = 0;
     always @(posedge dut.clk) begin
-        fill = (dut.fifo.w_bin - dut.fifo.r_bin) & ((1 << (dut.fifo.AW + 1)) - 1);
+        fill = fifo_fill_now;
         if (fill > most_fill) most_fill = fill;
     end
 
@@ -523,12 +565,16 @@ module fast_tb;
         payload[0] = START_WORD;
         payload[1] = 32'd384;
         payload[2] = 32'd0; payload[3] = 32'd0; payload[4] = 32'd0; payload[5] = 32'd0;
-        payload[6] = 32'd0; payload[7] = 32'd0; payload[8] = 32'd0;
+        payload[6] = 32'd0; payload[7] = 32'd0; payload[8] = 32'd0; payload[9] = PERIOD;
         for (lane_at = 0; lane_at < 16; lane_at = lane_at + 1)
             payload[6 + lane_at / 6] = payload[6 + lane_at / 6] | {27'd0, map[lane_at]} << (5 * (lane_at % 6));
         if (PATTERN == 0 && CH != 32 && (payload[6] !== 32'h0498_83E5 || payload[7][9:0] !== 10'h198))
             fail("the testbench's lane map is not what the protocol crate packs");
-        mcu_send(26'd1, PATTERN != 0 ? 2 : 9);
+        // the test pattern takes no map; a start with its period in word 9 carries words 6 to 8 as 0
+        if (PATTERN != 0) begin
+            payload[6] = 32'd0; payload[7] = 32'd0; payload[8] = 32'd0;
+        end
+        mcu_send(26'd1, PATTERN != 0 ? (PERIOD != 0 ? 10 : 2) : 9);
         repeat (200) @(negedge clk);
         if (PATTERN == 0 && (!dut.core.lanes_given || dut.map_here[39:0] !== {5'd12, 5'd24, 5'd2, 5'd9, 5'd17, 5'd0, 5'd31, 5'd5}))
             fail("the start's lane map did not arrive");
@@ -542,29 +588,32 @@ module fast_tb;
             repeat (25) @(negedge clk);
         end
         wait_frames(FIRST, WAIT);
-        if (!OVER && dut.fifo.lost != 0) fail("the FIFO dropped words although frames were owed");
+        if (!OVER && fifo_lost != 0) fail("the FIFO dropped words although frames were owed");
         if (!OVER && samples_said_dropped != 0) fail("a block says samples were dropped although frames were owed");
-        if (FLOOD && dut.fifo.lost == 0) fail("a mode of 500 MB/s dropped nothing");
-        if (OVER && took < (FIRST - 1) * BLOCK_NS * 1.1) fail("a mode over the core's way came at its rate");
+        if (PACKED == 0 && FLOOD && fifo_lost == 0) fail("a mode of 500 MB/s dropped nothing");
+        if (PACKED == 0 && OVER && took < (FIRST - 1) * BLOCK_NS * 1.1) fail("a mode over the core's way came at its rate");
         fast_fill = most_fill;
         // FIRST - 1 full blocks at the mode's rate: 59 in 236 us for 250 MB/s, 472 for 125
         $display("part 1: %0d blocks in %0.1f us, %0.3f MS/s of %0d channels; the FIFO held %0d words at most of %0d",
                  FIRST - 1, took / 1000.0, (FIRST - 1) * 250.0 * K * TIMES / took * 1000.0, CH, fast_fill,
-                 1 << dut.fifo.AW);
-        if (!OVER && (took < (FIRST - 1) * BLOCK_NS * 0.99 || took > (FIRST - 1) * BLOCK_NS * 1.01))
+                 1 << FIFO_AW);
+        if (PACKED == 0 && !OVER && (took < (FIRST - 1) * BLOCK_NS * 0.99 || took > (FIRST - 1) * BLOCK_NS * 1.01))
             fail("the blocks did not come at the mode's rate");
 
-        if (PATTERN != 0 && !SLOW) begin
+        if (PATTERN != 0 && !SLOW && !PACKS) begin
             // 2. no credits for 60 us (the buffers fill, then the FIFO), then one every 20 us
             repeat (3000) @(negedge clk);
-            if (MEMORY == 0 && dut.fifo.lost == 0) fail("the FIFO did not overflow without credits");
-            if (MEMORY != 0 && !OVER && dut.fifo.lost != 0) fail("the FIFO dropped although the memory had room");
-            if (MEMORY != 0 && dut.most_held == 0) fail("no block went into the memory without credits");
+            if (MEMORY == 0 && fifo_lost == 0) fail("the FIFO did not overflow without credits");
+            if (MEMORY != 0 && !OVER && fifo_lost != 0) fail("the FIFO dropped although the memory had room");
+            if (MEMORY != 0 && dut.most_held == 0 && (PACKED == 0 || PERIOD == 1))
+                fail("no block went into the memory without credits");
             for (round = 0; round < ROUNDS; round = round + 1) begin
                 credit = ~credit;
                 repeat (1000) @(negedge clk);
             end
-            if (dut.fifo.lost == 0) fail("the FIFO did not overflow with too few credits");
+            // (packed, the stream pattern packs in part: its blocks of runs may fit what the
+            // memory takes in the time; only the pattern that changes at every sample must drop)
+            if (fifo_lost == 0 && (PACKED == 0 || PERIOD == 1)) fail("the FIFO did not overflow with too few credits");
             wait_frames(60 + ROUNDS, WAIT);
             // 3. credits ahead again: what waited goes, and the blocks catch up
             for (round = 0; round < 40; round = round + 1) begin
@@ -589,18 +638,21 @@ module fast_tb;
         if (MEMORY != 0) begin
             $display("the memory: %0d blocks went past it, %0d through it; it held %0d words of 16 bytes at most (%0d blocks)",
                      straight_blocks, memory_blocks, dut.most_held, dut.most_held / 64);
-            if (!SLOW && (straight_blocks == 0 || memory_blocks == 0)) fail("the blocks did not take both ways");
-            if (mcu_data !== {1'b1, dut.fifo.lost != 0, 4'b1010, dut.most_held})
+            // (packed, a signal that packs, the inputs' walking one or the stream pattern in part,
+            // makes few enough blocks that none need wait)
+            if (!SLOW && (PACKED == 0 || PERIOD == 1) && (straight_blocks == 0 || memory_blocks == 0))
+                fail("the blocks did not take both ways");
+            if (mcu_data !== {1'b1, fifo_lost != 0, 4'b1010, dut.most_held})
                 fail("the data lines between frames do not show the memory's high-water mark");
-            if (PATTERN != 0 && !SLOW && dut.most_held < 31 * 64) fail("the memory never held nearly all it can");
+            if (PATTERN != 0 && !SLOW && (PACKED == 0 || PERIOD == 1) && dut.most_held < 31 * 64) fail("the memory never held nearly all it can");
         end
         $fclose(out);
         if (PATTERN == 0 && phase < 0) fail("no lane was ever high");
-        if (dut.fifo.overrun) fail("a word of a block that was begun found the FIFO full");
-        if (samples_said_dropped != K * dut.fifo.lost)
+        if (fifo_overrun) fail("a word of a block that was begun found the FIFO full");
+        if (samples_said_dropped != K * fifo_lost)
             fail("the samples the blocks say were dropped are not the words the FIFO dropped");
         $display("PASS: %0d blocks, %0d of them after drops; the FIFO dropped %0d words, the blocks said %0d samples dropped",
-                 frames, blocks_dropped, dut.fifo.lost, samples_said_dropped);
+                 frames, blocks_dropped, fifo_lost, samples_said_dropped);
         $finish;
     end
 

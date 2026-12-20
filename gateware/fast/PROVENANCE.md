@@ -41,3 +41,10 @@ probe word, from the same sources and the memory's own core (`gateware/memory/rt
 `ddr3_fifo.v`, `sim/ddr3_model.v`, `constraints` of `gateware/inputs`' memory build), nothing
 else. Archive SHA-256 `cb5d1dc2f3a07d6a2de493af211e00d868d3baa6243c2e11774db1c0da7622d8`:
 simulation 113, builds 114 to 117, whose bitstreams also stay out of the repository.
+
+Later on 2026-12-20 the same agent put the packer into the builds with the memory
+(`rtl/block_fifo.v`, `rtl/block_pass.v`, `PACKED` in `rtl/fast_design.v`, the pattern's period in
+`rtl/fast_divide.v`, word 9 of the start in `gateware/stream/rtl/stream_core.v`) from our own
+packer (`gateware/packer/rtl/word_packer.v`) and layout, nothing else. Archive SHA-256
+`4950989c533b7ae242db333f276badd032bc0465446acef4c8bf7d4eedfc91a1`: builds 135 and 136, whose
+bitstreams stay out of the repository.

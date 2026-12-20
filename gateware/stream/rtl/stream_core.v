@@ -161,6 +161,9 @@ module stream_core #(
     // the latest start's word 0 as it came (0 for a start without it): its rate, channels and,
     // for gateware/fast, the sample times a sample holds (bits 27:26)
     output reg  [31:0]  start_word = 32'd0,
+    // the latest start's word 9 as it came (0 for a start of fewer words): gateware/fast's test
+    // pattern builds read their pattern from it
+    output reg  [31:0]  start_more = 32'd0,
     input  wire         blk_valid,
     input  wire [31:0]  blk_word,
     input  wire         blk_end,
@@ -218,6 +221,7 @@ module stream_core #(
     // The packer in use: 0 for 8 channels, 1 for 16, 2 for 32 (as the blocks' flags say).
     reg [1:0]  width_code = 2'd2;
     reg [31:0] start_setting;           // the link's side's
+    reg [31:0] start_tenth;             // the link's side's: word 9
     reg [31:0] start_mask;              // the link's side's, and the three below
     reg [31:0] start_value;
     reg [31:0] start_edge;
@@ -532,6 +536,7 @@ module stream_core #(
             lane_words <= start_lanes;
             lanes_given <= start_lanes != 96'd0;
             start_word <= WORDS != 0 ? {start_high, start_channels, start_divide} : 32'd0;
+            start_more <= WORDS != 0 ? start_tenth : 32'd0;
         end else if (restarting_here && !rst
                      && (MEMORY == 0 || mem_empty || BYPASS != 0 && !mem_ok)
                      && (WORDS == 0 || blk_idle)) begin
@@ -590,12 +595,13 @@ module stream_core #(
     reg  [31:0] put_word_late = 32'd0;
     reg         start_came = 1'b0;          // a good frame with user 1 ended a clock ago
     reg         stop_came = 1'b0;           // with user 2
-    reg  [3:0]  start_words = 4'd0;         // {9 or more, 6 or more, 2 or more, 1 or more} words
+    reg  [4:0]  start_words = 5'd0;         // {10 or more, 9 or more, 6 or more, 2 or more, 1 or more} words
     initial restart_asked = 1'b0;
     initial stop_asked = 1'b0;
     initial start_divide = 24'd0;
     initial start_channels = 2'd0;
     initial start_high = 6'd0;
+    initial start_tenth = 32'd0;
     initial start_setting = 32'd0;
     initial start_mask = 32'd0;
     initial start_value = 32'd0;
@@ -718,7 +724,8 @@ module stream_core #(
         stop_came <= rx_done && rx_good && rx_user == 26'd2;
         describe_came <= REPORT != 0 && rx_done && rx_good && rx_user == 26'd3;
         if (describe_came) report_owed <= 1'b1;
-        start_words <= {WORDS != 0 && rx_words >= 11'd9, rx_words >= 11'd6, rx_words >= 11'd2,
+        start_words <= {WORDS != 0 && rx_words >= 11'd10, WORDS != 0 && rx_words >= 11'd9,
+                        rx_words >= 11'd6, rx_words >= 11'd2,
                         rx_words >= 11'd1};
         // The credit a describe's report takes does not begin sampling.
         if (credit && armed && !(REPORT != 0 && (report_owed || describe_came))) begin
@@ -730,6 +737,7 @@ module stream_core #(
             start_channels <= start_words[0] ? got[0][25:24] : 2'd0;
             start_high <= start_words[0] && WORDS != 0 ? got[0][31:26] : 6'd0;
             start_setting <= start_words[1] ? got[1] : 32'd0;
+            start_tenth <= start_words[4] ? got[KEEP_BITS == 4 ? 9 : 0] : 32'd0;
             start_mask <= start_words[2] ? got[2] : 32'd0;
             start_value <= start_words[2] ? got[3] : 32'd0;
             start_edge <= start_words[2] ? got[4] : 32'd0;

@@ -24,7 +24,11 @@
 //
 // Two stages: the samples this clock keeps (at most K of LANES bits, those not kept 0) and how
 // many, then the words. With PATTERN = 1 the samples are the stream design's test pattern for
-// the sample's index n, as in fast_lanes: n[10] ? n : {n[31:10], 10'd0}, its low LANES bits.
+// the sample's index n, as in fast_lanes: n[10] ? n : {n[31:10], 10'd0}, its low LANES bits; or,
+// with `period` not 0, the pattern that changes every `period` samples (`packed::period_pattern`
+// in devices/fnirsi-dla/protocol): the whole periods before n, its low LANES bits. That period is
+// 1 (every sample changes) or at least K (at most one change in the samples of a clock); between
+// them the samples are not that pattern. The packer's bench runs choose it (README.md, "Packed").
 
 `default_nettype none
 
@@ -35,6 +39,7 @@ module fast_divide #(
     input  wire         clk,
     input  wire         active,     // sample; low: start again at the next rise
     input  wire [23:0]  divide,     // base clocks of 1 ns a sample, at least LANES / 4
+    input  wire [23:0]  period,     // with PATTERN = 1: 0 the stream pattern, else (above)
     input  wire [255:0] times,      // lane i at sample time t: times[8*i + t] (chosen already, from registers)
     output reg          word_valid = 1'b0,
     output reg  [31:0]  word = 32'd0
@@ -64,6 +69,8 @@ module fast_divide #(
     // ---- 1. the samples this clock keeps ----
     reg [23:0] next = 24'd0;            // the time of the next sample to keep, from time 0 here
     reg [31:0] next_n = 32'd0;          // the index of the next sample kept
+    reg [31:0] periods = 32'd0;         // with a period: the whole periods before next_n
+    reg [23:0] left = 24'd1;            // and the samples of the one it is in, from next_n on
 
     function [LANES-1:0] pattern(input [31:0] n);
         reg [31:0] value;
@@ -105,7 +112,11 @@ module fast_divide #(
         for (s = 0; s < K; s = s + 1) begin
             time_of = under_8 ? at[7*s +: 3] : next[2:0];
             if (kept[s]) begin
-                if (PATTERN != 0) begin
+                if (PATTERN != 0 && period == 24'd1) begin
+                    fresh[LANES*s +: LANES] = periods + s;
+                end else if (PATTERN != 0 && period != 24'd0) begin
+                    fresh[LANES*s +: LANES] = periods + (s >= left ? 32'd1 : 32'd0);
+                end else if (PATTERN != 0) begin
                     fresh[LANES*s +: LANES] = pattern(next_n + s);
                 end else begin
                     for (b = 0; b < LANES; b = b + 1) begin
@@ -123,11 +134,21 @@ module fast_divide #(
         if (!active_lanes) begin
             next <= 24'd0;
             next_n <= 32'd0;
+            periods <= 32'd0;
+            left <= period;
             fresh_kept <= 32'd0;
             count_kept <= 4'd0;
         end else begin
             next <= next_after;
             next_n <= next_n + count;
+            if (period == 24'd1) begin
+                periods <= periods + count;
+            end else if ({20'd0, count} >= left) begin
+                periods <= periods + 32'd1;
+                left <= left + period - {20'd0, count};
+            end else begin
+                left <= left - {20'd0, count};
+            end
             fresh_kept <= fresh;
             count_kept <= count;
         end

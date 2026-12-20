@@ -243,6 +243,7 @@ with words that say what is wrong.
 | 5 | inputs: how many in bits 7:0, bit 8 set when any inputs may be chosen (the lane map) | required |
 | 6 | the window's depth in words of the ring | |
 | 7 | the memory: word 0 flags (bit 0 present, bit 1 calibrated), word 1 its size in MiB | |
+| 8 | rates that pack, a word for each width that has them, laid out as in tag 4 with flag bit 3 set ("gap-free only while the signal packs") and the fewest base clocks of those faster rates in 31:16 | |
 
 - A width's top rate is the base rate over its least divide: for the fast design 4 lanes at
   divide 1 (1 GS/s), 8 at 2 (500 MS/s), 16 at 4 (250 MS/s), 32 at 8 (125 MS/s). Every rate
@@ -257,6 +258,16 @@ with words that say what is wrong.
   design also takes 2 and 1 channels at the base rate (1 GS/s), folded ("One and two
   channels"); the driver asks for it, below. Both bits added 2026-12-20 (#208), before any report had reached a host from a device:
   a reader that knows neither would offer rates such a design does not take.
+- **Tag 8 (rates that pack)**, added 2026-12-20 (#208) for the fast design's packer: the width
+  also samples from its plain top up to the faster top in this field, but there **only gap-free
+  while the signal packs**: it changes seldom enough that its blocks of runs fit what the link
+  and the host carry (the fast design: about 64 million changes a second on the bench,
+  `gateware/fast`, "Packed"); a busier signal drops whole blocks, said, once the memory is
+  full. A reader that does not know the tag skips it and offers the rates of tag 4, which are
+  gap-free for any signal. The fast design's builds with the packer (version 0.3.0) say 4 lanes
+  at divide 1 (1 GS/s), 8 at 2, 16 at 4, 32 at 8 (125 MS/s), each needing the memory. The
+  driver offers those rates as the width's top and, after a capture there that dropped, says
+  why in a note.
 - A width that needs the memory (the plain stream is more than the link carries, 512 MB/s
   against the link's 480 MB/s raw) is **not offered** unless the report says the memory is
   present and calibrated (the trial of #134). A report with no memory field counts as no memory.
