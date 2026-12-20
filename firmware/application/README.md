@@ -628,8 +628,9 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   USB 3 and stays; the computer finds the analyser there, and `0x81`, `0xD0`, `0xD3` and
   `0xD8` are asked and answered over the command and reply endpoints, one packet each way,
   also after 8 s without traffic. `usb3 leave` brings it back to USB 2. It also goes back
-  by itself when the link is lost or when no command came within 10 s, which is what
-  happened on the first attempt. A try of the link and the FPGA load are refused on USB 3.
+  by itself when the link is lost or when no first command came within 10 s, which is what
+  happened on the first attempt; once a command came, it stays however long the host is
+  quiet (more than 9 minutes without one on 2026-12-20, below). A try of the link and the FPGA load are refused on USB 3.
 - **The link comes up cleanly every time** (`dla_fw usb3 survey`, the same day), after two
   faults were found with it. At first about one start in two was unclean: the link went to
   Recovery right after it reported ready and the host reset it, or the host stopped in the
@@ -678,6 +679,24 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   With bursts of four this was not seen. The pattern comes from memory; nothing is sampled
   yet.
 - The firmware still starts on USB 2 and goes to USB 3 only when asked.
+
+### Staying on USB 3 (2026-12-20)
+
+After the install of the short path (36,556 bytes, CRC-32 `0x7bbe10b2`) the analyser was found
+on USB 2 again some minutes after `usb3 stay`, with "waits" in the app's list. The MacBook's
+USB log gave the reason: its Type-C port reported a cable change and powered off three times
+(at 11:41:25, 11:42:04 and 11:42:06), and each time the analyser came back on USB 2. Unplugged,
+the analyser loses its supply: the firmware starts again on USB 2, and the FPGA loads the image
+from its flash. Afterwards `usb3 last` said that nothing had been tried since the start, and
+`design` got no answer from the FPGA, where build 96 had sent frames. Neither the firmware nor
+the app moved it. Then with build 96 loaded and `usb3 stay`, on the same port:
+
+- It stayed on USB 3 for 3 min 35 s with no command at all, then through 44 `dla_fw design`
+  in 90 s (every 2 s, each opening the analyser and asking the design), then through 50 lists
+  of the devices in 100 s by the engine (`device.list` through `logica mcp --headless`, as the
+  window asks every 2 s). It was still on USB 3 11 minutes after the stay.
+- No time limit ends the stay once a command came: only `usb3 leave`, a lost link, or no first
+  command within 10 s (`src/main.rs`, `FIRST_COMMAND_MS`). `usb3 stay` asks two at once.
 
 ## What is not verified
 

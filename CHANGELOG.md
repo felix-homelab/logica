@@ -169,6 +169,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **`dla_fw usb3 stay` says rightly when the analyser leaves USB 3.** Its help said after 10 s
+  without a command; the firmware only goes back when no first command came within 10 s, and
+  otherwise stays however long the host is quiet. The help now also says that an unplugged
+  analyser starts again on USB 2 with the FPGA's image from the flash. (#237)
+
 - **A live capture from the analyser is taken in at the stream's rate, not a fifth of it.** The
   queue between the analyser's thread and the engine held 256 messages, a few milliseconds of a
   fast stream, so the analyser's reads waited for the engine's next poll and a 100 MS/s capture
