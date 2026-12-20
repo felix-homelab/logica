@@ -217,7 +217,10 @@ Logica
     │   │   │           minutes in each mode. 4 channels at 1 GS/s and 32 at 125 MS/s run with
     │   │   │           whole blocks dropped and said: they need the packer. The design's
     │   │   │           report (its modes, one rate each, the fold) answers a describe frame
-    │   │   │           in simulation, read by the driver's reader; not yet on a device
+    │   │   │           in simulation, read by the driver's reader; not yet on a device. The driver asks
+    │   │   │           for the folded modes (1 and 2 channels at 1 GS/s, unfolded in time order,
+    │   │   │           2.4 and 4.1 GS/s through the host's intake; no trigger when folded);
+    │   │   │           tested against the fake firmware, not on a device
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,

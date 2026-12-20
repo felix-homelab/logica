@@ -241,9 +241,10 @@ fn the_fast_builds_report_one_rate_a_width_and_the_driver_asks_only_those() {
     let capabilities = capabilities_from(&report, 32).unwrap();
     let tops: Vec<(u32, f64)> =
         capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
-    assert_eq!(tops, [(4, 500e6), (8, 250e6), (16, 125e6), (32, 62.5e6)]);
-    // the four tops and nothing else
-    assert_eq!(capabilities.rates_hz, [500e6, 250e6, 125e6, 62.5e6]);
+    // 2 channels or 1 at the base rate, folded, then the four tops
+    assert_eq!(tops, [(2, 1e9), (4, 500e6), (8, 250e6), (16, 125e6), (32, 62.5e6)]);
+    // the four tops and the folded rate, nothing else
+    assert_eq!(capabilities.rates_hz, [1e9, 500e6, 250e6, 125e6, 62.5e6]);
     let all: Vec<u32> = (0..32).collect();
     let plan32 = plan(&all, 62.5e6, Some(&report)).unwrap();
     assert_eq!((plan32.width, plan32.divide, plan32.map), (Width::W32, 16, None));

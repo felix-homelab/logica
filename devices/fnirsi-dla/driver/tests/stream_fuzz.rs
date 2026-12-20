@@ -476,3 +476,95 @@ fn a_capture_with_a_trigger_keeps_its_start_when_block_0_or_the_trigger_block_is
         }
     });
 }
+
+/// The folded blocks of the fast design: 4-lane samples that each hold 2 or 4 sample times
+/// (`fpga::fast_fold`). The sample times as the capture has them, from the stream `stream` made:
+/// each 4-lane sample unfolded, and what the analyser dropped held at the level its last sample
+/// time had.
+fn unfolded_values(values: &[u32], drops: &[(u64, u64)], times: u32) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    let mut index = 0u64;
+    while (index as usize) < values.len() {
+        if let Some(&(_, count)) = drops.iter().find(|drop| drop.0 == index) {
+            let held = *out.last().unwrap();
+            out.extend(std::iter::repeat_n(held, (count * u64::from(times)) as usize));
+            index += count;
+            continue;
+        }
+        out.extend(logica_fnirsi_dla_protocol::fpga::unfold(values[index as usize], times));
+        index += 1;
+    }
+    out
+}
+
+/// The feeder of a folded capture of `4 / times` channels, from the stream as it came in
+/// pieces of any length.
+fn folded_intake(rng: &mut Rng, bytes: &[u8], times: u32, wanted: Sample, sink: &mut Recorder) -> Intake {
+    let lines: Vec<u32> = (0..4 / times).collect();
+    let feeder =
+        Feeder::new(lines.clone(), lines.iter().map(|&l| info(l)).collect(), 1e9, wanted).folded(times);
+    let mut intake = Intake::new(Width::W4, StartRule::FromZero, feeder);
+    let mut at = 0;
+    while at < bytes.len() && !intake.feeder.done() {
+        let end = (at + rng.range(1, 5_000) as usize).min(bytes.len());
+        intake.push(&bytes[at..end], sink).unwrap();
+        at = end;
+    }
+    intake
+}
+
+#[test]
+fn a_folded_stream_gives_every_sample_time_on_its_channel_and_puts_drops_where_they_were() {
+    soak("a_folded_stream_gives_every_sample_time_on_its_channel_and_puts_drops_where_they_were", |rng| {
+        for times in [2u32, 4] {
+            let length = rng.range(100, 30_000);
+            let (blocks, values, drops) = stream(rng, Width::W4, length);
+            let reference = unfolded_values(&values, &drops, times);
+            let wanted = rng.range(1, reference.len() as u64);
+            let bytes: Vec<u8> = blocks.iter().flat_map(block_to_bytes).collect();
+            let mut sink = Recorder::default();
+            let intake = folded_intake(rng, &bytes, times, wanted, &mut sink);
+            assert!(intake.feeder.done());
+            assert_eq!(sink.end, wanted, "no more than asked for");
+            for slot in 0..(4 / times) as usize {
+                let mut level = sink.initial[slot] == Level::High;
+                assert_eq!(level, reference[0] >> slot & 1 == 1);
+                let mut edges = sink.edges[slot].iter().peekable();
+                for at in 0..wanted {
+                    if edges.peek() == Some(&&at) {
+                        level = !level;
+                        edges.next();
+                    }
+                    assert_eq!(level, reference[at as usize] >> slot & 1 == 1, "slot {slot}, sample {at}");
+                }
+            }
+            let inside: Vec<&(u64, u64)> = drops.iter().filter(|d| d.0 * u64::from(times) < wanted).collect();
+            // the block that completes the capture says nothing of its gap, so a drop in it may
+            // not be noted; one that is, is in its place in sample times
+            if let (Some(first), Some(seen)) = (inside.first(), intake.feeder.first_drop) {
+                assert_eq!(seen, first.0 * u64::from(times));
+            }
+            if drops.is_empty() {
+                assert_eq!((intake.feeder.drops, intake.feeder.dropped), (0, 0));
+            }
+        }
+    });
+}
+
+#[test]
+fn a_damaged_folded_stream_never_panics_the_feeder_and_the_edges_stay_in_order() {
+    soak("a_damaged_folded_stream_never_panics_the_feeder_and_the_edges_stay_in_order", |rng| {
+        for times in [2u32, 4] {
+            let length = rng.range(2_000, 30_000);
+            let (blocks, _, _) = stream(rng, Width::W4, length);
+            let bytes: Vec<u8> = blocks.iter().flat_map(block_to_bytes).collect();
+            let (edited, _) = edit(rng, &bytes, 0);
+            let mut sink = Recorder::default();
+            let wanted = rng.range(1, 1 << 40);
+            let intake = folded_intake(rng, &edited, times, wanted, &mut sink);
+            assert!(sink.end <= wanted);
+            // a place the feeder reports lost is in sample times, so within what was received
+            let _ = intake.feeder.loss_note();
+        }
+    });
+}

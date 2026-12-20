@@ -159,7 +159,7 @@ straight, with the drops of a relay that has 4.6 % to spare. "Top rate only" and
 the two flags added to the layout for this design (packed-stream.md); without "top rate only"
 the driver would offer 8 channels at 100 MS/s and get 250. Modes 6 and 7 (4 channels at 1 GS/s,
 32 at 125 MS/s) are not reported: they drop. The driver (`driver/src/design.rs`) offers the four
-rates and nothing else, and takes the 8-lane width for 3 channels at 250 MS/s.
+rates and, for 1 and 2 channels, 1 GS/s folded (it asks for the fold since #231), and takes the 8-lane width for 3 channels at 250 MS/s.
 
 Not tried on a device: the firmware installed (0.2.0) does not pass a describe frame on; the
 one that does (#227) is built, not installed.

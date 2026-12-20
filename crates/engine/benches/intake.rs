@@ -19,7 +19,7 @@
 //!
 //! `LOGICA_BENCH_MB` (default 64) sets the packed bytes of stages 1 to 4; `LOGICA_BENCH_SECONDS`
 //! (default 5) the length of stage 5 (60 for the sustained run); `LOGICA_BENCH_SIGNALS` a
-//! comma-separated subset of `pattern4,pattern8,pattern16,pattern32,sparse,worst,plain4,plain8,plain16,plain32`; `LOGICA_BENCH_DIR` where
+//! comma-separated subset of `pattern4,pattern8,pattern16,pattern32,sparse,worst,plain4,plain8,plain16,plain32,fold2,fold1,foldrun2,foldrun1`; `LOGICA_BENCH_DIR` where
 //! the working files go (the temporary folder); `LOGICA_BENCH_STAGES` a subset of
 //! `generate,reader,feeder,stages,relay,store,engine`.
 
@@ -54,6 +54,9 @@ struct Signal {
     width: Width,
     channels: u32,
     sample: fn(u64) -> u32,
+    /// Sample times in a sample of the stream: 2 or 4 for the fast design's folded 2 and 1
+    /// channels (`fpga::fast_fold`), where `channels` is the channels and the stream is W4.
+    times: u32,
 }
 
 fn pattern(i: u64) -> u32 {
@@ -85,18 +88,24 @@ fn third(i: u64) -> u32 {
     (i / 3) as u32
 }
 
-const SIGNALS: [Signal; 10] = [
-    Signal { name: "pattern4", width: Width::W4, channels: 4, sample: pattern },
-    Signal { name: "pattern32", width: Width::W32, channels: 32, sample: pattern },
-    Signal { name: "pattern16", width: Width::W16, channels: 16, sample: pattern },
-    Signal { name: "pattern8", width: Width::W8, channels: 8, sample: pattern },
-    Signal { name: "sparse", width: Width::W32, channels: 32, sample: sparse },
-    Signal { name: "worst", width: Width::W32, channels: 32, sample: worst },
+const SIGNALS: [Signal; 14] = [
+    Signal { name: "pattern4", width: Width::W4, channels: 4, sample: pattern, times: 1 },
+    Signal { name: "pattern32", width: Width::W32, channels: 32, sample: pattern, times: 1 },
+    Signal { name: "pattern16", width: Width::W16, channels: 16, sample: pattern, times: 1 },
+    Signal { name: "pattern8", width: Width::W8, channels: 8, sample: pattern, times: 1 },
+    Signal { name: "sparse", width: Width::W32, channels: 32, sample: sparse, times: 1 },
+    Signal { name: "worst", width: Width::W32, channels: 32, sample: worst, times: 1 },
     // every block a plain one (the runs never fit), as a busy signal at that width gives
-    Signal { name: "plain4", width: Width::W4, channels: 4, sample: third },
-    Signal { name: "plain8", width: Width::W8, channels: 8, sample: third },
-    Signal { name: "plain16", width: Width::W16, channels: 16, sample: third },
-    Signal { name: "plain32", width: Width::W32, channels: 32, sample: third },
+    Signal { name: "plain4", width: Width::W4, channels: 4, sample: third, times: 1 },
+    Signal { name: "plain8", width: Width::W8, channels: 8, sample: third, times: 1 },
+    Signal { name: "plain16", width: Width::W16, channels: 16, sample: third, times: 1 },
+    Signal { name: "plain32", width: Width::W32, channels: 32, sample: third, times: 1 },
+    // 1 and 2 channels at 1 GS/s in folded 4-lane blocks: busy (plain blocks), and the pattern
+    // (runs)
+    Signal { name: "fold2", width: Width::W4, channels: 2, sample: third, times: 2 },
+    Signal { name: "fold1", width: Width::W4, channels: 1, sample: third, times: 4 },
+    Signal { name: "foldrun2", width: Width::W4, channels: 2, sample: pattern, times: 2 },
+    Signal { name: "foldrun1", width: Width::W4, channels: 1, sample: pattern, times: 4 },
 ];
 
 /// Packed pieces of a signal, from its first sample on, as the encoder makes them.
@@ -183,7 +192,8 @@ fn pieces(signal: Signal, megabytes: usize) -> (Vec<Vec<u8>>, u64) {
         total += piece.len();
         all.push(piece);
     }
-    (all, generator.next)
+    // in sample times: a folded sample is 2 or 4 of them
+    (all, generator.next * u64::from(signal.times))
 }
 
 fn channel_infos(n: u32) -> Vec<ChannelInfo> {
@@ -200,7 +210,7 @@ fn channel_infos(n: u32) -> Vec<ChannelInfo> {
 
 fn new_feeder(signal: Signal) -> Feeder {
     let lines: Vec<u32> = (0..signal.channels).collect();
-    Feeder::new(lines, channel_infos(signal.channels), 100e6, u64::MAX >> 12)
+    Feeder::new(lines, channel_infos(signal.channels), 100e6, u64::MAX >> 12).folded(signal.times)
 }
 
 fn new_intake(signal: Signal) -> Intake {
@@ -303,7 +313,7 @@ fn stage_generate(signal: Signal) {
     print(&Row {
         what: format!("{} generator alone", signal.name),
         seconds,
-        samples: generator.next,
+        samples: generator.next * u64::from(signal.times),
         bytes,
         extra: "the producer thread of stage 5".into(),
     });
@@ -646,7 +656,7 @@ fn main() {
     let seconds: u64 = env("LOGICA_BENCH_SECONDS", "5").parse().unwrap();
     let signals = env(
         "LOGICA_BENCH_SIGNALS",
-        "pattern4,pattern8,pattern16,pattern32,sparse,worst,plain4,plain8,plain16,plain32",
+        "pattern4,pattern8,pattern16,pattern32,sparse,worst,plain4,plain8,plain16,plain32,fold2,fold1,foldrun2,foldrun1",
     );
     let stages = env("LOGICA_BENCH_STAGES", "reader,feeder,stages,relay,store,engine");
     let dir = std::path::PathBuf::from(env("LOGICA_BENCH_DIR", &std::env::temp_dir().to_string_lossy()));
