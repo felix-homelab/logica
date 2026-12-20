@@ -20,6 +20,21 @@
 // channels) and the trigger are not read: the build fixes the rate and the lanes, and there
 // is no trigger yet (issue #208, step 7). A stop ends the capture with an empty last block.
 //
+// With MEMORY = 1 every block goes through the board's DDR3 on its way to the link, and past it
+// while it is empty (gateware/memory/README.md, "The way past the memory"): the core's stage,
+// the memory's FIFO and its way out (stream_core.v, MEMORY = 1 with WORDS = 1). The top holds the
+// memory (gateware/memory/rtl/memory_buffer.v) and hands its logic clock in as `clk_mem`, on
+// which the core, the blocks and the reading side of the word FIFO then run, and the memory's
+// FIFO on the `mem_` ports. 512 MB at 256 MB/s are two seconds of a link that carries nothing:
+// the slow start of the USB stream and its short dips no longer drop anything. Until the memory
+// has calibrated its reads, and if it never does, every block goes past it as without it.
+// Between frames the data lines then show a word for `dla_fw hspi lines` (stream_core.v,
+// PROBE = 2), taken over when the link was last idle while its clock ran:
+//
+//   31  the memory is calibrated     30  samples were dropped since the start
+//   29:26  1010, the word's mark     25:0  the most words of 16 bytes the memory held since
+//                                          the start (its high-water mark)
+//
 // How the two sides of the FIFO meet: the core's `run` crosses to the word clock through two
 // registers and is the lanes' `active`; that crosses back the same way. The core counts the
 // words of the capture as done (`blk_idle`) once the two agree, have for 8 clocks, `run` is
@@ -36,7 +51,8 @@ module fast_design #(
     parameter SIGN = 0,
     parameter FIFO_BITS = 11,   // the FIFO: 2^FIFO_BITS words
     parameter SIM = 0,          // 1: for the simulator, which has no model of the link's I/O registers
-    parameter TICK_BITS = 25
+    parameter TICK_BITS = 25,
+    parameter MEMORY = 0        // 1: the blocks through the DDR3 the top holds (above)
 ) (
     input  wire        clk_50m,
     input  wire [4:0]  from_mcu,
@@ -48,7 +64,19 @@ module fast_design #(
     output wire [3:0]  pwm_out,
     output wire        threshold_level,
     output wire        threshold_sign,
-    input  wire [31:0] input_a
+    input  wire [31:0] input_a,
+    // With MEMORY = 1: the memory's logic clock and its FIFO (gateware/memory/rtl/
+    // memory_buffer.v), on that clock; else unused, and may be left unconnected.
+    input  wire         clk_mem,
+    input  wire         clk_mem_ready,
+    output wire         mem_wr_valid,
+    output wire [127:0] mem_wr_data,
+    input  wire         mem_wr_ready,
+    input  wire         mem_rd_valid,
+    input  wire [127:0] mem_rd_data,
+    output wire         mem_rd_ready,
+    input  wire         mem_empty,
+    input  wire         mem_ok
 );
 
     // ---- clocks ----
@@ -56,8 +84,11 @@ module fast_design #(
     fast_clocks io_clocks (
         .clk_50m(clk_50m), .clk_io_r1(clk_io_r1), .clk_io_r2(clk_io_r2), .clk_word(clk_word),
         .io_rst(io_rst), .word_ready(word_ready));
-    wire clk, clk_ready;
-    sample_clock #(.PLL(1)) clocks (.clk_50m(clk_50m), .clk(clk), .ready(clk_ready));
+    // the core's: 100 MHz from a PLL of its own, or with the memory the memory's logic clock
+    wire clk_pll, clk_pll_ready;
+    sample_clock #(.PLL(1)) clocks (.clk_50m(clk_50m), .clk(clk_pll), .ready(clk_pll_ready));
+    wire clk = MEMORY != 0 ? clk_mem : clk_pll;
+    wire clk_ready = MEMORY != 0 ? clk_mem_ready : clk_pll_ready;
 
     // ---- the inputs and the words, on the word clock ----
     wire [255:0] times;
@@ -97,9 +128,9 @@ module fast_design #(
     wire        fifo_take;
     wire        fifo_empty;
     wire [31:0] words_lost;
-    word_fifo #(.AW(FIFO_BITS)) fifo (
+    word_fifo #(.AW(FIFO_BITS), .BLOCK(250)) fifo (
         .clk_w(clk_word), .w_active(active), .w_valid(word_valid), .w_data(word),
-        .lost(words_lost),
+        .lost(words_lost), .overrun(),
         .clk_r(clk), .r_valid(fifo_valid), .r_data(fifo_data), .r_take(fifo_take),
         .r_empty(fifo_empty));
 
@@ -124,12 +155,17 @@ module fast_design #(
 
     wire [31:0] setting;
     wire        setting_given;
+    wire        core_wr_valid, core_rd_ready;
+    wire [31:0] probe;
     stream_core #(
         .MCU_CLOCK(1),
         .HALF(0),                   // the link at 120 MHz, a word in every clock: 480 MB/s
         .IO_REGISTERS(SIM == 0),
         .TICK_BITS(TICK_BITS),
         .SETTINGS(1),
+        .MEMORY(MEMORY),
+        .BYPASS(1),
+        .PROBE(MEMORY != 0 ? 2 : 0),
         .WORDS(1)
     ) core (
         .clk_50m(clk_50m),
@@ -146,14 +182,14 @@ module fast_design #(
         .index(),
         .setting(setting),
         .setting_given(setting_given),
-        .mem_wr_valid(),
-        .mem_wr_data(),
-        .mem_wr_ready(1'b0),
-        .mem_rd_valid(1'b0),
-        .mem_rd_data(128'd0),
-        .mem_rd_ready(),
-        .mem_empty(1'b1),
-        .mem_ok(1'b0),
+        .mem_wr_valid(core_wr_valid),
+        .mem_wr_data(mem_wr_data),
+        .mem_wr_ready(MEMORY != 0 && mem_wr_ready),
+        .mem_rd_valid(MEMORY != 0 && mem_rd_valid),
+        .mem_rd_data(mem_rd_data),
+        .mem_rd_ready(core_rd_ready),
+        .mem_empty(MEMORY == 0 || mem_empty),
+        .mem_ok(MEMORY != 0 && mem_ok),
         .run(run),
         .restart(restart),
         .ending(ending),
@@ -164,8 +200,29 @@ module fast_design #(
         .blk_end(blk_end),
         .blk_ready(blk_ready),
         .blk_idle(words_idle),
-        .blk_lost(blk_lost)
+        .blk_lost(blk_lost),
+        .top_probe(probe)
     );
+    assign mem_wr_valid = core_wr_valid;
+    assign mem_rd_ready = core_rd_ready;
+
+    // ---- with the memory: its high-water mark since the start, for the probe ----
+    reg  [25:0] held = 26'd0;           // words of the memory's FIFO written and not yet read
+    reg  [25:0] most_held = 26'd0;
+    reg         dropped_since = 1'b0;
+    wire        held_in = core_wr_valid && mem_wr_ready;
+    wire        held_out = mem_rd_valid && core_rd_ready;
+    always @(posedge clk) begin
+        if (held_in && !held_out) held <= held + 26'd1;
+        else if (held_out && !held_in) held <= held - 26'd1;
+        if (held > most_held) most_held <= held;
+        if (blk_lost) dropped_since <= 1'b1;
+        if (restart) begin
+            most_held <= 26'd0;
+            dropped_since <= 1'b0;
+        end
+    end
+    assign probe = {MEMORY != 0 && mem_ok, dropped_since, 4'b1010, most_held};
 
     // ---- the threshold: an 11-bit PWM and its sign, as gateware/inputs sets them ----
     reg  [10:0] pwm_count = 11'd0;

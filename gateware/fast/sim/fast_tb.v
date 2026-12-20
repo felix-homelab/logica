@@ -28,6 +28,17 @@
 // samples n with (n + p) mod 32 = map[i], for one p over the whole capture: each lane reads
 // its own input, at 250 MS/s, in order, and no sample is missing.
 //
+// A drop never cuts a block short: the FIFO drops whole blocks (rtl/word_fifo.v), so every
+// block but the one a stop ends holds 250 words, and what a block says was dropped before it is
+// whole blocks, 1,000 samples each.
+//
+// MEMORY = 1: the design with the memory (sim/memory_stand_in.v, the real controller on our
+// model of the memory, 32 blocks of it). The start waits until the memory is there. In part 2
+// the 60 us without credits must drop nothing (the memory takes the blocks up), the credits one
+// every 20 us must fill it and then drop whole blocks; the memory's high-water mark is printed,
+// and after the stop the data lines between frames must show it (stream_core.v, PROBE = 2),
+// let go while the MCU sends.
+//
 // It ends with "PASS" or stops at the first thing that is wrong.
 
 `timescale 1ns / 1ps
@@ -36,6 +47,7 @@
 module fast_tb;
 
     parameter PATTERN = 1;
+    parameter MEMORY = 0;
     localparam WORDS = 256;
 
     reg clk = 1'b0;
@@ -56,12 +68,32 @@ module fast_tb;
     wire [3:0]  pwm_out;
     wire        threshold_level, threshold_sign;
 
+    wire         mem_clk, mem_ready, mem_calibrated;
+    wire         mem_wr_valid, mem_wr_ready, mem_rd_valid, mem_rd_ready, mem_empty;
+    wire [127:0] mem_wr_data, mem_rd_data;
+    generate
+        if (MEMORY != 0) begin : with_memory
+            memory_buffer memory (
+                .clk_50m(clk), .clk(mem_clk), .ready(mem_ready), .calibrated(mem_calibrated),
+                .wr_valid(mem_wr_valid), .wr_data(mem_wr_data), .wr_ready(mem_wr_ready),
+                .rd_valid(mem_rd_valid), .rd_data(mem_rd_data), .rd_ready(mem_rd_ready),
+                .empty(mem_empty),
+                .ddr_ck_p(), .ddr_ck_n(), .ddr_cke(), .ddr_reset_n(), .ddr_cs_n(), .ddr_ras_n(),
+                .ddr_cas_n(), .ddr_we_n(), .ddr_odt(), .ddr_ba(), .ddr_a(), .ddr_dm(),
+                .ddr_dqs_p(), .ddr_dqs_n(), .ddr_dq());
+        end else begin : without_memory
+            assign {mem_clk, mem_ready, mem_calibrated, mem_wr_ready, mem_rd_valid, mem_empty} = 6'd0;
+            assign mem_rd_data = 128'd0;
+        end
+    endgenerate
+
     fast_design #(
         .LANES(8),
         .DIVIDE(4),
         .PATTERN(PATTERN),
         .SIM(1),
-        .TICK_BITS(4)
+        .TICK_BITS(4),
+        .MEMORY(MEMORY)
     ) dut (
         .clk_50m(clk),
         .from_mcu({credit, mcu_ready, mcu_valid, mcu_request, mclk}),
@@ -73,7 +105,17 @@ module fast_tb;
         .pwm_out(pwm_out),
         .threshold_level(threshold_level),
         .threshold_sign(threshold_sign),
-        .input_a(pins)
+        .input_a(pins),
+        .clk_mem(mem_clk),
+        .clk_mem_ready(mem_ready),
+        .mem_wr_valid(mem_wr_valid),
+        .mem_wr_data(mem_wr_data),
+        .mem_wr_ready(mem_wr_ready),
+        .mem_rd_valid(mem_rd_valid),
+        .mem_rd_data(mem_rd_data),
+        .mem_rd_ready(mem_rd_ready),
+        .mem_empty(mem_empty),
+        .mem_ok(mem_calibrated)
     );
 
     wire link_clock = to_mcu[0];
@@ -125,6 +167,7 @@ module fast_tb;
     integer     samples_said_dropped = 0;
     integer     blocks_dropped = 0;     // blocks with bit 4
     reg         ended = 1'b0;           // the last block came
+    reg         cut_short = 1'b0;       // the block before held fewer than 250 words
     integer     phase = -1;             // p of the walking one, once a lane was high
     reg  [31:0] blk [0:WORDS - 1];
 
@@ -153,11 +196,16 @@ module fast_tb;
             if (blk[255] !== ~crc) fail("the block's CRC-32 is wrong");
             if (flags[4]) begin
                 if (first <= next_index) fail("a block says samples were dropped, and none were");
+                // the FIFO drops whole blocks: 250 words of 4 samples
+                if ((first - next_index) % 1000 != 0) fail("samples were dropped that are not whole blocks");
                 samples_said_dropped = samples_said_dropped + (first - next_index);
                 blocks_dropped = blocks_dropped + 1;
             end else if (first !== next_index) begin
                 fail("a block does not begin where the one before ended");
             end
+            // a block short of 250 words is only the one a stop ends, right before the last
+            if (cut_short && !flags[3]) fail("a block was cut short, and not by the stop");
+            cut_short = used < 250 && !flags[3];
             if (flags[3]) begin
                 if (used != 0) fail("the last block holds samples");
                 ended = 1'b1;
@@ -211,7 +259,10 @@ module fast_tb;
             words[count] = mcu_data;
             count = count + 1;
             in_frame = 1'b1;
-        end else if (!mcu_drive && mcu_data !== 32'bz) begin
+        end else if (mcu_drive && ^mcu_data === 1'bx) begin
+            fail("both ends drive the data lines while the MCU sends");
+        end else if (MEMORY == 0 && !mcu_drive && mcu_data !== 32'bz) begin
+            // with the memory the probe shows between frames (PROBE = 2)
             fail("the data lines are driven outside a frame");
         end
 
@@ -311,6 +362,18 @@ module fast_tb;
         if (fill > most_fill) most_fill = fill;
     end
 
+    // ---- with the memory: blocks on each way, and the most it held ----
+    integer straight_blocks = 0;
+    integer memory_blocks = 0;
+    reg     straight_before = 1'b0;
+    reg     offering_before = 1'b0;
+    always @(posedge dut.clk) begin
+        straight_before <= dut.core.straight;
+        offering_before <= dut.core.offering;
+        if (dut.core.straight && !straight_before) straight_blocks = straight_blocks + 1;
+        if (dut.core.offering && !offering_before) memory_blocks = memory_blocks + 1;
+    end
+
     integer round;
     reg [8*200-1:0] path;
     integer fast_fill;
@@ -322,6 +385,14 @@ module fast_tb;
         // the clocks start: the PLLs lock, the I/O clocks open
         repeat (300) @(negedge clk);
         if (!dut.word_ready || !dut.clk_ready) fail("the clocks did not start");
+        if (MEMORY != 0) begin
+            round = 0;
+            while (!mem_calibrated && round < 20000) begin
+                @(negedge clk);
+                round = round + 1;
+            end
+            if (!mem_calibrated) fail("the memory did not start");
+        end
         if (dut.core.lanes_given) fail("a lane map before a start");
 
         // a start for 8 channels at the design's own rate, the threshold at duty 384; for the
@@ -355,11 +426,14 @@ module fast_tb;
         if (PATTERN != 0) begin
             // 2. no credits for 60 us (the buffers fill, then the FIFO), then one every 20 us
             repeat (3000) @(negedge clk);
-            if (dut.fifo.lost == 0) fail("the FIFO did not overflow without credits");
+            if (MEMORY == 0 && dut.fifo.lost == 0) fail("the FIFO did not overflow without credits");
+            if (MEMORY != 0 && dut.fifo.lost != 0) fail("the FIFO dropped although the memory had room");
+            if (MEMORY != 0 && dut.most_held == 0) fail("no block went into the memory without credits");
             for (round = 0; round < 12; round = round + 1) begin
                 credit = ~credit;
                 repeat (1000) @(negedge clk);
             end
+            if (dut.fifo.lost == 0) fail("the FIFO did not overflow with too few credits");
             wait_frames(72, 100000);
             // 3. credits ahead again: what waited goes, and the blocks catch up
             for (round = 0; round < 40; round = round + 1) begin
@@ -374,14 +448,24 @@ module fast_tb;
         mcu_send(26'd2, 1);
         repeat (200) @(negedge clk);
         if (dut.core.running) fail("sampling goes on after a stop");
-        for (round = 0; round < 6; round = round + 1) begin
+        // credits until the last block came (with the memory, what it still holds goes first)
+        for (round = 0; round < 200 && !ended; round = round + 1) begin
             credit = ~credit;
             repeat (100) @(negedge clk);
         end
         repeat (2000) @(negedge clk);
         if (!ended) fail("the last block did not come after the stop");
+        if (MEMORY != 0) begin
+            $display("the memory: %0d blocks went past it, %0d through it; it held %0d words of 16 bytes at most (%0d blocks)",
+                     straight_blocks, memory_blocks, dut.most_held, dut.most_held / 64);
+            if (straight_blocks == 0 || memory_blocks == 0) fail("the blocks did not take both ways");
+            if (mcu_data !== {1'b1, dut.fifo.lost != 0, 4'b1010, dut.most_held})
+                fail("the data lines between frames do not show the memory's high-water mark");
+            if (PATTERN != 0 && dut.most_held < 31 * 64) fail("the memory never held nearly all it can");
+        end
         $fclose(out);
         if (PATTERN == 0 && phase < 0) fail("no lane was ever high");
+        if (dut.fifo.overrun) fail("a word of a block that was begun found the FIFO full");
         if (samples_said_dropped != 4 * dut.fifo.lost)
             fail("the samples the blocks say were dropped are not the words the FIFO dropped");
         $display("PASS: %0d blocks, %0d of them after drops; the FIFO dropped %0d words, the blocks said %0d samples dropped",

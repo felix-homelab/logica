@@ -880,6 +880,7 @@ fn relay<L: Link>(
     let mut before: Option<[u8; BLOCK_BYTES]> = None;
     let started = std::time::Instant::now();
     let (mut reported, mut reported_bytes) = (started, 0u64);
+    let mut shape = RelayShape::new(width);
     // without a rate the design samples at its own, 1 MS/s
     let per_second = least_blocks_per_second(rate.unwrap_or(1_000_000));
     let result = firmware.relay_until(packets, bursts, per_second, RELAY_QUIET, &mut |piece| {
@@ -888,19 +889,24 @@ fn relay<L: Link>(
             return false;
         }
         bytes += piece.len() as u64;
+        shape.arrived(started.elapsed().as_secs_f64(), bytes);
+        shape.maybe_pause(started.elapsed().as_secs_f64(), bytes);
         for (place, packet) in piece.chunks(BLOCK_BYTES).enumerate() {
             let Ok(packet) = <&[u8; BLOCK_BYTES]>::try_from(packet) else {
                 wrong = Some(format!("A packet of {} bytes came.", packet.len()));
                 return false;
             };
             let block = block_from_bytes(packet);
-            if let Err(error) = check.take(&block) {
-                let at = check.blocks + check.lost_blocks;
-                wrong = Some(format!("The block after the {at} before it ({place} in its piece): {error}"));
-                if let Some(path) = std::env::var_os("LOGICA_DUMP") {
-                    dump_blocks(&path, before.as_ref(), packet);
+            match check.take(&block) {
+                Ok(taken) => shape.took(&taken, holds_runs(&block)),
+                Err(error) => {
+                    let at = check.blocks + check.lost_blocks;
+                    wrong = Some(format!("The block after the {at} before it ({place} in its piece): {error}"));
+                    if let Some(path) = std::env::var_os("LOGICA_DUMP") {
+                        dump_blocks(&path, before.as_ref(), packet);
+                    }
+                    return false;
                 }
-                return false;
             }
             before = Some(*packet);
         }
@@ -935,6 +941,7 @@ fn relay<L: Link>(
         "{} blocks right, {} of them runs: {} samples, each the pattern's ({rate:.1} MS/s arrived); {} the design says it dropped; {} blocks lost on the way.",
         check.blocks, check.run_blocks, check.samples, check.dropped, check.lost_blocks
     );
+    shape.report();
     if trigger.is_some() {
         match (check.first, check.trigger) {
             (Some(first), Some(fired)) => println!(
@@ -955,6 +962,124 @@ fn relay<L: Link>(
         println!("This program stopped the relay once the blocks asked for had come.");
     }
     Ok(())
+}
+
+/// What a relay's blocks and their arrival say beyond right or wrong: where the analyser
+/// dropped samples, plain blocks that came with fewer samples than a full one holds (a drop
+/// that cut a block short costs the link as much as a full block), and how fast the start
+/// came: when the first piece arrived, and the rate over the first 1 and 4 MB counted from
+/// the first piece.
+///
+/// With `LOGICA_RELAY_PAUSE=<ms>@<MB>` the reading stops once for that many milliseconds after
+/// that many megabytes (at most 1,900 ms: the firmware gives a stream up after 2 s without a
+/// packet taken), as a host that is busy elsewhere would; the analyser has to hold what comes
+/// meanwhile, and afterwards the rate of each second says how fast the relay catches up.
+struct RelayShape {
+    full: u64,
+    pause: Option<(std::time::Duration, u64)>,
+    /// When reading went on again, and the start of the second being counted, with the bytes.
+    resumed: Option<(f64, u64)>,
+    second: (f64, u64),
+    seconds: Vec<f64>,
+    drop_places: u64,
+    short_blocks: u64,
+    /// A plain block short of full that is not yet known not to be the capture's last but one.
+    short_pending: bool,
+    first_piece: Option<f64>,
+    at_1mb: Option<f64>,
+    at_4mb: Option<f64>,
+}
+
+impl RelayShape {
+    fn new(width: Width) -> Self {
+        let pause = std::env::var("LOGICA_RELAY_PAUSE").ok().and_then(|text| {
+            let (ms, megabytes) = text.split_once('@')?;
+            let ms = ms.trim().parse::<u64>().ok()?.min(1_900);
+            let megabytes = megabytes.trim().parse::<u64>().ok()?;
+            Some((std::time::Duration::from_millis(ms), megabytes * 1_000_000))
+        });
+        Self {
+            full: 250 * u64::from(32 / width.bits()),
+            pause,
+            resumed: None,
+            second: (0.0, 0),
+            seconds: Vec::new(),
+            drop_places: 0,
+            short_blocks: 0,
+            short_pending: false,
+            first_piece: None,
+            at_1mb: None,
+            at_4mb: None,
+        }
+    }
+
+    fn arrived(&mut self, seconds: f64, bytes: u64) {
+        self.first_piece.get_or_insert(seconds);
+        if bytes >= 1_000_000 {
+            self.at_1mb.get_or_insert(seconds);
+        }
+        if bytes >= 4_000_000 {
+            self.at_4mb.get_or_insert(seconds);
+        }
+    }
+
+    fn maybe_pause(&mut self, seconds: f64, bytes: u64) {
+        if let Some((ms, after)) = self.pause
+            && bytes >= after
+        {
+            self.pause = None;
+            std::thread::sleep(ms);
+            let now = seconds + ms.as_secs_f64();
+            self.resumed = Some((now, bytes));
+            self.second = (now, bytes);
+            return;
+        }
+        // the first ten seconds after the pause, a rate each
+        if self.resumed.is_some() && self.seconds.len() < 10 && seconds - self.second.0 >= 1.0 {
+            #[allow(clippy::cast_precision_loss)]
+            let rate = (bytes - self.second.1) as f64 / 1e6 / (seconds - self.second.0);
+            self.seconds.push(rate);
+            self.second = (seconds, bytes);
+        }
+    }
+
+    fn took(&mut self, taken: &logica_fnirsi_dla_protocol::packed::Taken, runs: bool) {
+        if taken.gap.is_some_and(|gap| gap.dropped) {
+            self.drop_places += 1;
+        }
+        // the block a stop ends is short and comes right before the last
+        if self.short_pending && !taken.last {
+            self.short_blocks += 1;
+        }
+        self.short_pending = !runs && !taken.last && taken.samples < self.full;
+    }
+
+    fn report(&self) {
+        let Some(first) = self.first_piece else { return };
+        let rate = |at: Option<f64>, megabytes: f64| {
+            at.map_or("-".to_string(), |at| {
+                if at > first { format!("{:.1}", megabytes / (at - first)) } else { "-".to_string() }
+            })
+        };
+        println!(
+            "The design dropped samples in {} places; {} plain blocks came short of {} samples, not counting the one a stop ends. The first piece came {:.2} ms after the start; from it, the first MB at {} MB/s, the first 4 MB at {} MB/s.",
+            self.drop_places,
+            self.short_blocks,
+            self.full,
+            first * 1e3,
+            rate(self.at_1mb, 1.0),
+            rate(self.at_4mb, 4.0),
+        );
+        if let Some((at, bytes)) = self.resumed {
+            let each: Vec<String> = self.seconds.iter().map(|rate| format!("{rate:.1}")).collect();
+            #[allow(clippy::cast_precision_loss)]
+            let megabytes = bytes as f64 / 1e6;
+            println!(
+                "Reading paused after {megabytes:.0} MB and went on at {at:.2} s; then each second: {} MB/s.",
+                each.join(", ")
+            );
+        }
+    }
 }
 
 /// The fewest blocks a second a capture design sends at `rate`: one at least every 1.3 ms

@@ -12,10 +12,12 @@
 // samples as it comes, then the count of words and samples and the CRC-32 of all before it,
 // worked out on the way. The core's two buffers of 256 words take it as it comes.
 //
-// - A mark from the FIFO (words it dropped) ends the block in work early: the words left are
-//   0, as the layout says for words not used. The next block has flag bit 4 (samples dropped
-//   before it), and its first sample's index is the dropped words' samples further on, so the
-//   host learns where and how many. `lost` is high for a clock when a mark is taken.
+// - A mark from the FIFO (words it dropped) comes between two blocks: the FIFO drops whole
+//   blocks of 250 words, counted as this cuts them (rtl/word_fifo.v). The next block has flag
+//   bit 4 (samples dropped before it), and its first sample's index is the dropped words'
+//   samples further on, so the host learns where and how many. `lost` is high for a clock when
+//   a mark is taken. A mark in the middle of a block, which that FIFO never makes, would end
+//   the block in work early, the words left 0, as the layout says for words not used.
 // - `finish` (a clock long, the core's `ending`, once nothing is left on the way to here):
 //   the block in work ends as it is, and then an empty block with flag bit 3 goes as the
 //   capture's last. The header has gone before the end is known, so the last block is always
