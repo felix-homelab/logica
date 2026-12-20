@@ -571,7 +571,27 @@ to 65 MB, nothing dropped); `StreamCheck` now looks the folded pattern up instea
 125 MS/s (`... 125000000 fast channels 32`) 229.5 MB/s, 17,899,750 dropped and said, 137 MB held.
 None lost or wrong: the drops are whole blocks at the word FIFO, before the memory.
 
-BENCH_SERIES2
+**With the report** (build 126, `cce685f0...`, the test pattern; 05:08 to 06:06, load 1.3 to
+2.9, the other agent's firmware work and this PR's CI elsewhere): one second in each mode, then
+an hour of 2 channels at 1 GS/s, the mode that asks most of the host's checker:
+
+| Channels | Run | Blocks | MB/s | MS/s arrived | Dropped, said | Lost or wrong | The memory held at most |
+|---|---|---|---|---|---|---|---|
+| 8, 16, 4, 2, 32 | 1 s each | 250,000 | 255.7 to 255.8 | 249.7, 124.9, 499.7, 999.3, 62.5 | 0 | 0 | 41 KB to 2.5 MB |
+| 1 | 1 s | 125,000 | 127.9 | 999.4 | 0 | 0 | 5 KB |
+| 2, folded | 60 min | 900,000,000 | 256.0 (3,600.03 s) | 1,000.0 | 0 | 0 | 4.7 MB |
+
+3.6 trillion sample times of 2 channels in the hour, every one checked, none dropped.
+
+**The inputs with the report** (build 127, `6f911a6b...`), nothing wired, PWM0 to PWM3 off
+(`usb3 fast` never switches them on; `usb3 inputs` was not run): in each mode the first inputs
+for 1 s (`usb3 fast 250000 channels 16`, 125,000 blocks for 1 channel), and the lane maps 5, 31,
+0, 17, 9, 2, 24, 12, 1, 30, 16, 8, 23, 7, 15, 22 (16), its first 8 and first 4, 30, 7 (2) and 19
+(1); a minute of 32 channels and one of 30, 7. Every block well formed, every lane the input the
+map names and high throughout, 0 dropped, the memory at most 0.9 MB. The first try of 8 and 32
+channels failed on the host: `usb3 fast` read the start's channels code as a block's width code
+(`OtherWidth`); `fpga::width_of` now reads it.
+
 
 ## Not done
 
