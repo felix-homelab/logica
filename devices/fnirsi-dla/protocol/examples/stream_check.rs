@@ -3,13 +3,15 @@
 //! pattern ([`stream_pattern`](logica_fnirsi_dla_protocol::packed::stream_pattern)).
 //!
 //! ```text
-//! cargo run -p logica-fnirsi-dla-protocol --example stream_check -- <blocks.hex> [times]
+//! cargo run -p logica-fnirsi-dla-protocol --example stream_check -- <blocks.hex> [times] [period <n>]
 //! ```
 //!
 //! The file has one 32-bit word in hexadecimal in each line, 256 lines to a block. The first
 //! block's flags say the lanes (4, 8, 16 or 32: the pattern's low bits). `times` (2 or 4) is
 //! for the fast design's folded modes (`fpga::fast_fold`): each sample of the 4-lane blocks
-//! holds that many of the pattern's samples, of 2 channels or 1. It prints "PASS" and what the
+//! holds that many of the pattern's samples, of 2 channels or 1. `period <n>` is for the fast
+//! design's pattern that changes every n samples (`packed::period_pattern`, a start's word 9). It
+//! prints "PASS" and what the
 //! blocks held, or "FAIL" and the first thing that is wrong.
 
 use std::process::ExitCode;
@@ -18,15 +20,23 @@ use logica_fnirsi_dla_protocol::packed::{BLOCK_WORDS, Block, StreamCheck, Width}
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let (path, times) = match arguments.as_slice() {
+    let (mut arguments, mut period) = (arguments.as_slice(), None);
+    if let [rest @ .., word, value] = arguments
+        && word == "period"
+        && let Ok(value) = value.parse::<u32>()
+    {
+        period = Some(value);
+        arguments = rest;
+    }
+    let (path, times) = match arguments {
         [path] => (path, 1),
         [path, times] if matches!(times.as_str(), "1" | "2" | "4") => (path, times.parse().unwrap_or(1)),
         _ => {
-            eprintln!("usage: stream_check <blocks.hex> [times: 1, 2 or 4]");
+            eprintln!("usage: stream_check <blocks.hex> [times: 1, 2 or 4] [period <n>]");
             return ExitCode::from(2);
         }
     };
-    match check(path, times) {
+    match check(path, times, period) {
         Ok(text) => {
             println!("PASS: {text}");
             ExitCode::SUCCESS
@@ -38,7 +48,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn check(path: &str, times: u32) -> Result<String, String> {
+fn check(path: &str, times: u32, period: Option<u32>) -> Result<String, String> {
     let text = std::fs::read_to_string(path).map_err(|error| format!("{path} cannot be read: {error}"))?;
     let words = text
         .lines()
@@ -48,7 +58,10 @@ fn check(path: &str, times: u32) -> Result<String, String> {
         return Err(format!("{} words are not whole blocks of {BLOCK_WORDS}", words.len()));
     }
     let width = Width::from_code(words[0]);
-    let mut check = StreamCheck::folded(width, times);
+    let mut check = match period {
+        Some(period) if period != 0 => StreamCheck::with_period(width, period),
+        _ => StreamCheck::folded(width, times),
+    };
     let (blocks, _) = words.as_chunks::<BLOCK_WORDS>();
     for (place, block) in blocks.iter().enumerate() {
         let block: &Block = block;

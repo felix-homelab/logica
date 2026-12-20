@@ -228,7 +228,7 @@ Logica
     │   │   │           1 s and 1 minute, 50 runs, nothing dropped, lost or wrong; the
     │   │   │           inputs build at the same rates, nothing wired. 32 at 100 MS/s is not
     │   │   │           offered: it is more than the relay passes and drops, said
-    │   │   ├── [~] packer: the encoder of the packed stream
+    │   │   ├── [x] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,
     │   │   │   │       taken with a sample, so that none is dropped for it at 100 MS/s
@@ -236,8 +236,9 @@ Logica
     │   │   │   │       about 160 MHz at most
     │   │   │   ├── [x] Two words in a clock (with the memory), so that a sample in every
     │   │   │   │       clock is kept up with also where every sample differs
-    │   │   │   ├── [ ] More than one sample in a clock (up to eight, at most two run tokens
-    │   │   │   │       a clock; issue #208)
+    │   │   │   ├── [x] More than one sample in a clock (up to eight, at most two run tokens
+    │   │   │   │       a clock; issue #208): word_packer, bit for bit against its reference
+    │   │   │   │       in simulation; into the fast design next
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz

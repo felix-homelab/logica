@@ -100,8 +100,39 @@ runs until those are full.
 - A signal that stands still costs almost nothing: one block of runs holds 16.4 million
   samples of 16 channels (16 ms at 1 GS/s), or 4.2 thousand million of 8.
 - The choice needs two buffers of 250 words and no look ahead, which is what makes it
-  something an FPGA can do. Whether the PGL22G does it at 1 GS/s, where several samples
-  arrive in each clock cycle, is **not shown**; that is for the design and its simulation.
+  something an FPGA can do. At 1 GS/s, where several samples arrive in each clock cycle, the
+  PGL22G does it a word at a time (below, "A word at a time").
+
+### A word at a time
+
+The fast design (`gateware/fast`) takes a word of K samples in each clock of 125 MHz (8 of 4
+lanes, 4 of 8, 2 of 16, 1 of 32) and packs it in that clock (`gateware/packer/rtl/word_packer.v`,
+since 2026-12-20, #208). Its blocks are blocks of this layout, read by every reader; only the
+choice differs from the sample-at-a-time encoder's, and the reference for it is
+`packed::WordEncoder` in the protocol crate:
+
+- **A block holds whole words.** A block ends between two words, so its samples are a multiple
+  of K (the last before a stop too). The plain buffer is the 250 words as they came.
+- **At most two tokens a word.** A word in which the value changes twice or more (three runs
+  begin in it) cannot be runs: the block in work goes on plain, or, already runs only, is sent
+  and a new block begins with the word. Packing two tokens a clock is what the timing allows; a
+  signal that busy packs into plain blocks no better than runs anyway.
+- **The room for runs** is checked a word at a time: a word goes into the runs when the runs
+  so far, the tokens it closes and the run it leaves fit in 250 words; otherwise it is the
+  block's end, and the whole word goes into the next block. A run longer than a token holds is
+  cut at the start of a word (once it holds more than the longest count less K).
+- **A block goes out by time.** A quiet signal fills a block of runs only after 2^28 samples of
+  4 lanes; the encoder sends the block in work before the next word once 2^17 clocks (1.05 ms)
+  passed since its first word, so the host sees a quiet capture move every millisecond. The
+  driver reads the link as if a block came at least every 1.3 ms.
+- **Words dropped** (no room on the way to the link) are dropped between whole blocks: the block
+  in work is sent first, the words are counted, and the next block's first index is further on
+  by their samples with flag bit 4, as a plain design's whole blocks. No block is cut short and
+  no number is skipped.
+
+At a word in every clock the sender writes 256 words of a block while 250 come in: a signal that
+changes at every sample (plain blocks only) drops a few words a block, said, before any limit of
+the link.
 
 Runs of whole samples are the simplest thing that meets the goal. They do badly on a bus of
 which one line toggles fast while the others rest. A later version may pack per line or per

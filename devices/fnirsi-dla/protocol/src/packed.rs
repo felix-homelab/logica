@@ -13,6 +13,8 @@ use core::fmt;
 
 mod reader;
 pub use reader::{Frame, Framer, Item, MOST_STRETCHES, MOST_UNREAD_IN_A_ROW, ReadError, Reader, Sequencer};
+mod words;
+pub use words::{MOST_TOKENS_A_WORD, WordEncoder};
 
 /// A block is 256 words of 32 bits: one USB 3 packet.
 pub const BLOCK_WORDS: usize = 256;
@@ -205,6 +207,17 @@ pub const fn folded_pattern(index: u64, mask: u32, times: u32) -> u32 {
     value
 }
 
+/// Sample `index` of the fast design's test pattern that changes every `period` samples
+/// (`gateware/fast/rtl/fast_divide.v`, a start's word 9): the number of whole periods before it,
+/// its low 32 bits; a block's width keeps the low bits, so every period's value differs from the
+/// one before. Period 1 changes at every sample; a long one stands still. A period of 0 is 1.
+pub const fn period_pattern(index: u64, period: u32) -> u32 {
+    let period = if period == 0 { 1 } else { period as u64 };
+    #[allow(clippy::cast_possible_truncation)]
+    let value = (index / period) as u32;
+    value
+}
+
 /// Whether a block holds its samples as runs.
 pub const fn holds_runs(block: &Block) -> bool {
     block[0] & FLAG_RUNS != 0
@@ -221,6 +234,9 @@ pub struct StreamCheck {
     times: u32,
     /// Folded: the sample for bit 10 of its first time (clear, set) and its index's low 2 bits.
     table: [[u32; 4]; 2],
+    /// The pattern that changes every this many samples ([`period_pattern`]) instead of
+    /// [`stream_pattern`].
+    period: Option<u32>,
     /// Counted in 64 bits: a soak of hours takes more than 2^32 blocks.
     pub blocks: u64,
     /// Of those, the ones that held runs.
@@ -282,6 +298,16 @@ impl StreamCheck {
         Self::folded(width, 1)
     }
 
+    /// For the fast design's pattern that changes every `period` samples ([`period_pattern`]),
+    /// its low bits. A run is checked as a whole (it must lie within one period and hold that
+    /// period's value), so a signal that stands still costs the check nothing a sample. A
+    /// period of 0 is 1.
+    pub const fn with_period(width: Width, period: u32) -> Self {
+        let mut check = Self::folded(width, 1);
+        check.period = Some(if period == 0 { 1 } else { period });
+        check
+    }
+
     /// For the fast design's folded modes (`fpga::fast_fold`): each sample of the blocks holds
     /// `times` sample times of `width / times` channels, the earliest in the lowest bits, and
     /// the pattern counts sample times, so block sample m holds the pattern's samples
@@ -318,16 +344,30 @@ impl StreamCheck {
             lost_blocks: 0,
             first: None,
             trigger: None,
+            period: None,
         }
     }
 
     pub fn take(&mut self, block: &Block) -> Result<Taken, StreamWrong> {
         let mut wrong = None;
-        let (mask, times, table) = (self.mask, self.times, self.table);
+        let (mask, times, table, period) = (self.mask, self.times, self.table, self.period);
         let taken = self
             .decoder
             .take(block, &mut |run| {
-                if wrong.is_some() {
+                if wrong.is_some() || run.count == 0 {
+                    return;
+                }
+                if let Some(samples) = period {
+                    let period = u64::from(samples);
+                    let step = run.index / period;
+                    let expected = period_pattern(run.index, samples) & mask;
+                    if run.value != expected {
+                        wrong = Some(StreamWrong::Sample { index: run.index, found: run.value, expected });
+                    } else if (run.index + run.count - 1) / period != step {
+                        let index = (step + 1) * period;
+                        let expected = period_pattern(index, samples) & mask;
+                        wrong = Some(StreamWrong::Sample { index, found: run.value, expected });
+                    }
                     return;
                 }
                 for index in run.index..run.index + run.count {
