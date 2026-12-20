@@ -4,8 +4,9 @@
 250 MS/s of 8 channels arrive without a drop from the first block: runs of 1 s to 60 minutes,
 900 billion samples in the longest. Since the later 2026-12-20 the builds with the memory take
 the mode from the start, every stock stream mode of the DLA-32 Plus and 32 channels at twice
-stock's rate ("The modes", "The modes on a device"). For the bench; nothing here is for
-installing.**
+stock's rate ("The modes", "The modes on a device"), and every width also at any lower rate of
+1 GS/s divided by a whole number, down to 1 MS/s ("The rates"). For the bench; nothing here is
+for installing.**
 
 The first gateware step of issue #208 (modes up to 1 GS/s). The 32 inputs are deserialised in
 the I/O at 1 GS/s, the lanes the start's lane map names are kept at the build's rate, packed into
@@ -105,10 +106,12 @@ simulations pass as before (below).
 
 The builds with the memory (`MODES = 1`) take the mode from the start's word 0
 (`rtl/fast_modes.v`): its width in bits 25:24, for 4 lanes the sample times a sample holds in bits
-27:26, and the nanoseconds a sample takes in bits 23:0, read only where a width has two modes.
-Every mode is a `fast_lanes` of its own, fixed by parameter; only the one asked for samples, and
-the lanes are chosen once for all of them (the 16 of the start's lane map, and the 32 inputs as
-they are). Until a start, 8 lanes.
+27:26, and the nanoseconds a sample takes in bits 23:0. Every width is a `fast_divide` of its
+own ("The rates"), the two folds a `fast_lanes`; only the one asked for samples, and the lanes
+are chosen once for all of them (the 16 of the start's lane map, and the 32 inputs as they
+are). Until a start, 8 lanes at 250 MS/s. The table is each width at its top rate (bits 23:0 0)
+and the two rates above it that the first builds had as modes 6 and 7, now the 4-lane and
+32-lane widths at 1 and 8 ns.
 
 | Mode | Channels | Rate | Start's word 0 | Blocks | Raw | |
 |---|---|---|---|---|---|---|
@@ -118,21 +121,70 @@ they are). Until a start, 8 lanes.
 | 3 | 4 | 500 MS/s | `0x0300_0000` | 4 lanes | 250 MB/s | stock |
 | 4 | 2 | 1 GS/s | `0x0700_0000` | 4 lanes, 2 times of 2 channels | 250 MB/s | stock |
 | 5 | 1 | 1 GS/s | `0x0B00_0000` | 4 lanes, 4 times of 1 channel | 125 MB/s | stock |
-| 6 | 4 | 1 GS/s | `0x0300_0001` | 4 lanes | 500 MB/s | more than USB |
-| 7 | 32 | 125 MS/s | `0x0000_0008` | 32 lanes | 500 MB/s | more than USB |
+| (3) | 4 | 1 GS/s | `0x0300_0001` | 4 lanes | 500 MB/s | more than USB |
+| (2) | 32 | 125 MS/s | `0x0000_0008` | 32 lanes | 500 MB/s | more than USB |
 
 **1 and 2 channels are folded** ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md),
 "One and two channels"): there is no width under 4 lanes, so a 4-lane sample holds 2 sample
 times of the 2 channels or 4 of the 1, the earliest lowest, which is what `fast_lanes` makes of
 2 lanes or 1 at 16 or 32 samples a word. Blocks are 4-lane blocks in every respect; the start
 says the fold, and the host reads them unfolded. With lanes unused instead, 1 GS/s would be
-512 MB/s and never without drops. 32 channels at 100 MS/s is not a power-of-two divide of 1 GS/s
-and is not here; 125 MS/s is (mode 7), and like 4 channels at 1 GS/s it is more than the core's
-way to the link takes (about 320 MB/s in the simulation) and more than USB: it drops whole
-blocks, said, from the start, and is here to show what those modes need (#208's packer).
+512 MB/s and never without drops. The folds sample at 1 GS/s whatever bits 23:0 say. 32 channels
+at 125 MS/s, like 4 channels at 1 GS/s, is more than the core's way to the link takes (about
+310 MB/s in the simulation) and more than USB: it drops whole blocks, said, from the start, and
+is here to show what those rates need (#208's packer).
 
 The builds without the memory (`MODES = 0`) are as before: `LANES` and `DIVIDE` by parameter,
 8 at 4 built.
+
+### The rates
+
+Since builds 131 and 132 (the report's version 0.2.0) every width samples at **any rate of
+1 GS/s divided by a whole number** of nanoseconds, from its top rate down
+(`rtl/fast_divide.v`): the start's bits 23:0 are the divide, 0 the width's top. It keeps every
+divide-th sample time of 1 ns, the first at time 0, so the top rates keep the sample times
+they kept before, sample for sample. A clock of the word clock holds 8 sample times; with a
+divide under 8 it keeps 1 to 4 of them (8 for 4 lanes at 1 ns), at 8 or more one in every
+divide / 8 clocks, and they are packed as before, K samples to a word. A divide smaller than a
+width can take in one word a clock (8 lanes 2, 16 lanes 4, 32 lanes 8, 4 lanes 1) is taken as
+that.
+
+| Lanes | Top (divide) | Offered (the report) | Faster, taken but not offered |
+|---|---|---|---|
+| 4 | 500 MS/s (2) | 500 MS/s down to 1 MS/s | 1 GS/s (1) |
+| 8 | 250 MS/s (4) | 250 MS/s down to 1 MS/s | 500, 333 MS/s (2, 3) |
+| 16 | 125 MS/s (8) | 125 MS/s down to 1 MS/s | 250 to 143 MS/s (4 to 7) |
+| 32 | 62.5 MS/s (16) | 62.5 MS/s down to 1 MS/s | 125 to 66.7 MS/s (8 to 15) |
+
+The faster ones are more than 250 MB/s of samples, the most the relay passes with room
+(268 MB/s at most): they drop whole blocks, said, as soon as the memory is full.
+
+**Which rates.** The design takes every whole divide from the top to 2^24 - 1 ns; which of
+those a person is offered is the driver's list (`driver/src/design.rs`, `RATES_HZ`): the
+1-2-5 steps (500, 200, 100, 50, 20, 10, 5, 2, 1 MS/s) and the powers of two above them (250,
+125, 62.5 MS/s), and 25 MS/s, as far as a width's top allows. That is the list the window
+already has for every design, and every entry from 1 GS/s down is a whole number of
+nanoseconds, so no step needed a divider of its own. The report says 1,000 as the most divide
+(1 MS/s, `design::FAST_MOST_DIVIDE`): the floor this step was asked for, and the slowest rate
+tried on a device. Slower would only need a larger number in the report; a block of 4 lanes
+at 1 MS/s already takes 2 ms to fill, at 1 kS/s it would take 2 s, which the host's stop and
+live view have not been tried with.
+
+**Plain blocks, not the packer.** A divided rate keeps plain blocks, also where its raw rate
+(at most 100 MB/s under the tops) would let the stream core's packer run: every rate the
+report offers is at most 250 MB/s of samples, which the memory and the relay carry without a
+drop (below), and a lower rate only needs less. The packer takes one sample a clock of 100 MHz
+on the core's side, where the fast design hands over words of up to 32 samples; putting it
+there is the packer at several samples a clock (#208 step 8), which is what the rates above
+the tops need, not these. So the blocks a divided rate sends are the blocks the host's checker
+and the driver already read, and the only new thing on the way is which samples are kept.
+
+**32 channels at 100 MS/s is not offered.** It is 400 MB/s of plain samples: the core's way to
+the link passes about 310 MB/s in the simulation (77.9 MS/s of 32 channels) and the relay
+268 MB/s at most on a device, so it drops whole blocks, said, on every host. The 125 MHz word
+clock is not the limit: a word a clock is 500 MB/s, and 100 MS/s is a word in 10 ns. It
+needs the packer (#208 step 8), and until then the inputs design's packed 100 MS/s is the way
+to it. A start that asks for it gets it, with the drops said (below).
 
 ### The report
 
@@ -144,22 +196,27 @@ no sampling. The words are the protocol crate's (`design::fast`), written into
 `cargo run -p logica-fnirsi-dla-protocol --example design_report verilog` (`check.sh` fails when
 the file is not what it writes): name `fast` or `fast pattern`, version 0.1.0, base 1 GS/s, most
 divide 16, 32 inputs of which any may be chosen, the memory present with 512 MiB and calibrated
-as `mem_ok` says when asked, and the widths:
+as `mem_ok` says when asked, and the widths. Since version 0.2.0 (builds 131, 132) the most
+divide is 1,000 and no width is "top rate only" ("The rates"); builds 126 and 127 said version
+0.1.0, the most divide 16 and every width "top rate only":
 
 | Lanes | Top rate | Flags |
 |---|---|---|
-| 4 | 500 MS/s (divide 2) | top rate only; folds 2 and 1 channels at 1 GS/s |
-| 8 | 250 MS/s (4) | top rate only |
-| 16 | 125 MS/s (8) | top rate only |
-| 32 | 62.5 MS/s (16) | top rate only |
+| 4 | 500 MS/s (divide 2) | folds 2 and 1 channels at 1 GS/s |
+| 8 | 250 MS/s (4) | |
+| 16 | 125 MS/s (8) | |
+| 32 | 62.5 MS/s (16) | |
 
 None needs the memory by the layout's measure (256 MB/s of blocks is within the link's 480), and
 it is not that the design cannot run without it: past an uncalibrated memory the blocks go
 straight, with the drops of a relay that has 4.6 % to spare. "Top rate only" and "folds" are
 the two flags added to the layout for this design (packed-stream.md); without "top rate only"
-the driver would offer 8 channels at 100 MS/s and get 250. Modes 6 and 7 (4 channels at 1 GS/s,
-32 at 125 MS/s) are not reported: they drop. The driver (`driver/src/design.rs`) offers the four
-rates and nothing else, and takes the 8-lane width for 3 channels at 250 MS/s.
+version 0.1.0 would have been offered 8 channels at 100 MS/s and sent 250. The rates above the
+tops (4 channels at 1 GS/s, 32 at 125 or 100 MS/s) are not reported: they drop. The driver
+(`driver/src/design.rs`) offers, for version 0.2.0, the rates of its list from 500 MS/s down
+to 1 MS/s, each on the narrowest width that holds the channels and takes it (3 channels at
+200 MS/s on 4 lanes, at divide 5); for version 0.1.0 the four tops only. No protocol addition:
+the report's layout already says a width that divides (no flag) and the most divide.
 
 Not tried on a device: the firmware installed (0.2.0) does not pass a describe frame on; the
 one that does (#227) is built, not installed.
@@ -174,7 +231,8 @@ one that does (#227) is built, not installed.
 | [`rtl/fast_clocks.v`](rtl/fast_clocks.v) | the 500 MHz I/O clocks and the 125 MHz word clock, and their start |
 | [`rtl/fast_inputs.v`](rtl/fast_inputs.v) | the 32 deserialisers |
 | [`rtl/fast_lanes.v`](rtl/fast_lanes.v) | lane map, rate, words; the test pattern |
-| [`rtl/fast_modes.v`](rtl/fast_modes.v) | the modes in one build: a `fast_lanes` for each, the one the start asks for |
+| [`rtl/fast_modes.v`](rtl/fast_modes.v) | the modes in one build: a `fast_divide` for each width, a `fast_lanes` for each fold, the one the start asks for |
+| [`rtl/fast_divide.v`](rtl/fast_divide.v) | one width at any rate of 1 GS/s divided by a whole number: the samples kept, packed into words |
 | [`rtl/word_fifo.v`](rtl/word_fifo.v) | the FIFO from the word clock to the core's, with the count of what it drops |
 | [`rtl/plain_blocks.v`](rtl/plain_blocks.v) | plain blocks from the FIFO's words, into the core |
 | [`sim/fast_tb.v`](sim/fast_tb.v), [`sim/fast_inputs_tb.v`](sim/fast_inputs_tb.v), [`sim/fast_models.v`](sim/fast_models.v), [`sim/check.sh`](sim/check.sh) | the check, and our stand-ins for the suite's clock and I/O primitives |
@@ -289,6 +347,46 @@ The blocks of every run are as before the report, to the block. On the build ser
 (mode 5, the inputs), archive SHA-256 `15397097...`, the same; sim 118's `blocks.hex` is the
 local one byte for byte, and the decoder passes it folded.
 
+**The rates** (2026-12-20, later). `check.sh` runs 41: the 18 above, modes 6 and 7 now the
+4-lane width at 1 ns and the 32-lane width at 8 ns, and 23 at lower rates (`fast_tb.v`'s `DIV`,
+the start's bits 23:0): 8 lanes at 5, 6, 10 and 1,000 ns, 16 at 9, 10 and 1,000, 32 at 20, 1,000
+and 10 (100 MS/s, more than the core's way), 4 at 3, 4, 5, 7, 100 and 1,000, the test pattern
+and for 1-2-5 steps also the inputs. Every run checks the blocks as before, that part 1's
+blocks come at the rate asked for to 1 % (`part 1: ... MS/s`), that a rate over the core's way
+comes slower and drops whole blocks, said, and the reference decoder every sample of the
+pattern. The inputs' walking one steps every sample where a sample is 4 ns or longer or does
+not divide 4 ns, and each lane must be high exactly when its input is. Runs whose block takes
+over 10 µs (from 100 MS/s down at 4 lanes) take 3 blocks in part 1 and go to the stop, with no
+part 2: their credits would not fall behind. Locally (Icarus Verilog 13), 10 min 42 s; the
+pattern runs at lower rates:
+
+```text
+8 lanes,  5 ns: part 1 200.001 MS/s, FIFO 4 words at most; 144 blocks, 142276 samples, 16000 dropped and said
+8 lanes,  6 ns: part 1 166.665 MS/s, 3 words; 143 blocks, 141892 samples, 10000 dropped and said
+8 lanes, 10 ns: part 1 100.000 MS/s, 1 word;  166 blocks, 164136 samples, 11000 dropped and said
+8 lanes, 1 us:  part 1 1.000 MS/s (2 blocks in 2,000 us); 5 blocks, 3004 samples, none dropped
+16 lanes, 9 ns: part 1 111.113 MS/s; 145 blocks, 71652 samples, 8500 dropped and said
+16 lanes, 10 ns: part 1 100.000 MS/s; 144 blocks, 71136 samples, 8000 dropped and said
+16 lanes, 1 us: part 1 1.000 MS/s; 5 blocks, 1504 samples
+32 lanes, 20 ns: part 1 50.000 MS/s; 144 blocks, 35568 samples, 4000 dropped and said
+32 lanes, 1 us: part 1 1.000 MS/s; 5 blocks, 755 samples
+32 lanes, 10 ns: part 1 77.861 MS/s (100 asked; the FIFO 541 words); 155 blocks, 38336 samples, 24000 dropped and said
+4 lanes,  3 ns: part 1 333.330 MS/s; 143 blocks, 283784 samples, 20000 dropped and said
+4 lanes,  4 ns: part 1 250.002 MS/s; 144 blocks, 285840 samples, 2000 dropped and said
+4 lanes,  5 ns: part 1 200.001 MS/s; 166 blocks, 328272 samples, 22000 dropped and said
+4 lanes,  7 ns: part 1 142.846 MS/s; 5 blocks, 6728 samples
+4 lanes, 100 ns: part 1 10.000 MS/s; 5 blocks, 6048 samples
+4 lanes, 1 us:  part 1 1.000 MS/s (2 blocks in 4,000 us); 4 blocks, 6000 samples
+```
+
+(The drops are part 2's, with the link stalled, every one said.) The top rates give the
+figures of before, block for block and drop for drop; the samples of the block a stop ends are
+a word more (145,844 in place of 145,840 for 8 lanes), as `fast_divide` takes one clock longer
+from the inputs to a word. Every inputs run passed, 62 or 63 blocks without a drop (3 to 5 at
+the slow rates). A divider that keeps the right count of samples from the wrong times of a
+clock (`at + 1`) fails the inputs' check at the first block; a shift of every sample by the
+same time does not, and is not an error (the walking one has no time 0).
+
 ## Building it
 
 ```text
@@ -361,6 +459,30 @@ Hold slack at least +0.200 ns. With the memory, the core's clock is the memory's
 (400 MHz divided by 4 in the I/O), which `constraints/fast_memory.fdc` names in place of the
 core's own PLL; the memory's pins are those of the inputs design's memory build. The worst
 word-clock path is now the FIFO's place in the block into the address of its write.
+
+2026-12-20 (later), the rates (`fast_divide.v`) in the builds with the memory, the others
+unchanged; timing met on the first seed. Builds 129 and 130 are from a first archive
+(`90552fe6...`), 131 to 134 from the committed sources (`d57b02be...`), which differ from it
+in `fast_divide.v` only: the lanes are taken from `fast_modes.v`'s registers instead of a copy
+of them, and the sample time is chosen from a lane's byte (the first version made the suite
+warn 64 times that an index might be out of range; it never is). 131's bitstream is 129's,
+byte for byte:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 129, 131 | `fast_pattern_memory_top`, the rates | +0.993 ns (memory's logic clock) | +1.516 ns (154 MHz) | +0.993 ns (111 MHz) | +1.137 ns (139 MHz) | 5,623 | 4,000 | 7 | `8a826770...` |
+| 130 | `fast_memory_top`, the rates (first archive) | +1.305 ns (memory's logic clock) | +1.374 ns (151 MHz) | +1.305 ns (115 MHz) | +1.342 ns (143 MHz) | 6,939 | 5,393 | 7 | `dc23ba8f...` |
+| 132 | `fast_memory_top`, the rates | +1.057 ns (word clock) | +1.057 ns (144 MHz) | +1.247 ns (114 MHz) | +1.070 ns (138 MHz) | 6,912 | 5,025 | 7 | `734f7a05...` |
+
+Hold slack at least +0.185 ns (129, 131), +0.209 ns (130), +0.201 ns (132). The one-mode
+builds from the same archive, 133 (`fast_pattern_top`) and 134 (`fast_top`), met timing with
++1.640 and +1.632 ns (124 and 125: +1.522 and +1.539). **What the rates cost**, against 126 and
+127 (the modes and the report): 864 LUTs and 547 registers more with the test pattern, 1,717
+LUTs and 732 registers more with the inputs, 32 and 39 % of the device's LUTs in all. With the
+inputs, each width chooses for every lane of every sample it may keep in a clock (32 lanes'
+worth a width, 128 in all) one of the clock's 8 sample times, and packs a varying number of
+samples into words; the top rates had fixed places for both. The worst path of 132 is the
+word FIFO's (its count of words owed into the address of its write), not the divider's.
 
 ## On the bench
 
@@ -592,6 +714,59 @@ map names and high throughout, 0 dropped, the memory at most 0.9 MB. The first t
 channels failed on the host: `usb3 fast` read the start's channels code as a block's width code
 (`OtherWidth`); `fpga::width_of` now reads it.
 
+### The rates, measured on a device, 2026-12-20 (later)
+
+The same analyser, port and firmware (0.2.0, relay until stopped); `dla_fw` from this change
+(release); build 131 (`8a826770...`, the test pattern) loaded over USB 2, then `usb3 stay`;
+bursts of 4, every block and sample checked by the reference decoder. For each width its top
+rate, one in the middle (a divide under 8 for 4 lanes) and 1 MS/s, 1 s three times and then a
+minute; the high-water mark read with `dla_fw hspi lines` after each minute (bit 31 set, bit 30
+clear: nothing dropped since the start). 06:47 to 07:00 local time; on the host a software
+soak (the virtual analyser, `logica-local/soak-2026-12-20-software`), this work's simulations
+until 06:54 and one `cargo clippy`: load 2.9 to 5.2 (the figure at each run's start is in the
+raw files).
+
+```text
+dla_fw load target/pds-build/131/fast_pattern_memory_top.bin
+dla_fw usb3 stay
+dla_fw usb3 relay 100000 4 200000000 fast channels 4      # 1 s of 4 channels at 200 MS/s
+```
+
+| Channels | Rate (divide) | Runs | Blocks | MB/s | MS/s arrived | Dropped, said | Lost or wrong | The memory held at most (the minute) |
+|---|---|---|---|---|---|---|---|---|
+| 4 | 500 MS/s (2) | 1 s ×3, 1 min | 250,000 a second | 255.8; 256.0 | 499.6 to 499.7; 500.0 | 0 | 0 | 134 MB |
+| 4 | 200 MS/s (5) | 1 s ×3, 1 min | 100,000 a second | 102.3; 102.4 | 199.9; 200.0 | 0 | 0 | 3 KB |
+| 4 | 1 MS/s (1,000) | 1 s ×3, 1 min | 500 a second | 0.5 | 1.0 | 0 | 0 | 880 bytes |
+| 8 | 250 MS/s (4) | 1 s ×3, 1 min | 250,000 a second | 255.8 to 255.9; 256.0 | 249.8 to 249.9; 250.0 | 0 | 0 | 1.6 MB |
+| 8 | 100 MS/s (10) | 1 s ×3, 1 min | 100,000 a second | 102.3; 102.4 | 99.9; 100.0 | 0 | 0 | 4 KB |
+| 8 | 1 MS/s (1,000) | 1 s ×3, 1 min | 1,000 a second | 1.0 | 1.0 | 0 | 0 | 880 bytes |
+| 16 | 125 MS/s (8) | 1 s ×3, 1 min | 250,000 a second | 255.8 to 255.9; 256.0 | 124.9; 125.0 | 0 | 0 | 38 KB |
+| 16 | 50 MS/s (20) | 1 s ×3, 1 min | 100,000 a second | 102.3; 102.4 | 50.0 | 0 | 0 | 3 KB |
+| 16 | 1 MS/s (1,000) | 1 s ×3, 1 min | 2,000 a second | 2.0 | 1.0 | 0 | 0 | 880 bytes |
+| 32 | 62.5 MS/s (16) | 1 s ×3, 1 min | 250,000 a second | 255.8 to 255.9; 256.0 | 62.5 | 0 | 0 | 44 KB |
+| 32 | 10 MS/s (100) | 1 s ×3, 1 min | 40,000 a second | 40.9; 41.0 | 10.0 | 0 | 0 | 880 bytes |
+| 32 | 1 MS/s (1,000) | 1 s ×3, 1 min | 4,000 a second | 4.1 | 1.0 | 0 | 0 | 880 bytes |
+| 2, folded | 1 GS/s | 1 s | 250,000 | 255.8 | 999.4 | 0 | 0 | |
+| 1, folded | 1 GS/s | 1 s | 125,000 | 127.9 | 999.4 | 0 | 0 | |
+
+Zero dropped, lost or wrong in all 50 runs: 78 billion sample times in the minutes. The 134 MB
+of the 4-channel minute is a stop of the host's reading (the soak and the simulations ran);
+without the memory that minute would have dropped. **32 channels at 100 MS/s**
+(`usb3 relay 250000 4 100000000 fast channels 32`, 1 s): 250,000 blocks right at 268.2 MB/s,
+65.5 MS/s arrived, 1,755,250 samples dropped and said (bit 30 set, the memory 124 MB full),
+none lost or wrong: the relay's ceiling, as expected ("The rates").
+
+**The inputs** (build 132, `734f7a05...`), nothing wired, PWM0 to PWM3 off (`usb3 fast`, which
+never switches them on; `usb3 inputs` was not run), 07:01 to 07:03, load 2.9 to 3.3, the soak
+still running: every width
+at the same three rates for 1 s (`usb3 fast 100000 200000000 384 0 channels 4`), the lane maps
+5, 31, 0, 17 at 200 MS/s and 5, 31, 0, 17, 9, 2, 24, 12, 1, 30, 16, 8, 23, 7, 15, 22 at
+50 MS/s, a minute of 32 channels at 1 MS/s and one of 8 at 100 MS/s (6 billion samples). Every
+run took its samples in the time the rate gives (1.00 s, 60.00 s), every lane the input the
+map names and high throughout, 0 dropped. With every input at one level that proves the blocks
+and the lanes, not which sample time a lane keeps: that needs a signal.
+
+Afterwards build 96 was loaded again and the analyser left on USB 3.
 
 ## Not done
 
@@ -602,9 +777,13 @@ channels failed on the host: `usb3 fast` read the start's channels code as a blo
   takes nothing; longer gaps drop whole blocks, said.
 - A stream that starts while the memory still holds a stopped capture's blocks waits for them to
   be thrown away (the first piece came after 102 to 354 ms when the memory had been full).
-- The design's report ("describe", #208 step 1): it does not yet say its modes or that it
-  folds 1 and 2 channels; the host has to know the build. The builds without the memory fix
-  8 channels at 250 MS/s.
+- The design's report on a device: firmware 0.2.0 does not pass a describe frame on, so the
+  driver does not yet offer these rates from a device (the firmware that does, #227, is built,
+  not installed). The builds without the memory fix 8 channels at 250 MS/s.
+- Rates under 1 MS/s (the design takes up to 2^24 - 1 ns; the report stops at 1,000), and
+  folded 1 and 2 channels at lower rates (the driver captures them in the 4-lane width).
+- A signal on the inputs at a divided rate: which sample time each lane keeps is checked in
+  simulation only.
 - 4 channels at 1 GS/s and 32 at 125 MS/s (500 MB/s) without drops: they need the packer at
   several samples a clock (#208 step 8), as does any capture faster than 268 MB/s of samples.
   Folded 1 and 2 channels are not packed either: the packer would see 4 lanes.
