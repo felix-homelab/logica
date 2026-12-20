@@ -213,7 +213,7 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
                     "The connected DLA is a different device; reconnect it or refresh the device list.",
                 ));
             }
-            return Ok(Box::new(OurAnalyser::new(firmware, info)));
+            return Ok(Box::new(OurAnalyser::opened(firmware, info)));
         }
         let device = FnirsiDla.open(Box::new(transport))?;
         if device.info().id != id {

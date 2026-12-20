@@ -5,6 +5,7 @@
 //!
 //! ```text
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- describe
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- design
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- supply on|off|reload
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- ports
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- line PA18 float|down|up|low|high
@@ -47,15 +48,15 @@ use std::process::ExitCode;
 
 use logica_device::usb::NusbTransport;
 use logica_fnirsi_dla::boot::{Link, UsbLink};
-use logica_fnirsi_dla::ours::{Firmware, FirmwareError};
+use logica_fnirsi_dla::ours::{DESIGN_ANSWERS_WITHIN_MS, Firmware, FirmwareError};
 use logica_fnirsi_dla::ours_wire::{
-    CAN_HSPI, CAN_LOAD_FPGA, CAN_RELAY, CAN_RELAY_UNTIL_STOPPED, CAN_SEND_TO_FPGA, CAN_SET_LINES,
-    CAN_SWITCH_FPGA_SUPPLY, Description, Flash, HSPI_AUX_PLAIN, HSPI_BUFFER_BYTES, HSPI_CFG_PLAIN,
-    HSPI_CFG_TOGGLE, HSPI_SEND_WORDS, HSPI_WRONG_COUNT, HSPI_WRONG_CRC, HSPI_WRONG_NUMBER,
-    HSPI_WRONG_OVERFLOW, HSPI_WRONG_WORD, Heard, HspiFrames, HspiRegisters, LOAD_KEEP_COUNTER,
-    LOAD_SET_COUNTER, Loaded, Mode, Port, Ports, Supply, TICKS_PER_MS, TRIAL_ADDRESSED, TRIAL_CONFIGURED,
-    TRIAL_DESCRIPTOR_EVENT, TRIAL_HOST_PRESENT, TRIAL_LINK_DISABLED, TRIAL_LINK_READY, TRIAL_REQUEST_EVENT,
-    TRIAL_SET_UP, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT, Usb3Trial, link_flag_name,
+    CAN_ASK_DESIGN, CAN_HSPI, CAN_LOAD_FPGA, CAN_RELAY, CAN_RELAY_SHORT_PATH, CAN_RELAY_UNTIL_STOPPED,
+    CAN_SEND_TO_FPGA, CAN_SET_LINES, CAN_SWITCH_FPGA_SUPPLY, Description, Flash, HSPI_AUX_PLAIN,
+    HSPI_BUFFER_BYTES, HSPI_CFG_PLAIN, HSPI_CFG_TOGGLE, HSPI_SEND_WORDS, HSPI_WRONG_COUNT, HSPI_WRONG_CRC,
+    HSPI_WRONG_NUMBER, HSPI_WRONG_OVERFLOW, HSPI_WRONG_WORD, Heard, HspiFrames, HspiRegisters,
+    LOAD_KEEP_COUNTER, LOAD_SET_COUNTER, Loaded, Mode, Port, Ports, Supply, TICKS_PER_MS, TRIAL_ADDRESSED,
+    TRIAL_CONFIGURED, TRIAL_DESCRIPTOR_EVENT, TRIAL_HOST_PRESENT, TRIAL_LINK_DISABLED, TRIAL_LINK_READY,
+    TRIAL_REQUEST_EVENT, TRIAL_SET_UP, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT, Usb3Trial, link_flag_name,
 };
 use logica_fnirsi_dla::{fpga_wire, sent, tell};
 use logica_fnirsi_dla_protocol::packed::{
@@ -65,6 +66,7 @@ use logica_fnirsi_dla_protocol::packed::{
 const USAGE: &str = "\
 usage: dla_fw <subcommand>
   describe                              what the firmware is and whether the FPGA has its supply
+  design                                ask the loaded design for its report (what it offers), on firmware that can; a design from before the report does not answer, and the analyser then keeps the fixed capabilities
   supply <on|off|reload>                switch the FPGA's supply; reload is off and on again, so the FPGA loads its image anew
   ports                                 the levels at the MCU's pins and which of them it drives
   line <pin> <float|down|up|low|high>   make one line to the FPGA an input, pull it, or drive it (pin: PA0 to PB23)
@@ -91,7 +93,7 @@ usage: dla_fw <subcommand>
   ... channels <4|8|16|32>               after usb3 relay or usb3 inputs: only the first 4, 8 or 16 inputs go in a sample, so a block holds 8, 4 or 2 times as many (all 32)
   ... trigger <mask> <value> <edge> <before>
                                         after usb3 relay or usb3 inputs: wait for the first sample that has value on the lines of mask and, if edge has a line, changes on one of those; keep about before samples from before it (at most 4,088). Numbers may be 0x hexadecimal
-  usb3 relay [blocks] [packets] [rate]  on USB 3, with the stream design loaded (gateware/stream): switch the HSPI block on, start the design (at rate samples per second if given), have the firmware pass the FPGA's blocks on to the stream endpoint in bursts of 4 packets, check every block and sample, stop after that many (16,384) and say how fast they came. Firmware that relays until stopped is asked for no count and stopped by this program, so a run may pass 2^32 blocks; on firmware that cannot, the relay has a count and a run takes at most 4,294,967,295 packets. A line a minute says how far a long run is. The first wrong block ends the run. A design without settings has to be freshly loaded instead. With LOGICA_DUMP=<file>, a wrong block and the one before it are written there
+  usb3 relay [blocks] [packets] [rate]  on USB 3, with the stream design loaded (gateware/stream): switch the HSPI block on, start the design (at rate samples per second if given), have the firmware pass the FPGA's blocks on to the stream endpoint in bursts of 4 packets, check every block and sample, stop after that many (16,384) and say how fast they came. Firmware that relays until stopped is asked for no count and stopped by this program, so a run may pass 2^32 blocks; on firmware that cannot, the relay has a count and a run takes at most 4,294,967,295 packets. A line a minute says how far a long run is. The first wrong block ends the run. A design without settings has to be freshly loaded instead. With LOGICA_DUMP=<file>, a wrong block and the one before it are written there. With LOGICA_RELAY_ARM=<tenths of a µs>, firmware with the relay's short path arms the next burst no sooner than that after a burst's end (at least 0.3 µs, its own)
   ... counted                           after usb3 relay: ask for the relay with a count even of firmware that relays until stopped
   usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
@@ -177,6 +179,14 @@ fn show(description: &Description) {
         } else {
             println!("Its relay has a count: at most 4,294,967,295 packets in one run.");
         }
+        if description.more_capabilities & CAN_RELAY_SHORT_PATH != 0 {
+            println!("Its relay arms the next burst at once when its frames are all there (the short path).");
+        }
+    }
+    if description.more_capabilities & CAN_ASK_DESIGN != 0 {
+        println!("It asks the design for its report.");
+    } else if description.more_capabilities & CAN_SEND_TO_FPGA != 0 {
+        println!("It cannot ask the design for its report: the analyser keeps the fixed capabilities.");
     }
 }
 
@@ -816,6 +826,24 @@ const RELAY_MOST_BLOCKS: u64 = 1 << 48;
 
 /// A long relay says how far it is this often.
 const RELAY_REPORT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Asks the loaded design for its report and prints it.
+fn design<L: Link>(firmware: &mut Firmware<L>) -> Result<(), String> {
+    if !firmware.asks_design() {
+        return Err(
+            "This firmware cannot ask the design for its report; the analyser keeps the fixed capabilities."
+                .into(),
+        );
+    }
+    match firmware.design_report().map_err(failed)? {
+        None => println!(
+            "The design did not answer within {DESIGN_ANSWERS_WITHIN_MS} ms, or takes no settings: it is from before the report, and the analyser keeps the fixed capabilities."
+        ),
+        Some(Err(error)) => return Err(error.to_string()),
+        Some(Ok(report)) => println!("The design reports itself:\n{report:#?}"),
+    }
+    Ok(())
+}
 
 /// How long a relay waits for a block before it says that the stream stopped.
 const RELAY_QUIET: std::time::Duration = std::time::Duration::from_secs(3);
@@ -1565,6 +1593,7 @@ fn run() -> Result<(), String> {
     // Read the words first, so that a wrong one does not need the analyser.
     enum Plan {
         Describe,
+        Design,
         Supply(Supply),
         Ports,
         Line(Port, u8, Mode),
@@ -1605,6 +1634,7 @@ fn run() -> Result<(), String> {
     }
     let plan = match words.as_slice() {
         ["describe"] => Plan::Describe,
+        ["design"] => Plan::Design,
         ["supply", "on"] => Plan::Supply(Supply::On),
         ["supply", "off"] => Plan::Supply(Supply::Off),
         ["supply", "reload"] => Plan::Supply(Supply::OffAndOn),
@@ -1829,9 +1859,23 @@ fn run() -> Result<(), String> {
         .ok_or("No analyser with USB ID 1a86:5537 is connected.")?;
     let mut firmware = Firmware::identify(UsbLink::new(transport)).map_err(failed)?;
     show(firmware.description());
+    if let Ok(text) = std::env::var("LOGICA_RELAY_ARM") {
+        let tenths: u8 = text
+            .parse()
+            .map_err(|_| format!("LOGICA_RELAY_ARM={text}: give tenths of a microsecond, 0 to 255."))?;
+        if firmware.set_relay_arming(tenths) {
+            println!(
+                "The relay arms the next burst no sooner than {:.1} µs after a burst's end.",
+                f64::from(tenths.max(3)) / 10.0
+            );
+        } else {
+            println!("This firmware's relay has no short path: LOGICA_RELAY_ARM is not sent.");
+        }
+    }
 
     match plan {
         Plan::Describe => {}
+        Plan::Design => design(&mut firmware)?,
         Plan::Supply(supply) => {
             let on = firmware.fpga_supply(supply).map_err(failed)?;
             println!("The FPGA's supply is {} now.", if on { "on" } else { "off" });

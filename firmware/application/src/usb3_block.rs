@@ -423,6 +423,8 @@ struct Stream {
     away: u32,
     busy: u32,
     events: u32,
+    /// The least ticks from noticing a burst's end to the relay's short-path arming.
+    arm_ticks: u32,
 }
 
 /// The FPGA's frames on their way through the ring. Frame k (from 0) goes to the slot the
@@ -585,6 +587,7 @@ impl Port {
             away: 0,
             busy: 0,
             events: 0,
+            arm_ticks: test.arm_ticks(TICKS_PER_MS),
         });
         self.send_burst();
     }
@@ -656,26 +659,31 @@ impl Port {
 
     /// While a stream runs, its endpoint is looked at many times for each look at everything
     /// else: the time from a burst's end to the next one's arming is what limits the rate.
-    /// A relay's HSPI block is looked at as often, and a burst whose frames have all come is
+    /// The endpoint comes first, so that a burst's end is seen as soon as it can be; when it
+    /// has none, a relay's HSPI block is looked at, and a burst whose frames have all come is
     /// armed. Gives way as soon as anything else has happened.
     #[unsafe(link_section = ".data.stream")]
     #[inline(never)]
     fn serve_stream(&mut self) {
         const STREAM_EVENT: u32 = USB_TRANSACTION | (1 << 8) | USB_DIRECTION_IN;
         for _ in 0..STREAM_LOOKS {
-            let Some(stream) = &mut self.stream else {
+            if self.stream.is_none() {
                 return;
-            };
-            if let Some(relay) = &mut stream.relay {
+            }
+            let status = USB_STATUS.read();
+            if status & (USB_TRANSACTION | USB_ENDPOINT | USB_DIRECTION_IN) == STREAM_EVENT {
+                self.stream_event();
+                continue;
+            }
+            if let Some(stream) = &mut self.stream
+                && let Some(relay) = &mut stream.relay
+            {
                 relay_look(relay);
                 if stream.waiting == 0 && relay.ring.burst_ready() {
                     self.send_burst();
                 }
             }
-            let status = USB_STATUS.read();
-            if status & (USB_TRANSACTION | USB_ENDPOINT | USB_DIRECTION_IN) == STREAM_EVENT {
-                self.stream_event();
-            } else if status & (USB_TRANSACTION | USB_LINK_PACKET) != 0 || LINK_INT_FLAG.read() != 0 {
+            if status & (USB_TRANSACTION | USB_LINK_PACKET) != 0 || LINK_INT_FLAG.read() != 0 {
                 return;
             }
         }
@@ -735,6 +743,50 @@ impl Port {
             stream.number = number;
             return;
         }
+        // The relay's usual case: the burst has gone whole, another follows and its frames are
+        // all in the ring. Right at its event the block's registers are not final, and an
+        // address written in the first 0.3 µs is at times taken bursts later
+        // (firmware/usb3-research.md): so the register is read until two readings agree and the
+        // least time has passed, and only then is the next burst armed, before any bookkeeping.
+        if went == stream.waiting
+            && stream.left.is_none_or(|left| left > 1)
+            && let Some(relay) = &mut stream.relay
+            && let Some(slot) = relay.ring.burst_after_ready()
+        {
+            let mut last = event;
+            let agreed = loop {
+                event = UEP1_TX_CTRL.read();
+                let waited = ticks_since(noticed);
+                if event == last && waited >= stream.arm_ticks {
+                    break true;
+                }
+                if waited >= stream.arm_ticks + SETTLE_TICKS {
+                    break false;
+                }
+                last = event;
+            };
+            went = (event >> 21).wrapping_sub(stream.sequence) & 0x1F;
+            if agreed && went == stream.waiting {
+                let base = slot_address(slot);
+                UEP1_TX_DMA.write(base);
+                UEP1_TX_CTRL.write((event & SEQUENCE) | STREAM_SEND | (stream.packets << 16));
+                acknowledge();
+                USB_FC_CTRL.write(0x7 | (stream.packets << 6));
+                let armed = now();
+                relay.ring.burst_taken();
+                // the timer counts down
+                stream.away = stream.away.wrapping_add(stream.armed.wrapping_sub(noticed));
+                stream.busy = stream.busy.wrapping_add(noticed.wrapping_sub(armed));
+                stream.events = stream.events.wrapping_add(1);
+                stream.armed = armed;
+                stream.base = base;
+                stream.sequence = (event >> 21) & 0x1F;
+                stream.waiting = stream.packets;
+                stream.left = stream.left.map(|left| left - 1);
+                stream.number = stream.number.wrapping_add(1);
+                return;
+            }
+        }
         UEP1_TX_CTRL.write(event & SEQUENCE);
         acknowledge();
         stream.away = stream.away.wrapping_add(ticks_since(stream.armed));
@@ -769,6 +821,10 @@ impl Port {
         stream.number = stream.number.wrapping_add(1);
         if let Some(relay) = &mut stream.relay {
             relay.ring.burst_taken();
+            // the block was not looked at before this event: frames may have come since
+            if !relay.ring.burst_ready() {
+                relay_look(relay);
+            }
         }
         if stream.left == Some(0) {
             let (stops, events, settled) = (stream.stops, stream.events.max(1), stream.settled);

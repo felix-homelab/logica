@@ -9,6 +9,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **Logica's DLA firmware can ask the capture design what it offers, and its relay arms the next
+  burst at once.** The driver asks the design for its report when the analyser is opened and
+  offers what it reports; firmware that cannot, and designs that do not answer, keep today's
+  fixed capabilities. The relay's short path is meant to bring it from 268 MB/s close to the
+  310 MB/s of the firmware's test stream. The firmware image is built and tested on the computer
+  but not installed or measured on a device. (#227)
+
 - **The window says when a capture nears the end of memory or disk, and can keep only the newest
   part.** The capture guard's warning and its end of a capture appear as notices with the reason.
   A Stream capture until stopped has "Keep only the newest part" with the seconds to keep, so it
