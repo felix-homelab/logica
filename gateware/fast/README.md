@@ -1,7 +1,8 @@
 # Fast: the inputs at 1 GS/s, 8 channels at 250 MS/s in plain blocks
 
-**Simulated and built (2026-12-19), not yet run on a device. For the bench; nothing here is for
-installing.**
+**Simulated and built (2026-12-19), run on a device (2026-12-20): 250 MS/s of 8 channels arrive
+whole for 15 minutes once the stream runs; drops, all said, at the start. For the bench; nothing
+here is for installing.**
 
 The first gateware step of issue #208 (modes up to 1 GS/s). The 32 inputs are deserialised in
 the I/O at 1 GS/s, the lanes the start's lane map names are kept at the build's rate, packed into
@@ -153,20 +154,20 @@ design 5,069 and 5,039 LUTs, 2,998 registers, +0.138 and +0.628 ns (builds 111, 
 differences are placement's. Their simulations (`gateware/stream/sim/check.sh`, 14 runs, and
 `gateware/inputs/sim/check.sh`) pass unchanged.
 
-## On the bench (next)
+## On the bench
 
-Not done yet. The test pattern needs nothing new in the firmware or in `dla_fw`:
+The test pattern needs nothing new in the firmware or in `dla_fw`:
 
 ```text
 dla_fw load target/pds-build/106/fast_pattern_top.bin
 dla_fw usb3 stay
-dla_fw usb3 relay 262144 8 channels 8
+dla_fw usb3 relay 262144 4 channels 8
 ```
 
-`channels 8` makes the checker expect 8 channels; without a rate the start carries 0, which this
-design ignores anyway. 256 MB/s of blocks is above what the relay passed on in earlier runs (197
-to 245 MB/s, `firmware/usb3-research.md`), so drops said by the design are expected there and
-are counted apart from blocks lost or wrong. The inputs build (`fast_top`) has its own start,
+The `4` is the packets in a USB burst: 6 or more fail on the Mac (`0xe00002ed`,
+`firmware/usb3-research.md`), and a first try with 8 did, after 8 blocks. `channels 8` makes
+the checker expect 8 channels; without a rate the start carries 0, which this design ignores
+anyway. Drops said by the design are counted apart from blocks lost or wrong. The inputs build (`fast_top`) has its own start,
 `usb3 fast`: it sends the threshold's word and a lane map and **never** the inputs design's test outputs (word 1 bit 12), so PWM0 to PWM3
 stay off; it does not go through `usb3 inputs`, which switches them on. Eight inputs, as in the
 simulation's map, or the first eight:
@@ -186,10 +187,71 @@ gives it, and no other. The start's words are tested against the protocol crate
 (`fpga::start_fast`): word 0 no divider and the lanes' width, word 1 the threshold only, words
 2 to 5 no trigger, words 6 to 8 the map's.
 
+### Measured on a device, 2026-12-20
+
+The maintainer's DLA-32 Plus on the MacBook's USB 3 port (Apple M5, 16 GB), our firmware 0.2.0
+that relays until stopped (PR #194), `dla_fw` built from `059ba66` (release). Builds 106
+(`f63dd232...`) and 105 (`8cd5d442...`), loaded over USB 2. The machine otherwise idle but for
+its own indexing (Spotlight, media analysis: 11 % of the CPU on average, at most 54 % for a few
+seconds); no build or simulation ran.
+
+The test pattern (build 106), every block and sample checked by the reference decoder:
+
+| Run | Bursts of | Blocks | MB/s | MS/s arrived | Dropped, said by the design | Lost or wrong |
+|---|---|---|---|---|---|---|
+| 1 s | 8 | 8, then the transfer failed | - | - | 0 | 0 |
+| 1 s | 4 | 262,144 | 254.6 | 247.8 | 2,093,300 (0.8 %) | 0 |
+| 1 s | 5 | 262,145 | 230.3 | 208.7 | 47,841,400 (16 %) | 0 |
+| 8 s | 4 | 2,097,152 | 255.8 | 249.7 | 1,965,820 (0.09 %) | 0 |
+| 8 s | 5 | 2,097,155 | 231.4 | 210.4 | 367,391,520 (16 %) | 0 |
+| 1 min | 4 | 15,000,000 | 256.0 | 249.9 | 3,490,420 (0.02 %) | 0 |
+| 5 min | 4 | 75,000,000 | 256.0 | 250.0 | 372,224 (5·10⁻⁶) | 0 |
+| 15 min | 4 | 225,000,000 | 256.0 | 250.0 | 792,032 (4·10⁻⁶) | 0 |
+
+The FIFO's count of words it could not take is the samples said dropped divided by 4 (four
+samples of 8 channels to a word): 198,008 words in the 15 minutes. In the 15-minute run all of
+them were in the first minute and none in the 14 after it; in the 5-minute run 244,608 samples
+in the first minute and 127,616 in the fourth, at no time the host was busy (the host's CPU over
+20 % only in the second minute, without a drop). Short runs show where the start's drops are:
+64 blocks (the first 0.26 ms) never had one, of two runs of 1,024 blocks (4 ms) both had
+0.4 million samples dropped, of two of 16,384 one had 3.8 million and one none.
+
+Where it is limited, from these and the firmware's own test stream (no FPGA) in the same hour:
+
+- **Not the design's FIFO, not the link.** The link carries 480 MB/s; the FIFO (2,048 words,
+  33 µs) dropped only when the blocks were not taken, said every drop at its place, and in
+  14 minutes on end took everything.
+- **Bursts of 5 are slower on the relay, not on USB.** The test stream gives 300.6 to 300.9 MB/s
+  in bursts of 5 and 295.3 to 295.8 in bursts of 4; the relay 230 to 231 and 255 to 256. The
+  relay's handling of bursts the host stops early (about one burst of five in five) is what
+  costs; 6 or more packets fail.
+- **The relay in bursts of 4 has little to spare at 256 MB/s.** Once running it passes the
+  250,000 blocks a second the design makes (256.0 MB/s), and in the runs that dropped no more
+  (below); how much more it could pass this design cannot show. [I] From an event to the next
+  arming the relay takes 1.6 to 1.7 µs where the test stream takes 0.4
+  (`firmware/usb3-research.md`); 1.3 µs more on 14.4 µs a burst gives about 261 MB/s, a margin
+  of 2 %.
+- **The start of a stream is slower than its middle.** The test stream's first 1 MB arrives at
+  233 to 243 MB/s, below the 256 needed, its first 4 MB at 262 to 290, 16 MB and more at 295.
+  That is where the start's drops are.
+- **A drop costs a block.** A drop ends the block in work, so blocks keep coming at the same
+  rate with fewer samples in them (the inputs build's runs of 65,536 blocks took 0.26 s with
+  and without drops). [I] With a margin this small that can keep a run dropping for a while:
+  some runs dropped in about one block in five from start to end, others never.
+
+The inputs build (105), with nothing wired to the inputs and PWM0 to PWM3 off: the first eight
+inputs and the lane map 5, 31, 0, 17, 9, 2, 24, 12 were each started 65,536 and 1,048,576
+blocks long. Every block was well formed, the lanes reported were the inputs the map names, and
+every lane read high throughout (threshold duty 384, sign 0). The runs of 1,048,576 blocks gave
+1,048,576,000 samples in 4.19 s, 250.0 MS/s, none dropped; of five runs of 65,536, three dropped
+5.7 to 9.4 million samples (9 to 14 %) in 12,484 to 13,576 places all through the run, two none.
+With every input at one level the lane map is accepted, not proven: that needs a signal.
+
 ## Not done
 
-- The bench, above; the skew between inputs and banks (an `IODELAY` sweep), and the input
-  network at 1 Gb/s.
+- A signal on the inputs (the Nucleo or the loopback of PWM0 to PWM3, with the maintainer), the
+  skew between inputs and banks (an `IODELAY` sweep), and the input network at 1 Gb/s.
+- Room at 256 MB/s: the relay's margin is small and the start of a stream is slower, so this mode needs the memory in the path or a faster relay to be free of drops.
 - The design's report ("describe", #208 step 1) and the start's rate and channels: the build
   fixes them.
 - The trigger and the window at several samples a clock (#208 step 7), the packer's runs at K

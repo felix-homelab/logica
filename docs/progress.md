@@ -136,17 +136,17 @@ Logica
     │       │       rates, 8/16/32 channels, one trigger level; on a device 100 MS/s of
     │       │       32 channels arrive whole, the square waves at their frequencies
     │       ├── [x] Through the engine and MCP for hours: on a device 508 captures in 3 h,
-    │       │       every edge right, triggers, save and reopen, undo and redo; the engine
-    │       │       takes 17.6 MS/s at 32 channels, 50 at 8, so at 100 MS/s on 32 the
-    │       │       memory holds 2.5 s and the rest is dropped and said
-    │       │       (docs/development/testing.md, the DLA-32 Plus, 5)
+    │       │       every edge right, triggers, save and reopen, undo and redo
+    │       │       (docs/development/testing.md, the DLA-32 Plus, 5); since the intake's
+    │       │       fixes (#203) the engine takes 100 MS/s of 32, 16 and 8 channels for 60 s
+    │       │       on a device with nothing dropped (before: 17.6 MS/s at 32 channels)
     │       ├── [x] The host's side of the stream, measured without USB (docs/development/
     │       │       benchmarks.md): the intake on four threads takes 390 to 640 MS/s at
     │       │       16 and 32 channels and 1,070 to 1,960 at 4 and 8 (busy narrow blocks
     │       │       go as bits), the whole engine 310 to 400 MS/s at 16 and 32 channels
     │       │       and 820 to 1,500 at 8 and 4 (plain 4 channels 1,502 MS/s, 8 channels
     │       │       920; 998 MB/s at 32), where the soak above ran before these fixes;
-    │       │       not yet seen on the analyser
+    │       │       on the analyser 100 MS/s at every width, the most its design sends
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [ ] The threshold in volts and the outputs from the app
     │       └── [ ] Buffer mode: the analyser's memory
@@ -189,8 +189,11 @@ Logica
     │   │   │           1 GS/s in the I/O, 8 lanes from the lane map at 250 MS/s, a FIFO to
     │   │   │           the core that says every drop, plain blocks; every sample right in
     │   │   │           simulation, timing met (builds 105, 106); the host's start for it
-    │   │   │           (dla_fw usb3 fast: threshold and lane map, outputs off) is ready. Nothing
-    │   │   │           here has run on a device
+    │   │   │           (dla_fw usb3 fast: threshold and lane map, outputs off) is ready. On a
+    │   │   │           device (2026-12-20) the test pattern at 250 MS/s arrives whole for
+    │   │   │           15 minutes once running, every drop said, all at the start; the
+    │   │   │           relay has little room at 256 MB/s. The inputs' blocks arrive well
+    │   │   │           formed; no signal on the inputs yet
     │   │   ├── [~] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,
