@@ -1,7 +1,7 @@
 // "About this analyser": what a device reports about itself, as rows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { abilityFacts, aboutText, firmwareBadge, identityFacts, isPlaceholderSerial, ownFirmware } from '../src/renderer/src/deviceabout.ts';
+import { abilityFacts, aboutText, firmwareBadge, identityFacts, incapable, isPlaceholderSerial, ownFirmware } from '../src/renderer/src/deviceabout.ts';
 
 const rate = (sps) => `${sps / 1e6} MS/s`;
 const dla = { id: 'usb/2-1.4', driver: 'fnirsi-dla', model: 'FNIRSI DLA-32 Plus', serial: '0123456789', firmware: '1.3.32', port: '2-1.4', linkSpeed: 'SuperSpeed', channels: 32 };
@@ -85,6 +85,15 @@ test('a DLA on Logica\'s firmware is told from one on the stock firmware by the 
   assert.equal(ownFirmware({ driver: 'vla', firmware: 'Logica 0.1.0' }), null, 'only the DLA has firmware of ours');
   assert.equal(ownFirmware({ driver: 'fnirsi-dla', firmware: 'Logica 0.1' }), null, 'not the shape the driver writes');
   assert.equal(ownFirmware({ driver: 'fnirsi-dla', firmware: 'Logicalx 0.1.0' }), null);
+});
+
+test('an analyser that cannot capture waits for firmware in its bootloader, or needs a capture design under ours', () => {
+  const why = 'It cannot capture.';
+  assert.equal(incapable({ driver: 'fnirsi-dla', firmware: null, waiting: why }), 'firmware', 'the bootloader has no firmware');
+  assert.equal(incapable({ driver: 'fnirsi-dla', firmware: '1.3', waiting: why }), 'firmware', 'the vendor firmware');
+  assert.equal(incapable({ driver: 'fnirsi-dla', firmware: 'Logica 0.2.0', waiting: why }), 'design', 'ours: no update helps');
+  assert.equal(incapable({ driver: 'fnirsi-dla', firmware: 'Logica 0.2.0', waiting: null }), null, 'it captures');
+  assert.equal(incapable({ driver: 'fnirsi-dla', firmware: null }), null);
 });
 
 test('the badge names the firmware and says what it means; the stock firmware has none', () => {

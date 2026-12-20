@@ -174,6 +174,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   otherwise stays however long the host is quiet. The help now also says that an unplugged
   analyser starts again on USB 2 with the FPGA's image from the flash. (#237)
 
+- **An analyser with Logica's firmware but no capture design is no longer shown as waiting for
+  firmware.** The window says "Needs a capture design", explains that its firmware needs no update
+  and what is missing (a design in the FPGA, and USB 3), and offers no firmware update; only an
+  analyser in its bootloader still waits for firmware. (#236)
+
 - **A live capture from the analyser is taken in at the stream's rate, not a fifth of it.** The
   queue between the analyser's thread and the engine held 256 messages, a few milliseconds of a
   fast stream, so the analyser's reads waited for the engine's next poll and a 100 MS/s capture
