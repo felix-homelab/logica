@@ -35,6 +35,9 @@ pub const SC_TOGGLE: u8 = 0x10;
 pub const SC_NUMBER: u8 = 0x0F;
 /// The free bits of a frame's header.
 pub const USER_BITS: u32 = 0x03FF_FFFF;
+/// The free bits of a describe frame (`fpga::DESCRIBE` in `devices/fnirsi-dla/protocol`): a
+/// capture design that reports itself answers it with its report as a frame of its own.
+pub const DESCRIBE_FRAME: u32 = 3;
 
 /// The two bytes the host chooses when the block is switched on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -22,9 +22,10 @@
 pub const START: u32 = 1;
 /// The free bits of a stop frame.
 pub const STOP: u32 = 2;
-/// The free bits of a describe frame, no payload: the design answers with its report
-/// ([`crate::design::Report`]). A design that does not know it changes nothing and does not
-/// answer, which is how the host tells a design from before the report.
+/// The free bits of a describe frame: the design answers with its report
+/// ([`crate::design::Report`]) and ignores the payload, which our firmware sends as one word 0
+/// (`0xDC` with 10, [`crate::ours::hspi_ask`]). A design that does not know it changes nothing
+/// and does not answer, which is how the host tells a design from before the report.
 pub const DESCRIBE: u32 = 3;
 /// The clock the designs sample on: 100 MHz, made by the FPGA's PLL from the board's 50 MHz
 /// oscillator (gateware/stream/rtl/sample_clock.v).

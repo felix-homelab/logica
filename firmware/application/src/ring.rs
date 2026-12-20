@@ -117,8 +117,25 @@ impl Ring {
     #[inline(always)]
     pub fn burst_taken(&mut self) {
         self.taken = self.taken.wrapping_add(self.packets);
-        let next = self.taken_slot + self.packets;
-        self.taken_slot = if next >= self.slots { 0 } else { next };
+        self.taken_slot = self.slot_after(self.taken_slot);
+    }
+
+    /// The slot the burst after the next one starts at, when all its frames have come: what the
+    /// relay's short path arms the moment the host has taken the next burst, before
+    /// [`Self::burst_taken`] is counted. Changes nothing.
+    #[inline(always)]
+    pub fn burst_after_ready(&self) -> Option<u32> {
+        #[allow(clippy::cast_possible_wrap)]
+        let waiting = self.received.wrapping_sub(self.taken) as i32;
+        #[allow(clippy::cast_possible_wrap)]
+        let two = 2 * self.packets as i32;
+        (waiting >= two).then(|| self.slot_after(self.taken_slot))
+    }
+
+    #[inline(always)]
+    fn slot_after(&self, slot: u32) -> u32 {
+        let next = slot + self.packets;
+        if next >= self.slots { 0 } else { next }
     }
 
     /// Frames that came, pointed for and taken, modulo 2^32.
@@ -256,6 +273,35 @@ mod tests {
         ring.burst_taken();
         assert_eq!(ring.counts().2, 2);
         assert!(!ring.burst_ready());
+    }
+
+    #[test]
+    fn the_burst_after_the_next_is_the_one_taking_the_next_would_give() {
+        // for each burst size, from just below 2^32 across it, with the ring at every fill: the
+        // short path's look ahead says what the long path finds once it has counted the burst
+        for packets in 1..=16 {
+            let start = 0u32.wrapping_sub(3 * RING_SLOTS);
+            let mut ring = Ring::starting_at(packets, None, start);
+            let mut crossed = false;
+            for turn in 0..40 * RING_SLOTS {
+                if let Some((frame, _)) = ring.point() {
+                    ring.received(1);
+                    crossed |= frame == 0;
+                }
+                let mut taken = ring;
+                taken.burst_taken();
+                let expected = (ring.burst_ready() && taken.burst_ready()).then(|| taken.burst_slot());
+                assert_eq!(ring.burst_after_ready(), expected, "{packets} packets, at {:?}", ring.counts());
+                let before = ring;
+                let _ = ring.burst_after_ready();
+                assert_eq!(ring, before, "looking ahead changes nothing");
+                // a host that takes a burst at every third look, so that the ring fills and empties
+                if turn % 3 == 0 && ring.burst_ready() {
+                    ring.burst_taken();
+                }
+            }
+            assert!(crossed, "{packets} packets: the run did not cross 2^32");
+        }
     }
 
     #[test]

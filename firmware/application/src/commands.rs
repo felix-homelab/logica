@@ -10,7 +10,7 @@
 //! | `0x81` version | | byte 3: `0x62` when the bootloader was asked for at the next restart, else `0x61`; bytes 4 and 5: the firmware's version, major and minor; byte 6: 1; byte 9: 3, this firmware |
 //! | `0x89` boot selection | byte 2: 1 asks for the bootloader at the next restart, 0 takes that back | |
 //! | `0x90` restart | | no reply |
-//! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply; 11: 1 while the FPGA's supply is on; 12: more it can do, bit 0: send frames to the FPGA, bit 1: relay until stopped |
+//! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply; 11: 1 while the FPGA's supply is on; 12: more it can do, bit 0: send frames to the FPGA, bit 1: relay until stopped, bit 2: ask the design for its report, bit 3: the relay's short path and its arming time |
 //! | `0xD1` restart into the bootloader | | no reply |
 //! | `0xD2` FPGA supply | byte 2: 0 off, 1 on, 2 off and on again | byte 3: 1 while the supply is on |
 //! | `0xD3` read the ports | | byte 4: the levels at port A's pins; 8: at port B's; 12: which pins of port A the MCU drives; 16: of port B |
@@ -18,7 +18,7 @@
 //! | `0xD6` listen while the FPGA starts | | the supply goes off and on; byte 4: 1 if the flash was selected; 5, 6: bits recorded after the first and second select; 7: pauses; 8: selects; 12: clock edges; 16: timer ticks to the first select; 20: ticks from there to the last release; 24: 16 bytes to the flash after the first select; 40: 16 bytes from it; 56: 8 bytes to the flash after the second select |
 //! | `0xD7` load an FPGA image over USB | byte 2: flags ([`crate::load`]); 4: the image's length. The image follows on the same endpoint | when it is over; byte 4: how it ended; 8: bytes received; 12: bytes the FPGA took; 16: the least the ring was ahead; 20: timer ticks; 24: the SPI block's counter, flags and state; 28: how often the FPGA selected; 29 to 63: what was seen at the first release and the second select ([`crate::load::Outcome`]). Refused at once with byte 3: 1 for a length of 0 or above 16 MiB |
 //! | `0xD4` set a line to the FPGA | byte 2: port, 0 A or 1 B; 3: pin; 4: 0 input, 1 pulled down, 2 pulled up, 3 driven low, 4 driven high | refused with byte 3: 1 malformed, 2 not a line to the FPGA or not one to drive, 3 the supply is off |
-//! | `0xDC` the link to the FPGA | byte 2: 0 read the HSPI block's registers; 1 switch the block on to receive, with `R8_HSPI_CFG` in byte 3 and `R8_HSPI_AUX` in byte 4; 2 switch it off; 3 take frames: byte 3 how many, 4 and 5 the payload words to check in each, 6 the milliseconds to wait for each; 4 read a receive buffer: byte 3 which, 4 and 5 from where; 5 write a register: byte 3 its offset, 4 to 7 the value; 6 take frames back to back: byte 3 how many credits to give at once, 4 the milliseconds without a frame after which to stop; 7 send a frame to the FPGA: byte 3 the payload words (1 to 14), 4 to 7 the free bits of its header, the words from byte 8; 8 put words into the send buffer: byte 3 how many (1 to 14), 4 and 5 the word they go to (the buffer has 256), the words from byte 8; 9 send what was put: 4 to 7 the free bits, 8 and 9 the words (1 to 256). A frame that does not go within 10 ms switches the block off and on again | 0, 1, 2 and 5: the registers ([`crate::hspi::Registers`]); 3: the count of the frames ([`crate::hspi::Tally`]); 4: 56 bytes of the buffer from byte 8; 6: the count of the frames ([`crate::hspi::Burst`]); 7 and 9: what the block did ([`crate::hspi::Sent`]). Refused with byte 3: 1 malformed, 3 while the FPGA has no supply, 7 while the block is off |
+//! | `0xDC` the link to the FPGA | byte 2: 0 read the HSPI block's registers; 1 switch the block on to receive, with `R8_HSPI_CFG` in byte 3 and `R8_HSPI_AUX` in byte 4; 2 switch it off; 3 take frames: byte 3 how many, 4 and 5 the payload words to check in each, 6 the milliseconds to wait for each; 4 read a receive buffer: byte 3 which, 4 and 5 from where; 5 write a register: byte 3 its offset, 4 to 7 the value; 6 take frames back to back: byte 3 how many credits to give at once, 4 the milliseconds without a frame after which to stop; 7 send a frame to the FPGA: byte 3 the payload words (1 to 14), 4 to 7 the free bits of its header, the words from byte 8; 8 put words into the send buffer: byte 3 how many (1 to 14), 4 and 5 the word they go to (the buffer has 256), the words from byte 8; 9 send what was put: 4 to 7 the free bits, 8 and 9 the words (1 to 256); 10 ask the design: byte 3 the milliseconds to wait for its answer (1 to 100). A frame that does not go within 10 ms switches the block off and on again | 0, 1, 2 and 5: the registers ([`crate::hspi::Registers`]); 3: the count of the frames ([`crate::hspi::Tally`]); 4: 56 bytes of the buffer from byte 8; 6: the count of the frames ([`crate::hspi::Burst`]); 7 and 9: what the block did ([`crate::hspi::Sent`]); 10: byte 4 0 answered, 1 no answer in time, 2 the describe frame did not go; 5 the buffer the answer went to; 6 and 7 the block's flags and status; 56 bytes of the answer from byte 8 ([`ask_design`]). Refused with byte 3: 1 malformed, 3 while the FPGA has no supply, 7 while the block is off |
 //!
 //! `0x81`, `0x89` and `0x90` are the three commands FNIRSI's application and both bootloaders
 //! take, so a host that knows only those can find out what answers and send it into the
@@ -77,7 +77,9 @@ pub const READ_USB3_TRIAL: u8 = 0xDA;
 /// bursts is a relay without a count, which runs until the host stops it
 /// ([`CAN_RELAY_UNTIL_STOPPED`]); a test pattern needs a count. Either ends when the host starts
 /// the stream endpoint again (a cleared halt), or takes nothing of it for two seconds. On USB 3
-/// only. The reply comes at once.
+/// only. The reply comes at once. Byte 8, if sent: the least time from a burst's end to the
+/// relay's arming of the next in its short path, in tenths of a microsecond; 0 or less than 3 is
+/// the firmware's own 0.3 µs ([`CAN_RELAY_SHORT_PATH`]).
 pub const STREAM_TEST: u8 = 0xDB;
 /// `0xDB`, byte 3: a test pattern made in the firmware.
 pub const STREAM_PATTERN: u8 = 0;
@@ -120,6 +122,13 @@ pub const CAN_SEND_TO_FPGA: u8 = 0x01;
 /// any count ([`STREAM_TEST`]). Firmware without it refuses 0 bursts as malformed, and its relay
 /// passes on at most 2^32 - 1 packets in one command.
 pub const CAN_RELAY_UNTIL_STOPPED: u8 = 0x02;
+/// In byte 12 of the reply to `0xD0`: the firmware asks the design for its report (`0xDC` with
+/// [`HSPI_ASK`]).
+pub const CAN_ASK_DESIGN: u8 = 0x04;
+/// In byte 12 of the reply to `0xD0`: the relay arms the next burst at once when its frames are
+/// all there (its short path), and takes the least time from a burst's end to that arming in
+/// byte 8 of [`STREAM_TEST`].
+pub const CAN_RELAY_SHORT_PATH: u8 = 0x08;
 /// `0xDC`, byte 2.
 pub const HSPI_READ: u8 = 0;
 pub const HSPI_START: u8 = 1;
@@ -131,6 +140,12 @@ pub const HSPI_BURST: u8 = 6;
 pub const HSPI_SEND: u8 = 7;
 pub const HSPI_PUT: u8 = 8;
 pub const HSPI_SEND_PUT: u8 = 9;
+pub const HSPI_ASK: u8 = 10;
+/// `0xDC` with 10, byte 4: the design answered with a frame; it did not within the time; the
+/// describe frame did not go, and the block was switched off and on again.
+pub const ASKED_ANSWERED: u8 = 0;
+pub const ASKED_SILENT: u8 = 1;
+pub const ASKED_NOT_TAKEN: u8 = 2;
 /// `0xDC` is refused with this while the FPGA has no supply.
 pub const REFUSED_SUPPLY_OFF: u8 = 3;
 /// `0xDC` is refused with this while the HSPI block is off.
@@ -184,6 +199,32 @@ fn send_frame<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: u
         sent.reset = true;
     }
     sent
+}
+
+/// `0xDC` with 10: sends the design a describe frame ([`hspi::DESCRIBE_FRAME`], one payload word
+/// 0, as the stop has: a frame of no words has not been tried on the block), gives it one credit and waits at most
+/// `within_ms` for the frame that answers. Writes from byte 4 what happened ([`ASKED_ANSWERED`]
+/// and the others), the receive buffer the frame went to, the block's flags and status after it,
+/// and from byte 8 the frame's first bytes; the host reads the rest of a longer report from that
+/// buffer (`0xDC` with 4). A design from before the report takes the frame and sends nothing.
+fn ask_design<H: Hardware>(hardware: &mut H, config: Config, within_ms: u8, result: &mut Reply) {
+    hardware.hspi_put(0, &[0]);
+    if !send_frame(hardware, config, hspi::DESCRIBE_FRAME, 1).done {
+        result[4] = ASKED_NOT_TAKEN;
+        return;
+    }
+    let frame = hardware.hspi_credit(u32::from(within_ms));
+    if !frame.arrived {
+        result[4] = ASKED_SILENT;
+        return;
+    }
+    // the block fills the buffer its toggle pointed at before the frame
+    let buffer = u8::from(config.cfg & hspi::CFG_RX_TOGGLE != 0 && frame.sc_before & hspi::SC_TOGGLE != 0);
+    result[4] = ASKED_ANSWERED;
+    result[5] = buffer;
+    result[6] = frame.flags;
+    result[7] = frame.status;
+    hardware.hspi_buffer(buffer, 0, &mut result[8..]);
 }
 
 impl Commands {
@@ -302,7 +343,8 @@ impl Commands {
                     | CAN_HSPI
                     | CAN_RELAY;
                 result[11] = u8::from(self.fpga.is_on());
-                result[12] = CAN_SEND_TO_FPGA | CAN_RELAY_UNTIL_STOPPED;
+                result[12] =
+                    CAN_SEND_TO_FPGA | CAN_RELAY_UNTIL_STOPPED | CAN_ASK_DESIGN | CAN_RELAY_SHORT_PATH;
             }
             ENTER_BOOTLOADER => {
                 hardware.set_reset_keep(STAY_MARK);
@@ -388,7 +430,8 @@ impl Commands {
                             done = false;
                             result[3] = REFUSED_HSPI_OFF;
                         } else {
-                            self.stream = Some(StreamTest { packets, bursts, relay });
+                            let arm_tenths = command.get(8).copied().unwrap_or(0);
+                            self.stream = Some(StreamTest { packets, bursts, relay, arm_tenths });
                         }
                     }
                     _ => {
@@ -599,6 +642,19 @@ impl Commands {
                 send_frame(hardware, config, user, count).write(result);
                 return 0;
             }
+            Some(&HSPI_ASK) => {
+                let Some(&within_ms) = command.get(3) else {
+                    return MALFORMED;
+                };
+                if !(1..=hspi::MOST_WAIT_MS).contains(&within_ms) {
+                    return MALFORMED;
+                }
+                let Some(config) = self.hspi else {
+                    return REFUSED_HSPI_OFF;
+                };
+                ask_design(hardware, config, within_ms, result);
+                return 0;
+            }
             Some(&HSPI_BUFFER) => {
                 let Some(&[buffer, low, high]) = command.get(3..6) else {
                     return MALFORMED;
@@ -639,6 +695,7 @@ mod tests {
     use crate::hspi::{Frame, Registers};
     use crate::identity::MODEL_DLA32;
 
+    mod ask;
     mod edges;
 
     /// The chip as far as the commands see it: the byte that survives a reset, and how often
@@ -831,7 +888,10 @@ mod tests {
             ]
         );
         assert_eq!(reply[11], 0, "the supply is off until the firmware starts");
-        assert_eq!(reply[12], CAN_SEND_TO_FPGA | CAN_RELAY_UNTIL_STOPPED);
+        assert_eq!(
+            reply[12],
+            CAN_SEND_TO_FPGA | CAN_RELAY_UNTIL_STOPPED | CAN_ASK_DESIGN | CAN_RELAY_SHORT_PATH
+        );
         assert!(reply[13..].iter().all(|&byte| byte == 0));
 
         let mut unknown = Commands::new(0xFF, LINK_USB2);
@@ -1034,7 +1094,10 @@ mod tests {
         }
         assert_eq!(commands.take_stream(), None);
         assert_eq!(send(&mut commands, &mut chip, &ask(16, 100)).unwrap()[..4], [MARK, STREAM_TEST, 1, 0]);
-        assert_eq!(commands.take_stream(), Some(StreamTest { packets: 16, bursts: 100, relay: false }));
+        assert_eq!(
+            commands.take_stream(),
+            Some(StreamTest { packets: 16, bursts: 100, relay: false, arm_tenths: 0 })
+        );
         assert_eq!(commands.take_stream(), None, "once");
         let mut unknown = ask(16, 100);
         unknown[3] = 2;
@@ -1150,7 +1213,10 @@ mod tests {
         assert_eq!(send(&mut commands, &mut chip, &relay(4)).unwrap()[..4], refused, "one buffer only");
         send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
         assert_eq!(send(&mut commands, &mut chip, &relay(4)).unwrap()[..4], [MARK, STREAM_TEST, 1, 0]);
-        assert_eq!(commands.take_stream(), Some(StreamTest { packets: 16, bursts: 4, relay: true }));
+        assert_eq!(
+            commands.take_stream(),
+            Some(StreamTest { packets: 16, bursts: 4, relay: true, arm_tenths: 0 })
+        );
     }
 
     #[test]
@@ -1174,7 +1240,10 @@ mod tests {
                 send(&mut commands, &mut chip, &ask(packets, STREAM_RELAY, 0)).unwrap()[..4],
                 [MARK, STREAM_TEST, 1, 0]
             );
-            assert_eq!(commands.take_stream(), Some(StreamTest { packets, bursts: 0, relay: true }));
+            assert_eq!(
+                commands.take_stream(),
+                Some(StreamTest { packets, bursts: 0, relay: true, arm_tenths: 0 })
+            );
         }
         assert_eq!(
             send(&mut commands, &mut chip, &ask(4, STREAM_PATTERN, 0)).unwrap()[..4],
@@ -1187,7 +1256,10 @@ mod tests {
             send(&mut commands, &mut chip, &ask(4, STREAM_RELAY, 16)).unwrap()[..4],
             [MARK, STREAM_TEST, 1, 0]
         );
-        assert_eq!(commands.take_stream(), Some(StreamTest { packets: 4, bursts: 16, relay: true }));
+        assert_eq!(
+            commands.take_stream(),
+            Some(StreamTest { packets: 4, bursts: 16, relay: true, arm_tenths: 0 })
+        );
         let reply = send(&mut commands, &mut chip, &[MARK, DESCRIBE]).unwrap();
         assert_eq!(reply[12] & CAN_RELAY_UNTIL_STOPPED, CAN_RELAY_UNTIL_STOPPED);
     }

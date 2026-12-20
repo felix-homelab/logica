@@ -115,10 +115,14 @@ Logica
     │   │   ├── [x] The FPGA's blocks instead of a test pattern, passed on as they come:
     │   │   │       25 MS/s of 32 channels arrive whole (the samples still a test pattern
     │   │   │       made in the FPGA)
-    │   │   └── [x] A relay without a count, until the host stops it, past 2^32 packets;
-    │   │           the host asks for it when the firmware says it can and falls back to
-    │   │           the counted one. On a device 4.5 billion blocks in 5.1 h at 250 MB/s,
-    │   │           every one right; a stop ends it within 1 ms
+    │   │   ├── [x] A relay without a count, until the host stops it, past 2^32 packets;
+    │   │   │       the host asks for it when the firmware says it can and falls back to
+    │   │   │       the counted one. On a device 4.5 billion blocks in 5.1 h at 250 MB/s,
+    │   │   │       every one right; a stop ends it within 1 ms
+    │   │   └── [~] The relay's short path: the next burst armed as soon as the host has
+    │   │           taken one and its frames are there, as the test stream does, with an
+    │   │           arming time for a sweep. Built and tested on the computer, not installed;
+    │   │           expected near the test stream's 310 MB/s where the relay passes 268 (#208)
     │   ├── [~] The link to the FPGA (HSPI)
     │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md),
     │   │   │       with what the device showed of it
@@ -147,6 +151,13 @@ Logica
     │       │       and 820 to 1,500 at 8 and 4 (plain 4 channels 1,502 MS/s, 8 channels
     │       │       920; 998 MB/s at 32), where the soak above ran before these fixes;
     │       │       on the analyser 100 MS/s at every width, the most its design sends
+    │       ├── [~] The design's own report: the driver asks it when the analyser is opened
+    │       │       and offers what it reports, else the fixed capabilities. The firmware's
+    │       │       command for it is built and tested on the computer, not installed; no
+    │       │       design answers yet. A capture on a design that reports 4, 8, 16 and 32
+    │       │       lanes is tested against the fake firmware, every sample checked: the rate
+    │       │       per channel count, any N inputs by a lane map, a trigger on lanes, a
+    │       │       dropped block as a gap; not run on a device
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [ ] The threshold in volts and the outputs from the app
     │       └── [ ] Buffer mode: the analyser's memory

@@ -351,3 +351,35 @@ test('the stock protocol says how far the device counts; our own path does not c
   assert.equal(untilStoppedLimit(ours, 100e6), null, '2.85 years at 100 MS/s: the person stops it first');
   assert.deepEqual(problems(ours, { mode: 'stream', rateHz: 100e6, channels: [0], thresholdVolts: null, trigger: null, title: 'Live: x' }, { untilStopped: true, seconds: 0 }, rate), []);
 });
+
+// What a capture design reports: a top rate for each count of channels, any inputs
+const fast = {
+  ...dla,
+  channels: Array.from({ length: 32 }, (_, i) => i),
+  ratesHz: [1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 50e6, 25e6],
+  limits: [
+    { maxChannels: 4, maxRateHz: 1e9 },
+    { maxChannels: 8, maxRateHz: 500e6 },
+    { maxChannels: 16, maxRateHz: 250e6 },
+    { maxChannels: 32, maxRateHz: 125e6 },
+  ],
+  maxSamples: 2 ** 53 - 1,
+  modes: ['stream'],
+};
+const choose = (channels, rateHz) => ({ mode: 'stream', rateHz, channels, thresholdVolts: null, trigger: null, title: 'Live: x' });
+const forever = { untilStopped: true, seconds: 0 };
+
+test('the rates a design reports follow the number of channels without a change in the window', () => {
+  assert.deepEqual(offeredRates(fast.ratesHz), [1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 50e6], 'all the fast rates stay offered');
+  const ok = (channels, rateHz) => problems(fast, choose(channels, rateHz), forever, rate);
+  // any four inputs, not the first four
+  assert.deepEqual(ok([31, 2, 17, 9], 1e9), []);
+  assert.deepEqual(ok([0, 1, 2, 3, 4], 500e6), []);
+  assert.deepEqual(ok(Array.from({ length: 16 }, (_, i) => i), 250e6), []);
+  assert.deepEqual(ok(Array.from({ length: 32 }, (_, i) => i), 125e6), []);
+  assert.match(ok([0, 1, 2, 3, 4], 1e9)[0], /1 GS\/s is not available with 5 channels; the most is 500 MS\/s/);
+  assert.match(ok(Array.from({ length: 17 }, (_, i) => i), 250e6)[0], /the most is 125 MS\/s/);
+  // a first choice with every channel on is the 32-channel mode's top rate
+  assert.equal(defaultChoice(fast, 'DLA-32 Plus').rateHz, 125e6);
+  assert.equal(defaultChoice({ ...fast, channels: [0, 1, 2, 3], limits: [fast.limits[0]] }, 'DLA-32 Plus').rateHz, 1e9);
+});

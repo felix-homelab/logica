@@ -179,8 +179,8 @@ not yet say that a design folds.
 
 ## The design reports itself
 
-A design answers a **describe frame** (free bits 3, no payload words) with a report as a frame
-of its own. A report starts with the mark "DR" (0x4452), not a block's "LP", so the two are
+A design answers a **describe frame** (free bits 3; its payload is ignored) with a report as a
+frame of its own. A report starts with the mark "DR" (0x4452), not a block's "LP", so the two are
 never taken for each other. The host builds the device's capabilities from it each time a
 device is opened or a design loaded, and keeps nothing between sessions. A design that does not
 answer (every design before this one) gets today's fixed capabilities: the first 8, 16 or 32
@@ -233,13 +233,20 @@ of that width), so the engine's existing check by the count of enabled channels 
 driver picks the narrowest width that holds the number of channels, builds the lane map from
 the inputs chosen (in order, with the lowest unused inputs filling the lanes left over, which
 the capture ignores) and sends none when those are the first inputs. A trigger on an input
-that is not read is refused. `OurAnalyser::with_report` takes a report; nothing asks a design
-for one yet, so every device still gets today's fixed capabilities.
+that is not read is refused. `OurAnalyser::with_report` takes a report.
 
-The report is sent by the design in answer to a describe frame; the way it reaches the host
-(the firmware's bench subcommands carry a frame today, or a command of the firmware's own, whose
-install needs the maintainer's yes) is not decided here. The layout is what the design's
-simulation and the driver are written against.
+The report reaches the host through a command of the firmware's own, `0xDC` with 10 (decided
+2026-12-20, `firmware/application/README.md`): the firmware sends the describe frame with one
+payload word 0 (as the stop has; a frame of no words has not been tried on the block), gives one
+credit, waits as long as the host says and passes back the first 56 bytes of the frame that
+came; the driver reads the rest of a longer report from the same buffer. When the analyser is
+opened (`OurAnalyser::opened`), a firmware that says it can (bit 2 of byte 12 of its describe
+reply) is asked, with the HSPI block on for that only and 20 ms for the answer. A firmware that
+cannot (the one installed today, also 0.2.0) is not asked, and a design that does not answer
+(every design so far) or that takes no frame leaves the fixed capabilities; so does a report that
+cannot be read, and the first capture then says why in a note. That firmware is built and
+tested against the driver, not installed. A design ignores the describe frame's payload; the
+layout is what the design's simulation and the driver are written against.
 
 ## What the reader checks
 

@@ -550,6 +550,15 @@ pub fn stream_relay(packets: u8, bursts: u32) -> [u8; 8] {
 /// The bursts of [`stream_relay`] that ask for a relay until the host stops it.
 pub const RELAY_UNTIL_STOPPED: u32 = 0;
 
+/// [`stream_relay`] with the least time from a burst's end to the arming of the next in the
+/// relay's short path, in tenths of a microsecond (byte 8); 0, and anything below 3, is the
+/// firmware's own 0.3 µs. For the bench's sweep against the host's moments; firmware without
+/// [`CAN_RELAY_SHORT_PATH`] ignores the byte.
+pub fn stream_relay_armed(packets: u8, bursts: u32, arm_tenths: u8) -> [u8; 9] {
+    let [a, b, c, d] = bursts.to_le_bytes();
+    [MARK, STREAM_TEST, packets, 1, a, b, c, d, arm_tenths]
+}
+
 /// Reads the reply to `0xDB`.
 pub fn parse_stream_test(raw: &[u8]) -> Result<(), Error> {
     let reply = body(STREAM_TEST, raw)?;
@@ -698,6 +707,14 @@ pub const CAN_SEND_TO_FPGA: u8 = 0x01;
 /// ([`RELAY_UNTIL_STOPPED`]), past 2^32 packets. The firmware installed before this bit (also
 /// version 0.2.0) does not set it; the two are told apart by it, not by the version.
 pub const CAN_RELAY_UNTIL_STOPPED: u8 = 0x02;
+/// In [`Description::more_capabilities`]: the firmware asks the design for its report
+/// ([`hspi_ask`]). Without it the host does not ask, and the analyser offers what designs from
+/// before the report offer.
+pub const CAN_ASK_DESIGN: u8 = 0x04;
+/// In [`Description::more_capabilities`]: the relay arms the next burst as soon as the host has
+/// taken one and the next one's frames are all there (its short path), and takes the least time
+/// to that arming ([`stream_relay_armed`]). Firmware without it ignores that byte.
+pub const CAN_RELAY_SHORT_PATH: u8 = 0x08;
 /// `R8_HSPI_CFG` for receiving without an acknowledge: 32 bits wide, dual DMA, the upper
 /// end, always into the first buffer. Bit 6 (`0x40`) fills the two buffers in turn and
 /// bit 7 (`0x80`) switches the acknowledge on.
@@ -809,6 +826,56 @@ pub fn hspi_send_put(user: u32, words: u16) -> [u8; 10] {
     let [a, b, c, d] = user.to_le_bytes();
     let [low, high] = words.to_le_bytes();
     [MARK, HSPI, 9, 0, a, b, c, d, low, high]
+}
+
+/// `0xDC` with 10: has the firmware send the design a describe frame ([`crate::fpga::DESCRIBE`]),
+/// give it one credit and wait `within_ms` milliseconds (1 to 100) for the frame that answers.
+/// Firmware with [`CAN_ASK_DESIGN`] only; refused with 7 while the block is off.
+pub fn hspi_ask(within_ms: u8) -> [u8; 4] {
+    [MARK, HSPI, 10, within_ms]
+}
+
+/// What the design did with a describe frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// A frame came: its first bytes are in [`HspiAsked::head`].
+    Answered,
+    /// None came within the time: a design from before the report.
+    Silent,
+    /// The describe frame did not go: the design takes no settings. The firmware switched the
+    /// block off and on again.
+    NotTaken,
+}
+
+/// The reply to [`hspi_ask`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HspiAsked {
+    pub asked: Asked,
+    /// The receive buffer the answer went to: the rest of a longer one is read from it
+    /// ([`hspi_buffer`]).
+    pub buffer: u8,
+    /// The block's flags and status after the answer.
+    pub flags: u8,
+    pub status: u8,
+    /// The answer's first bytes.
+    pub head: [u8; HSPI_PIECE_BYTES as usize],
+}
+
+/// Reads the reply to `0xDC` with 10.
+pub fn parse_hspi_ask(raw: &[u8]) -> Result<HspiAsked, Error> {
+    let reply = body(HSPI, raw)?;
+    if reply[2] != 1 {
+        return Err(hspi_refused(reply[3]));
+    }
+    let asked = match reply[4] {
+        0 => Asked::Answered,
+        1 => Asked::Silent,
+        2 => Asked::NotTaken,
+        _ => return Err(Error::Reply(ReplyError::NotAReply)),
+    };
+    let mut head = [0; HSPI_PIECE_BYTES as usize];
+    head.copy_from_slice(&reply[8..]);
+    Ok(HspiAsked { asked, buffer: reply[5] & 1, flags: reply[6], status: reply[7], head })
 }
 
 /// What the block did with a frame of [`hspi_send`] or [`hspi_send_put`].
@@ -1470,5 +1537,30 @@ mod tests {
             parse_describe(&reply(READ_PORTS, 1, &[])),
             Err(Error::Reply(ReplyError::WrongCommand { expected: DESCRIBE, got: READ_PORTS }))
         );
+    }
+
+    #[test]
+    fn the_design_is_asked_and_its_answer_read() {
+        assert_eq!(hspi_ask(20), [MARK, HSPI, 10, 20]);
+        let mut rest = [0u8; 61];
+        rest[1..5].copy_from_slice(&[0, 1, 0x10, 0]);
+        rest[5..9].copy_from_slice(&0x4452_0100u32.to_le_bytes());
+        rest[60] = 0xAB;
+        let asked = parse_hspi_ask(&reply(HSPI, 1, &rest)).unwrap();
+        assert_eq!((asked.asked, asked.buffer, asked.flags, asked.status), (Asked::Answered, 1, 0x10, 0));
+        assert_eq!(asked.head[..4], [0x00, 0x01, 0x52, 0x44]);
+        assert_eq!(asked.head[55], 0xAB, "all 56 bytes from byte 8");
+        for (byte, what) in [(1, Asked::Silent), (2, Asked::NotTaken)] {
+            assert_eq!(parse_hspi_ask(&reply(HSPI, 1, &[0, byte])).unwrap().asked, what);
+        }
+        assert_eq!(parse_hspi_ask(&reply(HSPI, 1, &[0, 3])), Err(Error::Reply(ReplyError::NotAReply)));
+        assert_eq!(parse_hspi_ask(&reply(HSPI, 0, &[7])), Err(Error::Refused(Refused::HspiOff)));
+    }
+
+    #[test]
+    fn a_relay_carries_its_arming_time_after_the_count() {
+        let armed = stream_relay_armed(4, RELAY_UNTIL_STOPPED, 17);
+        assert_eq!(armed[..8], stream_relay(4, RELAY_UNTIL_STOPPED), "the command firmware without it reads");
+        assert_eq!(armed[8], 17);
     }
 }

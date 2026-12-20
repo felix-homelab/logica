@@ -227,8 +227,20 @@ impl Capabilities {
             .find(|l| n <= l.max_channels && (l.modes.is_empty() || l.modes.contains(&c.mode)))
             && c.sample_rate_hz > limit.max_rate_hz
         {
+            // the most channels that still allow the rate, when some count of channels does
+            let fewer = self
+                .limits
+                .iter()
+                .filter(|l| l.max_rate_hz >= c.sample_rate_hz && l.max_channels < n)
+                .filter(|l| l.modes.is_empty() || l.modes.contains(&c.mode))
+                .map(|l| l.max_channels)
+                .max();
+            let advice = match fewer {
+                Some(k) => format!("Use {k} channels or fewer for that rate, or lower the rate."),
+                None => "Disable channels or lower the rate.".to_string(),
+            };
             return Err(DeviceError::new(format!(
-                "{} is not available with {n} channels; the maximum is {}. Disable channels or lower the rate.",
+                "{} is not available with {n} channels; the maximum is {}. {advice}",
                 rate_text(c.sample_rate_hz),
                 rate_text(limit.max_rate_hz)
             )));
@@ -706,7 +718,20 @@ mod tests {
         assert!(c.check(&cfg(8, 1e9)).is_ok());
         assert_eq!(
             c.check(&cfg(20, 500e6)).unwrap_err().0,
-            "500 MS/s is not available with 20 channels; the maximum is 250 MS/s. Disable channels or lower the rate."
+            "500 MS/s is not available with 20 channels; the maximum is 250 MS/s. Use 16 channels or fewer for that rate, or lower the rate."
+        );
+        assert!(c.check(&cfg(20, 100e6)).is_ok());
+        let mut one_width = caps();
+        one_width.limits.clear();
+        one_width.limits.push(RateLimit {
+            max_channels: 32,
+            max_rate_hz: 250e6,
+            modes: vec![],
+            max_samples: None,
+        });
+        assert!(
+            one_width.check(&cfg(20, 500e6)).unwrap_err().0.ends_with("Disable channels or lower the rate."),
+            "no width allows the rate: the old advice"
         );
         assert!(c.check(&cfg(8, 300e6)).unwrap_err().0.contains("not a rate this device offers"));
         assert!(c.check(&cfg(0, 1e9)).unwrap_err().0.contains("at least one channel"));
