@@ -19,6 +19,7 @@ use logica_device::DeviceError;
 
 use crate::boot::{Link, Stream};
 use crate::boot_wire;
+use crate::design::{Report, ReportError};
 use crate::ours_wire::{
     self as wire, Description, Flash, Heard, HspiBurst, HspiFrames, HspiRegisters, HspiSent, Loaded, Mode,
     Port, Ports, Refused, Supply, Usb3Registers, Usb3Trial,
@@ -113,7 +114,13 @@ const IMAGE_CHUNK: usize = 16 * 512;
 pub struct Firmware<L: Link> {
     link: L,
     description: Description,
+    /// The relay's arming time to ask for ([`Self::set_relay_arming`]); 0 asks for nothing.
+    arm_tenths: u8,
 }
+
+/// How long a design is given to answer a describe frame, in milliseconds: a design that reports
+/// itself answers at once, one from before the report never does.
+pub const DESIGN_ANSWERS_WITHIN_MS: u8 = 20;
 
 impl<L: Link> Firmware<L> {
     fn ask<T>(
@@ -149,7 +156,7 @@ impl<L: Link> Firmware<L> {
                 wire::PROTOCOL_VERSION
             )));
         }
-        Ok(Self { link, description })
+        Ok(Self { link, description, arm_tenths: 0 })
     }
 
     /// What the firmware said about itself when it was identified.
@@ -161,6 +168,78 @@ impl<L: Link> Firmware<L> {
     /// The firmware before it, also 0.2.0, relays at most 2^32 - 1 packets in one command.
     pub fn relays_until_stopped(&self) -> bool {
         self.description.more_capabilities & wire::CAN_RELAY_UNTIL_STOPPED != 0
+    }
+
+    /// Whether the firmware asks the design for its report ([`wire::CAN_ASK_DESIGN`]). The
+    /// firmware before it, also 0.2.0, is not asked, and the analyser keeps the fixed
+    /// capabilities.
+    pub fn asks_design(&self) -> bool {
+        self.description.more_capabilities & wire::CAN_ASK_DESIGN != 0
+    }
+
+    /// Whether the relay has its short path and takes an arming time
+    /// ([`wire::CAN_RELAY_SHORT_PATH`]).
+    pub fn relays_on_short_path(&self) -> bool {
+        self.description.more_capabilities & wire::CAN_RELAY_SHORT_PATH != 0
+    }
+
+    /// The least time from a burst's end to the relay's next arming, in tenths of a microsecond,
+    /// for the relays that follow (0: the firmware's own, 0.3 µs). For the bench's sweep. False,
+    /// and nothing changes, on firmware without the short path.
+    pub fn set_relay_arming(&mut self, tenths: u8) -> bool {
+        if !self.relays_on_short_path() {
+            return false;
+        }
+        self.arm_tenths = tenths;
+        true
+    }
+
+    /// `0xDC` with 10: has the firmware send the design a describe frame and gives the words of
+    /// the frame that answered within `within_ms` milliseconds, as far as a report's own count
+    /// says they go (at most [`crate::design::MOST_WORDS`]). `None` when the firmware cannot ask
+    /// ([`Self::asks_design`]), when the design sent nothing (every design from before the
+    /// report) or when it takes no settings. The HSPI block must be on with
+    /// [`wire::HSPI_CFG_TOGGLE`].
+    pub fn ask_design(&mut self, within_ms: u8) -> Result<Option<Vec<u32>>, FirmwareError> {
+        use logica_fnirsi_dla_protocol::design;
+        if !self.asks_design() {
+            return Ok(None);
+        }
+        let asked = Self::ask(&mut self.link, &wire::hspi_ask(within_ms), wire::parse_hspi_ask)?;
+        if asked.asked != wire::Asked::Answered {
+            return Ok(None);
+        }
+        let mut bytes = asked.head.to_vec();
+        // a report says how many words it has; anything else is passed on as it came
+        let [head, count, ..] = *bytes.as_chunks::<4>().0 else { unreachable!("56 bytes") };
+        let words = if u32::from_le_bytes(head) >> 16 == design::MARK {
+            (usize::try_from(u32::from_le_bytes(count)).unwrap_or(usize::MAX).saturating_add(3))
+                .min(design::MOST_WORDS)
+        } else {
+            0
+        };
+        if 4 * words > bytes.len() {
+            let more = u16::try_from(4 * words - bytes.len()).unwrap_or(u16::MAX);
+            bytes.extend(self.hspi_buffer(asked.buffer, wire::HSPI_PIECE_BYTES, more)?);
+        }
+        Ok(Some(bytes.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word)).collect()))
+    }
+
+    /// Asks the loaded design for its report ([`Self::ask_design`]), with the HSPI block
+    /// switched on for it and off afterwards: `None` when the firmware cannot ask or the design
+    /// does not answer, an error in words when it answers with something that is not a report
+    /// this version of Logica reads. The wait is bounded: at most 10 ms for the describe frame
+    /// to go and [`DESIGN_ANSWERS_WITHIN_MS`] for the answer.
+    pub fn design_report(&mut self) -> Result<Option<Result<Report, ReportError>>, FirmwareError> {
+        if !self.asks_design() {
+            return Ok(None);
+        }
+        self.hspi_start(wire::HSPI_CFG_TOGGLE, wire::HSPI_AUX_PLAIN)?;
+        let answer = self.ask_design(DESIGN_ANSWERS_WITHIN_MS);
+        let stopped = self.hspi_stop();
+        let answer = answer?;
+        stopped?;
+        Ok(answer.map(|words| Report::decode(&words)))
     }
 
     /// `0xD0`: asks again, for what may have changed (the FPGA's supply).
@@ -273,7 +352,12 @@ impl<L: Link> Firmware<L> {
             usize::try_from(per_second / 2).unwrap_or(usize::MAX).saturating_mul(wire::STREAM_PACKET);
         let chunk = read_size(burst, half_second.min(1 << 20));
         let bursts = bursts.unwrap_or(wire::RELAY_UNTIL_STOPPED);
-        self.stream_in(&wire::stream_relay(packets, bursts), packets, bursts, chunk, quiet, take)
+        let command = if self.arm_tenths == 0 {
+            wire::stream_relay(packets, bursts).to_vec()
+        } else {
+            wire::stream_relay_armed(packets, bursts, self.arm_tenths).to_vec()
+        };
+        self.stream_in(&command, packets, bursts, chunk, quiet, take)
     }
 
     fn stream(
@@ -564,6 +648,8 @@ pub(crate) mod tests {
 
     use super::*;
 
+    pub(crate) mod design;
+
     #[test]
     fn a_read_asks_for_whole_bursts() {
         for packets in 1..=16 {
@@ -599,6 +685,9 @@ pub(crate) mod tests {
         /// The send buffer and the frames sent to the FPGA.
         put: Vec<u32>,
         pub(crate) sent: Vec<(u32, Vec<u32>)>,
+        /// What the design answers a describe frame with; `None` plays a design from before
+        /// the report, which sends nothing.
+        pub(crate) report: Option<Vec<u32>>,
     }
 
     impl Hardware for Chip {
@@ -661,6 +750,15 @@ pub(crate) mod tests {
             if self.silent_at == Some(self.count) {
                 return Frame::default();
             }
+            if self.sent.last().is_some_and(|(user, _)| *user == crate::fpga_wire::DESCRIBE) {
+                let Some(report) = &self.report else {
+                    return Frame::default();
+                };
+                for (at, word) in report.iter().enumerate() {
+                    self.buffer[4 * at..4 * at + 4].copy_from_slice(&word.to_le_bytes());
+                }
+                return Frame { arrived: true, flags: hspi::FLAG_RECEIVED, ..Frame::default() };
+            }
             for index in 0..256 {
                 let at = 4 * usize::from(index);
                 self.buffer[at..at + 4].copy_from_slice(&hspi::word(self.count, index).to_le_bytes());
@@ -718,6 +816,10 @@ pub(crate) mod tests {
         /// Plays the firmware installed before the relay until stopped (also 0.2.0): its
         /// describe reply lacks the bit, and it refuses a relay of 0 bursts as malformed.
         pub(crate) older: bool,
+        /// Plays the firmware installed since 2026-12-19 (also 0.2.0): it relays until stopped,
+        /// but its describe reply lacks the bits for asking the design and the relay's short
+        /// path, it refuses `0xDC` with 10 as malformed and reads no byte 8 of a relay.
+        pub(crate) installed: bool,
         /// The streams the firmware was asked for, as it took them.
         pub(crate) streams: Vec<logica_dla_firmware::usb3::StreamTest>,
     }
@@ -731,6 +833,7 @@ pub(crate) mod tests {
                 loading: None,
                 loaded: Vec::new(),
                 older: false,
+                installed: false,
                 streams: Vec::new(),
             };
             fake.commands.start(&mut fake.chip);
@@ -771,7 +874,22 @@ pub(crate) mod tests {
                 self.reply = Some(refused);
                 return Ok(());
             }
+            let before = self.older || self.installed;
+            if before && command.get(1..3) == Some(&[wire::HSPI, 10]) {
+                let mut refused = vec![0; REPLY_BYTES];
+                refused[..4].copy_from_slice(&[0x0A, wire::HSPI, 0, 1]);
+                self.reply = Some(refused);
+                return Ok(());
+            }
+            let command = if before && command.get(1) == Some(&wire::STREAM_TEST) {
+                &command[..command.len().min(8)]
+            } else {
+                command
+            };
             let deliver = self.commands.handle(&mut self.chip, command, &mut reply);
+            if before && command.get(1) == Some(&wire::DESCRIBE) {
+                reply[12] &= !(wire::CAN_ASK_DESIGN | wire::CAN_RELAY_SHORT_PATH);
+            }
             if self.older && command.get(1) == Some(&wire::DESCRIBE) {
                 reply[12] &= !wire::CAN_RELAY_UNTIL_STOPPED;
             }

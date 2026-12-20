@@ -120,6 +120,27 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   of byte 12 of `0xD0` says that a firmware relays until stopped: the firmware installed before
   it says 0.2.0 as well and refuses 0 bursts, so the host asks the bit, not the version, and
   falls back to the relay with a count.
+- **Arms the relay's next burst at once** (since 2026-12-20; **not installed, not measured on a
+  device**, [below](#waiting-for-its-installation-the-relays-short-path-and-asking-the-design)).
+  When the host has taken a whole burst, another follows and its frames are all in the ring, the
+  relay arms that one before it counts anything, as the test stream does: it reads the
+  endpoint's register until two readings agree and at least 0.3 µs have passed since it saw the
+  event (an address written sooner is at times taken bursts later, `../usb3-research.md`), writes
+  the next slot's address, arms, acknowledges and tells the host, and only then does its
+  bookkeeping. Otherwise it takes the long path as before. The loop looks at the stream's
+  endpoint first and at the HSPI block only when no event waits. Byte 8 of `0xDB`, if sent, is
+  the least time to that arming in tenths of a microsecond, for a sweep against the host's
+  moments; 0 is the firmware's own 0.3 µs. Bit 3 of byte 12 of `0xD0` says that a firmware has
+  this, so the host sends that byte only then. The counted relay and the relay until stopped are
+  unchanged, and the counts still wrap at 2^32 (`src/ring.rs`, tested across the wrap).
+- **Asks the design for its report** (`0xDC` with 10; since 2026-12-20, **not installed**). It
+  sends the design a describe frame (free bits 3 and one payload word 0, as the stop has: a frame
+  of no words has not been tried on the block), gives one credit and waits as long as the host says, at most 100 ms. The
+  reply says whether a frame came, which buffer it went to, and holds its first 56 bytes; the
+  host reads the rest of a longer report from that buffer. A design from before the report
+  takes the frame and sends nothing, and one that takes no settings has the block switched off
+  and on again, as any frame that does not go. Bit 2 of byte 12 of `0xD0` says that a firmware
+  can; the host asks only then and otherwise keeps the fixed capabilities.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
   record asks for it. A firmware that hangs then ends in the bootloader.
 - **Does not answer what it cannot do.** FNIRSI's request for the model name (`0x10`) gets no
@@ -166,7 +187,8 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-The image is 35,732 bytes (2026-12-19, with the relay until stopped; 35,136 before it, and
+The image is 36,556 bytes (2026-12-20, with the relay's short path and asking the design; not
+installed. 35,732 with the relay until stopped, which is installed; 35,136 before it, and
 35,080 before a stream test whose packet count wraps 32 bits was refused as malformed). It is built for speed, where the bootloader, in the same
 profile, is built for size: built for size (20,016 bytes) the stream's loops were slow enough to
 miss the moments at which the host takes a burst, and a relay carried 226 to 245 MB/s where it
@@ -219,13 +241,20 @@ sentence. On USB 2 the list says why it cannot capture, and opening it is refuse
 sentence. A firmware that relays until stopped is asked for a relay without a count, which the
 capture's end or the person's stop ends; on the firmware before it the relay has the most
 packets it counts, and a capture it cuts short says so in a warning. `dla_probe` says which
-relay the firmware has, `dla_fw describe` too.
+relay the firmware has, `dla_fw describe` too. When the analyser is opened, a firmware that can
+ask the design for its report (bit 2 of byte 12) is asked to, with the HSPI block on for that
+only and at most about 30 ms of waiting; what the analyser offers then comes from the report
+(`devices/fnirsi-dla/docs/packed-stream.md`, "The design reports itself"). The firmware
+installed today cannot, and a design that does not answer (every design so far) leaves the
+fixed capabilities above; a report that cannot be read leaves them too, and the first capture
+says why. `dla_fw design` asks by hand.
 
 For the bench there is a tool of its own, which is not an engine command and not reachable
 through MCP:
 
 ```
 cargo run -p logica-fnirsi-dla --example dla_fw -- describe
+cargo run -p logica-fnirsi-dla --example dla_fw -- design
 cargo run -p logica-fnirsi-dla --example dla_fw -- supply on|off|reload
 cargo run -p logica-fnirsi-dla --example dla_fw -- ports
 cargo run -p logica-fnirsi-dla --example dla_fw -- line PA18 float|down|up|low|high
@@ -268,6 +297,62 @@ which is tested against this firmware's own command code.
 On Windows the tool needs the WinUSB driver for the device. The firmware shows the
 bootloader's USB descriptors, and Windows binds WCH's CH375 driver to both where that driver
 is installed (seen 2026-12-14); Zadig gives the device WinUSB.
+
+## Waiting for its installation: the relay's short path and asking the design
+
+The image of this change is **not installed and has not run on a device**; everything said of
+it is from the tests on the computer and from reading the code. Built from this commit:
+36,556 bytes, CRC-32 `0x7bbe10b2`, rebuilt from clean byte for byte. The host falls back on
+the firmware installed today (bits 2 and 3 of byte 12 clear), so nothing changes for it until
+the maintainer installs this one.
+
+**What it should change, and why** (#208, 2026-12-20): at its ceiling the relay passed
+267.7 to 268.3 MB/s in bursts of 4 where the test stream passed 309 to 310. The firmware's own
+counts gave 13.4 µs from an arming to its event and 1.7 µs from the event to the next arming
+for the relay, 12.0 and 0.6 µs for the test stream: 2.5 µs more a burst of 4,096 bytes, the
+whole difference. The short path takes the 1.7 µs down to about the test stream's 0.6 (at least
+0.33 µs of it is the wait the block's registers need). If the host then takes the burst at the
+test stream's moment too, the relay comes close to 310 MB/s; if only the 1.1 µs goes, about
+290 MB/s. The host takes bursts at moments about 3 µs apart, so an arming that falls on such
+an edge can make it worse (`../usb3-research.md`): the arming time (`LOGICA_RELAY_ARM`) is
+there to find the best one without another installation. Bursts of 5, where the host stops a
+burst in five and the relay re-arms through its long path, are not changed.
+
+**To install it** (only the maintainer, or an assistant the maintainer has said yes to for this
+one image), with our firmware running and on USB 2:
+
+```
+cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unknown-none-elf
+node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --bin firmware.bin
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
+cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
+cargo run -p logica-fnirsi-dla --example dla_boot -- install firmware.bin --kind ours --write
+cargo run -p logica-fnirsi-dla --example dla_boot -- verify firmware.bin
+cargo run -p logica-fnirsi-dla --example dla_boot -- restart --write
+```
+
+The file must be 36,556 bytes with CRC-32 `0x7bbe10b2`. **To check it**, with the memory's
+pattern build of the fast design (gateware/fast, build 114) as in #208:
+
+```
+cargo run --release -p logica-fnirsi-dla --example dla_fw -- describe
+cargo run --release -p logica-fnirsi-dla --example dla_fw -- load target/pds-build/114/fast_pattern_memory_top.bin
+cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 stay
+cargo run --release -p logica-fnirsi-dla --example dla_fw -- design
+LOGICA_RELAY_PAUSE=1000@100 cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 relay 4000000 4 channels 8
+LOGICA_RELAY_ARM=10 LOGICA_RELAY_PAUSE=1000@100 cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 relay 4000000 4 channels 8
+cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 relay 1000000 4 channels 8 counted
+cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 leave
+```
+
+`describe` should say that the relay has its short path and that the firmware asks the design;
+`design` should say that the design did not answer (build 114 has no report), within a moment;
+the relay should pass more than 268 MB/s while the memory empties after the pause, with every
+block right and none lost; the arming time is swept from 3 to 20 (tenths of a µs); the counted
+relay and `usb3 leave` give the firmware's own times, to be set beside 13.4 and 1.7 µs. Then
+`usb3 stream` for the test stream, which this change does not touch, and a capture through the
+driver (`dla_capture`), which now asks the design when the analyser is opened. Record date,
+size and CRC-32 under "On a device".
 
 ## On a device
 

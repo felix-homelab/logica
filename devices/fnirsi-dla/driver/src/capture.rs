@@ -851,6 +851,8 @@ pub struct OurAnalyser<L: Link + Send> {
     setting: InputsSetting,
     /// What the loaded design reported about itself, when it did.
     report: Option<Report>,
+    /// Why a report that came was not used, said with the first capture.
+    unread_report: Option<String>,
 }
 
 impl<L: Link + Send> OurAnalyser<L> {
@@ -858,7 +860,40 @@ impl<L: Link + Send> OurAnalyser<L> {
     /// from before the report ([`capabilities`]).
     pub fn new(firmware: Firmware<L>, info: DeviceInfo) -> Self {
         let capabilities = capabilities(info.channels);
-        Self { firmware, info, capabilities, config: None, setting: InputsSetting::LOGIC_3V3, report: None }
+        Self {
+            firmware,
+            info,
+            capabilities,
+            config: None,
+            setting: InputsSetting::LOGIC_3V3,
+            report: None,
+            unread_report: None,
+        }
+    }
+
+    /// An analyser as it is opened: firmware that can ask the design for its report
+    /// ([`Firmware::design_report`]) does, and what it offers comes from that report. Firmware
+    /// that cannot, a design that does not answer (every design from before the report) and a
+    /// report that cannot be read leave the fixed capabilities; the last is said with the
+    /// first capture.
+    pub fn opened(mut firmware: Firmware<L>, info: DeviceInfo) -> Self {
+        let asked = firmware.design_report();
+        let mut analyser = Self::new(firmware, info);
+        match asked {
+            Ok(Some(Ok(report))) => analyser = analyser.with_report(report),
+            Ok(Some(Err(error))) => {
+                analyser.unread_report = Some(format!(
+                    "The capture design's report could not be read, so the analyser offers what designs from before the report offer: {error}"
+                ));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                analyser.unread_report = Some(format!(
+                    "The capture design could not be asked for its report, so the analyser offers what designs from before the report offer: {error}"
+                ));
+            }
+        }
+        analyser
     }
 
     /// An analyser whose design reported itself: what it offers comes from the report, nothing
@@ -984,6 +1019,9 @@ impl<L: Link + Send> OurAnalyser<L> {
         });
         let fired = outcome.fired;
         let feeder = outcome.feeder;
+        if let Some(message) = self.unread_report.take() {
+            sink.note(Note { level: NoteLevel::Warning, message });
+        }
         // Whatever happened, the design stops; a stop that does not go is not what the person
         // needs to hear about when the capture itself failed.
         let stopped_design = self.firmware.fpga_stop();

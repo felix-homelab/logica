@@ -116,6 +116,21 @@ pub struct StreamTest {
     pub packets: u8,
     pub bursts: u32,
     pub relay: bool,
+    /// The least time from a burst's end to the relay's arming of the next, in tenths of a
+    /// microsecond: 0 for the firmware's own, which is also the least it takes (0.3 µs).
+    pub arm_tenths: u8,
+}
+
+impl StreamTest {
+    /// The least time from a burst's end to the relay's arming of the next, in ticks of a timer
+    /// that counts `ticks_per_ms` a millisecond: what was asked for, and never less than
+    /// 0.3 µs. An address written sooner after the event is at times taken bursts later
+    /// (`firmware/usb3-research.md`, "Right at its event the block's registers are not final").
+    pub const fn arm_ticks(&self, ticks_per_ms: u32) -> u32 {
+        let least = (3 * ticks_per_ms).div_ceil(10_000);
+        let asked = (self.arm_tenths as u32 * ticks_per_ms).div_ceil(10_000);
+        if asked > least { asked } else { least }
+    }
 }
 
 /// What a survey is asked to do.
@@ -278,5 +293,19 @@ mod tests {
         assert_eq!(reply[8..16], [0x09, 0x10, 0, 0, 0x42, 0x01, 0, 0]);
         assert_eq!(reply[16..22], [20, 1, 0, 10, 0x23, 0x01]);
         assert!(reply[22..].iter().all(|&byte| byte == 0));
+    }
+
+    #[test]
+    fn the_relay_arms_no_sooner_than_0_3_us_and_as_late_as_asked() {
+        // the chip's timer: 15 ticks a microsecond
+        let ticks =
+            |arm_tenths| StreamTest { packets: 4, bursts: 0, relay: true, arm_tenths }.arm_ticks(15_000);
+        assert_eq!(ticks(0), 5, "the firmware's own: 0.33 µs");
+        assert_eq!(ticks(1), 5, "less than 0.3 µs is not taken");
+        assert_eq!(ticks(3), 5);
+        assert_eq!(ticks(4), 6);
+        assert_eq!(ticks(17), 26, "the long path's 1.7 µs, rounded up");
+        assert_eq!(ticks(20), 30);
+        assert_eq!(ticks(u8::MAX), 383, "25.5 µs, the most there is");
     }
 }

@@ -22,14 +22,17 @@ use logica_fnirsi_dla::boot::UsbLink;
 use logica_fnirsi_dla::ours::Firmware;
 
 /// How our firmware relays, asked of it directly: the list does not say.
-fn relay() -> Option<&'static str> {
+fn relay() -> Option<String> {
     let transport = NusbTransport::open(0x1a86, 0x5537).ok()??;
     let firmware = Firmware::identify(UsbLink::new(transport)).ok()?;
-    Some(if firmware.relays_until_stopped() {
+    let count = if firmware.relays_until_stopped() {
         "until stopped"
     } else {
         "with a count, at most 4,294,967,295 packets in one run"
-    })
+    };
+    let path = if firmware.relays_on_short_path() { ", short path" } else { "" };
+    let design = if firmware.asks_design() { "; asks the design for its report" } else { "" };
+    Some(format!("{count}{path}{design}"))
 }
 
 fn main() -> ExitCode {

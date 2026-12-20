@@ -10,6 +10,7 @@ use logica_fnirsi_dla_protocol::packed::{
 };
 
 mod faults;
+mod opened;
 mod stages;
 mod words;
 
@@ -346,7 +347,11 @@ fn analyser(bench: &mut Bench) -> OurAnalyser<&mut Bench> {
     let firmware = Firmware::identify(bench).unwrap();
     let description = firmware.description();
     assert!(can_capture(description.link, description.capabilities, description.more_capabilities));
-    let info = DeviceInfo {
+    OurAnalyser::new(firmware, dla_info())
+}
+
+fn dla_info() -> DeviceInfo {
+    DeviceInfo {
         id: "dla".into(),
         driver: "fnirsi-dla".into(),
         model: "FNIRSI DLA-32 Plus".into(),
@@ -358,8 +363,7 @@ fn analyser(bench: &mut Bench) -> OurAnalyser<&mut Bench> {
         updatable: false,
         problem: None,
         waiting: None,
-    };
-    OurAnalyser::new(firmware, info)
+    }
 }
 
 fn stream_config(channels: Vec<u32>, rate: f64, samples: Sample) -> CaptureConfig {
