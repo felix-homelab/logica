@@ -23,7 +23,7 @@ fn an_analyser_opened_offers_what_its_design_reports() {
 
 #[test]
 fn an_analyser_opened_keeps_the_fixed_capabilities_without_a_report_it_can_read() {
-    // the firmware installed today: not asked at all
+    // firmware from before it could ask (#227): not asked at all
     let mut bench = Bench::new(MODEL_DLA32, &[]);
     bench.fake.chip.report = Some(crate::ours::tests::design::fast_report().encode().unwrap());
     bench.fake.installed = true;

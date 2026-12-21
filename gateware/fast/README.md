@@ -219,8 +219,8 @@ to 1 MS/s, each on the narrowest width that holds the channels and takes it (3 c
 the fold since #231); for version 0.1.0 the four tops and the fold only. No protocol addition:
 the report's layout already says a width that divides (no flag) and the most divide.
 
-Not tried on a device: the firmware installed (0.2.0) does not pass a describe frame on; the
-one that does (#227) is built, not installed.
+Not tried on a device: the firmware that passes a describe frame on (#227) was installed on
+2026-12-20, after these runs, and no report has been read with it yet.
 
 ## Files
 
@@ -778,9 +778,9 @@ Afterwards build 96 was loaded again and the analyser left on USB 3.
   takes nothing; longer gaps drop whole blocks, said.
 - A stream that starts while the memory still holds a stopped capture's blocks waits for them to
   be thrown away (the first piece came after 102 to 354 ms when the memory had been full).
-- The design's report on a device: firmware 0.2.0 does not pass a describe frame on, so the
-  driver does not yet offer these rates from a device (the firmware that does, #227, is built,
-  not installed). The builds without the memory fix 8 channels at 250 MS/s.
+- The design's report on a device: the firmware that passes a describe frame on (#227) was
+  installed on 2026-12-20, after these runs, so the driver has not yet been seen to offer these
+  rates from a device. The builds without the memory fix 8 channels at 250 MS/s.
 - Rates under 1 MS/s (the design takes up to 2^24 - 1 ns; the report stops at 1,000), and
   folded 1 and 2 channels at lower rates (the driver captures them in the 4-lane width).
 - A signal on the inputs at a divided rate: which sample time each lane keeps is checked in
