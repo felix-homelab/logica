@@ -40,7 +40,7 @@ cannot depend on one device's protocol alone).
 - The DLA's protocol crate is the single definition of the frames for both ends once firmware
   exists. Today it is a normal `std` crate; making it `no_std` is part of the firmware work.
 - More crates in the workspace, each small.
-- `firmware/` and `gateware/` are reserved and empty apart from their README; their toolchains
-  are chosen when the work starts.
+- `firmware/` (Rust) and `gateware/` (Verilog, Pango Design Suite) were empty when this was
+  decided; what they hold now is in their READMEs.
 - A person who only wants the host software still clones the firmware sources; accepted, they
   are small next to the fixtures.

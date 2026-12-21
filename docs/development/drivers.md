@@ -51,7 +51,7 @@ wait for re-enumeration, stream bulk data; no hardware trigger). Nothing of it i
 
 A device's wire format is its own small crate (`devices/<device>/protocol/`), separate from the
 driver, for two reasons: the other end can use the very same definition (the `logica-vla` program
-does today; the DLA's future firmware will), and the bytes can be tested without any device logic
+does; the DLA's firmware has its own copy of the command bytes, which the driver is tested against), and the bytes can be tested without any device logic
 around them. It depends on nothing else in the workspace unless it must.
 
 ## Several devices in one capture

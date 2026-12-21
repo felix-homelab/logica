@@ -1,11 +1,11 @@
 # Facts for a USB 3 device stack on the CH569
 
-**A research note, not a design. Nothing in it was tried on a device, except the one
-read-out in "Read on a device" near the end.** The stack it
-prepares is not written yet ([the firmware note](README.md)).
+**A research note, not a design.** The sections up to "Read on a device" were written before
+there was any code and are kept as they were; what the device showed since is in that section.
+The stack it prepared is in [`application/`](application/README.md) and runs on a DLA-32 Plus.
 
-Written on 2026-12-14 by an AI agent (Claude) as a research task. Nothing here was tried on a
-device, no vendor binary was opened and nothing was disassembled. This is a facts document, not a
+Written on 2026-12-14 by an AI agent (Claude) as a research task. Nothing had been tried on a
+device then, no vendor binary was opened and nothing was disassembled. This is a facts document, not a
 design: it says what the hardware is known to need, where each fact comes from and how sure it is.
 
 ## How to read the marks

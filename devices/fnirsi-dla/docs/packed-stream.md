@@ -1,10 +1,10 @@
 # The packed sample stream of our own gateware
 
-**Nothing produces this stream yet.** This is the layout that Logica's own FPGA design for the
-FNIRSI DLA-16/32 Plus is to send its samples in, written down before the design exists so that
-the host's decoder and the design's simulation are checked against one definition
-(`devices/fnirsi-dla/protocol/src/packed.rs`). Until a design sends it on a device, the layout
-may change; the version in each block says which one a block follows.
+This is the layout that Logica's own FPGA designs for the FNIRSI DLA-16/32 Plus send their samples
+in. The host's decoder and the designs' simulations are checked against one definition
+(`devices/fnirsi-dla/protocol/src/packed.rs`). On a device designs send it since 2026-12-15
+([gateware/stream](../../../gateware/stream/README.md)), on the bench only; the version in each
+block says which layout a block follows.
 
 It serves two of the three things the finished design must do
 ([gateware/README.md](../../../gateware/README.md#what-the-finished-design-must-do)):

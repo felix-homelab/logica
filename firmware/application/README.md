@@ -145,8 +145,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   record asks for it. A firmware that hangs then ends in the bootloader.
 - **Does not answer what it cannot do.** FNIRSI's request for the model name (`0x10`) gets no
   reply, so that software which knows only FNIRSI's firmware does not take this for a working
-  analyser. Logica 0.2 does not list an analyser that runs it; telling the person what it is
-  comes next (issue #58).
+  analyser. Logica lists an analyser that runs it with its model and a badge; the release 0.2.0
+  does not list it yet.
 - **Carries a mark and its version** in its first bytes: `LGFW` at byte 4 and the version at
   byte 8 of the image. The bootloader's image has `LGCA` at byte 4, which is what the host
   asks of a file before it replaces the bootloader, so a firmware file is not taken for one.
@@ -722,11 +722,11 @@ the app moved it. Then with build 96 loaded and `usb3 stay`, on the same port:
   then reaches, and whether a report comes back whole from a design that has one are open.
 
 - **Of the link to the FPGA: everything but receiving good frames at 25, 60 and 120 MHz
-  (120 MHz since 2026-12-18, `gateware/stream/README.md`) and passing them on to USB 3.**
+  (120 MHz since 2026-12-18, `gateware/stream/README.md`), passing them on to USB 3 and
+  sending frames (`gateware/hear/README.md`).**
   Not tried: a frame with a wrong CRC (the relay then leaves a
   gap and its count of frames no longer matches the block's buffers), the acknowledge
-  mode, fewer than seven periods after the ready, interrupts instead of polling,
-  and sending to the FPGA. What holds the polling loop up for a few tens of microseconds
+  mode, fewer than seven periods after the ready, and interrupts instead of polling. What holds the polling loop up for a few tens of microseconds
   about once in 3 ms is not known either.
 
 - That the copy of initialised data and the clearing of static data in the start-up code are

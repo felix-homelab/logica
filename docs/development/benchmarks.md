@@ -343,7 +343,8 @@ Buffer download runs at about 180 MB/s.
 
 The window budgets, measured in the first window's app by its Playwright performance test through
 the same MessagePort path the window uses, and the packaged app's cold start by its smoke test.
-That window is not in this repository; the numbers are the mark the redesigned one has to meet.
+That window is not in this repository, and neither is its test; the numbers are the mark the
+redesigned one has to meet.
 Machine: a development laptop (Intel Core i7-1370P, WSL2 with WSLg), not the reference machine, so
 these are indications.
 
