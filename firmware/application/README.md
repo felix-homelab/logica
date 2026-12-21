@@ -120,8 +120,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   of byte 12 of `0xD0` says that a firmware relays until stopped: the firmware installed before
   it says 0.2.0 as well and refuses 0 bursts, so the host asks the bit, not the version, and
   falls back to the relay with a count.
-- **Arms the relay's next burst at once** (since 2026-12-20; **not installed, not measured on a
-  device**, [below](#waiting-for-its-installation-the-relays-short-path-and-asking-the-design)).
+- **Arms the relay's next burst at once** (since 2026-12-20; installed that day, **its rate not
+  measured on a device**, [below](#the-relays-short-path-and-asking-the-design)).
   When the host has taken a whole burst, another follows and its frames are all in the ring, the
   relay arms that one before it counts anything, as the test stream does: it reads the
   endpoint's register until two readings agree and at least 0.3 µs have passed since it saw the
@@ -133,7 +133,7 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   moments; 0 is the firmware's own 0.3 µs. Bit 3 of byte 12 of `0xD0` says that a firmware has
   this, so the host sends that byte only then. The counted relay and the relay until stopped are
   unchanged, and the counts still wrap at 2^32 (`src/ring.rs`, tested across the wrap).
-- **Asks the design for its report** (`0xDC` with 10; since 2026-12-20, **not installed**). It
+- **Asks the design for its report** (`0xDC` with 10; since 2026-12-20, installed that day). It
   sends the design a describe frame (free bits 3 and one payload word 0, as the stop has: a frame
   of no words has not been tried on the block), gives one credit and waits as long as the host says, at most 100 ms. The
   reply says whether a frame came, which buffer it went to, and holds its first 56 bytes; the
@@ -244,8 +244,8 @@ packets it counts, and a capture it cuts short says so in a warning. `dla_probe`
 relay the firmware has, `dla_fw describe` too. When the analyser is opened, a firmware that can
 ask the design for its report (bit 2 of byte 12) is asked to, with the HSPI block on for that
 only and at most about 30 ms of waiting; what the analyser offers then comes from the report
-(`devices/fnirsi-dla/docs/packed-stream.md`, "The design reports itself"). The firmware
-installed today cannot, and a design that does not answer (every design so far) leaves the
+(`devices/fnirsi-dla/docs/packed-stream.md`, "The design reports itself"). Firmware from
+before #227 cannot, and a design that does not answer (every one from before the report) leaves the
 fixed capabilities above; a report that cannot be read leaves them too, and the first capture
 says why. `dla_fw design` asks by hand.
 
@@ -298,13 +298,13 @@ On Windows the tool needs the WinUSB driver for the device. The firmware shows t
 bootloader's USB descriptors, and Windows binds WCH's CH375 driver to both where that driver
 is installed (seen 2026-12-14); Zadig gives the device WinUSB.
 
-## Waiting for its installation: the relay's short path and asking the design
+## The relay's short path and asking the design
 
-The image of this change is **not installed and has not run on a device**; everything said of
-it is from the tests on the computer and from reading the code. Built from this commit:
-36,556 bytes, CRC-32 `0x7bbe10b2`, rebuilt from clean byte for byte. The host falls back on
-the firmware installed today (bits 2 and 3 of byte 12 clear), so nothing changes for it until
-the maintainer installs this one.
+The image of this change (#227; 36,556 bytes, CRC-32 `0x7bbe10b2`, rebuilt from `main` at
+`581cd47` byte for byte) **is installed on the maintainer's DLA-32 Plus since 2026-12-20**
+([what that showed](#the-relays-short-path-installed-2026-12-20)). **No relay rate has been
+recorded with it**, so what the short path gains is still what is expected of it below. On
+firmware from before it (bits 2 and 3 of byte 12 clear) the host falls back to what that can do.
 
 **What it should change, and why** (#208, 2026-12-20): at its ceiling the relay passed
 267.7 to 268.3 MB/s in bursts of 4 where the test stream passed 309 to 310. The firmware's own
@@ -318,8 +318,8 @@ an edge can make it worse (`../usb3-research.md`): the arming time (`LOGICA_RELA
 there to find the best one without another installation. Bursts of 5, where the host stops a
 burst in five and the relay re-arms through its long path, are not changed.
 
-**To install it** (only the maintainer, or an assistant the maintainer has said yes to for this
-one image), with our firmware running and on USB 2:
+**How it is installed** (only by the maintainer, or by an assistant the maintainer has said yes
+to for that one image), with our firmware running and on USB 2:
 
 ```
 cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unknown-none-elf
@@ -331,7 +331,7 @@ cargo run -p logica-fnirsi-dla --example dla_boot -- verify firmware.bin
 cargo run -p logica-fnirsi-dla --example dla_boot -- restart --write
 ```
 
-The file must be 36,556 bytes with CRC-32 `0x7bbe10b2`. **To check it**, with the memory's
+The file must be 36,556 bytes with CRC-32 `0x7bbe10b2`. **Still to be run, to check it**, with the memory's
 pattern build of the fast design (gateware/fast, build 114) as in #208:
 
 ```
@@ -351,8 +351,8 @@ the relay should pass more than 268 MB/s while the memory empties after the paus
 block right and none lost; the arming time is swept from 3 to 20 (tenths of a µs); the counted
 relay and `usb3 leave` give the firmware's own times, to be set beside 13.4 and 1.7 µs. Then
 `usb3 stream` for the test stream, which this change does not touch, and a capture through the
-driver (`dla_capture`), which now asks the design when the analyser is opened. Record date,
-size and CRC-32 under "On a device".
+driver (`dla_capture`), which now asks the design when the analyser is opened. The results go
+under "On a device".
 
 ## On a device
 
@@ -386,6 +386,22 @@ On Windows the device first came up with WCH's CH375 driver, as expected; with t
 driver (Zadig) `dla_fw` and the driver's list work. The installation itself was done through
 WCH's driver library with a tool outside the repository, which ran this repository's update
 logic unchanged.
+
+### The relay's short path, installed (2026-12-20)
+
+The image of #227 (36,556 bytes, CRC-32 `0x7bbe10b2`) was installed with `dla_fw usb3 leave`,
+`dla_fw bootloader`, `dla_boot install --kind ours --write`, `dla_boot verify` and `dla_boot
+restart --write`. Only the application area was written (9 sectors from `0x1000`). The record in
+force before was our application of 35,732 bytes (CRC-32 `0x97dce72e`); afterwards the record
+and `dla_boot verify` gave 36,556 bytes and `0x7bbe10b2`. The firmware came back as 0.2.0 on
+USB 2, and `dla_fw describe` now says that its relay has the short path and that it asks the
+design for its report; before the install it said that it cannot ask.
+
+- Asked for its report, a design from before the report (build 96) gives no answer, as expected,
+  and the analyser goes on as before: 44 times in 90 s
+  ([below](#staying-on-usb-3-2026-12-20)).
+- Not recorded: a relay's rate, the sweep of the arming time, the firmware's own times, and a
+  design that answers with a report.
 
 ### The relay until stopped (2026-12-19)
 
@@ -700,11 +716,10 @@ the app moved it. Then with build 96 loaded and `usb3 stay`, on the same port:
 
 ## What is not verified
 
-- **The relay's short path, its arming time and asking the design: nothing of them has run on a
-  device** ([above](#waiting-for-its-installation-the-relays-short-path-and-asking-the-design)).
+- **The relay's short path and its arming time: installed, but nothing measured is recorded**
+  ([above](#the-relays-short-path-installed-2026-12-20)).
   Whether 0.3 µs and two agreeing reads are enough for the block's address, what rate the relay
-  then reaches, and what a real HSPI block and an old design do with a describe frame and its
-  credit are open until the image is installed.
+  then reaches, and whether a report comes back whole from a design that has one are open.
 
 - **Of the link to the FPGA: everything but receiving good frames at 25, 60 and 120 MHz
   (120 MHz since 2026-12-18, `gateware/stream/README.md`) and passing them on to USB 3.**

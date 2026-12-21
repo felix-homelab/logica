@@ -972,8 +972,8 @@ examples have them **[O]**:
   - The relay of the FPGA's blocks (gateware/stream, the link at 120 MHz): 197 to 200 MB/s
     with large reads, **242 to 245 MB/s** with reads of one burst, four or five packets.
     From an event to the next arming the relay takes 1.6 to 1.7 µs where the test pattern's
-    short path takes 0.4: the relay has no short path yet. (One is built since 2026-12-20 and
-    waits for its installation: `application/README.md`, "Waiting for its installation".)
+    short path takes 0.4: the relay has no short path yet. (One is installed since 2026-12-20,
+    its rate not measured: `application/README.md`, "The relay's short path, installed".)
   - **Built for size, the firmware was what held the stream back** (2026-12-18, later). The
     profile both images share has `opt-level = "z"`, which the bootloader needs for its
     4 KiB. With the application alone built for speed (`opt-level = 3`, 35,080 bytes in

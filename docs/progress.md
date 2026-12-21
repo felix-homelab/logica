@@ -121,7 +121,7 @@ Logica
     │   │   │       every one right; a stop ends it within 1 ms
     │   │   └── [~] The relay's short path: the next burst armed as soon as the host has
     │   │           taken one and its frames are there, as the test stream does, with an
-    │   │           arming time for a sweep. Built and tested on the computer, not installed;
+    │   │           arming time for a sweep. Installed on 2026-12-20, its rate not measured;
     │   │           expected near the test stream's 310 MB/s where the relay passes 268 (#208)
     │   ├── [~] The link to the FPGA (HSPI)
     │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md),
@@ -153,7 +153,7 @@ Logica
     │       │       on the analyser 100 MS/s at every width, the most its design sends
     │       ├── [~] The design's own report: the driver asks it when the analyser is opened
     │       │       and offers what it reports, else the fixed capabilities. The firmware's
-    │       │       command for it is built and tested on the computer, not installed. The
+    │       │       command for it is installed since 2026-12-20; no report read on a device. The
     │       │       fast design's builds with the modes answer, in simulation (gateware/fast);
     │       │       a width may say it takes its top rate only, and the driver then asks
     │       │       for no other; since its version 0.2.0 every width divides down to
