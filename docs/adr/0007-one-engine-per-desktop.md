@@ -23,6 +23,4 @@ common case where the agent starts first.
 - `logica mcp` must find the installed app (path recorded at install time, or next to the CLI in the
   installed bundle). A standalone `logica` without an installed app runs headless.
 - Under WSL, `logica.exe mcp` through interop starts the Windows app.
-- While the redesigned window is not in the repository, there is no app to launch, so `logica mcp`
-  is used with `--headless`.
 - An app launched by an agent opens minimised and shows "started by an agent" in the activity feed.

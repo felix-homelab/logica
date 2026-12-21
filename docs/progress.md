@@ -82,8 +82,9 @@ Logica
 │
 └── [~] The DLA with firmware and gateware of our own
     │   Goal: compression, more stable than the stock device, and better than it
-    │   (gateware/README.md). No sample has yet gone from an input through our FPGA
-    │   design and our firmware to the computer.
+    │   (gateware/README.md). Samples go from the inputs through our FPGA design and
+    │   our firmware to the computer on the bench: 100 MS/s of 32 channels. The app
+    │   does not load the design, and nothing of it is for installing yet.
     │
     ├── [x] Bootloader for the MCU (firmware/bootloader)
     │   ├── [x] Checks the application at every start; flash commands over USB 2;
@@ -192,7 +193,7 @@ Logica
     │   │   │   │       through the DDR3
     │   │   │   ├── [x] 32, 16 or 8 channels, as the start says: at 8 channels 100 MS/s of a
     │   │   │   │       signal that changes at every sample arrives whole on a device
-    │   │   │   └── [ ] 1 GS/s and the modes between: several samples in each clock (the
+    │   │   │   └── [~] 1 GS/s and the modes between: several samples in each clock (the
     │   │   │           input deserialisers). Planned in issue #208, decided by the maintainer
     │   │   │           on 2026-12-19: on 125 MHz logic one word of 32 bits a clock gives 4
     │   │   │           channels at 1 GS/s, 8 at 500 MS/s, 16 at 250 MS/s and 32 at
@@ -267,7 +268,7 @@ Logica
     │   │   │       right at 1, 25, 50 and 100 MS/s
     │   │   └── [~] The DDR3 memory as the sample buffer (512 MB): planned in
     │   │           gateware/memory, at 333 to 400 MHz; a FIFO for the link's stalls that
-    │   │           blocks pass by while it is empty, then Buffer mode. Its controller
+    │   │           blocks pass by while it is empty (Buffer mode is not started). Its controller
     │   │           runs in the simulator against our model of the memory; its PHY is built
     │   │           and meets timing at 400 MHz; on a DLA-32 Plus it calibrates and moves
     │   │           116 GiB in a long test at 400 MHz without a wrong bit, once the memory
@@ -288,8 +289,7 @@ Logica
     │   │           memory while it is empty, and every block does without it: on a device
     │   │           the test pattern right at 1 to 100 MS/s with none dropped, and with the
     │   │           memory never given the capture still works, dropping at 100 MS/s what
-    │   │           the memory saves (gateware/memory, "The way past the memory"). Buffer
-    │   │           mode is next
+    │   │           the memory saves (gateware/memory, "The way past the memory")
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
@@ -316,12 +316,12 @@ Logica
         └── [ ] Better: the stock device's stream rate, sample rates and depth, or more
 ```
 
-## The shortest way to a first sample
+## What comes next
 
-1. Done: a design that sends frames to the MCU over the link, and firmware that receives and
-   checks them.
-2. The packer's blocks on the link: done, from a test pattern. Still to do: sampling the
-   inputs instead.
-3. The firmware passing those blocks on over USB 3, and the driver decoding them.
+The first sample from an input reached the computer on 2026-12-15. The focus is the live stream;
+Buffer mode waits. Open, in no fixed order:
 
-After that: the sample rates above one sample in a clock and the memory.
+- The relay's short path measured on a device, and a design's report read from one (#208).
+- The fast design with the packer, for 4 channels at 1 GS/s and 32 at 125 MS/s (#208).
+- A signal on the inputs at the fast design's rates, and its trigger (#208).
+- The design loaded by the driver, and the threshold and the outputs from the app.
