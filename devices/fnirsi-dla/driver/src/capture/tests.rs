@@ -976,6 +976,22 @@ fn a_start_for_the_first_inputs_has_no_lane_map_and_a_trigger_names_lanes() {
 }
 
 #[test]
+fn a_design_that_did_not_report_takes_4_and_not_40_megasamples() {
+    let mut bench = Bench::new(MODEL_DLA32, &[]);
+    {
+        let mut device = analyser(&mut bench);
+        assert!(device.capabilities().rates_hz.contains(&4e6));
+        let error = device.configure(&stream_config(vec![0], 40e6, 100)).unwrap_err();
+        assert!(error.0.contains("40 MS/s"), "{error}");
+        device.configure(&stream_config(vec![0], 4e6, 100)).unwrap();
+        // nothing comes from this bench: only the start is looked at
+        assert!(device.run(&mut Recorder::default(), &StopSignal::new()).is_err());
+    }
+    let word = fpga_wire::rate_word(25, Width::W8);
+    assert_eq!(bench.fake.chip.sent[0], (1, vec![word, InputsSetting::LOGIC_3V3.word()]));
+}
+
+#[test]
 fn a_design_that_reports_no_window_refuses_a_trigger_and_nothing_is_sent() {
     let mut bench = Bench::new(MODEL_DLA32, &[]);
     {
