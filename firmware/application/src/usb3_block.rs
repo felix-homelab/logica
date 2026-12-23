@@ -14,6 +14,7 @@
 //! has been pointed at the frame's place and that place is free.
 
 use core::ptr::{read_volatile, write_volatile};
+use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience};
 
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::REPLY_BYTES;
@@ -418,10 +419,8 @@ struct Stream {
     stops: u32,
     /// The burst the host was last told of again.
     nudged: u32,
-    /// Where the stream stood at the last telling again, and how many tellings it has
-    /// stood there.
-    idle_place: u32,
-    idle: u32,
+    /// How long the armed burst has stood where it is.
+    patience: Patience,
     /// How often a burst looked cut short and was whole a moment later.
     settled: u32,
     /// Timer ticks from an arming to the event that followed, and from an event to the
@@ -492,12 +491,6 @@ const SETTLE_TICKS: u32 = 3 * TICKS_PER_MS / 1000;
 /// How often the stream's endpoint is looked at before the loop looks at the rest: some tens
 /// of microseconds.
 const STREAM_LOOKS: u32 = 64;
-
-/// The host is told again after this long without it taking anything.
-const STREAM_NUDGE_MS: u32 = 5;
-
-/// After this long without a packet taken, a stream is given up.
-const STREAM_GIVE_UP_MS: u32 = 2000;
 
 /// The stream's buffer: one burst of sixteen packets, in RAMX where the FPGA loader has its
 /// ring on USB 2.
@@ -587,8 +580,7 @@ impl Port {
             sequence: 0,
             stops: 0,
             nudged: u32::MAX,
-            idle_place: u32::MAX,
-            idle: 0,
+            patience: Patience::default(),
             settled: 0,
             away: 0,
             busy: 0,
@@ -624,32 +616,32 @@ impl Port {
     /// "ready" can be lost while the link is not in U0.
     fn nudge_stream(&mut self) {
         let Some(stream) = &mut self.stream else { return };
-        if ticks_since(stream.armed) < STREAM_NUDGE_MS * TICKS_PER_MS {
+        if ticks_since(stream.armed) < NUDGE_MS * TICKS_PER_MS {
             return;
         }
         stream.armed = now();
-        // A host that takes nothing for two seconds has given the stream up. Going on
-        // telling it would leave the endpoint armed under whatever the host does next.
-        let place = (stream.number << 5) | stream.waiting;
-        if stream.idle_place == place {
-            stream.idle += 1;
-        } else {
-            (stream.idle_place, stream.idle) = (place, 1);
-        }
-        if stream.idle >= STREAM_GIVE_UP_MS / STREAM_NUDGE_MS {
-            let number = stream.number;
-            self.end_stream();
-            UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
-            self.trial.note_last(STREAM_GIVEN_UP, number);
-            return;
-        }
-        if stream.waiting != 0 {
-            USB_FC_CTRL.write(0x7 | (stream.waiting << 6));
-            // noted once for a burst, however long the host stays away
-            if stream.nudged != stream.number {
-                stream.nudged = stream.number;
-                self.trial.note_last(STREAM_NUDGED, stream.number);
+        let armed = (stream.waiting != 0).then_some((stream.number << 5) | stream.waiting);
+        match stream.patience.look(armed) {
+            Look::Leave => {}
+            // A host that takes nothing for two seconds has given the stream up. Going on
+            // telling it would leave the endpoint armed under whatever the host does next.
+            Look::GiveUp => self.drop_stream(STREAM_GIVEN_UP),
+            Look::TellAgain => {
+                USB_FC_CTRL.write(0x7 | (stream.waiting << 6));
+                // noted once for a burst, however long the host stays away
+                if stream.nudged != stream.number {
+                    stream.nudged = stream.number;
+                    self.trial.note_last(STREAM_NUDGED, stream.number);
+                }
             }
+        }
+    }
+
+    /// Ends a stream the host is not going to finish, leaves its endpoint quiet and notes why.
+    fn drop_stream(&mut self, why: u8) {
+        if let Some(stream) = self.end_stream() {
+            UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
+            self.trial.note_last(why, stream.number);
         }
     }
 
@@ -971,6 +963,9 @@ impl Port {
             power(0, &mut self.trial);
             LINK_INT_FLAG.write(LEAVE_LOW_POWER);
         }
+        if flags & (WARM_RESET | HOT_RESET) != 0 {
+            self.drop_stream(STREAM_RESET);
+        }
         if flags & WARM_RESET != 0 {
             LINK_INT_FLAG.write(WARM_RESET);
             power(2, &mut self.trial);
@@ -1042,10 +1037,8 @@ impl Port {
             if status & USB_ENDPOINT == 0 {
                 let bulk = self.serve == Serve::Commands;
                 endpoint0(&mut self.ep0, status & USB_DIRECTION_IN != 0, bulk, &mut self.trial, ms);
-                if core::mem::take(&mut self.ep0.stream_reset)
-                    && let Some(stream) = self.end_stream()
-                {
-                    self.trial.note_last(STREAM_RESET, stream.number);
+                if core::mem::take(&mut self.ep0.stream_reset) {
+                    self.drop_stream(STREAM_RESET);
                 }
             } else if self.serve == Serve::Commands && status & USB_ENDPOINT == 1 << 8 {
                 if status & USB_DIRECTION_IN != 0 {
@@ -1054,6 +1047,12 @@ impl Port {
                     acknowledge();
                 }
             } else if self.serve == Serve::Commands && status & USB_ENDPOINT == 2 << 8 {
+                // A program sends no command while it reads a stream. One that comes is from
+                // the next program, or one that has given the stream up: the relay is ended
+                // before the command may use the HSPI block it runs on.
+                if status & USB_DIRECTION_IN == 0 {
+                    self.drop_stream(STREAM_RESET);
+                }
                 arrived = bulk_event(status & USB_DIRECTION_IN != 0, command);
             } else {
                 // an endpoint that is not served
@@ -1066,6 +1065,8 @@ impl Port {
 
     /// Switches the block off and gives what was seen.
     pub fn stop(mut self) -> Trial {
+        // a relay leaves the HSPI block's buffers pointed at its ring
+        self.drop_stream(STREAM_RESET);
         self.trial.link_status = LINK_STATUS.read();
         self.trial.link_cfg = LINK_CFG.read();
         stop(&mut self.trial);

@@ -718,6 +718,8 @@ pub(crate) mod tests {
         /// trigger table: whether it takes it, and how many levels it says it reached at the stop.
         pub(crate) status: Option<Status>,
         pub(crate) takes_table: bool,
+        /// A capture runs, so no table is taken until a stop.
+        pub(crate) capturing: bool,
         pub(crate) reached: u8,
     }
 
@@ -828,11 +830,15 @@ pub(crate) mod tests {
             self.put.resize(256, 0);
             self.sent.push((user, self.put[..usize::from(words)].to_vec()));
             if let Some(status) = &mut self.status {
-                if user == logica_fnirsi_dla_protocol::settings::TRIGGER_TABLE && self.takes_table {
+                if user == logica_fnirsi_dla_protocol::settings::TRIGGER_TABLE
+                    && self.takes_table
+                    && !self.capturing
+                {
                     let table = TriggerTable::from_words(&self.put[..usize::from(words)]).unwrap();
                     status.trigger_table = table.nonce;
                 }
                 if user == crate::fpga_wire::STOP {
+                    self.capturing = false;
                     (status.trigger, status.level) = (TriggerState::Waiting, self.reached);
                 }
             }

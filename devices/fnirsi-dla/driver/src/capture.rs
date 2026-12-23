@@ -1142,7 +1142,15 @@ impl<L: Link + Send> OurAnalyser<L> {
             table.nonce = held.checked_add(1).unwrap_or(1);
             let words = table.words().map_err(|error| DeviceError::new(error.to_string()))?;
             self.firmware.fpga_trigger_table(&words).map_err(failed)?;
-            match self.design_status()? {
+            let mut status = self.design_status()?;
+            // A design takes no table while a capture runs: one that a program left waiting
+            // for its trigger when it died still does. It is stopped and asked once more.
+            if status.is_some_and(|status| status.trigger_table != table.nonce) {
+                let _ = self.firmware.fpga_stop();
+                self.firmware.fpga_trigger_table(&words).map_err(failed)?;
+                status = self.design_status()?;
+            }
+            match status {
                 Some(status) if status.trigger_table == table.nonce => Ok(table.nonce),
                 _ => Err(DeviceError::new(
                     "The capture design did not take the trigger table, so nothing was captured: a capture now would not wait for the trigger asked for. Load the capture design again.",

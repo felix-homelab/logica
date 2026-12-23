@@ -81,6 +81,35 @@ fn the_table_goes_before_the_start_with_a_nonce_the_design_does_not_hold() {
 }
 
 #[test]
+fn a_capture_left_waiting_by_a_program_that_died_is_stopped_and_the_table_sent_again() {
+    let mut bench = release(&[]);
+    bench.fake.chip.capturing = true;
+    let stop = StopSignal::new();
+    stop.stop();
+    {
+        let mut device = device(&mut bench);
+        device.configure(&config(vec![0], 1e6, 1_000, rising(0))).unwrap();
+        device.run(&mut Recorder::default(), &stop).unwrap();
+    }
+    let kinds: Vec<u32> = bench.fake.chip.sent.iter().map(|(user, _)| *user).collect();
+    let (describe, table) = (fpga_wire::DESCRIBE, settings::TRIGGER_TABLE);
+    let (start, end) = (fpga_wire::START, fpga_wire::STOP);
+    assert_eq!(kinds, [describe, table, describe, end, table, describe, start, end, describe]);
+}
+
+#[test]
+fn a_trigger_that_fires_after_a_minute_still_gives_the_capture() {
+    let blocks = triggered(Width::W4, 2_000, |index| u32::from(index >= 8_000));
+    let mut bench = release(&blocks);
+    // a read of 250 ms that brings nothing, 240 times
+    bench.waits_first = 240;
+    let mut device = device(&mut bench);
+    device.configure(&config(vec![0], 1e6, 1_000, rising(0))).unwrap();
+    let outcome = device.run(&mut Recorder::default(), &StopSignal::new()).unwrap();
+    assert_eq!(outcome, RunOutcome { samples: 1_000, stopped: false });
+}
+
+#[test]
 fn a_design_that_does_not_take_the_table_gives_an_error_and_no_capture() {
     for silent in [false, true] {
         let mut bench = release(&[]);

@@ -728,6 +728,18 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   arrives whole. Before, every further stream failed until USB 3 was left. A stream that
   the computer stops reading is given up by the firmware after two seconds, and the record
   (`0xDA`) says which of the two ended it.
+- **What ends a relay.** The two seconds count only while a burst is armed and the computer
+  does not take it. While there is nothing to send, as while a capture waits for its trigger,
+  the relay waits as long as the host does. Until 2026-12-23 that time counted too, and a
+  capture whose trigger took longer than two seconds lost its stream. A relay also ends when
+  the host starts the endpoint again (how the driver stops), when a command arrives, on a
+  reset of the link, when the link is lost and after its bursts. A program that dies while
+  nothing is armed sends none of these: the relay then stays until the next program's first
+  command, or until the trigger fires and nobody takes the burst. The design goes on waiting;
+  the next start replaces that capture, and the driver stops it first if the design will not
+  take a new trigger table. Tested on the computer and for the driver with a stand-in; the
+  wait, the ends and a first burst after a long sleep of the link have not been tried on the
+  analyser with this change.
 - **Open:** with bursts of sixteen, two of about ten runs of 512 MB ended with the computer
   reporting a failed transfer, at a place where the firmware had noted nothing unusual.
   With bursts of four this was not seen. The pattern comes from memory; nothing is sampled
