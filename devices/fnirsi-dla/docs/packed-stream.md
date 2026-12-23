@@ -447,9 +447,8 @@ is what the design's simulation and the driver are written against.
 Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)).
 The fast design's builds with the modes send tag 12 and the status words since version 0.5.0 of
 their reports, in simulation ([gateware/fast](../../../gateware/fast/README.md), "The settings and
-the status"), and its release build tag 9; no design sends tags 10 and 11 yet, and the driver does
-not use any of them yet. A field
-that is absent means the design does not have the feature.
+the status"), and its release build tags 9 and 11; no design sends tag 10 yet. The driver uses tags 9
+and 12, for the trigger, and does not use tag 11 yet. A field that is absent means the design does not have the feature.
 
 | Tag | Content |
 |---|---|
@@ -479,11 +478,10 @@ old buffer do not pass for one.
 ### Settings frames
 
 For a design that reports tag 12 (`protocol/src/settings.rs`). The fast design takes the start's
-nonce, and its release build the trigger table; it refuses the others until it has the parts they
-set. Each
-frame but the start says the settings version (1) in bits 7:0 of its word 0 and a nonce in
-31:16, which comes back in the status words. A design takes a frame only when its CRC is right
-and its version is the design's; anything else changes nothing.
+nonce, and its release build all three others. Each frame but the start says the settings version
+(1) in bits 7:0 of its word 0 and a nonce in 31:16, which comes back in the status words. A design
+takes a frame only when its CRC is right and its version is the design's; anything else changes
+nothing.
 
 | Free bits | Frame | Words |
 |---|---|---|
@@ -497,7 +495,8 @@ host goes away, to a design that reports tag 12 and to no other
 ([the firmware](../../../firmware/application/README.md#what-it-does-today); capability bit `0x10` of the
 describe reply's second byte). A host that keeps an output on has to send the firmware a
 command, or take a running stream, at least every 5 s (`ours::HOST_SILENT_MS`); otherwise the
-firmware switches the outputs off. The firmware's frames carry the nonce 0.
+firmware switches the outputs off. While a capture waits for its trigger that command is one
+the relay refuses (`0xD3`). The firmware's frames carry the nonce 0.
 
 ## The trigger
 

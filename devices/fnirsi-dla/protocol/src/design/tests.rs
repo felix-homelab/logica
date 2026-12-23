@@ -330,10 +330,10 @@ fn the_release_report_is_the_words_its_builds_send() {
     // the length and checksum in gateware/fast/rtl/fast_release_report.v; check.sh compares the
     // whole file
     for (pattern, calibrated, count, crc) in [
-        (false, false, 31, 0x0f18_e580),
-        (false, true, 31, 0x5b48_9544),
-        (true, false, 33, 0x479a_b4e0),
-        (true, true, 33, 0x13ca_c424),
+        (false, false, 35, 0xe6fc_8161),
+        (false, true, 35, 0xa82a_9a3e),
+        (true, false, 37, 0x00c8_6eeb),
+        (true, true, 37, 0x4e1e_75b4),
     ] {
         let words = super::fast_release(pattern, calibrated).encode().unwrap();
         assert_eq!((words.len(), words[words.len() - 1]), (count, crc), "{pattern} {calibrated}");
@@ -346,6 +346,11 @@ fn the_release_report_is_the_words_its_builds_send() {
         assert_eq!((trigger.levels, trigger.most_count, trigger.words_before), (16, 255, 250));
         assert!(trigger.inputs_not_captured && trigger.folded);
         assert_eq!(super::fast(pattern, calibrated).features.trigger, None, "the bench builds have none");
+        // and four outputs in units of 5 ns, whose longest period is over a second (1 Hz)
+        let outputs = super::fast_release(pattern, calibrated).features.outputs.unwrap();
+        assert_eq!((outputs.outputs, outputs.unit_ps), (4, 5_000));
+        assert!(u64::from(outputs.unit_ps) * u64::from(outputs.most_period) >= 1_000_000_000_000);
+        assert_eq!(super::fast(pattern, calibrated).features.outputs, None, "the bench builds have none");
         // tag 13, one word, all fifteen rates, before the checksum
         assert_eq!(words[words.len() - 3..words.len() - 1], [u32::from(TAG_OFFERED) << 16 | 1, 0x7FFF]);
     }
