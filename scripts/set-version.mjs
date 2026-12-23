@@ -9,14 +9,14 @@
 //
 // --root <dir> works on another checkout (the tests use it). The version has no leading "v".
 //
-// The DLA's bootloader has a version of its own, in firmware/bootloader/Cargo.toml (ADR 0017), and
-// is left alone here.
+// The DLA's bootloader and its firmware have versions of their own, in their Cargo.toml
+// (ADR 0017, ADR 0022), and are left alone here.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Workspace crates that keep their own version (ADR 0017).
-const OWN_VERSION = new Set(['logica-dla-bootloader']);
+// Workspace crates that keep their own version (ADR 0017, ADR 0022).
+const OWN_VERSION = new Set(['logica-dla-bootloader', 'logica-dla-firmware']);
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(alpha|beta|rc)\.[1-9]\d*)?$/;
 

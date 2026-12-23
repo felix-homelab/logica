@@ -229,7 +229,8 @@ now carries the 250 MB/s a capture at 100 MS/s gives (firmware/usb3-research.md,
 device"). The limit is what runs fast: with the memory split this
 board needs, code above 64 KiB runs several times slower
 ([bootloader/README.md](../bootloader/README.md#on-a-device)), and the link fails above it.
-The version is Logica's (ADR 0012), unlike the bootloader's, which has its own.
+The version is the DLA firmware package's own (0.1.0, ADR 0022), not the app's. The images
+recorded below say 0.2.0: they took the app's version of the time.
 
 The flash layout, the stay mark and the USB descriptors are taken from the bootloader's
 library, so the two cannot disagree. The register code for the chip and the USB 2 device
