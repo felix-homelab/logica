@@ -18,6 +18,7 @@ pub(crate) fn fast_report() -> Report {
             Mode { lanes: 16, needs_memory: true, least_divide: 4, only_top: false, folds: false },
             Mode { lanes: 32, needs_memory: false, least_divide: 8, only_top: false, folds: false },
         ],
+        packs: Vec::new(),
         inputs: 32,
         any_inputs: true,
         window_words: Some(4_096),

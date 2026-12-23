@@ -1220,6 +1220,16 @@ impl<L: Link + Send> OurAnalyser<L> {
         }
         if let Some(message) = feeder.drop_note() {
             sink.note(Note { level: NoteLevel::Warning, message });
+            if plan.packs {
+                sink.note(Note {
+                    level: NoteLevel::Info,
+                    message: format!(
+                        "{} MS/s is above what the {}-channel mode passes on for any signal: there it is gap-free only while the signal changes seldom enough to pack, and where it changed faster for longer than the analyser's memory takes up, the design dropped whole blocks. A lower rate, or fewer channels, keeps every sample.",
+                        config.sample_rate_hz / 1e6,
+                        width.bits()
+                    ),
+                });
+            }
         }
         if let Some(message) = feeder.loss_note() {
             sink.note(Note { level: NoteLevel::Warning, message });
