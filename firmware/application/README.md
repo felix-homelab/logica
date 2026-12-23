@@ -832,6 +832,8 @@ None of this has been seen on a device with the images that hold it.
 - After each of 50 captures, the next opening has the design's report.
 - The serial number is there on USB 2 and on USB 3, the same, and the app finds the analyser
   again by it.
+- The analyser says "Logica 0.1.0", in the app and to `dla_probe`, and the app and an update
+  take it over an installed 0.2.0 without calling it older or newer.
 - The light: white on USB 3 with the design loaded, yellow on USB 2, red with a fault, and the
   design's own colour with power only.
 - With an output on (a meter or the inputs on it): off 5 s after the program is killed, on
