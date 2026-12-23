@@ -543,6 +543,12 @@ impl<L: Link> Firmware<L> {
         self.fpga_frame(crate::fpga_wire::START, &crate::fpga_wire::start_fast(duty, sign, map))
     }
 
+    /// Starts the fast design's test pattern build with the pattern that changes every `period`
+    /// samples ([`crate::fpga_wire::start_pattern`]); no output is switched on.
+    pub fn fpga_start_pattern(&mut self, word: u32, period: u32) -> Result<HspiSent, FirmwareError> {
+        self.fpga_frame(crate::fpga_wire::START, &crate::fpga_wire::start_pattern(word, period))
+    }
+
     /// Sends a capture design a stop ([`crate::fpga_wire::STOP`]).
     pub fn fpga_stop(&mut self) -> Result<HspiSent, FirmwareError> {
         self.fpga_frame(crate::fpga_wire::STOP, &[0])

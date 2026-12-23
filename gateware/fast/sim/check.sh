@@ -21,7 +21,8 @@ files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
        gateware/fast/rtl/fast_design.v gateware/fast/rtl/fast_clocks.v gateware/fast/rtl/fast_inputs.v
        gateware/fast/rtl/fast_lanes.v gateware/fast/rtl/fast_divide.v gateware/fast/rtl/fast_modes.v gateware/fast/rtl/fast_report.v gateware/fast/rtl/word_fifo.v gateware/fast/rtl/plain_blocks.v
        gateware/stream/rtl/stream_core.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/sample_window.v
-       gateware/send/rtl/hspi_sender.v gateware/hear/rtl/hspi_receiver.v gateware/packer/rtl/packed_encoder.v)
+       gateware/send/rtl/hspi_sender.v gateware/hear/rtl/hspi_receiver.v gateware/packer/rtl/packed_encoder.v
+       gateware/packer/rtl/word_packer.v gateware/fast/rtl/block_fifo.v gateware/fast/rtl/block_pass.v)
 memory_files=(gateware/fast/sim/memory_stand_in.v gateware/memory/rtl/ddr3_fifo.v gateware/memory/sim/ddr3_model.v)
 # the test pattern and the inputs, each without and with the memory (the builds' one mode, 8
 # lanes at 250 MS/s), then with the memory every mode the start may ask for (rtl/fast_modes.v):
@@ -29,7 +30,10 @@ memory_files=(gateware/fast/sim/memory_stand_in.v gateware/memory/rtl/ddr3_fifo.
 # own); then each width at lower rates of 1 GS/s divided by a whole number (rtl/fast_divide.v):
 # 1-2-5 steps down to 1 MS/s, divides under 8 that keep 1 to 3 samples a clock, and 32 lanes at
 # 100 MS/s, more than the core takes; 40 and 4 MS/s (25 and 250 ns), the stock analyser's rates
-# that are no 1-2-5 step
+# that are no 1-2-5 step. The builds with the memory pack (PACKED = 1,
+# gateware/packer/rtl/word_packer.v): every run with the modes is packed, and a sixth field is
+# the test pattern's period (the start's word 9; 0 the stream pattern, 1 a change at every
+# sample, more a pattern that packs), for the doubled modes of #208 at a word a clock.
 runs=("1 0 0 0 0" "0 0 0 0 0" "1 1 1 0 0" "0 1 1 0 0")
 [ "${FAST_MODES:-all}" != old ] && for mode in 1 2 3 4 5 6 7; do runs+=("1 1 1 $mode 0" "0 1 1 $mode 0"); done
 [ "${FAST_MODES:-all}" != old ] && runs+=(
@@ -38,6 +42,14 @@ runs=("1 0 0 0 0" "0 0 0 0 0" "1 1 1 0 0" "0 1 1 0 0")
     "1 1 1 2 20" "0 1 1 2 20" "1 1 1 2 1000" "0 1 1 2 1000" "1 1 1 2 10"
     "1 1 1 3 3" "0 1 1 3 3" "1 1 1 3 4" "1 1 1 3 5" "0 1 1 3 5" "1 1 1 3 7" "1 1 1 3 100" "1 1 1 3 1000"
     "1 1 1 0 25" "0 1 1 0 25" "1 1 1 0 250" "1 1 1 2 25" "1 1 1 2 250" "0 1 1 2 250")
+# the doubled modes at a word a clock (4 lanes at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at 125 and
+# 100), each with a pattern that changes at every sample (the worst case), one like a busy bus
+# (a change every 16 samples at the top rate: 62.5 million a second at 4 lanes, half of K at 32)
+# and one that stands still for 100,000 samples at a time
+[ "${FAST_MODES:-all}" != old ] && for target in "3 1" "0 2" "1 4" "2 8" "2 10"; do
+    for period in 1 16 100000; do runs+=("1 1 1 $target $period"); done
+    runs+=("0 1 1 $target")
+done
 [ -n "${FAST_RUNS:-}" ] && IFS=';' read -r -a runs <<< "$FAST_RUNS"
 names=("8 channels at 250 MS/s" "16 channels at 125 MS/s" "32 channels at 62.5 MS/s" "4 channels at 500 MS/s"
        "2 channels at 1 GS/s, folded" "1 channel at 1 GS/s, folded" "4 channels at 1 GS/s" "32 channels at 125 MS/s")
@@ -50,11 +62,14 @@ for run in "${runs[@]}"; do
     modes=$3
     mode=$4
     div=${5:-0}
+    period=${6:-0}
+    packed=$modes
     extra=()
     [ "$memory" = 1 ] && extra=("${memory_files[@]}")
     iverilog -g2005 -P fast_tb.PATTERN=$pattern -P fast_tb.MEMORY=$memory -P fast_tb.MODES=$modes \
-        -P fast_tb.MODE=$mode -P fast_tb.DIV=$div -o "$work/tb.vvp" "${files[@]}" "${extra[@]}"
-    hex=blocks$pattern$memory$modes${mode}_$div.hex
+        -P fast_tb.MODE=$mode -P fast_tb.DIV=$div -P fast_tb.PACKED=$packed -P fast_tb.PERIOD=$period \
+        -o "$work/tb.vvp" "${files[@]}" "${extra[@]}"
+    hex=blocks$pattern$memory$modes${mode}_${div}_$period.hex
     output=$(cd "$work" && vvp -n tb.vvp +blocks=$hex)
     echo "$output" | grep -E "^(part|the memory|reports|PASS|FAIL)" || true
     result=$(echo "$output" | grep -E "^(PASS|FAIL)" || true)
@@ -63,6 +78,8 @@ for run in "${runs[@]}"; do
     [ "$memory" = 1 ] && what="$what, with the memory"
     [ "$modes" = 1 ] && what="$what, mode $mode from the start (${names[$mode]})"
     [ "$div" != 0 ] && what="$what, at $div ns a sample"
+    [ "$packed" = 1 ] && what="$what, packed"
+    [ "$period" != 0 ] && what="$what, the pattern changing every $period samples"
     echo "$what: ${result:-FAIL: it said neither PASS nor FAIL}"
     case "$result" in PASS*) ;; *) exit 1 ;; esac
     if [ "$modes" = 1 ]; then
@@ -75,7 +92,11 @@ for run in "${runs[@]}"; do
     fi
     if [ "$pattern" = 1 ]; then
         # the reference decoder: every sample, and the drops the design said
-        said=$(cargo run -q -p logica-fnirsi-dla-protocol --example stream_check -- "$work/$hex" "${times[$mode]}")
+        if [ "$period" != 0 ]; then
+            said=$(cargo run -q -p logica-fnirsi-dla-protocol --example stream_check -- "$work/$hex" period "$period")
+        else
+            said=$(cargo run -q -p logica-fnirsi-dla-protocol --example stream_check -- "$work/$hex" "${times[$mode]}")
+        fi
         echo "$said"
         dropped=$(echo "$result" | sed -E 's/.*said ([0-9]+) samples dropped.*/\1/')
         suffix=", ${channels[$mode]} channels"

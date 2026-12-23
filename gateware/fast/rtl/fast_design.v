@@ -42,6 +42,14 @@
 // beyond that with whole blocks dropped and said; or 1 or 2 channels at 1 GS/s, folded into
 // blocks of 4 lanes. The blocks' width follows; LANES and DIVIDE are then not used.
 //
+// With PACKED = 1 (with MODES = 1) the words are packed on the word clock, a word a clock
+// (gateware/packer/rtl/word_packer.v), into blocks of runs wherever the signal stands still long
+// enough, plain blocks elsewhere, and the blocks cross whole to the core (rtl/block_fifo.v,
+// rtl/block_pass.v) instead of the words (README.md, "Packed"). Every mode and rate is packed.
+// A word that finds no room for a new block is dropped, said in the next block. With PATTERN = 1
+// the start's word 9 chooses the test pattern: 0 the stream pattern, else one that changes every
+// that many samples (bits 23:0; rtl/fast_divide.v).
+//
 // How the two sides of the FIFO meet: the core's `run` crosses to the word clock through two
 // registers and is the lanes' `active`; that crosses back the same way. The core counts the
 // words of the capture as done (`blk_idle`) once the two agree, have for 8 clocks, `run` is
@@ -60,7 +68,9 @@ module fast_design #(
     parameter SIM = 0,          // 1: for the simulator, which has no model of the link's I/O registers
     parameter TICK_BITS = 25,
     parameter MEMORY = 0,       // 1: the blocks through the DDR3 the top holds (above)
-    parameter MODES = 0         // 1: the mode from the start (rtl/fast_modes.v); LANES and DIVIDE unused
+    parameter MODES = 0,        // 1: the mode from the start (rtl/fast_modes.v); LANES and DIVIDE unused
+    parameter PACKED = 0,       // 1, with MODES = 1: the packer at a word a clock (above)
+    parameter FLUSH_BITS = 17   // with PACKED = 1: a block goes out 2^FLUSH_BITS word clocks (1 ms) after it began
 ) (
     input  wire        clk_50m,
     input  wire [4:0]  from_mcu,
@@ -131,6 +141,7 @@ module fast_design #(
     // least a width takes (8: 2, 16: 4, 32: 8, 4: 1) that least. Until a start, 8 lanes at
     // 250 MS/s. Mode and divide cross to the word clock while `active` is low, as the map.
     wire [31:0] start_word;
+    wire [31:0] start_more;
     wire        setting_given;
     wire [1:0]  asked_width = start_word[25:24];
     wire [1:0]  asked_times = start_word[27:26];
@@ -151,10 +162,12 @@ module fast_design #(
     reg  [1:0]  width_code = 2'd0;
     reg  [2:0]  mode_word = 3'd0;
     reg  [23:0] divide_word = 24'd4;
+    reg  [23:0] period_word = 24'd0;    // with PATTERN = 1: the test pattern's period, 0 the stream pattern's
     always @(posedge clk_word) begin
         if (!active) begin
             mode_word <= mode_asked;
             divide_word <= divide_asked;
+            period_word <= PATTERN != 0 && setting_given ? start_more[23:0] : 24'd0;
         end
     end
 
@@ -164,7 +177,7 @@ module fast_design #(
         if (MODES != 0) begin : modes
             fast_modes #(.PATTERN(PATTERN)) lanes (
                 .clk(clk_word), .active(active), .mode(mode_word), .divide(divide_word),
-                .times(times), .map(map_word), .word_valid(word_valid), .word(word));
+                .period(period_word), .times(times), .map(map_word), .word_valid(word_valid), .word(word));
         end else begin : fixed
             fast_lanes #(.LANES(LANES), .DIVIDE(DIVIDE), .PATTERN(PATTERN)) lanes (
                 .clk(clk_word), .active(active), .times(times), .map(map_word),
@@ -172,27 +185,23 @@ module fast_design #(
         end
     endgenerate
 
-    // ---- across to the core's clock ----
+    // ---- across to the core's clock: the words (plain) or whole packed blocks ----
     wire        fifo_valid;
     wire [32:0] fifo_data;
     wire        fifo_take;
     wire        fifo_empty;
-    wire [31:0] words_lost;
-    word_fifo #(.AW(FIFO_BITS), .BLOCK(250)) fifo (
-        .clk_w(clk_word), .w_active(active), .w_valid(word_valid), .w_data(word),
-        .lost(words_lost), .overrun(),
-        .clk_r(clk), .r_valid(fifo_valid), .r_data(fifo_data), .r_take(fifo_take),
-        .r_empty(fifo_empty));
-
-    // ---- the blocks, on the core's clock ----
-    reg  [1:0] active_met = 2'b00;          // active_met[1]: the word side's `active`, seen here
-    reg  [3:0] agreed = 4'd0;               // clocks the two have agreed
+    wire        words_done;             // with PACKED = 1: the packer has nothing of the capture left
+    reg  [1:0]  done_met = 2'b00;
+    reg  [1:0]  active_met = 2'b00;     // active_met[1]: the word side's `active`, seen here
+    reg  [3:0]  agreed = 4'd0;          // clocks the two have agreed
     always @(posedge clk) begin
         active_met <= {active_met[0], active};
+        done_met <= {done_met[0], words_done};
         if (active_met[1] != run) agreed <= 4'd0;
         else if (agreed != 4'd8) agreed <= agreed + 4'd1;
     end
-    wire words_idle = !run && !active_met[1] && agreed == 4'd8 && fifo_empty;
+    wire words_idle = !run && !active_met[1] && agreed == 4'd8 && fifo_empty
+                      && (PACKED == 0 || done_met[1]);
 
     wire        restart;
     wire        ending;
@@ -201,10 +210,43 @@ module fast_design #(
     always @(posedge clk)
         width_code <= mode_asked == 3'd0 ? 2'd0 : mode_asked == 3'd1 ? 2'd1
                     : mode_asked == 3'd2 ? 2'd2 : 2'd3;
-    plain_blocks #(.LANES(LANES), .MODES(MODES)) blocks (
-        .clk(clk), .rst(restart), .finish(ending), .width(width_code),
-        .in_valid(fifo_valid), .in_data(fifo_data), .in_take(fifo_take), .lost(blk_lost),
-        .out_valid(blk_valid), .out_word(blk_word), .out_end(blk_end), .out_ready(blk_ready));
+    // the blocks' width code on the word clock, for the packer: crosses as the mode
+    wire [1:0]  word_width = mode_word == 3'd0 ? 2'd0 : mode_word == 3'd1 ? 2'd1
+                           : mode_word == 3'd2 ? 2'd2 : 2'd3;
+    generate
+        if (PACKED != 0) begin : packing
+            wire        packed_valid;
+            wire [31:0] packed_word;
+            wire        packed_room;
+            word_packer #(.FLUSH_BITS(FLUSH_BITS)) packer (
+                .clk(clk_word), .active(active), .width(word_width), .in_valid(word_valid),
+                .in_word(word), .out_valid(packed_valid), .out_word(packed_word),
+                .out_room(packed_room), .done(words_done), .lost());
+            wire [31:0] block_data;
+            block_fifo #(.AW(FIFO_BITS)) fifo (
+                .clk_w(clk_word), .w_valid(packed_valid), .w_data(packed_word), .w_room(packed_room),
+                .overrun(),
+                .clk_r(clk), .r_valid(fifo_valid), .r_data(block_data), .r_take(fifo_take),
+                .r_empty(fifo_empty));
+            assign fifo_data = {1'b0, block_data};
+            block_pass blocks (
+                .clk(clk), .rst(restart), .in_valid(fifo_valid), .in_data(block_data),
+                .in_take(fifo_take), .lost(blk_lost),
+                .out_valid(blk_valid), .out_word(blk_word), .out_end(blk_end), .out_ready(blk_ready));
+        end else begin : plain
+            wire [31:0] words_lost;
+            assign words_done = 1'b1;
+            word_fifo #(.AW(FIFO_BITS), .BLOCK(250)) fifo (
+                .clk_w(clk_word), .w_active(active), .w_valid(word_valid), .w_data(word),
+                .lost(words_lost), .overrun(),
+                .clk_r(clk), .r_valid(fifo_valid), .r_data(fifo_data), .r_take(fifo_take),
+                .r_empty(fifo_empty));
+            plain_blocks #(.LANES(LANES), .MODES(MODES)) blocks (
+                .clk(clk), .rst(restart), .finish(ending), .width(width_code),
+                .in_valid(fifo_valid), .in_data(fifo_data), .in_take(fifo_take), .lost(blk_lost),
+                .out_valid(blk_valid), .out_word(blk_word), .out_end(blk_end), .out_ready(blk_ready));
+        end
+    endgenerate
 
     wire [31:0] setting;
     wire        core_wr_valid, core_rd_ready;
@@ -260,6 +302,7 @@ module fast_design #(
         .lane_words(lane_words),
         .lanes_given(lanes_given),
         .start_word(start_word),
+        .start_more(start_more),
         .blk_valid(blk_valid),
         .blk_word(blk_word),
         .blk_end(blk_end),

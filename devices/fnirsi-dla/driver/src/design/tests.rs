@@ -14,6 +14,7 @@ fn fast() -> Report {
             Mode { lanes: 16, needs_memory: true, least_divide: 4, only_top: false, folds: false },
             Mode { lanes: 32, needs_memory: false, least_divide: 8, only_top: false, folds: false },
         ],
+        packs: Vec::new(),
         inputs: 32,
         any_inputs: true,
         window_words: Some(4096),
@@ -270,7 +271,8 @@ fn the_fast_builds_report_one_rate_a_width_and_the_driver_asks_only_those() {
 
 #[test]
 fn the_fast_builds_that_divide_offer_every_width_down_to_one_megasample() {
-    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    // the fast design's version 0.2.0: every width divided, nothing packed
+    let report = Report { packs: Vec::new(), ..logica_fnirsi_dla_protocol::design::fast(false, true) };
     let capabilities = capabilities_from(&report, 32).unwrap();
     let tops: Vec<(u32, f64)> =
         capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
@@ -339,4 +341,48 @@ fn every_rate_of_the_stock_analyser_is_offered() {
     // 40 MS/s is no whole number of the 100 MHz clocks of a design without a report
     assert!(plan(&[0], 40e6, None).is_err());
     assert_eq!(plan(&[0], 4e6, None).unwrap().divide, 25);
+}
+
+#[test]
+fn the_fast_design_offers_its_rates_that_pack_and_marks_a_plan_above_the_plain_top() {
+    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    let capabilities = capabilities_from(&report, 32).unwrap();
+    let tops: Vec<(u32, f64)> =
+        capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
+    // 1 and 2 channels fold at 1 GS/s; packed, 4 at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at 125
+    assert_eq!(tops, [(2, 1e9), (4, 1e9), (8, 500e6), (16, 250e6), (32, 125e6)]);
+    assert!(capabilities.rates_hz.contains(&1e9) && capabilities.rates_hz.contains(&100e6));
+
+    let at = |channels: u32, rate: f64| plan(&(0..channels).collect::<Vec<_>>(), rate, Some(&report));
+    for (channels, rate, width, divide) in [
+        (4, 1e9, Width::W4, 1),
+        (8, 500e6, Width::W8, 2),
+        (16, 250e6, Width::W16, 4),
+        (32, 125e6, Width::W32, 8),
+    ] {
+        let found = at(channels, rate).unwrap();
+        assert_eq!(
+            (found.width, found.divide, found.times, found.packs),
+            (width, divide, 1, true),
+            "{channels}"
+        );
+    }
+    // 32 channels at 100 MS/s pack too; at 62.5 MS/s and below they are plain
+    assert!(at(32, 100e6).unwrap().packs);
+    assert!(!at(32, 62.5e6).unwrap().packs);
+    assert!(!at(16, 125e6).unwrap().packs && !at(4, 500e6).unwrap().packs);
+    // 1 and 2 channels at 1 GS/s still fold (gap-free for any signal) rather than pack
+    let one = at(1, 1e9).unwrap();
+    assert_eq!((one.times, one.packs), (4, false));
+    // above the packed top: refused in words that say so
+    let error = at(32, 200e6).unwrap_err();
+    assert!(error.0.contains("125 MS/s") && error.0.contains("packs"), "{error}");
+
+    // without the calibrated memory nothing packs: the plain tops stand
+    let uncalibrated = logica_fnirsi_dla_protocol::design::fast(false, false);
+    let error = plan(&(0..32).collect::<Vec<_>>(), 125e6, Some(&uncalibrated)).unwrap_err();
+    assert!(error.0.contains("62.5 MS/s"), "{error}");
+    let report_old = Report { packs: Vec::new(), ..report.clone() };
+    let error = plan(&(0..16).collect::<Vec<_>>(), 250e6, Some(&report_old)).unwrap_err();
+    assert!(error.0.contains("125 MS/s") && !error.0.contains("packs"), "{error}");
 }

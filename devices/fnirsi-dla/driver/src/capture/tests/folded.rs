@@ -29,6 +29,7 @@ fn report(folds: bool) -> Report {
             mode(16, 8, true, false),
             mode(32, 16, true, false),
         ],
+        packs: Vec::new(),
         inputs: 32,
         any_inputs: true,
         window_words: None,

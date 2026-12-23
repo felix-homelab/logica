@@ -12,6 +12,7 @@ fn fast() -> Report {
             Mode { lanes: 16, needs_memory: true, least_divide: 4, only_top: false, folds: false },
             Mode { lanes: 32, needs_memory: false, least_divide: 8, only_top: false, folds: false },
         ],
+        packs: Vec::new(),
         inputs: 32,
         any_inputs: true,
         window_words: Some(4096),
@@ -42,6 +43,7 @@ fn only_what_a_design_says_is_there_and_the_rest_is_left_out() {
         any_inputs: false,
         inputs: 16,
         modes: vec![Mode { lanes: 16, needs_memory: false, least_divide: 10, only_top: false, folds: false }],
+        packs: Vec::new(),
         base_rate_hz: 100_000_000,
         most_divide: 1000,
     };
@@ -235,6 +237,8 @@ fn a_width_that_samples_at_its_top_only_and_one_that_folds_read_back() {
             .iter()
             .map(|&mode| Mode { only_top: true, ..mode })
             .collect(),
+        // a width at its top only has no rates above it that pack
+        packs: Vec::new(),
         most_divide: 16,
         ..crate::design::fast(true, false)
     };
@@ -258,7 +262,7 @@ fn the_fast_design_divides_every_width_down_to_one_megasample() {
     let report = crate::design::fast(false, true);
     let words = plain(&report);
     assert_eq!(Report::decode(&words).unwrap(), report);
-    assert_eq!(report.version, [0, 2, 0], "the version that divides");
+    assert_eq!(report.version, [0, 3, 0], "the version that divides, and packs");
     assert_eq!(report.most_divide, FAST_MOST_DIVIDE);
     // no width says top rate only; the 4-lane one still folds
     assert!(words.contains(&(4 | u32::from(MODE_FOLDS) << 8 | 2 << 16)));
@@ -271,4 +275,48 @@ fn the_fast_design_divides_every_width_down_to_one_megasample() {
         assert!(!mode.takes(u32::from(least) - 1, report.most_divide));
         assert!(!mode.takes(1_001, report.most_divide), "under 1 MS/s");
     }
+}
+
+#[test]
+fn rates_that_pack_read_back_and_a_reader_that_does_not_know_them_skips_them() {
+    let report = design_fast_packed();
+    let words = plain(&report);
+    assert_eq!(Report::decode(&words), Ok(report.clone()));
+    // the field: tag 8, a word a width, the flags packs and needs the memory
+    let at = words.iter().position(|&word| word == u32::from(TAG_PACKS) << 16 | 4).unwrap();
+    assert_eq!(words[at + 1], 4 | 0x09 << 8 | 1 << 16);
+    assert_eq!(words[at + 4], 32 | 0x09 << 8 | 8 << 16);
+    // a reader of before: the same report without tag 8 is what it reads (the tag is skipped)
+    let without = Report { packs: Vec::new(), ..report.clone() };
+    let mut fields = words[2..words.len() - 1].to_vec();
+    fields.drain(at - 2..at + 3);
+    assert_eq!(Report::decode(&seal(&fields)), Ok(without));
+}
+
+fn design_fast_packed() -> Report {
+    super::fast(false, true)
+}
+
+#[test]
+fn the_fast_design_packs_each_width_at_twice_its_plain_top_with_the_memory() {
+    let report = super::fast(true, true);
+    assert_eq!(report.version, [0, 3, 0]);
+    let tops: Vec<(u8, u16)> =
+        report.offered_packs().iter().map(|packs| (packs.lanes, packs.least_divide)).collect();
+    assert_eq!(tops, [(4, 1), (8, 2), (16, 4), (32, 8)]);
+    assert!(report.packs.iter().all(|packs| packs.needs_memory));
+    // without a calibrated memory nothing that packs is offered
+    assert!(super::fast(true, false).offered_packs().is_empty());
+    assert!(super::fast(true, true).encode().unwrap().len() <= MOST_WORDS);
+}
+
+#[test]
+fn rates_that_pack_must_be_above_a_width_the_report_has() {
+    let base = super::fast(false, true);
+    for (lanes, least_divide) in [(64, 1), (4, 2), (4, 3), (8, 0)] {
+        let wrong = Report { packs: vec![Packs { lanes, needs_memory: true, least_divide }], ..base.clone() };
+        assert!(matches!(wrong.encode(), Err(ReportError::Malformed(_))), "{lanes} {least_divide}");
+    }
+    let twice = Report { packs: vec![Packs { lanes: 4, needs_memory: true, least_divide: 1 }; 2], ..base };
+    assert!(twice.encode().is_err());
 }
