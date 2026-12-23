@@ -601,6 +601,7 @@ All of it ran on the build server: the eight faults and 8 of the runs in sim 167
 168 to 170. Then 12 of the bench builds' runs, packed and plain, with the testbench as it is now
 (sim 172). The whole of `check.sh` then ran on the Mac (Icarus Verilog 13), and the reference
 decoder reads every block of the pattern's 16 release runs; the six bench runs of #249 pass too.
+`check.sh` also compares `fast_release_report.v` with what `design_report verilog release` writes.
 
 **The settings frames** (2026-12-23, #241): `check_settings.sh`, which needs no cargo, sends 3,000
 frames at random through the design's receiver into `fast_settings` (`settings_tb.v`), about half

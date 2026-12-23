@@ -254,7 +254,7 @@ Logica
     │   │   │           The first release's build (#241, builds 194, 195) is the packed one
     │   │   │           with a report that offers the stock's stream rates and no more, 32
     │   │   │           channels at 50 MS/s; every top right in simulation, not on a device.
-    │   │   │           The report's fields for the trigger, threshold, outputs and settings
+    │   │   │           The report's fields for the trigger, threshold, outputs and settings,
     │   │   │           the status words and the settings frames are defined in the protocol
     │   │   │           crate (ADR 0020); the fast design sends the status and confirms
     │   │   │           the start, in simulation, and refuses the other frames until it
