@@ -110,7 +110,7 @@ fault "two of the 32 inputs swapped" $rtl/fast_modes.v "all <= samples[31:0]" \
     "all <= {samples[30], samples[31], samples[29:0]}" "walk 2 20" "a channel is not the input the map names for it"
 fault "a bit of the 32 channels lost" $rtl/fast_modes.v "all <= samples[31:0]" "all <= samples[31:0] & ~32'd4" \
     "stream 2 20" "a sample is not the test pattern's"
-fault "a drop the block does not say" gateware/packer/rtl/word_packer.v "3'b000, m_dropped[e1_slot]" "3'b000, 1'b0" \
+fault "a drop the block does not say" gateware/packer/rtl/word_packer.v "m_trigger[e1_slot], m_dropped[e1_slot]" "m_trigger[e1_slot], 1'b0" \
     "noise 2 20" "a block does not begin where the one before ended"
 fault "a full memory that is written on" gateware/memory/rtl/ddr3_fifo.v "wire stored_full = free == 0" \
     "wire stored_full = 1'b0" "noise 2 20" ""

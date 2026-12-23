@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The fast capture design's packer can begin a block at the trigger's sample.** The block in work
+  goes out first, and the new one carries the mark the block layout already has for it. Nothing uses
+  it yet: the design has no trigger. The packer's slowest paths are shorter too, which gives the
+  first release's build about twice the timing reserve on its sample clock. What it sends is
+  unchanged. Simulated and built, not run on a device. (#247)
+
 - **The DLA driver offers only the rates a capture design's report lists.** The first release's
   design lists the stock analyser's 15 stream rates, so with it 62.5 MS/s is not offered and 32
   channels stop at 50 MS/s. A design that lists no rates is offered the driver's own list, as
