@@ -272,9 +272,9 @@ changes at every sample). Under the plain tops every signal is gap-free, as befo
 - **No trigger in these modes**, nor in any of the fast design's: it has no trigger and no
   window yet (#208 step 7). What it takes: a comparison of K samples a clock against the
   trigger's mask, value and edge (the first that matches, its place in the word); a window
-  before the trigger in the memory or block RAM; and the packer starting a block at the
-  trigger's sample, which may be in the middle of a word (the block layout allows any first
-  index; `word_packer` would need to begin a block with part of a word). Until then a trigger
+  before the trigger in the memory or block RAM; and the samples moved so that the trigger's is
+  the first of a word, with which `word_packer` can begin a block since #241's slice G4 (its
+  `in_cut`, tied to 0 here). Until then a trigger
   is not honoured by these builds: the design reports no window (tag 6 absent), but the driver
   does not yet read that as "no trigger" and would send one (to be decided: refuse a trigger
   for a report without a window).
@@ -718,7 +718,25 @@ design, was about 2,400 LUTs and 11 block RAMs for the trigger with the packer's
 settings, the outputs and the light (the threshold needs no gateware but its report), which comes
 to about 9,000 LUTs (52 %) and 22 block RAMs. **The word clock is what is tight**: 0.23 ns above
 the limit with the inputs and 0.12 with the pattern, all of it inside the packer, which the `cut`
-has to change. Those are single seeds; more were not tried.
+has to change. Those are single seeds; more were not tried. (The next builds gave the word clock
+0.7 to 0.9 ns more.)
+
+2026-12-23 (later still), the packer with the trigger's `cut` and shorter paths (#241, G4;
+[packer](../packer/README.md#at-a-word-a-clock)), from one archive (`e004e5b1...`); timing met on
+the first seed:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 175 | `fast_release_top` | +1.135 ns (link) | +1.239 ns (148 MHz) | +1.282 ns (115 MHz) | +1.135 ns (139 MHz) | 6,597 (38 %) | 5,075 | 10 of 48 | `473bea8b...` |
+| 176 | `fast_release_pattern_top` | +1.103 ns (core) | +1.300 ns (149 MHz) | +1.103 ns (112 MHz) | +1.246 ns (141 MHz) | 6,089 (35 %) | 4,448 | 9 of 48 | `e9dd71a9...` |
+
+Hold slack at least +0.200 ns. The cut is tied to 0 in these, so the suite removes its few
+registers. **With the cut in use** (`in_cut` from a register fed by the samples, set in the archive
+only, a trial and not a design to load): +1.037 ns on the word clock and 6,589 LUTs with the inputs
+(177), +0.933 ns and 6,105 LUTs with the pattern (178). One seed each. The blocks are those of 165
+and 166, clock for clock, in simulation; none of these builds has run on a device. The bench's
+packed builds (`fast_memory_top`, `fast_pattern_memory_top`) share the packer and so no longer give
+the bitstreams of 141 and 144; they were not built again.
 
 ## On the bench
 

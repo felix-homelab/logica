@@ -238,7 +238,7 @@ Logica
     │   │   │           19 gap-free minutes of 16 at 250 MS/s); quiet inputs 1 MB/s. The
     │   │   │           report says those rates in a field older hosts skip, and the driver
     │   │   │           offers them with a note when they dropped. No trigger yet (step 7).
-    │   │   │           The first release's build (#241, builds 165, 166) is the packed one
+    │   │   │           The first release's build (#241, builds 175, 176) is the packed one
     │   │   │           with a report that offers the stock's stream rates and no more, 32
     │   │   │           channels at 50 MS/s; every top right in simulation, not on a device,
     │   │   │           and the driver does not read the report's list of rates yet
@@ -253,6 +253,8 @@ Logica
     │   │   │   ├── [x] More than one sample in a clock (up to eight, at most two run tokens
     │   │   │   │       a clock; issue #208): word_packer, bit for bit against its reference
     │   │   │   │       in simulation, in the fast design on a device at 1 GS/s
+    │   │   │   ├── [~] A block that begins at the trigger's word (#241, G4): in simulation;
+    │   │   │   │       no design drives it yet, and the reference encoder lacks it
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz

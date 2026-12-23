@@ -85,6 +85,14 @@ and a block sent by time (2^17 clocks, 1.05 ms) so that a quiet capture moves.
   taken is dropped and counted (`lost`), and so is every word after it until a slot is free; the
   next block carries flag bit 4, its first index that many samples further on. Block numbers
   are given as blocks go out, so none is skipped.
+- **A word can begin a block: `in_cut`** (2026-12-23, #241 slice G4, for the trigger). The block in
+  work goes out before the word, by the way of the flush by time, and the word's block carries flag
+  bit 5: its first sample is the one the trigger fired on. With nothing in work no empty block goes
+  out. The mark is on whole words: whoever drives it moves the samples so that the trigger's is the
+  first of a word (the trigger's gate, slice G5). A cut needs a free slot, as every block's end does:
+  two in a row are both taken only if the block before the first has gone out; otherwise the word is
+  dropped and said, and its mark goes with it, so that no later sample is called the trigger's. The
+  fast design ties it to 0 until it has a trigger.
 - `active` rising begins a capture (number and index 0, the width); 16 clocks after it falls,
   the block in work goes out as the last (an empty block of runs if there is none), and `done`
   says nothing of the capture is left.
@@ -101,10 +109,33 @@ Icarus Verilog 13, 48 s): the bus with gaps 185 blocks (54 of runs) and 800,000 
 lanes bit for bit; every sample changing at a word a clock drops a few words in each plain block
 (256 words go out for 250 in: 4,264 words of 100,000 at 4 lanes), each drop said.
 
-**Built** in the fast design's builds 135 and 136 (Pango Design Suite 2024.2-SP2): the word
-clock's worst path is the packer's (its width register into the count of run words), +0.541 ns
-at 125 MHz in 135 and +0.609 ns in 136 (134 and 135 MHz reached). Its LUTs are in the fast
-design's figures there.
+**Checked with cuts** (2026-12-23) by `bash gateware/packer/sim/check_cut.sh`, which needs Icarus
+Verilog only. Every block is decoded and compared with the words that went in, and must be
+[`sim/word_encoder_model.v`](sim/word_encoder_model.v)'s bit for bit, also where words are dropped:
+the model is told which. A cut after every number of words from 1 to 270, at every width, on a
+signal that changes at every sample, now and then, and as a bus; with the trigger's sample at each
+of the K places of a clock's samples (the signal moved by 1 to K - 1 samples, as the trigger's gate
+will move it); cuts on every word, a block's time apart and in every clock; at and beside the flush;
+after exactly 250 words, plain and runs, at a word a clock; on a word of three changes; with nothing
+in work. **All 76 runs pass, and ten copies with one fault each fail** (sims 184 and 183 on the build
+server). Without a cut the packer gives what it gave before, clock for clock: 51 runs beside the
+packer of build 165 (sim 179; that comparison is not in the repository, as it needs the old file).
+
+**The shorter paths** (2026-12-23, #241 slice G4). The word clock's worst paths were the packer's:
+from the width register into the decision (13 levels at first, 10 in build 165), and from the
+sender's word counter into the word it puts together (9 levels, 166). Four changes, none of which
+moves a word by a clock:
+
+- What the later stages need of the width is decoded into registers once.
+- Whether the run is too long, and whether 1, 2 or 3 more tokens fit, are registers, worked out for
+  the next word while this one is decided.
+- What depends on whether the word begins a block is worked out for both cases beforehand.
+- What the sender's next word is, is decided a clock before the word is put together.
+
+**Built** in the fast design (Pango Design Suite 2024.2-SP2): the word clock had +0.541 ns at
+125 MHz in build 135 and +0.609 ns in 136, both worst in the packer; since the shorter paths
++1.239 ns in 175 and +1.300 ns in 176 (148 and 149 MHz reached). Its LUTs are in the
+[fast design's figures](../fast/README.md).
 
 ## Files
 
@@ -113,6 +144,7 @@ design's figures there.
 | [`rtl/packed_encoder.v`](rtl/packed_encoder.v) | the encoder, in Verilog |
 | [`rtl/word_packer.v`](rtl/word_packer.v) | the packer at a word of K samples a clock, for the fast design |
 | [`sim/word_packer_tb.v`](sim/word_packer_tb.v), [`sim/check_words.sh`](sim/check_words.sh) | its check against `packed::WordEncoder`, for every width |
+| [`sim/check_cut.sh`](sim/check_cut.sh), [`sim/word_encoder_model.v`](sim/word_encoder_model.v) | its check with words that begin a block, against a model in Verilog; needs no cargo |
 | [`sim/packed_encoder_tb.v`](sim/packed_encoder_tb.v) | the check against the reference, in a simulator |
 | [`sim/check.sh`](sim/check.sh) | runs that check for 8, 16 and 32 channels, a word and two words in a cycle |
 | [`fit/packer_fit_top.v`](fit/packer_fit_top.v) | the encoder between three pins, for the suite to place and time |
@@ -206,8 +238,11 @@ corner; one run for each width, asked for 100 MHz):
 
 - **One sample in a cycle** (`packed_encoder`). The fast design's `word_packer` takes several
   at once; the two are separate pieces, each with its reference.
-- `word_packer` has no trigger and no skip: the fast design has no trigger yet (#208 step 7),
-  and a block that begins at a trigger in the middle of a word is not provided for.
+- `word_packer` begins a block at a trigger's word (`in_cut`), but nothing drives it yet: the fast
+  design has no trigger (#241, G3 and G5). A block that begins in the middle of a word is not
+  provided for, and there is no skip.
+- `packed::WordEncoder` has no cut yet (#241, P2), so the runs with cuts are compared with the
+  model in Verilog only, not with the protocol crate.
 - A run of 8 channels longer than a token holds (2^24 samples) is not in the check: it would
   take the simulator too long. The same logic is checked with 16 channels.
 - No inputs and no memory. It runs on an FPGA inside the [stream design](../stream/README.md),
