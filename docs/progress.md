@@ -259,6 +259,8 @@ Logica
     │   │   │           crate (ADR 0020); the fast design sends the status and confirms
     │   │   │           the start, in simulation, and refuses the other frames until it
     │   │   │           has the parts they set.
+    │   │   │           The trigger's rule has its reference and test vectors in that crate; no
+    │   │   │           design has the trigger yet (G3, G5).
     │   │   │           The driver offers the report's list of rates and no others, tested
     │   │   │           against the fake firmware
     │   │   ├── [x] packer: the encoder of the packed stream
@@ -273,7 +275,7 @@ Logica
     │   │   │   │       a clock; issue #208): word_packer, bit for bit against its reference
     │   │   │   │       in simulation, in the fast design on a device at 1 GS/s
     │   │   │   ├── [~] A block that begins at the trigger's word (#241, G4): in simulation;
-    │   │   │   │       no design drives it yet, and the reference encoder lacks it
+    │   │   │   │       the reference encoder has the same cut; no design drives it yet
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
