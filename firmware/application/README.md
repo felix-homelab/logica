@@ -7,7 +7,8 @@ Plus: the application that [our bootloader](../bootloader/README.md) starts. Whe
 and in which order, is in [the firmware note](../README.md).
 
 An analyser that runs it captures only on the bench: the capture design is loaded with the
-bench tool, there is no threshold in volts, and only the inputs design takes a capture's start.
+bench tool, there is no threshold in volts, and only the inputs and fast designs take a
+capture's start.
 FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's file, with
 "Update firmware…" in the app (ADR 0016).
 
@@ -120,8 +121,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   of byte 12 of `0xD0` says that a firmware relays until stopped: the firmware installed before
   it says 0.2.0 as well and refuses 0 bursts, so the host asks the bit, not the version, and
   falls back to the relay with a count.
-- **Arms the relay's next burst at once** (since 2026-12-20; installed that day, **its rate not
-  measured on a device**, [below](#the-relays-short-path-and-asking-the-design)).
+- **Arms the relay's next burst at once** (since 2026-12-20; measured on 2026-12-23: **it does
+  not raise the relay's rate**, [below](#the-relays-short-path-and-asking-the-design)).
   When the host has taken a whole burst, another follows and its frames are all in the ring, the
   relay arms that one before it counts anything, as the test stream does: it reads the
   endpoint's register until two readings agree and at least 0.3 µs have passed since it saw the
@@ -138,7 +139,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   of no words has not been tried on the block), gives one credit and waits as long as the host says, at most 100 ms. The
   reply says whether a frame came, which buffer it went to, and holds its first 56 bytes; the
   host reads the rest of a longer report from that buffer. A design from before the report
-  takes the frame and sends nothing, and one that takes no settings has the block switched off
+  takes the frame and sends nothing or, where a credit alone starts it, answers with a block,
+  which the host refuses as not a report. One that takes no settings has the block switched off
   and on again, as any frame that does not go. Bit 2 of byte 12 of `0xD0` says that a firmware
   can; the host asks only then and otherwise keeps the fixed capabilities.
 - **Feeds the watchdog**, which the bootloader starts before the firmware when the commit
@@ -155,11 +157,13 @@ The commands and their bytes are in the head of `src/commands.rs`.
 
 ## What it does not do
 
-Capture, the outputs, the threshold, the light, and sending anything to the FPGA: it gives
-the FPGA its supply, and takes frames from it only when the bench asks. The lines it drives
-towards the FPGA rest low unless the HSPI block is switched on. With
-FNIRSI's image in the flash, FNIRSI's design then runs beside a firmware that never speaks
-to it; what it does then (its light, its outputs) has not been looked at.
+Sampling: the capture design in the FPGA samples the inputs and applies the threshold it is
+sent; the firmware sends it frames (`0xDC` with 7 to 10: a start, a stop, the request for its
+report) and passes its blocks on (the relay). The firmware has no command for the outputs or
+the light and none that sets a threshold itself. The lines it drives towards the FPGA rest low
+unless the HSPI block is switched on. With FNIRSI's image in the flash, FNIRSI's design then
+runs beside a firmware that never speaks to it; what it does then (its light, its outputs) has
+not been looked at.
 
 ## How it is built
 
@@ -187,9 +191,9 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-The image is 36,556 bytes (2026-12-20, with the relay's short path and asking the design; not
-installed. 35,732 with the relay until stopped, which is installed; 35,136 before it, and
-35,080 before a stream test whose packet count wraps 32 bits was refused as malformed). It is built for speed, where the bootloader, in the same
+The image is 36,556 bytes (2026-12-20, with the relay's short path and asking the design;
+installed that day. 35,732 with the relay until stopped, which was installed before it; 35,136
+before that, and 35,080 before a stream test whose packet count wraps 32 bits was refused as malformed). It is built for speed, where the bootloader, in the same
 profile, is built for size: built for size (20,016 bytes) the stream's loops were slow enough to
 miss the moments at which the host takes a burst, and a relay carried 226 to 245 MB/s where it
 now carries the 250 MB/s a capture at 100 MS/s gives (firmware/usb3-research.md, "Read on a
@@ -302,11 +306,12 @@ is installed (seen 2026-12-14); Zadig gives the device WinUSB.
 
 The image of this change (#227; 36,556 bytes, CRC-32 `0x7bbe10b2`, rebuilt from `main` at
 `581cd47` byte for byte) **is installed on the maintainer's DLA-32 Plus since 2026-12-20**
-([what that showed](#the-relays-short-path-installed-2026-12-20)). **No relay rate has been
-recorded with it**, so what the short path gains is still what is expected of it below. On
-firmware from before it (bits 2 and 3 of byte 12 clear) the host falls back to what that can do.
+([what that showed](#the-relays-short-path-installed-2026-12-20)). **It does not raise the
+relay's rate** ([measured 2026-12-23](#the-relays-short-path-measured-2026-12-23)): what was
+expected of it, below, did not happen. On firmware from before it (bits 2 and 3 of byte 12
+clear) the host falls back to what that can do.
 
-**What it should change, and why** (#208, 2026-12-20): at its ceiling the relay passed
+**What it was expected to change, and why** (#208, 2026-12-20, before the measurement): at its ceiling the relay passed
 267.7 to 268.3 MB/s in bursts of 4 where the test stream passed 309 to 310. The firmware's own
 counts gave 13.4 µs from an arming to its event and 1.7 µs from the event to the next arming
 for the relay, 12.0 and 0.6 µs for the test stream: 2.5 µs more a burst of 4,096 bytes, the
@@ -331,8 +336,9 @@ cargo run -p logica-fnirsi-dla --example dla_boot -- verify firmware.bin
 cargo run -p logica-fnirsi-dla --example dla_boot -- restart --write
 ```
 
-The file must be 36,556 bytes with CRC-32 `0x7bbe10b2`. **Still to be run, to check it**, with the memory's
-pattern build of the fast design (gateware/fast, build 114) as in #208:
+The file must be 36,556 bytes with CRC-32 `0x7bbe10b2`. **The commands that check it**, with the
+memory's pattern build of the fast design (gateware/fast, build 114) as in #208, run on
+2026-12-23 ([results](#the-relays-short-path-measured-2026-12-23)):
 
 ```
 cargo run --release -p logica-fnirsi-dla --example dla_fw -- describe
@@ -342,17 +348,14 @@ cargo run --release -p logica-fnirsi-dla --example dla_fw -- design
 LOGICA_RELAY_PAUSE=1000@100 cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 relay 4000000 4 channels 8
 LOGICA_RELAY_ARM=10 LOGICA_RELAY_PAUSE=1000@100 cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 relay 4000000 4 channels 8
 cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 relay 1000000 4 channels 8 counted
+cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 stream
 cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 ```
 
-`describe` should say that the relay has its short path and that the firmware asks the design;
-`design` should say that the design did not answer (build 114 has no report), within a moment;
-the relay should pass more than 268 MB/s while the memory empties after the pause, with every
-block right and none lost; the arming time is swept from 3 to 20 (tenths of a µs); the counted
-relay and `usb3 leave` give the firmware's own times, to be set beside 13.4 and 1.7 µs. Then
-`usb3 stream` for the test stream, which this change does not touch, and a capture through the
-driver (`dla_capture`), which now asks the design when the analyser is opened. The results go
-under "On a device".
+`LOGICA_RELAY_PAUSE=1000@100` stops reading for a second after 100 MB, so that the memory fills
+and the relay then passes as fast as it can; `LOGICA_RELAY_ARM` is the arming time in tenths of
+a microsecond, from 3 to 20. `design` answers that build 114's answer is not a report: the
+design is from before the report and starts at a credit, so what comes back is a block.
 
 ## On a device
 
@@ -397,11 +400,30 @@ and `dla_boot verify` gave 36,556 bytes and `0x7bbe10b2`. The firmware came back
 USB 2, and `dla_fw describe` now says that its relay has the short path and that it asks the
 design for its report; before the install it said that it cannot ask.
 
-- Asked for its report, a design from before the report (build 96) gives no answer, as expected,
+- Asked for its report, a design from before the report (build 96) gives no answer,
   and the analyser goes on as before: 44 times in 90 s
   ([below](#staying-on-usb-3-2026-12-20)).
-- Not recorded: a relay's rate, the sweep of the arming time, the firmware's own times, and a
-  design that answers with a report.
+- Not recorded that day: a relay's rate, the sweep of the arming time, the firmware's own
+  times, and a design that answers with a report. They were measured on 2026-12-23 (below).
+
+### The relay's short path, measured (2026-12-23)
+
+On the installed image, the test pattern only, nothing wired to the inputs, no loss on USB 3 in
+any run. With build 114 (`4297f8f5...`), 8 channels, bursts of 4, the reading paused once:
+
+- **The relay passed about 268 MB/s at most**, the same as before the short path, not the 290
+  to 310 hoped for. At the firmware's own arming time (0.3 µs) and at 0.4: 268.0 MB/s (268.1
+  in one second); 0.5: 266.4; 0.6 to 1.2: 262; 1.4: 258.6; 1.6: 256.4; 1.8: 249.9; 2.0: 246.6.
+  Every block right, none lost.
+- **The test stream**, which does not use the FPGA, passed 295.6 MB/s the same day.
+- **The firmware's own times** after a counted relay: 13.3 µs from an arming to its event and
+  1.1 µs from the event to the next arming (before the short path: 13.4 and 1.7).
+- `design` said that build 114's answer is not a report (it starts with `0x4c500100`, a
+  block's).
+
+With build 135 (`534f86e4...`), `design` read the design's report: version 0.3.0, the plain
+rates and the rates that pack, the memory calibrated. What the fast design captured through
+this relay is in [gateware/fast](../../gateware/fast/README.md).
 
 ### The relay until stopped (2026-12-19)
 
@@ -716,10 +738,10 @@ the app moved it. Then with build 96 loaded and `usb3 stay`, on the same port:
 
 ## What is not verified
 
-- **The relay's short path and its arming time: installed, but nothing measured is recorded**
-  ([above](#the-relays-short-path-installed-2026-12-20)).
-  Whether 0.3 µs and two agreeing reads are enough for the block's address, what rate the relay
-  then reaches, and whether a report comes back whole from a design that has one are open.
+- **Why the short path did not raise the relay's rate** ([measured
+  2026-12-23](#the-relays-short-path-measured-2026-12-23)): the event to the next arming fell
+  from 1.7 to 1.1 µs, the rate stayed at 268 MB/s. A capture through the driver with the
+  report a design gives has not been run.
 
 - **Of the link to the FPGA: everything but receiving good frames at 25, 60 and 120 MHz
   (120 MHz since 2026-12-18, `gateware/stream/README.md`), passing them on to USB 3 and

@@ -122,8 +122,10 @@ Logica
     │   │   │       every one right; a stop ends it within 1 ms
     │   │   └── [~] The relay's short path: the next burst armed as soon as the host has
     │   │           taken one and its frames are there, as the test stream does, with an
-    │   │           arming time for a sweep. Installed on 2026-12-20, its rate not measured;
-    │   │           expected near the test stream's 310 MB/s where the relay passes 268 (#208)
+    │   │           arming time for a sweep. Installed on 2026-12-20; measured on 2026-12-23:
+    │   │           the relay passes 268 MB/s at most as before, at every arming time from
+    │   │           0.3 to 2.0 µs, not the 290 to 310 hoped for; the test stream passed
+    │   │           295.6 MB/s (#208)
     │   ├── [~] The link to the FPGA (HSPI)
     │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md),
     │   │   │       with what the device showed of it
