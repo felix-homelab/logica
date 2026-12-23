@@ -9,6 +9,7 @@ use logica_fnirsi_dla_protocol::packed::{
     block_to_bytes, crc32,
 };
 
+mod buffer;
 mod fast;
 mod faults;
 mod folded;
@@ -285,6 +286,8 @@ struct Bench {
     /// The relay's packets are all sent once the blocks are played (the firmware's count of
     /// packets ran out) instead of the stream going quiet.
     runs_out: bool,
+    /// Reads that bring nothing before the first block, as while a design waits.
+    waits_first: u32,
 }
 
 impl Bench {
@@ -297,7 +300,7 @@ impl Bench {
                 stream.extend_from_slice(&word.to_le_bytes());
             }
         }
-        Self { fake, stream, played: 0, ended_early: false, quiet: 0, runs_out: false }
+        Self { fake, stream, played: 0, ended_early: false, quiet: 0, runs_out: false, waits_first: 0 }
     }
 }
 
@@ -320,7 +323,13 @@ impl Link for &mut Bench {
     ) -> Result<bool, DeviceError> {
         let mut got = 0;
         while got < total {
-            if self.played < self.stream.len() {
+            if self.waits_first > 0 {
+                self.waits_first -= 1;
+                if !take(&[]) {
+                    self.ended_early = true;
+                    return Ok(false);
+                }
+            } else if self.played < self.stream.len() {
                 let piece = &self.stream[self.played..self.stream.len().min(self.played + 4 * BLOCK_BYTES)];
                 self.played += piece.len();
                 got += piece.len();
