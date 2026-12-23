@@ -154,7 +154,8 @@ Logica
     │       │       on the analyser 100 MS/s at every width, the most its design sends
     │       ├── [~] The design's own report: the driver asks it when the analyser is opened
     │       │       and offers what it reports, else the fixed capabilities. The firmware's
-    │       │       command for it is installed since 2026-12-20; no report read on a device. The
+    │       │       command for it is installed since 2026-12-20; on 2026-12-23 it read build 135's
+    │       │       report on a device (fast pattern 0.3.0, every rate, the memory calibrated). The
     │       │       fast design's builds with the modes answer, in simulation (gateware/fast);
     │       │       a width may say it takes its top rate only, and the driver then asks
     │       │       for no other; since its version 0.2.0 every width divides down to
@@ -163,7 +164,7 @@ Logica
     │       │       dropped. A capture on a design that reports 4, 8, 16 and 32
     │       │       lanes is tested against the fake firmware, every sample checked: the rate
     │       │       per channel count, any N inputs by a lane map, a trigger on lanes, a
-    │       │       dropped block as a gap; not run on a device
+    │       │       dropped block as a gap; no capture through the driver on a device
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [ ] The threshold in volts and the outputs from the app
     │       └── [ ] Buffer mode: the analyser's memory
@@ -238,7 +239,11 @@ Logica
     │   │   │           said; no block lost or wrong in any run (15 minutes of every mode;
     │   │   │           19 gap-free minutes of 16 at 250 MS/s); quiet inputs 1 MB/s. The
     │   │   │           report says those rates in a field older hosts skip, and the driver
-    │   │   │           offers them with a note when they dropped. No trigger yet (step 7)
+    │   │   │           offers them with a note when they dropped. With the relay's short path
+    │   │   │           (2026-12-23, build 135, nothing wired): 16 runs of 1 minute, none lost or
+    │   │   │           wrong, nothing dropped quiet or at the limit; an hour of 16 at 250 MS/s
+    │   │   │           at the limit, none lost or wrong, drops said in one minute of 60, under
+    │   │   │           a build on the host. No trigger yet (step 7)
     │   │   ├── [x] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,
@@ -331,7 +336,7 @@ Logica
 The first sample from an input reached the computer on 2026-12-15. The focus is the live stream;
 Buffer mode waits. Open, in no fixed order:
 
-- The relay's short path measured on a device, and a design's report read from one (#208).
-- The fast design with the packer, for 4 channels at 1 GS/s and 32 at 125 MS/s (#208).
+- A faster relay: the short path gained nothing, and the relay is what limits the packed
+  rates (#208).
 - A signal on the inputs at the fast design's rates, and its trigger (#208).
 - The design loaded by the driver, and the threshold and the outputs from the app.

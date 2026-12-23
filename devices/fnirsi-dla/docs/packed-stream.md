@@ -214,7 +214,7 @@ A design answers a **describe frame** (free bits 3; its payload is ignored) with
 frame of its own. A report starts with the mark "DR" (0x4452), not a block's "LP", so the two are
 never taken for each other. The host builds the device's capabilities from it each time a
 device is opened or a design loaded, and keeps nothing between sessions. A design that does not
-answer (every design before this one) gets today's fixed capabilities: the first 8, 16 or 32
+answer with a report (every design before this one) gets today's fixed capabilities: the first 8, 16 or 32
 inputs, 100 MS/s at most, clocks of 100 MHz.
 
 A report is words, little-endian like a block's (`devices/fnirsi-dla/protocol`, `design`):
@@ -310,13 +310,14 @@ credit, waits as long as the host says and passes back the first 56 bytes of the
 came; the driver reads the rest of a longer report from the same buffer. When the analyser is
 opened (`OurAnalyser::opened`), a firmware that says it can (bit 2 of byte 12 of its describe
 reply) is asked, with the HSPI block on for that only and 20 ms for the answer. A firmware that
-cannot (every one before #227, also 0.2.0) is not asked, and a design that does not answer
-(every design before the fast design's builds with the modes, which answer from 2026-12-20, in
-simulation against this reader: `gateware/fast`, "The report") or that takes no frame leaves
-the fixed capabilities; so does a report that
-cannot be read, and the first capture then says why in a note. That firmware is
-tested against the driver and installed since 2026-12-20; no report has been read on a device
-yet. A design ignores the describe frame's payload; the layout is what the design's simulation and the driver are written against.
+cannot (every one before #227, also 0.2.0) is not asked. A design from before the report (every
+one before the fast design's builds with the modes) either sends nothing, or, where a credit
+alone starts it, answers with a block, which is not a report. A design that sends nothing or
+takes no frame leaves the fixed capabilities; so does an answer that cannot be read as a
+report, and the first capture then says why in a note. That firmware is tested against the
+driver and installed since 2026-12-20; one report has been read on a device (2026-12-23, the
+fast pattern design, version 0.3.0). A design ignores the describe frame's payload; the layout
+is what the design's simulation and the driver are written against.
 
 ## What the reader checks
 
