@@ -20,7 +20,8 @@
 //! `LOGICA_BENCH_MB` (default 64) sets the packed bytes of stages 1 to 4; `LOGICA_BENCH_SECONDS`
 //! (default 5) the length of stage 5 (60 for the sustained run); `LOGICA_BENCH_SIGNALS` a
 //! comma-separated subset of `pattern4,pattern8,pattern16,pattern32,sparse,worst,plain4,plain8,plain16,plain32,fold2,fold1,foldrun2,foldrun1`; `LOGICA_BENCH_DIR` where
-//! the working files go (the temporary folder); `LOGICA_BENCH_STAGES` a subset of
+//! the working files go (the temporary folder); `LOGICA_BENCH_PIECE` the bytes of one piece (358,400; the
+//! relay's reads on macOS are 4,096), in whole blocks; `LOGICA_BENCH_STAGES` a subset of
 //! `generate,reader,feeder,stages,relay,store,engine`.
 
 use std::sync::Arc;
@@ -45,8 +46,18 @@ use logica_fnirsi_dla_protocol::packed::{
 };
 use serde_json::json;
 
-/// A read of the relay at 100 MS/s: 350 packets of 1 KiB.
-const PIECE: usize = 350 * BLOCK_BYTES;
+/// The bytes of one piece, a read of the link: `LOGICA_BENCH_PIECE`, or 350 packets of 1 KiB.
+fn piece_bytes() -> usize {
+    static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| match std::env::var("LOGICA_BENCH_PIECE") {
+        Ok(text) => text
+            .parse()
+            .ok()
+            .filter(|bytes: &usize| *bytes > 0 && bytes.is_multiple_of(BLOCK_BYTES))
+            .expect("LOGICA_BENCH_PIECE: whole blocks of 1,024 bytes"),
+        Err(_) => 350 * BLOCK_BYTES,
+    })
+}
 
 #[derive(Clone, Copy)]
 struct Signal {
@@ -121,12 +132,12 @@ impl Generator {
         Self { signal, encoder: Encoder::new(signal.width), next: 0, bytes: Vec::new() }
     }
 
-    /// The next `PIECE` bytes (or a little more: whole blocks).
+    /// The next `piece_bytes` bytes (or a little more: whole blocks).
     fn piece(&mut self) -> Vec<u8> {
         let mut out = std::mem::take(&mut self.bytes);
         out.clear();
-        out.reserve(PIECE + BLOCK_BYTES);
-        while out.len() < PIECE {
+        out.reserve(piece_bytes() + BLOCK_BYTES);
+        while out.len() < piece_bytes() {
             let i = self.next;
             self.next += 1;
             self.encoder.push((self.signal.sample)(i), &mut |b| out.extend_from_slice(&block_to_bytes(b)));
@@ -162,11 +173,11 @@ impl Template {
         Self { blocks, firsts, samples }
     }
 
-    /// Piece `n` of the endless stream: `PIECE / BLOCK_BYTES` blocks, numbered on from the
+    /// Piece `n` of the endless stream: `piece_bytes() / BLOCK_BYTES` blocks, numbered on from the
     /// piece before.
     fn piece(&self, n: u64) -> Vec<u8> {
-        let per_piece = (PIECE / BLOCK_BYTES) as u64;
-        let mut out = Vec::with_capacity(PIECE);
+        let per_piece = (piece_bytes() / BLOCK_BYTES) as u64;
+        let mut out = Vec::with_capacity(piece_bytes());
         for number in n * per_piece..(n + 1) * per_piece {
             let at = (number % self.firsts.len() as u64) as usize;
             let cycle = number / self.firsts.len() as u64;

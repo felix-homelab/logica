@@ -140,8 +140,96 @@ changes at every sample (plain blocks only) drops a few words a block, said, bef
 the link.
 
 Runs of whole samples are the simplest thing that meets the goal. They do badly on a bus of
-which one line toggles fast while the others rest. A later version may pack per line or per
-byte; the version field is there for that.
+which one line toggles fast while the others rest. A denser kind of block is written down below
+and tried out; nothing sends it.
+
+## Blocks of changes
+
+**Not sent by any design, and refused by every reader** (2026-12-23, issue #250,
+[ADR 0021](../../../docs/adr/0021-blocks-of-changes.md), proposed). The section fixes the format
+for the reference encoder (`packed::ChangesEncoder`) and the trial encoder on the chip; it may
+still change until the ADR is accepted. A reader that meets such a block today says that it does
+not know flag bits 0x40.
+
+A block of changes has **flag bit 6** set and bit 2 clear, in version 1. Its other flags and words
+0 to 3 and 255 are those of every block. It holds whole 32-bit words of samples, as the word at a
+time encoder packs them (K samples of the block's width, the first in the lowest bits).
+
+| Word | Content |
+|---|---|
+| 4 | the block's first word of samples, as it is |
+| 5 to 253 | the changes: groups of 4 bits, the first in the lowest bits of word 5 |
+| 254 | bits 7:0 the words of 4 to 253 that are used; bits 27:8 the words of samples the block holds, at most 131,072; bits 30:28 the distance (below); bit 31 0 |
+
+**A word's change** is each of its samples xor the sample before it, the first one's with the
+last sample of the word before. With `d` bits from a sample to the next it is
+`w ^ ((w << d) | (before >> (32 - d)))`, and `w ^ before` with 32. The distance `d` is 2^(bits
+30:28 of word 254): the block's width, except in a folded capture, where it is the real channels, 2
+or 1, so that a sample time is compared with the one before it. A word in which nothing changes has
+the change 0 and is only counted.
+
+**Each word with a change** adds these groups, in this order:
+
+1. **The gap**, the number of words without a change since the last word with one, or since the
+   block's first word:
+
+   | Gap | Groups |
+   |---|---|
+   | 0 to 11 | the gap |
+   | 12 to 27 | 12, then gap - 12 |
+   | 28 to 283 | 13, then gap - 28 in two groups, the low one first |
+   | 284 to 65,819 | 14, then gap - 284 in four groups, the lowest first |
+   | 65,820 to 131,355 | 15, then gap - 65,820 in four groups, the lowest first |
+
+2. **What changed**, one group. A word is 8 groups, group 0 its bits 3:0:
+
+   | Value | Meaning | Followed by |
+   |---|---|---|
+   | 0 | with a gap of 0: the changes end here | nothing; the rest of the block is 0 |
+   | 1 | the same change as the block's last | nothing |
+   | 2 | the same change as the one before the block's last | nothing |
+   | 3 | two groups or more changed | a mask in two groups, the low one first (bit g: group g), and the changed groups, the lowest first |
+   | 8 to 15 | only group 0 to 7 changed | that group's bits |
+   | 4 to 7 | not used | |
+
+   Value 1 goes before 2, and both before the others. The block's first word is not a change, and
+   nothing is known of the block before.
+
+The changes end at the first pair of zeros or at the end of word 253. The words of samples after
+the last change, up to the count in word 254, have none. So a lone change costs 12 bits at every
+width, a signal whose change repeats 8, and a word of noise 48.
+
+**An example.** 8 channels, 4 samples to a word, a capture of 7 words: `00000000` three times;
+`01010000` (channel 0 rises at the third sample); `01010101`; `00000101` (it falls at the third);
+`11010101` (it rises at the first, channel 4 at the last).
+
+| Word of samples | Change | Groups |
+|---|---|---|
+| `00000000` | the block's first | in word 4 |
+| `00000000`, `00000000` | 0 | none, a gap of 2 |
+| `01010000` | `00010000` | 2; 12 (group 4); 1 |
+| `01010101` | 0 | none, a gap of 1 |
+| `00000101` | `00010000` | 1; 1 (as the last) |
+| `11010101` | `10000001` | 0; 3; 1, 8 (mask 0x81); 1, 1 |
+
+The block is `4C500148 00000000 00000000 00000000 00000000 130111C2 00000118`, zeros up to word
+253, `30000703` (3 words used, 7 words of samples, distance 2^3) and the checksum `3671880E`.
+
+**How the encoder chooses** (`packed/changes.rs`), a word of samples at a time:
+
+- **A block goes out when the next word does not go into it**, or at a cut, a drop or the
+  capture's end, never sooner. So a capture's first block holds at least 250 words unless one of
+  these or the flush ends it, and exactly 250 when a cut comes after 250.
+- **Plain beside it.** The first 250 words are kept as they are as well. If their changes, with the
+  first word, take 1,920 groups or more of the 2,000, the block goes out plain: it would save less
+  than 4 %. On the signals of #250 that costs at most 0.4 % more blocks than going plain only when
+  the changes do not fit. In return 22 to 66 % of the blocks of the three densest buses come plain
+  instead of 2 to 39 %, and those are the slowest ones to read as changes.
+- **Full by what is there.** After 250 words a word with a change goes in while fewer than 1,984
+  groups are used; the most a word takes is 16. A word without a change always goes in.
+- **By time** as the word at a time encoder, and at the latest at 131,072 words, for which the gap
+  has a code. (2^17 clocks is the design's flush, so there the time comes first.)
+- **Cuts and drops** as there: a cut begins a block with flag bit 5, a drop one with bit 4.
 
 ## Older and newer readers
 

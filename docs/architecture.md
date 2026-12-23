@@ -341,6 +341,9 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   channel's edges, handed to the engine's sink, which is why `BlockSink` is `Send`). A slow stage
   holds back the one before it and the reads of the link last; order, losses and drops are
   reported as on one thread, and a failure of any stage ends all of them and is reported once.
+  On macOS 256 reads of one burst each wait at once (4 larger ones elsewhere), which holds about
+  4 ms of the stream while that thread is held up on a busy computer. A raised priority of the
+  thread was tried and gave nothing (`firmware/usb3-research.md`, #255).
 - **The capture guard** (ADR 0018) looks at most once a second while a capture runs: at the
   memory the engine counts for capture data (`CaptureStore::resident_bytes`, the cache, decoded
   frames and value series) and the free space on the working folder's disk. It warns once per

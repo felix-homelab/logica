@@ -157,6 +157,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **A busy Mac loses less of a DLA stream.** On macOS the driver keeps 256 reads of the stream
+  waiting instead of 32. On a DLA-32 Plus, measured with the bench tool while the computer was
+  busy, the analyser's link then carried 231 to 242 MB/s where it had carried 181 to 207. That
+  is still short of the 256 MB/s that a busy signal needs on 2 to 16 channels at their top
+  rates. Windows and Linux are as before. (#259)
+
 - **The fast capture design chooses its samples in one place for every channel count.** The blocks
   it sends are the same, byte for byte, at every rate and width; the design takes about 1,200
   fewer of the FPGA's 17,500 logic cells, which makes room for the trigger. That trigger will

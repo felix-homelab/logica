@@ -351,6 +351,15 @@ cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 stream
 cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 ```
 
+**The reads that wait** (#255). `LOGICA_READS_WAITING=<n>` keeps `n` reads waiting, 1 to 1,024,
+instead of the driver's own number (256 on macOS, 4 elsewhere; on Linux the system limits what
+they may hold together, and reads there are large). The minute line and the end of `usb3 relay`
+count the gaps between two pieces that were longer than the waiting reads last at 268 MB/s,
+their sum and the longest gap. That time grows with the reads (about 0.5 ms with 32, 4 ms with
+256), so counts from two settings do not measure the same length. A gap includes what the
+reading thread did with the piece before (and `LOGICA_RELAY_PAUSE`); in a stream far below the
+relay's rate the reads last longer than the count assumes.
+
 `LOGICA_RELAY_PAUSE=1000@100` stops reading for a second after 100 MB, so that the memory fills
 and the relay then passes as fast as it can; `LOGICA_RELAY_ARM` is the arming time in tenths of
 a microsecond, from 3 to 20. `design` answers that build 114's answer is not a report: the
