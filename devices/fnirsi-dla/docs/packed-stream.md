@@ -381,6 +381,46 @@ and its version is the design's; anything else changes nothing.
 | 5 | outputs | word 0: the outputs on in 11:8, align in 12; then for each of the four its period and high time in the design's units. A period of an output that is on is 1 to 2^28 - 1, the high time at most the period |
 | 6 | light | word 0: the state in 11:8: off 0, ready 1, on USB 2 2, fault 3 |
 
+## The trigger
+
+The rule of our capture design's trigger (#241, added 2026-12-23). The protocol crate's
+`trigger::Trigger` is its reference; no design has it yet. The table is the settings frame's
+(above).
+
+- It looks at the **samples the capture keeps** (after the divider), of **all 32 inputs**,
+  whether they are captured or not.
+- A sample matches a level when every condition holds. An edge compares with the kept sample
+  before, so two edges in a level fall on the same sample, and the capture's first sample has no
+  edge.
+- A level is complete when it has counted to its count. The next one looks from the sample
+  **after** it. The sample that completes the last level is the one the trigger fires on.
+- A level with an edge condition counts every sample that matches. A level of low and high only
+  counts each time it *becomes* true, and counts at once if it is true at the first sample it
+  looks at. So a level with no condition is true once, and with a count above 1 never completes.
+  The stock analyser's count was measured with edges only; for levels this is our choice.
+- It looks from a given sample on. The design is to look once it holds the block that comes
+  before the trigger's, so from 250 times the samples in a word; an edge at that sample compares
+  with the one before.
+
+### The vectors
+
+`cargo run -p logica-fnirsi-dla-protocol --example trigger_vectors -- <folder> [random cases]
+[seed]` writes `vectors.hex` for the design's testbench: a directed set and 200 random cases, one
+36-bit number a line for `$readmemh`, the kind in bits 35:32 and the value in 31:0. A case is its
+lines of kind 1, 2, 3 and 4, in this order:
+
+| Kind | Value |
+|---|---|
+| 1 | a word of the trigger table's frame, in order (5 words and 4 a level) |
+| 2 | the first sample the trigger looks at |
+| 3 | a kept sample, all 32 inputs, input 0 in bit 0; the first is sample 0 |
+| 4 | the end of the case: the sample it fires on, `ffffffff` for none |
+| f | the end of the file (value 0) |
+
+At a divide above 1 the testbench holds each sample for that many of its own. `trigger_check
+<vectors.hex> <fired>` takes a file with the sample the design fired on in each case, one a line
+in hexadecimal, and compares it with the reference.
+
 ## What the reader checks
 
 - The mark, the version and the checksum. A block that fails is refused, and its samples
