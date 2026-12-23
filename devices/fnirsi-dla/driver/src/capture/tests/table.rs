@@ -79,6 +79,18 @@ fn the_table_goes_before_the_start_with_a_new_nonce() {
 }
 
 #[test]
+fn a_trigger_that_fires_after_a_minute_still_gives_the_capture() {
+    let blocks = triggered(Width::W4, 2_000, |index| u32::from(index >= 8_000));
+    let mut bench = release(&blocks);
+    // a read of 250 ms that brings nothing, 240 times
+    bench.waits_first = 240;
+    let mut device = device(&mut bench);
+    device.configure(&config(vec![0], 1e6, 1_000, rising(0))).unwrap();
+    let outcome = device.run(&mut Recorder::default(), &StopSignal::new()).unwrap();
+    assert_eq!(outcome, RunOutcome { samples: 1_000, stopped: false });
+}
+
+#[test]
 fn a_design_that_does_not_take_the_table_gives_an_error_and_no_capture() {
     for silent in [false, true] {
         let mut bench = release(&[]);

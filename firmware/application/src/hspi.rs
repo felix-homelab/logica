@@ -38,6 +38,8 @@ pub const USER_BITS: u32 = 0x03FF_FFFF;
 /// The free bits of a describe frame (`fpga::DESCRIBE` in `devices/fnirsi-dla/protocol`): a
 /// capture design that reports itself answers it with its report as a frame of its own.
 pub const DESCRIBE_FRAME: u32 = 3;
+/// The free bits of a stop frame (`fpga::STOP` there): a capture design ends its capture on it.
+pub const STOP_FRAME: u32 = 2;
 
 /// The two bytes the host chooses when the block is switched on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -590,6 +592,10 @@ pub(crate) mod tests {
         pub put: Vec<u32>,
         pub sent: Vec<(u32, Vec<u32>)>,
         pub deaf: bool,
+        /// Credits the FPGA has left over: it answers a describe frame at once.
+        pub owed: u32,
+        /// The received flag, as a frame left it that nothing has waited for yet.
+        pub waiting: bool,
     }
 
     impl Link {
@@ -611,6 +617,10 @@ pub(crate) mod tests {
             }
             self.put.resize(SEND_BUFFER_WORDS, 0);
             self.sent.push((user, self.put[..usize::from(words)].to_vec()));
+            if user == DESCRIBE_FRAME && self.owed > 0 {
+                self.owed -= 1;
+                self.waiting = self.deliver().arrived;
+            }
             Sent {
                 done: true,
                 flags: FLAG_SENT,
@@ -634,6 +644,19 @@ pub(crate) mod tests {
 
         pub fn credit(&mut self) -> Frame {
             self.credits += 1;
+            // the flag of a frame that came already ends the wait at once, and the credit is
+            // left over
+            if core::mem::take(&mut self.waiting) {
+                self.owed += 1;
+                let sc = self.number | (u8::from(self.toggle) << 4);
+                let (udf, flags) = (self.udf, FLAG_RECEIVED);
+                return Frame { arrived: true, flags, sc_before: sc, sc_after: sc, udf, ..Frame::default() };
+            }
+            self.deliver()
+        }
+
+        /// The FPGA's next frame comes.
+        pub fn deliver(&mut self) -> Frame {
             let sc_before = self.number | (u8::from(self.toggle) << 4);
             let count = self.count;
             let mut frame =
@@ -719,6 +742,9 @@ pub(crate) mod tests {
             self.0.registers()
         }
         fn hspi_write(&mut self, register: Register, value: u32) {
+            if register == Register::IntFlag && value & u32::from(FLAG_RECEIVED) != 0 {
+                self.0.waiting = false;
+            }
             self.0.written.push((register, value));
         }
         fn hspi_credit(&mut self, _: u32) -> Frame {

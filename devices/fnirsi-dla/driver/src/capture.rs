@@ -661,8 +661,10 @@ impl Feeder {
         if self.samples.is_empty() {
             self.samples = vec![0; WORDS_AT_ONCE + 8];
         }
-        // the samples must follow the ones held (a gap in the stream ends them)
-        if self.held > 0 && at != self.held_at + self.held as u64 {
+        // the samples must follow the ones held (a gap in the stream ends them). A buffer that is
+        // full already (`block_of_times` may fill it to the brim) goes first too, so that the
+        // sample before the next buffer's first is still the last one held.
+        if self.held == WORDS_AT_ONCE || (self.held > 0 && at != self.held_at + self.held as u64) {
             self.send_samples(sink)?;
         }
         let byte = (value & self.enabled) as u8;

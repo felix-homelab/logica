@@ -46,6 +46,54 @@ use crate::load::{self, Outcome, Request};
 use crate::usb3::{MODE_LEAVE, MODE_SURVEY, StreamTest, Survey, Trial};
 use crate::usb3_control::STREAM_BURST;
 
+/// A command is refused with this while a relay runs, which goes on.
+pub const REFUSED_RELAYING: u8 = 8;
+
+/// The commands that show that a new program has begun, or that this one is leaving: they end a
+/// relay. Identifying the analyser (its version, its description), a new stream, loading a
+/// design, and a restart. `0xD9` ends it too when it asks to leave USB 3 ([`during_relay`]).
+pub const ENDS_A_RELAY: [u8; 6] = [VERSION, DESCRIBE, STREAM_TEST, LOAD, RESTART, ENTER_BOOTLOADER];
+
+/// What a command that arrives while a relay runs does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DuringRelay {
+    /// The relay is ended, then the command is handled.
+    EndsIt,
+    /// The command is handled and the relay runs on: the design's stop, and packets that are
+    /// no command.
+    Passes,
+    /// The command is refused ([`refuse_relaying`]) and the relay runs on. So are the other
+    /// frames to the design, a new setting among them, as long as the link to the FPGA is not
+    /// known to carry one while the relay receives.
+    Refused,
+}
+
+/// What `command` does to a relay that runs.
+pub fn during_relay(command: &[u8]) -> DuringRelay {
+    let Some(&[MARK, code]) = command.first_chunk::<2>() else {
+        return DuringRelay::Passes;
+    };
+    if ENDS_A_RELAY.contains(&code) || (code == TRY_USB3 && command.get(3) == Some(&MODE_LEAVE)) {
+        return DuringRelay::EndsIt;
+    }
+    let stop = code == HSPI
+        && command.get(2) == Some(&HSPI_SEND)
+        && command.get(4..8).is_some_and(|user| {
+            user.iter().rev().fold(0, |all, &byte| all << 8 | u32::from(byte)) & hspi::USER_BITS
+                == hspi::STOP_FRAME
+        });
+    if stop { DuringRelay::Passes } else { DuringRelay::Refused }
+}
+
+/// The reply to a command that is refused because a relay runs.
+pub fn refuse_relaying(command: &[u8], reply: &mut Reply) -> bool {
+    *reply = [0; REPLY_BYTES];
+    reply[0] = MARK;
+    reply[1] = command.get(1).copied().unwrap_or(0);
+    reply[3] = REFUSED_RELAYING;
+    true
+}
+
 /// Every reply is this long.
 pub const REPLY_BYTES: usize = 64;
 /// The version of the commands from `0xD0` on.
@@ -207,8 +255,14 @@ fn send_frame<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: u
 /// and the others), the receive buffer the frame went to, the block's flags and status after it,
 /// and from byte 8 the frame's first bytes; the host reads the rest of a longer report from that
 /// buffer (`0xDC` with 4). A design from before the report takes the frame and sends nothing.
+///
+/// A design that is still owed a credit, as after a capture whose relay gave credits ahead,
+/// answers as soon as it has the describe frame, before this gives its own. So the buffer is
+/// not told from the block's toggle before the credit, but from the toggle after the last frame.
 fn ask_design<H: Hardware>(hardware: &mut H, config: Config, within_ms: u8, result: &mut Reply) {
     hardware.hspi_put(0, &[0]);
+    // a frame that came before this one is not the answer to it
+    hardware.hspi_write(Register::IntFlag, u32::from(hspi::FLAG_RECEIVED));
     if !send_frame(hardware, config, hspi::DESCRIBE_FRAME, 1).done {
         result[4] = ASKED_NOT_TAKEN;
         return;
@@ -218,8 +272,10 @@ fn ask_design<H: Hardware>(hardware: &mut H, config: Config, within_ms: u8, resu
         result[4] = ASKED_SILENT;
         return;
     }
-    // the block fills the buffer its toggle pointed at before the frame
-    let buffer = u8::from(config.cfg & hspi::CFG_RX_TOGGLE != 0 && frame.sc_before & hspi::SC_TOGGLE != 0);
+    // the toggle has moved on past the buffer of the last frame, unless its CRC was wrong
+    let flipped = frame.status & hspi::STATUS_CRC == 0;
+    let buffer =
+        u8::from(config.cfg & hspi::CFG_RX_TOGGLE != 0 && (frame.sc_after & hspi::SC_TOGGLE != 0) != flipped);
     result[4] = ASKED_ANSWERED;
     result[5] = buffer;
     result[6] = frame.flags;
@@ -249,6 +305,16 @@ impl Commands {
     fn stop_hspi<H: Hardware>(&mut self, hardware: &mut H) {
         if self.hspi.take().is_some() {
             hardware.hspi_stop();
+        }
+    }
+
+    /// A command came while a relay was on: the program that started it is gone, or has given
+    /// it up. Its design may still be waiting for a trigger and would take no new trigger
+    /// table, so it is told to stop. A frame the block does not get out is left at that.
+    pub fn relay_left<H: Hardware>(&mut self, hardware: &mut H) {
+        if let Some(config) = self.hspi {
+            hardware.hspi_put(0, &[0]);
+            let _ = send_frame(hardware, config, hspi::STOP_FRAME, 1);
         }
     }
 
@@ -697,6 +763,7 @@ mod tests {
 
     mod ask;
     mod edges;
+    mod relay;
 
     /// The chip as far as the commands see it: the byte that survives a reset, and how often
     /// the chip was restarted.
@@ -797,6 +864,9 @@ mod tests {
         }
 
         fn hspi_write(&mut self, register: Register, value: u32) {
+            if register == Register::IntFlag && value & u32::from(hspi::FLAG_RECEIVED) != 0 {
+                self.link.waiting = false;
+            }
             self.link.written.push((register, value));
         }
 
@@ -857,6 +927,17 @@ mod tests {
         let mut packet = [0u8; 512];
         packet[..2].copy_from_slice(&[MARK, VERSION]);
         assert!(send(&mut commands, &mut chip, &packet).is_some());
+    }
+
+    #[test]
+    fn a_relay_left_behind_tells_the_design_to_stop() {
+        let (mut commands, mut chip) = firmware();
+        commands.relay_left(&mut chip);
+        assert!(chip.link.sent.is_empty(), "the block is off");
+        send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, 1]).unwrap();
+        send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
+        commands.relay_left(&mut chip);
+        assert_eq!(chip.link.sent, [(hspi::STOP_FRAME, vec![0])]);
     }
 
     #[test]
