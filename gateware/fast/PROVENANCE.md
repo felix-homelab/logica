@@ -72,3 +72,11 @@ Later on 2026-12-23 the same agent wrote the trigger (`rtl/fast_trigger.v`, `sim
 (`trigger::Trigger`), nothing else. Archive SHA-256
 `0fe971126fde54bb2ae896e5b54fd34321c5c69cb044f9d6d3f0d47cdc3963bc`: build 203, which makes no
 bitstream.
+
+Later on 2026-12-23 the same agent wrote the signal outputs (`rtl/fast_outputs.v`,
+`sim/outputs_tb.v`, `sim/check_outputs.sh`, the outputs' files in `fit/`, #241) from the plan in
+#241, the outputs frame in `devices/fnirsi-dla/docs/packed-stream.md`, the pins in
+`devices/fnirsi-dla/docs/pinout.md` and the output cell as `gateware/stream/rtl/stream_core.v` uses
+it, nothing else. Archive SHA-256
+`a8bb28cd6b9b1b903b914ca73d8e7f498cae0909bf0bc791df6ae87af9818c71`: build 231, which makes no
+bitstream.
