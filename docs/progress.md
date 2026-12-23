@@ -263,7 +263,9 @@ Logica
     │   │   │           crate (ADR 0020); the fast design sends the status and confirms
     │   │   │           the start, in simulation, and refuses the other frames until it
     │   │   │           has the parts they set: the release's has the
-    │   │   │           trigger, the outputs and the light.
+    │   │   │           trigger, the outputs and the light. A start can name the lanes in
+    │   │   │           use, and the others cost nothing (G8, in simulation; builds 240 to
+    │   │   │           242); the driver does not name them yet.
     │   │   │           The trigger's rule has its reference and test vectors there, and its
     │   │   │           gateware part fires on the same samples in simulation. The release's
     │   │   │           build has it in: the 250 words before the trigger in the first block,

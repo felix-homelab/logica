@@ -109,6 +109,11 @@ module fast_tb;
     parameter NOISE = 0;
     parameter RECOVER = 0;
     parameter TRIGGER = 0;
+    // word 10 of the starts, the lanes in use (0: all). With it the walking one is only on their
+    // inputs, and on 3, the trigger's; the others are low, or with SPARE = 1 noise
+    parameter [31:0] LANES_USED = 32'd0;
+    parameter SPARE = 0;
+    localparam [31:0] USED = LANES_USED == 32'd0 ? 32'hFFFF_FFFF : LANES_USED;
     // the signal does not pack: with too few credits the memory fills, and then blocks drop
     localparam BUSY = PACKED == 0 || PERIOD == 1 || NOISE != 0;
     localparam WORDS = 256;
@@ -303,8 +308,8 @@ module fast_tb;
                            || length != (PATTERN != 0 ? 5 : 3)
                            || PATTERN != 0 && (words[body + 3] !== "tap " || words[body + 4] !== "nret"))
                         fail("the release report does not have the release's name");
-                    2: if (length != 1 || words[body] !== {8'd0, 8'd0, 8'd8, 8'd0})
-                        fail("the release report is not version 0.8.0");
+                    2: if (length != 1 || words[body] !== {8'd0, 8'd0, 8'd9, 8'd0})
+                        fail("the release report is not version 0.9.0");
                     3: if (length != 2 || words[body] !== 32'd1_000_000_000 || words[body + 1] !== 32'd1000)
                         fail("the release report does not count in ns down to 1 MS/s");
                     4: begin
@@ -334,8 +339,8 @@ module fast_tb;
                     end
                     11: if (length != 3 || words[body] !== 32'd4 || words[body + 1] !== 32'd5000 || words[body + 2] !== 32'h0FFF_FFFF)
                             fail("the release report does not say its four outputs in units of 5 ns");
-                    12: if (length != 3 || words[body] !== 32'd1 || words[body + 1] !== 32'd6 || words[body + 2] !== 32'd0)
-                            fail("the release report does not say settings version 1 and six status words");
+                    12: if (length != 3 || words[body] !== 32'd1 || words[body + 1] !== 32'd6 || words[body + 2] !== 32'd1)
+                            fail("the release report does not say settings version 1, six status words and lanes in use");
                     default: fail("the release report has a field the release does not have");
                 endcase
                 at = body + length;
@@ -388,7 +393,7 @@ module fast_tb;
         reg [63:0] value;
         begin
             value = PERIOD != 0 && TIMES == 1 ? n / PERIOD : n[10] ? n : {n[63:10], 10'd0};
-            pattern_at = value & ((64'd1 << CH) - 1);
+            pattern_at = value & ((64'd1 << CH) - 1) & USED;
         end
     endfunction
 
@@ -408,7 +413,7 @@ module fast_tb;
         begin
             pins_then = noise(n * NS + p);
             noise_at = 32'd0;
-            for (c = 0; c < CH; c = c + 1) noise_at[c] = pins_then[input_of[c]];
+            for (c = 0; c < CH; c = c + 1) noise_at[c] = USED[c] && pins_then[input_of[c]];
         end
     endfunction
     integer noise_checked = 0;          // sample times
@@ -522,7 +527,7 @@ module fast_tb;
                             end
                             if (phase >= 0) begin
                                 for (lane = 0; lane < CH; lane = lane + 1)
-                                    if (bits[lane] !== (((at_ns + phase) / STEP) % 32 == input_of[lane]))
+                                    if (bits[lane] !== (USED[lane] && ((at_ns + phase) / STEP) % 32 == input_of[lane]))
                                         fail("a channel is not the input the map names for it");
                             end
                             bits_before = bits;
@@ -832,10 +837,17 @@ module fast_tb;
 
     // ---- the inputs: a walking one in steps of STEP ns, or noise in steps of 1, between the I/O
     // clock's edges ----
+    reg [31:0] pins_used = 32'hFFFF_FFFF;
+    integer    used_at;
     initial begin
         #0.5;
+        if (LANES_USED != 32'd0) begin
+            pins_used = 32'd8;
+            for (used_at = 0; used_at < CH; used_at = used_at + 1)
+                if (LANES_USED[used_at]) pins_used[input_of[used_at]] = 1'b1;
+        end
         forever begin
-            pins = NOISE != 0 ? noise(step) : 32'd1 << (step % 32);
+            pins = NOISE != 0 ? noise(step) : 32'd1 << (step % 32) & pins_used | (SPARE != 0 ? noise(step) & ~pins_used : 32'd0);
             step = step + 1;
             #(NOISE != 0 ? 1 : STEP);
         end
@@ -918,6 +930,7 @@ module fast_tb;
             if (PATTERN == 0) for (lane_at = 0; lane_at < 16; lane_at = lane_at + 1)
                 payload[6 + lane_at / 6] = payload[6 + lane_at / 6] | {27'd0, map[lane_at]} << (5 * (lane_at % 6));
             payload[9] = PERIOD;
+            payload[10] = LANES_USED;
             payload[11] = {nonce, 15'd0, waiting};
             mcu_send(26'd1, 12);
             start_nonce = nonce;
@@ -1081,7 +1094,7 @@ module fast_tb;
         if (PATTERN != 0) begin
             payload[6] = 32'd0; payload[7] = 32'd0; payload[8] = 32'd0;
         end
-        payload[10] = 32'd0;
+        payload[10] = LANES_USED;
         payload[11] = 32'hBEEF_0000;
         mcu_send(26'd1, RELEASE != 0 ? 12 : PATTERN != 0 ? (PERIOD != 0 ? 10 : 2) : 9);
         repeat (200) @(negedge clk);
