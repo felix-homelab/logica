@@ -259,8 +259,9 @@ Logica
     │   │   │           crate (ADR 0020); the fast design sends the status and confirms
     │   │   │           the start, in simulation, and refuses the other frames until it
     │   │   │           has the parts they set.
-    │   │   │           The trigger's rule has its reference and test vectors in that crate; no
-    │   │   │           design has the trigger yet (G3, G5).
+    │   │   │           The trigger's rule has its reference and vectors in that crate; its
+    │   │   │           gateware part fires on the same samples in simulation and fits (build
+    │   │   │           203); no design has the trigger in it yet (G5).
     │   │   │           The driver offers the report's list of rates and no others, tested
     │   │   │           against the fake firmware
     │   │   ├── [x] packer: the encoder of the packed stream

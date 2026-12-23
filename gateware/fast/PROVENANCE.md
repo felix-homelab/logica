@@ -66,3 +66,9 @@ Later on 2026-12-23 the same agent added the settings frames and the status word
 `devices/fnirsi-dla/docs/packed-stream.md` and its readers in `devices/fnirsi-dla/protocol`, nothing
 else. Archive SHA-256 `8df5a699b2c085507b5ee82013481fa055f706756355bacd0574ed460eac0e87`: builds
 194 and 195, whose bitstreams stay out of the repository.
+
+Later on 2026-12-23 the same agent wrote the trigger (`rtl/fast_trigger.v`, `sim/trigger_tb.v`,
+`sim/check_trigger.sh`, `fit/`, #241) from the plan in #241 and the protocol crate's reference
+(`trigger::Trigger`), nothing else. Archive SHA-256
+`0fe971126fde54bb2ae896e5b54fd34321c5c69cb044f9d6d3f0d47cdc3963bc`: build 203, which makes no
+bitstream.
