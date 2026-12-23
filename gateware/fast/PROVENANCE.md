@@ -85,3 +85,10 @@ Later on 2026-12-23 the same agent wrote the signal outputs (`rtl/fast_outputs.v
 it, nothing else. Archive SHA-256
 `a8bb28cd6b9b1b903b914ca73d8e7f498cae0909bf0bc791df6ae87af9818c71`: build 231, which makes no
 bitstream.
+
+Later on 2026-12-23 the same agent wrote the light (`rtl/fast_light.v`, `sim/light_tb.v`,
+`sim/check_light.sh`, #241) from the table in #241, the light frame in
+`devices/fnirsi-dla/docs/packed-stream.md` and the light in `gateware/stream/rtl/stream_core.v`,
+nothing else. Archive SHA-256
+`cdb40bec5f0999068f8d220a87497e523aeda4a24f56ce5636904b33049c887c`: build 235, which makes no
+bitstream.
