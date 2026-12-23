@@ -277,6 +277,8 @@ Logica
     │   │   │   │       in simulation, in the fast design on a device at 1 GS/s
     │   │   │   ├── [~] A block that begins at the trigger's word (#241, G4): in simulation;
     │   │   │   │       the reference encoder has the same cut; no design drives it yet
+    │   │   │   ├── [~] Blocks of changes, a denser code than runs (#250, ADR 0021 proposed):
+    │   │   │   │       the reference encoder and its vectors; nothing sends or reads them
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
