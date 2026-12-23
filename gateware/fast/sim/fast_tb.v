@@ -905,7 +905,7 @@ module fast_tb;
                 credit = ~credit;
                 repeat (25) @(negedge clk);
             end
-            repeat (3 * BLOCK_NS / 20 + 2000) @(negedge clk);
+            repeat ((3 * BLOCK_NS + fires_on * NS) / 20 + 2000) @(negedge clk);
             if (frames != 0) fail("a block came before the trigger");
             stop_and_end;
             if (frames != 1 || next_index != 64'd0) fail("a stop while waiting did not give the empty last block alone");
