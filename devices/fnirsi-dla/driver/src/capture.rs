@@ -31,8 +31,8 @@ use logica_fnirsi_dla_protocol::packed::{
 };
 
 /// The rates offered: 100 MHz divided by a whole number.
-const RATES_HZ: [f64; 17] =
-    [100e6, 50e6, 25e6, 20e6, 10e6, 5e6, 2e6, 1e6, 500e3, 200e3, 100e3, 50e3, 20e3, 10e3, 5e3, 2e3, 1e3];
+const RATES_HZ: [f64; 18] =
+    [100e6, 50e6, 25e6, 20e6, 10e6, 5e6, 4e6, 2e6, 1e6, 500e3, 200e3, 100e3, 50e3, 20e3, 10e3, 5e3, 2e3, 1e3];
 /// The longest capture on this path: the capture store's ceiling (2^53 samples, one fewer here so
 /// that the count is a safe integer in the window). Nothing on the wire or in the design counts
 /// samples: the start command carries no count and the index in a block is 64 bits, so the stock

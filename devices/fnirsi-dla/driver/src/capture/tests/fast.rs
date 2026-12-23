@@ -128,6 +128,8 @@ fn the_fast_builds_that_divide_capture_every_width_at_lower_rates() {
         (Width::W16, 50e6, (0..16).map(|channel| channel * 2).collect()),
         (Width::W32, 10e6, (0..32).collect()),
         (Width::W32, 1e6, (0..20).collect()),
+        (Width::W8, 40e6, (0..8).collect()),
+        (Width::W32, 4e6, (0..32).collect()),
     ] {
         let samples = signal(3_000, width.mask());
         let mut blocks = Vec::new();

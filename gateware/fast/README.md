@@ -162,9 +162,9 @@ The faster ones are more than 250 MB/s of samples, the most the relay passes wit
 **Which rates.** The design takes every whole divide from the top to 2^24 - 1 ns; which of
 those a person is offered is the driver's list (`driver/src/design.rs`, `RATES_HZ`): the
 1-2-5 steps (500, 200, 100, 50, 20, 10, 5, 2, 1 MS/s) and the powers of two above them (250,
-125, 62.5 MS/s), and 25 MS/s, as far as a width's top allows. That is the list the window
-already has for every design, and every entry from 1 GS/s down is a whole number of
-nanoseconds, so no step needed a divider of its own. The report says 1,000 as the most divide
+125, 62.5 MS/s), 25 MS/s, and the stock analyser's 40 and 4 MS/s (25 and 250 ns), as far as
+a width's top allows. Every entry from 1 GS/s down is a whole number of nanoseconds, so no
+step needed a divider of its own. `check.sh` also runs 25 and 250 ns, on 8 and 32 lanes. The report says 1,000 as the most divide
 (1 MS/s, `design::FAST_MOST_DIVIDE`): the floor this step was asked for, and the slowest rate
 tried on a device. Slower would only need a larger number in the report; a block of 4 lanes
 at 1 MS/s already takes 2 ms to fill, at 1 kS/s it would take 2 s, which the host's stop and

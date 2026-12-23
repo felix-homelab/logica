@@ -28,14 +28,16 @@ memory_files=(gateware/fast/sim/memory_stand_in.v gateware/memory/rtl/ddr3_fifo.
 # pattern, memory, modes from the start, mode, and the nanoseconds a sample takes (0: the mode's
 # own); then each width at lower rates of 1 GS/s divided by a whole number (rtl/fast_divide.v):
 # 1-2-5 steps down to 1 MS/s, divides under 8 that keep 1 to 3 samples a clock, and 32 lanes at
-# 100 MS/s, more than the core takes
+# 100 MS/s, more than the core takes; 40 and 4 MS/s (25 and 250 ns), the stock analyser's rates
+# that are no 1-2-5 step
 runs=("1 0 0 0 0" "0 0 0 0 0" "1 1 1 0 0" "0 1 1 0 0")
 [ "${FAST_MODES:-all}" != old ] && for mode in 1 2 3 4 5 6 7; do runs+=("1 1 1 $mode 0" "0 1 1 $mode 0"); done
 [ "${FAST_MODES:-all}" != old ] && runs+=(
     "1 1 1 0 5" "0 1 1 0 5" "1 1 1 0 6" "1 1 1 0 10" "1 1 1 0 1000" "0 1 1 0 1000"
     "1 1 1 1 9" "1 1 1 1 10" "0 1 1 1 10" "1 1 1 1 1000"
     "1 1 1 2 20" "0 1 1 2 20" "1 1 1 2 1000" "0 1 1 2 1000" "1 1 1 2 10"
-    "1 1 1 3 3" "0 1 1 3 3" "1 1 1 3 4" "1 1 1 3 5" "0 1 1 3 5" "1 1 1 3 7" "1 1 1 3 100" "1 1 1 3 1000")
+    "1 1 1 3 3" "0 1 1 3 3" "1 1 1 3 4" "1 1 1 3 5" "0 1 1 3 5" "1 1 1 3 7" "1 1 1 3 100" "1 1 1 3 1000"
+    "1 1 1 0 25" "0 1 1 0 25" "1 1 1 0 250" "1 1 1 2 25" "1 1 1 2 250" "0 1 1 2 250")
 [ -n "${FAST_RUNS:-}" ] && IFS=';' read -r -a runs <<< "$FAST_RUNS"
 names=("8 channels at 250 MS/s" "16 channels at 125 MS/s" "32 channels at 62.5 MS/s" "4 channels at 500 MS/s"
        "2 channels at 1 GS/s, folded" "1 channel at 1 GS/s, folded" "4 channels at 1 GS/s" "32 channels at 125 MS/s")

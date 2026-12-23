@@ -280,7 +280,7 @@ fn the_fast_builds_that_divide_offer_every_width_down_to_one_megasample() {
     // and nothing under 1 MS/s
     assert_eq!(
         capabilities.rates_hz,
-        [1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 62.5e6, 50e6, 25e6, 20e6, 10e6, 5e6, 2e6, 1e6]
+        [1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 62.5e6, 50e6, 40e6, 25e6, 20e6, 10e6, 5e6, 4e6, 2e6, 1e6]
     );
     // 1 and 2 channels fold at 1 GS/s only; under it they take the 4-lane width as it is
     let folded = plan(&[3, 9], 1e9, Some(&report)).unwrap();
@@ -318,4 +318,25 @@ fn the_fast_builds_that_divide_offer_every_width_down_to_one_megasample() {
     assert!(error.0.contains("1 MS/s at the slowest"), "{error}");
     let error = plan(&[0], 3e6, Some(&report)).unwrap_err();
     assert!(error.0.contains("whole number"), "{error}");
+}
+
+#[test]
+fn every_rate_of_the_stock_analyser_is_offered() {
+    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    let capabilities = capabilities_from(&report, 32).unwrap();
+    for rate in crate::setup::RATES_HZ {
+        let rate = f64::from(rate);
+        assert!(capabilities.rates_hz.contains(&rate), "{rate}");
+        // 1 and 2 channels take every one; 1 GS/s folded
+        assert!(capabilities.check(&config(&[0, 1], rate)).is_ok(), "{rate}");
+        assert!(plan(&[0, 1], rate, Some(&report)).is_ok(), "{rate}");
+    }
+    let all: Vec<u32> = (0..32).collect();
+    for (rate, divide) in [(40e6, 25), (4e6, 250)] {
+        assert!(capabilities.check(&config(&all, rate)).is_ok(), "{rate}");
+        assert_eq!(plan(&all, rate, Some(&report)).unwrap().divide, divide);
+    }
+    // 40 MS/s is no whole number of the 100 MHz clocks of a design without a report
+    assert!(plan(&[0], 40e6, None).is_err());
+    assert_eq!(plan(&[0], 4e6, None).unwrap().divide, 25);
 }
