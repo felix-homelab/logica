@@ -257,6 +257,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A capture with Logica's firmware waits for its trigger as long as it takes.** The firmware
+  ended the stream when nothing had come for two seconds, and the capture failed. It now gives a
+  stream up only when the computer stops taking what is there, and then halts it, so that the
+  program learns of it. A capture left waiting by a program that ended is stopped when the next
+  program sends its first command. Not tried on the analyser. (#274)
+
 - **Logica's firmware gives the capture design's answer to the question just asked.** After a
   capture the design still had a credit and answered early, and the firmware then read the other
   receive buffer: an old report, or old settings. A capture with a trigger was refused, or ran
