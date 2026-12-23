@@ -220,6 +220,22 @@ fn a_host_that_speaks_or_takes_the_stream_keeps_its_outputs() {
 }
 
 #[test]
+fn an_off_that_went_out_as_a_blocks_number_is_not_counted_as_sent() {
+    let (mut commands, mut chip) = with_design(report(|_| {}));
+    host_switches_an_output_on(&mut commands, &mut chip);
+    chip.link.words = 4;
+    // every copy of the first try meets a block
+    chip.link.meanwhile = vec![crate::hspi::tests::Step::UserFields; 8];
+    commands.host_left();
+    commands.tick(&mut chip, 0);
+    assert_eq!(design_of(&mut chip).outputs_on, 1);
+    assert!(commands.outputs_off_due(), "the status says an output is on");
+    pass(&mut commands, &mut chip, 2 * OFF_AGAIN_MS);
+    assert_eq!(design_of(&mut chip).outputs_on, 0);
+    assert!(!commands.outputs_off_due());
+}
+
+#[test]
 fn a_frame_that_did_not_go_through_is_sent_again() {
     // lost on the way: the status still says the output is on
     let (mut commands, mut chip) = with_design(report(|_| {}));

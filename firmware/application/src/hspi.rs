@@ -38,6 +38,10 @@ pub const USER_BITS: u32 = 0x03FF_FFFF;
 /// The free bits of a describe frame (`fpga::DESCRIBE` in `devices/fnirsi-dla/protocol`): a
 /// capture design that reports itself answers it with its report as a frame of its own.
 pub const DESCRIBE_FRAME: u32 = 3;
+/// The first and the last kind of frame a capture design takes (`fpga::START` and
+/// `settings::LIGHT` there): start, stop, describe, trigger table, outputs, light.
+pub const START_FRAME: u32 = 1;
+pub const LAST_DESIGN_FRAME: u32 = 6;
 /// The free bits of a stop frame (`fpga::STOP` there): a capture design ends its capture on it.
 pub const STOP_FRAME: u32 = 2;
 
@@ -594,6 +598,23 @@ pub(crate) mod tests {
         pub deaf: bool,
         /// A capture design that reports itself, in place of the send design's frames.
         pub design: Option<Design>,
+        /// Credits the FPGA has left over: it answers a describe frame at once.
+        pub owed: u32,
+        /// The received flag, as a frame left it that nothing has waited for yet.
+        pub waiting: bool,
+        /// A block ends during each of the next sends, at this step of it.
+        pub meanwhile: Vec<Step>,
+    }
+
+    /// Where in the sending of a frame a block of the FPGA's ends.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Step {
+        /// Before the user fields are written.
+        Before,
+        /// Between the user fields and the frame's header: the block's takes their place.
+        UserFields,
+        /// After the frame has gone.
+        After,
     }
 
     /// As much of a capture design as the firmware talks to.
@@ -647,17 +668,25 @@ pub(crate) mod tests {
                 return Sent { sc_before: before, sc_after: before, ticks: 600_000, ..Sent::default() };
             }
             self.put.resize(SEND_BUFFER_WORDS, 0);
-            self.sent.push((user, self.put[..usize::from(words)].to_vec()));
+            let step = (!self.meanwhile.is_empty()).then(|| self.meanwhile.remove(0));
+            let mut kind = user;
+            let mut flags = FLAG_SENT;
+            if let Some(step) = step {
+                if step == Step::UserFields {
+                    // the block's number in the capture, never the kind that was meant
+                    kind = 0x100 + self.count;
+                }
+                flags |= self.deliver().flags;
+            }
+            self.sent.push((kind, self.put[..usize::from(words)].to_vec()));
             if let Some(design) = &mut self.design {
-                design.take(user, &self.put[..usize::from(words)]);
+                design.take(kind, &self.put[..usize::from(words)]);
             }
-            Sent {
-                done: true,
-                flags: FLAG_SENT,
-                sc_before: before,
-                sc_after: (before + 1) & 0x0F,
-                ..Sent::default()
+            if user == DESCRIBE_FRAME && self.owed > 0 {
+                self.owed -= 1;
+                self.waiting = self.deliver().arrived;
             }
+            Sent { done: true, flags, sc_before: before, sc_after: (before + 1) & 0x0F, ..Sent::default() }
         }
 
         pub fn registers(&self) -> Registers {
@@ -674,6 +703,14 @@ pub(crate) mod tests {
 
         pub fn credit(&mut self) -> Frame {
             self.credits += 1;
+            // the flag of a frame that came already ends the wait at once, and the credit is
+            // left over
+            if core::mem::take(&mut self.waiting) {
+                self.owed += 1;
+                let sc = self.number | (u8::from(self.toggle) << 4);
+                let (udf, flags) = (self.udf, FLAG_RECEIVED);
+                return Frame { arrived: true, flags, sc_before: sc, sc_after: sc, udf, ..Frame::default() };
+            }
             let asked = self.sent.last().is_some_and(|(user, _)| *user == DESCRIBE_FRAME);
             if let Some(design) = self.design.as_ref().filter(|_| asked) {
                 let answer = design.answer();
@@ -683,8 +720,15 @@ pub(crate) mod tests {
                 let sc_before = self.number | (u8::from(self.toggle) << 4);
                 self.number = (self.number + 1) & SC_NUMBER;
                 self.toggle ^= toggled;
-                return Frame { arrived: true, flags: FLAG_RECEIVED, sc_before, ..Frame::default() };
+                let sc_after = self.number | (u8::from(self.toggle) << 4);
+                let flags = FLAG_RECEIVED;
+                return Frame { arrived: true, flags, sc_before, sc_after, ..Frame::default() };
             }
+            self.deliver()
+        }
+
+        /// The FPGA's next frame comes.
+        pub fn deliver(&mut self) -> Frame {
             let sc_before = self.number | (u8::from(self.toggle) << 4);
             let count = self.count;
             let mut frame =
@@ -770,6 +814,9 @@ pub(crate) mod tests {
             self.0.registers()
         }
         fn hspi_write(&mut self, register: Register, value: u32) {
+            if register == Register::IntFlag && value & u32::from(FLAG_RECEIVED) != 0 {
+                self.0.waiting = false;
+            }
             self.0.written.push((register, value));
         }
         fn hspi_credit(&mut self, _: u32) -> Frame {

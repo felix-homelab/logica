@@ -245,12 +245,33 @@ pub struct Commands {
     watch: watch::Watch,
 }
 
+/// How often at most a frame is sent because frames came in while it went out. A relay has
+/// two credits out, so two blocks can still come after it.
+const SENDS: u32 = 8;
+
 /// Sends the first `words` words of the send buffer to the FPGA. A frame the block did not
 /// get out in time leaves it asking the FPGA for ever (a design that does not receive never
 /// answers), so the block is then switched off and on again with its configuration, which
 /// also brings its receive side back to number 0 and buffer 0.
+///
+/// The user field, which says what kind of frame it is, shares its registers with that of a
+/// frame that comes in: a block that ends meanwhile can send ours out as another kind, which the
+/// design refuses without a word. So a capture design's frame is sent again when a frame came
+/// in meanwhile, [`SENDS`] times at most; a second copy of one that arrived does no harm.
 fn send_frame<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: u16) -> hspi::Sent {
-    let mut sent = hardware.hspi_send(user, words);
+    let kinds = hspi::START_FRAME..=hspi::LAST_DESIGN_FRAME;
+    let mut sends = 1;
+    let mut sent;
+    loop {
+        hardware.hspi_write(Register::IntFlag, u32::from(hspi::FLAG_RECEIVED));
+        let before = hardware.hspi_registers().rx_sc;
+        sent = hardware.hspi_send(user, words);
+        let came = sent.flags & hspi::FLAG_RECEIVED != 0 || hardware.hspi_registers().rx_sc != before;
+        if !(sent.done && came && kinds.contains(&(user & hspi::USER_BITS))) || sends == SENDS {
+            break;
+        }
+        sends += 1;
+    }
     if !sent.done {
         hardware.hspi_stop();
         hardware.hspi_start(config);
@@ -265,8 +286,14 @@ fn send_frame<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: u
 /// and the others), the receive buffer the frame went to, the block's flags and status after it,
 /// and from byte 8 the frame's first bytes; the host reads the rest of a longer report from that
 /// buffer (`0xDC` with 4). A design from before the report takes the frame and sends nothing.
+///
+/// A design that is still owed a credit, as after a capture whose relay gave credits ahead,
+/// answers as soon as it has the describe frame, before this gives its own. So the buffer is
+/// not told from the block's toggle before the credit, but from the toggle after the last frame.
 fn ask_design<H: Hardware>(hardware: &mut H, config: Config, within_ms: u8, result: &mut Reply) {
     hardware.hspi_put(0, &[0]);
+    // a frame that came before this one is not the answer to it
+    hardware.hspi_write(Register::IntFlag, u32::from(hspi::FLAG_RECEIVED));
     if !send_frame(hardware, config, hspi::DESCRIBE_FRAME, 1).done {
         result[4] = ASKED_NOT_TAKEN;
         return;
@@ -276,8 +303,10 @@ fn ask_design<H: Hardware>(hardware: &mut H, config: Config, within_ms: u8, resu
         result[4] = ASKED_SILENT;
         return;
     }
-    // the block fills the buffer its toggle pointed at before the frame
-    let buffer = u8::from(config.cfg & hspi::CFG_RX_TOGGLE != 0 && frame.sc_before & hspi::SC_TOGGLE != 0);
+    // the toggle has moved on past the buffer of the last frame, unless its CRC was wrong
+    let flipped = frame.status & hspi::STATUS_CRC == 0;
+    let buffer =
+        u8::from(config.cfg & hspi::CFG_RX_TOGGLE != 0 && (frame.sc_after & hspi::SC_TOGGLE != 0) != flipped);
     result[4] = ASKED_ANSWERED;
     result[5] = buffer;
     result[6] = frame.flags;
@@ -796,6 +825,7 @@ mod tests {
     mod ask;
     mod edges;
     mod relay;
+    mod send;
     mod watch;
 
     /// The chip as far as the commands see it: the byte that survives a reset, and how often
@@ -897,6 +927,9 @@ mod tests {
         }
 
         fn hspi_write(&mut self, register: Register, value: u32) {
+            if register == Register::IntFlag && value & u32::from(hspi::FLAG_RECEIVED) != 0 {
+                self.link.waiting = false;
+            }
             self.link.written.push((register, value));
         }
 
