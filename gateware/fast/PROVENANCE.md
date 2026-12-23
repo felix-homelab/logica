@@ -48,3 +48,8 @@ Later on 2026-12-20 the same agent put the packer into the builds with the memor
 packer (`gateware/packer/rtl/word_packer.v`) and layout, nothing else. Archive SHA-256
 `4950989c533b7ae242db333f276badd032bc0465446acef4c8bf7d4eedfc91a1`: builds 135 and 136, whose
 bitstreams stay out of the repository.
+
+On 2026-12-23 the same agent made one divider of the modes' six (`rtl/fast_divide.v`,
+`rtl/fast_modes.v`, #241) from our own sources, nothing else. Archive SHA-256
+`3ac841b930555059f5ed576e5dd62784faac717b3ca957fd62f5a346920c2c9b`: builds 141 to 144, whose
+bitstreams stay out of the repository.
