@@ -279,7 +279,8 @@ release's (#241, slice G8).
 - **A lane that is not in use is 0 in every sample** (`rtl/fast_modes.v`), so it ends no run. The
   pattern builds do the same with the pattern's bits.
 - **The trigger still sees its input**: it looks at the divider's samples, before the lanes.
-- **The driver does not name them yet** (slice D5), and without word 10 every block is as before.
+- **The driver names them** (slice D5) to a design whose tag 12 says it takes them, against the
+  fake firmware only; without word 10 every block is as before.
 
 ### Packed
 

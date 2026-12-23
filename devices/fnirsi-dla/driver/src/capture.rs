@@ -1262,15 +1262,20 @@ impl<L: Link + Send> OurAnalyser<L> {
             fpga_wire::rate_word(divide, width)
         };
         let top = self.setting.word();
-        let started = match (&plan.map, trigger) {
-            _ if nonce.is_some() => {
-                let settings = StartSettings { lanes: 0, wait_for_table: true, nonce: nonce.unwrap_or(0) };
-                let words = settings::start(word, top, None, plan.map.as_ref(), 0, settings);
+        // words 10 and 11: the table to wait for, and the lanes in use for a design that takes them
+        let settings = (nonce.is_some() || plan.in_use.is_some()).then(|| StartSettings {
+            lanes: plan.in_use.unwrap_or(0),
+            wait_for_table: nonce.is_some(),
+            nonce: nonce.unwrap_or(0),
+        });
+        let started = match (settings, &plan.map, trigger) {
+            (Some(settings), map, trigger) => {
+                let words = settings::start(word, top, trigger, map.as_ref(), 0, settings);
                 self.firmware.fpga_start_settings(&words)
             }
-            (Some(map), trigger) => self.firmware.fpga_start_mapped(word, top, trigger, map),
-            (None, Some(trigger)) => self.firmware.fpga_start_triggered(word, top, trigger),
-            (None, None) => self.firmware.fpga_start(word, top),
+            (None, Some(map), trigger) => self.firmware.fpga_start_mapped(word, top, trigger, map),
+            (None, None, Some(trigger)) => self.firmware.fpga_start_triggered(word, top, trigger),
+            (None, None, None) => self.firmware.fpga_start(word, top),
         };
         match started {
             Ok(_) => {}
