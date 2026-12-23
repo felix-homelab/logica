@@ -225,7 +225,8 @@ module fast_design #(
             wire        packed_room;
             word_packer #(.FLUSH_BITS(FLUSH_BITS)) packer (
                 .clk(clk_word), .active(active), .width(word_width), .in_valid(word_valid),
-                .in_word(word), .out_valid(packed_valid), .out_word(packed_word),
+                .in_word(word), .in_cut(1'b0),  // no trigger yet (issue #241, slice G5)
+                .out_valid(packed_valid), .out_word(packed_word),
                 .out_room(packed_room), .done(words_done), .lost());
             wire [31:0] block_data;
             block_fifo #(.AW(FIFO_BITS)) fifo (
