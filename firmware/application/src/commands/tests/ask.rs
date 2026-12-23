@@ -86,3 +86,41 @@ fn asking_the_design_needs_the_block_on_and_a_time_to_wait() {
     assert_eq!(reply[..4], [MARK, HSPI, 0, REFUSED_HSPI_OFF]);
     assert!(chip.link.sent.is_empty(), "nothing was sent to the FPGA");
 }
+
+/// The first word of the frame a reply to [`HSPI_ASK`] brought: the send design's frames of
+/// this fake count up, so it says which frame was read.
+fn frame_read(reply: &Reply) -> u32 {
+    u32::from_le_bytes([reply[8], reply[9], reply[10], reply[11]])
+}
+
+#[test]
+fn a_design_owed_a_credit_answers_before_it_is_given_one_and_that_answer_is_read() {
+    // the capture before may have ended on either buffer
+    for toggle in [false, true] {
+        let (mut commands, mut chip) = asked();
+        chip.link.words = 4;
+        chip.link.toggle = toggle;
+        // the relay's credits ahead: two left over
+        chip.link.owed = 2;
+        for _ in 0..3 {
+            let next = chip.link.count;
+            let reply = send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_ASK, 20]).unwrap();
+            assert_eq!(reply[4], ASKED_ANSWERED, "toggle {toggle}");
+            assert_eq!(frame_read(&reply), hspi::word(u16::try_from(next).unwrap(), 0), "toggle {toggle}");
+            // then a trigger table, which the design answers nothing to
+            let table = [MARK, HSPI, HSPI_SEND, 1, 0x10, 0, 0, 0, 1, 0, 0, 0];
+            assert_eq!(send(&mut commands, &mut chip, &table).unwrap()[3], 0);
+        }
+    }
+}
+
+#[test]
+fn a_block_that_came_before_the_describe_frame_is_not_its_answer() {
+    let (mut commands, mut chip) = asked();
+    chip.link.words = 4;
+    // a frame held over from the capture, sent as soon as the block was on
+    chip.link.waiting = chip.link.deliver().arrived;
+    let next = chip.link.count;
+    let reply = send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_ASK, 20]).unwrap();
+    assert_eq!(frame_read(&reply), hspi::word(u16::try_from(next).unwrap(), 0));
+}
