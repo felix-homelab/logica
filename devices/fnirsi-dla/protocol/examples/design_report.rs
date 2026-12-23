@@ -37,9 +37,10 @@ const RELEASE: Module = Module {
         "// The release builds' report (devices/fnirsi-dla/protocol, design::fast_release), written by",
         "// `cargo run -p logica-fnirsi-dla-protocol --example design_report verilog release`: do not",
         "// edit. What the first release offers (gateware/fast/README.md, \"The release build\"): as fast_report.v",
-        "// but for the name, the version, the trigger (tag 9), 32 lanes at divide 20 (50 MS/s) at the least, no rates that pack (tag 8)",
-        "// and the stock analyser's rates (tag 13). This is the only place that holds the release to",
-        "// those rates: the design takes every rate it can (rtl/fast_modes.v).",
+        "// but for the name, the version, the trigger (tag 9), the outputs (tag 11), 32 lanes at",
+        "// divide 20 (50 MS/s) at the least, no rates that pack (tag 8) and the stock analyser's rates",
+        "// (tag 13). This is the only place that holds the release to those rates: the design takes",
+        "// every rate it can (rtl/fast_modes.v).",
     ],
 };
 
