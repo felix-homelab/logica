@@ -82,8 +82,9 @@ Logica
 │
 └── [~] The DLA with firmware and gateware of our own
     │   Goal: compression, more stable than the stock device, and better than it
-    │   (gateware/README.md). No sample has yet gone from an input through our FPGA
-    │   design and our firmware to the computer.
+    │   (gateware/README.md). Samples go from the inputs through our FPGA design and
+    │   our firmware to the computer on the bench: 100 MS/s of 32 channels. The app
+    │   does not load the design, and nothing of it is for installing yet.
     │
     ├── [x] Bootloader for the MCU (firmware/bootloader)
     │   ├── [x] Checks the application at every start; flash commands over USB 2;
@@ -121,8 +122,10 @@ Logica
     │   │   │       every one right; a stop ends it within 1 ms
     │   │   └── [~] The relay's short path: the next burst armed as soon as the host has
     │   │           taken one and its frames are there, as the test stream does, with an
-    │   │           arming time for a sweep. Built and tested on the computer, not installed;
-    │   │           expected near the test stream's 310 MB/s where the relay passes 268 (#208)
+    │   │           arming time for a sweep. Installed on 2026-12-20; measured on 2026-12-23:
+    │   │           the relay passes 268 MB/s at most as before, at every arming time from
+    │   │           0.3 to 2.0 µs, not the 290 to 310 hoped for; the test stream passed
+    │   │           295.6 MB/s (#208)
     │   ├── [~] The link to the FPGA (HSPI)
     │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md),
     │   │   │       with what the device showed of it
@@ -153,7 +156,8 @@ Logica
     │       │       on the analyser 100 MS/s at every width, the most its design sends
     │       ├── [~] The design's own report: the driver asks it when the analyser is opened
     │       │       and offers what it reports, else the fixed capabilities. The firmware's
-    │       │       command for it is built and tested on the computer, not installed. The
+    │       │       command for it is installed since 2026-12-20; on 2026-12-23 it read build 135's
+    │       │       report on a device (fast pattern 0.3.0, every rate, the memory calibrated). The
     │       │       fast design's builds with the modes answer, in simulation (gateware/fast);
     │       │       a width may say it takes its top rate only, and the driver then asks
     │       │       for no other; since its version 0.2.0 every width divides down to
@@ -162,7 +166,7 @@ Logica
     │       │       dropped. A capture on a design that reports 4, 8, 16 and 32
     │       │       lanes is tested against the fake firmware, every sample checked: the rate
     │       │       per channel count, any N inputs by a lane map, a trigger on lanes, a
-    │       │       dropped block as a gap; not run on a device
+    │       │       dropped block as a gap; no capture through the driver on a device
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [ ] The threshold in volts and the outputs from the app
     │       └── [ ] Buffer mode: the analyser's memory
@@ -237,7 +241,11 @@ Logica
     │   │   │           said; no block lost or wrong in any run (15 minutes of every mode;
     │   │   │           19 gap-free minutes of 16 at 250 MS/s); quiet inputs 1 MB/s. The
     │   │   │           report says those rates in a field older hosts skip, and the driver
-    │   │   │           offers them with a note when they dropped. No trigger yet (step 7).
+    │   │   │           offers them with a note when they dropped. With the relay's short path
+    │   │   │           (2026-12-23, build 135, nothing wired): 16 runs of 1 minute, none lost or
+    │   │   │           wrong, nothing dropped quiet or at the limit; an hour of 16 at 250 MS/s
+    │   │   │           at the limit, none lost or wrong, drops said in one minute of 60, under
+    │   │   │           a build on the host. No trigger yet (step 7).
     │   │   │           The first release's build (#241, builds 165, 166) is the packed one
     │   │   │           with a report that offers the stock's stream rates and no more, 32
     │   │   │           channels at 50 MS/s; every top right in simulation, not on a device,
@@ -281,7 +289,7 @@ Logica
     │   │   │       right at 1, 25, 50 and 100 MS/s
     │   │   └── [~] The DDR3 memory as the sample buffer (512 MB): planned in
     │   │           gateware/memory, at 333 to 400 MHz; a FIFO for the link's stalls that
-    │   │           blocks pass by while it is empty, then Buffer mode. Its controller
+    │   │           blocks pass by while it is empty (Buffer mode is not started). Its controller
     │   │           runs in the simulator against our model of the memory; its PHY is built
     │   │           and meets timing at 400 MHz; on a DLA-32 Plus it calibrates and moves
     │   │           116 GiB in a long test at 400 MHz without a wrong bit, once the memory
@@ -302,8 +310,7 @@ Logica
     │   │           memory while it is empty, and every block does without it: on a device
     │   │           the test pattern right at 1 to 100 MS/s with none dropped, and with the
     │   │           memory never given the capture still works, dropping at 100 MS/s what
-    │   │           the memory saves (gateware/memory, "The way past the memory"). Buffer
-    │   │           mode is next
+    │   │           the memory saves (gateware/memory, "The way past the memory")
     │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
@@ -330,12 +337,12 @@ Logica
         └── [ ] Better: the stock device's stream rate, sample rates and depth, or more
 ```
 
-## The shortest way to a first sample
+## What comes next
 
-1. Done: a design that sends frames to the MCU over the link, and firmware that receives and
-   checks them.
-2. The packer's blocks on the link: done, from a test pattern. Still to do: sampling the
-   inputs instead.
-3. The firmware passing those blocks on over USB 3, and the driver decoding them.
+The first sample from an input reached the computer on 2026-12-15. The focus is the live stream;
+Buffer mode waits. Open, in no fixed order:
 
-After that: the sample rates above one sample in a clock and the memory.
+- A faster relay: the short path gained nothing, and the relay is what limits the packed
+  rates (#208).
+- A signal on the inputs at the fast design's rates, and its trigger (#208).
+- The design loaded by the driver, and the threshold and the outputs from the app.

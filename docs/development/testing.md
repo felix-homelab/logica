@@ -133,7 +133,7 @@ What has been verified for the DLA-32 Plus, and on what basis, is in
 Checks a person runs by hand because they need a real agent client or hardware. Each says what to
 do and what should happen; note the date, the versions and anything that differed in the pull
 request that touched the area. The checks of the window (install and file associations, drag and
-drop, native dialogs, live view, updates) are written again with the redesigned window.
+drop, native dialogs, live view, updates) are not written down yet for the redesigned window.
 
 ### A full disk during a capture
 

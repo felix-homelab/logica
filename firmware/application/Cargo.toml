@@ -1,6 +1,6 @@
 [package]
 name = "logica-dla-firmware"
-description = "Logica's own firmware for the CH569 of the FNIRSI DLA-16/32 Plus. A skeleton: it cannot capture"
+description = "Logica's own firmware for the CH569 of the FNIRSI DLA-16/32 Plus. Captures on USB 3 with a capture design of ours loaded from the bench"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
