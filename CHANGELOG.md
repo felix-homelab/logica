@@ -169,6 +169,14 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A firmware update of the DLA that stops never starts new firmware with the old FPGA image.**
+  The app wrote the MCU application and recorded it before it replaced the FPGA image, so a power
+  cut at that moment could leave a pair that does not fit. It now writes the FPGA image first and
+  records both at the end: a stopped update starts the old firmware, the new one or the
+  bootloader, and can be run again. FNIRSI's firmware put back after Logica's also no longer keeps
+  the watchdog setting of Logica's, which could have reset it at every start. The bootloader is
+  unchanged. Tested on the simulated flash; no update was cut off on a device. (#240)
+
 - **`dla_fw usb3 stay` says rightly when the analyser leaves USB 3.** Its help said after 10 s
   without a command; the firmware only goes back when no first command came within 10 s, and
   otherwise stays however long the host is quiet. The help now also says that an unplugged

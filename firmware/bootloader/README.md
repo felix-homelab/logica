@@ -165,20 +165,25 @@ cargo run -p logica-fnirsi-dla --example dla_boot -- replace bootloader.bin --wr
 - Images are plain binaries; the application is linked at `0x1000`. An image is filled with
   `0xFF` up to a multiple of 4 bytes, and the record holds that length.
 - `install` erases each sector when it is reached, programs 256-byte pages, asks for the CRC-32
-  of the whole range and compares it with its own, and commits only if they agree. `fpga` commits
-  the application without "FPGA image whole", writes and checks U38, and commits again with the
-  flag; it needs the application file that is installed, for the record's length and CRC-32.
-- A new record keeps the "FPGA image whole" and watchdog flags of the one in force (with no
-  record, "whole" is assumed). `--kind vendor` (default) or `--kind ours` sets the record's kind.
+  of the whole range and compares it with its own, and commits only if they agree. `fpga` takes
+  "FPGA image whole" out of the record in force, writes and checks U38, and commits the
+  application with the flag; it needs the application file that is installed, for the record's
+  length and CRC-32. The app's update writes both images in the same order, the FPGA image first
+  and one commit at the end ([DESIGN.md](DESIGN.md#an-update-as-the-host-does-it)).
+- `--kind vendor` (default) or `--kind ours` sets the record's kind, and the watchdog flag follows
+  it: never for FNIRSI's application, for ours only with `--watchdog`, because that path has not
+  run on a device. `install` and `commit` keep "FPGA image whole" as the record in force has it
+  (with no record, "whole" is assumed).
 - A reply that does not come is reported after a timeout (2 s; 3 s for an erase; 5 s and more for
   a check or commit, by length). The timeouts for a check of the code flash and of U38 are
   guesses with a margin; nobody has measured them.
 
-The tests (`cargo test -p logica-fnirsi-dla boot`) run this logic against `Commands::handle` on
+The tests (`cargo test -p logica-fnirsi-dla --lib`) run this logic against `Commands::handle` on
 the simulated flashes: an install with its padding, sector-by-sector erase order, refusals, a
 reply that never comes, a device that is not ours, a read-back that differs (no commit is sent),
-an FPGA update that stops and is repeated, boot selection and restart. What they cannot show is
-how the real chip and WinUSB behave.
+the update of both images stopped at every step (the power cut in each erase and program, each
+command refused, each reply lost) and run again, boot selection and restart. What they cannot
+show is how the real chip and WinUSB behave.
 
 ## What is not verified
 
