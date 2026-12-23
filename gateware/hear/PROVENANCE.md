@@ -9,7 +9,7 @@ Written on 2026-12-15 by an AI agent (Claude) at the maintainer's request ("cont
 fast progress"). No vendor bitstream, dump or disassembly was read, and no source file of
 another project was opened to write it.
 
-- **[hspi-research.md](../../firmware/application/docs/hspi-research.md)**: how the CH569's
+- **[hspi-research.md](../../firmware/hspi-research.md)**: how the CH569's
   HSPI block sends (request, ready, valid, the frame's words, the CRC, the clock's edges), from
   the chip's datasheet as recorded there.
 - **Our send and stream designs** (`gateware/send/rtl/hspi_sender.v`, used unchanged, and the

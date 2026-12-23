@@ -128,6 +128,10 @@ test('an analyser that runs Logica\'s firmware carries a badge that says so, and
   const badge = row.locator('.fwtag');
   await expect(badge).toHaveText('Logica firmware 0.1.0');
   await expect(badge).toHaveAttribute('title', /Logica's own firmware 0\.1\.0, not FNIRSI's/);
+  // it says what it needs, and offers no firmware update; the one in its bootloader still does
+  await expect(row).toContainText('Needs a capture design');
+  await expect(row.getByRole('button', { name: 'Update firmware…' })).toHaveCount(0);
+  await expect(page.locator('.device', { hasText: 'Pretend analyser' }).getByRole('button', { name: 'Update firmware…' })).toBeVisible();
   // the analyser that waits in its bootloader, and has no firmware at all, has none
   await expect(page.locator('.device', { hasText: 'Pretend analyser' }).locator('.fwtag')).toHaveCount(0);
   await expect(page.locator('.fwtag')).toHaveCount(1);
@@ -145,7 +149,11 @@ test('an analyser that runs Logica\'s firmware carries a badge that says so, and
   await expect(page.getByRole('option', { name: 'Pretend analyser', exact: true })).toBeVisible();
   await page.getByRole('option', { name: 'FNIRSI DLA-32 Plus (Logica firmware)' }).click();
   await expect(panel.locator('.panel__head .fwtag')).toHaveText('Logica firmware 0.1.0');
-  await expect(panel).toContainText("It runs Logica's own firmware 0.1.0");
+  await expect(panel).toContainText("It runs Logica's own firmware 0.1.0, so its firmware needs no update");
+  // it does not wait for firmware: it needs a capture design, and no update is offered
+  await expect(panel.getByRole('status')).toContainText('Needs a capture design');
+  await expect(panel.getByRole('status')).not.toContainText('Waits for firmware');
+  await expect(panel.getByRole('button', { name: 'Update firmware…' })).toHaveCount(0);
   for (const theme of ['dark', 'light'] as const) {
     await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
     await axe(page, `the analyser panel with the badge (${theme})`);

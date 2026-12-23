@@ -1,8 +1,8 @@
 # Decode and analyse
 
 What Logica can tell you about a capture: what is on the wires, what the data says, and why it
-thinks so. Until the redesigned window is here, you ask an agent connected through
-[MCP](mcp.md); `logica inspect` gives a first summary on the command line.
+thinks so. In the app this is under "Decoders", "Search" and "Measurements"; an agent connected
+through [MCP](mcp.md) does the same, and `logica inspect` gives a first summary on the command line.
 
 ## Finding out what is on the wires
 

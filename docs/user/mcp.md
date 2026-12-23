@@ -9,8 +9,7 @@ any other client. The server is `crates/mcp`.
 
 MCP is the only protocol into the engine from outside (ADR 0006).
 
-**Today, without the window.** The desktop app is being redesigned and is not in this repository,
-so there is no app for `logica mcp` to start. Run the engine without a window:
+**Without the window**, for example on a machine without the app or in CI:
 
 ```sh
 claude mcp add logica -- /path/to/logica mcp --headless
@@ -20,11 +19,12 @@ Any MCP client that can start a stdio server works the same way. The first `logi
 the engine; later ones (a second agent) relay to it and share its session. That engine ends with
 the agent that started it.
 
-**With the app** (when it is back):
+**With the app**, where you see every step (`claude mcp add logica -- /path/to/logica mcp`):
 
 - **stdio**: `logica mcp` speaks MCP on stdin and stdout and relays to the running app's HTTP
   endpoint, found through the lock file. If the app is not running and a display is available, it
-  starts the app minimised first, marked "started by an agent" (ADR 0007). With `--headless`, or
+  starts the app minimised first, marked "started by an agent" (ADR 0007); it finds the app once
+  that has been started for the first time. With `--headless`, or
   without a display (CI), it runs a windowless engine instead.
 - **Streamable HTTP**: the engine serves `http://127.0.0.1:<port>/mcp` while the app runs.
   Several agents can attach at once; all share the session with the window.
