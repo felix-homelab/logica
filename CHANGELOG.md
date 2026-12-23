@@ -261,6 +261,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   from the FPGA could overwrite the mark of the frame the firmware was sending, and the design
   then kept capturing, so the next capture's trigger was refused. The firmware sends such a
   frame again. Tested against a stand-in for the link; not tried on the analyser. (#PR)
+
 - **A capture with Logica's firmware waits for its trigger as long as it takes.** The firmware
   ended the stream when nothing had come for two seconds, and the capture failed. It now gives a
   stream up only when the computer stops taking what is there, and then halts it, so that the
