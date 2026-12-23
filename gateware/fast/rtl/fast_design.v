@@ -57,7 +57,11 @@
 // The builds with the modes also say in status words after the report which settings are in force
 // (rtl/fast_settings.v): the start's nonce, and how many frames were refused. TAKES says which
 // of the frames for a trigger table, the outputs and the light a build takes; the others are
-// refused. The outputs and the light are in no build yet (issue #241, slices G6 and G7).
+// refused. The light is in no build yet (issue #241, slice G7).
+//
+// With TAKES[1] = 1 (the release's builds) an outputs frame sets the four signal outputs
+// (rtl/fast_outputs.v; README.md, "The outputs"). They are off after load, and nothing but such a
+// frame switches one on or off: a capture's start and stop do not reach them.
 //
 // With TAKES[0] = 1 (the release's builds) a start whose word 11 has bit 0 set waits for the
 // trigger (rtl/fast_trigger.v, rtl/trigger_gate.v; README.md, "The trigger in the design"): its
@@ -366,6 +370,9 @@ module fast_design #(
     wire [25:0]  frame_user;
     wire [10:0]  frame_words;
     wire [32*6-1:0] status;
+    wire         outputs_new, outputs_align;            // to the outputs, below
+    wire [3:0]   outputs_on;
+    wire [111:0] outputs_period, outputs_high;
     generate
         if (MODES != 0) begin : settings
             fast_settings #(.TRIGGER(TAKES[0]), .OUTPUTS(TAKES[1]), .LIGHT(TAKES[2])) taken (
@@ -375,13 +382,16 @@ module fast_design #(
                 .table_clk(clk_word), .table_at(table_at), .table_word(table_word), .table_bank(),
                 .table_given(table_given), .table_held(run), .trigger_state(trigger_state),
                 .trigger_level(trigger_level),
-                // for the outputs and the light to come
-                .outputs_new(), .outputs_align(), .outputs_on(), .outputs_period(), .outputs_high(),
+                .outputs_new(outputs_new), .outputs_align(outputs_align), .outputs_on(outputs_on),
+                .outputs_period(outputs_period), .outputs_high(outputs_high),
+                // for the light to come
                 .light(), .light_given());
         end else begin : no_settings
             assign status = {32*6{1'b0}};
             assign table_word = 32'd0;
             assign table_given = 1'b0;
+            assign {outputs_new, outputs_align, outputs_on} = 6'd0;
+            assign {outputs_period, outputs_high} = 224'd0;
         end
     endgenerate
 
@@ -476,7 +486,16 @@ module fast_design #(
     assign threshold_level = pwm_count < duty;
     assign threshold_sign = setting_given ? setting[11] : (SIGN != 0);
 
-    assign pwm_out = 4'b0000;
+    // ---- the four signal outputs, on the core's clock (its 100 MHz make their 5 ns unit) ----
+    generate
+        if (TAKES[1]) begin : signals
+            fast_outputs #(.IO_REGISTERS(SIM == 0)) outputs (
+                .clk(clk), .ready(clk_ready), .change(outputs_new), .align(outputs_align),
+                .on(outputs_on), .period(outputs_period), .high(outputs_high), .pwm_out(pwm_out));
+        end else begin : no_signals
+            assign pwm_out = 4'b0000;
+        end
+    endgenerate
 
 endmodule
 

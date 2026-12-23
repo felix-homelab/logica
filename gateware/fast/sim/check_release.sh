@@ -19,7 +19,7 @@ mkdir -p "$work"
 rtl=gateware/fast/rtl
 files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
        $rtl/fast_design.v $rtl/fast_clocks.v $rtl/fast_inputs.v $rtl/fast_lanes.v $rtl/fast_divide.v
-       $rtl/fast_modes.v $rtl/fast_trigger.v $rtl/trigger_gate.v $rtl/fast_report.v $rtl/fast_release_report.v $rtl/fast_settings.v $rtl/word_fifo.v $rtl/plain_blocks.v
+       $rtl/fast_modes.v $rtl/fast_trigger.v $rtl/trigger_gate.v $rtl/fast_report.v $rtl/fast_release_report.v $rtl/fast_settings.v $rtl/fast_outputs.v $rtl/word_fifo.v $rtl/plain_blocks.v
        $rtl/block_fifo.v $rtl/block_pass.v
        gateware/stream/rtl/stream_core.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/sample_window.v
        gateware/send/rtl/hspi_sender.v gateware/hear/rtl/hspi_receiver.v gateware/packer/rtl/packed_encoder.v
@@ -52,7 +52,7 @@ run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name 
     mkdir -p "$folder"
     iverilog -g2005 -s fast_tb -P fast_tb.PATTERN=$pattern -P fast_tb.PERIOD="$period" -P fast_tb.NOISE=$noise \
         -P fast_tb.RECOVER=$recover -P fast_tb.MODE="$2" -P fast_tb.DIV="$3" \
-        -P fast_tb.MEMORY=1 -P fast_tb.MODES=1 -P fast_tb.PACKED=1 -P fast_tb.RELEASE=1 -P fast_tb.TAKES="${5:-1}" \
+        -P fast_tb.MEMORY=1 -P fast_tb.MODES=1 -P fast_tb.PACKED=1 -P fast_tb.RELEASE=1 -P fast_tb.TAKES="${5:-3}" \
         -P fast_tb.TRIGGER=$trigger \
         -o "$folder/tb.vvp" "${files[@]}" || { echo "FAIL: it does not compile"; return; }
     (cd "$folder" && vvp -n tb.vvp "+blocks=../$4.hex") | grep -E "^(part|the |PASS|FAIL)" \
@@ -93,7 +93,7 @@ if [ "$what" != faults ]; then
         done
     done
 fi
-# with every part that takes settings (the builds have only the trigger yet): the nonces come back
+# with every part that takes settings (the builds have no light yet): the nonces come back
 # through the whole design
 if [ "$what" != faults ]; then
     said=$(run walk 2 20 release_settings 7)
@@ -123,7 +123,9 @@ fault "a rate of the stock's left out" $rtl/fast_release_report.v "32'h00007fff"
     "the release report's rates are not the stock's"
 fault "a trigger of 15 levels" $rtl/fast_release_report.v "32'h0003ff10" "32'h0003ff0f" "walk 2 20" \
     "the release report does not say its trigger"
-fault "a report with a wrong checksum" $rtl/fast_release_report.v "32'h5b489544" "32'h5b489545" "walk 2 20" \
+fault "outputs in units of 10 ns" $rtl/fast_release_report.v "32'h00001388" "32'h00002710" "walk 2 20" \
+    "the release report does not say its four outputs"
+fault "a report with a wrong checksum" $rtl/fast_release_report.v "32'hfc4ff1ca" "32'hfc4ff1cb" "walk 2 20" \
     "the release report's checksum is wrong"
 fault "the status a word early" gateware/stream/rtl/stream_core.v "report_last - 6'd1" "report_last - 6'd0" "walk 2 20" \
     "a word with a line not driven"
@@ -154,5 +156,13 @@ fault "the status keeps the last capture's trigger" $rtl/fast_design.v "else if 
 fault "a 16 channel trigger as at 8" $rtl/fast_design.v "sample_bits <= 3'd4" "sample_bits <= 3'd3" "trigger_stream 1 8" ""
 fault "the trigger too early for the words before it" $rtl/fast_design.v "from <= 13'd1000" "from <= 13'd100" \
     "trigger_walk 0 4" ""
+fault "the outputs held low" $rtl/fast_design.v ".pwm_out(pwm_out));" ".pwm_out()); assign pwm_out = 4'b0000;" "walk 2 20" \
+    "a signal output did not begin"
+fault "a start that switches the outputs off" $rtl/fast_design.v ".ready(clk_ready)" ".ready(clk_ready && !restart)" "walk 2 20" \
+    "a signal output missed its step"
+fault "a capture's end switches the outputs off" $rtl/fast_design.v ".ready(clk_ready)" ".ready(clk_ready && !ending)" "walk 2 20" \
+    "a signal output"
+fault "an output high from load to the first start" $rtl/fast_design.v ".pwm_out(pwm_out));" ".pwm_out()); assign pwm_out = setting_given ? outputs.pwm_out : 4'b0001;" "walk 2 20" \
+    "a signal output that is off is not low"
 fault "a full memory that is written on" gateware/memory/rtl/ddr3_fifo.v "wire stored_full = free == 0" \
     "wire stored_full = 1'b0" "noise 2 20" ""

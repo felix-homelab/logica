@@ -26,8 +26,7 @@ cargo run -q -p logica-fnirsi-dla-protocol --example design_report -- verilog re
 bash gateware/fast/sim/check_trigger.sh
 # the gate that holds the words back until it fires, and that a fault in it is found
 bash gateware/fast/sim/check_gate.sh
-# the signal outputs, a part of its own so far, behind the settings frames, and that a fault in them
-# is found (about three minutes)
+# the signal outputs on their own, behind the settings frames, and that a fault in them is found (about three minutes)
 bash gateware/fast/sim/check_outputs.sh
 # the status light, a part of its own so far, and that a fault in it is found
 bash gateware/fast/sim/check_light.sh
@@ -74,7 +73,7 @@ for hex in "$work"/release_trigger_stream_*.hex.* "$work"/release_trigger_period
 done
 files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
        gateware/fast/rtl/fast_design.v gateware/fast/rtl/fast_clocks.v gateware/fast/rtl/fast_inputs.v
-       gateware/fast/rtl/fast_lanes.v gateware/fast/rtl/fast_divide.v gateware/fast/rtl/fast_modes.v gateware/fast/rtl/fast_trigger.v gateware/fast/rtl/trigger_gate.v gateware/fast/rtl/fast_report.v gateware/fast/rtl/fast_release_report.v gateware/fast/rtl/fast_settings.v gateware/fast/rtl/word_fifo.v gateware/fast/rtl/plain_blocks.v
+       gateware/fast/rtl/fast_lanes.v gateware/fast/rtl/fast_divide.v gateware/fast/rtl/fast_modes.v gateware/fast/rtl/fast_trigger.v gateware/fast/rtl/trigger_gate.v gateware/fast/rtl/fast_report.v gateware/fast/rtl/fast_release_report.v gateware/fast/rtl/fast_settings.v gateware/fast/rtl/fast_outputs.v gateware/fast/rtl/word_fifo.v gateware/fast/rtl/plain_blocks.v
        gateware/stream/rtl/stream_core.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/sample_window.v
        gateware/send/rtl/hspi_sender.v gateware/hear/rtl/hspi_receiver.v gateware/packer/rtl/packed_encoder.v
        gateware/packer/rtl/word_packer.v gateware/fast/rtl/block_fifo.v gateware/fast/rtl/block_pass.v)

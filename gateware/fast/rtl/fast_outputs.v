@@ -3,7 +3,7 @@
 // The four signal outputs of the fast design (issue #241; devices/fnirsi-dla/docs/packed-stream.md,
 // "Settings frames", outputs): four generators in units of half a clock, 5 ns at 100 MHz, each
 // with a period of 1 to 2^28 - 1 units and a high time of 0 to its period. So 1 Hz is 200,000,000
-// units and 20 MHz is 10 with a true half high. No build has it in yet.
+// units and 20 MHz is 10 with a true half high.
 //
 // **Off after load**, and off is low. What switches an output on or off is the settings that
 // fast_settings.v hands over, which come from an outputs frame that was right as a whole, and
