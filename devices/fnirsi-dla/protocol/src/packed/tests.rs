@@ -529,6 +529,29 @@ fn the_stream_check_takes_the_pattern_folded() {
         assert_eq!(folded_pattern(0, 0xF, times), fold(0));
         assert_eq!(folded_pattern(4_321, 0xF, times), fold(4_321));
 
+        // a fold that begins at a sample time inside a block sample, as a triggered capture may
+        let from = 3_001u64;
+        let mut encoder = Encoder::new(Width::W4);
+        let mut later = Vec::new();
+        for index in 0..3_000u64 {
+            let sample = (0..times).fold(0u32, |value, time| {
+                let at = from + index * u64::from(times) + u64::from(time);
+                value | (stream_pattern(at) & lane_mask) << (time * lines)
+            });
+            encoder.push(sample, &mut |block| later.push(*block));
+        }
+        encoder.finish(&mut |block| later.push(*block));
+        let mut check = StreamCheck::folded(Width::W4, times).from_sample(from);
+        for block in &later {
+            check.take(block).unwrap();
+        }
+        assert_eq!(check.samples, 3_000);
+        let found = later
+            .iter()
+            .map(|block| StreamCheck::folded(Width::W4, times).from_sample(from + 1).take(block))
+            .find_map(Result::err);
+        assert!(matches!(found, Some(StreamWrong::Sample { .. })), "{times} times, a sample time off");
+
         // the same blocks unfolded are not the pattern: the fold is read
         let found =
             blocks.iter().map(|block| StreamCheck::with_width(Width::W4).take(block)).find_map(Result::err);

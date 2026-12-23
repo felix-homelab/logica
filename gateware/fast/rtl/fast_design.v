@@ -17,8 +17,8 @@
 // the duty of 2,048, bit 11 the sign; until a start DUTY and SIGN); the other bits of it are
 // not read, so the PWM outputs, which this design holds low, cannot be switched on. Words 6
 // to 8, if sent, are the lane map; without them lane i is input i. Its word 0 (rate and
-// channels) and the trigger are not read: the build fixes the rate and the lanes, and there
-// is no trigger yet (issue #208, step 7). A stop ends the capture with an empty last block.
+// channels) and words 2 to 5 (a trigger) are not read: the build fixes the rate and the lanes.
+// A stop ends the capture with an empty last block.
 //
 // With MEMORY = 1 every block goes through the board's DDR3 on its way to the link, and past it
 // while it is empty (gateware/memory/README.md, "The way past the memory"): the core's stage,
@@ -55,9 +55,13 @@
 // else differs: a start that asks for a faster rate still gets it.
 //
 // The builds with the modes also say in status words after the report which settings are in force
-// (rtl/fast_settings.v): the start's nonce, and how many frames were refused. The frames for a
-// trigger table, the outputs and the light are refused until the design has those parts (issue
-// #241, slices G5 to G7): TAKES says which it takes, 0 in every build.
+// (rtl/fast_settings.v): the start's nonce, and how many frames were refused. TAKES says which
+// of the frames for a trigger table, the outputs and the light a build takes; the others are
+// refused. The outputs and the light are in no build yet (issue #241, slices G6 and G7).
+//
+// With TAKES[0] = 1 (the release's builds) a start whose word 11 has bit 0 set waits for the
+// trigger (rtl/fast_trigger.v, rtl/trigger_gate.v; README.md, "The trigger in the design"): its
+// first block is the 250 words before the trigger's sample, its second begins with that one.
 //
 // How the two sides of the FIFO meet: the core's `run` crosses to the word clock through two
 // registers and is the lanes' `active`; that crosses back the same way. The core counts the
@@ -184,15 +188,89 @@ module fast_design #(
 
     wire        word_valid;
     wire [31:0] word;
+    wire [3:0]   kept;                  // the samples kept, of all 32 inputs, for the trigger
+    wire [255:0] kept_samples;
     generate
         if (MODES != 0) begin : modes
             fast_modes #(.PATTERN(PATTERN)) lanes (
                 .clk(clk_word), .active(active), .mode(mode_word), .divide(divide_word),
-                .period(period_word), .times(times), .map(map_word), .word_valid(word_valid), .word(word));
+                .period(period_word), .times(times), .map(map_word),
+                .kept(kept), .kept_samples(kept_samples), .word_valid(word_valid), .word(word));
         end else begin : fixed
             fast_lanes #(.LANES(LANES), .DIVIDE(DIVIDE), .PATTERN(PATTERN)) lanes (
                 .clk(clk_word), .active(active), .times(times), .map(map_word),
                 .word_valid(word_valid), .word(word));
+            assign kept = 4'd0;
+            assign kept_samples = 256'd0;
+        end
+    endgenerate
+
+    // ---- the trigger, and the gate that holds the words back until it fires ----
+    // With TAKES[0] = 1 (with PACKED = 1) a start whose word 11 has bit 0 set waits for the table
+    // in force; that crosses while `active` is low, as the mode. A start that waits without a table
+    // waits until the stop.
+    wire         start_waits;
+    wire [6:0]   table_at;
+    wire [31:0]  table_word;
+    wire         table_given;
+    wire [1:0]   trigger_state;         // to the settings' status (rtl/fast_settings.v)
+    wire [4:0]   trigger_level;
+    wire         gate_active, gate_valid, gate_cut;     // the words, to the packer
+    wire [31:0]  gate_word;
+    wire         restart;
+    generate
+        if (TAKES[0]) begin : triggered
+            reg          gated = 1'b0;
+            reg          table_here = 1'b0;
+            reg  [2:0]   sample_bits = 3'd3;    // log2 of the bits a kept sample has in a word
+            reg  [12:0]  from = 13'd1000;       // 250 words of samples
+            reg  [1:0]   restart_met = 2'b00;
+            wire         fired;
+            wire [15:0]  fired_at;
+            wire [4:0]   level;
+            reg  [1:0]   state = 2'd0;          // as the status has it, until the next start
+            reg  [4:0]   level_gray = 5'd0;
+            always @(posedge clk_word) begin
+                if (!active) begin
+                    gated <= start_waits;
+                    table_here <= table_given;
+                    case (mode_word)
+                        3'd0: begin sample_bits <= 3'd3; from <= 13'd1000; end
+                        3'd1: begin sample_bits <= 3'd4; from <= 13'd500; end
+                        3'd2: begin sample_bits <= 3'd5; from <= 13'd250; end
+                        3'd3: begin sample_bits <= 3'd2; from <= 13'd2000; end
+                        3'd4: begin sample_bits <= 3'd1; from <= 13'd4000; end
+                        default: begin sample_bits <= 3'd0; from <= 13'd8000; end
+                    endcase
+                end
+                restart_met <= {restart_met[0], restart};
+                if (active && gated) begin
+                    state <= fired ? 2'd2 : 2'd1;
+                    level_gray <= level ^ (level >> 1);
+                end else if (active || restart_met[1]) begin
+                    state <= 2'd0;
+                    level_gray <= 5'd0;
+                end
+            end
+            fast_trigger trigger (
+                .clk(clk_word), .active(active && gated && table_here), .from(from), .count(kept),
+                .samples(kept_samples), .table_at(table_at), .table_word(table_word),
+                .fired(fired), .fired_at(fired_at), .level(level));
+            trigger_gate gate (
+                .clk(clk_word), .active(active), .gated(gated), .sample_bits(sample_bits),
+                .word_valid(word_valid), .word(word), .fired(fired), .fired_at(fired_at),
+                .out_active(gate_active), .out_valid(gate_valid), .out_word(gate_word),
+                .out_cut(gate_cut));
+            assign trigger_state = state;
+            assign trigger_level = level_gray;
+        end else begin : no_trigger
+            assign table_at = 7'd0;
+            assign trigger_state = 2'd0;
+            assign trigger_level = 5'd0;
+            assign gate_active = active;
+            assign gate_valid = word_valid;
+            assign gate_word = word;
+            assign gate_cut = 1'b0;
         end
     endgenerate
 
@@ -214,7 +292,6 @@ module fast_design #(
     wire words_idle = !run && !active_met[1] && agreed == 4'd8 && fifo_empty
                       && (PACKED == 0 || done_met[1]);
 
-    wire        restart;
     wire        ending;
     wire        blk_valid, blk_end, blk_ready, blk_lost;
     wire [31:0] blk_word;
@@ -230,8 +307,8 @@ module fast_design #(
             wire [31:0] packed_word;
             wire        packed_room;
             word_packer #(.FLUSH_BITS(FLUSH_BITS)) packer (
-                .clk(clk_word), .active(active), .width(word_width), .in_valid(word_valid),
-                .in_word(word), .in_cut(1'b0),  // no trigger yet (issue #241, slice G5)
+                .clk(clk_word), .active(gate_active), .width(word_width), .in_valid(gate_valid),
+                .in_word(gate_word), .in_cut(gate_cut),
                 .out_valid(packed_valid), .out_word(packed_word),
                 .out_room(packed_room), .done(words_done), .lost());
             wire [31:0] block_data;
@@ -295,12 +372,16 @@ module fast_design #(
                 .clk(frame_clk), .put(frame_put), .put_at(frame_put_at), .put_word(frame_put_word),
                 .done(frame_done), .good(frame_good), .user(frame_user), .words(frame_words),
                 .status(status),
-                // for the trigger, the outputs and the light to come
-                .table_clk(clk_word), .table_at(7'd0), .table_word(), .table_bank(),
+                .table_clk(clk_word), .table_at(table_at), .table_word(table_word), .table_bank(),
+                .table_given(table_given), .table_held(run), .trigger_state(trigger_state),
+                .trigger_level(trigger_level),
+                // for the outputs and the light to come
                 .outputs_new(), .outputs_align(), .outputs_on(), .outputs_period(), .outputs_high(),
                 .light(), .light_given());
         end else begin : no_settings
             assign status = {32*6{1'b0}};
+            assign table_word = 32'd0;
+            assign table_given = 1'b0;
         end
     endgenerate
 
@@ -346,6 +427,7 @@ module fast_design #(
         .lanes_given(lanes_given),
         .start_word(start_word),
         .start_more(start_more),
+        .start_waits(start_waits),
         .blk_valid(blk_valid),
         .blk_word(blk_word),
         .blk_end(blk_end),

@@ -48,6 +48,8 @@ module fast_modes #(
     input  wire [23:0]  period,     // with PATTERN = 1, modes 0 to 3: rtl/fast_divide.v's
     input  wire [255:0] times,      // input i at sample time t: times[8*i + t]
     input  wire [79:0]  map,        // lane i is input map[5*i +: 5]
+    output wire [3:0]   kept,       // the divider's samples of this clock, for the trigger: how many,
+    output wire [255:0] kept_samples,   // and slot s, input i at 32*s + i
     output reg          word_valid = 1'b0,
     output reg  [31:0]  word = 32'd0
 );
@@ -62,6 +64,8 @@ module fast_modes #(
 
     wire [3:0]   count;
     wire [255:0] samples;
+    assign kept = count;
+    assign kept_samples = samples;
     fast_divide #(.PATTERN(PATTERN)) divider (
         .clk(clk), .active(take), .divide(folded ? 24'd1 : divide),
         .period(folded ? 24'd0 : period), .times(times), .count(count), .samples(samples));

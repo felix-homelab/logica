@@ -19,7 +19,7 @@ mkdir -p "$work"
 rtl=gateware/fast/rtl
 files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
        $rtl/fast_design.v $rtl/fast_clocks.v $rtl/fast_inputs.v $rtl/fast_lanes.v $rtl/fast_divide.v
-       $rtl/fast_modes.v $rtl/fast_report.v $rtl/fast_release_report.v $rtl/fast_settings.v $rtl/word_fifo.v $rtl/plain_blocks.v
+       $rtl/fast_modes.v $rtl/fast_trigger.v $rtl/trigger_gate.v $rtl/fast_report.v $rtl/fast_release_report.v $rtl/fast_settings.v $rtl/word_fifo.v $rtl/plain_blocks.v
        $rtl/block_fifo.v $rtl/block_pass.v
        gateware/stream/rtl/stream_core.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/sample_window.v
        gateware/send/rtl/hspi_sender.v gateware/hear/rtl/hspi_receiver.v gateware/packer/rtl/packed_encoder.v
@@ -35,20 +35,25 @@ files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
 # and the test pattern
 #   stream   the stream pattern: packs in part
 #   period<n> a change every n samples; 1 does not pack
+# trigger_<signal> instead makes captures that wait for the trigger (TRIGGER = 1 in fast_tb.v), one
+# for every place the trigger's sample can have in a word; each writes its own blocks:
+# release_trigger_<signal>_<mode>_<ns>.hex.<the pattern's sample it fired on>
 run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name of the run[, the settings frames taken]
-    local folder="$work/$4" pattern=0 period=0 noise=0 recover=0
-    case "$1" in
+    local folder="$work/$4" pattern=0 period=0 noise=0 recover=0 trigger=0 signal=$1
+    case "$signal" in trigger_*) trigger=1; signal=${signal#trigger_} ;; esac
+    case "$signal" in
         walk) ;;
         noise) noise=1 ;;
         stall) noise=1; recover=1 ;;
         stream) pattern=1 ;;
-        period*) pattern=1; period=${1#period} ;;
+        period*) pattern=1; period=${signal#period} ;;
         *) echo "FAIL: no signal is called $1"; return ;;
     esac
     mkdir -p "$folder"
     iverilog -g2005 -s fast_tb -P fast_tb.PATTERN=$pattern -P fast_tb.PERIOD="$period" -P fast_tb.NOISE=$noise \
         -P fast_tb.RECOVER=$recover -P fast_tb.MODE="$2" -P fast_tb.DIV="$3" \
-        -P fast_tb.MEMORY=1 -P fast_tb.MODES=1 -P fast_tb.PACKED=1 -P fast_tb.RELEASE=1 -P fast_tb.TAKES="${5:-0}" \
+        -P fast_tb.MEMORY=1 -P fast_tb.MODES=1 -P fast_tb.PACKED=1 -P fast_tb.RELEASE=1 -P fast_tb.TAKES="${5:-1}" \
+        -P fast_tb.TRIGGER=$trigger \
         -o "$folder/tb.vvp" "${files[@]}" || { echo "FAIL: it does not compile"; return; }
     (cd "$folder" && vvp -n tb.vvp "+blocks=../$4.hex") | grep -E "^(part|the |PASS|FAIL)" \
         || echo "FAIL: it said neither PASS nor FAIL"
@@ -63,6 +68,13 @@ done
 for top in "2 20" "1 8" "0 4" "3 2"; do runs+=("period1 $top" "period16 $top"); done
 runs+=("noise 2 25" "noise 2 250" "stream 2 1000" "noise 1 10" "noise 1 25" "noise 0 5" "noise 0 25"
        "noise 3 4" "noise 3 5" "noise 3 25" "noise 3 250" "stream 3 1000")
+# the trigger in every mode at its top, on the pattern and on the inputs, and at rates below
+for top in "2 20" "1 8" "0 4" "3 2" "4 0" "5 0"; do
+    for signal in stream noise; do runs+=("trigger_$signal $top"); done
+done
+for top in "2 20" "1 8" "0 4" "3 2"; do runs+=("trigger_period1 $top" "trigger_period16 $top"); done
+runs+=("trigger_walk 2 20" "trigger_walk 0 4" "trigger_stream 0 5" "trigger_stream 3 3" "trigger_period16 1 25"
+       "trigger_stream 2 250")
 [ -n "${RELEASE_RUNS:-}" ] && IFS=';' read -r -a runs <<< "$RELEASE_RUNS"
 if [ "$what" != faults ]; then
     jobs=${RELEASE_JOBS:-4}
@@ -81,8 +93,8 @@ if [ "$what" != faults ]; then
         done
     done
 fi
-# with every part that takes settings (the builds have none yet): the nonces come back through the
-# whole design
+# with every part that takes settings (the builds have only the trigger yet): the nonces come back
+# through the whole design
 if [ "$what" != faults ]; then
     said=$(run walk 2 20 release_settings 7)
     echo "the release, the settings frames taken: $(echo "$said" | grep -E '^(PASS|FAIL)')"
@@ -109,7 +121,9 @@ fault "32 channels offered at 62.5 MS/s" $rtl/fast_release_report.v "32'h0014002
     "a width's top in the release report is not the stock's"
 fault "a rate of the stock's left out" $rtl/fast_release_report.v "32'h00007fff" "32'h00007f7f" "stream 2 20" \
     "the release report's rates are not the stock's"
-fault "a report with a wrong checksum" $rtl/fast_release_report.v "32'h35b46aa1" "32'h35b46aa0" "walk 2 20" \
+fault "a trigger of 15 levels" $rtl/fast_release_report.v "32'h0003ff10" "32'h0003ff0f" "walk 2 20" \
+    "the release report does not say its trigger"
+fault "a report with a wrong checksum" $rtl/fast_release_report.v "32'h5b489544" "32'h5b489545" "walk 2 20" \
     "the release report's checksum is wrong"
 fault "the status a word early" gateware/stream/rtl/stream_core.v "report_last - 6'd1" "report_last - 6'd0" "walk 2 20" \
     "a word with a line not driven"
@@ -125,5 +139,20 @@ fault "a bit of the 32 channels lost" $rtl/fast_modes.v "all <= samples[31:0]" "
     "stream 2 20" "a sample is not the test pattern's"
 fault "a drop the block does not say" gateware/packer/rtl/word_packer.v "m_trigger[e1_slot], m_dropped[e1_slot]" "m_trigger[e1_slot], 1'b0" \
     "noise 2 20" "a block does not begin where the one before ended"
+fault "a start that does not wait" gateware/stream/rtl/stream_core.v "got[KEEP_BITS == 4 ? 11 : 0][0]" "1'b0" \
+    "trigger_stream 0 4" ""
+fault "a start of 12 words that is taken for a shorter one" gateware/stream/rtl/stream_core.v "rx_words >= 11'd12" "rx_words >= 11'd13" \
+    "trigger_stream 0 4" ""
+fault "a block that does not begin with the trigger" $rtl/fast_design.v ".in_cut(gate_cut)" ".in_cut(1'b0)" \
+    "trigger_stream 0 4" "the trigger's flag is not on the block after the first"
+fault "a table taken while a capture runs" $rtl/fast_design.v ".table_held(run)" ".table_held(1'b0)" \
+    "trigger_stream 0 4" "the status"
+fault "the status forgets a stopped trigger" $rtl/fast_design.v "else if (active || restart_met[1])" "else" \
+    "trigger_stream 0 4" "the status does not say how far the trigger is"
+fault "the status keeps the last capture's trigger" $rtl/fast_design.v "else if (active || restart_met[1])" "else if (1'b0)" \
+    "trigger_stream 0 4" "the status does not say how far the trigger is"
+fault "a 16 channel trigger as at 8" $rtl/fast_design.v "sample_bits <= 3'd4" "sample_bits <= 3'd3" "trigger_stream 1 8" ""
+fault "the trigger too early for the words before it" $rtl/fast_design.v "from <= 13'd1000" "from <= 13'd100" \
+    "trigger_walk 0 4" ""
 fault "a full memory that is written on" gateware/memory/rtl/ddr3_fifo.v "wire stored_full = free == 0" \
     "wire stored_full = 1'b0" "noise 2 20" ""
