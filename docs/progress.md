@@ -168,8 +168,9 @@ Logica
     │       │       that pack (tag 8), offered as each width's top with a note when they
     │       │       dropped. A capture on a design that reports 4, 8, 16 and 32
     │       │       lanes is tested against the fake firmware, every sample checked: the rate
-    │       │       per channel count, any N inputs by a lane map, a trigger on lanes, a
-    │       │       dropped block as a gap; no capture through the driver on a device
+    │       │       per channel count, any N inputs by a lane map, a trigger on lanes
+    │       │       (offered only where the design reports a window; the fast design
+    │       │       reports none), a dropped block as a gap; no capture through the driver on a device
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [ ] The threshold in volts and the outputs from the app
     │       └── [ ] Buffer mode: the analyser's memory
