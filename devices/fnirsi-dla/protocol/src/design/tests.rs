@@ -330,10 +330,10 @@ fn the_release_report_is_the_words_its_builds_send() {
     // the length and checksum in gateware/fast/rtl/fast_release_report.v; check.sh compares the
     // whole file
     for (pattern, calibrated, count, crc) in [
-        (false, false, 28, 0x0d71_67b4),
-        (false, true, 28, 0x35b4_6aa1),
-        (true, false, 30, 0xd2ea_7e37),
-        (true, true, 30, 0xea2f_7322),
+        (false, false, 31, 0x0f18_e580),
+        (false, true, 31, 0x5b48_9544),
+        (true, false, 33, 0x479a_b4e0),
+        (true, true, 33, 0x13ca_c424),
     ] {
         let words = super::fast_release(pattern, calibrated).encode().unwrap();
         assert_eq!((words.len(), words[words.len() - 1]), (count, crc), "{pattern} {calibrated}");
@@ -341,6 +341,11 @@ fn the_release_report_is_the_words_its_builds_send() {
         // it says its settings version and six status words, which the frame has room for
         let settings = super::fast_release(pattern, calibrated).features.settings.unwrap();
         assert_eq!((settings.version, settings.status_words, settings.lanes_in_use), (1, 6, false));
+        // and the trigger it has, with the block of 250 words before it
+        let trigger = super::fast_release(pattern, calibrated).features.trigger.unwrap();
+        assert_eq!((trigger.levels, trigger.most_count, trigger.words_before), (16, 255, 250));
+        assert!(trigger.inputs_not_captured && trigger.folded);
+        assert_eq!(super::fast(pattern, calibrated).features.trigger, None, "the bench builds have none");
         // tag 13, one word, all fifteen rates, before the checksum
         assert_eq!(words[words.len() - 3..words.len() - 1], [u32::from(TAG_OFFERED) << 16 | 1, 0x7FFF]);
     }

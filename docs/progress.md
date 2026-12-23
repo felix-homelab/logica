@@ -250,7 +250,7 @@ Logica
     │   │   │           (2026-12-23, build 135, nothing wired): 16 runs of 1 minute, none lost or
     │   │   │           wrong, nothing dropped quiet or at the limit; an hour of 16 at 250 MS/s
     │   │   │           at the limit, none lost or wrong, drops said in one minute of 60, under
-    │   │   │           a build on the host. No trigger yet (step 7).
+    │   │   │           a build on the host.
     │   │   │           The first release's build (#241, builds 194, 195) is the packed one
     │   │   │           with a report that offers the stock's stream rates and no more, 32
     │   │   │           channels at 50 MS/s; every top right in simulation, not on a device.
@@ -260,8 +260,10 @@ Logica
     │   │   │           the start, in simulation, and refuses the other frames until it
     │   │   │           has the parts they set.
     │   │   │           The trigger's rule has its reference and test vectors there, and its
-    │   │   │           gateware part fires on the same samples in simulation and fits (build
-    │   │   │           203); no design has the trigger in it yet (G5).
+    │   │   │           gateware part fires on the same samples in simulation. The release's
+    │   │   │           build has it in: the 250 words before the trigger in the first block,
+    │   │   │           its sample first in the second, in every mode, in simulation (builds
+    │   │   │           227, 228); not on a device, and the driver does not use it yet.
     │   │   │           The driver offers the report's list of rates and no others, tested
     │   │   │           against the fake firmware
     │   │   ├── [x] packer: the encoder of the packed stream
@@ -275,8 +277,8 @@ Logica
     │   │   │   ├── [x] More than one sample in a clock (up to eight, at most two run tokens
     │   │   │   │       a clock; issue #208): word_packer, bit for bit against its reference
     │   │   │   │       in simulation, in the fast design on a device at 1 GS/s
-    │   │   │   ├── [~] A block that begins at the trigger's word (#241, G4): in simulation;
-    │   │   │   │       no design drives it yet, and the reference encoder lacks it
+    │   │   │   ├── [~] A block that begins at the trigger's word (#241, G4): in simulation,
+    │   │   │   │       also from the fast design's trigger; the reference encoder lacks it
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz

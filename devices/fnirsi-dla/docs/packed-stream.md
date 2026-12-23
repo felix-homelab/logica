@@ -128,8 +128,8 @@ choice differs from the sample-at-a-time encoder's, and the reference for it is
 - **A block before the trigger's word** (`word_packer`'s `in_cut`, #241): the word whose first
   sample the trigger fired on begins a block with flag bit 5, and the block in work goes out before
   it, as by time. A block still holds whole words: the design moves the samples so that the
-  trigger's is a word's first. If that word is dropped, no block carries the bit. No design drives
-  this yet, and `packed::WordEncoder` does not have it yet.
+  trigger's is a word's first. If that word is dropped, no block carries the bit. The fast design's
+  release build drives it, in simulation; `packed::WordEncoder` does not have it yet.
 - **Words dropped** (no room on the way to the link) are dropped between whole blocks: the block
   in work is sent first, the words are counted, and the next block's first index is further on
   by their samples with flag bit 4, as a plain design's whole blocks. No block is cut short and
@@ -346,7 +346,8 @@ is what the design's simulation and the driver are written against.
 Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)).
 The fast design's builds with the modes send tag 12 and the status words since version 0.5.0 of
 their reports, in simulation ([gateware/fast](../../../gateware/fast/README.md), "The settings and
-the status"); no design sends tags 9 to 11 yet, and the driver does not use any of them yet. A field
+the status"), and its release build tag 9; no design sends tags 10 and 11 yet, and the driver does
+not use any of them yet. A field
 that is absent means the design does not have the feature.
 
 | Tag | Content |
@@ -377,7 +378,8 @@ old buffer do not pass for one.
 ### Settings frames
 
 For a design that reports tag 12 (`protocol/src/settings.rs`). The fast design takes the start's
-nonce; it refuses the other three until it has the parts they set. Each
+nonce, and its release build the trigger table; it refuses the others until it has the parts they
+set. Each
 frame but the start says the settings version (1) in bits 7:0 of its word 0 and a nonce in
 31:16, which comes back in the status words. A design takes a frame only when its CRC is right
 and its version is the design's; anything else changes nothing.
@@ -393,8 +395,9 @@ and its version is the design's; anything else changes nothing.
 
 The rule of our capture design's trigger (#241, added 2026-12-23). The protocol crate's
 `trigger::Trigger` is its reference. The fast design's part for it
-([`fast_trigger.v`](../../../gateware/fast/README.md#the-trigger)) agrees with it in simulation; no
-design has the part in it yet. The table is the settings frame's (above).
+([`fast_trigger.v`](../../../gateware/fast/README.md#the-trigger)) agrees with it in simulation, and
+its release build has the part in it, not yet run on a device. The table is the settings frame's
+(above).
 
 - It looks at the **samples the capture keeps** (after the divider), of **all 32 inputs**,
   whether they are captured or not.
@@ -407,6 +410,13 @@ design has the part in it yet. The table is the settings frame's (above).
   counts each time it *becomes* true, and counts at once if it is true at the first sample it
   looks at. So a level with no condition is true once, and with a count above 1 never completes.
   The stock analyser's count was measured with edges only; for levels this is our choice.
+- **What a capture that waits sends** (a start with word 11 bit 0): nothing until the trigger fires;
+  then block 0 with the samples before the trigger's, 250 words of them (tag 9 says how many), and
+  block 1, which begins with the trigger's sample and has flag bit 5. Index 0 is so the first of the
+  samples before, not the first after the start. A stop before it fires gives an empty last block
+  alone.
+- **The order**: the table, then the start, then the start's first credit. A table that comes while a
+  capture runs is refused and counted. The table in force stays for the next captures.
 - It looks from a given sample on. The design is to look once it holds the block that comes
   before the trigger's, so from 250 times the samples in a word; an edge at that sample compares
   with the one before.

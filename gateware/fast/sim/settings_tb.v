@@ -9,8 +9,11 @@
 //
 // The frames and what the design said are also written to +log=<file>, which
 // `cargo run -p logica-fnirsi-dla-protocol --example settings_check -- <file>` reads with the
-// protocol crate's own readers (check.sh). TAKES = 0: the parts that every build leaves out so far;
-// their frames are then refused.
+// protocol crate's own readers (check.sh). TAKES = 0: a build without the trigger, the outputs and the
+// light; their frames are then refused.
+//
+// After the log, with a trigger: a table that comes while a capture runs is refused, and the status
+// has the trigger's state and level as they were at the last describe frame, whatever they do since.
 
 `default_nettype none
 `timescale 1ns / 1ps
@@ -40,7 +43,10 @@ module settings_tb;
     wire [32*6-1:0] status;
     reg  [6:0]  table_at = 7'd0;
     wire [31:0] table_word;
-    wire        table_bank, outputs_new, outputs_align, light_given;
+    wire        table_bank, table_given, outputs_new, outputs_align, light_given;
+    reg         table_held = 1'b0;
+    reg  [1:0]  trigger_state = 2'd0;
+    reg  [4:0]  trigger_level = 5'd0;
     wire [3:0]  outputs_on;
     wire [111:0] outputs_period, outputs_high;
     wire [1:0]  light;
@@ -48,6 +54,8 @@ module settings_tb;
         .clk(clk), .put(put), .put_at(put_at), .put_word(put_word), .done(done), .good(good),
         .user(user), .words(words), .status(status),
         .table_clk(table_clk), .table_at(table_at), .table_word(table_word), .table_bank(table_bank),
+        .table_given(table_given), .table_held(table_held), .trigger_state(trigger_state),
+        .trigger_level(trigger_level ^ (trigger_level >> 1)),
         .outputs_new(outputs_new), .outputs_align(outputs_align), .outputs_on(outputs_on),
         .outputs_period(outputs_period), .outputs_high(outputs_high),
         .light(light), .light_given(light_given));
@@ -75,10 +83,12 @@ module settings_tb;
     integer     table_words = 0;        // 0 before a table was taken
     wire [31:0] w1 = {table_nonce, start_nonce};
     wire [31:0] w2 = {12'd0, on, outputs_nonce};
-    wire [32*6-1:0] expected = {32'h4453_0000 ^ w1 ^ w2 ^ refused, refused, 32'd0, w2, w1, 32'h4453_0000};
+    reg  [31:0] w3 = 32'd0;             // the trigger at the last describe
+    wire [32*6-1:0] expected = {32'h4453_0000 ^ w1 ^ w2 ^ w3 ^ refused, refused, w3, w2, w1, 32'h4453_0000};
     wire        as_expected = status === expected && outputs_new === turned && outputs_align === align
                               && outputs_on === on && outputs_period === period && outputs_high === high
-                              && light === state && light_given === given;
+                              && light === state && light_given === given
+                              && table_given === (table_words != 0);
     // nothing moves but in the few clocks after a frame's end
     reg         settling = 1'b0;
     always @(negedge clk) if (!settling && !as_expected) fail("what is in force is not what the frames say");
@@ -309,6 +319,35 @@ module settings_tb;
             $fwrite(log, "\nlight %0d %0d\n", light_given, light);
         end
         $fclose(log);
+        // the trigger's own (above)
+        if (TAKES[0]) for (place = 0; place < 40; place = place + 1) begin
+            trigger_state = place < 17 ? 2'd1 : $urandom(seed) % 3;
+            trigger_level = place < 17 ? place : $urandom(seed) % 17;
+            repeat (6) @(negedge clk);
+            payload[0] = 32'd0;
+            send(26'd3, 1, 1'b0);
+            w3 = {19'd0, trigger_level, 6'd0, trigger_state};
+            repeat (12) @(negedge clk);
+            settling = 1'b0;
+            trigger_state = $urandom(seed) % 3;
+            trigger_level = $urandom(seed) % 17;
+            table_held = place % 2 == 0;
+            repeat (6) @(negedge clk);
+            payload[0] = {$urandom(seed)} << 16 | 32'h0000_0101;
+            payload[1] = 32'd1 + place;
+            for (at = 5; at < 9; at = at + 1) payload[at] = 32'h2222_2223;
+            send(26'd4, 9, 1'b0);
+            if (table_held) refused = refused + 1; else judge(26'd4, 9, 1'b0);
+            repeat (12) @(negedge clk);
+            settling = 1'b0;
+            @(negedge clk);
+            for (at = 0; at < table_words; at = at + 1) begin
+                @(negedge table_clk) table_at = at;
+                @(negedge table_clk);
+                if (table_word !== table_here[at]) fail("a table came into force while a capture ran, or none after");
+            end
+            table_held = 1'b0;
+        end
         if (TAKES == 3'b111 && (tables < FRAMES / 8 || outputs < FRAMES / 8 || refused < FRAMES / 5))
             fail("too few frames taken or refused for a check");
         $display("PASS: %0d frames: %0d trigger tables and %0d outputs frames taken, %0d frames refused",

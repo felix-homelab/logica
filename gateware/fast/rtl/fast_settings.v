@@ -20,7 +20,11 @@
 // To another clock: `outputs_new` turns over with each outputs frame taken, one clock after its
 // values, which then stand until the next frame; the link needs longer for that than a toggle
 // takes through two registers. The table is read on the reader's own clock, a word at a time, a
-// clock after `table_at`; `table_bank` is the half in force, and holds while no table comes.
+// clock after `table_at`; `table_bank` is the half in force, and holds while no table comes. The
+// trigger reads it all through a capture, so a table that comes while one runs is refused.
+//
+// The status says how far the trigger was when the describe frame came: looked at once then, so
+// that it stands still while the status goes out.
 
 `default_nettype none
 
@@ -45,6 +49,12 @@ module fast_settings #(
     input  wire [6:0]   table_at,
     output wire [31:0]  table_word,
     output wire         table_bank,
+    output wire         table_given,        // there is one: a table came since the design was loaded
+    input  wire         table_held,         // from another clock: a capture runs, so no table is taken
+    // the trigger, for the status, from another clock: 1 waits, 2 fired, 0 none in this capture;
+    // and the levels completed, as a Gray code
+    input  wire [1:0]   trigger_state,
+    input  wire [4:0]   trigger_level,
     // the outputs in force: which are on, and for each its period and high time (28 bits each)
     output wire         outputs_new,
     output wire         outputs_align,
@@ -109,10 +119,12 @@ module fast_settings #(
 
     // ---- the trigger table ----
     wire [15:0] table_nonce;
+    wire [31:0] trigger_word;           // the status word
     generate
         if (TRIGGER != 0) begin : trigger
             reg  [31:0] ram [0:255];    // two tables of up to 69 words, a half each
             reg         bank = 1'b0;
+            reg         given = 1'b0;
             reg  [15:0] nonce_here = 16'd0;
             reg  [31:0] read = 32'd0;
             // what a word has wrong, a clock after it: a count of 0, for each of its four levels,
@@ -144,10 +156,24 @@ module fast_settings #(
                 if (take && kind == 3'd4) begin
                     bank <= !bank;
                     nonce_here <= nonce;
+                    given <= 1'b1;
                 end
             end
+            // the trigger's state, and whether a capture runs, on this clock
+            reg  [1:0]  held_met = 2'b00;
+            reg  [6:0]  state_met = 7'd0, state_here = 7'd0, state_said = 7'd0;
+            always @(posedge clk) begin
+                held_met <= {held_met[0], table_held};
+                state_met <= {trigger_state, trigger_level};
+                state_here <= state_met;
+                if (take && kind == 3'd3) state_said <= state_here;
+            end
+            wire [4:0]  level = {state_said[4], ^state_said[4:3], ^state_said[4:2], ^state_said[4:1],
+                                 ^state_said[4:0]};
+            assign trigger_word = {19'd0, level, 6'd0, state_said[6:5]};
+            assign table_given = given;
             always @(posedge table_clk) read <= ram[{bank, table_at}];
-            assign table_right = version_right && levels_right && !wrong
+            assign table_right = version_right && levels_right && !wrong && !held_met[1]
                                  && length >= {4'd0, middle[4:0], 2'b00} + 11'd5;
             assign table_word = read;
             assign table_bank = bank;
@@ -156,6 +182,8 @@ module fast_settings #(
             assign table_right = 1'b0;
             assign table_word = 32'd0;
             assign table_bank = 1'b0;
+            assign table_given = 1'b0;
+            assign trigger_word = 32'd0;
             assign table_nonce = 16'd0;
         end
     endgenerate
@@ -251,7 +279,6 @@ module fast_settings #(
     wire [31:0] mark = 32'h4453_0000;
     wire [31:0] nonces = {table_nonce, start_here};
     wire [31:0] outputs_word = {12'd0, outputs_on, outputs_nonce};
-    wire [31:0] trigger_word = 32'd0;   // no trigger yet (slice G5): none in force
     reg  [31:0] all = 32'd0;            // the XOR of the words before it
     always @(posedge clk) all <= mark ^ nonces ^ outputs_word ^ trigger_word ^ refused;
     assign status = {all, refused, trigger_word, outputs_word, nonces, mark};

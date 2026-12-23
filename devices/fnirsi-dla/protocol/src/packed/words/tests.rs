@@ -226,6 +226,15 @@ fn the_period_pattern_packs_and_its_check_takes_runs_whole() {
         assert_eq!(check.samples, samples.len() as u64, "{width:?} {period}");
         assert_eq!((check.dropped, check.lost_blocks), (0, 0));
     }
+    // a capture that began at a later sample, as one that waited for a trigger
+    let samples: Vec<u32> = (0..5_000u64).map(|n| period_pattern(n + 1_234, 37) & 0xFF).collect();
+    let blocks = pack(Width::W8, &words_of(Width::W8, &samples), 1 << 17);
+    let mut check = StreamCheck::with_period(Width::W8, 37).from_sample(1_234);
+    for block in &blocks {
+        check.take(block).unwrap();
+    }
+    let mut check = StreamCheck::with_period(Width::W8, 37).from_sample(1_235);
+    assert!(matches!(check.take(&blocks[0]), Err(StreamWrong::Sample { .. })), "a sample off");
     // a wrong value, and a run that runs into the next period, are found
     let width = Width::W16;
     let mut samples: Vec<u32> = (0..2_000u64).map(|n| period_pattern(n, 100) & 0xFFFF).collect();

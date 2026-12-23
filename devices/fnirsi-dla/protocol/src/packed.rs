@@ -218,6 +218,17 @@ pub const fn period_pattern(index: u64, period: u32) -> u32 {
     value
 }
 
+/// The block sample whose first sample time is the pattern's sample `sample`: `times` of them side
+/// by side as in [`folded_pattern`], but from any sample on, of the pattern of `period` if given.
+fn pattern_from(sample: u64, mask: u32, times: u32, period: Option<u32>) -> u32 {
+    let lines = mask.count_ones() / times;
+    (0..times).fold(0, |value, time| {
+        let at = sample.wrapping_add(u64::from(time));
+        let lanes = period.map_or_else(|| stream_pattern(at), |period| period_pattern(at, period));
+        value | (lanes & (u32::MAX >> (32 - lines))) << (time * lines)
+    })
+}
+
 /// Whether a block holds its samples as runs.
 pub const fn holds_runs(block: &Block) -> bool {
     block[0] & FLAG_RUNS != 0
@@ -237,6 +248,8 @@ pub struct StreamCheck {
     /// The pattern that changes every this many samples ([`period_pattern`]) instead of
     /// [`stream_pattern`].
     period: Option<u32>,
+    /// The pattern's sample that index 0 is ([`StreamCheck::from_sample`]).
+    from: u64,
     /// Counted in 64 bits: a soak of hours takes more than 2^32 blocks.
     pub blocks: u64,
     /// Of those, the ones that held runs.
@@ -345,16 +358,37 @@ impl StreamCheck {
             first: None,
             trigger: None,
             period: None,
+            from: 0,
         }
+    }
+
+    /// For a capture that waited for a trigger: index 0 is the pattern's sample `from`. Folded, it
+    /// counts sample times, and may lie inside a block's sample.
+    #[must_use]
+    pub const fn from_sample(mut self, from: u64) -> Self {
+        self.from = from;
+        self
     }
 
     pub fn take(&mut self, block: &Block) -> Result<Taken, StreamWrong> {
         let mut wrong = None;
         let (mask, times, table, period) = (self.mask, self.times, self.table, self.period);
+        let from = self.from;
         let taken = self
             .decoder
             .take(block, &mut |run| {
                 if wrong.is_some() || run.count == 0 {
+                    return;
+                }
+                if from != 0 {
+                    for index in run.index..run.index + run.count {
+                        let sample = index.wrapping_mul(u64::from(times)).wrapping_add(from);
+                        let expected = pattern_from(sample, mask, times, period);
+                        if run.value != expected {
+                            wrong = Some(StreamWrong::Sample { index, found: run.value, expected });
+                            return;
+                        }
+                    }
                     return;
                 }
                 if let Some(samples) = period {
