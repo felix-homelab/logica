@@ -569,7 +569,9 @@ the block does not say, and a memory that is written on when it is full.
 
 All of it ran on the build server: the eight faults and 8 of the runs in sim 167, the other 36 in
 168 to 170. Then 12 of the bench builds' runs, packed and plain, with the testbench as it is now
-(sim 172). The reference decoder was not run on the new blocks, as it needs cargo.
+(sim 172). The whole of `check.sh` then ran on the Mac (Icarus Verilog 13), and the reference
+decoder reads every block of the pattern's 16 release runs. `fast_release_report.v` is checked by
+the testbench only, as the protocol crate has no such report yet.
 
 ## Building it
 
