@@ -21,17 +21,18 @@
 //! person's stop does, and it says how long the stop took to end it. It says first whether the
 //! firmware relays until stopped or with a count.
 
+mod common;
+
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use logica_core::Sample;
-use logica_core::capture::{ChannelInfo, Note};
 use logica_core::store::Level;
 use logica_device::Device;
 use logica_device::usb::NusbTransport;
 use logica_device::{
-    Block, BlockSink, CaptureConfig, CaptureMode, DeviceError, StopSignal, Trigger, TriggerCondition,
-    TriggerKind, TriggerLevel, VirtualDriver,
+    CaptureConfig, CaptureMode, StopSignal, Trigger, TriggerCondition, TriggerKind, TriggerLevel,
+    VirtualDriver,
 };
 use logica_fnirsi_dla::FnirsiDlaEngineDriver;
 use logica_fnirsi_dla::boot::UsbLink;
@@ -39,53 +40,9 @@ use logica_fnirsi_dla::capture::OurAnalyser;
 use logica_fnirsi_dla::fpga_wire::InputsSetting;
 use logica_fnirsi_dla::ours::Firmware;
 
+use common::Edges;
+
 const KEPT: Sample = 1 << 20;
-
-#[derive(Default)]
-struct Counter {
-    /// Edges are kept up to this sample: [`KEPT`], or all of them for the words.
-    keep: Sample,
-    edges: Vec<u64>,
-    first_edge: Vec<Option<Sample>>,
-    /// Each channel's edges in the first [`KEPT`] samples, to say what it did at the trigger.
-    early: Vec<Vec<Sample>>,
-    initial: Vec<Level>,
-    end: Sample,
-    trigger: Option<Sample>,
-    notes: Vec<String>,
-}
-
-impl BlockSink for Counter {
-    fn begin(&mut self, channels: &[ChannelInfo], initial: &[Level], _rate: f64) -> Result<(), DeviceError> {
-        self.edges = vec![0; channels.len()];
-        self.first_edge = vec![None; channels.len()];
-        self.early = vec![Vec::new(); channels.len()];
-        self.initial = initial.to_vec();
-        Ok(())
-    }
-
-    fn block(&mut self, block: Block<'_>) -> Result<(), DeviceError> {
-        match block {
-            Block::Transitions { slot, edges } => {
-                self.edges[slot] += edges.len() as u64;
-                self.first_edge[slot].get_or_insert(edges[0]);
-                let keep = self.keep;
-                self.early[slot].extend(edges.iter().take_while(|&&edge| edge < keep));
-            }
-            Block::Advance { end } => self.end = end,
-            _ => return Err(DeviceError::new("expected edges and advances")),
-        }
-        Ok(())
-    }
-
-    fn note(&mut self, note: Note) {
-        self.notes.push(note.message);
-    }
-
-    fn trigger(&mut self, at: Sample) {
-        self.trigger = Some(at);
-    }
-}
 
 fn main() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
@@ -166,7 +123,7 @@ fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Resul
     };
     device.configure(&config).map_err(|error| error.0)?;
     let words: Option<usize> = std::env::var("LOGICA_WORDS").ok().and_then(|value| value.parse().ok());
-    let mut sink = Counter { keep: if words.is_some() { Sample::MAX } else { KEPT }, ..Counter::default() };
+    let mut sink = Edges::keeping(if words.is_some() { Sample::MAX } else { KEPT });
     let started = Instant::now();
     let stop = StopSignal::new();
     let stop_after: Option<f64> =
@@ -196,7 +153,7 @@ fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Resul
         outcome.samples as f64 / rate as f64,
         if outcome.stopped { ", stopped early" } else { "" }
     );
-    for (slot, edges) in sink.edges.iter().enumerate() {
+    for (slot, edges) in sink.counts.iter().enumerate() {
         let hz = *edges as f64 / 2.0 / (sink.end as f64 / rate as f64);
         println!(
             "CH{slot}: starts {:?}, {edges} edges ({:.0} Hz), the first at {:?}",
@@ -206,7 +163,7 @@ fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Resul
     if let Some(at) = sink.trigger {
         println!("The trigger at sample {at}.");
         if at < KEPT {
-            for (slot, edges) in sink.early.iter().enumerate() {
+            for (slot, edges) in sink.edges.iter().enumerate() {
                 let level = |sample: Sample| {
                     let flips = edges.iter().filter(|&&edge| edge <= sample).count();
                     u8::from(sink.initial[slot] == Level::High) ^ u8::from(flips % 2 == 1)
@@ -235,9 +192,9 @@ fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Resul
 
 /// The channels taken as one word, bit n from channel n: each change up to `most`, with its
 /// sample.
-fn print_words(sink: &Counter, most: usize) {
+fn print_words(sink: &Edges, most: usize) {
     let mut edges: Vec<(Sample, usize)> = sink
-        .early
+        .edges
         .iter()
         .enumerate()
         .flat_map(|(slot, edges)| edges.iter().map(move |&edge| (edge, slot)))
