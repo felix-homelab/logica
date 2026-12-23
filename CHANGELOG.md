@@ -262,6 +262,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   stream up only when the computer stops taking what is there, and then halts it, so that the
   program learns of it. A capture left waiting by a program that ended is stopped when the next
   program sends its first command. Not tried on the analyser. (#274)
+
+- **Logica's firmware gives the capture design's answer to the question just asked.** After a
+  capture the design still had a credit and answered early, and the firmware then read the other
+  receive buffer: an old report, or old settings. A capture with a trigger was refused, or ran
+  without waiting. Tested against a stand-in for the link; not tried on the analyser. (#276)
 - **A firmware update of the DLA that stops never starts new firmware with the old FPGA image.**
   The app wrote the MCU application and recorded it before it replaced the FPGA image, so a power
   cut at that moment could leave a pair that does not fit. It now writes the FPGA image first and

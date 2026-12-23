@@ -769,6 +769,16 @@ the app moved it. Then with build 96 loaded and `usb3 stay`, on the same port:
 - No time limit ends the stay once a command came: only `usb3 leave`, a lost link, or no first
   command within 10 s (`src/main.rs`, `FIRST_COMMAND_MS`). `usb3 stay` asks two at once.
 
+### Which buffer holds the design's answer (fixed 2026-12-23)
+
+After a capture, opening the analyser often found no report, or old settings (#241). A relay
+gives the FPGA its credits two ahead, and the design still holds what is left over: it answers a
+describe frame at once, before the firmware has given a credit for the answer. The firmware read
+the receive toggle only then, after it had moved, and so read the other buffer. It now clears the
+received flag before it sends the frame and tells the buffer from the toggle after the last
+frame. Found by reading the code and tested against a stand-in for the link; not tried on the
+analyser. A block held over from a capture can still come first: the driver asks again.
+
 ## After the installation: what the bench must look at
 
 None of this has been seen on a device with the images that hold it.
