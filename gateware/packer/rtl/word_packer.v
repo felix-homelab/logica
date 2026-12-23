@@ -20,6 +20,11 @@
 //   (its token written, the run going on as a new one), unless the word's first sample cuts it.
 // - A block whose first word came 2^FLUSH_BITS clocks ago or more goes out before the next word,
 //   which begins a new one: a signal that stands still has its blocks out within about 1 ms.
+// - A word that comes with `in_cut` begins a block, whatever the block in work holds: that one
+//   goes out first, by the way of the flush, and the new one carries flag bit 5. It is for the
+//   word whose first sample the trigger fired on: samples are moved so that this one is a word's
+//   first before they come here. Nothing in work: no empty block goes out. If the word is dropped
+//   (below), its mark goes with it: no later sample is said to be the trigger's.
 //
 // The blocks: two slots, each a plain buffer (250 words) and the runs (in two banks of even and
 // odd words, so that a clock writes two tokens), in block RAM. A block that ends is handed to the
@@ -48,6 +53,7 @@ module word_packer #(
     input  wire [1:0]  width,
     input  wire        in_valid,
     input  wire [31:0] in_word,
+    input  wire        in_cut,      // with in_valid: the word begins a block (above)
     output reg         out_valid = 1'b0,
     output reg  [31:0] out_word = 32'd0,
     input  wire        out_room,    // the FIFO has room for a whole block (256 words, and some)
@@ -74,7 +80,25 @@ module word_packer #(
 
     // K and the token's words, for the capture's width
     wire [3:0]  k = wd == W4 ? 4'd8 : wd == W8 ? 4'd4 : wd == W16 ? 4'd2 : 4'd1;
-    wire        two_word_tokens = wd == W32;
+    // The same for the stages after the first, decoded into registers: the way from `wd` into the
+    // decision was the longest of the design. They follow `wd` by a clock, and the first word of a
+    // capture is in stage 2 two clocks after it came.
+    reg         two_word_tokens = 1'b0;
+    reg [3:0]   k_now = 4'd4;
+    reg [7:0]   tw = 8'd1;                  // the words of a token
+    reg [7:0]   most4 = 8'd246, most5 = 8'd245;     // the runs' words that leave room for 4, 5 tokens
+    // a run that holds more than this, and goes on for a word, holds more than the longest token
+    // less K after it: 2^28, 2^24, 2^16, 2^32 less 2 K
+    reg [32:0]  long_next = 33'h0_00FF_FFF8;
+    always @(posedge clk) begin
+        two_word_tokens <= wd == W32;
+        k_now <= k;
+        tw <= wd == W32 ? 8'd2 : 8'd1;
+        most4 <= wd == W32 ? PAYLOAD_WORDS - 8'd8 : PAYLOAD_WORDS - 8'd4;
+        most5 <= wd == W32 ? PAYLOAD_WORDS - 8'd10 : PAYLOAD_WORDS - 8'd5;
+        long_next <= wd == W4 ? 33'h0_0FFF_FFF0 : wd == W8 ? 33'h0_00FF_FFF8
+                   : wd == W16 ? 33'h0_0000_FFFC : 33'h0_FFFF_FFFE;
+    end
 
     // sample p of a word, at the capture's width (the bits above it 0)
     function [31:0] sample_at(input [31:0] w, input [1:0] wid, input [2:0] p);
@@ -90,6 +114,7 @@ module word_packer #(
     // Stage 1a: where the word's samples change, from the word alone and the word before
     // =====================================================================================
     reg        a_valid = 1'b0;
+    reg        a_cut = 1'b0;
     reg [31:0] a_word = 32'd0;
     reg [7:1]  a_changes = 7'd0;        // bit p: sample p differs from sample p - 1
     reg        a_b0 = 1'b0;             // sample 0 differs from the last of the word before
@@ -110,6 +135,7 @@ module word_packer #(
         a_valid <= in_valid && active;
         if (in_valid) begin
             a_word <= in_word;
+            a_cut <= in_cut;
             a_changes <= changes;
             a_b0 <= sample_at(in_word, wd, 3'd0) != prev_last;
             prev_last <= sample_at(in_word, wd, k[2:0] - 3'd1);
@@ -120,6 +146,7 @@ module word_packer #(
     // Stage 1b: the first two changes, the last, how many (3 for three or more), the values
     // =====================================================================================
     reg        b_valid = 1'b0;
+    reg        b_cut = 1'b0;
     reg [31:0] b_word = 32'd0;
     reg [31:0] b_s0 = 32'd0;
     reg        b_b0 = 1'b0;
@@ -144,6 +171,7 @@ module word_packer #(
     always @(posedge clk) begin
         b_valid <= a_valid;
         b_word <= a_word;
+        b_cut <= a_cut;
         b_s0 <= sample_at(a_word, wd, 3'd0);
         b_b0 <= a_b0;
         b_n <= n;
@@ -164,11 +192,14 @@ module word_packer #(
     reg [7:0]  pos = 8'd0;              // words in the plain buffer
     reg [31:0] run_v = 32'd0;
     reg [32:0] run_c = 33'd0;
+    reg        run_long = 1'b0;         // run_c is more than the longest token less K
     reg [7:0]  run_words = 8'd0;
+    reg [3:1]  room = 3'b111;           // room[j]: j more tokens fit after run_words
     reg [FLUSH_BITS:0] age = {(FLUSH_BITS+1){1'b0}};
     reg [63:0] next_index = 64'd0;      // the index of the next word's first sample
     reg [63:0] block_first = 64'd0;
     reg        block_dropped = 1'b0;
+    reg        block_trigger = 1'b0;    // the block in work began with a word that came with a cut
     reg        drop_owed = 1'b0;        // words were dropped since the last block began
     reg        fill = 1'b0;             // the slot the block in work fills
     reg [1:0]  slot_full = 2'b00;       // handed to the sender, not yet written out
@@ -178,6 +209,7 @@ module word_packer #(
     reg        m_plain [0:1];
     reg        m_last [0:1];
     reg        m_dropped [0:1];
+    reg        m_trigger [0:1];
     reg [7:0]  m_used [0:1];            // the words of the payload
     reg [7:0]  m_run_words [0:1];       // runs: the tokens in the RAM; the last run's after them
     reg        m_tail [0:1];            // runs: a last run's token follows them
@@ -186,34 +218,25 @@ module word_packer #(
     reg [63:0] m_first [0:1];
     initial begin
         m_plain[0] = 1'b0; m_plain[1] = 1'b0; m_last[0] = 1'b0; m_last[1] = 1'b0;
-        m_dropped[0] = 1'b0; m_dropped[1] = 1'b0; m_used[0] = 8'd0; m_used[1] = 8'd0;
+        m_dropped[0] = 1'b0; m_dropped[1] = 1'b0; m_trigger[0] = 1'b0; m_trigger[1] = 1'b0;
+        m_used[0] = 8'd0; m_used[1] = 8'd0;
         m_run_words[0] = 8'd0; m_run_words[1] = 8'd0; m_tail[0] = 1'b0; m_tail[1] = 1'b0;
         m_tail0[0] = 32'd0; m_tail0[1] = 32'd0; m_tail1[0] = 32'd0; m_tail1[1] = 32'd0;
         m_samples[0] = 16'd0; m_samples[1] = 16'd0; m_first[0] = 64'd0; m_first[1] = 64'd0;
     end
-
-    // the longest a run may hold before a word cuts it: the longest token less K
-    wire [32:0] long_limit = wd == W4 ? 33'h0_0FFF_FFF8 : wd == W8 ? 33'h0_00FF_FFFC
-                           : wd == W16 ? 33'h0_0000_FFFE : 33'h0_FFFF_FFFF;
-    wire        run_long = run_c > long_limit;
-    // room for k more token words after the runs
-    wire [7:0]  tw = two_word_tokens ? 8'd2 : 8'd1;
-    wire        room1 = run_words <= PAYLOAD_WORDS - tw;
-    wire        room2 = run_words <= PAYLOAD_WORDS - 2 * tw;
-    wire        room3 = run_words <= PAYLOAD_WORDS - 3 * tw;
 
     // the word as a continuation of the block in work: a leading token (run_v, run_c) when its
     // first sample changes or the run is long, then the changes inside it
     wire        lead = b_b0 || run_long;
     wire [2:0]  n_cont = lead ? {1'b0, b_n} + 3'd1 : {1'b0, b_n};
     wire        fits_cont = n_cont <= 3'd2
-                            && (n_cont == 3'd0 ? room1 : n_cont == 3'd1 ? room2 : room3);
+                            && (n_cont == 3'd0 ? room[1] : n_cont == 3'd1 ? room[2] : room[3]);
     // the word as a block's first: the changes inside it only, and the buffer is empty
     wire        fits_fresh = b_n <= 2'd1 || b_n == 2'd2;
 
     wire        flush_due = age[FLUSH_BITS];
     wire        word_here = b_valid;
-    wire        cont = in_block && !flush_due;
+    wire        cont = in_block && !flush_due && !b_cut;
     wire        case_plain = word_here && cont && plain_live;          // A: the plain buffer counts
     wire        case_runs = word_here && cont && !plain_live && fits_cont;  // B: runs only, it fits
     wire        needs_block = word_here && !case_plain && !case_runs;  // C: the word begins a block
@@ -225,7 +248,8 @@ module word_packer #(
     wire        send_after = plain_full && (overflowed || overflow_now);
     wire        finish_now = finish_owed && !word_here && (in_block || !slot_full[fill]);
     wire        send = send_before || send_after || finish_now;
-    wire        target = send ? !fill : fill;         // the slot a new block fills
+    // the slot a new block fills: the other one when the block in work goes before the word
+    wire        target = in_block ? !fill : fill;
     wire        new_block = needs_block && !slot_full[target];
     wire        drop_word = needs_block && slot_full[target];
     // the runs advance with the word: as a continuation, or as a new block's first
@@ -254,44 +278,44 @@ module word_packer #(
     reg [2:0]  w_c1_add = 3'd0;
     reg [3:0]  w_c2 = 4'd0;
 
-    // the word's tokens and the run it leaves, as a continuation (lead or not) or as a first
+    // the word's tokens and the run it leaves, as a continuation (lead or not) or as a first. What
+    // is chosen by `needs_block`, which comes late, is worked out for both beforehand.
+    wire [7:0]  words_n = b_n == 2'd0 ? 8'd0 : b_n == 2'd1 ? tw : {tw[6:0], 1'b0};
+    wire [7:0]  words_lead = b_n == 2'd0 ? tw : {tw[6:0], 1'b0};    // a leading token and b_n more
+    wire [7:0]  run_words_cont = run_words + (lead ? words_lead : words_n);
+    wire [32:0] run_c_on = run_c + {29'd0, k_now};
+    wire        long_on = run_c > long_next;        // run_c_on is more than the longest less K
+    wire        room4 = run_words <= most4;
+    wire        room5 = run_words <= most5;
+    wire [3:1]  room_cont = n_cont == 3'd0 ? room
+                          : n_cont == 3'd1 ? {room4, room[3:2]} : {room5, room4, room[3]};
     reg [31:0] t1v, t2v, nv;
     reg [32:0] t1c, nc;
     reg [2:0]  t1c_add;
     reg [3:0]  t2c;
     reg [1:0]  nt;
+    reg        goes_on;                 // the run so far takes the whole word
     always @* begin
-        if (runs_fresh || !lead) begin
+        goes_on = !needs_block && !lead && b_n == 2'd0;
+        if (needs_block || !lead) begin
             // the run so far (none for a first word) goes on to the first change
-            t1v = runs_fresh ? b_s0 : run_v;
-            t1c = runs_fresh ? 33'd0 : run_c;
+            t1v = needs_block ? b_s0 : run_v;
+            t1c = needs_block ? 33'd0 : run_c;
             t1c_add = b_q0;
             t2v = b_v0;
             t2c = {1'b0, b_q1} - {1'b0, b_q0};
             nt = b_n;
-            if (b_n == 2'd0) begin
-                nv = t1v;
-                nc = t1c + {29'd0, k};
-            end else begin
-                nv = b_vl;
-                nc = {29'd0, k} - {30'd0, b_ql};
-            end
         end else begin
             // the run so far is a token as it is; then the run that began the word
             t1v = run_v;
             t1c = run_c;
             t1c_add = 3'd0;
-            t2v = b_b0 ? b_s0 : run_v;
+            t2v = b_s0;                 // run_v too, when the run is cut for its length alone
             t2c = {1'b0, b_q0};
             nt = b_n + 2'd1;
-            if (b_n == 2'd0) begin
-                nv = t2v;
-                nc = {29'd0, k};
-            end else begin
-                nv = b_vl;
-                nc = {29'd0, k} - {30'd0, b_ql};
-            end
         end
+        nv = b_vl;                      // without a change in the word all its samples are this
+        nc = goes_on ? run_c_on : {29'd0, k_now} - {30'd0, b_n == 2'd0 ? 3'd0 : b_ql};
     end
 
     always @(posedge clk) begin
@@ -309,7 +333,7 @@ module word_packer #(
         end else begin
             if (!active && quiet == 5'd15 && !finished) finish_owed <= 1'b1;
             if (in_block && !flush_due) age <= age + 1'b1;
-            if (word_here) next_index <= next_index + {60'd0, k};
+            if (word_here) next_index <= next_index + {60'd0, k_now};
 
             // the block that goes, to the sender
             if (send) begin
@@ -317,6 +341,7 @@ module word_packer #(
                 m_plain[fill] <= send_plain;
                 m_last[fill] <= finish_now;
                 m_dropped[fill] <= in_block ? block_dropped : drop_owed;
+                m_trigger[fill] <= in_block && block_trigger;
                 m_first[fill] <= in_block ? block_first : next_index;
                 // an empty last block holds nothing, whatever the block before left here
                 m_used[fill] <= !in_block ? 8'd0 : send_plain ? send_pos : run_words + (has_run ? tw : 8'd0);
@@ -353,6 +378,7 @@ module word_packer #(
                 age <= {(FLUSH_BITS+1){1'b0}} + 1'b1;
                 block_first <= next_index;
                 block_dropped <= drop_owed;
+                block_trigger <= b_cut;
                 drop_owed <= 1'b0;
                 w_plain <= 1'b1;
                 w_plain_at <= {target, 8'd0};
@@ -367,16 +393,17 @@ module word_packer #(
             if (runs_cont || runs_fresh) begin
                 run_v <= nv;
                 run_c <= nc;
+                run_long <= goes_on && long_on;
                 w_tokens <= nt;
-                w_slot <= runs_fresh ? target : fill;
-                w_at <= runs_fresh ? 8'd0 : run_words;
+                w_slot <= needs_block ? target : fill;
+                w_at <= needs_block ? 8'd0 : run_words;
                 w_v1 <= t1v;
                 w_c1 <= t1c;
                 w_c1_add <= t1c_add;
                 w_v2 <= t2v;
                 w_c2 <= t2c;
-                run_words <= (runs_fresh ? 8'd0 : run_words)
-                             + (nt == 2'd0 ? 8'd0 : nt == 2'd1 ? tw : 2 * tw);
+                run_words <= needs_block ? words_n : run_words_cont;
+                room <= needs_block ? 3'b111 : room_cont;   // a first word's 2 tokens leave plenty
             end
         end
         // the sender's: a slot written out is free again
@@ -441,6 +468,13 @@ module word_packer #(
     reg        e1_valid = 1'b0;
     reg [7:0]  e1_at = 8'd0;
     reg        e1_slot = 1'b0;
+    // What the word at e1_at is, decided a clock before it is put together: one of these, or 0.
+    reg        e1_first_low = 1'b0, e1_first_high = 1'b0, e1_head = 1'b0, e1_number = 1'b0;
+    reg        e1_count = 1'b0, e1_samples = 1'b0, e1_even = 1'b0, e1_odd = 1'b0;
+    reg        e1_tail0 = 1'b0, e1_tail1 = 1'b0;
+    wire       e_in_payload = e_at >= 8'd4 && e_at < 8'd254;
+    wire       e_runs = e_in_payload && !m_plain[e_slot];
+    wire       e_token = e_runs && e_payload < m_run_words[e_slot];
     always @(posedge clk) begin
         freed <= 2'b00;
         if (begin_capture) number <= 32'd0;
@@ -465,40 +499,36 @@ module word_packer #(
         e1_valid <= e_busy;
         e1_at <= e_at;
         e1_slot <= e_slot;
+        e1_head <= e_at == 8'd0;
+        e1_number <= e_at == 8'd1;
+        e1_first_low <= e_at == 8'd2;
+        e1_first_high <= e_at == 8'd3;
+        e1_count <= e_at == 8'd254;
+        e1_samples <= e_in_payload && m_plain[e_slot] && e_payload < m_used[e_slot];
+        e1_even <= e_token && !e_payload[0];
+        e1_odd <= e_token && e_payload[0];
+        e1_tail0 <= e_runs && m_tail[e_slot] && e_payload == m_run_words[e_slot];
+        e1_tail1 <= e_runs && m_tail[e_slot] && two_word_tokens
+                    && e_payload == m_run_words[e_slot] + 8'd1;
         if (begin_capture) begin
             emit <= 1'b0;
         end
     end
 
-    // the word at e1_at
-    wire [7:0]  p1 = e1_at - 8'd4;
-    wire        e1_plain = m_plain[e1_slot];
-    wire [7:0]  e1_rw = m_run_words[e1_slot];
-    reg  [31:0] e1_word;
-    always @* begin
-        if (e1_at == 8'd0)
-            e1_word = {16'h4C50, 8'd1, 3'b000, m_dropped[e1_slot], m_last[e1_slot], !e1_plain, wd};
-        else if (e1_at == 8'd1)
-            e1_word = number;
-        else if (e1_at == 8'd2)
-            e1_word = m_first[e1_slot][31:0];
-        else if (e1_at == 8'd3)
-            e1_word = m_first[e1_slot][63:32];
-        else if (e1_at == 8'd254)
-            e1_word = {e1_plain ? m_samples[e1_slot] : 16'd0, 8'd0, m_used[e1_slot]};
-        else if (e1_at == 8'd255)
-            e1_word = 32'd0;
-        else if (e1_plain)
-            e1_word = p1 < m_used[e1_slot] ? q_plain : 32'd0;
-        else if (p1 < e1_rw)
-            e1_word = p1[0] ? q_odd : q_even;
-        else if (m_tail[e1_slot] && p1 == e1_rw)
-            e1_word = m_tail0[e1_slot];
-        else if (m_tail[e1_slot] && two_word_tokens && p1 == e1_rw + 8'd1)
-            e1_word = m_tail1[e1_slot];
-        else
-            e1_word = 32'd0;
-    end
+    // the word at e1_at (the checksum's place 0 here)
+    wire [31:0] head = {16'h4C50, 8'd1, 2'b00, m_trigger[e1_slot], m_dropped[e1_slot],
+                        m_last[e1_slot], !m_plain[e1_slot], wd};
+    wire [31:0] count = {m_plain[e1_slot] ? m_samples[e1_slot] : 16'd0, 8'd0, m_used[e1_slot]};
+    wire [31:0] e1_word = {32{e1_head}} & head
+                        | {32{e1_number}} & number
+                        | {32{e1_first_low}} & m_first[e1_slot][31:0]
+                        | {32{e1_first_high}} & m_first[e1_slot][63:32]
+                        | {32{e1_count}} & count
+                        | {32{e1_samples}} & q_plain
+                        | {32{e1_even}} & q_even
+                        | {32{e1_odd}} & q_odd
+                        | {32{e1_tail0}} & m_tail0[e1_slot]
+                        | {32{e1_tail1}} & m_tail1[e1_slot];
 
     function [31:0] crc32_word(input [31:0] before, input [31:0] w);
         integer bit;

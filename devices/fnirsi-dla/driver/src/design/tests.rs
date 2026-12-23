@@ -19,6 +19,8 @@ fn fast() -> Report {
         any_inputs: true,
         window_words: Some(4096),
         memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
+        rates_offered: None,
+        features: Default::default(),
     }
 }
 
@@ -414,4 +416,50 @@ fn the_fast_design_offers_its_rates_that_pack_and_marks_a_plan_above_the_plain_t
     let report_old = Report { packs: Vec::new(), ..report.clone() };
     let error = plan(&(0..16).collect::<Vec<_>>(), 250e6, Some(&report_old)).unwrap_err();
     assert!(error.0.contains("125 MS/s") && !error.0.contains("packs"), "{error}");
+}
+
+#[test]
+fn a_release_build_offers_the_stock_analysers_rates_and_no_more() {
+    let report = logica_fnirsi_dla_protocol::design::fast_release(false, true);
+    let capabilities = capabilities_from(&report, 32).unwrap();
+    let mut rates: Vec<f64> = crate::setup::RATES_HZ.iter().map(|&rate| f64::from(rate)).collect();
+    rates.reverse();
+    assert_eq!(capabilities.rates_hz, rates);
+    assert_eq!(capabilities.trigger_levels, 0);
+    let tops: Vec<(u32, f64)> =
+        capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
+    assert_eq!(tops, [(2, 1e9), (4, 500e6), (8, 250e6), (16, 125e6), (32, 50e6)]);
+
+    // every count of channels takes every stock rate up to its top, and nothing above it
+    for count in 1..=32 {
+        let channels: Vec<u32> = (0..count).collect();
+        let top = tops.iter().find(|&&(most, _)| count <= most).unwrap().1;
+        for &rate in &rates {
+            let allowed = capabilities.check(&config(&channels, rate));
+            assert_eq!(allowed.is_ok(), rate <= top, "{count} channels at {rate}");
+            if rate <= top {
+                assert!(!plan(&channels, rate, Some(&report)).unwrap().packs);
+            }
+        }
+        let error = capabilities.check(&config(&channels, 62.5e6)).unwrap_err();
+        assert!(error.0.contains("62.5 MS/s is not a rate this device offers"), "{error}");
+    }
+    let all: Vec<u32> = (0..32).collect();
+    let error = capabilities.check(&config(&all, 100e6)).unwrap_err();
+    assert_eq!(
+        error.0,
+        "100 MS/s is not available with 32 channels; the maximum is 50 MS/s. Use 16 channels or fewer \
+         for that rate, or lower the rate."
+    );
+}
+
+#[test]
+fn a_report_that_lists_rates_narrows_the_drivers_list() {
+    let only = |rates_offered| Report { rates_offered, ..fast() };
+    // bits 0 and 14: 1 MS/s and 1 GS/s
+    let capabilities = capabilities_from(&only(Some(1 | 1 << 14)), 32).unwrap();
+    assert_eq!(capabilities.rates_hz, [1e9, 1e6]);
+    // a list no width of this design can sample leaves the fixed capabilities
+    let slow = Report { most_divide: 1, ..only(Some(1)) };
+    assert!(capabilities_from(&slow, 32).is_none());
 }

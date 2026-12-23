@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Runs the packer at a word a clock (rtl/word_packer.v) in a simulator (sim/word_packer_tb.v) for
-# every width and signal, and checks what came out against the protocol crate's reference
+# every width and signal, without a cut (check_cut.sh has those), and checks what came out against the protocol crate's reference
 # (`packer_check`: every sample decoded, and bit for bit with `packed::WordEncoder` when nothing
 # was dropped). Needs cargo and Icarus Verilog on the path. Run from the repository's root:
 #
@@ -33,7 +33,8 @@ for run in "${runs[@]}"; do
     flush_bits=${6:-12}
     iverilog -g2005 -P word_packer_tb.WIDTH=$1 -P word_packer_tb.SIGNAL=$2 -P word_packer_tb.VALID=$3 \
         -P word_packer_tb.ROOM=$4 -P word_packer_tb.WORDS=$5 -P word_packer_tb.FLUSH_BITS=$flush_bits \
-        -o "$work/tb.vvp" gateware/packer/sim/word_packer_tb.v gateware/packer/rtl/word_packer.v
+        -o "$work/tb.vvp" gateware/packer/sim/word_packer_tb.v gateware/packer/sim/word_encoder_model.v \
+        gateware/packer/rtl/word_packer.v
     tag="$1$2$3$4$flush_bits"
     result=$(cd "$work" && vvp -n tb.vvp +words=words$tag.hex +blocks=blocks$tag.hex | grep -E "^(PASS|FAIL)" || true)
     what="${names[$1]}, ${signals[$2]}"
