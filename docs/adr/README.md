@@ -1,7 +1,7 @@
 # Decisions
 
 Architecture decision records: what was decided, why, and what follows from it. All of them are in
-force. A decision is changed by amending its record or by a new record that replaces it, in the
+force, except those marked as proposed. A decision is changed by amending its record or by a new record that replaces it, in the
 same pull request as the change it allows.
 
 | # | Decision |
@@ -25,6 +25,7 @@ same pull request as the change it allows.
 | [0017](0017-bootloader-has-its-own-version.md) | The DLA's bootloader has a version and a release of its own |
 | [0018](0018-bounded-live-capture.md) | A live capture is ended, with its data kept, before memory or disk run out |
 | [0020](0020-one-capture-design-settings-and-report.md) | The DLA has one capture design, and its report is the source of what is offered; settings are confirmed before a capture |
+| [0021](0021-blocks-of-changes.md) | **Proposed:** blocks of changes in the DLA's packed stream |
 
 Records 0001 to 0011 were written in the first code base and keep their numbers, because code
 comments cite them; their references were brought up to date for this repository's layout. Other
