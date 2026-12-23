@@ -517,6 +517,37 @@ command, or take a running stream, at least every 5 s (`ours::HOST_SILENT_MS`); 
 firmware switches the outputs off. While a capture waits for its trigger that command is one
 the relay refuses (`0xD3`). The firmware's frames carry the nonce 0.
 
+### The driver's side of the outputs
+
+The driver (`driver/src/outputs.rs`, #241, slice D2, added 2026-12-24; against the fake firmware
+and design, not on a device) sets them **between captures only**: during one the firmware refuses
+the frame, so the driver offers no queue, and the engine says that the outputs can be changed once
+the capture has ended.
+
+- **Offered** only with a design that reports tag 11 and settings version 1, and firmware with
+  capability bit `0x10`, which switches them off when the computer goes away.
+- **Values.** 1 Hz to 20 MHz and 0 to 100 percent, as for the stock analyser; anything else is
+  refused with the reason. The period and the high time are rounded to the design's unit (5 ns),
+  and the device list then holds what the output really does: 3 MHz is 67 units, 2.985 MHz, and at
+  20 MHz (10 units) the duty moves in steps of 10 percent.
+- **Confirmed.** An output counts as on only when the status gives the frame's nonce and the
+  output's bit back, and as off only when it says off. A frame that is not confirmed is followed by
+  one that switches all off; an off that is not confirmed is an error, the output stays listed as
+  on, and the driver stops holding it on, so that the firmware's 5 s take effect.
+- **Off** when the analyser is opened (which fails if that is not confirmed), closed or dropped,
+  after a capture or a setting that fails, and by the firmware.
+- **Held on** by a thread of the analyser's that asks for the MCU's ports (`0xD3`) once a second
+  while an output is on and the analyser is idle. During a capture the stream does that, and each
+  quiet wait of 250 ms sends the same command, which the relay refuses.
+- **Through a capture they stay on**: a start and a stop of the design leave them alone
+  ([gateware/fast](../../../gateware/fast/README.md#the-outputs)), and the firmware switches them off
+  only for the reasons above.
+
+**Where it differs from the stock analyser:** no change while a capture runs; a running output
+keeps its phase across captures; the 5 s guard; the rounding above (the stock firmware takes whole
+hertz and percent). A computer that sleeps longer than 5 s finds the outputs off, while the list
+still says on until the next change.
+
 ## The trigger
 
 The rule of our capture design's trigger (#241, added 2026-12-23). The protocol crate's

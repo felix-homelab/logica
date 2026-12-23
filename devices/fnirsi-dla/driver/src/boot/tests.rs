@@ -784,7 +784,13 @@ fn a_command_with_a_stream_goes_once_the_streams_reads_wait() {
         Step::BulkIn { endpoint: 0x82, len: 1024, data: vec![0x0A, 0xDB, 1] },
     ]));
     let order = std::cell::RefCell::new(Vec::new());
-    let stream = Stream { endpoint: 0x81, total: 2048, chunk: 1024, timeout: Duration::from_millis(10) };
+    let stream = Stream {
+        endpoint: 0x81,
+        total: 2048,
+        chunk: 1024,
+        timeout: Duration::from_millis(10),
+        when_quiet: None,
+    };
     let whole = link
         .command_then_stream(
             &[0x0A, 0xDB],
@@ -813,7 +819,13 @@ fn a_refused_command_ends_its_stream_before_it_began() {
         Step::BulkOut { endpoint: 0x02, data: vec![0x0A, 0xDB] },
         Step::BulkIn { endpoint: 0x82, len: 1024, data: vec![0x0A, 0xDB, 0] },
     ]));
-    let stream = Stream { endpoint: 0x81, total: 1024, chunk: 1024, timeout: Duration::from_millis(10) };
+    let stream = Stream {
+        endpoint: 0x81,
+        total: 1024,
+        chunk: 1024,
+        timeout: Duration::from_millis(10),
+        when_quiet: None,
+    };
     let mut taken = 0;
     let error = link
         .command_then_stream(&[0x0A, 0xDB], &mut |_| Err(DeviceError::new("refused")), stream, &mut |_| {
@@ -943,4 +955,80 @@ fn a_device_unplugged_with_reads_waiting_ends_the_stream_and_cancels_them() {
     assert_eq!((link.transport.cancels, link.transport.cleared), (1, 1));
     assert_eq!(link.transport.cancelled, super::READS_WAITING - 1);
     assert!(link.transport.waiting.is_empty());
+}
+
+/// A stream that is quiet until a command has been answered: the reads of the stream stay
+/// waiting, and the command's two transfers finish.
+#[derive(Default)]
+struct Quiet {
+    reads: std::collections::VecDeque<u64>,
+    finished: std::collections::VecDeque<TransferDone>,
+    commands: Vec<Vec<u8>>,
+    /// The reply is held back until the reader has given the stream up.
+    reply_late: bool,
+    waits: u32,
+    next: u64,
+}
+
+impl Transport for Quiet {
+    fn control_in(&mut self, _: ControlRequest, _: usize, _: Duration) -> Result<Vec<u8>, DeviceError> {
+        Err(DeviceError::new("A stream has no control requests."))
+    }
+    fn control_out(&mut self, _: ControlRequest, _: &[u8], _: Duration) -> Result<(), DeviceError> {
+        Err(DeviceError::new("A stream has no control requests."))
+    }
+    fn submit_bulk_in(&mut self, endpoint: u8, _: usize) -> Result<u64, DeviceError> {
+        self.next += 1;
+        if endpoint == 0x81 {
+            self.reads.push_back(self.next);
+        } else {
+            self.finished.push_back(TransferDone { id: self.next, data: vec![0x0A; 64] });
+        }
+        Ok(self.next)
+    }
+    fn submit_bulk_out(&mut self, _: u8, data: Vec<u8>) -> Result<u64, DeviceError> {
+        self.next += 1;
+        self.commands.push(data);
+        self.finished.push_back(TransferDone { id: self.next, data: Vec::new() });
+        Ok(self.next)
+    }
+    fn reap(&mut self, _: Duration) -> Result<Option<TransferDone>, DeviceError> {
+        self.waits += 1;
+        if self.reply_late && self.waits < 3 {
+            return Ok(None);
+        }
+        Ok(self.finished.pop_front())
+    }
+    fn cancel_all(&mut self) {
+        self.reads.clear();
+    }
+    fn clear_halt(&mut self, _: u8) -> Result<(), DeviceError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_quiet_stream_is_sent_its_command_and_the_reply_is_not_taken_for_data() {
+    for reply_late in [false, true] {
+        let mut link = UsbLink::new(Quiet { reply_late, ..Quiet::default() });
+        let stream = Stream {
+            endpoint: 0x81,
+            total: 1024,
+            chunk: 1024,
+            timeout: Duration::from_millis(10),
+            when_quiet: Some([0x0A, 0xD3]),
+        };
+        let (mut quiet, mut data) = (0, 0);
+        link.stream(None, stream, &mut |piece| {
+            data += piece.len();
+            quiet += 1;
+            // two quiet waits, and in the second case only one before the stream is given up
+            quiet < if reply_late { 2 } else { 4 }
+        })
+        .unwrap();
+        assert_eq!(data, 0, "the reply is not the stream's");
+        assert!(!link.transport.commands.is_empty());
+        assert!(link.transport.commands.iter().all(|command| command == &[0x0A, 0xD3]));
+        assert!(link.transport.finished.is_empty(), "no reply is left for the next command");
+    }
 }

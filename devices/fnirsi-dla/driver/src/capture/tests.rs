@@ -2,7 +2,7 @@ use super::*;
 use crate::ours::tests::Fake;
 use logica_device::RunOutcome;
 use logica_device::{TriggerCondition, TriggerLevel};
-use logica_dla_firmware::commands::LINK_USB3;
+use logica_dla_firmware::commands::{DuringRelay, LINK_USB3, during_relay};
 use logica_dla_firmware::identity::MODEL_DLA32;
 use logica_fnirsi_dla_protocol::packed::{
     BLOCK_BYTES, BLOCK_WORDS, Block as Packed, Decoder, Encoder, MAGIC, StartRule, VERSION, Width,
@@ -15,6 +15,7 @@ mod faults;
 mod folded;
 mod lanes;
 mod opened;
+mod outputs;
 mod stages;
 mod table;
 mod words;
@@ -289,6 +290,13 @@ struct Bench {
     runs_out: bool,
     /// Reads that bring nothing before the first block, as while a design waits.
     waits_first: u32,
+    /// The command the relay asked to be sent when quiet; each quiet read of a waiting design
+    /// lets 250 ms pass in the firmware.
+    when_quiet: Option<[u8; 2]>,
+    /// The codes of the commands sent.
+    codes: Vec<u8>,
+    /// No output was on at some time the design waited.
+    cut: bool,
 }
 
 impl Bench {
@@ -301,13 +309,38 @@ impl Bench {
                 stream.extend_from_slice(&word.to_le_bytes());
             }
         }
-        Self { fake, stream, played: 0, ended_early: false, quiet: 0, runs_out: false, waits_first: 0 }
+        Self {
+            fake,
+            stream,
+            played: 0,
+            ended_early: false,
+            quiet: 0,
+            runs_out: false,
+            waits_first: 0,
+            when_quiet: None,
+            codes: Vec::new(),
+            cut: false,
+        }
     }
 }
 
 impl Link for &mut Bench {
     fn send(&mut self, command: &[u8]) -> Result<(), DeviceError> {
+        self.codes.extend(command.get(1));
         (&mut self.fake).send(command)
+    }
+
+    fn command_then_stream(
+        &mut self,
+        command: &[u8],
+        answer: &mut dyn FnMut(&[u8]) -> Result<(), DeviceError>,
+        stream: crate::boot::Stream,
+        take: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<bool, DeviceError> {
+        self.when_quiet = stream.when_quiet;
+        self.send(command)?;
+        answer(&self.receive(stream.timeout)?.unwrap())?;
+        self.read_stream(stream.endpoint, stream.total, stream.chunk, stream.timeout, take)
     }
 
     fn receive(&mut self, timeout: std::time::Duration) -> Result<Option<Vec<u8>>, DeviceError> {
@@ -330,6 +363,13 @@ impl Link for &mut Bench {
                     self.ended_early = true;
                     return Ok(false);
                 }
+                self.fake.commands.tick(&mut self.fake.chip, 250);
+                if let Some(command) = self.when_quiet {
+                    assert_eq!(during_relay(&command), DuringRelay::Refused, "the relay runs on");
+                    self.fake.commands.host_heard();
+                }
+                // the design's own word for it: the firmware's off goes as a frame of its own
+                self.cut |= self.fake.chip.status.is_some_and(|status| status.outputs_on == 0);
             } else if self.played < self.stream.len() {
                 let piece = &self.stream[self.played..self.stream.len().min(self.played + 4 * BLOCK_BYTES)];
                 self.played += piece.len();

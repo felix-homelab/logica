@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The DLA's four PWM outputs can be set with Logica's firmware,** between captures, with a capture
+  design that has them. The device list shows the frequency and duty the output really has, an
+  output counts as off only when the design says so, and they are switched off when the analyser is
+  opened or closed and after an error. Tested against the fake firmware and design; no output has
+  been switched on a device. (#PRNUM)
+
 
 - **A stop of a capture with Logica's firmware is no longer lost while data comes in.** A block
   from the FPGA could overwrite the mark of the frame the firmware was sending, and the design
