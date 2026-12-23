@@ -173,6 +173,7 @@ fn run() -> Result<(), String> {
             if !check.matches() {
                 return Err("The flash does not hold this file, so the bootloader would refuse the commit. Use install to write it.".into());
             }
+            warn_of_fpga(&mut bootloader)?;
             if need_write(
                 &options,
                 "commit a record for this application (the flash is not changed except for the record)",
@@ -190,6 +191,7 @@ fn run() -> Result<(), String> {
                 wire::APPLICATION_START,
                 image.length()
             );
+            warn_of_fpga(&mut bootloader)?;
             if need_write(&options, "erase and program the application, then commit it") {
                 bootloader.install(&image, options.kind, &mut progress()).map_err(failed)?;
                 println!("\nInstalled and committed. Use restart to start it.");
@@ -342,6 +344,16 @@ fn show(description: &Description) {
         ),
         None => println!("No record is in force."),
     }
+}
+
+/// `install` and `commit` do not look at U38; this says when nothing vouches for what is in it.
+fn warn_of_fpga<L: Link>(bootloader: &mut Bootloader<L>) -> Result<(), String> {
+    if bootloader.fpga_unproven().map_err(failed)? {
+        println!(
+            "Warning: the new record will say that the FPGA image is whole, but no record vouches for it. If an update stopped before, U38 may be half written: compare it with check fpga, or write both images again from the app."
+        );
+    }
+    Ok(())
 }
 
 fn show_verification(what: &str, image: &Image, check: &Verification) {

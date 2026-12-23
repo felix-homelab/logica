@@ -583,10 +583,28 @@ impl<L: Link> Bootloader<L> {
 
     /// Whether the record in force says that the FPGA image is whole; a new record for an
     /// application alone keeps that. With no record it is taken to be whole, because the analyser
-    /// came with one. That is wrong after an update of both images that stopped while no record
-    /// was in force: run that update again ([`Bootloader::update`]), which compares U38 itself.
+    /// came with one; [`Bootloader::fpga_unproven`] says when that may be wrong.
     fn fpga_whole(&mut self) -> Result<bool, BootError> {
         Ok(self.describe()?.record.as_ref().is_none_or(Record::fpga_whole))
+    }
+
+    /// Whether [`Bootloader::install`] and [`Bootloader::commit`] would call the FPGA image whole
+    /// with nothing to show for it: no record is in force, or it says "whole" of an application
+    /// the flash does not hold. An update of both images that stops in that state cannot leave a
+    /// record of it, so U38 may be half written. [`Bootloader::update`] compares U38 itself.
+    pub fn fpga_unproven(&mut self) -> Result<bool, BootError> {
+        let Some(record) = self.describe()?.record else {
+            return Ok(true);
+        };
+        if !record.fpga_whole() {
+            return Ok(false);
+        }
+        match self.check(Memory::Code, wire::APPLICATION_START, record.length) {
+            Ok(crc) => Ok(crc != record.crc),
+            // a length no application can have
+            Err(BootError::Refused { .. } | BootError::Unbuildable(_)) => Ok(true),
+            Err(error) => Err(error),
+        }
     }
 
     /// `0xC4` with this record. The bootloader sums the application in the flash itself and

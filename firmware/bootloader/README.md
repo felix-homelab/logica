@@ -173,7 +173,8 @@ cargo run -p logica-fnirsi-dla --example dla_boot -- replace bootloader.bin --wr
 - `--kind vendor` (default) or `--kind ours` sets the record's kind, and the watchdog flag follows
   it: never for FNIRSI's application, for ours only with `--watchdog`, because that path has not
   run on a device. `install` and `commit` keep "FPGA image whole" as the record in force has it
-  (with no record, "whole" is assumed).
+  (with no record, "whole" is assumed). They warn when no record vouches for it, because an update
+  that stopped then may have left U38 half written.
 - A reply that does not come is reported after a timeout (2 s; 3 s for an erase; 5 s and more for
   a check or commit, by length). The timeouts for a check of the code flash and of U38 are
   guesses with a margin; nobody has measured them.

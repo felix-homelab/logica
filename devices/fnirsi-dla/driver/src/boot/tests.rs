@@ -301,6 +301,31 @@ fn a_new_application_keeps_the_fpga_flag_of_the_record() {
     );
 }
 
+#[test]
+fn an_fpga_image_no_record_vouches_for_is_said_to_be_unproven() {
+    let mut fake = Fake::new();
+    assert!(fake.open().fpga_unproven().unwrap(), "no record");
+    let image = installed(&mut fake, &data(0x400, 0));
+    assert!(!fake.open().fpga_unproven().unwrap());
+    // the record says "whole" of an application that is not there any more
+    fake.sim.put(APPLICATION.start + 8, &[0; 4]);
+    assert!(fake.open().fpga_unproven().unwrap());
+
+    // a record that says "not whole" is kept as it is, so nothing is claimed
+    fake.open().install(&image, Kind::Vendor, &mut quiet).unwrap();
+    fake.open().commit_record(&Kind::Vendor.record(&image, false)).unwrap();
+    assert!(!fake.open().fpga_unproven().unwrap());
+
+    let record = logica_dla_bootloader::record::Record {
+        length: 6,
+        crc: image.crc(),
+        kind: KIND_VENDOR,
+        flags: wire::FPGA_WHOLE,
+    };
+    logica_dla_bootloader::record::append(&mut fake.sim, &record).unwrap();
+    assert!(fake.open().fpga_unproven().unwrap(), "a length no application can have");
+}
+
 // Verify and commit
 
 #[test]
