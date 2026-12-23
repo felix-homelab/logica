@@ -12,7 +12,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **The DLA driver names the lanes in use.** With a capture design that takes them, a capture of,
   say, 3 channels on 4 lanes is sent the spare lane as 0, so a busy input nobody asked for no longer
   fills the stream. A trigger table still sees every input. Tested against the fake firmware; not
-  run on a device. (#PRNUM)
+  run on a device. (#286)
 
 - **The fast capture design can leave out inputs nobody asked for.** Three channels take four lanes,
   and until now a busy input on the spare one filled the stream. A start can name the lanes in use;
