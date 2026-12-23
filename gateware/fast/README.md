@@ -108,13 +108,16 @@ simulations pass as before (below).
 ### The modes
 
 The builds with the memory (`MODES = 1`) take the mode from the start's word 0
-(`rtl/fast_modes.v`): its width in bits 25:24, for 4 lanes the sample times a sample holds in bits
-27:26, and the nanoseconds a sample takes in bits 23:0. Every width is a `fast_divide` of its
-own ("The rates"), the two folds a `fast_lanes`; only the one asked for samples, and the lanes
-are chosen once for all of them (the 16 of the start's lane map, and the 32 inputs as they
-are). Until a start, 8 lanes at 250 MS/s. The table is each width at its top rate (bits 23:0 0)
-and the two rates above it that the first builds had as modes 6 and 7, now the 4-lane and
-32-lane widths at 1 and 8 ns.
+(`rtl/fast_modes.v`): its width in bits 25:24, for 4 lanes the sample times a sample holds in
+bits 27:26, and the nanoseconds a sample takes in bits 23:0. One divider (`rtl/fast_divide.v`,
+"The rates") says for every mode which sample times are kept, and hands on up to 8 samples a
+clock, each of all 32 inputs; `fast_modes` then chooses the lanes from them (by the start's lane
+map, or the 32 inputs as they are), lays them side by side at the mode's width and gathers them
+into words, one path for all modes. So whatever else looks at the samples, as the trigger of
+issue #241 will, takes them from the same place and at every rate and channel count sees the
+samples the capture keeps, those of inputs not captured included. Until a start, 8 lanes at 250
+MS/s. The table is each width at its top rate (bits 23:0 0) and the two rates above it that the
+first builds had as modes 6 and 7, now the 4-lane and 32-lane widths at 1 and 8 ns.
 
 | Mode | Channels | Rate | Start's word 0 | Blocks | Raw | |
 |---|---|---|---|---|---|---|
@@ -127,15 +130,15 @@ and the two rates above it that the first builds had as modes 6 and 7, now the 4
 | (3) | 4 | 1 GS/s | `0x0300_0001` | 4 lanes | 500 MB/s | more than USB |
 | (2) | 32 | 125 MS/s | `0x0000_0008` | 32 lanes | 500 MB/s | more than USB |
 
-**1 and 2 channels are folded** ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md),
-"One and two channels"): there is no width under 4 lanes, so a 4-lane sample holds 2 sample
-times of the 2 channels or 4 of the 1, the earliest lowest, which is what `fast_lanes` makes of
-2 lanes or 1 at 16 or 32 samples a word. Blocks are 4-lane blocks in every respect; the start
-says the fold, and the host reads them unfolded. With lanes unused instead, 1 GS/s would be
-512 MB/s and never without drops. The folds sample at 1 GS/s whatever bits 23:0 say. 32 channels
-at 125 MS/s, like 4 channels at 1 GS/s, is more than the core's way to the link takes (about
-310 MB/s in the simulation) and more than USB: it drops whole blocks, said, from the start, and
-is here to show what those rates need (#208's packer).
+**1 and 2 channels are folded**
+([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md), "One and two channels"):
+there is no width under 4 lanes, so a 4-lane sample holds 2 sample times of the 2 channels or 4
+of the 1, the earliest lowest, at 16 or 32 sample times a word. Blocks are 4-lane blocks in every
+respect; the start says the fold, and the host reads them unfolded. With lanes unused instead, 1
+GS/s would be 512 MB/s and never without drops. The folds sample at 1 GS/s whatever bits 23:0
+say. 32 channels at 125 MS/s, like 4 channels at 1 GS/s, is more than the core's way to the link
+takes (about 310 MB/s in the simulation) and more than USB: it drops whole blocks, said, from the
+start, and is here to show what those rates need (#208's packer).
 
 The builds without the memory (`MODES = 0`) are as before: `LANES` and `DIVIDE` by parameter,
 8 at 4 built.
@@ -148,7 +151,8 @@ Since builds 131 and 132 (the report's version 0.2.0) every width samples at **a
 divide-th sample time of 1 ns, the first at time 0, so the top rates keep the sample times
 they kept before, sample for sample. A clock of the word clock holds 8 sample times; with a
 divide under 8 it keeps 1 to 4 of them (8 for 4 lanes at 1 ns), at 8 or more one in every
-divide / 8 clocks, and they are packed as before, K samples to a word. A divide smaller than a
+divide / 8 clocks, and they are packed as before, K samples to a word. The folds take every
+sample time (divide 1). A divide smaller than a
 width can take in one word a clock (8 lanes 2, 16 lanes 4, 32 lanes 8, 4 lanes 1) is taken as
 that.
 
@@ -283,14 +287,15 @@ changes at every sample). Under the plain tops every signal is gap-free, as befo
 | [`rtl/fast_design.v`](rtl/fast_design.v) | the design: clocks, inputs, lanes, FIFO, blocks, the stream core, the threshold |
 | [`rtl/fast_clocks.v`](rtl/fast_clocks.v) | the 500 MHz I/O clocks and the 125 MHz word clock, and their start |
 | [`rtl/fast_inputs.v`](rtl/fast_inputs.v) | the 32 deserialisers |
-| [`rtl/fast_lanes.v`](rtl/fast_lanes.v) | lane map, rate, words; the test pattern |
-| [`rtl/fast_modes.v`](rtl/fast_modes.v) | the modes in one build: a `fast_divide` for each width, a `fast_lanes` for each fold, the one the start asks for |
-| [`rtl/fast_divide.v`](rtl/fast_divide.v) | one width at any rate of 1 GS/s divided by a whole number: the samples kept, packed into words |
+| [`rtl/fast_lanes.v`](rtl/fast_lanes.v) | the builds without the memory: lane map, rate, words; the test pattern |
+| [`rtl/fast_modes.v`](rtl/fast_modes.v) | the modes in one build: the lanes and the words of the mode the start asks for, from the divider's samples |
+| [`rtl/fast_divide.v`](rtl/fast_divide.v) | the one divider: the samples kept at any rate of 1 GS/s divided by a whole number, of all 32 inputs, up to 8 a clock; the test pattern |
 | [`rtl/word_fifo.v`](rtl/word_fifo.v) | the FIFO from the word clock to the core's, with the count of what it drops |
 | [`rtl/plain_blocks.v`](rtl/plain_blocks.v) | plain blocks from the FIFO's words, into the core |
 | [`rtl/block_fifo.v`](rtl/block_fifo.v) | packed: the FIFO of whole blocks from the word clock to the core's, which says when a whole block fits |
 | [`rtl/block_pass.v`](rtl/block_pass.v) | packed: the blocks from that FIFO into the core, as they are |
 | [`sim/fast_tb.v`](sim/fast_tb.v), [`sim/fast_inputs_tb.v`](sim/fast_inputs_tb.v), [`sim/fast_models.v`](sim/fast_models.v), [`sim/check.sh`](sim/check.sh) | the check, and our stand-ins for the suite's clock and I/O primitives |
+| [`sim/modes_tb.v`](sim/modes_tb.v), [`sim/check_modes.sh`](sim/check_modes.sh) | the check of the modes and the divider on their own, and of copies with a fault |
 | [`sim/memory_stand_in.v`](sim/memory_stand_in.v) | the memory for the simulator: the controller on our model of the DDR3, without the PHY |
 | [`constraints/fast.fdc`](constraints/fast.fdc), [`constraints/fast_memory.fdc`](constraints/fast_memory.fdc) | the inputs design's pins without the second pins, and the clocks; the same with the memory's pins and clocks |
 | [`build.tcl`](build.tcl), [`build_pattern.tcl`](build_pattern.tcl), [`build_memory.tcl`](build_memory.tcl), [`build_pattern_memory.tcl`](build_pattern_memory.tcl) | the four builds in Pango Design Suite |
@@ -465,6 +470,22 @@ part 2's stalled link; every one said, between whole blocks. The stream, hear, i
 memory checks pass as before with the core's tenth start word (`start_more`, read only with
 `WORDS`).
 
+**One divider** (2026-12-23, #241): the modes had a divider and a word path each, six in all; now
+one `fast_divide` serves them. `check_modes.sh`, which needs no cargo and runs first in `check.sh`,
+checks `fast_modes` on its own against the rule written out sample by sample (`modes_tb.v`): every
+mode, every divide from its least to 40 ns and 100, 250, 1,000 and 1,013 ns, random inputs that
+change every nanosecond, random lane maps and stops, and the test pattern with random periods;
+every bit, the clock each word comes at, and no word missing. Then six copies of the two files
+with one fault each (a divide of 3 that goes on a nanosecond late, a sample lost at 4 to 7, a
+wrong time, words that start again, folds a clock late, lanes of the wrong sample) must fail,
+and do.
+
+On the build server the 61 runs of `check.sh` were run on the design from before and on this one:
+every run passes and gives **the same blocks, byte for byte**, those with drops included, as a word
+leaves `fast_modes` in the same clock as before (sims 147, 148). So do 39 runs with the modes in
+plain blocks (`PACKED = 0`, as the first release has them: every mode, and the lower rates; sim
+149, which the server's time limit ended, and 151 with the rest). The reference decoder was not run again; it passed the same blocks before ("Packed").
+
 ## Building it
 
 ```text
@@ -576,6 +597,26 @@ and runs in two slots, and the FIFO of whole blocks in place of the word FIFO), 
 the device's LUTs in all. The word clock's worst path is now the packer's: from the capture's
 width register into the count of run words (13 levels) in 135, into the run's count in 136.
 The builds without the memory are unchanged (`PACKED = 0`).
+
+2026-12-23, one divider for every mode (#241), from one archive (`3ac841b9...`); timing met on the
+first seed. Builds 142 and 143 are `fast_memory_top` with `PACKED = 0`, set in the archive only,
+as the first release will be built; 143 has the sources from before:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 141 | `fast_memory_top`, packed | +0.541 ns (word clock) | +0.541 ns (134 MHz) | +0.784 ns (109 MHz) | +1.189 ns (140 MHz) | 6,575 (37 %) | 5,046 | 10 | `2d59e092...` |
+| 144 | `fast_pattern_memory_top`, packed | +0.389 ns (word clock) | +0.389 ns (131 MHz) | +1.024 ns (111 MHz) | +1.091 ns (138 MHz) | 6,133 (35 %) | 4,421 | 11 | `7eb608bf...` |
+| 142 | `fast_memory_top`, plain | +1.203 ns (link) | +1.581 ns (156 MHz) | +1.449 ns (117 MHz) | +1.203 ns (140 MHz) | 5,733 (33 %) | 4,269 | 7 | |
+| 143 | the same, before | +0.794 ns (memory's logic clock) | +1.371 ns (151 MHz) | +0.794 ns (109 MHz) | +1.352 ns (143 MHz) | 6,934 (40 %) | 5,026 | 7 | |
+
+Hold slack at least +0.200 ns (143: +0.178). **What one divider saves**: 1,245 LUTs and 757 registers
+in the packed build (against 136), 1,175 in the pattern's (135), 1,201 and 757 in the plain one
+(143). Two things save it: the lanes are chosen from the samples kept, 64 choices of one input in
+32 where there were 128, since only the 4-lane widths keep more than 4 samples a clock; and one
+set of words is gathered, not six. The divider's outputs that no mode reads (the inputs past the
+lanes of slots 1 to 7) are removed by the suite today; a part that reads them all, as the trigger
+will, brings them back. The packed builds' worst paths are inside the packer, which this does not
+touch.
 
 ## On the bench
 

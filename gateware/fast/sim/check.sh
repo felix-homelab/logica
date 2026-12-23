@@ -4,7 +4,7 @@
 # Runs the fast design in a simulator (sim/fast_tb.v), without and with the memory
 # (sim/memory_stand_in.v), and hands the blocks of the test pattern to the reference decoder,
 # which checks every sample, and the builds' report to the protocol crate's reader (README.md).
-# Needs cargo and
+# First the modes on their own (sim/check_modes.sh). Needs cargo and
 # Icarus Verilog (iverilog, vvp) on the path. Run from the repository's root:
 #
 #   bash gateware/fast/sim/check.sh
@@ -17,6 +17,8 @@ mkdir -p "$work"
 cargo run -q -p logica-fnirsi-dla-protocol --example design_report -- verilog \
     | diff -q - gateware/fast/rtl/fast_report.v >/dev/null \
     || { echo "FAIL: rtl/fast_report.v is not what design_report verilog writes"; exit 1; }
+# the modes and their divider on their own, and that a fault in them is found
+bash gateware/fast/sim/check_modes.sh
 files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
        gateware/fast/rtl/fast_design.v gateware/fast/rtl/fast_clocks.v gateware/fast/rtl/fast_inputs.v
        gateware/fast/rtl/fast_lanes.v gateware/fast/rtl/fast_divide.v gateware/fast/rtl/fast_modes.v gateware/fast/rtl/fast_report.v gateware/fast/rtl/word_fifo.v gateware/fast/rtl/plain_blocks.v
