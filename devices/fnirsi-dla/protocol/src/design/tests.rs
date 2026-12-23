@@ -266,7 +266,7 @@ fn the_fast_design_divides_every_width_down_to_one_megasample() {
     let report = crate::design::fast(false, true);
     let words = plain(&report);
     assert_eq!(Report::decode(&words).unwrap(), report);
-    assert_eq!(report.version, [0, 3, 0], "the version that divides, and packs");
+    assert_eq!(report.version, [0, 5, 0], "the version that divides, and packs");
     assert_eq!(report.most_divide, FAST_MOST_DIVIDE);
     // no width says top rate only; the 4-lane one still folds
     assert!(words.contains(&(4 | u32::from(MODE_FOLDS) << 8 | 2 << 16)));
@@ -304,7 +304,7 @@ fn design_fast_packed() -> Report {
 #[test]
 fn the_fast_design_packs_each_width_at_twice_its_plain_top_with_the_memory() {
     let report = super::fast(true, true);
-    assert_eq!(report.version, [0, 3, 0]);
+    assert_eq!(report.version, [0, 5, 0]);
     let tops: Vec<(u8, u16)> =
         report.offered_packs().iter().map(|packs| (packs.lanes, packs.least_divide)).collect();
     assert_eq!(tops, [(4, 1), (8, 2), (16, 4), (32, 8)]);
@@ -327,17 +327,20 @@ fn rates_that_pack_must_be_above_a_width_the_report_has() {
 
 #[test]
 fn the_release_report_is_the_words_its_builds_send() {
-    // the first and last words of gateware/fast/rtl/fast_release_report.v as first built
-    // (builds 165, 166); check.sh compares the whole file
+    // the length and checksum in gateware/fast/rtl/fast_release_report.v; check.sh compares the
+    // whole file
     for (pattern, calibrated, count, crc) in [
-        (false, false, 24, 0xf30a_6679),
-        (false, true, 24, 0x74aa_431a),
-        (true, false, 26, 0xfb76_2eca),
-        (true, true, 26, 0x7cd6_0ba9),
+        (false, false, 28, 0x0d71_67b4),
+        (false, true, 28, 0x35b4_6aa1),
+        (true, false, 30, 0xd2ea_7e37),
+        (true, true, 30, 0xea2f_7322),
     ] {
         let words = super::fast_release(pattern, calibrated).encode().unwrap();
         assert_eq!((words.len(), words[words.len() - 1]), (count, crc), "{pattern} {calibrated}");
         assert_eq!(Report::decode(&words), Ok(super::fast_release(pattern, calibrated)));
+        // it says its settings version and six status words, which the frame has room for
+        let settings = super::fast_release(pattern, calibrated).features.settings.unwrap();
+        assert_eq!((settings.version, settings.status_words, settings.lanes_in_use), (1, 6, false));
         // tag 13, one word, all fifteen rates, before the checksum
         assert_eq!(words[words.len() - 3..words.len() - 1], [u32::from(TAG_OFFERED) << 16 | 1, 0x7FFF]);
     }
@@ -488,7 +491,8 @@ fn a_status_follows_the_report_and_a_wrong_or_stale_one_is_not_taken() {
         assert_eq!(Report::status(&old), Err(StatusError::NotAStatus), "{stale:x?}");
     }
     assert_eq!(Report::status(&words[..report_words + 5]), Err(StatusError::NotAStatus));
-    let without = super::fast_release(true, true).encode().unwrap();
+    let without = Report { features: Features::default(), ..super::fast_release(true, true) };
+    let without = without.encode().unwrap();
     assert_eq!(Report::status(&without), Err(StatusError::NotSaid));
     assert!(matches!(Report::status(&[0; 3]), Err(StatusError::Report(_))));
 

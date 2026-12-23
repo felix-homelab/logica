@@ -432,8 +432,10 @@ is what the design's simulation and the driver are written against.
 ### Features and status words
 
 Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)).
-No design sends them yet, and the driver does not use them yet. A field that is absent means the
-design does not have the feature.
+The fast design's builds with the modes send tag 12 and the status words since version 0.5.0 of
+their reports, in simulation ([gateware/fast](../../../gateware/fast/README.md), "The settings and
+the status"); no design sends tags 9 to 11 yet, and the driver does not use any of them yet. A field
+that is absent means the design does not have the feature.
 
 | Tag | Content |
 |---|---|
@@ -454,7 +456,7 @@ them. Report and status fit one frame of 64 words.
 | 1 | the nonce of the start in force in 15:0, of the trigger table in 31:16 |
 | 2 | the nonce of the outputs frame in 15:0, the outputs that are on in 19:16 |
 | 3 | the trigger in bits 1:0 (0 none, 1 waiting, 2 fired), the level reached in 12:8 |
-| 4 | frames refused |
+| 4 | frames refused: a wrong CRC, unknown free bits, or a settings frame that is not as below or for a feature the design does not report |
 | last | the XOR of the status words before it |
 
 A status without the mark or with a wrong XOR is not taken (`Report::status`), so zeros or an
@@ -462,7 +464,8 @@ old buffer do not pass for one.
 
 ### Settings frames
 
-For a design that reports tag 12 (`protocol/src/settings.rs`); no design takes them yet. Each
+For a design that reports tag 12 (`protocol/src/settings.rs`). The fast design takes the start's
+nonce; it refuses the other three until it has the parts they set. Each
 frame but the start says the settings version (1) in bits 7:0 of its word 0 and a nonce in
 31:16, which comes back in the status words. A design takes a frame only when its CRC is right
 and its version is the design's; anything else changes nothing.
@@ -473,6 +476,48 @@ and its version is the design's; anything else changes nothing.
 | 4 | trigger table | word 0: levels (1 to 16) in 12:8; words 1 to 4: the 16 counts, a byte each (1 to 255 for the levels there are); then 4 words a level, 4 bits an input, input 0 lowest: low 0, high 1, off 2, rising 3, falling 4, either edge 5 |
 | 5 | outputs | word 0: the outputs on in 11:8, align in 12; then for each of the four its period and high time in the design's units. A period of an output that is on is 1 to 2^28 - 1, the high time at most the period |
 | 6 | light | word 0: the state in 11:8: off 0, ready 1, on USB 2 2, fault 3 |
+
+## The trigger
+
+The rule of our capture design's trigger (#241, added 2026-12-23). The protocol crate's
+`trigger::Trigger` is its reference. The fast design's part for it
+([`fast_trigger.v`](../../../gateware/fast/README.md#the-trigger)) agrees with it in simulation; no
+design has the part in it yet. The table is the settings frame's (above).
+
+- It looks at the **samples the capture keeps** (after the divider), of **all 32 inputs**,
+  whether they are captured or not.
+- A sample matches a level when every condition holds. An edge compares with the kept sample
+  before, so two edges in a level fall on the same sample, and the capture's first sample has no
+  edge.
+- A level is complete when it has counted to its count. The next one looks from the sample
+  **after** it. The sample that completes the last level is the one the trigger fires on.
+- A level with an edge condition counts every sample that matches. A level of low and high only
+  counts each time it *becomes* true, and counts at once if it is true at the first sample it
+  looks at. So a level with no condition is true once, and with a count above 1 never completes.
+  The stock analyser's count was measured with edges only; for levels this is our choice.
+- It looks from a given sample on. The design is to look once it holds the block that comes
+  before the trigger's, so from 250 times the samples in a word; an edge at that sample compares
+  with the one before.
+
+### The vectors
+
+`cargo run -p logica-fnirsi-dla-protocol --example trigger_vectors -- <folder> [random cases]
+[seed]` writes `vectors.hex` for the design's testbench: a directed set and 200 random cases, one
+36-bit number a line for `$readmemh`, the kind in bits 35:32 and the value in 31:0. A case is its
+lines of kind 1, 2, 3 and 4, in this order:
+
+| Kind | Value |
+|---|---|
+| 1 | a word of the trigger table's frame, in order (5 words and 4 a level) |
+| 2 | the first sample the trigger looks at |
+| 3 | a kept sample, all 32 inputs, input 0 in bit 0; the first is sample 0 |
+| 4 | the end of the case: the sample it fires on, `ffffffff` for none |
+| f | the end of the file (value 0) |
+
+At a divide above 1 the testbench gives each sample at the sample time the divide keeps, and the
+opposite of every input at the others. `trigger_check
+<vectors.hex> <fired>` takes a file with the sample the design fired on in each case, one a line
+in hexadecimal, and compares it with the reference.
 
 ## What the reader checks
 

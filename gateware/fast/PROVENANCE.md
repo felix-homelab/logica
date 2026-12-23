@@ -59,3 +59,16 @@ Later on 2026-12-23 the same agent added the first release's build (`rtl/fast_re
 our own sources and the stock's rate table in `devices/fnirsi-dla/docs/PROTOCOL.md`, nothing else.
 Archive SHA-256 `c1b011358d31cf0ccc0c4dd9c45c4dfeb68ce72f8d3ac0115db87fba6b9b2787`: builds 165 and
 166, whose bitstreams stay out of the repository.
+
+Later on 2026-12-23 the same agent added the settings frames and the status words
+(`rtl/fast_settings.v`, `sim/settings_tb.v`, `sim/check_settings.sh`, `FRAMES` in
+`gateware/stream/rtl/stream_core.v`, #241) from our own sources, the layout in
+`devices/fnirsi-dla/docs/packed-stream.md` and its readers in `devices/fnirsi-dla/protocol`, nothing
+else. Archive SHA-256 `8df5a699b2c085507b5ee82013481fa055f706756355bacd0574ed460eac0e87`: builds
+194 and 195, whose bitstreams stay out of the repository.
+
+Later on 2026-12-23 the same agent wrote the trigger (`rtl/fast_trigger.v`, `sim/trigger_tb.v`,
+`sim/check_trigger.sh`, `fit/`, #241) from the plan in #241 and the protocol crate's reference
+(`trigger::Trigger`), nothing else. Archive SHA-256
+`0fe971126fde54bb2ae896e5b54fd34321c5c69cb044f9d6d3f0d47cdc3963bc`: build 203, which makes no
+bitstream.

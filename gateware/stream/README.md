@@ -77,7 +77,10 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
     [gateware/fast](../fast/README.md), "The report"): the next credit gets the top's report
     as a frame of its own, before any block, and begins no sampling. The stream and inputs
     designs have `REPORT` = 0 and ignore it.
-  - Anything else, and a frame whose CRC is wrong, changes nothing.
+  - Anything else, and a frame whose CRC is wrong, changes nothing. With `FRAMES` = 1 (the fast
+    design's builds with the modes) the top sees every frame too and takes those with other free
+    bits, and its status words follow the report ([gateware/fast](../fast/README.md), "The
+    settings and the status"); the other designs have `FRAMES` = 0.
 
   A frame from the MCU is taken only while none of ours is under way. One of ours that is
   asked for in the moment the MCU asks gives way, as the research note says the open

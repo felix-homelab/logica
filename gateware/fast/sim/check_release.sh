@@ -19,7 +19,7 @@ mkdir -p "$work"
 rtl=gateware/fast/rtl
 files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
        $rtl/fast_design.v $rtl/fast_clocks.v $rtl/fast_inputs.v $rtl/fast_lanes.v $rtl/fast_divide.v
-       $rtl/fast_modes.v $rtl/fast_report.v $rtl/fast_release_report.v $rtl/word_fifo.v $rtl/plain_blocks.v
+       $rtl/fast_modes.v $rtl/fast_report.v $rtl/fast_release_report.v $rtl/fast_settings.v $rtl/word_fifo.v $rtl/plain_blocks.v
        $rtl/block_fifo.v $rtl/block_pass.v
        gateware/stream/rtl/stream_core.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/sample_window.v
        gateware/send/rtl/hspi_sender.v gateware/hear/rtl/hspi_receiver.v gateware/packer/rtl/packed_encoder.v
@@ -35,7 +35,7 @@ files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
 # and the test pattern
 #   stream   the stream pattern: packs in part
 #   period<n> a change every n samples; 1 does not pack
-run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name of the run
+run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name of the run[, the settings frames taken]
     local folder="$work/$4" pattern=0 period=0 noise=0 recover=0
     case "$1" in
         walk) ;;
@@ -48,7 +48,7 @@ run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name 
     mkdir -p "$folder"
     iverilog -g2005 -s fast_tb -P fast_tb.PATTERN=$pattern -P fast_tb.PERIOD="$period" -P fast_tb.NOISE=$noise \
         -P fast_tb.RECOVER=$recover -P fast_tb.MODE="$2" -P fast_tb.DIV="$3" \
-        -P fast_tb.MEMORY=1 -P fast_tb.MODES=1 -P fast_tb.PACKED=1 -P fast_tb.RELEASE=1 \
+        -P fast_tb.MEMORY=1 -P fast_tb.MODES=1 -P fast_tb.PACKED=1 -P fast_tb.RELEASE=1 -P fast_tb.TAKES="${5:-0}" \
         -o "$folder/tb.vvp" "${files[@]}" || { echo "FAIL: it does not compile"; return; }
     (cd "$folder" && vvp -n tb.vvp "+blocks=../$4.hex") | grep -E "^(part|the |PASS|FAIL)" \
         || echo "FAIL: it said neither PASS nor FAIL"
@@ -81,6 +81,13 @@ if [ "$what" != faults ]; then
         done
     done
 fi
+# with every part that takes settings (the builds have none yet): the nonces come back through the
+# whole design
+if [ "$what" != faults ]; then
+    said=$(run walk 2 20 release_settings 7)
+    echo "the release, the settings frames taken: $(echo "$said" | grep -E '^(PASS|FAIL)')"
+    case "$said" in *FAIL*) exit 1 ;; *PASS*) ;; *) exit 1 ;; esac
+fi
 [ "$what" = runs ] && exit 0
 
 # a fault: what it is, the file, the text it replaces and with what, the run, and the words the
@@ -102,9 +109,15 @@ fault "32 channels offered at 62.5 MS/s" $rtl/fast_release_report.v "32'h0014002
     "a width's top in the release report is not the stock's"
 fault "a rate of the stock's left out" $rtl/fast_release_report.v "32'h00007fff" "32'h00007f7f" "stream 2 20" \
     "the release report's rates are not the stock's"
-fault "a report with a wrong checksum" $rtl/fast_release_report.v "32'h74aa431a" "32'h74aa431b" "walk 2 20" \
+fault "a report with a wrong checksum" $rtl/fast_release_report.v "32'h35b46aa1" "32'h35b46aa0" "walk 2 20" \
     "the release report's checksum is wrong"
+fault "the status a word early" gateware/stream/rtl/stream_core.v "report_last - 6'd1" "report_last - 6'd0" "walk 2 20" \
+    "a word with a line not driven"
+fault "a report without its status" gateware/stream/rtl/stream_core.v "report_last} + 10'd6" "report_last}" "walk 2 20" \
+    "the release report and its status are not as long as they say"
 fault "a sample of 32 channels every 21 ns" $rtl/fast_divide.v "divide - 24'd8" "divide - 24'd7" "period1 2 20" \
+    "the blocks did not come at the mode's rate"
+fault "a sample every 21 ns, in blocks of runs" $rtl/fast_divide.v "divide - 24'd8" "divide - 24'd7" "period16 2 20" \
     "the blocks did not come at the mode's rate"
 fault "two of the 32 inputs swapped" $rtl/fast_modes.v "all <= samples[31:0]" \
     "all <= {samples[30], samples[31], samples[29:0]}" "walk 2 20" "a channel is not the input the map names for it"
