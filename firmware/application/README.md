@@ -18,8 +18,15 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   application, and is installed and committed like any application, with the record's kind
   "ours".
 - **Answers on USB 2**, high speed, polled, with the bootloader's descriptors: the same IDs,
-  the same serial number, commands out on `0x02`, 64-byte replies in on `0x82`. A computer so
-  sees one device before and after the firmware starts and keeps the driver it has for it.
+  commands out on `0x02`, 64-byte replies in on `0x82`. A computer so sees one device before and after the firmware starts and keeps the driver it has for it.
+- **Has a serial number of its own**, on USB 2 and USB 3 alike: the chip's eight-byte ID, read
+  once at the start before USB, as 16 upper-case hex digits (`src/serial.rs`). It only reads.
+  If the flash cannot be read, or the ID is all `00` or all `FF`, it reports no serial number
+  rather than one that every unit shares. **The ID has never been read on a device:** where it
+  lies is a fact from another project's code (`PROVENANCE.md`). The bootloader still says
+  `1337`, so an analyser changes its serial number while it is in the bootloader, and Logica
+  finds it again by its USB port. To Windows the new number is a new device, which gets its
+  driver by itself where nothing else claims the ID (not tried).
 - **Says what it is.** The version request `0x81`, which FNIRSI's firmware and both
   bootloaders answer too, is answered with 3 in byte 9, where our bootloader has 2. The
   describe command `0xD0` gives the firmware's version, the analyser's model and the USB link.
@@ -191,7 +198,8 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-The image is 36,556 bytes (2026-12-20, with the relay's short path and asking the design;
+With the serial number the image is 39,208 bytes (2026-12-23, not installed). The one on the
+analyser is 36,556 bytes (2026-12-20, with the relay's short path and asking the design;
 installed that day. 35,732 with the relay until stopped, which was installed before it; 35,136
 before that, and 35,080 before a stream test whose packet count wraps 32 bits was refused as malformed). It is built for speed, where the bootloader, in the same
 profile, is built for size: built for size (20,016 bytes) the stream's loops were slow enough to

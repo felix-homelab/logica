@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **Each analyser with Logica's firmware has a serial number of its own,** read from an ID in its
+  chip, so it is recognised on any USB port. The window shows it; the device id and MCP answers
+  do not carry the number, and copied text leaves it out. After a firmware update the analyser is
+  found again by its USB port, never as "the first one". Tested on the computer; the ID has not
+  been read on a device yet. (#271)
+
 - **The DLA driver can wait for a trigger of up to 16 levels.** With the first release's capture
   design it offers 16 levels, each counting up to 255, with conditions on any of the 32 inputs,
   captured or not, also at 1 GS/s with 1 or 2 channels. The capture begins 32 samples before the

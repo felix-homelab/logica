@@ -10,6 +10,7 @@ use core::ptr::{read_volatile, write_volatile};
 
 use logica_dla_bootloader::usb::{BULK_BYTES, COMMAND_ENDPOINT, Control, EP0_BYTES, REPLY_ENDPOINT, control};
 use logica_dla_firmware::commands::REPLY_BYTES;
+use logica_dla_firmware::serial::Answer;
 
 use crate::ch569::Reg;
 
@@ -187,8 +188,13 @@ impl Usb2 {
             // SAFETY: the control endpoint's buffer is 64 bytes of RAMX the chip has filled.
             *byte = unsafe { read_volatile(EP0_BUFFER.add(i)) };
         }
+        let answer = match crate::serial().usb2(&packet) {
+            Answer::Data(data) => Control::Data(data),
+            Answer::Stall => Control::Stall,
+            Answer::Other => control(&packet, self.configuration),
+        };
         let mut length = 0;
-        match control(&packet, self.configuration) {
+        match answer {
             Control::Data(data) => {
                 for (i, &byte) in data.iter().take(EP0_BYTES).enumerate() {
                     // SAFETY: at most 64 bytes into the 64-byte buffer.

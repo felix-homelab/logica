@@ -62,6 +62,12 @@ Where the USB 3 block's registers are (`0xD8`) is from the HydraUSB3 support pac
 (Apache-2.0), read for facts as the maintainer allowed on 2026-12-14; what was read and what
 was not is in `../usb3-research.md`.
 
+The serial number (`src/serial.rs`, `unique_id` in `src/ch569.rs`): that the CH569 keeps an
+eight-byte ID of its own in the flash, at `0x77FE4` as this firmware's `read_word` takes
+addresses, is one fact from the HydraUSB3 code (Apache-2.0), found on 2026-12-23 and written
+down in issue #268. No code was copied, and no WCH example or library was opened. The address
+has never been read on our chip, so it is unverified.
+
 The stream endpoint and its test pattern (`src/usb3_block.rs`, `0xDB`) are written new from
 section 5.3 of `../usb3-research.md` and from what was measured on a DLA-32 Plus, which is
 in that note under "Read on a device".
@@ -86,7 +92,7 @@ FPGA") is our own measurement.
 ## Sources not used
 
 - WCH's example code and libraries. The HydraUSB3 code was not used for anything but the
-  facts about the USB 3 block named above.
+  facts about the USB 3 block and the chip's ID named above.
 - The vendor's MCU application and its disassembly, beyond the facts already in
   `mcu-firmware.md`.
 

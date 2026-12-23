@@ -77,7 +77,8 @@ function span(seconds: number): string {
 
 /** A serial of one repeated or counting digit run is a placeholder the maker never set. */
 export function isPlaceholderSerial(serial: string): boolean {
-  return /^(\d)\1+$/.test(serial) || '0123456789'.startsWith(serial) || '1234567890'.startsWith(serial);
+  // 1337: what Logica's bootloader, and its firmware before it read the chip's ID, report
+  return serial === '1337' || /^(\d)\1+$/.test(serial) || '0123456789'.startsWith(serial) || '1234567890'.startsWith(serial);
 }
 
 /** The most samples per channel in `mode`, from the fewest channels to all of them. */
@@ -171,5 +172,11 @@ export function abilityFacts(info: AboutInfo, c: AboutCaps, rate: (sps: number) 
 
 /** Everything as plain text, to paste into a report. */
 export function aboutText(info: AboutInfo, c: AboutCaps, rate: (sps: number) => string): string {
-  return [...identityFacts(info), ...abilityFacts(info, c, rate)].map((f) => `${f.label}: ${f.value}`).join('\n');
+  // A real serial number identifies this one piece of hardware: it stays in the window.
+  return [...identityFacts(info), ...abilityFacts(info, c, rate)]
+    .map((f) => {
+      const value = f.label === 'Serial number' && info.serial && !isPlaceholderSerial(info.serial) ? 'Reported, left out of copied text' : f.value;
+      return `${f.label}: ${value}`;
+    })
+    .join('\n');
 }

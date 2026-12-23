@@ -30,6 +30,22 @@ decode with decoder, read results with get_decoded, and point the person at find
 Times are given in seconds with the sample index; pass sample indices back for exact follow-up. \
 Everything an agent changes can be undone (run_command history.undo).";
 
+/// Takes the analyser's serial number out of an answer before it leaves the computer's window:
+/// it identifies one piece of hardware, and what MCP answers reaches whatever service the client
+/// uses. The device id stays, which carries only a short hash of it.
+fn keep_serial_numbers(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if map.get("driver").and_then(Value::as_str) == Some("fnirsi-dla") {
+                map.remove("serial");
+            }
+            map.values_mut().for_each(keep_serial_numbers);
+        }
+        Value::Array(list) => list.iter_mut().for_each(keep_serial_numbers),
+        _ => {}
+    }
+}
+
 /// One MCP client's view of the shared engine. Cheap to clone; one per connection or request.
 #[derive(Clone)]
 pub struct Logica {
@@ -115,7 +131,9 @@ impl Logica {
     }
 
     async fn run(&self, actor: &Actor, command: &str, input: Value) -> Result<Value, CommandError> {
-        self.shared.run_async(actor.clone(), command.into(), input).await
+        let mut out = self.shared.run_async(actor.clone(), command.into(), input).await?;
+        keep_serial_numbers(&mut out);
+        Ok(out)
     }
 
     async fn captures(&self, actor: &Actor) -> Captures {
@@ -571,5 +589,22 @@ impl ServerHandler for Logica {
         Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)])
             .with_description(desc)
             .into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_never_carries_the_analysers_serial_number() {
+        let info = json!({ "id": "usb/sn-1a2b3c4d", "driver": "fnirsi-dla", "serial": "0123456789ABCDEF" });
+        let mut out = json!({ "devices": [{ "info": info.clone(), "connected": true }], "device": info });
+        keep_serial_numbers(&mut out);
+        assert!(!out.to_string().contains("ABCDEF"), "{out}");
+        assert_eq!(out["devices"][0]["info"]["id"], "usb/sn-1a2b3c4d", "the rest stays");
+        let mut other = json!({ "driver": "vla", "serial": "V1" });
+        keep_serial_numbers(&mut other);
+        assert_eq!(other["serial"], "V1");
     }
 }
