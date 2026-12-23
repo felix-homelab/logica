@@ -3,9 +3,10 @@
 //!
 //! The wire format is in [`crate::boot_wire`] (the protocol crate's `boot` module). This module
 //! is the logic on top of it: identify the bootloader, check a range, verify an image against
-//! the flash, commit, install an application or an FPGA image, choose what starts, restart. It
-//! talks through the small [`Link`] trait, so the tests run it against the bootloader's own
-//! command code on a simulated flash. [`UsbLink`] is the link over a `logica_device::Transport`.
+//! the flash, commit, install an application, choose what starts, restart. Writing both images of
+//! a firmware in the one safe order is in `boot/update.rs`. It talks through the small [`Link`]
+//! trait, so the tests run it against the bootloader's own command code on a simulated flash.
+//! [`UsbLink`] is the link over a `logica_device::Transport`.
 //!
 //! The standalone flasher (`examples/dla_boot.rs`) uses it directly; the engine reaches it through
 //! [`crate::firmware`], for the person's update in the app (ADR 0016). It is not reachable through
@@ -26,8 +27,12 @@ use std::time::Duration;
 use logica_device::{DeviceError, Transport};
 
 use crate::boot_wire::{
-    self as wire, BuildError, Command, Description, MEMORY_CODE, MEMORY_FPGA, Refusal, ReplyError,
+    self as wire, BuildError, Command, Description, MEMORY_CODE, MEMORY_FPGA, Record, Refusal, ReplyError,
 };
+
+mod update;
+
+pub use update::{Held, Pair, Stage};
 
 /// How a command and its reply cross the USB link.
 pub trait Link {
@@ -279,8 +284,6 @@ pub enum BootError {
     Image(String),
     /// What the flash holds is not the image. Nothing was committed.
     ReadBack { what: &'static str, expected: u32, got: u32, consequence: &'static str },
-    /// The application file is not the one the bootloader's record describes.
-    ApplicationDiffers,
 }
 
 impl fmt::Display for BootError {
@@ -314,10 +317,6 @@ impl fmt::Display for BootError {
             Self::ReadBack { what, expected, got, consequence } => {
                 write!(f, "{what} reads back with CRC-32 {got:#010x}, not {expected:#010x}. {consequence}")
             }
-            Self::ApplicationDiffers => write!(
-                f,
-                "The application file is not what the flash holds, so the bootloader would not commit it. Nothing in U38 was touched. Install the application first, or give the file that is installed."
-            ),
         }
     }
 }
@@ -409,6 +408,34 @@ impl Image {
     /// How many 4 KiB sectors it covers.
     pub fn sectors(&self) -> u32 {
         self.length().div_ceil(wire::SECTOR_BYTES)
+    }
+}
+
+/// Which application a commit record is for. The record's watchdog flag follows from it and never
+/// from the record before: a flag that was kept would start FNIRSI's application, put back after
+/// ours, with a watchdog that it may not feed, and it would be reset at every start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// FNIRSI's. Whether it feeds the watchdog is not known, so it is never started with one.
+    Vendor,
+    /// One of ours, which feeds the watchdog when the bootloader starts it.
+    Ours { watchdog: bool },
+}
+
+impl Kind {
+    /// The record for `application`, with `fpga_whole` as its FPGA flag.
+    fn record(self, application: &Image, fpga_whole: bool) -> Record {
+        let (kind, watchdog) = match self {
+            Self::Vendor => (wire::KIND_VENDOR, false),
+            Self::Ours { watchdog } => (wire::KIND_OURS, watchdog),
+        };
+        let flag = |set: bool, flag: u8| if set { flag } else { 0 };
+        Record {
+            kind,
+            flags: flag(fpga_whole, wire::FPGA_WHOLE) | flag(watchdog, wire::WATCHDOG),
+            length: application.length(),
+            crc: application.crc(),
+        }
     }
 }
 
@@ -554,34 +581,44 @@ impl<L: Link> Bootloader<L> {
         Ok(Verification { length: image.length(), expected: image.crc(), flash })
     }
 
-    /// The flags a new record keeps from the one in force: whether the FPGA image is whole and
-    /// whether the watchdog starts. With no record, the FPGA image is taken to be whole (the
-    /// analyser came with one); say otherwise by writing it with [`Bootloader::install_fpga`].
-    fn kept_flags(description: &Description) -> u8 {
-        match description.record {
-            Some(record) => record.flags & (wire::FPGA_WHOLE | wire::WATCHDOG),
-            None => wire::FPGA_WHOLE,
+    /// Whether the record in force says that the FPGA image is whole; a new record for an
+    /// application alone keeps that. With no record it is taken to be whole, because the analyser
+    /// came with one; [`Bootloader::fpga_unproven`] says when that may be wrong.
+    fn fpga_whole(&mut self) -> Result<bool, BootError> {
+        Ok(self.describe()?.record.as_ref().is_none_or(Record::fpga_whole))
+    }
+
+    /// Whether [`Bootloader::install`] and [`Bootloader::commit`] would call the FPGA image whole
+    /// with nothing to show for it: no record is in force, or it says "whole" of an application
+    /// the flash does not hold. An update of both images that stops in that state cannot leave a
+    /// record of it, so U38 may be half written. [`Bootloader::update`] compares U38 itself.
+    pub fn fpga_unproven(&mut self) -> Result<bool, BootError> {
+        let Some(record) = self.describe()?.record else {
+            return Ok(true);
+        };
+        if !record.fpga_whole() {
+            return Ok(false);
+        }
+        match self.check(Memory::Code, wire::APPLICATION_START, record.length) {
+            Ok(crc) => Ok(crc != record.crc),
+            // a length no application can have
+            Err(BootError::Refused { .. } | BootError::Unbuildable(_)) => Ok(true),
+            Err(error) => Err(error),
         }
     }
 
-    fn commit_with(&mut self, image: &Image, kind: u8, flags: u8) -> Result<(), BootError> {
-        let command = wire::commit(kind, flags, image.length(), image.crc())?;
+    /// `0xC4` with this record. The bootloader sums the application in the flash itself and
+    /// refuses a record that does not describe it.
+    fn commit_record(&mut self, record: &Record) -> Result<(), BootError> {
+        let command = wire::commit(record.kind, record.flags, record.length, record.crc)?;
         Self::ask(&mut self.link, &command, |raw| wire::parse_done(wire::COMMIT, raw))
     }
 
-    /// `0xC4`: commits the application that is in the flash already. The bootloader sums the
-    /// flash itself, so a file that is not what the flash holds is refused. The flags of the
-    /// record in force are kept.
-    pub fn commit(&mut self, image: &Image, kind: u8) -> Result<(), BootError> {
-        let flags = Self::kept_flags(&self.describe()?);
-        self.commit_with(image, kind, flags)
-    }
-
-    /// `0xC4` with "the FPGA image is whole" set: for an FPGA image that is in U38 and checked
-    /// while the record in force still says otherwise.
-    pub fn commit_fpga_whole(&mut self, application: &Image, kind: u8) -> Result<(), BootError> {
-        let flags = Self::kept_flags(&self.describe()?) | wire::FPGA_WHOLE;
-        self.commit_with(application, kind, flags)
+    /// Commits the application that is in the flash already; a file that is not what the flash
+    /// holds is refused. What the record in force says about the FPGA image is kept.
+    pub fn commit(&mut self, image: &Image, kind: Kind) -> Result<(), BootError> {
+        let fpga_whole = self.fpga_whole()?;
+        self.commit_record(&kind.record(image, fpga_whole))
     }
 
     fn erase(&mut self, memory: Memory, address: u32) -> Result<(), BootError> {
@@ -631,18 +668,13 @@ impl<L: Link> Bootloader<L> {
         }
     }
 
-    /// Installs an application: erase and program from `0x1000` to the end of the image, check
-    /// the whole range, and only if it reads back right, commit.
-    ///
-    /// Until the commit the old record no longer matches, so the bootloader waits if anything
-    /// stops. The new record keeps the FPGA flag of the old one.
-    pub fn install(
+    /// Writes an application from `0x1000` and checks the whole range. Until all of it is there
+    /// the record in force does not match, so the bootloader waits if anything stops.
+    fn write_application(
         &mut self,
         image: &Image,
-        kind: u8,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<(), BootError> {
-        let flags = Self::kept_flags(&self.describe()?);
         self.write(Memory::Code, wire::APPLICATION_START, image, progress)?;
         progress(Progress::Check);
         self.read_back(
@@ -651,41 +683,21 @@ impl<L: Link> Bootloader<L> {
             image,
             "The application in the flash",
             "It was not committed; the bootloader waits, and the update can be run again.",
-        )?;
-        progress(Progress::Commit);
-        self.commit_with(image, kind, flags)
+        )
     }
 
-    /// Installs an FPGA image into U38 around the application that is installed (`application`
-    /// is the file it was installed from; the commit needs its length and CRC-32).
-    ///
-    /// First a record without "FPGA whole" is committed, so that an update that stops is seen at
-    /// the next start. Then U38 is written and checked, and only then the record with the flag.
-    pub fn install_fpga(
+    /// Installs an application alone: written, checked, and only if it reads back right,
+    /// committed. U38 is not looked at; the new record keeps what the old one says about it.
+    pub fn install(
         &mut self,
         image: &Image,
-        application: &Image,
-        kind: u8,
+        kind: Kind,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<(), BootError> {
-        let flags = Self::kept_flags(&self.describe()?) & !wire::FPGA_WHOLE;
-        match self.commit_with(application, kind, flags) {
-            Err(BootError::Refused { refusal: Refusal::Mismatch, .. }) => {
-                return Err(BootError::ApplicationDiffers);
-            }
-            other => other?,
-        }
-        self.write(Memory::Fpga, 0, image, progress)?;
-        progress(Progress::Check);
-        self.read_back(
-            Memory::Fpga,
-            0,
-            image,
-            "The FPGA image in U38",
-            "The record still says the FPGA image is not whole, so the bootloader waits; the update can be run again.",
-        )?;
+        let fpga_whole = self.fpga_whole()?;
+        self.write_application(image, progress)?;
         progress(Progress::Commit);
-        self.commit_with(application, kind, flags | wire::FPGA_WHOLE)
+        self.commit_record(&kind.record(image, fpga_whole))
     }
 
     /// `0x89`: stay in the bootloader at the next start, or start the application.

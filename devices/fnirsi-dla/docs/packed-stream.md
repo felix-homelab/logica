@@ -125,6 +125,11 @@ choice differs from the sample-at-a-time encoder's, and the reference for it is
   4 lanes; the encoder sends the block in work before the next word once 2^17 clocks (1.05 ms)
   passed since its first word, so the host sees a quiet capture move every millisecond. The
   driver reads the link as if a block came at least every 1.3 ms.
+- **A block before the trigger's word** (`word_packer`'s `in_cut`, #241): the word whose first
+  sample the trigger fired on begins a block with flag bit 5, and the block in work goes out before
+  it, as by time. A block still holds whole words: the design moves the samples so that the
+  trigger's is a word's first. If that word is dropped, no block carries the bit. No design drives
+  this yet, and `packed::WordEncoder` does not have it yet.
 - **Words dropped** (no room on the way to the link) are dropped between whole blocks: the block
   in work is sent first, the words are counted, and the next block's first index is further on
   by their samples with flag bit 4, as a plain design's whole blocks. No block is cut short and
@@ -339,8 +344,10 @@ is what the design's simulation and the driver are written against.
 ### Features and status words
 
 Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)).
-No design sends them yet, and the driver does not use them yet. A field that is absent means the
-design does not have the feature.
+The fast design's builds with the modes send tag 12 and the status words since version 0.5.0 of
+their reports, in simulation ([gateware/fast](../../../gateware/fast/README.md), "The settings and
+the status"); no design sends tags 9 to 11 yet, and the driver does not use any of them yet. A field
+that is absent means the design does not have the feature.
 
 | Tag | Content |
 |---|---|
@@ -361,7 +368,7 @@ them. Report and status fit one frame of 64 words.
 | 1 | the nonce of the start in force in 15:0, of the trigger table in 31:16 |
 | 2 | the nonce of the outputs frame in 15:0, the outputs that are on in 19:16 |
 | 3 | the trigger in bits 1:0 (0 none, 1 waiting, 2 fired), the level reached in 12:8 |
-| 4 | frames refused |
+| 4 | frames refused: a wrong CRC, unknown free bits, or a settings frame that is not as below or for a feature the design does not report |
 | last | the XOR of the status words before it |
 
 A status without the mark or with a wrong XOR is not taken (`Report::status`), so zeros or an
@@ -369,7 +376,8 @@ old buffer do not pass for one.
 
 ### Settings frames
 
-For a design that reports tag 12 (`protocol/src/settings.rs`); no design takes them yet. Each
+For a design that reports tag 12 (`protocol/src/settings.rs`). The fast design takes the start's
+nonce; it refuses the other three until it has the parts they set. Each
 frame but the start says the settings version (1) in bits 7:0 of its word 0 and a nonce in
 31:16, which comes back in the status words. A design takes a frame only when its CRC is right
 and its version is the design's; anything else changes nothing.
