@@ -252,8 +252,8 @@ the MCU as the core's receiver gives it (`stream_core.v`, `FRAMES = 1`), on the 
 - **A frame that is not taken changes nothing but the count of frames refused**, in status word 4.
   So are frames with a wrong CRC and with free bits nobody knows counted.
 - **What a design cannot do it does not confirm**: it refuses those frames. `TAKES` in
-  `fast_design.v` switches each kind on: the trigger table and the outputs in the first release's
-  build and its pattern twin, the light's states in none yet (#241, slice G7). The nonce
+  `fast_design.v` switches each kind on: the trigger table, the outputs and the light's states, all
+  three in the first release's build and its pattern twin and none elsewhere. The nonce
   of the start (its word 11) comes back in status word 1 in every build with the modes; a start of
   fewer than 12 words has none, and 0 comes back.
 - **A trigger table that comes while a capture runs is refused** too, since the trigger reads the
@@ -340,8 +340,8 @@ and below each the stock's other rates down to 1 MS/s, 40 and 4 MS/s included.
   samples (256 MB/s in blocks), 2.6 s at 32 channels and 50 MS/s, 4.2 s with 1 channel. After
   that whole samples are dropped, counted and said.
 - **The limit is the report's, not the design's** (`rtl/fast_release_report.v`): name
-  `fast release` or `fast release pattern`, version 0.7.0 (0.4.0 until
-  the status words, 0.5.0 until the trigger, 0.6.0 until the outputs), its trigger in tag 9 (16
+  `fast release` or `fast release pattern`, version 0.8.0 (0.4.0 until
+  the status words, 0.5.0 until the trigger, 0.6.0 until the outputs, 0.7.0 until the light), its trigger in tag 9 (16
   levels, a count up to 255, inputs not captured, folded too, 250 words before), its four outputs in
   tag 11, 32 lanes at divide 20 at the least, no faster rates for a signal that packs (tag 8), and tag 13, the stock's rate table
   ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)). A start that asks for a
@@ -471,9 +471,9 @@ both clocks (236 against 227): 49 % of the LUTs are in use, of the 70 % it may u
 
 ### The light
 
-[`rtl/fast_light.v`](rtl/fast_light.v) (#241, slice G7) is the status light as a part of its own.
-**No build has it in yet**: the builds' light is still the stream core's. The MCU says the base
-state in a light frame
+`fast_release_top` and `fast_release_pattern_top` have the light of
+[`rtl/fast_light.v`](rtl/fast_light.v) (`TAKES[2]` in `fast_design.v`, #241, slice G7); every other
+build has the stream core's. The MCU says the base state in a light frame
 ([the frame](../../devices/fnirsi-dla/docs/packed-stream.md#settings-frames)); over any of these,
 off included, the design shows what only it knows. From the lowest to the highest:
 
@@ -490,6 +490,12 @@ off included, the design shows what only it knows. From the lowest to the highes
 
 It costs 77 LUTs and 76 registers with +7.006 ns to spare at 100 MHz (2026-12-23, build 235, the part
 alone with six registers in front, archive SHA-256 `cdb40bec...`, whose top is not in the repository).
+In the release's build it takes the place of the core's, and the LUTs do not change (238 against 236).
+
+**The firmware does not send the light frame yet** (slice E1), so this build's light is orange
+whenever it does not capture. The design shows "waiting" only while the capture runs: a capture
+stopped before its trigger goes back to the MCU's state. The report has no field for the light;
+version 0.8.0 is the first with it.
 
 **Only waiting for the trigger blinks**, 0.34 s on and 0.34 s off. The light has only on and off per
 colour, so orange is red with a green that is on for a quarter of the time, 24,000 times a second;
@@ -515,7 +521,7 @@ has to be made on purpose.
 | [`rtl/trigger_gate.v`](rtl/trigger_gate.v) | the gate that holds the words back until the trigger fires, and moves its sample to the start of a word |
 | [`rtl/fast_settings.v`](rtl/fast_settings.v) | the settings frames and the status words |
 | [`rtl/fast_outputs.v`](rtl/fast_outputs.v) | the four signal outputs |
-| [`rtl/fast_light.v`](rtl/fast_light.v) | the status light's states, a part that no build has in yet |
+| [`rtl/fast_light.v`](rtl/fast_light.v) | the status light's states |
 | [`rtl/word_fifo.v`](rtl/word_fifo.v) | the FIFO from the word clock to the core's, with the count of what it drops |
 | [`rtl/plain_blocks.v`](rtl/plain_blocks.v) | plain blocks from the FIFO's words, into the core |
 | [`rtl/block_fifo.v`](rtl/block_fifo.v) | packed: the FIFO of whole blocks from the word clock to the core's, which says when a whole block fits |
@@ -787,6 +793,12 @@ describes, starts, stops, triggers and drops of the run, with 1 and 3 low, until
 switches all off. The builds without them must hold all four low. Five faults for it are found: the
 pins held low, a start or a capture's end that switches them off, one high from load to the first
 start, and a report with another unit.
+
+The light runs through them too, with a blink of 256 clocks on: orange until the light frame, white
+after it, purple while it captures, blue or dark while that waits for the trigger, red for 256
+clocks from a drop on, each looked at on every clock but the few after a change; a run must have
+shown every state it goes through. Six faults for it are found: no waiting, waiting that stays after
+a stop, no drop, no capture, the MCU's state not taken, and the core's light in its place.
 
 **The trigger on its own** (2026-12-23). `check_trigger.sh` runs `fast_trigger` behind the real
 divider at divides 1, 2, 3, 5, 8 and 25 over the cases of `trigger_vectors`, with other random
@@ -1062,6 +1074,16 @@ timing met on the first seed:
 
 Hold slack at least +0.182 ns. The worst path on the core's clock is in the memory's FIFO, not in the
 outputs. Neither build has run on a device.
+
+Later on 2026-12-23, **with the light in** ("The light"), from one archive (`ed0b2aa4...`); timing
+met on the first seed:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 238 | `fast_release_top` | +1.000 ns (core) | +1.211 ns (147 MHz) | +1.000 ns (111 MHz) | +1.038 ns (137 MHz) | 8,611 (49 %) | 7,007 | 21 of 48 | `68d2c0cc...` |
+| 239 | `fast_release_pattern_top` | +0.791 ns (word clock) | +0.791 ns (138 MHz) | +0.960 ns (110 MHz) | +0.920 ns (134 MHz) | 8,483 (48 %) | 6,565 | 22 of 48 | `586c7007...` |
+
+Hold slack at least +0.198 ns. Neither build has run on a device.
 
 ## On the bench
 

@@ -97,3 +97,8 @@ Later on 2026-12-23 the same agent put the outputs into the release's builds (`T
 `rtl/fast_design.v`, #241) from the plan in #241 and our own sources, nothing else. Archive SHA-256
 `c999ff640c3f7fe3555bc0696b874a2b682c1427a9bddc4eded710691a53d54a`: builds 236 and 237, whose
 bitstreams stay out of the repository.
+
+Later on 2026-12-23 the same agent put the light into the release's builds (`TAKES[2]` in
+`rtl/fast_design.v`, #241) from the table in #241 and our own sources, nothing else. Archive SHA-256
+`ed0b2aa4c118678f087c81ceaec4472b1d55756d8198b3074c94c3e6684da071`: builds 238 and 239, whose
+bitstreams stay out of the repository.

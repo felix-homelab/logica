@@ -295,7 +295,7 @@ pub fn fast(pattern: bool, calibrated: bool) -> Report {
 }
 
 /// What the fast design's release builds report (gateware/fast, "The release build"), version
-/// 0.7.0: [`fast`] with the stock analyser's stream rates and no more, with the trigger and the
+/// 0.8.0: [`fast`] with the stock analyser's stream rates and no more, with the trigger and the
 /// four signal outputs. 32 lanes sample at 50 MS/s
 /// at the most, no rates that pack are listed (the build packs, but offers only rates that are
 /// gap-free for any signal), and tag 13 lists the stock's rates. The design itself takes every
@@ -312,7 +312,7 @@ pub fn fast_release(pattern: bool, calibrated: bool) -> Report {
     report.rates_offered = Some(ALL_RATES);
     // gateware/fast/rtl/fast_trigger.v looks at the divider's samples, so at every input and
     // folded too; rtl/trigger_gate.v keeps the block before
-    report.version = [0, 7, 0];
+    report.version = [0, 8, 0];
     report.features.trigger = Some(TriggerCaps {
         levels: 16,
         most_count: 255,
