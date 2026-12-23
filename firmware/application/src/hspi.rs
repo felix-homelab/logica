@@ -38,6 +38,8 @@ pub const USER_BITS: u32 = 0x03FF_FFFF;
 /// The free bits of a describe frame (`fpga::DESCRIBE` in `devices/fnirsi-dla/protocol`): a
 /// capture design that reports itself answers it with its report as a frame of its own.
 pub const DESCRIBE_FRAME: u32 = 3;
+/// The free bits of a stop frame (`fpga::STOP` there): a capture design ends its capture on it.
+pub const STOP_FRAME: u32 = 2;
 
 /// The two bytes the host chooses when the block is switched on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

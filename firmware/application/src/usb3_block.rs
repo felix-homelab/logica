@@ -397,6 +397,8 @@ pub struct Port {
     started: u32,
     partner_left: bool,
     stream: Option<Stream>,
+    /// A command ended a relay and the design has not been told to stop yet.
+    orphaned: bool,
 }
 
 /// A stream on its way: the packets in a burst, the bursts still to send (`None` for a relay
@@ -485,6 +487,9 @@ fn relay_look(relay: &mut Relay) {
 #[allow(clippy::cast_possible_truncation)]
 const STREAM_SEND: u32 = (1 << 28) | (1 << 26) | BULK_BYTES as u32;
 
+/// In the control register: answer with a STALL (`usb3-research.md`, section 5.4).
+const STREAM_STALL: u32 = 2 << 26;
+
 /// How long the block is given to finish counting when a burst looks cut short: 3 µs.
 const SETTLE_TICKS: u32 = 3 * TICKS_PER_MS / 1000;
 
@@ -534,6 +539,7 @@ impl Port {
             started: now(),
             partner_left: false,
             stream: None,
+            orphaned: false,
         }
     }
 
@@ -625,7 +631,14 @@ impl Port {
             Look::Leave => {}
             // A host that takes nothing for two seconds has given the stream up. Going on
             // telling it would leave the endpoint armed under whatever the host does next.
-            Look::GiveUp => self.drop_stream(STREAM_GIVEN_UP),
+            Look::GiveUp => {
+                self.drop_stream(STREAM_GIVEN_UP);
+                // A program that is still there, frozen for those two seconds, would wait
+                // for ever: the endpoint is halted and the host told to ask, so that its
+                // read fails. Starting the endpoint again, or the next stream, clears it.
+                UEP1_TX_CTRL.write((UEP1_TX_CTRL.read() & SEQUENCE) | STREAM_STALL);
+                USB_FC_CTRL.write(0x7 | (1 << 6));
+            }
             Look::TellAgain => {
                 USB_FC_CTRL.write(0x7 | (stream.waiting << 6));
                 // noted once for a burst, however long the host stays away
@@ -851,6 +864,11 @@ impl Port {
         }
     }
 
+    /// Whether a command has ended a relay since the last call.
+    pub fn take_orphaned(&mut self) -> bool {
+        core::mem::take(&mut self.orphaned)
+    }
+
     /// Milliseconds since the block was switched on.
     pub fn ms(&self) -> u32 {
         ticks_since(self.started) / TICKS_PER_MS
@@ -1050,8 +1068,12 @@ impl Port {
                 // A program sends no command while it reads a stream. One that comes is from
                 // the next program, or one that has given the stream up: the relay is ended
                 // before the command may use the HSPI block it runs on.
-                if status & USB_DIRECTION_IN == 0 {
+                if status & USB_DIRECTION_IN == 0 && self.stream.is_some() {
+                    self.orphaned = self.stream.as_ref().is_some_and(|stream| stream.relay.is_some());
                     self.drop_stream(STREAM_RESET);
+                    // the design is stopped first; the next turn takes the command, whose
+                    // event stays unacknowledged until then
+                    return false;
                 }
                 arrived = bulk_event(status & USB_DIRECTION_IN != 0, command);
             } else {

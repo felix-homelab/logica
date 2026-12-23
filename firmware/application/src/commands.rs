@@ -252,6 +252,16 @@ impl Commands {
         }
     }
 
+    /// A command came while a relay was on: the program that started it is gone, or has given
+    /// it up. Its design may still be waiting for a trigger and would take no new trigger
+    /// table, so it is told to stop. A frame the block does not get out is left at that.
+    pub fn relay_left<H: Hardware>(&mut self, hardware: &mut H) {
+        if let Some(config) = self.hspi {
+            hardware.hspi_put(0, &[0]);
+            let _ = send_frame(hardware, config, hspi::STOP_FRAME, 1);
+        }
+    }
+
     /// Notes the USB link the host is on now, [`LINK_USB2`] or [`LINK_USB3`].
     pub fn set_link(&mut self, link: u8) {
         self.link = link;
@@ -857,6 +867,17 @@ mod tests {
         let mut packet = [0u8; 512];
         packet[..2].copy_from_slice(&[MARK, VERSION]);
         assert!(send(&mut commands, &mut chip, &packet).is_some());
+    }
+
+    #[test]
+    fn a_relay_left_behind_tells_the_design_to_stop() {
+        let (mut commands, mut chip) = firmware();
+        commands.relay_left(&mut chip);
+        assert!(chip.link.sent.is_empty(), "the block is off");
+        send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, 1]).unwrap();
+        send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
+        commands.relay_left(&mut chip);
+        assert_eq!(chip.link.sent, [(hspi::STOP_FRAME, vec![0])]);
     }
 
     #[test]
