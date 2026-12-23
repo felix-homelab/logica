@@ -118,8 +118,9 @@ of the K places of a clock's samples (the signal moved by 1 to K - 1 samples, as
 will move it); cuts on every word, a block's time apart and in every clock; at and beside the flush;
 after exactly 250 words, plain and runs, at a word a clock; on a word of three changes; with nothing
 in work. **All 76 runs pass, and ten copies with one fault each fail** (sims 184 and 183 on the build
-server). Without a cut the packer gives what it gave before, clock for clock: 51 runs beside the
-packer of build 165 (sim 179; that comparison is not in the repository, as it needs the old file).
+server, and on the Mac with Icarus Verilog 13). `check_words.sh`'s 29 runs pass as before. Without
+a cut the packer gives what it gave before, clock for clock: 51 runs beside the packer of build 165
+(sim 179; that comparison is not in the repository, as it needs the old file).
 
 **The shorter paths** (2026-12-23, #241 slice G4). The word clock's worst paths were the packer's:
 from the width register into the decision (13 levels at first, 10 in build 165), and from the
