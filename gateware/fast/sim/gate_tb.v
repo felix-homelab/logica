@@ -40,7 +40,7 @@ module gate_tb;
     wire [31:0]  word;
     fast_modes modes (
         .clk(clk), .active(active), .mode(mode), .divide(divide), .period(24'd0), .times(times),
-        .map(map), .kept(kept), .kept_samples(kept_samples), .word_valid(word_valid), .word(word));
+        .map(map), .used(32'hFFFF_FFFF), .kept(kept), .kept_samples(kept_samples), .word_valid(word_valid), .word(word));
 
     // log2 of the bits of a kept sample in a word, and the samples in a word
     wire [2:0]   sample_bits = mode == 3'd0 ? 3'd3 : mode == 3'd1 ? 3'd4 : mode == 3'd2 ? 3'd5

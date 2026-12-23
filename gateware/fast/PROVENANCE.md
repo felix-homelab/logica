@@ -102,3 +102,9 @@ Later on 2026-12-23 the same agent put the light into the release's builds (`TAK
 `rtl/fast_design.v`, #241) from the table in #241 and our own sources, nothing else. Archive SHA-256
 `ed0b2aa4c118678f087c81ceaec4472b1d55756d8198b3074c94c3e6684da071`: builds 238 and 239, whose
 bitstreams stay out of the repository.
+
+Later on 2026-12-23 the same agent added the lanes in use (`rtl/fast_modes.v`, `rtl/fast_design.v`,
+word 10 in `gateware/stream/rtl/stream_core.v`, #241) from the plan in #241 and our own sources,
+nothing else. Archive SHA-256
+`5b35b4e656072ef4e205547f86392f81d42f28e71ec0444d8e4dcd90c0167213`: builds 240, 241 and 242, whose
+bitstreams stay out of the repository.

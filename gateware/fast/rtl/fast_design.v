@@ -165,6 +165,7 @@ module fast_design #(
     // 250 MS/s. Mode and divide cross to the word clock while `active` is low, as the map.
     wire [31:0] start_word;
     wire [31:0] start_more;
+    wire [31:0] start_lanes_used;       // word 10: a bit a lane in use, 0 for all
     wire        setting_given;
     wire [1:0]  asked_width = start_word[25:24];
     wire [1:0]  asked_times = start_word[27:26];
@@ -186,8 +187,10 @@ module fast_design #(
     reg  [2:0]  mode_word = 3'd0;
     reg  [23:0] divide_word = 24'd4;
     reg  [23:0] period_word = 24'd0;    // with PATTERN = 1: the test pattern's period, 0 the stream pattern's
+    reg  [31:0] used_word = 32'hFFFF_FFFF;
     always @(posedge clk_word) begin
         if (!active) begin
+            used_word <= start_lanes_used == 32'd0 ? 32'hFFFF_FFFF : start_lanes_used;
             mode_word <= mode_asked;
             divide_word <= divide_asked;
             period_word <= PATTERN != 0 && setting_given ? start_more[23:0] : 24'd0;
@@ -202,7 +205,7 @@ module fast_design #(
         if (MODES != 0) begin : modes
             fast_modes #(.PATTERN(PATTERN)) lanes (
                 .clk(clk_word), .active(active), .mode(mode_word), .divide(divide_word),
-                .period(period_word), .times(times), .map(map_word),
+                .period(period_word), .times(times), .map(map_word), .used(used_word),
                 .kept(kept), .kept_samples(kept_samples), .word_valid(word_valid), .word(word));
         end else begin : fixed
             fast_lanes #(.LANES(LANES), .DIVIDE(DIVIDE), .PATTERN(PATTERN)) lanes (
@@ -444,6 +447,7 @@ module fast_design #(
         .lanes_given(lanes_given),
         .start_word(start_word),
         .start_more(start_more),
+        .start_lanes_used(start_lanes_used),
         .start_waits(start_waits),
         .blk_valid(blk_valid),
         .blk_word(blk_word),

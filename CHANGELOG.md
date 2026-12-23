@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The fast capture design can leave out inputs nobody asked for.** Three channels take four lanes,
+  and until now a busy input on the spare one filled the stream. A start can name the lanes in use;
+  the design sends the others as 0, so they cost nothing, while the trigger still sees every input.
+  Nothing in Logica names them yet, and without that captures are as before. Simulated and built,
+  not run on a device. (#280)
+
 - **The first release's capture design shows what the analyser does on its status light.** Orange:
   just started; purple: capturing; blue, blinking: waiting for the trigger; red for a third of a
   second: samples were dropped. Ready (white), on USB 2 (yellow), fault (red) and off come from the
