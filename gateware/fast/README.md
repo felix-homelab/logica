@@ -488,7 +488,8 @@ every run passes and gives **the same blocks, byte for byte**, those with drops 
 leaves `fast_modes` in the same clock as before (sims 147, 148). So do 39 runs with the modes in
 plain blocks (`PACKED = 0`: every mode, and the lower rates; sim 149, which the server's time
 limit ended, and 151 with the rest). The whole of `check.sh`, with the reference decoder and the
-reports, then ran on the Mac (Icarus Verilog 13): all 61 runs pass.
+reports, then ran on the Mac (Icarus Verilog 13): all 61 runs pass, and so do the six at 40 and
+4 MS/s that came with #249.
 
 ## Building it
 
