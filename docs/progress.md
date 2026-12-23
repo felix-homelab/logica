@@ -254,6 +254,9 @@ Logica
     │   │   │           The first release's build (#241, builds 175, 176) is the packed one
     │   │   │           with a report that offers the stock's stream rates and no more, 32
     │   │   │           channels at 50 MS/s; every top right in simulation, not on a device.
+    │   │   │           The report's fields for the trigger, threshold, outputs and settings
+    │   │   │           the status words and the settings frames are defined in the protocol
+    │   │   │           crate (ADR 0020); no design takes or sends them.
     │   │   │           The driver offers the report's list of rates and no others, tested
     │   │   │           against the fake firmware
     │   │   ├── [x] packer: the encoder of the packed stream

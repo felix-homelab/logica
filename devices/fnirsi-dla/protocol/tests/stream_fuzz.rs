@@ -956,3 +956,28 @@ fn the_start_is_never_wrong_whichever_blocks_are_lost() {
         }
     });
 }
+
+#[test]
+fn random_reports_and_status_words_are_read_or_refused_and_never_panic() {
+    use logica_fnirsi_dla_protocol::design::{Report, Status, fast_release, seal};
+    soak("random_reports_and_status_words_are_read_or_refused_and_never_panic", |rng| {
+        // fields of any tag, length and content behind a right checksum
+        let mut fields = Vec::new();
+        for _ in 0..rng.below(8) {
+            let length = rng.below(10);
+            fields.push((rng.below(16) as u32) << 16 | length as u32);
+            fields.extend((0..length).map(|_| rng.next() as u32 >> rng.below(32)));
+        }
+        let mut words = seal(&fields);
+        words.extend((0..rng.below(8)).map(|_| rng.next() as u32));
+        let _ = Report::decode(&words);
+        let _ = Report::status(&words);
+        let _ = Status::decode(&words);
+        // a real report with one word changed and any status behind it
+        let mut words = fast_release(rng.chance(50), rng.chance(50)).encode().unwrap();
+        let at = rng.below(words.len() as u64) as usize;
+        words[at] = rng.next() as u32;
+        words.extend((0..rng.below(12)).map(|_| rng.next() as u32));
+        let _ = Report::status(&words);
+    });
+}
