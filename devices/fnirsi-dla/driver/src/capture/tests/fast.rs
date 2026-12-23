@@ -24,6 +24,7 @@ fn report() -> Report {
         window_words: None,
         memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
         rates_offered: None,
+        features: Default::default(),
     }
 }
 

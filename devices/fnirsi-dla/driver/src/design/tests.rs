@@ -20,6 +20,7 @@ fn fast() -> Report {
         window_words: Some(4096),
         memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
         rates_offered: None,
+        features: Default::default(),
     }
 }
 
