@@ -467,6 +467,34 @@ a shift register around it, archive SHA-256 `a8bb28cd...`):
 release build has 44 % of the LUTs in use with the trigger and may use 70 %, so there is room for it. What it costs in
 the release build is not measured yet.
 
+### The light
+
+[`rtl/fast_light.v`](rtl/fast_light.v) (#241, slice G7) is the status light as a part of its own.
+**No build has it in yet**: the builds' light is still the stream core's. The MCU says the base
+state in a light frame
+([the frame](../../devices/fnirsi-dla/docs/packed-stream.md#settings-frames)); over any of these,
+off included, the design shows what only it knows. From the lowest to the highest:
+
+| State | Light | Who says it |
+|---|---|---|
+| no light frame yet: just started | orange | the design |
+| off | off | the MCU |
+| ready | white | the MCU |
+| on USB 2, cannot capture | yellow | the MCU |
+| fault | red | the MCU |
+| capturing | purple | the design |
+| waiting for the trigger | blue, blinking | the design |
+| samples dropped | red for 0.34 s after the last drop | the design |
+
+It costs 77 LUTs and 76 registers with +7.006 ns to spare at 100 MHz (2026-12-23, build 235, the part
+alone with six registers in front, archive SHA-256 `cdb40bec...`, whose top is not in the repository).
+
+**Only waiting for the trigger blinks**, 0.34 s on and 0.34 s off. The light has only on and off per
+colour, so orange is red with a green that is on for a quarter of the time, 24,000 times a second;
+no other state is dimmed. The colours and that share (`GREEN_SHARE`) stand at the head of
+`fast_light.v` and nowhere else in the design. `sim/light_tb.v` says them a second time, so a change
+has to be made on purpose.
+
 ## Files
 
 | File | What it is |
@@ -485,6 +513,7 @@ the release build is not measured yet.
 | [`rtl/trigger_gate.v`](rtl/trigger_gate.v) | the gate that holds the words back until the trigger fires, and moves its sample to the start of a word |
 | [`rtl/fast_settings.v`](rtl/fast_settings.v) | the settings frames and the status words |
 | [`rtl/fast_outputs.v`](rtl/fast_outputs.v) | the four signal outputs, a part that no build has in yet |
+| [`rtl/fast_light.v`](rtl/fast_light.v) | the status light's states, a part that no build has in yet |
 | [`rtl/word_fifo.v`](rtl/word_fifo.v) | the FIFO from the word clock to the core's, with the count of what it drops |
 | [`rtl/plain_blocks.v`](rtl/plain_blocks.v) | plain blocks from the FIFO's words, into the core |
 | [`rtl/block_fifo.v`](rtl/block_fifo.v) | packed: the FIFO of whole blocks from the word clock to the core's, which says when a whole block fits |
@@ -494,6 +523,7 @@ the release build is not measured yet.
 | [`sim/trigger_tb.v`](sim/trigger_tb.v), [`sim/check_trigger.sh`](sim/check_trigger.sh) | the check of the trigger against the protocol crate's reference, and of copies with a fault |
 | [`sim/gate_tb.v`](sim/gate_tb.v), [`sim/check_gate.sh`](sim/check_gate.sh) | the check of the gate behind the modes and the trigger, and of copies with a fault |
 | [`sim/outputs_tb.v`](sim/outputs_tb.v), [`sim/check_outputs.sh`](sim/check_outputs.sh) | the check of the outputs behind the settings frames, and of copies with a fault |
+| [`sim/light_tb.v`](sim/light_tb.v), [`sim/check_light.sh`](sim/check_light.sh) | the check of the light behind the settings frames, and of copies with a fault |
 | [`fit/outputs_fit_top.v`](fit/outputs_fit_top.v), [`fit/outputs_fit.fdc`](fit/outputs_fit.fdc), [`fit/build_outputs.tcl`](fit/build_outputs.tcl) | the outputs on their pins, for their size and speed; makes no bitstream |
 | [`fit/trigger_fit_top.v`](fit/trigger_fit_top.v), [`fit/trigger_fit.fdc`](fit/trigger_fit.fdc), [`fit/build_trigger.tcl`](fit/build_trigger.tcl) | the trigger between three pins, for its size and speed; makes no bitstream |
 | [`sim/settings_tb.v`](sim/settings_tb.v), [`sim/check_settings.sh`](sim/check_settings.sh) | the check of the settings frames on their own, and of copies with a fault |
@@ -800,6 +830,18 @@ pins' output cells (`GTP_OSERDES`), so **which half of the clock a pin gives fir
 there**. All 17 copies with a fault fail, among them one that is on after load, one that takes a
 frame with a wrong CRC, one that takes a stop for an outputs frame and one that starts all four again
 at every frame.
+
+**The light on its own** (2026-12-23). `check_light.sh` sends frames through the real receiver and
+`fast_settings` to `fast_light`, with a blink of 512 clocks on in place of 2^25 and a dimmed green
+of 256 clocks a period in place of 2^12. No frame yet and each of the four states, with every mix of
+capturing, waiting and dropping, must show their colour and no other over four blinks, steady or as
+long on as off; then 150 rounds at random. Orange must have its red without a gap and its green on
+for a quarter of every period, and no other state may be dimmed. Red must begin with the drop and
+end 512 clocks after the last one, also when the capture ended before. Starts, stops, damaged light
+frames, ones of another version or an unknown state, and other frames must change nothing. All 30
+copies with a fault fail, one or more for each line of the table among them. How the colours look on
+the device can only be judged by eye and is not checked: whether orange can be told from yellow
+(USB 2) and from red above all, and how white and purple look.
 
 ## Building it
 

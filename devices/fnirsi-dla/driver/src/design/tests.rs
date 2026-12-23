@@ -425,7 +425,7 @@ fn a_release_build_offers_the_stock_analysers_rates_and_no_more() {
     let mut rates: Vec<f64> = crate::setup::RATES_HZ.iter().map(|&rate| f64::from(rate)).collect();
     rates.reverse();
     assert_eq!(capabilities.rates_hz, rates);
-    assert_eq!(capabilities.trigger_levels, 0);
+    assert_eq!(capabilities.trigger_levels, 16);
     let tops: Vec<(u32, f64)> =
         capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
     assert_eq!(tops, [(2, 1e9), (4, 500e6), (8, 250e6), (16, 125e6), (32, 50e6)]);

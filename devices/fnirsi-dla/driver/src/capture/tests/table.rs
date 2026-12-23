@@ -1,0 +1,219 @@
+//! The trigger table: what goes to the design, and how the capture it sends is read.
+
+use logica_fnirsi_dla_protocol::design::{Status, fast_release};
+use logica_fnirsi_dla_protocol::fpga as fpga_wire;
+use logica_fnirsi_dla_protocol::settings::{self, Condition, TriggerTable};
+
+use super::*;
+
+/// The release build's design as the fake plays it: it takes trigger tables and says so.
+fn release(blocks: &[Packed]) -> Bench {
+    let mut bench = Bench::new(MODEL_DLA32, blocks);
+    bench.fake.chip.report = Some(fast_release(false, true).encode().unwrap());
+    bench.fake.chip.status = Some(Status::default());
+    bench.fake.chip.takes_table = true;
+    bench
+}
+
+fn device(bench: &mut Bench) -> OurAnalyser<&mut Bench> {
+    analyser(bench).with_report(fast_release(false, true))
+}
+
+fn one(conditions: &[(u32, TriggerKind)], count: u8) -> TriggerLevel {
+    TriggerLevel {
+        conditions: conditions.iter().map(|&(channel, kind)| TriggerCondition { channel, kind }).collect(),
+        count,
+        continuous: false,
+    }
+}
+
+fn config(channels: Vec<u32>, rate: f64, samples: Sample, levels: Vec<TriggerLevel>) -> CaptureConfig {
+    let mut config = stream_config(channels, rate, samples);
+    config.trigger = Some(Trigger { levels, position_percent: None });
+    config
+}
+
+fn rising(channel: u32) -> Vec<TriggerLevel> {
+    vec![one(&[(channel, TriggerKind::Rising)], 1)]
+}
+
+#[test]
+fn the_table_goes_before_the_start_with_a_nonce_the_design_does_not_hold() {
+    use TriggerKind::{Change, Falling, High, Low, Rising};
+    let kinds = [(0, Low), (1, High), (2, Rising), (30, Falling), (31, Change)];
+    // 16 levels, the last counting to 255, on inputs the capture does not read
+    let mut levels = vec![one(&kinds, 1); 16];
+    levels[15].count = 255;
+    let mut bench = release(&[]);
+    // the last session's table, at the highest nonce there is
+    bench.fake.chip.status = Some(Status { trigger_table: u16::MAX, ..Status::default() });
+    let stop = StopSignal::new();
+    stop.stop();
+    {
+        let mut device = device(&mut bench);
+        assert_eq!(device.capabilities().trigger_levels, 16);
+        device.configure(&config(vec![9], 50e6, 1_000, levels)).unwrap();
+        device.run(&mut Recorder::default(), &stop).unwrap();
+    }
+    let sent = &bench.fake.chip.sent;
+    let kinds: Vec<u32> = sent.iter().map(|(user, _)| *user).collect();
+    let (describe, table) = (fpga_wire::DESCRIBE, settings::TRIGGER_TABLE);
+    // and after the stop it is asked how far the trigger got
+    assert_eq!(kinds, [describe, table, describe, fpga_wire::START, fpga_wire::STOP, describe]);
+    let read = TriggerTable::from_words(&sent[1].1).unwrap();
+    assert_eq!(read.nonce, 1);
+    assert_eq!(read.levels.len(), 16);
+    assert_eq!((read.levels[0].count, read.levels[15].count), (1, 255));
+    let mut inputs = [Condition::Off; 32];
+    for (input, condition) in [
+        (0, Condition::Low),
+        (1, Condition::High),
+        (2, Condition::Rising),
+        (30, Condition::Falling),
+        (31, Condition::Change),
+    ] {
+        inputs[input] = condition;
+    }
+    assert!(read.levels.iter().all(|level| level.inputs == inputs));
+    let start = &sent[3].1;
+    assert_eq!(start.len(), 12);
+    assert_eq!(start[11], 1 | 1 << 16, "wait for the table, with its nonce");
+}
+
+#[test]
+fn a_design_that_does_not_take_the_table_gives_an_error_and_no_capture() {
+    for silent in [false, true] {
+        let mut bench = release(&[]);
+        bench.fake.chip.takes_table = false;
+        if silent {
+            bench.fake.chip.status = None;
+        }
+        {
+            let mut device = device(&mut bench);
+            device.configure(&config(vec![0], 1e6, 1_000, rising(0))).unwrap();
+            let error = device.run(&mut Recorder::default(), &StopSignal::new()).unwrap_err();
+            assert!(error.0.contains("did not take the trigger table"), "{}", error.0);
+        }
+        assert!(bench.fake.chip.sent.iter().all(|(user, _)| *user != fpga_wire::START));
+        assert!(bench.fake.chip.link.is_none(), "the block is off again");
+    }
+}
+
+/// The blocks of a triggered capture: 250 words of `width` before the trigger's sample, then
+/// `after` samples; `value` gives the stream sample at an index.
+fn triggered(width: Width, after: u64, value: impl Fn(u64) -> u32) -> Vec<Packed> {
+    let before = 250 * u64::from(32 / width.bits());
+    let mut blocks = Vec::new();
+    let mut encoder = Encoder::new(width);
+    for index in 0..before {
+        encoder.push(value(index), &mut |block| blocks.push(*block));
+    }
+    encoder.trigger(&mut |block| blocks.push(*block));
+    for index in before..before + after {
+        encoder.push(value(index), &mut |block| blocks.push(*block));
+    }
+    encoder.finish(&mut |block| blocks.push(*block));
+    blocks
+}
+
+fn capture(blocks: &[Packed], channels: Vec<u32>, rate: f64, wanted: Sample) -> Recorder {
+    let mut bench = release(blocks);
+    let mut sink = Recorder::default();
+    let mut device = device(&mut bench);
+    let channel = channels[0];
+    device.configure(&config(channels, rate, wanted, rising(channel))).unwrap();
+    let outcome = device.run(&mut sink, &StopSignal::new());
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome, RunOutcome { samples: wanted, stopped: false });
+    sink
+}
+
+/// Line 0 of the stream toggles every 10 samples of its index, the others stand.
+fn square(index: u64) -> u32 {
+    u32::from(index / 10 % 2 == 1)
+}
+
+#[test]
+fn a_capture_of_100_samples_holds_32_from_before_its_trigger() {
+    // the channels, their rate, and the samples of the stream the design sends before the trigger
+    let all = (0..32).collect::<Vec<_>>();
+    for (channels, rate, width, before) in
+        [(vec![9], 100e6, Width::W4, 2_000u64), (all, 50e6, Width::W32, 250)]
+    {
+        let channel = channels[0];
+        let sink = capture(&triggered(width, 500, square), channels, rate, 100);
+        assert_eq!(sink.trigger, Some(32), "{channel}");
+        assert_eq!(sink.end, 100);
+        for at in 0..100 {
+            assert_eq!(sink.level(0, at), square(before - 32 + at) == 1, "input {channel} at {at}");
+        }
+        assert!(sink.notes.iter().all(|note| !note.contains("did not")), "{:?}", sink.notes);
+    }
+    // fewer samples than are kept: the trigger's is still the last
+    let sink = capture(&triggered(Width::W4, 500, square), vec![9], 100e6, 10);
+    assert_eq!((sink.trigger, sink.end), (Some(9), 10));
+}
+
+#[test]
+fn a_folded_capture_counts_its_trigger_in_sample_times() {
+    // one channel at 1 GS/s: 4 sample times in each stream sample, the earliest lowest
+    let time = |at: u64| u32::from(at / 37 % 2 == 1);
+    let value = |index: u64| (0..4).fold(0, |all, k| all | time(4 * index + k) << k);
+    let sink = capture(&triggered(Width::W4, 500, value), vec![5], 1e9, 200);
+    assert_eq!(sink.trigger, Some(32));
+    for at in 0..200 {
+        assert_eq!(sink.level(0, at), time(8_000 - 32 + at) == 1, "sample {at}");
+    }
+}
+
+#[test]
+fn with_block_0_lost_the_trigger_block_still_places_the_capture() {
+    let blocks = triggered(Width::W4, 500, square);
+    let sink = capture(&blocks[1..], vec![9], 100e6, 100);
+    assert_eq!(sink.trigger, Some(32));
+    assert_eq!(sink.end, 100);
+    let note = sink.notes.iter().find(|note| note.contains("did not come through")).unwrap();
+    assert!(note.contains("32 samples in 1 place"), "{note}");
+}
+
+#[test]
+fn a_trigger_that_did_not_fire_says_the_level_it_waited_at() {
+    for (levels, reached, words) in [
+        (3, 1, "The trigger did not fire: it was still waiting for level 2 of 3."),
+        (1, 0, "The trigger did not fire."),
+    ] {
+        let mut bench = release(&[]);
+        bench.fake.chip.reached = reached;
+        let stop = StopSignal::new();
+        stop.stop();
+        let mut sink = Recorder::default();
+        let mut device = device(&mut bench);
+        let levels = vec![one(&[(0, TriggerKind::Rising)], 1); levels];
+        device.configure(&config(vec![0], 1e6, 1_000, levels)).unwrap();
+        let outcome = device.run(&mut sink, &stop).unwrap();
+        assert_eq!(outcome, RunOutcome { samples: 0, stopped: true });
+        assert!(sink.notes.iter().any(|note| note == words), "{:?}", sink.notes);
+    }
+}
+
+#[test]
+fn what_a_table_cannot_ask_is_refused_when_configured() {
+    let mut bench = release(&[]);
+    let mut device = device(&mut bench);
+    let mut continuous = rising(0);
+    continuous[0].continuous = true;
+    for (levels, why) in [
+        (continuous, "turn off continuous"),
+        (vec![one(&[(0, TriggerKind::High)], 0)], "counts 1 to 255"),
+        (vec![one(&[(0, TriggerKind::High), (0, TriggerKind::Low)], 1)], "asks two of input 0"),
+        (vec![one(&[(0, TriggerKind::High)], 1); 17], "at most 16 levels"),
+        (vec![one(&[], 1)], "at least one condition"),
+    ] {
+        let error = device.configure(&config(vec![0], 1e6, 1_000, levels)).unwrap_err();
+        assert!(error.0.contains(why), "{}", error.0);
+    }
+    // the same condition twice is one
+    let twice = vec![one(&[(0, TriggerKind::High), (0, TriggerKind::High)], 1)];
+    device.configure(&config(vec![0], 1e6, 1_000, twice)).unwrap();
+    assert!(bench.fake.chip.sent.is_empty(), "nothing goes to the design before the run");
+}

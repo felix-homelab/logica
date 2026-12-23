@@ -267,7 +267,9 @@ Logica
     │   │   │           gateware part fires on the same samples in simulation. The release's
     │   │   │           build has it in: the 250 words before the trigger in the first block,
     │   │   │           its sample first in the second, in every mode, in simulation (builds
-    │   │   │           227, 228); not on a device, and the driver does not use it yet.
+    │   │   │           227, 228); not on a device. The driver sends it the table of up to
+    │   │   │           16 levels and keeps 32 samples from before the trigger (#241, D1),
+    │   │   │           tested against the fake firmware.
     │   │   │           The driver offers the report's list of rates and no others, tested
     │   │   │           against the fake firmware
     │   │   ├── [x] packer: the encoder of the packed stream
@@ -338,7 +340,8 @@ Logica
     │   │           the memory saves (gateware/memory, "The way past the memory")
     │   └── [~] The PWM outputs, the threshold and the light under the MCU's control
     │               The outputs are a gateware part that follows the outputs frame in
-    │               simulation and fits (build 231); no design has it in yet (#241, G6)
+    │               simulation and fits (build 231), and the light one that shows its states
+    │               in simulation; no design has them in yet (#241, G6, G7)
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
     │   ├── [x] The parts: MCU, FPGA, memory, flash
