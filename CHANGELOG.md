@@ -182,7 +182,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   level for every design that reported itself, also the fast design, which has none: the capture
   started at once and only said that the trigger did not fire. It now offers a trigger only where
   the design's report gives a window for it, and says that there is no hardware trigger
-  otherwise. Tested against the fake firmware; not run on a device. (#241)
+  otherwise. Tested against the fake firmware; not run on a device. (#248)
 
 - **`dla_fw usb3 stay` says rightly when the analyser leaves USB 3.** Its help said after 10 s
   without a command; the firmware only goes back when no first command came within 10 s, and
