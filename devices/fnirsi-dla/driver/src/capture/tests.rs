@@ -906,7 +906,7 @@ fn fast_design() -> crate::design::Report {
         ],
         inputs: 32,
         any_inputs: true,
-        window_words: None,
+        window_words: Some(4_096),
         memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
     }
 }
@@ -972,6 +972,27 @@ fn a_start_for_the_first_inputs_has_no_lane_map_and_a_trigger_names_lanes() {
     assert_eq!(sent.1[0], fpga_wire::rate_word(2, Width::W8), "2 ns a sample");
     assert_eq!(sent.1.len(), 6, "the start as every design reads it");
     assert_eq!(sent.1[2..5], [1 << 6, 1 << 6, 1 << 6]);
+}
+
+#[test]
+fn a_design_that_reports_no_window_refuses_a_trigger_and_nothing_is_sent() {
+    let mut bench = Bench::new(MODEL_DLA32, &[]);
+    {
+        let report = crate::design::Report { window_words: None, ..fast_design() };
+        let mut device = analyser(&mut bench).with_report(report);
+        assert_eq!(device.capabilities().trigger_levels, 0);
+        let mut config = stream_config(vec![0, 1, 2, 3], 500e6, 100);
+        config.trigger = Some(level(&[(0, TriggerKind::Rising)]));
+        let error = device.configure(&config).unwrap_err();
+        assert!(error.0.contains("no hardware trigger"), "{error}");
+        assert!(device.run(&mut Recorder::default(), &StopSignal::new()).is_err(), "nothing configured");
+    }
+    assert!(bench.fake.chip.sent.is_empty(), "nothing went to the design");
+    // with a window, and with no report at all, there is one level
+    let device = analyser(&mut bench).with_report(fast_design());
+    assert_eq!(device.capabilities().trigger_levels, 1);
+    drop(device);
+    assert_eq!(analyser(&mut bench).capabilities().trigger_levels, 1);
 }
 
 #[test]

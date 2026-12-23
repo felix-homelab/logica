@@ -319,3 +319,32 @@ fn the_fast_builds_that_divide_offer_every_width_down_to_one_megasample() {
     let error = plan(&[0], 3e6, Some(&report)).unwrap_err();
     assert!(error.0.contains("whole number"), "{error}");
 }
+
+#[test]
+fn a_trigger_is_offered_only_where_the_design_reports_a_window() {
+    for (window_words, levels) in [(Some(4_096), 1), (Some(0), 0), (None, 0)] {
+        let report = Report { window_words, ..fast() };
+        let capabilities = capabilities_from(&report, 32).unwrap();
+        assert_eq!(capabilities.trigger_levels, levels, "{window_words:?}");
+        let mut with = config(&[0, 1, 2, 3], 500e6);
+        with.trigger = Some(trigger_on(0, TriggerKind::Rising));
+        assert_eq!(capabilities.check(&with).is_ok(), levels == 1, "{window_words:?}");
+        let found = plan(&with.channels, with.sample_rate_hz, Some(&report)).unwrap();
+        assert_eq!(found.trigger(&trigger_on(0, TriggerKind::Rising), 100).is_ok(), levels == 1);
+    }
+    // the fast design's own report has no window
+    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    assert_eq!(capabilities_from(&report, 32).unwrap().trigger_levels, 0);
+    // a design that did not report keeps its one level
+    let found = plan(&[0], 1e6, None).unwrap();
+    assert!(found.trigger(&trigger_on(0, TriggerKind::Rising), 100).is_ok());
+}
+
+#[test]
+fn a_folded_capture_of_a_design_without_a_window_is_refused_for_having_no_trigger() {
+    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    let folded = plan(&[0, 1], 1e9, Some(&report)).unwrap();
+    assert_eq!(folded.times, 2);
+    let error = folded.trigger(&trigger_on(0, TriggerKind::Rising), 100).unwrap_err();
+    assert!(error.0.contains("no hardware trigger"), "{error}");
+}

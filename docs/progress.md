@@ -160,8 +160,9 @@ Logica
     │       │       for no other; since its version 0.2.0 every width divides down to
     │       │       1 MS/s and the driver offers those rates. A capture on a design that reports 4, 8, 16 and 32
     │       │       lanes is tested against the fake firmware, every sample checked: the rate
-    │       │       per channel count, any N inputs by a lane map, a trigger on lanes, a
-    │       │       dropped block as a gap; not run on a device
+    │       │       per channel count, any N inputs by a lane map, a trigger on lanes
+    │       │       (offered only where the design reports a window; the fast design
+    │       │       reports none), a dropped block as a gap; not run on a device
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [ ] The threshold in volts and the outputs from the app
     │       └── [ ] Buffer mode: the analyser's memory
