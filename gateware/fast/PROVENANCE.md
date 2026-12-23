@@ -92,3 +92,8 @@ Later on 2026-12-23 the same agent wrote the light (`rtl/fast_light.v`, `sim/lig
 nothing else. Archive SHA-256
 `cdb40bec5f0999068f8d220a87497e523aeda4a24f56ce5636904b33049c887c`: build 235, which makes no
 bitstream.
+
+Later on 2026-12-23 the same agent put the outputs into the release's builds (`TAKES[1]` in
+`rtl/fast_design.v`, #241) from the plan in #241 and our own sources, nothing else. Archive SHA-256
+`c999ff640c3f7fe3555bc0696b874a2b682c1427a9bddc4eded710691a53d54a`: builds 236 and 237, whose
+bitstreams stay out of the repository.

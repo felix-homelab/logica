@@ -65,7 +65,7 @@ module fast_release_top #(
         .MODES(1),
         .PACKED(1),
         .RELEASE(1),
-        .TAKES(3'd1)                // the trigger (rtl/fast_trigger.v, rtl/trigger_gate.v)
+        .TAKES(3'd3)                // the trigger (rtl/fast_trigger.v, rtl/trigger_gate.v), the outputs (rtl/fast_outputs.v)
     ) fast (
         .clk_50m(clk_50m),
         .from_mcu(from_mcu),
