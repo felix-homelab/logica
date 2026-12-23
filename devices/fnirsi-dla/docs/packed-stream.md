@@ -146,7 +146,7 @@ and tried out; nothing sends it.
 ## Blocks of changes
 
 **Not sent by any design, and refused by every reader** (2026-12-23, issue #250,
-[ADR 0020](../../../docs/adr/0020-blocks-of-changes.md), proposed). The section fixes the format
+[ADR 0021](../../../docs/adr/0021-blocks-of-changes.md), proposed). The section fixes the format
 for the reference encoder (`packed::ChangesEncoder`) and the trial encoder on the chip; it may
 still change until the ADR is accepted. A reader that meets such a block today says that it does
 not know flag bits 0x40.
