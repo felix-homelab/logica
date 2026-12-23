@@ -273,8 +273,13 @@ with words that say what is wrong.
   (`gateware/fast`, "The release build"): of the rates the widths allow, only those whose bit is
   set are to be offered. Those builds set all 15, so the rates the stock analyser lacks, such as
   62.5 MS/s, are left out at every channel count. A design without the field leaves the choice to
-  the host. **Neither the protocol crate nor the driver reads it yet**: they skip it and offer the
-  driver's own list within the widths. Tags 9 to 12 are kept free for issue #241.
+  the host; bits past the table are ignored, and a field with none of the table's bits is an
+  error. The driver offers the rates of its own list that the field allows
+  (`Report::offers_rate`), so the engine refuses any other before anything is sent. A version of
+  Logica that does not know the field skips it and offers its own list within the widths. The
+  words of the release's report are written by
+  `design_report verilog release` (`design::fast_release`). Tags 9 to 12 are kept free for issue
+  #241.
 - A width that needs the memory (the plain stream is more than the link carries, 512 MB/s
   against the link's 480 MB/s raw) is **not offered** unless the report says the memory is
   present and calibrated (the trial of #134). A report with no memory field counts as no memory.

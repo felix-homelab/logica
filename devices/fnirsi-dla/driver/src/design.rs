@@ -50,7 +50,8 @@ fn takes(report: &Report, mode: &Mode, divide: u32, most_divide: u32) -> bool {
         || (!mode.only_top && divide >= least_divide(report, mode) && divide <= most_divide)
 }
 
-/// The capabilities a report gives for an analyser with `channels` inputs: the rates that are a
+/// The capabilities a report gives for an analyser with `channels` inputs: the rates the report
+/// offers ([`Report::offers_rate`]: a release's report lists them) that are a
 /// whole number of the design's base clocks and that a width takes (only its top rate, for a
 /// width that says so), and for each width it offers (with the memory as it is) the top rate for
 /// that many channels, the top of its rates that pack where it has them (gap-free only while
@@ -64,6 +65,11 @@ pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities>
     let rates_hz: Vec<f64> = RATES_HZ
         .iter()
         .copied()
+        .filter(|&rate| {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let hz = rate as u32;
+            report.offers_rate(hz)
+        })
         .filter(|&rate| {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let hz = rate as u32;

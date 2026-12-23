@@ -17,6 +17,7 @@ fn fast() -> Report {
         any_inputs: true,
         window_words: Some(4096),
         memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
+        rates_offered: None,
     }
 }
 
@@ -46,6 +47,7 @@ fn only_what_a_design_says_is_there_and_the_rest_is_left_out() {
         packs: Vec::new(),
         base_rate_hz: 100_000_000,
         most_divide: 1000,
+        rates_offered: None,
     };
     let words = plain(&bare);
     // header, count, rates (3), widths (2), inputs (2), checksum
@@ -319,4 +321,47 @@ fn rates_that_pack_must_be_above_a_width_the_report_has() {
     }
     let twice = Report { packs: vec![Packs { lanes: 4, needs_memory: true, least_divide: 1 }; 2], ..base };
     assert!(twice.encode().is_err());
+}
+
+#[test]
+fn the_release_report_is_the_words_its_builds_send() {
+    // the first and last words of gateware/fast/rtl/fast_release_report.v as first built
+    // (builds 165, 166); check.sh compares the whole file
+    for (pattern, calibrated, count, crc) in [
+        (false, false, 24, 0xf30a_6679),
+        (false, true, 24, 0x74aa_431a),
+        (true, false, 26, 0xfb76_2eca),
+        (true, true, 26, 0x7cd6_0ba9),
+    ] {
+        let words = super::fast_release(pattern, calibrated).encode().unwrap();
+        assert_eq!((words.len(), words[words.len() - 1]), (count, crc), "{pattern} {calibrated}");
+        assert_eq!(Report::decode(&words), Ok(super::fast_release(pattern, calibrated)));
+        // tag 13, one word, all fifteen rates, before the checksum
+        assert_eq!(words[words.len() - 3..words.len() - 1], [u32::from(TAG_OFFERED) << 16 | 1, 0x7FFF]);
+    }
+}
+
+#[test]
+fn the_rates_offered_are_read_or_refused_in_words() {
+    let release = super::fast_release(false, true);
+    let words = release.encode().unwrap();
+    let fields = words[2..words.len() - 3].to_vec();
+    let tag = u32::from(TAG_OFFERED) << 16;
+    let with = |extra: &[u32]| Report::decode(&seal(&[fields.as_slice(), extra].concat()));
+
+    // missing: every rate is the host's to choose
+    let without = with(&[]).unwrap();
+    assert_eq!(without.rates_offered, None);
+    assert!(without.offers_rate(62_500_000) && without.offers_rate(1_000));
+    // the stock's and no others; a longer body and bits past the table are a later design's
+    let read = with(&[tag | 2, 1 << 1 | 1 << 20, 0xDEAD]).unwrap();
+    assert!(read.offers_rate(2_000_000));
+    assert!(!read.offers_rate(1_000_000) && !read.offers_rate(62_500_000));
+    assert!(release.offers_rate(1_000_000_000) && !release.offers_rate(62_500_000));
+
+    for extra in [vec![tag], vec![tag | 1, 0], vec![tag | 1, 1 << 15], vec![tag | 1, 1, tag | 1, 1]] {
+        assert!(matches!(with(&extra), Err(ReportError::Malformed(_))), "{extra:x?}");
+    }
+    let none = Report { rates_offered: Some(0), ..release };
+    assert!(matches!(none.encode(), Err(ReportError::Malformed(_))));
 }

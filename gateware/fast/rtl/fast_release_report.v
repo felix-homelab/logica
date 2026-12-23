@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The release builds' report (README.md, "The release build"; the layout is
-// devices/fnirsi-dla/docs/packed-stream.md): what the first release offers, the stock analyser's
-// stream rates. As fast_report.v but for the name ("fast release", "fast release pattern"), the
-// version 0.4.0, 32 lanes at divide 20 (50 MS/s) at the least instead of 16, no faster rates
-// for a signal that packs (tag 8; the release packs too, but offers only rates that are gap-free
-// for any signal), and the rates offered (tag 13): a bit for each entry of the stock's rate table, 0
-// (1 MS/s) to 14 (1 GS/s). This is the only place that holds the release to those rates: the
-// design takes every rate it can (rtl/fast_modes.v).
-//
-// The words are not written by the protocol crate yet, as fast_report.v's are: it has no such
-// report and does not know tag 13 (issue #241, R1). Until `design_report` writes this file,
-// sim/fast_tb.v (RELEASE = 1) reads every field of it as the design sends it, checksum included.
-//
-// Constants for stream_core.v (REPORT = 1): two reports, the memory calibrated or not, which
-// differ in the memory's flags and the checksum; word 0 in the lowest bits. `last` is the index
-// of the checksum.
+// The release builds' report (devices/fnirsi-dla/protocol, design::fast_release), written by
+// `cargo run -p logica-fnirsi-dla-protocol --example design_report verilog release`: do not
+// edit. What the first release offers (gateware/fast/README.md, "The release build"): as fast_report.v
+// but for the name, the version 0.4.0, 32 lanes at divide 20 (50 MS/s) at the least, no rates
+// that pack (tag 8) and the stock analyser's rates (tag 13). This is the only place that holds
+// the release to those rates: the design takes every rate it can (rtl/fast_modes.v).
+// Constants for stream_core.v (REPORT = 1), which sends them in answer to a describe frame:
+// two reports, the memory calibrated or not, which differ in the memory's flags and the
+// checksum; word 0 in the lowest bits. `last` is the index of the checksum.
 
 `default_nettype none
 

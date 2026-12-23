@@ -23,6 +23,7 @@ fn report() -> Report {
         any_inputs: true,
         window_words: None,
         memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
+        rates_offered: None,
     }
 }
 
