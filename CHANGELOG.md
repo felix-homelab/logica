@@ -263,6 +263,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A stop of a capture with Logica's firmware is no longer lost while data comes in.** A block
+  from the FPGA could overwrite the mark of the frame the firmware was sending, and the design
+  then kept capturing, so the next capture's trigger was refused. The firmware sends such a
+  frame again. Tested against a stand-in for the link; not tried on the analyser. (#282)
+
 - **The DLA driver copes with old answers from the capture design.** With today's firmware the
   answer to a question often belongs to an earlier one, so a design could look as if it had no
   report or had refused a trigger. The driver now asks again, a few times, and sends a refused

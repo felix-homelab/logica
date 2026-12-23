@@ -779,6 +779,21 @@ received flag before it sends the frame and tells the buffer from the toggle aft
 frame. Found by reading the code and tested against a stand-in for the link; not tried on the
 analyser. A block held over from a capture can still come first: the driver asks again.
 
+### A frame to the design while a block comes in (fixed 2026-12-23)
+
+A stop sometimes left the design capturing (#241). The user field a frame goes out with and
+the one of a frame that comes in share two registers (`UDF0`, `UDF1`), so a block that ends
+while our frame is being sent can put its own number in place of the frame's kind: the CRC is
+right, the block reports the frame as sent and the design refuses it. Found by reading the code
+and in simulation (#241); **when the block writes the registers is not documented and was not
+measured**. The firmware now looks for a frame that came in meanwhile (the received flag and
+the receive sequence) and then sends again, up to 8 times, for the capture design's frames
+(1 to 6). A second copy of one that had arrived does no harm: a stop or a light state changes
+nothing; a start begins again before any credit for it was given; a trigger table is taken
+again, or refused if a capture runs, and stays in force; a describe brings a second report, of
+which the last is read; an outputs frame sets the same outputs, and with "align" restarts
+their phases once more, microseconds after the first. Frames of other kinds, for bench
+designs that answer them, go once.
 ## After the installation: what the bench must look at
 
 None of this has been seen on a device with the images that hold it.
@@ -792,6 +807,7 @@ None of this has been seen on a device with the images that hold it.
 - After each of 50 captures, the next opening has the design's report.
 - The serial number is there on USB 2 and on USB 3, the same, and the app finds the analyser
   again by it.
+- Many stops at 10 to 40 MS/s and at 1 GS/s, each followed by a trigger table: none refused.
 
 ## What is not verified
 

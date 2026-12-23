@@ -235,12 +235,33 @@ pub struct Commands {
     hspi: Option<Config>,
 }
 
+/// How often at most a frame is sent because frames came in while it went out. A relay has
+/// two credits out, so two blocks can still come after it.
+const SENDS: u32 = 8;
+
 /// Sends the first `words` words of the send buffer to the FPGA. A frame the block did not
 /// get out in time leaves it asking the FPGA for ever (a design that does not receive never
 /// answers), so the block is then switched off and on again with its configuration, which
 /// also brings its receive side back to number 0 and buffer 0.
+///
+/// The user field, which says what kind of frame it is, shares its registers with that of a
+/// frame that comes in: a block that ends meanwhile can send ours out as another kind, which the
+/// design refuses without a word. So a capture design's frame is sent again when a frame came
+/// in meanwhile, [`SENDS`] times at most; a second copy of one that arrived does no harm.
 fn send_frame<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: u16) -> hspi::Sent {
-    let mut sent = hardware.hspi_send(user, words);
+    let kinds = hspi::START_FRAME..=hspi::LAST_DESIGN_FRAME;
+    let mut sends = 1;
+    let mut sent;
+    loop {
+        hardware.hspi_write(Register::IntFlag, u32::from(hspi::FLAG_RECEIVED));
+        let before = hardware.hspi_registers().rx_sc;
+        sent = hardware.hspi_send(user, words);
+        let came = sent.flags & hspi::FLAG_RECEIVED != 0 || hardware.hspi_registers().rx_sc != before;
+        if !(sent.done && came && kinds.contains(&(user & hspi::USER_BITS))) || sends == SENDS {
+            break;
+        }
+        sends += 1;
+    }
     if !sent.done {
         hardware.hspi_stop();
         hardware.hspi_start(config);
@@ -764,6 +785,7 @@ mod tests {
     mod ask;
     mod edges;
     mod relay;
+    mod send;
 
     /// The chip as far as the commands see it: the byte that survives a reset, and how often
     /// the chip was restarted.
