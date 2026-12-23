@@ -184,9 +184,9 @@ branch described in [Patch releases](#patch-releases).
      - The [manual tests](docs/development/testing.md#manual-tests) on the rc installers, on Windows and Linux.
        Install the previous release first and install the rc over it: settings and recent files
        stay. macOS is tried if a Mac is at hand; otherwise the release notes say it was not.
-     - Benchmarks: `cargo bench` and the [window budgets](docs/development/ui.md#performance-budgets)
-       (`LOGICA_PERF=1 npm run test:e2e`) on the
-       reference machine, recorded in [docs/development/benchmarks.md](docs/development/benchmarks.md). A regression of
+     - Benchmarks: `cargo bench` and the packaged app's cold start (`npm run smoke -w apps/desktop`)
+       on the reference machine; the other [window budgets](docs/development/ui.md#performance-budgets)
+       have no test yet and are looked at by hand. The numbers are recorded in [docs/development/benchmarks.md](docs/development/benchmarks.md). A regression of
        more than 10 % against the last release is explained in the release issue, or fixed.
    - Fixes go to `main` as normal PRs, followed by `rc.2` the same way if needed.
 4. **Release PR** from `improvement/release-vX.Y.0`, titled `chore(release): vX.Y.0`:

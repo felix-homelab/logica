@@ -1,10 +1,10 @@
 # The packed sample stream of our own gateware
 
-**Nothing produces this stream yet.** This is the layout that Logica's own FPGA design for the
-FNIRSI DLA-16/32 Plus is to send its samples in, written down before the design exists so that
-the host's decoder and the design's simulation are checked against one definition
-(`devices/fnirsi-dla/protocol/src/packed.rs`). Until a design sends it on a device, the layout
-may change; the version in each block says which one a block follows.
+This is the layout that Logica's own FPGA designs for the FNIRSI DLA-16/32 Plus send their samples
+in. The host's decoder and the designs' simulations are checked against one definition
+(`devices/fnirsi-dla/protocol/src/packed.rs`). On a device designs send it since 2026-12-15
+([gateware/stream](../../../gateware/stream/README.md)), on the bench only; the version in each
+block says which layout a block follows.
 
 It serves two of the three things the finished design must do
 ([gateware/README.md](../../../gateware/README.md#what-the-finished-design-must-do)):
@@ -310,13 +310,13 @@ credit, waits as long as the host says and passes back the first 56 bytes of the
 came; the driver reads the rest of a longer report from the same buffer. When the analyser is
 opened (`OurAnalyser::opened`), a firmware that says it can (bit 2 of byte 12 of its describe
 reply) is asked, with the HSPI block on for that only and 20 ms for the answer. A firmware that
-cannot (the one installed today, also 0.2.0) is not asked, and a design that does not answer
+cannot (every one before #227, also 0.2.0) is not asked, and a design that does not answer
 (every design before the fast design's builds with the modes, which answer from 2026-12-20, in
 simulation against this reader: `gateware/fast`, "The report") or that takes no frame leaves
 the fixed capabilities; so does a report that
-cannot be read, and the first capture then says why in a note. That firmware is built and
-tested against the driver, not installed. A design ignores the describe frame's payload; the
-layout is what the design's simulation and the driver are written against.
+cannot be read, and the first capture then says why in a note. That firmware is
+tested against the driver and installed since 2026-12-20; no report has been read on a device
+yet. A design ignores the describe frame's payload; the layout is what the design's simulation and the driver are written against.
 
 ## What the reader checks
 

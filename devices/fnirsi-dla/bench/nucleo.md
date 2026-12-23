@@ -233,7 +233,7 @@ viewer need Pango's cable. Its conversion into an SVF file ("Generate Chain Svf 
 this part: it is for Pango's CPLDs only (the maintainer's try, 2026-12-11). An image that is to
 stay is written to the flash over USB by our bootloader.
 
-JTAG is the way until our own MCU firmware exists. After that the firmware is to load an image
+JTAG was the only way until our own MCU firmware did it: since 2026-12-14 that loads an image
 it receives over USB, with the case closed
 ([firmware/README.md](../../../firmware/README.md#what-will-be-asked-of-it)).
 

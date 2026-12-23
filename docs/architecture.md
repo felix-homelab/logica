@@ -3,10 +3,8 @@
 How Logica is built: the engine and its clients, the data model and storage, and the protocol
 engine. Decisions and their reasons are in [adr/](adr/README.md).
 
-> **Status of the window.** The desktop window (Electron, React) is being redesigned and is not in
-> this repository yet ([development/ui.md](development/ui.md)). Everything about the engine, the
-> command API, MCP and the command line below is in the code. The parts about the window describe
-> how it attaches to the engine; the Node-API binding it uses (`crates/node`) is here already.
+> **Status of the window.** The desktop window (Electron, React) is in `apps/desktop` and still
+> being built up; [development/ui.md](development/ui.md) says what it can do and what is pending.
 
 ## One engine, many clients
 
@@ -97,7 +95,7 @@ crates/
   node/        logica-node: the Node-API binding that loads the engine into the app.
 devices/
   fnirsi-dla/  protocol/ (logica-fnirsi-dla-protocol: the wire frames and MCU packets, kept apart
-               so the future firmware can share it), driver/ (logica-fnirsi-dla), docs/, fixtures/
+               so firmware can share it), driver/ (logica-fnirsi-dla), docs/, fixtures/
   virtual/     protocol/ (logica-vla-protocol), driver/ (logica-vla-driver), analyser/ (the
                logica-vla program), docs/
   synthetic/   logica-synthetic: an in-process device that plays generated signals, for tests,
@@ -105,10 +103,11 @@ devices/
 firmware/      bootloader/ (logica-dla-bootloader: for the DLA's CH569, experimental, runs on
                one analyser), application/ (logica-dla-firmware: the DLA's MCU firmware; runs
                on one analyser, captures on USB 3 with a capture design from the bench)
-gateware/      reserved: FPGA design for the FNIRSI DLA
+gateware/      our FPGA designs for the FNIRSI DLA: designs for the bench and the parts of the
+               capture design; nothing for installing
 apps/desktop, packages/api, packages/ui
                the window (Electron main, preload, renderer; generated TypeScript types of the
-               command API; components and design tokens). Not carried over yet.
+               command API; components and design tokens)
 fixtures/      capture files and format fixtures for the tests
 ```
 
@@ -522,7 +521,7 @@ VCD or CSV. They are not promised by this document.
 
 ## Electron security baseline
 
-For the window, when it is carried over:
+For the window (`apps/desktop/src/main`):
 
 - `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false` for every window.
 - The preload exposes one object: the typed command API client, an event subscription, and the

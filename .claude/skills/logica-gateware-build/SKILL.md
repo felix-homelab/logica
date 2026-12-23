@@ -14,7 +14,7 @@ Nothing here is installed on a device by building. Loading a result is `logica-b
    `list_pds_versions`. The maintainer sometimes takes the server down for updates: when told,
    cancel running builds and wait.
 3. **Simulate first.** Run the design's local check where it exists: `bash gateware/<design>/sim/check.sh`
-   (designs with one: hear, inputs, memory, packer, stream; needs Icarus Verilog). To simulate on
+   (designs with one: fast, hear, inputs, memory, packer, stream; needs Icarus Verilog). To simulate on
    the server, `submit_build` or `create_upload_link` with `kind: "sim"`, `sim_files` (ordered
    Verilog paths or globs, testbench included), optional `sim_top`, `sim_pass_text`. It fails on a
    compile error, `$error`, `$fatal` or a testbench that never calls `$finish`. The server image has

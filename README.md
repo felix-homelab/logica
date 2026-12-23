@@ -42,7 +42,8 @@
   It works in your session, every action is recorded under its name, and you can undo it.
 - **Open software for the FNIRSI DLA-16 Plus and DLA-32 Plus.** Buffer and Stream capture up to
   1 GS/s, the hardware trigger and the PWM outputs, without the vendor program. An open
-  bootloader, firmware and FPGA design are planned in this repository.
+  bootloader, firmware and FPGA design are being built in this repository; they run on the bench
+  and are not for installing.
 - **Long captures stay small and quick.** Captures are stored as changes, not samples: in our
   [benchmarks](docs/development/benchmarks.md) five billion samples on eight channels are a
   14.5 MB file.
@@ -227,8 +228,8 @@ crates/      the engine: core, protocols, formats, device, engine, mcp, cli, nod
 devices/     one folder per device: fnirsi-dla, virtual, synthetic
 apps/        the desktop app (Electron, React, TypeScript)
 packages/    the generated TypeScript API and the UI components
-firmware/    a bootloader for the DLA, experimental; the rest reserved
-gateware/    reserved: FPGA design for the DLA
+firmware/    a bootloader and MCU firmware for the DLA, experimental
+gateware/    FPGA designs for the DLA, for the bench
 fixtures/    capture files for the tests
 docs/        user guide, architecture, file formats, development, decisions
 ```

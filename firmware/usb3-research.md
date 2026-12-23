@@ -1,11 +1,11 @@
 # Facts for a USB 3 device stack on the CH569
 
-**A research note, not a design. Nothing in it was tried on a device, except the one
-read-out in "Read on a device" near the end.** The stack it
-prepares is not written yet ([the firmware note](README.md)).
+**A research note, not a design.** The sections up to "Read on a device" were written before
+there was any code and are kept as they were; what the device showed since is in that section.
+The stack it prepared is in [`application/`](application/README.md) and runs on a DLA-32 Plus.
 
-Written on 2026-12-14 by an AI agent (Claude) as a research task. Nothing here was tried on a
-device, no vendor binary was opened and nothing was disassembled. This is a facts document, not a
+Written on 2026-12-14 by an AI agent (Claude) as a research task. Nothing had been tried on a
+device then, no vendor binary was opened and nothing was disassembled. This is a facts document, not a
 design: it says what the hardware is known to need, where each fact comes from and how sure it is.
 
 ## How to read the marks
@@ -972,8 +972,8 @@ examples have them **[O]**:
   - The relay of the FPGA's blocks (gateware/stream, the link at 120 MHz): 197 to 200 MB/s
     with large reads, **242 to 245 MB/s** with reads of one burst, four or five packets.
     From an event to the next arming the relay takes 1.6 to 1.7 µs where the test pattern's
-    short path takes 0.4: the relay has no short path yet. (One is built since 2026-12-20 and
-    waits for its installation: `application/README.md`, "Waiting for its installation".)
+    short path takes 0.4: the relay has no short path yet. (One is installed since 2026-12-20,
+    its rate not measured: `application/README.md`, "The relay's short path, installed".)
   - **Built for size, the firmware was what held the stream back** (2026-12-18, later). The
     profile both images share has `opt-level = "z"`, which the bootloader needs for its
     4 KiB. With the application alone built for speed (`opt-level = 3`, 35,080 bytes in
