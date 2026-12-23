@@ -19,7 +19,7 @@ mkdir -p "$work"
 rtl=gateware/fast/rtl
 files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
        $rtl/fast_design.v $rtl/fast_clocks.v $rtl/fast_inputs.v $rtl/fast_lanes.v $rtl/fast_divide.v
-       $rtl/fast_modes.v $rtl/fast_trigger.v $rtl/trigger_gate.v $rtl/fast_report.v $rtl/fast_release_report.v $rtl/fast_settings.v $rtl/fast_outputs.v $rtl/word_fifo.v $rtl/plain_blocks.v
+       $rtl/fast_modes.v $rtl/fast_trigger.v $rtl/trigger_gate.v $rtl/fast_report.v $rtl/fast_release_report.v $rtl/fast_settings.v $rtl/fast_outputs.v $rtl/fast_light.v $rtl/word_fifo.v $rtl/plain_blocks.v
        $rtl/block_fifo.v $rtl/block_pass.v
        gateware/stream/rtl/stream_core.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/sample_window.v
        gateware/send/rtl/hspi_sender.v gateware/hear/rtl/hspi_receiver.v gateware/packer/rtl/packed_encoder.v
@@ -38,7 +38,7 @@ files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
 # trigger_<signal> instead makes captures that wait for the trigger (TRIGGER = 1 in fast_tb.v), one
 # for every place the trigger's sample can have in a word; each writes its own blocks:
 # release_trigger_<signal>_<mode>_<ns>.hex.<the pattern's sample it fired on>
-run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name of the run[, the settings frames taken]
+run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name of the run
     local folder="$work/$4" pattern=0 period=0 noise=0 recover=0 trigger=0 signal=$1
     case "$signal" in trigger_*) trigger=1; signal=${signal#trigger_} ;; esac
     case "$signal" in
@@ -52,7 +52,7 @@ run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name 
     mkdir -p "$folder"
     iverilog -g2005 -s fast_tb -P fast_tb.PATTERN=$pattern -P fast_tb.PERIOD="$period" -P fast_tb.NOISE=$noise \
         -P fast_tb.RECOVER=$recover -P fast_tb.MODE="$2" -P fast_tb.DIV="$3" \
-        -P fast_tb.MEMORY=1 -P fast_tb.MODES=1 -P fast_tb.PACKED=1 -P fast_tb.RELEASE=1 -P fast_tb.TAKES="${5:-3}" \
+        -P fast_tb.MEMORY=1 -P fast_tb.MODES=1 -P fast_tb.PACKED=1 -P fast_tb.RELEASE=1 -P fast_tb.TAKES=7 \
         -P fast_tb.TRIGGER=$trigger \
         -o "$folder/tb.vvp" "${files[@]}" || { echo "FAIL: it does not compile"; return; }
     (cd "$folder" && vvp -n tb.vvp "+blocks=../$4.hex") | grep -E "^(part|the |PASS|FAIL)" \
@@ -93,13 +93,6 @@ if [ "$what" != faults ]; then
         done
     done
 fi
-# with every part that takes settings (the builds have no light yet): the nonces come back
-# through the whole design
-if [ "$what" != faults ]; then
-    said=$(run walk 2 20 release_settings 7)
-    echo "the release, the settings frames taken: $(echo "$said" | grep -E '^(PASS|FAIL)')"
-    case "$said" in *FAIL*) exit 1 ;; *PASS*) ;; *) exit 1 ;; esac
-fi
 [ "$what" = runs ] && exit 0
 
 # a fault: what it is, the file, the text it replaces and with what, the run, and the words the
@@ -125,7 +118,7 @@ fault "a trigger of 15 levels" $rtl/fast_release_report.v "32'h0003ff10" "32'h00
     "the release report does not say its trigger"
 fault "outputs in units of 10 ns" $rtl/fast_release_report.v "32'h00001388" "32'h00002710" "walk 2 20" \
     "the release report does not say its four outputs"
-fault "a report with a wrong checksum" $rtl/fast_release_report.v "32'hfc4ff1ca" "32'hfc4ff1cb" "walk 2 20" \
+fault "a report with a wrong checksum" $rtl/fast_release_report.v "32'ha82a9a3e" "32'ha82a9a3f" "walk 2 20" \
     "the release report's checksum is wrong"
 fault "the status a word early" gateware/stream/rtl/stream_core.v "report_last - 6'd1" "report_last - 6'd0" "walk 2 20" \
     "a word with a line not driven"
@@ -164,5 +157,13 @@ fault "a capture's end switches the outputs off" $rtl/fast_design.v ".ready(clk_
     "a signal output"
 fault "an output high from load to the first start" $rtl/fast_design.v ".pwm_out(pwm_out));" ".pwm_out()); assign pwm_out = setting_given ? outputs.pwm_out : 4'b0001;" "walk 2 20" \
     "a signal output that is off is not low"
+fault "the light waits on after a stop" $rtl/fast_design.v ".waiting(run && trigger_state[0])" ".waiting(trigger_state[0])" "trigger_stream 0 4" \
+    "the light"
+fault "the light does not say it waits" $rtl/fast_design.v ".waiting(run && trigger_state[0])" ".waiting(1'b0)" "trigger_stream 0 4" \
+    "the light"
+fault "the light does not say a drop" $rtl/fast_design.v ".capturing(run), .lost(blk_lost)" ".capturing(run), .lost(1'b0)" "noise 0 4" "the light"
+fault "the light does not say it captures" $rtl/fast_design.v ".capturing(run)" ".capturing(1'b0)" "walk 2 20" "the light"
+fault "the light does not take the MCU's state" $rtl/fast_design.v ".given(light_given)" ".given(1'b0)" "walk 2 20" "the light"
+fault "the core's light" $rtl/fast_design.v "if (TAKES[2]) begin : states" "if (1'b0) begin : states" "walk 2 20" "the light"
 fault "a full memory that is written on" gateware/memory/rtl/ddr3_fifo.v "wire stored_full = free == 0" \
     "wire stored_full = 1'b0" "noise 2 20" ""
