@@ -344,8 +344,10 @@ is what the design's simulation and the driver are written against.
 ### Features and status words
 
 Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)).
-No design sends them yet, and the driver does not use them yet. A field that is absent means the
-design does not have the feature.
+The fast design's builds with the modes send tag 12 and the status words since version 0.5.0 of
+their reports, in simulation ([gateware/fast](../../../gateware/fast/README.md), "The settings and
+the status"); no design sends tags 9 to 11 yet, and the driver does not use any of them yet. A field
+that is absent means the design does not have the feature.
 
 | Tag | Content |
 |---|---|
@@ -366,7 +368,7 @@ them. Report and status fit one frame of 64 words.
 | 1 | the nonce of the start in force in 15:0, of the trigger table in 31:16 |
 | 2 | the nonce of the outputs frame in 15:0, the outputs that are on in 19:16 |
 | 3 | the trigger in bits 1:0 (0 none, 1 waiting, 2 fired), the level reached in 12:8 |
-| 4 | frames refused |
+| 4 | frames refused: a wrong CRC, unknown free bits, or a settings frame that is not as below or for a feature the design does not report |
 | last | the XOR of the status words before it |
 
 A status without the mark or with a wrong XOR is not taken (`Report::status`), so zeros or an
@@ -374,7 +376,8 @@ old buffer do not pass for one.
 
 ### Settings frames
 
-For a design that reports tag 12 (`protocol/src/settings.rs`); no design takes them yet. Each
+For a design that reports tag 12 (`protocol/src/settings.rs`). The fast design takes the start's
+nonce; it refuses the other three until it has the parts they set. Each
 frame but the start says the settings version (1) in bits 7:0 of its word 0 and a nonce in
 31:16, which comes back in the status words. A design takes a frame only when its CRC is right
 and its version is the design's; anything else changes nothing.

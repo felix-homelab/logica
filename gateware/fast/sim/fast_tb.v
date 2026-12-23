@@ -60,6 +60,13 @@
 // RELEASE = 1 (with MODES = 1, PACKED = 1): the first release's build. Its report is read field by
 // field as the design sends it and must offer the stock analyser's stream rates and no more.
 //
+// With MODES = 1 the status words after the report are read each time: which settings are in force.
+// Before the first start come a trigger table, outputs, a light frame, a start with a wrong CRC and
+// a table of another version. The builds take none of them (TAKES = 0, rtl/fast_settings.v) and must
+// count them as refused; with TAKES = 7 the first three nonces come back. A start of 12 words
+// (RELEASE = 1) gives its nonce back, a shorter one none. sim/check_settings.sh has the frames in
+// every shape; this is their way through the design.
+//
 // NOISE = 1 (with PATTERN = 0): a signal that does not pack. All 32 inputs change at random every
 // nanosecond, and every channel must be what its input was at the sample's time, for one place of
 // the capture's start in the signal. Parts 2 and 3 then run for the inputs too.
@@ -87,6 +94,7 @@ module fast_tb;
     parameter PACKED = 0;
     parameter PERIOD = 0;
     parameter RELEASE = 0;
+    parameter [2:0] TAKES = 3'd0;   // the settings frames the design takes (fast_design.v)
     parameter NOISE = 0;
     parameter RECOVER = 0;
     // the signal does not pack: with too few credits the memory fills, and then blocks drop
@@ -172,7 +180,8 @@ module fast_tb;
         .MODES(MODES),
         .PACKED(PACKED),
         .FLUSH_BITS(12),
-        .RELEASE(RELEASE)
+        .RELEASE(RELEASE),
+        .TAKES(TAKES)
     ) dut (
         .clk_50m(clk),
         .from_mcu({credit, mcu_ready, mcu_valid, mcu_request, mclk}),
@@ -266,7 +275,7 @@ module fast_tb;
         integer at, tag, length, body, width, top, seen;
         begin
             if (words[1] !== 32'h4452_0100) fail("the release report does not start with its mark and layout 1");
-            if (count - 2 != words[2] + 3) fail("the release report is not as long as it says");
+            if (count - 2 != words[2] + 3 + 6) fail("the release report and its status are not as long as they say");
             seen = 0;
             at = 3;
             while (at < words[2] + 3) begin
@@ -280,8 +289,8 @@ module fast_tb;
                            || length != (PATTERN != 0 ? 5 : 3)
                            || PATTERN != 0 && (words[body + 3] !== "tap " || words[body + 4] !== "nret"))
                         fail("the release report does not have the release's name");
-                    2: if (length != 1 || words[body] !== {8'd0, 8'd0, 8'd4, 8'd0})
-                        fail("the release report is not version 0.4.0");
+                    2: if (length != 1 || words[body] !== {8'd0, 8'd0, 8'd5, 8'd0})
+                        fail("the release report is not version 0.5.0");
                     3: if (length != 2 || words[body] !== 32'd1_000_000_000 || words[body + 1] !== 32'd1000)
                         fail("the release report does not count in ns down to 1 MS/s");
                     4: begin
@@ -306,16 +315,39 @@ module fast_tb;
                         for (width = 0; width < 15; width = width + 1)
                             if (1000 % stock_mhz(width) != 0) fail("a rate offered is not a whole number of ns");
                     end
+                    12: if (length != 3 || words[body] !== 32'd1 || words[body + 1] !== 32'd6 || words[body + 2] !== 32'd0)
+                            fail("the release report does not say settings version 1 and six status words");
                     default: fail("the release report has a field the release does not have");
                 endcase
                 at = body + length;
             end
             if (at != words[2] + 3) fail("a field runs past the end of the release report");
-            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 13))
+            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 12 | 1 << 13))
                 fail("the release report leaves a field out");
             crc = 32'hFFFF_FFFF;
             for (at = 1; at < words[2] + 3; at = at + 1) crc_word(words[at]);
             if (words[words[2] + 3] !== ~crc) fail("the release report's checksum is wrong");
+        end
+    endtask
+
+    // ---- the status words after the report (devices/fnirsi-dla/docs/packed-stream.md) ----
+    reg  [15:0] start_nonce = 16'd0;        // what must be in force
+    reg  [15:0] table_nonce = 16'd0;
+    reg  [15:0] outputs_nonce = 16'd0;
+    reg  [3:0]  outputs_on = 4'd0;
+    integer     refused = 0;
+    task check_status;
+        integer at;
+        begin
+            at = words[2] + 4;              // the frame's header, then the report with its checksum
+            if (count != at + 6 + 1) fail("the status words do not end the report's frame");
+            if (words[at] !== 32'h4453_0000) fail("the status does not begin with its mark");
+            if (words[at + 1] !== {table_nonce, start_nonce}) fail("the status has another start's or table's nonce");
+            if (words[at + 2] !== {12'd0, outputs_on, outputs_nonce}) fail("the status has other outputs");
+            if (words[at + 3] !== 32'd0) fail("the status has a trigger, and there is none");
+            if (words[at + 4] !== refused) fail("the status does not count the frames refused");
+            if (words[at + 5] !== (words[at] ^ words[at + 1] ^ words[at + 2] ^ words[at + 3] ^ words[at + 4]))
+                fail("the status's XOR is wrong");
         end
     endtask
 
@@ -528,10 +560,11 @@ module fast_tb;
             crc = 32'hFFFF_FFFF;
             for (word = 0; word < count - 1; word = word + 1) crc_word(words[word]);
             if (words[count - 1] !== ~crc) fail("the report frame's CRC is wrong");
-            for (word = 1; word < count - 1; word = word + 1)
+            if (reports < 2) for (word = 1; word < count - 1; word = word + 1)
                 $fdisplay(reports == 0 ? report_first : report_second, "%08x", words[word]);
             report_words = count - 2;
             if (RELEASE != 0) check_release_report(reports != 0);
+            check_status;
             reports = reports + 1;
             expect_report = 1'b0;
             in_frame = 1'b0;
@@ -573,7 +606,8 @@ module fast_tb;
 
     // ---- the MCU sends: request, our ready, 10 periods, then header, words, CRC ----
     integer mcu_frames = 0;
-    reg [31:0] payload [0:9];
+    reg [31:0] payload [0:11];
+    reg        crc_broken = 1'b0;       // the frame goes with a wrong CRC
     task mcu_send(input [25:0] user, input integer count);
         integer at, waited;
         reg [31:0] value;
@@ -593,7 +627,7 @@ module fast_tb;
             for (at = 0; at < count + 2; at = at + 1) begin
                 if (at == 0) value = {2'b00, mcu_frames[3:0], user};
                 else if (at <= count) value = payload[at - 1];
-                if (at == count + 1) value = ~sum;
+                if (at == count + 1) value = ~sum ^ {31'd0, crc_broken};
                 else begin
                     crc = sum;
                     crc_word(value);
@@ -631,6 +665,37 @@ module fast_tb;
             repeat (100) @(negedge clk);
             if (!dut.core.armed || dut.core.go) fail("the report's credit began sampling");
             if (dut.core.owed !== 8'd0) fail("a credit is owed after the report");
+        end
+    endtask
+
+    // ---- the settings frames before the first start (above) ----
+    task settings_frames;
+        integer at;
+        begin
+            for (at = 1; at < 12; at = at + 1) payload[at] = 32'd0;
+            payload[0] = 32'h1234_0101;                             // one level, once, every input low
+            payload[1] = 32'd1;
+            mcu_send(26'd4, 9);
+            if (TAKES[0]) table_nonce = 16'h1234; else refused = refused + 1;
+            payload[0] = 32'h2345_0501;                             // outputs 0 and 2 on, period 200
+            for (at = 1; at < 9; at = at + 1) payload[at] = at % 2 == 1 ? 32'd200 : 32'd100;
+            mcu_send(26'd5, 9);
+            if (TAKES[1]) begin
+                outputs_nonce = 16'h2345;
+                outputs_on = 4'b0101;
+            end else refused = refused + 1;
+            payload[0] = 32'h3456_0101;                             // the light: ready
+            mcu_send(26'd6, 1);
+            if (!TAKES[2]) refused = refused + 1;
+            payload[11] = 32'hDEAD_0000;                            // a start, its CRC wrong
+            crc_broken = 1'b1;
+            mcu_send(26'd1, 12);
+            crc_broken = 1'b0;
+            payload[0] = 32'h4567_0102;                             // a table of version 2
+            payload[1] = 32'd1;
+            for (at = 2; at < 9; at = at + 1) payload[at] = 32'd0;
+            mcu_send(26'd4, 9);
+            refused = refused + 2;
         end
     endtask
 
@@ -709,6 +774,7 @@ module fast_tb;
             release dut.core.calibrated_met;
             $fclose(report_first);
             repeat (20) @(negedge clk);
+            settings_frames;
             describe;
             $fclose(report_second);
             if (frames != 0) fail("a block came for a describe");
@@ -739,12 +805,19 @@ module fast_tb;
         if (PATTERN != 0) begin
             payload[6] = 32'd0; payload[7] = 32'd0; payload[8] = 32'd0;
         end
-        mcu_send(26'd1, PATTERN != 0 ? (PERIOD != 0 ? 10 : 2) : 9);
+        payload[10] = 32'd0;
+        payload[11] = 32'hBEEF_0000;
+        mcu_send(26'd1, RELEASE != 0 ? 12 : PATTERN != 0 ? (PERIOD != 0 ? 10 : 2) : 9);
         repeat (200) @(negedge clk);
         if (PATTERN == 0 && (!dut.core.lanes_given || dut.map_here[39:0] !== {5'd12, 5'd24, 5'd2, 5'd9, 5'd17, 5'd0, 5'd31, 5'd5}))
             fail("the start's lane map did not arrive");
         if (MODES != 0 && dut.core.start_word !== START_WORD) fail("the start's word 0 did not arrive");
         if (PATTERN != 0 && dut.core.lanes_given) fail("a lane map from a start without one");
+
+        if (MODES != 0) begin
+            if (RELEASE != 0) start_nonce = 16'hBEEF;
+            describe;
+        end
 
         // 1. credits ahead of the blocks: 60 frames (3 at a slow rate), a credit every 500 ns
         // for 30 us
