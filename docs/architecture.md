@@ -152,7 +152,10 @@ with what the store counts it holds (`CaptureStore::resident_bytes`, the cache's
 - Command groups: `session.*`, `device.*`, `capture.*`, `file.*`, `view.*`, `waveform.*`,
   `analysis.*`, `measure.*`, `decoder.*`, `protocol.*`, `analog.*` (virtual analog channels,
   ADR 0010), `search.*`, `marker.*`, `channel.*`, `output.*`, `history.*`, `lease.*`. The full list with
-  schemas is the MCP resource `logica://commands`.
+  schemas is the MCP resource `logica://commands`. MCP answers leave out a USB analyser's serial
+  number: it identifies one piece of hardware, and answers reach whatever service the client
+  uses. The device id stays; for an analyser with a serial number of its own it carries a short
+  hash of it (`usb/sn-1a2b3c4d`), not the number.
 - **Events** go to every attached client: `capture.progress`, `capture.done` (`stopped` is true
   whenever the capture ended early, a failure too; `failure` is set, with the reason, only when
   it failed, so `stopped` without `failure` is a stop by the person; `limit` is set when the

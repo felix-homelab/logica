@@ -9,11 +9,13 @@ use logica_fnirsi_dla_protocol::packed::{
     block_to_bytes, crc32,
 };
 
+mod buffer;
 mod fast;
 mod faults;
 mod folded;
 mod opened;
 mod stages;
+mod table;
 mod words;
 
 #[test]

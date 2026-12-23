@@ -419,7 +419,8 @@ fn feeding(shared: &Shared, feeder: &mut Feeder, fired: &mut bool, sink: &mut dy
                         failed = feeder.block(taken.first, &decoded.runs[next..next + runs], sink).err();
                     }
                     next += runs;
-                    if failed.is_none() && !feeder.done() {
+                    // a block that completed the capture says no more, but for the trigger it holds
+                    if failed.is_none() && (!feeder.done() || (taken.trigger && !*fired)) {
                         failed = take(feeder, fired, &taken, sink).err();
                     }
                 }

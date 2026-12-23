@@ -74,6 +74,8 @@ const PWM_MAX_HZ: f64 = 20_000_000.0;
 const TRIGGER_LEVELS: u32 = 16;
 /// The serial the firmware reports on every unit; it is a placeholder, not an identity.
 const PLACEHOLDER_SERIAL: &str = "0123456789";
+/// The serial our bootloader reports on every unit.
+const BOOTLOADER_SERIAL: &str = "1337";
 /// The PWM outputs.
 const OUTPUTS: u32 = 4;
 
@@ -164,16 +166,27 @@ fn identify(transport: &mut dyn Transport) -> Result<Option<DeviceInfo>, DeviceE
     }))
 }
 
+/// Whether a serial number tells one analyser from another. FNIRSI's firmware reports
+/// `0123456789` on every unit, our bootloader (and our firmware before it read the chip's ID)
+/// `1337`.
+pub(crate) fn is_real_serial(serial: &str) -> bool {
+    !serial.is_empty() && serial != PLACEHOLDER_SERIAL && serial != BOOTLOADER_SERIAL
+}
+
+/// FNV-1a, 32 bits: the short form of a serial number in the device id.
+fn short_hash(serial: &str) -> u32 {
+    serial.bytes().fold(0x811C_9DC5, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193))
+}
+
 /// The device id.
 ///
-/// A real serial number survives replugging and names the device. The firmware's
-/// `0123456789` is on every unit, so it cannot tell two analysers apart; the physical port does,
-/// and is used instead. Without either the id stays generic.
+/// A real serial number survives replugging and names the device. The id carries a short hash
+/// of it, not the number: the id reaches MCP answers, the history and logs, and the number
+/// identifies one piece of hardware. A placeholder cannot tell two analysers apart; the
+/// physical port does, and is used instead. Without either the id stays generic.
 pub(crate) fn identity(serial: Option<&str>, port: Option<&str>) -> String {
     match (serial, port) {
-        (Some(serial), _) if !serial.is_empty() && serial != PLACEHOLDER_SERIAL => {
-            format!("usb/{serial}")
-        }
+        (Some(serial), _) if is_real_serial(serial) => format!("usb/sn-{:08x}", short_hash(serial)),
         (_, Some(port)) => format!("usb/{port}"),
         (Some(serial), None) if !serial.is_empty() => format!("usb/{serial}"),
         _ => "usb/fnirsi-dla".to_string(),
@@ -197,9 +210,9 @@ fn finish(transport: &mut dyn Transport, id: u64, what: &str) -> Result<Vec<u8>,
 
 /// Reads the USB serial descriptor; it is optional.
 ///
-/// The firmware reports `0123456789` on every unit, so the value is shown but does not identify
-/// the device (`identity`).
-fn read_serial(transport: &mut dyn Transport) -> Option<String> {
+/// A placeholder that every unit reports is shown but does not identify the device
+/// (`is_real_serial`).
+pub(crate) fn read_serial(transport: &mut dyn Transport) -> Option<String> {
     let descriptor = read_descriptor(transport, 0x0100, 0, 18)?;
     if descriptor.len() < 18 {
         return None;

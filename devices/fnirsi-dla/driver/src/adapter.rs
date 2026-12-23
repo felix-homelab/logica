@@ -16,7 +16,7 @@ use logica_device::{
 
 use super::boot::{Bootloader, Link, UsbLink};
 use super::capture::{OurAnalyser, can_capture};
-use super::driver::{FnirsiDla, identity};
+use super::driver::{FnirsiDla, identity, is_real_serial, read_serial};
 use super::firmware::{DlaFirmware, plan_unseen};
 use super::ours::Firmware;
 use super::{boot_wire, mcu, ours_wire};
@@ -85,27 +85,30 @@ fn our_firmware_note(version: [u8; 3]) -> String {
 }
 
 /// The analyser as the list shows it while it runs our firmware.
-fn our_firmware_info(transport: NusbTransport) -> Option<DeviceInfo> {
+fn our_firmware_info(mut transport: NusbTransport) -> Option<DeviceInfo> {
     let (port, link_speed) = (transport.port_path(), transport.link_speed());
+    let serial = read_serial(&mut transport);
     let firmware = Firmware::identify(UsbLink::new(transport)).ok()?;
-    Some(our_firmware_listing(firmware.description(), port, link_speed))
+    Some(our_firmware_listing(firmware.description(), serial, port, link_speed))
 }
 
 /// What the list says of an analyser with our firmware: one that captures on USB 3 with the
 /// capture design, or one that cannot and says why.
 fn our_firmware_listing(
     description: &ours_wire::Description,
+    serial: Option<String>,
     port: Option<String>,
     link_speed: Option<String>,
 ) -> DeviceInfo {
     let version = description.version;
     let channels = description.model_name().map_or(32, |(_, channels)| u32::from(channels));
     let captures = can_capture(description.link, description.capabilities, description.more_capabilities);
+    let serial = serial.filter(|serial| is_real_serial(serial));
     DeviceInfo {
-        id: identity(None, port.as_deref()),
+        id: identity(serial.as_deref(), port.as_deref()),
         driver: "fnirsi-dla".to_string(),
         model: description.model_name().map_or("FNIRSI DLA-16/32 Plus", |(name, _)| name).to_string(),
-        serial: None,
+        serial,
         firmware: Some(format!("Logica {}.{}.{}", version[0], version[1], version[2])),
         port,
         link_speed,
@@ -167,6 +170,17 @@ impl FnirsiDlaEngineDriver {
         let filter = FnirsiDla.filters().first().expect("the DLA has one USB filter");
         NusbTransport::open(filter.vendor_id, filter.product_id.unwrap_or_default())
     }
+
+    /// Where every connected analyser is on USB.
+    fn locations() -> Result<Vec<String>, DeviceError> {
+        let filter = FnirsiDla.filters().first().expect("the DLA has one USB filter");
+        NusbTransport::locations(filter.vendor_id, filter.product_id.unwrap_or_default())
+    }
+
+    fn open_at(location: &str) -> Result<Option<NusbTransport>, DeviceError> {
+        let filter = FnirsiDla.filters().first().expect("the DLA has one USB filter");
+        NusbTransport::open_at(filter.vendor_id, filter.product_id.unwrap_or_default(), location)
+    }
 }
 
 impl VirtualDriver for FnirsiDlaEngineDriver {
@@ -202,9 +216,10 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
             Self::open_transport()?.ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
         if what_runs(&mut transport) == Runs::OurFirmware {
             let (port, link_speed) = (transport.port_path(), transport.link_speed());
+            let serial = read_serial(&mut transport);
             let firmware = Firmware::identify(UsbLink::new(transport))
                 .map_err(|error| DeviceError::new(error.to_string()))?;
-            let info = our_firmware_listing(firmware.description(), port, link_speed);
+            let info = our_firmware_listing(firmware.description(), serial, port, link_speed);
             if let Some(why) = info.waiting {
                 return Err(DeviceError::new(why));
             }
@@ -225,21 +240,23 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
     }
 
     fn firmware(&self, id: &str) -> Result<Box<dyn FirmwareUpdate>, DeviceError> {
-        let transport =
+        let mut transport =
             Self::open_transport()?.ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
-        if identity(None, transport.port_path().as_deref()) != id {
+        // the same id as the list's: the serial number where there is a real one, else the port
+        let serial = read_serial(&mut transport);
+        if identity(serial.as_deref(), transport.port_path().as_deref()) != id {
             return Err(DeviceError::new(
                 "The connected DLA is a different device; reconnect it or refresh the device list.",
             ));
         }
-        let mut transport = transport;
         if in_our_bootloader(&mut transport) {
             return Ok(Box::new(DlaUpdate::Waiting(our_bootloader(transport)?)));
         }
         // it runs an application, FNIRSI's or ours: it is sent into the bootloader when the
         // update starts. Both take the two commands that does it with.
+        let target = transport.location().to_string();
         drop(transport);
-        Ok(Box::new(DlaUpdate::Running))
+        Ok(Box::new(DlaUpdate::Running { target }))
     }
 }
 
@@ -249,7 +266,29 @@ type UsbFirmware = DlaFirmware<UsbLink<NusbTransport>>;
 /// application, which is sent into the bootloader when the update starts.
 enum DlaUpdate {
     Waiting(UsbFirmware),
-    Running,
+    Running {
+        /// Where on USB it was when it was opened (`NusbTransport::location`).
+        target: String,
+    },
+}
+
+/// Which of the connected analysers is the one that was at `target`: the one still there, or
+/// the one that appeared since. A restart can move an analyser, because the bootloader runs on
+/// USB 2 and an application may run on USB 3, which many computers count as another bus.
+/// `others` are the analysers that were connected besides it. `None` when it is not clear, so
+/// that another analyser is never taken for it.
+fn pick<'a>(target: &str, others: &[String], now: &'a [String]) -> Option<&'a String> {
+    if let Some(there) = now.iter().find(|at| *at == target) {
+        return Some(there);
+    }
+    let new: Vec<&String> = now.iter().filter(|at| !others.contains(at)).collect();
+    let chain = |at: &str| at.split_once('/').map(|(_, chain)| chain.to_string());
+    let same: Vec<&&String> = new.iter().filter(|at| chain(at) == chain(target)).collect();
+    match (same.as_slice(), new.as_slice()) {
+        ([one], _) => Some(**one),
+        (_, [one]) => Some(*one),
+        _ => None,
+    }
 }
 
 /// How long the analyser may take to come back in its bootloader after the restart.
@@ -274,20 +313,26 @@ fn our_bootloader(transport: NusbTransport) -> Result<UsbFirmware, DeviceError> 
 }
 
 /// Sends the running analyser into its bootloader and opens it there.
-fn enter(progress: &mut dyn FnMut(FirmwareProgress)) -> Result<UsbFirmware, DeviceError> {
+fn enter(target: &str, progress: &mut dyn FnMut(FirmwareProgress)) -> Result<UsbFirmware, DeviceError> {
     progress(FirmwareProgress {
         step: "Restarting the analyser into its bootloader".to_string(),
         done: 0,
         total: 1,
     });
-    let transport = FnirsiDlaEngineDriver::open_transport()?
+    let others: Vec<String> =
+        FnirsiDlaEngineDriver::locations()?.into_iter().filter(|at| at != target).collect();
+    let transport = FnirsiDlaEngineDriver::open_at(target)?
         .ok_or_else(|| DeviceError::new("The analyser is no longer connected. Nothing was changed."))?;
     select_and_restart(transport, true)?;
     let started = std::time::Instant::now();
     let mut last = DeviceError::new("it did not appear on USB again.");
     while started.elapsed() < BACK_WITHIN {
         std::thread::sleep(LOOK_EVERY);
-        let mut transport = match FnirsiDlaEngineDriver::open_transport() {
+        let found = FnirsiDlaEngineDriver::locations().and_then(|now| match pick(target, &others, &now) {
+            Some(at) => FnirsiDlaEngineDriver::open_at(at),
+            None => Ok(None),
+        });
+        let mut transport = match found {
             Ok(Some(transport)) => transport,
             Ok(None) => continue,
             Err(error) => {
@@ -326,7 +371,7 @@ impl FirmwareUpdate for DlaUpdate {
     fn plan(&mut self, file: &[u8]) -> Result<FirmwarePlan, DeviceError> {
         match self {
             Self::Waiting(firmware) => firmware.plan(file),
-            Self::Running => plan_unseen(file),
+            Self::Running { .. } => plan_unseen(file),
         }
     }
 
@@ -335,14 +380,14 @@ impl FirmwareUpdate for DlaUpdate {
         file: &[u8],
         progress: &mut dyn FnMut(FirmwareProgress),
     ) -> Result<String, DeviceError> {
-        if matches!(self, Self::Running) {
+        if let Self::Running { target } = self {
             // the file is read before the analyser is touched
             plan_unseen(file)?;
-            *self = Self::Waiting(enter(progress)?);
+            *self = Self::Waiting(enter(target, progress)?);
         }
         match self {
             Self::Waiting(firmware) => firmware.run(file, progress),
-            Self::Running => Err(DeviceError::new("The analyser is not in its bootloader.")),
+            Self::Running { .. } => Err(DeviceError::new("The analyser is not in its bootloader.")),
         }
     }
 }
@@ -394,12 +439,42 @@ mod tests {
 
     #[test]
     fn our_firmware_on_usb_3_is_listed_as_one_that_captures() {
-        let on_usb3 = our_firmware_listing(&described(3), Some("1-2".into()), None);
+        let on_usb3 = our_firmware_listing(&described(3), None, Some("1-2".into()), None);
         assert_eq!((on_usb3.channels, on_usb3.waiting.as_deref()), (16, None), "the model's channels");
         assert_eq!(on_usb3.firmware.as_deref(), Some("Logica 0.2.0"));
-        let on_usb2 = our_firmware_listing(&described(2), Some("1-2".into()), None);
+        let on_usb2 = our_firmware_listing(&described(2), None, Some("1-2".into()), None);
         assert_eq!(on_usb2.channels, 0);
         assert!(on_usb2.waiting.is_some_and(|why| why.contains("USB 3")));
         assert_eq!(on_usb2.id, on_usb3.id, "the same analyser on either link");
+    }
+
+    #[test]
+    fn our_firmware_is_known_by_its_serial_number_on_any_port() {
+        let listed = |serial: Option<&str>, port: &str| {
+            our_firmware_listing(&described(3), serial.map(Into::into), Some(port.into()), None)
+        };
+        let here = listed(Some("00112233AABBCCDD"), "1-2");
+        assert_eq!(here.serial.as_deref(), Some("00112233AABBCCDD"), "the window shows it whole");
+        assert!(here.id.starts_with("usb/sn-") && !here.id.contains("AABB"), "{}", here.id);
+        assert_eq!(listed(Some("00112233AABBCCDD"), "3").id, here.id, "replugged elsewhere");
+        assert_ne!(listed(Some("00112233AABBCCDE"), "1-2").id, here.id, "another analyser");
+        for placeholder in [Some("1337"), Some("0123456789"), Some(""), None] {
+            let info = listed(placeholder, "1-2");
+            assert_eq!((info.serial, info.id.as_str()), (None, "usb/1-2"), "{placeholder:?}");
+        }
+    }
+
+    #[test]
+    fn after_a_restart_the_analyser_is_found_by_its_port_never_as_the_first_one() {
+        let at = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let others = at(&["1/1"]);
+        let found = |now: &[&str]| pick("1/2", &others, &at(now)).cloned();
+        assert_eq!(found(&["1/1", "1/2"]).as_deref(), Some("1/2"), "where it was");
+        assert_eq!(found(&["1/1"]), None, "it is away: the other one is not taken");
+        assert_eq!(found(&[]), None);
+        assert_eq!(found(&["1/1", "2/2"]).as_deref(), Some("2/2"), "the same port on another bus");
+        assert_eq!(found(&["1/1", "2/7"]).as_deref(), Some("2/7"), "the only one that is new");
+        assert_eq!(found(&["1/1", "2/7", "2/8"]), None, "two new ones: it is not clear");
+        assert_eq!(found(&["2/2", "1/1", "2/8"]).as_deref(), Some("2/2"));
     }
 }

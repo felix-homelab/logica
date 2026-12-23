@@ -118,6 +118,9 @@ pub struct Firmware<L: Link> {
     arm_tenths: u8,
 }
 
+/// Words read past a report's own for the status that follows it (6 today).
+const STATUS_ROOM: usize = 16;
+
 /// How long a design is given to answer a describe frame, in milliseconds: a design that reports
 /// itself answers at once, one from before the report never does.
 pub const DESIGN_ANSWERS_WITHIN_MS: u8 = 20;
@@ -194,6 +197,19 @@ impl<L: Link> Firmware<L> {
         true
     }
 
+    /// Sends a capture design a trigger table ([`logica_fnirsi_dla_protocol::settings`]), its
+    /// words as [`TriggerTable::words`](logica_fnirsi_dla_protocol::settings::TriggerTable::words)
+    /// makes them.
+    pub fn fpga_trigger_table(&mut self, words: &[u32]) -> Result<HspiSent, FirmwareError> {
+        self.fpga_frame(logica_fnirsi_dla_protocol::settings::TRIGGER_TABLE, words)
+    }
+
+    /// Sends a capture design a start of 12 words, as [`logica_fnirsi_dla_protocol::settings::start`]
+    /// makes it: with the settings words 10 and 11.
+    pub fn fpga_start_settings(&mut self, words: &[u32]) -> Result<HspiSent, FirmwareError> {
+        self.fpga_frame(crate::fpga_wire::START, words)
+    }
+
     /// `0xDC` with 10: has the firmware send the design a describe frame and gives the words of
     /// the frame that answered within `within_ms` milliseconds, as far as a report's own count
     /// says they go (at most [`crate::design::MOST_WORDS`]). `None` when the firmware cannot ask
@@ -215,6 +231,8 @@ impl<L: Link> Firmware<L> {
         let words = if u32::from_le_bytes(head) >> 16 == design::MARK {
             (usize::try_from(u32::from_le_bytes(count)).unwrap_or(usize::MAX).saturating_add(3))
                 .min(design::MOST_WORDS)
+                // and the status words that follow the checksum, when the design sends them
+                + STATUS_ROOM
         } else {
             0
         };
@@ -651,6 +669,8 @@ pub(crate) mod tests {
     use logica_dla_firmware::hspi::{self, Config, Frame, Register, Registers};
     use logica_dla_firmware::identity::{MODEL_DLA16, MODEL_DLA32, VERSION};
     use logica_dla_firmware::lines::Setting;
+    use logica_fnirsi_dla_protocol::design::{Status, TriggerState};
+    use logica_fnirsi_dla_protocol::settings::TriggerTable;
 
     use super::*;
 
@@ -694,6 +714,11 @@ pub(crate) mod tests {
         /// What the design answers a describe frame with; `None` plays a design from before
         /// the report, which sends nothing.
         pub(crate) report: Option<Vec<u32>>,
+        /// The status a design with settings sends after its report, and what it makes of a
+        /// trigger table: whether it takes it, and how many levels it says it reached at the stop.
+        pub(crate) status: Option<Status>,
+        pub(crate) takes_table: bool,
+        pub(crate) reached: u8,
     }
 
     impl Hardware for Chip {
@@ -760,7 +785,8 @@ pub(crate) mod tests {
                 let Some(report) = &self.report else {
                     return Frame::default();
                 };
-                for (at, word) in report.iter().enumerate() {
+                let status = self.status.map(|status| status.encode());
+                for (at, word) in report.iter().chain(status.iter().flatten()).enumerate() {
                     self.buffer[4 * at..4 * at + 4].copy_from_slice(&word.to_le_bytes());
                 }
                 return Frame { arrived: true, flags: hspi::FLAG_RECEIVED, ..Frame::default() };
@@ -801,6 +827,15 @@ pub(crate) mod tests {
         fn hspi_send(&mut self, user: u32, words: u16) -> hspi::Sent {
             self.put.resize(256, 0);
             self.sent.push((user, self.put[..usize::from(words)].to_vec()));
+            if let Some(status) = &mut self.status {
+                if user == logica_fnirsi_dla_protocol::settings::TRIGGER_TABLE && self.takes_table {
+                    let table = TriggerTable::from_words(&self.put[..usize::from(words)]).unwrap();
+                    status.trigger_table = table.nonce;
+                }
+                if user == crate::fpga_wire::STOP {
+                    (status.trigger, status.level) = (TriggerState::Waiting, self.reached);
+                }
+            }
             hspi::Sent { done: true, flags: hspi::FLAG_SENT, sc_after: 1, ticks: 60, ..hspi::Sent::default() }
         }
         fn hspi_buffer(&mut self, _buffer: u8, offset: u16, into: &mut [u8]) {

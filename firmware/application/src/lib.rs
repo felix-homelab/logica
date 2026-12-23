@@ -19,6 +19,7 @@ pub mod identity;
 pub mod lines;
 pub mod load;
 pub mod ring;
+pub mod serial;
 pub mod usb3;
 pub mod usb3_control;
 

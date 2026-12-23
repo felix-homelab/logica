@@ -24,11 +24,13 @@ pub mod stages;
 use super::boot::Link;
 use super::design::{Report, capabilities_from, plan};
 use super::fpga_wire::{self, InputsSetting};
-use super::ours::{Firmware, FirmwareError};
+use super::ours::{DESIGN_ANSWERS_WITHIN_MS, Firmware, FirmwareError};
 use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
+use logica_fnirsi_dla_protocol::design::status::{Status, TriggerState};
 use logica_fnirsi_dla_protocol::packed::{
     Gap, Item, PackedError, Reader, Run, Start, StartRule, Taken, Width,
 };
+use logica_fnirsi_dla_protocol::settings::{self, StartSettings, TriggerTable};
 
 /// The rates offered: 100 MHz divided by a whole number.
 const RATES_HZ: [f64; 18] =
@@ -221,6 +223,11 @@ pub struct Feeder {
     held_at: Sample,
     held_after: u8,
     scratch: Vec<u64>,
+    /// Sample times before the capture's first that the stream holds and the capture does not
+    /// keep: the design sends more from before a trigger than is kept.
+    skip: u64,
+    /// The sink has been told the capture's first levels.
+    begun: bool,
     /// Sample times in each sample of the stream: 1, or 2 or 4 when the design folds 2 or 1
     /// channels into 4-lane samples (`fpga::fast_fold`). Every index and count the decoder gives
     /// is in samples of the stream; the capture's are in sample times.
@@ -297,6 +304,8 @@ impl Feeder {
             held_at: 0,
             held_after: 0,
             scratch: Vec::new(),
+            skip: 0,
+            begun: false,
             times: 1,
             unfolded: Vec::new(),
             fold_words: [0; 16],
@@ -328,6 +337,13 @@ impl Feeder {
                 self.fold_uniform[value] = (1..times).all(|time| part(time) == part(0));
             }
         }
+        self
+    }
+
+    /// The capture begins `samples` sample times after the stream does.
+    #[must_use]
+    pub fn skipping(mut self, samples: u64) -> Self {
+        self.skip = samples;
         self
     }
 
@@ -365,7 +381,7 @@ impl Feeder {
         self.settled = Some(taken.start);
         let times = self.times;
         let base = match taken.start {
-            Start::Known(start) => Some(start * times),
+            Start::Known(start) => Some(start * times + self.skip),
             Start::Unknown => self.pending.first().map(|run| run.index),
             Start::Pending => None,
         };
@@ -385,9 +401,6 @@ impl Feeder {
     fn settle(&mut self, base: u64, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
         self.base = Some(base);
         let runs = std::mem::take(&mut self.pending);
-        if let Some(first) = runs.first() {
-            self.begin(first, sink)?;
-        }
         for run in runs {
             self.place(run, base, sink)?;
         }
@@ -401,6 +414,7 @@ impl Feeder {
             .map(|&line| if run.value >> line & 1 != 0 { Level::High } else { Level::Low })
             .collect();
         sink.begin(&self.infos, &initial, self.rate_hz)?;
+        self.begun = true;
         self.last = run.value;
         Ok(())
     }
@@ -424,26 +438,18 @@ impl Feeder {
     pub fn run(&mut self, run: Run, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
         let base = match self.base {
             Some(base) => base,
-            None if self.awaits_start => match self.settled {
-                Some(Start::Known(start)) => {
-                    self.base = Some(start);
-                    self.begin(&run, sink)?;
-                    start
-                }
-                Some(Start::Unknown) => {
-                    self.base = Some(run.index);
-                    self.begin(&run, sink)?;
-                    run.index
-                }
-                _ => {
-                    self.pending.push(run);
-                    return Ok(());
-                }
-            },
             None => {
-                self.begin(&run, sink)?;
-                self.base = Some(run.index);
-                run.index
+                let base = match self.settled {
+                    Some(Start::Known(start)) => start * self.times + self.skip,
+                    Some(Start::Unknown) => run.index,
+                    _ if self.awaits_start => {
+                        self.pending.push(run);
+                        return Ok(());
+                    }
+                    _ => run.index,
+                };
+                self.base = Some(base);
+                base
             }
         };
         self.place(run, base, sink)
@@ -467,7 +473,7 @@ impl Feeder {
         let first = first * self.times;
         // a busy block goes into the byte buffer as it is; for the rest (and until the capture
         // has its start) the runs are unfolded
-        if self.base.is_some() && self.words {
+        if self.begun && self.base.is_some_and(|base| first >= base) && self.words {
             let (mut samples, mut unfolded_runs) = (0u64, 0u64);
             for &(value, less_one) in runs {
                 let count = (u64::from(less_one) + 1) * self.times;
@@ -494,7 +500,7 @@ impl Feeder {
         out.clear();
         let times = self.times as u32;
         let (lines, mask) = (4 / times, (1u32 << (4 / times)) - 1);
-        let mut room = self.wanted.saturating_add(times.into());
+        let mut room = self.wanted.saturating_add(self.skip).saturating_add(times.into());
         for &(value, less_one) in runs {
             if room == 0 {
                 break;
@@ -541,8 +547,8 @@ impl Feeder {
     ) -> Result<(), DeviceError> {
         let mut index = first;
         let mut rest = runs;
-        // until the capture has its start, a run is placed or held the plain way
-        while self.base.is_none() {
+        // until the capture has its start and has reached it, a run is placed or held the plain way
+        while !self.begun || self.base.is_some_and(|base| index < base) {
             let Some((&(value, less_one), tail)) = rest.split_first() else { return Ok(()) };
             let count = u64::from(less_one) + 1;
             self.run(Run { index, value, count }, sink)?;
@@ -654,8 +660,10 @@ impl Feeder {
         if self.samples.is_empty() {
             self.samples = vec![0; WORDS_AT_ONCE + 8];
         }
-        // the samples must follow the ones held (a gap in the stream ends them)
-        if self.held > 0 && at != self.held_at + self.held as u64 {
+        // the samples must follow the ones held (a gap in the stream ends them). A buffer that is
+        // full already (`block_of_times` may fill it to the brim) goes first too, so that the
+        // sample before the next buffer's first is still the last one held.
+        if self.held == WORDS_AT_ONCE || (self.held > 0 && at != self.held_at + self.held as u64) {
             self.send_samples(sink)?;
         }
         let byte = (value & self.enabled) as u8;
@@ -729,7 +737,18 @@ impl Feeder {
         Ok(())
     }
 
-    fn place(&mut self, run: Run, base: u64, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
+    fn place(&mut self, mut run: Run, base: u64, sink: &mut dyn BlockSink) -> Result<(), DeviceError> {
+        // what is before the capture is not kept; a run that reaches into it begins at its start
+        let end = run.index.saturating_add(run.count);
+        if end <= base && self.skip > 0 {
+            return Ok(());
+        }
+        if run.index < base {
+            (run.index, run.count) = (base, end.saturating_sub(base));
+        }
+        if !self.begun {
+            self.begin(&run, sink)?;
+        }
         // edges follow the samples kept before them
         self.send_samples(sink)?;
         let at = run.index.saturating_sub(base);
@@ -755,10 +774,11 @@ impl Feeder {
     /// `samples` the analyser dropped from `at` on (an index of the stream): the levels are
     /// held across them.
     pub fn dropped(&mut self, at: u64, samples: u64) {
-        let samples = samples * self.times;
+        let Some((place, samples)) = self.kept_of(at * self.times, samples * self.times) else {
+            return;
+        };
         self.dropped += samples;
         self.drops += 1;
-        let place = self.base.map_or(0, |base| (at * self.times).saturating_sub(base));
         self.first_drop.get_or_insert(place);
     }
 
@@ -768,9 +788,20 @@ impl Feeder {
         self.lose(gap.at * self.times, gap.samples * self.times, gap.blocks, sequence);
     }
 
+    /// Of `samples` missing from sample time `at` on, what the capture keeps: its place in the
+    /// capture and the count. `None` when all of it was before the capture.
+    fn kept_of(&self, at: u64, samples: u64) -> Option<(u64, u64)> {
+        let Some(base) = self.base else { return Some((0, samples)) };
+        let before = base.saturating_sub(at);
+        if self.skip > 0 && before >= samples {
+            return None;
+        }
+        Some((at.saturating_sub(base), if self.skip > 0 { samples - before } else { samples }))
+    }
+
     /// The same with the place and the count in sample times.
     fn lose(&mut self, at: u64, samples: u64, blocks: u32, sequence: u32) {
-        let place = self.base.map_or(0, |base| at.saturating_sub(base));
+        let Some((place, samples)) = self.kept_of(at, samples) else { return };
         let lost = &mut self.lost;
         lost.samples += samples;
         lost.places += 1;
@@ -971,8 +1002,8 @@ impl Intake {
                 Item::Block(taken) => {
                     failed = feeder.block(taken.first, runs, sink).err();
                     runs.clear();
-                    // a block that completed the capture says no more
-                    if failed.is_none() && !feeder.done() {
+                    // a block that completed the capture says no more, but for the trigger it holds
+                    if failed.is_none() && (!feeder.done() || (taken.trigger && !*fired)) {
                         failed = take(feeder, fired, &taken, sink).err();
                     }
                 }
@@ -1104,6 +1135,48 @@ impl<L: Link + Send> OurAnalyser<L> {
         let _ = self.firmware.hspi_stop();
     }
 
+    /// Sends the design the trigger table under a nonce it does not hold, and asks it whether
+    /// it took it. Gives the nonce, which the start repeats.
+    fn send_table(&mut self, mut table: TriggerTable) -> Result<u16, DeviceError> {
+        self.firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
+        let sent = (|| {
+            let held = self.design_status()?.map_or(0, |status| status.trigger_table);
+            table.nonce = held.checked_add(1).unwrap_or(1);
+            let words = table.words().map_err(|error| DeviceError::new(error.to_string()))?;
+            self.firmware.fpga_trigger_table(&words).map_err(failed)?;
+            match self.design_status()? {
+                Some(status) if status.trigger_table == table.nonce => Ok(table.nonce),
+                _ => Err(DeviceError::new(
+                    "The capture design did not take the trigger table, so nothing was captured: a capture now would not wait for the trigger asked for. Load the capture design again.",
+                )),
+            }
+        })();
+        let stopped = self.firmware.hspi_stop();
+        let nonce = sent?;
+        stopped.map_err(failed)?;
+        Ok(nonce)
+    }
+
+    /// The design's status, or `None` when it did not answer with one. A block of an earlier
+    /// capture that was still on its way may come first, so it is asked a few times. The HSPI
+    /// block must be on.
+    fn design_status(&mut self) -> Result<Option<Status>, DeviceError> {
+        for _ in 0..3 {
+            let Some(words) = self.firmware.ask_design(DESIGN_ANSWERS_WITHIN_MS).map_err(failed)? else {
+                return Ok(None);
+            };
+            if let Ok(status) = Report::status(&words) {
+                return Ok(Some(status));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The status after a capture that did not fire, for what it says of the trigger.
+    fn trigger_status(&mut self) -> Option<Status> {
+        self.design_status().ok().flatten()
+    }
+
     fn capture(
         &mut self,
         config: &CaptureConfig,
@@ -1115,8 +1188,21 @@ impl<L: Link + Send> OurAnalyser<L> {
         let rate = config.sample_rate_hz.round() as u32;
         let plan = plan(&config.channels, config.sample_rate_hz, self.report.as_ref())?;
         let (width, divide) = (plan.width, plan.divide);
-        let trigger =
-            config.trigger.as_ref().map(|trigger| plan.trigger(trigger, config.samples)).transpose()?;
+        let table = match (&config.trigger, plan.table) {
+            (Some(trigger), Some(_)) => Some(plan.table(trigger, 0)?),
+            _ => None,
+        };
+        let trigger = match (&config.trigger, plan.table) {
+            (Some(trigger), None) => Some(plan.trigger(trigger, config.samples)?),
+            _ => None,
+        };
+        // the samples of the stream in each word the design holds back before the trigger's
+        let before = plan
+            .table
+            .filter(|_| table.is_some())
+            .map_or(0, |caps| u64::from(caps.words_before) * u64::from(32 / width.bits()));
+        let kept = KEPT_BEFORE_TRIGGER.min(config.samples.saturating_sub(1));
+        let skip = (before * u64::from(plan.times)).saturating_sub(kept);
         let infos: Vec<ChannelInfo> = config
             .channels
             .iter()
@@ -1129,8 +1215,12 @@ impl<L: Link + Send> OurAnalyser<L> {
             })
             .collect();
         let lines: Vec<u32> = config.channels.iter().filter_map(|&channel| plan.lane_of(channel)).collect();
-        let feeder = Feeder::new(lines, infos, config.sample_rate_hz, config.samples).folded(plan.times);
+        let feeder = Feeder::new(lines, infos, config.sample_rate_hz, config.samples)
+            .folded(plan.times)
+            .skipping(skip);
 
+        // the table goes before the start, and the capture only when the design says it has it
+        let nonce = table.map(|table| self.send_table(table)).transpose()?;
         self.firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
         let word = if plan.times > 1 {
             fpga_wire::fast_rate_word(divide, 4 / plan.times).unwrap_or(fpga_wire::rate_word(divide, width))
@@ -1139,6 +1229,11 @@ impl<L: Link + Send> OurAnalyser<L> {
         };
         let top = self.setting.word();
         let started = match (&plan.map, trigger) {
+            _ if nonce.is_some() => {
+                let settings = StartSettings { lanes: 0, wait_for_table: true, nonce: nonce.unwrap_or(0) };
+                let words = settings::start(word, top, None, plan.map.as_ref(), 0, settings);
+                self.firmware.fpga_start_settings(&words)
+            }
             (Some(map), trigger) => self.firmware.fpga_start_mapped(word, top, trigger, map),
             (None, Some(trigger)) => self.firmware.fpga_start_triggered(word, top, trigger),
             (None, None) => self.firmware.fpga_start(word, top),
@@ -1162,10 +1257,13 @@ impl<L: Link + Send> OurAnalyser<L> {
         // slower: the reads are sized for that.
         let per_second = rate.clamp(1, 700);
         // where the capture begins if block 0 is lost: 0, or the trigger's window before it
-        let rule = trigger
-            .map_or(StartRule::FromZero, |trigger| StartRule::BeforeTrigger(u64::from(trigger.before)));
+        let rule = if nonce.is_some() {
+            StartRule::BeforeTrigger(before)
+        } else {
+            trigger.map_or(StartRule::FromZero, |trigger| StartRule::BeforeTrigger(u64::from(trigger.before)))
+        };
         let mut wrong: Option<DeviceError> = None;
-        let waits_for_trigger = trigger.is_some();
+        let waits_for_trigger = config.trigger.is_some();
         let mut quiet = Duration::ZERO;
         let bursts = (!self.firmware.relays_until_stopped()).then_some(RELAY_BURSTS);
         let firmware = &mut self.firmware;
@@ -1205,6 +1303,8 @@ impl<L: Link + Send> OurAnalyser<L> {
         // Whatever happened, the design stops; a stop that does not go is not what the person
         // needs to hear about when the capture itself failed.
         let stopped_design = self.firmware.fpga_stop();
+        // asked before the block goes off: the status holds until the next start
+        let got = (nonce.is_some() && !fired).then(|| self.trigger_status()).flatten();
         let _ = self.firmware.hspi_stop();
         if let Some(error) = wrong.or(outcome.error) {
             return Err(error);
@@ -1234,8 +1334,9 @@ impl<L: Link + Send> OurAnalyser<L> {
         if let Some(message) = feeder.loss_note() {
             sink.note(Note { level: NoteLevel::Warning, message });
         }
-        if trigger.is_some() && !fired {
-            sink.note(Note { level: NoteLevel::Info, message: "The trigger did not fire.".to_string() });
+        if waits_for_trigger && !fired {
+            let levels = config.trigger.as_ref().map_or(0, |trigger| trigger.levels.len());
+            sink.note(Note { level: NoteLevel::Info, message: not_fired(got, levels) });
         }
         if feeder.done() {
             let ceiling = (config.samples >= MAX_SAMPLES).then_some(
@@ -1254,6 +1355,24 @@ impl<L: Link + Send> OurAnalyser<L> {
             });
         }
         Ok(RunOutcome { samples: feeder.samples(), stopped: !feeder.done() })
+    }
+}
+
+/// The samples before the trigger's that a capture keeps of those the design sends.
+const KEPT_BEFORE_TRIGGER: u64 = 32;
+
+/// What the person is told of a trigger that did not fire, with how far it got when the design
+/// said.
+fn not_fired(status: Option<Status>, levels: usize) -> String {
+    match status {
+        Some(Status { trigger: TriggerState::Waiting, level, .. }) if levels > 1 => format!(
+            "The trigger did not fire: it was still waiting for level {} of {levels}.",
+            usize::from(level) + 1
+        ),
+        Some(Status { trigger: TriggerState::Fired, .. }) => {
+            "The trigger fired, but the capture was stopped before its samples came.".to_string()
+        }
+        _ => "The trigger did not fire.".to_string(),
     }
 }
 
@@ -1307,8 +1426,10 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
             return Err(DeviceError::new("Logica's capture design streams; choose Stream."));
         }
         let plan = plan(&config.channels, config.sample_rate_hz, self.report.as_ref())?;
-        if let Some(trigger) = &config.trigger {
-            plan.trigger(trigger, config.samples)?;
+        match (&config.trigger, plan.table) {
+            (Some(trigger), Some(_)) => drop(plan.table(trigger, 0)?),
+            (Some(trigger), None) => drop(plan.trigger(trigger, config.samples)?),
+            (None, _) => {}
         }
         self.config = Some(config.clone());
         Ok(())

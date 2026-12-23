@@ -6,10 +6,12 @@
 //! capabilities of [`crate::capture::capabilities`] and today's setup: the first 8, 16 or 32
 //! inputs and a divider of clocks of 100 MHz.
 
-use logica_device::{Capabilities, CaptureMode, DeviceError, RateLimit};
+use logica_device::{Capabilities, CaptureMode, DeviceError, RateLimit, TriggerKind};
+pub use logica_fnirsi_dla_protocol::design::features::TriggerCaps;
 pub use logica_fnirsi_dla_protocol::design::{Memory, Mode, Packs, Report, ReportError};
 use logica_fnirsi_dla_protocol::fpga::{self as fpga_wire, LaneMap};
 use logica_fnirsi_dla_protocol::packed::Width;
+use logica_fnirsi_dla_protocol::settings::{Condition, Level, TriggerTable};
 
 use crate::capture::{MAX_SAMPLES, capabilities, width_for};
 
@@ -28,6 +30,12 @@ const FOLD_DIVIDE: u32 = 1;
 /// once.
 fn has_trigger(report: &Report) -> bool {
     report.window_words.is_some_and(|words| words > 0)
+}
+
+/// The trigger table the design takes (tag 9). `None` also for a design that does not say what
+/// settings it took (tag 12): without that the driver cannot tell that the table arrived.
+fn table_trigger(report: &Report) -> Option<TriggerCaps> {
+    report.features.settings.and(report.features.trigger)
 }
 
 /// The fewest base clocks a sample of `mode` takes: its plain top, or the faster top of its rates
@@ -55,8 +63,8 @@ fn takes(report: &Report, mode: &Mode, divide: u32, most_divide: u32) -> bool {
 /// whole number of the design's base clocks and that a width takes (only its top rate, for a
 /// width that says so), and for each width it offers (with the memory as it is) the top rate for
 /// that many channels, the top of its rates that pack where it has them (gap-free only while
-/// the signal packs: [`Plan::packs`]); and one trigger level, or none for a design without a
-/// window. `None` when the report offers no width, in which case the fixed capabilities stand.
+/// the signal packs: [`Plan::packs`]); and the levels of the trigger table it takes, or else one
+/// trigger level with a window and none without. `None` when the report offers no width, in which case the fixed capabilities stand.
 pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities> {
     let modes = report.offered();
     modes.last()?;
@@ -115,7 +123,8 @@ pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities>
         limits,
         max_samples: Some(MAX_SAMPLES),
         modes: vec![CaptureMode::Stream],
-        trigger_levels: u32::from(has_trigger(report)),
+        trigger_levels: table_trigger(report)
+            .map_or_else(|| u32::from(has_trigger(report)), |caps| u32::from(caps.levels)),
         ..capabilities(inputs)
     })
 }
@@ -135,6 +144,9 @@ pub struct Plan {
     /// Whether the design can wait for a trigger ([`has_trigger`]; one that did not report is
     /// taken to).
     waits: bool,
+    /// The trigger table the design takes, when it takes one: then the trigger is a table
+    /// ([`Plan::table`]) and not the start's words ([`Plan::trigger`]).
+    pub table: Option<TriggerCaps>,
     /// The lane of each channel asked for, in the order asked for. When folded, the lane is the
     /// channel's among the channels, in each sample time.
     lanes: Vec<(u32, u32)>,
@@ -166,6 +178,71 @@ impl Plan {
         crate::capture::design_trigger_on(trigger, samples, |channel| self.lane_of(channel))
     }
 
+    /// The design's trigger table for the engine's trigger, with `nonce`. The table names
+    /// inputs, not lanes: the design sees all of them, also in a folded capture, where it says
+    /// it does.
+    pub fn table(&self, trigger: &logica_device::Trigger, nonce: u16) -> Result<TriggerTable, DeviceError> {
+        let Some(caps) = self.table else {
+            return Err(DeviceError::new("This design takes no trigger table."));
+        };
+        if self.times > 1 && !caps.folded {
+            return Err(DeviceError::new(
+                "This design cannot wait for a trigger while it samples 1 or 2 channels folded. Remove the trigger, or capture 3 channels or more.",
+            ));
+        }
+        if trigger.levels.len() > usize::from(caps.levels) {
+            return Err(DeviceError::new(format!(
+                "This design's trigger has at most {} levels; this one has {}.",
+                caps.levels,
+                trigger.levels.len()
+            )));
+        }
+        let mut levels = Vec::with_capacity(trigger.levels.len());
+        for level in &trigger.levels {
+            if level.continuous {
+                return Err(DeviceError::new(
+                    "This design moves to the next level once a level has matched; turn off continuous.",
+                ));
+            }
+            if level.count == 0 || level.count > caps.most_count {
+                return Err(DeviceError::new(format!(
+                    "A trigger level of this design counts 1 to {} matches.",
+                    caps.most_count
+                )));
+            }
+            if level.conditions.is_empty() {
+                return Err(DeviceError::new("Give every trigger level at least one condition."));
+            }
+            let mut inputs = [Condition::Off; 32];
+            for condition in &level.conditions {
+                let channel = condition.channel;
+                let asked = match condition.kind {
+                    TriggerKind::Low => Condition::Low,
+                    TriggerKind::High => Condition::High,
+                    TriggerKind::Rising => Condition::Rising,
+                    TriggerKind::Falling => Condition::Falling,
+                    TriggerKind::Change => Condition::Change,
+                };
+                if !caps.inputs_not_captured && self.lane_of(channel).is_none() {
+                    return Err(DeviceError::new(format!(
+                        "The trigger waits on input {channel}, which this capture does not read; enable that channel."
+                    )));
+                }
+                let Some(input) = inputs.get_mut(channel as usize) else {
+                    return Err(DeviceError::new(format!("There is no input {channel} to trigger on.")));
+                };
+                if *input != Condition::Off && *input != asked {
+                    return Err(DeviceError::new(format!(
+                        "A trigger level asks one thing of each input; this one asks two of input {channel}."
+                    )));
+                }
+                *input = asked;
+            }
+            levels.push(Level { inputs, count: level.count });
+        }
+        Ok(TriggerTable { levels, nonce })
+    }
+
     /// The lane that carries `channel` (its bit in a sample and in the trigger's words), if the
     /// capture reads it.
     pub fn lane_of(&self, channel: u32) -> Option<u32> {
@@ -189,6 +266,7 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
             map: None,
             times: 1,
             waits: true,
+            table: None,
             lanes,
             packs: false,
         });
@@ -281,7 +359,8 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
         (Some(map).filter(|map| !map.is_first()), lanes)
     };
     let packs = !mode.takes(divide, report.most_divide);
-    Ok(Plan { width, divide, map, times: 1, waits: has_trigger(report), lanes, packs })
+    let (waits, table) = (has_trigger(report), table_trigger(report));
+    Ok(Plan { width, divide, map, times: 1, waits, table, lanes, packs })
 }
 
 /// The setup of 1 or 2 `inputs` (sorted) folded into 4-lane blocks at the base rate: the lanes
@@ -294,7 +373,8 @@ fn folded_plan(report: &Report, inputs: &[u32]) -> Plan {
     let map =
         if report.any_inputs { LaneMap::folded(&order).ok().filter(|map| !map.is_first()) } else { None };
     let lanes = (0..).zip(inputs).map(|(lane, &input)| (input, lane)).collect();
-    Plan { width, divide: FOLD_DIVIDE, map, times, waits: has_trigger(report), lanes, packs: false }
+    let (waits, table) = (has_trigger(report), table_trigger(report));
+    Plan { width, divide: FOLD_DIVIDE, map, times, waits, table, lanes, packs: false }
 }
 
 #[cfg(test)]
