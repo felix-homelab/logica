@@ -37,9 +37,9 @@ const RELEASE: Module = Module {
         "// The release builds' report (devices/fnirsi-dla/protocol, design::fast_release), written by",
         "// `cargo run -p logica-fnirsi-dla-protocol --example design_report verilog release`: do not",
         "// edit. What the first release offers (gateware/fast/README.md, \"The release build\"): as fast_report.v",
-        "// but for the name, the version 0.4.0, 32 lanes at divide 20 (50 MS/s) at the least, no rates",
-        "// that pack (tag 8) and the stock analyser's rates (tag 13). This is the only place that holds",
-        "// the release to those rates: the design takes every rate it can (rtl/fast_modes.v).",
+        "// but for the name, 32 lanes at divide 20 (50 MS/s) at the least, no rates that pack (tag 8)",
+        "// and the stock analyser's rates (tag 13). This is the only place that holds the release to",
+        "// those rates: the design takes every rate it can (rtl/fast_modes.v).",
     ],
 };
 
@@ -100,6 +100,8 @@ fn check(file: &str, pattern: bool, calibrated: bool) -> Result<String, String> 
         .map(|word| u32::from_str_radix(word, 16).map_err(|error| format!("{word}: {error}")))
         .collect::<Result<_, _>>()?;
     let report = Report::decode(&words).map_err(|error| error.to_string())?;
+    // the status after it, as the driver will read it; the testbench knows what must be in it
+    let status = Report::status(&words).map_err(|error| error.to_string())?;
     let expected = design::fast(pattern, calibrated);
     let modes: Vec<String> = report
         .modes
@@ -129,7 +131,7 @@ fn check(file: &str, pattern: bool, calibrated: bool) -> Result<String, String> 
         }))
         .collect();
     let said = format!(
-        "\"{}\" {}.{}.{}: {}; {} inputs{}; memory {:?}",
+        "\"{}\" {}.{}.{}: {}; {} inputs{}; memory {:?}; {} frames refused",
         report.name,
         report.version[0],
         report.version[1],
@@ -137,7 +139,8 @@ fn check(file: &str, pattern: bool, calibrated: bool) -> Result<String, String> 
         modes.join(", "),
         report.inputs,
         if report.any_inputs { ", any" } else { "" },
-        report.memory
+        report.memory,
+        status.refused
     );
     if report == expected {
         Ok(format!("{} words, read: {said}. PASS", words.len()))
