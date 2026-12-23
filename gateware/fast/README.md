@@ -316,11 +316,12 @@ and below each the stock's other rates down to 1 MS/s, 40 and 4 MS/s included.
   ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)). A start that asks for a
   faster rate still gets it, so the bench can use the same image for more, and lifting the limit
   later changes the report only.
-- **What the host does with it today.** The protocol crate and the driver do not know tag 13
-  yet and skip it. From the widths the driver offers 32 channels at up to 50 MS/s and refuses
-  more; up to 16 channels it still offers 62.5 MS/s, from its own list (which has the stock's 40
-  and 4 MS/s since #249). `fast_release_report.v` is not written by `design_report` either, as
-  the crate has no such report; the testbench reads it field by field instead.
+- **What the host does with it.** The driver reads tag 13 and offers the stock's 15 rates and no
+  others: 62.5 MS/s is refused at every channel count, and 32 channels stop at 50 MS/s. A
+  version of Logica from before it read the tag skips it and also offers 62.5 MS/s up to 16
+  channels. `rtl/fast_release_report.v` is written by `design_report verilog release` from
+  `design::fast_release`, and `check.sh` fails when the file is not what that writes; the
+  testbench also reads it field by field.
 
 ## Files
 
@@ -459,7 +460,8 @@ local one byte for byte, and the decoder passes it folded.
 the start's bits 23:0): 8 lanes at 5, 6, 10 and 1,000 ns, 16 at 9, 10 and 1,000, 32 at 20, 1,000
 and 10 (100 MS/s, more than the core's way), 4 at 3, 4, 5, 7, 100 and 1,000, the test pattern
 and for 1-2-5 steps also the inputs. Every run checks the blocks as before, that part 1's
-blocks come at the rate asked for to 1 % (`part 1: ... MS/s`), that a rate over the core's way
+blocks come at the rate asked for to 1 % (`part 1: ... MS/s`, since #208's packer by the samples
+the blocks say they hold, so that blocks of runs are checked too), that a rate over the core's way
 comes slower and drops whole blocks, said, and the reference decoder every sample of the
 pattern. The inputs' walking one steps every sample where a sample is 4 ns or longer or does
 not divide 4 ns, and each lane must be high exactly when its input is. Runs whose block takes
@@ -572,8 +574,7 @@ All of it ran on the build server: the eight faults and 8 of the runs in sim 167
 168 to 170. Then 12 of the bench builds' runs, packed and plain, with the testbench as it is now
 (sim 172). The whole of `check.sh` then ran on the Mac (Icarus Verilog 13), and the reference
 decoder reads every block of the pattern's 16 release runs; the six bench runs of #249 pass too.
-`fast_release_report.v` is checked by the testbench only, as the protocol crate has no such
-report yet.
+`check.sh` also compares `fast_release_report.v` with what `design_report verilog release` writes.
 
 ## Building it
 
@@ -1184,8 +1185,7 @@ the hour was still running when this was written, so no full hour without a drop
 ## Not done
 
 - The release build on a device: no run yet of builds 165 and 166, and none is recorded at 32
-  channels and 50 MS/s with any build ("The release build"). Its limit to the stock's rates is complete only
-  when the protocol crate and the driver read tag 13.
+  channels and 50 MS/s with any build ("The release build").
 - A signal on the inputs (the Nucleo or the loopback of PWM0 to PWM3, with the maintainer), the
   skew between inputs and banks (an `IODELAY` sweep), and the input network at 1 Gb/s.
 - A faster relay (#208): with the memory nothing is dropped as long as the relay passes more than
