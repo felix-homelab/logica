@@ -250,7 +250,11 @@ Logica
     │   │   │           (2026-12-23, build 135, nothing wired): 16 runs of 1 minute, none lost or
     │   │   │           wrong, nothing dropped quiet or at the limit; an hour of 16 at 250 MS/s
     │   │   │           at the limit, none lost or wrong, drops said in one minute of 60, under
-    │   │   │           a build on the host. No trigger yet (step 7)
+    │   │   │           a build on the host. No trigger yet (step 7).
+    │   │   │           The first release's build (#241, builds 165, 166) is the packed one
+    │   │   │           with a report that offers the stock's stream rates and no more, 32
+    │   │   │           channels at 50 MS/s; every top right in simulation, not on a device,
+    │   │   │           and the driver does not read the report's list of rates yet
     │   │   ├── [x] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,
