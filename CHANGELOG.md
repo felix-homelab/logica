@@ -189,6 +189,14 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A firmware update of the DLA that stops never starts new firmware with the old FPGA image.**
+  The app wrote the MCU application and recorded it before it replaced the FPGA image, so a power
+  cut at that moment could leave a pair that does not fit. It now writes the FPGA image first and
+  records both at the end: a stopped update starts the old firmware, the new one or the
+  bootloader, and can be run again. FNIRSI's firmware put back after Logica's also no longer keeps
+  the watchdog setting of Logica's, which could have reset it at every start. The bootloader is
+  unchanged. Tested on the simulated flash; no update was cut off on a device. (#251)
+
 - **A capture design without a trigger no longer offers one.** The DLA driver offered one trigger
   level for every design that reported itself, also the fast design, which has none: the capture
   started at once and only said that the trigger did not fire. It now offers a trigger only where

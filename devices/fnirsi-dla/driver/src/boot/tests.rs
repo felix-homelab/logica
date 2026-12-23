@@ -76,10 +76,12 @@ fn data(bytes: usize, salt: u8) -> Vec<u8> {
 fn quiet(_: Progress) {}
 
 const RUN: Start = Start::Application { watchdog: false };
+const OURS: Kind = Kind::Ours { watchdog: false };
+const OURS_WATCHED: Kind = Kind::Ours { watchdog: true };
 
 fn installed(fake: &mut Fake, bytes: &[u8]) -> Image {
     let image = Image::application(bytes).unwrap();
-    fake.open().install(&image, KIND_VENDOR, &mut quiet).unwrap();
+    fake.open().install(&image, Kind::Vendor, &mut quiet).unwrap();
     image
 }
 
@@ -145,7 +147,7 @@ fn a_reply_to_another_command_is_a_bad_reply() {
         true
     });
     let image = Image::application(&data(64, 0)).unwrap();
-    let error = fake.open().install(&image, KIND_VENDOR, &mut quiet).unwrap_err();
+    let error = fake.open().install(&image, Kind::Vendor, &mut quiet).unwrap_err();
     assert!(matches!(error, BootError::BadReply { command: wire::ERASE, .. }), "{error:?}");
     assert!(!fake.codes().contains(&wire::COMMIT));
 }
@@ -220,7 +222,7 @@ fn a_refusal_stops_the_update_and_says_why() {
     let mut fake = Fake::new();
     fake.sim.fail_writes = true;
     let image = Image::application(&data(0x200, 0)).unwrap();
-    let error = fake.open().install(&image, KIND_VENDOR, &mut quiet).unwrap_err();
+    let error = fake.open().install(&image, Kind::Vendor, &mut quiet).unwrap_err();
     assert_eq!(error, BootError::Refused { command: wire::ERASE, refusal: Refusal::Flash });
     assert!(error.to_string().contains("refused erase (0xC1)"), "{error}");
     assert!(error.to_string().contains("did not read back the same"), "{error}");
@@ -239,7 +241,7 @@ fn a_reply_that_never_comes_stops_the_update_and_the_old_application_is_not_star
         programs != 3
     }));
     let image = Image::application(&data(0x2104, 9)).unwrap();
-    let error = fake.open().install(&image, KIND_OURS, &mut quiet).unwrap_err();
+    let error = fake.open().install(&image, OURS, &mut quiet).unwrap_err();
     assert_eq!(error, BootError::NoReply { command: wire::PROGRAM });
     assert_eq!(
         fake.codes().iter().filter(|&&code| code == wire::COMMIT).count(),
@@ -259,7 +261,7 @@ fn a_read_back_that_differs_aborts_before_the_commit() {
         true
     });
     let image = Image::application(&data(0x1234, 0)).unwrap();
-    let error = fake.open().install(&image, KIND_VENDOR, &mut quiet).unwrap_err();
+    let error = fake.open().install(&image, Kind::Vendor, &mut quiet).unwrap_err();
     let BootError::ReadBack { expected, got, .. } = error else { panic!("{error:?}") };
     assert_eq!(expected, image.crc());
     assert_ne!(got, expected);
@@ -278,7 +280,7 @@ fn a_check_that_disagrees_aborts_before_the_commit() {
         true
     });
     let image = Image::application(&data(0x100, 0)).unwrap();
-    assert!(matches!(fake.open().install(&image, KIND_VENDOR, &mut quiet), Err(BootError::ReadBack { .. })));
+    assert!(matches!(fake.open().install(&image, Kind::Vendor, &mut quiet), Err(BootError::ReadBack { .. })));
     assert!(!fake.codes().contains(&wire::COMMIT));
 }
 
@@ -288,7 +290,7 @@ fn a_new_application_keeps_the_fpga_flag_of_the_record() {
     installed(&mut fake, &data(0x400, 0));
     let application = Image::application(&data(0x400, 0)).unwrap();
     // an FPGA update that stopped: the flag is cleared
-    fake.open().commit_with(&application, KIND_VENDOR, 0).unwrap();
+    fake.open().commit_record(&Kind::Vendor.record(&application, false)).unwrap();
     assert_eq!(fake.start(), Start::Wait(DeviceWait::FpgaNotWhole));
 
     installed(&mut fake, &data(0x800, 3));
@@ -297,6 +299,31 @@ fn a_new_application_keeps_the_fpga_flag_of_the_record() {
         Start::Wait(DeviceWait::FpgaNotWhole),
         "installing an application does not claim the FPGA image is whole"
     );
+}
+
+#[test]
+fn an_fpga_image_no_record_vouches_for_is_said_to_be_unproven() {
+    let mut fake = Fake::new();
+    assert!(fake.open().fpga_unproven().unwrap(), "no record");
+    let image = installed(&mut fake, &data(0x400, 0));
+    assert!(!fake.open().fpga_unproven().unwrap());
+    // the record says "whole" of an application that is not there any more
+    fake.sim.put(APPLICATION.start + 8, &[0; 4]);
+    assert!(fake.open().fpga_unproven().unwrap());
+
+    // a record that says "not whole" is kept as it is, so nothing is claimed
+    fake.open().install(&image, Kind::Vendor, &mut quiet).unwrap();
+    fake.open().commit_record(&Kind::Vendor.record(&image, false)).unwrap();
+    assert!(!fake.open().fpga_unproven().unwrap());
+
+    let record = logica_dla_bootloader::record::Record {
+        length: 6,
+        crc: image.crc(),
+        kind: KIND_VENDOR,
+        flags: wire::FPGA_WHOLE,
+    };
+    logica_dla_bootloader::record::append(&mut fake.sim, &record).unwrap();
+    assert!(fake.open().fpga_unproven().unwrap(), "a length no application can have");
 }
 
 // Verify and commit
@@ -321,7 +348,7 @@ fn verify_only_reads() {
 fn a_commit_of_a_file_that_is_not_in_the_flash_is_refused() {
     let mut fake = Fake::new();
     let image = Image::application(&data(0x300, 0)).unwrap();
-    let error = fake.open().commit(&image, KIND_VENDOR).unwrap_err();
+    let error = fake.open().commit(&image, Kind::Vendor).unwrap_err();
     assert_eq!(error, BootError::Refused { command: wire::COMMIT, refusal: Refusal::Mismatch });
     assert!(error.to_string().contains("does not hold the application"), "{error}");
 }
@@ -331,8 +358,30 @@ fn a_commit_of_what_is_in_the_flash_is_accepted() {
     let mut fake = Fake::new();
     let image = installed(&mut fake, &data(0x300, 0));
     // another record for the same application, now as ours
-    fake.open().commit(&image, KIND_OURS).unwrap();
+    fake.open().commit(&image, OURS).unwrap();
     assert_eq!(fake.open().describe().unwrap().record.unwrap().kind, KIND_OURS);
+}
+
+#[test]
+fn the_watchdog_flag_follows_the_kind_and_not_the_record_before() {
+    let mut fake = Fake::new();
+    let (ours, vendor) = (data(0x300, 1), data(0x400, 2));
+    let image = Image::application(&ours).unwrap();
+    fake.open().install(&image, OURS_WATCHED, &mut quiet).unwrap();
+    assert_eq!(fake.start(), Start::Application { watchdog: true });
+    // FNIRSI's put back: a watchdog it may not feed would reset it at every start
+    installed(&mut fake, &vendor);
+    let record = fake.open().describe().unwrap().record.unwrap();
+    assert_eq!((record.kind, record.flags), (KIND_VENDOR, wire::FPGA_WHOLE));
+    assert_eq!(fake.start(), RUN);
+
+    // the same for a commit of what is in the flash: only what the kind says counts
+    fake.open().install(&image, OURS, &mut quiet).unwrap();
+    assert_eq!(fake.start(), RUN, "ours without the watchdog, as the flasher installs it");
+    fake.open().commit(&image, OURS_WATCHED).unwrap();
+    assert_eq!(fake.start(), Start::Application { watchdog: true });
+    fake.open().commit(&image, OURS).unwrap();
+    assert_eq!(fake.start(), RUN);
 }
 
 #[test]
@@ -355,59 +404,144 @@ fn a_range_check_returns_the_crc_of_the_range() {
 
 // The FPGA image
 
-#[test]
-fn an_fpga_image_is_written_between_two_commits() {
-    let mut fake = Fake::with(|command, sim, _| {
-        // when U38 is first touched, the record already says the image is not whole
-        if command[1] == wire::ERASE && command[2] == wire::MEMORY_FPGA {
-            assert_eq!(decide(sim), Start::Wait(DeviceWait::FpgaNotWhole));
+fn pair(application: &[u8], fpga: &[u8], kind: Kind) -> Pair {
+    Pair { application: Image::application(application).unwrap(), fpga: Image::fpga(fpga).unwrap(), kind }
+}
+
+/// Compares and updates, as the app does; returns the stages without the erases and programs.
+fn update(fake: &mut Fake, pair: &Pair) -> Result<Vec<Stage>, BootError> {
+    let mut bootloader = fake.open();
+    let held = bootloader.compare(pair)?;
+    let mut stages = Vec::new();
+    bootloader.update(pair, &held, &mut |stage| {
+        let writing = |step: Progress| matches!(step, Progress::Erase { .. } | Progress::Program { .. });
+        if !matches!(stage, Stage::Fpga(step) | Stage::Application(step) if writing(step)) {
+            stages.push(stage);
         }
-        true
-    });
-    let application = installed(&mut fake, &data(0x500, 0));
-    let bytes = data(0x3457, 5);
-    let fpga = Image::fpga(&bytes).unwrap();
-    let erased_before = fake.sim.erased();
-    fake.open().install_fpga(&fpga, &application, KIND_VENDOR, &mut quiet).unwrap();
-    let codes = fake.codes();
-    assert_eq!(fake.sim.erased(), erased_before, "the application's sectors were not touched");
+    })?;
+    Ok(stages)
+}
 
-    assert_eq!(fake.sim.fpga_bytes(0, bytes.len()), bytes);
-    assert_eq!(fake.sim.fpga_bytes(u32::try_from(bytes.len()).unwrap(), 1), [0xFF], "filled up");
-    assert!(fake.open().describe().unwrap().record.unwrap().fpga_whole());
-    assert_eq!(fake.start(), RUN);
-    assert_eq!(codes[codes.len() - 2..], [wire::CHECK, wire::COMMIT], "check U38, then the final commit");
+/// The commands that change flash, with neighbours that are alike taken together.
+fn order(sent: &[Vec<u8>]) -> Vec<(u8, u8)> {
+    let mut order: Vec<(u8, u8)> = sent
+        .iter()
+        .filter(|command| [wire::ERASE, wire::PROGRAM, wire::COMMIT].contains(&command[1]))
+        .map(|command| match command[1] {
+            // the second byte of a commit is its kind, of the others the memory
+            wire::COMMIT => (wire::COMMIT, command[3]),
+            _ => (wire::PROGRAM, command[2]),
+        })
+        .collect();
+    order.dedup();
+    order
 }
 
 #[test]
-fn an_fpga_update_with_the_wrong_application_file_touches_nothing_in_u38() {
+fn both_images_are_written_fpga_first_with_one_commit_at_the_end() {
     let mut fake = Fake::new();
-    installed(&mut fake, &data(0x500, 0));
-    let other = Image::application(&data(0x500, 1)).unwrap();
-    let fpga = Image::fpga(&data(0x1000, 5)).unwrap();
-    let error = fake.open().install_fpga(&fpga, &other, KIND_VENDOR, &mut quiet).unwrap_err();
-    assert_eq!(error, BootError::ApplicationDiffers);
-    assert!(fake.sim.fpga_log.is_empty(), "U38 was not touched");
-    assert_eq!(fake.start(), RUN, "the record in force is unchanged");
+    let old = Image::application(&data(0x500, 0)).unwrap();
+    fake.open().install(&old, OURS_WATCHED, &mut quiet).unwrap();
+    fake.sent.clear();
+
+    let (application, fpga) = (data(0x1300, 3), data(0x3457, 5));
+    let stages = update(&mut fake, &pair(&application, &fpga, Kind::Vendor)).unwrap();
+    assert_eq!(
+        stages,
+        [Stage::Mark, Stage::Fpga(Progress::Check), Stage::Application(Progress::Check), Stage::Commit]
+    );
+    assert_eq!(
+        order(&fake.sent),
+        [
+            // the present application keeps its own watchdog flag, and only loses "whole"
+            (wire::COMMIT, wire::WATCHDOG),
+            (wire::PROGRAM, wire::MEMORY_FPGA),
+            (wire::PROGRAM, wire::MEMORY_CODE),
+            (wire::COMMIT, wire::FPGA_WHOLE),
+        ]
+    );
+    assert_eq!(fake.sim.bytes(APPLICATION.start, application.len()), application);
+    assert_eq!(fake.sim.fpga_bytes(0, fpga.len()), fpga);
+    assert_eq!(fake.sim.fpga_bytes(u32::try_from(fpga.len()).unwrap(), 1), [0xFF], "filled up");
+    assert_eq!(fake.start(), RUN);
 }
 
 #[test]
-fn an_fpga_read_back_that_differs_leaves_the_bootloader_waiting_and_a_repeat_succeeds() {
+fn an_update_writes_only_what_differs_and_nothing_twice() {
+    let mut fake = Fake::new();
+    let (application, fpga) = (data(0x500, 0), data(0x1000, 5));
+    fake.sim.put_fpga(0, &fpga);
+    let first = pair(&application, &fpga, Kind::Vendor);
+    assert_eq!(update(&mut fake, &first).unwrap(), [Stage::Application(Progress::Check), Stage::Commit]);
+    assert!(!fake.sim.fpga_log.iter().any(|op| !matches!(op, Op::Read(..))), "U38 was only read");
+
+    fake.sent.clear();
+    assert!(update(&mut fake, &first).unwrap().is_empty());
+    assert!(order(&fake.sent).is_empty(), "all of it is there");
+
+    // the same images as another kind: only the record is wrong
+    assert_eq!(update(&mut fake, &pair(&application, &fpga, OURS_WATCHED)).unwrap(), [Stage::Commit]);
+    assert_eq!(order(&fake.sent), [(wire::COMMIT, wire::FPGA_WHOLE | wire::WATCHDOG)]);
+
+    // only the FPGA image differs: the application is not touched
+    let erased = fake.sim.erased();
+    let stages = update(&mut fake, &pair(&application, &data(0x1000, 6), OURS_WATCHED)).unwrap();
+    assert_eq!(stages, [Stage::Mark, Stage::Fpga(Progress::Check), Stage::Commit]);
+    assert_eq!(fake.sim.erased(), erased);
+}
+
+#[test]
+fn an_fpga_read_back_that_differs_stops_before_the_application_and_a_repeat_succeeds() {
     let mut fake = Fake::with(|command, sim, _| {
         if command[1] == wire::PROGRAM && command[2] == wire::MEMORY_FPGA && command[4..8] == [0, 0, 0, 0] {
             sim.put_fpga(8, &[0; 4]);
         }
         true
     });
-    let application = installed(&mut fake, &data(0x500, 0));
-    let fpga = Image::fpga(&data(0x2000, 5)).unwrap();
-    let error = fake.open().install_fpga(&fpga, &application, KIND_VENDOR, &mut quiet).unwrap_err();
+    let old = data(0x500, 0);
+    installed(&mut fake, &old);
+    let new = pair(&data(0x700, 1), &data(0x2000, 5), Kind::Vendor);
+    let error = update(&mut fake, &new).unwrap_err();
     assert!(matches!(error, BootError::ReadBack { .. }), "{error:?}");
-    assert!(error.to_string().contains("not whole"), "{error}");
+    assert!(error.to_string().contains("can be run again"), "{error}");
+    assert_eq!(fake.sim.bytes(APPLICATION.start, old.len()), old, "the application was not touched");
     assert_eq!(fake.start(), Start::Wait(DeviceWait::FpgaNotWhole));
 
     fake.tamper = None;
-    fake.open().install_fpga(&fpga, &application, KIND_VENDOR, &mut quiet).unwrap();
+    update(&mut fake, &new).unwrap();
+    assert_eq!(fake.start(), RUN);
+}
+
+#[test]
+fn an_application_read_back_that_differs_is_not_committed() {
+    let mut fake = Fake::with(|command, sim, _| {
+        if command[1] == wire::PROGRAM && command[2] == wire::MEMORY_CODE && command[4..8] == [0, 0x10, 0, 0]
+        {
+            sim.put(APPLICATION.start + 8, &[0; 4]);
+        }
+        true
+    });
+    let new = pair(&data(0x700, 1), &data(0x1000, 5), Kind::Vendor);
+    let error = update(&mut fake, &new).unwrap_err();
+    assert!(error.to_string().contains("It was not committed"), "{error}");
+    assert!(!fake.codes().contains(&wire::COMMIT));
+    assert_eq!(fake.start(), Start::Wait(DeviceWait::NoRecord));
+}
+
+#[test]
+fn a_record_no_application_can_match_does_not_stop_an_update() {
+    let mut fake = Fake::new();
+    let old = Image::application(&data(0x500, 0)).unwrap();
+    // 6 bytes are not whole words: no host of ours writes that, and the command cannot say it
+    let record = logica_dla_bootloader::record::Record {
+        length: 6,
+        crc: old.crc(),
+        kind: KIND_VENDOR,
+        flags: wire::FPGA_WHOLE,
+    };
+    logica_dla_bootloader::record::append(&mut fake.sim, &record).unwrap();
+    assert_eq!(fake.start(), Start::Wait(DeviceWait::Damaged));
+    update(&mut fake, &pair(&data(0x700, 1), &data(0x1000, 5), Kind::Vendor)).unwrap();
     assert_eq!(fake.start(), RUN);
 }
 
