@@ -3,7 +3,7 @@
 //! because a program crashed or a cable was pulled.
 //!
 //! The chip's loop says what happens ([`Commands::host_on_usb2`], [`Commands::host_on_usb3`],
-//! [`Commands::host_left`], [`Commands::stream_moved`]) and how much time passes
+//! [`Commands::host_left`], [`Commands::host_heard`]) and how much time passes
 //! ([`Commands::tick`]). Nothing is sent to a design that does not report tag 12.
 
 use super::{Commands, LINK_USB2, ask_design, send_frame};
@@ -12,7 +12,9 @@ use crate::design::{self, Design, Light};
 use crate::hspi::Config;
 
 /// How long the host may say nothing while it may have an output on. A host that keeps one on
-/// sends a command (any, `0xD0` will do) or takes a running stream within this time.
+/// sends a command or takes a running stream within this time. While a relay has nothing to
+/// send, as while a capture waits for its trigger, that command is one the relay refuses
+/// (`0xD3` will do): `0xD0` would end the relay.
 pub const HOST_SILENT_MS: u32 = 5_000;
 /// How long after a frame that did not go through it is sent again.
 pub const OFF_AGAIN_MS: u32 = 100;
@@ -53,7 +55,7 @@ impl Watch {
         self.light = Some(TRIES);
     }
 
-    fn off_due(&mut self) {
+    pub(super) fn off_due(&mut self) {
         self.off = Some(TRIES);
         // not held back by a light that waits
         self.wait_ms = 0;
@@ -79,8 +81,8 @@ impl Commands {
         self.watch.off_due();
     }
 
-    /// The host took a part of a running stream: it is there.
-    pub fn stream_moved(&mut self) {
+    /// The host sent a command, taken or refused, or took a part of a running stream.
+    pub fn host_heard(&mut self) {
         self.watch.heard();
     }
 

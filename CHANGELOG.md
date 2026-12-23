@@ -18,11 +18,36 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   program is gone for 5 s, and before a restart. Only for a capture design that takes these
   settings. Tested on the computer; not run on a device. (#PR)
 
+- **The first release's capture design shows what the analyser does on its status light.** Orange:
+  just started; purple: capturing; blue, blinking: waiting for the trigger; red for a third of a
+  second: samples were dropped. Ready (white), on USB 2 (yellow), fault (red) and off come from the
+  firmware, which does not say them yet, so until then the light is orange between captures.
+  Simulated and built, not run on a device. (#278)
+
+- **The first release's capture design has the four signal outputs.** An outputs frame sets each of
+  them from 1 Hz to 20 MHz in steps of 5 ns, and the design's report says so. They are off after
+  load, and starts, stops and triggers leave them as they are. The design does not switch them off
+  when the host goes away; that will be the firmware's work. Nothing in Logica sends the frame yet,
+  so no output runs. Simulated and built, not run on a device. (#272)
+
 - **Each analyser with Logica's firmware has a serial number of its own,** read from an ID in its
   chip, so it is recognised on any USB port. The window shows it; the device id and MCP answers
   do not carry the number, and copied text leaves it out. After a firmware update the analyser is
   found again by its USB port, never as "the first one". Tested on the computer; the ID has not
   been read on a device yet. (#271)
+
+- **The DLA driver can wait for a trigger of up to 16 levels.** With the first release's capture
+  design it offers 16 levels, each counting up to 255, with conditions on any of the 32 inputs,
+  captured or not, also at 1 GS/s with 1 or 2 channels. The capture begins 32 samples before the
+  trigger, and one that ends without it says which level it waited for. A design that does not
+  take the trigger gives an error and no capture. Tested against the fake firmware; not run on a
+  device. (#269)
+
+- **The fast capture design has its status light as a part, not in a build yet.** The analyser's
+  firmware can say ready (white), on USB 2 (yellow), fault (red) or off; over that the design shows
+  that it captures (purple), waits for the trigger (blue, blinking) or dropped samples (red for a
+  third of a second). Until the firmware says something it is orange. Every build still blinks
+  blue and glows green while it sends. Simulated, not run on a device. (#270)
 
 - **The fast capture design has its four signal outputs as a part, not in a build yet.** They make
   square waves from 1 Hz to 20 MHz with any high time in steps of 5 ns, are off after load, and only
@@ -241,6 +266,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A capture with Logica's firmware waits for its trigger as long as it takes.** The firmware
+  ended the stream when nothing had come for two seconds, and the capture failed. It now gives a
+  stream up only when the computer stops taking what is there, and then halts it, so that the
+  program learns of it. A capture left waiting by a program that ended is stopped when the next
+  program sends its first command. Not tried on the analyser. (#274)
 - **A firmware update of the DLA that stops never starts new firmware with the old FPGA image.**
   The app wrote the MCU application and recorded it before it replaced the FPGA image, so a power
   cut at that moment could leave a pair that does not fit. It now writes the FPGA image first and

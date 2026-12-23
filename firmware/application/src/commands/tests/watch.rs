@@ -194,6 +194,17 @@ fn every_way_a_host_goes_away_switches_the_outputs_off() {
 }
 
 #[test]
+fn a_relay_left_behind_takes_its_programs_outputs_with_it() {
+    let (mut commands, mut chip) = with_design(report(|_| {}));
+    host_switches_an_output_on(&mut commands, &mut chip);
+    send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
+    commands.relay_left(&mut chip);
+    commands.tick(&mut chip, 0);
+    assert_eq!(design_of(&mut chip).outputs_on, 0);
+    assert_eq!(frames(&chip, hspi::STOP_FRAME), [vec![0]]);
+}
+
+#[test]
 fn a_host_that_speaks_or_takes_the_stream_keeps_its_outputs() {
     let (mut commands, mut chip) = with_design(report(|_| {}));
     host_switches_an_output_on(&mut commands, &mut chip);
@@ -201,7 +212,7 @@ fn a_host_that_speaks_or_takes_the_stream_keeps_its_outputs() {
         pass(&mut commands, &mut chip, HOST_SILENT_MS - 100);
         send(&mut commands, &mut chip, &[MARK, DESCRIBE]).unwrap();
         pass(&mut commands, &mut chip, HOST_SILENT_MS - 100);
-        commands.stream_moved();
+        commands.host_heard();
     }
     assert_eq!(design_of(&mut chip).outputs_on, 1);
     pass(&mut commands, &mut chip, HOST_SILENT_MS);

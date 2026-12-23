@@ -146,13 +146,20 @@ mod image {
         loop {
             feed_watchdog();
             let arrived = port.turn(&mut |command, reply| commands.handle(chip, command, reply));
-            if arrived && !spoken {
-                commands.host_on_usb3();
+            if arrived {
+                if !spoken {
+                    commands.host_on_usb3();
+                }
+                // also a command that was refused because a relay runs
+                commands.host_heard();
             }
             spoken |= arrived;
+            if port.take_orphaned() {
+                commands.relay_left(chip);
+            }
             if port.stream_taken() != taken {
                 taken = port.stream_taken();
-                commands.stream_moved();
+                commands.host_heard();
             }
             if commands.outputs_off_due() {
                 // the relay has the block: it ends before "off" is sent

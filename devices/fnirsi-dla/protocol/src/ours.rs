@@ -317,6 +317,8 @@ pub enum Refused {
     NotTried,
     /// The command is for the other USB link than the one the analyser is on.
     WrongLink,
+    /// A stream from the FPGA runs, which the command does not end.
+    Relaying,
     /// A reason this version does not know, or none.
     Other(u8),
 }
@@ -332,8 +334,8 @@ impl Refused {
         }
     }
 
-    /// For the commands whose reasons are the same for all of them: the codes `1`, `4`, `5`, `6`
-    /// and `7` of the firmware. `2` and `3` mean different things by command and are not here.
+    /// For the commands whose reasons are the same for all of them: the codes `1`, `4`, `5`, `6`,
+    /// `7` and `8` of the firmware. `2` and `3` mean different things by command and are not here.
     fn of_command(reason: u8) -> Self {
         match reason {
             1 => Self::Malformed,
@@ -341,6 +343,7 @@ impl Refused {
             5 => Self::NotTried,
             6 => Self::WrongLink,
             7 => Self::HspiOff,
+            8 => Self::Relaying,
             other => Self::Other(other),
         }
     }
@@ -355,6 +358,7 @@ impl Refused {
             }
             Self::FpgaSupplyOff => "the link is switched on only while the FPGA has its supply",
             Self::HspiOff => "the HSPI block is off; switch it on first",
+            Self::Relaying => "a stream from the FPGA is running; stop it first",
             Self::NotTried => "nothing was tried since the firmware started, so there is nothing to read",
             Self::WrongLink => {
                 "loading a design, and trying USB 3, work on USB 2 only, and a stream test on USB 3 only: \
@@ -1155,6 +1159,7 @@ mod tests {
             (5, Refused::NotTried),
             (6, Refused::WrongLink),
             (7, Refused::HspiOff),
+            (8, Refused::Relaying),
             (9, Refused::Other(9)),
         ];
         for (code, refused) in shared {

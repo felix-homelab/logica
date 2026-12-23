@@ -1,8 +1,8 @@
 # ADR 0020: One capture design, its settings and its report
 
 Status: accepted (the report, the status words and the settings frames are defined, and the fast
-design sends the status and checks the frames; the trigger, the threshold, the outputs and the
-driver's side follow in issue #241)
+design sends the status and checks the frames; its release build has the trigger, the outputs and
+the light; the threshold and the driver's side follow in issue #241)
 
 ## Context
 

@@ -14,9 +14,10 @@
 //! has been pointed at the frame's place and that place is free.
 
 use core::ptr::{read_volatile, write_volatile};
+use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience};
 
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
-use logica_dla_firmware::commands::REPLY_BYTES;
+use logica_dla_firmware::commands::{DuringRelay, REPLY_BYTES, during_relay, refuse_relaying};
 use logica_dla_firmware::hspi::{SC_NUMBER, SC_TOGGLE};
 use logica_dla_firmware::ring::Ring;
 use logica_dla_firmware::serial::Answer;
@@ -102,6 +103,14 @@ fn take_command(tell: bool) {
     }
 }
 
+/// The packet that waits on the command endpoint.
+fn command_packet() -> &'static [u8] {
+    let length = ((UEP2_RX_CTRL.read() & 0xFFFF) as usize).min(BULK_BYTES);
+    // SAFETY: RAMX set aside for the command; the block writes it only while the endpoint is
+    // armed, which it is not once a packet has come, until the command is handled.
+    unsafe { core::slice::from_raw_parts(COMMAND_BUFFER as *const u8, length) }
+}
+
 /// Handles one event on the command or the reply endpoint (`usb3-research.md`, section 5).
 /// Returns whether a command arrived.
 fn bulk_event(in_taken: bool, command: &mut dyn FnMut(&[u8], &mut [u8; REPLY_BYTES]) -> bool) -> bool {
@@ -112,18 +121,13 @@ fn bulk_event(in_taken: bool, command: &mut dyn FnMut(&[u8], &mut [u8; REPLY_BYT
         return false;
     }
     let event = UEP2_RX_CTRL.read();
-    let length = ((event & 0xFFFF) as usize).min(BULK_BYTES);
+    let packet = command_packet();
     // the host is turned away while the command is handled
     UEP2_RX_CTRL.write(event & SEQUENCE);
     acknowledge();
-    // SAFETY: both buffers are RAMX set aside for this endpoint pair; the block writes the one
-    // and reads the other only when they are armed, which they are not here.
-    let (packet, reply) = unsafe {
-        (
-            core::slice::from_raw_parts(COMMAND_BUFFER as *const u8, length),
-            &mut *(REPLY_BUFFER as *mut [u8; REPLY_BYTES]),
-        )
-    };
+    // SAFETY: RAMX set aside for the reply; the block reads it only while it is armed, which
+    // it is not here.
+    let reply = unsafe { &mut *(REPLY_BUFFER as *mut [u8; REPLY_BYTES]) };
     if command(packet, reply) {
         UEP2_TX_DMA.write(REPLY_BUFFER);
         UEP2_TX_CTRL.write((UEP2_TX_CTRL.read() & SEQUENCE) | BULK_SEND_ONE | REPLY_PACKET);
@@ -396,6 +400,8 @@ pub struct Port {
     started: u32,
     partner_left: bool,
     stream: Option<Stream>,
+    /// A command ended a relay and the design has not been told to stop yet.
+    orphaned: bool,
 }
 
 /// A stream on its way: the packets in a burst, the bursts still to send (`None` for a relay
@@ -418,10 +424,8 @@ struct Stream {
     stops: u32,
     /// The burst the host was last told of again.
     nudged: u32,
-    /// Where the stream stood at the last telling again, and how many tellings it has
-    /// stood there.
-    idle_place: u32,
-    idle: u32,
+    /// How long the armed burst has stood where it is.
+    patience: Patience,
     /// How often a burst looked cut short and was whole a moment later.
     settled: u32,
     /// Timer ticks from an arming to the event that followed, and from an event to the
@@ -486,18 +490,15 @@ fn relay_look(relay: &mut Relay) {
 #[allow(clippy::cast_possible_truncation)]
 const STREAM_SEND: u32 = (1 << 28) | (1 << 26) | BULK_BYTES as u32;
 
+/// In the control register: answer with a STALL (`usb3-research.md`, section 5.4).
+const STREAM_STALL: u32 = 2 << 26;
+
 /// How long the block is given to finish counting when a burst looks cut short: 3 µs.
 const SETTLE_TICKS: u32 = 3 * TICKS_PER_MS / 1000;
 
 /// How often the stream's endpoint is looked at before the loop looks at the rest: some tens
 /// of microseconds.
 const STREAM_LOOKS: u32 = 64;
-
-/// The host is told again after this long without it taking anything.
-const STREAM_NUDGE_MS: u32 = 5;
-
-/// After this long without a packet taken, a stream is given up.
-const STREAM_GIVE_UP_MS: u32 = 2000;
 
 /// The stream's buffer: one burst of sixteen packets, in RAMX where the FPGA loader has its
 /// ring on USB 2.
@@ -541,6 +542,7 @@ impl Port {
             started: now(),
             partner_left: false,
             stream: None,
+            orphaned: false,
         }
     }
 
@@ -587,8 +589,7 @@ impl Port {
             sequence: 0,
             stops: 0,
             nudged: u32::MAX,
-            idle_place: u32::MAX,
-            idle: 0,
+            patience: Patience::default(),
             settled: 0,
             away: 0,
             busy: 0,
@@ -624,32 +625,35 @@ impl Port {
     /// "ready" can be lost while the link is not in U0.
     fn nudge_stream(&mut self) {
         let Some(stream) = &mut self.stream else { return };
-        if ticks_since(stream.armed) < STREAM_NUDGE_MS * TICKS_PER_MS {
+        if ticks_since(stream.armed) < NUDGE_MS * TICKS_PER_MS {
             return;
         }
         stream.armed = now();
-        // A host that takes nothing for two seconds has given the stream up. Going on
-        // telling it would leave the endpoint armed under whatever the host does next.
-        let place = (stream.number << 5) | stream.waiting;
-        if stream.idle_place == place {
-            stream.idle += 1;
-        } else {
-            (stream.idle_place, stream.idle) = (place, 1);
-        }
-        if stream.idle >= STREAM_GIVE_UP_MS / STREAM_NUDGE_MS {
-            let number = stream.number;
-            self.end_stream();
-            UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
-            self.trial.note_last(STREAM_GIVEN_UP, number);
-            return;
-        }
-        if stream.waiting != 0 {
-            USB_FC_CTRL.write(0x7 | (stream.waiting << 6));
-            // noted once for a burst, however long the host stays away
-            if stream.nudged != stream.number {
-                stream.nudged = stream.number;
-                self.trial.note_last(STREAM_NUDGED, stream.number);
+        let armed = (stream.waiting != 0).then_some((stream.number << 5) | stream.waiting);
+        match stream.patience.look(armed) {
+            Look::Leave => {}
+            // A host that takes nothing for two seconds has given the stream up. Going on
+            // telling it would leave the endpoint armed under whatever the host does next.
+            // A program that is still there, frozen for those two seconds, would wait for
+            // ever: the endpoint is halted, so that its read fails. Starting the endpoint
+            // again, or the next stream, clears it.
+            Look::GiveUp => self.halt_stream(STREAM_GIVEN_UP),
+            Look::TellAgain => {
+                USB_FC_CTRL.write(0x7 | (stream.waiting << 6));
+                // noted once for a burst, however long the host stays away
+                if stream.nudged != stream.number {
+                    stream.nudged = stream.number;
+                    self.trial.note_last(STREAM_NUDGED, stream.number);
+                }
             }
+        }
+    }
+
+    /// Ends a stream the host is not going to finish, leaves its endpoint quiet and notes why.
+    fn drop_stream(&mut self, why: u8) {
+        if let Some(stream) = self.end_stream() {
+            UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
+            self.trial.note_last(why, stream.number);
         }
     }
 
@@ -864,11 +868,25 @@ impl Port {
         self.stream.as_ref().map(|stream| stream.number)
     }
 
-    /// Ends a running stream: the HSPI block is wanted for something else.
+    /// Ends a running stream because the HSPI block is wanted for something else, and halts
+    /// the endpoint: a host that is still reading learns that nothing more comes.
     pub fn stop_stream(&mut self) {
-        if self.end_stream().is_some() {
-            UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
+        self.halt_stream(STREAM_GIVEN_UP);
+    }
+
+    /// Ends a running stream and has the host's next read fail.
+    fn halt_stream(&mut self, why: u8) {
+        if self.stream.is_none() {
+            return;
         }
+        self.drop_stream(why);
+        UEP1_TX_CTRL.write((UEP1_TX_CTRL.read() & SEQUENCE) | STREAM_STALL);
+        USB_FC_CTRL.write(0x7 | (1 << 6));
+    }
+
+    /// Whether a command has ended a relay since the last call.
+    pub fn take_orphaned(&mut self) -> bool {
+        core::mem::take(&mut self.orphaned)
     }
 
     /// Milliseconds since the block was switched on.
@@ -983,6 +1001,9 @@ impl Port {
             power(0, &mut self.trial);
             LINK_INT_FLAG.write(LEAVE_LOW_POWER);
         }
+        if flags & (WARM_RESET | HOT_RESET) != 0 {
+            self.drop_stream(STREAM_RESET);
+        }
         if flags & WARM_RESET != 0 {
             LINK_INT_FLAG.write(WARM_RESET);
             power(2, &mut self.trial);
@@ -1054,10 +1075,8 @@ impl Port {
             if status & USB_ENDPOINT == 0 {
                 let bulk = self.serve == Serve::Commands;
                 endpoint0(&mut self.ep0, status & USB_DIRECTION_IN != 0, bulk, &mut self.trial, ms);
-                if core::mem::take(&mut self.ep0.stream_reset)
-                    && let Some(stream) = self.end_stream()
-                {
-                    self.trial.note_last(STREAM_RESET, stream.number);
+                if core::mem::take(&mut self.ep0.stream_reset) {
+                    self.drop_stream(STREAM_RESET);
                 }
             } else if self.serve == Serve::Commands && status & USB_ENDPOINT == 1 << 8 {
                 if status & USB_DIRECTION_IN != 0 {
@@ -1066,7 +1085,20 @@ impl Port {
                     acknowledge();
                 }
             } else if self.serve == Serve::Commands && status & USB_ENDPOINT == 2 << 8 {
-                arrived = bulk_event(status & USB_DIRECTION_IN != 0, command);
+                let reply_taken = status & USB_DIRECTION_IN != 0;
+                let relaying = self.stream.as_ref().is_some_and(|stream| stream.relay.is_some());
+                let during = (relaying && !reply_taken).then(|| during_relay(command_packet()));
+                arrived = match during {
+                    Some(DuringRelay::EndsIt) => {
+                        self.drop_stream(STREAM_RESET);
+                        // the design is stopped first; the next turn takes the command,
+                        // whose event stays unacknowledged until then
+                        self.orphaned = true;
+                        return false;
+                    }
+                    Some(DuringRelay::Refused) => bulk_event(false, &mut refuse_relaying),
+                    Some(DuringRelay::Passes) | None => bulk_event(reply_taken, command),
+                };
             } else {
                 // an endpoint that is not served
                 acknowledge();
@@ -1078,6 +1110,8 @@ impl Port {
 
     /// Switches the block off and gives what was seen.
     pub fn stop(mut self) -> Trial {
+        // a relay leaves the HSPI block's buffers pointed at its ring
+        self.drop_stream(STREAM_RESET);
         self.trial.link_status = LINK_STATUS.read();
         self.trial.link_cfg = LINK_CFG.read();
         stop(&mut self.trial);

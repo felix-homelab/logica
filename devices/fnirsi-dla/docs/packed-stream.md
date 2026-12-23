@@ -390,11 +390,24 @@ the inputs chosen (in order, with the lowest unused inputs filling the lanes lef
 the capture ignores) and sends none when those are the first inputs. A trigger on an input
 that is not read is refused. `OurAnalyser::with_report` takes a report.
 
-**Trigger.** The driver offers one trigger level when the report gives a window (tag 6, a depth
-above 0) and none when it does not, and then refuses a trigger before anything is sent: a design
-without a window does not read the start's trigger words, so the capture would begin at once and
-only say that the trigger did not fire. The fast design reports no window. A design that did not
-report itself keeps its one level.
+**Trigger.** A design with a trigger table (tag 9) and settings (tag 12) is offered with the
+table's levels; see "The driver's side of the table" below. Otherwise the driver offers one trigger
+level when the report gives a window (tag 6, a depth above 0) and none when it does not, and then
+refuses a trigger before anything is sent: a design without either does not read the start's
+trigger words, so the capture would begin at once and only say that the trigger did not fire. A
+design that did not report itself keeps its one level.
+
+**The driver's side of the table** (#241, slice D1, added 2026-12-23; against the fake firmware, not
+on a device). Before the start the driver asks the design for its status, sends the table under a
+nonce one above the one it holds, and asks again: only when the status gives that nonce back does a
+start follow, of 12 words, word 11 bit 0 set and the nonce. Otherwise nothing is captured and it
+says so. The conditions name inputs, so inputs that are not captured and folded captures can
+trigger where tag 9 says so. It reads the stream with `StartRule::BeforeTrigger` and the report's
+250 words, and **keeps the last 32 samples** before the trigger's (sample times, also folded; fewer
+in a capture of 32 samples or less), so the trigger is at sample 32. A continuous level, a count
+outside 1 to the report's most and two different conditions on one input are refused. When a
+capture ends without the trigger, the driver asks once more and says which level was waited for.
+The trigger position is not used in a Stream.
 
 **Folded captures (1 and 2 channels).** A report with the folds flag makes the driver offer 1 GS/s
 for up to 2 channels. When 1 or 2 channels are asked for at the base rate and no width takes
@@ -408,7 +421,7 @@ runs), so a fold costs no more than the width it rides on; a run of one value wh
 differ is a periodic signal and is unfolded as far as the capture takes it (a run may be 2^32
 samples). Dropped samples and lost blocks are counted and placed in sample times, and the
 levels are held at the last sample time of the sample before. **A folded capture has no
-trigger:** the design compares whole 4-lane samples, and a channel's level is in one lane for
+trigger through a window:** that design compares whole 4-lane samples, and a channel's level is in one lane for
 each sample time, so no mask says "this channel high"; the driver refuses a trigger with the
 reason. A report without the flag offers no 1 GS/s for these channel counts (they capture at
 500 MS/s in the 4-lane mode, not folded).
@@ -434,9 +447,8 @@ is what the design's simulation and the driver are written against.
 Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)).
 The fast design's builds with the modes send tag 12 and the status words since version 0.5.0 of
 their reports, in simulation ([gateware/fast](../../../gateware/fast/README.md), "The settings and
-the status"), and its release build tag 9; no design sends tags 10 and 11 yet, and the driver does
-not use any of them yet. A field
-that is absent means the design does not have the feature.
+the status"), and its release build tags 9 and 11; no design sends tag 10 yet. The driver uses tags 9
+and 12, for the trigger, and does not use tag 11 yet. A field that is absent means the design does not have the feature.
 
 | Tag | Content |
 |---|---|
@@ -466,11 +478,10 @@ old buffer do not pass for one.
 ### Settings frames
 
 For a design that reports tag 12 (`protocol/src/settings.rs`). The fast design takes the start's
-nonce, and its release build the trigger table; it refuses the others until it has the parts they
-set. Each
-frame but the start says the settings version (1) in bits 7:0 of its word 0 and a nonce in
-31:16, which comes back in the status words. A design takes a frame only when its CRC is right
-and its version is the design's; anything else changes nothing.
+nonce, and its release build all three others. Each frame but the start says the settings version
+(1) in bits 7:0 of its word 0 and a nonce in 31:16, which comes back in the status words. A design
+takes a frame only when its CRC is right and its version is the design's; anything else changes
+nothing.
 
 | Free bits | Frame | Words |
 |---|---|---|
@@ -484,7 +495,8 @@ host goes away, to a design that reports tag 12 and to no other
 ([the firmware](../../../firmware/application/README.md#what-it-does-today); capability bit `0x10` of the
 describe reply's second byte). A host that keeps an output on has to send the firmware a
 command, or take a running stream, at least every 5 s (`ours::HOST_SILENT_MS`); otherwise the
-firmware switches the outputs off. The firmware's frames carry the nonce 0.
+firmware switches the outputs off. While a capture waits for its trigger that command is one
+the relay refuses (`0xD3`). The firmware's frames carry the nonce 0.
 
 ## The trigger
 

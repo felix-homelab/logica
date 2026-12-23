@@ -40,10 +40,13 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   - All outputs off when the stay on USB 3 ends (told to leave, link lost, nobody spoke), when
     the computer sets the device up on USB 2, before a restart or the way into the bootloader,
     and when the host is silent for 5 s after it sent an outputs frame. **So a host that keeps
-    an output on must send a command (any) or take a running stream at least every 5 s.** A
-    running relay ends first. The design's status has to say that nothing is on; otherwise the
-    frame is sent again every 100 ms, for as long as the host may have had one on. A design
-    whose capture waits for its trigger sends nothing, so there the host's commands count.
+    an output on must send a command or take a running stream at least every 5 s.** While a
+    capture waits for its trigger there is no stream, so it has to send one the relay refuses
+    (`0xD3` will do; `0xD0` would end the relay). The present driver switches no output on. A
+    running relay is ended and its endpoint halted before "off" goes out. A command that ends a
+    relay another program left behind switches the outputs off too. The design's status has to
+    say that nothing is on; otherwise the frame is sent again every 100 ms, for as long as the
+    host may have had one on.
 - **Says what it is.** The version request `0x81`, which FNIRSI's firmware and both
   bootloaders answer too, is answered with 3 in byte 9, where our bootloader has 2. The
   describe command `0xD0` gives the firmware's version, the analyser's model and the USB link.
@@ -750,6 +753,23 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   arrives whole. Before, every further stream failed until USB 3 was left. A stream that
   the computer stops reading is given up by the firmware after two seconds, and the record
   (`0xDA`) says which of the two ended it.
+- **What ends a relay.** The two seconds count only while a burst is armed and the computer
+  does not take it. While there is nothing to send, as while a capture waits for its trigger,
+  the relay waits as long as the host does. Until 2026-12-23 that time counted too, and a
+  capture whose trigger took longer than two seconds got no samples. A relay also ends when
+  the host starts the endpoint again (how the driver stops), on a reset of the link, when the
+  link is lost, after its bursts, and at a command that shows that a new program has begun or
+  this one is leaving: the version or the description (identifying), a new stream, loading a
+  design, a restart, and leaving USB 3 (`ENDS_A_RELAY` in `src/commands.rs`). The design's
+  stop frame is sent on as before. Every other command, the other frames to the design among
+  them, is refused with reason 8 and the relay runs on. After giving a stream up the firmware
+  halts the stream endpoint, so that a program that was only frozen gets a failed read and does
+  not wait for ever. A program that dies while nothing is armed may end nothing: the relay then
+  stays until the next program identifies the analyser, at which the firmware also tells the
+  design to stop, or until the trigger fires and nobody takes the burst. Tested on the computer
+  as far as it can be (the count, what each command does and the stop frame); the wait, the
+  ends, the halt and a first burst after a long sleep of the link have not been tried on the
+  analyser.
 - **Open:** with bursts of sixteen, two of about ten runs of 512 MB ended with the computer
   reporting a failed transfer, at a place where the firmware had noted nothing unusual.
   With bursts of four this was not seen. The pattern comes from memory; nothing is sampled
@@ -773,6 +793,25 @@ the app moved it. Then with build 96 loaded and `usb3 stay`, on the same port:
   window asks every 2 s). It was still on USB 3 11 minutes after the stay.
 - No time limit ends the stay once a command came: only `usb3 leave`, a lost link, or no first
   command within 10 s (`src/main.rs`, `FIRST_COMMAND_MS`). `usb3 stay` asks two at once.
+
+## After the installation: what the bench must look at
+
+None of this has been seen on a device with the images that hold it.
+
+- Triggers that come after 3 and after 10 s give their captures, and a stop after such a wait
+  ends the capture.
+- A program killed while its capture waits: the next one identifies the analyser and captures,
+  with and without a trigger, without replugging.
+- A command during a capture (a stream that runs): refused with reason 8, the capture goes on.
+- A program frozen for more than 2 s while samples come gets a failed read, not a wait.
+- After each of 50 captures, the next opening has the design's report.
+- The serial number is there on USB 2 and on USB 3, the same, and the app finds the analyser
+  again by it.
+- The light: white on USB 3 with the design loaded, yellow on USB 2, red with a fault, and the
+  design's own colour with power only.
+- With an output on (a meter or the inputs on it): off 5 s after the program is killed, on
+  unplugging the data link, on leaving USB 3 and before a restart; it stays on while the program
+  sends commands.
 
 ## What is not verified
 
