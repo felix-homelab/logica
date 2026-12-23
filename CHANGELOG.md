@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The first release's capture design has the four signal outputs.** An outputs frame sets each of
+  them from 1 Hz to 20 MHz in steps of 5 ns, and the design's report says so. They are off after
+  load, and starts, stops and triggers leave them as they are. The design does not switch them off
+  when the host goes away; that will be the firmware's work. Nothing in Logica sends the frame yet,
+  so no output runs. Simulated and built, not run on a device. (#272)
+
 - **Each analyser with Logica's firmware has a serial number of its own,** read from an ID in its
   chip, so it is recognised on any USB port. The window shows it; the device id and MCP answers
   do not carry the number, and copied text leaves it out. After a firmware update the analyser is
