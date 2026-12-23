@@ -17,7 +17,7 @@ replaces nothing.
 
 ## What it does
 
-The MCU's block sends as [hspi-research.md](../../firmware/application/docs/hspi-research.md)
+The MCU's block sends as [hspi-research.md](../../firmware/hspi-research.md)
 describes: it raises its request, waits for our ready, and then puts out the header, the payload
 and the CRC on the 32 data lines, one word in each period of its 120 MHz clock while its valid is
 high, changing them where the clock falls. The receiver takes them where the clock rises, so it

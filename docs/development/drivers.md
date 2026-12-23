@@ -51,7 +51,7 @@ wait for re-enumeration, stream bulk data; no hardware trigger). Nothing of it i
 
 A device's wire format is its own small crate (`devices/<device>/protocol/`), separate from the
 driver, for two reasons: the other end can use the very same definition (the `logica-vla` program
-does today; the DLA's future firmware will), and the bytes can be tested without any device logic
+does; the DLA's firmware has its own copy of the command bytes, which the driver is tested against), and the bytes can be tested without any device logic
 around them. It depends on nothing else in the workspace unless it must.
 
 ## Several devices in one capture
@@ -91,7 +91,8 @@ changes for the merger, which is not measured at high rates.
   ([MCP](../user/mcp.md#security)).
 - Writing a device's firmware is safety class `firmware` (ADR 0016): only the person in the app,
   never an agent. A driver that can update a device that waits for firmware lists it with
-  `DeviceInfo::waiting` (a sentence that says why it cannot capture) and opens it for the update
+  `DeviceInfo::waiting` (a sentence that says why it cannot capture; the window offers the update only to a device
+  that waits in its bootloader, not to one that runs our firmware and lacks a capture design) and opens it for the update
   in `VirtualDriver::firmware`; it must identify what it talks to before it writes, write only
   what differs, and check what it wrote.
 - Hardware commands need the device lease (ADR 0008). The person can take it from an agent at any

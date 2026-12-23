@@ -36,7 +36,8 @@ the host software and are released with it (ADR 0012).
   packed sample stream. It is a part without pins, not a design to load. In a simulator it
   gives the same blocks as the reference encoder, word for word (2026-12-14). Placed and
   routed for the PGL22G it takes under 5 % of the LUTs and two or three block RAMs and reaches
-  116 MHz when asked for 100 MHz and about 160 MHz at most (2026-12-15); it takes one sample in a clock cycle.
+  116 MHz when asked for 100 MHz and about 160 MHz at most (2026-12-15); it takes one sample in a clock cycle. A second one,
+  `word_packer`, takes a word of up to eight samples a clock, for `fast/` (2026-12-20, simulated).
 - [`stream/`](stream/README.md) puts the two together: a test pattern sampled at up to
   100 MS/s on 100 MHz from the FPGA's PLL, packed by the packer and sent one block in a frame over the link. The link
   first ran at 60 MHz (236 MB/s, measured 2026-12-15) and since 2026-12-18 runs at 120 MHz, the MCU's own
@@ -80,7 +81,7 @@ the host software and are released with it (ADR 0012).
   vendor bitstream's device ID `0x0303899` is shared with the PGL22GS), built for the 8-bit
   slave-parallel configuration interface (`AA 08` after `0xFF` padding). The two models use
   different images ([devices/fnirsi-dla/docs/FIRMWARE.md](../devices/fnirsi-dla/docs/FIRMWARE.md)).
-- The board has **512 MB DDR3 at 100 MHz** for the sample buffer, and the FPGA sends samples to
+- The board has **512 MB DDR3** for the sample buffer (the open project runs it at 100 MHz), and the FPGA sends samples to
   the MCU over **HSPI**; it also drives the four outputs, the input threshold and the RGB LED
   (open firmware project). Known since: the configuration memory is the SPI flash U38, the
   memory is a Micron MT41K256M16TW-107:P (marked `D9SHD`; DDR3L, 4 Gbit in 16-bit words,
@@ -102,8 +103,9 @@ the host software and are released with it (ADR 0012).
   (measured 2026-12-13, [pinout.md](../devices/fnirsi-dla/docs/pinout.md)).
 - The open project builds its DLA-16 design with **Pango Design Suite 2022.2-SP3**. That is a
   candidate toolchain, not a decision. The maintainer has that version since 2026-12-10 and
-  reports that it offers the PGL22G in MBG324; the suite has built [`blink/`](blink/README.md)
-  since 2026-12-11 and nothing else. Its RTL (MIT) was read on 2026-12-07 at the maintainer's
+  reports that it offers the PGL22G in MBG324; the suite built [`blink/`](blink/README.md)
+  on 2026-12-11; the designs since are built with 2024.2-SP2 on the maintainer's build server.
+  The open project's RTL (MIT) was read on 2026-12-07 at the maintainer's
   request, as a source of facts about how the board is driven, not to copy: our gateware remains our
   own code written new. The vendor FPGA bitstream is a Pango Logos image and cannot be turned back
   into a design; what is known of the vendor's FPGA, seen from outside, and the open project's design

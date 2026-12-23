@@ -33,7 +33,7 @@ Converting to other formats does not exist yet.
 ## `logica open <file>`
 
 Hands a capture to the app, as a double-click does, and starts the app if it is not running. It
-needs the app, which is not in this repository at the moment.
+needs the app ([install](install.md)), started at least once so that `logica` knows where it is.
 
 ## `logica mcp`
 
@@ -42,7 +42,7 @@ Speaks MCP on stdin and stdout for an agent ([MCP](mcp.md)).
 | Option | |
 |---|---|
 | (none) | Relays to the running app or engine; with none running, starts the app minimised |
-| `--headless` | Becomes an engine without a window instead (also chosen without a display), which later `logica mcp` processes share. Use this while there is no app |
+| `--headless` | Becomes an engine without a window instead (also chosen without a display), which later `logica mcp` processes share. Use this where the app is not installed |
 | `--allow-outputs` | Lets that windowless engine take `output` commands. An agent still cannot switch a hardware output ([MCP](mcp.md#security)) |
 
 For Claude Code: `claude mcp add logica -- logica mcp --headless`.

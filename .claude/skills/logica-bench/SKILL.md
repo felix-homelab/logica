@@ -15,8 +15,9 @@ analyser at a time. First check no soak holds it: `pgrep -fl soak.py` must print
 - **Never touch the bootloader**: no `dla_boot`, no `dla_fw bootloader`. Only the maintainer.
 - **Firmware install only after the maintainer's yes for that one installation**, in that
   conversation, naming the image (size, CRC-32) and what changed. Earlier yeses do not carry over.
-- **Never switch a PWM output on.** Do not run `dla_check`, `dla_stale`, `dla_rig` or anything that
-  drives outputs. Outputs are safety class `output`, switched only by the person in the app.
+- **Never switch a PWM output on.** Do not run `dla_check`, `dla_stale`, `dla_rig`, `dla_fw usb3
+  inputs` (it always switches the inputs design's test signals on PWM0 to PWM3 on) or anything else
+  that drives outputs. Outputs are safety class `output`, switched only by the person in the app.
 - **No Buffer mode work** unless the maintainer asks; the focus is the live stream.
 - No `dla_fw line ...`, `supply off`, or other pin and supply commands unless the task is about them.
 - Facts only; no vendor firmware or bitstream study (`docs/development/clean-room.md`).
@@ -30,7 +31,8 @@ analyser at a time. First check no soak holds it: `pgrep -fl soak.py` must print
    then `... -- usb3 stay` to move to USB 3. To load again: `usb3 leave`, `load`, `usb3 stay`.
 4. Stream test with every block and sample checked by the reference decoder:
    `... --example dla_fw -- usb3 relay [blocks] [packets] [rate]`, for example
-   `usb3 relay 262144` (25 MS/s design) or `usb3 inputs plain 16384 25000000` (the inputs design).
+   `usb3 relay 262144` (a test pattern), or `usb3 fast 65536` for the inputs with the fast design
+   (`gateware/fast`), which leaves the outputs off. `dla_fw design` asks the design for its report.
    Use the release build for rates.
 5. Report: blocks right, samples, "dropped by the design", "lost on the way", MB/s.
 

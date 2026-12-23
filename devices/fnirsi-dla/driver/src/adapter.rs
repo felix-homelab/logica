@@ -79,7 +79,7 @@ fn in_our_bootloader(transport: &mut dyn Transport) -> bool {
 /// The sentence for an analyser that runs our firmware.
 fn our_firmware_note(version: [u8; 3]) -> String {
     format!(
-        "It runs Logica's own firmware {}.{}.{}, which captures on USB 3 with a capture design of Logica's in its FPGA; load one and move it to USB 3 (dla_fw load, dla_fw usb3 stay), or write FNIRSI's firmware with \"Update firmware…\".",
+        "It runs Logica's own firmware {}.{}.{}, so its firmware needs no update. It cannot capture yet: that firmware captures on USB 3 with a capture design of Logica's in the FPGA, and this analyser has no design loaded or is on USB 2. Load a design and move it to USB 3 from the bench (dla_fw load, dla_fw usb3 stay).",
         version[0], version[1], version[2]
     )
 }
@@ -371,7 +371,13 @@ mod tests {
     #[test]
     fn the_note_for_our_firmware_says_why_and_what_to_do() {
         let note = our_firmware_note([0, 2, 0]);
-        assert!(note.contains("0.2.0") && note.contains("USB 3") && note.contains("Update firmware"));
+        assert!(
+            note.contains("0.2.0")
+                && note.contains("USB 3")
+                && note.contains("dla_fw load")
+                && note.contains("needs no update")
+                && !note.contains("Update firmware")
+        );
     }
 
     fn described(link: u8) -> ours_wire::Description {

@@ -281,8 +281,9 @@ Everything the first window had is rebuilt.
 | Change a decoder setting, visible window updated | under 100 ms |
 | Renderer main-thread task during capture or import | none over 50 ms |
 
-The first window met all of them with Canvas 2D ([benchmarks.md](benchmarks.md)); the new one is
-measured the same way, in the real app through the path the window uses. If Canvas 2D cannot meet
+The first window met all of them with Canvas 2D ([benchmarks.md](benchmarks.md)); the new one is to be
+measured the same way, in the real app through the path the window uses. That test is not written
+yet; only the packaged app's cold start is measured (`npm run smoke -w apps/desktop`). If Canvas 2D cannot meet
 the pan and zoom budget at 32 channels, the trace layer moves to WebGL2, recorded as an ADR then.
 
 How the window gets its data within these budgets: the engine answers `waveform.get` with edges
