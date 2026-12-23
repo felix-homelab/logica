@@ -11,6 +11,8 @@
 
 use core::fmt;
 
+mod changes;
+pub use changes::{ChangesEncoder, FLAG_CHANGES, FULL, MOST_WORDS, SAVES_LITTLE};
 mod reader;
 pub use reader::{Frame, Framer, Item, MOST_STRETCHES, MOST_UNREAD_IN_A_ROW, ReadError, Reader, Sequencer};
 mod words;
