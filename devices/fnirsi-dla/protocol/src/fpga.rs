@@ -182,6 +182,20 @@ pub fn start_triggered(divide: u32, top: u32, trigger: Trigger) -> [u32; 6] {
     [divide, top, trigger.mask, trigger.value, trigger.edge, u32::from(trigger.before.min(MOST_BEFORE))]
 }
 
+/// The longest period of the fast design's test pattern that changes every so many samples
+/// (`gateware/fast/rtl/fast_divide.v`, the start's word 9 bits 23:0).
+pub const MOST_PERIOD: u32 = (1 << 24) - 1;
+
+/// A start for the fast design's test pattern build (`gateware/fast`, `fast_pattern_memory_top`)
+/// with the pattern that changes every `period` samples (`packed::period_pattern`): word 0 (the
+/// mode), no top word (the build reads none; no output is switched on), no trigger, no lane map
+/// (words 6 to 8 are 0), and the period in word 9. A period of 0 asks for the stream pattern; one
+/// longer than [`MOST_PERIOD`] is cut to it. The design changes at most once in the samples of a
+/// clock, so a period must be 1 or at least the samples in a word (`fast_divide.v`).
+pub fn start_pattern(word: u32, period: u32) -> [u32; 10] {
+    [word, 0, 0, 0, 0, 0, 0, 0, 0, period.min(MOST_PERIOD)]
+}
+
 /// The most lanes a lane map names: a sample of 4, 8 or 16 lanes, each one of the 32 inputs.
 pub const MOST_LANES: usize = 16;
 
@@ -374,6 +388,18 @@ mod tests {
         assert_eq!(divide(3_000_000), None, "not a whole number of clocks");
         assert_eq!(divide(5), None, "more clocks than 24 bits hold");
         assert_eq!(divide(0), None);
+    }
+
+    #[test]
+    fn a_pattern_start_carries_the_period_in_word_9_and_switches_nothing_on() {
+        let word = fast_rate_word(1, 4).unwrap();
+        let start = start_pattern(word, 16);
+        assert_eq!(start[0], word);
+        assert_eq!(start[9], 16);
+        // word 1 is the top word: no threshold change, and above all no test outputs (bit 12)
+        assert!(start[1..9].iter().all(|&word| word == 0), "{start:?}");
+        assert_eq!(start_pattern(word, u32::MAX)[9], MOST_PERIOD, "cut to 24 bits");
+        assert_eq!(start_pattern(word, 0)[9], 0, "the stream pattern");
     }
 
     #[test]
