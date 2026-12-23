@@ -12,7 +12,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **Logica's firmware switches the outputs off when the computer goes away,** and sets the
   analyser's status light: ready, on USB 2 or fault. Outputs go off when the connection or the
   program is gone for 5 s, and before a restart. Only for a capture design that takes these
-  settings. Tested on the computer; not run on a device. (#PR)
+  settings. Tested on the computer; not run on a device. (#283)
 
 - **The first release's capture design shows what the analyser does on its status light.** Orange:
   just started; purple: capturing; blue, blinking: waiting for the trigger; red for a third of a
