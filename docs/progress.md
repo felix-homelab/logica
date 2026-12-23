@@ -254,8 +254,9 @@ Logica
     │   │   │           The report's fields for the trigger, threshold, outputs and settings
     │   │   │           the status words and the settings frames are defined in the protocol
     │   │   │           crate (ADR 0020); no design takes or sends them.
-    │   │   │           The trigger's rule has its reference and test vectors there; no
-    │   │   │           design has the trigger yet (G3, G5).
+    │   │   │           The trigger's rule has its reference and test vectors there, and its
+    │   │   │           gateware part fires on the same samples in simulation and fits (build
+    │   │   │           203); no design has the trigger in it yet (G5).
     │   │   │           The driver offers the report's list of rates and no others, tested
     │   │   │           against the fake firmware
     │   │   ├── [x] packer: the encoder of the packed stream

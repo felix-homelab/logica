@@ -21,6 +21,9 @@ cargo run -q -p logica-fnirsi-dla-protocol --example design_report -- verilog \
 cargo run -q -p logica-fnirsi-dla-protocol --example design_report -- verilog release \
     | diff -q - gateware/fast/rtl/fast_release_report.v >/dev/null \
     || { echo "FAIL: rtl/fast_release_report.v is not what design_report verilog release writes"; exit 1; }
+# the trigger, a part of its own so far, against the protocol crate's reference, and that a fault in
+# it is found (about two minutes)
+bash gateware/fast/sim/check_trigger.sh
 # the modes and their divider on their own, and that a fault in them is found
 bash gateware/fast/sim/check_modes.sh
 # the first release's build, its report, and that a fault in them is found; then its blocks of the
