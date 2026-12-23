@@ -144,7 +144,7 @@ moves a word by a clock:
 `changes_packer` (`rtl/changes_packer.v`, 2026-12-23, #250 slice B4) is `word_packer` with blocks of
 changes in place of blocks of runs
 ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md), "Blocks of changes";
-[ADR 0020](../../docs/adr/0020-blocks-of-changes.md), proposed). **No design uses it and none may send
+[ADR 0021](../../docs/adr/0021-blocks-of-changes.md), proposed). **No design uses it and none may send
 what it makes**: no reader takes such a block. It answers what the encoder costs on the chip, before
 anyone writes the host's side.
 

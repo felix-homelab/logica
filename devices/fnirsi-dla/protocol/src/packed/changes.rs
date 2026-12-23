@@ -1,4 +1,4 @@
-//! The reference for blocks of changes, a denser kind of block than runs (issue #250, ADR 0020,
+//! The reference for blocks of changes, a denser kind of block than runs (issue #250, ADR 0021,
 //! `devices/fnirsi-dla/docs/packed-stream.md`, "Blocks of changes"). **No design sends them and
 //! the [`super::Decoder`] refuses them** (flag bit 6): this encoder is what the trial encoder on
 //! the chip is simulated against.

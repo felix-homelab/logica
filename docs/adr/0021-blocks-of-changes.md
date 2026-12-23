@@ -1,4 +1,4 @@
-# ADR 0020: Blocks of changes in the packed stream
+# ADR 0021: Blocks of changes in the packed stream
 
 Status: proposed (2026-12-23, issue #250). The reference encoder exists, and a trial encoder
 for the chip that met its limits; no design sends such a block and no reader takes one. The record is

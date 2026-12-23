@@ -253,8 +253,12 @@ Logica
     │   │   │           a build on the host. No trigger yet (step 7).
     │   │   │           The first release's build (#241, builds 175, 176) is the packed one
     │   │   │           with a report that offers the stock's stream rates and no more, 32
-    │   │   │           channels at 50 MS/s; every top right in simulation, not on a device,
-    │   │   │           and the driver does not read the report's list of rates yet
+    │   │   │           channels at 50 MS/s; every top right in simulation, not on a device.
+    │   │   │           The report's fields for the trigger, threshold, outputs and settings
+    │   │   │           the status words and the settings frames are defined in the protocol
+    │   │   │           crate (ADR 0020); no design takes or sends them.
+    │   │   │           The driver offers the report's list of rates and no others, tested
+    │   │   │           against the fake firmware
     │   │   ├── [x] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,
@@ -268,7 +272,7 @@ Logica
     │   │   │   │       in simulation, in the fast design on a device at 1 GS/s
     │   │   │   ├── [~] A block that begins at the trigger's word (#241, G4): in simulation;
     │   │   │   │       the reference encoder has the same cut; no design drives it yet
-    │   │   │   ├── [~] Blocks of changes, a denser code than runs (#250, ADR 0020 proposed):
+    │   │   │   ├── [~] Blocks of changes, a denser code than runs (#250, ADR 0021 proposed):
     │   │   │   │       the reference encoder and its vectors, and a trial encoder for the FPGA,
     │   │   │   │       bit for bit the same in simulation and within its limits when built;
     │   │   │   │       nothing sends or reads them

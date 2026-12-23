@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The fields a report says its settings frames with (tags 9 to 12, `docs/packed-stream.md`,
+//! "The design reports itself"): the trigger, the threshold in volts, the outputs and the
+//! settings protocol. A design without a field does not have the feature; a reader that does not
+//! know the tag skips it. Added 2026-12-23 (#241).
+
+// the fields are bit fields of a word, cut to their width on purpose
+#![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
+
+use super::{ReportError, field};
+
+/// Tag 9: the trigger table the design takes. Word 0: levels in bits 7:0, the most count of a
+/// level in 15:8, flags in 23:16 ([`TRIGGER_NOT_CAPTURED`], [`TRIGGER_FOLDED`]). Word 1: the
+/// words sent from before the trigger.
+pub const TAG_TRIGGER: u16 = 9;
+/// Tag 10: the threshold. Eight words: the duty's steps, the settling time in µs, the lowest and
+/// highest voltage, and for sign 0 then sign 1 the voltage at duty 0 and per step. Voltages are
+/// signed microvolts.
+pub const TAG_THRESHOLD: u16 = 10;
+/// Tag 11: the outputs. Word 0 how many, word 1 the unit of period and high time in ps, word 2
+/// the longest period in units.
+pub const TAG_OUTPUTS: u16 = 11;
+/// Tag 12: the settings frames. Word 0 the settings version, word 1 how many status words follow
+/// the report's checksum ([`super::status`]), word 2 flags ([`SETTINGS_LANES`]).
+pub const TAG_SETTINGS: u16 = 12;
+
+/// In a trigger's flags: the trigger sees inputs the capture does not keep.
+pub const TRIGGER_NOT_CAPTURED: u8 = 0x01;
+/// In a trigger's flags: the trigger works when 1 or 2 channels are folded.
+pub const TRIGGER_FOLDED: u8 = 0x02;
+/// In the settings' flags: the start's word 10 names the lanes in use.
+pub const SETTINGS_LANES: u32 = 0x01;
+/// The settings version this version of Logica writes. Adding a tag, a frame or a word does not
+/// raise it; changing the meaning of one does.
+pub const SETTINGS_VERSION: u8 = 1;
+/// The most levels a trigger table has, and the most outputs a frame sets.
+pub const MOST_LEVELS: u8 = 16;
+pub const OUTPUTS: u8 = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TriggerCaps {
+    /// 1 to [`MOST_LEVELS`].
+    pub levels: u8,
+    /// The most count of a level, 1 to 255.
+    pub most_count: u8,
+    /// Words the design sends from before the trigger's sample.
+    pub words_before: u32,
+    pub inputs_not_captured: bool,
+    pub folded: bool,
+}
+
+/// The voltage a sign of the threshold gives: `at_zero_uv + duty * per_step_uv`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThresholdLine {
+    pub at_zero_uv: i32,
+    pub per_step_uv: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThresholdCaps {
+    pub steps: u32,
+    pub settle_us: u32,
+    pub lowest_uv: i32,
+    pub highest_uv: i32,
+    /// For sign 0, then sign 1.
+    pub signs: [ThresholdLine; 2],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputCaps {
+    /// 1 to [`OUTPUTS`].
+    pub outputs: u8,
+    pub unit_ps: u32,
+    pub most_period: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsCaps {
+    pub version: u8,
+    /// Words after the report's checksum, at least [`super::status::STATUS_WORDS`].
+    pub status_words: u8,
+    /// The start's word 10 names the lanes in use.
+    pub lanes_in_use: bool,
+}
+
+/// The features a design says, each absent when it does not have it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Features {
+    pub trigger: Option<TriggerCaps>,
+    pub threshold: Option<ThresholdCaps>,
+    pub outputs: Option<OutputCaps>,
+    pub settings: Option<SettingsCaps>,
+}
+
+impl Features {
+    pub(super) fn encode(&self, fields: &mut Vec<u32>) {
+        if let Some(trigger) = self.trigger {
+            let flags = if trigger.inputs_not_captured { TRIGGER_NOT_CAPTURED } else { 0 }
+                | if trigger.folded { TRIGGER_FOLDED } else { 0 };
+            let word =
+                u32::from(trigger.levels) | u32::from(trigger.most_count) << 8 | u32::from(flags) << 16;
+            fields.extend(field(TAG_TRIGGER, &[word, trigger.words_before]));
+        }
+        if let Some(threshold) = self.threshold {
+            let [plain, signed] = threshold.signs;
+            let body = [
+                threshold.steps,
+                threshold.settle_us,
+                threshold.lowest_uv as u32,
+                threshold.highest_uv as u32,
+                plain.at_zero_uv as u32,
+                plain.per_step_uv as u32,
+                signed.at_zero_uv as u32,
+                signed.per_step_uv as u32,
+            ];
+            fields.extend(field(TAG_THRESHOLD, &body));
+        }
+        if let Some(outputs) = self.outputs {
+            let body = [u32::from(outputs.outputs), outputs.unit_ps, outputs.most_period];
+            fields.extend(field(TAG_OUTPUTS, &body));
+        }
+        if let Some(settings) = self.settings {
+            let flags = if settings.lanes_in_use { SETTINGS_LANES } else { 0 };
+            let body = [u32::from(settings.version), u32::from(settings.status_words), flags];
+            fields.extend(field(TAG_SETTINGS, &body));
+        }
+    }
+
+    /// Reads the body of one of these tags; a longer body is a later design's and its further
+    /// words are ignored. `false` for a tag that is not one of these.
+    pub(super) fn decode(&mut self, tag: u16, body: &[u32]) -> Result<bool, ReportError> {
+        let short = ReportError::Malformed("a field is shorter than its tag has");
+        match tag {
+            TAG_TRIGGER => {
+                let [word, words_before, ..] = *body else { return Err(short) };
+                let flags = (word >> 16) as u8;
+                self.trigger = Some(TriggerCaps {
+                    levels: word as u8,
+                    most_count: (word >> 8) as u8,
+                    words_before,
+                    inputs_not_captured: flags & TRIGGER_NOT_CAPTURED != 0,
+                    folded: flags & TRIGGER_FOLDED != 0,
+                });
+            }
+            TAG_THRESHOLD => {
+                let [steps, settle_us, lowest, highest, a, b, c, d, ..] = *body else { return Err(short) };
+                let line = |at_zero: u32, per_step: u32| ThresholdLine {
+                    at_zero_uv: at_zero as i32,
+                    per_step_uv: per_step as i32,
+                };
+                self.threshold = Some(ThresholdCaps {
+                    steps,
+                    settle_us,
+                    lowest_uv: lowest as i32,
+                    highest_uv: highest as i32,
+                    signs: [line(a, b), line(c, d)],
+                });
+            }
+            TAG_OUTPUTS => {
+                let [outputs, unit_ps, most_period, ..] = *body else { return Err(short) };
+                let outputs = u8::try_from(outputs).unwrap_or(u8::MAX);
+                self.outputs = Some(OutputCaps { outputs, unit_ps, most_period });
+            }
+            TAG_SETTINGS => {
+                let [version, status_words, flags, ..] = *body else { return Err(short) };
+                self.settings = Some(SettingsCaps {
+                    version: u8::try_from(version).unwrap_or(u8::MAX),
+                    status_words: u8::try_from(status_words).unwrap_or(u8::MAX),
+                    lanes_in_use: flags & SETTINGS_LANES != 0,
+                });
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    pub(super) fn check(&self) -> Result<(), ReportError> {
+        let wrong = |what| Err(ReportError::Malformed(what));
+        if self.trigger.is_some_and(|t| !(1..=MOST_LEVELS).contains(&t.levels) || t.most_count == 0) {
+            return wrong("the trigger has no levels, more than 16, or counts to 0");
+        }
+        if self.threshold.is_some_and(|t| {
+            t.steps == 0 || t.lowest_uv >= t.highest_uv || t.signs.iter().any(|line| line.per_step_uv == 0)
+        }) {
+            return wrong("the threshold has no steps, no range or a step of no voltage");
+        }
+        if self
+            .outputs
+            .is_some_and(|o| !(1..=OUTPUTS).contains(&o.outputs) || o.unit_ps == 0 || o.most_period == 0)
+        {
+            return wrong("the outputs are none or more than 4, or have no unit or period");
+        }
+        if self
+            .settings
+            .is_some_and(|s| s.version == 0 || usize::from(s.status_words) < super::status::STATUS_WORDS)
+        {
+            return wrong("the settings have version 0 or fewer status words than a status has");
+        }
+        Ok(())
+    }
+}

@@ -2,7 +2,7 @@
 //
 // A trial: the packer at a word a clock with blocks of changes in place of blocks of runs
 // (README.md, "Blocks of changes, a trial"; devices/fnirsi-dla/docs/packed-stream.md, "Blocks of
-// changes"; docs/adr/0020-blocks-of-changes.md, proposed). NO DESIGN MAY SEND WHAT IT MAKES: no
+// changes"; docs/adr/0021-blocks-of-changes.md, proposed). NO DESIGN MAY SEND WHAT IT MAKES: no
 // reader takes such a block. It is here to be simulated and to be placed for its size and speed.
 //
 // It takes the place of word_packer: the same words in, the same whole blocks out, the same
