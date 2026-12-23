@@ -14,14 +14,21 @@ use logica_fnirsi_dla_protocol::packed::Width;
 use crate::capture::{MAX_SAMPLES, capabilities, width_for};
 
 /// The rates a person is offered, as far as a design's base rate and divider allow them.
-const RATES_HZ: [f64; 23] = [
-    1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 62.5e6, 50e6, 25e6, 20e6, 10e6, 5e6, 2e6, 1e6, 500e3, 200e3,
-    100e3, 50e3, 20e3, 10e3, 5e3, 2e3, 1e3,
+const RATES_HZ: [f64; 25] = [
+    1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 62.5e6, 50e6, 40e6, 25e6, 20e6, 10e6, 5e6, 4e6, 2e6, 1e6, 500e3,
+    200e3, 100e3, 50e3, 20e3, 10e3, 5e3, 2e3, 1e3,
 ];
 
 /// The clocks of a sample of a folded mode: the base rate itself (1 GS/s for the fast design).
 /// A mode that folds 2 and 1 channels takes this one rate (its flags in the report, `folds`).
 const FOLD_DIVIDE: u32 = 1;
+
+/// Whether the design waits for a trigger: it reports a window to hold the samples before one
+/// (tag 6). Without a window a start's trigger words are not read, so a capture would begin at
+/// once.
+fn has_trigger(report: &Report) -> bool {
+    report.window_words.is_some_and(|words| words > 0)
+}
 
 /// The fewest base clocks a sample of `mode` takes: its plain top, or the faster top of its rates
 /// that pack ([`Report::offered_packs`]), which are gap-free only while the signal packs.
@@ -47,8 +54,8 @@ fn takes(report: &Report, mode: &Mode, divide: u32, most_divide: u32) -> bool {
 /// whole number of the design's base clocks and that a width takes (only its top rate, for a
 /// width that says so), and for each width it offers (with the memory as it is) the top rate for
 /// that many channels, the top of its rates that pack where it has them (gap-free only while
-/// the signal packs: [`Plan::packs`]). `None` when the report offers no width, in which
-/// case the fixed capabilities stand.
+/// the signal packs: [`Plan::packs`]); and one trigger level, or none for a design without a
+/// window. `None` when the report offers no width, in which case the fixed capabilities stand.
 pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities> {
     let modes = report.offered();
     modes.last()?;
@@ -102,6 +109,7 @@ pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities>
         limits,
         max_samples: Some(MAX_SAMPLES),
         modes: vec![CaptureMode::Stream],
+        trigger_levels: u32::from(has_trigger(report)),
         ..capabilities(inputs)
     })
 }
@@ -118,6 +126,9 @@ pub struct Plan {
     /// Sample times in each sample of a block: 1, or 2 or 4 when 2 or 1 channels are folded
     /// into 4 lanes (`fpga::fast_fold`). The rate and the sample counts are of sample times.
     pub times: u32,
+    /// Whether the design can wait for a trigger ([`has_trigger`]; one that did not report is
+    /// taken to).
+    waits: bool,
     /// The lane of each channel asked for, in the order asked for. When folded, the lane is the
     /// channel's among the channels, in each sample time.
     lanes: Vec<(u32, u32)>,
@@ -136,6 +147,11 @@ impl Plan {
         trigger: &logica_device::Trigger,
         samples: logica_core::Sample,
     ) -> Result<fpga_wire::Trigger, DeviceError> {
+        if !self.waits {
+            return Err(DeviceError::new(
+                "This device has no hardware trigger; capture without one and search the capture instead.",
+            ));
+        }
         if self.times > 1 {
             return Err(DeviceError::new(
                 "This capture is folded to sample 1 or 2 channels at 1 GS/s, and a folded capture cannot wait for a trigger. Remove the trigger, or capture 3 or 4 channels at 500 MS/s or less.",
@@ -161,7 +177,15 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
             DeviceError::new("Choose one of the offered sample rates: 100 MHz divided by a whole number.")
         })?;
         let lanes = channels.iter().map(|&channel| (channel, channel)).collect();
-        return Ok(Plan { width: width_for(channels), divide, map: None, times: 1, lanes, packs: false });
+        return Ok(Plan {
+            width: width_for(channels),
+            divide,
+            map: None,
+            times: 1,
+            waits: true,
+            lanes,
+            packs: false,
+        });
     };
 
     let modes = report.offered();
@@ -251,7 +275,7 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
         (Some(map).filter(|map| !map.is_first()), lanes)
     };
     let packs = !mode.takes(divide, report.most_divide);
-    Ok(Plan { width, divide, map, times: 1, lanes, packs })
+    Ok(Plan { width, divide, map, times: 1, waits: has_trigger(report), lanes, packs })
 }
 
 /// The setup of 1 or 2 `inputs` (sorted) folded into 4-lane blocks at the base rate: the lanes
@@ -264,7 +288,7 @@ fn folded_plan(report: &Report, inputs: &[u32]) -> Plan {
     let map =
         if report.any_inputs { LaneMap::folded(&order).ok().filter(|map| !map.is_first()) } else { None };
     let lanes = (0..).zip(inputs).map(|(lane, &input)| (input, lane)).collect();
-    Plan { width, divide: FOLD_DIVIDE, map, times, lanes, packs: false }
+    Plan { width, divide: FOLD_DIVIDE, map, times, waits: has_trigger(report), lanes, packs: false }
 }
 
 #[cfg(test)]

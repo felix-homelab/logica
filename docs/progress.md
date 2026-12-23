@@ -90,7 +90,10 @@ Logica
     │   ├── [x] Checks the application at every start; flash commands over USB 2;
     │   │       can replace itself; fits the 4 KiB the board leaves
     │   ├── [x] Runs on a device; FNIRSI's firmware was put back through it
-    │   └── [x] The app lists an analyser that waits in it and writes firmware to it
+    │   ├── [x] The app lists an analyser that waits in it and writes firmware to it
+    │   └── [~] Both images in one safe order, the watchdog only for our own firmware:
+    │           tested with a stop at every step on the simulated flash; writing the
+    │           FPGA's flash and a power cut have not run on a device (#240)
     │
     ├── [~] MCU firmware (firmware/application)
     │   ├── [x] Starts under the bootloader; clock; USB 2; identity; the way back to the
@@ -165,8 +168,9 @@ Logica
     │       │       that pack (tag 8), offered as each width's top with a note when they
     │       │       dropped. A capture on a design that reports 4, 8, 16 and 32
     │       │       lanes is tested against the fake firmware, every sample checked: the rate
-    │       │       per channel count, any N inputs by a lane map, a trigger on lanes, a
-    │       │       dropped block as a gap; no capture through the driver on a device
+    │       │       per channel count, any N inputs by a lane map, a trigger on lanes
+    │       │       (offered only where the design reports a window; the fast design
+    │       │       reports none), a dropped block as a gap; no capture through the driver on a device
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [ ] The threshold in volts and the outputs from the app
     │       └── [ ] Buffer mode: the analyser's memory
@@ -229,7 +233,8 @@ Logica
     │   │   │           2.4 and 4.1 GS/s through the host's intake; no trigger when folded);
     │   │   │           tested against the fake firmware, not on a device. Since builds 131,
     │   │   │           132 every width also samples at any rate of 1 GS/s divided by a whole
-    │   │   │           number down to 1 MS/s (1-2-5 steps and the powers of two offered), in
+    │   │   │           number down to 1 MS/s (1-2-5 steps, the powers of two and the stock's
+    │   │   │           40 and 4 MS/s offered), in
     │   │   │           plain blocks; on a device top, middle and 1 MS/s of each width for
     │   │   │           1 s and 1 minute, 50 runs, nothing dropped, lost or wrong; the
     │   │   │           inputs build at the same rates, nothing wired. Since builds 135, 136

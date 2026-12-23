@@ -21,7 +21,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   every capture and sends it through the analyser's 512 MB of memory, so at these rates a USB
   link that takes nothing for 2 seconds costs no sample, whatever the signal; after that every
   drop is said. The driver does not read the report's list of rates yet, so up to 16 channels it
-  still offers 62.5 MS/s, and not 40 and 4 MS/s. Simulated and built, not run on a device. (#245)
+  still offers 62.5 MS/s. Simulated and built, not run on a device. (#245)
+
+- **The DLA driver offers 4 and 40 MS/s, the two rates of the stock analyser that were missing.**
+  4 MS/s is offered with every capture design; 40 MS/s only with a design that reports its rates,
+  as it is no whole number of the older designs' 100 MHz clock. Tested against the fake firmware;
+  not run on a device. (#249)
 
 - **The fast capture design packs every capture, so each width samples twice as fast.** On the
   DLA-32 Plus 4 channels reach 1 GS/s, 8 reach 500 MS/s, 16 reach 250 MS/s and 32 reach
@@ -197,6 +202,20 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   (#88)
 
 ### Fixed
+
+- **A firmware update of the DLA that stops never starts new firmware with the old FPGA image.**
+  The app wrote the MCU application and recorded it before it replaced the FPGA image, so a power
+  cut at that moment could leave a pair that does not fit. It now writes the FPGA image first and
+  records both at the end: a stopped update starts the old firmware, the new one or the
+  bootloader, and can be run again. FNIRSI's firmware put back after Logica's also no longer keeps
+  the watchdog setting of Logica's, which could have reset it at every start. The bootloader is
+  unchanged. Tested on the simulated flash; no update was cut off on a device. (#251)
+
+- **A capture design without a trigger no longer offers one.** The DLA driver offered one trigger
+  level for every design that reported itself, also the fast design, which has none: the capture
+  started at once and only said that the trigger did not fire. It now offers a trigger only where
+  the design's report gives a window for it, and says that there is no hardware trigger
+  otherwise. Tested against the fake firmware; not run on a device. (#248)
 
 - **`dla_fw usb3 stay` says rightly when the analyser leaves USB 3.** Its help said after 10 s
   without a command; the firmware only goes back when no first command came within 10 s, and

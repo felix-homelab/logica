@@ -9,27 +9,58 @@ use logica_dla_bootloader::layout::{APPLICATION, SETTINGS};
 use logica_dla_bootloader::sim::{Op, Sim};
 
 use super::*;
-use crate::boot_wire::REPLY_BYTES;
+use crate::boot_wire::{BOOT_SELECT, COMMIT, ERASE, PROGRAM, REPLY_BYTES};
+
+mod order;
 
 /// An analyser in our bootloader, on the computer.
 struct Analyser {
     sim: Sim,
     commands: Commands,
     reply: Option<Vec<u8>>,
+    /// How many commands that change flash still go through, and what happens to the next.
+    fault: Option<(usize, Fault)>,
+}
+
+/// What goes wrong with a command while the analyser keeps its power.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    /// The flash does not do it, and the bootloader says so.
+    Refused,
+    /// The bootloader does it, and the computer hears no more of it.
+    NoReply,
 }
 
 impl Analyser {
     fn new() -> Self {
         let mut sim = Sim::new();
         sim.put(SETTINGS.start + 4, &[0]);
-        Self { sim, commands: Commands::new(Wait::NoRecord), reply: None }
+        Self::with(sim)
+    }
+
+    fn with(sim: Sim) -> Self {
+        Self { sim, commands: Commands::new(Wait::NoRecord), reply: None, fault: None }
+    }
+
+    /// Whether the fault strikes at this command.
+    fn strikes(&mut self, command: &[u8]) -> Option<Fault> {
+        if ![ERASE, PROGRAM, COMMIT, BOOT_SELECT].contains(&command[1]) {
+            return None;
+        }
+        let (left, fault) = self.fault?;
+        self.fault = left.checked_sub(1).map(|left| (left, fault));
+        (left == 0).then_some(fault)
     }
 }
 
 impl Link for Analyser {
     fn send(&mut self, command: &[u8]) -> Result<(), DeviceError> {
         let mut reply = [0; REPLY_BYTES];
-        self.reply = self.commands.handle(&mut self.sim, command, &mut reply).then(|| reply.to_vec());
+        let fault = self.strikes(command);
+        self.sim.fail_writes = fault == Some(Fault::Refused);
+        let answered = self.commands.handle(&mut self.sim, command, &mut reply);
+        self.sim.fail_writes = false;
+        self.reply = (answered && fault != Some(Fault::NoReply)).then(|| reply.to_vec());
         Ok(())
     }
 
@@ -151,8 +182,9 @@ fn an_empty_analyser_gets_both_images_and_starts() {
     let summary = firmware.run(&file, &mut |progress| steps.push(progress)).unwrap();
     assert_eq!(
         summary,
-        "wrote the MCU application (APP_DLA32_V1.1_260520.bin), wrote the FPGA image (FPGA_DLA32_V1.0.4_260519.bin), started the firmware"
+        "wrote the FPGA image (FPGA_DLA32_V1.0.4_260519.bin), wrote the MCU application (APP_DLA32_V1.1_260520.bin), started the firmware"
     );
+    // nothing is recorded first, because no record is in force that could start anything;
     // progress never goes back, counts both images and ends at the end
     let total = 0x2348 + 0x3210;
     assert!(steps.iter().all(|step| step.total == total));
@@ -161,15 +193,19 @@ fn an_empty_analyser_gets_both_images_and_starts() {
         steps.last().map(|step| (step.step.as_str(), step.done)),
         Some(("Starting the firmware", total))
     );
-    let texts: Vec<&str> = steps.iter().map(|step| step.step.as_str()).collect();
-    for text in [
-        "Writing the MCU application",
-        "Checking the MCU application",
-        "Writing the FPGA image",
-        "Checking the FPGA image",
-    ] {
-        assert!(texts.contains(&text), "{text} in {texts:?}");
-    }
+    let mut texts: Vec<&str> = steps.iter().map(|step| step.step.as_str()).collect();
+    texts.dedup();
+    assert_eq!(
+        texts,
+        [
+            "Writing the FPGA image",
+            "Checking the FPGA image",
+            "Writing the MCU application",
+            "Checking the MCU application",
+            "Recording the firmware as installed",
+            "Starting the firmware",
+        ]
+    );
 
     let mut analyser = close(firmware);
     assert_eq!(analyser.sim.resets, 1, "the chip was restarted");
@@ -222,10 +258,10 @@ fn an_application_nobody_committed_is_only_recorded() {
     let mut firmware = open(analyser);
     let plan = firmware.plan(&file).unwrap();
     assert_eq!((plan.parts[0].installed, plan.parts[1].installed), (true, true));
-    assert!(plan.notes.iter().any(|note| note.contains("no record of it")), "{:?}", plan.notes);
+    assert!(plan.notes.iter().any(|note| note.contains("no record that says so")), "{:?}", plan.notes);
     assert_eq!(
         firmware.run(&file, &mut |_| {}).unwrap(),
-        "recorded the MCU application as installed, started the firmware"
+        "recorded the firmware as installed, started the firmware"
     );
     let mut analyser = close(firmware);
     assert!(analyser.sim.erased().is_empty(), "nothing was erased");

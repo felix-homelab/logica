@@ -170,11 +170,11 @@ The faster ones are more than 250 MB/s of samples, the most the relay passes wit
 **Which rates.** The design takes every whole divide from the top to 2^24 - 1 ns; which of
 those a person is offered is the driver's list (`driver/src/design.rs`, `RATES_HZ`): the
 1-2-5 steps (500, 200, 100, 50, 20, 10, 5, 2, 1 MS/s) and the powers of two above them (250,
-125, 62.5 MS/s), and 25 MS/s, as far as a width's top allows. That is the list the window
-already has for every design, and every entry from 1 GS/s down is a whole number of
-nanoseconds, so no step needed a divider of its own. The report says 1,000 as the most divide
-(1 MS/s, `design::FAST_MOST_DIVIDE`): the floor this step was asked for, and the slowest rate
-tried on a device. Slower would only need a larger number in the report; a block of 4 lanes
+125, 62.5 MS/s), 25 MS/s, and the stock analyser's 40 and 4 MS/s (25 and 250 ns), as far as
+a width's top allows. Every entry from 1 GS/s down is a whole number of nanoseconds, so no
+step needed a divider of its own. `check.sh` also runs 25 and 250 ns, on 8 and 32 lanes. The
+report says 1,000 as the most divide (1 MS/s, `design::FAST_MOST_DIVIDE`): the floor this step
+was asked for, and the slowest rate tried on a device. Slower would only need a larger number in the report; a block of 4 lanes
 at 1 MS/s already takes 2 ms to fill, at 1 kS/s it would take 2 s, which the host's stop and
 live view have not been tried with.
 
@@ -318,9 +318,9 @@ and below each the stock's other rates down to 1 MS/s, 40 and 4 MS/s included.
   later changes the report only.
 - **What the host does with it today.** The protocol crate and the driver do not know tag 13
   yet and skip it. From the widths the driver offers 32 channels at up to 50 MS/s and refuses
-  more; up to 16 channels it still offers 62.5 MS/s, and it never offers 40 and 4 MS/s, which its
-  own list lacks. `fast_release_report.v` is not written by `design_report` either, as the
-  crate has no such report; the testbench reads it field by field instead.
+  more; up to 16 channels it still offers 62.5 MS/s, from its own list (which has the stock's 40
+  and 4 MS/s since #249). `fast_release_report.v` is not written by `design_report` either, as
+  the crate has no such report; the testbench reads it field by field instead.
 
 ## Files
 
@@ -530,8 +530,10 @@ and do.
 On the build server the 61 runs of `check.sh` were run on the design from before and on this one:
 every run passes and gives **the same blocks, byte for byte**, those with drops included, as a word
 leaves `fast_modes` in the same clock as before (sims 147, 148). So do 39 runs with the modes in
-plain blocks (`PACKED = 0`, as the first release has them: every mode, and the lower rates; sim
-149, which the server's time limit ended, and 151 with the rest). The reference decoder was not run again; it passed the same blocks before ("Packed").
+plain blocks (`PACKED = 0`: every mode, and the lower rates; sim 149, which the server's time
+limit ended, and 151 with the rest). The whole of `check.sh`, with the reference decoder and the
+reports, then ran on the Mac (Icarus Verilog 13): all 61 runs pass, and so do the six at 40 and
+4 MS/s that came with #249.
 
 **The release build** (2026-12-23, #241): `check_release.sh`, which needs no cargo, runs
 `fast_tb.v` with `RELEASE = 1`: the packer, the DDR3's controller on our model of the memory (32
@@ -568,7 +570,10 @@ the block does not say, and a memory that is written on when it is full.
 
 All of it ran on the build server: the eight faults and 8 of the runs in sim 167, the other 36 in
 168 to 170. Then 12 of the bench builds' runs, packed and plain, with the testbench as it is now
-(sim 172). The reference decoder was not run on the new blocks, as it needs cargo.
+(sim 172). The whole of `check.sh` then ran on the Mac (Icarus Verilog 13), and the reference
+decoder reads every block of the pattern's 16 release runs; the six bench runs of #249 pass too.
+`fast_release_report.v` is checked by the testbench only, as the protocol crate has no such
+report yet.
 
 ## Building it
 
@@ -684,8 +689,8 @@ width register into the count of run words (13 levels) in 135, into the run's co
 The builds without the memory are unchanged (`PACKED = 0`).
 
 2026-12-23, one divider for every mode (#241), from one archive (`3ac841b9...`); timing met on the
-first seed. Builds 142 and 143 are `fast_memory_top` with `PACKED = 0`, set in the archive only,
-as the first release will be built; 143 has the sources from before:
+first seed. Builds 142 and 143 are `fast_memory_top` with `PACKED = 0`, set in the archive only;
+143 has the sources from before:
 
 | Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
 |---|---|---|---|---|---|---|---|---|---|
