@@ -72,7 +72,10 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
     So the MCU switches its block on (its number to 0), sends a start, and relays: no fresh
     load of the design before each capture, and any rate of 100 MHz / 2 to 16,777,215 without a
     build.
-  - **stop** (2): no more samples; the block in work goes out as the capture's last.
+  - **stop** (2): no more samples; the block in work goes out as the capture's last. A stop that
+    comes while a start is still being done ends that capture before its first sample, without a
+    last block. A start takes under a microsecond, or with the memory until the memory is empty.
+    Until 2026-12-23 such a stop was forgotten and the design sampled on.
   - **describe** (3), with `REPORT` = 1 (the fast design's builds with the modes,
     [gateware/fast](../fast/README.md), "The report"): the next credit gets the top's report
     as a frame of its own, before any block, and begins no sampling. The stream and inputs
@@ -168,7 +171,9 @@ sample 2,072 with the trigger at 3,072; and on a falling edge of line 10 (at eve
 2,048th sample) with 2,049 asked for before it, a sample in every clock: the edge at 2,048
 has one too few before it and is passed over, so the trigger is at 4,096 and the capture
 from sample 2,047. In the overflow at most three
-drops may be told to the packer. Fifteen wrong copies of the window fail (firing before the
+drops may be told to the packer. Last come 40 stops, 0 to 39 of the MCU's clocks after a start,
+with a credit in between, none of which may leave the design sampling, and two starts right
+behind another, whose settings must hold and which must wait for a credit of their own. Fifteen wrong copies of the window fail (firing before the
 samples asked for are there, or one sample sooner, discarding after
 the trigger fired, no mark, no skip to the window's start, drops not told, one short, not
 counted, told twice, or the count kept after it went in, the sample after a drop lost, the

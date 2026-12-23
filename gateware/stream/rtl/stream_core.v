@@ -637,11 +637,17 @@ module stream_core #(
     initial start_lanes = 96'd0;
     reg         restart_back_met = 1'b0;
     reg         restart_back = 1'b0;
-    // From a start until the oscillator's side says it is done: nothing goes out.
-    wire        restarting = restart_asked != restart_back;
+    // From a start until the oscillator's side says it is done: nothing goes out. A start that
+    // comes meanwhile is done after it (`start_again`): its toggle would undo the first one's.
+    reg         start_again = 1'b0;
+    wire        restarting = restart_asked != restart_back || start_again;
     reg         zero = 1'b0;            // the sender's number back to 0
     initial go = 1'b0;
     reg         armed = 1'b1;           // the next credit starts sampling
+    // That credit came while a start was being done, which with the memory lasts until the FIFO
+    // is empty: `go` turns over after it, and not at all if a stop comes first. Told at once, the
+    // other side would do the stop before the go, and sample on.
+    reg         go_later = 1'b0;
 
     // Not in the clock in which `sent` is high: the buffer is let go in that one. Not while
     // the MCU asks or sends, nor in the clock in which its frame ends: that frame may be a
@@ -794,9 +800,19 @@ module stream_core #(
                         rx_words >= 11'd6, rx_words >= 11'd2,
                         rx_words >= 11'd1};
         // The credit a describe's report takes does not begin sampling.
-        if (credit && armed && !(REPORT != 0 && (report_owed || describe_came))) begin
-            go <= !go;
+        // Nor does one in the very clock of a start or a stop: that frame decides.
+        if (credit && armed && !start_came && !stop_came && !(REPORT != 0 && (report_owed || describe_came))) begin
+            if (restarting) go_later <= 1'b1;
+            else go <= !go;
             armed <= 1'b0;
+        end
+        if (go_later && !restarting && !start_came && !stop_came) begin
+            go <= !go;
+            go_later <= 1'b0;
+        end
+        if (start_again && restart_asked == restart_back) begin
+            restart_asked <= !restart_asked;
+            start_again <= 1'b0;
         end
         if (start_came) begin
             start_divide <= start_words[0] ? got[0][23:0] : 24'd0;
@@ -811,7 +827,9 @@ module stream_core #(
             start_edge <= start_words[2] ? got[4] : 32'd0;
             start_pre <= start_words[2] ? got[5][15:0] : 16'd0;
             start_lanes <= start_words[3] ? {got[KEEP_BITS == 4 ? 8 : 0], got[KEEP_BITS == 4 ? 7 : 0], got[6]} : 96'd0;
-            restart_asked <= !restart_asked;
+            if (restarting) start_again <= 1'b1;
+            else restart_asked <= !restart_asked;
+            go_later <= 1'b0;
             owed <= 8'd0;
             frames <= 26'd0;
             empty_next <= 1'b0;
@@ -821,6 +839,7 @@ module stream_core #(
         if (stop_came) begin
             stop_asked <= !stop_asked;
             armed <= 1'b0;
+            go_later <= 1'b0;
         end
 
         // Green for 255 clocks of the link's: a blink, to the eye a glow while frames go.

@@ -263,6 +263,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A capture stopped right after its start ends in the design too.** A stop that came while the
+  capture design was still emptying its memory for the new capture was forgotten: the design
+  captured on and refused the next trigger. Simulated and built, not run on a device. (#285)
+
 - **The DLA driver copes with old answers from the capture design.** With today's firmware the
   answer to a question often belongs to an earlier one, so a design could look as if it had no
   report or had refused a trigger. The driver now asks again, a few times, and sends a refused
