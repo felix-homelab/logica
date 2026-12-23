@@ -38,15 +38,13 @@ fn rising(channel: u32) -> Vec<TriggerLevel> {
 }
 
 #[test]
-fn the_table_goes_before_the_start_with_a_nonce_the_design_does_not_hold() {
+fn the_table_goes_before_the_start_with_a_new_nonce() {
     use TriggerKind::{Change, Falling, High, Low, Rising};
     let kinds = [(0, Low), (1, High), (2, Rising), (30, Falling), (31, Change)];
     // 16 levels, the last counting to 255, on inputs the capture does not read
     let mut levels = vec![one(&kinds, 1); 16];
     levels[15].count = 255;
     let mut bench = release(&[]);
-    // the last session's table, at the highest nonce there is
-    bench.fake.chip.status = Some(Status { trigger_table: u16::MAX, ..Status::default() });
     let stop = StopSignal::new();
     stop.stop();
     {
@@ -59,9 +57,9 @@ fn the_table_goes_before_the_start_with_a_nonce_the_design_does_not_hold() {
     let kinds: Vec<u32> = sent.iter().map(|(user, _)| *user).collect();
     let (describe, table) = (fpga_wire::DESCRIBE, settings::TRIGGER_TABLE);
     // and after the stop it is asked how far the trigger got
-    assert_eq!(kinds, [describe, table, describe, fpga_wire::START, fpga_wire::STOP, describe]);
-    let read = TriggerTable::from_words(&sent[1].1).unwrap();
-    assert_eq!(read.nonce, 1);
+    assert_eq!(kinds, [table, describe, fpga_wire::START, fpga_wire::STOP, describe]);
+    let read = TriggerTable::from_words(&sent[0].1).unwrap();
+    assert_ne!(read.nonce, 0);
     assert_eq!(read.levels.len(), 16);
     assert_eq!((read.levels[0].count, read.levels[15].count), (1, 255));
     let mut inputs = [Condition::Off; 32];
@@ -75,9 +73,9 @@ fn the_table_goes_before_the_start_with_a_nonce_the_design_does_not_hold() {
         inputs[input] = condition;
     }
     assert!(read.levels.iter().all(|level| level.inputs == inputs));
-    let start = &sent[3].1;
+    let start = &sent[2].1;
     assert_eq!(start.len(), 12);
-    assert_eq!(start[11], 1 | 1 << 16, "wait for the table, with its nonce");
+    assert_eq!(start[11], 1 | u32::from(read.nonce) << 16, "wait for the table, with its nonce");
 }
 
 #[test]
@@ -96,6 +94,10 @@ fn a_design_that_does_not_take_the_table_gives_an_error_and_no_capture() {
         }
         assert!(bench.fake.chip.sent.iter().all(|(user, _)| *user != fpga_wire::START));
         assert!(bench.fake.chip.link.is_none(), "the block is off again");
+        // a design that answers gets one stop and the table once more, a silent one does not
+        let tables = bench.fake.chip.sent.iter().filter(|sent| sent.0 == settings::TRIGGER_TABLE).count();
+        let stops = bench.fake.chip.sent.iter().filter(|sent| sent.0 == fpga_wire::STOP).count();
+        assert_eq!((tables, stops), if silent { (1, 0) } else { (2, 1) });
     }
 }
 
@@ -216,4 +218,97 @@ fn what_a_table_cannot_ask_is_refused_when_configured() {
     let twice = vec![one(&[(0, TriggerKind::High), (0, TriggerKind::High)], 1)];
     device.configure(&config(vec![0], 1e6, 1_000, twice)).unwrap();
     assert!(bench.fake.chip.sent.is_empty(), "nothing goes to the design before the run");
+}
+
+#[test]
+fn a_table_refused_because_a_capture_still_runs_is_sent_again_after_a_stop() {
+    let mut bench = release(&triggered(Width::W4, 500, square));
+    bench.fake.chip.running = 1;
+    let mut sink = Recorder::default();
+    {
+        let mut device = device(&mut bench);
+        device.configure(&config(vec![9], 100e6, 100, rising(9))).unwrap();
+        device.run(&mut sink, &StopSignal::new()).unwrap();
+    }
+    assert_eq!(sink.trigger, Some(32));
+    let sent: Vec<u32> = bench.fake.chip.sent.iter().map(|sent| sent.0).collect();
+    let (table, describe) = (settings::TRIGGER_TABLE, fpga_wire::DESCRIBE);
+    // refused and asked the limited number of times, stopped, sent once more and taken
+    let expected = [table, describe, describe, describe, describe, fpga_wire::STOP, table, describe];
+    assert_eq!(sent[..8], expected);
+    assert_eq!(sent[8], fpga_wire::START);
+}
+
+#[test]
+fn a_capture_that_a_stop_does_not_end_gives_the_error_after_one_stop() {
+    let mut bench = release(&[]);
+    bench.fake.chip.running = 3;
+    {
+        let mut device = device(&mut bench);
+        device.configure(&config(vec![0], 1e6, 1_000, rising(0))).unwrap();
+        let error = device.run(&mut Recorder::default(), &StopSignal::new()).unwrap_err();
+        assert!(error.0.contains("did not take the trigger table"), "{}", error.0);
+    }
+    assert_eq!(bench.fake.chip.running, 2, "one stop");
+    assert!(bench.fake.chip.sent.iter().all(|(user, _)| *user != fpga_wire::START));
+}
+
+/// The words a design answered with before: its report and the status of an earlier capture.
+fn old_status(status: Status) -> Vec<u32> {
+    let mut words = fast_release(false, true).encode().unwrap();
+    words.extend(status.encode());
+    words
+}
+
+/// What a block of an earlier capture looks like to a reader of the design's answer.
+const OLD_BLOCK: [u32; 14] = [0x504C_0001; 14];
+
+#[test]
+fn an_old_answer_after_the_table_is_asked_again_and_the_capture_goes() {
+    // an earlier capture's status, which holds another table, and a block of it
+    let earlier = Status { start: 7, trigger_table: 7, ..Status::default() };
+    for old in [old_status(earlier), OLD_BLOCK.to_vec()] {
+        let mut bench = release(&triggered(Width::W4, 500, square));
+        bench.fake.chip.old = [Some(old)].into();
+        let mut sink = Recorder::default();
+        let mut device = device(&mut bench);
+        device.configure(&config(vec![9], 100e6, 100, rising(9))).unwrap();
+        device.run(&mut sink, &StopSignal::new()).unwrap();
+        assert_eq!(sink.trigger, Some(32));
+    }
+}
+
+#[test]
+fn only_old_answers_after_the_table_start_no_capture() {
+    let earlier = Status { start: 7, trigger_table: 7, ..Status::default() };
+    for old in [old_status(earlier), OLD_BLOCK.to_vec()] {
+        let mut bench = release(&[]);
+        bench.fake.chip.old = vec![Some(old); 100].into();
+        {
+            let mut device = device(&mut bench);
+            device.configure(&config(vec![0], 1e6, 1_000, rising(0))).unwrap();
+            let error = device.run(&mut Recorder::default(), &StopSignal::new()).unwrap_err();
+            assert!(error.0.contains("did not take the trigger table"), "{}", error.0);
+        }
+        assert!(bench.fake.chip.sent.iter().all(|(user, _)| *user != fpga_wire::START));
+        assert!(bench.fake.chip.link.is_none(), "the block is off again");
+    }
+}
+
+#[test]
+fn an_old_status_after_the_stop_does_not_say_how_far_this_trigger_got() {
+    // the table's status goes as it is; the first answer after the stop is from before it
+    let earlier = Status { start: 7, trigger_table: 7, level: 2, ..Status::default() };
+    let mut bench = release(&[]);
+    bench.fake.chip.reached = 1;
+    bench.fake.chip.old = [None, Some(old_status(earlier))].into();
+    let stop = StopSignal::new();
+    stop.stop();
+    let mut sink = Recorder::default();
+    let mut device = device(&mut bench);
+    let levels = vec![one(&[(0, TriggerKind::Rising)], 1); 3];
+    device.configure(&config(vec![0], 1e6, 1_000, levels)).unwrap();
+    device.run(&mut sink, &stop).unwrap();
+    let words = "The trigger did not fire: it was still waiting for level 2 of 3.";
+    assert!(sink.notes.iter().any(|note| note == words), "{:?}", sink.notes);
 }

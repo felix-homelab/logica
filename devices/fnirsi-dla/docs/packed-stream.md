@@ -398,10 +398,15 @@ trigger words, so the capture would begin at once and only say that the trigger 
 design that did not report itself keeps its one level.
 
 **The driver's side of the table** (#241, slice D1, added 2026-12-23; against the fake firmware, not
-on a device). Before the start the driver asks the design for its status, sends the table under a
-nonce one above the one it holds, and asks again: only when the status gives that nonce back does a
-start follow, of 12 words, word 11 bit 0 set and the nonce. Otherwise nothing is captured and it
-says so. The conditions name inputs, so inputs that are not captured and folded captures can
+on a device). Before the start the driver sends the table under a new nonce (counted on from
+a random one, never 0) and asks for the status: only when a status gives that nonce back does a
+start follow, of 12 words, word 11 bit 0 set and the nonce. A design that answers without the
+nonce gets a stop and the table once more, as it refuses a table while a capture runs; if it
+is still not confirmed nothing is captured and the driver says so. The bench saw a stop that did
+not end the capture (#241, 2026-12-23): the driver only copes with that, and why a stop is
+sometimes lost (in the firmware, on the link or in the design) is open. The status after a
+capture without the trigger counts only with that nonce as both the table's and the start's, so
+that one from before the start does not say how far it got. The conditions name inputs, so inputs that are not captured and folded captures can
 trigger where tag 9 says so. It reads the stream with `StartRule::BeforeTrigger` and the report's
 250 words, and **keeps the last 32 samples** before the trigger's (sample times, also folded; fewer
 in a capture of 32 samples or less), so the trigger is at sample 32. A continuous level, a count
@@ -437,7 +442,16 @@ cannot (every one before #227, also 0.2.0) is not asked. A design from before th
 one before the fast design's builds with the modes) either sends nothing, or, where a credit
 alone starts it, answers with a block, which is not a report. A design that sends nothing or
 takes no frame leaves the fixed capabilities; so does an answer that cannot be read as a
-report, and the first capture then says why in a note. That firmware is tested against the
+report. The first capture then says why in a note, and **a trigger is refused** when
+configured: whether the design would wait is not known, and one that ignores the start's trigger
+words would capture at once. Designs from before the report therefore take no trigger on a
+firmware that can ask; on one that cannot, they do as before.
+
+**Answers from before.** The firmware installed today often passes on an older answer, or a
+block of a capture, instead of the answer to the frame it has just sent (#241), and the describe
+frame carries nothing that an answer gives back. So the driver asks up to 4 times: for a report
+until two answers in a row are the same (or takes the last that read), for a status until one
+holds the nonce just sent. That firmware is tested against the
 driver and installed since 2026-12-20; one report has been read on a device (2026-12-23, the
 fast pattern design, version 0.3.0). A design ignores the describe frame's payload; the layout
 is what the design's simulation and the driver are written against.
