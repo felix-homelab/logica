@@ -9,12 +9,22 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The fast capture design packs every capture, so each width samples twice as fast.** On the
+  DLA-32 Plus 4 channels reach 1 GS/s, 8 reach 500 MS/s, 16 reach 250 MS/s and 32 reach
+  125 MS/s. These rates are gap-free only while the signal changes seldom enough to pack. On the
+  bench that was about 64 million changes a second. A busier signal drops whole blocks once the
+  analyser's memory is full. The design says every drop, and the driver then explains in a note
+  that the rate is above the mode's plain top. Inputs that stand still cost about 1 MB/s. The
+  design's report lists these rates in a field that older versions of Logica skip. The design is
+  loaded from the bench; its report has been read on a device, no capture through the driver
+  has run on it. (#234)
+
 - **The fast capture design samples every width at lower rates too, down to 1 MS/s.** 4, 8, 16
   and 32 channels take any rate of 1 GS/s divided by a whole number up to 500, 250, 125 and
   62.5 MS/s, and the design's report says so: on the DLA-32 Plus the rate list then offers
   200, 100, 50, 25, 20, 10, 5, 2 and 1 MS/s beside the top rates. A rate under 1 MS/s says it
-  is the slowest. The design is loaded from the bench; reading its report
-  on a device is not tested yet. (#232)
+  is the slowest. The design is loaded from the bench, and its report has
+  been read on a device. (#232)
 
 - **The DLA driver captures 1 and 2 channels at 1 GS/s from the fast design's folded blocks.**
   When the design's report says it folds, 1 GS/s is offered for up to 2 channels. The start asks
@@ -36,9 +46,8 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **Logica's DLA firmware can ask the capture design what it offers, and its relay arms the next
   burst at once.** The driver asks the design for its report when the analyser is opened and
   offers what it reports; firmware that cannot, and designs that do not answer, keep today's
-  fixed capabilities. The relay's short path is meant to bring it from 268 MB/s close to the
-  310 MB/s of the firmware's test stream. The firmware runs on one DLA-32 Plus;
-  what the short path gains is not measured yet. (#227)
+  fixed capabilities. The relay's short path does not raise its rate: on one DLA-32 Plus it
+  passes 268 MB/s at most, as before. (#227)
 
 - **The window says when a capture nears the end of memory or disk, and can keep only the newest
   part.** The capture guard's warning and its end of a capture appear as notices with the reason.

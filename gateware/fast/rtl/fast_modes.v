@@ -37,6 +37,7 @@ module fast_modes #(
     input  wire         active,
     input  wire [2:0]   mode,
     input  wire [23:0]  divide,     // modes 0 to 3: base clocks of 1 ns a sample (above)
+    input  wire [23:0]  period,     // with PATTERN = 1, modes 0 to 3: rtl/fast_divide.v's
     input  wire [255:0] times,      // input i at sample time t: times[8*i + t]
     input  wire [79:0]  map,        // lane i is input map[5*i +: 5]
     output reg          word_valid = 1'b0,
@@ -70,16 +71,16 @@ module fast_modes #(
     endgenerate
 
     fast_divide #(.LANES(8), .PATTERN(PATTERN)) mode0 (
-        .clk(clk), .active(on[0]), .divide(divide), .times(mapped_wide),
+        .clk(clk), .active(on[0]), .divide(divide), .period(period), .times(mapped_wide),
         .word_valid(valid_of[0]), .word(word_of[0 +: 32]));
     fast_divide #(.LANES(16), .PATTERN(PATTERN)) mode1 (
-        .clk(clk), .active(on[1]), .divide(divide), .times(mapped_wide),
+        .clk(clk), .active(on[1]), .divide(divide), .period(period), .times(mapped_wide),
         .word_valid(valid_of[1]), .word(word_of[32 +: 32]));
     fast_divide #(.LANES(32), .PATTERN(PATTERN)) mode2 (
-        .clk(clk), .active(on[2]), .divide(divide), .times(all),
+        .clk(clk), .active(on[2]), .divide(divide), .period(period), .times(all),
         .word_valid(valid_of[2]), .word(word_of[64 +: 32]));
     fast_divide #(.LANES(4), .PATTERN(PATTERN)) mode3 (
-        .clk(clk), .active(on[3]), .divide(divide), .times(mapped_wide),
+        .clk(clk), .active(on[3]), .divide(divide), .period(period), .times(mapped_wide),
         .word_valid(valid_of[3]), .word(word_of[96 +: 32]));
     fast_lanes #(.LANES(2), .DIVIDE(1), .PATTERN(PATTERN), .SELECTED(1)) mode4 (
         .clk(clk), .active(on[4]), .times(mapped_wide), .map(80'd0),

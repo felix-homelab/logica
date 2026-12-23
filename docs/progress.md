@@ -125,8 +125,10 @@ Logica
     │   │   │       every one right; a stop ends it within 1 ms
     │   │   └── [~] The relay's short path: the next burst armed as soon as the host has
     │   │           taken one and its frames are there, as the test stream does, with an
-    │   │           arming time for a sweep. Installed on 2026-12-20, its rate not measured;
-    │   │           expected near the test stream's 310 MB/s where the relay passes 268 (#208)
+    │   │           arming time for a sweep. Installed on 2026-12-20; measured on 2026-12-23:
+    │   │           the relay passes 268 MB/s at most as before, at every arming time from
+    │   │           0.3 to 2.0 µs, not the 290 to 310 hoped for; the test stream passed
+    │   │           295.6 MB/s (#208)
     │   ├── [~] The link to the FPGA (HSPI)
     │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md),
     │   │   │       with what the device showed of it
@@ -157,14 +159,17 @@ Logica
     │       │       on the analyser 100 MS/s at every width, the most its design sends
     │       ├── [~] The design's own report: the driver asks it when the analyser is opened
     │       │       and offers what it reports, else the fixed capabilities. The firmware's
-    │       │       command for it is installed since 2026-12-20; no report read on a device. The
+    │       │       command for it is installed since 2026-12-20; on 2026-12-23 it read build 135's
+    │       │       report on a device (fast pattern 0.3.0, every rate, the memory calibrated). The
     │       │       fast design's builds with the modes answer, in simulation (gateware/fast);
     │       │       a width may say it takes its top rate only, and the driver then asks
     │       │       for no other; since its version 0.2.0 every width divides down to
-    │       │       1 MS/s and the driver offers those rates. A capture on a design that reports 4, 8, 16 and 32
+    │       │       1 MS/s and the driver offers those rates; since 0.3.0 the faster rates
+    │       │       that pack (tag 8), offered as each width's top with a note when they
+    │       │       dropped. A capture on a design that reports 4, 8, 16 and 32
     │       │       lanes is tested against the fake firmware, every sample checked: the rate
     │       │       per channel count, any N inputs by a lane map, a trigger on lanes, a
-    │       │       dropped block as a gap; not run on a device
+    │       │       dropped block as a gap; no capture through the driver on a device
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [ ] The threshold in volts and the outputs from the app
     │       └── [ ] Buffer mode: the analyser's memory
@@ -230,8 +235,20 @@ Logica
     │   │   │           number down to 1 MS/s (1-2-5 steps and the powers of two offered), in
     │   │   │           plain blocks; on a device top, middle and 1 MS/s of each width for
     │   │   │           1 s and 1 minute, 50 runs, nothing dropped, lost or wrong; the
-    │   │   │           inputs build at the same rates, nothing wired. 32 at 100 MS/s is not
-    │   │   │           offered: it is more than the relay passes and drops, said
+    │   │   │           inputs build at the same rates, nothing wired. Since builds 135, 136
+    │   │   │           every capture is packed at a word a clock, so each width samples at
+    │   │   │           twice its plain top (4 at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at
+    │   │   │           125 and 100), gap-free while the signal packs: on a device about 64
+    │   │   │           million changes a second (32 million at 32 channels), the relay's
+    │   │   │           limit; a busier signal fills the memory, then drops whole blocks,
+    │   │   │           said; no block lost or wrong in any run (15 minutes of every mode;
+    │   │   │           19 gap-free minutes of 16 at 250 MS/s); quiet inputs 1 MB/s. The
+    │   │   │           report says those rates in a field older hosts skip, and the driver
+    │   │   │           offers them with a note when they dropped. With the relay's short path
+    │   │   │           (2026-12-23, build 135, nothing wired): 16 runs of 1 minute, none lost or
+    │   │   │           wrong, nothing dropped quiet or at the limit; an hour of 16 at 250 MS/s
+    │   │   │           at the limit, none lost or wrong, drops said in one minute of 60, under
+    │   │   │           a build on the host. No trigger yet (step 7)
     │   │   ├── [x] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,
@@ -242,7 +259,7 @@ Logica
     │   │   │   │       clock is kept up with also where every sample differs
     │   │   │   ├── [x] More than one sample in a clock (up to eight, at most two run tokens
     │   │   │   │       a clock; issue #208): word_packer, bit for bit against its reference
-    │   │   │   │       in simulation; into the fast design next
+    │   │   │   │       in simulation, in the fast design on a device at 1 GS/s
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
@@ -324,7 +341,7 @@ Logica
 The first sample from an input reached the computer on 2026-12-15. The focus is the live stream;
 Buffer mode waits. Open, in no fixed order:
 
-- The relay's short path measured on a device, and a design's report read from one (#208).
-- The fast design with the packer, for 4 channels at 1 GS/s and 32 at 125 MS/s (#208).
+- A faster relay: the short path gained nothing, and the relay is what limits the packed
+  rates (#208).
 - A signal on the inputs at the fast design's rates, and its trigger (#208).
 - The design loaded by the driver, and the threshold and the outputs from the app.

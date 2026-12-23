@@ -18,6 +18,7 @@ fn report() -> Report {
             Mode { lanes: 16, needs_memory: true, least_divide: 4, only_top: false, folds: false },
             Mode { lanes: 32, needs_memory: false, least_divide: 8, only_top: false, folds: false },
         ],
+        packs: Vec::new(),
         inputs: 32,
         any_inputs: true,
         window_words: None,
@@ -150,11 +151,12 @@ fn the_fast_builds_that_divide_capture_every_width_at_lower_rates() {
         check(&sink, &channels, width, &samples);
         assert!(!sink.notes.iter().any(|note| note.contains("dropped") || note.contains("did not come")));
     }
-    // and nothing over a width's top or under 1 MS/s is sent
+    // and nothing over a width's top (packed since version 0.3.0: 32 lanes up to 125 MS/s) or
+    // under 1 MS/s is sent
     let mut bench = Bench::new(MODEL_DLA32, &[]);
     {
         let mut device = analyser(&mut bench).with_report(report.clone());
-        assert!(device.configure(&stream_config((0..32).collect(), 100e6, 100)).is_err());
+        assert!(device.configure(&stream_config((0..32).collect(), 200e6, 100)).is_err());
         assert!(device.configure(&stream_config(vec![0], 500e3, 100)).is_err());
     }
     assert!(bench.fake.chip.sent.is_empty(), "nothing went to the design");
@@ -216,4 +218,64 @@ fn what_a_mode_cannot_do_is_refused_before_anything_is_sent_and_says_what_to_cho
         assert!(device.configure(&stream_config(vec![0, 1, 2, 3], 125e6, 100)).is_ok());
     }
     assert!(bench.fake.chip.sent.is_empty(), "nothing went to the design");
+}
+
+#[test]
+fn the_rates_that_pack_capture_every_sample_and_say_why_when_the_design_dropped() {
+    // what the builds with the packer report (version 0.3.0): each width at twice its plain top,
+    // packed by the design's rule (`packed::WordEncoder`, a word of samples a clock)
+    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    for (width, rate, channels) in modes() {
+        let samples_a_word = 32 / width.bits() as usize;
+        // a signal that packs, a stretch the design could not keep up with (dropped between whole
+        // blocks), then the signal again
+        let samples = signal(12_000, width.mask());
+        let words: Vec<u32> = samples
+            .chunks(samples_a_word)
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .enumerate()
+                    .fold(0, |word, (at, &sample)| word | sample << (at as u32 * width.bits()))
+            })
+            .collect();
+        let half = words.len() / 2;
+        let mut blocks = Vec::new();
+        let mut encoder = logica_fnirsi_dla_protocol::packed::WordEncoder::new(width, 1 << 17);
+        for (clock, &word) in words[..half].iter().enumerate() {
+            encoder.push(word, clock as u64, &mut |block| blocks.push(*block));
+        }
+        encoder.drop_words(100, &mut |block| blocks.push(*block));
+        for (clock, &word) in words[half..].iter().enumerate() {
+            encoder.push(word, (half + 100 + clock) as u64, &mut |block| blocks.push(*block));
+        }
+        encoder.finish(&mut |block| blocks.push(*block));
+        let total = (samples.len() + 100 * samples_a_word) as u64;
+        let mut bench = Bench::new(MODEL_DLA32, &blocks);
+        let mut sink = Recorder::default();
+        {
+            let mut device = analyser(&mut bench).with_report(report.clone());
+            device.configure(&stream_config(channels.clone(), rate, total)).unwrap();
+            let outcome = device.run(&mut sink, &StopSignal::new()).unwrap();
+            assert_eq!(outcome.samples, total, "{width:?}");
+        }
+        let divide = (1e9 / rate) as u32;
+        assert_eq!(bench.fake.chip.sent[0].1[0], fpga_wire::rate_word(divide, width), "{width:?}");
+        // what came is every sample; the dropped stretch holds the level before it
+        let cut = half * samples_a_word;
+        let mut expected = samples[..cut].to_vec();
+        expected.extend(std::iter::repeat_n(samples[cut - 1], 100 * samples_a_word));
+        expected.extend(&samples[cut..]);
+        check(&sink, &channels, width, &expected);
+        let note = sink.notes.iter().find(|note| note.contains("dropped")).expect("a note on the drop");
+        assert!(
+            note.contains(&format!("{} samples in one place", 100 * samples_a_word)),
+            "{width:?}: {note}"
+        );
+        let why = sink.notes.iter().find(|note| note.contains("pack")).expect("why: the rate packs");
+        assert!(
+            why.contains(&format!("{}-channel mode", width.bits())) && why.contains("lower rate"),
+            "{why}"
+        );
+    }
 }
