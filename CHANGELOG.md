@@ -15,7 +15,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   every capture and sends it through the analyser's 512 MB of memory, so at these rates a USB
   link that takes nothing for 2 seconds costs no sample, whatever the signal; after that every
   drop is said. The driver does not read the report's list of rates yet, so up to 16 channels it
-  still offers 62.5 MS/s, and not 40 and 4 MS/s. Simulated and built, not run on a device.
+  still offers 62.5 MS/s, and not 40 and 4 MS/s. Simulated and built, not run on a device. (#245)
 
 - **The fast capture design packs every capture, so each width samples twice as fast.** On the
   DLA-32 Plus 4 channels reach 1 GS/s, 8 reach 500 MS/s, 16 reach 250 MS/s and 32 reach
