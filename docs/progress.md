@@ -101,6 +101,8 @@ Logica
     │   ├── [x] The host lists an analyser that runs it; on USB 2 it says why it cannot
     │   │       capture
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
+    │   ├── [~] A serial number of its own from the chip's ID (#268): built and tested on the
+    │   │       computer, never read on a device
     │   ├── [x] Loads an FPGA design over USB without writing the flash, by answering the
     │   │       FPGA in the flash's place. Done on a device, with our own designs
     │   ├── [~] USB 3, written by us in Rust (firmware/usb3-research.md)

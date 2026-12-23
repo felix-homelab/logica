@@ -233,7 +233,8 @@ command exists for agents and the command line too (ADR 0001).
   reason, can be opened to compare. A channel's settings have "Look for a protocol on this
   channel".
 - "About this analyser" at the end of the analyser panel: model, firmware, serial number (a
-  placeholder serial is said to be one), connection speed, USB port, driver and id, and under
+  placeholder serial is said to be one; a real one is shown here and left out of the copied
+  text, because it identifies one piece of hardware), connection speed, USB port, driver and id, and under
   "What it can do" the channels, rates, modes, memory, threshold, trigger and outputs, all as
   the driver reported them. What a device does not report reads "Not reported". "Copy" puts
   it on the clipboard as text for a report. A DLA that runs Logica's own firmware carries the

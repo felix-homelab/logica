@@ -21,10 +21,11 @@ mod usb3_block;
 mod image {
     use logica_dla_firmware::commands::{Commands, LINK_USB2, LINK_USB3};
     use logica_dla_firmware::identity::model;
+    use logica_dla_firmware::serial::Serial;
 
     use crate::ch569::{
         Chip, TICKS_PER_MS, clock_120mhz, factory_model_bytes, feed_watchdog, load_fpga, now, start_timer,
-        ticks_since, wait_ms,
+        ticks_since, unique_id, wait_ms,
     };
     use crate::usb2::Usb2;
     use crate::usb3_block::{Port, Serve, survey, try_link};
@@ -34,12 +35,25 @@ mod image {
         MODE_ENUMERATE, MODE_LEAVE, MODE_LINK, MODE_STAY, MODE_SURVEY, Trial,
     };
 
+    /// The serial number's descriptors, for both USB links.
+    static mut SERIAL: Serial = Serial::new(None);
+
+    pub fn serial() -> &'static Serial {
+        // SAFETY: written once, at the start of `main`, before anything that reads it runs;
+        // interrupts stay off.
+        unsafe { &*core::ptr::addr_of!(SERIAL) }
+    }
+
     /// Entered from the start-up code with the stack set and interrupts off.
     #[unsafe(no_mangle)]
     extern "C" fn main() -> ! {
         clock_120mhz();
         feed_watchdog();
         start_timer();
+        // before USB and before anything could interrupt: the flash is read once
+        let id = Serial::new(unique_id());
+        // SAFETY: nothing reads it yet (`serial`).
+        unsafe { core::ptr::addr_of_mut!(SERIAL).write(id) };
         let mut chip = Chip;
         let mut commands = Commands::new(model(factory_model_bytes()), LINK_USB2);
         commands.start(&mut chip);
@@ -178,6 +192,9 @@ mod image {
         }
     }
 }
+
+#[cfg(target_arch = "riscv32")]
+use image::serial;
 
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}

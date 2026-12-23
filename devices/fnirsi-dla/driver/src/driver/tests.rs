@@ -290,7 +290,14 @@ fn a_dl16_has_sixteen_channels_and_one_trigger_level() {
 fn the_placeholder_serial_does_not_name_the_device() {
     assert_eq!(identity(Some("0123456789"), Some("1-2.3")), "usb/1-2.3");
     assert_eq!(identity(Some("0123456789"), None), "usb/0123456789");
-    assert_eq!(identity(Some("SN123"), Some("1-2.3")), "usb/SN123");
+    assert_eq!(identity(Some("1337"), Some("1-2.3")), "usb/1-2.3", "the bootloader's placeholder");
+    // the id carries a hash of a real number, the same on every port, never the number
+    let id = identity(Some("0123456789ABCDEF"), Some("1-2.3"));
+    assert_eq!(id, identity(Some("0123456789ABCDEF"), None));
+    assert!(id.starts_with("usb/sn-") && id.len() == "usb/sn-".len() + 8, "{id}");
+    assert!(!id.contains("ABCDEF"));
+    assert_ne!(id, identity(Some("0123456789ABCDEE"), Some("1-2.3")), "two analysers");
+    assert_eq!(identity(Some(""), Some("1-2.3")), "usb/1-2.3");
     assert_eq!(identity(None, Some("1-2.3")), "usb/1-2.3");
     assert_eq!(identity(None, None), "usb/fnirsi-dla");
 }

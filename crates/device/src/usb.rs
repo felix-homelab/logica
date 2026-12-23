@@ -43,7 +43,27 @@ pub struct NusbTransport {
     pending: VecDeque<Pending>,
     next_id: u64,
     port: String,
+    location: String,
     speed: Option<&'static str>,
+}
+
+/// Where a device is: its bus and the hub ports, "1/2.3". The port path alone is the same on
+/// two buses.
+fn location(bus: &str, port: &str) -> String {
+    format!("{bus}/{port}")
+}
+
+fn port_of(info: &nusb::DeviceInfo) -> String {
+    let chain: Vec<String> = info.port_chain().iter().map(|p| p.to_string()).collect();
+    chain.join(".")
+}
+
+fn matching(vendor_id: u16, product_id: u16) -> Result<Vec<nusb::DeviceInfo>, DeviceError> {
+    let devices =
+        nusb::list_devices().wait().map_err(|error| failed("The USB devices could not be listed", error))?;
+    Ok(devices
+        .filter(|device| device.vendor_id() == vendor_id && device.product_id() == product_id)
+        .collect())
 }
 
 fn failed(context: &str, error: impl Display) -> DeviceError {
@@ -56,17 +76,34 @@ impl NusbTransport {
     /// Returns `None` when no such device is connected; the driver's probe then rejects
     /// shared WCH ids with the MCU model check.
     pub fn open(vendor_id: u16, product_id: u16) -> Result<Option<Self>, DeviceError> {
-        let devices = nusb::list_devices()
-            .wait()
-            .map_err(|error| failed("The USB devices could not be listed", error))?;
-        let Some(info) = devices
-            .into_iter()
-            .find(|device| device.vendor_id() == vendor_id && device.product_id() == product_id)
-        else {
-            return Ok(None);
-        };
-        let chain: Vec<String> = info.port_chain().iter().map(|p| p.to_string()).collect();
-        let port = chain.join(".");
+        matching(vendor_id, product_id)?.first().map(Self::claim).transpose()
+    }
+
+    /// Where every connected device with this vendor and product id is (`location`).
+    pub fn locations(vendor_id: u16, product_id: u16) -> Result<Vec<String>, DeviceError> {
+        Ok(matching(vendor_id, product_id)?
+            .iter()
+            .map(|info| location(info.bus_id(), &port_of(info)))
+            .collect())
+    }
+
+    /// Opens the device with these ids at this location, or `None` when there is none there.
+    pub fn open_at(vendor_id: u16, product_id: u16, at: &str) -> Result<Option<Self>, DeviceError> {
+        matching(vendor_id, product_id)?
+            .iter()
+            .find(|info| location(info.bus_id(), &port_of(info)) == at)
+            .map(Self::claim)
+            .transpose()
+    }
+
+    /// Where this device is (`locations`).
+    pub fn location(&self) -> &str {
+        &self.location
+    }
+
+    fn claim(info: &nusb::DeviceInfo) -> Result<Self, DeviceError> {
+        let port = port_of(info);
+        let location = location(info.bus_id(), &port);
         let speed = info.speed().map(|s| match s {
             nusb::Speed::Low => "1.5 Mbit/s",
             nusb::Speed::Full => "12 Mbit/s",
@@ -111,15 +148,16 @@ impl NusbTransport {
         let interface = claimed.ok_or_else(|| {
             failed("The analyser interface could not be claimed", last.expect("the claim was tried"))
         })?;
-        Ok(Some(Self {
+        Ok(Self {
             interface,
             ins: HashMap::new(),
             outs: HashMap::new(),
             pending: VecDeque::new(),
             next_id: 1,
             port,
+            location,
             speed,
-        }))
+        })
     }
 
     fn endpoint_in(&mut self, endpoint: u8) -> Result<&mut nusb::Endpoint<Bulk, In>, DeviceError> {

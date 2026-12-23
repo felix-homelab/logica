@@ -609,6 +609,19 @@ fn read_word(address: u32) -> Option<[u8; 4]> {
     Some(word)
 }
 
+/// Where the chip's eight-byte ID lies, as `read_word` takes it. A fact from the HydraUSB3 code
+/// (`PROVENANCE.md`); it has not been read on a device yet.
+const UNIQUE_ID: u32 = 0x0007_7FE4;
+
+/// The chip's own ID, for the serial number. It only reads. `None` when the flash cannot be
+/// reached.
+pub fn unique_id() -> Option<[u8; 8]> {
+    let mut id = [0; 8];
+    id[..4].copy_from_slice(&read_word(UNIQUE_ID)?);
+    id[4..].copy_from_slice(&read_word(UNIQUE_ID + 4)?);
+    Some(id)
+}
+
 /// The two model bytes of the factory block. A block that cannot be read counts as never
 /// written, which the host is told as a model the firmware does not know.
 pub fn factory_model_bytes() -> [u8; 2] {

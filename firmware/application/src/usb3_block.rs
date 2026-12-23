@@ -19,6 +19,7 @@ use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::REPLY_BYTES;
 use logica_dla_firmware::hspi::{SC_NUMBER, SC_TOGGLE};
 use logica_dla_firmware::ring::Ring;
+use logica_dla_firmware::serial::Answer;
 use logica_dla_firmware::usb3::{
     ADDRESSED, CONFIGURED, DESCRIPTOR_EVENT, HOST_PRESENT, LINK_DISABLED, LINK_READY, RECORD_LAST,
     RECORD_SURVEY, REQUEST_EVENT, SET_UP, STAGE_DATA_OUT, STAGE_IN_TAKEN, STAGE_STATUS, STAGE_UNEXPECTED,
@@ -199,7 +200,12 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
         };
         trial.note_last(kind, ms);
         state.stage = Stage::Status;
-        match control(&setup, state.configuration) {
+        let answer = match crate::serial().usb3(&setup) {
+            Answer::Data(data) => Control::Data(data),
+            Answer::Stall => Control::Stall,
+            Answer::Other => control(&setup, state.configuration),
+        };
+        match answer {
             Control::Data(data) => {
                 let data = &data[..data.len().min(EP0_BYTES)];
                 for (index, &byte) in data.iter().enumerate() {

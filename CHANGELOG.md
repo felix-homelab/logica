@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **Each analyser with Logica's firmware has a serial number of its own,** read from an ID in its
+  chip, so it is recognised on any USB port. The window shows it; the device id and MCP answers
+  do not carry the number, and copied text leaves it out. After a firmware update the analyser is
+  found again by its USB port, never as "the first one". Tested on the computer; the ID has not
+  been read on a device yet. (#PR)
+
 - **The fast capture design says which settings are in force.** Its report is followed by status
   words, in which the number the host gave its last start comes back, so that a host can tell
   whether a start arrived. It checks frames with a trigger table, output settings or the status
