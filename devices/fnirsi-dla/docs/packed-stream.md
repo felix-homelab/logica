@@ -478,10 +478,10 @@ old buffer do not pass for one.
 ### Settings frames
 
 For a design that reports tag 12 (`protocol/src/settings.rs`). The fast design takes the start's
-nonce, and its release build the trigger table and the outputs; it refuses the light's until it has
-that part. Each frame but the start says the settings version (1) in bits 7:0 of its word 0 and a
-nonce in 31:16, which comes back in the status words. A design takes a frame only when its CRC is
-right and its version is the design's; anything else changes nothing.
+nonce, and its release build all three others. Each frame but the start says the settings version
+(1) in bits 7:0 of its word 0 and a nonce in 31:16, which comes back in the status words. A design
+takes a frame only when its CRC is right and its version is the design's; anything else changes
+nothing.
 
 | Free bits | Frame | Words |
 |---|---|---|

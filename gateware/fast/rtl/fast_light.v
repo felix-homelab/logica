@@ -2,8 +2,8 @@
 //
 // The status light of the fast design (issue #241; devices/fnirsi-dla/docs/packed-stream.md,
 // "Settings frames", light): the MCU says the base state in a light frame, and the design shows
-// over it what only it knows: that it waits for the trigger, captures, or dropped samples. No
-// build has it in yet; the builds' light is stream_core.v's.
+// over it what only it knows: that it waits for the trigger, captures, or dropped samples. The
+// builds without it have stream_core.v's light.
 //
 // **What each state looks like is the table below and nothing else** (#241, section 5). Only
 // waiting for the trigger blinks. To change one, change its line here and in sim/light_tb.v.
