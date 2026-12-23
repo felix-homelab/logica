@@ -9,9 +9,9 @@
 //! cargo run -p logica-fnirsi-dla --example dla_boot -- check code 0x1000 0x100
 //! cargo run -p logica-fnirsi-dla --example dla_boot -- check fpga 0 0x1000
 //! cargo run -p logica-fnirsi-dla --example dla_boot -- verify application.bin
-//! cargo run -p logica-fnirsi-dla --example dla_boot -- commit application.bin [--write] [--kind vendor|ours]
-//! cargo run -p logica-fnirsi-dla --example dla_boot -- install application.bin [--write] [--kind vendor|ours]
-//! cargo run -p logica-fnirsi-dla --example dla_boot -- fpga fpga.bin application.bin [--write] [--kind vendor|ours]
+//! cargo run -p logica-fnirsi-dla --example dla_boot -- commit application.bin [--write] [--kind vendor|ours [--watchdog]]
+//! cargo run -p logica-fnirsi-dla --example dla_boot -- install application.bin [--write] [--kind vendor|ours [--watchdog]]
+//! cargo run -p logica-fnirsi-dla --example dla_boot -- fpga fpga.bin application.bin [--write] [--kind vendor|ours [--watchdog]]
 //! cargo run -p logica-fnirsi-dla --example dla_boot -- stay [--write]
 //! cargo run -p logica-fnirsi-dla --example dla_boot -- leave [--write]
 //! cargo run -p logica-fnirsi-dla --example dla_boot -- restart [--write]
@@ -25,6 +25,10 @@
 //! says what it is about to do and then does it. Inputs are plain binary images; the application
 //! is linked at `0x1000`, and an image is filled with `0xFF` up to a multiple of 4 bytes.
 //!
+//! `--kind` says whose application it is (FNIRSI's without it) and with that what the record gets:
+//! the watchdog is started only for ours, and only when `--watchdog` asks for it, because that
+//! path has not run on a device yet. Nothing is taken over from the record before.
+//!
 //! The bootloader does not start an application that is not the committed one, so a stopped
 //! update ends in the bootloader and can be repeated. On Windows the device needs WinUSB, as for
 //! the other examples.
@@ -33,12 +37,14 @@ use std::io::Write as _;
 use std::process::ExitCode;
 
 use logica_device::usb::NusbTransport;
-use logica_fnirsi_dla::boot::{BootError, Bootloader, Image, Link, Memory, Progress, UsbLink, Verification};
-use logica_fnirsi_dla::boot_wire::{self as wire, Description, KIND_OURS, KIND_VENDOR};
+use logica_fnirsi_dla::boot::{
+    BootError, Bootloader, Image, Kind, Link, Memory, Pair, Progress, Stage, UsbLink, Verification,
+};
+use logica_fnirsi_dla::boot_wire::{self as wire, Description, KIND_VENDOR};
 use logica_fnirsi_dla::mcu;
 
 const USAGE: &str = "\
-usage: dla_boot <subcommand> [--write] [--kind vendor|ours]
+usage: dla_boot <subcommand> [--write] [--kind vendor|ours [--watchdog]]
   describe                                what the bootloader waits for and which record is in force
   check <code|fpga> <address> <length>    the CRC-32 of a range (multiples of 4)
   verify <application.bin>                compare the application with the flash (reads only)
@@ -63,27 +69,35 @@ fn main() -> ExitCode {
 
 struct Options {
     write: bool,
-    kind: u8,
+    kind: Kind,
     words: Vec<String>,
 }
 
 fn options() -> Result<Options, String> {
-    let mut options = Options { write: false, kind: KIND_VENDOR, words: Vec::new() };
+    let mut options = Options { write: false, kind: Kind::Vendor, words: Vec::new() };
+    let mut watchdog = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--write" => options.write = true,
             "--kind" => {
                 options.kind = match args.next().as_deref() {
-                    Some("vendor") => KIND_VENDOR,
-                    Some("ours") => KIND_OURS,
+                    Some("vendor") => Kind::Vendor,
+                    Some("ours") => Kind::Ours { watchdog: false },
                     _ => return Err("--kind is vendor (FNIRSI's application) or ours.".into()),
                 };
             }
+            "--watchdog" => watchdog = true,
             "-h" | "--help" => return Err(USAGE.into()),
             flag if flag.starts_with("--") => return Err(format!("Unknown option {flag}.\n{USAGE}")),
             _ => options.words.push(arg),
         }
+    }
+    if watchdog {
+        if options.kind == Kind::Vendor {
+            return Err("--watchdog goes with --kind ours: whether FNIRSI's application feeds the watchdog is not known, and if it does not, it is reset at every start.".into());
+        }
+        options.kind = Kind::Ours { watchdog };
     }
     Ok(options)
 }
@@ -159,6 +173,7 @@ fn run() -> Result<(), String> {
             if !check.matches() {
                 return Err("The flash does not hold this file, so the bootloader would refuse the commit. Use install to write it.".into());
             }
+            warn_of_fpga(&mut bootloader)?;
             if need_write(
                 &options,
                 "commit a record for this application (the flash is not changed except for the record)",
@@ -176,6 +191,7 @@ fn run() -> Result<(), String> {
                 wire::APPLICATION_START,
                 image.length()
             );
+            warn_of_fpga(&mut bootloader)?;
             if need_write(&options, "erase and program the application, then commit it") {
                 bootloader.install(&image, options.kind, &mut progress()).map_err(failed)?;
                 println!("\nInstalled and committed. Use restart to start it.");
@@ -187,17 +203,27 @@ fn run() -> Result<(), String> {
             show_verification("application", &application, &flash);
             let u38 = bootloader.verify(Memory::Fpga, 0, &image).map_err(failed)?;
             show_verification("FPGA image in U38", &image, &u38);
+            // the update below writes an application that differs too; this command is for U38 only
             if !flash.matches() {
                 return Err("The application file is not what the flash holds, so the FPGA update would be refused. Install the application first.".into());
             }
             println!(
-                "Updating would commit the application without \"FPGA image whole\", erase {} sectors of U38 and program {} bytes, check them, then commit with the flag.",
+                "Updating would take \"FPGA image whole\" out of the record in force, erase {} sectors of U38 and program {} bytes, check them, then commit the application with the flag.",
                 image.sectors(),
                 image.length()
             );
             if need_write(&options, "write the FPGA image into U38") {
+                let pair = Pair { application, fpga: image, kind: options.kind };
+                let mut held = bootloader.compare(&pair).map_err(failed)?;
+                // written also when U38 holds it already: that is what the command is asked for
+                held.fpga = false;
+                let mut show = progress();
                 bootloader
-                    .install_fpga(&image, &application, options.kind, &mut progress())
+                    .update(&pair, &held, &mut |stage| match stage {
+                        Stage::Mark => {}
+                        Stage::Fpga(step) | Stage::Application(step) => show(step),
+                        Stage::Commit => show(Progress::Commit),
+                    })
                     .map_err(failed)?;
                 println!("\nThe FPGA image is written, checked and committed.");
             }
@@ -318,6 +344,16 @@ fn show(description: &Description) {
         ),
         None => println!("No record is in force."),
     }
+}
+
+/// `install` and `commit` do not look at U38; this says when nothing vouches for what is in it.
+fn warn_of_fpga<L: Link>(bootloader: &mut Bootloader<L>) -> Result<(), String> {
+    if bootloader.fpga_unproven().map_err(failed)? {
+        println!(
+            "Warning: the new record will say that the FPGA image is whole, but no record vouches for it. If an update stopped before, U38 may be half written: compare it with check fpga, or write both images again from the app."
+        );
+    }
+    Ok(())
 }
 
 fn show_verification(what: &str, image: &Image, check: &Verification) {

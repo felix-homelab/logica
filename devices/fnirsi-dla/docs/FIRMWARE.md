@@ -147,7 +147,10 @@ checks and a recovery path are known. What it does do (ADR 0016): an analyser th
 own bootloader (`firmware/bootloader/`) is updated from this package, by the person in the app.
 The driver reads the header described above (`driver/src/firmware.rs`), refuses a file whose
 header is anything else, and writes an image only when the analyser does not hold exactly it
-already. The bootloader reads every write back and starts nothing that was not committed whole.
+already. The FPGA image is written first, then the application, with one commit at the end, so an
+update that stops never starts one with the other's old version
+([DESIGN.md](../../../firmware/bootloader/DESIGN.md#an-update-as-the-host-does-it)).
+The bootloader reads every write back and starts nothing that was not committed whole.
 The file does not say which model it is for; the dialog says so when the FPGA image is written.
 
 The firmware version the driver shows is bytes 4 and 5 of the `0x81` reply
