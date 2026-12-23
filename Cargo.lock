@@ -505,10 +505,12 @@ dependencies = [
 name = "logica-device"
 version = "0.2.0"
 dependencies = [
+ "libc",
  "logica-core",
  "nusb",
  "schemars",
  "serde",
+ "windows-sys",
 ]
 
 [[package]]

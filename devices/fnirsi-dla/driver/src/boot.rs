@@ -97,6 +97,8 @@ pub(crate) fn no_answer() -> DeviceError {
 /// The link over a `logica_device` transport: commands on bulk `0x02`, replies on bulk `0x82`.
 pub struct UsbLink<T: Transport> {
     transport: T,
+    /// How many reads of a stream wait at once ([`Self::with_reads_waiting`]).
+    reads_waiting: usize,
 }
 
 /// What `0x82` is read with. The bootloader answers with 64 bytes; FNIRSI's application answers
@@ -121,11 +123,22 @@ pub(crate) const BURST_READS: bool = cfg!(target_os = "macos");
 /// bursts of four where 16 carried 284, and kept bursts of five at 311 MiB/s with every core
 /// busy where 16 fell to 292; 64 and 128 gave no more (firmware/usb3-research.md, "Read on a
 /// device").
-const WAITING: usize = if BURST_READS { 32 } else { 4 };
+///
+/// The default of [`UsbLink::with_reads_waiting`].
+pub const READS_WAITING: usize = if BURST_READS { 32 } else { 4 };
 
 impl<T: Transport> UsbLink<T> {
     pub fn new(transport: T) -> Self {
-        Self { transport }
+        Self { transport, reads_waiting: READS_WAITING }
+    }
+
+    /// Keeps `reads` reads of a stream waiting instead of [`READS_WAITING`], at least one. More
+    /// of them hold more of the stream while the reading thread is held up, and are more to
+    /// cancel when it stops.
+    #[must_use]
+    pub fn with_reads_waiting(mut self, reads: usize) -> Self {
+        self.reads_waiting = reads.max(1);
+        self
     }
 
     /// Cancels what waits and starts `endpoint` again. A failure of that is not reported: the
@@ -147,7 +160,7 @@ impl<T: Transport> UsbLink<T> {
         let Stream { endpoint, total, chunk, timeout } = stream;
         let (mut asked, mut got, mut waiting) = (0, 0, 0);
         let ask = |link: &mut Self, asked: &mut usize, waiting: &mut usize| -> Result<(), DeviceError> {
-            while *asked < total && *waiting < WAITING {
+            while *asked < total && *waiting < link.reads_waiting {
                 let bytes = chunk.min(total - *asked);
                 link.transport.submit_bulk_in(endpoint, bytes)?;
                 *asked += bytes;

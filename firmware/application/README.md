@@ -351,6 +351,16 @@ cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 stream
 cargo run --release -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 ```
 
+**Two switches for how the computer reads** (#255; `usb3 relay`, off by default, and neither
+has been tried on a device yet). `LOGICA_READS_WAITING=<n>` keeps `n` reads waiting instead of
+32 (4 off macOS; on Linux the system limits what they may hold together, and reads there are
+large). `LOGICA_PRIORITY=on` raises the priority of the reading thread (macOS: quality of service
+"user interactive"; Windows: "highest"; Linux: nothing, said). It does not change nusb's events
+thread. The minute line and the end count the gaps between two pieces that were longer than the
+waiting reads last at 268 MB/s, their sum and the longest gap. A gap includes what the reading
+thread did with the piece before (and `LOGICA_RELAY_PAUSE`); in a stream far below the relay's
+rate the reads last longer than the count assumes.
+
 `LOGICA_RELAY_PAUSE=1000@100` stops reading for a second after 100 MB, so that the memory fills
 and the relay then passes as fast as it can; `LOGICA_RELAY_ARM` is the arming time in tenths of
 a microsecond, from 3 to 20. `design` answers that build 114's answer is not a report: the
