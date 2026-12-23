@@ -302,11 +302,24 @@ the inputs chosen (in order, with the lowest unused inputs filling the lanes lef
 the capture ignores) and sends none when those are the first inputs. A trigger on an input
 that is not read is refused. `OurAnalyser::with_report` takes a report.
 
-**Trigger.** The driver offers one trigger level when the report gives a window (tag 6, a depth
-above 0) and none when it does not, and then refuses a trigger before anything is sent: a design
-without a window does not read the start's trigger words, so the capture would begin at once and
-only say that the trigger did not fire. The fast design reports no window. A design that did not
-report itself keeps its one level.
+**Trigger.** A design with a trigger table (tag 9) and settings (tag 12) is offered with the
+table's levels; see "The driver's side of the table" below. Otherwise the driver offers one trigger
+level when the report gives a window (tag 6, a depth above 0) and none when it does not, and then
+refuses a trigger before anything is sent: a design without either does not read the start's
+trigger words, so the capture would begin at once and only say that the trigger did not fire. A
+design that did not report itself keeps its one level.
+
+**The driver's side of the table** (#241, slice D1, added 2026-12-23; against the fake firmware, not
+on a device). Before the start the driver asks the design for its status, sends the table under a
+nonce one above the one it holds, and asks again: only when the status gives that nonce back does a
+start follow, of 12 words, word 11 bit 0 set and the nonce. Otherwise nothing is captured and it
+says so. The conditions name inputs, so inputs that are not captured and folded captures can
+trigger where tag 9 says so. It reads the stream with `StartRule::BeforeTrigger` and the report's
+250 words, and **keeps the last 32 samples** before the trigger's (sample times, also folded; fewer
+in a capture of 32 samples or less), so the trigger is at sample 32. A continuous level, a count
+outside 1 to the report's most and two different conditions on one input are refused. When a
+capture ends without the trigger, the driver asks once more and says which level was waited for.
+The trigger position is not used in a Stream.
 
 **Folded captures (1 and 2 channels).** A report with the folds flag makes the driver offer 1 GS/s
 for up to 2 channels. When 1 or 2 channels are asked for at the base rate and no width takes
@@ -320,7 +333,7 @@ runs), so a fold costs no more than the width it rides on; a run of one value wh
 differ is a periodic signal and is unfolded as far as the capture takes it (a run may be 2^32
 samples). Dropped samples and lost blocks are counted and placed in sample times, and the
 levels are held at the last sample time of the sample before. **A folded capture has no
-trigger:** the design compares whole 4-lane samples, and a channel's level is in one lane for
+trigger through a window:** that design compares whole 4-lane samples, and a channel's level is in one lane for
 each sample time, so no mask says "this channel high"; the driver refuses a trigger with the
 reason. A report without the flag offers no 1 GS/s for these channel counts (they capture at
 500 MS/s in the 4-lane mode, not folded).
