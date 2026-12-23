@@ -12,7 +12,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **The DLA driver offers only the rates a capture design's report lists.** The first release's
   design lists the stock analyser's 15 stream rates, so with it 62.5 MS/s is not offered and 32
   channels stop at 50 MS/s. A design that lists no rates is offered the driver's own list, as
-  before. Tested against the protocol crate and the fake firmware; not run on a device. (#000)
+  before. Tested against the protocol crate and the fake firmware; not run on a device. (#252)
 
 - **The fast capture design has the build the first release will use.** On the DLA-32 Plus it
   reports the stock analyser's stream rates and no more: 1 and 2 channels at 1 GS/s, 4 at
