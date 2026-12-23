@@ -14,7 +14,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   captured or not, also at 1 GS/s with 1 or 2 channels. The capture begins 32 samples before the
   trigger, and one that ends without it says which level it waited for. A design that does not
   take the trigger gives an error and no capture. Tested against the fake firmware; not run on a
-  device. (#PRNUM)
+  device. (#269)
 
 - **The fast capture design says which settings are in force.** Its report is followed by status
   words, in which the number the host gave its last start comes back, so that a host can tell
