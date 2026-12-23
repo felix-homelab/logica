@@ -187,7 +187,7 @@ module fast_tb;
         .DIVIDE(4),
         .PATTERN(PATTERN),
         .SIM(1),
-        .TICK_BITS(4),
+        .TICK_BITS(8),              // the light: red for 256 clocks, a blink as long on as off
         .MEMORY(MEMORY),
         .MODES(MODES),
         .PACKED(PACKED),
@@ -303,8 +303,8 @@ module fast_tb;
                            || length != (PATTERN != 0 ? 5 : 3)
                            || PATTERN != 0 && (words[body + 3] !== "tap " || words[body + 4] !== "nret"))
                         fail("the release report does not have the release's name");
-                    2: if (length != 1 || words[body] !== {8'd0, 8'd0, 8'd7, 8'd0})
-                        fail("the release report is not version 0.7.0");
+                    2: if (length != 1 || words[body] !== {8'd0, 8'd0, 8'd8, 8'd0})
+                        fail("the release report is not version 0.8.0");
                     3: if (length != 2 || words[body] !== 32'd1_000_000_000 || words[body + 1] !== 32'd1000)
                         fail("the release report does not count in ns down to 1 MS/s");
                     4: begin
@@ -718,6 +718,44 @@ module fast_tb;
         end
     endtask
 
+    // ---- the light of the release's build, against the table of #241: orange until the light frame
+    // (settings_frames), then white; over both purple while it captures, blue or dark while that
+    // waits for the trigger, red for 256 clocks from a drop on. Not judged in the few clocks after
+    // a change ----
+    reg         light_said = 1'b0;
+    reg         light_dropped = 1'b0;
+    wire        light_waits = TRIGGER != 0 && dut.run && dut.trigger_state === 2'd1;
+    reg  [2:0]  light_was = 3'd0;
+    integer     light_quiet = 0;            // clocks since something changed
+    integer     light_drop = 1000;          // clocks since the last drop
+    reg  [6:0]  light_seen = 7'd0;          // red, dark while waiting, blue, purple, white, orange's two
+    wire [2:0]  lit = ~{led_red_n, led_green_n, led_blue_n};
+    always @(negedge dut.clk) if (TAKES[2] && dut.clk_ready) begin
+        light_was <= {light_said, dut.run, light_waits};
+        light_quiet = light_was != {light_said, dut.run, light_waits} ? 0 : light_quiet + 1;
+        light_drop = dut.blk_lost ? 0 : light_drop + 1;
+        if (dut.blk_lost) light_dropped = 1'b1;
+        if (light_drop < 250) begin
+            if (light_drop > 5 && lit !== 3'b100) fail("the light is not red after a drop");
+            if (light_drop > 5) light_seen[6] = 1'b1;
+        end else if (light_drop > 270 && light_quiet > 20) begin
+            if (light_waits) begin
+                if (lit === 3'b000) light_seen[5] = 1'b1;
+                else if (lit === 3'b001) light_seen[4] = 1'b1;
+                else fail("the light does not say that it waits");
+            end else if (dut.run) begin
+                if (lit !== 3'b101) fail("the light does not say that it captures");
+                light_seen[3] = 1'b1;
+            end else if (light_said) begin
+                if (lit !== 3'b111) fail("the light does not say ready");
+                light_seen[2] = 1'b1;
+            end else begin
+                if (lit !== 3'b110 && lit !== 3'b100) fail("the light is not orange before a light frame");
+                light_seen[lit[1]] = 1'b1;
+            end
+        end
+    end
+
     // the last frame of a run: all off, and they are and stay low
     task signals_off;
         integer at;
@@ -730,6 +768,9 @@ module fast_tb;
             repeat (1000) @(negedge clk);
             if (pwm_out !== 4'b0000) fail("a signal output is not low after the frame that switched all off");
             if (TAKES[1] && signal_units < 4000) fail("the signal outputs were not watched");
+            if (TAKES[2] && light_seen[3:0] !== 4'b1111) fail("the light did not show orange, white and purple");
+            if (TAKES[2] && TRIGGER != 0 && light_seen[5:4] !== 2'b11) fail("the light did not blink while it waited");
+            if (TAKES[2] && light_dropped && !light_seen[6]) fail("the light did not show the drops");
             if (!TAKES[1] && signal_units != 0) fail("a signal output ran in a build without them");
         end
     endtask
@@ -776,7 +817,7 @@ module fast_tb;
             end else refused = refused + 1;
             payload[0] = 32'h3456_0101;                             // the light: ready
             mcu_send(26'd6, 1);
-            if (!TAKES[2]) refused = refused + 1;
+            if (TAKES[2]) light_said = 1'b1; else refused = refused + 1;
             payload[11] = 32'hDEAD_0000;                            // a start, its CRC wrong
             crc_broken = 1'b1;
             mcu_send(26'd1, 12);

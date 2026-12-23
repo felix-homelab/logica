@@ -330,10 +330,10 @@ fn the_release_report_is_the_words_its_builds_send() {
     // the length and checksum in gateware/fast/rtl/fast_release_report.v; check.sh compares the
     // whole file
     for (pattern, calibrated, count, crc) in [
-        (false, false, 35, 0xb299_ea95),
-        (false, true, 35, 0xfc4f_f1ca),
-        (true, false, 37, 0x54ad_051f),
-        (true, true, 37, 0x1a7b_1e40),
+        (false, false, 35, 0xe6fc_8161),
+        (false, true, 35, 0xa82a_9a3e),
+        (true, false, 37, 0x00c8_6eeb),
+        (true, true, 37, 0x4e1e_75b4),
     ] {
         let words = super::fast_release(pattern, calibrated).encode().unwrap();
         assert_eq!((words.len(), words[words.len() - 1]), (count, crc), "{pattern} {calibrated}");

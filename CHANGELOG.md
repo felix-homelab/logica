@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The first release's capture design shows what the analyser does on its status light.** Orange:
+  just started; purple: capturing; blue, blinking: waiting for the trigger; red for a third of a
+  second: samples were dropped. Ready (white), on USB 2 (yellow), fault (red) and off come from the
+  firmware, which does not say them yet, so until then the light is orange between captures.
+  Simulated and built, not run on a device. (#278)
+
 - **The first release's capture design has the four signal outputs.** An outputs frame sets each of
   them from 1 Hz to 20 MHz in steps of 5 ns, and the design's report says so. They are off after
   load, and starts, stops and triggers leave them as they are. The design does not switch them off
