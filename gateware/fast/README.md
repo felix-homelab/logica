@@ -530,8 +530,9 @@ and do.
 On the build server the 61 runs of `check.sh` were run on the design from before and on this one:
 every run passes and gives **the same blocks, byte for byte**, those with drops included, as a word
 leaves `fast_modes` in the same clock as before (sims 147, 148). So do 39 runs with the modes in
-plain blocks (`PACKED = 0`, as the first release has them: every mode, and the lower rates; sim
-149, which the server's time limit ended, and 151 with the rest). The reference decoder was not run again; it passed the same blocks before ("Packed").
+plain blocks (`PACKED = 0`: every mode, and the lower rates; sim 149, which the server's time
+limit ended, and 151 with the rest). The whole of `check.sh`, with the reference decoder and the
+reports, then ran on the Mac (Icarus Verilog 13): all 61 runs pass.
 
 **The release build** (2026-12-23, #241): `check_release.sh`, which needs no cargo, runs
 `fast_tb.v` with `RELEASE = 1`: the packer, the DDR3's controller on our model of the memory (32
@@ -684,8 +685,8 @@ width register into the count of run words (13 levels) in 135, into the run's co
 The builds without the memory are unchanged (`PACKED = 0`).
 
 2026-12-23, one divider for every mode (#241), from one archive (`3ac841b9...`); timing met on the
-first seed. Builds 142 and 143 are `fast_memory_top` with `PACKED = 0`, set in the archive only,
-as the first release will be built; 143 has the sources from before:
+first seed. Builds 142 and 143 are `fast_memory_top` with `PACKED = 0`, set in the archive only;
+143 has the sources from before:
 
 | Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
 |---|---|---|---|---|---|---|---|---|---|

@@ -293,6 +293,12 @@ the inputs chosen (in order, with the lowest unused inputs filling the lanes lef
 the capture ignores) and sends none when those are the first inputs. A trigger on an input
 that is not read is refused. `OurAnalyser::with_report` takes a report.
 
+**Trigger.** The driver offers one trigger level when the report gives a window (tag 6, a depth
+above 0) and none when it does not, and then refuses a trigger before anything is sent: a design
+without a window does not read the start's trigger words, so the capture would begin at once and
+only say that the trigger did not fire. The fast design reports no window. A design that did not
+report itself keeps its one level.
+
 **Folded captures (1 and 2 channels).** A report with the folds flag makes the driver offer 1 GS/s
 for up to 2 channels. When 1 or 2 channels are asked for at the base rate and no width takes
 that rate as it is, the start carries the fold (`fpga::fast_rate_word`, divide 1) and the lane
