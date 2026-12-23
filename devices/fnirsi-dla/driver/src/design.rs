@@ -14,9 +14,9 @@ use logica_fnirsi_dla_protocol::packed::Width;
 use crate::capture::{MAX_SAMPLES, capabilities, width_for};
 
 /// The rates a person is offered, as far as a design's base rate and divider allow them.
-const RATES_HZ: [f64; 23] = [
-    1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 62.5e6, 50e6, 25e6, 20e6, 10e6, 5e6, 2e6, 1e6, 500e3, 200e3,
-    100e3, 50e3, 20e3, 10e3, 5e3, 2e3, 1e3,
+const RATES_HZ: [f64; 25] = [
+    1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 62.5e6, 50e6, 40e6, 25e6, 20e6, 10e6, 5e6, 4e6, 2e6, 1e6, 500e3,
+    200e3, 100e3, 50e3, 20e3, 10e3, 5e3, 2e3, 1e3,
 ];
 
 /// The clocks of a sample of a folded mode: the base rate itself (1 GS/s for the fast design).
