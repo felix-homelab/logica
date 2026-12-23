@@ -7,7 +7,7 @@
 //! inputs and a divider of clocks of 100 MHz.
 
 use logica_device::{Capabilities, CaptureMode, DeviceError, RateLimit};
-pub use logica_fnirsi_dla_protocol::design::{Memory, Mode, Report, ReportError};
+pub use logica_fnirsi_dla_protocol::design::{Memory, Mode, Packs, Report, ReportError};
 use logica_fnirsi_dla_protocol::fpga::{self as fpga_wire, LaneMap};
 use logica_fnirsi_dla_protocol::packed::Width;
 
@@ -30,12 +30,32 @@ fn has_trigger(report: &Report) -> bool {
     report.window_words.is_some_and(|words| words > 0)
 }
 
+/// The fewest base clocks a sample of `mode` takes: its plain top, or the faster top of its rates
+/// that pack ([`Report::offered_packs`]), which are gap-free only while the signal packs.
+fn least_divide(report: &Report, mode: &Mode) -> u32 {
+    let plain = u32::from(mode.least_divide);
+    if mode.only_top {
+        return plain;
+    }
+    report
+        .offered_packs()
+        .iter()
+        .find(|packs| packs.lanes == mode.lanes)
+        .map_or(plain, |packs| plain.min(u32::from(packs.least_divide)))
+}
+
+/// Whether `mode` samples `divide` base clocks apart, plain or packed.
+fn takes(report: &Report, mode: &Mode, divide: u32, most_divide: u32) -> bool {
+    mode.takes(divide, most_divide)
+        || (!mode.only_top && divide >= least_divide(report, mode) && divide <= most_divide)
+}
+
 /// The capabilities a report gives for an analyser with `channels` inputs: the rates that are a
 /// whole number of the design's base clocks and that a width takes (only its top rate, for a
 /// width that says so), and for each width it offers (with the memory as it is) the top rate for
-/// that many channels; and one trigger level, or none for a
-/// design without a window. `None` when the report offers no width, in which case the fixed
-/// capabilities stand.
+/// that many channels, the top of its rates that pack where it has them (gap-free only while
+/// the signal packs: [`Plan::packs`]); and one trigger level, or none for a design without a
+/// window. `None` when the report offers no width, in which case the fixed capabilities stand.
 pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities> {
     let modes = report.offered();
     modes.last()?;
@@ -48,7 +68,9 @@ pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities>
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let hz = rate as u32;
             fpga_wire::divide_at(report.base_rate_hz, hz).is_some_and(|divide| {
-                modes.iter().any(|mode| mode.takes(divide, divider) || (mode.folds && divide == FOLD_DIVIDE))
+                modes
+                    .iter()
+                    .any(|mode| takes(report, mode, divide, divider) || (mode.folds && divide == FOLD_DIVIDE))
             })
         })
         .collect();
@@ -74,7 +96,7 @@ pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities>
         }
         limits.push(RateLimit {
             max_channels,
-            max_rate_hz: f64::from(report.base_rate_hz) / f64::from(mode.least_divide),
+            max_rate_hz: f64::from(report.base_rate_hz) / f64::from(least_divide(report, mode)),
             modes: Vec::new(),
             max_samples: None,
         });
@@ -110,6 +132,10 @@ pub struct Plan {
     /// The lane of each channel asked for, in the order asked for. When folded, the lane is the
     /// channel's among the channels, in each sample time.
     lanes: Vec<(u32, u32)>,
+    /// The rate is above the width's plain top, among its rates that pack ([`Report::packs`]):
+    /// the capture is gap-free only while the signal packs; a busier one drops whole blocks,
+    /// which the design says.
+    pub packs: bool,
 }
 
 impl Plan {
@@ -151,7 +177,15 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
             DeviceError::new("Choose one of the offered sample rates: 100 MHz divided by a whole number.")
         })?;
         let lanes = channels.iter().map(|&channel| (channel, channel)).collect();
-        return Ok(Plan { width: width_for(channels), divide, map: None, times: 1, waits: true, lanes });
+        return Ok(Plan {
+            width: width_for(channels),
+            divide,
+            map: None,
+            times: 1,
+            waits: true,
+            lanes,
+            packs: false,
+        });
     };
 
     let modes = report.offered();
@@ -184,12 +218,17 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
     if folds {
         return Ok(folded_plan(report, &inputs));
     }
-    let top = f64::from(report.base_rate_hz) / f64::from(mode.least_divide);
+    let top = f64::from(report.base_rate_hz) / f64::from(least_divide(report, &mode));
     if rate_hz > top * (1.0 + 1e-9) {
         return Err(DeviceError::new(format!(
-            "Capturing {why} takes the {}-channel mode of this design, which samples at most {} MS/s; lower the rate{}.",
+            "Capturing {why} takes the {}-channel mode of this design, which samples at most {} MS/s{}; lower the rate{}.",
             mode.lanes,
             top / 1e6,
+            if least_divide(report, &mode) < u32::from(mode.least_divide) {
+                " (above its plain top only while the signal packs)"
+            } else {
+                ""
+            },
             if report.any_inputs { "" } else { " or use the first inputs only" },
         )));
     }
@@ -206,7 +245,7 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
         )));
     }
     // A width that samples at its top rate only takes no other: a wider one may.
-    let Some(&&mode) = fits.iter().find(|mode| mode.takes(divide, report.most_divide)) else {
+    let Some(&&mode) = fits.iter().find(|mode| takes(report, mode, divide, report.most_divide)) else {
         let rates: Vec<String> = fits
             .iter()
             .filter(|mode| mode.only_top)
@@ -235,7 +274,8 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
         let lanes = (0..).zip(&inputs).map(|(lane, &input)| (input, lane)).collect();
         (Some(map).filter(|map| !map.is_first()), lanes)
     };
-    Ok(Plan { width, divide, map, times: 1, waits: has_trigger(report), lanes })
+    let packs = !mode.takes(divide, report.most_divide);
+    Ok(Plan { width, divide, map, times: 1, waits: has_trigger(report), lanes, packs })
 }
 
 /// The setup of 1 or 2 `inputs` (sorted) folded into 4-lane blocks at the base rate: the lanes
@@ -248,7 +288,7 @@ fn folded_plan(report: &Report, inputs: &[u32]) -> Plan {
     let map =
         if report.any_inputs { LaneMap::folded(&order).ok().filter(|map| !map.is_first()) } else { None };
     let lanes = (0..).zip(inputs).map(|(lane, &input)| (input, lane)).collect();
-    Plan { width, divide: FOLD_DIVIDE, map, times, waits: has_trigger(report), lanes }
+    Plan { width, divide: FOLD_DIVIDE, map, times, waits: has_trigger(report), lanes, packs: false }
 }
 
 #[cfg(test)]

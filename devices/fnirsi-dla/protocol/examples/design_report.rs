@@ -89,6 +89,13 @@ fn check(file: &str, pattern: bool, calibrated: bool) -> Result<String, String> 
                 if mode.folds { ", folds 2 and 1" } else { "" }
             )
         })
+        .chain(report.packs.iter().map(|packs| {
+            format!(
+                "{} lanes up to {} MS/s where the signal packs",
+                packs.lanes,
+                f64::from(report.base_rate_hz) / f64::from(packs.least_divide) / 1e6
+            )
+        }))
         .collect();
     let said = format!(
         "\"{}\" {}.{}.{}: {}; {} inputs{}; memory {:?}",
