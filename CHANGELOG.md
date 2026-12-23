@@ -16,6 +16,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   take the trigger gives an error and no capture. Tested against the fake firmware; not run on a
   device. (#269)
 
+- **The fast capture design has its status light as a part, not in a build yet.** The analyser's
+  firmware can say ready (white), on USB 2 (yellow), fault (red) or off; over that the design shows
+  that it captures (purple), waits for the trigger (blue, blinking) or dropped samples (red for a
+  third of a second). Until the firmware says something it is orange. Every build still blinks
+  blue and glows green while it sends. Simulated, not run on a device. (#270)
+
 - **The fast capture design has its four signal outputs as a part, not in a build yet.** They make
   square waves from 1 Hz to 20 MHz with any high time in steps of 5 ns, are off after load, and only
   an outputs frame that is right as a whole switches one on or off. Changing one leaves the others

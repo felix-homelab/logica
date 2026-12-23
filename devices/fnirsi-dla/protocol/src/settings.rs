@@ -268,7 +268,7 @@ impl Outputs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Light {
     Off = 0,
-    /// Green.
+    /// White.
     Ready = 1,
     /// Yellow: on USB 2, which cannot capture.
     Usb2 = 2,
