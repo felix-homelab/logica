@@ -334,7 +334,8 @@ Logica
     │   │           the memory saves (gateware/memory, "The way past the memory")
     │   └── [~] The PWM outputs, the threshold and the light under the MCU's control
     │               The outputs are a gateware part that follows the outputs frame in
-    │               simulation and fits (build 231); no design has it in yet (#241, G6)
+    │               simulation and fits (build 231), and the light one that shows its states
+    │               in simulation; no design has them in yet (#241, G6, G7)
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
     │   ├── [x] The parts: MCU, FPGA, memory, flash
