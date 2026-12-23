@@ -859,6 +859,18 @@ impl Port {
         }
     }
 
+    /// The bursts the host has taken of the running stream, if one runs.
+    pub fn stream_taken(&self) -> Option<u32> {
+        self.stream.as_ref().map(|stream| stream.number)
+    }
+
+    /// Ends a running stream: the HSPI block is wanted for something else.
+    pub fn stop_stream(&mut self) {
+        if self.end_stream().is_some() {
+            UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
+        }
+    }
+
     /// Milliseconds since the block was switched on.
     pub fn ms(&self) -> u32 {
         ticks_since(self.started) / TICKS_PER_MS

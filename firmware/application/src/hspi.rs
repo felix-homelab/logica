@@ -590,6 +590,41 @@ pub(crate) mod tests {
         pub put: Vec<u32>,
         pub sent: Vec<(u32, Vec<u32>)>,
         pub deaf: bool,
+        /// A capture design that reports itself, in place of the send design's frames.
+        pub design: Option<Design>,
+    }
+
+    /// As much of a capture design as the firmware talks to.
+    #[derive(Default)]
+    pub(crate) struct Design {
+        /// The report's words, without the status.
+        pub report: Vec<u32>,
+        pub outputs_on: u8,
+        /// So many outputs frames are lost on the way: the block sends them, nothing changes.
+        pub lost: u8,
+        /// The light frames' states, in order.
+        pub lights: Vec<u32>,
+    }
+
+    impl Design {
+        #[allow(clippy::cast_possible_truncation)] // four bits
+        fn take(&mut self, user: u32, words: &[u32]) {
+            match user {
+                5 if self.lost > 0 => self.lost -= 1,
+                5 => self.outputs_on = ((words[0] >> 8) & 0x0F) as u8,
+                6 => self.lights.push(words[0] >> 8 & 0x0F),
+                _ => {}
+            }
+        }
+
+        /// The report and its status, as a frame carries them.
+        fn answer(&self) -> Vec<u8> {
+            let status = logica_fnirsi_dla_protocol::design::Status {
+                outputs_on: self.outputs_on,
+                ..Default::default()
+            };
+            self.report.iter().chain(&status.encode()).flat_map(|word| word.to_le_bytes()).collect()
+        }
     }
 
     impl Link {
@@ -611,6 +646,9 @@ pub(crate) mod tests {
             }
             self.put.resize(SEND_BUFFER_WORDS, 0);
             self.sent.push((user, self.put[..usize::from(words)].to_vec()));
+            if let Some(design) = &mut self.design {
+                design.take(user, &self.put[..usize::from(words)]);
+            }
             Sent {
                 done: true,
                 flags: FLAG_SENT,
@@ -634,6 +672,17 @@ pub(crate) mod tests {
 
         pub fn credit(&mut self) -> Frame {
             self.credits += 1;
+            let asked = self.sent.last().is_some_and(|(user, _)| *user == DESCRIBE_FRAME);
+            if let Some(design) = self.design.as_ref().filter(|_| asked) {
+                let answer = design.answer();
+                let toggled = self.on.is_some_and(|config| config.cfg & CFG_RX_TOGGLE != 0);
+                let buffer = usize::from(toggled && self.toggle);
+                self.buffers[buffer][..answer.len()].copy_from_slice(&answer);
+                let sc_before = self.number | (u8::from(self.toggle) << 4);
+                self.number = (self.number + 1) & SC_NUMBER;
+                self.toggle ^= toggled;
+                return Frame { arrived: true, flags: FLAG_RECEIVED, sc_before, ..Frame::default() };
+            }
             let sc_before = self.number | (u8::from(self.toggle) << 4);
             let count = self.count;
             let mut frame =

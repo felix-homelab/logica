@@ -1,0 +1,195 @@
+//! What the firmware tells the design on its own: the light's state, and that every output is
+//! to go off when the computer goes away. A safety function: an output must not keep driving
+//! because a program crashed or a cable was pulled.
+//!
+//! The chip's loop says what happens ([`Commands::host_on_usb2`], [`Commands::host_on_usb3`],
+//! [`Commands::host_left`], [`Commands::stream_moved`]) and how much time passes
+//! ([`Commands::tick`]). Nothing is sent to a design that does not report tag 12.
+
+use super::{Commands, LINK_USB2, ask_design, send_frame};
+use crate::Hardware;
+use crate::design::{self, Design, Light};
+use crate::hspi::Config;
+
+/// How long the host may say nothing while it may have an output on. A host that keeps one on
+/// sends a command (any, `0xD0` will do) or takes a running stream within this time.
+pub const HOST_SILENT_MS: u32 = 5_000;
+/// How long after a frame that did not go through it is sent again.
+pub const OFF_AGAIN_MS: u32 = 100;
+/// How long after a design that did not answer, or has a fault, the light is tried again: its
+/// memory takes about a second to calibrate.
+pub const LIGHT_AGAIN_MS: u32 = 1_000;
+/// How often the light is tried, and "off" for a design that may never have had an output on.
+pub const TRIES: u8 = 10;
+/// The host's configuration of the block (`HSPI_CFG_TOGGLE`, `HSPI_AUX_PLAIN`).
+const CFG: Config = Config { cfg: 0x4B, aux: 0x21 };
+/// How long the design is given to answer.
+const ANSWER_MS: u8 = 5;
+
+/// What is still to be told.
+#[derive(Debug, Default)]
+pub(super) struct Watch {
+    /// The tries left for the light and for "all outputs off"; `None` when nothing is due.
+    light: Option<u8>,
+    off: Option<u8>,
+    /// The host has sent an outputs frame since all were last known to be off.
+    pub(super) outputs: bool,
+    silent_ms: u32,
+    wait_ms: u32,
+}
+
+impl Watch {
+    pub(super) const fn new() -> Self {
+        Self { light: None, off: None, outputs: false, silent_ms: 0, wait_ms: 0 }
+    }
+
+    /// A command came, or the host took a part of a stream.
+    pub(super) fn heard(&mut self) {
+        self.silent_ms = 0;
+    }
+
+    /// The design changed: the light it shows is the one it starts with.
+    pub(super) fn light_due(&mut self) {
+        self.light = Some(TRIES);
+    }
+
+    fn off_due(&mut self) {
+        self.off = Some(TRIES);
+        // not held back by a light that waits
+        self.wait_ms = 0;
+    }
+}
+
+impl Commands {
+    /// The computer has set the device up on USB 2: at the start, or after a stay on USB 3 or a
+    /// restart of the chip, either of which may have left an output on.
+    pub fn host_on_usb2(&mut self) {
+        self.watch.off_due();
+        self.watch.light_due();
+    }
+
+    /// The computer speaks to the device on USB 3.
+    pub fn host_on_usb3(&mut self) {
+        self.watch.heard();
+        self.watch.light_due();
+    }
+
+    /// The stay on USB 3 has ended: the host said to leave, the link is lost, or nobody spoke.
+    pub fn host_left(&mut self) {
+        self.watch.off_due();
+    }
+
+    /// The host took a part of a running stream: it is there.
+    pub fn stream_moved(&mut self) {
+        self.watch.heard();
+    }
+
+    /// Whether "all outputs off" is waiting to be sent: a running stream has to end for it.
+    pub fn outputs_off_due(&self) -> bool {
+        self.watch.off.is_some()
+    }
+
+    /// Lets this much time pass and sends what is due.
+    pub fn tick<H: Hardware>(&mut self, hardware: &mut H, passed_ms: u32) {
+        let watch = &mut self.watch;
+        watch.silent_ms = watch.silent_ms.saturating_add(passed_ms);
+        watch.wait_ms = watch.wait_ms.saturating_sub(passed_ms);
+        if watch.outputs && watch.off.is_none() && watch.silent_ms >= HOST_SILENT_MS {
+            watch.off_due();
+        }
+        // the light waits while the host works with the block, in a capture above all
+        if watch.wait_ms > 0 || (watch.off.is_none() && (watch.light.is_none() || self.hspi.is_some())) {
+            return;
+        }
+        self.tell(hardware);
+    }
+
+    /// One exchange with the design: asks for its report and, if it takes settings, sends what
+    /// is due. "Off" counts as done only when the design's status says that no output is on.
+    pub(super) fn tell<H: Hardware>(&mut self, hardware: &mut H) {
+        if !self.fpga.is_on() {
+            // an FPGA without supply drives nothing and shows nothing
+            (self.watch.light, self.watch.off, self.watch.outputs) = (None, None, false);
+            return;
+        }
+        let host_has_it = self.hspi;
+        let config = host_has_it.unwrap_or(CFG);
+        // a block that was in use may be in the middle of a relay: it starts afresh
+        if host_has_it.is_some() {
+            hardware.hspi_stop();
+        }
+        hardware.hspi_start(config);
+
+        let mut found = ask(hardware, config);
+        if self.watch.off.is_some() {
+            if found.is_some_and(|design| design.takes_settings) {
+                send(hardware, config, design::OUTPUTS_FRAME, &design::OUTPUTS_OFF);
+                found = ask(hardware, config);
+            }
+            match found {
+                // nothing may be sent to it, so there is nothing more to do
+                Some(design) if !design.takes_settings => self.off_done(),
+                Some(design) if design.outputs_on == Some(0) => self.off_done(),
+                _ => {
+                    // as long as the host may have had one on, this does not give up
+                    let left = self.watch.off.map_or(0, |left| left.saturating_sub(1));
+                    self.watch.off = (self.watch.outputs || left > 0).then_some(left);
+                }
+            }
+        }
+        let mut told = false;
+        if self.watch.light.is_some()
+            && let Some(design) = found
+        {
+            let light = match design.fault {
+                _ if self.link == LINK_USB2 => Light::Usb2,
+                true => Light::Fault,
+                false => Light::Ready,
+            };
+            let went = design.takes_settings
+                && send(hardware, config, design::LIGHT_FRAME, &design::light_frame(light));
+            // a design without settings keeps its own light; a fault may pass, so ask again
+            told = !design.takes_settings || (went && light != Light::Fault);
+        }
+        if told {
+            self.watch.light = None;
+        } else if let Some(left) = self.watch.light {
+            self.watch.light = left.checked_sub(1).filter(|&left| left > 0);
+        }
+        self.watch.wait_ms = if self.watch.off.is_some() {
+            OFF_AGAIN_MS
+        } else if self.watch.light.is_some() {
+            LIGHT_AGAIN_MS
+        } else {
+            0
+        };
+        if host_has_it.is_none() {
+            hardware.hspi_stop();
+        }
+    }
+
+    fn off_done(&mut self) {
+        (self.watch.off, self.watch.outputs) = (None, false);
+    }
+}
+
+fn send<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: &[u32]) -> bool {
+    hardware.hspi_put(0, words);
+    #[allow(clippy::cast_possible_truncation)]
+    send_frame(hardware, config, user, words.len() as u16).done
+}
+
+fn ask<H: Hardware>(hardware: &mut H, config: Config) -> Option<Design> {
+    let mut reply = [0; super::REPLY_BYTES];
+    ask_design(hardware, config, ANSWER_MS, &mut reply);
+    if reply[4] != super::ASKED_ANSWERED {
+        return None;
+    }
+    let mut bytes = [0; 4 * design::MOST_WORDS];
+    hardware.hspi_buffer(reply[5], 0, &mut bytes);
+    let mut words = [0; design::MOST_WORDS];
+    for (word, four) in words.iter_mut().zip(bytes.as_chunks::<4>().0) {
+        *word = u32::from_le_bytes(*four);
+    }
+    design::read(&words)
+}

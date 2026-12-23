@@ -9,6 +9,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **Logica's firmware switches the outputs off when the computer goes away,** and sets the
+  analyser's status light: ready, on USB 2 or fault. Outputs go off when the connection or the
+  program is gone for 5 s, and before a restart. Only for a capture design that takes these
+  settings. Tested on the computer; not run on a device. (#PR)
+
 - **Each analyser with Logica's firmware has a serial number of its own,** read from an ID in its
   chip, so it is recognised on any USB port. The window shows it; the device id and MCP answers
   do not carry the number, and copied text leaves it out. After a firmware update the analyser is

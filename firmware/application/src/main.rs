@@ -62,9 +62,16 @@ mod image {
         }
         let mut usb = Usb2::start();
         let mut returning: Option<(u32, Trial)> = None;
+        let mut clock = now();
+        let mut configured = false;
         loop {
             feed_watchdog();
             usb.poll(|command, reply| commands.handle(&mut chip, command, reply));
+            if usb.configured() && !configured {
+                commands.host_on_usb2();
+            }
+            configured = usb.configured();
+            commands.tick(&mut chip, passed_ms(&mut clock));
             if let Some(request) = commands.take_load() {
                 // The image follows on the command endpoint; the reply is sent when it is over.
                 let outcome = load_fpga(&mut usb, request);
@@ -102,6 +109,7 @@ mod image {
                 trial.came_back = BACK_BY_USB2;
                 returning = Some((now(), trial));
                 usb = Usb2::start();
+                configured = false;
             }
             if let Some((since, trial)) = returning {
                 if usb.heard() {
@@ -115,6 +123,15 @@ mod image {
         }
     }
 
+    /// The whole milliseconds since `clock`, which moves on when there is one.
+    fn passed_ms(clock: &mut u32) -> u32 {
+        let passed = ticks_since(*clock) / TICKS_PER_MS;
+        if passed > 0 {
+            *clock = now();
+        }
+        passed
+    }
+
     /// On USB 3 the first command has to come within this long, or the firmware goes back.
     const FIRST_COMMAND_MS: u32 = 10_000;
 
@@ -124,9 +141,24 @@ mod image {
         let mut port = Port::start(Serve::Commands);
         commands.set_link(LINK_USB3);
         let mut spoken = false;
+        let mut clock = now();
+        let mut taken = None;
         loop {
             feed_watchdog();
-            spoken |= port.turn(&mut |command, reply| commands.handle(chip, command, reply));
+            let arrived = port.turn(&mut |command, reply| commands.handle(chip, command, reply));
+            if arrived && !spoken {
+                commands.host_on_usb3();
+            }
+            spoken |= arrived;
+            if port.stream_taken() != taken {
+                taken = port.stream_taken();
+                commands.stream_moved();
+            }
+            if commands.outputs_off_due() {
+                // the relay has the block: it ends before "off" is sent
+                port.stop_stream();
+            }
+            commands.tick(chip, passed_ms(&mut clock));
             if let Some(test) = commands.take_stream() {
                 port.stream(test);
             }
@@ -144,6 +176,10 @@ mod image {
             }
         }
         commands.set_link(LINK_USB2);
+        // the relay has the block: it ends first
+        port.stop_stream();
+        commands.host_left();
+        commands.tick(chip, 0);
         port.stop()
     }
 

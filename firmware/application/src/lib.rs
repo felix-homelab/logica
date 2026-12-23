@@ -13,6 +13,7 @@
 
 pub mod bus;
 pub mod commands;
+pub mod design;
 pub mod fpga;
 pub mod hspi;
 pub mod identity;
