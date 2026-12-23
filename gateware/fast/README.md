@@ -170,11 +170,11 @@ The faster ones are more than 250 MB/s of samples, the most the relay passes wit
 **Which rates.** The design takes every whole divide from the top to 2^24 - 1 ns; which of
 those a person is offered is the driver's list (`driver/src/design.rs`, `RATES_HZ`): the
 1-2-5 steps (500, 200, 100, 50, 20, 10, 5, 2, 1 MS/s) and the powers of two above them (250,
-125, 62.5 MS/s), and 25 MS/s, as far as a width's top allows. That is the list the window
-already has for every design, and every entry from 1 GS/s down is a whole number of
-nanoseconds, so no step needed a divider of its own. The report says 1,000 as the most divide
-(1 MS/s, `design::FAST_MOST_DIVIDE`): the floor this step was asked for, and the slowest rate
-tried on a device. Slower would only need a larger number in the report; a block of 4 lanes
+125, 62.5 MS/s), 25 MS/s, and the stock analyser's 40 and 4 MS/s (25 and 250 ns), as far as
+a width's top allows. Every entry from 1 GS/s down is a whole number of nanoseconds, so no
+step needed a divider of its own. `check.sh` also runs 25 and 250 ns, on 8 and 32 lanes. The
+report says 1,000 as the most divide (1 MS/s, `design::FAST_MOST_DIVIDE`): the floor this step
+was asked for, and the slowest rate tried on a device. Slower would only need a larger number in the report; a block of 4 lanes
 at 1 MS/s already takes 2 ms to fill, at 1 kS/s it would take 2 s, which the host's stop and
 live view have not been tried with.
 
@@ -227,8 +227,11 @@ to 1 MS/s, each on the narrowest width that holds the channels and takes it (3 c
 the fold since #231); for version 0.1.0 the four tops and the fold only. No protocol addition:
 the report's layout already says a width that divides (no flag) and the most divide.
 
-Not tried on a device: the firmware installed (0.2.0) does not pass a describe frame on; the
-one that does (#227) is built, not installed.
+**Read on a device on 2026-12-23**, from build 135 through the firmware of #227: name `fast
+pattern`, version 0.3.0, base 1 GS/s, most divide 1,000, the four widths, the four rates that
+pack, 32 inputs of which any may be chosen, the memory present with 512 MiB and calibrated
+(`dla_fw design`). No capture through the driver was run on the report. The inputs builds'
+reports have not been read on a device.
 
 ### Packed
 
@@ -315,9 +318,9 @@ and below each the stock's other rates down to 1 MS/s, 40 and 4 MS/s included.
   later changes the report only.
 - **What the host does with it today.** The protocol crate and the driver do not know tag 13
   yet and skip it. From the widths the driver offers 32 channels at up to 50 MS/s and refuses
-  more; up to 16 channels it still offers 62.5 MS/s, and it never offers 40 and 4 MS/s, which its
-  own list lacks. `fast_release_report.v` is not written by `design_report` either, as the
-  crate has no such report; the testbench reads it field by field instead.
+  more; up to 16 channels it still offers 62.5 MS/s, from its own list (which has the stock's 40
+  and 4 MS/s since #249). `fast_release_report.v` is not written by `design_report` either, as
+  the crate has no such report; the testbench reads it field by field instead.
 
 ## Files
 
@@ -528,8 +531,10 @@ and do.
 On the build server the 61 runs of `check.sh` were run on the design from before and on this one:
 every run passes and gives **the same blocks, byte for byte**, those with drops included, as a word
 leaves `fast_modes` in the same clock as before (sims 147, 148). So do 39 runs with the modes in
-plain blocks (`PACKED = 0`, as the first release has them: every mode, and the lower rates; sim
-149, which the server's time limit ended, and 151 with the rest). The reference decoder was not run again; it passed the same blocks before ("Packed").
+plain blocks (`PACKED = 0`: every mode, and the lower rates; sim 149, which the server's time
+limit ended, and 151 with the rest). The whole of `check.sh`, with the reference decoder and the
+reports, then ran on the Mac (Icarus Verilog 13): all 61 runs pass, and so do the six at 40 and
+4 MS/s that came with #249.
 
 **The release build** (2026-12-23, #241): `check_release.sh`, which needs no cargo, runs
 `fast_tb.v` with `RELEASE = 1`: the packer, the DDR3's controller on our model of the memory (32
@@ -566,7 +571,10 @@ the block does not say, and a memory that is written on when it is full.
 
 All of it ran on the build server: the eight faults and 8 of the runs in sim 167, the other 36 in
 168 to 170. Then 12 of the bench builds' runs, packed and plain, with the testbench as it is now
-(sim 172). The reference decoder was not run on the new blocks, as it needs cargo.
+(sim 172). The whole of `check.sh` then ran on the Mac (Icarus Verilog 13), and the reference
+decoder reads every block of the pattern's 16 release runs; the six bench runs of #249 pass too.
+`fast_release_report.v` is checked by the testbench only, as the protocol crate has no such
+report yet.
 
 ## Building it
 
@@ -682,8 +690,8 @@ width register into the count of run words (13 levels) in 135, into the run's co
 The builds without the memory are unchanged (`PACKED = 0`).
 
 2026-12-23, one divider for every mode (#241), from one archive (`3ac841b9...`); timing met on the
-first seed. Builds 142 and 143 are `fast_memory_top` with `PACKED = 0`, set in the archive only,
-as the first release will be built; 143 has the sources from before:
+first seed. Builds 142 and 143 are `fast_memory_top` with `PACKED = 0`, set in the archive only;
+143 has the sources from before:
 
 | Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -1127,6 +1135,35 @@ samples of 4 channels in the minute), every lane high throughout, 0 dropped, the
 used (high-water 0): **inputs that stand still pack to a block a millisecond, about 1 MB/s**, at
 every width and rate.
 
+### Packed, with the relay's short path, 2026-12-23
+
+The same analyser; the firmware of #227, whose relay has the short path; build 135
+(`534f86e4...`, the test pattern), nothing wired to the inputs. `usb3 relay ... period <n>
+seconds 60` in bursts of 4, the four modes of "Packed" with four patterns each: quiet (period
+2^24 - 1), at the limit (16, 8, 4 and 4: 62.5 million changes a second, 31.3 million at 32
+channels), typical (13, 7, 3 and 2) and worst (1). Each cell is the samples that arrived in
+MS/s, then what the design said it dropped:
+
+| Channels | Rate | Quiet | At the limit | Typical | Worst |
+|---|---|---|---|---|---|
+| 4 | 1 GS/s | 1,000.0; 0 | 1,000.0; 0 | 846.0; 7.23 billion | 508.5; 27.1 billion |
+| 8 | 500 MS/s | 497.0; 0 | 500.0; 0 | 455.8; 1.65 billion | 259.2; 13.3 billion |
+| 16 | 250 MS/s | 248.5; 0 | 250.0; 0 | 195.5; 2.77 billion | 129.7; 6.63 billion |
+| 32 | 125 MS/s | 124.3; 0 | 125.0; 0 | 65.3; 3.33 billion | 64.9; 3.31 billion |
+
+In the 16 runs, 184.9 million blocks, **none was lost or wrong**, and USB 3 lost none. A quiet
+signal and one at the limit dropped nothing; busier than that, whole blocks were dropped, all
+of them said by the design. The relay carried 1.0 MB/s when quiet, 256.0 at the limit and 260
+to 268 above it: the short path does not raise what passes
+([the firmware](../../firmware/application/README.md)). The quiet runs of 8, 16 and 32 channels
+show less than the rate because their first block came 0.36 s after the start ("Not done"). 32
+channels at 100 MS/s were not run.
+
+**One hour of 16 channels at 250 MS/s at period 4** (at the limit): 899.3 million blocks, none
+lost or wrong. In one minute, the third, in which a build loaded the computer, the design
+dropped 612 million samples and said so; in the other 59 minutes it dropped none. A repeat of
+the hour was still running when this was written, so no full hour without a drop is recorded.
+
 ## Not done
 
 - The release build on a device: no run yet of builds 165 and 166, and none is recorded at 32
@@ -1135,13 +1172,13 @@ every width and rate.
 - A signal on the inputs (the Nucleo or the loopback of PWM0 to PWM3, with the maintainer), the
   skew between inputs and banks (an `IODELAY` sweep), and the input network at 1 Gb/s.
 - A faster relay (#208): with the memory nothing is dropped as long as the relay passes more than
-  256 MB/s on average, and it has 4.6 % to spare. The memory holds two seconds of a host that
-  takes nothing; longer gaps drop whole blocks, said.
+  256 MB/s on average, and it has 4.6 % to spare; the firmware's short path did not add to
+  that. The memory holds two seconds of a host that takes nothing; longer gaps drop whole
+  blocks, said.
 - A stream that starts while the memory still holds a stopped capture's blocks waits for them to
   be thrown away (the first piece came after 102 to 354 ms when the memory had been full).
-- The design's report on a device: firmware 0.2.0 does not pass a describe frame on, so the
-  driver does not yet offer these rates from a device (the firmware that does, #227, is built,
-  not installed). The builds without the memory fix 8 channels at 250 MS/s.
+- A capture through the driver on the report a device gave ("The report"), and the inputs
+  builds' reports. The builds without the memory fix 8 channels at 250 MS/s.
 - Rates under 1 MS/s (the design takes up to 2^24 - 1 ns; the report stops at 1,000), and
   folded 1 and 2 channels at lower rates (the driver captures them in the 4-lane width).
 - A signal on the inputs at a divided rate: which sample time each lane keeps is checked in
@@ -1154,8 +1191,9 @@ every width and rate.
   where all its sample times hold.
 - A signal on the inputs at the packed rates (the Nucleo or the loopback, with the maintainer);
   the inputs build was run with nothing wired only.
-- The hour of 16 channels at 250 MS/s at the limit (stopped after 19 minutes, gap-free) and a
-  minute at each period around the limit on a quiet host: stopped for a firmware installation.
+- An hour of 16 channels at 250 MS/s at the limit without a drop (the one run whole dropped in
+  one minute, under a build on the host), and a minute at each period around the limit on a
+  quiet host.
 - The trigger and the window at several samples a clock (#208 step 7).
 - A mark's count is 32 bits of words: a stall of more than 2^32 - 1 words (about 69 s at
   250 MS/s) in one stretch would say too few.

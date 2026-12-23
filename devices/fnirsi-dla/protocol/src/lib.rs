@@ -6,8 +6,8 @@
 //!
 //! [`design`] is what a capture design reports about itself over the link.
 //!
-//! [`packed`] is the sample stream of our own gateware, compressed and in counted, checked
-//! blocks; nothing produces it yet.
+//! [`packed`] is the sample stream our own gateware sends (`gateware/`), compressed and in
+//! counted, checked blocks.
 //!
 //! This crate is only data layout and checksums, with no USB and no engine types, so the host
 //! driver and, later, the firmware in this repository can share one definition.

@@ -58,7 +58,7 @@ npm run generate -w packages/api
 
 and commit both generated files. `packages/api` holds the schema and the TypeScript types and
 client generated from it; `npm install`, then `npm run build`, `npm run lint` and `npm test` check
-it. The window that uses them is carried over later.
+it. The window (`apps/desktop`) uses them.
 
 ## With a real analyser
 
