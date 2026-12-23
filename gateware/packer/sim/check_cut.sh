@@ -4,8 +4,9 @@
 # Runs the packer at a word a clock (rtl/word_packer.v) with words that begin a block (`in_cut`), in
 # a simulator (sim/word_packer_tb.v): every block is decoded and compared with the words that went in,
 # and bit for bit with sim/word_encoder_model.v; then that the check finds a fault, in copies of the
-# packer with one thing wrong. Needs only Icarus Verilog (iverilog, vvp) on the path: the protocol
-# crate's `WordEncoder` has no cut yet (issue #241, slice P2). Run from the repository's root:
+# packer with one thing wrong. Needs only Icarus Verilog (iverilog, vvp) on the path; check_words.sh
+# has runs with cuts against the protocol crate's `WordEncoder`, which needs cargo. Run from the
+# repository's root:
 #
 #   bash gateware/packer/sim/check_cut.sh               both; with "runs" or "faults" only those
 #
