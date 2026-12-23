@@ -561,7 +561,12 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
     let wait = i.wait.unwrap_or(true);
     let mut capture = None;
     if wait {
-        e.finish_running(running);
+        if let Some(why) = e.finish_running(running) {
+            return Err(err(
+                ErrorCode::Failed,
+                format!("The capture did not start on {}: {}", ids.join(" and "), why.trim()),
+            ));
+        }
         capture = e.captures.get(&id).map(|c| CaptureSummary::of(&id, c));
     } else {
         e.running.push(running);

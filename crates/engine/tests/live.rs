@@ -203,8 +203,11 @@ fn a_refused_capture_explains_and_never_joins_the_session() {
     });
     let rx = other.subscribe();
     configure(&mut other, &Actor::User, &dev, &[0], 1000);
-    let o = run(&mut other, &Actor::User, "capture.start", json!({ "device": dev, "wait": true }));
-    assert!(o["capture"].is_null());
+    // a start that waits fails with the device's reason: no capture, and no success without one
+    let (code, msg) = fail(&mut other, &Actor::User, "capture.start", json!({ "device": dev, "wait": true }));
+    assert_eq!(code, ErrorCode::Failed);
+    assert!(msg.starts_with("The capture did not start on "), "{msg}");
+    assert!(msg.contains("busy with another capture"), "{msg}");
     let why: Vec<String> = rx
         .try_iter()
         .filter_map(|ev| match ev {

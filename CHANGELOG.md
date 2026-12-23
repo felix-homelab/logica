@@ -232,6 +232,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A capture that could not start says so.** `capture.start` with `wait` returned success with no
+  capture when the device failed before its first data, for example because it was busy with
+  another capture; a client had to notice the missing capture and got no reason. It now fails
+  with the device's reason ("The capture did not start on …"). `wait: false` is unchanged: the
+  window and the event stream report the failure as before. (#173)
+
 - **A firmware update of the DLA that stops never starts new firmware with the old FPGA image.**
   The app wrote the MCU application and recorded it before it replaced the FPGA image, so a power
   cut at that moment could leave a pair that does not fit. It now writes the FPGA image first and
