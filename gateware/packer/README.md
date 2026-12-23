@@ -119,7 +119,8 @@ of the K places of a clock's samples (the signal moved by 1 to K - 1 samples, as
 will move it); cuts on every word, a block's time apart and in every clock; at and beside the flush;
 after exactly 250 words, plain and runs, at a word a clock; on a word of three changes; with nothing
 in work. **All 76 runs pass, and ten copies with one fault each fail** (sims 184 and 183 on the build
-server, and on the Mac with Icarus Verilog 13). `check_words.sh`'s 29 runs pass as before. Without
+server, and on the Mac with Icarus Verilog 13). `check_words.sh`'s 29 runs without a cut pass as before. Since `packed::WordEncoder::cut` (#241, P2)
+`check_words.sh` also has 16 runs with cuts against the protocol crate. Without
 a cut the packer gives what it gave before, clock for clock: 51 runs beside the packer of build 165
 (sim 179; that comparison is not in the repository, as it needs the old file).
 
@@ -242,8 +243,6 @@ corner; one run for each width, asked for 100 MHz):
   at once; the two are separate pieces, each with its reference.
 - `word_packer` begins a block at a trigger's word (`in_cut`). A block that begins in the middle of a
   word is not provided for, and there is no skip: the fast design moves the samples instead.
-- `packed::WordEncoder` has no cut yet (#241, P2), so the runs with cuts are compared with the
-  model in Verilog only, not with the protocol crate.
 - A run of 8 channels longer than a token holds (2^24 samples) is not in the check: it would
   take the simulator too long. The same logic is checked with 16 channels.
 - No inputs and no memory. It runs on an FPGA inside the [stream design](../stream/README.md),

@@ -5,10 +5,12 @@
 //! cargo run -p logica-fnirsi-dla-protocol --example packer_check -- <words> <blocks> <flush clocks>
 //! ```
 //!
-//! `<words>` has a line for each word that went in, "clock word" in hexadecimal; `<blocks>` a
+//! `<words>` has a line for each word that went in, "clock word" in hexadecimal, with a 1 after
+//! them for a word that begins a block (the gateware's `in_cut`); `<blocks>` a
 //! 32-bit word in hexadecimal a line, 256 lines to a block. Every block is decoded and every
 //! sample compared with the word it came from; the drops the blocks say must be the words that
-//! are missing. When nothing was dropped the blocks must also be the reference's
+//! are missing. A block that says it is the trigger's must begin with a word that had the cut.
+//! When nothing was dropped the blocks must also be the reference's
 //! ([`WordEncoder`]), bit for bit. Prints "PASS" and what the blocks held, or "FAIL" and the
 //! first thing that is wrong.
 
@@ -53,11 +55,19 @@ fn hex_lines(path: &str) -> Result<Vec<Vec<u64>>, String> {
 }
 
 fn check(words_path: &str, blocks_path: &str, flush: u64) -> Result<String, String> {
-    let words: Vec<(u64, u32)> = hex_lines(words_path)?
+    // clock, word, whether it begins a block
+    let words: Vec<(u64, u32, bool)> = hex_lines(words_path)?
         .into_iter()
-        .map(|fields| match fields.as_slice() {
-            [clock, word] => Ok((*clock, u32::try_from(*word).map_err(|_| "a word of more than 32 bits")?)),
-            _ => Err("a line of the words is not \"clock word\""),
+        .map(|fields| {
+            let (clock, word, cut) = match *fields.as_slice() {
+                [clock, word] => (clock, word, 0),
+                [clock, word, cut] => (clock, word, cut),
+                _ => return Err("a line of the words is not \"clock word\" or \"clock word cut\""),
+            };
+            if cut > 1 {
+                return Err("a cut is 0 or 1");
+            }
+            Ok((clock, u32::try_from(word).map_err(|_| "a word of more than 32 bits")?, cut == 1))
         })
         .collect::<Result<_, _>>()?;
     let flat: Vec<u32> = hex_lines(blocks_path)?
@@ -112,6 +122,15 @@ fn check(words_path: &str, blocks_path: &str, flush: u64) -> Result<String, Stri
             }
             dropped += gap.samples;
         }
+        if taken.trigger {
+            let cut = usize::try_from(taken.first / k).ok().and_then(|at| words.get(at)).is_some_and(|w| w.2);
+            if !cut || !taken.first.is_multiple_of(k) {
+                return Err(format!(
+                    "block {place} says it is the trigger's; no word with a cut begins at {}",
+                    taken.first
+                ));
+            }
+        }
         samples += taken.samples;
         run_blocks += u64::from(holds_runs(block));
         if place + 1 == blocks.len() && !taken.last {
@@ -128,7 +147,10 @@ fn check(words_path: &str, blocks_path: &str, flush: u64) -> Result<String, Stri
     if dropped == 0 {
         let mut encoder = WordEncoder::new(width, flush);
         let mut reference = Vec::new();
-        for &(clock, word) in &words {
+        for &(clock, word, cut) in &words {
+            if cut {
+                encoder.cut(&mut |block| reference.push(*block));
+            }
             encoder.push(word, clock, &mut |block| reference.push(*block));
         }
         encoder.finish(&mut |block| reference.push(*block));

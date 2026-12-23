@@ -129,7 +129,7 @@ choice differs from the sample-at-a-time encoder's, and the reference for it is
   sample the trigger fired on begins a block with flag bit 5, and the block in work goes out before
   it, as by time. A block still holds whole words: the design moves the samples so that the
   trigger's is a word's first. If that word is dropped, no block carries the bit. The fast design's
-  release build drives it, in simulation; `packed::WordEncoder` does not have it yet.
+  release build drives it, in simulation. `packed::WordEncoder::cut` is the same in the reference.
 - **Words dropped** (no room on the way to the link) are dropped between whole blocks: the block
   in work is sent first, the words are counted, and the next block's first index is further on
   by their samples with flag bit 4, as a plain design's whole blocks. No block is cut short and
