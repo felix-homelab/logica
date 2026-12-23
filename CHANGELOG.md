@@ -9,6 +9,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The DLA driver can wait for a trigger of up to 16 levels.** With the first release's capture
+  design it offers 16 levels, each counting up to 255, with conditions on any of the 32 inputs,
+  captured or not, also at 1 GS/s with 1 or 2 channels. The capture begins 32 samples before the
+  trigger, and one that ends without it says which level it waited for. A design that does not
+  take the trigger gives an error and no capture. Tested against the fake firmware; not run on a
+  device. (#269)
+
 - **The fast capture design has its status light as a part, not in a build yet.** The analyser's
   firmware can say ready (white), on USB 2 (yellow), fault (red) or off; over that the design shows
   that it captures (purple), waits for the trigger (blue, blinking) or dropped samples (red for a
