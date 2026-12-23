@@ -819,7 +819,6 @@ again, or refused if a capture runs, and stays in force; a describe brings a sec
 which the last is read; an outputs frame sets the same outputs, and with "align" restarts
 their phases once more, microseconds after the first. Frames of other kinds, for bench
 designs that answer them, go once.
-
 ## After the installation: what the bench must look at
 
 None of this has been seen on a device with the images that hold it.
