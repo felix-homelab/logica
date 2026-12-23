@@ -8,6 +8,15 @@ from other machines are indications only.
 
 ## The live intake of the packed stream (December 2026)
 
+`LOGICA_BENCH_PIECE` sets the bytes of the pieces the intake is fed (default 358,400). On macOS
+the relay is read 4,096 bytes at a time, so the default does not show what that costs. Rough
+figures for `pattern16` on the MacBook, other builds running beside it (2026-12-23, one run each):
+
+| Piece | Stages on threads | Whole engine, 5 s |
+|---|---|---|
+| 4,096 | 333 MS/s (500 MB/s) | 240 MS/s (364 MB/s) |
+| 358,400 | 391 MS/s (587 MB/s) | 338 MS/s (512 MB/s) |
+
 Machine: an Apple M5 MacBook (10 cores, 16 GB, macOS), Rust 1.100.0, `cargo bench -p
 logica-engine --bench intake` (release, at most 4 build jobs). No hardware: the packed test
 pattern is generated with the stream's own encoder (`devices/fnirsi-dla/protocol`) and fed

@@ -38,6 +38,11 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 //! ```
 //!
+//! `LOGICA_READS_WAITING=<n>` keeps `n` reads of a stream waiting, 1 to 1,024, instead of the
+//! driver's own number (256 on macOS, 4 elsewhere; on Linux the system limits how much they may
+//! hold together). The minute line and the end of `usb3 relay` say how many gaps between pieces
+//! were longer than the waiting reads last at the relay's best rate (#255).
+//!
 //! It finds `1a86:5537`, asks `0x81` and `0xD0`, and goes on only if that is our firmware (byte
 //! 9 of the version reply is 3 and the protocol version is 1). Nothing it does is kept: the
 //! supply and the lines are as the firmware sets them again after the next restart. Which lines
@@ -47,7 +52,8 @@
 use std::process::ExitCode;
 
 use logica_device::usb::NusbTransport;
-use logica_fnirsi_dla::boot::{Link, UsbLink};
+use logica_fnirsi_dla::boot::{Link, READS_WAITING, UsbLink};
+use logica_fnirsi_dla::gaps::Gaps;
 use logica_fnirsi_dla::ours::{DESIGN_ANSWERS_WITHIN_MS, Firmware, FirmwareError};
 use logica_fnirsi_dla::ours_wire::{
     CAN_ASK_DESIGN, CAN_HSPI, CAN_LOAD_FPGA, CAN_RELAY, CAN_RELAY_SHORT_PATH, CAN_RELAY_UNTIL_STOPPED,
@@ -881,6 +887,8 @@ struct RelayRun {
     period: Option<u32>,
     /// Stop after this long instead of after `blocks` (`... seconds`).
     seconds: Option<f64>,
+    /// The reads the link keeps waiting, for the gap counter.
+    reads_waiting: usize,
 }
 
 /// On USB 3, with the stream design loaded: starts it and has the firmware pass the FPGA's
@@ -892,7 +900,8 @@ fn relay<L: Link>(
     run: RelayRun,
     trigger: Option<fpga_wire::Trigger>,
 ) -> Result<(), String> {
-    let RelayRun { blocks, packets, rate, counted, channels, fast_base, period, seconds } = run;
+    let RelayRun { blocks, packets, rate, counted, channels, fast_base, period, seconds, reads_waiting } =
+        run;
     let blocks = if seconds.is_some() { RELAY_MOST_BLOCKS } else { blocks };
     let (width, times) = fpga_wire::fast_fold(channels).ok_or("no such count of channels")?;
     if firmware.description().link != 3 {
@@ -949,6 +958,8 @@ fn relay<L: Link>(
     let started = std::time::Instant::now();
     let (mut reported, mut reported_bytes) = (started, 0u64);
     let mut shape = RelayShape::new(width);
+    let mut gaps = Gaps::new(reads_waiting);
+    println!("Reads waiting: {reads_waiting}.");
     // without a rate the design samples at its own, 1 MS/s
     let per_second = least_blocks_per_second(rate.unwrap_or(1_000_000));
     let result = firmware.relay_until(packets, bursts, per_second, RELAY_QUIET, &mut |piece| {
@@ -956,6 +967,7 @@ fn relay<L: Link>(
             quiet = true;
             return false;
         }
+        gaps.arrived(started.elapsed().as_secs_f64(), piece.len());
         bytes += piece.len() as u64;
         shape.arrived(started.elapsed().as_secs_f64(), bytes);
         shape.maybe_pause(started.elapsed().as_secs_f64(), bytes);
@@ -988,6 +1000,7 @@ fn relay<L: Link>(
                 check.lost_blocks,
                 check.dropped * u64::from(times)
             );
+            println!("  so far {gaps}.");
             (reported, reported_bytes) = (std::time::Instant::now(), bytes);
         }
         // a counted relay is read to its end; one without a count is stopped here
@@ -1017,6 +1030,7 @@ fn relay<L: Link>(
         check.dropped * per,
         check.lost_blocks
     );
+    println!("{gaps}.");
     shape.report();
     if trigger.is_some() {
         match (check.first, check.trigger) {
@@ -2000,10 +2014,21 @@ fn run() -> Result<(), String> {
         _ => return Err(USAGE.into()),
     };
 
+    // read before the analyser is opened, so that a wrong value does not need it
+    let reads_waiting = match std::env::var("LOGICA_READS_WAITING") {
+        Ok(text) => text
+            .parse()
+            .ok()
+            .filter(|reads| (1..=1024).contains(reads))
+            .ok_or(format!("LOGICA_READS_WAITING={text}: give the reads to keep waiting, 1 to 1,024."))?,
+        Err(_) => READS_WAITING,
+    };
+
     let transport = NusbTransport::open(0x1a86, 0x5537)
         .map_err(|error| error.0)?
         .ok_or("No analyser with USB ID 1a86:5537 is connected.")?;
-    let mut firmware = Firmware::identify(UsbLink::new(transport)).map_err(failed)?;
+    let link = UsbLink::new(transport).with_reads_waiting(reads_waiting);
+    let mut firmware = Firmware::identify(link).map_err(failed)?;
     show(firmware.description());
     if let Ok(text) = std::env::var("LOGICA_RELAY_ARM") {
         let tenths: u8 = text
@@ -2121,7 +2146,17 @@ fn run() -> Result<(), String> {
         Plan::Relay(blocks, packets, rate) => {
             relay(
                 &mut firmware,
-                RelayRun { blocks, packets, rate, counted, channels, fast_base, period, seconds },
+                RelayRun {
+                    blocks,
+                    packets,
+                    rate,
+                    counted,
+                    channels,
+                    fast_base,
+                    period,
+                    seconds,
+                    reads_waiting,
+                },
                 trigger,
             )?;
         }

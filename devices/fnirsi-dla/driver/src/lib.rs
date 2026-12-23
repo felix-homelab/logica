@@ -18,6 +18,7 @@ pub mod capture;
 pub mod design;
 pub mod driver;
 pub mod firmware;
+pub mod gaps;
 pub mod ours;
 pub mod sent;
 pub mod setup;
