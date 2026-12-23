@@ -267,6 +267,20 @@ The stream, inputs and memory designs and the builds without the modes have `FRA
 expressions are then the ones from before, and the stream design maps to the same number of LUTs and
 registers. Its bitstream is not bit for bit the same, as it is placed differently.
 
+### The lanes in use
+
+A width has 4, 8, 16 or 32 lanes, so 3 channels take 4 and 17 take 32, and the spare lanes carry
+inputs nobody asked for. In a packed block a busy one ends the runs of the others. A start's word 10
+names the lanes in use, bit i for lane i of the map (for channel i when folded); 0, or a start of
+fewer than 11 words, is all of them. Bits past the width mean nothing. Every build with the modes
+takes it and says so in tag 12, since version 0.6.0 of the bench builds' report and 0.9.0 of the
+release's (#241, slice G8).
+
+- **A lane that is not in use is 0 in every sample** (`rtl/fast_modes.v`), so it ends no run. The
+  pattern builds do the same with the pattern's bits.
+- **The trigger still sees its input**: it looks at the divider's samples, before the lanes.
+- **The driver does not name them yet** (slice D5), and without word 10 every block is as before.
+
 ### Packed
 
 Since builds 135 and 136 (2026-12-20, the report's version 0.3.0) the builds with the memory
@@ -340,8 +354,9 @@ and below each the stock's other rates down to 1 MS/s, 40 and 4 MS/s included.
   samples (256 MB/s in blocks), 2.6 s at 32 channels and 50 MS/s, 4.2 s with 1 channel. After
   that whole samples are dropped, counted and said.
 - **The limit is the report's, not the design's** (`rtl/fast_release_report.v`): name
-  `fast release` or `fast release pattern`, version 0.8.0 (0.4.0 until
-  the status words, 0.5.0 until the trigger, 0.6.0 until the outputs, 0.7.0 until the light), its trigger in tag 9 (16
+  `fast release` or `fast release pattern`, version 0.9.0 (0.4.0 until
+  the status words, 0.5.0 until the trigger, 0.6.0 until the outputs, 0.7.0 until the light, 0.8.0 until the
+  lanes in use), its trigger in tag 9 (16
   levels, a count up to 255, inputs not captured, folded too, 250 words before), its four outputs in
   tag 11, 32 lanes at divide 20 at the least, no faster rates for a signal that packs (tag 8), and tag 13, the stock's rate table
   ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)). A start that asks for a
@@ -353,6 +368,21 @@ and below each the stock's other rates down to 1 MS/s, 40 and 4 MS/s included.
   channels. `rtl/fast_release_report.v` is written by `design_report verilog release` from
   `design::fast_release`, and `check.sh` fails when the file is not what that writes; the
   testbench also reads it field by field.
+
+**The trigger through the driver.** With `fast_release_pattern_top` loaded and the analyser on
+USB 3, the driver's [`dla_trigger`](../../devices/fnirsi-dla/driver/examples/dla_trigger.rs)
+takes random triggers and compares where each fired, and every captured sample, with the protocol
+crate's reference and the pattern. No output is switched on, and nothing needs to be wired.
+
+```text
+cargo run --release -p logica-fnirsi-dla --example dla_trigger -- <channels> <MS/s> [seconds] [seed]
+cargo run --release -p logica-fnirsi-dla --example dla_trigger -- never <channels> <MS/s>
+```
+
+The second form waits for triggers that never come and stops them. A pattern ignores the lane map,
+and with 1 to 8 channels its lines repeat every 2,048 samples, so neither shows here. The program
+builds and its checks of its own comparing run with `cargo test`; in this form it has not run on a
+device.
 
 ### The trigger
 
@@ -800,6 +830,13 @@ clocks from a drop on, each looked at on every clock but the few after a change;
 shown every state it goes through. Six faults for it are found: no waiting, waiting that stays after
 a stop, no drop, no capture, the MCU's state not taken, and the core's light in its place.
 
+The lanes in use: `check_modes.sh` captures a third time at every mode and divide with a random word
+10, and finds three more faults (a spare lane let through, 16 lanes masked as 8, a fold as 4 lanes).
+In `check_release.sh` 3 channels run on 4 lanes, 5 on 8, 9 on 16, 17 on 32 and 1 on a fold of 2,
+each with the inputs of the spare lanes low and again with noise on them: **the blocks are the same
+to the byte**. The trigger fires on input 3 with its lane not in use. Three more faults are found: a
+word 10 that is not taken, one of 0 that means none, and a trigger that no longer sees the input.
+
 **The trigger on its own** (2026-12-23). `check_trigger.sh` runs `fast_trigger` behind the real
 divider at divides 1, 2, 3, 5, 8 and 25 over the cases of `trigger_vectors`, with other random
 tables at each: 740 cases, 334 of which fire, all on the reference's sample. Among them are a match
@@ -1084,6 +1121,19 @@ met on the first seed:
 | 239 | `fast_release_pattern_top` | +0.791 ns (word clock) | +0.791 ns (138 MHz) | +0.960 ns (110 MHz) | +0.920 ns (134 MHz) | 8,483 (48 %) | 6,565 | 22 of 48 | `586c7007...` |
 
 Hold slack at least +0.198 ns. Neither build has run on a device.
+
+Later on 2026-12-23, **with the lanes in use** ("The lanes in use"), from one archive
+(`5b35b4e6...`); timing met on the first seed:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 240 | `fast_release_top` | +0.920 ns (word clock) | +0.920 ns (141 MHz) | +1.028 ns (111 MHz) | +1.090 ns (138 MHz) | 8,765 (50 %) | 7,167 | 21 of 48 | `a1fedaad...` |
+| 241 | `fast_release_pattern_top` | +0.581 ns (word clock) | +0.581 ns (134 MHz) | +1.095 ns (112 MHz) | +1.238 ns (140 MHz) | 8,645 (49 %) | 6,728 | 20 of 48 | `dee34ec0...` |
+| 242 | `fast_memory_top` | +1.067 ns (word clock) | +1.067 ns (144 MHz) | +1.189 ns (113 MHz) | +1.260 ns (141 MHz) | 6,831 (39 %) | 5,357 | 10 of 48 | `313e60bb...` |
+
+Hold slack at least +0.172 ns. The lanes in use cost 154 LUTs and 160 registers with the inputs (240
+against 238). The word clock's worst path is in the packer, the pattern's generator and the divider,
+not in the lanes. None of these builds has run on a device.
 
 ## On the bench
 

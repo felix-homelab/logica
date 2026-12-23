@@ -34,12 +34,13 @@ module modes_tb;
     reg  [23:0]  period = 24'd0;
     reg  [255:0] times = 256'd0;
     reg  [79:0]  map = 80'd0;
+    reg  [31:0]  used = 32'hFFFF_FFFF;  // the lanes in use
     wire         word_valid;
     wire [31:0]  word;
 
     fast_modes #(.PATTERN(PATTERN)) dut (
         .clk(clk), .active(active), .mode(mode), .divide(divide), .period(period),
-        .times(times), .map(map), .word_valid(word_valid), .word(word));
+        .times(times), .map(map), .used(used), .word_valid(word_valid), .word(word));
 
     integer seed = 1;
     reg [255:0] seen [0:MOST - 1];      // the sample times of each clock of `active`
@@ -69,6 +70,8 @@ module modes_tb;
             else value = k % 2048 >= 1024 ? k : k - k % 1024;
             if (PATTERN != 0) wanted = value[lane];
             else wanted = then[8 * (lanes == 32 ? lane : map[5*lane +: 5]) + ns % 8];
+            // a lane that is not in use is 0, the test pattern's too
+            if (!used[lane]) wanted = 1'b0;
         end
     endfunction
 
@@ -113,12 +116,14 @@ module modes_tb;
             lanes = m == 0 ? 8 : m == 1 ? 16 : m == 2 ? 32 : m == 3 ? 4 : m == 4 ? 2 : 1;
             first = m >= 4 ? 0 : 8;
             for (d = m >= 4 ? 1 : lanes / 4; d <= 44; d = d + 1) begin
-                for (turn = 0; turn < 2; turn = turn + 1) begin
+                for (turn = 0; turn < 3; turn = turn + 1) begin
                     #1 mode = m;
                     divide = d == 41 ? 100 : d == 42 ? 250 : d == 43 ? 1000 : d == 44 ? 1013 : d;
                     spacing = m >= 4 ? 1 : divide;
-                    period = turn == 0 ? 0 : d % 3 == 0 ? 1 : 8 + {$random(seed)} % 40;
+                    period = turn != 1 ? 0 : d % 3 == 0 ? 1 : 8 + {$random(seed)} % 40;
                     map = {$random(seed), $random(seed), $random(seed)};
+                    // two captures with every lane, one with any
+                    used = turn < 2 ? 32'hFFFF_FFFF : $random(seed);
                     // at least 3 words, and a stop anywhere in one
                     length = 3 * (32 / lanes) * spacing / 8 + 40 + {$random(seed)} % 200;
                     if (length + 12 > MOST) fail("the testbench has no room for this capture");

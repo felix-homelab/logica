@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The fast capture design can leave out inputs nobody asked for.** Three channels take four lanes,
+  and until now a busy input on the spare one filled the stream. A start can name the lanes in use;
+  the design sends the others as 0, so they cost nothing, while the trigger still sees every input.
+  Nothing in Logica names them yet, and without that captures are as before. Simulated and built,
+  not run on a device. (#280)
+
 - **The first release's capture design shows what the analyser does on its status light.** Orange:
   just started; purple: capturing; blue, blinking: waiting for the trigger; red for a third of a
   second: samples were dropped. Ready (white), on USB 2 (yellow), fault (red) and off come from the
@@ -261,6 +267,14 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   from the FPGA could overwrite the mark of the frame the firmware was sending, and the design
   then kept capturing, so the next capture's trigger was refused. The firmware sends such a
   frame again. Tested against a stand-in for the link; not tried on the analyser. (#282)
+
+- **The DLA driver copes with old answers from the capture design.** With today's firmware the
+  answer to a question often belongs to an earlier one, so a design could look as if it had no
+  report or had refused a trigger. The driver now asks again, a few times, and sends a refused
+  trigger once more after a stop. When no report comes at all it says so and refuses a capture
+  with a trigger, instead of capturing without waiting. Tested against the fake firmware; not run
+  on a device. (#277)
+
 
 - **A capture with Logica's firmware waits for its trigger as long as it takes.** The firmware
   ended the stream when nothing had come for two seconds, and the capture failed. It now gives a

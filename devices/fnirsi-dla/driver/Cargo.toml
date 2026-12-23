@@ -22,3 +22,13 @@ logica-dla-firmware = { path = "../../../firmware/application" }
 
 [lints]
 workspace = true
+
+# the bench programs' own checks of what they compare run with the tests; none of them needs a
+# device
+[[example]]
+name = "dla_capture"
+test = true
+
+[[example]]
+name = "dla_trigger"
+test = true

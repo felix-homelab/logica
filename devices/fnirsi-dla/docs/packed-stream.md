@@ -398,10 +398,15 @@ trigger words, so the capture would begin at once and only say that the trigger 
 design that did not report itself keeps its one level.
 
 **The driver's side of the table** (#241, slice D1, added 2026-12-23; against the fake firmware, not
-on a device). Before the start the driver asks the design for its status, sends the table under a
-nonce one above the one it holds, and asks again: only when the status gives that nonce back does a
-start follow, of 12 words, word 11 bit 0 set and the nonce. Otherwise nothing is captured and it
-says so. The conditions name inputs, so inputs that are not captured and folded captures can
+on a device). Before the start the driver sends the table under a new nonce (counted on from
+a random one, never 0) and asks for the status: only when a status gives that nonce back does a
+start follow, of 12 words, word 11 bit 0 set and the nonce. A design that answers without the
+nonce gets a stop and the table once more, as it refuses a table while a capture runs; if it
+is still not confirmed nothing is captured and the driver says so. The bench saw a stop that did
+not end the capture (#241, 2026-12-23): the driver only copes with that, and why a stop is
+sometimes lost (in the firmware, on the link or in the design) is open. The status after a
+capture without the trigger counts only with that nonce as both the table's and the start's, so
+that one from before the start does not say how far it got. The conditions name inputs, so inputs that are not captured and folded captures can
 trigger where tag 9 says so. It reads the stream with `StartRule::BeforeTrigger` and the report's
 250 words, and **keeps the last 32 samples** before the trigger's (sample times, also folded; fewer
 in a capture of 32 samples or less), so the trigger is at sample 32. A continuous level, a count
@@ -437,7 +442,16 @@ cannot (every one before #227, also 0.2.0) is not asked. A design from before th
 one before the fast design's builds with the modes) either sends nothing, or, where a credit
 alone starts it, answers with a block, which is not a report. A design that sends nothing or
 takes no frame leaves the fixed capabilities; so does an answer that cannot be read as a
-report, and the first capture then says why in a note. That firmware is tested against the
+report. The first capture then says why in a note, and **a trigger is refused** when
+configured: whether the design would wait is not known, and one that ignores the start's trigger
+words would capture at once. Designs from before the report therefore take no trigger on a
+firmware that can ask; on one that cannot, they do as before.
+
+**Answers from before.** The firmware installed today often passes on an older answer, or a
+block of a capture, instead of the answer to the frame it has just sent (#241), and the describe
+frame carries nothing that an answer gives back. So the driver asks up to 4 times: for a report
+until two answers in a row are the same (or takes the last that read), for a status until one
+holds the nonce just sent. That firmware is tested against the
 driver and installed since 2026-12-20; one report has been read on a device (2026-12-23, the
 fast pattern design, version 0.3.0). A design ignores the describe frame's payload; the layout
 is what the design's simulation and the driver are written against.
@@ -446,9 +460,11 @@ is what the design's simulation and the driver are written against.
 
 Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)).
 The fast design's builds with the modes send tag 12 and the status words since version 0.5.0 of
-their reports, in simulation ([gateware/fast](../../../gateware/fast/README.md), "The settings and
-the status"), and its release build tags 9 and 11; no design sends tag 10 yet. The driver uses tags 9
-and 12, for the trigger, and does not use tag 11 yet. A field that is absent means the design does not have the feature.
+their reports, and take the lanes in use since 0.6.0, in simulation
+([gateware/fast](../../../gateware/fast/README.md), "The settings and the status"), and its release
+build tags 9 and 11; no design sends tag 10 yet. The driver uses tags 9 and 12, for the trigger, and
+does not use tag 11 or name the lanes in use yet. A field that is absent means the design does not
+have the feature.
 
 | Tag | Content |
 |---|---|
@@ -478,14 +494,14 @@ old buffer do not pass for one.
 ### Settings frames
 
 For a design that reports tag 12 (`protocol/src/settings.rs`). The fast design takes the start's
-nonce, and its release build all three others. Each frame but the start says the settings version
-(1) in bits 7:0 of its word 0 and a nonce in 31:16, which comes back in the status words. A design
-takes a frame only when its CRC is right and its version is the design's; anything else changes
-nothing.
+nonce and lanes in use, and its release build all three others. Each frame but the start says the
+settings version (1) in bits 7:0 of its word 0 and a nonce in 31:16, which comes back in the status
+words. A design takes a frame only when its CRC is right and its version is the design's; anything
+else changes nothing.
 
 | Free bits | Frame | Words |
 |---|---|---|
-| 1 | start | words 0 to 9 as before; word 10: the lanes in use, a bit each (0: all); word 11: bit 0 wait for the trigger table, 31:16 the nonce. A start this long carries a lane map in words 6 to 8, which below 32 lanes must name the inputs |
+| 1 | start | words 0 to 9 as before; word 10: the lanes in use, bit i for lane i of the map, or for channel i when folded (0: all; bits past the width mean nothing); the design sends the others as 0; word 11: bit 0 wait for the trigger table, 31:16 the nonce. A start this long carries a lane map in words 6 to 8, which below 32 lanes must name the inputs |
 | 4 | trigger table | word 0: levels (1 to 16) in 12:8; words 1 to 4: the 16 counts, a byte each (1 to 255 for the levels there are); then 4 words a level, 4 bits an input, input 0 lowest: low 0, high 1, off 2, rising 3, falling 4, either edge 5 |
 | 5 | outputs | word 0: the outputs on in 11:8, align in 12; then for each of the four its period and high time in the design's units. A period of an output that is on is 1 to 2^28 - 1, the high time at most the period |
 | 6 | light | word 0: the state in 11:8: off 0, ready 1, on USB 2 2, fault 3 |
