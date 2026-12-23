@@ -39,3 +39,12 @@ the README: those builds' figures and timing paths, the suite's output, not comm
 The words that begin a block (`in_cut`), the shorter paths, `sim/word_encoder_model.v` and
 `sim/check_cut.sh` (2026-12-23, #241) were written the same way, the model after our own
 `packed::WordEncoder`.
+
+## The trial with blocks of changes (2026-12-23)
+
+`rtl/changes_packer.v`, `sim/changes_packer_tb.v`, `sim/check_changes.sh`, `fit/words_fit_top.v` with
+its constraints and scripts, and the example `changes_check` were written by an AI agent (Claude) for
+issue #250, slice B4, from our own layout, our own `packed::ChangesEncoder` and our own
+`word_packer`; no other encoder's source was looked at and nothing was taken from a patent. Built on the
+maintainer's build server; read for the README: the builds' figures and timing paths, not committed.
+No bitstream was made and no device was touched.
