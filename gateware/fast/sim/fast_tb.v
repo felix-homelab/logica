@@ -247,6 +247,10 @@ module fast_tb;
         for (lane_at = 0; lane_at < 32; lane_at = lane_at + 1) input_of[lane_at] = CH == 32 ? lane_at : map[lane_at];
     end
 
+    // ---- the frame that comes from the design, its words as the MCU's block takes them ----
+    integer    count = 0;
+    reg [31:0] words [0:WORDS + 1];
+
     // ---- the release build's report (rtl/fast_release_report.v), against the stock's rates ----
     // the words of the frame from words[1] on; `calibrated` as the memory was when it was asked
     function integer stock_mhz(input integer index);    // the stock's rate table, in MS/s
@@ -491,9 +495,7 @@ module fast_tb;
     integer    report_words = 0;
     integer    report_first, report_second;
     integer    since_request = 0;
-    integer    count = 0;
     reg        in_frame = 1'b0;
-    reg [31:0] words [0:WORDS + 1];
     integer    word;
 
     always @(posedge link_clock) begin

@@ -178,14 +178,27 @@ the bootloader share one definition (ADR 0012).
 
 ## An update, as the host does it
 
-Application: erase and program `0x01000` up to the image's end, `0xC3` over it, `0xC4`. If
-anything stops before `0xC4`, the old record no longer matches and the bootloader waits.
+An application and an FPGA image only work as a pair, so both go in one order with one commit at
+the end (`devices/fnirsi-dla/driver/src/boot/update.rs`). The host first compares both with
+`0xC3` and leaves out what the analyser holds already.
 
-FPGA image: `0xC4` with the present application and the flag "FPGA whole" cleared; erase and
-program U38; `0xC3` over it; `0xC4` with the flag set.
+| Step | A power cut, a failed write or a stopped host leaves |
+|---|---|
+| 1. If U38 differs: `0xC4` with the **present** application, its own flags and "FPGA whole" cleared | before the record is in: the old pair starts, or the bootloader waits for want of a record if the full sector was just erased. After: it waits, "FPGA image not whole" |
+| 2. Erase and program U38, `0xC3` over it | it waits, same reason |
+| 3. Erase and program the application, `0xC3` over it | it waits: the application does not match its record |
+| 4. **One** `0xC4`: the new application, "FPGA whole", the flags of its kind | it waits, or the new pair starts once the record is in |
+| 5. `0x89` if the boot selection says stay, `0x90` | the new pair starts, or it waits because it was asked to |
 
-Both, as FNIRSI's package holds them: the FPGA image first, then the application, one `0xC4` at
-the end.
+Step 1 is left out when no record is in force or the flash does not hold the application it
+describes: the bootloader waits already. If the application written in step 3 is the one that
+old record describes, it starts as soon as it is whole; U38 is right by then. In no state does a
+new application start with an old FPGA image or the reverse, and the way on is always to run the
+update again. Until December 2026 the host wrote the application first and committed it before it
+touched U38, which left a moment in which a mismatched pair could start (#240).
+
+An application alone (the flasher's `install`): step 3 and step 4, where the new record keeps what
+the old one says about the FPGA image.
 
 ## Replacing the bootloader itself
 
@@ -311,8 +324,11 @@ What the host does beyond the steps above:
   by that check.
 - It checks the whole range with `0xC3` after writing and compares it with its own CRC-32 before
   it commits; a difference ends the update without a commit.
-- A new record keeps the flags of the one in force, so that installing an application does not
-  claim that an FPGA image is whole when an FPGA update had stopped.
+- An application installed alone keeps the "FPGA whole" flag of the record in force, so that it
+  does not claim that an FPGA image is whole when an FPGA update had stopped.
+- The watchdog flag follows the kind of application and is never taken over from the record in
+  force. A flag that was kept would start FNIRSI's application, put back after ours, with a
+  watchdog that it may not feed, and it would be reset at every start.
 
 Still fixed by the rules of this repository: updating is a command in the engine first (ADR
 0001); it is started and confirmed by the person in the app and is never available through MCP;
