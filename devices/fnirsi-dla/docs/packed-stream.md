@@ -392,8 +392,9 @@ and its version is the design's; anything else changes nothing.
 ## The trigger
 
 The rule of our capture design's trigger (#241, added 2026-12-23). The protocol crate's
-`trigger::Trigger` is its reference; no design has it yet. The table is the settings frame's
-(above).
+`trigger::Trigger` is its reference. The fast design's part for it
+([`fast_trigger.v`](../../../gateware/fast/README.md#the-trigger)) agrees with it in simulation; no
+design has the part in it yet. The table is the settings frame's (above).
 
 - It looks at the **samples the capture keeps** (after the divider), of **all 32 inputs**,
   whether they are captured or not.
@@ -425,7 +426,8 @@ lines of kind 1, 2, 3 and 4, in this order:
 | 4 | the end of the case: the sample it fires on, `ffffffff` for none |
 | f | the end of the file (value 0) |
 
-At a divide above 1 the testbench holds each sample for that many of its own. `trigger_check
+At a divide above 1 the testbench gives each sample at the sample time the divide keeps, and the
+opposite of every input at the others. `trigger_check
 <vectors.hex> <fired>` takes a file with the sample the design fired on in each case, one a line
 in hexadecimal, and compares it with the reference.
 
