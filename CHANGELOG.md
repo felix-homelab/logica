@@ -257,6 +257,14 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **The DLA driver copes with old answers from the capture design.** With today's firmware the
+  answer to a question often belongs to an earlier one, so a design could look as if it had no
+  report or had refused a trigger. The driver now asks again, a few times, and sends a refused
+  trigger once more after a stop. When no report comes at all it says so and refuses a capture
+  with a trigger, instead of capturing without waiting. Tested against the fake firmware; not run
+  on a device. (#277)
+
+
 - **A capture with Logica's firmware waits for its trigger as long as it takes.** The firmware
   ended the stream when nothing had come for two seconds, and the capture failed. It now gives a
   stream up only when the computer stops taking what is there, and then halts it, so that the
