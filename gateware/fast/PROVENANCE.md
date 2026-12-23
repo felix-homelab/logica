@@ -73,6 +73,11 @@ Later on 2026-12-23 the same agent wrote the trigger (`rtl/fast_trigger.v`, `sim
 `0fe971126fde54bb2ae896e5b54fd34321c5c69cb044f9d6d3f0d47cdc3963bc`: build 203, which makes no
 bitstream.
 
+Later on 2026-12-23 the same agent put the trigger into the release's builds (`rtl/trigger_gate.v`,
+`sim/gate_tb.v`, `sim/check_gate.sh`, #241) from the plan in #241 and our own sources, nothing else.
+Archive SHA-256 `ceba9aaa1fa37b59751859b90da0f1dfad467be53050496a38f3d3598129229a`: builds 227 and
+228, whose bitstreams stay out of the repository.
+
 Later on 2026-12-23 the same agent wrote the signal outputs (`rtl/fast_outputs.v`,
 `sim/outputs_tb.v`, `sim/check_outputs.sh`, the outputs' files in `fit/`, #241) from the plan in
 #241, the outputs frame in `devices/fnirsi-dla/docs/packed-stream.md`, the pins in

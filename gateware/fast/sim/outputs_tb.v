@@ -45,6 +45,7 @@ module outputs_tb;
         .clk(link), .put(put), .put_at(put_at), .put_word(put_word), .done(done), .good(good),
         .user(user), .words(words), .status(status),
         .table_clk(1'b0), .table_at(7'd0), .table_word(), .table_bank(),
+        .table_given(), .table_held(1'b0), .trigger_state(2'd0), .trigger_level(5'd0),
         .outputs_new(change), .outputs_align(align), .outputs_on(on), .outputs_period(period), .outputs_high(high),
         .light(), .light_given());
     reg         by_hand = 1'b0;         // the outputs' settings from here, not from fast_settings

@@ -92,7 +92,8 @@ and a block sent by time (2^17 clocks, 1.05 ms) so that a quiet capture moves.
   first of a word (the trigger's gate, slice G5). A cut needs a free slot, as every block's end does:
   two in a row are both taken only if the block before the first has gone out; otherwise the word is
   dropped and said, and its mark goes with it, so that no later sample is called the trigger's. The
-  fast design ties it to 0 until it has a trigger.
+  fast design drives it in the first release's build
+  ([its trigger](../fast/README.md#the-trigger-in-the-design)) and ties it to 0 in the others.
 - `active` rising begins a capture (number and index 0, the width); 16 clocks after it falls,
   the block in work goes out as the last (an empty block of runs if there is none), and `done`
   says nothing of the capture is left.
@@ -240,9 +241,8 @@ corner; one run for each width, asked for 100 MHz):
 
 - **One sample in a cycle** (`packed_encoder`). The fast design's `word_packer` takes several
   at once; the two are separate pieces, each with its reference.
-- `word_packer` begins a block at a trigger's word (`in_cut`), but nothing drives it yet: the fast
-  design has no trigger (#241, G3 and G5). A block that begins in the middle of a word is not
-  provided for, and there is no skip.
+- `word_packer` begins a block at a trigger's word (`in_cut`). A block that begins in the middle of a
+  word is not provided for, and there is no skip: the fast design moves the samples instead.
 - A run of 8 channels longer than a token holds (2^24 samples) is not in the check: it would
   take the simulator too long. The same logic is checked with 16 channels.
 - No inputs and no memory. It runs on an FPGA inside the [stream design](../stream/README.md),
