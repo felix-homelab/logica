@@ -46,6 +46,54 @@ use crate::load::{self, Outcome, Request};
 use crate::usb3::{MODE_LEAVE, MODE_SURVEY, StreamTest, Survey, Trial};
 use crate::usb3_control::STREAM_BURST;
 
+/// A command is refused with this while a relay runs, which goes on.
+pub const REFUSED_RELAYING: u8 = 8;
+
+/// The commands that show that a new program has begun, or that this one is leaving: they end a
+/// relay. Identifying the analyser (its version, its description), a new stream, loading a
+/// design, and a restart. `0xD9` ends it too when it asks to leave USB 3 ([`during_relay`]).
+pub const ENDS_A_RELAY: [u8; 6] = [VERSION, DESCRIBE, STREAM_TEST, LOAD, RESTART, ENTER_BOOTLOADER];
+
+/// What a command that arrives while a relay runs does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DuringRelay {
+    /// The relay is ended, then the command is handled.
+    EndsIt,
+    /// The command is handled and the relay runs on: the design's stop, and packets that are
+    /// no command.
+    Passes,
+    /// The command is refused ([`refuse_relaying`]) and the relay runs on. So are the other
+    /// frames to the design, a new setting among them, as long as the link to the FPGA is not
+    /// known to carry one while the relay receives.
+    Refused,
+}
+
+/// What `command` does to a relay that runs.
+pub fn during_relay(command: &[u8]) -> DuringRelay {
+    let Some(&[MARK, code]) = command.first_chunk::<2>() else {
+        return DuringRelay::Passes;
+    };
+    if ENDS_A_RELAY.contains(&code) || (code == TRY_USB3 && command.get(3) == Some(&MODE_LEAVE)) {
+        return DuringRelay::EndsIt;
+    }
+    let stop = code == HSPI
+        && command.get(2) == Some(&HSPI_SEND)
+        && command.get(4..8).is_some_and(|user| {
+            user.iter().rev().fold(0, |all, &byte| all << 8 | u32::from(byte)) & hspi::USER_BITS
+                == hspi::STOP_FRAME
+        });
+    if stop { DuringRelay::Passes } else { DuringRelay::Refused }
+}
+
+/// The reply to a command that is refused because a relay runs.
+pub fn refuse_relaying(command: &[u8], reply: &mut Reply) -> bool {
+    *reply = [0; REPLY_BYTES];
+    reply[0] = MARK;
+    reply[1] = command.get(1).copied().unwrap_or(0);
+    reply[3] = REFUSED_RELAYING;
+    true
+}
+
 /// Every reply is this long.
 pub const REPLY_BYTES: usize = 64;
 /// The version of the commands from `0xD0` on.
@@ -707,6 +755,7 @@ mod tests {
 
     mod ask;
     mod edges;
+    mod relay;
 
     /// The chip as far as the commands see it: the byte that survives a reset, and how often
     /// the chip was restarted.

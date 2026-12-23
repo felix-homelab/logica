@@ -17,7 +17,7 @@ use core::ptr::{read_volatile, write_volatile};
 use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience};
 
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
-use logica_dla_firmware::commands::REPLY_BYTES;
+use logica_dla_firmware::commands::{DuringRelay, REPLY_BYTES, during_relay, refuse_relaying};
 use logica_dla_firmware::hspi::{SC_NUMBER, SC_TOGGLE};
 use logica_dla_firmware::ring::Ring;
 use logica_dla_firmware::serial::Answer;
@@ -103,6 +103,14 @@ fn take_command(tell: bool) {
     }
 }
 
+/// The packet that waits on the command endpoint.
+fn command_packet() -> &'static [u8] {
+    let length = ((UEP2_RX_CTRL.read() & 0xFFFF) as usize).min(BULK_BYTES);
+    // SAFETY: RAMX set aside for the command; the block writes it only while the endpoint is
+    // armed, which it is not once a packet has come, until the command is handled.
+    unsafe { core::slice::from_raw_parts(COMMAND_BUFFER as *const u8, length) }
+}
+
 /// Handles one event on the command or the reply endpoint (`usb3-research.md`, section 5).
 /// Returns whether a command arrived.
 fn bulk_event(in_taken: bool, command: &mut dyn FnMut(&[u8], &mut [u8; REPLY_BYTES]) -> bool) -> bool {
@@ -113,18 +121,13 @@ fn bulk_event(in_taken: bool, command: &mut dyn FnMut(&[u8], &mut [u8; REPLY_BYT
         return false;
     }
     let event = UEP2_RX_CTRL.read();
-    let length = ((event & 0xFFFF) as usize).min(BULK_BYTES);
+    let packet = command_packet();
     // the host is turned away while the command is handled
     UEP2_RX_CTRL.write(event & SEQUENCE);
     acknowledge();
-    // SAFETY: both buffers are RAMX set aside for this endpoint pair; the block writes the one
-    // and reads the other only when they are armed, which they are not here.
-    let (packet, reply) = unsafe {
-        (
-            core::slice::from_raw_parts(COMMAND_BUFFER as *const u8, length),
-            &mut *(REPLY_BUFFER as *mut [u8; REPLY_BYTES]),
-        )
-    };
+    // SAFETY: RAMX set aside for the reply; the block reads it only while it is armed, which
+    // it is not here.
+    let reply = unsafe { &mut *(REPLY_BUFFER as *mut [u8; REPLY_BYTES]) };
     if command(packet, reply) {
         UEP2_TX_DMA.write(REPLY_BUFFER);
         UEP2_TX_CTRL.write((UEP2_TX_CTRL.read() & SEQUENCE) | BULK_SEND_ONE | REPLY_PACKET);
@@ -1065,17 +1068,20 @@ impl Port {
                     acknowledge();
                 }
             } else if self.serve == Serve::Commands && status & USB_ENDPOINT == 2 << 8 {
-                // A program sends no command while it reads a stream. One that comes is from
-                // the next program, or one that has given the stream up: the relay is ended
-                // before the command may use the HSPI block it runs on.
-                if status & USB_DIRECTION_IN == 0 && self.stream.is_some() {
-                    self.orphaned = self.stream.as_ref().is_some_and(|stream| stream.relay.is_some());
-                    self.drop_stream(STREAM_RESET);
-                    // the design is stopped first; the next turn takes the command, whose
-                    // event stays unacknowledged until then
-                    return false;
-                }
-                arrived = bulk_event(status & USB_DIRECTION_IN != 0, command);
+                let reply_taken = status & USB_DIRECTION_IN != 0;
+                let relaying = self.stream.as_ref().is_some_and(|stream| stream.relay.is_some());
+                let during = (relaying && !reply_taken).then(|| during_relay(command_packet()));
+                arrived = match during {
+                    Some(DuringRelay::EndsIt) => {
+                        self.drop_stream(STREAM_RESET);
+                        // the design is stopped first; the next turn takes the command,
+                        // whose event stays unacknowledged until then
+                        self.orphaned = true;
+                        return false;
+                    }
+                    Some(DuringRelay::Refused) => bulk_event(false, &mut refuse_relaying),
+                    Some(DuringRelay::Passes) | None => bulk_event(reply_taken, command),
+                };
             } else {
                 // an endpoint that is not served
                 acknowledge();
