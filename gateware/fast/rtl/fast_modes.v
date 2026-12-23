@@ -28,12 +28,16 @@
 // Lane i is input map[i]; with 32 lanes lane i is input i, and with PATTERN = 1 bit i of the
 // pattern's sample, whatever the map says.
 //
+// Lanes in use. A lane whose bit in `used` is 0 is 0 in every sample, whatever its input does: the
+// spare lanes of a width end no run of the packer's (README.md, "The lanes in use"). `kept_samples`
+// still has every input as it was.
+//
 // Words. A clock brings a whole number of nibbles (4 bits): the samples it keeps times the
 // lanes. `fill` nibbles wait in `held`; the new ones are turned round by `fill` places, so that
 // each stands where it belongs in the word, those past the word's end from its nibble 0 on.
 // When the word is full it goes out, and what went past its end is held.
 //
-// `mode`, `divide`, `period` and `map` must not change while `active` is high (rtl/fast_design.v
+// `mode`, `divide`, `period`, `map` and `used` must not change while `active` is high (rtl/fast_design.v
 // crosses them while it is low).
 
 `default_nettype none
@@ -48,6 +52,7 @@ module fast_modes #(
     input  wire [23:0]  period,     // with PATTERN = 1, modes 0 to 3: rtl/fast_divide.v's
     input  wire [255:0] times,      // input i at sample time t: times[8*i + t]
     input  wire [79:0]  map,        // lane i is input map[5*i +: 5]
+    input  wire [31:0]  used,       // bit i: lane i is in use
     output wire [3:0]   kept,       // the divider's samples of this clock, for the trigger: how many,
     output wire [255:0] kept_samples,   // and slot s, input i at 32*s + i
     output reg          word_valid = 1'b0,
@@ -93,36 +98,48 @@ module fast_modes #(
     reg [3:0]  count_lanes = 4'd0;      // the samples in `lanes`
     reg [31:0] fresh = 32'd0;           // the bits past `nibbles` mean nothing
     reg [3:0]  nibbles = 4'd0;          // 0 to 8
+    reg [31:0] used_bits = 32'd0;       // `used` for each bit of `fresh`
+    always @(posedge clk)
+        case (mode)
+            3'd0: used_bits <= {4{used[7:0]}};
+            3'd1: used_bits <= {2{used[15:0]}};
+            3'd2: used_bits <= used;
+            3'd3: used_bits <= {8{used[3:0]}};
+            3'd4: used_bits <= {16{used[1:0]}};
+            default: used_bits <= {32{used[0]}};
+        endcase
+    reg [31:0] beside;                  // the samples side by side, every lane
     integer n;
     always @(posedge clk) begin
         count_lanes <= count;
-        fresh <= 32'd0;
+        beside = 32'd0;
         case (mode)
             3'd0: begin
-                for (n = 0; n < 4; n = n + 1) fresh[8*n +: 8] <= lanes[16*n +: 8];
+                for (n = 0; n < 4; n = n + 1) beside[8*n +: 8] = lanes[16*n +: 8];
                 nibbles <= {count_lanes[2:0], 1'b0};
             end
             3'd1: begin
-                for (n = 0; n < 2; n = n + 1) fresh[16*n +: 16] <= lanes[16*n +: 16];
+                for (n = 0; n < 2; n = n + 1) beside[16*n +: 16] = lanes[16*n +: 16];
                 nibbles <= {count_lanes[1:0], 2'b00};
             end
             3'd2: begin
-                fresh <= all;
+                beside = all;
                 nibbles <= {count_lanes[0], 3'b000};
             end
             3'd3: begin
-                for (n = 0; n < 8; n = n + 1) fresh[4*n +: 4] <= lanes[16*n +: 4];
+                for (n = 0; n < 8; n = n + 1) beside[4*n +: 4] = lanes[16*n +: 4];
                 nibbles <= count_lanes;
             end
             3'd4: begin
-                for (n = 0; n < 8; n = n + 1) fresh[2*n +: 2] <= lanes[16*n +: 2];
+                for (n = 0; n < 8; n = n + 1) beside[2*n +: 2] = lanes[16*n +: 2];
                 nibbles <= {1'b0, count_lanes[3:1]};
             end
             default: begin
-                for (n = 0; n < 8; n = n + 1) fresh[n] <= lanes[16*n];
+                for (n = 0; n < 8; n = n + 1) beside[n] = lanes[16*n];
                 nibbles <= {2'b00, count_lanes[3:2]};
             end
         endcase
+        fresh <= beside & used_bits;
     end
 
     // ---- 4. the words ----

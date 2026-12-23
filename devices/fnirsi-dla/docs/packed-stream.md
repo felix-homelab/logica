@@ -460,9 +460,11 @@ is what the design's simulation and the driver are written against.
 
 Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)).
 The fast design's builds with the modes send tag 12 and the status words since version 0.5.0 of
-their reports, in simulation ([gateware/fast](../../../gateware/fast/README.md), "The settings and
-the status"), and its release build tags 9 and 11; no design sends tag 10 yet. The driver uses tags 9
-and 12, for the trigger, and does not use tag 11 yet. A field that is absent means the design does not have the feature.
+their reports, and take the lanes in use since 0.6.0, in simulation
+([gateware/fast](../../../gateware/fast/README.md), "The settings and the status"), and its release
+build tags 9 and 11; no design sends tag 10 yet. The driver uses tags 9 and 12, for the trigger, and
+does not use tag 11 or name the lanes in use yet. A field that is absent means the design does not
+have the feature.
 
 | Tag | Content |
 |---|---|
@@ -492,14 +494,14 @@ old buffer do not pass for one.
 ### Settings frames
 
 For a design that reports tag 12 (`protocol/src/settings.rs`). The fast design takes the start's
-nonce, and its release build all three others. Each frame but the start says the settings version
-(1) in bits 7:0 of its word 0 and a nonce in 31:16, which comes back in the status words. A design
-takes a frame only when its CRC is right and its version is the design's; anything else changes
-nothing.
+nonce and lanes in use, and its release build all three others. Each frame but the start says the
+settings version (1) in bits 7:0 of its word 0 and a nonce in 31:16, which comes back in the status
+words. A design takes a frame only when its CRC is right and its version is the design's; anything
+else changes nothing.
 
 | Free bits | Frame | Words |
 |---|---|---|
-| 1 | start | words 0 to 9 as before; word 10: the lanes in use, a bit each (0: all); word 11: bit 0 wait for the trigger table, 31:16 the nonce. A start this long carries a lane map in words 6 to 8, which below 32 lanes must name the inputs |
+| 1 | start | words 0 to 9 as before; word 10: the lanes in use, bit i for lane i of the map, or for channel i when folded (0: all; bits past the width mean nothing); the design sends the others as 0; word 11: bit 0 wait for the trigger table, 31:16 the nonce. A start this long carries a lane map in words 6 to 8, which below 32 lanes must name the inputs |
 | 4 | trigger table | word 0: levels (1 to 16) in 12:8; words 1 to 4: the 16 counts, a byte each (1 to 255 for the levels there are); then 4 words a level, 4 bits an input, input 0 lowest: low 0, high 1, off 2, rising 3, falling 4, either edge 5 |
 | 5 | outputs | word 0: the outputs on in 11:8, align in 12; then for each of the four its period and high time in the design's units. A period of an output that is on is 1 to 2^28 - 1, the high time at most the period |
 | 6 | light | word 0: the state in 11:8: off 0, ready 1, on USB 2 2, fault 3 |
