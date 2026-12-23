@@ -18,4 +18,5 @@ pub mod fpga;
 pub mod mcu;
 pub mod ours;
 pub mod packed;
+pub mod settings;
 pub mod wire;

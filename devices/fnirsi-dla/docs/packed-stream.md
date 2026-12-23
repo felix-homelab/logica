@@ -366,8 +366,12 @@ with words that say what is wrong.
   (`gateware/fast`, "The release build"): of the rates the widths allow, only those whose bit is
   set are to be offered. Those builds set all 15, so the rates the stock analyser lacks, such as
   62.5 MS/s, are left out at every channel count. A design without the field leaves the choice to
-  the host. **Neither the protocol crate nor the driver reads it yet**: they skip it and offer the
-  driver's own list within the widths. Tags 9 to 12 are kept free for issue #241.
+  the host; bits past the table are ignored, and a field with none of the table's bits is an
+  error. The driver offers the rates of its own list that the field allows
+  (`Report::offers_rate`), so the engine refuses any other before anything is sent. A version of
+  Logica that does not know the field skips it and offers its own list within the widths. The
+  words of the release's report are written by
+  `design_report verilog release` (`design::fast_release`).
 - A width that needs the memory (the plain stream is more than the link carries, 512 MB/s
   against the link's 480 MB/s raw) is **not offered** unless the report says the memory is
   present and calibrated (the trial of #134). A report with no memory field counts as no memory.
@@ -424,6 +428,51 @@ report, and the first capture then says why in a note. That firmware is tested a
 driver and installed since 2026-12-20; one report has been read on a device (2026-12-23, the
 fast pattern design, version 0.3.0). A design ignores the describe frame's payload; the layout
 is what the design's simulation and the driver are written against.
+
+### Features and status words
+
+Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)).
+No design sends them yet, and the driver does not use them yet. A field that is absent means the
+design does not have the feature.
+
+| Tag | Content |
+|---|---|
+| 9 trigger | word 0: levels (1 to 16) in bits 7:0, the most count of a level in 15:8, flags in 23:16 (bit 0: sees inputs not captured; bit 1: works when folded). Word 1: words sent from before the trigger |
+| 10 threshold | 8 words: the duty's steps, the settling time in µs, the lowest and highest voltage, then for sign 0 and sign 1 the voltage at duty 0 and per step. Voltages are signed µV |
+| 11 outputs | how many (1 to 4), the unit of period and high time in ps, the longest period in units |
+| 12 settings | the settings version (1), how many status words follow the report (6 or more), flags (bit 0: the start's word 10 names the lanes in use) |
+
+A value outside these limits, a field shorter than listed or there twice makes the report
+unreadable; longer bodies are a later design's and their further words are ignored.
+
+**Status words** follow the report's checksum, where a reader that does not know them ignores
+them. Report and status fit one frame of 64 words.
+
+| Word | Content |
+|---|---|
+| 0 | bits 31:16 `0x4453` ("DS"), bits 15:0 0 |
+| 1 | the nonce of the start in force in 15:0, of the trigger table in 31:16 |
+| 2 | the nonce of the outputs frame in 15:0, the outputs that are on in 19:16 |
+| 3 | the trigger in bits 1:0 (0 none, 1 waiting, 2 fired), the level reached in 12:8 |
+| 4 | frames refused |
+| last | the XOR of the status words before it |
+
+A status without the mark or with a wrong XOR is not taken (`Report::status`), so zeros or an
+old buffer do not pass for one.
+
+### Settings frames
+
+For a design that reports tag 12 (`protocol/src/settings.rs`); no design takes them yet. Each
+frame but the start says the settings version (1) in bits 7:0 of its word 0 and a nonce in
+31:16, which comes back in the status words. A design takes a frame only when its CRC is right
+and its version is the design's; anything else changes nothing.
+
+| Free bits | Frame | Words |
+|---|---|---|
+| 1 | start | words 0 to 9 as before; word 10: the lanes in use, a bit each (0: all); word 11: bit 0 wait for the trigger table, 31:16 the nonce. A start this long carries a lane map in words 6 to 8, which below 32 lanes must name the inputs |
+| 4 | trigger table | word 0: levels (1 to 16) in 12:8; words 1 to 4: the 16 counts, a byte each (1 to 255 for the levels there are); then 4 words a level, 4 bits an input, input 0 lowest: low 0, high 1, off 2, rising 3, falling 4, either edge 5 |
+| 5 | outputs | word 0: the outputs on in 11:8, align in 12; then for each of the four its period and high time in the design's units. A period of an output that is on is 1 to 2^28 - 1, the high time at most the period |
+| 6 | light | word 0: the state in 11:8: off 0, ready 1, on USB 2 2, fault 3 |
 
 ## What the reader checks
 
