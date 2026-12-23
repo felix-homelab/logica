@@ -488,7 +488,8 @@ local one byte for byte, and the decoder passes it folded.
 the start's bits 23:0): 8 lanes at 5, 6, 10 and 1,000 ns, 16 at 9, 10 and 1,000, 32 at 20, 1,000
 and 10 (100 MS/s, more than the core's way), 4 at 3, 4, 5, 7, 100 and 1,000, the test pattern
 and for 1-2-5 steps also the inputs. Every run checks the blocks as before, that part 1's
-blocks come at the rate asked for to 1 % (`part 1: ... MS/s`), that a rate over the core's way
+blocks come at the rate asked for to 1 % (`part 1: ... MS/s`, since #208's packer by the samples
+the blocks say they hold, so that blocks of runs are checked too), that a rate over the core's way
 comes slower and drops whole blocks, said, and the reference decoder every sample of the
 pattern. The inputs' walking one steps every sample where a sample is 4 ns or longer or does
 not divide 4 ns, and each lane must be high exactly when its input is. Runs whose block takes
@@ -608,8 +609,8 @@ frames at random through the design's receiver into `fast_settings` (`settings_t
 of them with one thing wrong: the CRC, the version, a word too few, a value nobody takes, free bits
 nobody knows; some with words too many, and pauses between the words. After each frame the status,
 the trigger table read back on another clock, the outputs and the light must be what the rule says,
-and nothing may move while a frame comes. Two kinds of frame are made on purpose, a word short with
-a CRC that would pass for the missing word. Once with every part and once with none, as the builds
+and nothing may move while a frame comes. Three kinds of frame are made on purpose: a table and an
+outputs frame a word short whose CRC would pass for the missing word, and a table of 17 levels. Once with every part and once with none, as the builds
 are. Then 17 copies with one fault each must fail, and do. `check.sh` hands the frames to
 `settings_check`, which reads them with the protocol crate's own readers (`TriggerTable`,
 `Outputs`, `Light`, `Status`): **the design takes the same frames and says the same status**, 3,000
@@ -618,6 +619,8 @@ of 3,000 both times.
 Through the whole design (`fast_tb.v`): every run with the modes sends a table, outputs, a light
 frame, a start with a wrong CRC and a table of version 2 before its start, and reads the status
 three times; in one run every part takes its frames (`TAKES = 7`) and the nonces come back.
+`check_release.sh` has two more faults for it, a status that begins a word early and a report
+without its status, and finds both.
 
 ## Building it
 

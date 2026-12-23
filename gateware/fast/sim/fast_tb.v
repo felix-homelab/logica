@@ -48,8 +48,8 @@
 // Blocks may then be runs (their samples counted from their tokens, and with the inputs checked
 // sample by sample as the plain ones), a block may hold any number of samples, a drop is of any
 // number of words, and the capture's last block may hold samples. The rate of part 1 is checked
-// only with a signal that does not pack (a block of runs holds more than 250 words' samples) and
-// blocks that fill before the packer sends them for their age.
+// as for plain blocks, by the samples the blocks say they hold against the time they took, so a
+// block of runs or one the packer sent for its age counts for what is in it.
 // PERIOD (with PATTERN = 1): the start's word 9, the test pattern that changes every PERIOD
 // samples (rtl/fast_divide.v); 0 the stream pattern. Parts 2 and 3 then only where the pattern
 // does not pack (PERIOD 0 or 1).
@@ -215,6 +215,8 @@ module fast_tb;
     integer frames = 0;
     integer out;
     real    began, took;            // when the first block came, and how long until the 60th
+    reg  [63:0] began_index = 64'd0, took_samples = 64'd0;    // samples (indexes) over that time
+    real    want;
 
     task fail(input [8*90-1:0] why);
         begin
@@ -580,8 +582,9 @@ module fast_tb;
                 blk[word - 1] = words[word];
             end
             check_block;
-            if (frames == 0) began = $realtime;
-            if (frames == FIRST - 1) took = $realtime - began;
+            // when a block came and the sample after its last, which check_block has left in next_index
+            if (frames == 0) begin began = $realtime; began_index = next_index; end
+            if (frames == FIRST - 1) begin took = $realtime - began; took_samples = next_index - began_index; end
             frames = frames + 1;
             in_frame = 1'b0;
             count = 0;
@@ -831,15 +834,12 @@ module fast_tb;
         if (PACKED == 0 && FLOOD && fifo_lost == 0) fail("a mode of 500 MB/s dropped nothing");
         if (PACKED == 0 && OVER && took < (FIRST - 1) * BLOCK_NS * 1.1) fail("a mode over the core's way came at its rate");
         fast_fill = most_fill;
-        // FIRST - 1 full blocks at the mode's rate: 59 in 236 us for 250 MB/s, 472 for 125
-        if (!BUSY || PACKED != 0 && BLOCK_NS >= 30000)
-            // blocks of runs, or sent for their age, hold other than 250 words' samples: no rate
-            $display("part 1: %0d blocks in %0.1f us; the FIFO held %0d words at most of %0d",
-                     FIRST - 1, took / 1000.0, fast_fill, 1 << FIFO_AW);
-        else $display("part 1: %0d blocks in %0.1f us, %0.3f MS/s of %0d channels; the FIFO held %0d words at most of %0d",
-                 FIRST - 1, took / 1000.0, (FIRST - 1) * 250.0 * K * TIMES / took * 1000.0, CH, fast_fill,
-                 1 << FIFO_AW);
-        if (BUSY && !OVER && (PACKED == 0 || BLOCK_NS < 30000) && (took < (FIRST - 1) * BLOCK_NS * 0.99 || took > (FIRST - 1) * BLOCK_NS * 1.01))
+        // the samples the FIRST - 1 blocks hold, by their indexes, came in the time the samples take:
+        // 250 K a block that is plain and full, any number for one of runs or sent for its age
+        want = 1.0 * took_samples * TIMES * NS;
+        $display("part 1: %0d blocks in %0.1f us, %0.3f MS/s of %0d channels; the FIFO held %0d words at most of %0d",
+                 FIRST - 1, took / 1000.0, took_samples * TIMES / took * 1000.0, CH, fast_fill, 1 << FIFO_AW);
+        if (!OVER && (took < want * 0.99 || took > want * 1.01))
             fail("the blocks did not come at the mode's rate");
 
         if (RECOVER != 0) begin
