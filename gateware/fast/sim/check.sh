@@ -29,7 +29,8 @@ memory_files=(gateware/fast/sim/memory_stand_in.v gateware/memory/rtl/ddr3_fifo.
 # pattern, memory, modes from the start, mode, and the nanoseconds a sample takes (0: the mode's
 # own); then each width at lower rates of 1 GS/s divided by a whole number (rtl/fast_divide.v):
 # 1-2-5 steps down to 1 MS/s, divides under 8 that keep 1 to 3 samples a clock, and 32 lanes at
-# 100 MS/s, more than the core takes. The builds with the memory pack (PACKED = 1,
+# 100 MS/s, more than the core takes; 40 and 4 MS/s (25 and 250 ns), the stock analyser's rates
+# that are no 1-2-5 step. The builds with the memory pack (PACKED = 1,
 # gateware/packer/rtl/word_packer.v): every run with the modes is packed, and a sixth field is
 # the test pattern's period (the start's word 9; 0 the stream pattern, 1 a change at every
 # sample, more a pattern that packs), for the doubled modes of #208 at a word a clock.
@@ -39,7 +40,8 @@ runs=("1 0 0 0 0" "0 0 0 0 0" "1 1 1 0 0" "0 1 1 0 0")
     "1 1 1 0 5" "0 1 1 0 5" "1 1 1 0 6" "1 1 1 0 10" "1 1 1 0 1000" "0 1 1 0 1000"
     "1 1 1 1 9" "1 1 1 1 10" "0 1 1 1 10" "1 1 1 1 1000"
     "1 1 1 2 20" "0 1 1 2 20" "1 1 1 2 1000" "0 1 1 2 1000" "1 1 1 2 10"
-    "1 1 1 3 3" "0 1 1 3 3" "1 1 1 3 4" "1 1 1 3 5" "0 1 1 3 5" "1 1 1 3 7" "1 1 1 3 100" "1 1 1 3 1000")
+    "1 1 1 3 3" "0 1 1 3 3" "1 1 1 3 4" "1 1 1 3 5" "0 1 1 3 5" "1 1 1 3 7" "1 1 1 3 100" "1 1 1 3 1000"
+    "1 1 1 0 25" "0 1 1 0 25" "1 1 1 0 250" "1 1 1 2 25" "1 1 1 2 250" "0 1 1 2 250")
 # the doubled modes at a word a clock (4 lanes at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at 125 and
 # 100), each with a pattern that changes at every sample (the worst case), one like a busy bus
 # (a change every 16 samples at the top rate: 62.5 million a second at 4 lanes, half of K at 32)

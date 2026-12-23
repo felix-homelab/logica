@@ -233,7 +233,8 @@ Logica
     │   │   │           2.4 and 4.1 GS/s through the host's intake; no trigger when folded);
     │   │   │           tested against the fake firmware, not on a device. Since builds 131,
     │   │   │           132 every width also samples at any rate of 1 GS/s divided by a whole
-    │   │   │           number down to 1 MS/s (1-2-5 steps and the powers of two offered), in
+    │   │   │           number down to 1 MS/s (1-2-5 steps, the powers of two and the stock's
+    │   │   │           40 and 4 MS/s offered), in
     │   │   │           plain blocks; on a device top, middle and 1 MS/s of each width for
     │   │   │           1 s and 1 minute, 50 runs, nothing dropped, lost or wrong; the
     │   │   │           inputs build at the same rates, nothing wired. Since builds 135, 136
