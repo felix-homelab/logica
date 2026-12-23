@@ -14,6 +14,7 @@ mod faults;
 mod folded;
 mod opened;
 mod stages;
+mod table;
 mod words;
 
 #[test]
