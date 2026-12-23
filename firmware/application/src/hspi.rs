@@ -38,6 +38,10 @@ pub const USER_BITS: u32 = 0x03FF_FFFF;
 /// The free bits of a describe frame (`fpga::DESCRIBE` in `devices/fnirsi-dla/protocol`): a
 /// capture design that reports itself answers it with its report as a frame of its own.
 pub const DESCRIBE_FRAME: u32 = 3;
+/// The first and the last kind of frame a capture design takes (`fpga::START` and
+/// `settings::LIGHT` there): start, stop, describe, trigger table, outputs, light.
+pub const START_FRAME: u32 = 1;
+pub const LAST_DESIGN_FRAME: u32 = 6;
 /// The free bits of a stop frame (`fpga::STOP` there): a capture design ends its capture on it.
 pub const STOP_FRAME: u32 = 2;
 
@@ -592,10 +596,58 @@ pub(crate) mod tests {
         pub put: Vec<u32>,
         pub sent: Vec<(u32, Vec<u32>)>,
         pub deaf: bool,
+        /// A capture design that reports itself, in place of the send design's frames.
+        pub design: Option<Design>,
         /// Credits the FPGA has left over: it answers a describe frame at once.
         pub owed: u32,
         /// The received flag, as a frame left it that nothing has waited for yet.
         pub waiting: bool,
+        /// A block ends during each of the next sends, at this step of it.
+        pub meanwhile: Vec<Step>,
+    }
+
+    /// Where in the sending of a frame a block of the FPGA's ends.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Step {
+        /// Before the user fields are written.
+        Before,
+        /// Between the user fields and the frame's header: the block's takes their place.
+        UserFields,
+        /// After the frame has gone.
+        After,
+    }
+
+    /// As much of a capture design as the firmware talks to.
+    #[derive(Default)]
+    pub(crate) struct Design {
+        /// The report's words, without the status.
+        pub report: Vec<u32>,
+        pub outputs_on: u8,
+        /// So many outputs frames are lost on the way: the block sends them, nothing changes.
+        pub lost: u8,
+        /// The light frames' states, in order.
+        pub lights: Vec<u32>,
+    }
+
+    impl Design {
+        #[allow(clippy::cast_possible_truncation)] // four bits
+        fn take(&mut self, user: u32, words: &[u32]) {
+            match user {
+                5 if self.lost > 0 => self.lost -= 1,
+                5 => self.outputs_on = ((words[0] >> 8) & 0x0F) as u8,
+                6 => self.lights.push(words[0] >> 8 & 0x0F),
+                _ => {}
+            }
+        }
+
+        /// The report and its status, as a frame carries them.
+        fn answer(&self) -> Vec<u8> {
+            let status = logica_fnirsi_dla_protocol::design::Status {
+                outputs_on: self.outputs_on,
+                ..Default::default()
+            };
+            self.report.iter().chain(&status.encode()).flat_map(|word| word.to_le_bytes()).collect()
+        }
     }
 
     impl Link {
@@ -616,18 +668,25 @@ pub(crate) mod tests {
                 return Sent { sc_before: before, sc_after: before, ticks: 600_000, ..Sent::default() };
             }
             self.put.resize(SEND_BUFFER_WORDS, 0);
-            self.sent.push((user, self.put[..usize::from(words)].to_vec()));
+            let step = (!self.meanwhile.is_empty()).then(|| self.meanwhile.remove(0));
+            let mut kind = user;
+            let mut flags = FLAG_SENT;
+            if let Some(step) = step {
+                if step == Step::UserFields {
+                    // the block's number in the capture, never the kind that was meant
+                    kind = 0x100 + self.count;
+                }
+                flags |= self.deliver().flags;
+            }
+            self.sent.push((kind, self.put[..usize::from(words)].to_vec()));
+            if let Some(design) = &mut self.design {
+                design.take(kind, &self.put[..usize::from(words)]);
+            }
             if user == DESCRIBE_FRAME && self.owed > 0 {
                 self.owed -= 1;
                 self.waiting = self.deliver().arrived;
             }
-            Sent {
-                done: true,
-                flags: FLAG_SENT,
-                sc_before: before,
-                sc_after: (before + 1) & 0x0F,
-                ..Sent::default()
-            }
+            Sent { done: true, flags, sc_before: before, sc_after: (before + 1) & 0x0F, ..Sent::default() }
         }
 
         pub fn registers(&self) -> Registers {
@@ -651,6 +710,19 @@ pub(crate) mod tests {
                 let sc = self.number | (u8::from(self.toggle) << 4);
                 let (udf, flags) = (self.udf, FLAG_RECEIVED);
                 return Frame { arrived: true, flags, sc_before: sc, sc_after: sc, udf, ..Frame::default() };
+            }
+            let asked = self.sent.last().is_some_and(|(user, _)| *user == DESCRIBE_FRAME);
+            if let Some(design) = self.design.as_ref().filter(|_| asked) {
+                let answer = design.answer();
+                let toggled = self.on.is_some_and(|config| config.cfg & CFG_RX_TOGGLE != 0);
+                let buffer = usize::from(toggled && self.toggle);
+                self.buffers[buffer][..answer.len()].copy_from_slice(&answer);
+                let sc_before = self.number | (u8::from(self.toggle) << 4);
+                self.number = (self.number + 1) & SC_NUMBER;
+                self.toggle ^= toggled;
+                let sc_after = self.number | (u8::from(self.toggle) << 4);
+                let flags = FLAG_RECEIVED;
+                return Frame { arrived: true, flags, sc_before, sc_after, ..Frame::default() };
             }
             self.deliver()
         }
