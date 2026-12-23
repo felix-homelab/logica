@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The fast capture design's packer can begin a block at the trigger's sample.** The block in work
+  goes out first, and the new one carries the mark the block layout already has for it. Nothing uses
+  it yet: the design has no trigger. The packer's slowest paths are shorter too, which gives the
+  first release's build about twice the timing reserve on its sample clock. What it sends is
+  unchanged. Simulated and built, not run on a device. (#247)
+
 - **The fast capture design has the build the first release will use.** On the DLA-32 Plus it
   reports the stock analyser's stream rates and no more: 1 and 2 channels at 1 GS/s, 4 at
   500 MS/s, 8 at 250 MS/s, 16 at 125 MS/s and 32 at 50 MS/s, and the stock's lower rates. It packs
