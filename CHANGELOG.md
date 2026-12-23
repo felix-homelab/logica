@@ -15,6 +15,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   found again by its USB port, never as "the first one". Tested on the computer; the ID has not
   been read on a device yet. (#271)
 
+- **The fast capture design has its four signal outputs as a part, not in a build yet.** They make
+  square waves from 1 Hz to 20 MHz with any high time in steps of 5 ns, are off after load, and only
+  an outputs frame that is right as a whole switches one on or off. Changing one leaves the others
+  running. Every build still holds the four pins low. Simulated and placed, not run on a
+  device. (#266)
+
 - **The fast capture design says which settings are in force.** Its report is followed by status
   words, in which the number the host gave its last start comes back, so that a host can tell
   whether a start arrived. It checks frames with a trigger table, output settings or the status

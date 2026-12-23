@@ -433,6 +433,40 @@ Without a trigger the words pass the gate three clocks later, `active` with them
 **The start's word 11 is what turns it on**, so a host from before, whose start has fewer words,
 gets a capture without a trigger, as until now.
 
+### The outputs
+
+[`rtl/fast_outputs.v`](rtl/fast_outputs.v) (#241, slice G6) is the four signal outputs as a part of
+its own. **No build has it in yet**, so every build still holds PWM0 to PWM3 low. It takes what
+`fast_settings` hands over from an outputs frame
+([the frame](../../devices/fnirsi-dla/docs/packed-stream.md#settings-frames)) and makes four square
+waves in units of 5 ns, each with a period of 1 to 2^28 - 1 units and a high time of 0 to its
+period: 1 Hz is 200,000,000 units, 20 MHz is 10 with a true half high.
+
+- **Off after load, and off is low.** Only an outputs frame that is right as a whole switches an
+  output on or off. A start, a stop or a frame that is refused changes nothing: an output that is
+  off stays off, and one that is on keeps running in its phase.
+- **A frame sets all four, but disturbs only what it changes.** An output whose period and high time
+  stay the same goes on without a step. One that is new or changed is low for a moment, then begins
+  with its high time, at most 300 ns after the frame's last word. With the align bit all that are
+  on begin again in the same 5 ns.
+- **The design does not notice when the host goes away.** An output that is on then keeps running
+  until a frame switches it off, another design is loaded or the power goes. Switching them off is
+  the firmware's work (#241, slice E1), which is **not built yet**, so do not rely on the design for
+  it.
+
+**What it costs** (2026-12-23, build 231, `fit/build_outputs.tcl`, the part on the output pins with
+a shift register around it, archive SHA-256 `a8bb28cd...`):
+
+| | Build 231 | #241's budget |
+|---|---|---|
+| LUTs | 620 | 450 |
+| Registers | 859, 231 of them the shift register's | none given |
+| Setup slack at 100 MHz | +4.374 ns (177 MHz), in one output's counter | at least +0.3 ns in the design |
+
+**It is 170 LUTs over its budget**, 1 % of the device; a first version had 676 (build 230). The
+release build has 44 % of the LUTs in use with the trigger and may use 70 %, so there is room for it. What it costs in
+the release build is not measured yet.
+
 ## Files
 
 | File | What it is |
@@ -450,6 +484,7 @@ gets a capture without a trigger, as until now.
 | [`rtl/fast_trigger.v`](rtl/fast_trigger.v) | the trigger of 16 levels, on the divider's samples |
 | [`rtl/trigger_gate.v`](rtl/trigger_gate.v) | the gate that holds the words back until the trigger fires, and moves its sample to the start of a word |
 | [`rtl/fast_settings.v`](rtl/fast_settings.v) | the settings frames and the status words |
+| [`rtl/fast_outputs.v`](rtl/fast_outputs.v) | the four signal outputs, a part that no build has in yet |
 | [`rtl/word_fifo.v`](rtl/word_fifo.v) | the FIFO from the word clock to the core's, with the count of what it drops |
 | [`rtl/plain_blocks.v`](rtl/plain_blocks.v) | plain blocks from the FIFO's words, into the core |
 | [`rtl/block_fifo.v`](rtl/block_fifo.v) | packed: the FIFO of whole blocks from the word clock to the core's, which says when a whole block fits |
@@ -458,6 +493,8 @@ gets a capture without a trigger, as until now.
 | [`sim/modes_tb.v`](sim/modes_tb.v), [`sim/check_modes.sh`](sim/check_modes.sh) | the check of the modes and the divider on their own, and of copies with a fault |
 | [`sim/trigger_tb.v`](sim/trigger_tb.v), [`sim/check_trigger.sh`](sim/check_trigger.sh) | the check of the trigger against the protocol crate's reference, and of copies with a fault |
 | [`sim/gate_tb.v`](sim/gate_tb.v), [`sim/check_gate.sh`](sim/check_gate.sh) | the check of the gate behind the modes and the trigger, and of copies with a fault |
+| [`sim/outputs_tb.v`](sim/outputs_tb.v), [`sim/check_outputs.sh`](sim/check_outputs.sh) | the check of the outputs behind the settings frames, and of copies with a fault |
+| [`fit/outputs_fit_top.v`](fit/outputs_fit_top.v), [`fit/outputs_fit.fdc`](fit/outputs_fit.fdc), [`fit/build_outputs.tcl`](fit/build_outputs.tcl) | the outputs on their pins, for their size and speed; makes no bitstream |
 | [`fit/trigger_fit_top.v`](fit/trigger_fit_top.v), [`fit/trigger_fit.fdc`](fit/trigger_fit.fdc), [`fit/build_trigger.tcl`](fit/build_trigger.tcl) | the trigger between three pins, for its size and speed; makes no bitstream |
 | [`sim/settings_tb.v`](sim/settings_tb.v), [`sim/check_settings.sh`](sim/check_settings.sh) | the check of the settings frames on their own, and of copies with a fault |
 | [`sim/check_release.sh`](sim/check_release.sh) | the check of the release's build, and of copies with a fault |
@@ -472,7 +509,7 @@ gets a capture without a trigger, as until now.
 bash gateware/fast/sim/check.sh
 ```
 
-It needs Icarus Verilog and cargo, and takes minutes, two of them for the trigger. The testbench
+It needs Icarus Verilog and cargo, and takes minutes, two of them for the trigger and three for the outputs. The testbench
 runs the whole design on its real clocks (500, 125, 100 and the MCU's 120 MHz), the primitives
 replaced by stand-ins of our own, against the MCU's block as the stream design's testbench models
 it. Every frame is checked as the block checks it, and every block as the layout says: mark,
@@ -751,6 +788,18 @@ Eight more copies with a fault fail for it, and one for the report's new field. 
 blocks are the ones from before**: three runs of the pattern on the source before this change and after
 it (16 channels, 4 channels that do not pack, 32 that do) give the same blocks word for word up to the
 first drop or the stop, which fall up to 3 words apart, since every word comes three clocks later.
+
+**The outputs on their own** (2026-12-23). `check_outputs.sh` sends frames through the real receiver
+and `fast_settings` to `fast_outputs`, and compares each of the four pins, every 5 ns, with what the
+last right frame says. Its frames set 20 MHz, 3.333 MHz, 1 kHz and 1 Hz, high times of none, half
+and all of the period, and periods of 1 unit and of the longest; then come 1,500 frames at random,
+917 of them outputs frames and the others starts, stops, damaged and refused ones, and 300 groups
+of frames close behind each other. For 1 Hz and the longest periods the testbench sets the counter
+to near the period's end, so a whole second is not simulated. It uses plain logic in place of the
+pins' output cells (`GTP_OSERDES`), so **which half of the clock a pin gives first is not checked
+there**. All 17 copies with a fault fail, among them one that is on after load, one that takes a
+frame with a wrong CRC, one that takes a stop for an outputs frame and one that starts all four again
+at every frame.
 
 ## Building it
 

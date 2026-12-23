@@ -26,6 +26,9 @@ cargo run -q -p logica-fnirsi-dla-protocol --example design_report -- verilog re
 bash gateware/fast/sim/check_trigger.sh
 # the gate that holds the words back until it fires, and that a fault in it is found
 bash gateware/fast/sim/check_gate.sh
+# the signal outputs, a part of its own so far, behind the settings frames, and that a fault in them
+# is found (about three minutes)
+bash gateware/fast/sim/check_outputs.sh
 # the modes and their divider on their own, and that a fault in them is found
 bash gateware/fast/sim/check_modes.sh
 # the settings frames on their own, and that a fault in them is found; then the frames to the
