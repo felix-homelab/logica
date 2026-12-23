@@ -251,13 +251,15 @@ Logica
     │   │   │           wrong, nothing dropped quiet or at the limit; an hour of 16 at 250 MS/s
     │   │   │           at the limit, none lost or wrong, drops said in one minute of 60, under
     │   │   │           a build on the host. No trigger yet (step 7).
-    │   │   │           The first release's build (#241, builds 175, 176) is the packed one
+    │   │   │           The first release's build (#241, builds 194, 195) is the packed one
     │   │   │           with a report that offers the stock's stream rates and no more, 32
     │   │   │           channels at 50 MS/s; every top right in simulation, not on a device.
-    │   │   │           The report's fields for the trigger, threshold, outputs and settings
+    │   │   │           The report's fields for the trigger, threshold, outputs and settings,
     │   │   │           the status words and the settings frames are defined in the protocol
-    │   │   │           crate (ADR 0020); no design takes or sends them.
-    │   │   │           The trigger's rule has its reference and test vectors there; no
+    │   │   │           crate (ADR 0020); the fast design sends the status and confirms
+    │   │   │           the start, in simulation, and refuses the other frames until it
+    │   │   │           has the parts they set.
+    │   │   │           The trigger's rule has its reference and test vectors in that crate; no
     │   │   │           design has the trigger yet (G3, G5).
     │   │   │           The driver offers the report's list of rates and no others, tested
     │   │   │           against the fake firmware

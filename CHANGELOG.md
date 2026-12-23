@@ -9,6 +9,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The fast capture design says which settings are in force.** Its report is followed by status
+  words, in which the number the host gave its last start comes back, so that a host can tell
+  whether a start arrived. It checks frames with a trigger table, output settings or the status
+  light's state as a whole, and refuses and counts them until it has those parts. A damaged or
+  unknown frame changes nothing. The driver does not use this yet. Simulated and built, not run on
+  a device. (#261)
+
 - **The fast capture design's packer can begin a block at the trigger's sample.** The block in work
   goes out first, and the new one carries the mark the block layout already has for it. Nothing uses
   it yet: the design has no trigger. The packer's slowest paths are shorter too, which gives the
