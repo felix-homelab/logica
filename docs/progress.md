@@ -334,7 +334,9 @@ Logica
     │   │           the test pattern right at 1 to 100 MS/s with none dropped, and with the
     │   │           memory never given the capture still works, dropping at 100 MS/s what
     │   │           the memory saves (gateware/memory, "The way past the memory")
-    │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
+    │   └── [~] The PWM outputs, the threshold and the light under the MCU's control
+    │               The outputs are a gateware part that follows the outputs frame in
+    │               simulation and fits (build 231); no design has it in yet (#241, G6)
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
     │   ├── [x] The parts: MCU, FPGA, memory, flash
