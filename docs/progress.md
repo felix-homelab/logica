@@ -267,7 +267,7 @@ Logica
     │   │   │   │       a clock; issue #208): word_packer, bit for bit against its reference
     │   │   │   │       in simulation, in the fast design on a device at 1 GS/s
     │   │   │   ├── [~] A block that begins at the trigger's word (#241, G4): in simulation;
-    │   │   │   │       no design drives it yet, and the reference encoder lacks it
+    │   │   │   │       the reference encoder has the same cut; no design drives it yet
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
