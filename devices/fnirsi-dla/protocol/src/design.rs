@@ -28,6 +28,15 @@ use core::fmt;
 
 use crate::packed::crc32;
 
+pub mod features;
+pub mod status;
+
+pub use features::{
+    Features, OutputCaps, SETTINGS_VERSION, SettingsCaps, TAG_OUTPUTS, TAG_SETTINGS, TAG_THRESHOLD,
+    TAG_TRIGGER, ThresholdCaps, ThresholdLine, TriggerCaps,
+};
+pub use status::{Status, StatusError, TriggerState};
+
 /// The upper half of a report's first word: "DR".
 pub const MARK: u32 = 0x4452;
 /// The layout's version, in bits 15:8 of the first word.
@@ -195,6 +204,8 @@ pub struct Report {
     /// The rates offered, as tag 13 has them ([`Report::offers_rate`]); `None` when the design
     /// does not say.
     pub rates_offered: Option<u32>,
+    /// What the settings frames can set (tags 9 to 12).
+    pub features: Features,
 }
 
 /// Why a report was not read.
@@ -270,6 +281,7 @@ pub fn fast(pattern: bool, calibrated: bool) -> Report {
         window_words: None,
         memory: Some(Memory { present: true, calibrated, mebibytes: 512 }),
         rates_offered: None,
+        features: Features::default(),
     }
 }
 
@@ -359,11 +371,13 @@ impl Report {
                 | if memory.calibrated { MEMORY_CALIBRATED } else { 0 };
             fields.extend(field(TAG_MEMORY, &[flags, memory.mebibytes]));
         }
+        self.features.encode(&mut fields);
         if let Some(rates) = self.rates_offered {
             fields.extend(field(TAG_OFFERED, &[rates]));
         }
         let words = seal(&fields);
-        if words.len() > MOST_WORDS {
+        let status = self.features.settings.map_or(0, |settings| usize::from(settings.status_words));
+        if words.len() + status > MOST_WORDS {
             return Err(ReportError::Malformed("the report is longer than a frame holds"));
         }
         Ok(words)
@@ -407,6 +421,7 @@ impl Report {
         if self.rates_offered.is_some_and(|rates| rates & ALL_RATES == 0) {
             return Err(ReportError::Malformed("the rates offered hold none of the stock's"));
         }
+        self.features.check()?;
         if !(1..=32).contains(&self.inputs) {
             return Err(ReportError::Malformed("the design has no inputs or more than 32"));
         }
@@ -453,6 +468,7 @@ impl Report {
             window_words: None,
             memory: None,
             rates_offered: None,
+            features: Features::default(),
         };
         let (mut rate, mut inputs) = (false, false);
         let mut seen = 0u32;
@@ -464,7 +480,7 @@ impl Report {
             }
             let body = &words[at + 1..at + 1 + length];
             at += 1 + length;
-            if (1..=8).contains(&tag) || tag == TAG_OFFERED {
+            if (1..=TAG_OFFERED).contains(&tag) {
                 // a tag that is known twice is a design that is wrong, not one that is newer
                 if seen & (1 << tag) != 0 {
                     return Err(ReportError::Malformed("a field is there twice"));
@@ -534,7 +550,9 @@ impl Report {
                         mebibytes,
                     });
                 }
-                _ => {}
+                _ => {
+                    report.features.decode(tag, body)?;
+                }
             }
         }
         if !rate {

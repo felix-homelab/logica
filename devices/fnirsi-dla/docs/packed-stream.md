@@ -278,8 +278,7 @@ with words that say what is wrong.
   (`Report::offers_rate`), so the engine refuses any other before anything is sent. A version of
   Logica that does not know the field skips it and offers its own list within the widths. The
   words of the release's report are written by
-  `design_report verilog release` (`design::fast_release`). Tags 9 to 12 are kept free for issue
-  #241.
+  `design_report verilog release` (`design::fast_release`).
 - A width that needs the memory (the plain stream is more than the link carries, 512 MB/s
   against the link's 480 MB/s raw) is **not offered** unless the report says the memory is
   present and calibrated (the trial of #134). A report with no memory field counts as no memory.
@@ -336,6 +335,37 @@ report, and the first capture then says why in a note. That firmware is tested a
 driver and installed since 2026-12-20; one report has been read on a device (2026-12-23, the
 fast pattern design, version 0.3.0). A design ignores the describe frame's payload; the layout
 is what the design's simulation and the driver are written against.
+
+### Features and status words
+
+Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)).
+No design sends them yet, and the driver does not use them yet. A field that is absent means the
+design does not have the feature.
+
+| Tag | Content |
+|---|---|
+| 9 trigger | word 0: levels (1 to 16) in bits 7:0, the most count of a level in 15:8, flags in 23:16 (bit 0: sees inputs not captured; bit 1: works when folded). Word 1: words sent from before the trigger |
+| 10 threshold | 8 words: the duty's steps, the settling time in µs, the lowest and highest voltage, then for sign 0 and sign 1 the voltage at duty 0 and per step. Voltages are signed µV |
+| 11 outputs | how many (1 to 4), the unit of period and high time in ps, the longest period in units |
+| 12 settings | the settings version (1), how many status words follow the report (6 or more), flags (bit 0: the start's word 10 names the lanes in use) |
+
+A value outside these limits, a field shorter than listed or there twice makes the report
+unreadable; longer bodies are a later design's and their further words are ignored.
+
+**Status words** follow the report's checksum, where a reader that does not know them ignores
+them. Report and status fit one frame of 64 words.
+
+| Word | Content |
+|---|---|
+| 0 | bits 31:16 `0x4453` ("DS"), bits 15:0 0 |
+| 1 | the nonce of the start in force in 15:0, of the trigger table in 31:16 |
+| 2 | the nonce of the outputs frame in 15:0, the outputs that are on in 19:16 |
+| 3 | the trigger in bits 1:0 (0 none, 1 waiting, 2 fired), the level reached in 12:8 |
+| 4 | frames refused |
+| last | the XOR of the status words before it |
+
+A status without the mark or with a wrong XOR is not taken (`Report::status`), so zeros or an
+old buffer do not pass for one.
 
 ## What the reader checks
 

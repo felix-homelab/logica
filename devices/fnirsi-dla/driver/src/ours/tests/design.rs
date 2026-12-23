@@ -24,6 +24,7 @@ pub(crate) fn fast_report() -> Report {
         window_words: Some(4_096),
         memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
         rates_offered: None,
+        features: Default::default(),
     }
 }
 
