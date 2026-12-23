@@ -54,6 +54,11 @@
 // release's (rtl/fast_release_report.v): the stock analyser's stream rates and no more. Nothing
 // else differs: a start that asks for a faster rate still gets it.
 //
+// The builds with the modes also say in status words after the report which settings are in force
+// (rtl/fast_settings.v): the start's nonce, and how many frames were refused. The frames for a
+// trigger table, the outputs and the light are refused until the design has those parts (issue
+// #241, slices G5 to G7): TAKES says which it takes, 0 in every build.
+//
 // How the two sides of the FIFO meet: the core's `run` crosses to the word clock through two
 // registers and is the lanes' `active`; that crosses back the same way. The core counts the
 // words of the capture as done (`blk_idle`) once the two agree, have for 8 clocks, `run` is
@@ -75,7 +80,8 @@ module fast_design #(
     parameter MODES = 0,        // 1: the mode from the start (rtl/fast_modes.v); LANES and DIVIDE unused
     parameter PACKED = 0,       // 1, with MODES = 1: the packer at a word a clock (above)
     parameter FLUSH_BITS = 17,  // with PACKED = 1: a block goes out 2^FLUSH_BITS word clocks (1 ms) after it began
-    parameter RELEASE = 0       // 1: the report offers the first release's rates (above)
+    parameter RELEASE = 0,      // 1: the report offers the first release's rates (above)
+    parameter [2:0] TAKES = 3'd0    // the settings frames taken: bit 0 trigger tables, 1 outputs, 2 light
 ) (
     input  wire        clk_50m,
     input  wire [4:0]  from_mcu,
@@ -225,7 +231,8 @@ module fast_design #(
             wire        packed_room;
             word_packer #(.FLUSH_BITS(FLUSH_BITS)) packer (
                 .clk(clk_word), .active(active), .width(word_width), .in_valid(word_valid),
-                .in_word(word), .out_valid(packed_valid), .out_word(packed_word),
+                .in_word(word), .in_cut(1'b0),  // no trigger yet (issue #241, slice G5)
+                .out_valid(packed_valid), .out_word(packed_word),
                 .out_room(packed_room), .done(words_done), .lost());
             wire [31:0] block_data;
             block_fifo #(.AW(FIFO_BITS)) fifo (
@@ -275,6 +282,28 @@ module fast_design #(
         end
     endgenerate
 
+    // ---- the settings frames and the status words, on the link's clock ----
+    wire         frame_clk, frame_put, frame_done, frame_good;
+    wire [6:0]   frame_put_at;
+    wire [31:0]  frame_put_word;
+    wire [25:0]  frame_user;
+    wire [10:0]  frame_words;
+    wire [32*6-1:0] status;
+    generate
+        if (MODES != 0) begin : settings
+            fast_settings #(.TRIGGER(TAKES[0]), .OUTPUTS(TAKES[1]), .LIGHT(TAKES[2])) taken (
+                .clk(frame_clk), .put(frame_put), .put_at(frame_put_at), .put_word(frame_put_word),
+                .done(frame_done), .good(frame_good), .user(frame_user), .words(frame_words),
+                .status(status),
+                // for the trigger, the outputs and the light to come
+                .table_clk(clk_word), .table_at(7'd0), .table_word(), .table_bank(),
+                .outputs_new(), .outputs_align(), .outputs_on(), .outputs_period(), .outputs_high(),
+                .light(), .light_given());
+        end else begin : no_settings
+            assign status = {32*6{1'b0}};
+        end
+    endgenerate
+
     stream_core #(
         .MCU_CLOCK(1),
         .HALF(0),                   // the link at 120 MHz, a word in every clock: 480 MB/s
@@ -285,7 +314,8 @@ module fast_design #(
         .BYPASS(1),
         .PROBE(MEMORY != 0 ? 2 : 0),
         .WORDS(1),
-        .REPORT(MODES)
+        .REPORT(MODES),
+        .FRAMES(MODES)
     ) core (
         .clk_50m(clk_50m),
         .clk_sample(clk),
@@ -325,7 +355,16 @@ module fast_design #(
         .top_probe(probe),
         .report_uncalibrated(report_uncalibrated),
         .report_calibrated(report_calibrated),
-        .report_last(report_last)
+        .report_last(report_last),
+        .frame_clk(frame_clk),
+        .frame_put(frame_put),
+        .frame_put_at(frame_put_at),
+        .frame_put_word(frame_put_word),
+        .frame_done(frame_done),
+        .frame_good(frame_good),
+        .frame_user(frame_user),
+        .frame_words(frame_words),
+        .status(status)
     );
     assign mem_wr_valid = core_wr_valid;
     assign mem_rd_ready = core_rd_ready;

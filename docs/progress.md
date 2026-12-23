@@ -90,7 +90,10 @@ Logica
     │   ├── [x] Checks the application at every start; flash commands over USB 2;
     │   │       can replace itself; fits the 4 KiB the board leaves
     │   ├── [x] Runs on a device; FNIRSI's firmware was put back through it
-    │   └── [x] The app lists an analyser that waits in it and writes firmware to it
+    │   ├── [x] The app lists an analyser that waits in it and writes firmware to it
+    │   └── [~] Both images in one safe order, the watchdog only for our own firmware:
+    │           tested with a stop at every step on the simulated flash; writing the
+    │           FPGA's flash and a power cut have not run on a device (#240)
     │
     ├── [~] MCU firmware (firmware/application)
     │   ├── [x] Starts under the bootloader; clock; USB 2; identity; the way back to the
@@ -248,13 +251,15 @@ Logica
     │   │   │           wrong, nothing dropped quiet or at the limit; an hour of 16 at 250 MS/s
     │   │   │           at the limit, none lost or wrong, drops said in one minute of 60, under
     │   │   │           a build on the host. No trigger yet (step 7).
-    │   │   │           The first release's build (#241, builds 165, 166) is the packed one
+    │   │   │           The first release's build (#241, builds 194, 195) is the packed one
     │   │   │           with a report that offers the stock's stream rates and no more, 32
     │   │   │           channels at 50 MS/s; every top right in simulation, not on a device.
-    │   │   │           The report's fields for the trigger, threshold, outputs and settings
+    │   │   │           The report's fields for the trigger, threshold, outputs and settings,
     │   │   │           the status words and the settings frames are defined in the protocol
-    │   │   │           crate (ADR 0020); no design takes or sends them.
-    │   │   │           The trigger's rule has its reference and test vectors there, and its
+    │   │   │           crate (ADR 0020); the fast design sends the status and confirms
+    │   │   │           the start, in simulation, and refuses the other frames until it
+    │   │   │           has the parts they set.
+    │   │   │           The trigger's rule has its reference and vectors in that crate; its
     │   │   │           gateware part fires on the same samples in simulation and fits (build
     │   │   │           203); no design has the trigger in it yet (G5).
     │   │   │           The driver offers the report's list of rates and no others, tested
@@ -270,6 +275,8 @@ Logica
     │   │   │   ├── [x] More than one sample in a clock (up to eight, at most two run tokens
     │   │   │   │       a clock; issue #208): word_packer, bit for bit against its reference
     │   │   │   │       in simulation, in the fast design on a device at 1 GS/s
+    │   │   │   ├── [~] A block that begins at the trigger's word (#241, G4): in simulation;
+    │   │   │   │       the reference encoder has the same cut; no design drives it yet
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz

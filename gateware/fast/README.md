@@ -233,6 +233,31 @@ pack, 32 inputs of which any may be chosen, the memory present with 512 MiB and 
 (`dla_fw design`). No capture through the driver was run on the report. The inputs builds'
 reports have not been read on a device.
 
+### The settings and the status
+
+Since version 0.5.0 of their reports (#241, slice G2) the builds with the modes say in the report
+that they take settings frames of version 1 (tag 12), and send six **status words** after the
+report's checksum: which settings are in force
+([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md), "Features and status words",
+"Settings frames"). [`rtl/fast_settings.v`](rtl/fast_settings.v) has both. It sees every frame of
+the MCU as the core's receiver gives it (`stream_core.v`, `FRAMES = 1`), on the link's clock.
+
+- **A frame takes effect as a whole or not at all**: only when its CRC and its version are right,
+  it has all its words, and each value is one the protocol crate's reader takes (1 to 16 levels,
+  each counting to at least 1, the six conditions; a period of at most 2^28 - 1 units, no high time
+  over it; the light's four states). Its words wait in a shadow until then: for a trigger table the
+  half of a RAM that is not in force, for the outputs registers.
+- **A frame that is not taken changes nothing but the count of frames refused**, in status word 4.
+  So are frames with a wrong CRC and with free bits nobody knows counted.
+- **Until the design has a trigger, outputs and the light's states** (slices G5 to G7), it refuses
+  their frames: it does not confirm what it cannot do. `TAKES` in `fast_design.v` switches each on,
+  and is 0 in every build. What works today is the nonce of the start (its word 11), which comes
+  back in status word 1; a start of fewer than 12 words has none, and 0 comes back.
+
+The stream, inputs and memory designs and the builds without the modes have `FRAMES = 0`: the core's
+expressions are then the ones from before, and the stream design maps to the same number of LUTs and
+registers. Its bitstream is not bit for bit the same, as it is placed differently.
+
 ### Packed
 
 Since builds 135 and 136 (2026-12-20, the report's version 0.3.0) the builds with the memory
@@ -275,9 +300,9 @@ changes at every sample). Under the plain tops every signal is gap-free, as befo
 - **No trigger in these modes**, nor in any of the fast design's: it has no trigger and no
   window yet (#208 step 7). What it takes: a comparison of K samples a clock against the
   trigger's mask, value and edge (the first that matches, its place in the word); a window
-  before the trigger in the memory or block RAM; and the packer starting a block at the
-  trigger's sample, which may be in the middle of a word (the block layout allows any first
-  index; `word_packer` would need to begin a block with part of a word). Until then a trigger
+  before the trigger in the memory or block RAM; and the samples moved so that the trigger's is
+  the first of a word, with which `word_packer` can begin a block since #241's slice G4 (its
+  `in_cut`, tied to 0 here). Until then a trigger
   is not honoured by these builds: the design reports no window (tag 6 absent), but the driver
   does not yet read that as "no trigger" and would send one (to be decided: refuse a trigger
   for a report without a window).
@@ -311,7 +336,8 @@ and below each the stock's other rates down to 1 MS/s, 40 and 4 MS/s included.
   samples (256 MB/s in blocks), 2.6 s at 32 channels and 50 MS/s, 4.2 s with 1 channel. After
   that whole samples are dropped, counted and said.
 - **The limit is the report's, not the design's** (`rtl/fast_release_report.v`): name
-  `fast release` or `fast release pattern`, version 0.4.0, 32 lanes at divide 20 at the least,
+  `fast release` or `fast release pattern`, version 0.5.0 (0.4.0 until
+  the status words), 32 lanes at divide 20 at the least,
   no faster rates for a signal that packs (tag 8), and tag 13, the stock's rate table
   ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)). A start that asks for a
   faster rate still gets it, so the bench can use the same image for more, and lifting the limit
@@ -381,6 +407,7 @@ table. The budget for these is 1,200 and 9. The word clock had +1.033 ns to spar
 | [`rtl/fast_lanes.v`](rtl/fast_lanes.v) | the builds without the memory: lane map, rate, words; the test pattern |
 | [`rtl/fast_modes.v`](rtl/fast_modes.v) | the modes in one build: the lanes and the words of the mode the start asks for, from the divider's samples |
 | [`rtl/fast_divide.v`](rtl/fast_divide.v) | the one divider: the samples kept at any rate of 1 GS/s divided by a whole number, of all 32 inputs, up to 8 a clock; the test pattern |
+| [`rtl/fast_settings.v`](rtl/fast_settings.v) | the settings frames and the status words |
 | [`rtl/fast_trigger.v`](rtl/fast_trigger.v) | the trigger of 16 levels, a part that no build has in yet |
 | [`rtl/word_fifo.v`](rtl/word_fifo.v) | the FIFO from the word clock to the core's, with the count of what it drops |
 | [`rtl/plain_blocks.v`](rtl/plain_blocks.v) | plain blocks from the FIFO's words, into the core |
@@ -388,6 +415,7 @@ table. The budget for these is 1,200 and 9. The word clock had +1.033 ns to spar
 | [`rtl/block_pass.v`](rtl/block_pass.v) | packed: the blocks from that FIFO into the core, as they are |
 | [`sim/fast_tb.v`](sim/fast_tb.v), [`sim/fast_inputs_tb.v`](sim/fast_inputs_tb.v), [`sim/fast_models.v`](sim/fast_models.v), [`sim/check.sh`](sim/check.sh) | the check, and our stand-ins for the suite's clock and I/O primitives |
 | [`sim/modes_tb.v`](sim/modes_tb.v), [`sim/check_modes.sh`](sim/check_modes.sh) | the check of the modes and the divider on their own, and of copies with a fault |
+| [`sim/settings_tb.v`](sim/settings_tb.v), [`sim/check_settings.sh`](sim/check_settings.sh) | the check of the settings frames on their own, and of copies with a fault |
 | [`sim/trigger_tb.v`](sim/trigger_tb.v), [`sim/check_trigger.sh`](sim/check_trigger.sh) | the check of the trigger against the protocol crate's reference, and of copies with a fault |
 | [`fit/trigger_fit_top.v`](fit/trigger_fit_top.v), [`fit/trigger_fit.fdc`](fit/trigger_fit.fdc), [`fit/build_trigger.tcl`](fit/build_trigger.tcl) | the trigger between three pins, for its size and speed; makes no bitstream |
 | [`sim/check_release.sh`](sim/check_release.sh) | the check of the release's build, and of copies with a fault |
@@ -507,7 +535,8 @@ local one byte for byte, and the decoder passes it folded.
 the start's bits 23:0): 8 lanes at 5, 6, 10 and 1,000 ns, 16 at 9, 10 and 1,000, 32 at 20, 1,000
 and 10 (100 MS/s, more than the core's way), 4 at 3, 4, 5, 7, 100 and 1,000, the test pattern
 and for 1-2-5 steps also the inputs. Every run checks the blocks as before, that part 1's
-blocks come at the rate asked for to 1 % (`part 1: ... MS/s`), that a rate over the core's way
+blocks come at the rate asked for to 1 % (`part 1: ... MS/s`, since #208's packer by the samples
+the blocks say they hold, so that blocks of runs are checked too), that a rate over the core's way
 comes slower and drops whole blocks, said, and the reference decoder every sample of the
 pattern. The inputs' walking one steps every sample where a sample is 4 ns or longer or does
 not divide 4 ns, and each lane must be high exactly when its input is. Runs whose block takes
@@ -578,8 +607,10 @@ and do.
 On the build server the 61 runs of `check.sh` were run on the design from before and on this one:
 every run passes and gives **the same blocks, byte for byte**, those with drops included, as a word
 leaves `fast_modes` in the same clock as before (sims 147, 148). So do 39 runs with the modes in
-plain blocks (`PACKED = 0`, as the first release has them: every mode, and the lower rates; sim
-149, which the server's time limit ended, and 151 with the rest). The reference decoder was not run again; it passed the same blocks before ("Packed").
+plain blocks (`PACKED = 0`: every mode, and the lower rates; sim 149, which the server's time
+limit ended, and 151 with the rest). The whole of `check.sh`, with the reference decoder and the
+reports, then ran on the Mac (Icarus Verilog 13): all 61 runs pass, and so do the six at 40 and
+4 MS/s that came with #249.
 
 **The release build** (2026-12-23, #241): `check_release.sh`, which needs no cargo, runs
 `fast_tb.v` with `RELEASE = 1`: the packer, the DDR3's controller on our model of the memory (32
@@ -616,7 +647,27 @@ the block does not say, and a memory that is written on when it is full.
 
 All of it ran on the build server: the eight faults and 8 of the runs in sim 167, the other 36 in
 168 to 170. Then 12 of the bench builds' runs, packed and plain, with the testbench as it is now
-(sim 172). The reference decoder was not run on the new blocks, as it needs cargo.
+(sim 172). The whole of `check.sh` then ran on the Mac (Icarus Verilog 13), and the reference
+decoder reads every block of the pattern's 16 release runs; the six bench runs of #249 pass too.
+`check.sh` also compares `fast_release_report.v` with what `design_report verilog release` writes.
+
+**The settings frames** (2026-12-23, #241): `check_settings.sh`, which needs no cargo, sends 3,000
+frames at random through the design's receiver into `fast_settings` (`settings_tb.v`), about half
+of them with one thing wrong: the CRC, the version, a word too few, a value nobody takes, free bits
+nobody knows; some with words too many, and pauses between the words. After each frame the status,
+the trigger table read back on another clock, the outputs and the light must be what the rule says,
+and nothing may move while a frame comes. Three kinds of frame are made on purpose: a table and an
+outputs frame a word short whose CRC would pass for the missing word, and a table of 17 levels. Once with every part and once with none, as the builds
+are. Then 17 copies with one fault each must fail, and do. `check.sh` hands the frames to
+`settings_check`, which reads them with the protocol crate's own readers (`TriggerTable`,
+`Outputs`, `Light`, `Status`): **the design takes the same frames and says the same status**, 3,000
+of 3,000 both times.
+
+Through the whole design (`fast_tb.v`): every run with the modes sends a table, outputs, a light
+frame, a start with a wrong CRC and a table of version 2 before its start, and reads the status
+three times; in one run every part takes its frames (`TAKES = 7`) and the nonces come back.
+`check_release.sh` has two more faults for it, a status that begins a word early and a report
+without its status, and finds both.
 
 **The trigger on its own** (2026-12-23). `check_trigger.sh` runs `fast_trigger` behind the real
 divider at divides 1, 2, 3, 5, 8 and 25 over the cases of `trigger_vectors`, with other random
@@ -743,8 +794,8 @@ width register into the count of run words (13 levels) in 135, into the run's co
 The builds without the memory are unchanged (`PACKED = 0`).
 
 2026-12-23, one divider for every mode (#241), from one archive (`3ac841b9...`); timing met on the
-first seed. Builds 142 and 143 are `fast_memory_top` with `PACKED = 0`, set in the archive only,
-as the first release will be built; 143 has the sources from before:
+first seed. Builds 142 and 143 are `fast_memory_top` with `PACKED = 0`, set in the archive only;
+143 has the sources from before:
 
 | Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -780,7 +831,40 @@ design, was about 2,400 LUTs and 11 block RAMs for the trigger with the packer's
 settings, the outputs and the light (the threshold needs no gateware but its report), which comes
 to about 9,000 LUTs (52 %) and 22 block RAMs. **The word clock is what is tight**: 0.23 ns above
 the limit with the inputs and 0.12 with the pattern, all of it inside the packer, which the `cut`
-has to change. Those are single seeds; more were not tried.
+has to change. Those are single seeds; more were not tried. (The next builds gave the word clock
+0.7 to 0.9 ns more.)
+
+2026-12-23 (later still), the packer with the trigger's `cut` and shorter paths (#241, G4;
+[packer](../packer/README.md#at-a-word-a-clock)), from one archive (`e004e5b1...`); timing met on
+the first seed:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 175 | `fast_release_top` | +1.135 ns (link) | +1.239 ns (148 MHz) | +1.282 ns (115 MHz) | +1.135 ns (139 MHz) | 6,597 (38 %) | 5,075 | 10 of 48 | `473bea8b...` |
+| 176 | `fast_release_pattern_top` | +1.103 ns (core) | +1.300 ns (149 MHz) | +1.103 ns (112 MHz) | +1.246 ns (141 MHz) | 6,089 (35 %) | 4,448 | 9 of 48 | `e9dd71a9...` |
+
+Hold slack at least +0.200 ns. The cut is tied to 0 in these, so the suite removes its few
+registers. **With the cut in use** (`in_cut` from a register fed by the samples, set in the archive
+only, a trial and not a design to load): +1.037 ns on the word clock and 6,589 LUTs with the inputs
+(177), +0.933 ns and 6,105 LUTs with the pattern (178). One seed each. The blocks are those of 165
+and 166, clock for clock, in simulation; none of these builds has run on a device. The bench's
+packed builds (`fast_memory_top`, `fast_pattern_memory_top`) share the packer and so no longer give
+the bitstreams of 141 and 144; they were not built again.
+
+Later on 2026-12-23, **with the settings frames and the status words** ("The settings and the
+status"), from one archive (`8df5a699...`); timing met on the first seed:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 194 | `fast_release_top` | +0.738 ns (core) | +1.036 ns (144 MHz) | +0.738 ns (108 MHz) | +1.128 ns (139 MHz) | 6,666 (38 %) | 5,196 | 11 of 48 | `34fa937f...` |
+| 195 | `fast_release_pattern_top` | +0.856 ns (word clock) | +0.856 ns (140 MHz) | +1.089 ns (112 MHz) | +1.222 ns (141 MHz) | 6,207 (35 %) | 4,578 | 11 of 48 | `507a9ea8...` |
+
+Hold slack at least +0.202 ns. That is 69 and 118 LUTs more than 175 and 176. **With every part
+switched on** (`TAKES = 7`, and the table, the outputs and the light read by logic set in the
+archive only, a trial and not a design to load; from the source before its last tidy-up): +0.968 ns
+on the word clock and 7,238 LUTs with the inputs, that logic included (191). None of these builds
+has run on a device. `fast_top` without the modes (187, against 188 from before) and the stream
+design (192, 193) meet their timing as before.
 
 ## On the bench
 

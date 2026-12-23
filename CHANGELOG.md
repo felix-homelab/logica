@@ -9,6 +9,19 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The fast capture design says which settings are in force.** Its report is followed by status
+  words, in which the number the host gave its last start comes back, so that a host can tell
+  whether a start arrived. It checks frames with a trigger table, output settings or the status
+  light's state as a whole, and refuses and counts them until it has those parts. A damaged or
+  unknown frame changes nothing. The driver does not use this yet. Simulated and built, not run on
+  a device. (#261)
+
+- **The fast capture design's packer can begin a block at the trigger's sample.** The block in work
+  goes out first, and the new one carries the mark the block layout already has for it. Nothing uses
+  it yet: the design has no trigger. The packer's slowest paths are shorter too, which gives the
+  first release's build about twice the timing reserve on its sample clock. What it sends is
+  unchanged. Simulated and built, not run on a device. (#247)
+
 - **The DLA driver offers only the rates a capture design's report lists.** The first release's
   design lists the stock analyser's 15 stream rates, so with it 62.5 MS/s is not offered and 32
   channels stop at 50 MS/s. A design that lists no rates is offered the driver's own list, as
@@ -200,6 +213,14 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   (#88)
 
 ### Fixed
+
+- **A firmware update of the DLA that stops never starts new firmware with the old FPGA image.**
+  The app wrote the MCU application and recorded it before it replaced the FPGA image, so a power
+  cut at that moment could leave a pair that does not fit. It now writes the FPGA image first and
+  records both at the end: a stopped update starts the old firmware, the new one or the
+  bootloader, and can be run again. FNIRSI's firmware put back after Logica's also no longer keeps
+  the watchdog setting of Logica's, which could have reset it at every start. The bootloader is
+  unchanged. Tested on the simulated flash; no update was cut off on a device. (#251)
 
 - **A capture design without a trigger no longer offers one.** The DLA driver offered one trigger
   level for every design that reported itself, also the fast design, which has none: the capture
