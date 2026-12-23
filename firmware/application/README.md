@@ -782,6 +782,15 @@ None of this has been seen on a device with the images that hold it.
 - After each of 50 captures, the next opening has the design's report.
 - The serial number is there on USB 2 and on USB 3, the same, and the app finds the analyser
   again by it.
+### Which buffer holds the design's answer (fixed 2026-12-23)
+
+After a capture, opening the analyser often found no report, or old settings (#241). A relay
+gives the FPGA its credits two ahead, and the design still holds what is left over: it answers a
+describe frame at once, before the firmware has given a credit for the answer. The firmware read
+the receive toggle only then, after it had moved, and so read the other buffer. It now clears the
+received flag before it sends the frame and tells the buffer from the toggle after the last
+frame. Found by reading the code and tested against a stand-in for the link; not tried on the
+analyser. A block held over from a capture can still come first: the driver asks again.
 
 ## What is not verified
 
