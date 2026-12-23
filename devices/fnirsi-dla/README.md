@@ -5,7 +5,7 @@ up to 1 GS/s, USB 3.
 
 | Part | What |
 |---|---|
-| [`protocol/`](protocol/) | `logica-fnirsi-dla-protocol`: the wire frames, their CRC and the MCU packets. Kept apart from the driver so that the planned firmware can share it |
+| [`protocol/`](protocol/) | `logica-fnirsi-dla-protocol`: the wire frames, their CRC and the MCU packets. Kept apart from the driver so that firmware can share it |
 | [`driver/`](driver/) | `logica-fnirsi-dla`: the host driver |
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | The protocol facts, each with its source, and the list of what is unknown |
 | [`docs/PROVENANCE.md`](docs/PROVENANCE.md) | Where the facts came from, and what was not used |
@@ -13,7 +13,7 @@ up to 1 GS/s, USB 3.
 | [`docs/pinout.md`](docs/pinout.md) | The FPGA's pins on both models: the DLA-16 Plus from megabyte1024's open project, the DLA-32 Plus's inputs measured |
 | [`docs/FIRMWARE.md`](docs/FIRMWARE.md) | The official update package: what it contains, how the two models differ, and when Logica writes it to an analyser |
 | [`docs/DUMPING.md`](docs/DUMPING.md) | What can and cannot be read out of the device, and how to dump the SPI flash and (where possible) the MCU |
-| [`docs/packed-stream.md`](docs/packed-stream.md) | The sample stream our own gateware is to send: compressed, in counted and checked blocks. Nothing produces it yet |
+| [`docs/packed-stream.md`](docs/packed-stream.md) | The sample stream our own gateware sends: compressed, in counted and checked blocks |
 | [`docs/usb-spike.md`](docs/usb-spike.md) | The record of the first feasibility work (December 2026), kept for its evidence |
 | [`fixtures/`](fixtures/README.md) | USB transcripts for the tests |
 

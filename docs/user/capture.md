@@ -1,8 +1,8 @@
 # Capture
 
-How capturing works in Logica, whichever way you drive it. Until the redesigned window is here,
-you capture by asking an agent connected through [MCP](mcp.md); the steps below name the tools it
-uses, so you can ask for exactly what you want.
+How capturing works in Logica, whichever way you drive it: in the app's analyser panel, or by
+asking an agent connected through [MCP](mcp.md). The steps below name the tools an agent uses, so
+you can ask for exactly what you want.
 
 ## Devices
 

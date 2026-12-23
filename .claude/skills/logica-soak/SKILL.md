@@ -24,7 +24,7 @@ rates, a trigger and bursts, and checks every block and sample with the referenc
   said so" (host slower than the stream) are NOTE lines, not failures.
 - **While it runs, nothing else touches the analyser**: no `dla_fw`, `dla_probe`, `dla_check`, no
   engine with USB on. Test for it first: `pgrep -fl soak.py`. If the analyser is gone from USB
-  (`system_profiler SPUSBDataType` shows no `1a86:5537`) a person must look; do not recover it
+  (`system_profiler SPUSBHostDataType` shows no product `0x5537`) a person must look; do not recover it
   from software.
 
 ## 2. Software soak (`software/`)

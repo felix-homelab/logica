@@ -19,9 +19,8 @@ For example: a capture file that makes Logica run code, write outside the folder
 to, or crash in a way that loses other work; a way for a program or web page other than the
 person's own agent to reach the MCP server (it listens on 127.0.0.1 with a token and checks
 `Origin` and `Host`, [docs/user/mcp.md](docs/user/mcp.md#security)); a way around the window's
-sandbox; a way to switch on a hardware output without the person confirming it in the app. Once
-firmware exists: a way to make the host software flash or brick an analyser without the person
-asking for it.
+sandbox; a way to switch on a hardware output without the person confirming it in the app. A way
+to make the host software flash or brick an analyser without the person asking for it.
 
 Not a vulnerability by itself: the installers are unsigned (a decision, see
 [docs/user/install.md](docs/user/install.md)), and an agent the person connected can do what the
@@ -47,5 +46,4 @@ be.
 
 ## Supported versions
 
-Only the latest release receives fixes ([RELEASING.md](RELEASING.md#supported-versions)). There
-is no release yet; until the first one, fixes go to `main`.
+Only the latest release receives fixes ([RELEASING.md](RELEASING.md#supported-versions)).

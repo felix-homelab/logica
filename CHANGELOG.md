@@ -16,14 +16,15 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   analyser's memory is full. The design says every drop, and the driver then explains in a note
   that the rate is above the mode's plain top. Inputs that stand still cost about 1 MB/s. The
   design's report lists these rates in a field that older versions of Logica skip. The design is
-  loaded from the bench; the firmware that passes its report on is not installed yet. (#234)
+  loaded from the bench; its report has been read on a device, no capture through the driver
+  has run on it. (#234)
 
 - **The fast capture design samples every width at lower rates too, down to 1 MS/s.** 4, 8, 16
   and 32 channels take any rate of 1 GS/s divided by a whole number up to 500, 250, 125 and
   62.5 MS/s, and the design's report says so: on the DLA-32 Plus the rate list then offers
   200, 100, 50, 25, 20, 10, 5, 2 and 1 MS/s beside the top rates. A rate under 1 MS/s says it
-  is the slowest. The design is loaded from the bench; the firmware that passes its report on
-  is not installed yet. (#232)
+  is the slowest. The design is loaded from the bench, and its report has
+  been read on a device. (#232)
 
 - **The DLA driver captures 1 and 2 channels at 1 GS/s from the fast design's folded blocks.**
   When the design's report says it folds, 1 GS/s is offered for up to 2 channels. The start asks
@@ -45,9 +46,8 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **Logica's DLA firmware can ask the capture design what it offers, and its relay arms the next
   burst at once.** The driver asks the design for its report when the analyser is opened and
   offers what it reports; firmware that cannot, and designs that do not answer, keep today's
-  fixed capabilities. The relay's short path is meant to bring it from 268 MB/s close to the
-  310 MB/s of the firmware's test stream. The firmware image is built and tested on the computer
-  but not installed or measured on a device. (#227)
+  fixed capabilities. The relay's short path does not raise its rate: on one DLA-32 Plus it
+  passes 268 MB/s at most, as before. (#227)
 
 - **The window says when a capture nears the end of memory or disk, and can keep only the newest
   part.** The capture guard's warning and its end of a capture appear as notices with the reason.
@@ -183,6 +183,16 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   (#88)
 
 ### Fixed
+
+- **`dla_fw usb3 stay` says rightly when the analyser leaves USB 3.** Its help said after 10 s
+  without a command; the firmware only goes back when no first command came within 10 s, and
+  otherwise stays however long the host is quiet. The help now also says that an unplugged
+  analyser starts again on USB 2 with the FPGA's image from the flash. (#237)
+
+- **An analyser with Logica's firmware but no capture design is no longer shown as waiting for
+  firmware.** The window says "Needs a capture design", explains that its firmware needs no update
+  and what is missing (a design in the FPGA, and USB 3), and offers no firmware update; only an
+  analyser in its bootloader still waits for firmware. (#236)
 
 - **A live capture from the analyser is taken in at the stream's rate, not a fifth of it.** The
   queue between the analyser's thread and the engine held 256 messages, a few milliseconds of a
