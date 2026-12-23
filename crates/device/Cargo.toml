@@ -15,13 +15,5 @@ serde = { version = "1", features = ["derive"] }
 # proven on the DLA-32 Plus.
 nusb = "0.2"
 
-# the one call that raises the reading thread's priority (`priority`); both are MIT/Apache and
-# already in the tree through nusb and others
-[target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
-
 [lints]
 workspace = true

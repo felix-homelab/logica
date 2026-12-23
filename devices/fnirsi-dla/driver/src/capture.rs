@@ -40,9 +40,6 @@ const RATES_HZ: [f64; 18] =
 pub const MAX_SAMPLES: u64 = logica_core::store::MAX_SAMPLES - 1;
 /// Packets in a burst of the relay.
 const PACKETS: u8 = 4;
-/// Whether the thread that reads a stream asks for a higher priority. Off until the bench has
-/// shown that it helps (#255). The thread keeps it after the capture.
-const RAISE_PRIORITY: bool = false;
 /// Bursts one relay is asked for on firmware whose relay has a count (the firmware installed
 /// before the relay until stopped, `Firmware::relays_until_stopped`): the most whole bursts
 /// whose packets it counts in 32 bits. That relay is one command and ends after them (2^32 - 4
@@ -1175,11 +1172,6 @@ impl<L: Link + Send> OurAnalyser<L> {
         // The stream goes through the intake's stages on threads of their own (`stages`); this
         // thread only reads the link and hands the pieces on.
         let (read, outcome) = stages::run(width, rule, feeder, sink, |feed| {
-            // after the stages' threads are made, so that none of them takes it over
-            if RAISE_PRIORITY {
-                // a refusal leaves the thread as it was, which is how it runs without this
-                let _ = logica_device::priority::raise_reading_priority();
-            }
             firmware.relay_until(PACKETS, bursts, per_second, LOOK, &mut |piece| {
                 if feed.aborted() {
                     return false;

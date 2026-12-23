@@ -38,11 +38,10 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 //! ```
 //!
-//! Two switches change how `usb3 relay` reads (#255), neither on by default:
-//! `LOGICA_READS_WAITING=<n>` keeps `n` reads waiting (32 on macOS, 4 elsewhere; on Linux the
-//! system limits how much they may hold together), and `LOGICA_PRIORITY=on` raises the priority
-//! of the reading thread (macOS and Windows). The minute line and the end say how many gaps
-//! between pieces were longer than the waiting reads last at the relay's best rate.
+//! `LOGICA_READS_WAITING=<n>` keeps `n` reads of a stream waiting, 1 to 1,024, instead of the
+//! driver's own number (256 on macOS, 4 elsewhere; on Linux the system limits how much they may
+//! hold together). The minute line and the end of `usb3 relay` say how many gaps between pieces
+//! were longer than the waiting reads last at the relay's best rate (#255).
 //!
 //! It finds `1a86:5537`, asks `0x81` and `0xD0`, and goes on only if that is our firmware (byte
 //! 9 of the version reply is 3 and the protocol version is 1). Nothing it does is kept: the
@@ -52,7 +51,6 @@
 
 use std::process::ExitCode;
 
-use logica_device::priority::raise_reading_priority;
 use logica_device::usb::NusbTransport;
 use logica_fnirsi_dla::boot::{Link, READS_WAITING, UsbLink};
 use logica_fnirsi_dla::gaps::Gaps;
@@ -891,8 +889,6 @@ struct RelayRun {
     seconds: Option<f64>,
     /// The reads the link keeps waiting, for the gap counter.
     reads_waiting: usize,
-    /// Whether to raise this thread's priority (`LOGICA_PRIORITY`).
-    raise_priority: bool,
 }
 
 /// On USB 3, with the stream design loaded: starts it and has the firmware pass the FPGA's
@@ -904,18 +900,8 @@ fn relay<L: Link>(
     run: RelayRun,
     trigger: Option<fpga_wire::Trigger>,
 ) -> Result<(), String> {
-    let RelayRun {
-        blocks,
-        packets,
-        rate,
-        counted,
-        channels,
-        fast_base,
-        period,
-        seconds,
-        reads_waiting,
-        raise_priority,
-    } = run;
+    let RelayRun { blocks, packets, rate, counted, channels, fast_base, period, seconds, reads_waiting } =
+        run;
     let blocks = if seconds.is_some() { RELAY_MOST_BLOCKS } else { blocks };
     let (width, times) = fpga_wire::fast_fold(channels).ok_or("no such count of channels")?;
     if firmware.description().link != 3 {
@@ -973,12 +959,7 @@ fn relay<L: Link>(
     let (mut reported, mut reported_bytes) = (started, 0u64);
     let mut shape = RelayShape::new(width);
     let mut gaps = Gaps::new(reads_waiting);
-    let priority = match raise_priority.then(raise_reading_priority) {
-        None => "as it was".to_string(),
-        Some(Ok(())) => "raised".to_string(),
-        Some(Err(why)) => format!("as it was. {why}"),
-    };
-    println!("Reads waiting: {reads_waiting}. Priority of the reading thread: {priority}");
+    println!("Reads waiting: {reads_waiting}.");
     // without a rate the design samples at its own, 1 MS/s
     let per_second = least_blocks_per_second(rate.unwrap_or(1_000_000));
     let result = firmware.relay_until(packets, bursts, per_second, RELAY_QUIET, &mut |piece| {
@@ -2033,19 +2014,14 @@ fn run() -> Result<(), String> {
         _ => return Err(USAGE.into()),
     };
 
-    // the switches, read before the analyser is opened so that a wrong one does not need it
+    // read before the analyser is opened, so that a wrong value does not need it
     let reads_waiting = match std::env::var("LOGICA_READS_WAITING") {
         Ok(text) => text
             .parse()
             .ok()
-            .filter(|reads| (1..=4096).contains(reads))
-            .ok_or(format!("LOGICA_READS_WAITING={text}: give the reads to keep waiting, 1 to 4,096."))?,
+            .filter(|reads| (1..=1024).contains(reads))
+            .ok_or(format!("LOGICA_READS_WAITING={text}: give the reads to keep waiting, 1 to 1,024."))?,
         Err(_) => READS_WAITING,
-    };
-    let raise_priority = match std::env::var("LOGICA_PRIORITY").as_deref() {
-        Ok("on") => true,
-        Ok("off") | Err(_) => false,
-        Ok(other) => return Err(format!("LOGICA_PRIORITY={other}: give on or off.")),
     };
 
     let transport = NusbTransport::open(0x1a86, 0x5537)
@@ -2180,7 +2156,6 @@ fn run() -> Result<(), String> {
                     period,
                     seconds,
                     reads_waiting,
-                    raise_priority,
                 },
                 trigger,
             )?;

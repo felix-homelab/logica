@@ -5,7 +5,6 @@
 
 #![cfg_attr(test, allow(clippy::cast_possible_truncation))]
 
-pub mod priority;
 pub mod usb;
 
 use std::fmt;

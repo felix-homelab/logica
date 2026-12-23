@@ -832,7 +832,14 @@ struct Counting {
     most: usize,
     cancelled: usize,
     cleared: usize,
+    /// How often everything that waits was cancelled.
+    cancels: usize,
     next: u64,
+    /// The pieces after which no read finishes any more, as from a design that fell silent.
+    silent_after: Option<u64>,
+    /// The pieces after which the device is gone: the waiting reads fail, as does every call.
+    unplugged_after: Option<u64>,
+    reaped: u64,
 }
 
 impl Transport for Counting {
@@ -852,15 +859,27 @@ impl Transport for Counting {
         Err(DeviceError::new("This stream has no command."))
     }
     fn reap(&mut self, _: Duration) -> Result<Option<TransferDone>, DeviceError> {
+        if self.unplugged_after.is_some_and(|pieces| self.reaped >= pieces) {
+            self.waiting.pop_front();
+            return Err(DeviceError::new("The device is gone."));
+        }
+        if self.silent_after.is_some_and(|pieces| self.reaped >= pieces) {
+            return Ok(None);
+        }
+        self.reaped += 1;
         Ok(self.waiting.pop_front().map(|(id, len)| TransferDone { id, data: vec![0; len] }))
     }
     fn cancel_all(&mut self) {
+        self.cancels += 1;
         self.cancelled += self.waiting.len();
         self.waiting.clear();
     }
     fn clear_halt(&mut self, _: u8) -> Result<(), DeviceError> {
         self.cleared += 1;
-        Ok(())
+        match self.unplugged_after {
+            Some(_) => Err(DeviceError::new("The device is gone.")),
+            None => Ok(()),
+        }
     }
 }
 
@@ -885,4 +904,43 @@ fn a_stream_keeps_as_many_reads_waiting_as_asked_and_cancels_them_when_it_stops(
     let mut link = UsbLink::new(Counting::default()).with_reads_waiting(256);
     assert!(link.read_stream(0x81, 3072, 1024, Duration::from_millis(10), &mut |_| true).unwrap());
     assert_eq!((link.transport.most, link.transport.cancelled, link.transport.cleared), (3, 0, 0));
+}
+
+#[test]
+fn a_stop_with_the_default_reads_waiting_cancels_them_all_at_once() {
+    // ended by the reader while data comes, and while nothing comes (a trigger not yet fired)
+    for silent_after in [None, Some(10)] {
+        let transport = Counting { silent_after, ..Counting::default() };
+        let mut link = UsbLink::new(transport);
+        let mut pieces = 0;
+        let whole = link
+            .read_stream(0x81, usize::MAX, 1024, Duration::from_millis(10), &mut |part| {
+                pieces += 1;
+                pieces < 20 && !part.is_empty()
+            })
+            .unwrap();
+        assert!(!whole);
+        // one call for all of them, so that a stop does not wait for one read after another
+        assert_eq!((link.transport.cancels, link.transport.cleared), (1, 1));
+        assert!(link.transport.cancelled >= super::READS_WAITING - 1);
+        assert!(link.transport.waiting.is_empty());
+    }
+}
+
+#[test]
+fn a_device_unplugged_with_reads_waiting_ends_the_stream_and_cancels_them() {
+    let mut link = UsbLink::new(Counting { unplugged_after: Some(10), ..Counting::default() });
+    let mut pieces = 0;
+    let error = link
+        .read_stream(0x81, usize::MAX, 1024, Duration::from_millis(10), &mut |_| {
+            pieces += 1;
+            true
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("The device is gone."), "{error}");
+    assert_eq!(pieces, 10);
+    // the failure to start the endpoint again is not what is reported
+    assert_eq!((link.transport.cancels, link.transport.cleared), (1, 1));
+    assert_eq!(link.transport.cancelled, super::READS_WAITING - 1);
+    assert!(link.transport.waiting.is_empty());
 }

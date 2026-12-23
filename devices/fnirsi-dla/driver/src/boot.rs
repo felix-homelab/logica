@@ -117,15 +117,17 @@ const REPLY_WAIT: Duration = Duration::from_secs(3);
 /// reads stay as large as they were.
 pub(crate) const BURST_READS: bool = cfg!(target_os = "macos");
 
-/// How many reads of a stream wait at once: more where they are one burst each.
+/// How many reads of a stream wait at once: many more where they are one burst each, as each
+/// then holds little of the stream.
 ///
-/// On the MacBook 32 reads of one burst carried the firmware's test pattern at 296 MiB/s in
-/// bursts of four where 16 carried 284, and kept bursts of five at 311 MiB/s with every core
-/// busy where 16 fell to 292; 64 and 128 gave no more (firmware/usb3-research.md, "Read on a
-/// device").
+/// 256 reads of one burst of four packets hold about 4 ms of the stream at the relay's best,
+/// 32 held 0.5 ms. On a busy MacBook 32 let the relay fall to 181 to 207 MB/s where 256 kept
+/// 231 to 242; on an idle one the firmware's test pattern came no faster with more than 32
+/// (firmware/usb3-research.md, "A busy computer and the reads that wait"). Elsewhere nothing
+/// was measured and the reads are large, so it stays 4.
 ///
 /// The default of [`UsbLink::with_reads_waiting`].
-pub const READS_WAITING: usize = if BURST_READS { 32 } else { 4 };
+pub const READS_WAITING: usize = if BURST_READS { 256 } else { 4 };
 
 impl<T: Transport> UsbLink<T> {
     pub fn new(transport: T) -> Self {
