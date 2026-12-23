@@ -1,7 +1,7 @@
 # Decisions
 
 Architecture decision records: what was decided, why, and what follows from it. All of them are in
-force. A decision is changed by amending its record or by a new record that replaces it, in the
+force, except one marked proposed. A decision is changed by amending its record or by a new record that replaces it, in the
 same pull request as the change it allows.
 
 | # | Decision |
@@ -24,6 +24,7 @@ same pull request as the change it allows.
 | [0016](0016-firmware-update-in-the-app.md) | Logica updates the firmware of an analyser that waits in our bootloader; only the person, in the app |
 | [0017](0017-bootloader-has-its-own-version.md) | The DLA's bootloader has a version and a release of its own |
 | [0018](0018-bounded-live-capture.md) | A live capture is ended, with its data kept, before memory or disk run out |
+| [0019](0019-standalone-start-and-updates.md) | Proposed: our DLA firmware and FPGA design are installed as one package that comes with the app |
 
 Records 0001 to 0011 were written in the first code base and keep their numbers, because code
 comments cite them; their references were brought up to date for this repository's layout. Other
