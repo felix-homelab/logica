@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The fast design's modes in one build (README.md, "The modes", "The rates"): the words of a
-// plain block for the mode the start asked for, on the word clock (125 MHz). The four widths
-// sample at any rate of 1 GS/s divided by a whole number (rtl/fast_divide.v), the two folded
-// modes at 1 GS/s (rtl/fast_lanes.v). Only the one in `mode` samples, the others stay in their
-// reset, and the words of the one that samples go out. The lanes are chosen once for all of
-// them: the 16 the start's lane map names, and the 32 inputs as they are.
+// plain block for the mode the start asked for, on the word clock (125 MHz). One divider
+// (rtl/fast_divide.v) says which sample times are kept, for all 32 inputs and every mode; here
+// the lanes are chosen from its samples, laid side by side at the mode's width, and gathered into
+// words, one path for all modes.
 //
 //   mode  lanes  rate                            a block's samples
 //   0     8      1 GS/s / divide, divide >= 2   8 channels
@@ -18,15 +17,24 @@
 // The top rate the design reports for each width is 250 MB/s of samples: 8 lanes at divide 4,
 // 16 at 8, 32 at 16, 4 at 2. A smaller divide (8 at 500 MS/s, 16 at 250, 32 at 125 or 100,
 // 4 at 1 GS/s) is more than the link and USB carry: it drops whole blocks, said, and is not
-// reported.
+// reported. The divide is at least the table's (rtl/fast_design.v makes it that), so a clock's
+// samples are at most 32 bits: never more than a word. Modes 6 and 7 are not asked for.
 //
 // Modes 4 and 5 are folded (devices/fnirsi-dla/protocol, `fpga::fast_fold`): there is no width
 // under 4 lanes, so the samples of 2 channels or 1 fill the 4 lanes of a block's sample with
-// consecutive sample times, the earliest lowest, which is what fast_lanes makes of 2 lanes or 1
-// at 16 or 32 samples a word.
+// consecutive sample times, the earliest lowest. They take every sample time of 1 ns whatever the
+// divide says, and the stream pattern whatever the period says.
 //
-// `mode` and `divide` must not change while `active` is high (rtl/fast_design.v crosses them
-// while it is low, as the lane map).
+// Lane i is input map[i]; with 32 lanes lane i is input i, and with PATTERN = 1 bit i of the
+// pattern's sample, whatever the map says.
+//
+// Words. A clock brings a whole number of nibbles (4 bits): the samples it keeps times the
+// lanes. `fill` nibbles wait in `held`; the new ones are turned round by `fill` places, so that
+// each stands where it belongs in the word, those past the word's end from its nibble 0 on.
+// When the word is full it goes out, and what went past its end is held.
+//
+// `mode`, `divide`, `period` and `map` must not change while `active` is high (rtl/fast_design.v
+// crosses them while it is low).
 
 `default_nettype none
 
@@ -44,55 +52,93 @@ module fast_modes #(
     output reg  [31:0]  word = 32'd0
 );
 
-    // ---- the lanes, chosen once: 16 by the map, and all 32 ----
-    reg [127:0] mapped = 128'd0;
-    reg [255:0] all = 256'd0;
-    reg         active_here = 1'b0;
-    reg [2:0]   mode_here = 3'd0;
-    integer l;
-    always @(posedge clk) begin
-        for (l = 0; l < 16; l = l + 1)
-            mapped[8*l +: 8] <= times[8*map[5*l +: 5] +: 8];
-        all <= times;
-        active_here <= active;
-        mode_here <= mode;
-    end
-    wire [255:0] mapped_wide = {128'd0, mapped};
+    // ---- 1. the samples kept ----
+    // The folds begin with the first clock of `active`, the others with the second: as when each
+    // mode had a divider of its own, so a capture's blocks are the same to the bit.
+    wire folded = mode[2];
+    reg  active_before = 1'b0;
+    always @(posedge clk) active_before <= active;
+    wire take = active && (folded || active_before);
 
-    // ---- a fast_divide for each width, a fast_lanes for each fold ----
-    wire [5:0]   valid_of;
-    wire [191:0] word_of;
-    wire [5:0]   on;
-    genvar m;
-    generate
-        for (m = 0; m < 6; m = m + 1) begin : modes
-            assign on[m] = active_here && mode_here == m;
+    wire [3:0]   count;
+    wire [255:0] samples;
+    fast_divide #(.PATTERN(PATTERN)) divider (
+        .clk(clk), .active(take), .divide(folded ? 24'd1 : divide),
+        .period(folded ? 24'd0 : period), .times(times), .count(count), .samples(samples));
+
+    // ---- 2. the lanes ----
+    // lane i of slot s: a slot has only the lanes of the widths that keep so many samples a clock
+    reg  [127:0] lanes = 128'd0;        // lane i of slot s at 16 s + i
+    reg  [31:0]  all = 32'd0;           // slot 0 with 32 lanes
+    reg  [31:0]  sample;
+    reg  [127:0] chosen;                // `lanes` of this clock (worked out whole, for the simulator's sake)
+    integer s, i;
+    always @(posedge clk) begin
+        chosen = 128'd0;
+        for (s = 0; s < 8; s = s + 1) begin
+            sample = samples[32*s +: 32];
+            for (i = 0; i < 16; i = i + 1)
+                if (i < (s < 2 ? 16 : s < 4 ? 8 : 4))
+                    chosen[16*s + i] = PATTERN != 0 ? sample[i] : sample[map[5*i +: 5]];
         end
-    endgenerate
+        lanes <= chosen;
+        all <= samples[31:0];
+    end
 
-    fast_divide #(.LANES(8), .PATTERN(PATTERN)) mode0 (
-        .clk(clk), .active(on[0]), .divide(divide), .period(period), .times(mapped_wide),
-        .word_valid(valid_of[0]), .word(word_of[0 +: 32]));
-    fast_divide #(.LANES(16), .PATTERN(PATTERN)) mode1 (
-        .clk(clk), .active(on[1]), .divide(divide), .period(period), .times(mapped_wide),
-        .word_valid(valid_of[1]), .word(word_of[32 +: 32]));
-    fast_divide #(.LANES(32), .PATTERN(PATTERN)) mode2 (
-        .clk(clk), .active(on[2]), .divide(divide), .period(period), .times(all),
-        .word_valid(valid_of[2]), .word(word_of[64 +: 32]));
-    fast_divide #(.LANES(4), .PATTERN(PATTERN)) mode3 (
-        .clk(clk), .active(on[3]), .divide(divide), .period(period), .times(mapped_wide),
-        .word_valid(valid_of[3]), .word(word_of[96 +: 32]));
-    fast_lanes #(.LANES(2), .DIVIDE(1), .PATTERN(PATTERN), .SELECTED(1)) mode4 (
-        .clk(clk), .active(on[4]), .times(mapped_wide), .map(80'd0),
-        .word_valid(valid_of[4]), .word(word_of[128 +: 32]));
-    fast_lanes #(.LANES(1), .DIVIDE(1), .PATTERN(PATTERN), .SELECTED(1)) mode5 (
-        .clk(clk), .active(on[5]), .times(mapped_wide), .map(80'd0),
-        .word_valid(valid_of[5]), .word(word_of[160 +: 32]));
-
-    // ---- the words of the mode that samples ----
+    // ---- 3. side by side at the mode's width: a clock's samples, the first lowest ----
+    reg [3:0]  count_lanes = 4'd0;      // the samples in `lanes`
+    reg [31:0] fresh = 32'd0;           // the bits past `nibbles` mean nothing
+    reg [3:0]  nibbles = 4'd0;          // 0 to 8
+    integer n;
     always @(posedge clk) begin
-        word_valid <= |valid_of;
-        word <= word_of[32*(mode_here > 3'd5 ? 3'd0 : mode_here) +: 32];
+        count_lanes <= count;
+        fresh <= 32'd0;
+        case (mode)
+            3'd0: begin
+                for (n = 0; n < 4; n = n + 1) fresh[8*n +: 8] <= lanes[16*n +: 8];
+                nibbles <= {count_lanes[2:0], 1'b0};
+            end
+            3'd1: begin
+                for (n = 0; n < 2; n = n + 1) fresh[16*n +: 16] <= lanes[16*n +: 16];
+                nibbles <= {count_lanes[1:0], 2'b00};
+            end
+            3'd2: begin
+                fresh <= all;
+                nibbles <= {count_lanes[0], 3'b000};
+            end
+            3'd3: begin
+                for (n = 0; n < 8; n = n + 1) fresh[4*n +: 4] <= lanes[16*n +: 4];
+                nibbles <= count_lanes;
+            end
+            3'd4: begin
+                for (n = 0; n < 8; n = n + 1) fresh[2*n +: 2] <= lanes[16*n +: 2];
+                nibbles <= {1'b0, count_lanes[3:1]};
+            end
+            default: begin
+                for (n = 0; n < 8; n = n + 1) fresh[n] <= lanes[16*n];
+                nibbles <= {2'b00, count_lanes[3:2]};
+            end
+        endcase
+    end
+
+    // ---- 4. the words ----
+    reg  [2:0]  taken = 3'd0;           // taken[2]: `fresh` is of a clock that was taken
+    reg  [31:0] held = 32'd0;           // `fill` nibbles, the first lowest; those above mean nothing
+    reg  [2:0]  fill = 3'd0;
+    wire [3:0]  total = {1'b0, fill} + nibbles;     // at most 15: a full word from 8 on
+    wire [63:0] turned = {fresh, fresh} << {fill, 2'b00};
+    reg  [31:0] joined;
+    integer q;
+    always @* begin
+        for (q = 0; q < 8; q = q + 1)
+            joined[4*q +: 4] = q < fill ? held[4*q +: 4] : turned[32 + 4*q +: 4];
+    end
+    always @(posedge clk) begin
+        taken <= {taken[1:0], take};
+        word_valid <= taken[2] && total[3];
+        word <= joined;
+        held <= total[3] ? turned[63:32] : joined;
+        fill <= taken[2] ? total[2:0] : 3'd0;
     end
 
 endmodule

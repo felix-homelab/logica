@@ -125,6 +125,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **The fast capture design chooses its samples in one place for every channel count.** The blocks
+  it sends are the same, byte for byte, at every rate and width; the design takes about 1,200
+  fewer of the FPGA's 17,500 logic cells, which makes room for the trigger. That trigger will
+  look at the same samples the capture keeps, on all 32 inputs. The design is loaded from the
+  bench. (#243)
+
 - **Capturing 4 and 8 channels from our own analyser takes more than twice the rate on the
   host's side.** A busy block of the stream now goes to the capture as the bits of each channel
   that changes in it, many samples a step, instead of as an edge at a time: the engine takes
