@@ -12,7 +12,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **The DLA driver offers 4 and 40 MS/s, the two rates of the stock analyser that were missing.**
   4 MS/s is offered with every capture design; 40 MS/s only with a design that reports its rates,
   as it is no whole number of the older designs' 100 MHz clock. Tested against the fake firmware;
-  not run on a device. (#241)
+  not run on a device. (#249)
 
 - **The fast capture design packs every capture, so each width samples twice as fast.** On the
   DLA-32 Plus 4 channels reach 1 GS/s, 8 reach 500 MS/s, 16 reach 250 MS/s and 32 reach
