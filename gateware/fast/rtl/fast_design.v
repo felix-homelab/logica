@@ -57,7 +57,15 @@
 // The builds with the modes also say in status words after the report which settings are in force
 // (rtl/fast_settings.v): the start's nonce, and how many frames were refused. TAKES says which
 // of the frames for a trigger table, the outputs and the light a build takes; the others are
-// refused. The outputs and the light are in no build yet (issue #241, slices G6 and G7).
+// refused.
+//
+// With TAKES[1] = 1 (the release's builds) an outputs frame sets the four signal outputs
+// (rtl/fast_outputs.v; README.md, "The outputs"). They are off after load, and nothing but such a
+// frame switches one on or off: a capture's start and stop do not reach them.
+//
+// With TAKES[2] = 1 (the release's builds) the light is rtl/fast_light.v's (README.md, "The
+// light"): the state the MCU's last light frame said, and over it that the design captures, waits
+// for the trigger or dropped samples. Otherwise it is the core's.
 //
 // With TAKES[0] = 1 (the release's builds) a start whose word 11 has bit 0 set waits for the
 // trigger (rtl/fast_trigger.v, rtl/trigger_gate.v; README.md, "The trigger in the design"): its
@@ -157,6 +165,7 @@ module fast_design #(
     // 250 MS/s. Mode and divide cross to the word clock while `active` is low, as the map.
     wire [31:0] start_word;
     wire [31:0] start_more;
+    wire [31:0] start_lanes_used;       // word 10: a bit a lane in use, 0 for all
     wire        setting_given;
     wire [1:0]  asked_width = start_word[25:24];
     wire [1:0]  asked_times = start_word[27:26];
@@ -178,8 +187,10 @@ module fast_design #(
     reg  [2:0]  mode_word = 3'd0;
     reg  [23:0] divide_word = 24'd4;
     reg  [23:0] period_word = 24'd0;    // with PATTERN = 1: the test pattern's period, 0 the stream pattern's
+    reg  [31:0] used_word = 32'hFFFF_FFFF;
     always @(posedge clk_word) begin
         if (!active) begin
+            used_word <= start_lanes_used == 32'd0 ? 32'hFFFF_FFFF : start_lanes_used;
             mode_word <= mode_asked;
             divide_word <= divide_asked;
             period_word <= PATTERN != 0 && setting_given ? start_more[23:0] : 24'd0;
@@ -194,7 +205,7 @@ module fast_design #(
         if (MODES != 0) begin : modes
             fast_modes #(.PATTERN(PATTERN)) lanes (
                 .clk(clk_word), .active(active), .mode(mode_word), .divide(divide_word),
-                .period(period_word), .times(times), .map(map_word),
+                .period(period_word), .times(times), .map(map_word), .used(used_word),
                 .kept(kept), .kept_samples(kept_samples), .word_valid(word_valid), .word(word));
         end else begin : fixed
             fast_lanes #(.LANES(LANES), .DIVIDE(DIVIDE), .PATTERN(PATTERN)) lanes (
@@ -366,6 +377,11 @@ module fast_design #(
     wire [25:0]  frame_user;
     wire [10:0]  frame_words;
     wire [32*6-1:0] status;
+    wire         outputs_new, outputs_align;            // to the outputs, below
+    wire [3:0]   outputs_on;
+    wire [111:0] outputs_period, outputs_high;
+    wire [1:0]   light_state;                           // to the light, below
+    wire         light_given;
     generate
         if (MODES != 0) begin : settings
             fast_settings #(.TRIGGER(TAKES[0]), .OUTPUTS(TAKES[1]), .LIGHT(TAKES[2])) taken (
@@ -375,16 +391,20 @@ module fast_design #(
                 .table_clk(clk_word), .table_at(table_at), .table_word(table_word), .table_bank(),
                 .table_given(table_given), .table_held(run), .trigger_state(trigger_state),
                 .trigger_level(trigger_level),
-                // for the outputs and the light to come
-                .outputs_new(), .outputs_align(), .outputs_on(), .outputs_period(), .outputs_high(),
-                .light(), .light_given());
+                .outputs_new(outputs_new), .outputs_align(outputs_align), .outputs_on(outputs_on),
+                .outputs_period(outputs_period), .outputs_high(outputs_high),
+                .light(light_state), .light_given(light_given));
         end else begin : no_settings
             assign status = {32*6{1'b0}};
             assign table_word = 32'd0;
             assign table_given = 1'b0;
+            assign {outputs_new, outputs_align, outputs_on} = 6'd0;
+            assign {outputs_period, outputs_high} = 224'd0;
+            assign {light_state, light_given} = 3'd0;
         end
     endgenerate
 
+    wire [2:0]   core_dark;             // the core's own light: red, green, blue, on when low
     stream_core #(
         .MCU_CLOCK(1),
         .HALF(0),                   // the link at 120 MHz, a word in every clock: 480 MB/s
@@ -404,9 +424,9 @@ module fast_design #(
         .from_mcu(from_mcu),
         .to_mcu(to_mcu),
         .mcu_data(mcu_data),
-        .led_red_n(led_red_n),
-        .led_green_n(led_green_n),
-        .led_blue_n(led_blue_n),
+        .led_red_n(core_dark[2]),
+        .led_green_n(core_dark[1]),
+        .led_blue_n(core_dark[0]),
         .sample(32'd0),
         .tick(),
         .index(),
@@ -427,6 +447,7 @@ module fast_design #(
         .lanes_given(lanes_given),
         .start_word(start_word),
         .start_more(start_more),
+        .start_lanes_used(start_lanes_used),
         .start_waits(start_waits),
         .blk_valid(blk_valid),
         .blk_word(blk_word),
@@ -476,7 +497,30 @@ module fast_design #(
     assign threshold_level = pwm_count < duty;
     assign threshold_sign = setting_given ? setting[11] : (SIGN != 0);
 
-    assign pwm_out = 4'b0000;
+    // ---- the light ----
+    // The trigger's state holds after a capture that was stopped while it waited, for the status;
+    // the light says waiting only while the capture runs.
+    generate
+        if (TAKES[2]) begin : states
+            fast_light #(.TICK_BITS(TICK_BITS), .DIM_BITS(TICK_BITS < 12 ? TICK_BITS : 12)) light (
+                .clk(clk), .state(light_state), .given(light_given),
+                .waiting(run && trigger_state[0]), .capturing(run), .lost(blk_lost),
+                .led_red_n(led_red_n), .led_green_n(led_green_n), .led_blue_n(led_blue_n));
+        end else begin : no_states
+            assign {led_red_n, led_green_n, led_blue_n} = core_dark;
+        end
+    endgenerate
+
+    // ---- the four signal outputs, on the core's clock (its 100 MHz make their 5 ns unit) ----
+    generate
+        if (TAKES[1]) begin : signals
+            fast_outputs #(.IO_REGISTERS(SIM == 0)) outputs (
+                .clk(clk), .ready(clk_ready), .change(outputs_new), .align(outputs_align),
+                .on(outputs_on), .period(outputs_period), .high(outputs_high), .pwm_out(pwm_out));
+        end else begin : no_signals
+            assign pwm_out = 4'b0000;
+        end
+    endgenerate
 
 endmodule
 

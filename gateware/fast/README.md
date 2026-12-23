@@ -67,7 +67,8 @@ pattern twin have a trigger ("The trigger in the design").
 - **Takes the start** through the core (`stream_core.v`, `WORDS = 1`): word 1 sets the
   threshold (bits 10:0 the duty of 2,048, bit 11 the sign, as in [gateware/inputs](../inputs/README.md);
   until a start duty 384, sign 0, right for 3.3 V logic). Its other bits are not read: **the four
-  PWM outputs are held low** and nothing switches them on. Word 0 (rate and channels) and the
+  PWM outputs are held low** and no start switches them on; in the first release's build an outputs
+  frame does ("The outputs"). Word 0 (rate and channels) and the
   trigger words (2 to 5) are not read: the build fixes the rate and the lanes. A stop works as in the
   stream design.
 
@@ -251,8 +252,8 @@ the MCU as the core's receiver gives it (`stream_core.v`, `FRAMES = 1`), on the 
 - **A frame that is not taken changes nothing but the count of frames refused**, in status word 4.
   So are frames with a wrong CRC and with free bits nobody knows counted.
 - **What a design cannot do it does not confirm**: it refuses those frames. `TAKES` in
-  `fast_design.v` switches each kind on: the trigger table in the first release's build and its
-  pattern twin, the outputs and the light's states in none yet (#241, slices G6 and G7). The nonce
+  `fast_design.v` switches each kind on: the trigger table, the outputs and the light's states, all
+  three in the first release's build and its pattern twin and none elsewhere. The nonce
   of the start (its word 11) comes back in status word 1 in every build with the modes; a start of
   fewer than 12 words has none, and 0 comes back.
 - **A trigger table that comes while a capture runs is refused** too, since the trigger reads the
@@ -265,6 +266,20 @@ the MCU as the core's receiver gives it (`stream_core.v`, `FRAMES = 1`), on the 
 The stream, inputs and memory designs and the builds without the modes have `FRAMES = 0`: the core's
 expressions are then the ones from before, and the stream design maps to the same number of LUTs and
 registers. Its bitstream is not bit for bit the same, as it is placed differently.
+
+### The lanes in use
+
+A width has 4, 8, 16 or 32 lanes, so 3 channels take 4 and 17 take 32, and the spare lanes carry
+inputs nobody asked for. In a packed block a busy one ends the runs of the others. A start's word 10
+names the lanes in use, bit i for lane i of the map (for channel i when folded); 0, or a start of
+fewer than 11 words, is all of them. Bits past the width mean nothing. Every build with the modes
+takes it and says so in tag 12, since version 0.6.0 of the bench builds' report and 0.9.0 of the
+release's (#241, slice G8).
+
+- **A lane that is not in use is 0 in every sample** (`rtl/fast_modes.v`), so it ends no run. The
+  pattern builds do the same with the pattern's bits.
+- **The trigger still sees its input**: it looks at the divider's samples, before the lanes.
+- **The driver does not name them yet** (slice D5), and without word 10 every block is as before.
 
 ### Packed
 
@@ -339,10 +354,11 @@ and below each the stock's other rates down to 1 MS/s, 40 and 4 MS/s included.
   samples (256 MB/s in blocks), 2.6 s at 32 channels and 50 MS/s, 4.2 s with 1 channel. After
   that whole samples are dropped, counted and said.
 - **The limit is the report's, not the design's** (`rtl/fast_release_report.v`): name
-  `fast release` or `fast release pattern`, version 0.6.0 (0.4.0 until
-  the status words, 0.5.0 until the trigger), its trigger in tag 9 (16 levels, a count up to 255,
-  inputs not captured, folded too, 250 words before), 32 lanes at divide 20 at the least,
-  no faster rates for a signal that packs (tag 8), and tag 13, the stock's rate table
+  `fast release` or `fast release pattern`, version 0.9.0 (0.4.0 until
+  the status words, 0.5.0 until the trigger, 0.6.0 until the outputs, 0.7.0 until the light, 0.8.0 until the
+  lanes in use), its trigger in tag 9 (16
+  levels, a count up to 255, inputs not captured, folded too, 250 words before), its four outputs in
+  tag 11, 32 lanes at divide 20 at the least, no faster rates for a signal that packs (tag 8), and tag 13, the stock's rate table
   ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)). A start that asks for a
   faster rate still gets it, so the bench can use the same image for more, and lifting the limit
   later changes the report only.
@@ -450,12 +466,13 @@ gets a capture without a trigger, as until now.
 
 ### The outputs
 
-[`rtl/fast_outputs.v`](rtl/fast_outputs.v) (#241, slice G6) is the four signal outputs as a part of
-its own. **No build has it in yet**, so every build still holds PWM0 to PWM3 low. It takes what
-`fast_settings` hands over from an outputs frame
-([the frame](../../devices/fnirsi-dla/docs/packed-stream.md#settings-frames)) and makes four square
-waves in units of 5 ns, each with a period of 1 to 2^28 - 1 units and a high time of 0 to its
-period: 1 Hz is 200,000,000 units, 20 MHz is 10 with a true half high.
+`fast_release_top` and `fast_release_pattern_top` have the four signal outputs (`TAKES[1]` in
+`fast_design.v`, #241, slice G6); every other build holds PWM0 to PWM3 low.
+[`rtl/fast_outputs.v`](rtl/fast_outputs.v) takes what `fast_settings` hands over from an outputs
+frame ([the frame](../../devices/fnirsi-dla/docs/packed-stream.md#settings-frames)) and makes four
+square waves in units of 5 ns, each with a period of 1 to 2^28 - 1 units and a high time of 0 to its
+period: 1 Hz is 200,000,000 units, 20 MHz is 10 with a true half high. The report says this in tag
+11. **Nothing sends the frame yet**: the driver's part is slice D2.
 
 - **Off after load, and off is low.** Only an outputs frame that is right as a whole switches an
   output on or off. A start, a stop or a frame that is refused changes nothing: an output that is
@@ -478,15 +495,15 @@ a shift register around it, archive SHA-256 `a8bb28cd...`):
 | Registers | 859, 231 of them the shift register's | none given |
 | Setup slack at 100 MHz | +4.374 ns (177 MHz), in one output's counter | at least +0.3 ns in the design |
 
-**It is 170 LUTs over its budget**, 1 % of the device; a first version had 676 (build 230). The
-release build has 44 % of the LUTs in use with the trigger and may use 70 %, so there is room for it. What it costs in
-the release build is not measured yet.
+**It is 170 LUTs over its budget**, 1 % of the device; a first version had 676 (build 230). In the
+release's build it costs 814 LUTs and 1,136 registers with the outputs frame's 230 bits held on
+both clocks (236 against 227): 49 % of the LUTs are in use, of the 70 % it may use.
 
 ### The light
 
-[`rtl/fast_light.v`](rtl/fast_light.v) (#241, slice G7) is the status light as a part of its own.
-**No build has it in yet**: the builds' light is still the stream core's. The MCU says the base
-state in a light frame
+`fast_release_top` and `fast_release_pattern_top` have the light of
+[`rtl/fast_light.v`](rtl/fast_light.v) (`TAKES[2]` in `fast_design.v`, #241, slice G7); every other
+build has the stream core's. The MCU says the base state in a light frame
 ([the frame](../../devices/fnirsi-dla/docs/packed-stream.md#settings-frames)); over any of these,
 off included, the design shows what only it knows. From the lowest to the highest:
 
@@ -503,6 +520,12 @@ off included, the design shows what only it knows. From the lowest to the highes
 
 It costs 77 LUTs and 76 registers with +7.006 ns to spare at 100 MHz (2026-12-23, build 235, the part
 alone with six registers in front, archive SHA-256 `cdb40bec...`, whose top is not in the repository).
+In the release's build it takes the place of the core's, and the LUTs do not change (238 against 236).
+
+**The firmware does not send the light frame yet** (slice E1), so this build's light is orange
+whenever it does not capture. The design shows "waiting" only while the capture runs: a capture
+stopped before its trigger goes back to the MCU's state. The report has no field for the light;
+version 0.8.0 is the first with it.
 
 **Only waiting for the trigger blinks**, 0.34 s on and 0.34 s off. The light has only on and off per
 colour, so orange is red with a green that is on for a quarter of the time, 24,000 times a second;
@@ -527,8 +550,8 @@ has to be made on purpose.
 | [`rtl/fast_trigger.v`](rtl/fast_trigger.v) | the trigger of 16 levels, on the divider's samples |
 | [`rtl/trigger_gate.v`](rtl/trigger_gate.v) | the gate that holds the words back until the trigger fires, and moves its sample to the start of a word |
 | [`rtl/fast_settings.v`](rtl/fast_settings.v) | the settings frames and the status words |
-| [`rtl/fast_outputs.v`](rtl/fast_outputs.v) | the four signal outputs, a part that no build has in yet |
-| [`rtl/fast_light.v`](rtl/fast_light.v) | the status light's states, a part that no build has in yet |
+| [`rtl/fast_outputs.v`](rtl/fast_outputs.v) | the four signal outputs |
+| [`rtl/fast_light.v`](rtl/fast_light.v) | the status light's states |
 | [`rtl/word_fifo.v`](rtl/word_fifo.v) | the FIFO from the word clock to the core's, with the count of what it drops |
 | [`rtl/plain_blocks.v`](rtl/plain_blocks.v) | plain blocks from the FIFO's words, into the core |
 | [`rtl/block_fifo.v`](rtl/block_fifo.v) | packed: the FIFO of whole blocks from the word clock to the core's, which says when a whole block fits |
@@ -794,6 +817,26 @@ three times; in one run every part takes its frames (`TAKES = 7`) and the nonces
 `check_release.sh` has two more faults for it, a status that begins a word early and a report
 without its status, and finds both.
 
+The outputs run through every run of the release's build: outputs 0 and 2 are switched on before the
+first start (1 MHz), and every 5 ns their pins must be where the first rise puts them, through the
+describes, starts, stops, triggers and drops of the run, with 1 and 3 low, until a last frame
+switches all off. The builds without them must hold all four low. Five faults for it are found: the
+pins held low, a start or a capture's end that switches them off, one high from load to the first
+start, and a report with another unit.
+
+The light runs through them too, with a blink of 256 clocks on: orange until the light frame, white
+after it, purple while it captures, blue or dark while that waits for the trigger, red for 256
+clocks from a drop on, each looked at on every clock but the few after a change; a run must have
+shown every state it goes through. Six faults for it are found: no waiting, waiting that stays after
+a stop, no drop, no capture, the MCU's state not taken, and the core's light in its place.
+
+The lanes in use: `check_modes.sh` captures a third time at every mode and divide with a random word
+10, and finds three more faults (a spare lane let through, 16 lanes masked as 8, a fold as 4 lanes).
+In `check_release.sh` 3 channels run on 4 lanes, 5 on 8, 9 on 16, 17 on 32 and 1 on a fold of 2,
+each with the inputs of the spare lanes low and again with noise on them: **the blocks are the same
+to the byte**. The trigger fires on input 3 with its lane not in use. Three more faults are found: a
+word 10 that is not taken, one of 0 that means none, and a trigger that no longer sees the input.
+
 **The trigger on its own** (2026-12-23). `check_trigger.sh` runs `fast_trigger` behind the real
 divider at divides 1, 2, 3, 5, 8 and 25 over the cases of `trigger_vectors`, with other random
 tables at each: 740 cases, 334 of which fire, all on the reference's sample. Among them are a match
@@ -1057,6 +1100,40 @@ registers and 10 block RAMs with the inputs (against 194), 1,467, 837 and 10 wit
 195), whose generator then makes all 32 bits of every sample. The word clock's worst path is in the
 packer with the inputs and in the pattern's generator with the pattern, in the trigger or the gate in
 neither. Neither build has run on a device.
+
+Later on 2026-12-23, **with the outputs in** ("The outputs"), from one archive (`c999ff64...`);
+timing met on the first seed:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 236 | `fast_release_top` | +0.788 ns (core) | +0.974 ns (142 MHz) | +0.788 ns (108 MHz) | +1.071 ns (137 MHz) | 8,610 (49 %) | 6,992 | 22 of 48 | `0997da8d...` |
+| 237 | `fast_release_pattern_top` | +0.763 ns (word clock) | +0.763 ns (138 MHz) | +1.218 ns (113 MHz) | +0.828 ns (133 MHz) | 8,495 (48 %) | 6,552 | 21 of 48 | `b9faed73...` |
+
+Hold slack at least +0.182 ns. The worst path on the core's clock is in the memory's FIFO, not in the
+outputs. Neither build has run on a device.
+
+Later on 2026-12-23, **with the light in** ("The light"), from one archive (`ed0b2aa4...`); timing
+met on the first seed:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 238 | `fast_release_top` | +1.000 ns (core) | +1.211 ns (147 MHz) | +1.000 ns (111 MHz) | +1.038 ns (137 MHz) | 8,611 (49 %) | 7,007 | 21 of 48 | `68d2c0cc...` |
+| 239 | `fast_release_pattern_top` | +0.791 ns (word clock) | +0.791 ns (138 MHz) | +0.960 ns (110 MHz) | +0.920 ns (134 MHz) | 8,483 (48 %) | 6,565 | 22 of 48 | `586c7007...` |
+
+Hold slack at least +0.198 ns. Neither build has run on a device.
+
+Later on 2026-12-23, **with the lanes in use** ("The lanes in use"), from one archive
+(`5b35b4e6...`); timing met on the first seed:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 240 | `fast_release_top` | +0.920 ns (word clock) | +0.920 ns (141 MHz) | +1.028 ns (111 MHz) | +1.090 ns (138 MHz) | 8,765 (50 %) | 7,167 | 21 of 48 | `a1fedaad...` |
+| 241 | `fast_release_pattern_top` | +0.581 ns (word clock) | +0.581 ns (134 MHz) | +1.095 ns (112 MHz) | +1.238 ns (140 MHz) | 8,645 (49 %) | 6,728 | 20 of 48 | `dee34ec0...` |
+| 242 | `fast_memory_top` | +1.067 ns (word clock) | +1.067 ns (144 MHz) | +1.189 ns (113 MHz) | +1.260 ns (141 MHz) | 6,831 (39 %) | 5,357 | 10 of 48 | `313e60bb...` |
+
+Hold slack at least +0.172 ns. The lanes in use cost 154 LUTs and 160 registers with the inputs (240
+against 238). The word clock's worst path is in the packer, the pattern's generator and the divider,
+not in the lanes. None of these builds has run on a device.
 
 ## On the bench
 

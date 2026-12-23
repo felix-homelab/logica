@@ -109,6 +109,11 @@ module fast_tb;
     parameter NOISE = 0;
     parameter RECOVER = 0;
     parameter TRIGGER = 0;
+    // word 10 of the starts, the lanes in use (0: all). With it the walking one is only on their
+    // inputs, and on 3, the trigger's; the others are low, or with SPARE = 1 noise
+    parameter [31:0] LANES_USED = 32'd0;
+    parameter SPARE = 0;
+    localparam [31:0] USED = LANES_USED == 32'd0 ? 32'hFFFF_FFFF : LANES_USED;
     // the signal does not pack: with too few credits the memory fills, and then blocks drop
     localparam BUSY = PACKED == 0 || PERIOD == 1 || NOISE != 0;
     localparam WORDS = 256;
@@ -187,7 +192,7 @@ module fast_tb;
         .DIVIDE(4),
         .PATTERN(PATTERN),
         .SIM(1),
-        .TICK_BITS(4),
+        .TICK_BITS(8),              // the light: red for 256 clocks, a blink as long on as off
         .MEMORY(MEMORY),
         .MODES(MODES),
         .PACKED(PACKED),
@@ -303,8 +308,8 @@ module fast_tb;
                            || length != (PATTERN != 0 ? 5 : 3)
                            || PATTERN != 0 && (words[body + 3] !== "tap " || words[body + 4] !== "nret"))
                         fail("the release report does not have the release's name");
-                    2: if (length != 1 || words[body] !== {8'd0, 8'd0, 8'd6, 8'd0})
-                        fail("the release report is not version 0.6.0");
+                    2: if (length != 1 || words[body] !== {8'd0, 8'd0, 8'd9, 8'd0})
+                        fail("the release report is not version 0.9.0");
                     3: if (length != 2 || words[body] !== 32'd1_000_000_000 || words[body + 1] !== 32'd1000)
                         fail("the release report does not count in ns down to 1 MS/s");
                     4: begin
@@ -332,14 +337,16 @@ module fast_tb;
                         for (width = 0; width < 15; width = width + 1)
                             if (1000 % stock_mhz(width) != 0) fail("a rate offered is not a whole number of ns");
                     end
-                    12: if (length != 3 || words[body] !== 32'd1 || words[body + 1] !== 32'd6 || words[body + 2] !== 32'd0)
-                            fail("the release report does not say settings version 1 and six status words");
+                    11: if (length != 3 || words[body] !== 32'd4 || words[body + 1] !== 32'd5000 || words[body + 2] !== 32'h0FFF_FFFF)
+                            fail("the release report does not say its four outputs in units of 5 ns");
+                    12: if (length != 3 || words[body] !== 32'd1 || words[body + 1] !== 32'd6 || words[body + 2] !== 32'd1)
+                            fail("the release report does not say settings version 1, six status words and lanes in use");
                     default: fail("the release report has a field the release does not have");
                 endcase
                 at = body + length;
             end
             if (at != words[2] + 3) fail("a field runs past the end of the release report");
-            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 9 | 1 << 12 | 1 << 13))
+            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 9 | 1 << 11 | 1 << 12 | 1 << 13))
                 fail("the release report leaves a field out");
             crc = 32'hFFFF_FFFF;
             for (at = 1; at < words[2] + 3; at = at + 1) crc_word(words[at]);
@@ -386,7 +393,7 @@ module fast_tb;
         reg [63:0] value;
         begin
             value = PERIOD != 0 && TIMES == 1 ? n / PERIOD : n[10] ? n : {n[63:10], 10'd0};
-            pattern_at = value & ((64'd1 << CH) - 1);
+            pattern_at = value & ((64'd1 << CH) - 1) & USED;
         end
     endfunction
 
@@ -406,7 +413,7 @@ module fast_tb;
         begin
             pins_then = noise(n * NS + p);
             noise_at = 32'd0;
-            for (c = 0; c < CH; c = c + 1) noise_at[c] = pins_then[input_of[c]];
+            for (c = 0; c < CH; c = c + 1) noise_at[c] = USED[c] && pins_then[input_of[c]];
         end
     endfunction
     integer noise_checked = 0;          // sample times
@@ -520,7 +527,7 @@ module fast_tb;
                             end
                             if (phase >= 0) begin
                                 for (lane = 0; lane < CH; lane = lane + 1)
-                                    if (bits[lane] !== (((at_ns + phase) / STEP) % 32 == input_of[lane]))
+                                    if (bits[lane] !== (USED[lane] && ((at_ns + phase) / STEP) % 32 == input_of[lane]))
                                         fail("a channel is not the input the map names for it");
                             end
                             bits_before = bits;
@@ -631,9 +638,35 @@ module fast_tb;
         end
     end
 
-    always @(negedge clk) begin
-        if (pwm_out !== 4'b0000) fail("a PWM output is not low");
-    end
+    // ---- the signal outputs, every 5 ns: low, but for those a frame switched on (settings_frames,
+    // below), which begin within 300 ns and then never miss a step of their period of 200 units, 100
+    // of them high, whatever starts, stops and triggers do ----
+    reg  [3:0]  signals = 4'd0;         // on, as the last frame taken says
+    integer     signal_at [0:3];        // the unit in the period, -1 before it began
+    integer     signal_waits = 0;       // units since that frame
+    integer     signal_units = 0;
+    integer     o;
+    task signal_unit;
+        begin
+            signal_waits = signal_waits + 1;
+            for (o = 0; o < 4; o = o + 1) begin
+                if (^pwm_out[o] === 1'bx) fail("a signal output is not driven");
+                if (!signals[o]) begin
+                    signal_at[o] = -1;
+                    if (pwm_out[o] && signal_waits > 60) fail("a signal output that is off is not low");
+                end else if (signal_at[o] < 0) begin
+                    if (pwm_out[o]) signal_at[o] = 1;
+                    else if (signal_waits > 60) fail("a signal output did not begin");
+                end else begin
+                    if (pwm_out[o] !== (signal_at[o] < 100)) fail("a signal output missed its step");
+                    signal_at[o] = (signal_at[o] + 1) % 200;
+                    signal_units = signal_units + 1;
+                end
+            end
+        end
+    endtask
+    always @(posedge dut.clk) #2.5 signal_unit;
+    always @(negedge dut.clk) #2.5 signal_unit;
 
     task wait_frames(input integer target, input integer limit);
         integer clocks;
@@ -690,6 +723,63 @@ module fast_tb;
         end
     endtask
 
+    // ---- the light of the release's build, against the table of #241: orange until the light frame
+    // (settings_frames), then white; over both purple while it captures, blue or dark while that
+    // waits for the trigger, red for 256 clocks from a drop on. Not judged in the few clocks after
+    // a change ----
+    reg         light_said = 1'b0;
+    reg         light_dropped = 1'b0;
+    wire        light_waits = TRIGGER != 0 && dut.run && dut.trigger_state === 2'd1;
+    reg  [2:0]  light_was = 3'd0;
+    integer     light_quiet = 0;            // clocks since something changed
+    integer     light_drop = 1000;          // clocks since the last drop
+    reg  [6:0]  light_seen = 7'd0;          // red, dark while waiting, blue, purple, white, orange's two
+    wire [2:0]  lit = ~{led_red_n, led_green_n, led_blue_n};
+    always @(negedge dut.clk) if (TAKES[2] && dut.clk_ready) begin
+        light_was <= {light_said, dut.run, light_waits};
+        light_quiet = light_was != {light_said, dut.run, light_waits} ? 0 : light_quiet + 1;
+        light_drop = dut.blk_lost ? 0 : light_drop + 1;
+        if (dut.blk_lost) light_dropped = 1'b1;
+        if (light_drop < 250) begin
+            if (light_drop > 5 && lit !== 3'b100) fail("the light is not red after a drop");
+            if (light_drop > 5) light_seen[6] = 1'b1;
+        end else if (light_drop > 270 && light_quiet > 20) begin
+            if (light_waits) begin
+                if (lit === 3'b000) light_seen[5] = 1'b1;
+                else if (lit === 3'b001) light_seen[4] = 1'b1;
+                else fail("the light does not say that it waits");
+            end else if (dut.run) begin
+                if (lit !== 3'b101) fail("the light does not say that it captures");
+                light_seen[3] = 1'b1;
+            end else if (light_said) begin
+                if (lit !== 3'b111) fail("the light does not say ready");
+                light_seen[2] = 1'b1;
+            end else begin
+                if (lit !== 3'b110 && lit !== 3'b100) fail("the light is not orange before a light frame");
+                light_seen[lit[1]] = 1'b1;
+            end
+        end
+    end
+
+    // the last frame of a run: all off, and they are and stay low
+    task signals_off;
+        integer at;
+        begin
+            payload[0] = 32'h5678_0001;
+            for (at = 1; at < 9; at = at + 1) payload[at] = 32'd0;
+            if (MODES != 0) mcu_send(26'd5, 9);
+            signals = 4'd0;
+            signal_waits = 0;
+            repeat (1000) @(negedge clk);
+            if (pwm_out !== 4'b0000) fail("a signal output is not low after the frame that switched all off");
+            if (TAKES[1] && signal_units < 4000) fail("the signal outputs were not watched");
+            if (TAKES[2] && light_seen[3:0] !== 4'b1111) fail("the light did not show orange, white and purple");
+            if (TAKES[2] && TRIGGER != 0 && light_seen[5:4] !== 2'b11) fail("the light did not blink while it waited");
+            if (TAKES[2] && light_dropped && !light_seen[6]) fail("the light did not show the drops");
+            if (!TAKES[1] && signal_units != 0) fail("a signal output ran in a build without them");
+        end
+    endtask
+
     // ---- a describe frame, one credit, its report ----
     task describe;
         integer waited;
@@ -727,10 +817,12 @@ module fast_tb;
             if (TAKES[1]) begin
                 outputs_nonce = 16'h2345;
                 outputs_on = 4'b0101;
+                signals = 4'b0101;
+                signal_waits = 0;
             end else refused = refused + 1;
             payload[0] = 32'h3456_0101;                             // the light: ready
             mcu_send(26'd6, 1);
-            if (!TAKES[2]) refused = refused + 1;
+            if (TAKES[2]) light_said = 1'b1; else refused = refused + 1;
             payload[11] = 32'hDEAD_0000;                            // a start, its CRC wrong
             crc_broken = 1'b1;
             mcu_send(26'd1, 12);
@@ -745,10 +837,17 @@ module fast_tb;
 
     // ---- the inputs: a walking one in steps of STEP ns, or noise in steps of 1, between the I/O
     // clock's edges ----
+    reg [31:0] pins_used = 32'hFFFF_FFFF;
+    integer    used_at;
     initial begin
         #0.5;
+        if (LANES_USED != 32'd0) begin
+            pins_used = 32'd8;
+            for (used_at = 0; used_at < CH; used_at = used_at + 1)
+                if (LANES_USED[used_at]) pins_used[input_of[used_at]] = 1'b1;
+        end
         forever begin
-            pins = NOISE != 0 ? noise(step) : 32'd1 << (step % 32);
+            pins = NOISE != 0 ? noise(step) : 32'd1 << (step % 32) & pins_used | (SPARE != 0 ? noise(step) & ~pins_used : 32'd0);
             step = step + 1;
             #(NOISE != 0 ? 1 : STEP);
         end
@@ -831,6 +930,7 @@ module fast_tb;
             if (PATTERN == 0) for (lane_at = 0; lane_at < 16; lane_at = lane_at + 1)
                 payload[6 + lane_at / 6] = payload[6 + lane_at / 6] | {27'd0, map[lane_at]} << (5 * (lane_at % 6));
             payload[9] = PERIOD;
+            payload[10] = LANES_USED;
             payload[11] = {nonce, 15'd0, waiting};
             mcu_send(26'd1, 12);
             start_nonce = nonce;
@@ -930,6 +1030,7 @@ module fast_tb;
             stop_and_end;
             describe;
             $fclose(out);
+            signals_off;
             $display("PASS: %0d triggered captures, the 250 words before as runs in %0d, plain in %0d",
                      IN_WORD, runs_before, plain_before);
             $finish;
@@ -993,7 +1094,7 @@ module fast_tb;
         if (PATTERN != 0) begin
             payload[6] = 32'd0; payload[7] = 32'd0; payload[8] = 32'd0;
         end
-        payload[10] = 32'd0;
+        payload[10] = LANES_USED;
         payload[11] = 32'hBEEF_0000;
         mcu_send(26'd1, RELEASE != 0 ? 12 : PATTERN != 0 ? (PERIOD != 0 ? 10 : 2) : 9);
         repeat (200) @(negedge clk);
@@ -1100,6 +1201,7 @@ module fast_tb;
         if (fifo_overrun) fail("a word of a block that was begun found the FIFO full");
         if (samples_said_dropped != K * fifo_lost)
             fail("the samples the blocks say were dropped are not the words the FIFO dropped");
+        signals_off;
         $display("PASS: %0d blocks, %0d of them after drops; the FIFO dropped %0d words, the blocks said %0d samples dropped",
                  frames, blocks_dropped, fifo_lost, samples_said_dropped);
         $finish;

@@ -127,6 +127,9 @@ mod image {
         loop {
             feed_watchdog();
             spoken |= port.turn(&mut |command, reply| commands.handle(chip, command, reply));
+            if port.take_orphaned() {
+                commands.relay_left(chip);
+            }
             if let Some(test) = commands.take_stream() {
                 port.stream(test);
             }

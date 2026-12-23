@@ -9,6 +9,7 @@
 //! trigger is set. What the link cannot carry is dropped in the analyser and reported with its
 //! place; the levels are held across it.
 
+use std::hash::{BuildHasher, RandomState};
 use std::time::Duration;
 
 use logica_core::Sample;
@@ -24,7 +25,7 @@ pub mod stages;
 use super::boot::Link;
 use super::design::{Report, capabilities_from, plan};
 use super::fpga_wire::{self, InputsSetting};
-use super::ours::{DESIGN_ANSWERS_WITHIN_MS, Firmware, FirmwareError};
+use super::ours::{DESIGN_ANSWERS_WITHIN_MS, DESIGN_ASKS, Firmware, FirmwareError};
 use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
 use logica_fnirsi_dla_protocol::design::status::{Status, TriggerState};
 use logica_fnirsi_dla_protocol::packed::{
@@ -660,8 +661,10 @@ impl Feeder {
         if self.samples.is_empty() {
             self.samples = vec![0; WORDS_AT_ONCE + 8];
         }
-        // the samples must follow the ones held (a gap in the stream ends them)
-        if self.held > 0 && at != self.held_at + self.held as u64 {
+        // the samples must follow the ones held (a gap in the stream ends them). A buffer that is
+        // full already (`block_of_times` may fill it to the brim) goes first too, so that the
+        // sample before the next buffer's first is still the last one held.
+        if self.held == WORDS_AT_ONCE || (self.held > 0 && at != self.held_at + self.held as u64) {
             self.send_samples(sink)?;
         }
         let byte = (value & self.enabled) as u8;
@@ -1059,8 +1062,13 @@ pub struct OurAnalyser<L: Link + Send> {
     setting: InputsSetting,
     /// What the loaded design reported about itself, when it did.
     report: Option<Report>,
-    /// Why a report that came was not used, said with the first capture.
+    /// Why no report is used, said with the first capture.
     unread_report: Option<String>,
+    /// The firmware can ask the design and no report came: whether it waits for a trigger is
+    /// not known, so none is taken.
+    design_unknown: bool,
+    /// The nonce of the last trigger table sent.
+    nonce: u16,
 }
 
 impl<L: Link + Send> OurAnalyser<L> {
@@ -1076,15 +1084,22 @@ impl<L: Link + Send> OurAnalyser<L> {
             setting: InputsSetting::LOGIC_3V3,
             report: None,
             unread_report: None,
+            design_unknown: false,
+            // not where the last program that had the analyser began, as far as that can be
+            // helped: the design may still hold its nonce
+            #[allow(clippy::cast_possible_truncation)]
+            nonce: RandomState::new().hash_one(0u8) as u16,
         }
     }
 
     /// An analyser as it is opened: firmware that can ask the design for its report
     /// ([`Firmware::design_report`]) does, and what it offers comes from that report. Firmware
-    /// that cannot, a design that does not answer (every design from before the report) and a
-    /// report that cannot be read leave the fixed capabilities; the last is said with the
-    /// first capture.
+    /// that cannot leaves the fixed capabilities. So does firmware that can when no report
+    /// comes (a design that does not answer, as those from before the report, or a report that
+    /// cannot be read); that is said with the first capture, and a trigger is then refused,
+    /// as a design that does not know the start's trigger would capture at once.
     pub fn opened(mut firmware: Firmware<L>, info: DeviceInfo) -> Self {
+        let asks = firmware.asks_design();
         let asked = firmware.design_report();
         let mut analyser = Self::new(firmware, info);
         match asked {
@@ -1094,6 +1109,11 @@ impl<L: Link + Send> OurAnalyser<L> {
                     "The capture design's report could not be read, so the analyser offers what designs from before the report offer: {error}"
                 ));
             }
+            Ok(None) if asks => {
+                analyser.unread_report = Some(
+                    "The capture design did not report itself, so the analyser offers what designs from before the report offer, without a trigger. If a current capture design is meant to be loaded, load it again.".to_string(),
+                );
+            }
             Ok(None) => {}
             Err(error) => {
                 analyser.unread_report = Some(format!(
@@ -1101,6 +1121,7 @@ impl<L: Link + Send> OurAnalyser<L> {
                 ));
             }
         }
+        analyser.design_unknown = asks && analyser.report.is_none();
         analyser
     }
 
@@ -1133,21 +1154,35 @@ impl<L: Link + Send> OurAnalyser<L> {
         let _ = self.firmware.hspi_stop();
     }
 
-    /// Sends the design the trigger table under a nonce it does not hold, and asks it whether
-    /// it took it. Gives the nonce, which the start repeats.
+    /// Sends the design the trigger table under a new nonce, and asks it whether it took it.
+    /// Gives the nonce, which the start repeats.
     fn send_table(&mut self, mut table: TriggerTable) -> Result<u16, DeviceError> {
         self.firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
+        self.nonce = self.nonce.wrapping_add(1).max(1);
+        table.nonce = self.nonce;
         let sent = (|| {
-            let held = self.design_status()?.map_or(0, |status| status.trigger_table);
-            table.nonce = held.checked_add(1).unwrap_or(1);
             let words = table.words().map_err(|error| DeviceError::new(error.to_string()))?;
-            self.firmware.fpga_trigger_table(&words).map_err(failed)?;
-            match self.design_status()? {
-                Some(status) if status.trigger_table == table.nonce => Ok(table.nonce),
-                _ => Err(DeviceError::new(
-                    "The capture design did not take the trigger table, so nothing was captured: a capture now would not wait for the trigger asked for. Load the capture design again.",
-                )),
+            // A design refuses a table while a capture runs, and a stop sometimes does not end
+            // one (#241): so a table that a design answers as not taken gets a stop and one
+            // more try. Whatever else it was refused for, it is refused again.
+            for again in [true, false] {
+                self.firmware.fpga_trigger_table(&words).map_err(failed)?;
+                let mut answered = false;
+                let taken = self.design_status(|status| {
+                    answered = true;
+                    status.trigger_table == table.nonce
+                })?;
+                if taken.is_some() {
+                    return Ok(table.nonce);
+                }
+                if !(again && answered) {
+                    break;
+                }
+                self.firmware.fpga_stop().map_err(failed)?;
             }
+            Err(DeviceError::new(
+                "The capture design did not take the trigger table, or did not say that it did, so nothing was captured: a capture now might not wait for the trigger asked for. Load the capture design again.",
+            ))
         })();
         let stopped = self.firmware.hspi_stop();
         let nonce = sent?;
@@ -1155,24 +1190,25 @@ impl<L: Link + Send> OurAnalyser<L> {
         Ok(nonce)
     }
 
-    /// The design's status, or `None` when it did not answer with one. A block of an earlier
-    /// capture that was still on its way may come first, so it is asked a few times. The HSPI
-    /// block must be on.
-    fn design_status(&mut self) -> Result<Option<Status>, DeviceError> {
-        for _ in 0..3 {
+    /// The design's status that `belongs` to what was sent, or `None` when no such answer came.
+    /// The firmware installed today often passes on an answer from before, or a block of an
+    /// earlier capture that was still on its way comes first, so it is asked a few times
+    /// ([`DESIGN_ASKS`]). The HSPI block must be on.
+    fn design_status(
+        &mut self,
+        mut belongs: impl FnMut(&Status) -> bool,
+    ) -> Result<Option<Status>, DeviceError> {
+        for _ in 0..DESIGN_ASKS {
             let Some(words) = self.firmware.ask_design(DESIGN_ANSWERS_WITHIN_MS).map_err(failed)? else {
-                return Ok(None);
+                continue;
             };
-            if let Ok(status) = Report::status(&words) {
+            if let Ok(status) = Report::status(&words)
+                && belongs(&status)
+            {
                 return Ok(Some(status));
             }
         }
         Ok(None)
-    }
-
-    /// The status after a capture that did not fire, for what it says of the trigger.
-    fn trigger_status(&mut self) -> Option<Status> {
-        self.design_status().ok().flatten()
     }
 
     fn capture(
@@ -1302,7 +1338,10 @@ impl<L: Link + Send> OurAnalyser<L> {
         // needs to hear about when the capture itself failed.
         let stopped_design = self.firmware.fpga_stop();
         // asked before the block goes off: the status holds until the next start
-        let got = (nonce.is_some() && !fired).then(|| self.trigger_status()).flatten();
+        // one from before the start would say how far an earlier capture's trigger was
+        let got = nonce.filter(|_| !fired).and_then(|nonce| {
+            self.design_status(|status| status.start == nonce && status.trigger_table == nonce).ok().flatten()
+        });
         let _ = self.firmware.hspi_stop();
         if let Some(error) = wrong.or(outcome.error) {
             return Err(error);
@@ -1424,6 +1463,11 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
             return Err(DeviceError::new("Logica's capture design streams; choose Stream."));
         }
         let plan = plan(&config.channels, config.sample_rate_hz, self.report.as_ref())?;
+        if config.trigger.is_some() && self.design_unknown {
+            return Err(DeviceError::new(
+                "The capture design did not report itself, so Logica cannot know whether it would wait for this trigger. Load the capture design again, then open the analyser anew, or remove the trigger.",
+            ));
+        }
         match (&config.trigger, plan.table) {
             (Some(trigger), Some(_)) => drop(plan.table(trigger, 0)?),
             (Some(trigger), None) => drop(plan.trigger(trigger, config.samples)?),

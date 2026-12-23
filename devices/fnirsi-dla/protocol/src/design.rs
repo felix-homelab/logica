@@ -253,7 +253,7 @@ impl fmt::Display for ReportError {
 impl std::error::Error for ReportError {}
 
 /// What the fast design's builds with the memory report (gateware/fast, "The modes", "The
-/// rates", "Packed"), version 0.5.0: 1 ns base clocks; 4 lanes at up to 500 MS/s that fold 2 and
+/// rates", "Packed"), version 0.6.0: 1 ns base clocks; 4 lanes at up to 500 MS/s that fold 2 and
 /// 1 channels at 1 GS/s, 8 at up to 250 MS/s, 16 at 125, 32 at 62.5, each also at every rate of
 /// 1 GS/s divided by a whole number down to [`FAST_MOST_DIVIDE`] (1 MS/s); above those, packed,
 /// 4 lanes up to 1 GS/s, 8 up to 500 MS/s, 16 up to 250, 32 up to 125, gap-free only while the
@@ -269,7 +269,7 @@ pub fn fast(pattern: bool, calibrated: bool) -> Report {
     };
     Report {
         name: if pattern { "fast pattern" } else { "fast" }.to_string(),
-        version: [0, 5, 0],
+        version: [0, 6, 0],
         base_rate_hz: 1_000_000_000,
         most_divide: FAST_MOST_DIVIDE,
         modes: vec![mode(4, 2), mode(8, 4), mode(16, 8), mode(32, 16)],
@@ -281,13 +281,14 @@ pub fn fast(pattern: bool, calibrated: bool) -> Report {
         window_words: None,
         memory: Some(Memory { present: true, calibrated, mebibytes: 512 }),
         rates_offered: None,
-        // which settings are in force (gateware/fast/rtl/fast_settings.v); it has no outputs and no
-        // lanes in use yet, and only the release's builds a trigger, so it reports none
+        // which settings are in force (gateware/fast/rtl/fast_settings.v); a start's word 10 names
+        // the lanes in use (rtl/fast_modes.v); only the release's builds have a trigger and
+        // outputs, so it reports none
         features: Features {
             settings: Some(SettingsCaps {
                 version: SETTINGS_VERSION,
                 status_words: status::STATUS_WORDS as u8,
-                lanes_in_use: false,
+                lanes_in_use: true,
             }),
             ..Features::default()
         },
@@ -295,10 +296,10 @@ pub fn fast(pattern: bool, calibrated: bool) -> Report {
 }
 
 /// What the fast design's release builds report (gateware/fast, "The release build"), version
-/// 0.6.0: [`fast`] with the stock analyser's stream rates and no more, and with the trigger. 32 lanes sample at 50 MS/s
-/// at the most, no rates that pack are listed (the build packs, but offers only rates that are
-/// gap-free for any signal), and tag 13 lists the stock's rates. The design itself takes every
-/// rate [`fast`] does.
+/// 0.9.0: [`fast`] with the stock analyser's stream rates and no more, with the trigger and the
+/// four signal outputs. 32 lanes sample at 50 MS/s at the most, no rates that pack are listed (the
+/// build packs, but offers only rates that are gap-free for any signal), and tag 13 lists the
+/// stock's rates. The design itself takes every rate [`fast`] does.
 pub fn fast_release(pattern: bool, calibrated: bool) -> Report {
     let mut report = fast(pattern, calibrated);
     report.name = if pattern { "fast release pattern" } else { "fast release" }.to_string();
@@ -311,7 +312,7 @@ pub fn fast_release(pattern: bool, calibrated: bool) -> Report {
     report.rates_offered = Some(ALL_RATES);
     // gateware/fast/rtl/fast_trigger.v looks at the divider's samples, so at every input and
     // folded too; rtl/trigger_gate.v keeps the block before
-    report.version = [0, 6, 0];
+    report.version = [0, 9, 0];
     report.features.trigger = Some(TriggerCaps {
         levels: 16,
         most_count: 255,
@@ -319,6 +320,8 @@ pub fn fast_release(pattern: bool, calibrated: bool) -> Report {
         inputs_not_captured: true,
         folded: true,
     });
+    // rtl/fast_outputs.v: half a clock of 100 MHz is the unit
+    report.features.outputs = Some(OutputCaps { outputs: 4, unit_ps: 5_000, most_period: (1 << 28) - 1 });
     report
 }
 

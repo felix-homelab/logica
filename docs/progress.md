@@ -260,7 +260,10 @@ Logica
     │   │   │           the status words and the settings frames are defined in the protocol
     │   │   │           crate (ADR 0020); the fast design sends the status and confirms
     │   │   │           the start, in simulation, and refuses the other frames until it
-    │   │   │           has the parts they set.
+    │   │   │           has the parts they set: the release's has the
+    │   │   │           trigger, the outputs and the light. A start can name the lanes in
+    │   │   │           use, and the others cost nothing (G8, in simulation; builds 240 to
+    │   │   │           242); the driver does not name them yet.
     │   │   │           The trigger's rule has its reference and test vectors there, and its
     │   │   │           gateware part fires on the same samples in simulation. The release's
     │   │   │           build has it in: the 250 words before the trigger in the first block,
@@ -337,9 +340,11 @@ Logica
     │   │           memory never given the capture still works, dropping at 100 MS/s what
     │   │           the memory saves (gateware/memory, "The way past the memory")
     │   └── [~] The PWM outputs, the threshold and the light under the MCU's control
-    │               The outputs are a gateware part that follows the outputs frame in
-    │               simulation and fits (build 231), and the light one that shows its states
-    │               in simulation; no design has them in yet (#241, G6, G7)
+    │               The release's build has the outputs in and follows the outputs frame
+    │               through starts, stops and triggers, in simulation (#241, G6; builds 236,
+    │               237); its light shows orange, white, purple, blue and red as they are due
+    │               in simulation (G7; builds 238, 239). Not on a device, and nothing sends
+    │               the outputs or the light frame yet
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
     │   ├── [x] The parts: MCU, FPGA, memory, flash

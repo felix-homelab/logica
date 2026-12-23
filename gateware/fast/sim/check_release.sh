@@ -19,7 +19,7 @@ mkdir -p "$work"
 rtl=gateware/fast/rtl
 files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
        $rtl/fast_design.v $rtl/fast_clocks.v $rtl/fast_inputs.v $rtl/fast_lanes.v $rtl/fast_divide.v
-       $rtl/fast_modes.v $rtl/fast_trigger.v $rtl/trigger_gate.v $rtl/fast_report.v $rtl/fast_release_report.v $rtl/fast_settings.v $rtl/word_fifo.v $rtl/plain_blocks.v
+       $rtl/fast_modes.v $rtl/fast_trigger.v $rtl/trigger_gate.v $rtl/fast_report.v $rtl/fast_release_report.v $rtl/fast_settings.v $rtl/fast_outputs.v $rtl/fast_light.v $rtl/word_fifo.v $rtl/plain_blocks.v
        $rtl/block_fifo.v $rtl/block_pass.v
        gateware/stream/rtl/stream_core.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/sample_window.v
        gateware/send/rtl/hspi_sender.v gateware/hear/rtl/hspi_receiver.v gateware/packer/rtl/packed_encoder.v
@@ -35,14 +35,19 @@ files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
 # and the test pattern
 #   stream   the stream pattern: packs in part
 #   period<n> a change every n samples; 1 does not pack
+# <signal>+<hex> names the lanes in use in the start's word 10, a bit a lane: walk+7 has the walking
+# one on their inputs and the others low, spare+7 has noise on the others, and its blocks must be
+# walk+7's to the byte.
 # trigger_<signal> instead makes captures that wait for the trigger (TRIGGER = 1 in fast_tb.v), one
 # for every place the trigger's sample can have in a word; each writes its own blocks:
 # release_trigger_<signal>_<mode>_<ns>.hex.<the pattern's sample it fired on>
-run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name of the run[, the settings frames taken]
-    local folder="$work/$4" pattern=0 period=0 noise=0 recover=0 trigger=0 signal=$1
+run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name of the run
+    local folder="$work/$4" pattern=0 period=0 noise=0 recover=0 trigger=0 signal=$1 used=0 spare=0
+    case "$signal" in *+*) used=${signal#*+}; signal=${signal%+*} ;; esac
     case "$signal" in trigger_*) trigger=1; signal=${signal#trigger_} ;; esac
     case "$signal" in
         walk) ;;
+        spare) spare=1 ;;
         noise) noise=1 ;;
         stall) noise=1; recover=1 ;;
         stream) pattern=1 ;;
@@ -52,8 +57,8 @@ run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name 
     mkdir -p "$folder"
     iverilog -g2005 -s fast_tb -P fast_tb.PATTERN=$pattern -P fast_tb.PERIOD="$period" -P fast_tb.NOISE=$noise \
         -P fast_tb.RECOVER=$recover -P fast_tb.MODE="$2" -P fast_tb.DIV="$3" \
-        -P fast_tb.MEMORY=1 -P fast_tb.MODES=1 -P fast_tb.PACKED=1 -P fast_tb.RELEASE=1 -P fast_tb.TAKES="${5:-1}" \
-        -P fast_tb.TRIGGER=$trigger \
+        -P fast_tb.MEMORY=1 -P fast_tb.MODES=1 -P fast_tb.PACKED=1 -P fast_tb.RELEASE=1 -P fast_tb.TAKES=7 \
+        -P fast_tb.TRIGGER=$trigger -P fast_tb.LANES_USED="32'h$used" -P fast_tb.SPARE=$spare \
         -o "$folder/tb.vvp" "${files[@]}" || { echo "FAIL: it does not compile"; return; }
     (cd "$folder" && vvp -n tb.vvp "+blocks=../$4.hex") | grep -E "^(part|the |PASS|FAIL)" \
         || echo "FAIL: it said neither PASS nor FAIL"
@@ -75,6 +80,11 @@ done
 for top in "2 20" "1 8" "0 4" "3 2"; do runs+=("trigger_period1 $top" "trigger_period16 $top"); done
 runs+=("trigger_walk 2 20" "trigger_walk 0 4" "trigger_stream 0 5" "trigger_stream 3 3" "trigger_period16 1 25"
        "trigger_stream 2 250")
+# lanes that are not in use: 3 channels on 4 lanes, 5 on 8, 9 on 16, 17 on 32, and 1 on a fold of 2
+for lanes in "7 3 2" "1f 0 4" "1ff 1 8" "1ffff 2 20" "1 4 0"; do
+    runs+=("walk+$lanes" "spare+$lanes")
+done
+runs+=("noise+7f 0 4" "stream+3ff 1 8" "trigger_noise+fffffff7 2 20" "trigger_noise+7 3 2")
 [ -n "${RELEASE_RUNS:-}" ] && IFS=';' read -r -a runs <<< "$RELEASE_RUNS"
 if [ "$what" != faults ]; then
     jobs=${RELEASE_JOBS:-4}
@@ -93,13 +103,15 @@ if [ "$what" != faults ]; then
         done
     done
 fi
-# with every part that takes settings (the builds have only the trigger yet): the nonces come back
-# through the whole design
-if [ "$what" != faults ]; then
-    said=$(run walk 2 20 release_settings 7)
-    echo "the release, the settings frames taken: $(echo "$said" | grep -E '^(PASS|FAIL)')"
-    case "$said" in *FAIL*) exit 1 ;; *PASS*) ;; *) exit 1 ;; esac
-fi
+# a busy input on a spare lane costs nothing
+for one in "${runs[@]}"; do
+    case "$one" in spare+*) ;; *) continue ;; esac
+    name=${one// /_}
+    quiet="$work/release_walk${name#spare}.hex"
+    [ -f "$quiet" ] || continue
+    cmp "$work/release_$name.hex" "$quiet" || { echo "FAIL: the inputs on spare lanes change the blocks of $one"; exit 1; }
+    echo "the release, $one ns: the blocks are the same as with quiet inputs on the spare lanes"
+done
 [ "$what" = runs ] && exit 0
 
 # a fault: what it is, the file, the text it replaces and with what, the run, and the words the
@@ -123,7 +135,9 @@ fault "a rate of the stock's left out" $rtl/fast_release_report.v "32'h00007fff"
     "the release report's rates are not the stock's"
 fault "a trigger of 15 levels" $rtl/fast_release_report.v "32'h0003ff10" "32'h0003ff0f" "walk 2 20" \
     "the release report does not say its trigger"
-fault "a report with a wrong checksum" $rtl/fast_release_report.v "32'h5b489544" "32'h5b489545" "walk 2 20" \
+fault "outputs in units of 10 ns" $rtl/fast_release_report.v "32'h00001388" "32'h00002710" "walk 2 20" \
+    "the release report does not say its four outputs"
+fault "a report with a wrong checksum" $rtl/fast_release_report.v "32'h7596dc6b" "32'h7596dc6c" "walk 2 20" \
     "the release report's checksum is wrong"
 fault "the status a word early" gateware/stream/rtl/stream_core.v "report_last - 6'd1" "report_last - 6'd0" "walk 2 20" \
     "a word with a line not driven"
@@ -154,5 +168,27 @@ fault "the status keeps the last capture's trigger" $rtl/fast_design.v "else if 
 fault "a 16 channel trigger as at 8" $rtl/fast_design.v "sample_bits <= 3'd4" "sample_bits <= 3'd3" "trigger_stream 1 8" ""
 fault "the trigger too early for the words before it" $rtl/fast_design.v "from <= 13'd1000" "from <= 13'd100" \
     "trigger_walk 0 4" ""
+fault "the outputs held low" $rtl/fast_design.v ".pwm_out(pwm_out));" ".pwm_out()); assign pwm_out = 4'b0000;" "walk 2 20" \
+    "a signal output did not begin"
+fault "a start that switches the outputs off" $rtl/fast_design.v ".ready(clk_ready)" ".ready(clk_ready && !restart)" "walk 2 20" \
+    "a signal output missed its step"
+fault "a capture's end switches the outputs off" $rtl/fast_design.v ".ready(clk_ready)" ".ready(clk_ready && !ending)" "walk 2 20" \
+    "a signal output"
+fault "an output high from load to the first start" $rtl/fast_design.v ".pwm_out(pwm_out));" ".pwm_out()); assign pwm_out = setting_given ? outputs.pwm_out : 4'b0001;" "walk 2 20" \
+    "a signal output that is off is not low"
+fault "the light waits on after a stop" $rtl/fast_design.v ".waiting(run && trigger_state[0])" ".waiting(trigger_state[0])" "trigger_stream 0 4" \
+    "the light"
+fault "the light does not say it waits" $rtl/fast_design.v ".waiting(run && trigger_state[0])" ".waiting(1'b0)" "trigger_stream 0 4" \
+    "the light"
+fault "the light does not say a drop" $rtl/fast_design.v ".capturing(run), .lost(blk_lost)" ".capturing(run), .lost(1'b0)" "noise 0 4" "the light"
+fault "the light does not say it captures" $rtl/fast_design.v ".capturing(run)" ".capturing(1'b0)" "walk 2 20" "the light"
+fault "the light does not take the MCU's state" $rtl/fast_design.v ".given(light_given)" ".given(1'b0)" "walk 2 20" "the light"
+fault "the core's light" $rtl/fast_design.v "if (TAKES[2]) begin : states" "if (1'b0) begin : states" "walk 2 20" "the light"
+fault "a start whose lanes in use are not taken" gateware/stream/rtl/stream_core.v "rx_words >= 11'd11" "1'b0" "spare+7 3 2" \
+    "a channel is not the input the map names for it"
+fault "a start without lanes in use has none" $rtl/fast_design.v "start_lanes_used == 32'd0 ?" "1'b0 ?" "walk 2 20" \
+    "no lane was ever high"
+fault "a trigger that does not see an input on a spare lane" $rtl/fast_modes.v "assign kept_samples = samples" \
+    "assign kept_samples = samples & {8{used}}" "trigger_noise+fffffff7 2 20" ""
 fault "a full memory that is written on" gateware/memory/rtl/ddr3_fifo.v "wire stored_full = free == 0" \
     "wire stored_full = 1'b0" "noise 2 20" ""
