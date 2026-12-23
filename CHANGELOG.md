@@ -250,7 +250,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   report or had refused a trigger. The driver now asks again, a few times, and sends a refused
   trigger once more after a stop. When no report comes at all it says so and refuses a capture
   with a trigger, instead of capturing without waiting. Tested against the fake firmware; not run
-  on a device. (#PR)
+  on a device. (#277)
 
 - **A firmware update of the DLA that stops never starts new firmware with the old FPGA image.**
   The app wrote the MCU application and recorded it before it replaced the FPGA image, so a power
