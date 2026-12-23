@@ -244,6 +244,7 @@ with words that say what is wrong.
 | 6 | the window's depth in words of the ring | |
 | 7 | the memory: word 0 flags (bit 0 present, bit 1 calibrated), word 1 its size in MiB | |
 | 8 | rates that pack, a word for each width that has them, laid out as in tag 4 with flag bit 3 set ("gap-free only while the signal packs") and the fewest base clocks of those faster rates in 31:16 | |
+| 13 | rates offered: one word, a bit for each entry of the stock's rate table (`PROTOCOL.md`, "Rate index"), bit 0 1 MS/s to bit 14 1 GS/s | |
 
 - A width's top rate is the base rate over its least divide: for the fast design 4 lanes at
   divide 1 (1 GS/s), 8 at 2 (500 MS/s), 16 at 4 (250 MS/s), 32 at 8 (125 MS/s). Every rate
@@ -268,6 +269,12 @@ with words that say what is wrong.
   at divide 1 (1 GS/s), 8 at 2, 16 at 4, 32 at 8 (125 MS/s), each needing the memory. The
   driver offers those rates as the width's top and, after a capture there that dropped, says
   why in a note.
+- **Tag 13 (rates offered)**, added 2026-12-23 (#241) for the fast design's release builds
+  (`gateware/fast`, "The release build"): of the rates the widths allow, only those whose bit is
+  set are to be offered. Those builds set all 15, so the rates the stock analyser lacks, such as
+  62.5 MS/s, are left out at every channel count. A design without the field leaves the choice to
+  the host. **Neither the protocol crate nor the driver reads it yet**: they skip it and offer the
+  driver's own list within the widths. Tags 9 to 12 are kept free for issue #241.
 - A width that needs the memory (the plain stream is more than the link carries, 512 MB/s
   against the link's 480 MB/s raw) is **not offered** unless the report says the memory is
   present and calibrated (the trial of #134). A report with no memory field counts as no memory.

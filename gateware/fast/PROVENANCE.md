@@ -53,3 +53,9 @@ On 2026-12-23 the same agent made one divider of the modes' six (`rtl/fast_divid
 `rtl/fast_modes.v`, #241) from our own sources, nothing else. Archive SHA-256
 `3ac841b930555059f5ed576e5dd62784faac717b3ca957fd62f5a346920c2c9b`: builds 141 to 144, whose
 bitstreams stay out of the repository.
+
+Later on 2026-12-23 the same agent added the first release's build (`rtl/fast_release_top.v`,
+`rtl/fast_release_pattern_top.v`, `rtl/fast_release_report.v`, `sim/check_release.sh`, #241) from
+our own sources and the stock's rate table in `devices/fnirsi-dla/docs/PROTOCOL.md`, nothing else.
+Archive SHA-256 `c1b011358d31cf0ccc0c4dd9c45c4dfeb68ce72f8d3ac0115db87fba6b9b2787`: builds 165 and
+166, whose bitstreams stay out of the repository.

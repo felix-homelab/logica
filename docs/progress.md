@@ -237,7 +237,11 @@ Logica
     │   │   │           said; no block lost or wrong in any run (15 minutes of every mode;
     │   │   │           19 gap-free minutes of 16 at 250 MS/s); quiet inputs 1 MB/s. The
     │   │   │           report says those rates in a field older hosts skip, and the driver
-    │   │   │           offers them with a note when they dropped. No trigger yet (step 7)
+    │   │   │           offers them with a note when they dropped. No trigger yet (step 7).
+    │   │   │           The first release's build (#241, builds 165, 166) is the packed one
+    │   │   │           with a report that offers the stock's stream rates and no more, 32
+    │   │   │           channels at 50 MS/s; every top right in simulation, not on a device,
+    │   │   │           and the driver does not read the report's list of rates yet
     │   │   ├── [x] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,

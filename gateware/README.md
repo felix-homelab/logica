@@ -58,7 +58,10 @@ the host software and are released with it (ADR 0012).
   through the DDR3 arrived without a drop in runs of 1 s to 60 minutes. The builds through the
   DDR3 take the mode from the start: 1 to 32 channels, every stock stream mode, 1 and 2 channels
   at 1 GS/s folded into blocks of 4 lanes, and since builds 131 and 132 every width at any rate
-  of 1 GS/s divided by a whole number down to 1 MS/s, without a drop on a device.
+  of 1 GS/s divided by a whole number down to 1 MS/s, without a drop on a device. Since
+  builds 135 and 136 they pack every capture. The first release's build (issue #241) is that one,
+  packer and DDR3, with a report that offers the stock analyser's stream rates and no more; built
+  and simulated, not run on a device.
 - [`hear/`](hear/README.md) receives frames from the MCU and sends each back on the next
   credit, so that the host can check the direction that settings will take. On a DLA-32 Plus
   6,000 frames of 1 to 256 words went from the MCU to the FPGA and back, every word right

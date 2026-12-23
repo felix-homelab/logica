@@ -9,6 +9,14 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The fast capture design has the build the first release will use.** On the DLA-32 Plus it
+  reports the stock analyser's stream rates and no more: 1 and 2 channels at 1 GS/s, 4 at
+  500 MS/s, 8 at 250 MS/s, 16 at 125 MS/s and 32 at 50 MS/s, and the stock's lower rates. It packs
+  every capture and sends it through the analyser's 512 MB of memory, so at these rates a USB
+  link that takes nothing for 2 seconds costs no sample, whatever the signal; after that every
+  drop is said. The driver does not read the report's list of rates yet, so up to 16 channels it
+  still offers 62.5 MS/s, and not 40 and 4 MS/s. Simulated and built, not run on a device.
+
 - **The fast capture design packs every capture, so each width samples twice as fast.** On the
   DLA-32 Plus 4 channels reach 1 GS/s, 8 reach 500 MS/s, 16 reach 250 MS/s and 32 reach
   125 MS/s. These rates are gap-free only while the signal changes seldom enough to pack. On the

@@ -4,7 +4,8 @@
 # Runs the fast design in a simulator (sim/fast_tb.v), without and with the memory
 # (sim/memory_stand_in.v), and hands the blocks of the test pattern to the reference decoder,
 # which checks every sample, and the builds' report to the protocol crate's reader (README.md).
-# First the modes on their own (sim/check_modes.sh). Needs cargo and
+# First the modes on their own (sim/check_modes.sh) and the first release's build
+# (sim/check_release.sh), whose blocks the reference decoder reads too. Needs cargo and
 # Icarus Verilog (iverilog, vvp) on the path. Run from the repository's root:
 #
 #   bash gateware/fast/sim/check.sh
@@ -19,9 +20,24 @@ cargo run -q -p logica-fnirsi-dla-protocol --example design_report -- verilog \
     || { echo "FAIL: rtl/fast_report.v is not what design_report verilog writes"; exit 1; }
 # the modes and their divider on their own, and that a fault in them is found
 bash gateware/fast/sim/check_modes.sh
+# the first release's build, its report, and that a fault in them is found; then its blocks of the
+# pattern to the reference decoder (modes 4 and 5 are folded: 2 and 4 sample times in a sample)
+rm -f "$work"/release_*.hex
+bash gateware/fast/sim/check_release.sh
+for hex in "$work"/release_stream_*.hex "$work"/release_period*.hex; do
+    case "$hex" in
+        */release_period*) how=${hex##*/release_period}; how="period ${how%%_*}" ;;
+        */release_stream_4_*) how=2 ;;
+        */release_stream_5_*) how=4 ;;
+        *) how=1 ;;
+    esac
+    said=$(cargo run -q -p logica-fnirsi-dla-protocol --example stream_check -- "$hex" $how)
+    echo "$(basename "$hex"): $said"
+    case "$said" in PASS*) ;; *) exit 1 ;; esac
+done
 files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v
        gateware/fast/rtl/fast_design.v gateware/fast/rtl/fast_clocks.v gateware/fast/rtl/fast_inputs.v
-       gateware/fast/rtl/fast_lanes.v gateware/fast/rtl/fast_divide.v gateware/fast/rtl/fast_modes.v gateware/fast/rtl/fast_report.v gateware/fast/rtl/word_fifo.v gateware/fast/rtl/plain_blocks.v
+       gateware/fast/rtl/fast_lanes.v gateware/fast/rtl/fast_divide.v gateware/fast/rtl/fast_modes.v gateware/fast/rtl/fast_report.v gateware/fast/rtl/fast_release_report.v gateware/fast/rtl/word_fifo.v gateware/fast/rtl/plain_blocks.v
        gateware/stream/rtl/stream_core.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/sample_window.v
        gateware/send/rtl/hspi_sender.v gateware/hear/rtl/hspi_receiver.v gateware/packer/rtl/packed_encoder.v
        gateware/packer/rtl/word_packer.v gateware/fast/rtl/block_fifo.v gateware/fast/rtl/block_pass.v)

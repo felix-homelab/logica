@@ -50,6 +50,10 @@
 // the start's word 9 chooses the test pattern: 0 the stream pattern, else one that changes every
 // that many samples (bits 23:0; rtl/fast_divide.v).
 //
+// With RELEASE = 1 (with MODES = 1 and PACKED = 1; rtl/fast_release_top.v) the report is the first
+// release's (rtl/fast_release_report.v): the stock analyser's stream rates and no more. Nothing
+// else differs: a start that asks for a faster rate still gets it.
+//
 // How the two sides of the FIFO meet: the core's `run` crosses to the word clock through two
 // registers and is the lanes' `active`; that crosses back the same way. The core counts the
 // words of the capture as done (`blk_idle`) once the two agree, have for 8 clocks, `run` is
@@ -70,7 +74,8 @@ module fast_design #(
     parameter MEMORY = 0,       // 1: the blocks through the DDR3 the top holds (above)
     parameter MODES = 0,        // 1: the mode from the start (rtl/fast_modes.v); LANES and DIVIDE unused
     parameter PACKED = 0,       // 1, with MODES = 1: the packer at a word a clock (above)
-    parameter FLUSH_BITS = 17   // with PACKED = 1: a block goes out 2^FLUSH_BITS word clocks (1 ms) after it began
+    parameter FLUSH_BITS = 17,  // with PACKED = 1: a block goes out 2^FLUSH_BITS word clocks (1 ms) after it began
+    parameter RELEASE = 0       // 1: the report offers the first release's rates (above)
 ) (
     input  wire        clk_50m,
     input  wire [4:0]  from_mcu,
@@ -252,15 +257,23 @@ module fast_design #(
     wire        core_wr_valid, core_rd_ready;
     wire [31:0] probe;
     // The report a describe frame gets (rtl/fast_report.v, from the protocol crate's
-    // design::fast): only the builds with the modes say what they are.
+    // design::fast), or the release's: only the builds with the modes say what they are.
     wire [32*64-1:0] report_uncalibrated;
     wire [32*64-1:0] report_calibrated;
     wire [5:0]       report_last;
-    fast_report #(.PATTERN(PATTERN)) report (
-        .uncalibrated(report_uncalibrated),
-        .calibrated(report_calibrated),
-        .last(report_last)
-    );
+    generate
+        if (RELEASE != 0) begin : release_report
+            fast_release_report #(.PATTERN(PATTERN)) report (
+                .uncalibrated(report_uncalibrated),
+                .calibrated(report_calibrated),
+                .last(report_last));
+        end else begin : bench_report
+            fast_report #(.PATTERN(PATTERN)) report (
+                .uncalibrated(report_uncalibrated),
+                .calibrated(report_calibrated),
+                .last(report_last));
+        end
+    endgenerate
 
     stream_core #(
         .MCU_CLOCK(1),
