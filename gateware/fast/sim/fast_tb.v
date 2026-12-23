@@ -897,6 +897,10 @@ module fast_tb;
                 describe;
             end
             // a stop while it waits for a second level
+            if (PATTERN != 0) begin
+                $fclose(out);           // the last capture's file is whole
+                out = $fopen(path, "w");
+            end
             pattern_from = 64'd0;
             send_table(PERIOD > 0 && TIMES == 1 ? fires_on / PERIOD : fires_on, 1'b1, 1'b1);
             trigger_said = 32'd0;
