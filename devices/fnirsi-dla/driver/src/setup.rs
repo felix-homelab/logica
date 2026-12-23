@@ -13,23 +13,7 @@ pub const CHANNELS_BODY_LEN: usize = 37;
 
 /// The sample rates by their setup index (body byte 9), measured against the PWM outputs.
 /// Index 15 and above fall back to 40 MS/s and are never sent.
-pub const RATES_HZ: [u32; 15] = [
-    1_000_000,
-    2_000_000,
-    4_000_000,
-    5_000_000,
-    10_000_000,
-    20_000_000,
-    25_000_000,
-    40_000_000,
-    50_000_000,
-    100_000_000,
-    125_000_000,
-    200_000_000,
-    250_000_000,
-    500_000_000,
-    1_000_000_000,
-];
+pub const RATES_HZ: [u32; 15] = logica_fnirsi_dla_protocol::design::STOCK_RATES_HZ;
 
 /// The setup index of a rate the device offers.
 pub fn rate_index(rate_hz: u32) -> Option<u8> {

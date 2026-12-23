@@ -47,11 +47,26 @@
 // PACKED = 1 (with MODES = 1): the packer at a word a clock (gateware/packer/rtl/word_packer.v).
 // Blocks may then be runs (their samples counted from their tokens, and with the inputs checked
 // sample by sample as the plain ones), a block may hold any number of samples, a drop is of any
-// number of words, and the capture's last block may hold samples. The rate of part 1 is not
-// checked (a block of runs holds more than 250 words' samples); the decoder checks every sample.
+// number of words, and the capture's last block may hold samples. The rate of part 1 is checked
+// as for plain blocks, by the samples the blocks say they hold against the time they took, so a
+// block of runs or one the packer sent for its age counts for what is in it.
 // PERIOD (with PATTERN = 1): the start's word 9, the test pattern that changes every PERIOD
 // samples (rtl/fast_divide.v); 0 the stream pattern. Parts 2 and 3 then only where the pattern
 // does not pack (PERIOD 0 or 1).
+//
+// Every sample of the pattern is checked here too, so that a run on a computer without the
+// reference decoder still finds a wrong sample.
+//
+// RELEASE = 1 (with MODES = 1, PACKED = 1): the first release's build. Its report is read field by
+// field as the design sends it and must offer the stock analyser's stream rates and no more.
+//
+// NOISE = 1 (with PATTERN = 0): a signal that does not pack. All 32 inputs change at random every
+// nanosecond, and every channel must be what its input was at the sample's time, for one place of
+// the capture's start in the signal. Parts 2 and 3 then run for the inputs too.
+//
+// RECOVER = 1 (with MEMORY = 1 and a signal that does not pack): part 2 is a link that takes
+// nothing for the time of 24 blocks, with room for 32 in the memory, and then goes on: nothing may
+// be dropped, the memory must run empty again and the blocks after that go past it.
 //
 // It ends with "PASS" or stops at the first thing that is wrong.
 
@@ -71,6 +86,11 @@ module fast_tb;
     parameter DIV = 0;
     parameter PACKED = 0;
     parameter PERIOD = 0;
+    parameter RELEASE = 0;
+    parameter NOISE = 0;
+    parameter RECOVER = 0;
+    // the signal does not pack: with too few credits the memory fills, and then blocks drop
+    localparam BUSY = PACKED == 0 || PERIOD == 1 || NOISE != 0;
     localparam WORDS = 256;
     // the pattern packs: parts 2 and 3, which need the memory to fill, are left out
     localparam PACKS = PACKED != 0 && PERIOD > 1;
@@ -102,7 +122,7 @@ module fast_tb;
     // (where the first rise seen could be up to a sample late)
     localparam STEP = NS > 4 || 4 % NS != 0 ? NS : 4;
     // part 2's credits, one every 20 us: enough to fill the memory at the mode's rate
-    localparam ROUNDS = BLOCK_NS > 8000 ? 48 * BLOCK_NS / (20000 - BLOCK_NS)
+    localparam ROUNDS = NOISE != 0 && BLOCK_NS > 6000 ? 40 : BLOCK_NS > 8000 ? 48 * BLOCK_NS / (20000 - BLOCK_NS)
                       : BLOCK_NS > 4000 ? 12 * BLOCK_NS / 4000 : 12;
 
     reg clk = 1'b0;
@@ -151,7 +171,8 @@ module fast_tb;
         .MEMORY(MEMORY),
         .MODES(MODES),
         .PACKED(PACKED),
-        .FLUSH_BITS(12)
+        .FLUSH_BITS(12),
+        .RELEASE(RELEASE)
     ) dut (
         .clk_50m(clk),
         .from_mcu({credit, mcu_ready, mcu_valid, mcu_request, mclk}),
@@ -185,6 +206,8 @@ module fast_tb;
     integer frames = 0;
     integer out;
     real    began, took;            // when the first block came, and how long until the 60th
+    reg  [63:0] began_index = 64'd0, took_samples = 64'd0;    // samples (indexes) over that time
+    real    want;
 
     task fail(input [8*90-1:0] why);
         begin
@@ -226,6 +249,78 @@ module fast_tb;
         for (lane_at = 0; lane_at < 32; lane_at = lane_at + 1) input_of[lane_at] = CH == 32 ? lane_at : map[lane_at];
     end
 
+    // ---- the frame that comes from the design, its words as the MCU's block takes them ----
+    integer    count = 0;
+    reg [31:0] words [0:WORDS + 1];
+
+    // ---- the release build's report (rtl/fast_release_report.v), against the stock's rates ----
+    // the words of the frame from words[1] on; `calibrated` as the memory was when it was asked
+    function integer stock_mhz(input integer index);    // the stock's rate table, in MS/s
+        case (index)
+            0: stock_mhz = 1;     1: stock_mhz = 2;     2: stock_mhz = 4;     3: stock_mhz = 5;
+            4: stock_mhz = 10;    5: stock_mhz = 20;    6: stock_mhz = 25;    7: stock_mhz = 40;
+            8: stock_mhz = 50;    9: stock_mhz = 100;   10: stock_mhz = 125;  11: stock_mhz = 200;
+            12: stock_mhz = 250;  13: stock_mhz = 500;  14: stock_mhz = 1000;
+            default: stock_mhz = 0;
+        endcase
+    endfunction
+    task check_release_report(input calibrated);
+        integer at, tag, length, body, width, top, seen;
+        begin
+            if (words[1] !== 32'h4452_0100) fail("the release report does not start with its mark and layout 1");
+            if (count - 2 != words[2] + 3) fail("the release report is not as long as it says");
+            seen = 0;
+            at = 3;
+            while (at < words[2] + 3) begin
+                tag = words[at] >> 16;
+                length = words[at] & 16'hFFFF;
+                body = at + 1;
+                if (tag > 31 || seen[tag]) fail("the release report has a field twice, or one nobody knows");
+                seen[tag] = 1'b1;
+                case (tag)
+                    1: if (words[body] !== "tsaf" || words[body + 1] !== "ler " || words[body + 2] !== "esae"
+                           || length != (PATTERN != 0 ? 5 : 3)
+                           || PATTERN != 0 && (words[body + 3] !== "tap " || words[body + 4] !== "nret"))
+                        fail("the release report does not have the release's name");
+                    2: if (length != 1 || words[body] !== {8'd0, 8'd0, 8'd4, 8'd0})
+                        fail("the release report is not version 0.4.0");
+                    3: if (length != 2 || words[body] !== 32'd1_000_000_000 || words[body + 1] !== 32'd1000)
+                        fail("the release report does not count in ns down to 1 MS/s");
+                    4: begin
+                        // 4 lanes to 500 MS/s, with the folds of 2 and 1; 8 to 250; 16 to 125; 32 to 50
+                        if (length != 4) fail("the release report does not have the four widths");
+                        for (width = 0; width < 4; width = width + 1) begin
+                            top = width == 0 ? 500 : width == 1 ? 250 : width == 2 ? 125 : 50;
+                            if (words[body + width][7:0] !== (8'd4 << width)
+                                || words[body + width][15:8] !== (width == 0 ? 8'h04 : 8'h00)
+                                || words[body + width][31:16] * top != 1000)
+                                fail("a width's top in the release report is not the stock's");
+                        end
+                    end
+                    5: if (length != 1 || words[body] !== 32'h0000_0120)
+                        fail("the release report does not offer any of 32 inputs");
+                    7: if (length != 2 || words[body] !== {30'd0, calibrated, 1'b1} || words[body + 1] !== 32'd512)
+                        fail("the release report does not say how the memory is");
+                    8: fail("the release report offers rates that pack");
+                    13: begin
+                        // every rate of the stock's table and no other, each a whole number of ns
+                        if (length != 1 || words[body] !== 32'h0000_7FFF) fail("the release report's rates are not the stock's");
+                        for (width = 0; width < 15; width = width + 1)
+                            if (1000 % stock_mhz(width) != 0) fail("a rate offered is not a whole number of ns");
+                    end
+                    default: fail("the release report has a field the release does not have");
+                endcase
+                at = body + length;
+            end
+            if (at != words[2] + 3) fail("a field runs past the end of the release report");
+            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 13))
+                fail("the release report leaves a field out");
+            crc = 32'hFFFF_FFFF;
+            for (at = 1; at < words[2] + 3; at = at + 1) crc_word(words[at]);
+            if (words[words[2] + 3] !== ~crc) fail("the release report's checksum is wrong");
+        end
+    endtask
+
     // ---- every block, as the layout says ----
     reg  [63:0] next_index = 64'd0;     // where the next block must begin, or later with bit 4
     integer     number = 0;             // the block number due
@@ -236,6 +331,54 @@ module fast_tb;
     integer     phase = -1;             // p of the walking one in ns, once a lane rose
     reg  [31:0] bits_before;            // the channels of the sample time before, in the block
     reg  [31:0] blk [0:WORDS - 1];
+
+    // ---- the test pattern's channels at sample time n: the stream pattern (n with bit 10 set,
+    // else n with its low 10 bits 0), or the whole periods before n (the folds take no period) ----
+    function [31:0] pattern_at(input [63:0] n);
+        reg [63:0] value;
+        begin
+            value = PERIOD != 0 && TIMES == 1 ? n / PERIOD : n[10] ? n : {n[63:10], 10'd0};
+            pattern_at = value & ((64'd1 << CH) - 1);
+        end
+    endfunction
+
+    // ---- the noise: the 32 inputs in nanosecond m, and the channels at sample time n when the
+    // capture's first sample was taken in nanosecond p ----
+    function [31:0] noise(input [31:0] m);
+        reg [31:0] x;
+        begin
+            x = (m + 32'd1) * 32'h9E37_79B1;
+            x = (x ^ (x >> 15)) * 32'h85EB_CA77;
+            noise = x ^ (x >> 13);
+        end
+    endfunction
+    function [31:0] noise_at(input [63:0] n, input integer p);
+        reg [31:0] pins_then;
+        integer    c;
+        begin
+            pins_then = noise(n * NS + p);
+            noise_at = 32'd0;
+            for (c = 0; c < CH; c = c + 1) noise_at[c] = pins_then[input_of[c]];
+        end
+    endfunction
+    integer noise_checked = 0;          // sample times
+    integer step = 0;                   // of the signal on the inputs (below)
+    // the one p, up to now, at which the first 8 words of a plain block are the noise
+    task find_noise(input [63:0] first);
+        integer p, at, same;
+        reg [31:0] seen;
+        begin
+            for (p = 0; p < step && phase < 0; p = p + 1) begin
+                same = 1;
+                for (at = 0; at < 8 * K * TIMES && same; at = at + 1) begin
+                    seen = (blk[4 + at / (K * TIMES)] >> (CH * (at % (K * TIMES)))) & ((64'd1 << CH) - 1);
+                    if (seen !== noise_at(first * TIMES + at, p)) same = 0;
+                end
+                if (same) phase = p;
+            end
+            if (phase < 0) fail("no start of the capture makes its samples the noise on the inputs");
+        end
+    endtask
 
     task check_block;
         integer i, used, count, lane, s, t, at_ns, at_sample, runs_left;
@@ -290,7 +433,7 @@ module fast_tb;
             // the inputs: the walking one on the channels of the map. Sample time n is at
             // n * NS ns; channel c must be high exactly when (n * NS + p) / STEP mod 32 is its
             // input, for one p over the whole capture, found where a channel first rises.
-            if (PATTERN == 0) begin
+            if (PATTERN == 0 && NOISE == 0) begin
                 bits_before = 32'd0;
                 at_sample = 0;
                 for (i = 0; i < used; i = i + (flags[2] && WCODE == 2'd2 ? 2 : 1)) begin
@@ -319,6 +462,30 @@ module fast_tb;
                     end
                 end
             end
+            // the test pattern, or the noise on the inputs: every sample time of a plain word's K
+            // samples or of a token's run
+            if (PATTERN != 0 || NOISE != 0) begin
+                if (NOISE != 0 && phase < 0 && used >= 8 && !flags[2]) find_noise(first);
+                at_sample = 0;
+                for (i = 0; i < used; i = i + (flags[2] && WCODE == 2'd2 ? 2 : 1)) begin
+                    runs_left = flags[2] ? (WCODE == 2'd2 ? blk[5 + i] + 1 : (blk[4 + i] >> (32 / K)) + 1) : K;
+                    for (s = 0; s < runs_left; s = s + 1) begin
+                        sample = flags[2] ? blk[4 + i] & ((64'd1 << (32 / K)) - 1)
+                                          : (blk[4 + i] >> ((32 / K) * s)) & ((64'd1 << (32 / K)) - 1);
+                        for (t = 0; t < TIMES; t = t + 1) begin
+                            bits = (sample >> (CH * t)) & ((64'd1 << CH) - 1);
+                            if (PATTERN != 0) begin
+                                if (bits !== pattern_at((first + at_sample) * TIMES + t)) fail("a sample is not the test pattern's");
+                            end else if (phase >= 0) begin
+                                if (bits !== noise_at((first + at_sample) * TIMES + t, phase))
+                                    fail("a sample of the noise is not what the inputs were");
+                                noise_checked = noise_checked + 1;
+                            end
+                        end
+                        at_sample = at_sample + 1;
+                    end
+                end
+            end
             next_index = first + count;
             number = number + 1;
         end
@@ -330,9 +497,7 @@ module fast_tb;
     integer    report_words = 0;
     integer    report_first, report_second;
     integer    since_request = 0;
-    integer    count = 0;
     reg        in_frame = 1'b0;
-    reg [31:0] words [0:WORDS + 1];
     integer    word;
 
     always @(posedge link_clock) begin
@@ -368,6 +533,7 @@ module fast_tb;
             for (word = 1; word < count - 1; word = word + 1)
                 $fdisplay(reports == 0 ? report_first : report_second, "%08x", words[word]);
             report_words = count - 2;
+            if (RELEASE != 0) check_release_report(reports != 0);
             reports = reports + 1;
             expect_report = 1'b0;
             in_frame = 1'b0;
@@ -383,8 +549,9 @@ module fast_tb;
                 blk[word - 1] = words[word];
             end
             check_block;
-            if (frames == 0) began = $realtime;
-            if (frames == FIRST - 1) took = $realtime - began;
+            // when a block came and the sample after its last, which check_block has left in next_index
+            if (frames == 0) begin began = $realtime; began_index = next_index; end
+            if (frames == FIRST - 1) begin took = $realtime - began; took_samples = next_index - began_index; end
             frames = frames + 1;
             in_frame = 1'b0;
             count = 0;
@@ -470,14 +637,14 @@ module fast_tb;
         end
     endtask
 
-    // ---- the inputs: a walking one in steps of STEP ns, between the I/O clock's edges ----
-    integer step = 0;
+    // ---- the inputs: a walking one in steps of STEP ns, or noise in steps of 1, between the I/O
+    // clock's edges ----
     initial begin
         #0.5;
         forever begin
-            pins = 32'd1 << (step % 32);
+            pins = NOISE != 0 ? noise(step) : 32'd1 << (step % 32);
             step = step + 1;
-            #(STEP);
+            #(NOISE != 0 ? 1 : STEP);
         end
     end
 
@@ -517,6 +684,7 @@ module fast_tb;
     end
 
     integer round;
+    integer straight_then;
     reg [8*200-1:0] path;
     integer fast_fill;
 
@@ -593,19 +761,40 @@ module fast_tb;
         if (PACKED == 0 && FLOOD && fifo_lost == 0) fail("a mode of 500 MB/s dropped nothing");
         if (PACKED == 0 && OVER && took < (FIRST - 1) * BLOCK_NS * 1.1) fail("a mode over the core's way came at its rate");
         fast_fill = most_fill;
-        // FIRST - 1 full blocks at the mode's rate: 59 in 236 us for 250 MB/s, 472 for 125
+        // the samples the FIRST - 1 blocks hold, by their indexes, came in the time the samples take:
+        // 250 K a block that is plain and full, any number for one of runs or sent for its age
+        want = 1.0 * took_samples * TIMES * NS;
         $display("part 1: %0d blocks in %0.1f us, %0.3f MS/s of %0d channels; the FIFO held %0d words at most of %0d",
-                 FIRST - 1, took / 1000.0, (FIRST - 1) * 250.0 * K * TIMES / took * 1000.0, CH, fast_fill,
-                 1 << FIFO_AW);
-        if (PACKED == 0 && !OVER && (took < (FIRST - 1) * BLOCK_NS * 0.99 || took > (FIRST - 1) * BLOCK_NS * 1.01))
+                 FIRST - 1, took / 1000.0, took_samples * TIMES / took * 1000.0, CH, fast_fill, 1 << FIFO_AW);
+        if (!OVER && (took < want * 0.99 || took > want * 1.01))
             fail("the blocks did not come at the mode's rate");
 
-        if (PATTERN != 0 && !SLOW && !PACKS) begin
+        if (RECOVER != 0) begin
+            // 2. nothing taken for 24 blocks' time, then a credit a block's time on the link apart
+            // until the memory is empty again, and 10 more
+            repeat (24 * BLOCK_NS / 20) @(negedge clk);
+            if (dut.most_held < 16 * 64) fail("the memory did not take up the stalled link's blocks");
+            for (round = 0; round < 400 && !(round > 20 && mem_empty); round = round + 1) begin
+                credit = ~credit;
+                repeat (120) @(negedge clk);
+            end
+            if (!mem_empty) fail("the memory did not run empty after the stalled link went on");
+            straight_then = straight_blocks;
+            for (round = 0; round < 10; round = round + 1) begin
+                credit = ~credit;
+                repeat (BLOCK_NS / 20) @(negedge clk);
+            end
+            if (straight_blocks < straight_then + 5) fail("the blocks did not go past the memory again");
+            if (fifo_lost != 0 || samples_said_dropped != 0)
+                fail("a stalled link dropped samples although the memory had room");
+            $display("the link stalled for %0.1f us: the memory held %0d of 32 blocks and ran empty again",
+                     24 * BLOCK_NS / 1000.0, dut.most_held / 64);
+        end else if ((PATTERN != 0 || NOISE != 0) && !SLOW && !PACKS) begin
             // 2. no credits for 60 us (the buffers fill, then the FIFO), then one every 20 us
             repeat (3000) @(negedge clk);
             if (MEMORY == 0 && fifo_lost == 0) fail("the FIFO did not overflow without credits");
             if (MEMORY != 0 && !OVER && fifo_lost != 0) fail("the FIFO dropped although the memory had room");
-            if (MEMORY != 0 && dut.most_held == 0 && (PACKED == 0 || PERIOD == 1))
+            if (MEMORY != 0 && dut.most_held == 0 && BUSY)
                 fail("no block went into the memory without credits");
             for (round = 0; round < ROUNDS; round = round + 1) begin
                 credit = ~credit;
@@ -613,7 +802,7 @@ module fast_tb;
             end
             // (packed, the stream pattern packs in part: its blocks of runs may fit what the
             // memory takes in the time; only the pattern that changes at every sample must drop)
-            if (fifo_lost == 0 && (PACKED == 0 || PERIOD == 1)) fail("the FIFO did not overflow with too few credits");
+            if (fifo_lost == 0 && BUSY) fail("the FIFO did not overflow with too few credits");
             wait_frames(60 + ROUNDS, WAIT);
             // 3. credits ahead again: what waited goes, and the blocks catch up
             for (round = 0; round < 40; round = round + 1) begin
@@ -640,14 +829,16 @@ module fast_tb;
                      straight_blocks, memory_blocks, dut.most_held, dut.most_held / 64);
             // (packed, a signal that packs, the inputs' walking one or the stream pattern in part,
             // makes few enough blocks that none need wait)
-            if (!SLOW && (PACKED == 0 || PERIOD == 1) && (straight_blocks == 0 || memory_blocks == 0))
+            if (!SLOW && BUSY && (straight_blocks == 0 || memory_blocks == 0))
                 fail("the blocks did not take both ways");
             if (mcu_data !== {1'b1, fifo_lost != 0, 4'b1010, dut.most_held})
                 fail("the data lines between frames do not show the memory's high-water mark");
-            if (PATTERN != 0 && !SLOW && (PACKED == 0 || PERIOD == 1) && dut.most_held < 31 * 64) fail("the memory never held nearly all it can");
+            if ((PATTERN != 0 || NOISE != 0) && RECOVER == 0 && !SLOW && BUSY && dut.most_held < 31 * 64) fail("the memory never held nearly all it can");
         end
         $fclose(out);
         if (PATTERN == 0 && phase < 0) fail("no lane was ever high");
+        if (NOISE != 0) $display("the noise: %0d sample times of %0d channels are what the inputs were", noise_checked, CH);
+        if (RECOVER != 0 && fifo_lost != 0) fail("samples were dropped after the stalled link went on");
         if (fifo_overrun) fail("a word of a block that was begun found the FIFO full");
         if (samples_said_dropped != K * fifo_lost)
             fail("the samples the blocks say were dropped are not the words the FIFO dropped");

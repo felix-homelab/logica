@@ -9,6 +9,24 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The fast capture design's packer can begin a block at the trigger's sample.** The block in work
+  goes out first, and the new one carries the mark the block layout already has for it. Nothing uses
+  it yet: the design has no trigger. The packer's slowest paths are shorter too, which gives the
+  first release's build about twice the timing reserve on its sample clock. What it sends is
+  unchanged. Simulated and built, not run on a device. (#247)
+
+- **The DLA driver offers only the rates a capture design's report lists.** The first release's
+  design lists the stock analyser's 15 stream rates, so with it 62.5 MS/s is not offered and 32
+  channels stop at 50 MS/s. A design that lists no rates is offered the driver's own list, as
+  before. Tested against the protocol crate and the fake firmware; not run on a device. (#252)
+
+- **The fast capture design has the build the first release will use.** On the DLA-32 Plus it
+  reports the stock analyser's stream rates and no more: 1 and 2 channels at 1 GS/s, 4 at
+  500 MS/s, 8 at 250 MS/s, 16 at 125 MS/s and 32 at 50 MS/s, and the stock's lower rates. It packs
+  every capture and sends it through the analyser's 512 MB of memory, so at these rates a USB
+  link that takes nothing for 2 seconds costs no sample, whatever the signal; after that every
+  drop is said. Simulated and built, not run on a device. (#245)
+
 - **The DLA driver offers 4 and 40 MS/s, the two rates of the stock analyser that were missing.**
   4 MS/s is offered with every capture design; 40 MS/s only with a design that reports its rates,
   as it is no whole number of the older designs' 100 MHz clock. Tested against the fake firmware;

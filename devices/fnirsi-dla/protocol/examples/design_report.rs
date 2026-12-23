@@ -4,6 +4,8 @@
 //!
 //! `design_report verilog`: gateware/fast/rtl/fast_report.v, the words of both builds' reports,
 //! memory calibrated and not.
+//! `design_report verilog release`: gateware/fast/rtl/fast_release_report.v, the same of the
+//! first release's builds (`design::fast_release`).
 //! `design_report check <file> <pattern 0|1> <calibrated 0|1>`: reads the words a simulation
 //! wrote (one hexadecimal word a line, the frame's words in order) with the reader the driver
 //! uses, says what it found and whether it is the report expected.
@@ -12,22 +14,51 @@ use std::process::ExitCode;
 
 use logica_fnirsi_dla_protocol::design::{self, Report};
 
-fn words(pattern: bool, calibrated: bool) -> Vec<u32> {
-    design::fast(pattern, calibrated).encode().expect("the fast design's report encodes")
+/// What a generated module is: its name, the report it holds and the lines that say so.
+struct Module {
+    name: &'static str,
+    report: fn(bool, bool) -> Report,
+    about: &'static [&'static str],
 }
 
-fn verilog() {
+const FAST: Module = Module {
+    name: "fast_report",
+    report: design::fast,
+    about: &[
+        "// The fast design's report (devices/fnirsi-dla/protocol, design::fast), written by",
+        "// `cargo run -p logica-fnirsi-dla-protocol --example design_report verilog`: do not edit.",
+    ],
+};
+
+const RELEASE: Module = Module {
+    name: "fast_release_report",
+    report: design::fast_release,
+    about: &[
+        "// The release builds' report (devices/fnirsi-dla/protocol, design::fast_release), written by",
+        "// `cargo run -p logica-fnirsi-dla-protocol --example design_report verilog release`: do not",
+        "// edit. What the first release offers (gateware/fast/README.md, \"The release build\"): as fast_report.v",
+        "// but for the name, the version 0.4.0, 32 lanes at divide 20 (50 MS/s) at the least, no rates",
+        "// that pack (tag 8) and the stock analyser's rates (tag 13). This is the only place that holds",
+        "// the release to those rates: the design takes every rate it can (rtl/fast_modes.v).",
+    ],
+};
+
+fn verilog(module: &Module) {
+    let words = |pattern, calibrated| -> Vec<u32> {
+        (module.report)(pattern, calibrated).encode().expect("the design's report encodes")
+    };
     println!("// SPDX-License-Identifier: Apache-2.0");
     println!("//");
-    println!("// The fast design's report (devices/fnirsi-dla/protocol, design::fast), written by");
-    println!("// `cargo run -p logica-fnirsi-dla-protocol --example design_report verilog`: do not edit.");
+    for line in module.about {
+        println!("{line}");
+    }
     println!("// Constants for stream_core.v (REPORT = 1), which sends them in answer to a describe frame:");
     println!("// two reports, the memory calibrated or not, which differ in the memory's flags and the");
     println!("// checksum; word 0 in the lowest bits. `last` is the index of the checksum.");
     println!();
     println!("`default_nettype none");
     println!();
-    println!("module fast_report #(");
+    println!("module {} #(", module.name);
     println!("    parameter PATTERN = 0           // 1: the build that sends the test pattern");
     println!(") (");
     println!("    output wire [32*64-1:0] uncalibrated,");
@@ -120,7 +151,7 @@ fn main() -> ExitCode {
     let flag = |at: usize| args.get(at).is_some_and(|arg| arg == "1");
     match args.first().map(String::as_str) {
         Some("verilog") => {
-            verilog();
+            verilog(if args.get(1).is_some_and(|arg| arg == "release") { &RELEASE } else { &FAST });
             ExitCode::SUCCESS
         }
         Some("check") if args.len() == 4 => match check(&args[1], flag(2), flag(3)) {
@@ -135,7 +166,7 @@ fn main() -> ExitCode {
         },
         _ => {
             eprintln!(
-                "usage: design_report verilog | design_report check <file> <pattern 0|1> <calibrated 0|1>"
+                "usage: design_report verilog [release] | design_report check <file> <pattern 0|1> <calibrated 0|1>"
             );
             ExitCode::FAILURE
         }

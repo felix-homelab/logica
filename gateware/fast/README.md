@@ -8,8 +8,9 @@ stock's rate ("The modes", "The modes on a device"), and every width also at any
 1 GS/s divided by a whole number, down to 1 MS/s ("The rates"). Since builds 135 and 136 they
 pack every capture at a word a clock, so each width also samples at twice its plain top (4
 channels at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at 125), gap-free while the signal packs:
-about 64 million changes a second on the bench ("Packed"). For the bench; nothing here is for
-installing.**
+about 64 million changes a second on the bench ("Packed"). The first release's build is these
+builds with a report that offers the stock analyser's stream rates and no more ("The release
+build"); it has not run on a device. For the bench; nothing here is for installing.**
 
 The first gateware step of issue #208 (modes up to 1 GS/s). The 32 inputs are deserialised in
 the I/O at 1 GS/s, the lanes the start's lane map names are kept at the build's rate, packed into
@@ -274,12 +275,53 @@ changes at every sample). Under the plain tops every signal is gap-free, as befo
 - **No trigger in these modes**, nor in any of the fast design's: it has no trigger and no
   window yet (#208 step 7). What it takes: a comparison of K samples a clock against the
   trigger's mask, value and edge (the first that matches, its place in the word); a window
-  before the trigger in the memory or block RAM; and the packer starting a block at the
-  trigger's sample, which may be in the middle of a word (the block layout allows any first
-  index; `word_packer` would need to begin a block with part of a word). Until then a trigger
+  before the trigger in the memory or block RAM; and the samples moved so that the trigger's is
+  the first of a word, with which `word_packer` can begin a block since #241's slice G4 (its
+  `in_cut`, tied to 0 here). Until then a trigger
   is not honoured by these builds: the design reports no window (tag 6 absent), but the driver
   does not yet read that as "no trigger" and would send one (to be decided: refuse a trigger
   for a report without a window).
+
+### The release build
+
+**`fast_release_top`** (`build_release.tcl`) is the capture design of the first release (issue
+#241, slice R1), and **`fast_release_pattern_top`** (`build_release_pattern.tcl`) the same with
+the test pattern, for long runs on the bench without a signal source. They are
+`fast_memory_top` and `fast_pattern_memory_top` with one parameter more (`RELEASE = 1`), and
+that changes one thing, the report:
+
+| Channels | Offered up to | Divide | Samples | When the signal does not pack |
+|---|---|---|---|---|
+| 1 | 1 GS/s, folded | 1 | 125 MB/s | 128 MB/s in blocks |
+| 2 | 1 GS/s, folded | 1 | 250 MB/s | 256 MB/s |
+| 3 to 4 | 500 MS/s | 2 | 250 MB/s | 256 MB/s |
+| 5 to 8 | 250 MS/s | 4 | 250 MB/s | 256 MB/s |
+| 9 to 16 | 125 MS/s | 8 | 250 MB/s | 256 MB/s |
+| 17 to 32 | **50 MS/s** | 20 | 200 MB/s | 204.8 MB/s |
+
+and below each the stock's other rates down to 1 MS/s, 40 and 4 MS/s included.
+
+- **The packer and the DDR3, together, for every capture.** The issue first planned plain blocks
+  for the release; the maintainer decided for the packer on 2026-12-23. The rates offered are
+  gap-free for any signal, as in plain blocks, because none is more than 256 MB/s when nothing
+  packs. What packing adds is room: an ordinary signal needs far less of the link, and the
+  memory then bridges a much longer stall.
+- **The memory is one FIFO over all of the 4 Gbit** (2^25 words of 16 bytes, 512 MiB). With a
+  signal that does not pack it bridges a link that takes nothing for **2.1 s** at 250 MB/s of
+  samples (256 MB/s in blocks), 2.6 s at 32 channels and 50 MS/s, 4.2 s with 1 channel. After
+  that whole samples are dropped, counted and said.
+- **The limit is the report's, not the design's** (`rtl/fast_release_report.v`): name
+  `fast release` or `fast release pattern`, version 0.4.0, 32 lanes at divide 20 at the least,
+  no faster rates for a signal that packs (tag 8), and tag 13, the stock's rate table
+  ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)). A start that asks for a
+  faster rate still gets it, so the bench can use the same image for more, and lifting the limit
+  later changes the report only.
+- **What the host does with it.** The driver reads tag 13 and offers the stock's 15 rates and no
+  others: 62.5 MS/s is refused at every channel count, and 32 channels stop at 50 MS/s. A
+  version of Logica from before it read the tag skips it and also offers 62.5 MS/s up to 16
+  channels. `rtl/fast_release_report.v` is written by `design_report verilog release` from
+  `design::fast_release`, and `check.sh` fails when the file is not what that writes; the
+  testbench also reads it field by field.
 
 ## Files
 
@@ -287,6 +329,8 @@ changes at every sample). Under the plain tops every signal is gap-free, as befo
 |---|---|
 | [`rtl/fast_top.v`](rtl/fast_top.v), [`rtl/fast_pattern_top.v`](rtl/fast_pattern_top.v) | the two builds: the inputs, the test pattern |
 | [`rtl/fast_memory_top.v`](rtl/fast_memory_top.v), [`rtl/fast_pattern_memory_top.v`](rtl/fast_pattern_memory_top.v) | the same with the DDR3 in the path |
+| [`rtl/fast_release_top.v`](rtl/fast_release_top.v), [`rtl/fast_release_pattern_top.v`](rtl/fast_release_pattern_top.v) | the first release's build, and the same with the test pattern |
+| [`rtl/fast_release_report.v`](rtl/fast_release_report.v) | the release's report: the stock's stream rates |
 | [`rtl/fast_design.v`](rtl/fast_design.v) | the design: clocks, inputs, lanes, FIFO, blocks, the stream core, the threshold |
 | [`rtl/fast_clocks.v`](rtl/fast_clocks.v) | the 500 MHz I/O clocks and the 125 MHz word clock, and their start |
 | [`rtl/fast_inputs.v`](rtl/fast_inputs.v) | the 32 deserialisers |
@@ -299,9 +343,10 @@ changes at every sample). Under the plain tops every signal is gap-free, as befo
 | [`rtl/block_pass.v`](rtl/block_pass.v) | packed: the blocks from that FIFO into the core, as they are |
 | [`sim/fast_tb.v`](sim/fast_tb.v), [`sim/fast_inputs_tb.v`](sim/fast_inputs_tb.v), [`sim/fast_models.v`](sim/fast_models.v), [`sim/check.sh`](sim/check.sh) | the check, and our stand-ins for the suite's clock and I/O primitives |
 | [`sim/modes_tb.v`](sim/modes_tb.v), [`sim/check_modes.sh`](sim/check_modes.sh) | the check of the modes and the divider on their own, and of copies with a fault |
+| [`sim/check_release.sh`](sim/check_release.sh) | the check of the release's build, and of copies with a fault |
 | [`sim/memory_stand_in.v`](sim/memory_stand_in.v) | the memory for the simulator: the controller on our model of the DDR3, without the PHY |
 | [`constraints/fast.fdc`](constraints/fast.fdc), [`constraints/fast_memory.fdc`](constraints/fast_memory.fdc) | the inputs design's pins without the second pins, and the clocks; the same with the memory's pins and clocks |
-| [`build.tcl`](build.tcl), [`build_pattern.tcl`](build_pattern.tcl), [`build_memory.tcl`](build_memory.tcl), [`build_pattern_memory.tcl`](build_pattern_memory.tcl) | the four builds in Pango Design Suite |
+| [`build.tcl`](build.tcl), [`build_pattern.tcl`](build_pattern.tcl), [`build_memory.tcl`](build_memory.tcl), [`build_pattern_memory.tcl`](build_pattern_memory.tcl), [`build_release.tcl`](build_release.tcl), [`build_release_pattern.tcl`](build_release_pattern.tcl) | the six builds in Pango Design Suite |
 | [`PROVENANCE.md`](PROVENANCE.md) | what was looked at |
 
 ## Checking it in a simulator
@@ -415,7 +460,8 @@ local one byte for byte, and the decoder passes it folded.
 the start's bits 23:0): 8 lanes at 5, 6, 10 and 1,000 ns, 16 at 9, 10 and 1,000, 32 at 20, 1,000
 and 10 (100 MS/s, more than the core's way), 4 at 3, 4, 5, 7, 100 and 1,000, the test pattern
 and for 1-2-5 steps also the inputs. Every run checks the blocks as before, that part 1's
-blocks come at the rate asked for to 1 % (`part 1: ... MS/s`), that a rate over the core's way
+blocks come at the rate asked for to 1 % (`part 1: ... MS/s`, since #208's packer by the samples
+the blocks say they hold, so that blocks of runs are checked too), that a rate over the core's way
 comes slower and drops whole blocks, said, and the reference decoder every sample of the
 pattern. The inputs' walking one steps every sample where a sample is 4 ns or longer or does
 not divide 4 ns, and each lane must be high exactly when its input is. Runs whose block takes
@@ -491,6 +537,45 @@ limit ended, and 151 with the rest). The whole of `check.sh`, with the reference
 reports, then ran on the Mac (Icarus Verilog 13): all 61 runs pass, and so do the six at 40 and
 4 MS/s that came with #249.
 
+**The release build** (2026-12-23, #241): `check_release.sh`, which needs no cargo, runs
+`fast_tb.v` with `RELEASE = 1`: the packer, the DDR3's controller on our model of the memory (32
+blocks here, not 512 MiB) and the release's report. `check.sh` runs it too, and hands the
+pattern's blocks to the reference decoder. Every top the release offers runs with each of these:
+
+- **A signal that does not pack** (`NOISE`): all 32 inputs change at random every nanosecond, and
+  every sample of every channel must be what its input was. The link stalls, then takes too
+  little: the memory fills to its 32 blocks, and the samples the blocks say were dropped are
+  exactly those the packer dropped.
+- **A stalled link that recovers** (`RECOVER`): the link takes nothing for 24 blocks' time, less
+  than the memory holds, then goes on. Nothing may be dropped, the memory must run empty, and the
+  blocks after that must go past it again.
+- **The walking one** through the lane map, and **the test pattern**, which packs in part; at the
+  tops of 4 to 32 channels also the pattern that changes at every sample, and at every 16th,
+  which packs.
+
+Then the stock's rates below the tops, 40 and 4 MS/s among them. The report is read field by
+field as the design sends it, against the stock's table. The testbench now checks every sample of
+the pattern itself, in every run, so that a run without the reference decoder finds a wrong one.
+At 32 channels and 50 MS/s, whose map to the inputs the walking one and the noise check for all
+32 (the pattern leaves the upper lanes at 0 in so short a run):
+
+```text
+noise, 20 ns: 59 blocks in 295.0 us, 50.000 MS/s; 145 blocks, 36,094 samples of 32 channels right,
+              3,604 dropped by the packer and said, the memory full (32 blocks)
+stall, 20 ns: the link stalled for 120.0 us, the memory held 23 of 32 blocks and ran empty again;
+              137 blocks, 34,136 samples right, 0 dropped
+```
+
+Eight copies with one fault each must fail, and do: 62.5 MS/s offered at 32 channels, a rate left
+out, a wrong checksum, a sample every 21 ns instead of 20, two inputs swapped, a lost bit, a drop
+the block does not say, and a memory that is written on when it is full.
+
+All of it ran on the build server: the eight faults and 8 of the runs in sim 167, the other 36 in
+168 to 170. Then 12 of the bench builds' runs, packed and plain, with the testbench as it is now
+(sim 172). The whole of `check.sh` then ran on the Mac (Icarus Verilog 13), and the reference
+decoder reads every block of the pattern's 16 release runs; the six bench runs of #249 pass too.
+`check.sh` also compares `fast_release_report.v` with what `design_report verilog release` writes.
+
 ## Building it
 
 ```text
@@ -499,8 +584,9 @@ pds_shell.exe -file gateware/fast/build.tcl -work_dir gateware/fast/build
 ```
 
 `build_pattern.tcl` builds `fast_pattern_top` the same way, `build_memory.tcl` and
-`build_pattern_memory.tcl` the two with the memory. The archive for the build server needs
-`gateware/fast`, `stream`, `send`, `hear` and `packer`, and `memory` for the last two.
+`build_pattern_memory.tcl` the two with the memory, `build_release.tcl` and
+`build_release_pattern.tcl` the release's. The archive for the build server needs
+`gateware/fast`, `stream`, `send`, `hear` and `packer`, and `memory` for the last four.
 
 2026-12-19, Pango Design Suite 2024.2-SP2, both from the archive above, timing met on the first
 seed:
@@ -622,6 +708,44 @@ set of words is gathered, not six. The divider's outputs that no mode reads (the
 lanes of slots 1 to 7) are removed by the suite today; a part that reads them all, as the trigger
 will, brings them back. The packed builds' worst paths are inside the packer, which this does not
 touch.
+
+2026-12-23 (later), the release build (#241, R1), from one archive (`c1b01135...`); timing met on
+the first seed:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 165 | `fast_release_top` | +0.530 ns (word clock) | +0.530 ns (134 MHz) | +0.843 ns (109 MHz) | +0.890 ns (134 MHz) | 6,634 (38 %) | 5,051 | 11 of 48 | `76821739...` |
+| 166 | `fast_release_pattern_top` | +0.421 ns (word clock) | +0.421 ns (132 MHz) | +0.761 ns (108 MHz) | +1.501 ns (146 MHz) | 6,143 (35 %) | 4,424 | 9 of 48 | `857ca104...` |
+
+Hold slack at least +0.155 ns (165), +0.195 ns (166). `fast_memory_top` and
+`fast_pattern_memory_top` built from the same change have the bitstreams of 141 and 144, byte for
+byte (builds 158, 159): the new parameter does nothing where it is not set.
+
+**What is left for the rest of #241.** Its limits are 70 % of the LUTs and +0.3 ns. The LUTs are
+no worry: 5,641 to that limit, 37 block RAMs free. The issue's first estimate, for the packed
+design, was about 2,400 LUTs and 11 block RAMs for the trigger with the packer's `cut`, the
+settings, the outputs and the light (the threshold needs no gateware but its report), which comes
+to about 9,000 LUTs (52 %) and 22 block RAMs. **The word clock is what is tight**: 0.23 ns above
+the limit with the inputs and 0.12 with the pattern, all of it inside the packer, which the `cut`
+has to change. Those are single seeds; more were not tried. (The next builds gave the word clock
+0.7 to 0.9 ns more.)
+
+2026-12-23 (later still), the packer with the trigger's `cut` and shorter paths (#241, G4;
+[packer](../packer/README.md#at-a-word-a-clock)), from one archive (`e004e5b1...`); timing met on
+the first seed:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 175 | `fast_release_top` | +1.135 ns (link) | +1.239 ns (148 MHz) | +1.282 ns (115 MHz) | +1.135 ns (139 MHz) | 6,597 (38 %) | 5,075 | 10 of 48 | `473bea8b...` |
+| 176 | `fast_release_pattern_top` | +1.103 ns (core) | +1.300 ns (149 MHz) | +1.103 ns (112 MHz) | +1.246 ns (141 MHz) | 6,089 (35 %) | 4,448 | 9 of 48 | `e9dd71a9...` |
+
+Hold slack at least +0.200 ns. The cut is tied to 0 in these, so the suite removes its few
+registers. **With the cut in use** (`in_cut` from a register fed by the samples, set in the archive
+only, a trial and not a design to load): +1.037 ns on the word clock and 6,589 LUTs with the inputs
+(177), +0.933 ns and 6,105 LUTs with the pattern (178). One seed each. The blocks are those of 165
+and 166, clock for clock, in simulation; none of these builds has run on a device. The bench's
+packed builds (`fast_memory_top`, `fast_pattern_memory_top`) share the packer and so no longer give
+the bitstreams of 141 and 144; they were not built again.
 
 ## On the bench
 
@@ -1060,6 +1184,8 @@ the hour was still running when this was written, so no full hour without a drop
 
 ## Not done
 
+- The release build on a device: no run yet of builds 165 and 166, and none is recorded at 32
+  channels and 50 MS/s with any build ("The release build").
 - A signal on the inputs (the Nucleo or the loopback of PWM0 to PWM3, with the maintainer), the
   skew between inputs and banks (an `IODELAY` sweep), and the input network at 1 Gb/s.
 - A faster relay (#208): with the memory nothing is dropped as long as the relay passes more than
