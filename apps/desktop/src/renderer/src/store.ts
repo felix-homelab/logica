@@ -521,7 +521,7 @@ export function onEngineEvent(listener: (e: EngineEvent) => void): () => void {
 /** How often the window looks for devices while devices are on screen. */
 export const DEVICE_WATCH_MS = 2000;
 
-type Listed = { info: { id: string; waiting?: string | null; problem?: string | null; firmware?: string | null }; connected: boolean; capturing: boolean; holder?: string | null; outputs?: { enabled: boolean }[] };
+type Listed = { info: { id: string; needsFirmware?: boolean; waiting?: string | null; problem?: string | null; firmware?: string | null }; connected: boolean; capturing: boolean; holder?: string | null; outputs?: { enabled: boolean }[] };
 // an analyser that got its firmware keeps its id: what changes is that it no longer waits
 const listed = (devices: Listed[]): string =>
   JSON.stringify(devices.map((d) => [d.info.id, d.connected, d.capturing, d.holder ?? null, d.info.waiting ?? null, d.info.problem ?? null, d.info.firmware ?? null, d.outputs?.map((o) => o.enabled) ?? []]));

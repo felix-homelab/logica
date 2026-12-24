@@ -163,6 +163,7 @@ fn identify(transport: &mut dyn Transport) -> Result<Option<DeviceInfo>, DeviceE
         updatable: true,
         problem: None,
         waiting: None,
+        needs_firmware: false,
     }))
 }
 

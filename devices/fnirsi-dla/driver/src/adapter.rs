@@ -72,12 +72,19 @@ fn what_runs(transport: &mut dyn Transport) -> Runs {
     }
 }
 
-/// The sentence for an analyser that runs our firmware.
-fn our_firmware_note(version: [u8; 3]) -> String {
-    format!(
-        "It runs Logica's own firmware {}.{}.{}, so its firmware needs no update. It cannot capture yet: that firmware captures on USB 3 with a capture design of Logica's in the FPGA, and this analyser has no design loaded or is on USB 2. Load a design and move it to USB 3 from the bench (dla_fw load, dla_fw usb3 stay).",
-        version[0], version[1], version[2]
-    )
+/// The sentence for an analyser that cannot capture with our firmware when the firmware does not
+/// say why itself: it is on USB 2, or it is a build that cannot relay a capture.
+fn our_firmware_note(version: [u8; 3], link: u8) -> String {
+    let [major, minor, patch] = version;
+    if link == 3 {
+        format!(
+            "It runs Logica's own firmware {major}.{minor}.{patch}, an early build that cannot capture. Update its firmware to use it."
+        )
+    } else {
+        format!(
+            "It is on USB 2, and Logica's own firmware {major}.{minor}.{patch} captures on USB 3 only. Use a USB 3 port and cable, then plug the analyser in again. An early build moves to USB 3 only when told to from the bench (dla_fw usb3 stay)."
+        )
+    }
 }
 
 /// The analyser as the list shows it while it runs our firmware.
@@ -111,9 +118,13 @@ fn our_firmware_listing(
         port,
         link_speed,
         channels: if captures { channels } else { 0 },
-        updatable: false,
+        // through our bootloader, which started it (ADR 0019)
+        updatable: true,
         problem: None,
-        waiting: why.or_else(|| (!captures).then(|| our_firmware_note(version))),
+        // a slow port is not helped by firmware, nor is a design that is still starting
+        needs_firmware: why::design_is_wrong(description)
+            || (!captures && why.is_none() && description.link == 3),
+        waiting: why.or_else(|| (!captures).then(|| our_firmware_note(version, description.link))),
     }
 }
 
@@ -155,6 +166,7 @@ fn waiting_listing(
             "It waits in its bootloader and cannot capture: {}. {advice}",
             description.waiting.reason()
         )),
+        needs_firmware: true,
     }
 }
 
@@ -177,6 +189,7 @@ fn unopened(error: &DeviceError) -> DeviceInfo {
         updatable: false,
         problem: Some(format!("It is connected, but Logica cannot open it: {} {advice}", error.0)),
         waiting: None,
+        needs_firmware: false,
     }
 }
 
@@ -452,14 +465,31 @@ mod tests {
 
     #[test]
     fn the_note_for_our_firmware_says_why_and_what_to_do() {
-        let note = our_firmware_note([0, 2, 0]);
-        assert!(
-            note.contains("0.2.0")
-                && note.contains("USB 3")
-                && note.contains("dla_fw load")
-                && note.contains("needs no update")
-                && !note.contains("Update firmware")
-        );
+        let on_usb2 = our_firmware_note([0, 2, 0], 2);
+        assert!(on_usb2.contains("0.2.0 captures on USB 3 only") && on_usb2.contains("Use a USB 3 port"));
+        assert!(!on_usb2.contains("Update its firmware"), "that does not help on USB 2");
+        assert!(our_firmware_note([0, 2, 0], 3).contains("Update its firmware"));
+    }
+
+    #[test]
+    fn our_firmware_can_be_updated_and_needs_it_only_when_that_helps() {
+        use ours_wire::{DesignState, Usb2Why};
+        let listed = |link, design, usb2_why, capabilities| {
+            let description = ours_wire::Description { design, usb2_why, capabilities, ..described(link) };
+            let info = our_firmware_listing(&description, None, Some("1-2".into()), None);
+            assert!(info.updatable, "{design:?}");
+            (info.waiting.is_some(), info.needs_firmware)
+        };
+        let relays = ours_wire::CAN_RELAY;
+        assert_eq!(listed(3, Some(DesignState::Answered), None, relays), (false, false), "it captures");
+        assert_eq!(listed(3, Some(DesignState::Starting), None, relays), (true, false), "soon ready");
+        for wrong in [DesignState::Silent, DesignState::OtherInterface, DesignState::NotAReport] {
+            assert_eq!(listed(3, Some(wrong), None, relays), (true, true), "{wrong:?}");
+            assert_eq!(listed(2, Some(wrong), Some(Usb2Why::NoHost), relays), (true, true), "{wrong:?}");
+        }
+        assert_eq!(listed(2, None, Some(Usb2Why::NoHost), relays), (true, false), "another port helps");
+        assert_eq!(listed(2, None, None, relays), (true, false), "a firmware that does not say why");
+        assert_eq!(listed(3, None, None, 0), (true, true), "a build that cannot relay");
     }
 
     fn described(link: u8) -> ours_wire::Description {
@@ -537,6 +567,7 @@ mod tests {
         for (byte, name) in [(0xFA, "FNIRSI DLA-32 Plus"), (0xFC, "FNIRSI DLA-16 Plus")] {
             let info = listed(Some(byte));
             assert_eq!(info.model, name);
+            assert!(info.needs_firmware);
             assert!(info.waiting.unwrap().contains("Update its firmware"));
         }
         for unknown in [None, Some(0xFF), Some(0x00), Some(0x32)] {

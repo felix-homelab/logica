@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **An analyser with Logica's firmware can be updated from the app,** as one with FNIRSI's firmware
+  behind Logica's bootloader could before. One whose FPGA design is missing or does not fit reads
+  "Needs a firmware update"; one on USB 2 says that Logica's firmware captures on USB 3 only and what
+  to do. `device.list` has a new field, `needsFirmware`, for the difference. Tested with a pretend
+  analyser; not run on a device. (#315)
+
 - **The sample rate list says how many channels a fast rate allows,** for example "1 GS/s (max 2
   channels)" instead of "(fewer channels)". (#304)
 

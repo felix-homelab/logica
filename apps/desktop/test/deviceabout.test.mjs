@@ -89,11 +89,12 @@ test('a DLA on Logica\'s firmware is told from one on the stock firmware by the 
   assert.equal(ownFirmware({ driver: 'fnirsi-dla', firmware: 'Logicalx 0.1.0' }), null);
 });
 
-test('an analyser that cannot capture waits for firmware in its bootloader, or needs a capture design under ours', () => {
+test('an analyser that cannot capture waits for firmware in its bootloader, or needs a design or another port under ours', () => {
   const why = 'It cannot capture.';
   assert.equal(incapable({ driver: 'fnirsi-dla', firmware: null, waiting: why }), 'firmware', 'the bootloader has no firmware');
   assert.equal(incapable({ driver: 'fnirsi-dla', firmware: '1.3', waiting: why }), 'firmware', 'the vendor firmware');
-  assert.equal(incapable({ driver: 'fnirsi-dla', firmware: 'Logica 0.2.0', waiting: why }), 'design', 'ours: no update helps');
+  assert.equal(incapable({ driver: 'fnirsi-dla', firmware: 'Logica 0.2.0', waiting: why, needsFirmware: true }), 'design', 'ours: its design is missing');
+  assert.equal(incapable({ driver: 'fnirsi-dla', firmware: 'Logica 0.2.0', waiting: why, needsFirmware: false }), 'other', 'ours on USB 2: no update helps');
   assert.equal(incapable({ driver: 'fnirsi-dla', firmware: 'Logica 0.2.0', waiting: null }), null, 'it captures');
   assert.equal(incapable({ driver: 'fnirsi-dla', firmware: null }), null);
 });

@@ -742,6 +742,7 @@ mod tests {
                 updatable: false,
                 problem: None,
                 waiting: None,
+                needs_firmware: false,
             },
             caps: Capabilities {
                 channels: vec![0, 1],

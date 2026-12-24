@@ -2,7 +2,7 @@
 // agent connects.
 import { Button, Icon, Mark } from '@logica/ui';
 import { count, rate } from './format.ts';
-import { incapable } from './deviceabout.ts';
+import { INCAPABLE, incapable } from './deviceabout.ts';
 import { FirmwareBadge } from './FirmwareBadge.tsx';
 import { openDialog, openFiles, openFirmware, openSide, useDeviceWatch, useStore } from './store.ts';
 
@@ -79,8 +79,8 @@ export function Start() {
               </span>
               {d.info.problem ? (
                 <span className="state">Cannot be opened</span>
-              ) : incapable(d.info) === 'design' ? (
-                <span className="state">Needs a capture design</span>
+              ) : incapable(d.info) === 'other' ? (
+                <span className="state">{INCAPABLE.other}</span>
               ) : d.info.waiting ? (
                 <Button onPress={() => openFirmware(d.info)}>Update firmware…</Button>
               ) : (

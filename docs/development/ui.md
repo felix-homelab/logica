@@ -246,7 +246,9 @@ command exists for agents and the command line too (ADR 0001).
   firmware it is. The window tells the two apart by the `firmware` the driver reports: "Logica
   x.y.z" for ours (`adapter.rs`), the vendor's own number for the stock firmware, which gets no
   badge. No contract change: the field was already there. The e2e test uses a pretend DLA
-  (`LOGICA_TEST_OWN_FIRMWARE_DEVICE=1`).
+  (`LOGICA_TEST_DLA`). An analyser on Logica's firmware that cannot capture reads "Needs a firmware
+  update" only when its driver says that firmware helps (`needsFirmware`: its FPGA design is missing
+  or does not fit), else "Cannot capture yet", as on USB 2, with the reason below it.
 - Resizable panels: the side panel, the inspector (each with its own remembered width, in
   the same place) and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,

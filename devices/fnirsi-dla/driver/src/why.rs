@@ -23,13 +23,13 @@ pub fn why_not(description: &Description) -> Option<String> {
     };
     let link = match description.usb2_why.filter(|_| usb2) {
         Some(Usb2Why::NoHost) => Some(
-            "It is on USB 2, where it cannot capture, because no computer answered it on USB 3. Use a USB 3 port and cable, then plug the analyser in again.",
+            "It is on USB 2, and Logica's own firmware captures on USB 3 only: no computer answered it on USB 3. Use a USB 3 port and cable, then plug the analyser in again.",
         ),
         Some(Usb2Why::DidNotHold) => Some(
-            "It is on USB 2, where it cannot capture, because the USB 3 link did not hold. Try another USB 3 port or cable, then plug the analyser in again.",
+            "It is on USB 2, and Logica's own firmware captures on USB 3 only: the USB 3 link did not hold. Try another USB 3 port or cable, then plug the analyser in again.",
         ),
         Some(Usb2Why::Asked) => Some(
-            "It is on USB 2, where it cannot capture, because it was told to be there (dla_fw usb3 leave). Plug the analyser in again, or run dla_fw usb3 stay.",
+            "It is on USB 2, and Logica's own firmware captures on USB 3 only: it was told to stay on USB 2 (dla_fw usb3 leave). Plug the analyser in again, or run dla_fw usb3 stay.",
         ),
         None => None,
     };
@@ -37,6 +37,15 @@ pub fn why_not(description: &Description) -> Option<String> {
         "Its FPGA design is still starting, which takes a few seconds after plugging in. It is ready in a moment.",
     );
     design.or(link).or(starting).map(str::to_string)
+}
+
+/// Whether the firmware says that the design in the FPGA is missing or not one for it, so that
+/// writing both again is what helps.
+pub fn design_is_wrong(description: &Description) -> bool {
+    matches!(
+        description.design,
+        Some(DesignState::Silent | DesignState::OtherInterface | DesignState::NotAReport)
+    )
 }
 
 #[cfg(test)]
