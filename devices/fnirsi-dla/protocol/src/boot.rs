@@ -50,6 +50,11 @@ pub const PAGE_BYTES: u32 = 0x100;
 /// The size of U38 in bytes.
 pub const FPGA_BYTES: u32 = 0x100_0000;
 
+/// The word of the code flash that holds the two model bytes: bytes `0x18` to `0x1B` of the
+/// factory block at `0x6F000`, outside everything the bootloader erases or programs
+/// (`devices/fnirsi-dla/docs/mcu-firmware.md`, "Model selection").
+pub const MODEL_WORD_AT: u32 = 0x6_F018;
+
 /// Record kind: FNIRSI's application.
 pub const KIND_VENDOR: u8 = 1;
 /// Record kind: an application of ours.
@@ -61,6 +66,28 @@ pub const WATCHDOG: u8 = 0x02;
 
 /// The longest command: the program command with a whole page.
 pub const MAX_COMMAND_BYTES: usize = 12 + PAGE_BYTES as usize;
+
+/// The four bytes whose CRC-32 is `crc`. The bootloader does not read the flash out, but over
+/// one word the sum can be run backwards: every word has its own, so `0xC3` of 4 bytes says
+/// what they are.
+pub fn word_of_crc32(crc: u32) -> [u8; 4] {
+    // the register after the last bit, then 32 steps back; its top bit says whether the
+    // polynomial (which has it set) was put in
+    let mut register = !crc;
+    for _ in 0..32 {
+        register =
+            if register & 0x8000_0000 == 0 { register << 1 } else { (register ^ 0xEDB8_8320) << 1 | 1 };
+    }
+    // the sum starts with all ones, to which the word is added
+    (!register).to_le_bytes()
+}
+
+/// The model byte in the word at [`MODEL_WORD_AT`]: the second one, unless it was never written
+/// (`0x00` or `0xFF`), then the first, as FNIRSI's application and our firmware read it.
+pub fn model_byte(word: [u8; 4]) -> u8 {
+    let [first, second, ..] = word;
+    if second == 0x00 || second == 0xFF { first } else { second }
+}
 
 /// A command that cannot be built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

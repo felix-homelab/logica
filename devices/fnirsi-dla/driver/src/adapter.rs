@@ -17,7 +17,7 @@ use logica_device::{
 use super::boot::{Bootloader, Link, UsbLink};
 use super::capture::{OurAnalyser, can_capture};
 use super::driver::{FnirsiDla, identity, is_real_serial, read_serial};
-use super::firmware::{DlaFirmware, plan_unseen};
+use super::firmware::{DlaFirmware, bootloader_image, plan_unseen};
 use super::ours::Firmware;
 use super::{boot_wire, mcu, ours_wire};
 use logica_device::usb::NusbTransport;
@@ -124,11 +124,28 @@ fn waiting_info(transport: NusbTransport) -> Option<DeviceInfo> {
     let (port, link_speed) = (transport.port_path(), transport.link_speed());
     let mut bootloader = Bootloader::identify(UsbLink::new(transport)).ok()?;
     let description = bootloader.describe().ok()?;
-    Some(DeviceInfo {
+    // a model that cannot be read is listed as one that is not known
+    let model = bootloader.model_byte().ok();
+    Some(waiting_listing(&description, model, port, link_speed))
+}
+
+/// What the list says of an analyser in our bootloader, with the model byte that was read.
+fn waiting_listing(
+    description: &boot_wire::Description,
+    model: Option<u8>,
+    port: Option<String>,
+    link_speed: Option<String>,
+) -> DeviceInfo {
+    let name = model.and_then(ours_wire::model_name).map(|(name, _)| name);
+    let advice = if name.is_some() {
+        "Update its firmware to use it."
+    } else {
+        "Logica does not know which model it is, so it writes no firmware to it."
+    };
+    DeviceInfo {
         id: identity(None, port.as_deref()),
         driver: "fnirsi-dla".to_string(),
-        // which of the two it is, is in a part of the flash the bootloader does not read out
-        model: "FNIRSI DLA-16/32 Plus".to_string(),
+        model: name.unwrap_or("FNIRSI DLA-16/32 Plus").to_string(),
         serial: None,
         firmware: None,
         port,
@@ -137,10 +154,10 @@ fn waiting_info(transport: NusbTransport) -> Option<DeviceInfo> {
         updatable: false,
         problem: None,
         waiting: Some(format!(
-            "It waits in its bootloader and cannot capture: {}. Update its firmware to use it.",
+            "It waits in its bootloader and cannot capture: {}. {advice}",
             description.waiting.reason()
         )),
-    })
+    }
 }
 
 /// The analyser as the list shows it when it is connected but cannot be opened.
@@ -383,7 +400,19 @@ impl FirmwareUpdate for DlaUpdate {
         if let Self::Running { target } = self {
             // the file is read before the analyser is touched
             plan_unseen(file)?;
-            *self = Self::Waiting(enter(target, progress)?);
+            let mut firmware = enter(target, progress)?;
+            // only now can the model be asked: an analyser that nothing may be written to is
+            // not left waiting. A bootloader file is for either model.
+            if !bootloader_image(file)
+                && let Err(why) = firmware.model()
+            {
+                let back = match firmware.start_again() {
+                    Ok(()) => "It was restarted into its firmware again.".to_string(),
+                    Err(error) => format!("It could not be restarted and waits in its bootloader: {error}"),
+                };
+                return Err(DeviceError::new(format!("{why} Nothing was written. {back}")));
+            }
+            *self = Self::Waiting(firmware);
         }
         match self {
             Self::Waiting(firmware) => firmware.run(file, progress),
@@ -476,5 +505,26 @@ mod tests {
         assert_eq!(found(&["1/1", "2/7"]).as_deref(), Some("2/7"), "the only one that is new");
         assert_eq!(found(&["1/1", "2/7", "2/8"]), None, "two new ones: it is not clear");
         assert_eq!(found(&["2/2", "1/1", "2/8"]).as_deref(), Some("2/2"));
+    }
+
+    #[test]
+    fn an_analyser_in_the_bootloader_is_listed_by_its_model() {
+        let description = boot_wire::Description {
+            protocol: boot_wire::PROTOCOL_VERSION,
+            waiting: boot_wire::Wait::NoRecord,
+            record: None,
+        };
+        let listed = |model| waiting_listing(&description, model, Some("1-2".into()), None);
+        for (byte, name) in [(0xFA, "FNIRSI DLA-32 Plus"), (0xFC, "FNIRSI DLA-16 Plus")] {
+            let info = listed(Some(byte));
+            assert_eq!(info.model, name);
+            assert!(info.waiting.unwrap().contains("Update its firmware"));
+        }
+        for unknown in [None, Some(0xFF), Some(0x00), Some(0x32)] {
+            let info = listed(unknown);
+            assert_eq!(info.model, "FNIRSI DLA-16/32 Plus", "{unknown:?}");
+            assert!(info.waiting.unwrap().contains("does not know which model"), "{unknown:?}");
+            assert_eq!((info.id.as_str(), info.channels), ("usb/1-2", 0));
+        }
     }
 }

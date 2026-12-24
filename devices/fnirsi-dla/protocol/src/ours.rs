@@ -411,11 +411,17 @@ pub struct Description {
 impl Description {
     /// The model's name and its number of channels, when the model byte is one we know.
     pub fn model_name(&self) -> Option<(&'static str, u8)> {
-        match self.model {
-            MODEL_DLA32 => Some(("FNIRSI DLA-32 Plus", 32)),
-            MODEL_DLA16 => Some(("FNIRSI DLA-16 Plus", 16)),
-            _ => None,
-        }
+        model_name(self.model)
+    }
+}
+
+/// The name and the number of channels of the analyser with this model byte, when it is one we
+/// know.
+pub fn model_name(model: u8) -> Option<(&'static str, u8)> {
+    match model {
+        MODEL_DLA32 => Some(("FNIRSI DLA-32 Plus", 32)),
+        MODEL_DLA16 => Some(("FNIRSI DLA-16 Plus", 16)),
+        _ => None,
     }
 }
 
