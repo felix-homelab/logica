@@ -30,14 +30,14 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   `1337`, so an analyser changes its serial number while it is in the bootloader, and Logica
   finds it again by its USB port. To Windows the new number is a new device, which gets its
   driver by itself where nothing else claims the ID (not tried).
-- **Sets the design's light and keeps outputs from being left on** (`src/commands/watch.rs`),
-  only for a design that reports tag 12. It asks the design for its report itself, with the
-  HSPI block, and leaves the block as it was. Not yet run on a device; the fast design's
-  release builds have the light's and the outputs' part, simulated and not run on a device
-  either ([gateware/fast](../../gateware/fast/README.md#the-release-build)). An exchange with a design that does not answer
-  holds the loop up for about 12 ms, which a USB 3 link that trains does not bear, so nothing is
-  sent from the start of USB 3 until the computer has set the device up and has either sent a
-  command or had a second more. What is due waits, or goes out between two links.
+- **Sets the design's light and keeps outputs from being left on** (`src/commands/watch.rs`), only
+  for a design that reports tag 12. It asks the design for its report itself, with the HSPI block,
+  and leaves the block as it was. Not yet run on a device; the fast design's release builds have the
+  light's and the outputs' part, simulated and not run on a device either
+  ([gateware/fast](../../gateware/fast/README.md#the-release-build)). An exchange with a design that
+  does not answer holds the loop up for about 12 ms, which a USB 3 link that trains does not bear,
+  so nothing is sent from the start of USB 3 until the computer has set the device up and has either
+  sent a command or had a second more. What is due waits, or goes out between two links.
   - Light: white (ready) on USB 3 with a design that can capture, yellow on USB 2, red for a
     fault (memory not calibrated, or no width left to offer; asked again for some seconds, as
     the memory takes a moment to calibrate). Nothing is sent while the host has the block, and
@@ -352,10 +352,10 @@ change and one with it say the same. Tell them apart by the image, not by the ve
 | with the design's state (#240, slice 5) | 49,044 | `0xb140965f` | USB 3, and `dla_fw describe` says what the design is |
 | with the second look for USB 3 (#240) | 49,116 | `0xf8fdb5e5` | USB 3, also after a sleeping computer woke |
 
-`dla_boot verify firmware.bin`, in the bootloader, compares a file with what is installed and
-prints the file's size and CRC-32; the image script prints the size only. Without the bootloader: unplug the analyser, plug
-it into a USB 3 port and ask `dla_fw describe` at once. Later images have other numbers: build
-the commit in question.
+`dla_boot verify firmware.bin`, in the bootloader, compares a file with what is installed and prints
+the file's size and CRC-32; the image script prints the size only. Without the bootloader: unplug
+the analyser, plug it into a USB 3 port and ask `dla_fw describe` at once. Later images have other
+numbers: build the commit in question.
 
 ## Installing it
 
@@ -388,29 +388,33 @@ same byte for byte as before the feature existed; CI looks that the words are no
 
 ## From the computer
 
-Logica lists an analyser that runs this firmware with its model and the firmware's version,
-and offers "Update firmware…", which sends it into the bootloader and writes FNIRSI's firmware
-(the driver's `adapter.rs`). On USB 3 it is listed with its channels and captures in Stream
-(the driver's `capture.rs`). The FPGA has to hold a capture design of ours (`gateware/inputs` or
-a build of `gateware/fast`, loaded with `dla_fw load` and moved to USB 3 with `dla_fw usb3
-stay`); a start it does not take is refused with that sentence. What the analyser offers comes
-from the design's report when it is opened (below, and the driver's `design.rs`): its rates,
-how many channels at which rate, any choice of inputs where the design has the lane map,
-trigger levels and, with firmware that switches them off when the computer goes away, outputs.
-Without a report it offers what the designs from before it take: 100 MHz divided by a whole
-number, 8, 16 or 32 channels as the highest enabled one needs, one trigger level of levels and
-one edge, up to 4,088 samples before it. A capture through the driver on a design's report has
-not been run on a device. On USB 2 the list says why it cannot capture, and opening it is refused with the same
-sentence. A firmware that relays until stopped is asked for a relay without a count, which the
-capture's end or the person's stop ends; on the firmware before it the relay has the most
-packets it counts, and a capture it cuts short says so in a warning. `dla_probe` says which
-relay the firmware has, `dla_fw describe` too. When the analyser is opened, a firmware that can
-ask the design for its report (bit 2 of byte 12) is asked to, with the HSPI block on for that
-only and at most about 30 ms of waiting; what the analyser offers then comes from the report
-(`devices/fnirsi-dla/docs/packed-stream.md`, "The design reports itself"). Firmware from
-before #227 cannot, and a design that does not answer (every one from before the report) leaves the
-fixed capabilities above; a report that cannot be read leaves them too, and the first capture
-says why. `dla_fw design` asks by hand.
+Logica lists an analyser that runs this firmware with its model and the firmware's version, and
+offers "Update firmware…", which sends it into the bootloader and writes FNIRSI's firmware (the
+driver's `adapter.rs`). On USB 3 it is listed with its channels and captures in Stream (the driver's
+`capture.rs`). The FPGA has to hold a capture design of ours (`gateware/inputs` or a build of
+`gateware/fast`, loaded with `dla_fw load` and moved to USB 3 with `dla_fw usb3 stay`); a start it
+does not take is refused with that sentence. What the analyser offers comes from the design's report
+when it is opened (below, and the driver's `design.rs`): its rates, how many channels at which rate,
+any choice of inputs where the design has the lane map, trigger levels and, with firmware that
+switches them off when the computer goes away, outputs. Without a report it offers what the designs
+from before it take: 100 MHz divided by a whole number, 8, 16 or 32 channels as the highest enabled
+one needs, one trigger level of levels and one edge, up to 4,088 samples before it. Captures through
+the driver on a design's report ran on a DLA-32 Plus on 2026-12-23: about 38,000 on the report of
+the fast design's release pattern build 228, the firmware of #227 installed (it says 0.2.0), nothing
+wired and the outputs off, with the driver of `main` at `16b1c2c` changed locally (not committed) to
+ask for the report twice
+([gateware/fast](../../gateware/fast/README.md#the-release-build-on-a-device)). The driver's fixes
+since (#275, #277), outputs, the lanes in use and real signals have not run on a device. On USB 2
+the list says why it cannot capture, and opening it is refused with the same sentence. A firmware
+that relays until stopped is asked for a relay without a count, which the capture's end or the
+person's stop ends; on the firmware before it the relay has the most packets it counts, and a
+capture it cuts short says so in a warning. `dla_probe` says which relay the firmware has, `dla_fw
+describe` too. When the analyser is opened, a firmware that can ask the design for its report (bit 2
+of byte 12) is asked to, with the HSPI block on for that only and at most about 30 ms of waiting;
+what the analyser offers then comes from the report (`devices/fnirsi-dla/docs/packed-stream.md`,
+"The design reports itself"). Firmware from before #227 cannot, and a design that does not answer
+(every one from before the report) leaves the fixed capabilities above; a report that cannot be read
+leaves them too, and the first capture says why. `dla_fw design` asks by hand.
 
 For the bench there is a tool of its own, which is not an engine command and not reachable
 through MCP:
@@ -1016,8 +1020,8 @@ None of this has been seen on a device with the images that hold it.
 
 - **Why the short path did not raise the relay's rate** ([measured
   2026-12-23](#the-relays-short-path-measured-2026-12-23)): the event to the next arming fell
-  from 1.7 to 1.1 µs, the rate stayed at 268 MB/s. A capture through the driver with the
-  report a design gives has not been run.
+  from 1.7 to 1.1 µs, the rate stayed at 268 MB/s. (Captures through the driver on a design's
+  report have run since, on 2026-12-23: [From the computer](#from-the-computer).)
 
 - **Of the link to the FPGA: everything but receiving good frames at 25, 60 and 120 MHz
   (120 MHz since 2026-12-18, `gateware/stream/README.md`), passing them on to USB 3 and

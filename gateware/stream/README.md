@@ -204,7 +204,7 @@ With the settings and the flush (2026-12-16): 1,162 registers, 1,520 LUTs and 3 
 
 Built on 2026-12-15 with Pango Design Suite 2024.2-SP2, after the core was split out: 890
 registers, 1,228 LUTs and 3 block RAMs of the PGL22G; 1.2 ns to spare in the worse of the two
-clocks (the MCU's 8.33 ns). `stream_top.bin` (as committed, 1 MS/s, link at 60 MHz) is 763,724
+clocks (the MCU's 8.33 ns). `stream_top.bin` (as committed then, 1 MS/s, link at 60 MHz) is 763,724
 bytes, SHA-256 `facc42f649d84e0ad6cabd14f5e51baffed628a6b91e400ce5b8b1031b620260`; with
 `DIVIDE` 2, `8f553d2a49319050fa06d5a8b24d5b54d7f5af75a49d78f705f903c6e689b4d7`. Both were
 loaded and relayed 16,384 blocks each over USB 3, every sample right.
@@ -249,7 +249,7 @@ clock):
 - The firmware's polling counts 254 of the 255 frames of a burst; the next block's number
   shows that all 255 went (the same as with the send design).
 
-Then with the link on the MCU's clock at 60 MHz, the design as committed:
+Then with the link on the MCU's clock at 60 MHz, the design as committed then:
 
 - **Every block right again**: 17 loads, 637 blocks read and checked (one run of 301), at
   1 MS/s and 25 MS/s.

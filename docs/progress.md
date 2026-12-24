@@ -183,7 +183,10 @@ Logica
     │       │       lanes is tested against the fake firmware, every sample checked: the rate
     │       │       per channel count, any N inputs by a lane map, a trigger on lanes
     │       │       (offered only where the design reports a window; the fast design
-    │       │       reports none), a dropped block as a gap; no capture through the driver on a device
+    │       │       reports none), a dropped block as a gap. Captures through the driver on a
+    │       │       report ran on a device on 2026-12-23 with the fast release pattern (build 228,
+    │       │       firmware of #227, the driver of 16b1c2c changed locally to ask twice; #241);
+    │       │       the fixes since (#275, #276, #277), the lanes in use and the outputs have not
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [~] The outputs from the app: set between captures, confirmed by the design,
     │       │       off after errors and on close (against the fake firmware only)
@@ -243,10 +246,11 @@ Logica
     │   │   │           minutes in each mode. 4 channels at 1 GS/s and 32 at 125 MS/s run with
     │   │   │           whole blocks dropped and said: they need the packer. The design's
     │   │   │           report (its modes, the fold) answers a describe frame in simulation,
-    │   │   │           read by the driver's reader; not yet on a device. The driver asks
+    │   │   │           read by the driver's reader, and on a device (2026-12-23). The driver asks
     │   │   │           for the folded modes (1 and 2 channels at 1 GS/s, unfolded in time order,
     │   │   │           2.4 and 4.1 GS/s through the host's intake; no trigger when folded);
-    │   │   │           tested against the fake firmware, not on a device. Since builds 131,
+    │   │   │           tested against the fake firmware; folded captures ran through the driver on
+    │   │   │           a device on 2026-12-23 (build 228, below). Since builds 131,
     │   │   │           132 every width also samples at any rate of 1 GS/s divided by a whole
     │   │   │           number down to 1 MS/s (1-2-5 steps, the powers of two and the stock's
     │   │   │           40 and 4 MS/s offered), in
@@ -268,7 +272,9 @@ Logica
     │   │   │           a build on the host.
     │   │   │           The first release's build (#241, builds 194, 195) is the packed one
     │   │   │           with a report that offers the stock's stream rates and no more, 32
-    │   │   │           channels at 50 MS/s; every top right in simulation, not on a device.
+    │   │   │           channels at 50 MS/s; every top right in simulation. Its pattern build on a device
+    │   │   │           (2026-12-23, firmware of #227, nothing wired): build 176 at the stock's tops,
+    │   │   │           40 and 4 MS/s, none lost, wrong or dropped; not yet on the inputs.
     │   │   │           The report's fields for the trigger, threshold, outputs and settings,
     │   │   │           the status words and the settings frames are defined in the protocol
     │   │   │           crate (ADR 0020); the fast design sends the status and confirms
@@ -282,7 +288,11 @@ Logica
     │   │   │           gateware part fires on the same samples in simulation. The release's
     │   │   │           build has it in: the 250 words before the trigger in the first block,
     │   │   │           its sample first in the second, in every mode, in simulation (builds
-    │   │   │           227, 228); not on a device. The driver sends it the table of up to
+    │   │   │           227, 228). On a device (2026-12-23, build 228, the driver of 16b1c2c changed
+    │   │   │           locally to ask twice, firmware of #227): the trigger on the right sample in
+    │   │   │           every one of about 38,000 pattern captures that ran; not on the inputs, and
+    │   │   │           the fixes for the four faults it showed (#274 to #277, #282, #285) have not
+    │   │   │           run there (#241). The driver sends it the table of up to
     │   │   │           16 levels and keeps 32 samples from before the trigger (#241, D1),
     │   │   │           tested against the fake firmware.
     │   │   │           The driver offers the report's list of rates and no others, tested
@@ -298,9 +308,10 @@ Logica
     │   │   │   ├── [x] More than one sample in a clock (up to eight, at most two run tokens
     │   │   │   │       a clock; issue #208): word_packer, bit for bit against its reference
     │   │   │   │       in simulation, in the fast design on a device at 1 GS/s
-    │   │   │   ├── [~] A block that begins at the trigger's word (#241, G4): in simulation,
+    │   │   │   ├── [x] A block that begins at the trigger's word (#241, G4): in simulation,
     │   │   │   │       also from the fast design's trigger; the reference encoder has the same
-    │   │   │   │       cut. Not on a device
+    │   │   │   │       cut. On a device in that design
+    │   │   │   │       (2026-12-23, build 228, test pattern, every sample compared; #241)
     │   │   │   ├── [~] Blocks of changes, a denser code than runs (#250, ADR 0021 proposed):
     │   │   │   │       the reference encoder and its vectors; nothing sends or reads them
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
@@ -394,5 +405,5 @@ Buffer mode waits. Open, in no fixed order:
 
 - A faster relay: the short path gained nothing, and the relay is what limits the packed
   rates (#208).
-- A signal on the inputs at the fast design's rates, and its trigger (#208).
+- A signal on the inputs at the fast design's rates, and its trigger on them (#208).
 - The design loaded by the driver, the threshold from the app, and the outputs on a device.

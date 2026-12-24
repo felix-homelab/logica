@@ -11,9 +11,14 @@
 //! adapter uses it to list such an analyser. None of it is an engine command or reachable
 //! through MCP.
 //!
-//! It has run against the firmware on a DLA-32 Plus since 2026-12-14. What has run there of what
-//! was added since is in `firmware/application/README.md`; the trigger table, the outputs and a
-//! start with settings have been tested against the fake firmware only.
+//! It has run against the firmware on a DLA-32 Plus since 2026-12-14; what ran there of what was
+//! added since is in `firmware/application/README.md`. The trigger table and a start with settings
+//! ran there on 2026-12-23: captures with a trigger through the driver of `main` at `16b1c2c`,
+//! changed locally (not committed) to ask the design for its report twice, with the fast design's
+//! release pattern build 228 and the firmware of #227 (`gateware/fast/README.md`, "The release
+//! build on a device"). The starts named no lanes in use. The outputs frame and the lanes in use
+//! have been tested against the fake firmware only, and the fixes made after that run
+//! (#274, #275, #276, #277, #282, #285) have not run on a device.
 
 use std::fmt;
 use std::time::{Duration, SystemTime};
@@ -296,7 +301,8 @@ impl<L: Link> Firmware<L> {
 
     /// `0xDC` with 10: has the firmware send the design a describe frame and gives the words of
     /// the frame that answered within `within_ms` milliseconds, as far as a report's own count
-    /// says they go (at most [`crate::design::MOST_WORDS`]). `None` when the firmware cannot ask
+    /// says they go (at most
+    /// [`logica_fnirsi_dla_protocol::design::MOST_WORDS`]). `None` when the firmware cannot ask
     /// ([`Self::asks_design`]), when the design sent nothing (every design from before the
     /// report) or when it takes no settings. The HSPI block must be on with
     /// [`wire::HSPI_CFG_TOGGLE`].

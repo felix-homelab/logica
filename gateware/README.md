@@ -63,8 +63,9 @@ not the app's (ADR 0022); no release of that package exists yet.
   at 1 GS/s folded into blocks of 4 lanes, and since builds 131 and 132 every width at any rate
   of 1 GS/s divided by a whole number down to 1 MS/s, without a drop on a device. Since
   builds 135 and 136 they pack every capture. The first release's build (issue #241) is that one,
-  packer and DDR3, with a report that offers the stock analyser's stream rates and no more; built
-  and simulated, not run on a device.
+  packer and DDR3, with a report that offers the stock analyser's stream rates and no more. Its test
+  pattern build has run on a device, stock's rates and the trigger (2026-12-23,
+  [fast/README.md](fast/README.md#the-release-build-on-a-device)); not yet on the inputs.
 - [`hear/`](hear/README.md) receives frames from the MCU and sends each back on the next
   credit, so that the host can check the direction that settings will take. On a DLA-32 Plus
   6,000 frames of 1 to 256 words went from the MCU to the FPGA and back, every word right
