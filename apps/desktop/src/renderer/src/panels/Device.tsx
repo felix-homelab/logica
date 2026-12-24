@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
 import { count, hz, rate, time } from '../format.ts';
-import { abilityFacts, aboutText, identityFacts, incapable, ownFirmware, wentOffText, type Fact } from '../deviceabout.ts';
+import { abilityFacts, aboutText, identityFacts, INCAPABLE, incapable, ownFirmware, wentOffText, type Fact } from '../deviceabout.ts';
 import { FirmwareBadge } from '../FirmwareBadge.tsx';
 import { activate, isAgent, notify, openFirmware, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
 import {
@@ -74,7 +74,8 @@ function load(d: DeviceEntry): Stored {
 
 function stateOf(d: DeviceEntry): string {
   if (d.info.problem) return 'Cannot be opened';
-  if (d.info.waiting) return incapable(d.info) === 'design' ? 'Needs a capture design' : 'Waits for firmware';
+  const why = incapable(d.info);
+  if (why) return INCAPABLE[why];
   if (d.capturing) return 'Capturing';
   if (d.holder && d.holder !== 'user') return `In use by ${who(d.holder)}`;
   return d.connected ? 'Ready' : 'Found';
@@ -628,8 +629,8 @@ export function Device() {
       ) : device?.info.waiting ? (
         <div className="panel__empty">
           <p className="note">{device.info.waiting}</p>
-          {incapable(device.info) === 'firmware' && (
-            <Button variant="primary" onPress={() => openFirmware(device.info)}>
+          {(incapable(device.info) !== 'other' || device.info.updatable) && (
+            <Button variant={incapable(device.info) === 'other' ? 'default' : 'primary'} onPress={() => openFirmware(device.info)}>
               Update firmware…
             </Button>
           )}

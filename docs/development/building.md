@@ -83,7 +83,7 @@ set; the engine's tests leave USB off, so an attached analyser does not change w
 | `LOGICA_GUARD` | The capture guard's limits in bytes, any of `memory-warn=…,memory-end=…,disk-warn=…,disk-end=…`; defaults: half and three quarters of the machine's memory, 10 GB and 5 GB free on the working folder's disk |
 | `LOGICA_VLA` | Where to look for virtual analysers: comma-separated `host:port`; default `127.0.0.1:7171` to `7174` |
 | `LOGICA_TEST_FIRMWARE_DEVICE=<ms>` | The app's engine offers a pretend analyser that waits for firmware, for tests of the update dialog; the number is how long a hundredth of its update takes |
-| `LOGICA_TEST_OWN_FIRMWARE_DEVICE=1` | The app's engine offers a pretend DLA that runs Logica's own firmware without a capture design, for tests of the firmware badge |
+| `LOGICA_TEST_DLA=<state>` | The app's engine offers a pretend DLA-32 Plus, for tests of what the window says about its firmware: `runs <firmware>` (`runs Logica 0.1.0`, `runs 1.3`), `usb2 <firmware>`, `no-design <firmware>` or `waits` (in its bootloader) |
 | `LOGICA_UPDATE_CONTRACT=1` | Let the contract test rewrite the generated contract |
 
 ## Versions

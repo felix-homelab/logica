@@ -50,13 +50,18 @@ export function ownFirmware(info: Pick<AboutInfo, 'driver' | 'firmware'>): { ver
 
 /**
  * What the window says for an analyser that cannot capture as it is: it waits in its bootloader
- * for firmware ("firmware"), it runs Logica's own firmware and lacks a capture design or the move
- * to USB 3 ("design"), or it can capture (null). Only the first is helped by writing firmware.
+ * for firmware ("firmware"), it runs Logica's own firmware without an FPGA design that fits it
+ * ("design"), something else stands in the way, such as a USB 2 port ("other"), or it can capture
+ * (null). The first two are helped by writing firmware.
  */
-export function incapable(info: Pick<AboutInfo, 'driver' | 'firmware'> & { waiting?: string | null }): 'firmware' | 'design' | null {
+export function incapable(info: Pick<AboutInfo, 'driver' | 'firmware'> & { waiting?: string | null; needsFirmware?: boolean }): 'firmware' | 'design' | 'other' | null {
   if (!info.waiting) return null;
-  return ownFirmware(info) ? 'design' : 'firmware';
+  if (!ownFirmware(info)) return 'firmware';
+  return info.needsFirmware ? 'design' : 'other';
 }
+
+/** The same in a few words. */
+export const INCAPABLE = { firmware: 'Waits for firmware', design: 'Needs a firmware update', other: 'Cannot capture yet' };
 
 /** What the badge on an analyser says and what it means, or null when it has none. */
 export function firmwareBadge(info: Pick<AboutInfo, 'driver' | 'firmware'>): { text: string; meaning: string } | null {

@@ -3,8 +3,8 @@
 //! flag; an "update" takes a moment, reports its progress, and afterwards the device is gone
 //! from the list, as a real one is while it restarts.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use logica_device::{
@@ -63,6 +63,7 @@ impl VirtualDriver for WaitingDriver {
                 "It waits in its bootloader and cannot capture: no application has been committed yet. Update its firmware to use it."
                     .into(),
             ),
+            needs_firmware: true,
         }]
     }
     fn open(&self, _: &str) -> Result<Box<dyn Device>, DeviceError> {
@@ -135,42 +136,110 @@ impl FirmwareUpdate for Waiting {
     }
 }
 
-pub const OWN_FIRMWARE_ID: &str = "synthetic/own-firmware";
+pub const PRETEND_DLA_ID: &str = "synthetic/dla";
+/// After the mark, a file for the pretend DLA says which firmware of Logica's it holds, such as
+/// `LOGICA-TEST-FIRMWARE ours 0.1.0`; without that it counts as FNIRSI's.
+const OURS: &[u8] = b" ours ";
 
-/// Offers one pretend DLA that runs Logica's own firmware but has no capture design, as the
-/// list shows a real one in that state (`devices/fnirsi-dla/driver/src/adapter.rs`), for the
-/// window's tests of the badge that says so. It cannot capture.
-pub struct OwnFirmwareDriver;
+/// Offers one pretend DLA-32 Plus as the list shows a real one
+/// (`devices/fnirsi-dla/driver/src/adapter.rs`), for the window's tests of what it says about an
+/// analyser's firmware and of the firmware it offers. An update changes what it runs.
+pub struct PretendDla {
+    /// `runs <firmware>` (it could capture), `usb2 <firmware>`, `no-design <firmware>`, or
+    /// `waits` (in its bootloader).
+    state: Arc<Mutex<String>>,
+}
 
-impl VirtualDriver for OwnFirmwareDriver {
+impl PretendDla {
+    pub fn new(state: &str) -> Self {
+        Self { state: Arc::new(Mutex::new(state.trim().to_string())) }
+    }
+
+    fn info(&self) -> DeviceInfo {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let (is, firmware) = state.split_once(' ').unwrap_or((state.as_str(), ""));
+        let waiting = match is {
+            "runs" => None,
+            "usb2" => Some(
+                "It is on USB 2, and Logica's own firmware captures on USB 3 only: no computer answered it on USB 3. Use a USB 3 port and cable, then plug the analyser in again.",
+            ),
+            "no-design" => Some(
+                "Its FPGA design does not fit this firmware, so it cannot capture. The two have to be updated together.",
+            ),
+            _ => Some(
+                "It waits in its bootloader and cannot capture: no application has been committed yet. Update its firmware to use it.",
+            ),
+        };
+        DeviceInfo {
+            id: PRETEND_DLA_ID.into(),
+            driver: "fnirsi-dla".into(),
+            model: "FNIRSI DLA-32 Plus".into(),
+            serial: None,
+            firmware: (!firmware.is_empty()).then(|| firmware.to_string()),
+            port: Some("1-2.3".into()),
+            link_speed: None,
+            channels: if waiting.is_none() { 8 } else { 0 },
+            updatable: !firmware.is_empty(),
+            problem: None,
+            needs_firmware: waiting.is_some() && is != "usb2",
+            waiting: waiting.map(Into::into),
+        }
+    }
+}
+
+impl VirtualDriver for PretendDla {
     fn id(&self) -> &str {
-        "synthetic-own-firmware"
+        "synthetic-dla"
     }
     fn name(&self) -> &str {
-        "Pretend analyser with Logica's firmware"
+        "Pretend DLA-32 Plus"
     }
     fn hotplug(&self) -> bool {
         true
     }
     fn enumerate(&self) -> Vec<DeviceInfo> {
-        vec![DeviceInfo {
-            id: OWN_FIRMWARE_ID.into(),
-            driver: "fnirsi-dla".into(),
-            model: "FNIRSI DLA-32 Plus".into(),
-            serial: None,
-            firmware: Some("Logica 0.1.0".into()),
-            port: Some("1-2.3".into()),
-            link_speed: None,
-            channels: 0,
-            updatable: false,
-            problem: None,
-            waiting: Some(
-                "It runs Logica's own firmware 0.1.0, so its firmware needs no update. It cannot capture yet: that firmware captures on USB 3 with a capture design of Logica's in the FPGA, and this analyser has no design loaded or is on USB 2. Load a design and move it to USB 3 from the bench (dla_fw load, dla_fw usb3 stay)."
-                    .into(),
-            ),
-        }]
+        vec![self.info()]
     }
     fn open(&self, _: &str) -> Result<Box<dyn Device>, DeviceError> {
-        Err(DeviceError::new("The pretend analyser has no capture design and cannot capture."))
+        super::SyntheticDriver.open("synthetic/mix")
+    }
+    fn firmware(&self, _: &str) -> Result<Box<dyn FirmwareUpdate>, DeviceError> {
+        Ok(Box::new(DlaUpdate(self.state.clone())))
+    }
+}
+
+struct DlaUpdate(Arc<Mutex<String>>);
+
+/// The firmware a file for the pretend DLA holds, as the list then shows it.
+fn holds(file: &[u8]) -> Result<String, DeviceError> {
+    let ours = body(file)?.strip_prefix(OURS);
+    Ok(ours.map_or("1.1".into(), |version| format!("Logica {}", String::from_utf8_lossy(version).trim())))
+}
+
+impl FirmwareUpdate for DlaUpdate {
+    fn plan(&mut self, file: &[u8]) -> Result<FirmwarePlan, DeviceError> {
+        let firmware = holds(file)?;
+        let part = |name: &str, bytes| FirmwarePart {
+            name: name.into(),
+            label: Some(firmware.clone()),
+            bytes,
+            installed: false,
+        };
+        Ok(FirmwarePlan {
+            state: "The analyser runs its firmware. To update it, Logica restarts it into its bootloader first, compares the file with what it holds, and writes only what differs.".into(),
+            parts: vec![part("MCU application", 40_000), part("FPGA image", 763_724)],
+            notes: vec![format!("The update installs {firmware}.")],
+        })
+    }
+
+    fn run(
+        &mut self,
+        file: &[u8],
+        progress: &mut dyn FnMut(FirmwareProgress),
+    ) -> Result<String, DeviceError> {
+        let firmware = holds(file)?;
+        progress(FirmwareProgress { step: "Starting the firmware".into(), done: 1, total: 1 });
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = format!("runs {firmware}");
+        Ok(format!("wrote the MCU application ({firmware}), started the firmware"))
     }
 }

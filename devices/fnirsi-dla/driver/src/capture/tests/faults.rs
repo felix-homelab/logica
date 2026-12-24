@@ -249,6 +249,7 @@ fn device(faulty: &mut Faulty) -> OurAnalyser<&mut Faulty> {
         updatable: false,
         problem: None,
         waiting: None,
+        needs_firmware: false,
     };
     OurAnalyser::new(firmware, info)
 }

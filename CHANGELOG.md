@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **An analyser with Logica's firmware can be updated from the app,** as one with FNIRSI's firmware
+  behind Logica's bootloader could before. One whose FPGA design is missing or does not fit reads
+  "Needs a firmware update"; one on USB 2 says that Logica's firmware captures on USB 3 only and what
+  to do. `device.list` has a new field, `needsFirmware`, for the difference. Tested with a pretend
+  analyser; not run on a device. (#315)
+
 - **The serial number of an analyser with Logica's firmware is a number of ten digits,** no longer
   the 16 letters and digits of its chip's ID. Two analysers can share one, which is unlikely: about
   1 in 20,000 among 1,000 of them. An analyser that had the longer number counts once as a new

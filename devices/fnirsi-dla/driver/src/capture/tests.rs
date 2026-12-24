@@ -416,6 +416,7 @@ fn dla_info() -> DeviceInfo {
         updatable: false,
         problem: None,
         waiting: None,
+        needs_firmware: false,
     }
 }
 

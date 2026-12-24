@@ -115,9 +115,9 @@ impl LogicaEngine {
                 std::time::Duration::from_millis(ms.min(1000)),
             )));
         }
-        // the window's tests of the badge for Logica's own firmware run against a pretend DLA
-        if std::env::var("LOGICA_TEST_OWN_FIRMWARE_DEVICE").is_ok_and(|v| v.trim() == "1") {
-            engine.add_driver(Box::new(logica_engine::waiting_device::OwnFirmwareDriver));
+        // the window's tests of what it says about a DLA's firmware run against a pretend one
+        if let Ok(state) = std::env::var("LOGICA_TEST_DLA") {
+            engine.add_driver(Box::new(logica_engine::waiting_device::PretendDla::new(&state)));
         }
         // the window confirms every output with the person; the engine refuses agents' output
         // commands and MCP does not offer them (ADR 0008)

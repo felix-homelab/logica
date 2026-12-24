@@ -45,9 +45,15 @@ pub struct DeviceInfo {
     #[serde(default)]
     pub problem: Option<String>,
     /// Why the device cannot capture as it is, when it cannot: it waits in its bootloader for
-    /// firmware. A sentence for the person; absent for a device that is ready.
+    /// firmware, or is on a USB port too slow for it. A sentence for the person; absent for a
+    /// device that is ready.
     #[serde(default)]
     pub waiting: Option<String>,
+    /// Whether writing firmware is what the device needs before it can capture: it waits in its
+    /// bootloader, or what its firmware needs in the device is missing or does not fit. False
+    /// when `waiting` has another reason, such as a slow USB port.
+    #[serde(default)]
+    pub needs_firmware: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

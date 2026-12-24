@@ -129,6 +129,7 @@ fn info(address: &str, hello: &Hello) -> DeviceInfo {
         updatable: false,
         problem: None,
         waiting: None,
+        needs_firmware: false,
     }
 }
 
