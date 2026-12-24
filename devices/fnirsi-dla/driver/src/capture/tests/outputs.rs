@@ -231,8 +231,14 @@ fn an_idle_analyser_is_spoken_to_only_while_an_output_is_on() {
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(pings(&shared), 0);
     device.set_output(output(0, 1e3, 50.0)).unwrap();
-    std::thread::sleep(Duration::from_millis(200));
-    assert!(pings(&shared) >= 2);
+    // waited for, not timed: a busy machine lets the thread run late
+    for waited in 0.. {
+        if pings(&shared) >= 2 {
+            break;
+        }
+        assert!(waited < 1_000, "no two pings in 10 s");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(!shared.bench().codes.iter().rev().take(1).any(|&code| code == DESCRIBE), "0xD0 ends a relay");
     device.set_output(off(0)).unwrap();
     std::thread::sleep(Duration::from_millis(60));
