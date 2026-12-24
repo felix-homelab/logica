@@ -5,7 +5,8 @@ design (`gateware/`), because the two only work as a pair (ADR 0019,
 [#240](https://github.com/felix-homelab/logica/issues/240)). This page is its format. The reader and
 the writer are `protocol/src/package.rs` (`Package::decode`, `Package::encode`); there is no other.
 
-**No release carries a package and the app does not offer one yet.** The driver updates an analyser
+**No release carries a package**; the app offers the one its build carries
+([where it goes](../../../apps/desktop/firmware/README.md)). The driver updates an analyser
 from one ([below](#an-update-from-it)); that is tested against the bootloader's simulator only, and
 **none has been written to a device**. FNIRSI's own file has another format
 ([FIRMWARE.md](FIRMWARE.md), "The container").

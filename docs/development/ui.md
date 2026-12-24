@@ -99,7 +99,18 @@ command exists for agents and the command line too (ADR 0001).
   a progress bar with what is being done (it cannot be closed while firmware is written), then
   what was done or why it stopped, with "Try again". A working analyser offers the same dialog
   under "About this analyser"; it is restarted into its bootloader when the update starts. The
-  file may also be a bootloader image of Logica's, which replaces the bootloader.
+  file may also be a firmware package of Logica's (`.fw`) or a bootloader image of Logica's, which
+  replaces the bootloader. For a file the person chose it says that nothing shows who made it.
+- The firmware that comes with the app (ADR 0019; `firmwareoffer.ts`, `FirmwareOffer.tsx`): a
+  build that carries a package (`apps/desktop/firmware/README.md`) offers it in the analyser panel
+  for a DLA-32 Plus whose firmware is another one, higher or lower. "Do not offer 0.1.0 again"
+  keeps that version quiet; the dialog still has it. It is offered regardless, and as the main
+  button, only when the driver says that the analyser cannot capture without firmware
+  (`needsFirmware`), never for one on USB 2, which is told to use a USB 3 port. The dialog says from what
+  to what, what is missing in Logica's firmware before it replaces FNIRSI's, how long it may take
+  and the way back. A build without a package, which is every build today, says so where the
+  offer would be. Main finds the package; the window gets its model and version, names it by a
+  fixed word, and the engine process puts the path in (`src/main/bundled.ts`).
 - Captures as tabs, with the Start tab always there to return to the start screen; save, save as
   (a title that was the file's name takes the new file's name) and close (also with the middle
   mouse button on the tab), with a question before unsaved work is lost. A tab's tooltip is the
@@ -246,7 +257,9 @@ command exists for agents and the command line too (ADR 0001).
   firmware it is. The window tells the two apart by the `firmware` the driver reports: "Logica
   x.y.z" for ours (`adapter.rs`), the vendor's own number for the stock firmware, which gets no
   badge. No contract change: the field was already there. The e2e test uses a pretend DLA
-  (`LOGICA_TEST_OWN_FIRMWARE_DEVICE=1`).
+  (`LOGICA_TEST_DLA`). An analyser on Logica's firmware that cannot capture reads "Needs a firmware
+  update" only when its driver says that firmware helps (`needsFirmware`: its FPGA design is missing
+  or does not fit), else "Cannot capture yet", as on USB 2, with the reason below it.
 - Resizable panels: the side panel, the inspector (each with its own remembered width, in
   the same place) and the decoded data each have an edge to
   drag, or to move with the arrow keys when it has the focus (Home and End for the limits,

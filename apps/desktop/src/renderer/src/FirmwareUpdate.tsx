@@ -1,11 +1,13 @@
-// Updating an analyser that waits in its bootloader (ADR 0016): choose the firmware file, read
-// what the update would write, start it, watch it, and see how it ended. Nothing is written
+// Updating an analyser's firmware (ADR 0016, 0019): take the firmware that comes with the app or
+// choose a file, read what the update would write, start it, watch it, and see how it ended. Nothing is written
 // before the person has seen what will be and pressed the button that says so; while it is
 // written the dialog cannot be closed.
 import { useEffect, useState } from 'react';
 import { CommandError } from '@logica/api';
 import { Button, Progress, TaskDialog } from '@logica/ui';
 import { bridge, client } from './bridge.ts';
+import { ownFirmware } from './deviceabout.ts';
+import { BUNDLED, beforeOurs, offerFor, replaces, UNSIGNED, whileWriting } from './firmwareoffer.ts';
 import { doneText, fate, fileName, fraction, goLabel, size, writes, type Stage } from './firmwareupdate.ts';
 import { onEngineEvent, refresh, run, useStore } from './store.ts';
 
@@ -13,6 +15,9 @@ const reasonOf = (e: unknown): string => (e instanceof CommandError ? e.message 
 
 export function FirmwareUpdate() {
   const target = useStore((s) => s.firmware);
+  const pack = useStore((s) => s.pack);
+  // an update that stops can leave the analyser in its bootloader, where it can have another id
+  const still = useStore((s) => s.session?.devices.some((d) => d.info.id === target?.id) ?? false);
   const [stage, setStage] = useState<Stage>({ at: 'choose' });
   const device = target?.id;
 
@@ -35,9 +40,16 @@ export function FirmwareUpdate() {
     refresh();
   };
 
+  const offer = offerFor(target, pack);
+  const own = ownFirmware(target);
+  const nameOf = (path: string) => (path === BUNDLED ? `Logica ${pack?.version}, which comes with this app,` : fileName(path));
+
   const choose = async () => {
     const path = await bridge().chooseFirmware();
-    if (!path) return;
+    if (path) await inspect(path);
+  };
+
+  const inspect = async (path: string) => {
     setStage({ at: 'reading', path });
     try {
       // nothing else may use the analyser while its firmware is written
@@ -65,8 +77,9 @@ export function FirmwareUpdate() {
   const planView = (path: string, plan: Extract<Stage, { at: 'plan' }>['plan']) => (
     <>
       <p>{plan.state}</p>
+      {replaces(target, plan) && <p>{replaces(target, plan)}</p>}
       <table className="firmware__parts">
-        <caption>{fileName(path)} holds:</caption>
+        <caption>{nameOf(path)} holds:</caption>
         <tbody>
           {plan.parts.map((p) => (
             <tr key={p.name} data-installed={p.installed || undefined}>
@@ -85,6 +98,20 @@ export function FirmwareUpdate() {
           {n}
         </p>
       ))}
+      {beforeOurs(target, plan).length > 0 && (
+        <section aria-labelledby="firmware-before">
+          <h3 id="firmware-before">Before you install Logica&apos;s firmware</h3>
+          <ul className="firmware__points">
+            {beforeOurs(target, plan).map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {whileWriting(plan).map((p) => (
+        <p key={p}>{p}</p>
+      ))}
+      {path !== BUNDLED && writes(plan) && <p className="note">{UNSIGNED}</p>}
     </>
   );
 
@@ -95,10 +122,11 @@ export function FirmwareUpdate() {
     case 'reading':
       body = (
         <>
-          <p>{target.waiting || `The ${target.model} runs its firmware. Logica can write other firmware through its bootloader, if that is Logica's own.`}</p>
+          <p>{target.waiting || `The ${target.model} runs ${own ? `Logica ${own.version}` : target.driver === 'fnirsi-dla' && target.firmware ? `FNIRSI's firmware ${target.firmware}` : 'its firmware'}. Logica can write other firmware through its bootloader, if that is Logica's own.`}</p>
+          {offer && <p>{offer.text}</p>}
           <p className="note">
-            Choose the firmware file for this analyser: the .bin file from FNIRSI&apos;s firmware download for your model, or a bootloader image of Logica&apos;s to replace the bootloader. Logica
-            reads it first and shows what it would write before anything is written.
+            A file for this analyser can be the .bin file from FNIRSI&apos;s firmware download for your model, a firmware package of Logica&apos;s (.fw), or a bootloader image of Logica&apos;s to
+            replace the bootloader. Logica reads it first and shows what it would write before anything is written.
           </p>
           {stage.at === 'choose' && stage.problem && (
             <p className="firmware__problem" role="alert">
@@ -107,7 +135,7 @@ export function FirmwareUpdate() {
           )}
           {stage.at === 'reading' && (
             <p className="note" role="status">
-              Reading {fileName(stage.path)} and comparing it with the analyser…
+              Reading {stage.path === BUNDLED ? `Logica ${pack?.version}` : fileName(stage.path)} and comparing it with the analyser…
             </p>
           )}
         </>
@@ -115,19 +143,19 @@ export function FirmwareUpdate() {
       actions = (
         <>
           <Button onPress={close}>Not now</Button>
-          <Button variant="primary" isDisabled={stage.at === 'reading'} onPress={() => void choose()}>
-            Choose the firmware file…
+          <Button variant={offer?.is === 'offered' ? 'default' : 'primary'} isDisabled={stage.at === 'reading'} onPress={() => void choose()}>
+            Choose a file…
           </Button>
+          {offer?.is === 'offered' && (
+            <Button variant="primary" isDisabled={stage.at === 'reading'} onPress={() => void inspect(BUNDLED)}>
+              Install Logica {pack?.version}…
+            </Button>
+          )}
         </>
       );
       break;
     case 'plan':
-      body = (
-        <>
-          {planView(stage.path, stage.plan)}
-          {writes(stage.plan) && <p>Keep the analyser plugged in until the update has finished.</p>}
-        </>
-      );
+      body = planView(stage.path, stage.plan);
       actions = (
         <>
           <Button onPress={close}>Not now</Button>
@@ -169,14 +197,14 @@ export function FirmwareUpdate() {
           </p>
           <p className="note">
             The bootloader starts only firmware that was written whole and checked. If the analyser is listed as waiting for firmware now, plug it in again if it was unplugged and run the
-            update again.
+            update again.{!still && ' It is not listed as it was before: close this, and choose "Update firmware…" once it is listed again.'}
           </p>
         </>
       );
       actions = (
         <>
           <Button onPress={close}>Close</Button>
-          <Button variant="primary" onPress={() => void update(stage.path, stage.plan)}>
+          <Button variant="primary" isDisabled={!still} onPress={() => void update(stage.path, stage.plan)}>
             Try again
           </Button>
         </>

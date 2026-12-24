@@ -105,7 +105,9 @@ Logica
     │   │       tested and fuzzed with made-up images
     │   ├── [~] The driver updates from it, to ours, between ours and back to FNIRSI's: tested
     │   │       with a stop at every step on the simulated flash; not run on a device
-    │   └── [ ] A release carries it, the app offers it
+    │   ├── [~] The app carries one and offers it, when a build has one (none does): tested
+    │   │       with a pretend analyser; not run on a device
+    │   └── [ ] A release carries it
     │
     ├── [~] MCU firmware (firmware/application)
     │   ├── [x] Starts under the bootloader; clock; USB 2; identity; the way back to the

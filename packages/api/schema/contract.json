@@ -2805,6 +2805,11 @@
         "model": {
           "type": "string"
         },
+        "needsFirmware": {
+          "default": false,
+          "description": "Whether writing firmware is what the device needs before it can capture: it waits in its\nbootloader, or what its firmware needs in the device is missing or does not fit. False\nwhen `waiting` has another reason, such as a slow USB port.",
+          "type": "boolean"
+        },
         "port": {
           "description": "The physical port path (bus and hub ports), so two devices with the same serial differ.",
           "type": [
@@ -2833,7 +2838,7 @@
         },
         "waiting": {
           "default": null,
-          "description": "Why the device cannot capture as it is, when it cannot: it waits in its bootloader for\nfirmware. A sentence for the person; absent for a device that is ready.",
+          "description": "Why the device cannot capture as it is, when it cannot: it waits in its bootloader for\nfirmware, or is on a USB port too slow for it. A sentence for the person; absent for a\ndevice that is ready.",
           "type": [
             "string",
             "null"

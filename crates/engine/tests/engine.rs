@@ -1324,6 +1324,7 @@ mod unopened {
                     "It is connected, but Logica cannot open it: give it the WinUSB driver.".into(),
                 ),
                 waiting: None,
+                needs_firmware: false,
             }]
         }
         fn open(&self, _: &str) -> Result<Box<dyn Device>, DeviceError> {

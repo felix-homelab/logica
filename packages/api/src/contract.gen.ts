@@ -1992,6 +1992,12 @@ id: string
 linkSpeed?: (string | null)
 model: string
 /**
+ * Whether writing firmware is what the device needs before it can capture: it waits in its
+ * bootloader, or what its firmware needs in the device is missing or does not fit. False
+ * when `waiting` has another reason, such as a slow USB port.
+ */
+needsFirmware?: boolean
+/**
  * The physical port path (bus and hub ports), so two devices with the same serial differ.
  */
 port?: (string | null)
@@ -2009,7 +2015,8 @@ serial?: (string | null)
 updatable?: boolean
 /**
  * Why the device cannot capture as it is, when it cannot: it waits in its bootloader for
- * firmware. A sentence for the person; absent for a device that is ready.
+ * firmware, or is on a USB port too slow for it. A sentence for the person; absent for a
+ * device that is ready.
  */
 waiting?: (string | null)
 }

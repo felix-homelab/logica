@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **An analyser with Logica's firmware can be updated from the app,** as one with FNIRSI's firmware
+  behind Logica's bootloader could before. One whose FPGA design is missing or does not fit reads
+  "Needs a firmware update"; one on USB 2 says that Logica's firmware captures on USB 3 only and what
+  to do. `device.list` has a new field, `needsFirmware`, for the difference. Tested with a pretend
+  analyser; not run on a device. (#315)
+
 - **The serial number of an analyser with Logica's firmware is a number of ten digits,** no longer
   the 16 letters and digits of its chip's ID. Two analysers can share one, which is unlikely: about
   1 in 20,000 among 1,000 of them. An analyser that had the longer number counts once as a new
@@ -52,6 +58,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   run on a device. (#302)
 
 ### Added
+
+- **Logica offers its own firmware for the DLA-32 Plus when a build carries it.** The analyser panel
+  names the version, and the update dialog says what it replaces, what is missing in it, how long it
+  may take and how to go back to FNIRSI's. It never starts by itself, and an offer can be dismissed.
+  No build carries firmware yet, and the app says so: writing the FPGA's flash has not been tried
+  on a device. "Choose a file…" also takes `.fw` packages. Tested with a pretend analyser. (#316)
 
 - **An analyser with Logica's firmware is back on USB 3 after the computer slept.** A computer that
   wakes often finds it on USB 2, where it cannot capture; the firmware then looks for USB 3 once

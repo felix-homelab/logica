@@ -552,6 +552,7 @@ impl ReplayDriver {
             updatable: false,
             problem: None,
             waiting: None,
+            needs_firmware: false,
         }
     }
 }

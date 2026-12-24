@@ -21,6 +21,7 @@ import {
   type UtilityProcess,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import { findBundled } from './bundled';
 import * as log from './log';
 import { afterExit, restorable, type EngineState, type WindowState } from './policy';
 import * as settingsFile from './settings';
@@ -82,6 +83,14 @@ function nativeModule(): string {
   if (process.env.LOGICA_NATIVE_PATH) return process.env.LOGICA_NATIVE_PATH;
   return app.isPackaged ? join(process.resourcesPath, 'native', 'logica.node') : join(app.getAppPath(), 'native', 'logica.node');
 }
+
+/** Where the firmware package is that a build may carry (apps/desktop/firmware/README.md). */
+function firmwareDir(): string {
+  if (app.isPackaged) return join(process.resourcesPath, 'firmware');
+  // only for tests: nothing can make an installed app offer another file as its own
+  return process.env.LOGICA_FIRMWARE_DIR ?? join(app.getAppPath(), 'firmware');
+}
+const bundled = findBundled(firmwareDir());
 
 /** Tells the CLI where the app is (`logica mcp` starts it, `logica open` hands it files). */
 function recordInstall(): void {
@@ -152,6 +161,7 @@ function startEngine(): void {
       LOGICA_DATA_DIR: dataDir(),
       LOGICA_MCP: settings.mcp && !smoke ? '1' : '0',
       LOGICA_CACHE_MB: String(settings.memoryMb),
+      LOGICA_FIRMWARE_PACKAGE: 'path' in bundled ? bundled.path : '',
     },
   });
   engine = child;
@@ -237,7 +247,7 @@ function onLoaded(win: BrowserWindow, extra: () => void): void {
     loaded.add(win);
     win.webContents.send('logica:settings', settings);
     win.webContents.send('logica:mcp', { port: mcpPort, error: mcpError });
-    win.webContents.send('logica:env', { packaged: app.isPackaged, logFile: log.file() });
+    win.webContents.send('logica:env', { packaged: app.isPackaged, logFile: log.file(), firmware: 'path' in bundled ? bundled.firmware : null });
     win.webContents.send('logica:engine', engineState);
     if (engineState.state === 'running') connect(win);
     extra();
@@ -435,7 +445,7 @@ ipcMain.handle('logica:choose-firmware', async () => {
     title: 'Choose the firmware file',
     properties: ['openFile'],
     filters: [
-      { name: 'Firmware', extensions: ['bin'] },
+      { name: 'Firmware', extensions: ['bin', 'fw'] },
       { name: 'All files', extensions: ['*'] },
     ],
   });
@@ -529,6 +539,7 @@ function checkUpdates(): void {
 void app.whenReady().then(() => {
   log.init(join(dataDir(), 'logs'));
   log.write('info', 'main', `Logica ${app.getVersion()} starts (${process.platform} ${process.arch}, Electron ${process.versions.electron}).`);
+  log.write('info', 'main', 'path' in bundled ? `Firmware package: Logica ${bundled.firmware.version} for the ${bundled.firmware.model}.` : `Firmware package: none, ${bundled.none}.`);
   serveApp();
   settings = settingsFile.load(settingsPath());
   applyTheme();
