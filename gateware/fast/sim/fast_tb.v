@@ -949,6 +949,18 @@ module fast_tb;
             repeat (100) @(negedge clk);
         end
     endtask
+    // a capture that no credit empties until the memory is full, and its stop
+    task fill_memory;
+        begin
+            round = fifo_lost;
+            credit = ~credit;
+            while (fifo_lost == round) repeat (100) @(negedge clk);
+            payload[0] = 32'd0;
+            mcu_send(26'd2, 1);
+            repeat (100) @(negedge clk);
+            if (dut.held < 30 * 64) fail("the older capture did not fill the memory");
+        end
+    endtask
     integer place, fires_on;
     reg [8*220-1:0] capture_path;
     task triggered;
@@ -963,13 +975,18 @@ module fast_tb;
                     // an older capture, which no credit empties until the memory is full
                     start_waiting(1'b0);
                     if (place == 0) begin
-                        round = fifo_lost;
+                        fill_memory;
+                        // a stop while a start still empties it: nothing is sampled after it
+                        start_waiting(1'b0);
                         credit = ~credit;
-                        while (fifo_lost == round) repeat (100) @(negedge clk);
                         payload[0] = 32'd0;
                         mcu_send(26'd2, 1);
-                        repeat (100) @(negedge clk);
-                        if (dut.held < 30 * 64) fail("the older capture did not fill the memory");
+                        if (!dut.core.restarting_here) fail("the start was done before the stop came");
+                        wait (!dut.core.restarting_here);
+                        repeat (200) @(negedge clk);
+                        if (dut.core.running) fail("a stop while the start emptied the memory was lost");
+                        start_waiting(1'b0);
+                        fill_memory;
                     end else if (dut.core.running) fail("a capture ran without a credit");
                 end
                 send_table(PERIOD > 0 && TIMES == 1 ? fires_on / PERIOD : fires_on, 1'b0, 1'b1);

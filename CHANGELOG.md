@@ -272,6 +272,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A capture stopped right after its start ends in the design too.** A stop that came while the
+  capture design was still emptying its memory for the new capture was forgotten: the design
+  captured on and refused the next trigger. Simulated and built, not run on a device. (#285)
+
 - **A stop of a capture with Logica's firmware is no longer lost while data comes in.** A block
   from the FPGA could overwrite the mark of the frame the firmware was sending, and the design
   then kept capturing, so the next capture's trigger was refused. The firmware sends such a
