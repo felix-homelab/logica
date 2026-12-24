@@ -506,6 +506,14 @@ else changes nothing.
 | 5 | outputs | word 0: the outputs on in 11:8, align in 12; then for each of the four its period and high time in the design's units. A period of an output that is on is 1 to 2^28 - 1, the high time at most the period |
 | 6 | light | word 0: the state in 11:8: off 0, ready 1, on USB 2 2, fault 3 |
 
+Our MCU firmware sends the light by itself, and an outputs frame with every output off when the
+host goes away, to a design that reports tag 12 and to no other
+([the firmware](../../../firmware/application/README.md#what-it-does-today); capability bit `0x10` of the
+describe reply's second byte). A host that keeps an output on has to send the firmware a
+command, or take a running stream, at least every 5 s (`ours::HOST_SILENT_MS`); otherwise the
+firmware switches the outputs off. While a capture waits for its trigger that command is one
+the relay refuses (`0xD3`). The firmware's frames carry the nonce 0.
+
 ## The trigger
 
 The rule of our capture design's trigger (#241, added 2026-12-23). The protocol crate's

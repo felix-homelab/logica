@@ -520,6 +520,7 @@ name = "logica-dla-firmware"
 version = "0.2.0"
 dependencies = [
  "logica-dla-bootloader",
+ "logica-fnirsi-dla-protocol",
 ]
 
 [[package]]

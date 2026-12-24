@@ -9,6 +9,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **Logica's firmware switches the outputs off when the computer goes away,** and sets the
+  analyser's status light: ready, on USB 2 or fault. Outputs go off when the connection or the
+  program is gone for 5 s, and before a restart. Only for a capture design that takes these
+  settings. Tested on the computer; not run on a device. (#283)
+
 - **The fast capture design can leave out inputs nobody asked for.** Three channels take four lanes,
   and until now a busy input on the spare one filled the stream. A start can name the lanes in use;
   the design sends the others as 0, so they cost nothing, while the trigger still sees every input.

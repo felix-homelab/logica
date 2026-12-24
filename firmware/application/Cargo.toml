@@ -24,6 +24,9 @@ logica-dla-bootloader = { path = "../bootloader" }
 # a test runs the bootloader's start decision on its simulated flash, to see that it acts on
 # the mark this firmware leaves
 logica-dla-bootloader = { path = "../bootloader", features = ["sim"] }
+# the tests hold the firmware's little report reader and its frames against the host's
+# definition of them
+logica-fnirsi-dla-protocol = { path = "../../devices/fnirsi-dla/protocol" }
 
 [lints]
 workspace = true

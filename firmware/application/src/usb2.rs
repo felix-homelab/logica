@@ -107,6 +107,11 @@ impl Usb2 {
         self.heard
     }
 
+    /// Whether the host has set the device's configuration: it is there and uses it.
+    pub fn configured(&self) -> bool {
+        self.configuration != 0
+    }
+
     fn bus_reset(&mut self) {
         DEV_AD.write(0);
         self.pending_address = 0;
