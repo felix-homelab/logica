@@ -99,8 +99,11 @@ test('measurements follow the view and the selection', async () => {
   await expect(facts).toContainText('Edges');
   const whole = await facts.innerText();
 
-  // a selection (Shift and drag) is measured instead of the view
-  const box = (await page.locator('.wave__canvas').boundingBox())!;
+  // a selection (Shift and drag) is measured instead of the view. The inspector took room from the
+  // waveform, which draws at its new width a frame later: a box read before then is too wide
+  const canvas = page.locator('.wave__canvas');
+  await expect.poll(() => canvas.evaluate((el) => el.clientWidth === el.closest('.wave__rows')!.clientWidth)).toBe(true);
+  const box = (await canvas.boundingBox())!;
   await page.keyboard.down('Shift');
   await page.mouse.move(box.x + box.width * 0.25, box.y + 60);
   await page.mouse.down();
