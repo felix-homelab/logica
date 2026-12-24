@@ -8,6 +8,10 @@
 //! second whenever the analyser is idle; during a capture the running stream does that, and a
 //! relay that is quiet, as while it waits for its trigger, is sent the same command
 //! ([`Firmware::set_quiet_command`]).
+//!
+//! A computer that sleeps sends nothing, so the firmware switches them off behind the driver's
+//! back. When more than those 5 s lie between two commands that went through, the design is
+//! asked again ([`Outputs::look`]) before anything is said of an output.
 
 use std::hash::{BuildHasher, RandomState};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -22,7 +26,7 @@ use logica_fnirsi_dla_protocol::settings::{OutputSetting, Outputs as Frame};
 use crate::boot::Link;
 use crate::capture::{design_status, failed};
 use crate::design::Report;
-use crate::ours::Firmware;
+use crate::ours::{DESIGN_ANSWERS_WITHIN_MS, DESIGN_ASKS, Firmware};
 use crate::ours_wire::{self as wire, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
 
 /// The range the app offers, which is the stock analyser's.
@@ -180,6 +184,46 @@ impl Outputs {
                 "Logica could not confirm that the outputs are off: {why} It no longer holds them on, so the analyser switches them off once nothing has been sent to it for 5 seconds. Check what is wired to them, or unplug the analyser."
             ))),
         }
+    }
+
+    /// After a silence long enough for the firmware to have switched the outputs off
+    /// ([`Firmware::was_silent`]), takes over what the design says of them. It never switches
+    /// one on: what the design says is off is off from here on, and also left off by the next
+    /// frame. A design that does not say is sent an off.
+    pub fn look<L: Link>(&mut self, firmware: &mut Firmware<L>) {
+        if !self.may_be_on() || !firmware.was_silent() {
+            return;
+        }
+        match Self::ask(firmware) {
+            Some(on) => {
+                for (k, (shown, wanted)) in self.shown.iter_mut().zip(&mut self.wanted).enumerate() {
+                    if on & 1 << k == 0 {
+                        (shown.enabled, *wanted) = (false, OutputSetting::default());
+                    }
+                }
+                self.unconfirmed &= self.may_be_on();
+            }
+            // an off that is not confirmed is kept in `unconfirmed`, and asked again
+            None => drop(self.off(firmware)),
+        }
+        firmware.silence_seen();
+    }
+
+    /// The outputs the design says are on. Its first answer may be one from before the silence
+    /// ([`DESIGN_ASKS`]), so the last of at least two is taken.
+    fn ask<L: Link>(firmware: &mut Firmware<L>) -> Option<u8> {
+        firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).ok()?;
+        let (mut on, mut answers) = (0, 0);
+        for _ in 0..DESIGN_ASKS {
+            let Ok(answer) = firmware.ask_design(DESIGN_ANSWERS_WITHIN_MS) else {
+                break;
+            };
+            if let Some(status) = answer.and_then(|words| Report::status(&words).ok()) {
+                (on, answers) = (status.outputs_on, answers + 1);
+            }
+        }
+        let _ = firmware.hspi_stop();
+        (answers >= 2).then_some(on)
     }
 
     /// Sends one outputs frame and asks the design whether it is in force.

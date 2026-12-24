@@ -549,8 +549,16 @@ the capture has ended.
 
 **Where it differs from the stock analyser:** no change while a capture runs; a running output
 keeps its phase across captures; the 5 s guard; the rounding above (the stock firmware takes whole
-hertz and percent). A computer that sleeps longer than 5 s finds the outputs off, while the list
-still says on until the next change.
+hertz and percent).
+
+**After the computer slept.** The firmware then switched the outputs off and nobody heard it. So
+when more than those 5 s lie between two commands that went through, by the wall clock (it counts
+sleep, which Rust's `Instant` does not on macOS and Linux), the driver asks the design again before
+it says anything of an output, and before it sends a setting: what the design says is off is listed
+off and stays off. The design is asked for more than one answer and the last one counts. One that
+does not answer is sent an off. The engine asks for this at every `device.list` and `session.get`
+(`Device::refresh_outputs`), and the window says that an output went off and why. Against the fake
+firmware and design; a sleeping computer has not been tried.
 
 ## The trigger
 
