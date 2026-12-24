@@ -14,7 +14,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   something else, and why it is on USB 2: no USB 3 computer, a link that did not hold, or a
   command. The firmware restarts a silent design once by itself. It no longer switches outputs off
   under a running capture stream without ending the stream first. Tested on the computer; not run
-  on a device. (#PR)
+  on a device. (#293)
 
 - **An analyser with Logica's firmware comes up on USB 3 by itself** when it is plugged in, and on
   USB 2 when the port, the cable or the hub does not do USB 3. A lost USB 3 link is tried again
