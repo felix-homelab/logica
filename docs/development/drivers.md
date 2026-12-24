@@ -97,7 +97,8 @@ changes for the merger, which is not measured at high rates.
   `DeviceInfo::waiting` (a sentence that says why it cannot capture; the window offers the update only to a device
   that waits in its bootloader, not to one that runs our firmware and lacks a capture design) and opens it for the update
   in `VirtualDriver::firmware`; it must identify what it talks to before it writes, write only
-  what differs, and check what it wrote.
+  what differs, and check what it wrote. `VirtualDriver::most_firmware_bytes` says how large its
+  files can be; the engine reads no larger one.
 - Hardware commands need the device lease (ADR 0008). The person can take it from an agent at any
   time.
 - Threshold changes are allowed for agents and recorded in the activity history.

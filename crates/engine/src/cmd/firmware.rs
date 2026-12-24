@@ -16,9 +16,6 @@ use crate::engine::{Ctx, Done, Engine, err};
 use super::devices::{entry, need_free, use_lease, who};
 use super::out;
 
-/// No firmware file is near this size; a larger one is something else and is not read.
-const MAX_FILE_BYTES: u64 = 64 << 20;
-
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FirmwareIn {
@@ -69,15 +66,18 @@ fn open(e: &mut Engine, ctx: &Ctx, i: &FirmwareIn) -> Result<Opened, CommandErro
     }
     let unreadable =
         |x: std::io::Error| err(ErrorCode::Failed, format!("{} could not be read: {x}.", i.path));
+    let driver = e.catalogue.iter().find(|c| c.1.id == i.device).map_or(0, |c| c.0);
     let size = std::fs::metadata(&i.path).map_err(unreadable)?.len();
-    if size > MAX_FILE_BYTES {
+    if size > e.drivers[driver].most_firmware_bytes() {
         return Err(err(
             ErrorCode::InvalidInput,
-            format!("{} is {size} bytes, far more than any firmware file; choose the firmware file.", i.path),
+            format!(
+                "{} is {size} bytes, more than any firmware file for the {model}; choose the firmware file.",
+                i.path
+            ),
         ));
     }
     let file = std::fs::read(&i.path).map_err(unreadable)?;
-    let driver = e.catalogue.iter().find(|c| c.1.id == i.device).map_or(0, |c| c.0);
     let target = e.drivers[driver].firmware(&i.device).map_err(|x| err(ErrorCode::Failed, x.0))?;
     Ok(Opened { target, file, model })
 }

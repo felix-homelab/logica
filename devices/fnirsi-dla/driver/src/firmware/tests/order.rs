@@ -23,6 +23,15 @@ impl Firmware {
         Self { application: data(0x1200, salt), fpga: data(0x1400, salt ^ 0x3C), kind }
     }
 
+    /// The file it is installed from: FNIRSI's, or a package of ours.
+    fn file(&self) -> Vec<u8> {
+        if self.kind == Kind::Vendor {
+            package(&self.application, &self.fpga)
+        } else {
+            ours(&self.application, &self.fpga).encode().unwrap()
+        }
+    }
+
     fn held_by(&self, sim: &Sim) -> bool {
         sim.bytes(APPLICATION.start, self.application.len()) == self.application
             && sim.fpga_bytes(0, self.fpga.len()) == self.fpga
@@ -38,11 +47,8 @@ impl Firmware {
 
 /// The whole update with `new`, from the comparison to the restart.
 fn write(analyser: Analyser, new: &Firmware) -> (Result<String, DeviceError>, Analyser) {
-    let file = package(&new.application, &new.fpga);
-    let package = Package::parse(&file).unwrap();
-    let pair = Pair { kind: new.kind, ..pair(&package).unwrap() };
     let mut opened = open(analyser);
-    let result = opened.write(&package, &pair, &mut |_| {});
+    let result = opened.run(&new.file(), &mut |_| {});
     (result, close(opened))
 }
 
@@ -128,8 +134,9 @@ const NO_RECORD: Left = Left::Waits(Wait::NoRecord);
 #[test]
 fn a_power_cut_at_every_step_leaves_a_whole_pair_or_the_bootloader_waiting() {
     let (ours, vendor) = (Firmware::new(1, OURS), Firmware::new(2, Kind::Vendor));
-    // both ways round, so also: FNIRSI's put back after ours does not keep the watchdog
-    for (old, new) in [(&ours, &vendor), (&vendor, &ours)] {
+    let later = Firmware::new(3, OURS);
+    // to ours, from ours to ours, and back, where FNIRSI's does not keep the watchdog
+    for (old, new) in [(&vendor, &ours), (&ours, &later), (&ours, &vendor)] {
         assert_eq!(
             stopped_everywhere(&old.installed(), Some(old), new, None),
             expected(&[

@@ -103,7 +103,9 @@ Logica
     ├── [~] One file with the MCU firmware and the FPGA design, for updates (#240)
     │   ├── [x] Its format, reader, writer and a tool (devices/fnirsi-dla/docs/package.md):
     │   │       tested and fuzzed with made-up images
-    │   └── [ ] The driver updates from it, a release carries it, the app offers it
+    │   ├── [~] The driver updates from it, to ours, between ours and back to FNIRSI's: tested
+    │   │       with a stop at every step on the simulated flash; not run on a device
+    │   └── [ ] A release carries it, the app offers it
     │
     ├── [~] MCU firmware (firmware/application)
     │   ├── [x] Starts under the bootloader; clock; USB 2; identity; the way back to the

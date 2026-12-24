@@ -197,6 +197,10 @@ new application start with an old FPGA image or the reverse, and the way on is a
 update again. Until December 2026 the host wrote the application first and committed it before it
 touched U38, which left a moment in which a mismatched pair could start (#240).
 
+When U38 reads as all ones or all zeros although the record in force vouches for an image in it,
+the host refuses before step 1: a load over USB can leave the flash asleep, and it then takes no
+write (`devices/fnirsi-dla/docs/package.md`).
+
 An application alone (the flasher's `install`): step 3 and step 4, where the new record keeps what
 the old one says about the FPGA image.
 

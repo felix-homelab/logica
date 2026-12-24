@@ -628,7 +628,12 @@ impl<L: Link> Bootloader<L> {
 
     /// The four bytes at [`wire::MODEL_WORD_AT`], found the same way. It only reads.
     pub fn model_word(&mut self) -> Result<[u8; 4], BootError> {
-        Ok(wire::word_of_crc32(self.check(Memory::Code, wire::MODEL_WORD_AT, 4)?))
+        self.code_word(wire::MODEL_WORD_AT)
+    }
+
+    /// The four bytes at `address` of the code flash, from their CRC-32. It only reads.
+    pub(crate) fn code_word(&mut self, address: u32) -> Result<[u8; 4], BootError> {
+        Ok(wire::word_of_crc32(self.check(Memory::Code, address, 4)?))
     }
 
     /// Whether the device says it stays in the bootloader at the next start (`0x81`).
@@ -663,13 +668,15 @@ impl<L: Link> Bootloader<L> {
         let Some(record) = self.describe()?.record else {
             return Ok(true);
         };
-        if !record.fpga_whole() {
-            return Ok(false);
-        }
+        Ok(record.fpga_whole() && !self.holds_recorded(&record)?)
+    }
+
+    /// Whether the code flash holds the application `record` describes.
+    fn holds_recorded(&mut self, record: &Record) -> Result<bool, BootError> {
         match self.check(Memory::Code, wire::APPLICATION_START, record.length) {
-            Ok(crc) => Ok(crc != record.crc),
+            Ok(crc) => Ok(crc == record.crc),
             // a length no application can have
-            Err(BootError::Refused { .. } | BootError::Unbuildable(_)) => Ok(true),
+            Err(BootError::Refused { .. } | BootError::Unbuildable(_)) => Ok(false),
             Err(error) => Err(error),
         }
     }

@@ -147,11 +147,14 @@ checks and a recovery path are known. What it does do (ADR 0016): an analyser th
 own bootloader (`firmware/bootloader/`) is updated from this package, by the person in the app.
 The driver reads the header described above (`driver/src/firmware.rs`), refuses a file whose
 header is anything else, and writes an image only when the analyser does not hold exactly it
-already. The FPGA image is written first, then the application, with one commit at the end, so an
+already. The driver also takes a package of our own firmware and FPGA design
+([package.md](package.md#an-update-from-it)), which says which model it is for; both kinds of file
+go through the same steps, tested in both directions against the bootloader's simulator. No update
+from our package and no write of the FPGA image has run on a device. The FPGA image is written first, then the application, with one commit at the end, so an
 update that stops never starts one with the other's old version
 ([DESIGN.md](../../../firmware/bootloader/DESIGN.md#an-update-as-the-host-does-it)).
 The bootloader reads every write back and starts nothing that was not committed whole.
-The file does not say which model it is for; when the FPGA image is written, the dialog names
+FNIRSI's file does not say which model it is for; when the FPGA image is written, the dialog names
 the analyser's model and says that the file has to be the one for it.
 
 The bootloader reads no flash out, but its check command (`0xC3`) gives the CRC-32 of any range,

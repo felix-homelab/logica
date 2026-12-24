@@ -30,6 +30,9 @@ pub struct Sim {
     pub resets: usize,
     pub fail_reads: bool,
     pub fail_writes: bool,
+    /// The FPGA flash sleeps, as a load of a design over USB leaves it: it reads as all ones
+    /// and seems busy for ever after an erase or a program, which it does not do.
+    pub fpga_asleep: bool,
     /// A byte address of the code flash whose lowest bit programs to 0 whatever is written.
     pub stuck_bit: Option<u32>,
     /// How many erases and programs still complete. The one after that is cut off half way,
@@ -57,6 +60,7 @@ impl Sim {
             resets: 0,
             fail_reads: false,
             fail_writes: false,
+            fpga_asleep: false,
             stuck_bit: None,
             power: None,
             dead: false,
@@ -103,6 +107,7 @@ impl Sim {
     pub fn restore_power(&mut self) {
         self.power = None;
         self.dead = false;
+        self.fpga_asleep = false;
         self.cause = ResetCause::PowerOn;
         self.keep = 0;
     }
@@ -124,6 +129,10 @@ impl Sim {
             }
             None => Ok(true),
         }
+    }
+
+    fn asleep(&self, memory: Memory) -> bool {
+        self.fpga_asleep && memory == Memory::Fpga
     }
 
     fn memory(&mut self, memory: Memory) -> (&mut Vec<u8>, &mut Vec<Op>) {
@@ -149,18 +158,25 @@ impl Hardware for Sim {
     fn read(&mut self, memory: Memory, address: u32, bytes: &mut [u8]) -> Result<(), FlashError> {
         whole_words(address, bytes.len());
         let failing = self.fail_reads || self.dead;
+        let asleep = self.asleep(memory);
         let (flash, log) = self.memory(memory);
         log.push(Op::Read(address, byte_count(bytes.len())));
         if failing {
             return Err(FlashError);
         }
         bytes.copy_from_slice(&flash[Self::range(flash, address, bytes.len())]);
+        if asleep {
+            bytes.fill(0xFF);
+        }
         Ok(())
     }
 
     fn erase_sector(&mut self, memory: Memory, address: u32) -> Result<(), FlashError> {
         let start = address & !(SECTOR_BYTES - 1);
         self.memory(memory).1.push(Op::Erase(start));
+        if self.asleep(memory) {
+            return Err(FlashError);
+        }
         let whole = self.powered()?;
         // An erase that is cut off has cleared part of the sector and left the rest.
         let bytes = usize::try_from(SECTOR_BYTES).unwrap() / if whole { 1 } else { 2 };
@@ -178,6 +194,9 @@ impl Hardware for Sim {
             bytes.len()
         );
         self.memory(memory).1.push(Op::Write(address, byte_count(bytes.len())));
+        if self.asleep(memory) {
+            return Err(FlashError);
+        }
         let whole = self.powered()?;
         // A program that is cut off has written the first bytes and not the rest.
         let done = if whole { bytes.len() } else { bytes.len() / 2 + 2 };

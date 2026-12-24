@@ -1123,6 +1123,7 @@ fn detection_looks_at_the_named_channels_only() {
 mod firmware {
     use std::time::Duration;
 
+    use logica_device::VirtualDriver as _;
     use logica_engine::waiting_device::{FAILS, FIRMWARE_MARK, WAITING_ID, WaitingDriver};
 
     use super::*;
@@ -1260,6 +1261,24 @@ mod firmware {
         let (code, _) =
             fail(&mut e, &Actor::User, "firmware.update", json!({ "device": "nothing", "path": path }));
         assert_eq!(code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn a_file_larger_than_the_drivers_firmware_is_not_read() {
+        let dir = folder("7");
+        let path = file(&dir, "large.bin", b" 1");
+        let most = WaitingDriver::new(Duration::ZERO).most_firmware_bytes();
+        // the mark is right, so only the size can refuse it; the rest is a hole in the file
+        let large = std::fs::File::options().write(true).open(&path).unwrap();
+        large.set_len(most + 1).unwrap();
+        let mut e = engine();
+        let input = json!({ "device": WAITING_ID, "path": path });
+        let (code, message) = fail(&mut e, &Actor::User, "firmware.inspect", input.clone());
+        assert_eq!(code, ErrorCode::InvalidInput);
+        assert!(message.contains("more than any firmware file"), "{message}");
+        large.set_len(most).unwrap();
+        run(&mut e, &Actor::User, "firmware.inspect", input);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

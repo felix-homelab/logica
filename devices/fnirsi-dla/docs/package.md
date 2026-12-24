@@ -5,8 +5,9 @@ design (`gateware/`), because the two only work as a pair (ADR 0019,
 [#240](https://github.com/felix-homelab/logica/issues/240)). This page is its format. The reader and
 the writer are `protocol/src/package.rs` (`Package::decode`, `Package::encode`); there is no other.
 
-**Nothing uses it yet.** No release carries a package, the app and the driver do not read one, and
-none has been written to a device. FNIRSI's own file has another format
+**No release carries a package and the app does not offer one yet.** The driver updates an analyser
+from one ([below](#an-update-from-it)); that is tested against the bootloader's simulator only, and
+**none has been written to a device**. FNIRSI's own file has another format
 ([FIRMWARE.md](FIRMWARE.md), "The container").
 
 The package holds no bootloader (ADR 0017), no time and no signature. Its checksums find damage,
@@ -75,6 +76,36 @@ as high as tag 3, and an interface this version of Logica knows.
 
 The writer refuses what a reader would, and a design whose interface number is not the firmware's
 (`design::INTERFACE`). The number is given to it: it cannot be read out of an image.
+
+## An update from it
+
+The driver (`driver/src/firmware.rs`) takes a package where it takes FNIRSI's file, and writes both
+the same way ([DESIGN.md](../../../firmware/bootloader/DESIGN.md#an-update-as-the-host-does-it)):
+
+1. The engine reads no file larger than a package can be. The driver looks for the mark, then
+   reads the whole package as above.
+2. The analyser is asked for its model byte, and its bootloader for its protocol;
+   `Package::check_for` decides. An analyser of no known model gets nothing.
+3. Both images are compared with what the analyser holds, by CRC-32.
+4. If U38 differs: the record in force loses "FPGA image whole", then U38 is written and compared.
+   If the application differs, it is written and compared. One commit then records it as ours,
+   with the watchdog on (FNIRSI's file: as FNIRSI's, with the watchdog off).
+5. The analyser restarts.
+
+Everything up to 3 is refused before anything is written, and an analyser that was sent into its
+bootloader for the update is then restarted into its firmware.
+
+- **The plan says from which version to which the update goes.** The installed one is read from
+  bytes 4 to 11 of the application (`LGFW` and the version), one word at a time from its CRC-32,
+  when the flash holds the application of the record in force. A lower number is said and
+  allowed: nothing is decided by comparing versions (ADR 0022).
+- **A U38 that sleeps is not written.** A load of a design over USB can leave it so: it reads as
+  all ones and takes no write (seen on a device on 2026-12-24). When the whole range of the image
+  reads as all ones or all zeros although a record that matches the application says "whole", the
+  update is refused, the old pair still starts, and the person is told to unplug the analyser.
+  Without such a record U38 may really be empty; the bootloader waits already, and the update
+  stops at the first erase or program that U38 does not do.
+- `dla_boot` refuses a package wherever it takes a plain image or FNIRSI's file.
 
 ## An example
 
