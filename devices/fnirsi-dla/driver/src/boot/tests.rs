@@ -1032,3 +1032,44 @@ fn a_quiet_stream_is_sent_its_command_and_the_reply_is_not_taken_for_data() {
         assert!(link.transport.finished.is_empty(), "no reply is left for the next command");
     }
 }
+
+#[test]
+fn the_model_is_read_from_the_factory_block_without_writing() {
+    // the second byte, or the first where the second was never written
+    for (factory, model) in [
+        ([0xFF, 0xFA], 0xFA),
+        ([0xFF, 0xFC], 0xFC),
+        ([0xFA, 0x00], 0xFA),
+        ([0xFC, 0xFF], 0xFC),
+        ([0xFF, 0xFF], 0xFF),
+        ([0x12, 0x34], 0x34),
+    ] {
+        let mut fake = Fake::new();
+        fake.sim.put(wire::MODEL_WORD_AT, &factory);
+        assert_eq!(fake.open().model_byte(), Ok(model), "{factory:02x?}");
+        assert!(!writes_to_flash(&fake.sim));
+    }
+}
+
+#[test]
+fn a_word_is_recovered_from_its_sum_for_every_byte_value_in_every_place() {
+    for value in 0..=255u8 {
+        for at in 0..4 {
+            for fill in [0x00, 0xFF, 0x5A] {
+                let mut word = [fill; 4];
+                word[at] = value;
+                assert_eq!(wire::word_of_crc32(wire::crc32(&word)), word, "{word:02x?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_model_byte_is_chosen_as_the_firmware_chooses_it() {
+    for first in 0..=255 {
+        for second in 0..=255 {
+            let theirs = logica_dla_firmware::identity::model([first, second]);
+            assert_eq!(wire::model_byte([first, second, 0, 0]), theirs, "{first:#x} {second:#x}");
+        }
+    }
+}

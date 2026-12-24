@@ -156,6 +156,13 @@ fn run() -> Result<(), String> {
     let mut bootloader = Bootloader::identify(UsbLink::new(transport)).map_err(failed)?;
     let description = bootloader.describe().map_err(failed)?;
     show(&description);
+    match bootloader.model_byte() {
+        Ok(model) => {
+            let name = logica_fnirsi_dla::ours_wire::model_name(model).map_or("unknown", |(name, _)| name);
+            println!("model byte {model:#04x}: {name}");
+        }
+        Err(error) => println!("model byte: not read ({error})"),
+    }
 
     match (*command, plan) {
         ("describe", _) => {}
