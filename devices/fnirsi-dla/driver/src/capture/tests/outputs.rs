@@ -320,3 +320,125 @@ fn a_capture_that_fails_switches_the_outputs_off_and_says_so() {
     assert_eq!(shared.on(), 0);
     assert_eq!(enabled(&device), [false; 4]);
 }
+
+/// A clock the test moves, and the firmware's own time with it.
+struct Sleeper(Arc<Mutex<Duration>>);
+
+impl Sleeper {
+    /// Opens an analyser whose driver reads this clock.
+    fn open(shared: &Shared) -> (Self, OurAnalyser<Shared>) {
+        let now = Arc::new(Mutex::new(Duration::from_secs(1_000_000)));
+        let device = shared.open();
+        let clock = Arc::clone(&now);
+        lock_firmware(&device).set_clock(move || std::time::UNIX_EPOCH + *clock.lock().unwrap());
+        (Self(now), device)
+    }
+
+    /// The computer sleeps: the time passes for the driver and for the firmware, which sends
+    /// its off when the sleep was long enough.
+    fn sleep(&self, device: &OurAnalyser<Shared>, shared: &Shared, seconds: u64) {
+        // held, so that the outputs' thread does not speak halfway through
+        let _firmware = lock_firmware(device);
+        *self.0.lock().unwrap() += Duration::from_secs(seconds);
+        let mut bench = shared.bench();
+        let fake = &mut bench.fake;
+        fake.commands.tick(&mut fake.chip, u32::try_from(seconds * 1000).unwrap());
+    }
+}
+
+fn asks(shared: &Shared) -> usize {
+    shared.bench().fake.chip.sent.iter().filter(|sent| sent.0 == crate::fpga_wire::DESCRIBE).count()
+}
+
+fn two_on(shared: &Shared) -> (Sleeper, OurAnalyser<Shared>) {
+    let (clock, mut device) = Sleeper::open(shared);
+    device.set_output(output(0, 1e3, 50.0)).unwrap();
+    device.set_output(output(2, 1e3, 50.0)).unwrap();
+    (clock, device)
+}
+
+#[test]
+fn outputs_the_firmware_switched_off_while_the_computer_slept_are_listed_off() {
+    let shared = Shared::new(&[]);
+    let (clock, mut device) = two_on(&shared);
+    clock.sleep(&device, &shared, 60);
+    assert_eq!(shared.on(), 0, "the firmware's off");
+    // the outputs' thread gets there first: the silence is not forgotten with its command
+    std::thread::sleep(Duration::from_millis(100));
+    let frames = shared.frames().len();
+    device.refresh_outputs();
+    assert_eq!(enabled(&device), [false; 4]);
+    assert_eq!(shared.frames().len(), frames, "nothing is switched on again, or sent at all");
+    let asked = asks(&shared);
+    device.refresh_outputs();
+    assert_eq!(asks(&shared), asked, "asked once");
+}
+
+#[test]
+fn a_setting_after_a_sleep_switches_on_nothing_but_what_it_says() {
+    let shared = Shared::new(&[]);
+    let (clock, mut device) = two_on(&shared);
+    clock.sleep(&device, &shared, 60);
+    device.set_output(output(1, 1e3, 50.0)).unwrap();
+    assert_eq!(enabled(&device), [false, true, false, false]);
+    assert_eq!(shared.on(), 0b0010);
+}
+
+#[test]
+fn within_the_firmwares_limit_the_design_is_not_asked() {
+    let shared = Shared::new(&[]);
+    let (clock, mut device) = two_on(&shared);
+    let asked = asks(&shared);
+    // under the firmware's limit of 5 s, so it switched nothing off
+    clock.sleep(&device, &shared, 4);
+    device.refresh_outputs();
+    assert_eq!(asks(&shared), asked);
+    assert_eq!(enabled(&device), [true, false, true, false]);
+}
+
+#[test]
+fn the_design_is_what_counts_not_the_clock() {
+    let shared = Shared::new(&[]);
+    let (clock, mut device) = two_on(&shared);
+    // the clock was set forward, or back; the analyser heard all along
+    for to in [2_000_000, 10] {
+        let asked = asks(&shared);
+        {
+            let _firmware = lock_firmware(&device);
+            *clock.0.lock().unwrap() = Duration::from_secs(to);
+        }
+        device.refresh_outputs();
+        assert!(asks(&shared) > asked, "asked at {to}");
+        assert_eq!(enabled(&device), [true, false, true, false]);
+    }
+}
+
+#[test]
+fn an_answer_from_before_the_sleep_is_not_believed() {
+    let shared = Shared::new(&[]);
+    let (clock, mut device) = two_on(&shared);
+    let mut before = fast_release(false, true).encode().unwrap();
+    before.extend(shared.bench().fake.chip.status.unwrap().encode());
+    clock.sleep(&device, &shared, 60);
+    shared.bench().fake.chip.old.push_back(Some(before));
+    device.refresh_outputs();
+    assert_eq!(enabled(&device), [false; 4]);
+}
+
+#[test]
+fn a_design_that_does_not_say_is_sent_an_off_and_without_that_they_stay_listed_on() {
+    let shared = Shared::new(&[]);
+    let (clock, mut device) = two_on(&shared);
+    clock.sleep(&device, &shared, 60);
+    shared.bench().fake.chip.report = None;
+    shared.bench().fake.chip.status = None;
+    device.refresh_outputs();
+    assert_eq!(enabled(&device), [true, false, true, false], "not confirmed off");
+    assert_eq!(shared.frames().last().unwrap().outputs, [OutputSetting::default(); 4]);
+    // it answers again: nothing is switched on, and what is off is said to be
+    clock.sleep(&device, &shared, 60);
+    shared.bench().fake.chip.report = Some(fast_release(false, true).encode().unwrap());
+    shared.bench().fake.chip.status = Some(Status::default());
+    device.refresh_outputs();
+    assert_eq!(enabled(&device), [false; 4]);
+}

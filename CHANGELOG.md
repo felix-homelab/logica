@@ -7,6 +7,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Fixed
+
+- **A DLA output is not listed as on after the computer slept.** Logica's firmware switches the
+  outputs off then; Logica now asks the design again, shows them as off, says why, and leaves
+  switching them on to you. Tested against the fake firmware; no output has been switched on a
+  device. (#PR)
+
 ### Added
 
 - **The DLA's four PWM outputs can be set with Logica's firmware,** between captures, with a capture
