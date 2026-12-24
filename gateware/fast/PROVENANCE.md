@@ -41,3 +41,70 @@ probe word, from the same sources and the memory's own core (`gateware/memory/rt
 `ddr3_fifo.v`, `sim/ddr3_model.v`, `constraints` of `gateware/inputs`' memory build), nothing
 else. Archive SHA-256 `cb5d1dc2f3a07d6a2de493af211e00d868d3baa6243c2e11774db1c0da7622d8`:
 simulation 113, builds 114 to 117, whose bitstreams also stay out of the repository.
+
+Later on 2026-12-20 the same agent put the packer into the builds with the memory
+(`rtl/block_fifo.v`, `rtl/block_pass.v`, `PACKED` in `rtl/fast_design.v`, the pattern's period in
+`rtl/fast_divide.v`, word 9 of the start in `gateware/stream/rtl/stream_core.v`) from our own
+packer (`gateware/packer/rtl/word_packer.v`) and layout, nothing else. Archive SHA-256
+`4950989c533b7ae242db333f276badd032bc0465446acef4c8bf7d4eedfc91a1`: builds 135 and 136, whose
+bitstreams stay out of the repository.
+
+On 2026-12-23 the same agent made one divider of the modes' six (`rtl/fast_divide.v`,
+`rtl/fast_modes.v`, #241) from our own sources, nothing else. Archive SHA-256
+`3ac841b930555059f5ed576e5dd62784faac717b3ca957fd62f5a346920c2c9b`: builds 141 to 144, whose
+bitstreams stay out of the repository.
+
+Later on 2026-12-23 the same agent added the first release's build (`rtl/fast_release_top.v`,
+`rtl/fast_release_pattern_top.v`, `rtl/fast_release_report.v`, `sim/check_release.sh`, #241) from
+our own sources and the stock's rate table in `devices/fnirsi-dla/docs/PROTOCOL.md`, nothing else.
+Archive SHA-256 `c1b011358d31cf0ccc0c4dd9c45c4dfeb68ce72f8d3ac0115db87fba6b9b2787`: builds 165 and
+166, whose bitstreams stay out of the repository.
+
+Later on 2026-12-23 the same agent added the settings frames and the status words
+(`rtl/fast_settings.v`, `sim/settings_tb.v`, `sim/check_settings.sh`, `FRAMES` in
+`gateware/stream/rtl/stream_core.v`, #241) from our own sources, the layout in
+`devices/fnirsi-dla/docs/packed-stream.md` and its readers in `devices/fnirsi-dla/protocol`, nothing
+else. Archive SHA-256 `8df5a699b2c085507b5ee82013481fa055f706756355bacd0574ed460eac0e87`: builds
+194 and 195, whose bitstreams stay out of the repository.
+
+Later on 2026-12-23 the same agent wrote the trigger (`rtl/fast_trigger.v`, `sim/trigger_tb.v`,
+`sim/check_trigger.sh`, `fit/`, #241) from the plan in #241 and the protocol crate's reference
+(`trigger::Trigger`), nothing else. Archive SHA-256
+`0fe971126fde54bb2ae896e5b54fd34321c5c69cb044f9d6d3f0d47cdc3963bc`: build 203, which makes no
+bitstream.
+
+Later on 2026-12-23 the same agent put the trigger into the release's builds (`rtl/trigger_gate.v`,
+`sim/gate_tb.v`, `sim/check_gate.sh`, #241) from the plan in #241 and our own sources, nothing else.
+Archive SHA-256 `ceba9aaa1fa37b59751859b90da0f1dfad467be53050496a38f3d3598129229a`: builds 227 and
+228, whose bitstreams stay out of the repository.
+
+Later on 2026-12-23 the same agent wrote the signal outputs (`rtl/fast_outputs.v`,
+`sim/outputs_tb.v`, `sim/check_outputs.sh`, the outputs' files in `fit/`, #241) from the plan in
+#241, the outputs frame in `devices/fnirsi-dla/docs/packed-stream.md`, the pins in
+`devices/fnirsi-dla/docs/pinout.md` and the output cell as `gateware/stream/rtl/stream_core.v` uses
+it, nothing else. Archive SHA-256
+`a8bb28cd6b9b1b903b914ca73d8e7f498cae0909bf0bc791df6ae87af9818c71`: build 231, which makes no
+bitstream.
+
+Later on 2026-12-23 the same agent wrote the light (`rtl/fast_light.v`, `sim/light_tb.v`,
+`sim/check_light.sh`, #241) from the table in #241, the light frame in
+`devices/fnirsi-dla/docs/packed-stream.md` and the light in `gateware/stream/rtl/stream_core.v`,
+nothing else. Archive SHA-256
+`cdb40bec5f0999068f8d220a87497e523aeda4a24f56ce5636904b33049c887c`: build 235, which makes no
+bitstream.
+
+Later on 2026-12-23 the same agent put the outputs into the release's builds (`TAKES[1]` in
+`rtl/fast_design.v`, #241) from the plan in #241 and our own sources, nothing else. Archive SHA-256
+`c999ff640c3f7fe3555bc0696b874a2b682c1427a9bddc4eded710691a53d54a`: builds 236 and 237, whose
+bitstreams stay out of the repository.
+
+Later on 2026-12-23 the same agent put the light into the release's builds (`TAKES[2]` in
+`rtl/fast_design.v`, #241) from the table in #241 and our own sources, nothing else. Archive SHA-256
+`ed0b2aa4c118678f087c81ceaec4472b1d55756d8198b3074c94c3e6684da071`: builds 238 and 239, whose
+bitstreams stay out of the repository.
+
+Later on 2026-12-23 the same agent added the lanes in use (`rtl/fast_modes.v`, `rtl/fast_design.v`,
+word 10 in `gateware/stream/rtl/stream_core.v`, #241) from the plan in #241 and our own sources,
+nothing else. Archive SHA-256
+`5b35b4e656072ef4e205547f86392f81d42f28e71ec0444d8e4dcd90c0167213`: builds 240, 241 and 242, whose
+bitstreams stay out of the repository.

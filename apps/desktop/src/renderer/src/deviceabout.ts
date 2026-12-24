@@ -63,7 +63,7 @@ export function firmwareBadge(info: Pick<AboutInfo, 'driver' | 'firmware'>): { t
   const own = ownFirmware(info);
   return own
     ? {
-        text: `Logica firmware ${own.version}`,
+        text: `Logica ${own.version}`,
         meaning: `This analyser runs Logica's own firmware ${own.version}, not FNIRSI's. It is the firmware that Logica's capture designs for the analyser are made for.`,
       }
     : null;
@@ -77,7 +77,8 @@ function span(seconds: number): string {
 
 /** A serial of one repeated or counting digit run is a placeholder the maker never set. */
 export function isPlaceholderSerial(serial: string): boolean {
-  return /^(\d)\1+$/.test(serial) || '0123456789'.startsWith(serial) || '1234567890'.startsWith(serial);
+  // 1337: what Logica's bootloader, and its firmware before it read the chip's ID, report
+  return serial === '1337' || /^(\d)\1+$/.test(serial) || '0123456789'.startsWith(serial) || '1234567890'.startsWith(serial);
 }
 
 /** The most samples per channel in `mode`, from the fewest channels to all of them. */
@@ -171,5 +172,17 @@ export function abilityFacts(info: AboutInfo, c: AboutCaps, rate: (sps: number) 
 
 /** Everything as plain text, to paste into a report. */
 export function aboutText(info: AboutInfo, c: AboutCaps, rate: (sps: number) => string): string {
-  return [...identityFacts(info), ...abilityFacts(info, c, rate)].map((f) => `${f.label}: ${f.value}`).join('\n');
+  // A real serial number identifies this one piece of hardware: it stays in the window.
+  return [...identityFacts(info), ...abilityFacts(info, c, rate)]
+    .map((f) => {
+      const value = f.label === 'Serial number' && info.serial && !isPlaceholderSerial(info.serial) ? 'Reported, left out of copied text' : f.value;
+      return `${f.label}: ${value}`;
+    })
+    .join('\n');
+}
+
+/** For outputs that went off without the person switching them off here. */
+export function wentOffText(outputs: number[]): string {
+  const which = outputs.length === 1 ? `Output ${outputs[0]} is` : `Outputs ${outputs.join(', ')} are`;
+  return `${which} off without being switched off here. The analyser switches its outputs off when nothing reaches it for 5 seconds, as while the computer sleeps, and after an error. Nothing switches them on again by itself.`;
 }

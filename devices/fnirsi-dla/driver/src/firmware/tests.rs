@@ -9,27 +9,71 @@ use logica_dla_bootloader::layout::{APPLICATION, SETTINGS};
 use logica_dla_bootloader::sim::{Op, Sim};
 
 use super::*;
-use crate::boot_wire::REPLY_BYTES;
+use crate::boot_wire::{BOOT_SELECT, CHECK, COMMIT, ERASE, MODEL_WORD_AT, PROGRAM, REPLY_BYTES};
+
+mod bench;
+mod order;
 
 /// An analyser in our bootloader, on the computer.
 struct Analyser {
     sim: Sim,
     commands: Commands,
     reply: Option<Vec<u8>>,
+    /// How many commands that change flash still go through, and what happens to the next.
+    fault: Option<(usize, Fault)>,
+    /// The word with the model bytes is not answered for.
+    model_unreadable: bool,
+}
+
+/// What goes wrong with a command while the analyser keeps its power.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    /// The flash does not do it, and the bootloader says so.
+    Refused,
+    /// The bootloader does it, and the computer hears no more of it.
+    NoReply,
 }
 
 impl Analyser {
     fn new() -> Self {
         let mut sim = Sim::new();
         sim.put(SETTINGS.start + 4, &[0]);
-        Self { sim, commands: Commands::new(Wait::NoRecord), reply: None }
+        // the factory block of a DLA-32 Plus
+        sim.put(MODEL_WORD_AT, &[0xFF, 0xFA, 0xFF, 0xFF]);
+        Self::with(sim)
+    }
+
+    fn with(sim: Sim) -> Self {
+        Self {
+            sim,
+            commands: Commands::new(Wait::NoRecord),
+            reply: None,
+            fault: None,
+            model_unreadable: false,
+        }
+    }
+
+    /// Whether the fault strikes at this command.
+    fn strikes(&mut self, command: &[u8]) -> Option<Fault> {
+        if ![ERASE, PROGRAM, COMMIT, BOOT_SELECT].contains(&command[1]) {
+            return None;
+        }
+        let (left, fault) = self.fault?;
+        self.fault = left.checked_sub(1).map(|left| (left, fault));
+        (left == 0).then_some(fault)
     }
 }
 
 impl Link for Analyser {
     fn send(&mut self, command: &[u8]) -> Result<(), DeviceError> {
         let mut reply = [0; REPLY_BYTES];
-        self.reply = self.commands.handle(&mut self.sim, command, &mut reply).then(|| reply.to_vec());
+        let fault = self.strikes(command);
+        self.sim.fail_writes = fault == Some(Fault::Refused);
+        let answered = self.commands.handle(&mut self.sim, command, &mut reply);
+        self.sim.fail_writes = false;
+        let unread =
+            self.model_unreadable && command[1] == CHECK && command[4..8] == MODEL_WORD_AT.to_le_bytes();
+        self.reply = (answered && !unread && fault != Some(Fault::NoReply)).then(|| reply.to_vec());
         Ok(())
     }
 
@@ -144,15 +188,16 @@ fn an_empty_analyser_gets_both_images_and_starts() {
         ("FPGA image", 0x3210, false)
     );
     assert_eq!(plan.parts[1].label.as_deref(), Some("FPGA_DLA32_V1.0.4_260519.bin"));
-    assert!(plan.notes.iter().any(|note| note.contains("for this model")), "{:?}", plan.notes);
+    assert!(plan.notes.iter().any(|note| note.contains("must be the one for it")), "{:?}", plan.notes);
     assert!(plan.notes.iter().any(|note| note.contains("can be run again")), "{:?}", plan.notes);
 
     let mut steps = Vec::new();
     let summary = firmware.run(&file, &mut |progress| steps.push(progress)).unwrap();
     assert_eq!(
         summary,
-        "wrote the MCU application (APP_DLA32_V1.1_260520.bin), wrote the FPGA image (FPGA_DLA32_V1.0.4_260519.bin), started the firmware"
+        "wrote the FPGA image (FPGA_DLA32_V1.0.4_260519.bin), wrote the MCU application (APP_DLA32_V1.1_260520.bin), started the firmware"
     );
+    // nothing is recorded first, because no record is in force that could start anything;
     // progress never goes back, counts both images and ends at the end
     let total = 0x2348 + 0x3210;
     assert!(steps.iter().all(|step| step.total == total));
@@ -161,15 +206,19 @@ fn an_empty_analyser_gets_both_images_and_starts() {
         steps.last().map(|step| (step.step.as_str(), step.done)),
         Some(("Starting the firmware", total))
     );
-    let texts: Vec<&str> = steps.iter().map(|step| step.step.as_str()).collect();
-    for text in [
-        "Writing the MCU application",
-        "Checking the MCU application",
-        "Writing the FPGA image",
-        "Checking the FPGA image",
-    ] {
-        assert!(texts.contains(&text), "{text} in {texts:?}");
-    }
+    let mut texts: Vec<&str> = steps.iter().map(|step| step.step.as_str()).collect();
+    texts.dedup();
+    assert_eq!(
+        texts,
+        [
+            "Writing the FPGA image",
+            "Checking the FPGA image",
+            "Writing the MCU application",
+            "Checking the MCU application",
+            "Recording the firmware as installed",
+            "Starting the firmware",
+        ]
+    );
 
     let mut analyser = close(firmware);
     assert_eq!(analyser.sim.resets, 1, "the chip was restarted");
@@ -188,7 +237,10 @@ fn what_the_analyser_holds_already_is_not_written_again() {
     let mut firmware = open(analyser);
     let plan = firmware.plan(&file).unwrap();
     assert_eq!((plan.parts[0].installed, plan.parts[1].installed), (false, true));
-    assert!(!plan.notes.iter().any(|note| note.contains("for this model")), "the FPGA image is not written");
+    assert!(
+        !plan.notes.iter().any(|note| note.contains("must be the one for it")),
+        "the FPGA image is not written"
+    );
 
     let mut most = 0;
     let summary = firmware.run(&file, &mut |progress| most = progress.total).unwrap();
@@ -222,10 +274,10 @@ fn an_application_nobody_committed_is_only_recorded() {
     let mut firmware = open(analyser);
     let plan = firmware.plan(&file).unwrap();
     assert_eq!((plan.parts[0].installed, plan.parts[1].installed), (true, true));
-    assert!(plan.notes.iter().any(|note| note.contains("no record of it")), "{:?}", plan.notes);
+    assert!(plan.notes.iter().any(|note| note.contains("no record that says so")), "{:?}", plan.notes);
     assert_eq!(
         firmware.run(&file, &mut |_| {}).unwrap(),
-        "recorded the MCU application as installed, started the firmware"
+        "recorded the firmware as installed, started the firmware"
     );
     let mut analyser = close(firmware);
     assert!(analyser.sim.erased().is_empty(), "nothing was erased");
@@ -346,6 +398,48 @@ fn a_bootloader_file_that_would_change_the_chips_settings_is_refused() {
     let analyser = close(firmware);
     assert_eq!(changed(&analyser.sim.log), 0);
     assert_eq!(analyser.sim.bytes(0, old.len()), old);
+}
+
+#[test]
+fn an_analyser_of_no_known_model_gets_no_firmware() {
+    let file = package(&data(0x1800, 1), &data(0x2800, 2));
+    // erased, and a byte that is neither model
+    for word in [[0xFF; 4], [0xFF, 0x32, 0xFF, 0xFF]] {
+        let mut analyser = Analyser::new();
+        analyser.sim.put(MODEL_WORD_AT, &word);
+        // as an update leaves one it sent into the bootloader
+        analyser.sim.put(SETTINGS.start + 4, &[1]);
+        let mut firmware = open(analyser);
+        let planned = firmware.plan(&file).unwrap_err();
+        assert!(
+            planned.0.contains("model byte") && planned.0.contains("writes no firmware"),
+            "{}",
+            planned.0
+        );
+        assert_eq!(firmware.run(&file, &mut |_| {}).unwrap_err(), planned);
+        let analyser = close(firmware);
+        assert_eq!((changed(&analyser.sim.log), changed(&analyser.sim.fpga_log)), (0, 0), "nothing written");
+        assert_eq!(analyser.sim.resets, 0);
+        let mut firmware = open(analyser);
+        firmware.start_again().unwrap();
+        let analyser = close(firmware);
+        assert_eq!((analyser.sim.bytes(SETTINGS.start + 4, 1), analyser.sim.resets), (&[0][..], 1));
+    }
+}
+
+#[test]
+fn a_bootloader_file_is_for_either_model() {
+    let mut analyser = Analyser::new();
+    analyser.sim.put(MODEL_WORD_AT, &[0xFF; 4]);
+    assert!(open(analyser).plan(&bootloader_file(0x800, 1)).is_ok());
+}
+
+#[test]
+fn a_model_that_cannot_be_read_is_not_guessed() {
+    let mut analyser = Analyser::new();
+    analyser.model_unreadable = true;
+    let error = open(analyser).model().unwrap_err();
+    assert!(error.0.contains("could not read which model"), "{}", error.0);
 }
 
 #[test]

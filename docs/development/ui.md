@@ -134,7 +134,9 @@ command exists for agents and the command line too (ADR 0001).
   data as text, in the decoder's data format.
 - The decoded table of a decoder, where a row's time brings its frame into view. It reads 200
   frames at a time and the next ones as its end is scrolled to (or with "Show more"), and is
-  narrowed to frames containing a text or to those with a problem.
+  narrowed to frames containing a text or to those with a problem. A page is added only where the
+  list ends, and a list read again because its decoder decoded again stays as long as it was, up
+  to 1,000 frames (the most one read gives).
 - The activity panel: who did what, undo and redo, and "Stop agent actions".
 - The analyser panel: the device and its state, mode, sample rate, duration (or until stopped,
   for a Stream), threshold and channels; a hardware trigger as steps of conditions, each with how
@@ -233,12 +235,13 @@ command exists for agents and the command line too (ADR 0001).
   reason, can be opened to compare. A channel's settings have "Look for a protocol on this
   channel".
 - "About this analyser" at the end of the analyser panel: model, firmware, serial number (a
-  placeholder serial is said to be one), connection speed, USB port, driver and id, and under
+  placeholder serial is said to be one; a real one is shown here and left out of the copied
+  text, because it identifies one piece of hardware), connection speed, USB port, driver and id, and under
   "What it can do" the channels, rates, modes, memory, threshold, trigger and outputs, all as
   the driver reported them. What a device does not report reads "Not reported". "Copy" puts
   it on the clipboard as text for a report. A DLA that runs Logica's own firmware carries the
-  badge "Logica firmware 0.1.0" (`FirmwareBadge.tsx`: text with a tooltip that says what it means,
-  so not colour alone) on the start screen's list and the panel's header, and its name in the
+  badge "Logica 0.1.0" (`FirmwareBadge.tsx`: text with a tooltip that says what it means, so not
+  colour alone; hidden text "Firmware:" tells a screen reader whose version it is) on the start screen's list and the panel's header, and its name in the
   panel's list of analysers says so; the firmware row of "About this analyser" says whose
   firmware it is. The window tells the two apart by the `firmware` the driver reports: "Logica
   x.y.z" for ours (`adapter.rs`), the vendor's own number for the stock firmware, which gets no

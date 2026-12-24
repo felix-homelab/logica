@@ -20,13 +20,16 @@
 //!   before the next word, which starts a new block: a signal that stands still otherwise keeps a
 //!   block from ending for seconds. The clock of each word is given with it.
 //!
+//! - **A cut** ([`WordEncoder::cut`], for a trigger): the block in work goes out, and the next
+//!   word begins a block that says its first sample is the one the trigger fired on.
+//!
 //! So a block never holds fewer samples than a plain one, and costs at most the six words of a
 //! block that are not samples. Dropped words (no room in the design) come between whole blocks:
 //! the next block carries the mark and starts their samples later.
 
 use super::{
-    BLOCK_WORDS, Block, CRC, FIRST_HIGH, FIRST_LOW, FLAG_DROPPED, FLAG_LAST, FLAG_RUNS, MAGIC, PAYLOAD,
-    PAYLOAD_WORDS, SEQUENCE, USED, VERSION, Width, crc32,
+    BLOCK_WORDS, Block, CRC, FIRST_HIGH, FIRST_LOW, FLAG_DROPPED, FLAG_LAST, FLAG_RUNS, FLAG_TRIGGER, MAGIC,
+    PAYLOAD, PAYLOAD_WORDS, SEQUENCE, USED, VERSION, Width, crc32,
 };
 
 /// The most run tokens one word may close.
@@ -45,6 +48,8 @@ pub struct WordEncoder {
     /// The word clock of the block's first word.
     began: u64,
     dropped: bool,
+    /// The word that begins the block is the trigger's.
+    trigger: bool,
     plain: [u32; PAYLOAD_WORDS],
     /// The plain buffer still counts: it is not full, or the runs did not fit.
     plain_live: bool,
@@ -75,6 +80,7 @@ impl WordEncoder {
             words: 0,
             began: 0,
             dropped: false,
+            trigger: false,
             plain: [0; PAYLOAD_WORDS],
             plain_live: true,
             runs: [0; PAYLOAD_WORDS],
@@ -124,6 +130,16 @@ impl WordEncoder {
         }
     }
 
+    /// Says that the next word is the one whose first sample the trigger fired on: the block in
+    /// work is sent, and that word begins a block that says so. If the word is then dropped
+    /// ([`WordEncoder::drop_words`]), no block says it.
+    pub fn cut(&mut self, out: &mut dyn FnMut(&Block)) {
+        if self.words != 0 {
+            self.send(false, out);
+        }
+        self.trigger = true;
+    }
+
     /// Says that `count` words were not taken (the design had no room for them). The block in
     /// work is sent, and the next one carries the mark and starts their samples later.
     pub fn drop_words(&mut self, count: u64, out: &mut dyn FnMut(&Block)) {
@@ -135,6 +151,7 @@ impl WordEncoder {
         }
         self.first += count * self.samples_a_word() as u64;
         self.dropped = true;
+        self.trigger = false;
     }
 
     /// Ends the capture: what is in work goes out as the last block, which may be empty.
@@ -211,6 +228,10 @@ impl WordEncoder {
         if self.dropped {
             flags |= FLAG_DROPPED;
         }
+        // a cut with no word after it marks nothing
+        if self.trigger && self.words != 0 {
+            flags |= FLAG_TRIGGER;
+        }
         let samples = (self.words * self.samples_a_word()) as u64;
         #[allow(clippy::cast_possible_truncation)]
         if plain {
@@ -238,6 +259,7 @@ impl WordEncoder {
         self.first += samples;
         self.words = 0;
         self.dropped = false;
+        self.trigger = false;
         self.plain = [0; PAYLOAD_WORDS];
         self.plain_live = true;
         self.run_words = 0;

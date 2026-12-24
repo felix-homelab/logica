@@ -12,10 +12,13 @@ fn fast() -> Report {
             Mode { lanes: 16, needs_memory: true, least_divide: 4, only_top: false, folds: false },
             Mode { lanes: 32, needs_memory: false, least_divide: 8, only_top: false, folds: false },
         ],
+        packs: Vec::new(),
         inputs: 32,
         any_inputs: true,
         window_words: Some(4096),
         memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
+        rates_offered: None,
+        features: Default::default(),
     }
 }
 
@@ -42,8 +45,11 @@ fn only_what_a_design_says_is_there_and_the_rest_is_left_out() {
         any_inputs: false,
         inputs: 16,
         modes: vec![Mode { lanes: 16, needs_memory: false, least_divide: 10, only_top: false, folds: false }],
+        packs: Vec::new(),
         base_rate_hz: 100_000_000,
         most_divide: 1000,
+        rates_offered: None,
+        features: Default::default(),
     };
     let words = plain(&bare);
     // header, count, rates (3), widths (2), inputs (2), checksum
@@ -235,6 +241,8 @@ fn a_width_that_samples_at_its_top_only_and_one_that_folds_read_back() {
             .iter()
             .map(|&mode| Mode { only_top: true, ..mode })
             .collect(),
+        // a width at its top only has no rates above it that pack
+        packs: Vec::new(),
         most_divide: 16,
         ..crate::design::fast(true, false)
     };
@@ -258,7 +266,7 @@ fn the_fast_design_divides_every_width_down_to_one_megasample() {
     let report = crate::design::fast(false, true);
     let words = plain(&report);
     assert_eq!(Report::decode(&words).unwrap(), report);
-    assert_eq!(report.version, [0, 2, 0], "the version that divides");
+    assert_eq!(report.version, [0, 6, 0], "the version that divides, and packs");
     assert_eq!(report.most_divide, FAST_MOST_DIVIDE);
     // no width says top rate only; the 4-lane one still folds
     assert!(words.contains(&(4 | u32::from(MODE_FOLDS) << 8 | 2 << 16)));
@@ -271,4 +279,240 @@ fn the_fast_design_divides_every_width_down_to_one_megasample() {
         assert!(!mode.takes(u32::from(least) - 1, report.most_divide));
         assert!(!mode.takes(1_001, report.most_divide), "under 1 MS/s");
     }
+}
+
+#[test]
+fn rates_that_pack_read_back_and_a_reader_that_does_not_know_them_skips_them() {
+    let report = design_fast_packed();
+    let words = plain(&report);
+    assert_eq!(Report::decode(&words), Ok(report.clone()));
+    // the field: tag 8, a word a width, the flags packs and needs the memory
+    let at = words.iter().position(|&word| word == u32::from(TAG_PACKS) << 16 | 4).unwrap();
+    assert_eq!(words[at + 1], 4 | 0x09 << 8 | 1 << 16);
+    assert_eq!(words[at + 4], 32 | 0x09 << 8 | 8 << 16);
+    // a reader of before: the same report without tag 8 is what it reads (the tag is skipped)
+    let without = Report { packs: Vec::new(), ..report.clone() };
+    let mut fields = words[2..words.len() - 1].to_vec();
+    fields.drain(at - 2..at + 3);
+    assert_eq!(Report::decode(&seal(&fields)), Ok(without));
+}
+
+fn design_fast_packed() -> Report {
+    super::fast(false, true)
+}
+
+#[test]
+fn the_fast_design_packs_each_width_at_twice_its_plain_top_with_the_memory() {
+    let report = super::fast(true, true);
+    assert_eq!(report.version, [0, 6, 0]);
+    let tops: Vec<(u8, u16)> =
+        report.offered_packs().iter().map(|packs| (packs.lanes, packs.least_divide)).collect();
+    assert_eq!(tops, [(4, 1), (8, 2), (16, 4), (32, 8)]);
+    assert!(report.packs.iter().all(|packs| packs.needs_memory));
+    // without a calibrated memory nothing that packs is offered
+    assert!(super::fast(true, false).offered_packs().is_empty());
+    assert!(super::fast(true, true).encode().unwrap().len() <= MOST_WORDS);
+}
+
+#[test]
+fn rates_that_pack_must_be_above_a_width_the_report_has() {
+    let base = super::fast(false, true);
+    for (lanes, least_divide) in [(64, 1), (4, 2), (4, 3), (8, 0)] {
+        let wrong = Report { packs: vec![Packs { lanes, needs_memory: true, least_divide }], ..base.clone() };
+        assert!(matches!(wrong.encode(), Err(ReportError::Malformed(_))), "{lanes} {least_divide}");
+    }
+    let twice = Report { packs: vec![Packs { lanes: 4, needs_memory: true, least_divide: 1 }; 2], ..base };
+    assert!(twice.encode().is_err());
+}
+
+#[test]
+fn the_release_report_is_the_words_its_builds_send() {
+    // the length and checksum in gateware/fast/rtl/fast_release_report.v; check.sh compares the
+    // whole file
+    for (pattern, calibrated, count, crc) in [
+        (false, false, 35, 0x3b40_c734),
+        (false, true, 35, 0x7596_dc6b),
+        (true, false, 37, 0xdd74_28be),
+        (true, true, 37, 0x93a2_33e1),
+    ] {
+        let words = super::fast_release(pattern, calibrated).encode().unwrap();
+        assert_eq!((words.len(), words[words.len() - 1]), (count, crc), "{pattern} {calibrated}");
+        assert_eq!(Report::decode(&words), Ok(super::fast_release(pattern, calibrated)));
+        // it says its settings version and six status words, which the frame has room for
+        let settings = super::fast_release(pattern, calibrated).features.settings.unwrap();
+        assert_eq!((settings.version, settings.status_words, settings.lanes_in_use), (1, 6, true));
+        // and the trigger it has, with the block of 250 words before it
+        let trigger = super::fast_release(pattern, calibrated).features.trigger.unwrap();
+        assert_eq!((trigger.levels, trigger.most_count, trigger.words_before), (16, 255, 250));
+        assert!(trigger.inputs_not_captured && trigger.folded);
+        assert_eq!(super::fast(pattern, calibrated).features.trigger, None, "the bench builds have none");
+        // and four outputs in units of 5 ns, whose longest period is over a second (1 Hz)
+        let outputs = super::fast_release(pattern, calibrated).features.outputs.unwrap();
+        assert_eq!((outputs.outputs, outputs.unit_ps), (4, 5_000));
+        assert!(u64::from(outputs.unit_ps) * u64::from(outputs.most_period) >= 1_000_000_000_000);
+        assert_eq!(super::fast(pattern, calibrated).features.outputs, None, "the bench builds have none");
+        // tag 13, one word, all fifteen rates, before the checksum
+        assert_eq!(words[words.len() - 3..words.len() - 1], [u32::from(TAG_OFFERED) << 16 | 1, 0x7FFF]);
+    }
+}
+
+#[test]
+fn the_rates_offered_are_read_or_refused_in_words() {
+    let release = super::fast_release(false, true);
+    let words = release.encode().unwrap();
+    let fields = words[2..words.len() - 3].to_vec();
+    let tag = u32::from(TAG_OFFERED) << 16;
+    let with = |extra: &[u32]| Report::decode(&seal(&[fields.as_slice(), extra].concat()));
+
+    // missing: every rate is the host's to choose
+    let without = with(&[]).unwrap();
+    assert_eq!(without.rates_offered, None);
+    assert!(without.offers_rate(62_500_000) && without.offers_rate(1_000));
+    // the stock's and no others; a longer body and bits past the table are a later design's
+    let read = with(&[tag | 2, 1 << 1 | 1 << 20, 0xDEAD]).unwrap();
+    assert!(read.offers_rate(2_000_000));
+    assert!(!read.offers_rate(1_000_000) && !read.offers_rate(62_500_000));
+    assert!(release.offers_rate(1_000_000_000) && !release.offers_rate(62_500_000));
+
+    for extra in [vec![tag], vec![tag | 1, 0], vec![tag | 1, 1 << 15], vec![tag | 1, 1, tag | 1, 1]] {
+        assert!(matches!(with(&extra), Err(ReportError::Malformed(_))), "{extra:x?}");
+    }
+    let none = Report { rates_offered: Some(0), ..release };
+    assert!(matches!(none.encode(), Err(ReportError::Malformed(_))));
+}
+
+fn features() -> Features {
+    let line = |at_zero_uv, per_step_uv| ThresholdLine { at_zero_uv, per_step_uv };
+    Features {
+        trigger: Some(TriggerCaps {
+            levels: 16,
+            most_count: 255,
+            words_before: 250,
+            inputs_not_captured: true,
+            folded: true,
+        }),
+        threshold: Some(ThresholdCaps {
+            steps: 2_048,
+            settle_us: 500,
+            lowest_uv: -5_000_000,
+            highest_uv: 5_000_000,
+            signs: [line(-2_560_000, 10_000), line(2_560_000, -10_000)],
+        }),
+        outputs: Some(OutputCaps { outputs: 4, unit_ps: 5_000, most_period: (1 << 28) - 1 }),
+        settings: Some(SettingsCaps { version: SETTINGS_VERSION, status_words: 6, lanes_in_use: true }),
+    }
+}
+
+fn with_features() -> Report {
+    Report { features: features(), ..super::fast_release(true, true) }
+}
+
+fn a_status() -> Status {
+    Status {
+        start: 0x1234,
+        trigger_table: 0xBEEF,
+        outputs: 7,
+        outputs_on: 0b1010,
+        trigger: TriggerState::Waiting,
+        level: 16,
+        refused: 3,
+    }
+}
+
+#[test]
+fn the_features_read_back_and_an_older_reader_skips_them() {
+    let report = with_features();
+    let words = report.encode().unwrap();
+    assert!(words.len() + 6 <= MOST_WORDS, "{}", words.len());
+    assert_eq!(Report::decode(&words), Ok(report.clone()));
+    // a reader that does not know the tags: the same fields under tags nobody knows
+    let mut fields = words[2..words.len() - 1].to_vec();
+    let mut at = 0;
+    while at < fields.len() {
+        let (tag, length) = (fields[at] >> 16, (fields[at] & 0xFFFF) as usize);
+        if (9..=12).contains(&tag) {
+            fields[at] += 500 << 16;
+        }
+        at += 1 + length;
+    }
+    assert_eq!(Report::decode(&seal(&fields)), Ok(Report { features: Features::default(), ..report }));
+}
+
+#[test]
+fn a_feature_that_is_short_twice_or_out_of_its_limits_is_refused() {
+    let base = plain(&fast());
+    let fields = &base[2..base.len() - 1];
+    let with = |extra: &[u32]| Report::decode(&seal(&[fields, extra].concat()));
+    for (tag, least) in [(TAG_TRIGGER, 2), (TAG_THRESHOLD, 8), (TAG_OUTPUTS, 3), (TAG_SETTINGS, 3)] {
+        let mut short = vec![u32::from(tag) << 16 | (least - 1)];
+        short.resize(least as usize, 1);
+        assert!(matches!(with(&short), Err(ReportError::Malformed(_))), "{tag}");
+    }
+    let mut twice = Vec::new();
+    Features { outputs: features().outputs, ..Features::default() }.encode(&mut twice);
+    assert!(with(&twice).is_ok());
+    assert!(matches!(with(&twice.repeat(2)), Err(ReportError::Malformed(_))));
+
+    let good = features();
+    let trigger = good.trigger.unwrap();
+    let threshold = good.threshold.unwrap();
+    let outputs = good.outputs.unwrap();
+    let settings = good.settings.unwrap();
+    let flat = ThresholdLine { at_zero_uv: 0, per_step_uv: 0 };
+    let bad = [
+        Features { trigger: Some(TriggerCaps { levels: 0, ..trigger }), ..good },
+        Features { trigger: Some(TriggerCaps { levels: 17, ..trigger }), ..good },
+        Features { trigger: Some(TriggerCaps { most_count: 0, ..trigger }), ..good },
+        Features { threshold: Some(ThresholdCaps { steps: 0, ..threshold }), ..good },
+        Features { threshold: Some(ThresholdCaps { highest_uv: -5_000_000, ..threshold }), ..good },
+        Features { threshold: Some(ThresholdCaps { signs: [flat; 2], ..threshold }), ..good },
+        Features { outputs: Some(OutputCaps { outputs: 5, ..outputs }), ..good },
+        Features { outputs: Some(OutputCaps { most_period: 0, ..outputs }), ..good },
+        Features { settings: Some(SettingsCaps { version: 0, ..settings }), ..good },
+        Features { settings: Some(SettingsCaps { status_words: 5, ..settings }), ..good },
+        // more status words than the frame has room for after the report
+        Features { settings: Some(SettingsCaps { status_words: 40, ..settings }), ..good },
+    ];
+    for features in bad {
+        let report = Report { features, ..with_features() };
+        assert!(matches!(report.encode(), Err(ReportError::Malformed(_))), "{features:?}");
+    }
+}
+
+#[test]
+fn a_status_follows_the_report_and_a_wrong_or_stale_one_is_not_taken() {
+    let mut words = with_features().encode().unwrap();
+    let report_words = words.len();
+    words.extend(a_status().encode());
+    words.extend([0xAAAA_AAAA; 3]); // padding of the frame
+    assert_eq!(Report::decode(&words), Ok(with_features()), "an older reader ignores the status");
+    assert_eq!(Report::status(&words), Ok(a_status()));
+
+    // a wrong XOR, and any one bit of the status
+    for at in report_words..report_words + 6 {
+        let mut damaged = words.clone();
+        damaged[at] ^= 1 << 7;
+        assert!(Report::status(&damaged).is_err(), "word {at}");
+    }
+    // a buffer that holds nothing new: zeros, ones, or the report's own words again
+    for stale in [[0; 6], [u32::MAX; 6], words[..6].try_into().unwrap()] {
+        let mut old = words.clone();
+        old[report_words..report_words + 6].copy_from_slice(&stale);
+        assert_eq!(Report::status(&old), Err(StatusError::NotAStatus), "{stale:x?}");
+    }
+    assert_eq!(Report::status(&words[..report_words + 5]), Err(StatusError::NotAStatus));
+    let without = Report { features: Features::default(), ..super::fast_release(true, true) };
+    let without = without.encode().unwrap();
+    assert_eq!(Report::status(&without), Err(StatusError::NotSaid));
+    assert!(matches!(Report::status(&[0; 3]), Err(StatusError::Report(_))));
+
+    // a later design's longer status: the XOR is its last word
+    let mut report = with_features();
+    report.features.settings = Some(SettingsCaps { status_words: 7, ..report.features.settings.unwrap() });
+    let mut longer = report.encode().unwrap();
+    let mut status = a_status().encode().to_vec();
+    status.insert(5, 0x55);
+    status[6] ^= 0x55;
+    longer.extend(status);
+    assert_eq!(Report::status(&longer), Ok(a_status()));
 }

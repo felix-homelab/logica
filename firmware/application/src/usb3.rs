@@ -1,10 +1,11 @@
-//! A first try of the chip's USB 3 link: what is kept of it for the host to read afterwards.
+//! The words of the chip's USB 3 link that need no register: what is kept of a try or a stay for
+//! the host to read afterwards, what a try is to do, and what a stream is to send.
 //!
-//! The firmware talks to the computer over USB 2, and a device must not be on both at once. So
-//! a try takes the firmware off USB 2, switches the USB 3 block on, serves the link for a
-//! while, switches it off and comes back on USB 2. What happened meanwhile is kept here and
-//! asked for afterwards (`README.md`, "The USB 3 link"). Nothing is enumerated: no endpoint
-//! answers, so a host that gets a link finds a device that says nothing.
+//! A device must not be on USB 2 and USB 3 at once. So a try takes the firmware off USB 2,
+//! switches the USB 3 block on, serves the link for a while, switches it off and comes back on
+//! USB 2; a stay serves it until the link is to change (`link.rs`). Asked to, the control
+//! endpoint answers and the computer enumerates the device. What happened is kept here and asked
+//! for afterwards (`README.md`, "The USB 3 link"). The block itself is in `usb3_block.rs`.
 
 /// The most events that are kept; more are counted.
 pub const EVENTS: usize = 16;
@@ -46,11 +47,12 @@ pub const MODE_AWAY_CHIP_RESET: u8 = 3;
 /// Try the link and answer on the control endpoint, so that the host can enumerate the
 /// device. Only the link's larger events and each kind of request are noted then.
 pub const MODE_ENUMERATE: u8 = 4;
-/// Go to USB 3 and stay there: the commands are taken on USB 3 from then on. The firmware
-/// goes back to USB 2 when it is told to, when the link is lost, or when no command came in
-/// the first seconds.
+/// Go to USB 3 and stay there: the commands are taken on USB 3 from then on, as after the
+/// start. The firmware goes back to USB 2 when it is told to, when nothing at the other end
+/// speaks USB 3 or enumerates it, or when the link is lost and does not come back
+/// ([`crate::link`]).
 pub const MODE_STAY: u8 = 5;
-/// Go back to USB 2. Only on USB 3.
+/// Go back to USB 2 and stay off USB 3 until [`MODE_STAY`] or unplugging. Only on USB 3.
 pub const MODE_LEAVE: u8 = 6;
 /// Bring the link up several times in a row, the control endpoint answering, and note for
 /// each time how it went: for finding out why some starts are unclean. The command's bytes 4

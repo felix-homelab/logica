@@ -1,7 +1,9 @@
-//! The host side of our own MCU firmware (`firmware/application`). The firmware cannot capture;
-//! what it can do is here: say what it is, switch the FPGA's supply, read the MCU's ports, set
-//! single lines to the FPGA, load an FPGA image without writing the flash, and go back to the
-//! bootloader.
+//! The host side of our own MCU firmware (`firmware/application`): say what it is, switch the
+//! FPGA's supply, read the MCU's ports, set single lines to the FPGA, talk to the flash on the
+//! FPGA's bus and listen there, load an FPGA image without writing the flash, try the USB 3 link,
+//! send frames to a design and ask it for its report, have the design's blocks relayed, and go
+//! back to the bootloader. The firmware samples nothing itself: a capture design in the FPGA
+//! does, and the capture (`capture.rs`) goes through here.
 //!
 //! The wire format is in [`crate::ours_wire`] (the protocol crate's `ours` module). This talks
 //! through the same [`Link`] as the bootloader's client, so the tests run it against the
@@ -9,11 +11,19 @@
 //! adapter uses it to list such an analyser. None of it is an engine command or reachable
 //! through MCP.
 //!
-//! It has run against the firmware on a DLA-32 Plus (2026-12-14): every command here was sent
-//! and answered as the tests expect.
+//! It has run against the firmware on a DLA-32 Plus since 2026-12-14; what ran there of what was
+//! added since is in `firmware/application/README.md`. The trigger table and a start with settings
+//! ran there on 2026-12-23: captures with a trigger through the driver of `main` at `16b1c2c`,
+//! changed locally (not committed) to ask the design for its report twice, with the fast design's
+//! release pattern build 228 and the firmware of #227 (`gateware/fast/README.md`, "The release
+//! build on a device"). The driver of `main` at `2f89fa1` ran there on 2026-12-24 with firmware
+//! 0.1.0 and builds 245 and 246, which have the fixes of the faults of 2026-12-23
+//! (#274, #275, #276, #277, #282, #285): the faults were not seen again, but the stop is not proven
+//! gone (`firmware/application/README.md`, "Installed on 2026-12-24: what ran"). No output has
+//! been switched on there, and the lanes in use have not been checked on their own.
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use logica_device::DeviceError;
 
@@ -116,8 +126,24 @@ pub struct Firmware<L: Link> {
     description: Description,
     /// The relay's arming time to ask for ([`Self::set_relay_arming`]); 0 asks for nothing.
     arm_tenths: u8,
+    /// Whether a quiet relay is sent a command ([`Self::set_quiet_command`]).
+    speaks_when_quiet: bool,
+    /// What tells the time. The wall clock, because it goes on while the computer sleeps:
+    /// `Instant` does not on macOS and Linux. A clock that was set back counts as silence too,
+    /// which only costs a question.
+    clock: Box<dyn Fn() -> SystemTime + Send>,
+    /// When a command last went through.
+    heard: SystemTime,
+    /// Whether two commands that went through were further apart than the firmware waits.
+    lapsed: bool,
 }
 
+/// Words read past a report's own for the status that follows it (6 today).
+const STATUS_ROOM: usize = 16;
+
+/// How often a design is asked for an answer that belongs to what was just sent: firmware from
+/// before the fix of #276 passes on an older one about every other time.
+pub(crate) const DESIGN_ASKS: usize = 4;
 /// How long a design is given to answer a describe frame, in milliseconds: a design that reports
 /// itself answers at once, one from before the report never does.
 pub const DESIGN_ANSWERS_WITHIN_MS: u8 = 20;
@@ -135,6 +161,45 @@ impl<L: Link> Firmware<L> {
             wire::Error::Refused(refused) => FirmwareError::Refused { command: code, refused },
             wire::Error::Reply(_) => FirmwareError::BadReply { command: code },
         })
+    }
+
+    /// A command that must go through: [`Self::ask`], noting when it did.
+    fn exchange<T>(
+        &mut self,
+        command: &[u8],
+        parse: impl FnOnce(&[u8]) -> Result<T, wire::Error>,
+    ) -> Result<T, FirmwareError> {
+        let answer = Self::ask(&mut self.link, command, parse)?;
+        self.note_heard();
+        Ok(answer)
+    }
+
+    fn silent_since_heard(&self) -> bool {
+        let limit = Duration::from_millis(wire::HOST_SILENT_MS.into());
+        (self.clock)().duration_since(self.heard).map_or(true, |quiet| quiet > limit)
+    }
+
+    fn note_heard(&mut self) {
+        self.lapsed |= self.silent_since_heard();
+        self.heard = (self.clock)();
+    }
+
+    /// Whether the firmware has, at some time since [`Self::silence_seen`], heard nothing for
+    /// longer than it waits ([`wire::HOST_SILENT_MS`]), as while the computer slept: it has
+    /// then switched the design's outputs off.
+    pub(crate) fn was_silent(&self) -> bool {
+        self.lapsed || self.silent_since_heard()
+    }
+
+    /// What followed from a silence has been seen to.
+    pub(crate) fn silence_seen(&mut self) {
+        self.lapsed = false;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_clock(&mut self, clock: impl Fn() -> SystemTime + Send + 'static) {
+        self.heard = clock();
+        self.clock = Box::new(clock);
     }
 
     /// Finds out whether `link` leads to a firmware of ours: `0x81` must answer with byte 9
@@ -156,7 +221,15 @@ impl<L: Link> Firmware<L> {
                 wire::PROTOCOL_VERSION
             )));
         }
-        Ok(Self { link, description, arm_tenths: 0 })
+        Ok(Self {
+            link,
+            description,
+            arm_tenths: 0,
+            speaks_when_quiet: false,
+            clock: Box::new(SystemTime::now),
+            heard: SystemTime::now(),
+            lapsed: false,
+        })
     }
 
     /// What the firmware said about itself when it was identified.
@@ -183,6 +256,20 @@ impl<L: Link> Firmware<L> {
         self.description.more_capabilities & wire::CAN_RELAY_SHORT_PATH != 0
     }
 
+    /// Whether the firmware switches the design's outputs off when the host goes away
+    /// ([`wire::CAN_GUARD_OUTPUTS`]).
+    pub fn guards_outputs(&self) -> bool {
+        self.description.more_capabilities & wire::CAN_GUARD_OUTPUTS != 0
+    }
+
+    /// For the relays that follow: whether one that brings nothing for its `quiet` time is sent
+    /// a command the firmware refuses while it relays (`0xD3`), so that it knows the computer is
+    /// there. Without it, 5 s of quiet after an outputs frame end the relay
+    /// ([`wire::HOST_SILENT_MS`]); `0xD0` would end it too.
+    pub fn set_quiet_command(&mut self, speak: bool) {
+        self.speaks_when_quiet = speak;
+    }
+
     /// The least time from a burst's end to the relay's next arming, in tenths of a microsecond,
     /// for the relays that follow (0: the firmware's own, 0.3 µs). For the bench's sweep. False,
     /// and nothing changes, on firmware without the short path.
@@ -194,9 +281,30 @@ impl<L: Link> Firmware<L> {
         true
     }
 
+    /// Sends a capture design a trigger table ([`logica_fnirsi_dla_protocol::settings`]), its
+    /// words as [`TriggerTable::words`](logica_fnirsi_dla_protocol::settings::TriggerTable::words)
+    /// makes them.
+    pub fn fpga_trigger_table(&mut self, words: &[u32]) -> Result<HspiSent, FirmwareError> {
+        self.fpga_frame(logica_fnirsi_dla_protocol::settings::TRIGGER_TABLE, words)
+    }
+
+    /// Sends a capture design an outputs frame, its words as
+    /// [`Outputs::words`](logica_fnirsi_dla_protocol::settings::Outputs::words) makes them. Only
+    /// [`crate::outputs`] does, for a person who confirmed it in the app.
+    pub(crate) fn fpga_outputs(&mut self, words: &[u32]) -> Result<HspiSent, FirmwareError> {
+        self.fpga_frame(logica_fnirsi_dla_protocol::settings::OUTPUTS_FRAME, words)
+    }
+
+    /// Sends a capture design a start of 12 words, as [`logica_fnirsi_dla_protocol::settings::start`]
+    /// makes it: with the settings words 10 and 11.
+    pub fn fpga_start_settings(&mut self, words: &[u32]) -> Result<HspiSent, FirmwareError> {
+        self.fpga_frame(crate::fpga_wire::START, words)
+    }
+
     /// `0xDC` with 10: has the firmware send the design a describe frame and gives the words of
     /// the frame that answered within `within_ms` milliseconds, as far as a report's own count
-    /// says they go (at most [`crate::design::MOST_WORDS`]). `None` when the firmware cannot ask
+    /// says they go (at most
+    /// [`logica_fnirsi_dla_protocol::design::MOST_WORDS`]). `None` when the firmware cannot ask
     /// ([`Self::asks_design`]), when the design sent nothing (every design from before the
     /// report) or when it takes no settings. The HSPI block must be on with
     /// [`wire::HSPI_CFG_TOGGLE`].
@@ -205,7 +313,7 @@ impl<L: Link> Firmware<L> {
         if !self.asks_design() {
             return Ok(None);
         }
-        let asked = Self::ask(&mut self.link, &wire::hspi_ask(within_ms), wire::parse_hspi_ask)?;
+        let asked = self.exchange(&wire::hspi_ask(within_ms), wire::parse_hspi_ask)?;
         if asked.asked != wire::Asked::Answered {
             return Ok(None);
         }
@@ -215,6 +323,8 @@ impl<L: Link> Firmware<L> {
         let words = if u32::from_le_bytes(head) >> 16 == design::MARK {
             (usize::try_from(u32::from_le_bytes(count)).unwrap_or(usize::MAX).saturating_add(3))
                 .min(design::MOST_WORDS)
+                // and the status words that follow the checksum, when the design sends them
+                + STATUS_ROOM
         } else {
             0
         };
@@ -228,39 +338,62 @@ impl<L: Link> Firmware<L> {
     /// Asks the loaded design for its report ([`Self::ask_design`]), with the HSPI block
     /// switched on for it and off afterwards: `None` when the firmware cannot ask or the design
     /// does not answer, an error in words when it answers with something that is not a report
-    /// this version of Logica reads. The wait is bounded: at most 10 ms for the describe frame
-    /// to go and [`DESIGN_ANSWERS_WITHIN_MS`] for the answer.
+    /// this version of Logica reads.
+    ///
+    /// Firmware from before the fix of #276 often passes on an answer from before (an earlier
+    /// report, or a block of a capture) instead of the one to the frame just sent (#241), and the
+    /// describe frame carries nothing that an answer gives back. So the design is asked up to
+    /// [`DESIGN_ASKS`] times, and a report is taken when two answers in a row are the same
+    /// (or, failing that, the last one that read). Each ask is bounded: at most 10 ms for the
+    /// describe frame to go and [`DESIGN_ANSWERS_WITHIN_MS`] for the answer.
     pub fn design_report(&mut self) -> Result<Option<Result<Report, ReportError>>, FirmwareError> {
         if !self.asks_design() {
             return Ok(None);
         }
         self.hspi_start(wire::HSPI_CFG_TOGGLE, wire::HSPI_AUX_PLAIN)?;
-        let answer = self.ask_design(DESIGN_ANSWERS_WITHIN_MS);
+        let answer = self.settled_report();
         let stopped = self.hspi_stop();
         let answer = answer?;
         stopped?;
-        Ok(answer.map(|words| Report::decode(&words)))
+        Ok(answer)
+    }
+
+    /// [`Self::design_report`] with the HSPI block already on.
+    fn settled_report(&mut self) -> Result<Option<Result<Report, ReportError>>, FirmwareError> {
+        let (mut read, mut unread) = (None, None);
+        for _ in 0..DESIGN_ASKS {
+            let Some(words) = self.ask_design(DESIGN_ANSWERS_WITHIN_MS)? else {
+                continue;
+            };
+            match Report::decode(&words) {
+                Ok(report) if read.as_ref() == Some(&report) => return Ok(Some(Ok(report))),
+                Ok(report) => read = Some(report),
+                Err(newer @ ReportError::Newer { .. }) => return Ok(Some(Err(newer))),
+                Err(error) => unread = Some(error),
+            }
+        }
+        Ok(read.map(Ok).or_else(|| unread.map(Err)))
     }
 
     /// `0xD0`: asks again, for what may have changed (the FPGA's supply).
     pub fn describe(&mut self) -> Result<Description, FirmwareError> {
-        self.description = Self::ask(&mut self.link, &wire::describe(), wire::parse_describe)?;
+        self.description = self.exchange(&wire::describe(), wire::parse_describe)?;
         Ok(self.description)
     }
 
     /// `0xD2`: switches the FPGA's supply; says whether it is on afterwards.
     pub fn fpga_supply(&mut self, supply: Supply) -> Result<bool, FirmwareError> {
-        Self::ask(&mut self.link, &wire::fpga_supply(supply), wire::parse_fpga_supply)
+        self.exchange(&wire::fpga_supply(supply), wire::parse_fpga_supply)
     }
 
     /// `0xD3`: the levels at the MCU's pins and which of them it drives.
     pub fn ports(&mut self) -> Result<Ports, FirmwareError> {
-        Self::ask(&mut self.link, &wire::read_ports(), wire::parse_ports)
+        self.exchange(&wire::read_ports(), wire::parse_ports)
     }
 
     /// `0xD8`: registers of the MCU's USB 3 block as they read.
     pub fn usb3_registers(&mut self) -> Result<Usb3Registers, FirmwareError> {
-        Self::ask(&mut self.link, &wire::read_usb3(), wire::parse_usb3)
+        self.exchange(&wire::read_usb3(), wire::parse_usb3)
     }
 
     /// `0xD9`: the firmware leaves USB 2, tries the USB 3 link for `tenths` tenths of a
@@ -268,13 +401,13 @@ impl<L: Link> Firmware<L> {
     /// be opened anew, and [`Firmware::usb3_trial`] then says what the link reported.
     /// `mode` is the wire's: 0 tries the link, 1 to 3 only take the device off USB 2.
     pub fn try_usb3(mut self, tenths: u8, mode: u8) -> Result<(), FirmwareError> {
-        Self::ask(&mut self.link, &wire::try_usb3(tenths, mode), wire::parse_try_usb3)
+        self.exchange(&wire::try_usb3(tenths, mode), wire::parse_try_usb3)
     }
 
     /// `0xD9`, mode 7: a survey of the USB 3 link's starts (the wire's `survey_usb3`). As
     /// with a try, this link is gone after the reply.
     pub fn survey_usb3(mut self, starts: u8, on: u8, off: u8, link_cfg: u16) -> Result<(), FirmwareError> {
-        Self::ask(&mut self.link, &wire::survey_usb3(starts, on, off, link_cfg), wire::parse_try_usb3)
+        self.exchange(&wire::survey_usb3(starts, on, off, link_cfg), wire::parse_try_usb3)
     }
 
     /// `0xDB`: has the firmware send a test pattern on its stream endpoint, `bursts` bursts
@@ -393,9 +526,28 @@ impl<L: Link> Firmware<L> {
         } else {
             burst.saturating_mul(usize::try_from(bursts).unwrap_or(usize::MAX))
         };
-        let stream = Stream { endpoint: wire::STREAM_ENDPOINT, total, chunk, timeout: quiet };
+        let relay = command.get(1) == Some(&wire::STREAM_TEST);
+        let stream = Stream {
+            endpoint: wire::STREAM_ENDPOINT,
+            total,
+            chunk,
+            timeout: quiet,
+            when_quiet: (relay && self.speaks_when_quiet).then(wire::read_ports),
+        };
         // the reply is read with the stream's reads already waiting (`command_then_stream`)
         let (mut answered, mut refused) = (false, None);
+        let speaks = stream.when_quiet.is_some();
+        // when something last came from the stream, or was sent into it while it was quiet
+        let (clock, mut heard, mut lapsed) = (&self.clock, self.heard, false);
+        let limit = Duration::from_millis(wire::HOST_SILENT_MS.into());
+        let take = &mut |piece: &[u8]| {
+            if speaks || !piece.is_empty() {
+                let now = clock();
+                lapsed |= now.duration_since(heard).map_or(true, |quiet| quiet > limit);
+                heard = now;
+            }
+            take(piece)
+        };
         let read = self.link.command_then_stream(
             command,
             &mut |reply| {
@@ -416,6 +568,7 @@ impl<L: Link> Firmware<L> {
             stream,
             take,
         );
+        (self.heard, self.lapsed) = (heard, self.lapsed || lapsed);
         if let Some(refused) = refused {
             return Err(refused);
         }
@@ -431,29 +584,29 @@ impl<L: Link> Firmware<L> {
     /// `0xDA`: what the last try of the USB 3 link saw. Refused while none was made since
     /// the firmware started.
     pub fn usb3_trial(&mut self) -> Result<Usb3Trial, FirmwareError> {
-        Self::ask(&mut self.link, &wire::read_usb3_trial(), wire::parse_usb3_trial)
+        self.exchange(&wire::read_usb3_trial(), wire::parse_usb3_trial)
     }
 
     /// `0xD4`: sets one line to the FPGA. The firmware decides whether it may.
     pub fn set_line(&mut self, port: Port, pin: u8, mode: Mode) -> Result<(), FirmwareError> {
-        Self::ask(&mut self.link, &wire::set_line(port, pin, mode), wire::parse_set_line)
+        self.exchange(&wire::set_line(port, pin, mode), wire::parse_set_line)
     }
 
     /// `0xDC`: the registers of the MCU's HSPI block, the link to the FPGA, as they read.
     pub fn hspi_registers(&mut self) -> Result<HspiRegisters, FirmwareError> {
-        Self::ask(&mut self.link, &wire::hspi_read(), wire::parse_hspi_registers)
+        self.exchange(&wire::hspi_read(), wire::parse_hspi_registers)
     }
 
     /// `0xDC`: switches the HSPI block on to receive, with these values for its two
     /// configuration registers ([`wire::HSPI_CFG_PLAIN`], [`wire::HSPI_AUX_PLAIN`]). The MCU
     /// then drives its clock towards the FPGA. Refused while the FPGA has no supply.
     pub fn hspi_start(&mut self, cfg: u8, aux: u8) -> Result<HspiRegisters, FirmwareError> {
-        Self::ask(&mut self.link, &wire::hspi_start(cfg, aux), wire::parse_hspi_registers)
+        self.exchange(&wire::hspi_start(cfg, aux), wire::parse_hspi_registers)
     }
 
     /// `0xDC`: switches the HSPI block off.
     pub fn hspi_stop(&mut self) -> Result<HspiRegisters, FirmwareError> {
-        Self::ask(&mut self.link, &wire::hspi_stop(), wire::parse_hspi_registers)
+        self.exchange(&wire::hspi_stop(), wire::parse_hspi_registers)
     }
 
     /// `0xDC`: gives the FPGA `frames` credits one after the other and checks the frame each
@@ -466,14 +619,14 @@ impl<L: Link> Firmware<L> {
         words: u16,
         within_ms: u8,
     ) -> Result<HspiFrames, FirmwareError> {
-        Self::ask(&mut self.link, &wire::hspi_frames(frames, words, within_ms), wire::parse_hspi_frames)
+        self.exchange(&wire::hspi_frames(frames, words, within_ms), wire::parse_hspi_frames)
     }
 
     /// `0xDC`: gives the FPGA `credits` credits at once and counts the frames that come back
     /// to back, until all came or none came for `within_ms` milliseconds. The payload is not
     /// looked at. Refused while the block is off.
     pub fn hspi_burst(&mut self, credits: u8, within_ms: u8) -> Result<HspiBurst, FirmwareError> {
-        Self::ask(&mut self.link, &wire::hspi_burst(credits, within_ms), wire::parse_hspi_burst)
+        self.exchange(&wire::hspi_burst(credits, within_ms), wire::parse_hspi_burst)
     }
 
     /// `0xDC`: has the firmware send one frame to the FPGA with these free bits and 1 to
@@ -485,7 +638,7 @@ impl<L: Link> Firmware<L> {
         let malformed = || FirmwareError::Refused { command: wire::HSPI, refused: Refused::Malformed };
         if words.len() <= wire::HSPI_SEND_MOST {
             let command = wire::hspi_send(user, words).ok_or_else(malformed)?;
-            return Self::ask(&mut self.link, &command, wire::parse_hspi_sent);
+            return self.exchange(&command, wire::parse_hspi_sent);
         }
         if words.len() > wire::HSPI_SEND_BUFFER_WORDS {
             return Err(malformed());
@@ -494,9 +647,9 @@ impl<L: Link> Firmware<L> {
         for (piece, part) in words.chunks(wire::HSPI_SEND_MOST).enumerate() {
             let at = u16::try_from(piece * wire::HSPI_SEND_MOST).map_err(|_| malformed())?;
             let command = wire::hspi_put(at, part).ok_or_else(malformed)?;
-            Self::ask(&mut self.link, &command, wire::parse_hspi_put)?;
+            self.exchange(&command, wire::parse_hspi_put)?;
         }
-        Self::ask(&mut self.link, &wire::hspi_send_put(user, count), wire::parse_hspi_sent)
+        self.exchange(&wire::hspi_send_put(user, count), wire::parse_hspi_sent)
     }
 
     /// Sends a capture design a start ([`crate::fpga_wire::START`]): `divide` clocks per sample
@@ -543,6 +696,12 @@ impl<L: Link> Firmware<L> {
         self.fpga_frame(crate::fpga_wire::START, &crate::fpga_wire::start_fast(duty, sign, map))
     }
 
+    /// Starts the fast design's test pattern build with the pattern that changes every `period`
+    /// samples ([`crate::fpga_wire::start_pattern`]); no output is switched on.
+    pub fn fpga_start_pattern(&mut self, word: u32, period: u32) -> Result<HspiSent, FirmwareError> {
+        self.fpga_frame(crate::fpga_wire::START, &crate::fpga_wire::start_pattern(word, period))
+    }
+
     /// Sends a capture design a stop ([`crate::fpga_wire::STOP`]).
     pub fn fpga_stop(&mut self) -> Result<HspiSent, FirmwareError> {
         self.fpga_frame(crate::fpga_wire::STOP, &[0])
@@ -565,8 +724,7 @@ impl<L: Link> Firmware<L> {
         while at < end {
             // the last piece is moved back so that it ends with the buffer
             let from = at.min(wire::HSPI_BUFFER_BYTES - wire::HSPI_PIECE_BYTES);
-            let (_, _, piece) =
-                Self::ask(&mut self.link, &wire::hspi_buffer(buffer, from), wire::parse_hspi_buffer)?;
+            let (_, _, piece) = self.exchange(&wire::hspi_buffer(buffer, from), wire::parse_hspi_buffer)?;
             let skip = at - from;
             let take = (end - at).min(wire::HSPI_PIECE_BYTES - skip);
             read.extend_from_slice(&piece[usize::from(skip)..][..usize::from(take)]);
@@ -579,13 +737,13 @@ impl<L: Link> Firmware<L> {
     /// only those that cannot do harm, without their reserved bits, and only while the block
     /// is on. Gives the registers afterwards.
     pub fn hspi_write(&mut self, offset: u8, value: u32) -> Result<HspiRegisters, FirmwareError> {
-        Self::ask(&mut self.link, &wire::hspi_write(offset, value), wire::parse_hspi_registers)
+        self.exchange(&wire::hspi_write(offset, value), wire::parse_hspi_registers)
     }
 
     /// `0xD5`: asks the flash U38 for its ID, or sends it to sleep or wakes it first. The
     /// firmware refuses while the FPGA has its supply. Gives the ID the flash answers with.
     pub fn flash(&mut self, what: Flash) -> Result<[u8; 3], FirmwareError> {
-        Self::ask(&mut self.link, &wire::flash(what), wire::parse_flash)
+        self.exchange(&wire::flash(what), wire::parse_flash)
     }
 
     /// `0xD6`: switches the FPGA's supply off and on and says what crossed the flash's bus
@@ -645,6 +803,8 @@ pub(crate) mod tests {
     use logica_dla_firmware::hspi::{self, Config, Frame, Register, Registers};
     use logica_dla_firmware::identity::{MODEL_DLA16, MODEL_DLA32, VERSION};
     use logica_dla_firmware::lines::Setting;
+    use logica_fnirsi_dla_protocol::design::{Status, TriggerState};
+    use logica_fnirsi_dla_protocol::settings::TriggerTable;
 
     use super::*;
 
@@ -688,6 +848,18 @@ pub(crate) mod tests {
         /// What the design answers a describe frame with; `None` plays a design from before
         /// the report, which sends nothing.
         pub(crate) report: Option<Vec<u32>>,
+        /// The status a design with settings sends after its report, and what it makes of a
+        /// trigger table: whether it takes it, and how many levels it says it reached at the stop.
+        pub(crate) status: Option<Status>,
+        pub(crate) takes_table: bool,
+        pub(crate) reached: u8,
+        /// Outputs frames the design refuses from now on, as for a damaged one.
+        pub(crate) refuses_outputs: u8,
+        /// Stops it takes until a capture that still runs ends; until then a table is refused.
+        pub(crate) running: u8,
+        /// Answers from before that the next describe frames get instead of the design's own,
+        /// as the installed firmware passes them on; `None` in the queue is the design's own.
+        pub(crate) old: std::collections::VecDeque<Option<Vec<u32>>>,
     }
 
     impl Hardware for Chip {
@@ -751,10 +923,15 @@ pub(crate) mod tests {
                 return Frame::default();
             }
             if self.sent.last().is_some_and(|(user, _)| *user == crate::fpga_wire::DESCRIBE) {
-                let Some(report) = &self.report else {
+                let answer = self.old.pop_front().flatten().or_else(|| {
+                    let mut words = self.report.clone()?;
+                    words.extend(self.status.map(|status| status.encode()).iter().flatten());
+                    Some(words)
+                });
+                let Some(answer) = answer else {
                     return Frame::default();
                 };
-                for (at, word) in report.iter().enumerate() {
+                for (at, word) in answer.iter().enumerate() {
                     self.buffer[4 * at..4 * at + 4].copy_from_slice(&word.to_le_bytes());
                 }
                 return Frame { arrived: true, flags: hspi::FLAG_RECEIVED, ..Frame::default() };
@@ -795,6 +972,36 @@ pub(crate) mod tests {
         fn hspi_send(&mut self, user: u32, words: u16) -> hspi::Sent {
             self.put.resize(256, 0);
             self.sent.push((user, self.put[..usize::from(words)].to_vec()));
+            if let Some(status) = &mut self.status {
+                if user == logica_fnirsi_dla_protocol::settings::TRIGGER_TABLE {
+                    if self.takes_table && self.running == 0 {
+                        let table = TriggerTable::from_words(&self.put[..usize::from(words)]).unwrap();
+                        status.trigger_table = table.nonce;
+                    } else {
+                        status.refused += 1;
+                    }
+                }
+                if user == logica_fnirsi_dla_protocol::settings::OUTPUTS_FRAME {
+                    if self.refuses_outputs > 0 {
+                        self.refuses_outputs -= 1;
+                        status.refused += 1;
+                    } else {
+                        let words = &self.put[..usize::from(words)];
+                        let frame = logica_fnirsi_dla_protocol::settings::Outputs::from_words(words).unwrap();
+                        status.outputs = frame.nonce;
+                        status.outputs_on = (0..4).fold(0, |all, k| all | u8::from(frame.outputs[k].on) << k);
+                    }
+                }
+                if user == crate::fpga_wire::STOP {
+                    self.running = self.running.saturating_sub(1);
+                }
+                if user == crate::fpga_wire::START && words == 12 {
+                    status.start = (self.put[11] >> 16) as u16;
+                }
+                if user == crate::fpga_wire::STOP {
+                    (status.trigger, status.level) = (TriggerState::Waiting, self.reached);
+                }
+            }
             hspi::Sent { done: true, flags: hspi::FLAG_SENT, sc_after: 1, ticks: 60, ..hspi::Sent::default() }
         }
         fn hspi_buffer(&mut self, _buffer: u8, offset: u16, into: &mut [u8]) {
@@ -820,6 +1027,8 @@ pub(crate) mod tests {
         /// but its describe reply lacks the bits for asking the design and the relay's short
         /// path, it refuses `0xDC` with 10 as malformed and reads no byte 8 of a relay.
         pub(crate) installed: bool,
+        /// Plays firmware that does not switch the outputs off when the host goes.
+        pub(crate) unguarded: bool,
         /// The streams the firmware was asked for, as it took them.
         pub(crate) streams: Vec<logica_dla_firmware::usb3::StreamTest>,
     }
@@ -834,6 +1043,7 @@ pub(crate) mod tests {
                 loaded: Vec::new(),
                 older: false,
                 installed: false,
+                unguarded: false,
                 streams: Vec::new(),
             };
             fake.commands.start(&mut fake.chip);
@@ -875,6 +1085,7 @@ pub(crate) mod tests {
                 return Ok(());
             }
             let before = self.older || self.installed;
+            let unguarded = before || self.unguarded;
             if before && command.get(1..3) == Some(&[wire::HSPI, 10]) {
                 let mut refused = vec![0; REPLY_BYTES];
                 refused[..4].copy_from_slice(&[0x0A, wire::HSPI, 0, 1]);
@@ -887,6 +1098,9 @@ pub(crate) mod tests {
                 command
             };
             let deliver = self.commands.handle(&mut self.chip, command, &mut reply);
+            if unguarded && command.get(1) == Some(&wire::DESCRIBE) {
+                reply[12] &= !wire::CAN_GUARD_OUTPUTS;
+            }
             if before && command.get(1) == Some(&wire::DESCRIBE) {
                 reply[12] &= !(wire::CAN_ASK_DESIGN | wire::CAN_RELAY_SHORT_PATH);
             }

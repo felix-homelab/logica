@@ -959,9 +959,10 @@ examples have them **[O]**:
     runs with reads of one burst, four and five packets, without a wrong word.
   - So the 14.6 µs and the 17 µs seen on Windows are probably this too: what the host does
     at the end of a burst depends on where its read ends. **[I]** Why is not known. The
-    driver now reads one burst at a time with 32 reads waiting (16 until 2026-12-19, see
-    "Where the Mac's rate is set" below), on macOS only (`BURST_READS` and `WAITING` in the
-    driver's `boot.rs`); on Windows it was not measured again.
+    driver now reads one burst at a time with 256 reads waiting (16 until 2026-12-19, see
+    "Where the Mac's rate is set" below; 32 until 2026-12-23, see "A busy computer and the
+    reads that wait"), on macOS only (`BURST_READS` and `READS_WAITING` in the driver's
+    `boot.rs`); on Windows it was not measured again.
   - **Six packets or more in a burst do not work on this host at all.** With large reads
     the first read fails at once ("not responding", `0xe00002ed`), and the firmware sees no
     event: the host took no packet, was told again after 5 ms, and reset the endpoint.
@@ -972,8 +973,9 @@ examples have them **[O]**:
   - The relay of the FPGA's blocks (gateware/stream, the link at 120 MHz): 197 to 200 MB/s
     with large reads, **242 to 245 MB/s** with reads of one burst, four or five packets.
     From an event to the next arming the relay takes 1.6 to 1.7 µs where the test pattern's
-    short path takes 0.4: the relay has no short path yet. (One is installed since 2026-12-20,
-    its rate not measured: `application/README.md`, "The relay's short path, installed".)
+    short path takes 0.4: the relay has no short path yet. (One is installed since 2026-12-20;
+    measured on 2026-12-23 the relay still passes 268 MB/s at most: `application/README.md`,
+    "The relay's short path, measured".)
   - **Built for size, the firmware was what held the stream back** (2026-12-18, later). The
     profile both images share has `opt-level = "z"`, which the bootloader needs for its
     4 KiB. With the application alone built for speed (`opt-level = 3`, 35,080 bytes in
@@ -1073,13 +1075,15 @@ examples have them **[O]**:
     296.1 to 296.3 with 32 in four rounds each, taken in turn. Larger reads with 16 waiting
     (bursts of four, then five): two bursts 250 and 312, four 250 and 273, sixteen 250 and 251,
     a MiB 220 and 235. 16 packets armed with reads of four packets 250, of five 238 to 243:
-    worse than arming what is read. The driver keeps 32 waiting since (#180).
+    worse than arming what is read. The driver kept 32 waiting from then (#180) until #255.
   - **What the reader does with the data** does not count: with every word checked and with
     the data thrown away the rate was the same to 0.5 MiB/s, at 16 and 32 waiting.
   - **A busy computer**: with ten programs that only keep a core busy (all ten), bursts of
     five fell to 292 MiB/s with 16 waiting (308 to 312 without them) and stayed at 311 with 32; bursts of four
     283 and 295. The relay at 100 MS/s of 32 channels (2,097,152 blocks, 2.1 GB) gave 250.0
-    MB/s with every block right and none dropped either way, idle or busy.
+    MB/s with every block right and none dropped either way, idle or busy. **This does not show
+    that 32 reads are enough:** that relay asked for 250 MB/s only, and at its full rate a busy
+    computer slows it by much more (below).
   - **Six packets or more**, once more: bursts of 6, 8 and 16 each delivered their first read
     whole and right (6,144, 8,192 and 16,384 bytes) and then failed, and a stream of four right
     after each arrived whole at 282 to 284 MiB/s. The computer's own record (`log show`,
@@ -1149,6 +1153,34 @@ examples have them **[O]**:
     20 s on battery at 17:47 brought nothing. Four cases are few, and which of the two (or
     what the tests did besides) slows the host's reads is not established; that another
     program's open of a device in use is enough is a guess to test next, on an idle Mac.
+- **A busy computer and the reads that wait** (2026-12-23, #255). The same MacBook, gateware
+  build 135, firmware 0.2.0 with the short path. Each run 30 s of `usb3 relay 16384 4
+  250000000 fast channels 16 period 1`, which asks for more than the relay carries, so the rate
+  is what the computer takes. 15 runs, 97.7 million blocks, none lost or wrong. MB/s, two
+  figures where a run was repeated:
+
+  | Load | 32 reads waiting | 256 reads waiting |
+  | --- | --- | --- |
+  | idle (before and after) | 267.8, 264.3 | not run |
+  | ten `yes` | 183.3, 188.1, 181.4 | 231.0, 231.2 |
+  | `cargo check --workspace` into empty folders | 205.6, 206.5 | 242.3, 235.9 |
+  | four `dd` with 64 MB blocks | 238.1 | 246.9 |
+
+  - Under ten `yes` and under the build, 32 reads ran out about 2,300 times in 30 s (gaps over
+    0.5 ms, 4.5 to 4.7 s together, the longest 9 and 27 ms). With 256 under ten `yes` there
+    were 70 to 102 gaps over 4 ms, 0.3 to 0.6 s together.
+  - **So 32 reads are not enough on a busy computer**, and the driver keeps 256 waiting on
+    macOS since. More than 256 were not tried.
+  - **A raised priority did nothing** beyond the spread of the repeats: the reading thread with
+    the quality of service "user interactive", under ten `yes`, gave 181.6 MB/s with 32 reads
+    and 230.7 with 256. The code was taken out again. It did not reach nusb's own thread, on
+    which every completion arrives first and which nusb gives no way to change, so priority as
+    such is not ruled out.
+  - **There is a second cause.** Four `dd` slow the relay with 1 gap in 30 s, and with 256
+    reads under the other loads the rate stays well below idle although the gaps add up to
+    about 2 % of the time. What makes each burst slower is not established; that the host's
+    controller answers later under load is a guess. **256 MB/s, what 2 to 16 channels need at
+    their top rates with a busy signal, was not reached under any load.**
 - Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
   enough on this board: the device did not come back when USB 2 was started again. With
   `0x06` written while it is off, it does.

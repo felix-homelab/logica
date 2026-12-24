@@ -317,6 +317,8 @@ pub enum Refused {
     NotTried,
     /// The command is for the other USB link than the one the analyser is on.
     WrongLink,
+    /// A stream from the FPGA runs, which the command does not end.
+    Relaying,
     /// A reason this version does not know, or none.
     Other(u8),
 }
@@ -332,8 +334,8 @@ impl Refused {
         }
     }
 
-    /// For the commands whose reasons are the same for all of them: the codes `1`, `4`, `5`, `6`
-    /// and `7` of the firmware. `2` and `3` mean different things by command and are not here.
+    /// For the commands whose reasons are the same for all of them: the codes `1`, `4`, `5`, `6`,
+    /// `7` and `8` of the firmware. `2` and `3` mean different things by command and are not here.
     fn of_command(reason: u8) -> Self {
         match reason {
             1 => Self::Malformed,
@@ -341,6 +343,7 @@ impl Refused {
             5 => Self::NotTried,
             6 => Self::WrongLink,
             7 => Self::HspiOff,
+            8 => Self::Relaying,
             other => Self::Other(other),
         }
     }
@@ -355,6 +358,7 @@ impl Refused {
             }
             Self::FpgaSupplyOff => "the link is switched on only while the FPGA has its supply",
             Self::HspiOff => "the HSPI block is off; switch it on first",
+            Self::Relaying => "a stream from the FPGA is running; stop it first",
             Self::NotTried => "nothing was tried since the firmware started, so there is nothing to read",
             Self::WrongLink => {
                 "loading a design, and trying USB 3, work on USB 2 only, and a stream test on USB 3 only: \
@@ -402,17 +406,54 @@ pub struct Description {
     pub capabilities: u8,
     pub more_capabilities: u8,
     pub fpga_supply_on: bool,
+    /// What the firmware knows of the design, and why it is on USB 2: `None` from a firmware
+    /// that does not say ([`CAN_SAY_STATE`]).
+    pub design: Option<DesignState>,
+    pub usb2_why: Option<Usb2Why>,
 }
 
 impl Description {
     /// The model's name and its number of channels, when the model byte is one we know.
     pub fn model_name(&self) -> Option<(&'static str, u8)> {
-        match self.model {
-            MODEL_DLA32 => Some(("FNIRSI DLA-32 Plus", 32)),
-            MODEL_DLA16 => Some(("FNIRSI DLA-16 Plus", 16)),
-            _ => None,
-        }
+        model_name(self.model)
     }
+}
+
+/// The name and the number of channels of the analyser with this model byte, when it is one we
+/// know.
+pub fn model_name(model: u8) -> Option<(&'static str, u8)> {
+    match model {
+        MODEL_DLA32 => Some(("FNIRSI DLA-32 Plus", 32)),
+        MODEL_DLA16 => Some(("FNIRSI DLA-16 Plus", 16)),
+        _ => None,
+    }
+}
+
+/// What the firmware knows of the design in the FPGA.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesignState {
+    /// The FPGA has its supply and the firmware does not know yet what it runs: it loads its
+    /// image, or has not been asked.
+    Starting,
+    /// It answered with a report of this firmware's interface.
+    Answered,
+    /// No answer, also after the firmware switched the supply off and on once.
+    Silent,
+    /// Its report names another interface.
+    OtherInterface,
+    /// It answered with something that is not a report.
+    NotAReport,
+}
+
+/// Why the firmware is on USB 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Usb2Why {
+    /// Nothing answered on USB 3.
+    NoHost,
+    /// The USB 3 link came up and did not hold.
+    DidNotHold,
+    /// It was told to be there (`usb3 leave`, or after a try).
+    Asked,
 }
 
 /// Reads the reply to `0xD0`.
@@ -421,6 +462,7 @@ pub fn parse_describe(raw: &[u8]) -> Result<Description, Error> {
     if reply[2] != 1 {
         return Err(Error::Refused(Refused::Other(reply[3])));
     }
+    let says_state = reply[12] & CAN_SAY_STATE != 0;
     Ok(Description {
         protocol: reply[4],
         version: [reply[5], reply[6], reply[7]],
@@ -429,6 +471,21 @@ pub fn parse_describe(raw: &[u8]) -> Result<Description, Error> {
         capabilities: reply[10],
         more_capabilities: reply[12],
         fpga_supply_on: reply[11] != 0,
+        design: match says_state.then_some(reply[13]) {
+            Some(1) => Some(DesignState::Starting),
+            Some(2) => Some(DesignState::Answered),
+            Some(3) => Some(DesignState::Silent),
+            Some(4) => Some(DesignState::OtherInterface),
+            Some(5) => Some(DesignState::NotAReport),
+            // no supply, or a state this version does not know
+            _ => None,
+        },
+        usb2_why: match says_state.then_some(reply[14]) {
+            Some(1) => Some(Usb2Why::NoHost),
+            Some(2) => Some(Usb2Why::DidNotHold),
+            Some(3) => Some(Usb2Why::Asked),
+            _ => None,
+        },
     })
 }
 
@@ -718,6 +775,18 @@ pub const CAN_RELAY_SHORT_PATH: u8 = 0x08;
 /// `R8_HSPI_CFG` for receiving without an acknowledge: 32 bits wide, dual DMA, the upper
 /// end, always into the first buffer. Bit 6 (`0x40`) fills the two buffers in turn and
 /// bit 7 (`0x80`) switches the acknowledge on.
+/// The same byte: the firmware sets the light of a design that reports tag 12, and switches its
+/// outputs off when the host goes away: the USB link is lost, the stay on USB 3 ends, the
+/// analyser is restarted, or the host is silent for [`HOST_SILENT_MS`].
+pub const CAN_GUARD_OUTPUTS: u8 = 0x10;
+/// A host that keeps an output on must send the firmware a command (any, the describe request
+/// will do) or take a running stream at least this often; after this long without either, the
+/// firmware switches every output off.
+pub const HOST_SILENT_MS: u32 = 5_000;
+/// Describe, byte 12: the reply says the design's state in byte 13 ([`DesignState`]) and why
+/// the firmware is on USB 2 in byte 14 ([`Usb2Why`]). Older firmware has 0 in all three.
+pub const CAN_SAY_STATE: u8 = 0x20;
+
 pub const HSPI_CFG_PLAIN: u8 = 0x0B;
 /// The same, filling the two buffers in turn.
 pub const HSPI_CFG_TOGGLE: u8 = 0x4B;
@@ -1146,6 +1215,7 @@ mod tests {
             (5, Refused::NotTried),
             (6, Refused::WrongLink),
             (7, Refused::HspiOff),
+            (8, Refused::Relaying),
             (9, Refused::Other(9)),
         ];
         for (code, refused) in shared {
@@ -1341,6 +1411,19 @@ mod tests {
     }
 
     #[test]
+    fn the_designs_state_is_read_only_from_a_firmware_that_says_it() {
+        let mut raw = reply(DESCRIBE, 1, &[0, 1, 0, 2, 0, 0xFA, 2, 3, 1, 1, 3, 2]);
+        let silent = parse_describe(&raw).unwrap();
+        assert_eq!((silent.design, silent.usb2_why), (None, None), "without the bit");
+        raw[12] |= CAN_SAY_STATE;
+        let said = parse_describe(&raw).unwrap();
+        assert_eq!((said.design, said.usb2_why), (Some(DesignState::Silent), Some(Usb2Why::DidNotHold)));
+        (raw[13], raw[14]) = (9, 9);
+        let later = parse_describe(&raw).unwrap();
+        assert_eq!((later.design, later.usb2_why), (None, None), "numbers of a later firmware");
+    }
+
+    #[test]
     fn a_description_is_read() {
         let raw = reply(DESCRIBE, 1, &[0, 1, 0, 2, 0, 0xFA, 2, 3, 1, 1]);
         let description = parse_describe(&raw).unwrap();
@@ -1353,7 +1436,9 @@ mod tests {
                 link: 2,
                 capabilities: CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES,
                 more_capabilities: CAN_SEND_TO_FPGA,
-                fpga_supply_on: true
+                fpga_supply_on: true,
+                design: None,
+                usb2_why: None
             }
         );
         assert_eq!(description.model_name(), Some(("FNIRSI DLA-32 Plus", 32)));

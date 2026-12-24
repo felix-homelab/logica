@@ -2,6 +2,7 @@
 //! simulated flashes, so that host and bootloader are tested against each other.
 
 use logica_device::usb::replay::{ReplayTransport, Step};
+use logica_device::{ControlRequest, TransferDone};
 use logica_dla_bootloader::boot::{Start, Wait as DeviceWait, decide};
 use logica_dla_bootloader::commands::Commands;
 use logica_dla_bootloader::layout::{APPLICATION, SETTINGS};
@@ -76,10 +77,12 @@ fn data(bytes: usize, salt: u8) -> Vec<u8> {
 fn quiet(_: Progress) {}
 
 const RUN: Start = Start::Application { watchdog: false };
+const OURS: Kind = Kind::Ours { watchdog: false };
+const OURS_WATCHED: Kind = Kind::Ours { watchdog: true };
 
 fn installed(fake: &mut Fake, bytes: &[u8]) -> Image {
     let image = Image::application(bytes).unwrap();
-    fake.open().install(&image, KIND_VENDOR, &mut quiet).unwrap();
+    fake.open().install(&image, Kind::Vendor, &mut quiet).unwrap();
     image
 }
 
@@ -145,7 +148,7 @@ fn a_reply_to_another_command_is_a_bad_reply() {
         true
     });
     let image = Image::application(&data(64, 0)).unwrap();
-    let error = fake.open().install(&image, KIND_VENDOR, &mut quiet).unwrap_err();
+    let error = fake.open().install(&image, Kind::Vendor, &mut quiet).unwrap_err();
     assert!(matches!(error, BootError::BadReply { command: wire::ERASE, .. }), "{error:?}");
     assert!(!fake.codes().contains(&wire::COMMIT));
 }
@@ -220,7 +223,7 @@ fn a_refusal_stops_the_update_and_says_why() {
     let mut fake = Fake::new();
     fake.sim.fail_writes = true;
     let image = Image::application(&data(0x200, 0)).unwrap();
-    let error = fake.open().install(&image, KIND_VENDOR, &mut quiet).unwrap_err();
+    let error = fake.open().install(&image, Kind::Vendor, &mut quiet).unwrap_err();
     assert_eq!(error, BootError::Refused { command: wire::ERASE, refusal: Refusal::Flash });
     assert!(error.to_string().contains("refused erase (0xC1)"), "{error}");
     assert!(error.to_string().contains("did not read back the same"), "{error}");
@@ -239,7 +242,7 @@ fn a_reply_that_never_comes_stops_the_update_and_the_old_application_is_not_star
         programs != 3
     }));
     let image = Image::application(&data(0x2104, 9)).unwrap();
-    let error = fake.open().install(&image, KIND_OURS, &mut quiet).unwrap_err();
+    let error = fake.open().install(&image, OURS, &mut quiet).unwrap_err();
     assert_eq!(error, BootError::NoReply { command: wire::PROGRAM });
     assert_eq!(
         fake.codes().iter().filter(|&&code| code == wire::COMMIT).count(),
@@ -259,7 +262,7 @@ fn a_read_back_that_differs_aborts_before_the_commit() {
         true
     });
     let image = Image::application(&data(0x1234, 0)).unwrap();
-    let error = fake.open().install(&image, KIND_VENDOR, &mut quiet).unwrap_err();
+    let error = fake.open().install(&image, Kind::Vendor, &mut quiet).unwrap_err();
     let BootError::ReadBack { expected, got, .. } = error else { panic!("{error:?}") };
     assert_eq!(expected, image.crc());
     assert_ne!(got, expected);
@@ -278,7 +281,7 @@ fn a_check_that_disagrees_aborts_before_the_commit() {
         true
     });
     let image = Image::application(&data(0x100, 0)).unwrap();
-    assert!(matches!(fake.open().install(&image, KIND_VENDOR, &mut quiet), Err(BootError::ReadBack { .. })));
+    assert!(matches!(fake.open().install(&image, Kind::Vendor, &mut quiet), Err(BootError::ReadBack { .. })));
     assert!(!fake.codes().contains(&wire::COMMIT));
 }
 
@@ -288,7 +291,7 @@ fn a_new_application_keeps_the_fpga_flag_of_the_record() {
     installed(&mut fake, &data(0x400, 0));
     let application = Image::application(&data(0x400, 0)).unwrap();
     // an FPGA update that stopped: the flag is cleared
-    fake.open().commit_with(&application, KIND_VENDOR, 0).unwrap();
+    fake.open().commit_record(&Kind::Vendor.record(&application, false)).unwrap();
     assert_eq!(fake.start(), Start::Wait(DeviceWait::FpgaNotWhole));
 
     installed(&mut fake, &data(0x800, 3));
@@ -297,6 +300,31 @@ fn a_new_application_keeps_the_fpga_flag_of_the_record() {
         Start::Wait(DeviceWait::FpgaNotWhole),
         "installing an application does not claim the FPGA image is whole"
     );
+}
+
+#[test]
+fn an_fpga_image_no_record_vouches_for_is_said_to_be_unproven() {
+    let mut fake = Fake::new();
+    assert!(fake.open().fpga_unproven().unwrap(), "no record");
+    let image = installed(&mut fake, &data(0x400, 0));
+    assert!(!fake.open().fpga_unproven().unwrap());
+    // the record says "whole" of an application that is not there any more
+    fake.sim.put(APPLICATION.start + 8, &[0; 4]);
+    assert!(fake.open().fpga_unproven().unwrap());
+
+    // a record that says "not whole" is kept as it is, so nothing is claimed
+    fake.open().install(&image, Kind::Vendor, &mut quiet).unwrap();
+    fake.open().commit_record(&Kind::Vendor.record(&image, false)).unwrap();
+    assert!(!fake.open().fpga_unproven().unwrap());
+
+    let record = logica_dla_bootloader::record::Record {
+        length: 6,
+        crc: image.crc(),
+        kind: KIND_VENDOR,
+        flags: wire::FPGA_WHOLE,
+    };
+    logica_dla_bootloader::record::append(&mut fake.sim, &record).unwrap();
+    assert!(fake.open().fpga_unproven().unwrap(), "a length no application can have");
 }
 
 // Verify and commit
@@ -321,7 +349,7 @@ fn verify_only_reads() {
 fn a_commit_of_a_file_that_is_not_in_the_flash_is_refused() {
     let mut fake = Fake::new();
     let image = Image::application(&data(0x300, 0)).unwrap();
-    let error = fake.open().commit(&image, KIND_VENDOR).unwrap_err();
+    let error = fake.open().commit(&image, Kind::Vendor).unwrap_err();
     assert_eq!(error, BootError::Refused { command: wire::COMMIT, refusal: Refusal::Mismatch });
     assert!(error.to_string().contains("does not hold the application"), "{error}");
 }
@@ -331,8 +359,30 @@ fn a_commit_of_what_is_in_the_flash_is_accepted() {
     let mut fake = Fake::new();
     let image = installed(&mut fake, &data(0x300, 0));
     // another record for the same application, now as ours
-    fake.open().commit(&image, KIND_OURS).unwrap();
+    fake.open().commit(&image, OURS).unwrap();
     assert_eq!(fake.open().describe().unwrap().record.unwrap().kind, KIND_OURS);
+}
+
+#[test]
+fn the_watchdog_flag_follows_the_kind_and_not_the_record_before() {
+    let mut fake = Fake::new();
+    let (ours, vendor) = (data(0x300, 1), data(0x400, 2));
+    let image = Image::application(&ours).unwrap();
+    fake.open().install(&image, OURS_WATCHED, &mut quiet).unwrap();
+    assert_eq!(fake.start(), Start::Application { watchdog: true });
+    // FNIRSI's put back: a watchdog it may not feed would reset it at every start
+    installed(&mut fake, &vendor);
+    let record = fake.open().describe().unwrap().record.unwrap();
+    assert_eq!((record.kind, record.flags), (KIND_VENDOR, wire::FPGA_WHOLE));
+    assert_eq!(fake.start(), RUN);
+
+    // the same for a commit of what is in the flash: only what the kind says counts
+    fake.open().install(&image, OURS, &mut quiet).unwrap();
+    assert_eq!(fake.start(), RUN, "ours without the watchdog, as the flasher installs it");
+    fake.open().commit(&image, OURS_WATCHED).unwrap();
+    assert_eq!(fake.start(), Start::Application { watchdog: true });
+    fake.open().commit(&image, OURS).unwrap();
+    assert_eq!(fake.start(), RUN);
 }
 
 #[test]
@@ -355,59 +405,144 @@ fn a_range_check_returns_the_crc_of_the_range() {
 
 // The FPGA image
 
-#[test]
-fn an_fpga_image_is_written_between_two_commits() {
-    let mut fake = Fake::with(|command, sim, _| {
-        // when U38 is first touched, the record already says the image is not whole
-        if command[1] == wire::ERASE && command[2] == wire::MEMORY_FPGA {
-            assert_eq!(decide(sim), Start::Wait(DeviceWait::FpgaNotWhole));
+fn pair(application: &[u8], fpga: &[u8], kind: Kind) -> Pair {
+    Pair { application: Image::application(application).unwrap(), fpga: Image::fpga(fpga).unwrap(), kind }
+}
+
+/// Compares and updates, as the app does; returns the stages without the erases and programs.
+fn update(fake: &mut Fake, pair: &Pair) -> Result<Vec<Stage>, BootError> {
+    let mut bootloader = fake.open();
+    let held = bootloader.compare(pair)?;
+    let mut stages = Vec::new();
+    bootloader.update(pair, &held, &mut |stage| {
+        let writing = |step: Progress| matches!(step, Progress::Erase { .. } | Progress::Program { .. });
+        if !matches!(stage, Stage::Fpga(step) | Stage::Application(step) if writing(step)) {
+            stages.push(stage);
         }
-        true
-    });
-    let application = installed(&mut fake, &data(0x500, 0));
-    let bytes = data(0x3457, 5);
-    let fpga = Image::fpga(&bytes).unwrap();
-    let erased_before = fake.sim.erased();
-    fake.open().install_fpga(&fpga, &application, KIND_VENDOR, &mut quiet).unwrap();
-    let codes = fake.codes();
-    assert_eq!(fake.sim.erased(), erased_before, "the application's sectors were not touched");
+    })?;
+    Ok(stages)
+}
 
-    assert_eq!(fake.sim.fpga_bytes(0, bytes.len()), bytes);
-    assert_eq!(fake.sim.fpga_bytes(u32::try_from(bytes.len()).unwrap(), 1), [0xFF], "filled up");
-    assert!(fake.open().describe().unwrap().record.unwrap().fpga_whole());
-    assert_eq!(fake.start(), RUN);
-    assert_eq!(codes[codes.len() - 2..], [wire::CHECK, wire::COMMIT], "check U38, then the final commit");
+/// The commands that change flash, with neighbours that are alike taken together.
+fn order(sent: &[Vec<u8>]) -> Vec<(u8, u8)> {
+    let mut order: Vec<(u8, u8)> = sent
+        .iter()
+        .filter(|command| [wire::ERASE, wire::PROGRAM, wire::COMMIT].contains(&command[1]))
+        .map(|command| match command[1] {
+            // the second byte of a commit is its kind, of the others the memory
+            wire::COMMIT => (wire::COMMIT, command[3]),
+            _ => (wire::PROGRAM, command[2]),
+        })
+        .collect();
+    order.dedup();
+    order
 }
 
 #[test]
-fn an_fpga_update_with_the_wrong_application_file_touches_nothing_in_u38() {
+fn both_images_are_written_fpga_first_with_one_commit_at_the_end() {
     let mut fake = Fake::new();
-    installed(&mut fake, &data(0x500, 0));
-    let other = Image::application(&data(0x500, 1)).unwrap();
-    let fpga = Image::fpga(&data(0x1000, 5)).unwrap();
-    let error = fake.open().install_fpga(&fpga, &other, KIND_VENDOR, &mut quiet).unwrap_err();
-    assert_eq!(error, BootError::ApplicationDiffers);
-    assert!(fake.sim.fpga_log.is_empty(), "U38 was not touched");
-    assert_eq!(fake.start(), RUN, "the record in force is unchanged");
+    let old = Image::application(&data(0x500, 0)).unwrap();
+    fake.open().install(&old, OURS_WATCHED, &mut quiet).unwrap();
+    fake.sent.clear();
+
+    let (application, fpga) = (data(0x1300, 3), data(0x3457, 5));
+    let stages = update(&mut fake, &pair(&application, &fpga, Kind::Vendor)).unwrap();
+    assert_eq!(
+        stages,
+        [Stage::Mark, Stage::Fpga(Progress::Check), Stage::Application(Progress::Check), Stage::Commit]
+    );
+    assert_eq!(
+        order(&fake.sent),
+        [
+            // the present application keeps its own watchdog flag, and only loses "whole"
+            (wire::COMMIT, wire::WATCHDOG),
+            (wire::PROGRAM, wire::MEMORY_FPGA),
+            (wire::PROGRAM, wire::MEMORY_CODE),
+            (wire::COMMIT, wire::FPGA_WHOLE),
+        ]
+    );
+    assert_eq!(fake.sim.bytes(APPLICATION.start, application.len()), application);
+    assert_eq!(fake.sim.fpga_bytes(0, fpga.len()), fpga);
+    assert_eq!(fake.sim.fpga_bytes(u32::try_from(fpga.len()).unwrap(), 1), [0xFF], "filled up");
+    assert_eq!(fake.start(), RUN);
 }
 
 #[test]
-fn an_fpga_read_back_that_differs_leaves_the_bootloader_waiting_and_a_repeat_succeeds() {
+fn an_update_writes_only_what_differs_and_nothing_twice() {
+    let mut fake = Fake::new();
+    let (application, fpga) = (data(0x500, 0), data(0x1000, 5));
+    fake.sim.put_fpga(0, &fpga);
+    let first = pair(&application, &fpga, Kind::Vendor);
+    assert_eq!(update(&mut fake, &first).unwrap(), [Stage::Application(Progress::Check), Stage::Commit]);
+    assert!(!fake.sim.fpga_log.iter().any(|op| !matches!(op, Op::Read(..))), "U38 was only read");
+
+    fake.sent.clear();
+    assert!(update(&mut fake, &first).unwrap().is_empty());
+    assert!(order(&fake.sent).is_empty(), "all of it is there");
+
+    // the same images as another kind: only the record is wrong
+    assert_eq!(update(&mut fake, &pair(&application, &fpga, OURS_WATCHED)).unwrap(), [Stage::Commit]);
+    assert_eq!(order(&fake.sent), [(wire::COMMIT, wire::FPGA_WHOLE | wire::WATCHDOG)]);
+
+    // only the FPGA image differs: the application is not touched
+    let erased = fake.sim.erased();
+    let stages = update(&mut fake, &pair(&application, &data(0x1000, 6), OURS_WATCHED)).unwrap();
+    assert_eq!(stages, [Stage::Mark, Stage::Fpga(Progress::Check), Stage::Commit]);
+    assert_eq!(fake.sim.erased(), erased);
+}
+
+#[test]
+fn an_fpga_read_back_that_differs_stops_before_the_application_and_a_repeat_succeeds() {
     let mut fake = Fake::with(|command, sim, _| {
         if command[1] == wire::PROGRAM && command[2] == wire::MEMORY_FPGA && command[4..8] == [0, 0, 0, 0] {
             sim.put_fpga(8, &[0; 4]);
         }
         true
     });
-    let application = installed(&mut fake, &data(0x500, 0));
-    let fpga = Image::fpga(&data(0x2000, 5)).unwrap();
-    let error = fake.open().install_fpga(&fpga, &application, KIND_VENDOR, &mut quiet).unwrap_err();
+    let old = data(0x500, 0);
+    installed(&mut fake, &old);
+    let new = pair(&data(0x700, 1), &data(0x2000, 5), Kind::Vendor);
+    let error = update(&mut fake, &new).unwrap_err();
     assert!(matches!(error, BootError::ReadBack { .. }), "{error:?}");
-    assert!(error.to_string().contains("not whole"), "{error}");
+    assert!(error.to_string().contains("can be run again"), "{error}");
+    assert_eq!(fake.sim.bytes(APPLICATION.start, old.len()), old, "the application was not touched");
     assert_eq!(fake.start(), Start::Wait(DeviceWait::FpgaNotWhole));
 
     fake.tamper = None;
-    fake.open().install_fpga(&fpga, &application, KIND_VENDOR, &mut quiet).unwrap();
+    update(&mut fake, &new).unwrap();
+    assert_eq!(fake.start(), RUN);
+}
+
+#[test]
+fn an_application_read_back_that_differs_is_not_committed() {
+    let mut fake = Fake::with(|command, sim, _| {
+        if command[1] == wire::PROGRAM && command[2] == wire::MEMORY_CODE && command[4..8] == [0, 0x10, 0, 0]
+        {
+            sim.put(APPLICATION.start + 8, &[0; 4]);
+        }
+        true
+    });
+    let new = pair(&data(0x700, 1), &data(0x1000, 5), Kind::Vendor);
+    let error = update(&mut fake, &new).unwrap_err();
+    assert!(error.to_string().contains("It was not committed"), "{error}");
+    assert!(!fake.codes().contains(&wire::COMMIT));
+    assert_eq!(fake.start(), Start::Wait(DeviceWait::NoRecord));
+}
+
+#[test]
+fn a_record_no_application_can_match_does_not_stop_an_update() {
+    let mut fake = Fake::new();
+    let old = Image::application(&data(0x500, 0)).unwrap();
+    // 6 bytes are not whole words: no host of ours writes that, and the command cannot say it
+    let record = logica_dla_bootloader::record::Record {
+        length: 6,
+        crc: old.crc(),
+        kind: KIND_VENDOR,
+        flags: wire::FPGA_WHOLE,
+    };
+    logica_dla_bootloader::record::append(&mut fake.sim, &record).unwrap();
+    assert_eq!(fake.start(), Start::Wait(DeviceWait::Damaged));
+    update(&mut fake, &pair(&data(0x700, 1), &data(0x1000, 5), Kind::Vendor)).unwrap();
     assert_eq!(fake.start(), RUN);
 }
 
@@ -591,9 +726,9 @@ fn a_stream_the_reader_ends_has_its_endpoint_started_again() {
         Step::BulkIn { endpoint: 0x81, len: 1024, data: vec![1; 1024] },
         Step::BulkIn { endpoint: 0x81, len: 1024, data: vec![2; 1024] },
     ];
-    // WAITING reads wait at once, and one more was asked for when the first came: these are
+    // READS_WAITING reads wait at once, and one more was asked for when the first came: these are
     // still waiting when the reader ends it
-    steps.extend((0..super::WAITING - 1).map(|_| Step::BulkInPending { endpoint: 0x81, len: 1024 }));
+    steps.extend((0..super::READS_WAITING - 1).map(|_| Step::BulkInPending { endpoint: 0x81, len: 1024 }));
     let mut link = UsbLink::new(ReplayTransport::new(steps));
     let mut got = Vec::new();
     let whole = link
@@ -649,7 +784,13 @@ fn a_command_with_a_stream_goes_once_the_streams_reads_wait() {
         Step::BulkIn { endpoint: 0x82, len: 1024, data: vec![0x0A, 0xDB, 1] },
     ]));
     let order = std::cell::RefCell::new(Vec::new());
-    let stream = Stream { endpoint: 0x81, total: 2048, chunk: 1024, timeout: Duration::from_millis(10) };
+    let stream = Stream {
+        endpoint: 0x81,
+        total: 2048,
+        chunk: 1024,
+        timeout: Duration::from_millis(10),
+        when_quiet: None,
+    };
     let whole = link
         .command_then_stream(
             &[0x0A, 0xDB],
@@ -678,7 +819,13 @@ fn a_refused_command_ends_its_stream_before_it_began() {
         Step::BulkOut { endpoint: 0x02, data: vec![0x0A, 0xDB] },
         Step::BulkIn { endpoint: 0x82, len: 1024, data: vec![0x0A, 0xDB, 0] },
     ]));
-    let stream = Stream { endpoint: 0x81, total: 1024, chunk: 1024, timeout: Duration::from_millis(10) };
+    let stream = Stream {
+        endpoint: 0x81,
+        total: 1024,
+        chunk: 1024,
+        timeout: Duration::from_millis(10),
+        when_quiet: None,
+    };
     let mut taken = 0;
     let error = link
         .command_then_stream(&[0x0A, 0xDB], &mut |_| Err(DeviceError::new("refused")), stream, &mut |_| {
@@ -688,4 +835,241 @@ fn a_refused_command_ends_its_stream_before_it_began() {
         .unwrap_err();
     assert_eq!((error.0.as_str(), taken), ("refused", 0));
     assert_eq!(link.transport.cleared(), [0x81], "the waiting reads cancelled, the endpoint started again");
+}
+
+/// A transport that answers every read of a stream at once and counts what waits.
+#[derive(Default)]
+struct Counting {
+    waiting: std::collections::VecDeque<(u64, usize)>,
+    most: usize,
+    cancelled: usize,
+    cleared: usize,
+    /// How often everything that waits was cancelled.
+    cancels: usize,
+    next: u64,
+    /// The pieces after which no read finishes any more, as from a design that fell silent.
+    silent_after: Option<u64>,
+    /// The pieces after which the device is gone: the waiting reads fail, as does every call.
+    unplugged_after: Option<u64>,
+    reaped: u64,
+}
+
+impl Transport for Counting {
+    fn control_in(&mut self, _: ControlRequest, _: usize, _: Duration) -> Result<Vec<u8>, DeviceError> {
+        Err(DeviceError::new("A stream has no control requests."))
+    }
+    fn control_out(&mut self, _: ControlRequest, _: &[u8], _: Duration) -> Result<(), DeviceError> {
+        Err(DeviceError::new("A stream has no control requests."))
+    }
+    fn submit_bulk_in(&mut self, _: u8, len: usize) -> Result<u64, DeviceError> {
+        self.next += 1;
+        self.waiting.push_back((self.next, len));
+        self.most = self.most.max(self.waiting.len());
+        Ok(self.next)
+    }
+    fn submit_bulk_out(&mut self, _: u8, _: Vec<u8>) -> Result<u64, DeviceError> {
+        Err(DeviceError::new("This stream has no command."))
+    }
+    fn reap(&mut self, _: Duration) -> Result<Option<TransferDone>, DeviceError> {
+        if self.unplugged_after.is_some_and(|pieces| self.reaped >= pieces) {
+            self.waiting.pop_front();
+            return Err(DeviceError::new("The device is gone."));
+        }
+        if self.silent_after.is_some_and(|pieces| self.reaped >= pieces) {
+            return Ok(None);
+        }
+        self.reaped += 1;
+        Ok(self.waiting.pop_front().map(|(id, len)| TransferDone { id, data: vec![0; len] }))
+    }
+    fn cancel_all(&mut self) {
+        self.cancels += 1;
+        self.cancelled += self.waiting.len();
+        self.waiting.clear();
+    }
+    fn clear_halt(&mut self, _: u8) -> Result<(), DeviceError> {
+        self.cleared += 1;
+        match self.unplugged_after {
+            Some(_) => Err(DeviceError::new("The device is gone.")),
+            None => Ok(()),
+        }
+    }
+}
+
+#[test]
+fn a_stream_keeps_as_many_reads_waiting_as_asked_and_cancels_them_when_it_stops() {
+    for (asked, most) in [(0, 1), (1, 1), (32, 32), (256, 256)] {
+        let mut link = UsbLink::new(Counting::default()).with_reads_waiting(asked);
+        let mut pieces = 0;
+        let whole = link
+            .read_stream(0x81, usize::MAX, 1024, Duration::from_millis(10), &mut |_| {
+                pieces += 1;
+                pieces < 600
+            })
+            .unwrap();
+        assert!(!whole);
+        assert_eq!(link.transport.most, most, "asked for {asked}");
+        assert_eq!(link.transport.cancelled, most - 1, "asked for {asked}");
+        assert!(link.transport.waiting.is_empty());
+        assert_eq!(link.transport.cleared, 1);
+    }
+    // a stream shorter than that never has more waiting than it needs, and ends by itself
+    let mut link = UsbLink::new(Counting::default()).with_reads_waiting(256);
+    assert!(link.read_stream(0x81, 3072, 1024, Duration::from_millis(10), &mut |_| true).unwrap());
+    assert_eq!((link.transport.most, link.transport.cancelled, link.transport.cleared), (3, 0, 0));
+}
+
+#[test]
+fn a_stop_with_the_default_reads_waiting_cancels_them_all_at_once() {
+    // ended by the reader while data comes, and while nothing comes (a trigger not yet fired)
+    for silent_after in [None, Some(10)] {
+        let transport = Counting { silent_after, ..Counting::default() };
+        let mut link = UsbLink::new(transport);
+        let mut pieces = 0;
+        let whole = link
+            .read_stream(0x81, usize::MAX, 1024, Duration::from_millis(10), &mut |part| {
+                pieces += 1;
+                pieces < 20 && !part.is_empty()
+            })
+            .unwrap();
+        assert!(!whole);
+        // one call for all of them, so that a stop does not wait for one read after another
+        assert_eq!((link.transport.cancels, link.transport.cleared), (1, 1));
+        assert!(link.transport.cancelled >= super::READS_WAITING - 1);
+        assert!(link.transport.waiting.is_empty());
+    }
+}
+
+#[test]
+fn a_device_unplugged_with_reads_waiting_ends_the_stream_and_cancels_them() {
+    let mut link = UsbLink::new(Counting { unplugged_after: Some(10), ..Counting::default() });
+    let mut pieces = 0;
+    let error = link
+        .read_stream(0x81, usize::MAX, 1024, Duration::from_millis(10), &mut |_| {
+            pieces += 1;
+            true
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("The device is gone."), "{error}");
+    assert_eq!(pieces, 10);
+    // the failure to start the endpoint again is not what is reported
+    assert_eq!((link.transport.cancels, link.transport.cleared), (1, 1));
+    assert_eq!(link.transport.cancelled, super::READS_WAITING - 1);
+    assert!(link.transport.waiting.is_empty());
+}
+
+/// A stream that is quiet until a command has been answered: the reads of the stream stay
+/// waiting, and the command's two transfers finish.
+#[derive(Default)]
+struct Quiet {
+    reads: std::collections::VecDeque<u64>,
+    finished: std::collections::VecDeque<TransferDone>,
+    commands: Vec<Vec<u8>>,
+    /// The reply is held back until the reader has given the stream up.
+    reply_late: bool,
+    waits: u32,
+    next: u64,
+}
+
+impl Transport for Quiet {
+    fn control_in(&mut self, _: ControlRequest, _: usize, _: Duration) -> Result<Vec<u8>, DeviceError> {
+        Err(DeviceError::new("A stream has no control requests."))
+    }
+    fn control_out(&mut self, _: ControlRequest, _: &[u8], _: Duration) -> Result<(), DeviceError> {
+        Err(DeviceError::new("A stream has no control requests."))
+    }
+    fn submit_bulk_in(&mut self, endpoint: u8, _: usize) -> Result<u64, DeviceError> {
+        self.next += 1;
+        if endpoint == 0x81 {
+            self.reads.push_back(self.next);
+        } else {
+            self.finished.push_back(TransferDone { id: self.next, data: vec![0x0A; 64] });
+        }
+        Ok(self.next)
+    }
+    fn submit_bulk_out(&mut self, _: u8, data: Vec<u8>) -> Result<u64, DeviceError> {
+        self.next += 1;
+        self.commands.push(data);
+        self.finished.push_back(TransferDone { id: self.next, data: Vec::new() });
+        Ok(self.next)
+    }
+    fn reap(&mut self, _: Duration) -> Result<Option<TransferDone>, DeviceError> {
+        self.waits += 1;
+        if self.reply_late && self.waits < 3 {
+            return Ok(None);
+        }
+        Ok(self.finished.pop_front())
+    }
+    fn cancel_all(&mut self) {
+        self.reads.clear();
+    }
+    fn clear_halt(&mut self, _: u8) -> Result<(), DeviceError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_quiet_stream_is_sent_its_command_and_the_reply_is_not_taken_for_data() {
+    for reply_late in [false, true] {
+        let mut link = UsbLink::new(Quiet { reply_late, ..Quiet::default() });
+        let stream = Stream {
+            endpoint: 0x81,
+            total: 1024,
+            chunk: 1024,
+            timeout: Duration::from_millis(10),
+            when_quiet: Some([0x0A, 0xD3]),
+        };
+        let (mut quiet, mut data) = (0, 0);
+        link.stream(None, stream, &mut |piece| {
+            data += piece.len();
+            quiet += 1;
+            // two quiet waits, and in the second case only one before the stream is given up
+            quiet < if reply_late { 2 } else { 4 }
+        })
+        .unwrap();
+        assert_eq!(data, 0, "the reply is not the stream's");
+        assert!(!link.transport.commands.is_empty());
+        assert!(link.transport.commands.iter().all(|command| command == &[0x0A, 0xD3]));
+        assert!(link.transport.finished.is_empty(), "no reply is left for the next command");
+    }
+}
+
+#[test]
+fn the_model_is_read_from_the_factory_block_without_writing() {
+    // the second byte, or the first where the second was never written
+    for (factory, model) in [
+        ([0xFF, 0xFA], 0xFA),
+        ([0xFF, 0xFC], 0xFC),
+        ([0xFA, 0x00], 0xFA),
+        ([0xFC, 0xFF], 0xFC),
+        ([0xFF, 0xFF], 0xFF),
+        ([0x12, 0x34], 0x34),
+    ] {
+        let mut fake = Fake::new();
+        fake.sim.put(wire::MODEL_WORD_AT, &factory);
+        assert_eq!(fake.open().model_byte(), Ok(model), "{factory:02x?}");
+        assert!(!writes_to_flash(&fake.sim));
+    }
+}
+
+#[test]
+fn a_word_is_recovered_from_its_sum_for_every_byte_value_in_every_place() {
+    for value in 0..=255u8 {
+        for at in 0..4 {
+            for fill in [0x00, 0xFF, 0x5A] {
+                let mut word = [fill; 4];
+                word[at] = value;
+                assert_eq!(wire::word_of_crc32(wire::crc32(&word)), word, "{word:02x?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_model_byte_is_chosen_as_the_firmware_chooses_it() {
+    for first in 0..=255 {
+        for second in 0..=255 {
+            let theirs = logica_dla_firmware::identity::model([first, second]);
+            assert_eq!(wire::model_byte([first, second, 0, 0]), theirs, "{first:#x} {second:#x}");
+        }
+    }
 }

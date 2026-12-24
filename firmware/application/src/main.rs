@@ -1,9 +1,10 @@
-//! The firmware image for the CH569: start-up and the command loop over USB 2. Everything that
-//! decides something is in the library next to this file and is tested on the computer; here
+//! The firmware image for the CH569: start-up and the command loops over USB 3 and USB 2; which
+//! of the two it is on is decided in `link.rs`. Everything that decides something is in the library next to this file and is tested on the computer; here
 //! are only the registers. Built for anything but the chip, this program is empty, so the
 //! workspace builds and tests as usual.
 //!
-//! It runs on one DLA-32 Plus since 2026-12-14, and it cannot capture (`firmware/application/README.md`).
+//! It runs on one DLA-32 Plus since 2026-12-14. With a capture design of ours loaded from the bench
+//! it captures on USB 3 (`firmware/application/README.md`).
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 // Registers and packet buffers at fixed addresses.
 #![allow(unsafe_code)]
@@ -21,18 +22,29 @@ mod usb3_block;
 mod image {
     use logica_dla_firmware::commands::{Commands, LINK_USB2, LINK_USB3};
     use logica_dla_firmware::identity::model;
+    use logica_dla_firmware::link::{GAP_MS, Go, Link};
+    use logica_dla_firmware::serial::Serial;
 
     use crate::ch569::{
         Chip, TICKS_PER_MS, clock_120mhz, factory_model_bytes, feed_watchdog, load_fpga, now, start_timer,
-        ticks_since, wait_ms,
+        ticks_since, unique_id, wait_ms,
     };
     use crate::usb2::Usb2;
     use crate::usb3_block::{Port, Serve, survey, try_link};
     use logica_dla_firmware::Hardware;
     use logica_dla_firmware::usb3::{
-        BACK_BY_RESET_AFTER_SILENCE, BACK_BY_RESET_AS_ASKED, BACK_BY_USB2, MODE_AWAY, MODE_AWAY_CHIP_RESET,
-        MODE_ENUMERATE, MODE_LEAVE, MODE_LINK, MODE_STAY, MODE_SURVEY, Trial,
+        BACK_BY_RESET_AFTER_SILENCE, BACK_BY_RESET_AS_ASKED, BACK_BY_USB2, HOST_PRESENT, MODE_AWAY,
+        MODE_AWAY_CHIP_RESET, MODE_ENUMERATE, MODE_LEAVE, MODE_LINK, MODE_STAY, MODE_SURVEY, Trial,
     };
+
+    /// The serial number's descriptors, for both USB links.
+    static mut SERIAL: Serial = Serial::new(None);
+
+    pub fn serial() -> &'static Serial {
+        // SAFETY: written once, at the start of `main`, before anything that reads it runs;
+        // interrupts stay off.
+        unsafe { &*core::ptr::addr_of!(SERIAL) }
+    }
 
     /// Entered from the start-up code with the stack set and interrupts off.
     #[unsafe(no_mangle)]
@@ -40,100 +52,203 @@ mod image {
         clock_120mhz();
         feed_watchdog();
         start_timer();
+        // before USB and before anything could interrupt: the flash is read once
+        let id = Serial::new(unique_id());
+        // SAFETY: nothing reads it yet (`serial`).
+        unsafe { core::ptr::addr_of_mut!(SERIAL).write(id) };
         let mut chip = Chip;
-        let mut commands = Commands::new(model(factory_model_bytes()), LINK_USB2);
+        let mut commands = Commands::new(model(factory_model_bytes()), LINK_USB3);
         commands.start(&mut chip);
-        if let Some(trial) = kept() {
+        // a try that ended in a reset of the chip stays on USB 2, where the host waits for it
+        let kept = kept();
+        let (link, first) = Link::start(kept.is_some());
+        if let Some(trial) = kept {
             commands.usb3_tried(trial);
         }
-        let mut usb = Usb2::start();
-        let mut returning: Option<(u32, Trial)> = None;
-        loop {
-            feed_watchdog();
-            usb.poll(|command, reply| commands.handle(&mut chip, command, reply));
-            if let Some(request) = commands.take_load() {
-                // The image follows on the command endpoint; the reply is sent when it is over.
-                let outcome = load_fpga(&mut usb, request);
-                usb.reply(|reply| commands.load_done(&outcome, reply));
-            }
-            if let Some((milliseconds, mode)) = commands.take_usb3_trial() {
-                // The reply goes out first. Then the device leaves USB 2, tries the USB 3
-                // link and comes back: a device is never on both.
-                let asked = now();
-                while ticks_since(asked) < 50 * TICKS_PER_MS {
-                    feed_watchdog();
-                    usb.poll(|_, _| false);
-                }
-                usb.stop(mode != MODE_AWAY);
-                wait_ms(100);
-                let mut trial = match mode {
-                    MODE_LINK | MODE_ENUMERATE => try_link(milliseconds, mode == MODE_ENUMERATE),
-                    MODE_STAY => on_usb3(&mut commands, &mut chip),
-                    MODE_SURVEY => survey(commands.usb3_survey()),
-                    _ => {
-                        wait_ms(milliseconds);
-                        Trial::new()
+        Firmware { commands, chip, link, asked: false, returning: None }.run(first)
+    }
+
+    struct Firmware {
+        commands: Commands,
+        chip: Chip,
+        link: Link,
+        /// The host asked for this stay on USB 3: what it saw is kept, also when it saw nothing.
+        asked: bool,
+        /// What a try saw whose host has not spoken on USB 2 yet.
+        returning: Option<Trial>,
+    }
+
+    impl Firmware {
+        fn run(mut self, first: Go) -> ! {
+            let mut go = first;
+            loop {
+                go = match go {
+                    Go::Usb3 => self.on_usb3(),
+                    Go::Usb2 => self.on_usb2(),
+                    Go::Bootloader => {
+                        self.commands.enter_bootloader(&mut self.chip);
+                        Go::Usb2 // not reached: the chip restarts
                     }
                 };
-                wait_ms(20);
-                if mode == MODE_AWAY_CHIP_RESET {
-                    trial.came_back = BACK_BY_RESET_AS_ASKED;
-                    keep(&trial);
-                    chip.reset();
-                }
-                // Should the host not speak once USB 2 is on again, the chip is reset; the
-                // try is kept through that, saying so.
-                trial.came_back = BACK_BY_RESET_AFTER_SILENCE;
-                keep(&trial);
-                trial.came_back = BACK_BY_USB2;
-                returning = Some((now(), trial));
-                usb = Usb2::start();
+                self.commands.between_links(&mut self.chip);
+                wait_ms(GAP_MS);
             }
-            if let Some((since, trial)) = returning {
-                if usb.heard() {
-                    forget();
-                    commands.usb3_tried(trial);
-                    returning = None;
-                } else if ticks_since(since) > SILENCE_MS * TICKS_PER_MS {
-                    chip.reset();
+        }
+
+        /// Takes the commands on USB 2 until the link is to change.
+        fn on_usb2(&mut self) -> Go {
+            let Self { commands, chip, link, .. } = self;
+            commands.set_link(LINK_USB2);
+            let mut usb = Usb2::start();
+            let started = now();
+            let mut clock = now();
+            let go = loop {
+                feed_watchdog();
+                let mut spoken = false;
+                usb.poll(|command, reply| {
+                    spoken = true;
+                    commands.handle(chip, command, reply)
+                });
+                let passed = passed_ms(&mut clock);
+                if let Some(go) = link.turn(passed, usb.seen(spoken)) {
+                    break go;
                 }
+                commands.follow(chip, link, passed);
+                if let Some(request) = commands.take_load() {
+                    // The image follows on the command endpoint; the reply is sent when it is over.
+                    let outcome = load_fpga(&mut usb, request);
+                    usb.reply(|reply| commands.load_done(&outcome, reply));
+                }
+                if let Some((milliseconds, mode)) = commands.take_usb3_trial() {
+                    // The reply goes out first. Then the device leaves USB 2.
+                    turn_for_a_reply(|| usb.poll(|_, _| false));
+                    if mode == MODE_STAY {
+                        self.asked = true;
+                        break link.stay();
+                    }
+                    // It tries the USB 3 link and comes back: a device is never on both.
+                    usb.stop(mode != MODE_AWAY);
+                    wait_ms(GAP_MS);
+                    let mut trial = match mode {
+                        MODE_LINK | MODE_ENUMERATE => try_link(milliseconds, mode == MODE_ENUMERATE),
+                        MODE_SURVEY => survey(commands.usb3_survey()),
+                        _ => {
+                            wait_ms(milliseconds);
+                            Trial::new()
+                        }
+                    };
+                    if mode == MODE_AWAY_CHIP_RESET {
+                        trial.came_back = BACK_BY_RESET_AS_ASKED;
+                        keep(&trial);
+                        chip.reset();
+                    }
+                    self.returning = Some(comes_back(trial));
+                    return self.link.leave();
+                }
+                if let Some(trial) = self.returning {
+                    if usb.heard() {
+                        forget();
+                        commands.usb3_tried(trial);
+                        self.returning = None;
+                    } else if ticks_since(started) > SILENCE_MS * TICKS_PER_MS {
+                        chip.reset();
+                    }
+                }
+            };
+            usb.stop(true);
+            go
+        }
+
+        /// Takes the commands on USB 3 until the link is to change.
+        fn on_usb3(&mut self) -> Go {
+            let Self { commands, chip, link, .. } = self;
+            commands.set_link(LINK_USB3);
+            let mut port = Port::start(Serve::Commands);
+            let mut clock = now();
+            let mut taken = None;
+            let mut told = false;
+            let go = loop {
+                feed_watchdog();
+                let arrived = port.turn(&mut |command, reply| commands.handle(chip, command, reply));
+                if arrived {
+                    // also a command that was refused because a relay runs
+                    commands.host_heard();
+                }
+                if port.take_orphaned() {
+                    commands.relay_left(chip);
+                }
+                if port.stream_taken() != taken {
+                    taken = port.stream_taken();
+                    commands.host_heard();
+                }
+                let passed = passed_ms(&mut clock);
+                // not at every turn: a stream's next burst waits for this loop
+                if (passed > 0 || arrived || port.lost())
+                    && let Some(go) = link.turn(passed, port.seen(arrived))
+                {
+                    break go;
+                }
+                if commands.outputs_off_due() {
+                    // the relay has the block: it ends before "off" is sent
+                    port.stop_stream();
+                }
+                commands.follow(chip, link, passed);
+                if let Some(test) = commands.take_stream() {
+                    port.stream(test);
+                }
+                if let Some((_, MODE_LEAVE)) = commands.take_usb3_trial() {
+                    turn_for_a_reply(|| {
+                        port.turn(&mut |_, _| false);
+                    });
+                    told = true;
+                    break link.leave();
+                }
+            };
+            commands.set_link(LINK_USB2);
+            // the relay has the block: it ends first
+            port.stop_stream();
+            commands.host_left();
+            let mut trial = port.stop();
+            if told {
+                self.returning = Some(comes_back(trial));
+            } else if self.asked || trial.ended & HOST_PRESENT != 0 {
+                // why the link went, for `0xDA`; a look that found nobody does not replace it
+                trial.came_back = if go == Go::Usb2 { BACK_BY_USB2 } else { 0 };
+                commands.usb3_tried(trial);
             }
+            self.asked = false;
+            go
         }
     }
 
-    /// On USB 3 the first command has to come within this long, or the firmware goes back.
-    const FIRST_COMMAND_MS: u32 = 10_000;
-
-    /// Takes the commands on USB 3 until the host says to leave, the link is lost, or no
-    /// command came in the first seconds. Gives what the link reported meanwhile.
-    fn on_usb3(commands: &mut Commands, chip: &mut Chip) -> Trial {
-        let mut port = Port::start(Serve::Commands);
-        commands.set_link(LINK_USB3);
-        let mut spoken = false;
-        loop {
+    /// Keeps the link going until the reply to the last command has gone out.
+    fn turn_for_a_reply(mut turn: impl FnMut()) {
+        let asked = now();
+        while ticks_since(asked) < 50 * TICKS_PER_MS {
             feed_watchdog();
-            spoken |= port.turn(&mut |command, reply| commands.handle(chip, command, reply));
-            if let Some(test) = commands.take_stream() {
-                port.stream(test);
-            }
-            if port.lost() || (!spoken && port.ms() > FIRST_COMMAND_MS) {
-                break;
-            }
-            if let Some((_, MODE_LEAVE)) = commands.take_usb3_trial() {
-                // the reply goes out first
-                let asked = now();
-                while ticks_since(asked) < 50 * TICKS_PER_MS {
-                    feed_watchdog();
-                    port.turn(&mut |_, _| false);
-                }
-                break;
-            }
+            turn();
         }
-        commands.set_link(LINK_USB2);
-        port.stop()
     }
 
-    /// The host is given this long to speak after USB 2 was started again.
+    /// The end of a try the host asked for. Should the host not speak once USB 2 is on again, the
+    /// chip is reset; the try is kept through that, saying so.
+    fn comes_back(mut trial: Trial) -> Trial {
+        trial.came_back = BACK_BY_RESET_AFTER_SILENCE;
+        keep(&trial);
+        trial.came_back = BACK_BY_USB2;
+        trial
+    }
+
+    /// The whole milliseconds since `clock`, which moves on when there is one.
+    fn passed_ms(clock: &mut u32) -> u32 {
+        let passed = ticks_since(*clock) / TICKS_PER_MS;
+        if passed > 0 {
+            *clock = now();
+        }
+        passed
+    }
+
+    /// The host is given this long to speak after a try it asked for.
     const SILENCE_MS: u32 = 3_000;
     /// Where a try is kept through a reset of the chip: RAMX that neither the USB buffers nor
     /// the loader's ring use, and that the start-up code does not clear.
@@ -178,6 +293,9 @@ mod image {
         }
     }
 }
+
+#[cfg(target_arch = "riscv32")]
+use image::serial;
 
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}

@@ -7,14 +7,148 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Changed
+
+- **The sample rate list says how many channels a fast rate allows,** for example "1 GS/s (max 2
+  channels)" instead of "(fewer channels)". (#304)
+
+### Fixed
+
+- **A DLA output is not listed as on after the computer slept.** Logica's firmware switches the
+  outputs off then; Logica now asks the design again, shows them as off, says why, and leaves
+  switching them on to you. Tested against the fake firmware; no output has been switched on a
+  device. (#290)
+
 ### Added
+
+- **An analyser with Logica's firmware is back on USB 3 after the computer slept.** A computer that
+  wakes often finds it on USB 2, where it cannot capture; the firmware then looks for USB 3 once
+  more by itself, before any program uses it. Plugged into a port that only does USB 2 it does not
+  switch. Tested on the computer; not run on a device. (#295)
+
+- **An analyser with Logica's firmware says why it cannot capture.** The device list tells whether
+  its FPGA design is still starting, does not answer, does not fit the firmware or answers with
+  something else, and why it is on USB 2: no USB 3 computer, a link that did not hold, or a
+  command. The firmware restarts a silent design once by itself. It no longer switches outputs off
+  under a running capture stream without ending the stream first. Tested on the computer; not run
+  on a device. (#293)
+
+- **An analyser with Logica's firmware comes up on USB 3 by itself** when it is plugged in, and on
+  USB 2 when the port, the cable or the hub does not do USB 3. A lost USB 3 link is tried again
+  first. If a computer cannot set the analyser up on either for a minute, it waits in Logica's
+  bootloader, so it can be updated without opening the case. Before a restart the firmware also
+  wakes the flash that holds the FPGA's design, so the bootloader can write it after a design was
+  loaded over USB. Tested on the computer; not run on a device. (#289)
+
+- **The DLA's four PWM outputs can be set with Logica's firmware,** between captures, with a capture
+  design that has them. The device list shows the frequency and duty the output really has, an
+  output counts as off only when the design says so, and they are switched off when the analyser is
+  opened or closed and after an error. Tested against the fake firmware and design; no output has
+  been switched on a device. (#287)
+
+- **The DLA driver names the lanes in use.** With a capture design that takes them, a capture of,
+  say, 3 channels on 4 lanes is sent the spare lane as 0, so a busy input nobody asked for no longer
+  fills the stream. A trigger table still sees every input. Tested against the fake firmware; not
+  run on a device. (#286)
+
+- **The DLA's firmware has a version of its own, 0.1.0 at its first release.** An analyser with
+  Logica's firmware says "Logica 0.1.0" whatever the app's version is. Analysers from the bench
+  still say 0.2.0, which does not make them newer. (#284)
+
+- **Logica's firmware switches the outputs off when the computer goes away,** and sets the
+  analyser's status light: ready, on USB 2 or fault. Outputs go off when the connection or the
+  program is gone for 5 s, and before a restart. Only for a capture design that takes these
+  settings. Tested on the computer; not run on a device. (#283)
+
+- **The fast capture design can leave out inputs nobody asked for.** Three channels take four lanes,
+  and until now a busy input on the spare one filled the stream. A start can name the lanes in use;
+  the design sends the others as 0, so they cost nothing, while the trigger still sees every input.
+  Nothing in Logica names them yet, and without that captures are as before. Simulated and built,
+  not run on a device. (#280)
+
+- **The first release's capture design shows what the analyser does on its status light.** Orange:
+  just started; purple: capturing; blue, blinking: waiting for the trigger; red for a third of a
+  second: samples were dropped. Ready (white), on USB 2 (yellow), fault (red) and off come from the
+  firmware, which does not say them yet, so until then the light is orange between captures.
+  Simulated and built, not run on a device. (#278)
+
+- **The first release's capture design has the four signal outputs.** An outputs frame sets each of
+  them from 1 Hz to 20 MHz in steps of 5 ns, and the design's report says so. They are off after
+  load, and starts, stops and triggers leave them as they are. The design does not switch them off
+  when the host goes away; that will be the firmware's work. Nothing in Logica sends the frame yet,
+  so no output runs. Simulated and built, not run on a device. (#272)
+
+- **Each analyser with Logica's firmware has a serial number of its own,** read from an ID in its
+  chip, so it is recognised on any USB port. The window shows it; the device id and MCP answers
+  do not carry the number, and copied text leaves it out. After a firmware update the analyser is
+  found again by its USB port, never as "the first one". Tested on the computer; the ID has not
+  been read on a device yet. (#271)
+
+- **The DLA driver can wait for a trigger of up to 16 levels.** With the first release's capture
+  design it offers 16 levels, each counting up to 255, with conditions on any of the 32 inputs,
+  captured or not, also at 1 GS/s with 1 or 2 channels. The capture begins 32 samples before the
+  trigger, and one that ends without it says which level it waited for. A design that does not
+  take the trigger gives an error and no capture. Tested against the fake firmware; not run on a
+  device. (#269)
+
+- **The fast capture design has its status light as a part, not in a build yet.** The analyser's
+  firmware can say ready (white), on USB 2 (yellow), fault (red) or off; over that the design shows
+  that it captures (purple), waits for the trigger (blue, blinking) or dropped samples (red for a
+  third of a second). Until the firmware says something it is orange. Every build still blinks
+  blue and glows green while it sends. Simulated, not run on a device. (#270)
+
+- **The fast capture design has its four signal outputs as a part, not in a build yet.** They make
+  square waves from 1 Hz to 20 MHz with any high time in steps of 5 ns, are off after load, and only
+  an outputs frame that is right as a whole switches one on or off. Changing one leaves the others
+  running. Every build still holds the four pins low. Simulated and placed, not run on a
+  device. (#266)
+
+- **The fast capture design says which settings are in force.** Its report is followed by status
+  words, in which the number the host gave its last start comes back, so that a host can tell
+  whether a start arrived. It checks frames with a trigger table, output settings or the status
+  light's state as a whole, and refuses and counts them until it has those parts. A damaged or
+  unknown frame changes nothing. The driver does not use this yet. Simulated and built, not run on
+  a device. (#261)
+
+- **The fast capture design's packer can begin a block at the trigger's sample.** The block in work
+  goes out first, and the new one carries the mark the block layout already has for it. Nothing uses
+  it yet: the design has no trigger. The packer's slowest paths are shorter too, which gives the
+  first release's build about twice the timing reserve on its sample clock. What it sends is
+  unchanged. Simulated and built, not run on a device. (#247)
+
+- **The DLA driver offers only the rates a capture design's report lists.** The first release's
+  design lists the stock analyser's 15 stream rates, so with it 62.5 MS/s is not offered and 32
+  channels stop at 50 MS/s. A design that lists no rates is offered the driver's own list, as
+  before. Tested against the protocol crate and the fake firmware; not run on a device. (#252)
+
+- **The fast capture design has the build the first release will use.** On the DLA-32 Plus it
+  reports the stock analyser's stream rates and no more: 1 and 2 channels at 1 GS/s, 4 at
+  500 MS/s, 8 at 250 MS/s, 16 at 125 MS/s and 32 at 50 MS/s, and the stock's lower rates. It packs
+  every capture and sends it through the analyser's 512 MB of memory, so at these rates a USB
+  link that takes nothing for 2 seconds costs no sample, whatever the signal; after that every
+  drop is said. Simulated and built, not run on a device. (#245)
+
+- **The DLA driver offers 4 and 40 MS/s, the two rates of the stock analyser that were missing.**
+  4 MS/s is offered with every capture design; 40 MS/s only with a design that reports its rates,
+  as it is no whole number of the older designs' 100 MHz clock. Tested against the fake firmware;
+  not run on a device. (#249)
+
+- **The fast capture design packs every capture, so each width samples twice as fast.** On the
+  DLA-32 Plus 4 channels reach 1 GS/s, 8 reach 500 MS/s, 16 reach 250 MS/s and 32 reach
+  125 MS/s. These rates are gap-free only while the signal changes seldom enough to pack. On the
+  bench that was about 64 million changes a second. A busier signal drops whole blocks once the
+  analyser's memory is full. The design says every drop, and the driver then explains in a note
+  that the rate is above the mode's plain top. Inputs that stand still cost about 1 MB/s. The
+  design's report lists these rates in a field that older versions of Logica skip. The design is
+  loaded from the bench; its report has been read on a device, no capture through the driver
+  has run on it. (#234)
 
 - **The fast capture design samples every width at lower rates too, down to 1 MS/s.** 4, 8, 16
   and 32 channels take any rate of 1 GS/s divided by a whole number up to 500, 250, 125 and
   62.5 MS/s, and the design's report says so: on the DLA-32 Plus the rate list then offers
   200, 100, 50, 25, 20, 10, 5, 2 and 1 MS/s beside the top rates. A rate under 1 MS/s says it
-  is the slowest. The design is loaded from the bench; reading its report
-  on a device is not tested yet. (#232)
+  is the slowest. The design is loaded from the bench, and its report has
+  been read on a device. (#232)
 
 - **The DLA driver captures 1 and 2 channels at 1 GS/s from the fast design's folded blocks.**
   When the design's report says it folds, 1 GS/s is offered for up to 2 channels. The start asks
@@ -36,9 +170,8 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **Logica's DLA firmware can ask the capture design what it offers, and its relay arms the next
   burst at once.** The driver asks the design for its report when the analyser is opened and
   offers what it reports; firmware that cannot, and designs that do not answer, keep today's
-  fixed capabilities. The relay's short path is meant to bring it from 268 MB/s close to the
-  310 MB/s of the firmware's test stream. The firmware runs on one DLA-32 Plus;
-  what the short path gains is not measured yet. (#227)
+  fixed capabilities. The relay's short path does not raise its rate: on one DLA-32 Plus it
+  passes 268 MB/s at most, as before. (#227)
 
 - **The window says when a capture nears the end of memory or disk, and can keep only the newest
   part.** The capture guard's warning and its end of a capture appear as notices with the reason.
@@ -61,9 +194,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   MCP clients get a `capture.limit` event and an updated summary. (#196)
 
 - **An analyser that runs Logica's own firmware carries a badge.** The start screen and the
-  analyser panel show "Logica firmware 0.1.0" next to the model, with a tooltip that says what it
+  analyser panel show "Logica 0.1.0", the firmware's version, next to the model, with a tooltip that says what it
   means, and "About this analyser" says whose firmware it is. An analyser on FNIRSI's own
-  firmware has no badge. (#191)
+  firmware has no badge. (#191, #298)
 
 - **A long, mostly quiet capture is saved as a small file.** A `.lacap` file now holds a run of
   quiet stretches as one record, so its size follows the activity in a capture, not its length:
@@ -110,6 +243,23 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   instead of guessing. (#172)
 
 ### Changed
+
+- **An analyser in Logica's bootloader is listed by its model,** DLA-32 Plus or DLA-16 Plus, and
+  the update dialog names it. An analyser whose factory settings hold neither gets no firmware,
+  with the reason, rather than a guess. Tested against the bootloader's simulator, not on a device.
+  (#291)
+
+- **A busy Mac loses less of a DLA stream.** On macOS the driver keeps 256 reads of the stream
+  waiting instead of 32. On a DLA-32 Plus, measured with the bench tool while the computer was
+  busy, the analyser's link then carried 231 to 242 MB/s where it had carried 181 to 207. That
+  is still short of the 256 MB/s that a busy signal needs on 2 to 16 channels at their top
+  rates. Windows and Linux are as before. (#259)
+
+- **The fast capture design chooses its samples in one place for every channel count.** The blocks
+  it sends are the same, byte for byte, at every rate and width; the design takes about 1,200
+  fewer of the FPGA's 17,500 logic cells, which makes room for the trigger. That trigger will
+  look at the same samples the capture keeps, on all 32 inputs. The design is loaded from the
+  bench. (#243)
 
 - **Capturing 4 and 8 channels from our own analyser takes more than twice the rate on the
   host's side.** A busy block of the stream now goes to the capture as the bits of each channel
@@ -168,6 +318,51 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   (#88)
 
 ### Fixed
+
+- **The decoded table no longer shows frames twice or skips some** when a decoder decodes again
+  while a next page is being read, and it stays as long as it was instead of going back to its
+  first 200 frames (up to 1,000). (#292)
+
+- **A capture stopped right after its start ends in the design too.** A stop that came while the
+  capture design was still emptying its memory for the new capture was forgotten: the design
+  captured on and refused the next trigger. Simulated and built, not run on a device. (#285)
+
+- **A stop of a capture with Logica's firmware is no longer lost while data comes in.** A block
+  from the FPGA could overwrite the mark of the frame the firmware was sending, and the design
+  then kept capturing, so the next capture's trigger was refused. The firmware sends such a
+  frame again. Tested against a stand-in for the link; not tried on the analyser. (#282)
+
+- **The DLA driver copes with old answers from the capture design.** With today's firmware the
+  answer to a question often belongs to an earlier one, so a design could look as if it had no
+  report or had refused a trigger. The driver now asks again, a few times, and sends a refused
+  trigger once more after a stop. When no report comes at all it says so and refuses a capture
+  with a trigger, instead of capturing without waiting. Tested against the fake firmware; not run
+  on a device. (#277)
+
+
+- **A capture with Logica's firmware waits for its trigger as long as it takes.** The firmware
+  ended the stream when nothing had come for two seconds, and the capture failed. It now gives a
+  stream up only when the computer stops taking what is there, and then halts it, so that the
+  program learns of it. A capture left waiting by a program that ended is stopped when the next
+  program sends its first command. Not tried on the analyser. (#274)
+
+- **Logica's firmware gives the capture design's answer to the question just asked.** After a
+  capture the design still had a credit and answered early, and the firmware then read the other
+  receive buffer: an old report, or old settings. A capture with a trigger was refused, or ran
+  without waiting. Tested against a stand-in for the link; not tried on the analyser. (#276)
+- **A firmware update of the DLA that stops never starts new firmware with the old FPGA image.**
+  The app wrote the MCU application and recorded it before it replaced the FPGA image, so a power
+  cut at that moment could leave a pair that does not fit. It now writes the FPGA image first and
+  records both at the end: a stopped update starts the old firmware, the new one or the
+  bootloader, and can be run again. FNIRSI's firmware put back after Logica's also no longer keeps
+  the watchdog setting of Logica's, which could have reset it at every start. The bootloader is
+  unchanged. Tested on the simulated flash; no update was cut off on a device. (#251)
+
+- **A capture design without a trigger no longer offers one.** The DLA driver offered one trigger
+  level for every design that reported itself, also the fast design, which has none: the capture
+  started at once and only said that the trigger did not fire. It now offers a trigger only where
+  the design's report gives a window for it, and says that there is no hardware trigger
+  otherwise. Tested against the fake firmware; not run on a device. (#248)
 
 - **`dla_fw usb3 stay` says rightly when the analyser leaves USB 3.** Its help said after 10 s
   without a command; the firmware only goes back when no first command came within 10 s, and

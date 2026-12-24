@@ -4,7 +4,8 @@
 //! [`Package`] reads the file: a header that names two images, the MCU application and the FPGA
 //! image. [`DlaFirmware`] is the analyser opened for an update, as the engine uses it
 //! (`logica_device::FirmwareUpdate`): it compares both images with what the analyser holds,
-//! writes only what differs through [`crate::boot`], and starts the firmware.
+//! writes only what differs through [`crate::boot`], in the order that never starts a new
+//! application with an old FPGA image or the reverse, and starts the firmware.
 //!
 //! The file may also be a bootloader image of ours ([`bootloader_image`]): then the bootloader
 //! replaces itself with it (`0xC5`) and nothing else is touched.
@@ -14,8 +15,9 @@
 
 use logica_device::{DeviceError, FirmwarePart, FirmwarePlan, FirmwareProgress, FirmwareUpdate};
 
-use crate::boot::{BootError, Bootloader, Image, Link, Memory, Progress};
-use crate::boot_wire::{APPLICATION_START, BOOTLOADER_BYTES, BOOTLOADER_MARK, KIND_VENDOR, Record};
+use crate::boot::{BootError, Bootloader, Image, Kind, Link, Memory, Pair, Progress, Stage};
+use crate::boot_wire::{BOOTLOADER_BYTES, BOOTLOADER_MARK};
+use crate::ours_wire::model_name;
 
 /// The header's length; the images follow it.
 const HEADER_BYTES: usize = 0x1000;
@@ -134,6 +136,13 @@ fn record<'a>(file: &'a [u8], index: usize, prefix: &str, what: &str) -> Result<
 }
 
 impl<'a> Package<'a> {
+    /// For the bench tool, which takes a firmware file or a plain image: the package when
+    /// `file` starts like one (its first record names the application), refused when it then
+    /// is not a whole one; `None` for a plain image, which starts with an instruction.
+    pub fn recognise(file: &'a [u8]) -> Result<Option<Self>, String> {
+        if file.starts_with(b"APP") { Self::parse(file).map(Some) } else { Ok(None) }
+    }
+
     /// Reads a firmware file. Everything the header says is checked against the file; a file
     /// that is something else is refused with the reason.
     pub fn parse(file: &'a [u8]) -> Result<Self, String> {
@@ -154,29 +163,23 @@ fn device(error: BootError) -> DeviceError {
     DeviceError::new(error.to_string())
 }
 
-/// What a step of the update is called while it runs. An erase belongs to the writing after it.
+/// What a step of writing one image is called. An erase belongs to the writing after it, and the
+/// commit is a stage of its own.
 fn step_text(what: &str, step: Progress) -> Option<String> {
     match step {
-        Progress::Erase { .. } => None,
+        Progress::Erase { .. } | Progress::Commit => None,
         Progress::Program { .. } => Some(format!("Writing the {what}")),
         Progress::Check => Some(format!("Checking the {what}")),
-        Progress::Commit => Some(format!("Recording the {what} as installed")),
     }
 }
 
-/// What an update with a file has to do.
-struct Work {
-    application: Image,
-    fpga: Image,
-    /// The flash holds the application already.
-    application_there: bool,
-    /// The record in force describes it, so it need not be committed.
-    application_committed: bool,
-    /// U38 holds the FPGA image already.
-    fpga_there: bool,
-    /// No record in force says that the FPGA image is not whole.
-    fpga_whole: bool,
-    waiting: &'static str,
+/// Both images of FNIRSI's package, as they are written.
+fn pair(package: &Package<'_>) -> Result<Pair, DeviceError> {
+    Ok(Pair {
+        application: Image::application(package.application.bytes).map_err(device)?,
+        fpga: Image::fpga(package.fpga.bytes).map_err(device)?,
+        kind: Kind::Vendor,
+    })
 }
 
 /// An analyser in our bootloader, opened for an update.
@@ -187,6 +190,28 @@ pub struct DlaFirmware<L: Link> {
 impl<L: Link> DlaFirmware<L> {
     pub fn new(boot: Bootloader<L>) -> Self {
         Self { boot }
+    }
+
+    /// The analyser's name, or why no firmware may be written to it: the FPGA image is for one
+    /// model, and a model is never guessed.
+    pub fn model(&mut self) -> Result<&'static str, DeviceError> {
+        let byte = self.boot.model_byte().map_err(|error| {
+            DeviceError::new(format!(
+                "Logica could not read which model the analyser is, so it writes no firmware to it: {error}"
+            ))
+        })?;
+        model_name(byte).map(|(name, _)| name).ok_or_else(|| {
+            DeviceError::new(format!(
+                "The analyser's factory settings hold the model byte {byte:#04x}, which is neither a DLA-32 Plus (0xfa) nor a DLA-16 Plus (0xfc). The FPGA image is made for one model, so Logica writes no firmware to it."
+            ))
+        })
+    }
+
+    /// Lets an analyser that was sent into its bootloader for an update start its application
+    /// again, when nothing was written.
+    pub fn start_again(&mut self) -> Result<(), DeviceError> {
+        self.boot.set_boot_selection(false).map_err(device)?;
+        self.boot.restart().map_err(device)
     }
 
     /// Takes the bootloader back (the tests look at the device afterwards).
@@ -235,25 +260,59 @@ impl<L: Link> DlaFirmware<L> {
         Ok(did.join(", "))
     }
 
-    fn work(&mut self, package: &Package<'_>) -> Result<Work, DeviceError> {
-        let application = Image::application(package.application.bytes).map_err(device)?;
-        let fpga = Image::fpga(package.fpga.bytes).map_err(device)?;
-        let description = self.boot.describe().map_err(device)?;
-        let application_there =
-            self.boot.verify(Memory::Code, APPLICATION_START, &application).map_err(device)?.matches();
-        let fpga_there = self.boot.verify(Memory::Fpga, 0, &fpga).map_err(device)?.matches();
-        let describes =
-            |record: &Record| record.length == application.length() && record.crc == application.crc();
-        Ok(Work {
-            application_committed: application_there && description.record.as_ref().is_some_and(describes),
-            // without a record, the record this update writes for the application says "whole"
-            fpga_whole: description.record.as_ref().is_none_or(Record::fpga_whole),
-            application_there,
-            fpga_there,
-            application,
-            fpga,
-            waiting: description.waiting.reason(),
-        })
+    /// Writes what the analyser does not hold of `pair`, commits it and starts it.
+    fn write(
+        &mut self,
+        package: &Package<'_>,
+        pair: &Pair,
+        progress: &mut dyn FnMut(FirmwareProgress),
+    ) -> Result<String, DeviceError> {
+        let held = self.boot.compare(pair).map_err(device)?;
+        let fpga_bytes = if held.fpga { 0 } else { u64::from(pair.fpga.length()) };
+        let application_bytes = if held.application { 0 } else { u64::from(pair.application.length()) };
+        let total = fpga_bytes + application_bytes;
+        let mut done = 0;
+        self.boot
+            .update(pair, &held, &mut |stage| {
+                let step = match stage {
+                    Stage::Mark => Some("Recording that the FPGA image is being replaced".to_string()),
+                    Stage::Fpga(step) => {
+                        if let Progress::Program { done: written, .. } = step {
+                            done = u64::from(written);
+                        }
+                        step_text(FPGA, step)
+                    }
+                    Stage::Application(step) => {
+                        if let Progress::Program { done: written, .. } = step {
+                            done = fpga_bytes + u64::from(written);
+                        }
+                        step_text(APPLICATION, step)
+                    }
+                    Stage::Commit => Some("Recording the firmware as installed".to_string()),
+                };
+                if let Some(step) = step {
+                    progress(FirmwareProgress { step, done, total });
+                }
+            })
+            .map_err(device)?;
+
+        let mut did = Vec::new();
+        if !held.fpga {
+            did.push(format!("wrote the FPGA image ({})", package.fpga.label));
+        }
+        if !held.application {
+            did.push(format!("wrote the MCU application ({})", package.application.label));
+        }
+        if did.is_empty() && !held.all_of(pair) {
+            did.push("recorded the firmware as installed".to_string());
+        }
+        progress(FirmwareProgress { step: "Starting the firmware".to_string(), done: total, total });
+        if self.boot.stays().map_err(device)? {
+            self.boot.set_boot_selection(false).map_err(device)?;
+        }
+        self.boot.restart().map_err(device)?;
+        did.push("started the firmware".to_string());
+        Ok(did.join(", "))
     }
 }
 
@@ -274,21 +333,22 @@ impl<L: Link + Send> FirmwareUpdate for DlaFirmware<L> {
             });
         }
         let package = Package::parse(file).map_err(DeviceError::new)?;
-        let work = self.work(&package)?;
+        let pair = pair(&package)?;
+        let model = self.model()?;
+        let held = self.boot.compare(&pair).map_err(device)?;
         let mut notes = Vec::new();
-        if !work.fpga_there {
+        if !held.fpga {
+            notes.push(format!(
+                "This analyser is the {model}, and the FPGA image must be the one for it. The file does not say which model it is for: with the other model's image the analyser cannot capture until the right file is installed."
+            ));
+        }
+        if held.fpga && held.application && !held.all_of(&pair) {
             notes.push(
-                "The FPGA image must be the one for this model (16 or 32 channels). The file does not say which model it is for, and the analyser cannot tell: with the other model's image it cannot capture until the right file is installed."
+                "The analyser holds both images already, but the bootloader has no record that says so. The update writes only that record."
                     .to_string(),
             );
         }
-        if work.application_there && !work.application_committed {
-            notes.push(
-                "The MCU application is in the analyser already, but the bootloader has no record of it, so it does not start it. The update writes that record."
-                    .to_string(),
-            );
-        }
-        if work.application_there && work.fpga_there && work.application_committed && work.fpga_whole {
+        if held.all_of(&pair) {
             notes.push(
                 "The analyser holds exactly this firmware. Nothing is written; the update only starts it."
                     .to_string(),
@@ -306,10 +366,10 @@ impl<L: Link + Send> FirmwareUpdate for DlaFirmware<L> {
             installed,
         };
         Ok(FirmwarePlan {
-            state: format!("The analyser waits in its bootloader: {}.", work.waiting),
+            state: format!("The analyser waits in its bootloader: {}.", held.waiting.reason()),
             parts: vec![
-                part(APPLICATION, &package.application, work.application_there),
-                part(FPGA, &package.fpga, work.fpga_there),
+                part(APPLICATION, &package.application, held.application),
+                part(FPGA, &package.fpga, held.fpga),
             ],
             notes,
         })
@@ -324,56 +384,9 @@ impl<L: Link + Send> FirmwareUpdate for DlaFirmware<L> {
             return self.run_bootloader(file, progress);
         }
         let package = Package::parse(file).map_err(DeviceError::new)?;
-        let work = self.work(&package)?;
-        let application_bytes = if work.application_there { 0 } else { u64::from(work.application.length()) };
-        let fpga_bytes = if work.fpga_there { 0 } else { u64::from(work.fpga.length()) };
-        let total = application_bytes + fpga_bytes;
-        let mut did = Vec::new();
-
-        // The application first: the bootloader commits an FPGA update against the application
-        // that is installed.
-        if !work.application_there {
-            let mut written = 0;
-            self.boot
-                .install(&work.application, KIND_VENDOR, &mut |step| {
-                    if let Progress::Program { done, .. } = step {
-                        written = u64::from(done);
-                    }
-                    if let Some(step) = step_text(APPLICATION, step) {
-                        progress(FirmwareProgress { step, done: written, total });
-                    }
-                })
-                .map_err(device)?;
-            did.push(format!("wrote the MCU application ({})", package.application.label));
-        } else if !work.application_committed {
-            self.boot.commit(&work.application, KIND_VENDOR).map_err(device)?;
-            did.push("recorded the MCU application as installed".to_string());
-        }
-        if !work.fpga_there {
-            let mut written = 0;
-            self.boot
-                .install_fpga(&work.fpga, &work.application, KIND_VENDOR, &mut |step| {
-                    if let Progress::Program { done, .. } = step {
-                        written = u64::from(done);
-                    }
-                    if let Some(step) = step_text(FPGA, step) {
-                        progress(FirmwareProgress { step, done: application_bytes + written, total });
-                    }
-                })
-                .map_err(device)?;
-            did.push(format!("wrote the FPGA image ({})", package.fpga.label));
-        } else if !work.fpga_whole {
-            self.boot.commit_fpga_whole(&work.application, KIND_VENDOR).map_err(device)?;
-            did.push("recorded the FPGA image as whole".to_string());
-        }
-
-        progress(FirmwareProgress { step: "Starting the firmware".to_string(), done: total, total });
-        if self.boot.stays().map_err(device)? {
-            self.boot.set_boot_selection(false).map_err(device)?;
-        }
-        self.boot.restart().map_err(device)?;
-        did.push("started the firmware".to_string());
-        Ok(did.join(", "))
+        let pair = pair(&package)?;
+        self.model()?;
+        self.write(&package, &pair, progress)
     }
 }
 

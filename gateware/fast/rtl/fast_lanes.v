@@ -27,12 +27,9 @@
 `default_nettype none
 
 module fast_lanes #(
-    parameter LANES = 8,        // 4, 8, 16 or 32; 2 and 1 for the folded modes (fast_modes.v)
+    parameter LANES = 8,        // 4, 8, 16 or 32
     parameter DIVIDE = 4,       // a power of two; LANES * 8 / DIVIDE <= 32
-    parameter PATTERN = 0,
-    // 1: `times` holds the lanes already, lane i at times[8*i +: 8], and `map` is not read
-    // (rtl/fast_modes.v chooses them once for all its modes)
-    parameter SELECTED = 0
+    parameter PATTERN = 0
 ) (
     input  wire         clk,
     input  wire         active,     // sample; low: start again at the next rise
@@ -54,8 +51,7 @@ module fast_lanes #(
     integer l;
     always @(posedge clk) begin
         for (l = 0; l < LANES; l = l + 1)
-            lane_times[8*l +: 8] <= LANES == 32 || SELECTED != 0 ? times[8*l +: 8]
-                                                                 : times[8*map[5*l +: 5] +: 8];
+            lane_times[8*l +: 8] <= LANES == 32 ? times[8*l +: 8] : times[8*map[5*l +: 5] +: 8];
         active_lanes <= active;
     end
 

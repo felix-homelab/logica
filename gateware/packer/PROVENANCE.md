@@ -35,3 +35,7 @@ protocol crate (`packed::WordEncoder`, the example `packer_check`) were written 
 (Claude) for issue #208, from our own layout and our own encoders only; nothing else was looked
 at. Built inside the fast design on the maintainer's build server (builds 135 and 136); read for
 the README: those builds' figures and timing paths, the suite's output, not committed.
+
+The words that begin a block (`in_cut`), the shorter paths, `sim/word_encoder_model.v` and
+`sim/check_cut.sh` (2026-12-23, #241) were written the same way, the model after our own
+`packed::WordEncoder`.

@@ -38,6 +38,11 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 //! ```
 //!
+//! `LOGICA_READS_WAITING=<n>` keeps `n` reads of a stream waiting, 1 to 1,024, instead of the
+//! driver's own number (256 on macOS, 4 elsewhere; on Linux the system limits how much they may
+//! hold together). The minute line and the end of `usb3 relay` say how many gaps between pieces
+//! were longer than the waiting reads last at the relay's best rate (#255).
+//!
 //! It finds `1a86:5537`, asks `0x81` and `0xD0`, and goes on only if that is our firmware (byte
 //! 9 of the version reply is 3 and the protocol version is 1). Nothing it does is kept: the
 //! supply and the lines are as the firmware sets them again after the next restart. Which lines
@@ -47,7 +52,8 @@
 use std::process::ExitCode;
 
 use logica_device::usb::NusbTransport;
-use logica_fnirsi_dla::boot::{Link, UsbLink};
+use logica_fnirsi_dla::boot::{Link, READS_WAITING, UsbLink};
+use logica_fnirsi_dla::gaps::Gaps;
 use logica_fnirsi_dla::ours::{DESIGN_ANSWERS_WITHIN_MS, Firmware, FirmwareError};
 use logica_fnirsi_dla::ours_wire::{
     CAN_ASK_DESIGN, CAN_HSPI, CAN_LOAD_FPGA, CAN_RELAY, CAN_RELAY_SHORT_PATH, CAN_RELAY_UNTIL_STOPPED,
@@ -83,7 +89,7 @@ usage: dla_fw <subcommand>
   usb3                                  registers of the MCU's USB 3 block as they read; nothing is changed
   usb3 try [seconds]                    leave USB 2, try the USB 3 link for that long (2 s unless given, at most 5), come back on USB 2 and say what the link reported. No endpoint answers on USB 3, so the computer may say that a device did not work
   usb3 enumerate                        the same for 3 s, and the control endpoint answers: says whether the computer enumerated the analyser on USB 3 and which requests it sent
-  usb3 stay                             go to USB 3 and take the commands there: every subcommand then works over USB 3. The analyser goes back to USB 2 after usb3 leave, when the link is lost, or when no first command came within 10 s (this subcommand asks two at once); after that it stays however long the host is quiet. Unplugged, it starts again on USB 2 with the FPGA's image from the flash: load and stay again
+  usb3 stay                             go to USB 3 and take the commands there: every subcommand then works over USB 3. The analyser goes back to USB 2 after usb3 leave, or when the computer does not set it up on USB 3 or the link is lost and does not come back. Firmware from #240 on starts on USB 3 by itself, so before a load comes usb3 leave; older firmware starts on USB 2 and also goes back when no first command came within 10 s. Unplugged, the FPGA has the image from its flash again: load and stay again
   usb3 survey [cfg] [starts] [on] [off]  bring the USB 3 link up again and again and say how each start went. cfg is the link configuration register's start value in hexadecimal (0 for the usual 0x140), then the number of starts (16 are kept) and the tenths of a second on and off (16, 5 and 3)
   usb3 stream [megabytes] [packets]     on USB 3: have a test pattern sent on the stream endpoint (256 MB in bursts of 4 packets), check it and say how fast it came
   usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
@@ -95,6 +101,8 @@ usage: dla_fw <subcommand>
                                         after usb3 relay or usb3 inputs: wait for the first sample that has value on the lines of mask and, if edge has a line, changes on one of those; keep about before samples from before it (at most 4,088). Numbers may be 0x hexadecimal
   usb3 relay [blocks] [packets] [rate]  on USB 3, with the stream design loaded (gateware/stream): switch the HSPI block on, start the design (at rate samples per second if given), have the firmware pass the FPGA's blocks on to the stream endpoint in bursts of 4 packets, check every block and sample, stop after that many (16,384) and say how fast they came. Firmware that relays until stopped is asked for no count and stopped by this program, so a run may pass 2^32 blocks; on firmware that cannot, the relay has a count and a run takes at most 4,294,967,295 packets. A line a minute says how far a long run is. The first wrong block ends the run. A design without settings has to be freshly loaded instead. With LOGICA_DUMP=<file>, a wrong block and the one before it are written there. With LOGICA_RELAY_ARM=<tenths of a µs>, firmware with the relay's short path arms the next burst no sooner than that after a burst's end (at least 0.3 µs, its own)
   ... counted                           after usb3 relay: ask for the relay with a count even of firmware that relays until stopped
+  ... period <n>                        after usb3 relay, with the fast design's test pattern build with the memory (fast_pattern_memory_top, packed): the pattern changes every n samples (1: at every sample, the worst case; at least the samples in a word otherwise) instead of the stream pattern, and is checked a run at a time
+  ... seconds <s>                       after usb3 relay: stop after that long, however many blocks came (a pattern that packs makes few)
   ... fast                              after usb3 relay: the rate is the fast design's (1 GS/s divided by a whole number), as 200,000,000 or 1,000,000 for any width, or for 32 channels 100,000,000 and 4 at 1,000,000,000, more than USB carries; without a rate each mode runs at its top
   usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
@@ -167,6 +175,12 @@ fn show(description: &Description) {
     );
     println!("Logica's firmware {major}.{minor}.{patch} on {model}, on USB {}.", description.link);
     println!("The FPGA's supply is {}.", if description.fpga_supply_on { "on" } else { "off" });
+    if let Some(design) = description.design {
+        println!("The design: {design:?}.");
+    }
+    if let Some(why) = description.usb2_why {
+        println!("On USB 2 because: {why:?}.");
+    }
     let can = |bit: u8, what: &str| {
         if description.capabilities & bit == 0 {
             println!("This firmware cannot {what}.");
@@ -760,6 +774,9 @@ enum Start<'a> {
     /// For the fast design (`gateware/fast`): word 0 (its mode), the threshold's duty and sign,
     /// and the lane map. Nothing in it switches the PWM outputs on.
     Fast(u32, u16, bool, &'a fpga_wire::LaneMap),
+    /// For the fast design's test pattern build: word 0 (its mode) and the period of the pattern
+    /// (`packed::period_pattern`). Nothing in it switches an output on.
+    Pattern(u32, u32),
 }
 
 /// Switches the HSPI block on and starts the capture design loaded: its count, frame numbers
@@ -779,6 +796,7 @@ fn start_design<L: Link>(firmware: &mut Firmware<L>, start: Start<'_>) -> Result
         Start::Fast(word, duty, sign, map) => {
             firmware.fpga_start_mapped(word, fpga_wire::fast_top_word(duty, sign), None, map)
         }
+        Start::Pattern(word, period) => firmware.fpga_start_pattern(word, period),
     };
     match started {
         Ok(_) => Ok(()),
@@ -871,6 +889,12 @@ struct RelayRun {
     channels: u32,
     /// The rate in the fast design's sample times of 1 ns (`... fast`), not clocks of 10 ns.
     fast_base: bool,
+    /// The fast design's test pattern that changes every this many samples (`... period`).
+    period: Option<u32>,
+    /// Stop after this long instead of after `blocks` (`... seconds`).
+    seconds: Option<f64>,
+    /// The reads the link keeps waiting, for the gap counter.
+    reads_waiting: usize,
 }
 
 /// On USB 3, with the stream design loaded: starts it and has the firmware pass the FPGA's
@@ -882,7 +906,9 @@ fn relay<L: Link>(
     run: RelayRun,
     trigger: Option<fpga_wire::Trigger>,
 ) -> Result<(), String> {
-    let RelayRun { blocks, packets, rate, counted, channels, fast_base } = run;
+    let RelayRun { blocks, packets, rate, counted, channels, fast_base, period, seconds, reads_waiting } =
+        run;
+    let blocks = if seconds.is_some() { RELAY_MOST_BLOCKS } else { blocks };
     let (width, times) = fpga_wire::fast_fold(channels).ok_or("no such count of channels")?;
     if firmware.description().link != 3 {
         return Err("The relay runs on USB 3: load the design, then usb3 stay.".into());
@@ -921,8 +947,15 @@ fn relay<L: Link>(
         .unwrap_or(0);
     // the fast design's word 0: for 1 or 2 channels the sample times each sample holds too
     let word = fpga_wire::fast_rate_word(divide, channels).unwrap_or(fpga_wire::rate_word(divide, width));
-    start_design(firmware, Start::Plain(word, 0, trigger))?;
-    let mut check = StreamCheck::folded(width, times);
+    let start = match period {
+        Some(period) => Start::Pattern(word, period),
+        None => Start::Plain(word, 0, trigger),
+    };
+    start_design(firmware, start)?;
+    let mut check = match period {
+        Some(period) => StreamCheck::with_period(width, period),
+        None => StreamCheck::folded(width, times),
+    };
     let mut wrong: Option<String> = None;
     let mut quiet = false;
     let mut bytes = 0u64;
@@ -931,6 +964,8 @@ fn relay<L: Link>(
     let started = std::time::Instant::now();
     let (mut reported, mut reported_bytes) = (started, 0u64);
     let mut shape = RelayShape::new(width);
+    let mut gaps = Gaps::new(reads_waiting);
+    println!("Reads waiting: {reads_waiting}.");
     // without a rate the design samples at its own, 1 MS/s
     let per_second = least_blocks_per_second(rate.unwrap_or(1_000_000));
     let result = firmware.relay_until(packets, bursts, per_second, RELAY_QUIET, &mut |piece| {
@@ -938,6 +973,7 @@ fn relay<L: Link>(
             quiet = true;
             return false;
         }
+        gaps.arrived(started.elapsed().as_secs_f64(), piece.len());
         bytes += piece.len() as u64;
         shape.arrived(started.elapsed().as_secs_f64(), bytes);
         shape.maybe_pause(started.elapsed().as_secs_f64(), bytes);
@@ -970,10 +1006,13 @@ fn relay<L: Link>(
                 check.lost_blocks,
                 check.dropped * u64::from(times)
             );
+            println!("  so far {gaps}.");
             (reported, reported_bytes) = (std::time::Instant::now(), bytes);
         }
         // a counted relay is read to its end; one without a count is stopped here
-        bursts.is_some() || bytes / (BLOCK_BYTES as u64) < blocks
+        bursts.is_some()
+            || bytes / (BLOCK_BYTES as u64) < blocks
+                && seconds.is_none_or(|seconds| started.elapsed().as_secs_f64() < seconds)
     });
     let seconds = started.elapsed().as_secs_f64();
     stop_design(firmware);
@@ -997,6 +1036,7 @@ fn relay<L: Link>(
         check.dropped * per,
         check.lost_blocks
     );
+    println!("{gaps}.");
     shape.report();
     if trigger.is_some() {
         match (check.first, check.trigger) {
@@ -1644,6 +1684,48 @@ fn run() -> Result<(), String> {
         }
         None => false,
     };
+    // `... period <n>` with usb3 relay: the fast design's test pattern that changes every n samples
+    let period = match words.iter().position(|word| *word == "period") {
+        Some(at) if words.starts_with(&["usb3", "relay"]) => {
+            let samples_a_word = 32 / width.bits();
+            let period = words
+                .get(at + 1)
+                .and_then(|text| text.parse::<u32>().ok())
+                .filter(|period| (1..=fpga_wire::MOST_PERIOD).contains(period))
+                .ok_or("period takes the samples between two changes of the fast design's test pattern, 1 to 16,777,215.")?;
+            if times > 1 {
+                return Err(
+                    "period is for 4, 8, 16 or 32 channels: the folded modes send the stream pattern.".into(),
+                );
+            }
+            if period != 1 && period < samples_a_word {
+                return Err(format!(
+                    "With {} channels the pattern changes at every sample (period 1) or at most once in {samples_a_word} samples (period {samples_a_word} or more).",
+                    width.bits()
+                ));
+            }
+            words.drain(at..at + 2);
+            Some(period)
+        }
+        Some(_) => {
+            return Err("period belongs to usb3 relay, with the fast design's test pattern build.".into());
+        }
+        None => None,
+    };
+    // `... seconds <s>` with usb3 relay: stop after that long, however many blocks came
+    let seconds = match words.iter().position(|word| *word == "seconds") {
+        Some(at) if words.starts_with(&["usb3", "relay"]) => {
+            let seconds = words
+                .get(at + 1)
+                .and_then(|text| text.parse::<f64>().ok())
+                .filter(|seconds| *seconds > 0.0 && seconds.is_finite())
+                .ok_or("seconds takes how long the relay runs, more than 0.")?;
+            words.drain(at..at + 2);
+            Some(seconds)
+        }
+        Some(_) => return Err("seconds belongs to usb3 relay.".into()),
+        None => None,
+    };
     // `... fast` at the end of usb3 relay: the rate counts the fast design's 1 ns, not 10 ns
     let fast_base = match words.iter().position(|word| *word == "fast") {
         Some(at) if words.starts_with(&["usb3", "relay"]) => {
@@ -1938,10 +2020,21 @@ fn run() -> Result<(), String> {
         _ => return Err(USAGE.into()),
     };
 
+    // read before the analyser is opened, so that a wrong value does not need it
+    let reads_waiting = match std::env::var("LOGICA_READS_WAITING") {
+        Ok(text) => text
+            .parse()
+            .ok()
+            .filter(|reads| (1..=1024).contains(reads))
+            .ok_or(format!("LOGICA_READS_WAITING={text}: give the reads to keep waiting, 1 to 1,024."))?,
+        Err(_) => READS_WAITING,
+    };
+
     let transport = NusbTransport::open(0x1a86, 0x5537)
         .map_err(|error| error.0)?
         .ok_or("No analyser with USB ID 1a86:5537 is connected.")?;
-    let mut firmware = Firmware::identify(UsbLink::new(transport)).map_err(failed)?;
+    let link = UsbLink::new(transport).with_reads_waiting(reads_waiting);
+    let mut firmware = Firmware::identify(link).map_err(failed)?;
     show(firmware.description());
     if let Ok(text) = std::env::var("LOGICA_RELAY_ARM") {
         let tenths: u8 = text
@@ -2057,7 +2150,21 @@ fn run() -> Result<(), String> {
             result.map_err(failed)?;
         }
         Plan::Relay(blocks, packets, rate) => {
-            relay(&mut firmware, RelayRun { blocks, packets, rate, counted, channels, fast_base }, trigger)?;
+            relay(
+                &mut firmware,
+                RelayRun {
+                    blocks,
+                    packets,
+                    rate,
+                    counted,
+                    channels,
+                    fast_base,
+                    period,
+                    seconds,
+                    reads_waiting,
+                },
+                trigger,
+            )?;
         }
         Plan::Inputs(sweep, blocks, rate, duty, sign) => {
             let setting = fpga_wire::InputsSetting { duty, sign, test_outputs: true, sweep };

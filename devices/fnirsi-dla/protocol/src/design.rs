@@ -28,6 +28,15 @@ use core::fmt;
 
 use crate::packed::crc32;
 
+pub mod features;
+pub mod status;
+
+pub use features::{
+    Features, OutputCaps, SETTINGS_VERSION, SettingsCaps, TAG_OUTPUTS, TAG_SETTINGS, TAG_THRESHOLD,
+    TAG_TRIGGER, ThresholdCaps, ThresholdLine, TriggerCaps,
+};
+pub use status::{Status, StatusError, TriggerState};
+
 /// The upper half of a report's first word: "DR".
 pub const MARK: u32 = 0x4452;
 /// The layout's version, in bits 15:8 of the first word.
@@ -58,6 +67,46 @@ pub const TAG_WINDOW: u16 = 6;
 /// Tag 7: the memory. Word 0 the flags ([`MEMORY_PRESENT`], [`MEMORY_CALIBRATED`]), word 1 its
 /// size in MiB.
 pub const TAG_MEMORY: u16 = 7;
+/// Tag 8: the rates that pack, a word for each width that has them, laid out as a width of tag 4
+/// with [`MODE_PACKS`] set: the width also samples from its fewest base clocks of tag 4 down to
+/// this word's, faster, but there **only gap-free while the signal packs** (it changes seldom
+/// enough that its blocks of runs fit what the link and the host carry); a busier signal drops
+/// whole blocks, said. A reader that does not know the tag skips it and offers the rates of tag 4,
+/// which are gap-free for any signal. Added 2026-12-20 (#208), for the fast design's packer.
+pub const TAG_PACKS: u16 = 8;
+
+/// Tag 13: the rates offered. One word, a bit for each entry of [`STOCK_RATES_HZ`], bit 0 its
+/// first: of the rates the widths allow, only those whose bit is set are to be offered. Bits
+/// past the table are ignored. A design without the field leaves the choice to the host. Added
+/// 2026-12-23 (#241).
+pub const TAG_OFFERED: u16 = 13;
+/// Tag 14: the design's interface number, one word. It changes when an older firmware or host
+/// could not use the design; a report without the field is of interface 1, as every design so
+/// far. Added 2026-12-24 (#240).
+pub const TAG_INTERFACE: u16 = 14;
+/// The interface this version of Logica and of its firmware are made for.
+pub const INTERFACE: u32 = 1;
+/// The stock analyser's sample rates in Hz, in the order of their index (`PROTOCOL.md`, "Rate
+/// index"): what the bits of tag 13 stand for.
+pub const STOCK_RATES_HZ: [u32; 15] = [
+    1_000_000,
+    2_000_000,
+    4_000_000,
+    5_000_000,
+    10_000_000,
+    20_000_000,
+    25_000_000,
+    40_000_000,
+    50_000_000,
+    100_000_000,
+    125_000_000,
+    200_000_000,
+    250_000_000,
+    500_000_000,
+    1_000_000_000,
+];
+/// Every bit of tag 13 that stands for a rate.
+const ALL_RATES: u32 = (1 << STOCK_RATES_HZ.len()) - 1;
 
 /// The most nanoseconds a sample of the fast design takes that its report offers: 1 MS/s. The
 /// design's divider takes up to 2^24 - 1 (the start's bits 23:0); slower rates were not tried on
@@ -76,6 +125,9 @@ pub const MODE_ONLY_TOP: u8 = 0x02;
 /// the width's top rate, folded into its 4-lane samples (the start's word 0 bits 27:26,
 /// [`crate::fpga::fast_fold`]). Added 2026-12-20 (#208).
 pub const MODE_FOLDS: u8 = 0x04;
+/// In a width's flags, in tag 8 ([`TAG_PACKS`]): its rates are gap-free only while the signal
+/// packs. Added 2026-12-20 (#208).
+pub const MODE_PACKS: u8 = 0x08;
 /// In the memory's flags: the memory is on the board and the design uses it.
 pub const MEMORY_PRESENT: u32 = 0x01;
 /// In the memory's flags: its trial passed, so it holds samples without a wrong bit.
@@ -107,6 +159,19 @@ impl Mode {
     }
 }
 
+/// Rates of a width that are gap-free only while the signal packs ([`TAG_PACKS`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Packs {
+    /// Lanes in a sample: 4, 8, 16 or 32, a width of the report's [`Report::modes`].
+    pub lanes: u8,
+    /// Needs the calibrated memory ([`MODE_NEEDS_MEMORY`]): it takes up what the link cannot
+    /// pass on while the signal is busy.
+    pub needs_memory: bool,
+    /// The fewest base clocks a sample takes when packed: the width's top rate for a signal that
+    /// packs, faster than its plain top rate.
+    pub least_divide: u16,
+}
+
 /// The design's memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Memory {
@@ -135,11 +200,18 @@ pub struct Report {
     /// The most base clocks a sample takes (the divider's width).
     pub most_divide: u32,
     pub modes: Vec<Mode>,
+    /// The widths' faster rates that are gap-free only while the signal packs ([`TAG_PACKS`]).
+    pub packs: Vec<Packs>,
     pub inputs: u8,
     /// The person may choose any inputs (a lane map in the start), not only the first ones.
     pub any_inputs: bool,
     pub window_words: Option<u32>,
     pub memory: Option<Memory>,
+    /// The rates offered, as tag 13 has them ([`Report::offers_rate`]); `None` when the design
+    /// does not say.
+    pub rates_offered: Option<u32>,
+    /// What the settings frames can set (tags 9 to 12).
+    pub features: Features,
 }
 
 /// Why a report was not read.
@@ -187,12 +259,12 @@ impl fmt::Display for ReportError {
 impl std::error::Error for ReportError {}
 
 /// What the fast design's builds with the memory report (gateware/fast, "The modes", "The
-/// rates"), version 0.2.0: 1 ns base clocks; 4 lanes at up to 500 MS/s that fold 2 and 1
-/// channels at 1 GS/s, 8 at up to 250 MS/s, 16 at 125, 32 at 62.5, each also at every rate of
-/// 1 GS/s divided by a whole number down to [`FAST_MOST_DIVIDE`] (1 MS/s); any of the 32
-/// inputs; the memory of 512 MiB, calibrated or not as it is when asked. The rates the design
-/// takes above the tops (4 lanes at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at 100 or 125) drop
-/// and are not reported. `pattern`: the build that sends the test pattern.
+/// rates", "Packed"), version 0.6.0: 1 ns base clocks; 4 lanes at up to 500 MS/s that fold 2 and
+/// 1 channels at 1 GS/s, 8 at up to 250 MS/s, 16 at 125, 32 at 62.5, each also at every rate of
+/// 1 GS/s divided by a whole number down to [`FAST_MOST_DIVIDE`] (1 MS/s); above those, packed,
+/// 4 lanes up to 1 GS/s, 8 up to 500 MS/s, 16 up to 250, 32 up to 125, gap-free only while the
+/// signal packs ([`TAG_PACKS`]), with the memory; any of the 32 inputs; the memory of 512 MiB,
+/// calibrated or not as it is when asked. `pattern`: the build that sends the test pattern.
 pub fn fast(pattern: bool, calibrated: bool) -> Report {
     let mode = |lanes: u8, least_divide: u16| Mode {
         lanes,
@@ -203,15 +275,60 @@ pub fn fast(pattern: bool, calibrated: bool) -> Report {
     };
     Report {
         name: if pattern { "fast pattern" } else { "fast" }.to_string(),
-        version: [0, 2, 0],
+        version: [0, 6, 0],
         base_rate_hz: 1_000_000_000,
         most_divide: FAST_MOST_DIVIDE,
         modes: vec![mode(4, 2), mode(8, 4), mode(16, 8), mode(32, 16)],
+        packs: [(4, 1), (8, 2), (16, 4), (32, 8)]
+            .map(|(lanes, least_divide)| Packs { lanes, needs_memory: true, least_divide })
+            .to_vec(),
         inputs: 32,
         any_inputs: true,
         window_words: None,
         memory: Some(Memory { present: true, calibrated, mebibytes: 512 }),
+        rates_offered: None,
+        // which settings are in force (gateware/fast/rtl/fast_settings.v); a start's word 10 names
+        // the lanes in use (rtl/fast_modes.v); only the release's builds have a trigger and
+        // outputs, so it reports none
+        features: Features {
+            settings: Some(SettingsCaps {
+                version: SETTINGS_VERSION,
+                status_words: status::STATUS_WORDS as u8,
+                lanes_in_use: true,
+            }),
+            ..Features::default()
+        },
     }
+}
+
+/// What the fast design's release builds report (gateware/fast, "The release build"), version
+/// 0.9.0: [`fast`] with the stock analyser's stream rates and no more, with the trigger and the
+/// four signal outputs. 32 lanes sample at 50 MS/s at the most, no rates that pack are listed (the
+/// build packs, but offers only rates that are gap-free for any signal), and tag 13 lists the
+/// stock's rates. The design itself takes every rate [`fast`] does.
+pub fn fast_release(pattern: bool, calibrated: bool) -> Report {
+    let mut report = fast(pattern, calibrated);
+    report.name = if pattern { "fast release pattern" } else { "fast release" }.to_string();
+    report.packs = Vec::new();
+    for mode in &mut report.modes {
+        if mode.lanes == 32 {
+            mode.least_divide = 20;
+        }
+    }
+    report.rates_offered = Some(ALL_RATES);
+    // gateware/fast/rtl/fast_trigger.v looks at the divider's samples, so at every input and
+    // folded too; rtl/trigger_gate.v keeps the block before
+    report.version = [0, 9, 0];
+    report.features.trigger = Some(TriggerCaps {
+        levels: 16,
+        most_count: 255,
+        words_before: 250,
+        inputs_not_captured: true,
+        folded: true,
+    });
+    // rtl/fast_outputs.v: half a clock of 100 MHz is the unit
+    report.features.outputs = Some(OutputCaps { outputs: 4, unit_ps: 5_000, most_period: (1 << 28) - 1 });
+    report
 }
 
 /// A report from the checksummed words of its fields: for tests, and for the design's simulation
@@ -261,6 +378,17 @@ impl Report {
             })
             .collect();
         fields.extend(field(TAG_WIDTHS, &modes));
+        if !self.packs.is_empty() {
+            let words: Vec<u32> = self
+                .packs
+                .iter()
+                .map(|packs| {
+                    let flags = MODE_PACKS | if packs.needs_memory { MODE_NEEDS_MEMORY } else { 0 };
+                    u32::from(packs.lanes) | u32::from(flags) << 8 | u32::from(packs.least_divide) << 16
+                })
+                .collect();
+            fields.extend(field(TAG_PACKS, &words));
+        }
         fields.extend(field(TAG_INPUTS, &[u32::from(self.inputs) | u32::from(self.any_inputs) << 8]));
         if let Some(words) = self.window_words {
             fields.extend(field(TAG_WINDOW, &[words]));
@@ -270,8 +398,13 @@ impl Report {
                 | if memory.calibrated { MEMORY_CALIBRATED } else { 0 };
             fields.extend(field(TAG_MEMORY, &[flags, memory.mebibytes]));
         }
+        self.features.encode(&mut fields);
+        if let Some(rates) = self.rates_offered {
+            fields.extend(field(TAG_OFFERED, &[rates]));
+        }
         let words = seal(&fields);
-        if words.len() > MOST_WORDS {
+        let status = self.features.settings.map_or(0, |settings| usize::from(settings.status_words));
+        if words.len() + status > MOST_WORDS {
             return Err(ReportError::Malformed("the report is longer than a frame holds"));
         }
         Ok(words)
@@ -301,6 +434,21 @@ impl Report {
                 return Err(ReportError::Malformed("a width is listed twice"));
             }
         }
+        for (place, packs) in self.packs.iter().enumerate() {
+            let Some(mode) = self.modes.iter().find(|mode| mode.lanes == packs.lanes) else {
+                return Err(ReportError::Malformed("a width that packs is not one of the widths"));
+            };
+            if packs.least_divide == 0 || packs.least_divide >= mode.least_divide || mode.only_top {
+                return Err(ReportError::Malformed("a width's rates that pack are not above its plain ones"));
+            }
+            if self.packs[..place].iter().any(|before| before.lanes == packs.lanes) {
+                return Err(ReportError::Malformed("a width that packs is listed twice"));
+            }
+        }
+        if self.rates_offered.is_some_and(|rates| rates & ALL_RATES == 0) {
+            return Err(ReportError::Malformed("the rates offered hold none of the stock's"));
+        }
+        self.features.check()?;
         if !(1..=32).contains(&self.inputs) {
             return Err(ReportError::Malformed("the design has no inputs or more than 32"));
         }
@@ -341,10 +489,13 @@ impl Report {
             base_rate_hz: 0,
             most_divide: 0,
             modes: Vec::new(),
+            packs: Vec::new(),
             inputs: 0,
             any_inputs: false,
             window_words: None,
             memory: None,
+            rates_offered: None,
+            features: Features::default(),
         };
         let (mut rate, mut inputs) = (false, false);
         let mut seen = 0u32;
@@ -356,7 +507,7 @@ impl Report {
             }
             let body = &words[at + 1..at + 1 + length];
             at += 1 + length;
-            if (1..=7).contains(&tag) {
+            if (1..=TAG_OFFERED).contains(&tag) {
                 // a tag that is known twice is a design that is wrong, not one that is newer
                 if seen & (1 << tag) != 0 {
                     return Err(ReportError::Malformed("a field is there twice"));
@@ -394,6 +545,16 @@ impl Report {
                         })
                         .collect();
                 }
+                TAG_PACKS => {
+                    report.packs = body
+                        .iter()
+                        .map(|&word| Packs {
+                            lanes: word as u8,
+                            needs_memory: (word >> 8) as u8 & MODE_NEEDS_MEMORY != 0,
+                            least_divide: (word >> 16) as u16,
+                        })
+                        .collect();
+                }
                 TAG_INPUTS => {
                     let [word, ..] = *body else { return Err(short) };
                     report.inputs = word as u8;
@@ -404,6 +565,10 @@ impl Report {
                     let [words, ..] = *body else { return Err(short) };
                     report.window_words = Some(words);
                 }
+                TAG_OFFERED => {
+                    let [rates, ..] = *body else { return Err(short) };
+                    report.rates_offered = Some(rates);
+                }
                 TAG_MEMORY => {
                     let [flags, mebibytes, ..] = *body else { return Err(short) };
                     report.memory = Some(Memory {
@@ -412,7 +577,9 @@ impl Report {
                         mebibytes,
                     });
                 }
-                _ => {}
+                _ => {
+                    report.features.decode(tag, body)?;
+                }
             }
         }
         if !rate {
@@ -425,6 +592,15 @@ impl Report {
         Ok(report)
     }
 
+    /// Whether the design lets the host offer `rate_hz`: every rate when the report has no tag
+    /// 13, else only a rate of the stock's table whose bit is set. Whether a width samples that
+    /// fast is for the widths to say.
+    pub fn offers_rate(&self, rate_hz: u32) -> bool {
+        self.rates_offered.is_none_or(|rates| {
+            STOCK_RATES_HZ.iter().position(|&stock| stock == rate_hz).is_some_and(|at| rates >> at & 1 != 0)
+        })
+    }
+
     /// The widths to offer with the memory as the design reports it, narrowest first: a width
     /// that needs the memory is left out unless the memory is usable (a report with no memory
     /// field counts as no memory).
@@ -434,6 +610,22 @@ impl Report {
             self.modes.iter().copied().filter(|mode| memory || !mode.needs_memory).collect();
         modes.sort_by_key(|mode| mode.lanes);
         modes
+    }
+
+    /// The rates that pack ([`TAG_PACKS`]) to offer with the memory as the design reports it,
+    /// of the widths [`Report::offered`] offers, narrowest first.
+    pub fn offered_packs(&self) -> Vec<Packs> {
+        let memory = self.memory.is_some_and(|memory| memory.usable());
+        let offered = self.offered();
+        let mut packs: Vec<Packs> = self
+            .packs
+            .iter()
+            .copied()
+            .filter(|packs| memory || !packs.needs_memory)
+            .filter(|packs| offered.iter().any(|mode| mode.lanes == packs.lanes))
+            .collect();
+        packs.sort_by_key(|packs| packs.lanes);
+        packs
     }
 }
 

@@ -29,10 +29,13 @@ fn report(folds: bool) -> Report {
             mode(16, 8, true, false),
             mode(32, 16, true, false),
         ],
+        packs: Vec::new(),
         inputs: 32,
         any_inputs: true,
-        window_words: None,
+        window_words: Some(4_096),
         memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
+        rates_offered: None,
+        features: Default::default(),
     }
 }
 

@@ -54,6 +54,12 @@
 //         words (`report_uncalibrated`, `report_calibrated`, the latter while `mem_ok` holds,
 //         word 0 in the lowest bits), `report_last` + 1 of them. A describe while one is
 //         owed is one report. Its credit does not begin sampling.
+// With FRAMES = 1 (gateware/fast's builds with the modes) the top sees every frame of the MCU too,
+// as the receiver gives it, on the link's clock (`frame_clk`): the payload words with their place
+// (`frame_put`, 7 bits of place, so that a trigger table's 69 words are told apart), then what the
+// frame was (`frame_done`). It takes the frames with other free bits than the three above, and its
+// six status words (`status`) follow the report in the report's frame. With FRAMES = 0 the outputs
+// are low and the receiver counts only the places the core keeps.
 // Others, and frames whose CRC is wrong, change nothing. A frame from the MCU is taken only
 // while no frame of ours is under way; a frame of ours that is asked for at the moment the
 // MCU asks gives way to it and goes later (hspi_sender's `yield`).
@@ -118,7 +124,8 @@ module stream_core #(
     parameter MEMORY = 0,       // 1: the blocks go through the memory's FIFO (above)
     parameter BYPASS = 1,       // with MEMORY: 1: past the memory while it is empty (above)
     parameter WORDS = 0,        // 1: the top makes the blocks (above); not with MEMORY
-    parameter REPORT = 0        // 1: answer a describe frame with the top's report (above)
+    parameter REPORT = 0,       // 1: answer a describe frame with the top's report (above)
+    parameter FRAMES = 0        // 1: the MCU's frames to the top too, its status after the report (above)
 ) (
     input  wire        clk_50m,
     input  wire        clk_sample,
@@ -161,6 +168,11 @@ module stream_core #(
     // the latest start's word 0 as it came (0 for a start without it): its rate, channels and,
     // for gateware/fast, the sample times a sample holds (bits 27:26)
     output reg  [31:0]  start_word = 32'd0,
+    // the latest start's word 9 as it came (0 for a start of fewer words): gateware/fast's test
+    // pattern builds read their pattern from it
+    output reg  [31:0]  start_more = 32'd0,
+    output reg  [31:0]  start_lanes_used = 32'd0,   // and its word 10: the lanes in use, a bit each, 0 for all
+    output reg          start_waits = 1'b0,     // and its word 11's bit 0: wait for the trigger table's trigger
     input  wire         blk_valid,
     input  wire [31:0]  blk_word,
     input  wire         blk_end,
@@ -173,13 +185,25 @@ module stream_core #(
     // With REPORT = 1 the report (above), constants; else unused, and may be left unconnected.
     input  wire [32*64-1:0] report_uncalibrated,
     input  wire [32*64-1:0] report_calibrated,
-    input  wire [5:0]   report_last
+    input  wire [5:0]   report_last,
+    // With FRAMES = 1 (above), all on `frame_clk`; else unused, and may be left unconnected.
+    output wire         frame_clk,
+    output wire         frame_put,
+    output wire [6:0]   frame_put_at,
+    output wire [31:0]  frame_put_word,
+    output wire         frame_done,
+    output wire         frame_good,
+    output wire [25:0]  frame_user,
+    output wire [10:0]  frame_words,
+    input  wire [32*6-1:0] status
 );
 
     wire clk = clk_sample;
     // The MCU's frames: the first payload words are kept, then the CRC: 7 places, or 15 with
     // WORDS for the lane map in words 6 to 8.
     localparam KEEP_BITS = WORDS != 0 ? 4 : 3;
+    // The places the receiver counts: with FRAMES those of the longest frame the top takes.
+    localparam PLACE_BITS = FRAMES != 0 ? 7 : KEEP_BITS;
     wire link_clk = MCU_CLOCK != 0 ? from_mcu[0] : clk_50m;
     wire mcu_request = from_mcu[1];
     wire mcu_valid = from_mcu[2];
@@ -218,6 +242,9 @@ module stream_core #(
     // The packer in use: 0 for 8 channels, 1 for 16, 2 for 32 (as the blocks' flags say).
     reg [1:0]  width_code = 2'd2;
     reg [31:0] start_setting;           // the link's side's
+    reg [31:0] start_tenth;             // the link's side's: word 9
+    reg [31:0] start_eleventh;          // word 10
+    reg        start_wait;              // and word 11's bit 0
     reg [31:0] start_mask;              // the link's side's, and the three below
     reg [31:0] start_value;
     reg [31:0] start_edge;
@@ -532,6 +559,9 @@ module stream_core #(
             lane_words <= start_lanes;
             lanes_given <= start_lanes != 96'd0;
             start_word <= WORDS != 0 ? {start_high, start_channels, start_divide} : 32'd0;
+            start_more <= WORDS != 0 ? start_tenth : 32'd0;
+            start_lanes_used <= WORDS != 0 ? start_eleventh : 32'd0;
+            start_waits <= WORDS != 0 && start_wait;
         end else if (restarting_here && !rst
                      && (MEMORY == 0 || mem_empty || BYPASS != 0 && !mem_ok)
                      && (WORDS == 0 || blk_idle)) begin
@@ -573,7 +603,7 @@ module stream_core #(
     wire        rx_busy;
     wire        rx_ready;
     wire        rx_put;
-    wire [KEEP_BITS-1:0] rx_put_at;
+    wire [PLACE_BITS-1:0] rx_put_at;
     wire [31:0] rx_put_word;
     wire [31:0] data_in;                // the data lines as they are read
     wire        rx_done;
@@ -590,12 +620,15 @@ module stream_core #(
     reg  [31:0] put_word_late = 32'd0;
     reg         start_came = 1'b0;          // a good frame with user 1 ended a clock ago
     reg         stop_came = 1'b0;           // with user 2
-    reg  [3:0]  start_words = 4'd0;         // {9 or more, 6 or more, 2 or more, 1 or more} words
+    reg  [6:0]  start_words = 7'd0;         // {11 or more, 12 or more, 10 or more, 9 or more, 6 or more, 2 or more, 1 or more} words
     initial restart_asked = 1'b0;
     initial stop_asked = 1'b0;
     initial start_divide = 24'd0;
     initial start_channels = 2'd0;
     initial start_high = 6'd0;
+    initial start_tenth = 32'd0;
+    initial start_eleventh = 32'd0;
+    initial start_wait = 1'b0;
     initial start_setting = 32'd0;
     initial start_mask = 32'd0;
     initial start_value = 32'd0;
@@ -604,11 +637,17 @@ module stream_core #(
     initial start_lanes = 96'd0;
     reg         restart_back_met = 1'b0;
     reg         restart_back = 1'b0;
-    // From a start until the oscillator's side says it is done: nothing goes out.
-    wire        restarting = restart_asked != restart_back;
+    // From a start until the oscillator's side says it is done: nothing goes out. A start that
+    // comes meanwhile is done after it (`start_again`): its toggle would undo the first one's.
+    reg         start_again = 1'b0;
+    wire        restarting = restart_asked != restart_back || start_again;
     reg         zero = 1'b0;            // the sender's number back to 0
     initial go = 1'b0;
     reg         armed = 1'b1;           // the next credit starts sampling
+    // That credit came while a start was being done, which with the memory lasts until the FIFO
+    // is empty: `go` turns over after it, and not at all if a stop comes first. Told at once, the
+    // other side would do the stop before the go, and sample on.
+    reg         go_later = 1'b0;
 
     // Not in the clock in which `sent` is high: the buffer is let go in that one. Not while
     // the MCU asks or sends, nor in the clock in which its frame ends: that frame may be a
@@ -626,7 +665,7 @@ module stream_core #(
     wire        start_any = start || start_report;
 
     hspi_receiver #(
-        .KEEP_BITS(KEEP_BITS)
+        .KEEP_BITS(PLACE_BITS)
     ) receiver (
         .clk(link_clk),
         .allow(SETTINGS != 0 && idle && !start_any),
@@ -644,6 +683,46 @@ module stream_core #(
         .user(rx_user),
         .words(rx_words)
     );
+    assign frame_clk = FRAMES != 0 ? link_clk : 1'b0;
+    wire        kept_put;               // a word the core keeps, and its place
+    wire [KEEP_BITS-1:0] kept_at;
+    wire [9:0]  report_end;             // the last word of the report's frame
+    wire [31:0] report_now;             // the word of it that `word_index` asks for
+    generate
+        if (FRAMES != 0) begin : frames_to_top
+            assign frame_put = rx_put;
+            assign frame_put_at = rx_put_at;
+            assign frame_put_word = rx_put_word;
+            assign frame_done = rx_done;
+            assign frame_good = rx_good;
+            assign frame_user = rx_user;
+            assign frame_words = rx_words;
+            assign kept_put = rx_put && rx_put_at[PLACE_BITS-1:KEEP_BITS] == 0;
+            assign kept_at = rx_put_at[KEEP_BITS-1:0];
+            // the status after the report's checksum
+            wire [5:0]  status_at = word_index[5:0] - report_last - 6'd1;
+            assign report_end = {4'd0, report_last} + 10'd6;
+            assign report_now = word_index[9:6] != 4'd0 ? 32'd0
+                              : word_index[5:0] > report_last ? status[32 * status_at[2:0] +: 32]
+                              : calibrated_met[1] ? report_calibrated[32 * word_index[5:0] +: 32]
+                              : report_uncalibrated[32 * word_index[5:0] +: 32];
+        end else begin : frames_here
+            assign frame_put = 1'b0;
+            assign frame_put_at = 7'd0;
+            assign frame_put_word = 32'd0;
+            assign frame_done = 1'b0;
+            assign frame_good = 1'b0;
+            assign frame_user = 26'd0;
+            assign frame_words = 11'd0;
+            assign kept_put = rx_put;
+            assign kept_at = rx_put_at;
+            assign report_end = {4'd0, report_last};
+            assign report_now = word_index[9:6] != 4'd0 ? 32'd0
+                              : calibrated_met[1] ? report_calibrated[32 * word_index[5:0] +: 32]
+                              : report_uncalibrated[32 * word_index[5:0] +: 32];
+        end
+    endgenerate
+
     wire        link_clock;
     wire        link_request;
     wire        link_valid;
@@ -659,7 +738,7 @@ module stream_core #(
         .withdrawn(withdrawn),
         .start(start_any),
         .user(start_report ? 26'd3 : frames),
-        .last(start_report ? {4'd0, report_last} : 10'd255),
+        .last(start_report ? report_end : 10'd255),
         .idle(idle),
         .index(word_index),
         .word(reporting ? report_word : word),
@@ -693,9 +772,7 @@ module stream_core #(
         // With HALF = 0 it asks a word ahead and takes it one clock later.
         word <= blocks[{empty_next, word_index[7:0]}];
         calibrated_met <= {calibrated_met[0], mem_ok};
-        report_word <= word_index[9:6] != 4'd0 ? 32'd0
-                     : calibrated_met[1] ? report_calibrated[32 * word_index[5:0] +: 32]
-                     : report_uncalibrated[32 * word_index[5:0] +: 32];
+        report_word <= report_now;
         if (start_report) reporting <= 1'b1;
         if (withdrawn) reporting <= 1'b0;
         if (sent && reporting) begin
@@ -710,32 +787,49 @@ module stream_core #(
         restart_back_met <= restart_done;
         restart_back <= restart_back_met;
         zero <= 1'b0;
-        put_late <= rx_put;
-        put_at_late <= rx_put_at;
+        put_late <= kept_put;
+        put_at_late <= kept_at;
         put_word_late <= rx_put_word;
         if (put_late) got[put_at_late] <= put_word_late;
         start_came <= rx_done && rx_good && rx_user == 26'd1;
         stop_came <= rx_done && rx_good && rx_user == 26'd2;
         describe_came <= REPORT != 0 && rx_done && rx_good && rx_user == 26'd3;
         if (describe_came) report_owed <= 1'b1;
-        start_words <= {WORDS != 0 && rx_words >= 11'd9, rx_words >= 11'd6, rx_words >= 11'd2,
+        start_words <= {WORDS != 0 && rx_words >= 11'd11, WORDS != 0 && rx_words >= 11'd12, WORDS != 0 && rx_words >= 11'd10,
+                        WORDS != 0 && rx_words >= 11'd9,
+                        rx_words >= 11'd6, rx_words >= 11'd2,
                         rx_words >= 11'd1};
         // The credit a describe's report takes does not begin sampling.
-        if (credit && armed && !(REPORT != 0 && (report_owed || describe_came))) begin
-            go <= !go;
+        // Nor does one in the very clock of a start or a stop: that frame decides.
+        if (credit && armed && !start_came && !stop_came && !(REPORT != 0 && (report_owed || describe_came))) begin
+            if (restarting) go_later <= 1'b1;
+            else go <= !go;
             armed <= 1'b0;
+        end
+        if (go_later && !restarting && !start_came && !stop_came) begin
+            go <= !go;
+            go_later <= 1'b0;
+        end
+        if (start_again && restart_asked == restart_back) begin
+            restart_asked <= !restart_asked;
+            start_again <= 1'b0;
         end
         if (start_came) begin
             start_divide <= start_words[0] ? got[0][23:0] : 24'd0;
             start_channels <= start_words[0] ? got[0][25:24] : 2'd0;
             start_high <= start_words[0] && WORDS != 0 ? got[0][31:26] : 6'd0;
             start_setting <= start_words[1] ? got[1] : 32'd0;
+            start_tenth <= start_words[4] ? got[KEEP_BITS == 4 ? 9 : 0] : 32'd0;
+            start_eleventh <= start_words[6] ? got[KEEP_BITS == 4 ? 10 : 0] : 32'd0;
+            start_wait <= start_words[5] && got[KEEP_BITS == 4 ? 11 : 0][0];
             start_mask <= start_words[2] ? got[2] : 32'd0;
             start_value <= start_words[2] ? got[3] : 32'd0;
             start_edge <= start_words[2] ? got[4] : 32'd0;
             start_pre <= start_words[2] ? got[5][15:0] : 16'd0;
             start_lanes <= start_words[3] ? {got[KEEP_BITS == 4 ? 8 : 0], got[KEEP_BITS == 4 ? 7 : 0], got[6]} : 96'd0;
-            restart_asked <= !restart_asked;
+            if (restarting) start_again <= 1'b1;
+            else restart_asked <= !restart_asked;
+            go_later <= 1'b0;
             owed <= 8'd0;
             frames <= 26'd0;
             empty_next <= 1'b0;
@@ -745,6 +839,7 @@ module stream_core #(
         if (stop_came) begin
             stop_asked <= !stop_asked;
             armed <= 1'b0;
+            go_later <= 1'b0;
         end
 
         // Green for 255 clocks of the link's: a blink, to the eye a glow while frames go.

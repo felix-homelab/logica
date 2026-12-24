@@ -2,10 +2,10 @@
 // length, threshold, channels), a hardware trigger as steps, and start. The checks of
 // captureplan.ts say what is wrong while choosing, not after pressing start. A device's outputs
 // are below; they are off until the person switches one on here and confirms it.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
 import { count, hz, rate, time } from '../format.ts';
-import { abilityFacts, aboutText, identityFacts, incapable, ownFirmware, type Fact } from '../deviceabout.ts';
+import { abilityFacts, aboutText, identityFacts, incapable, ownFirmware, wentOffText, type Fact } from '../deviceabout.ts';
 import { FirmwareBadge } from '../FirmwareBadge.tsx';
 import { activate, isAgent, notify, openFirmware, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
 import {
@@ -17,6 +17,7 @@ import {
   samplesFor,
   lengthFor,
   mostSamples,
+  rateNote,
   TRIGGER_COUNT_MAX,
   untilStoppedText,
   withOfferedRate,
@@ -219,9 +220,19 @@ function Outputs({ device }: { device: DeviceEntry }) {
   const isOn = (i: number) => device.connected && (state(i)?.enabled ?? false);
   const wave = (i: number) => drafts[i] ?? { hz: state(i)?.frequencyHz ?? 1000, duty: state(i)?.dutyPercent ?? 50 };
   const on = Array.from({ length: total }, (_, i) => i).filter(isOn);
+  // what was on at the last look: what is off now without the switch here was switched off elsewhere
+  const wasOn = useRef(on);
+  const [wentOff, setWentOff] = useState<number[]>([]);
+  useEffect(() => {
+    const gone = wasOn.current.filter((i) => !on.includes(i));
+    wasOn.current = on;
+    if (gone.length > 0 && device.connected) setWentOff(gone);
+  }, [on.join()]);
 
   const send = async (index: number, enabled: boolean, w = wave(index)) => {
     const id = device.info.id;
+    setWentOff([]);
+    if (!enabled) wasOn.current = wasOn.current.filter((i) => i !== index);
     if (!device.connected && !(await run('device.connect', { device: id }))) return;
     const sent = await run('output.set', { device: id, output: { index, enabled, frequencyHz: w.hz, dutyPercent: w.duty } });
     // the engine's state is the truth from here on
@@ -250,6 +261,11 @@ function Outputs({ device }: { device: DeviceEntry }) {
             : `All ${total} PWM outputs are off. An output drives its pin, so each is switched on here and confirmed; an agent cannot switch one on.`
           : `On: ${on.map((i) => `output ${i} (${hz(wave(i).hz)}, ${wave(i).duty} %)`).join(', ')}.`}
       </p>
+      {device.connected && wentOff.length > 0 && (
+        <p className="note" role="status">
+          {wentOffText(wentOff)}
+        </p>
+      )}
       {open &&
         Array.from({ length: total }, (_, i) => (
           <div key={i} className="output" role="group" aria-label={`Output ${i}`}>
@@ -312,8 +328,6 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
   const wrong = [...problems(caps, plan, length, rate), ...togetherProblems({ id: device.info.id, plan }, along, length, shared, rate)];
   const samples = samplesFor(caps, plan.rateHz, length);
   const toggle = (ch: number, on: boolean) => setPlan({ ...plan, channels: on ? [...plan.channels, ch].sort((a, b) => a - b) : plan.channels.filter((c) => c !== ch) });
-  // a rate the device cannot do with this many channels in this mode is offered, but marked
-  const limit = caps.limits.find((l) => plan.channels.length <= l.maxChannels && (!l.modes?.length || l.modes.includes(plan.mode)))?.maxRateHz ?? Infinity;
   const [low, high, step] = caps.threshold ?? [0, 0, 0];
 
   return (
@@ -351,7 +365,11 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
           <Select
             label="Sample rate"
             value={plan.rateHz}
-            options={caps.ratesHz.map((r) => ({ value: r, label: r > limit ? `${rate(r)} (fewer channels)` : rate(r) }))}
+            // a rate the device cannot do with this many channels in this mode is offered, but marked
+            options={caps.ratesHz.map((r) => {
+              const note = rateNote(caps, plan.channels.length, r, plan.mode);
+              return { value: r, label: note ? `${rate(r)} (${note})` : rate(r) };
+            })}
             onChange={(rateHz) => setPlan({ ...plan, rateHz })}
           />
           {plan.mode === 'stream' && (
@@ -504,7 +522,7 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
               )}
           </section>
         )}
-        {device.capabilities.outputs > 0 && <Outputs device={device} />}
+        {device.capabilities.outputs > 0 && <Outputs key={device.info.id} device={device} />}
         <About device={device} />
       </div>
       <div className="panel__foot">

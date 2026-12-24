@@ -14,10 +14,13 @@ fn fast() -> Report {
             Mode { lanes: 16, needs_memory: true, least_divide: 4, only_top: false, folds: false },
             Mode { lanes: 32, needs_memory: false, least_divide: 8, only_top: false, folds: false },
         ],
+        packs: Vec::new(),
         inputs: 32,
         any_inputs: true,
         window_words: Some(4096),
         memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
+        rates_offered: None,
+        features: Default::default(),
     }
 }
 
@@ -270,7 +273,8 @@ fn the_fast_builds_report_one_rate_a_width_and_the_driver_asks_only_those() {
 
 #[test]
 fn the_fast_builds_that_divide_offer_every_width_down_to_one_megasample() {
-    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    // the fast design's version 0.2.0: every width divided, nothing packed
+    let report = Report { packs: Vec::new(), ..logica_fnirsi_dla_protocol::design::fast(false, true) };
     let capabilities = capabilities_from(&report, 32).unwrap();
     let tops: Vec<(u32, f64)> =
         capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
@@ -280,7 +284,7 @@ fn the_fast_builds_that_divide_offer_every_width_down_to_one_megasample() {
     // and nothing under 1 MS/s
     assert_eq!(
         capabilities.rates_hz,
-        [1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 62.5e6, 50e6, 25e6, 20e6, 10e6, 5e6, 2e6, 1e6]
+        [1e9, 500e6, 250e6, 200e6, 125e6, 100e6, 62.5e6, 50e6, 40e6, 25e6, 20e6, 10e6, 5e6, 4e6, 2e6, 1e6]
     );
     // 1 and 2 channels fold at 1 GS/s only; under it they take the 4-lane width as it is
     let folded = plan(&[3, 9], 1e9, Some(&report)).unwrap();
@@ -318,4 +322,144 @@ fn the_fast_builds_that_divide_offer_every_width_down_to_one_megasample() {
     assert!(error.0.contains("1 MS/s at the slowest"), "{error}");
     let error = plan(&[0], 3e6, Some(&report)).unwrap_err();
     assert!(error.0.contains("whole number"), "{error}");
+}
+
+#[test]
+fn every_rate_of_the_stock_analyser_is_offered() {
+    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    let capabilities = capabilities_from(&report, 32).unwrap();
+    for rate in crate::setup::RATES_HZ {
+        let rate = f64::from(rate);
+        assert!(capabilities.rates_hz.contains(&rate), "{rate}");
+        // 1 and 2 channels take every one; 1 GS/s folded
+        assert!(capabilities.check(&config(&[0, 1], rate)).is_ok(), "{rate}");
+        assert!(plan(&[0, 1], rate, Some(&report)).is_ok(), "{rate}");
+    }
+    let all: Vec<u32> = (0..32).collect();
+    for (rate, divide) in [(40e6, 25), (4e6, 250)] {
+        assert!(capabilities.check(&config(&all, rate)).is_ok(), "{rate}");
+        assert_eq!(plan(&all, rate, Some(&report)).unwrap().divide, divide);
+    }
+    // 40 MS/s is no whole number of the 100 MHz clocks of a design without a report
+    assert!(plan(&[0], 40e6, None).is_err());
+    assert_eq!(plan(&[0], 4e6, None).unwrap().divide, 25);
+}
+
+#[test]
+fn a_trigger_is_offered_only_where_the_design_reports_a_window() {
+    for (window_words, levels) in [(Some(4_096), 1), (Some(0), 0), (None, 0)] {
+        let report = Report { window_words, ..fast() };
+        let capabilities = capabilities_from(&report, 32).unwrap();
+        assert_eq!(capabilities.trigger_levels, levels, "{window_words:?}");
+        let mut with = config(&[0, 1, 2, 3], 500e6);
+        with.trigger = Some(trigger_on(0, TriggerKind::Rising));
+        assert_eq!(capabilities.check(&with).is_ok(), levels == 1, "{window_words:?}");
+        let found = plan(&with.channels, with.sample_rate_hz, Some(&report)).unwrap();
+        assert_eq!(found.trigger(&trigger_on(0, TriggerKind::Rising), 100).is_ok(), levels == 1);
+    }
+    // the fast design's own report has no window
+    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    assert_eq!(capabilities_from(&report, 32).unwrap().trigger_levels, 0);
+    // a design that did not report keeps its one level
+    let found = plan(&[0], 1e6, None).unwrap();
+    assert!(found.trigger(&trigger_on(0, TriggerKind::Rising), 100).is_ok());
+}
+
+#[test]
+fn a_folded_capture_of_a_design_without_a_window_is_refused_for_having_no_trigger() {
+    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    let folded = plan(&[0, 1], 1e9, Some(&report)).unwrap();
+    assert_eq!(folded.times, 2);
+    let error = folded.trigger(&trigger_on(0, TriggerKind::Rising), 100).unwrap_err();
+    assert!(error.0.contains("no hardware trigger"), "{error}");
+}
+
+#[test]
+fn the_fast_design_offers_its_rates_that_pack_and_marks_a_plan_above_the_plain_top() {
+    let report = logica_fnirsi_dla_protocol::design::fast(false, true);
+    let capabilities = capabilities_from(&report, 32).unwrap();
+    let tops: Vec<(u32, f64)> =
+        capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
+    // 1 and 2 channels fold at 1 GS/s; packed, 4 at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at 125
+    assert_eq!(tops, [(2, 1e9), (4, 1e9), (8, 500e6), (16, 250e6), (32, 125e6)]);
+    assert!(capabilities.rates_hz.contains(&1e9) && capabilities.rates_hz.contains(&100e6));
+
+    let at = |channels: u32, rate: f64| plan(&(0..channels).collect::<Vec<_>>(), rate, Some(&report));
+    for (channels, rate, width, divide) in [
+        (4, 1e9, Width::W4, 1),
+        (8, 500e6, Width::W8, 2),
+        (16, 250e6, Width::W16, 4),
+        (32, 125e6, Width::W32, 8),
+    ] {
+        let found = at(channels, rate).unwrap();
+        assert_eq!(
+            (found.width, found.divide, found.times, found.packs),
+            (width, divide, 1, true),
+            "{channels}"
+        );
+    }
+    // 32 channels at 100 MS/s pack too; at 62.5 MS/s and below they are plain
+    assert!(at(32, 100e6).unwrap().packs);
+    assert!(!at(32, 62.5e6).unwrap().packs);
+    assert!(!at(16, 125e6).unwrap().packs && !at(4, 500e6).unwrap().packs);
+    // 1 and 2 channels at 1 GS/s still fold (gap-free for any signal) rather than pack
+    let one = at(1, 1e9).unwrap();
+    assert_eq!((one.times, one.packs), (4, false));
+    // above the packed top: refused in words that say so
+    let error = at(32, 200e6).unwrap_err();
+    assert!(error.0.contains("125 MS/s") && error.0.contains("packs"), "{error}");
+
+    // without the calibrated memory nothing packs: the plain tops stand
+    let uncalibrated = logica_fnirsi_dla_protocol::design::fast(false, false);
+    let error = plan(&(0..32).collect::<Vec<_>>(), 125e6, Some(&uncalibrated)).unwrap_err();
+    assert!(error.0.contains("62.5 MS/s"), "{error}");
+    let report_old = Report { packs: Vec::new(), ..report.clone() };
+    let error = plan(&(0..16).collect::<Vec<_>>(), 250e6, Some(&report_old)).unwrap_err();
+    assert!(error.0.contains("125 MS/s") && !error.0.contains("packs"), "{error}");
+}
+
+#[test]
+fn a_release_build_offers_the_stock_analysers_rates_and_no_more() {
+    let report = logica_fnirsi_dla_protocol::design::fast_release(false, true);
+    let capabilities = capabilities_from(&report, 32).unwrap();
+    let mut rates: Vec<f64> = crate::setup::RATES_HZ.iter().map(|&rate| f64::from(rate)).collect();
+    rates.reverse();
+    assert_eq!(capabilities.rates_hz, rates);
+    assert_eq!(capabilities.trigger_levels, 16);
+    let tops: Vec<(u32, f64)> =
+        capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
+    assert_eq!(tops, [(2, 1e9), (4, 500e6), (8, 250e6), (16, 125e6), (32, 50e6)]);
+
+    // every count of channels takes every stock rate up to its top, and nothing above it
+    for count in 1..=32 {
+        let channels: Vec<u32> = (0..count).collect();
+        let top = tops.iter().find(|&&(most, _)| count <= most).unwrap().1;
+        for &rate in &rates {
+            let allowed = capabilities.check(&config(&channels, rate));
+            assert_eq!(allowed.is_ok(), rate <= top, "{count} channels at {rate}");
+            if rate <= top {
+                assert!(!plan(&channels, rate, Some(&report)).unwrap().packs);
+            }
+        }
+        let error = capabilities.check(&config(&channels, 62.5e6)).unwrap_err();
+        assert!(error.0.contains("62.5 MS/s is not a rate this device offers"), "{error}");
+    }
+    let all: Vec<u32> = (0..32).collect();
+    let error = capabilities.check(&config(&all, 100e6)).unwrap_err();
+    assert_eq!(
+        error.0,
+        "100 MS/s is not available with 32 channels; the maximum is 50 MS/s. Use 16 channels or fewer \
+         for that rate, or lower the rate."
+    );
+}
+
+#[test]
+fn a_report_that_lists_rates_narrows_the_drivers_list() {
+    let only = |rates_offered| Report { rates_offered, ..fast() };
+    // bits 0 and 14: 1 MS/s and 1 GS/s
+    let capabilities = capabilities_from(&only(Some(1 | 1 << 14)), 32).unwrap();
+    assert_eq!(capabilities.rates_hz, [1e9, 1e6]);
+    // a list no width of this design can sample leaves the fixed capabilities
+    let slow = Report { most_divide: 1, ..only(Some(1)) };
+    assert!(capabilities_from(&slow, 32).is_none());
 }

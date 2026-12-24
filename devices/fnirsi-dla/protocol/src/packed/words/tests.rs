@@ -1,7 +1,7 @@
 // sample counts and indices in these tests are far below any integer's limit
 #![allow(clippy::cast_possible_truncation)]
 
-use super::super::{Decoder, StreamCheck, StreamWrong, Taken, period_pattern};
+use super::super::{Decoder, Start, StartRule, StreamCheck, StreamWrong, Taken, period_pattern};
 use super::*;
 
 const WIDTHS: [Width; 4] = [Width::W4, Width::W8, Width::W16, Width::W32];
@@ -226,6 +226,15 @@ fn the_period_pattern_packs_and_its_check_takes_runs_whole() {
         assert_eq!(check.samples, samples.len() as u64, "{width:?} {period}");
         assert_eq!((check.dropped, check.lost_blocks), (0, 0));
     }
+    // a capture that began at a later sample, as one that waited for a trigger
+    let samples: Vec<u32> = (0..5_000u64).map(|n| period_pattern(n + 1_234, 37) & 0xFF).collect();
+    let blocks = pack(Width::W8, &words_of(Width::W8, &samples), 1 << 17);
+    let mut check = StreamCheck::with_period(Width::W8, 37).from_sample(1_234);
+    for block in &blocks {
+        check.take(block).unwrap();
+    }
+    let mut check = StreamCheck::with_period(Width::W8, 37).from_sample(1_235);
+    assert!(matches!(check.take(&blocks[0]), Err(StreamWrong::Sample { .. })), "a sample off");
     // a wrong value, and a run that runs into the next period, are found
     let width = Width::W16;
     let mut samples: Vec<u32> = (0..2_000u64).map(|n| period_pattern(n, 100) & 0xFFFF).collect();
@@ -241,4 +250,108 @@ fn the_period_pattern_packs_and_its_check_takes_runs_whole() {
     assert!(matches!(check.take(&blocks[0]), Err(StreamWrong::Sample { index: 150, .. })));
     // the check of the stream pattern is not changed by it
     assert!(matches!(StreamCheck::with_width(width).take(&blocks[0]), Err(StreamWrong::Sample { .. })));
+}
+
+/// Packs `words` with a cut before each of the words `cuts`, one a clock.
+fn pack_cut(width: Width, words: &[u32], cuts: &[usize], flush: u64) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut encoder = WordEncoder::new(width, flush);
+    for (clock, &word) in words.iter().enumerate() {
+        if cuts.contains(&clock) {
+            encoder.cut(&mut |block| blocks.push(*block));
+        }
+        encoder.push(word, clock as u64, &mut |block| blocks.push(*block));
+    }
+    encoder.finish(&mut |block| blocks.push(*block));
+    blocks
+}
+
+/// The samples all come out as they went in, and the blocks that say "trigger" begin at `cuts`.
+fn assert_cut_at(width: Width, samples: &[u32], blocks: &[Block], cuts: &[usize]) {
+    let (decoded, taken) = decode(width, blocks);
+    assert_eq!(decoded.len(), samples.len());
+    assert!(decoded.iter().enumerate().all(|(n, &(index, value))| index == n as u64 && value == samples[n]));
+    let marked: Vec<u64> = taken.iter().filter(|block| block.trigger).map(|block| block.first).collect();
+    let expected: Vec<u64> = cuts.iter().map(|&word| (word * k(width)) as u64).collect();
+    assert_eq!(marked, expected, "{width:?} {cuts:?}");
+}
+
+/// Samples that change every time, so that blocks are plain, and samples that stand still long.
+fn plain_and_runs(width: Width, length: usize) -> [Vec<u32>; 2] {
+    let changing = (0..length).map(|n| (n as u32 + n as u32 / 7) & width.mask()).collect();
+    let still = (0..length).map(|n| (n as u32 / 997) & width.mask()).collect();
+    [changing, still]
+}
+
+#[test]
+fn a_cut_at_every_word_of_a_block_begins_a_block_there() {
+    for width in WIDTHS {
+        for samples in plain_and_runs(width, 600 * k(width)) {
+            let words = words_of(width, &samples);
+            // 0 is a cut with nothing in work, 250 one right after a full plain block
+            for at in 0..=252 {
+                let blocks = pack_cut(width, &words, &[at], u64::MAX);
+                assert_cut_at(width, &samples, &blocks, &[at]);
+            }
+        }
+    }
+}
+
+#[test]
+fn with_block_0_lost_the_cut_block_says_where_the_capture_began() {
+    for width in WIDTHS {
+        for samples in plain_and_runs(width, 900 * k(width)) {
+            let blocks = pack_cut(width, &words_of(width, &samples), &[PAYLOAD_WORDS], u64::MAX);
+            let before = (PAYLOAD_WORDS * k(width)) as u64;
+            let mut decoder = Decoder::with_start(width, StartRule::BeforeTrigger(before));
+            let taken = decoder.take(&blocks[1], &mut |_| {}).unwrap();
+            assert!(taken.trigger, "{width:?}");
+            assert_eq!(taken.first, before);
+            assert_eq!(decoder.start(), Start::Known(0));
+        }
+    }
+}
+
+#[test]
+fn a_cut_beside_a_flush_by_time_makes_one_block_not_two() {
+    let width = Width::W8;
+    let samples = vec![3; 1000 * k(width)];
+    let words = words_of(width, &samples);
+    let flush = 100;
+    for at in 99..=101 {
+        let blocks = pack_cut(width, &words, &[at], flush);
+        let (_, taken) = decode(width, &blocks);
+        assert!(taken[..taken.len() - 1].iter().all(|block| block.samples != 0));
+        assert_cut_at(width, &samples, &blocks, &[at]);
+    }
+}
+
+#[test]
+fn a_cut_on_a_word_with_three_changes_and_two_cuts_in_a_row() {
+    let width = Width::W8;
+    let mut samples = vec![0; 40 * k(width)];
+    samples[10 * k(width)..11 * k(width)].copy_from_slice(&[1, 2, 3, 4]);
+    let blocks = pack_cut(width, &words_of(width, &samples), &[10, 11], u64::MAX);
+    assert_cut_at(width, &samples, &blocks, &[10, 11]);
+    let (_, taken) = decode(width, &blocks);
+    assert_eq!(taken[1].samples, k(width) as u64);
+}
+
+#[test]
+fn a_cut_without_its_word_marks_nothing() {
+    let width = Width::W16;
+    let mut blocks = Vec::new();
+    let mut encoder = WordEncoder::new(width, u64::MAX);
+    let mut out = |block: &Block| blocks.push(*block);
+    encoder.push(1, 0, &mut out);
+    // the trigger's word is dropped
+    encoder.cut(&mut out);
+    encoder.drop_words(1, &mut out);
+    encoder.push(2, 2, &mut out);
+    // and a cut with the capture's end after it
+    encoder.cut(&mut out);
+    encoder.finish(&mut out);
+    let (_, taken) = decode(width, &blocks);
+    assert_eq!(taken.len(), 3);
+    assert!(taken.iter().all(|block| !block.trigger));
 }

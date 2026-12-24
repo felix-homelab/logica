@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The clock and the pins for outputs_fit_top, for Pango Design Suite: the oscillator's pin, one
+# line from the MCU and the four outputs' own pins (devices/fnirsi-dla/docs/pinout.md), as the fast
+# design has them. Nothing is loaded.
+#
+# The period asked for is the core clock's, 10 ns (100 MHz); the timing report says what is reached.
+
+create_clock -name {clk} [get_ports {clk}] -period {10} -waveform {0 5}
+
+define_attribute {n:clk} {PAP_CLOCK_DEDICATED_ROUTE} {FALSE}
+define_attribute {p:clk} {PAP_IO_DIRECTION} {INPUT}
+define_attribute {p:clk} {PAP_IO_LOC} {B15}
+define_attribute {p:clk} {PAP_IO_VCCIO} {3.3}
+define_attribute {p:clk} {PAP_IO_STANDARD} {LVCMOS33}
+
+define_attribute {p:serial_in} {PAP_IO_DIRECTION} {INPUT}
+define_attribute {p:serial_in} {PAP_IO_LOC} {C6}
+define_attribute {p:serial_in} {PAP_IO_VCCIO} {3.3}
+define_attribute {p:serial_in} {PAP_IO_STANDARD} {LVCMOS33}
+
+define_attribute {p:pwm_out[0]} {PAP_IO_DIRECTION} {OUTPUT}
+define_attribute {p:pwm_out[0]} {PAP_IO_LOC} {D1}
+define_attribute {p:pwm_out[0]} {PAP_IO_VCCIO} {3.3}
+define_attribute {p:pwm_out[0]} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:pwm_out[0]} {PAP_IO_DRIVE} {4}
+define_attribute {p:pwm_out[0]} {PAP_IO_SLEW} {SLOW}
+define_attribute {p:pwm_out[1]} {PAP_IO_DIRECTION} {OUTPUT}
+define_attribute {p:pwm_out[1]} {PAP_IO_LOC} {D2}
+define_attribute {p:pwm_out[1]} {PAP_IO_VCCIO} {3.3}
+define_attribute {p:pwm_out[1]} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:pwm_out[1]} {PAP_IO_DRIVE} {4}
+define_attribute {p:pwm_out[1]} {PAP_IO_SLEW} {SLOW}
+define_attribute {p:pwm_out[2]} {PAP_IO_DIRECTION} {OUTPUT}
+define_attribute {p:pwm_out[2]} {PAP_IO_LOC} {B1}
+define_attribute {p:pwm_out[2]} {PAP_IO_VCCIO} {3.3}
+define_attribute {p:pwm_out[2]} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:pwm_out[2]} {PAP_IO_DRIVE} {4}
+define_attribute {p:pwm_out[2]} {PAP_IO_SLEW} {SLOW}
+define_attribute {p:pwm_out[3]} {PAP_IO_DIRECTION} {OUTPUT}
+define_attribute {p:pwm_out[3]} {PAP_IO_LOC} {A1}
+define_attribute {p:pwm_out[3]} {PAP_IO_VCCIO} {3.3}
+define_attribute {p:pwm_out[3]} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:pwm_out[3]} {PAP_IO_DRIVE} {4}
+define_attribute {p:pwm_out[3]} {PAP_IO_SLEW} {SLOW}

@@ -9,6 +9,7 @@ import { bridge, client } from '../bridge.ts';
 import { count, int, tick, time } from '../format.ts';
 import { jumpTo, setBottomOpen, useEventCount, useStore, type CaptureInfo } from '../store.ts';
 import { tableNeeds } from '../relevance.ts';
+import { addPage, againLimit, type Paged } from '../pages.ts';
 import { Splitter, useSize } from '../Splitter.tsx';
 
 type Frames = Output<'decoder.frames'>;
@@ -25,7 +26,9 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
   const decoder = capture.decoders.find((d) => d.id === chosen) ?? capture.decoders[0];
   const changes = useEventCount((e) => tableNeeds(e, capture.id, decoder?.id ?? null), 250);
   /** The frames read so far, how many match in all, and where the next page starts (null: none). */
-  const [data, setData] = useState<{ frames: Frame[]; total: number; next: number | null } | null>(null);
+  const [data, setData] = useState<(Paged<Frame> & { of: string }) | null>(null);
+  const shown = useRef(data);
+  shown.current = data;
   const [failed, setFailed] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [asked, setAsked] = useState('');
@@ -46,13 +49,16 @@ export function Decoded({ capture }: { capture: CaptureInfo }) {
     (cursor: number | null) => {
       if (!decoder) return;
       const mine = cursor === null ? ++list.current : list.current;
-      const input = { capture: capture.id, decoder: decoder.id, limit: PAGE, ...(asked ? { text: asked } : {}), ...(problems ? { problems: true } : {}) };
+      /** Which list this is: another decoder or filter starts at a page again. */
+      const of = JSON.stringify([capture.id, decoder.id, asked, problems]);
+      const limit = cursor === null && shown.current?.of === of ? againLimit(shown.current.frames.length, PAGE) : PAGE;
+      const input = { capture: capture.id, decoder: decoder.id, limit, ...(asked ? { text: asked } : {}), ...(problems ? { problems: true } : {}) };
       if (cursor !== null) setMore(true);
       client
         .run('decoder.frames', cursor === null ? input : { ...input, cursor })
         .then((f) => {
           if (mine !== list.current) return;
-          setData((old) => ({ frames: cursor === null || !old ? f.frames : [...old.frames, ...f.frames], total: f.total, next: f.nextCursor ?? null }));
+          setData((old) => addPage(old, cursor, { of, frames: f.frames, total: f.total, next: f.nextCursor ?? null }));
           setFailed(null);
         })
         .catch((e: unknown) => {

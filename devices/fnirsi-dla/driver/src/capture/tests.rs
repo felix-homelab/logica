@@ -2,18 +2,22 @@ use super::*;
 use crate::ours::tests::Fake;
 use logica_device::RunOutcome;
 use logica_device::{TriggerCondition, TriggerLevel};
-use logica_dla_firmware::commands::LINK_USB3;
+use logica_dla_firmware::commands::{DuringRelay, LINK_USB3, during_relay};
 use logica_dla_firmware::identity::MODEL_DLA32;
 use logica_fnirsi_dla_protocol::packed::{
     BLOCK_BYTES, BLOCK_WORDS, Block as Packed, Decoder, Encoder, MAGIC, StartRule, VERSION, Width,
     block_to_bytes, crc32,
 };
 
+mod buffer;
 mod fast;
 mod faults;
 mod folded;
+mod lanes;
 mod opened;
+mod outputs;
 mod stages;
+mod table;
 mod words;
 
 #[test]
@@ -284,6 +288,15 @@ struct Bench {
     /// The relay's packets are all sent once the blocks are played (the firmware's count of
     /// packets ran out) instead of the stream going quiet.
     runs_out: bool,
+    /// Reads that bring nothing before the first block, as while a design waits.
+    waits_first: u32,
+    /// The command the relay asked to be sent when quiet; each quiet read of a waiting design
+    /// lets 250 ms pass in the firmware.
+    when_quiet: Option<[u8; 2]>,
+    /// The codes of the commands sent.
+    codes: Vec<u8>,
+    /// No output was on at some time the design waited.
+    cut: bool,
 }
 
 impl Bench {
@@ -296,13 +309,38 @@ impl Bench {
                 stream.extend_from_slice(&word.to_le_bytes());
             }
         }
-        Self { fake, stream, played: 0, ended_early: false, quiet: 0, runs_out: false }
+        Self {
+            fake,
+            stream,
+            played: 0,
+            ended_early: false,
+            quiet: 0,
+            runs_out: false,
+            waits_first: 0,
+            when_quiet: None,
+            codes: Vec::new(),
+            cut: false,
+        }
     }
 }
 
 impl Link for &mut Bench {
     fn send(&mut self, command: &[u8]) -> Result<(), DeviceError> {
+        self.codes.extend(command.get(1));
         (&mut self.fake).send(command)
+    }
+
+    fn command_then_stream(
+        &mut self,
+        command: &[u8],
+        answer: &mut dyn FnMut(&[u8]) -> Result<(), DeviceError>,
+        stream: crate::boot::Stream,
+        take: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<bool, DeviceError> {
+        self.when_quiet = stream.when_quiet;
+        self.send(command)?;
+        answer(&self.receive(stream.timeout)?.unwrap())?;
+        self.read_stream(stream.endpoint, stream.total, stream.chunk, stream.timeout, take)
     }
 
     fn receive(&mut self, timeout: std::time::Duration) -> Result<Option<Vec<u8>>, DeviceError> {
@@ -319,7 +357,20 @@ impl Link for &mut Bench {
     ) -> Result<bool, DeviceError> {
         let mut got = 0;
         while got < total {
-            if self.played < self.stream.len() {
+            if self.waits_first > 0 {
+                self.waits_first -= 1;
+                if !take(&[]) {
+                    self.ended_early = true;
+                    return Ok(false);
+                }
+                self.fake.commands.tick(&mut self.fake.chip, 250);
+                if let Some(command) = self.when_quiet {
+                    assert_eq!(during_relay(&command), DuringRelay::Refused, "the relay runs on");
+                    self.fake.commands.host_heard();
+                }
+                // the design's own word for it: the firmware's off goes as a frame of its own
+                self.cut |= self.fake.chip.status.is_some_and(|status| status.outputs_on == 0);
+            } else if self.played < self.stream.len() {
                 let piece = &self.stream[self.played..self.stream.len().min(self.played + 4 * BLOCK_BYTES)];
                 self.played += piece.len();
                 got += piece.len();
@@ -904,10 +955,13 @@ fn fast_design() -> crate::design::Report {
             Mode { lanes: 16, needs_memory: true, least_divide: 4, only_top: false, folds: false },
             Mode { lanes: 32, needs_memory: false, least_divide: 8, only_top: false, folds: false },
         ],
+        packs: Vec::new(),
         inputs: 32,
         any_inputs: true,
-        window_words: None,
+        window_words: Some(4_096),
         memory: Some(Memory { present: true, calibrated: true, mebibytes: 512 }),
+        rates_offered: None,
+        features: Default::default(),
     }
 }
 
@@ -972,6 +1026,43 @@ fn a_start_for_the_first_inputs_has_no_lane_map_and_a_trigger_names_lanes() {
     assert_eq!(sent.1[0], fpga_wire::rate_word(2, Width::W8), "2 ns a sample");
     assert_eq!(sent.1.len(), 6, "the start as every design reads it");
     assert_eq!(sent.1[2..5], [1 << 6, 1 << 6, 1 << 6]);
+}
+
+#[test]
+fn a_design_that_did_not_report_takes_4_and_not_40_megasamples() {
+    let mut bench = Bench::new(MODEL_DLA32, &[]);
+    {
+        let mut device = analyser(&mut bench);
+        assert!(device.capabilities().rates_hz.contains(&4e6));
+        let error = device.configure(&stream_config(vec![0], 40e6, 100)).unwrap_err();
+        assert!(error.0.contains("40 MS/s"), "{error}");
+        device.configure(&stream_config(vec![0], 4e6, 100)).unwrap();
+        // nothing comes from this bench: only the start is looked at
+        assert!(device.run(&mut Recorder::default(), &StopSignal::new()).is_err());
+    }
+    let word = fpga_wire::rate_word(25, Width::W8);
+    assert_eq!(bench.fake.chip.sent[0], (1, vec![word, InputsSetting::LOGIC_3V3.word()]));
+}
+
+#[test]
+fn a_design_that_reports_no_window_refuses_a_trigger_and_nothing_is_sent() {
+    let mut bench = Bench::new(MODEL_DLA32, &[]);
+    {
+        let report = crate::design::Report { window_words: None, ..fast_design() };
+        let mut device = analyser(&mut bench).with_report(report);
+        assert_eq!(device.capabilities().trigger_levels, 0);
+        let mut config = stream_config(vec![0, 1, 2, 3], 500e6, 100);
+        config.trigger = Some(level(&[(0, TriggerKind::Rising)]));
+        let error = device.configure(&config).unwrap_err();
+        assert!(error.0.contains("no hardware trigger"), "{error}");
+        assert!(device.run(&mut Recorder::default(), &StopSignal::new()).is_err(), "nothing configured");
+    }
+    assert!(bench.fake.chip.sent.is_empty(), "nothing went to the design");
+    // with a window, and with no report at all, there is one level
+    let device = analyser(&mut bench).with_report(fast_design());
+    assert_eq!(device.capabilities().trigger_levels, 1);
+    drop(device);
+    assert_eq!(analyser(&mut bench).capabilities().trigger_levels, 1);
 }
 
 #[test]

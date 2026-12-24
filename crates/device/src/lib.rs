@@ -437,6 +437,16 @@ pub trait Device: Send {
     fn set_output(&mut self, _output: Output) -> Result<(), DeviceError> {
         Err(DeviceError::new("This device has no controllable outputs."))
     }
+    /// The output as the device has it, where that may differ from what was last asked: a
+    /// frequency it rounded, or one it switched off (or could not confirm off) by itself. `None`
+    /// when the device says nothing beyond what was set.
+    fn output_state(&self, _index: u32) -> Option<Output> {
+        None
+    }
+    /// Asks the hardware again where its outputs may have changed without a command, as when
+    /// the device switched them off while the computer slept; [`Self::output_state`] says the
+    /// result. It never switches an output on.
+    fn refresh_outputs(&mut self) {}
     /// Where output settings go while a capture runs (the capture applies them between reads);
     /// `None` when the device cannot change an output during a capture.
     fn output_queue(&self) -> Option<OutputQueue> {

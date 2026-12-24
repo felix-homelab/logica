@@ -90,16 +90,39 @@ Logica
     │   ├── [x] Checks the application at every start; flash commands over USB 2;
     │   │       can replace itself; fits the 4 KiB the board leaves
     │   ├── [x] Runs on a device; FNIRSI's firmware was put back through it
-    │   └── [x] The app lists an analyser that waits in it and writes firmware to it
+    │   ├── [x] The app lists an analyser that waits in it and writes firmware to it
+    │   └── [~] Both images in one safe order, the watchdog only for our own firmware:
+    │           tested with a stop at every step on the simulated flash; writing the
+    │           FPGA's flash and a power cut have not run on a device (#240); the steps
+    │           and bench tools for the first write are ready, none completed
+    │           (devices/fnirsi-dla/docs/first-flash-write.md). On 2026-12-24 parts of
+    │           steps 1, 2 and 4 ran: the model word was read (00 fa 00 00); the
+    │           comparison of the FPGA's flash read all ones, so its content is not
+    │           confirmed; nothing wrote it
     │
     ├── [~] MCU firmware (firmware/application)
     │   ├── [x] Starts under the bootloader; clock; USB 2; identity; the way back to the
-    │   │       bootloader without a flash write; watchdog. Runs on a device
+    │   │       bootloader without a flash write; watchdog. Runs on a device; 0.1.0
+    │   │       installed on 2026-12-24 (watchdog off), and it answered 15 to 20 s after
+    │   │       the restart where the image before took under 5 s: cause open
     │   ├── [x] The host lists an analyser that runs it; on USB 2 it says why it cannot
     │   │       capture
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
+    │   ├── [~] USB 3 by itself from power-on, back to USB 2 when that fails, always with a
+    │   │       way to the bootloader, and back to USB 3 after a computer slept (#240): built
+    │   │       and tested on the computer, not run on a device. Before, it started on USB 2 and
+    │   │       moved only when asked
+    │   ├── [~] Says what it knows of the FPGA's design (with one reload of a silent one) and why
+    │   │       it is on USB 2, and the device list says it in words (#240): tested on the
+    │   │       computer, not run on a device
+    │   ├── [x] A serial number of its own from the chip's ID (#268): on a device
+    │   │       (2026-12-24, firmware 0.1.0) there on USB 2 and USB 3, the same
+    │   ├── [~] Sets the design's light and switches outputs off when the host goes (#241, E1):
+    │   │       built and tested on the computer; installed on 2026-12-24, the light seen
+    │   │       by no one and no output switched on
     │   ├── [x] Loads an FPGA design over USB without writing the flash, by answering the
-    │   │       FPGA in the flash's place. Done on a device, with our own designs
+    │   │       FPGA in the flash's place. Done on a device, with our own designs (again
+    │   │       on 2026-12-24 with firmware 0.1.0)
     │   ├── [~] USB 3, written by us in Rust (firmware/usb3-research.md)
     │   │   ├── [x] Link comes up; the computer enumerates it; commands work over it
     │   │   ├── [x] A test stream leaves at 219 to 262 MB/s (the stock device: 250); on
@@ -122,8 +145,10 @@ Logica
     │   │   │       every one right; a stop ends it within 1 ms
     │   │   └── [~] The relay's short path: the next burst armed as soon as the host has
     │   │           taken one and its frames are there, as the test stream does, with an
-    │   │           arming time for a sweep. Installed on 2026-12-20, its rate not measured;
-    │   │           expected near the test stream's 310 MB/s where the relay passes 268 (#208)
+    │   │           arming time for a sweep. Installed on 2026-12-20; measured on 2026-12-23:
+    │   │           the relay passes 268 MB/s at most as before, at every arming time from
+    │   │           0.3 to 2.0 µs, not the 290 to 310 hoped for; the test stream passed
+    │   │           295.6 MB/s (#208)
     │   ├── [~] The link to the FPGA (HSPI)
     │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md),
     │   │   │       with what the device showed of it
@@ -154,16 +179,27 @@ Logica
     │       │       on the analyser 100 MS/s at every width, the most its design sends
     │       ├── [~] The design's own report: the driver asks it when the analyser is opened
     │       │       and offers what it reports, else the fixed capabilities. The firmware's
-    │       │       command for it is installed since 2026-12-20; no report read on a device. The
+    │       │       command for it is installed since 2026-12-20; on 2026-12-23 it read build 135's
+    │       │       report on a device (fast pattern 0.3.0, every rate, the memory calibrated). The
     │       │       fast design's builds with the modes answer, in simulation (gateware/fast);
     │       │       a width may say it takes its top rate only, and the driver then asks
     │       │       for no other; since its version 0.2.0 every width divides down to
-    │       │       1 MS/s and the driver offers those rates. A capture on a design that reports 4, 8, 16 and 32
+    │       │       1 MS/s and the driver offers those rates; since 0.3.0 the faster rates
+    │       │       that pack (tag 8), offered as each width's top with a note when they
+    │       │       dropped. A capture on a design that reports 4, 8, 16 and 32
     │       │       lanes is tested against the fake firmware, every sample checked: the rate
-    │       │       per channel count, any N inputs by a lane map, a trigger on lanes, a
-    │       │       dropped block as a gap; not run on a device
+    │       │       per channel count, any N inputs by a lane map, a trigger on lanes
+    │       │       (offered only where the design reports a window; the fast design
+    │       │       reports none), a dropped block as a gap. Captures through the driver on a
+    │       │       report ran on a device on 2026-12-23 with the fast release pattern (build 228,
+    │       │       firmware of #227, the driver of 16b1c2c changed locally to ask twice; #241);
+    │       │       again on 2026-12-24 with firmware 0.1.0, builds 245 and 246 and the driver
+    │       │       of main, where the faults of 2026-12-23 were not seen (the stop: not proven
+    │       │       gone). The lanes in use and the outputs have not been checked
     │       ├── [ ] The design loaded by the driver, not from the bench
-    │       ├── [ ] The threshold in volts and the outputs from the app
+    │       ├── [~] The outputs from the app: set between captures, confirmed by the design,
+    │       │       off after errors and on close (against the fake firmware only)
+    │       ├── [ ] The threshold in volts from the app
     │       └── [ ] Buffer mode: the analyser's memory
     │
     ├── [~] Gateware for the FPGA (gateware/)
@@ -219,16 +255,62 @@ Logica
     │   │   │           minutes in each mode. 4 channels at 1 GS/s and 32 at 125 MS/s run with
     │   │   │           whole blocks dropped and said: they need the packer. The design's
     │   │   │           report (its modes, the fold) answers a describe frame in simulation,
-    │   │   │           read by the driver's reader; not yet on a device. The driver asks
+    │   │   │           read by the driver's reader, and on a device (2026-12-23). The driver asks
     │   │   │           for the folded modes (1 and 2 channels at 1 GS/s, unfolded in time order,
     │   │   │           2.4 and 4.1 GS/s through the host's intake; no trigger when folded);
-    │   │   │           tested against the fake firmware, not on a device. Since builds 131,
+    │   │   │           tested against the fake firmware; folded captures ran through the driver on
+    │   │   │           a device on 2026-12-23 (build 228, below). Since builds 131,
     │   │   │           132 every width also samples at any rate of 1 GS/s divided by a whole
-    │   │   │           number down to 1 MS/s (1-2-5 steps and the powers of two offered), in
+    │   │   │           number down to 1 MS/s (1-2-5 steps, the powers of two and the stock's
+    │   │   │           40 and 4 MS/s offered), in
     │   │   │           plain blocks; on a device top, middle and 1 MS/s of each width for
     │   │   │           1 s and 1 minute, 50 runs, nothing dropped, lost or wrong; the
-    │   │   │           inputs build at the same rates, nothing wired. 32 at 100 MS/s is not
-    │   │   │           offered: it is more than the relay passes and drops, said
+    │   │   │           inputs build at the same rates, nothing wired. Since builds 135, 136
+    │   │   │           every capture is packed at a word a clock, so each width samples at
+    │   │   │           twice its plain top (4 at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at
+    │   │   │           125 and 100), gap-free while the signal packs: on a device about 64
+    │   │   │           million changes a second (32 million at 32 channels), the relay's
+    │   │   │           limit; a busier signal fills the memory, then drops whole blocks,
+    │   │   │           said; no block lost or wrong in any run (15 minutes of every mode;
+    │   │   │           19 gap-free minutes of 16 at 250 MS/s); quiet inputs 1 MB/s. The
+    │   │   │           report says those rates in a field older hosts skip, and the driver
+    │   │   │           offers them with a note when they dropped. With the relay's short path
+    │   │   │           (2026-12-23, build 135, nothing wired): 16 runs of 1 minute, none lost or
+    │   │   │           wrong, nothing dropped quiet or at the limit; an hour of 16 at 250 MS/s
+    │   │   │           at the limit, none lost or wrong, drops said in one minute of 60, under
+    │   │   │           a build on the host.
+    │   │   │           The first release's build (#241, builds 194, 195) is the packed one
+    │   │   │           with a report that offers the stock's stream rates and no more, 32
+    │   │   │           channels at 50 MS/s; every top right in simulation. Its pattern build on a device
+    │   │   │           (2026-12-23, firmware of #227, nothing wired): build 176 at the stock's tops,
+    │   │   │           40 and 4 MS/s, none lost, wrong or dropped; not yet on the inputs.
+    │   │   │           The report's fields for the trigger, threshold, outputs and settings,
+    │   │   │           the status words and the settings frames are defined in the protocol
+    │   │   │           crate (ADR 0020); the fast design sends the status and confirms
+    │   │   │           the start, in simulation, and refuses the other frames until it
+    │   │   │           has the parts they set: the release's has the
+    │   │   │           trigger, the outputs and the light. A start can name the lanes in
+    │   │   │           use, and the others cost nothing (G8, in simulation; builds 240 to
+    │   │   │           242); the driver names them to a design that says it takes
+    │   │   │           them (D5, against the fake firmware).
+    │   │   │           The trigger's rule has its reference and test vectors there, and its
+    │   │   │           gateware part fires on the same samples in simulation. The release's
+    │   │   │           build has it in: the 250 words before the trigger in the first block,
+    │   │   │           its sample first in the second, in every mode, in simulation (builds
+    │   │   │           227, 228). On a device (2026-12-23, build 228, the driver of 16b1c2c changed
+    │   │   │           locally to ask twice, firmware of #227): the trigger on the right sample in
+    │   │   │           every one of about 38,000 pattern captures that ran; not on the inputs.
+    │   │   │           With the fixes for the four faults it showed (#274 to #277, #282, #285),
+    │   │   │           on 2026-12-24 (firmware 0.1.0, builds 246 and 245, nothing wired):
+    │   │   │           47,804 trigger captures right, 77 of 77 half-second captures complete;
+    │   │   │           the stop not proven gone. Open from that run: a command during a
+    │   │   │           32-channel stream at 20 or 50 MS/s breaks it, and a program frozen
+    │   │   │           for 6 s while it waits for a trigger loses the capture (#241).
+    │   │   │           The driver sends it the table of up to
+    │   │   │           16 levels and keeps 32 samples from before the trigger (#241, D1),
+    │   │   │           tested against the fake firmware.
+    │   │   │           The driver offers the report's list of rates and no others, tested
+    │   │   │           against the fake firmware
     │   │   ├── [x] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,
@@ -239,7 +321,13 @@ Logica
     │   │   │   │       clock is kept up with also where every sample differs
     │   │   │   ├── [x] More than one sample in a clock (up to eight, at most two run tokens
     │   │   │   │       a clock; issue #208): word_packer, bit for bit against its reference
-    │   │   │   │       in simulation; into the fast design next
+    │   │   │   │       in simulation, in the fast design on a device at 1 GS/s
+    │   │   │   ├── [x] A block that begins at the trigger's word (#241, G4): in simulation,
+    │   │   │   │       also from the fast design's trigger; the reference encoder has the same
+    │   │   │   │       cut. On a device in that design
+    │   │   │   │       (2026-12-23, build 228, test pattern, every sample compared; #241)
+    │   │   │   ├── [~] Blocks of changes, a denser code than runs (#250, ADR 0021 proposed):
+    │   │   │   │       the reference encoder and its vectors; nothing sends or reads them
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
@@ -252,8 +340,8 @@ Logica
     │   │   │   │       four losses of the USB 3 link within minutes of a cable being connected
     │   │   │   │       not explained; the inputs designs still at 60 MHz
     │   │   │   ├── [x] stream: the packer's blocks as frames, from a test pattern at up to
-    │   │   │   │       25 MS/s, the link at 60 MHz; on a device every sample checked by the
-    │   │   │   │       host's decoder, drops reported
+    │   │   │   │       100 MS/s, the link at 120 MHz; on a device every sample checked by
+    │   │   │   │       the host's decoder, drops reported (2026-12-18, gateware/stream)
     │   │   │   └── [x] Taking settings from the MCU
     │   │   │       ├── [x] hear: receives the MCU's frames, CRC checked, and echoes them;
     │   │   │       │       on a device every frame of 1 to 256 words came back right
@@ -290,7 +378,16 @@ Logica
     │   │           the test pattern right at 1 to 100 MS/s with none dropped, and with the
     │   │           memory never given the capture still works, dropping at 100 MS/s what
     │   │           the memory saves (gateware/memory, "The way past the memory")
-    │   └── [ ] The PWM outputs, the threshold and the light under the MCU's control
+    │   ├── [~] The long acceptance run (#241, Z1): the Nucleo's pattern on the inputs and its
+    │   │       checker (bench/nucleo.md), tested on made-up captures; the sketch not compiled,
+    │   │       nothing run on a device
+    │   └── [~] The PWM outputs, the threshold and the light under the MCU's control
+    │               The release's build has the outputs in and follows the outputs frame
+    │               through starts, stops and triggers, in simulation (#241, G6; builds 236,
+    │               237); its light shows orange, white, purple, blue and red as they are due
+    │               in simulation (G7; builds 238, 239). The build ran on a device on
+    │               2026-12-24, its outputs and light not tried. The driver sets the
+    │               outputs between captures (D2, against the fake firmware)
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
     │   ├── [x] The parts: MCU, FPGA, memory, flash
@@ -321,7 +418,8 @@ Logica
 The first sample from an input reached the computer on 2026-12-15. The focus is the live stream;
 Buffer mode waits. Open, in no fixed order:
 
-- The relay's short path measured on a device, and a design's report read from one (#208).
-- The fast design with the packer, for 4 channels at 1 GS/s and 32 at 125 MS/s (#208).
-- A signal on the inputs at the fast design's rates, and its trigger (#208).
-- The design loaded by the driver, and the threshold and the outputs from the app.
+- A faster relay: the short path gained nothing, and the relay is what limits the packed
+  rates (#208).
+- A signal on the inputs at the fast design's rates, and its trigger on them (#208).
+- The faults found on 2026-12-24, and proof that a stop always ends the capture (#241).
+- The design loaded by the driver, the threshold from the app, and the outputs on a device.
