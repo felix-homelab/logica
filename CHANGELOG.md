@@ -7,6 +7,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Changed
+
+- **The sample rate list says how many channels a fast rate allows,** for example "1 GS/s (max 2
+  channels)" instead of "(fewer channels)". (#304)
+
 ### Fixed
 
 - **A command no longer breaks a fast capture with Logica's DLA firmware,** and a program that is
