@@ -1,10 +1,10 @@
 //! Logica's own firmware for the WCH CH569 in the FNIRSI DLA-16/32 Plus (`README.md`).
 //! **A skeleton; it runs on one DLA-32 Plus since 2026-12-14.** It starts under our bootloader, answers on
-//! USB 2, says what it is, switches the FPGA's supply and goes back to the bootloader when
+//! USB 3 or USB 2, says what it is, switches the FPGA's supply and goes back to the bootloader when
 //! asked. It cannot capture.
 //!
 //! This library is everything that does not touch a register: what the firmware says about
-//! itself ([`identity`]), the FPGA's supply ([`fpga`]), the lines to the FPGA ([`lines`]), frames from the FPGA ([`hspi`]), the counts of a relay ([`ring`]) and the commands
+//! itself ([`identity`]), the FPGA's supply ([`fpga`]), the lines to the FPGA ([`lines`]), which USB link it is on ([`link`]), frames from the FPGA ([`hspi`]), the counts of a relay ([`ring`]) and the commands
 //! ([`commands`]). The chip is behind [`Hardware`], so
 //! all of it is tested on the computer. The program next to it (`main.rs` and its modules) is
 //! the start-up code, the registers and the USB 2 device, and is only built for the chip.
@@ -18,6 +18,7 @@ pub mod fpga;
 pub mod hspi;
 pub mod identity;
 pub mod lines;
+pub mod link;
 pub mod load;
 pub mod ring;
 pub mod serial;

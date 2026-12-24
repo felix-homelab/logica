@@ -101,6 +101,9 @@ Logica
     │   ├── [x] The host lists an analyser that runs it; on USB 2 it says why it cannot
     │   │       capture
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
+    │   ├── [~] USB 3 by itself from power-on, back to USB 2 when that fails, always with a
+    │   │       way to the bootloader (#240): built and tested on the computer, not run on a
+    │   │       device. Before, it started on USB 2 and moved only when asked
     │   ├── [~] A serial number of its own from the chip's ID (#268): built and tested on the
     │   │       computer, never read on a device
     │   ├── [~] Sets the design's light and switches outputs off when the host goes (#241, E1):
