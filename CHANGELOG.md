@@ -292,7 +292,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 - **The decoded table no longer shows frames twice or skips some** when a decoder decodes again
   while a next page is being read, and it stays as long as it was instead of going back to its
-  first 200 frames (up to 1,000). (#PR)
+  first 200 frames (up to 1,000). (#292)
 
 - **A capture stopped right after its start ends in the design too.** A stop that came while the
   capture design was still emptying its memory for the new capture was forgotten: the design
