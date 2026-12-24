@@ -17,6 +17,34 @@ figures for `pattern16` on the MacBook, other builds running beside it (2026-12-
 | 4,096 | 333 MS/s (500 MB/s) | 240 MS/s (364 MB/s) |
 | 358,400 | 391 MS/s (587 MB/s) | 338 MS/s (512 MB/s) |
 
+### Blocks of changes (2026-12-24, issue #250, for testing only)
+
+`LOGICA_BENCH_BLOCKS=changes` packs the same signals into blocks of changes (ADR 0021), which only a
+test design sends. The bus signals are models of dense traffic at the stock analyser's top rates.
+MS/s, the best of 3 runs on the MacBook below, other light work beside it; "one thread" is the
+reader with the checksum and the decoder, "stages" the whole intake on its threads into a counting
+sink, "size" the bytes of changes against those of today's blocks for the same samples.
+
+| Signal | Stock's top rate | One thread, today / changes | Stages, today / changes | Size |
+|---|---|---|---|---|
+| `spi4`: SPI at 25 MHz, 4 channels | 500 | 1,635 / 1,074 | 2,403 / 1,262 | 38 % |
+| `qspi8`: QSPI at 50 MHz, both edges, 8 channels | 250 | 641 / 422 | 1,037 / 599 | 83 % |
+| `sdio8`: SDIO at 50 MHz, 8 channels | 250 | 857 / 473 | 1,202 / 625 | 68 % |
+| `emmc16`: eMMC at 50 MHz, 16 channels | 125 | 473 / 249 | 184 / 185 | 80 % |
+| `mix16`: SDIO, SPI, a UART and a clock, 16 channels | 125 | 498 / 235 | 157 / 157 | 92 % |
+| `bus32`: SPI twice, JTAG and slow lines, 32 channels | 50 | 281 / 176 | 175 / 175 | 56 % |
+| `pattern4` / `pattern8` | 500 / 250 | 1,513 / 1,081; 1,021 / 737 | 1,449 / 1,444; 1,138 / 1,100 | 14 %; 34 % |
+| `pattern16` / `pattern32` | 125 / 50 | 739 / 516; 478 / 370 | 396 / 401; 387 / 402 | 36 %; 28 % |
+| `sparse` | 250 | 3,772 / 4,692 | 4,235 / 5,680 | 19 % |
+| `worst` (all plain) | 50 | 293 / 294 | 55 / 55 | 100 % |
+
+So a dense bus decodes at 0.5 to 0.7 times the speed of today's blocks. In one thread that is 1.7
+to 3.5 times the rate it is sampled at; the gate of #250 (slice B6) for a design at twice the stock's
+rates is 2, which `qspi8` (1.7), `sdio8` and `mix16` (1.9) miss. On the driver's threads the 16 and
+32 channel signals are as fast as today, because there the edges are the limit; `qspi8` and
+`sdio8` have 2.4 and 2.5 times their rate. In one thread on `qspi8` the checksum is 22 % of the time,
+reading the changes 39 % and making runs of them 37 %.
+
 Machine: an Apple M5 MacBook (10 cores, 16 GB, macOS), Rust 1.100.0, `cargo bench -p
 logica-engine --bench intake` (release, at most 4 build jobs). No hardware: the packed test
 pattern is generated with the stream's own encoder (`devices/fnirsi-dla/protocol`) and fed
