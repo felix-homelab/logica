@@ -18,6 +18,8 @@ struct Rounding {
     capabilities: Capabilities,
     output: Output,
     stuck: bool,
+    /// The device switched it off without a command, and says so once asked again.
+    slept: bool,
 }
 
 impl Device for Rounding {
@@ -46,6 +48,9 @@ impl Device for Rounding {
     fn output_state(&self, index: u32) -> Option<Output> {
         (index == 0).then_some(self.output)
     }
+    fn refresh_outputs(&mut self) {
+        self.output.enabled &= !self.slept;
+    }
     fn close(&mut self) {
         self.output.enabled &= self.stuck;
     }
@@ -53,6 +58,7 @@ impl Device for Rounding {
 
 struct Driver {
     stuck: bool,
+    slept: bool,
 }
 
 impl VirtualDriver for Driver {
@@ -73,7 +79,7 @@ impl VirtualDriver for Driver {
         let capabilities = Capabilities { outputs: 1, ..inner.capabilities().clone() };
         let info = self.enumerate().remove(0);
         let output = Output { index: 0, enabled: false, frequency_hz: 1e3, duty_percent: 50.0 };
-        Ok(Box::new(Rounding { info, capabilities, output, stuck: self.stuck }))
+        Ok(Box::new(Rounding { info, capabilities, output, stuck: self.stuck, slept: self.slept }))
     }
 }
 
@@ -82,8 +88,12 @@ fn try_run(e: &mut Engine, command: &str, input: Value) -> Result<Value, String>
 }
 
 fn connected(stuck: bool) -> Engine {
+    engine_with(Driver { stuck, slept: false })
+}
+
+fn engine_with(driver: Driver) -> Engine {
     let mut e = Engine::new(EngineConfig::default());
-    e.add_driver(Box::new(Driver { stuck }));
+    e.add_driver(Box::new(driver));
     try_run(&mut e, "device.list", json!({})).unwrap();
     try_run(&mut e, "device.connect", json!({ "device": DEVICE })).unwrap();
     e
@@ -109,6 +119,18 @@ fn the_list_has_the_devices_own_values() {
     let error = set(&mut e, 2e6).unwrap_err();
     assert!(error.contains("switched off"), "{error}");
     assert_eq!(listed(&mut e)["enabled"], false);
+}
+
+#[test]
+fn the_list_and_the_session_ask_the_device_again() {
+    for command in ["device.list", "session.get"] {
+        let mut e = engine_with(Driver { stuck: false, slept: true });
+        set(&mut e, 1_000.0).unwrap();
+        let out = try_run(&mut e, command, json!({})).unwrap();
+        let devices = out["devices"].as_array().unwrap();
+        let entry = devices.iter().find(|d| d["info"]["id"] == DEVICE).unwrap();
+        assert_eq!(entry["outputs"][0]["enabled"], false, "{command}");
+    }
 }
 
 #[test]

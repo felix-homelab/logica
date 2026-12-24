@@ -1,7 +1,7 @@
 // "About this analyser": what a device reports about itself, as rows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { abilityFacts, aboutText, firmwareBadge, identityFacts, incapable, isPlaceholderSerial, ownFirmware } from '../src/renderer/src/deviceabout.ts';
+import { abilityFacts, aboutText, firmwareBadge, identityFacts, incapable, isPlaceholderSerial, ownFirmware, wentOffText } from '../src/renderer/src/deviceabout.ts';
 
 const rate = (sps) => `${sps / 1e6} MS/s`;
 const dla = { id: 'usb/2-1.4', driver: 'fnirsi-dla', model: 'FNIRSI DLA-32 Plus', serial: '0123456789', firmware: '1.3.32', port: '2-1.4', linkSpeed: 'SuperSpeed', channels: 32 };
@@ -130,4 +130,9 @@ test('copied text leaves the serial number out, the window shows it', () => {
   assert.doesNotMatch(text, /AABBCCDD/);
   assert.match(text, /Serial number: Reported, left out of copied text/);
   assert.match(aboutText({ ...dla, serial: '0123456789' }, dlaCaps, rate), /Serial number: 0123456789/);
+});
+
+test('an output that went off by itself is named, with why', () => {
+  assert.match(wentOffText([0]), /^Output 0 is off without being switched off here\..*sleeps.*Nothing switches them on again/);
+  assert.match(wentOffText([0, 2]), /^Outputs 0, 2 are off/);
 });

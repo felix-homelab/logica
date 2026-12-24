@@ -101,6 +101,9 @@ Logica
     │   ├── [x] The host lists an analyser that runs it; on USB 2 it says why it cannot
     │   │       capture
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
+    │   ├── [~] USB 3 by itself from power-on, back to USB 2 when that fails, always with a
+    │   │       way to the bootloader (#240): built and tested on the computer, not run on a
+    │   │       device. Before, it started on USB 2 and moved only when asked
     │   ├── [~] A serial number of its own from the chip's ID (#268): built and tested on the
     │   │       computer, never read on a device
     │   ├── [~] Sets the design's light and switches outputs off when the host goes (#241, E1):
@@ -344,6 +347,9 @@ Logica
     │   │           the test pattern right at 1 to 100 MS/s with none dropped, and with the
     │   │           memory never given the capture still works, dropping at 100 MS/s what
     │   │           the memory saves (gateware/memory, "The way past the memory")
+    │   ├── [~] The long acceptance run (#241, Z1): the Nucleo's pattern on the inputs and its
+    │   │       checker (bench/nucleo.md), tested on made-up captures; the sketch not compiled,
+    │   │       nothing run on a device
     │   └── [~] The PWM outputs, the threshold and the light under the MCU's control
     │               The release's build has the outputs in and follows the outputs frame
     │               through starts, stops and triggers, in simulation (#241, G6; builds 236,

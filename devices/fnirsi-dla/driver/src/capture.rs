@@ -1575,13 +1575,25 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
                 "This analyser's outputs cannot be set: it takes a capture design with outputs and firmware that switches them off when the computer goes away.",
             ));
         };
-        let set = outputs.set(&mut lock(&self.firmware), output);
+        let set = {
+            let mut firmware = lock(&self.firmware);
+            // first what a silence did, or the frame would switch those outputs on again
+            outputs.look(&mut firmware);
+            outputs.set(&mut firmware, output)
+        };
         self.tell_keeper();
         set
     }
 
     fn output_state(&self, index: u32) -> Option<Output> {
         self.outputs.as_ref()?.state(index)
+    }
+
+    fn refresh_outputs(&mut self) {
+        if let Some(outputs) = &mut self.outputs {
+            outputs.look(&mut lock(&self.firmware));
+        }
+        self.tell_keeper();
     }
 
     fn close(&mut self) {

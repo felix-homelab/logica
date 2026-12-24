@@ -7,14 +7,21 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
-### Changed
+### Fixed
 
-- **An analyser in Logica's bootloader is listed by its model,** DLA-32 Plus or DLA-16 Plus, and
-  the update dialog names it. An analyser whose factory settings hold neither gets no firmware,
-  with the reason, rather than a guess. Tested against the bootloader's simulator, not on a device.
-  (#291)
+- **A DLA output is not listed as on after the computer slept.** Logica's firmware switches the
+  outputs off then; Logica now asks the design again, shows them as off, says why, and leaves
+  switching them on to you. Tested against the fake firmware; no output has been switched on a
+  device. (#290)
 
 ### Added
+
+- **An analyser with Logica's firmware comes up on USB 3 by itself** when it is plugged in, and on
+  USB 2 when the port, the cable or the hub does not do USB 3. A lost USB 3 link is tried again
+  first. If a computer cannot set the analyser up on either for a minute, it waits in Logica's
+  bootloader, so it can be updated without opening the case. Before a restart the firmware also
+  wakes the flash that holds the FPGA's design, so the bootloader can write it after a design was
+  loaded over USB. Tested on the computer; not run on a device. (#289)
 
 - **The DLA's four PWM outputs can be set with Logica's firmware,** between captures, with a capture
   design that has them. The device list shows the frequency and duty the output really has, an
@@ -219,6 +226,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   instead of guessing. (#172)
 
 ### Changed
+
+- **An analyser in Logica's bootloader is listed by its model,** DLA-32 Plus or DLA-16 Plus, and
+  the update dialog names it. An analyser whose factory settings hold neither gets no firmware,
+  with the reason, rather than a guess. Tested against the bootloader's simulator, not on a device.
+  (#291)
 
 - **A busy Mac loses less of a DLA stream.** On macOS the driver keeps 256 reads of the stream
   waiting instead of 32. On a DLA-32 Plus, measured with the bench tool while the computer was
