@@ -1138,6 +1138,17 @@ Hold slack at least +0.172 ns. The lanes in use cost 154 LUTs and 160 registers 
 against 238). The word clock's worst path is in the packer, the pattern's generator and the divider,
 not in the lanes. None of these builds has run on a device.
 
+Later on 2026-12-23, **with a stop kept that comes while a start is being done**
+([gateware/stream](../stream/README.md), "stop"), from one archive (`8a9fb996...`); timing met on
+the first seed. The report's version stays, since what the design offers is the same:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 243 | `fast_release_top` | +0.936 ns (link) | +1.402 ns (151 MHz) | +0.952 ns (110 MHz) | +0.936 ns (135 MHz) | 8,761 (50 %) | 7,169 | 21 of 48 | `e960c839...` |
+| 244 | `fast_release_pattern_top` | +0.862 ns (word clock) | +0.862 ns (140 MHz) | +1.227 ns (113 MHz) | +1.225 ns (140 MHz) | 8,605 (49 %) | 6,729 | 21 of 48 | `f25e7ddd...` |
+
+Hold slack at least +0.143 ns. Neither build has run on a device.
+
 ## On the bench
 
 The test pattern needs nothing new in the firmware or in `dla_fw`:

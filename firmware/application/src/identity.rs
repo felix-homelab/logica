@@ -17,7 +17,9 @@ pub fn model(factory: [u8; 2]) -> u8 {
     if second == 0x00 || second == 0xFF { first } else { second }
 }
 
-/// The firmware's version: Logica's, since the two are released together (ADR 0012).
+/// The firmware's version: the DLA firmware package's own, in this crate's manifest (ADR 0022).
+/// Analysers from the bench say 0.2.0, from before it: nothing may take a higher number for
+/// a newer image.
 pub const VERSION: [u8; 3] = numbers(env!("CARGO_PKG_VERSION"));
 
 /// The three numbers of a version like `1.2.3` or `1.2.3-rc.1`. A version that is not three

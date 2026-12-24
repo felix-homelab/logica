@@ -13,6 +13,7 @@ The first release is v0.1.0.
 - [Changelog](#changelog)
 - [Release process](#release-process)
 - [Patch releases](#patch-releases)
+- [The DLA's firmware version](#the-dlas-firmware-version)
 - [Bootloader releases](#bootloader-releases)
 - [Maintenance branches](#maintenance-branches)
 - [Supported versions](#supported-versions)
@@ -24,8 +25,9 @@ The first release is v0.1.0.
 
 Logica has **one version** for the whole product: the desktop app and its installers, the
 `logica` command-line tool, every crate of the Cargo workspace and every package of the npm
-workspace. The one exception is the DLA's bootloader, which has a version of its own
-([Bootloader releases](#bootloader-releases)). Nothing is published to crates.io or npm. The version follows
+workspace. There are two exceptions, both for the DLA: its bootloader
+([Bootloader releases](#bootloader-releases)) and its firmware package
+([The DLA's firmware version](#the-dlas-firmware-version)) have versions of their own. Nothing is published to crates.io or npm. The version follows
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html): `MAJOR.MINOR.PATCH`.
 
 The version is written in the files, not taken from the tag:
@@ -228,6 +230,18 @@ branch described in [Patch releases](#patch-releases).
   above, without a release candidate.
 - Otherwise the patch is released from the [maintenance branch](#maintenance-branches) of that
   minor, so that unreleased features on `main` do not ship in a patch.
+
+## The DLA's firmware version
+
+The MCU firmware for the DLA (`firmware/application/`) and the capture design released with it
+carry one version of their own (ADR 0022), 0.1.0 at the first release.
+
+- **Version:** SemVer, in `firmware/application/Cargo.toml`; `scripts/set-version.mjs` leaves it
+  alone. It changes in the pull request that makes a release of the package.
+- **Tag:** `dla-firmware-vX.Y.Z` is the proposal. There is no release workflow for it yet, so
+  nothing is tagged.
+- **Updates:** an analyser is compared with the package by what it holds, never by which number
+  is higher: analysers from the bench say 0.2.0.
 
 ## Bootloader releases
 
