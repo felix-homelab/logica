@@ -233,7 +233,7 @@ src/load.rs      an FPGA image loaded over USB: the request and how it ended
 src/hspi.rs      the HSPI block: its registers, the frames and their counts
 src/ring.rs      the relay's ring: which slot the next frame goes to and when it is free
 src/stall.rs     when a stream that is not taken is given up
-src/events.rs    which event of the USB 3 block is acknowledged, and how a lost one is found
+src/events.rs    the order in which the USB 3 block's events are handled, and how a lost one is found
 src/usb3.rs      what a try of the USB 3 link keeps, and what a stream is to send
 src/usb3_control.rs  the control requests on USB 3
 src/bench.rs     the hang command of a bench build (feature `bench-hang`)
@@ -360,7 +360,7 @@ change and one with it say the same. Tell them apart by the image, not by the ve
 | with USB 3 at start (#240, slice 4) | 47,876 | `0x9b4d17a7` | USB 3 |
 | with the design's state (#240, slice 5) | 49,044 | `0xb140965f` | USB 3, and `dla_fw describe` says what the design is |
 | with the second look for USB 3 (#240) | 49,116 | `0xf8fdb5e5` | USB 3, also after a sleeping computer woke |
-| with commands beside a stream (#300) | 53,136 | `0xbe959469` | USB 3; not installed |
+| with commands beside a stream (#300) | 53,640 | `0x6def96e6` | USB 3; not installed |
 
 `dla_boot verify firmware.bin`, in the bootloader, compares a file with what is installed and prints
 the file's size and CRC-32; the image script prints the size only. Without the bootloader: unplug
@@ -988,19 +988,34 @@ fault is the same there: the test sent each command a fixed time after a burst, 
 burst came later than that. **That is a conclusion from the code and the logs, not a measurement**,
 and how the block keeps two events is not documented.
 
-- An event is acknowledged only while the register names that very event (`src/events.rs`). One that
-  could not be is known as a second report if it comes again.
-- While a stream runs, every 50 µs each endpoint's sequence number is compared with the one it was
-  armed with. Packets that have gone without an event for two such looks are handled as if it had
-  come; the relay's ring holds what the FPGA sends meanwhile (190 µs at 250 MB/s).
-- `usb3 last` says after a stay how often two events met and how often one was lost and found. Both
-  at 0 after commands that broke a stream would mean that the cause is another one. Many meetings
-  in a stream without a command would mean that the register is slow to clear; that costs nothing.
+- **Acknowledged only when named.** The register is written only while it names the event that is
+  handled. If it names any event afterwards, one of the same endpoint may come a second time; such a
+  report finds nothing gone, or a burst that is still on its way, and changes nothing.
+- **Found without an event.** An endpoint whose sequence number says that its packets have gone is
+  handled as if the event had come: a burst that went whole after it has stood for 5 µs, one the host
+  stopped in the middle after 50 µs, a command or a taken reply at the second look, 50 µs apart. For
+  commands that runs without a stream too, as nothing else would arm the endpoint again before the
+  link comes up anew. A control request is not looked for: the host repeats it.
+- **What a lost event costs.** In the simulation a whole burst goes on less than 30 µs after its end
+  and one the host stopped after up to 110 µs. The relay's ring holds 190 µs of blocks at 250 MB/s, so
+  the second, with a long command on top, can use most of that and is a **possible cause of dropped
+  blocks** at the highest rates.
+- **What a burst costs.** In a relay's usual case 9 accesses to the block's registers from the look
+  that finds the event to telling the host, where it was 7: two more reads of `USB_STATUS`. Every
+  eighth look that finds nothing reads the timer, and the endpoint's register once a burst has been
+  out for 16 µs. Whether that costs throughput has to be measured.
+- `usb3 last` says after a stay how often another event was there after one was acknowledged, and how
+  often one was lost and found. Both at 0 after commands that broke a stream would mean that the
+  cause is another one. Many of the first in a stream without a command would mean that the register
+  is slow to clear, which does no harm.
 
-The tests run the firmware's order of steps against three stand-ins for the block: one that keeps
-the newest event only, one that keeps one of each endpoint, and one that keeps all. The old order
-loses events on the first two, the new one on none. Two reads of the register were added to the way
-from a burst's end to the next arming; whether that costs throughput has to be measured.
+The order of these steps is in `src/events.rs`, with the registers behind a trait, and the chip and
+the tests run the same code. The tests put a simulated host behind four stand-ins for the block: one
+that keeps the newest event only, one that keeps one of each endpoint, and two that keep all and show
+the oldest or the newest first. The host sends commands at any moment, stops bursts, and checks that
+every packet comes once and in order and that nothing is written to an endpoint whose packets are on
+their way. With the steps as they were before, the stream and the commands stand still there. What the
+tests do not run is `src/usb3_block.rs` itself, which joins the steps to the registers and the relay.
 
 ## Installed on 2026-12-24: what ran
 
