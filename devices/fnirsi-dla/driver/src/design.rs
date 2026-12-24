@@ -147,6 +147,11 @@ pub struct Plan {
     /// The trigger table the design takes, when it takes one: then the trigger is a table
     /// ([`Plan::table`]) and not the start's words ([`Plan::trigger`]).
     pub table: Option<TriggerCaps>,
+    /// The start's word 10, when the design takes it (tag 12): a bit for each lane that carries a
+    /// channel asked for (for each channel when folded). The design sends the others as 0, so that
+    /// a busy input on a spare lane does not end the runs of a packed block. Its trigger table
+    /// still sees every input.
+    pub in_use: Option<u32>,
     /// The lane of each channel asked for, in the order asked for. When folded, the lane is the
     /// channel's among the channels, in each sample time.
     lanes: Vec<(u32, u32)>,
@@ -250,6 +255,12 @@ impl Plan {
     }
 }
 
+/// [`Plan::in_use`] of `lanes`, for a design that reports it takes it.
+fn in_use(report: &Report, lanes: &[(u32, u32)]) -> Option<u32> {
+    report.features.settings.filter(|settings| settings.lanes_in_use)?;
+    Some(lanes.iter().filter_map(|&(_, lane)| 1u32.checked_shl(lane)).fold(0, |all, bit| all | bit))
+}
+
 /// The setup for `channels` at `rate_hz` on a design with this `report`, or on one without
 /// (today's: the width of the highest input and 100 MHz clocks).
 pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<Plan, DeviceError> {
@@ -267,6 +278,7 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
             times: 1,
             waits: true,
             table: None,
+            in_use: None,
             lanes,
             packs: false,
         });
@@ -348,7 +360,7 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
     // then the lowest inputs that were not asked for, which the capture ignores; a design that
     // offers no choice has the first inputs in the lanes.
     let wanted = usize::from(mode.lanes);
-    let (map, lanes) = if mode.lanes == 32 || !report.any_inputs {
+    let (map, lanes): (_, Vec<(u32, u32)>) = if mode.lanes == 32 || !report.any_inputs {
         (None, inputs.iter().map(|&input| (input, input)).collect())
     } else {
         let mut order: Vec<u8> = inputs.iter().filter_map(|&input| u8::try_from(input).ok()).collect();
@@ -360,7 +372,8 @@ pub fn plan(channels: &[u32], rate_hz: f64, report: Option<&Report>) -> Result<P
     };
     let packs = !mode.takes(divide, report.most_divide);
     let (waits, table) = (has_trigger(report), table_trigger(report));
-    Ok(Plan { width, divide, map, times: 1, waits, table, lanes, packs })
+    let in_use = in_use(report, &lanes);
+    Ok(Plan { width, divide, map, times: 1, waits, table, in_use, lanes, packs })
 }
 
 /// The setup of 1 or 2 `inputs` (sorted) folded into 4-lane blocks at the base rate: the lanes
@@ -372,9 +385,10 @@ fn folded_plan(report: &Report, inputs: &[u32]) -> Plan {
     let order: Vec<u8> = inputs.iter().filter_map(|&input| u8::try_from(input).ok()).collect();
     let map =
         if report.any_inputs { LaneMap::folded(&order).ok().filter(|map| !map.is_first()) } else { None };
-    let lanes = (0..).zip(inputs).map(|(lane, &input)| (input, lane)).collect();
+    let lanes: Vec<(u32, u32)> = (0..).zip(inputs).map(|(lane, &input)| (input, lane)).collect();
     let (waits, table) = (has_trigger(report), table_trigger(report));
-    Plan { width, divide: FOLD_DIVIDE, map, times, waits, table, lanes, packs: false }
+    let in_use = in_use(report, &lanes);
+    Plan { width, divide: FOLD_DIVIDE, map, times, waits, table, in_use, lanes, packs: false }
 }
 
 #[cfg(test)]

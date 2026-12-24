@@ -13,6 +13,7 @@ mod buffer;
 mod fast;
 mod faults;
 mod folded;
+mod lanes;
 mod opened;
 mod stages;
 mod table;
