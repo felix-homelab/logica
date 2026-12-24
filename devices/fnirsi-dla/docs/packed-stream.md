@@ -542,7 +542,9 @@ host goes away, to a design that reports tag 12 and to no other
 ([the firmware](../../../firmware/application/README.md#what-it-does-today); capability bit `0x10` of the
 describe reply's second byte). A host that keeps an output on has to send the firmware a
 command, or take a running stream, at least every 5 s (`ours::HOST_SILENT_MS`); otherwise the
-firmware switches the outputs off. While a capture waits for its trigger that command is one
+firmware switches the outputs off, and ends a relay that runs. A frame that switches all off, as
+at every opening, does not start that watch, so a program that is held up while its capture waits
+keeps it when no output is on (#300; not run on a device). While a capture waits for its trigger that command is one
 the relay refuses (`0xD3`). The firmware's frames carry the nonce 0.
 
 ### The driver's side of the outputs

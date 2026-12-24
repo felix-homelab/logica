@@ -623,6 +623,8 @@ pub(crate) mod tests {
         /// The report's words, without the status.
         pub report: Vec<u32>,
         pub outputs_on: u8,
+        /// The nonce of the outputs frame in force.
+        pub outputs_nonce: u16,
         /// So many outputs frames are lost on the way: the block sends them, nothing changes.
         pub lost: u8,
         /// The light frames' states, in order.
@@ -630,11 +632,14 @@ pub(crate) mod tests {
     }
 
     impl Design {
-        #[allow(clippy::cast_possible_truncation)] // four bits
+        #[allow(clippy::cast_possible_truncation)] // four bits, and a half word
         fn take(&mut self, user: u32, words: &[u32]) {
             match user {
                 5 if self.lost > 0 => self.lost -= 1,
-                5 => self.outputs_on = ((words[0] >> 8) & 0x0F) as u8,
+                5 => {
+                    self.outputs_on = ((words[0] >> 8) & 0x0F) as u8;
+                    self.outputs_nonce = (words[0] >> 16) as u16;
+                }
                 6 => self.lights.push(words[0] >> 8 & 0x0F),
                 _ => {}
             }
@@ -644,6 +649,7 @@ pub(crate) mod tests {
         fn answer(&self) -> Vec<u8> {
             let status = logica_fnirsi_dla_protocol::design::Status {
                 outputs_on: self.outputs_on,
+                outputs: self.outputs_nonce,
                 ..Default::default()
             };
             self.report.iter().chain(&status.encode()).flat_map(|word| word.to_le_bytes()).collect()
