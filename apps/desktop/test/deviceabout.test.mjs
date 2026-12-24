@@ -100,7 +100,7 @@ test('an analyser that cannot capture waits for firmware in its bootloader, or n
 
 test('the badge names the firmware and says what it means; the stock firmware has none', () => {
   const badge = firmwareBadge({ driver: 'fnirsi-dla', firmware: 'Logica 0.1.0' });
-  assert.equal(badge.text, 'Logica firmware 0.1.0');
+  assert.equal(badge.text, 'Logica 0.1.0');
   assert.match(badge.meaning, /Logica's own firmware 0\.1\.0, not FNIRSI's/);
   assert.equal(firmwareBadge(dla), null);
 });

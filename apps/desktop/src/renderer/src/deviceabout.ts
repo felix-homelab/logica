@@ -63,7 +63,7 @@ export function firmwareBadge(info: Pick<AboutInfo, 'driver' | 'firmware'>): { t
   const own = ownFirmware(info);
   return own
     ? {
-        text: `Logica firmware ${own.version}`,
+        text: `Logica ${own.version}`,
         meaning: `This analyser runs Logica's own firmware ${own.version}, not FNIRSI's. It is the firmware that Logica's capture designs for the analyser are made for.`,
       }
     : null;

@@ -35,7 +35,7 @@ capability bits of `0xD0` and the design's report are for.
 
 ## Consequences
 
-- The window shows the app's version and, separately, "Logica firmware 0.1.0" for the analyser.
+- The window shows the app's version and, separately, "Logica 0.1.0" for the analyser.
   Every place that shows the second has to say whose it is.
 - An analyser from the bench says 0.2.0, a higher number for an older image. Only the maintainer
   has such analysers.
