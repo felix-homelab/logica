@@ -330,6 +330,10 @@ fn a_capture_that_began_late_joins_the_pattern() {
     // the first 3000 steps were before the capture
     let edges = world.edges(3_000, 40_000);
     let mut checker = world.checker();
+    // the levels at the capture's start, as the driver gives them
+    for n in (0..32).filter(|n| world.pattern.word(2_999) >> n & 1 == 1) {
+        checker.starts_high(n);
+    }
     feed(&mut checker, &edges, 0, world.sample(39_999), 100_000);
     let lines = checker.take_lines().join("\n");
     let verdict = checker.finish(Reported::default());

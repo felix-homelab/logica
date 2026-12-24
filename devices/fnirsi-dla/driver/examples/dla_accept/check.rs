@@ -591,8 +591,6 @@ impl Checker {
         }
         self.k = step;
         self.anchor(step, self.time(step) + off);
-        self.level = (self.level & !self.wired)
-            | step.checked_sub(1).map_or(0, |before| self.word(before)) & self.wired;
     }
 
     /// Whether the edges fit the pattern when the first of them is at `step`; one in ten may not.
