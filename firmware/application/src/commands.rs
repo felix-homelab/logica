@@ -672,6 +672,12 @@ impl Commands {
                     bus::SAMPLE_TO_FLASH,
                 ));
             }
+            // no reply: nothing goes on after it
+            #[cfg(feature = "bench-hang")]
+            crate::bench::HANG if crate::bench::asks_to_hang(command) => {
+                hardware.hang();
+                return false;
+            }
             _ => return false,
         }
         result[0] = MARK;
@@ -828,6 +834,7 @@ mod tests {
     use crate::identity::MODEL_DLA32;
 
     mod ask;
+    mod bench;
     mod edges;
     mod link;
     mod relay;
@@ -851,6 +858,9 @@ mod tests {
         restarted_asleep: bool,
         /// The HSPI block, receiving the send design's frames.
         link: Link,
+        /// How often a bench build was told to hang.
+        #[cfg(feature = "bench-hang")]
+        hangs: u32,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -861,6 +871,11 @@ mod tests {
     }
 
     impl Hardware for Chip {
+        #[cfg(feature = "bench-hang")]
+        fn hang(&mut self) {
+            self.hangs += 1;
+        }
+
         fn set_reset_keep(&mut self, value: u8) {
             self.reset_keep = value;
         }

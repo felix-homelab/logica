@@ -11,6 +11,8 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "bench-hang")]
+pub mod bench;
 pub mod bus;
 pub mod commands;
 pub mod design;
@@ -81,4 +83,11 @@ pub trait Hardware {
     /// words of the send buffer (1 to [`hspi::SEND_BUFFER_WORDS`]), and waits until the block
     /// says it went, at most [`hspi::SEND_WAIT_MS`]. The block is on.
     fn hspi_send(&mut self, user: u32, words: u16) -> hspi::Sent;
+    /// Never goes on and never feeds the watchdog ([`bench`], a bench build only).
+    #[cfg(feature = "bench-hang")]
+    fn hang(&mut self) {
+        loop {
+            core::hint::spin_loop();
+        }
+    }
 }

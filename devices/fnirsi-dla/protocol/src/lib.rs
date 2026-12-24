@@ -14,6 +14,7 @@
 //! This crate is only data layout and checksums, with no USB and no engine types, so the host
 //! driver and, later, the firmware in this repository can share one definition.
 
+pub mod bench;
 pub mod boot;
 pub mod design;
 pub mod fpga;
