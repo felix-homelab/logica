@@ -5,7 +5,7 @@
 //! The design is asked by the light's exchanges (`watch.rs`), so only while a computer is there
 //! and never while the host has the block or a link trains.
 
-use super::{Commands, FLASH, FPGA_SUPPLY, HSPI, LINK_USB3, LISTEN, LOAD, SET_LINE};
+use super::{Commands, FLASH, FPGA_SUPPLY, HSPI, LINK_USB3, LISTEN, LOAD, Reply, SET_LINE};
 use crate::Hardware;
 use crate::design::Design;
 use crate::fpga::OFF_MS;
@@ -100,6 +100,22 @@ impl Health {
 }
 
 impl Commands {
+    /// Notes that the FPGA started a design since the last look.
+    pub(super) fn note_start(&mut self) {
+        if self.fpga.take_started() {
+            self.health.begin();
+        }
+    }
+
+    /// A report the host asked for says what the design is too.
+    pub(super) fn host_read_the_design<H: Hardware>(&mut self, hardware: &mut H, reply: &Reply) {
+        if reply[4] == super::ASKED_ANSWERED
+            && let Some(design) = super::watch::report_in(hardware, reply[5])
+        {
+            self.design_answered(Answer::Report(design));
+        }
+    }
+
     /// Takes in what the design answered. A report counts at once; silence and anything else
     /// only when the design had its time to load, several times in a row, and never against
     /// a design that has answered.
@@ -129,12 +145,7 @@ impl Commands {
     /// Lets time pass for the design: notes a new start and does the one reload of a silent
     /// one. Returns whether the supply is off for it, so that nothing is to be sent.
     pub(super) fn design_passes<H: Hardware>(&mut self, hardware: &mut H, passed_ms: u32) -> bool {
-        if self.fpga.take_started() {
-            self.health.begin();
-            if self.watch.has_host() {
-                self.watch.light_due();
-            }
-        }
+        self.note_start();
         if let Some(left) = self.health.off_ms {
             let left = left.saturating_sub(passed_ms);
             self.health.off_ms = (left > 0).then_some(left);
@@ -151,6 +162,11 @@ impl Commands {
             self.watch.supply_goes();
             self.fpga.switch(hardware, false);
             return true;
+        }
+        // nothing is known of the design and nothing is due that would ask it: after a reload,
+        // or after the host switched the supply
+        if self.health.starting() && self.fpga.is_on() && self.watch.has_host() && !self.watch.light_waits() {
+            self.watch.light_due();
         }
         false
     }

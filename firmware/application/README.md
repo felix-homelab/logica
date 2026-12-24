@@ -309,7 +309,8 @@ a driver from before ignores them.
 The design is asked with the light's exchanges: only once a computer has set the device up, never
 while the host has the HSPI block or a link trains. A report counts at once. Silence, or an answer
 that is no report, counts only from 2.5 s after the design started and three times in a row, and
-never against a design that has answered since its supply came on. A silent design gets its
+never against a design that has answered since its supply came on.
+A report the host asks for (`0xDC` with 10) counts too. A silent design gets its
 supply switched off and on **once** for each start of the firmware; after that the firmware says
 silent. There is no such reload after a command that takes the supply or the FPGA in hand (`0xD2`,
 `0xD4`, `0xD5`, `0xD6`, `0xD7`), so a design loaded from the bench stays. A command that needs the
@@ -328,7 +329,7 @@ change and one with it say the same. Tell them apart by the image, not by the ve
 |---|---|---|---|
 | `main` at `5f01a4b`, before this change | 43,832 | `0x1f5bb15f` | USB 2 |
 | with USB 3 at start (#240, slice 4) | 47,876 | `0x9b4d17a7` | USB 3 |
-| with the design's state (#240, slice 5) | 48,796 | `0xe3b89556` | USB 3, and `dla_fw describe` says what the design is |
+| with the design's state (#240, slice 5) | 49,044 | `0xb140965f` | USB 3, and `dla_fw describe` says what the design is |
 
 `dla_boot verify firmware.bin`, in the bootloader, compares a file with what is installed; the
 image script prints both numbers for a file. Without the bootloader: unplug the analyser, plug

@@ -160,6 +160,18 @@ fn the_supply_is_not_touched_under_the_host() {
 }
 
 #[test]
+fn a_report_the_host_asked_for_counts() {
+    let (mut commands, mut chip) = with_design(report(|_| {}));
+    send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
+    send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_ASK, 20]).unwrap();
+    assert_eq!(state(&mut commands, &mut chip), ANSWERED);
+    send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_STOP]).unwrap();
+    let sent = chip.link.sent.len();
+    commands.tick(&mut chip, 4_000);
+    assert_eq!(chip.link.sent.len(), sent, "so the firmware does not ask for itself");
+}
+
+#[test]
 fn a_design_that_has_answered_is_not_taken_for_silent_later() {
     let (mut commands, mut chip) = plugged_in(report(|_| {}));
     pass(&mut commands, &mut chip, 100);

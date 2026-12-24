@@ -15,7 +15,7 @@
 use super::health::Answer;
 use super::{Commands, LINK_USB2, LINK_USB3, ask_design, send_frame};
 use crate::Hardware;
-use crate::design::{self, Light};
+use crate::design::{self, Design, Light};
 use crate::hspi::Config;
 use crate::link::{GAP_MS, Link};
 
@@ -87,6 +87,10 @@ impl Watch {
 
     pub(super) fn setting_up(&self) -> bool {
         self.setting_up
+    }
+
+    pub(super) fn light_waits(&self) -> bool {
+        self.light.is_some()
     }
 
     /// The light's tries also ask the design what it is, until the firmware knows.
@@ -270,11 +274,16 @@ fn ask<H: Hardware>(hardware: &mut H, config: Config) -> Answer {
     if reply[4] != super::ASKED_ANSWERED {
         return Answer::None;
     }
+    report_in(hardware, reply[5]).map_or(Answer::Other, Answer::Report)
+}
+
+/// The report in the block's receive buffer `buffer`, when that is one.
+pub(super) fn report_in<H: Hardware>(hardware: &mut H, buffer: u8) -> Option<Design> {
     let mut bytes = [0; 4 * design::MOST_WORDS];
-    hardware.hspi_buffer(reply[5], 0, &mut bytes);
+    hardware.hspi_buffer(buffer, 0, &mut bytes);
     let mut words = [0; design::MOST_WORDS];
     for (word, four) in words.iter_mut().zip(bytes.as_chunks::<4>().0) {
         *word = u32::from_le_bytes(*four);
     }
-    design::read(&words).map_or(Answer::Other, Answer::Report)
+    design::read(&words)
 }
