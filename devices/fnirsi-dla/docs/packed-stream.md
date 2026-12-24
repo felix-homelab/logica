@@ -387,8 +387,11 @@ of that width), so the engine's existing check by the count of enabled channels 
 "rates depend on the channel count" needs; the contract does not change. With a report the
 driver picks the narrowest width that holds the number of channels, builds the lane map from
 the inputs chosen (in order, with the lowest unused inputs filling the lanes left over, which
-the capture ignores) and sends none when those are the first inputs. A trigger on an input
-that is not read is refused. `OurAnalyser::with_report` takes a report.
+the capture ignores) and sends none when those are the first inputs. To a design that takes
+them (tag 12, "Settings frames") the start also names the lanes in use in word 10, folded or not,
+so that the spare lanes are 0; such a start has 12 words and carries the map even when it is the
+first inputs. A trigger in the start's words on an input that is not read is refused (a trigger
+table may name any input, "The trigger"). `OurAnalyser::with_report` takes a report.
 
 **Trigger.** A design with a trigger table (tag 9) and settings (tag 12) is offered with the
 table's levels; see "The driver's side of the table" below. Otherwise the driver offers one trigger
@@ -462,8 +465,8 @@ Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-set
 The fast design's builds with the modes send tag 12 and the status words since version 0.5.0 of
 their reports, and take the lanes in use since 0.6.0, in simulation
 ([gateware/fast](../../../gateware/fast/README.md), "The settings and the status"), and its release
-build tags 9 and 11; no design sends tag 10 yet. The driver uses tags 9 and 12, for the trigger, and
-does not use tag 11 or name the lanes in use yet. A field that is absent means the design does not
+build tags 9 and 11; no design sends tag 10 yet. The driver uses tags 9 and 12, for the trigger and
+the lanes in use, and does not use tag 11 yet. A field that is absent means the design does not
 have the feature.
 
 | Tag | Content |

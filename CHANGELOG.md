@@ -16,6 +16,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   wakes the flash that holds the FPGA's design, so the bootloader can write it after a design was
   loaded over USB. Tested on the computer; not run on a device. (#289)
 
+- **The DLA driver names the lanes in use.** With a capture design that takes them, a capture of,
+  say, 3 channels on 4 lanes is sent the spare lane as 0, so a busy input nobody asked for no longer
+  fills the stream. A trigger table still sees every input. Tested against the fake firmware; not
+  run on a device. (#286)
+
 - **The DLA's firmware has a version of its own, 0.1.0 at its first release.** An analyser with
   Logica's firmware says "Logica 0.1.0" whatever the app's version is. Analysers from the bench
   still say 0.2.0, which does not make them newer. (#284)
