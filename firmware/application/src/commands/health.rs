@@ -112,6 +112,7 @@ impl Commands {
         if reply[4] == super::ASKED_ANSWERED
             && let Some(design) = super::watch::report_in(hardware, reply[5])
         {
+            self.watch.host_read(design);
             self.design_answered(Answer::Report(design));
         }
     }

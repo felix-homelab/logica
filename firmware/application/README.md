@@ -47,7 +47,12 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
     stays.
   - All outputs off when the stay on USB 3 ends (told to leave, link lost), when the computer
     sets the device up on either link, before a restart or the way into the bootloader,
-    and when the host is silent for 5 s after it sent an outputs frame. **So a host that keeps
+    and when the host is silent for 5 s after it sent an outputs frame that switched one on. A
+    frame that switches all off, as the driver sends at every opening, does not count, and after
+    an output was on it counts as off once the host has read a status that says so of the very
+    frame that switched it off. So a program that is held up for longer while its capture waits
+    for a trigger loses it only with an output on (#300; until then with none on as well, which
+    the bench saw on 2026-12-24). **So a host that keeps
     an output on must send a command or take a running stream at least every 5 s.** While a
     capture waits for its trigger there is no stream, so it has to send one the relay refuses
     (`0xD3` will do; `0xD0` would end the relay). The driver does so while an output is on. A
@@ -228,6 +233,7 @@ src/load.rs      an FPGA image loaded over USB: the request and how it ended
 src/hspi.rs      the HSPI block: its registers, the frames and their counts
 src/ring.rs      the relay's ring: which slot the next frame goes to and when it is free
 src/stall.rs     when a stream that is not taken is given up
+src/events.rs    the order in which the USB 3 block's events are handled, and how a lost one is found
 src/usb3.rs      what a try of the USB 3 link keeps, and what a stream is to send
 src/usb3_control.rs  the control requests on USB 3
 src/bench.rs     the hang command of a bench build (feature `bench-hang`)
@@ -249,7 +255,7 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-An image built from `main` with USB 3 at the start is a little under 50,000 bytes of the 61,440 the
+An image built from `main` with USB 3 at the start is a little over 53,000 bytes of the 61,440 the
 limit allows (2026-12-24, not installed; the script prints the size of yours, and [how to tell
 images apart](#two-images-that-both-say-010) lists some). The one on the analyser is 43,832 bytes,
 built from an older `main` ([installed on 2026-12-24](#installed-on-2026-12-24-what-ran)). Before it
@@ -354,6 +360,7 @@ change and one with it say the same. Tell them apart by the image, not by the ve
 | with USB 3 at start (#240, slice 4) | 47,876 | `0x9b4d17a7` | USB 3 |
 | with the design's state (#240, slice 5) | 49,044 | `0xb140965f` | USB 3, and `dla_fw describe` says what the design is |
 | with the second look for USB 3 (#240) | 49,116 | `0xf8fdb5e5` | USB 3, also after a sleeping computer woke |
+| with commands beside a stream (#300) | 53,640 | `0x6def96e6` | USB 3; not installed |
 
 `dla_boot verify firmware.bin`, in the bootloader, compares a file with what is installed and prints
 the file's size and CRC-32; the image script prints the size only. Without the bootloader: unplug
@@ -963,6 +970,53 @@ which the last is read; an outputs frame sets the same outputs, and with "align"
 their phases once more, microseconds after the first. Frames of other kinds, for bench
 designs that answer them, go once.
 
+### A command while a stream runs (changed on 2026-12-24, not tried on the analyser)
+
+On 2026-12-24 a command during a stream of 32 channels at 20 or 50 MS/s broke the stream, 10 of 10
+(#300). The block says in one register (`USB_STATUS`) that a transaction has ended and on which
+endpoint, and a write to it clears what it says. The firmware read a command's event, handled it
+and wrote; a burst of the stream that ended in between was cleared with it, unseen, and nothing
+armed the next one. The same can happen to a command, or to the taking of its reply, while the
+stream's event is handled.
+
+What speaks for it is the time at which each of the 27 streams died in the bench's logs. In 10 the
+command and its reply were done, and the read failed 30.1 or 30.2 ms after the command: 5 ms until
+the firmware tells the host again of a burst that has gone long ago, then 25 ms until the host
+gives a transaction up that nobody answers. In 15 the command or its reply was still open, and that
+took the 25 ms alone. (The other 2 failed within 0.1 ms.) Up to 10 MS/s nothing broke, though the
+fault is the same there: the test sent each command a fixed time after a burst, and there the next
+burst came later than that. **That is a conclusion from the code and the logs, not a measurement**,
+and how the block keeps two events is not documented.
+
+- **Acknowledged only when named.** The register is written only while it names the event that is
+  handled. If it names any event afterwards, one of the same endpoint may come a second time; such a
+  report finds nothing gone, or a burst that is still on its way, and changes nothing.
+- **Found without an event.** An endpoint whose sequence number says that its packets have gone is
+  handled as if the event had come: a burst that went whole after it has stood for 5 µs, one the host
+  stopped in the middle after 50 µs, a command or a taken reply at the second look, 50 µs apart. For
+  commands that runs without a stream too, as nothing else would arm the endpoint again before the
+  link comes up anew. A control request is not looked for: the host repeats it.
+- **What a lost event costs.** In the simulation a whole burst goes on less than 30 µs after its end
+  and one the host stopped after up to 110 µs. The relay's ring holds 190 µs of blocks at 250 MB/s, so
+  the second, with a long command on top, can use most of that and is a **possible cause of dropped
+  blocks** at the highest rates.
+- **What a burst costs.** In a relay's usual case 9 accesses to the block's registers from the look
+  that finds the event to telling the host, where it was 7: two more reads of `USB_STATUS`. Every
+  eighth look that finds nothing reads the timer, and the endpoint's register once a burst has been
+  out for 16 µs. Whether that costs throughput has to be measured.
+- `usb3 last` says after a stay how often another event was there after one was acknowledged, and how
+  often one was lost and found. Both at 0 after commands that broke a stream would mean that the
+  cause is another one. Many of the first in a stream without a command would mean that the register
+  is slow to clear, which does no harm.
+
+The order of these steps is in `src/events.rs`, with the registers behind a trait, and the chip and
+the tests run the same code. The tests put a simulated host behind four stand-ins for the block: one
+that keeps the newest event only, one that keeps one of each endpoint, and two that keep all and show
+the oldest or the newest first. The host sends commands at any moment, stops bursts, and checks that
+every packet comes once and in order and that nothing is written to an endpoint whose packets are on
+their way. With the steps as they were before, the stream and the commands stand still there. What the
+tests do not run is `src/usb3_block.rs` itself, which joins the steps to the registers and the relay.
+
 ## Installed on 2026-12-24: what ran
 
 The image of `6d1c96e` (the same bytes as `main` at `5f01a4b` builds: 43,832 bytes, CRC-32
@@ -1001,14 +1055,17 @@ unseen there. In the further 5,000 stops the design's count of refused frames we
 2,487 stops at 1 channel and 1 GS/s, 1 in 603 at 4 channels and 500 MS/s, 0 in 1,965 at 32
 channels and 10 to 40 MS/s); the count does not say which frame it was.
 
-**Open, found in this run:**
+**Found in this run:**
 
 - A command during a stream of 32 channels at 20 or 50 MS/s breaks the stream (10 of 10; without
-  commands 6 of 6 right). The driver sends none while samples come. Whether the firmware or the
-  computer's side is at fault is not known.
+  commands 6 of 6 right). The driver sends none while samples come. **Changed in code since, not
+  run on a device:** the likely cause is in the firmware
+  ([above](#a-command-while-a-stream-runs-changed-on-2026-12-24-not-tried-on-the-analyser), #300).
 - A program frozen for 6 s while its capture waits for a trigger loses the capture, with the
-  message that the capture design stopped sending (2 of 2; frozen 1 and 3 s: right). The cause is
-  not proven.
+  message that the capture design stopped sending (2 of 2; frozen 1 and 3 s: right). **Fixed in
+  code since, not run on a device:** the firmware took the all-off frame of every opening for one
+  that may have switched an output on, and ended the relay after 5 s of silence (#300). In a test
+  the capture is lost before the change and kept after it.
 - One capture of 61 right after a killed program was not right, with no reason printed; not seen
   again in 10 repeats.
 
@@ -1041,7 +1098,11 @@ one.
   with and without a trigger, without replugging. Seen on 2026-12-24 with a trigger (without:
   not tried), but for one capture that was not right.
 - A command during a capture (a stream that runs): refused with reason 8, the capture goes on.
-  Seen on 2026-12-24 up to 10 MS/s on 32 channels; at 20 and 50 MS/s the stream breaks.
+  Seen on 2026-12-24 up to 10 MS/s on 32 channels; at 20 and 50 MS/s the stream broke. With the
+  fix of #300 (not run) at those rates too and at any moment of a burst (`dla_aside`), and
+  `usb3 last` afterwards; the rate of a relay is what it was.
+- A program frozen for a minute while its capture waits, no output on: the capture goes on (#300,
+  not run).
 - A program frozen for more than 2 s while samples come gets a failed read, not a wait. Seen on
   2026-12-24.
 - After each of 50 captures, the next opening has the design's report. Seen on 2026-12-24.
