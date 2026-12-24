@@ -255,7 +255,7 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-An image built from `main` with USB 3 at the start is a little under 50,000 bytes of the 61,440 the
+An image built from `main` with USB 3 at the start is a little over 53,000 bytes of the 61,440 the
 limit allows (2026-12-24, not installed; the script prints the size of yours, and [how to tell
 images apart](#two-images-that-both-say-010) lists some). The one on the analyser is 43,832 bytes,
 built from an older `main` ([installed on 2026-12-24](#installed-on-2026-12-24-what-ran)). Before it
@@ -360,6 +360,7 @@ change and one with it say the same. Tell them apart by the image, not by the ve
 | with USB 3 at start (#240, slice 4) | 47,876 | `0x9b4d17a7` | USB 3 |
 | with the design's state (#240, slice 5) | 49,044 | `0xb140965f` | USB 3, and `dla_fw describe` says what the design is |
 | with the second look for USB 3 (#240) | 49,116 | `0xf8fdb5e5` | USB 3, also after a sleeping computer woke |
+| with commands beside a stream (#300) | 53,136 | `0xbe959469` | USB 3; not installed |
 
 `dla_boot verify firmware.bin`, in the bootloader, compares a file with what is installed and prints
 the file's size and CRC-32; the image script prints the size only. Without the bootloader: unplug
