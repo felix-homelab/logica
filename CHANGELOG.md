@@ -228,9 +228,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 - **A capture that ended in failure says why, apart from one you stopped.** The capture's
   summary, its saved file and the `capture.done` event carry an optional `failure` with the
-  reason; it is absent for a stop and for a complete capture. MCP summaries and the window
-  show it, and the data that arrived is kept. The state is still `aborted` for both. Part of
-  #156. (#170)
+  reason; it is absent for a stop, for an end at a memory or disk limit and for a complete
+  capture. MCP summaries and the window show it, and the data that arrived is kept. The state is
+  still `aborted`. A file saved before this existed says nothing either way. (#170, #309)
 
 - **An analyser that runs Logica's own experimental firmware is listed.** That firmware cannot
   capture yet. The list now shows such an FNIRSI DLA with its model and the firmware's

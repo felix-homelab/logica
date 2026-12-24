@@ -158,8 +158,8 @@ with what the store counts it holds (`CaptureStore::resident_bytes`, the cache's
   hash of it (`usb/sn-1a2b3c4d`), not the number.
 - **Events** go to every attached client: `capture.progress`, `capture.done` (`stopped` is true
   whenever the capture ended early, a failure too; `failure` is set, with the reason, only when
-  it failed, so `stopped` without `failure` is a stop by the person; `limit` is set when the
-  engine ended it before memory or disk ran out), `capture.limit` (the capture guard's warning
+  it failed; `limit` is set when the engine ended it before memory or disk ran out. `stopped`
+  with neither is a stop by the person), `capture.limit` (the capture guard's warning
   and end, ADR 0018), `decoder.updated`
   and `analog.updated` (also on undo, redo, open and close), `view.changed`, `lease.changed`,
   `device.disconnected`, `command.executed`, and `state.changed`, which tells a window to read the
@@ -191,7 +191,7 @@ an optional trigger sample (time 0 for the person) and segments (a capture can h
 | segments | covered sample ranges |
 | notes | format surprises, dropped data, artefacts; shown to the person and in MCP summaries |
 | state | capturing, complete, aborted (ended early, kept up to there: the person stopped it, or it failed) |
-| failure | optional: why a capture ended in failure, as a sentence. Present only on an aborted capture that failed (a device error, a write error, a driver that stopped); absent for a stop by the person, for a complete capture and in files saved before it existed. Saved in the `.lacap` index; an older build ignores the key. The notes still carry the Info "was stopped" or the Warning "failed: why" |
+| failure | optional: why a capture ended in failure, as a sentence. Present only on an aborted capture that failed (a device error, a write error, a driver that stopped); absent for a stop by the person, for a complete capture and in files saved before it existed. In such an older file an aborted capture without it is not known to be a stop; only its notes say. Saved in the `.lacap` index; an older build ignores the key. The notes still carry the Info "was stopped" or the Warning "failed: why" |
 | artefact | a start-up artefact excluded from analysis (FNIRSI `.demo` captures) |
 | saved decoders | decoder settings found in an imported file; shown for comparison, never used by detection |
 | virtual analog channels | definitions of channels computed from the digital data (ADR 0010) |
