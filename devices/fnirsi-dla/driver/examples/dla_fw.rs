@@ -175,6 +175,12 @@ fn show(description: &Description) {
     );
     println!("Logica's firmware {major}.{minor}.{patch} on {model}, on USB {}.", description.link);
     println!("The FPGA's supply is {}.", if description.fpga_supply_on { "on" } else { "off" });
+    if let Some(design) = description.design {
+        println!("The design: {design:?}.");
+    }
+    if let Some(why) = description.usb2_why {
+        println!("On USB 2 because: {why:?}.");
+    }
     let can = |bit: u8, what: &str| {
         if description.capabilities & bit == 0 {
             println!("This firmware cannot {what}.");

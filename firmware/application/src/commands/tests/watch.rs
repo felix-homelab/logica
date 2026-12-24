@@ -246,6 +246,9 @@ fn a_frame_that_did_not_go_through_is_sent_again() {
 
     // a block that gets nothing out, for much longer than the tries: it does not give up
     let (mut commands, mut chip) = with_design(report(|_| {}));
+    // the design has answered before, as it has by the time a program sets an output
+    commands.host_set_up();
+    commands.tick(&mut chip, 0);
     host_switches_an_output_on(&mut commands, &mut chip);
     chip.link.deaf = true;
     commands.host_left();
@@ -289,7 +292,8 @@ fn a_block_left_on_by_a_host_that_crashed_is_started_afresh_and_left_on() {
     host_switches_an_output_on(&mut commands, &mut chip);
     send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
     let (starts, stops) = (chip.link.starts, chip.link.stops);
-    pass(&mut commands, &mut chip, HOST_SILENT_MS);
+    // one turn in between, in which the chip's loop ends a relay
+    pass(&mut commands, &mut chip, HOST_SILENT_MS + 10);
     assert_eq!(design_of(&mut chip).outputs_on, 0);
     assert_eq!((chip.link.starts, chip.link.stops), (starts + 1, stops + 1));
     assert!(chip.link.on.is_some());
