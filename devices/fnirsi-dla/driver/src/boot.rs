@@ -99,6 +99,11 @@ pub(crate) fn no_answer() -> DeviceError {
     DeviceError::new("The analyser did not answer the command.")
 }
 
+/// How much of a stream came; one that runs until it is stopped has no whole.
+fn so_much(got: usize, total: usize) -> String {
+    if total == usize::MAX { format!("{got} bytes") } else { format!("{got} of {total} bytes") }
+}
+
 /// The link over a `logica_device` transport: commands on bulk `0x02`, replies on bulk `0x82`.
 pub struct UsbLink<T: Transport> {
     transport: T,
@@ -231,7 +236,8 @@ impl<T: Transport> UsbLink<T> {
                     }
                     Err(error) => {
                         break Err(DeviceError::new(format!(
-                            "The stream failed after {got} of {total} bytes. {error}"
+                            "The stream failed after {}. {error}",
+                            so_much(got, total)
                         )));
                     }
                 },
@@ -242,7 +248,7 @@ impl<T: Transport> UsbLink<T> {
             }
             waiting -= 1;
             if done.data.is_empty() {
-                break Err(DeviceError::new(format!("The stream ended after {got} of {total} bytes.")));
+                break Err(DeviceError::new(format!("The stream ended after {}.", so_much(got, total))));
             }
             got += done.data.len();
             if !take(&done.data) {

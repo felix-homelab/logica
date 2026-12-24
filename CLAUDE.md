@@ -88,9 +88,12 @@ summary, changed in the same PR as they are.
 - One logical change per PR; CI warns from 400 changed lines of production code.
 - The version is one for everything and lives in the files: change it only with
   `node scripts/set-version.mjs X.Y.Z`, in a `chore(release)` PR. Tags `vX.Y.Z` and
-  `vX.Y.Z-rc.N` are signed and made by the maintainer only. The DLA's bootloader is the one
-  exception: its version is in `firmware/bootloader/Cargo.toml`, its changelog beside it, its
-  tags are `dla-bootloader-vX.Y.Z` (ADR 0017); a change to its image changes both.
+  `vX.Y.Z-rc.N` are signed and made by the maintainer only. The DLA has two exceptions. Its
+  bootloader's version is in `firmware/bootloader/Cargo.toml`, its changelog beside it, its
+  tags are `dla-bootloader-vX.Y.Z` (ADR 0017); a change to its image changes both. Its firmware
+  package's version is in `firmware/application/Cargo.toml` and changes in the PR that releases
+  the package, its changes stay in `CHANGELOG.md`, and its proposed tag is
+  `dla-firmware-vX.Y.Z`, with no release workflow yet (ADR 0022).
 - A PR that adds or renames a CI job updates the required checks in `.github/repo-settings.mjs`.
 
 ## Definition of done
