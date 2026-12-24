@@ -362,6 +362,10 @@ with words that say what is wrong.
   at divide 1 (1 GS/s), 8 at 2, 16 at 4, 32 at 8 (125 MS/s), each needing the memory. The
   driver offers those rates as the width's top and, after a capture there that dropped, says
   why in a note.
+- **Tag 14 (interface number)**, one word, added 2026-12-24 (#240): changes when an older
+  firmware or host could not use the design. A report without it is of interface 1, the only one
+  there is, so no design sends it yet. Our firmware says in its description when the number is not
+  its own.
 - **Tag 13 (rates offered)**, added 2026-12-23 (#241) for the fast design's release builds
   (`gateware/fast`, "The release build"): of the rates the widths allow, only those whose bit is
   set are to be offered. Those builds set all 15, so the rates the stock analyser lacks, such as

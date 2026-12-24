@@ -80,6 +80,12 @@ pub const TAG_PACKS: u16 = 8;
 /// past the table are ignored. A design without the field leaves the choice to the host. Added
 /// 2026-12-23 (#241).
 pub const TAG_OFFERED: u16 = 13;
+/// Tag 14: the design's interface number, one word. It changes when an older firmware or host
+/// could not use the design; a report without the field is of interface 1, as every design so
+/// far. Added 2026-12-24 (#240).
+pub const TAG_INTERFACE: u16 = 14;
+/// The interface this version of Logica and of its firmware are made for.
+pub const INTERFACE: u32 = 1;
 /// The stock analyser's sample rates in Hz, in the order of their index (`PROTOCOL.md`, "Rate
 /// index"): what the bits of tag 13 stand for.
 pub const STOCK_RATES_HZ: [u32; 15] = [

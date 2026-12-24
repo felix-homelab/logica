@@ -9,6 +9,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **An analyser with Logica's firmware says why it cannot capture.** The device list tells whether
+  its FPGA design is still starting, does not answer, does not fit the firmware or answers with
+  something else, and why it is on USB 2: no USB 3 computer, a link that did not hold, or a
+  command. The firmware restarts a silent design once by itself. It no longer switches outputs off
+  under a running capture stream without ending the stream first. Tested on the computer; not run
+  on a device. (#PR)
+
 - **An analyser with Logica's firmware comes up on USB 3 by itself** when it is plugged in, and on
   USB 2 when the port, the cable or the hub does not do USB 3. A lost USB 3 link is tried again
   first. If a computer cannot set the analyser up on either for a minute, it waits in Logica's

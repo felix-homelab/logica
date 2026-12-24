@@ -1,0 +1,173 @@
+//! What the describe reply says of the analyser's state: what is known of the design in the
+//! FPGA, and why the firmware is on USB 2. A design that stays silent gets its supply switched
+//! off and on once, by itself; after that the firmware says so and leaves it alone.
+//!
+//! The design is asked by the light's exchanges (`watch.rs`), so only while a computer is there
+//! and never while the host has the block or a link trains.
+
+use super::{Commands, FLASH, FPGA_SUPPLY, HSPI, LINK_USB3, LISTEN, LOAD, SET_LINE};
+use crate::Hardware;
+use crate::design::Design;
+use crate::fpga::OFF_MS;
+use crate::link::Why;
+
+/// How long after its supply comes on a design may take to answer: the FPGA loads its image
+/// for about 1.9 s. Silence before that says nothing.
+pub const LOAD_MS: u32 = 2_500;
+/// How often in a row the design is asked in vain before that counts.
+pub const SILENT_TRIES: u8 = 3;
+
+/// What an exchange with the design brought.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Answer {
+    None,
+    /// A frame that is no report.
+    Other,
+    Report(Design),
+}
+
+impl Answer {
+    pub(super) fn design(self) -> Option<Design> {
+        match self {
+            Self::Report(design) => Some(design),
+            _ => None,
+        }
+    }
+}
+
+/// The design's state as byte 13 of the describe reply has it; 0 is "no supply".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Answered = 2,
+    Silent = 3,
+    OtherInterface = 4,
+    NotAReport = 5,
+}
+const STARTING: u8 = 1;
+
+#[derive(Debug, Default)]
+pub(super) struct Health {
+    /// `None` while it is not known what the design is.
+    verdict: Option<Verdict>,
+    /// How long the FPGA has had its design started.
+    on_ms: u32,
+    in_vain: u8,
+    /// The supply is to go off and on; how long it is still off.
+    silent: bool,
+    off_ms: Option<u32>,
+    /// The one time is used up, or the host took the supply or the FPGA in hand.
+    hands_off: bool,
+    why: Option<Why>,
+}
+
+impl Health {
+    pub(super) const fn new() -> Self {
+        Self { verdict: None, on_ms: 0, in_vain: 0, silent: false, off_ms: None, hands_off: false, why: None }
+    }
+
+    pub(super) fn starting(&self) -> bool {
+        self.verdict.is_none()
+    }
+
+    /// Notes why the link is on USB 2.
+    pub(super) fn note(&mut self, why: Option<Why>) {
+        self.why = why;
+    }
+
+    pub(super) fn design_byte(&self, supply_on: bool) -> u8 {
+        match self.verdict {
+            _ if self.off_ms.is_some() => STARTING,
+            _ if !supply_on => 0,
+            None => STARTING,
+            Some(verdict) => verdict as u8,
+        }
+    }
+
+    pub(super) fn usb2_byte(&self, link: u8) -> u8 {
+        match self.why {
+            _ if link == LINK_USB3 => 0,
+            None => 0,
+            Some(Why::NoHost) => 1,
+            Some(Why::DidNotHold) => 2,
+            Some(Why::Asked) => 3,
+        }
+    }
+
+    /// A design started: nothing is known of it.
+    fn begin(&mut self) {
+        (self.verdict, self.on_ms, self.in_vain, self.silent) = (None, 0, 0, false);
+    }
+}
+
+impl Commands {
+    /// Takes in what the design answered. A report counts at once; silence and anything else
+    /// only when the design had its time to load, several times in a row, and never against
+    /// a design that has answered.
+    pub(super) fn design_answered(&mut self, answer: Answer) {
+        let health = &mut self.health;
+        if let Answer::Report(design) = answer {
+            health.verdict = Some(if design.fits { Verdict::Answered } else { Verdict::OtherInterface });
+            (health.in_vain, health.silent) = (0, false);
+            return;
+        }
+        if health.on_ms < LOAD_MS
+            || matches!(health.verdict, Some(Verdict::Answered | Verdict::OtherInterface))
+        {
+            return;
+        }
+        health.in_vain = health.in_vain.saturating_add(1);
+        if health.in_vain < SILENT_TRIES {
+            return;
+        }
+        match answer {
+            Answer::None if !health.hands_off => health.silent = true,
+            Answer::None => health.verdict = Some(Verdict::Silent),
+            _ => health.verdict = Some(Verdict::NotAReport),
+        }
+    }
+
+    /// Lets time pass for the design: notes a new start and does the one reload of a silent
+    /// one. Returns whether the supply is off for it, so that nothing is to be sent.
+    pub(super) fn design_passes<H: Hardware>(&mut self, hardware: &mut H, passed_ms: u32) -> bool {
+        if self.fpga.take_started() {
+            self.health.begin();
+            if self.watch.has_host() {
+                self.watch.light_due();
+            }
+        }
+        if let Some(left) = self.health.off_ms {
+            let left = left.saturating_sub(passed_ms);
+            self.health.off_ms = (left > 0).then_some(left);
+            if left == 0 {
+                self.fpga.switch(hardware, true);
+            }
+            return true;
+        }
+        self.health.on_ms = self.health.on_ms.saturating_add(passed_ms);
+        // the block drives lines into the FPGA: it is the host's, or off
+        if self.health.silent && self.hspi.is_none() && !self.watch.setting_up() {
+            (self.health.silent, self.health.hands_off) = (false, true);
+            self.health.off_ms = Some(OFF_MS);
+            self.watch.supply_goes();
+            self.fpga.switch(hardware, false);
+            return true;
+        }
+        false
+    }
+
+    /// A command that wants the FPGA as it is: a reload that is under way is finished first.
+    /// One that takes the supply or the FPGA in hand also ends the firmware's own reload.
+    pub(super) fn host_takes_the_fpga<H: Hardware>(&mut self, hardware: &mut H, code: u8) {
+        let takes = matches!(code, FPGA_SUPPLY | SET_LINE | FLASH | LISTEN | LOAD);
+        if !takes && code != HSPI {
+            return;
+        }
+        if let Some(left) = self.health.off_ms.take() {
+            hardware.wait_ms(left);
+            self.fpga.switch(hardware, true);
+        }
+        if takes {
+            (self.health.silent, self.health.hands_off) = (false, true);
+        }
+    }
+}

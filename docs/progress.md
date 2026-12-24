@@ -104,6 +104,9 @@ Logica
     │   ├── [~] USB 3 by itself from power-on, back to USB 2 when that fails, always with a
     │   │       way to the bootloader (#240): built and tested on the computer, not run on a
     │   │       device. Before, it started on USB 2 and moved only when asked
+    │   ├── [~] Says what it knows of the FPGA's design (with one reload of a silent one) and why
+    │   │       it is on USB 2, and the device list says it in words (#240): tested on the
+    │   │       computer, not run on a device
     │   ├── [~] A serial number of its own from the chip's ID (#268): built and tested on the
     │   │       computer, never read on a device
     │   ├── [~] Sets the design's light and switches outputs off when the host goes (#241, E1):
