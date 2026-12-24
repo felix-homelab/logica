@@ -2736,6 +2736,13 @@
         "connected": {
           "type": "boolean"
         },
+        "disconnectedWhy": {
+          "description": "Why the engine disconnected it by itself (its driver stopped unexpectedly), until it is\nconnected again. Its outputs are then not known to be off.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "holder": {
           "anyOf": [
             {

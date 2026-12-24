@@ -164,11 +164,13 @@ fn a_driver_that_panics_mid_capture_is_a_failure_with_the_data_kept() {
     let id = o["id"].as_str().unwrap().to_string();
     let c = summary(&mut e, &id);
     assert_eq!(c["state"], "aborted");
-    assert_eq!(c["failure"], "The device driver stopped unexpectedly.");
+    let why =
+        "The device driver stopped unexpectedly, so the device was disconnected. Connect it again to use it.";
+    assert_eq!(c["failure"], why);
     assert_eq!(c["sampleCount"], 1_000, "what arrived is kept");
     let Event::CaptureDone { stopped, failure, .. } = done(&rx, &id) else { unreachable!() };
     assert!(stopped);
-    assert_eq!(failure.as_deref(), Some("The device driver stopped unexpectedly."));
+    assert_eq!(failure.as_deref(), Some(why));
 }
 
 #[test]
