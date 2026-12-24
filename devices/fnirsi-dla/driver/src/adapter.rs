@@ -531,11 +531,11 @@ mod tests {
         let listed = |serial: Option<&str>, port: &str| {
             our_firmware_listing(&described(3), serial.map(Into::into), Some(port.into()), None)
         };
-        let here = listed(Some("00112233AABBCCDD"), "1-2");
-        assert_eq!(here.serial.as_deref(), Some("00112233AABBCCDD"), "the window shows it whole");
-        assert!(here.id.starts_with("usb/sn-") && !here.id.contains("AABB"), "{}", here.id);
-        assert_eq!(listed(Some("00112233AABBCCDD"), "3").id, here.id, "replugged elsewhere");
-        assert_ne!(listed(Some("00112233AABBCCDE"), "1-2").id, here.id, "another analyser");
+        let here = listed(Some("0011906183"), "1-2");
+        assert_eq!(here.serial.as_deref(), Some("0011906183"), "the window shows it whole");
+        assert!(here.id.starts_with("usb/sn-") && !here.id.contains("1190"), "{}", here.id);
+        assert_eq!(listed(Some("0011906183"), "3").id, here.id, "replugged elsewhere");
+        assert_ne!(listed(Some("0011906184"), "1-2").id, here.id, "another analyser");
         for placeholder in [Some("1337"), Some("0123456789"), Some(""), None] {
             let info = listed(placeholder, "1-2");
             assert_eq!((info.serial, info.id.as_str()), (None, "usb/1-2"), "{placeholder:?}");

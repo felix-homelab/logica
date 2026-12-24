@@ -68,6 +68,10 @@ addresses, is one fact from the HydraUSB3 code (Apache-2.0), found on 2026-12-23
 down in issue #268. No code was copied, and no WCH example or library was opened. The address
 has never been read on our chip, so it is unverified.
 
+How the ID becomes ten digits is ours, but for the mixing: its shifts and two factors are the last
+step of SplitMix64, a published generator (Steele, Lea and Flood, "Fast splittable pseudorandom
+number generators", 2014). They are written down from general knowledge; no code was opened.
+
 The stream endpoint and its test pattern (`src/usb3_block.rs`, `0xDB`) are written new from
 section 5.3 of `../usb3-research.md` and from what was measured on a DLA-32 Plus, which is
 in that note under "Read on a device".
