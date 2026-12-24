@@ -36,6 +36,8 @@ test('the identity says firmware, serial, connection and port, and what a placeh
   assert.equal(isPlaceholderSerial('0123456789ABCDEF'), false);
   assert.equal(isPlaceholderSerial('A1B2C3'), false);
   assert.equal(isPlaceholderSerial('4711'), false);
+  assert.equal(isPlaceholderSerial('5025903542'), false);
+  assert.equal(isPlaceholderSerial('0011906183'), false);
 });
 
 test('what a device does not report is said, not left out or guessed', () => {
@@ -125,8 +127,8 @@ test('the longest stream says how long it lasts at the slowest and the fastest r
 });
 
 test('copied text leaves the serial number out, the window shows it', () => {
-  const info = { ...dla, serial: '00112233AABBCCDD' };
-  assert.equal(identityFacts(info).find((f) => f.label === 'Serial number').value, '00112233AABBCCDD');
+  const info = { ...dla, serial: '0011906183' };
+  assert.equal(identityFacts(info).find((f) => f.label === 'Serial number').value, '0011906183');
   const text = aboutText(info, dlaCaps, rate);
   assert.doesNotMatch(text, /AABBCCDD/);
   assert.match(text, /Serial number: Reported, left out of copied text/);

@@ -22,15 +22,16 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
 - **Answers on USB 2**, high speed, polled, with the bootloader's descriptors: the same IDs,
   commands out on `0x02`, 64-byte replies in on `0x82`. A computer so sees one device before
   and after the firmware starts and keeps the driver it has for it.
-- **Has a serial number of its own**, on USB 2 and USB 3 alike: the chip's eight-byte ID, read once
-  at the start before USB, as 16 upper-case hex digits (`src/serial.rs`). It only reads. If the
-  flash cannot be read, or the ID is all `00` or all `FF`, it reports no serial number rather than
-  one that every unit shares. Where the ID lies is a fact from another project's code
-  (`PROVENANCE.md`). A serial number was there on the maintainer's analyser on USB 2 and USB 3, the
-  same on both (2026-12-24, [below](#installed-on-2026-12-24-what-ran)). The bootloader still says
-  `1337`, so an analyser changes its serial number while it is in the bootloader, and Logica finds
-  it again by its USB port. To Windows the new number is a new device, which gets its driver by
-  itself where nothing else claims the ID (not tried).
+- **Has a serial number of its own**, on USB 2 and USB 3 alike: ten decimal digits, computed from
+  the chip's eight-byte ID ([how](#the-serial-number)), which is read once at the start before USB
+  (`src/serial.rs`). It only reads. If the flash cannot be read, or the ID is all `00` or all `FF`,
+  it reports no serial number rather than one that every unit shares. Where the ID lies is a fact
+  from another project's code (`PROVENANCE.md`). A serial number was there on the maintainer's
+  analyser on USB 2 and USB 3, the same on both (2026-12-24,
+  [below](#installed-on-2026-12-24-what-ran)); that image still gave the ID itself, as 16 hex
+  digits. The bootloader still says `1337`, so an analyser changes its serial number while it is in
+  the bootloader, and Logica finds it again by its USB port. To Windows the new number is a new
+  device, which gets its driver by itself where nothing else claims the ID (not tried).
 - **Sets the design's light and keeps outputs from being left on** (`src/commands/watch.rs`), only
   for a design that reports tag 12. It asks the design for its report itself, with the HSPI block,
   and leaves the block as it was. It is in the image installed on 2026-12-24, and the fast design's
@@ -214,6 +215,45 @@ runs beside a firmware that, once a computer has set the device up, asks it for 
 switches its supply off and on once when it stays silent and then says that it is silent
 ([below](#what-describe-says-of-the-design-and-of-usb-2)); what FNIRSI's design does with that
 (its light, its outputs) has not been looked at.
+
+## The serial number
+
+Ten decimal digits, leading zeros kept, from the chip's eight-byte ID (#310). **The function must
+never change after the first release,** because computers and Logica recognise an analyser by its
+number. With all arithmetic modulo 2^64:
+
+1. `x` is the eight bytes in the order they are read, as a little-endian number (the first byte is
+   the lowest).
+2. `x = (x xor (x >> 30)) * 0xBF58476D1CE4E5B9`
+3. `x = (x xor (x >> 27)) * 0x94D049BB133111EB`
+4. `x = x xor (x >> 31)`
+5. The serial number is `x mod 10^10`, written with ten digits.
+
+Steps 2 to 4 are the last step of the SplitMix64 generator: every bit of the ID reaches every digit,
+so that chips of one batch, whose IDs may differ in a few bits only, get numbers far apart. Test
+vectors, all with made-up IDs (`the_numbers_never_change` in `src/serial.rs`):
+
+| ID, first byte first | Serial number |
+|---|---|
+| `01 02 03 04 05 06 07 08` | `5660805383` |
+| `01 23 45 67 89 AB CD EF` | `5025903542` |
+| `01 23 45 67 89 AB CD EE` | `7643895013` |
+| `00 00 00 00 00 00 00 01` | `7780570806` |
+| `01 00 00 00 00 00 00 00` | `7940578789` |
+| `11 22 33 44 55 66 00 2A` | `0011906183` |
+| all `00`, all `FF`, not readable | none |
+
+- **Two analysers can share a number, which is unlikely:** the chance that any two do is about
+  1 in 20,000 among 1,000 analysers and 1 in 200 among 10,000. It only matters when both are used
+  on one computer, and for two given analysers it is 1 in 10^10. With eight digits it would be about
+  1 in 200 among 1,000 and 2 in 5 among 10,000.
+- **The number does not show the chip's ID,** but this is not a security feature: the function is
+  public, and who has a guess at an ID can check it.
+- **An analyser that had the 16 hex digits** (a firmware from before this) counts once as a new
+  device: another device id in Logica, another device for Windows. The app keeps its settings by
+  model, so they stay.
+- One chip in 10^10 gets `0123456789`, which FNIRSI's firmware reports on every unit. Logica then
+  knows it by its USB port, as it does those.
 
 ## How it is built
 
@@ -1106,8 +1146,8 @@ one.
 - A program frozen for more than 2 s while samples come gets a failed read, not a wait. Seen on
   2026-12-24.
 - After each of 50 captures, the next opening has the design's report. Seen on 2026-12-24.
-- The serial number is there on USB 2 and on USB 3, the same (seen on 2026-12-24), and the app
-  finds the analyser again by it (not tried).
+- The serial number has ten digits (not run) and is there on USB 2 and on USB 3, the same (seen on
+  2026-12-24 with the 16 digits of before), and the app finds the analyser again by it (not tried).
 - The analyser says "Logica 0.1.0" to `dla_probe` (seen on 2026-12-24) and in the app, and the
   app and an update take it over an installed 0.2.0 without calling it older or newer.
 - The light: white on USB 3 with the design loaded, yellow on USB 2, red with a fault, and the
