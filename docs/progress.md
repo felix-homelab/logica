@@ -265,7 +265,8 @@ Logica
     │   │   │           has the parts they set: the release's has the
     │   │   │           trigger, the outputs and the light. A start can name the lanes in
     │   │   │           use, and the others cost nothing (G8, in simulation; builds 240 to
-    │   │   │           242); the driver does not name them yet.
+    │   │   │           242); the driver names them to a design that says it takes
+    │   │   │           them (D5, against the fake firmware).
     │   │   │           The trigger's rule has its reference and test vectors there, and its
     │   │   │           gateware part fires on the same samples in simulation. The release's
     │   │   │           build has it in: the 250 words before the trigger in the first block,
