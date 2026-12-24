@@ -1,0 +1,446 @@
+//! Made-up captures: the Nucleo's pattern as an analyser with its own clock would see it, with
+//! drift, jitter and port skew, and faults put in one at a time.
+
+use logica_core::Sample;
+use logica_core::capture::ChannelInfo;
+use logica_core::store::Level;
+use logica_device::{Block, BlockSink};
+use logica_fnirsi_dla::capture::Feeder;
+
+use super::check::{Checker, Config, Reported, Verdict, port_of};
+use super::pattern::{Kind, Pattern};
+use super::{Sink, options};
+
+/// Seconds by which the Nucleo's ports D, E, F and G switch after their step.
+const SKEW: [f64; 4] = [0.0, 100e-9, 200e-9, 300e-9];
+const ALL: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+struct World {
+    pattern: Pattern,
+    rate_hz: f64,
+    wired: u32,
+    /// The clocks apart, and by how much that changes back and forth.
+    drift: f64,
+    wander: f64,
+    /// The sample of step 0.
+    start: f64,
+}
+
+impl World {
+    fn new(kind: Kind, wired: u32) -> Self {
+        Self {
+            pattern: Pattern { kind, step_hz: 10_000, seed: 7 },
+            rate_hz: 10e6,
+            wired,
+            drift: 300e-6,
+            wander: 5e-7,
+            start: 12_345.0,
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn time(&self, k: u64) -> f64 {
+        let p = self.rate_hz / self.pattern.step_hz as f64;
+        // the drift swings slowly, as with warmth: once an hour
+        let swing = 3600.0 * self.pattern.step_hz as f64;
+        let turn = std::f64::consts::TAU / swing;
+        self.start
+            + k as f64 * p * (1.0 + self.drift)
+            + p * self.wander * (1.0 - (k as f64 * turn).cos()) / turn
+    }
+
+    /// Each input's edges of the steps `from..to`.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn edges(&self, from: u64, to: u64) -> Vec<Vec<u64>> {
+        let mut edges = vec![Vec::new(); 32];
+        let mut before = from.checked_sub(1).map_or(0, |k| self.pattern.word(k));
+        for k in from..to {
+            let word = self.pattern.word(k);
+            for (n, edges) in edges.iter_mut().enumerate() {
+                if (word ^ before) & self.wired & (1 << n) != 0 {
+                    let jitter = f64::from((k as u32).wrapping_mul(2_654_435_761) >> 30) / 2.0 - 0.75;
+                    edges.push((self.time(k) + SKEW[port_of(n)] * self.rate_hz + jitter).round() as u64);
+                }
+            }
+            before = word;
+        }
+        edges
+    }
+
+    fn checker(&self) -> Checker {
+        Checker::new(&Config {
+            pattern: self.pattern,
+            rate_hz: self.rate_hz,
+            wired: self.wired,
+            tolerance_ns: 500.0,
+            join: false,
+        })
+    }
+
+    fn sample(&self, k: u64) -> u64 {
+        self.edges(k, k + 1); // no edge need be there
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let sample = self.time(k) as u64;
+        sample
+    }
+}
+
+/// The edges before `end`, handed over in pieces of `piece` samples.
+fn feed(checker: &mut Checker, edges: &[Vec<u64>], from: u64, end: u64, piece: u64) {
+    let mut next = vec![0; edges.len()];
+    let mut at = from;
+    while at < end {
+        at = (at + piece).min(end);
+        for (n, edges) in edges.iter().enumerate() {
+            while next[n] < edges.len() && edges[next[n]] < at {
+                checker.edge(n, edges[next[n]]);
+                next[n] += 1;
+            }
+        }
+        checker.advance(at);
+    }
+}
+
+/// Judges `steps` steps of `world` after `fault` had its way with the edges.
+fn judge(
+    world: &World,
+    steps: u64,
+    reported: Reported,
+    fault: impl FnOnce(&mut Vec<Vec<u64>>),
+) -> (Checker, Verdict) {
+    let mut edges = world.edges(0, steps);
+    fault(&mut edges);
+    let mut checker = world.checker();
+    // a fault may move the edges up to 4000 steps: the view ends before that shows
+    feed(&mut checker, &edges, 0, world.sample(steps - 4000), 100_000);
+    let verdict = checker.finish(reported);
+    (checker, verdict)
+}
+
+fn text(verdict: &Verdict) -> String {
+    verdict.lines.join("\n")
+}
+
+/// Takes the samples `from..to` out of the view: the edges in it go, and the level after it
+/// comes at `to`.
+fn hold(edges: &mut [Vec<u64>], from: u64, to: u64) {
+    for edges in edges {
+        let inside = edges.iter().filter(|&&at| at >= from && at < to).count();
+        edges.retain(|&at| at < from || at >= to);
+        if inside % 2 == 1 {
+            edges.insert(edges.partition_point(|&at| at < to), to);
+        }
+    }
+}
+
+/// Cuts `length` samples out of the capture at `from`: what follows comes that much earlier.
+fn cut(edges: &mut [Vec<u64>], from: u64, length: u64) {
+    hold(edges, from, from + length);
+    for edges in edges {
+        for at in edges.iter_mut().filter(|at| **at >= from + length) {
+            *at -= length;
+        }
+    }
+}
+
+/// Sends the `length` samples before `at` twice.
+fn repeat(edges: &mut [Vec<u64>], at: u64, length: u64) {
+    for edges in edges {
+        let again: Vec<u64> = edges
+            .iter()
+            .filter(|&&edge| edge >= at - length && edge < at)
+            .map(|&edge| edge + length)
+            .collect();
+        let mut all: Vec<u64> = edges.iter().copied().filter(|&edge| edge < at).collect();
+        // back to the level at the stretch's start
+        if again.len() % 2 == 1 {
+            all.push(at);
+        }
+        all.extend(again);
+        all.extend(edges.iter().filter(|&&edge| edge >= at).map(|&edge| edge + length));
+        all.sort_unstable();
+        *edges = all;
+    }
+}
+
+#[test]
+fn every_kind_passes_with_drift_jitter_and_skew() {
+    for kind in [Kind::Busy, Kind::Slow, Kind::Burst, Kind::One(5), Kind::Rare] {
+        for wired in [ALL, 1] {
+            if wired == 1 && kind == Kind::One(5) {
+                continue;
+            }
+            let world = World::new(kind, wired);
+            let (checker, verdict) = judge(&world, 80_000, Reported::default(), |_| {});
+            assert!(!verdict.failed, "{kind:?} {wired:x}:\n{}", text(&verdict));
+            assert!(checker.steps > 75_000);
+        }
+    }
+}
+
+#[test]
+fn two_hours_of_a_drifting_clock_pass_in_constant_memory() {
+    for (kind, wired) in [(Kind::Busy, ALL), (Kind::Busy, 1), (Kind::Rare, 1), (Kind::Burst, 1)] {
+        let mut world = World::new(kind, wired);
+        (world.pattern.step_hz, world.rate_hz) = (100, 1e6);
+        let mut checker = world.checker();
+        let (steps, mut from) = (720_000, 0);
+        let mut lines = Vec::new();
+        for first in (0..steps).step_by(20_000) {
+            // jitter and skew stay within a step, so each batch of steps ends before the next
+            let edges = world.edges(first, first + 20_000);
+            let to = world.sample(first + 19_999) + 100;
+            feed(&mut checker, &edges, from, to, 3_000_000);
+            from = to;
+            lines.extend(checker.take_lines());
+        }
+        let verdict = checker.finish(Reported::default());
+        assert!(!verdict.failed, "{kind:?} {wired:x}: {}", text(&verdict));
+        assert_eq!(lines.len(), 119, "one line a minute, less what is still to be judged");
+        assert!(lines[0].contains("1 min"), "{}", lines[0]);
+    }
+}
+
+/// The run's own numbers: 50 MS/s and 100,000 steps a second, where a pause of the burst kind
+/// lasts 0.65 s and one of the rare kind 5 s.
+#[test]
+fn long_pauses_at_the_runs_rates_pass() {
+    for kind in [Kind::Burst, Kind::Rare] {
+        let mut world = World::new(kind, 1);
+        (world.pattern.step_hz, world.rate_hz, world.drift) = (100_000, 50e6, -80e-6);
+        let (checker, verdict) = judge(&world, 2_000_000, Reported::default(), |_| {});
+        assert!(!verdict.failed, "{kind:?}: {}", text(&verdict));
+        assert!(checker.steps > 1_900_000);
+    }
+}
+
+#[test]
+fn a_wrong_value_is_found_on_its_input() {
+    let world = World::new(Kind::Busy, ALL);
+    let at = world.sample(20_000) + 300;
+    let (checker, verdict) = judge(&world, 40_000, Reported::default(), |edges| {
+        // a pulse of 0.4 ms, over the middle of a few steps
+        let place = edges[9].partition_point(|&edge| edge < at);
+        edges[9].splice(place..place, [at, at + 4000]);
+        edges[9].sort_unstable();
+    });
+    assert!(verdict.failed);
+    let wrong: Vec<usize> = (0..32).filter(|&n| checker.inputs[n].wrong > 0).collect();
+    assert_eq!(wrong, [9], "{}", text(&verdict));
+    assert!((2..=8).contains(&checker.inputs[9].wrong), "{}", text(&verdict));
+    assert_eq!((checker.held.places, checker.missing.places, checker.doubled.places), (0, 0, 0));
+}
+
+#[test]
+fn an_edge_out_of_place_is_found() {
+    for wired in [ALL, 1] {
+        let world = World::new(Kind::Busy, wired);
+        let (checker, verdict) = judge(&world, 40_000, Reported::default(), |edges| {
+            // 2 us late, where 0.6 us is allowed
+            let place = edges[0].len() / 2;
+            edges[0][place] += 20;
+        });
+        assert!(verdict.failed, "{wired:x}: {}", text(&verdict));
+        assert_eq!((checker.inputs[0].misplaced, checker.inputs[0].wrong), (1, 0), "{}", text(&verdict));
+    }
+}
+
+#[test]
+fn a_drop_counts_as_reported_only_when_the_analyser_says_so() {
+    for (kind, wired) in [(Kind::Busy, ALL), (Kind::Busy, 1), (Kind::Slow, ALL)] {
+        let world = World::new(kind, wired);
+        let (from, to) = (world.sample(30_000) + 500, world.sample(33_000) + 200);
+        let reported = Reported { places: 1, samples: to - from };
+        for (reported, fails) in [(reported, false), (Reported::default(), true)] {
+            let (checker, verdict) = judge(&world, 60_000, reported, |edges| hold(edges, from, to));
+            assert_eq!(verdict.failed, fails, "{kind:?} {wired:x}: {}", text(&verdict));
+            assert_eq!(checker.held.places, 1, "{}", text(&verdict));
+            assert!(checker.held.samples.abs_diff(to - from) < 140_000, "{}", text(&verdict));
+            assert_eq!((checker.missing.places, checker.doubled.places), (0, 0), "{}", text(&verdict));
+        }
+    }
+}
+
+#[test]
+fn a_missing_and_a_doubled_stretch_are_found_with_their_length() {
+    for (kind, wired) in [(Kind::Busy, ALL), (Kind::Busy, 1), (Kind::Slow, ALL), (Kind::Slow, 1)] {
+        let world = World::new(kind, wired);
+        for length in [70, 4_000, 3_000_000] {
+            let at = world.sample(30_000) + 111;
+            let (checker, verdict) =
+                judge(&world, 90_000, Reported::default(), |edges| cut(edges, at, length));
+            assert!(verdict.failed);
+            assert_eq!(checker.missing.places, 1, "{kind:?} {wired:x} {length}: {}", text(&verdict));
+            assert!(checker.missing.samples.abs_diff(length) < 40, "{}", text(&verdict));
+            let got = (checker.doubled.places, checker.unplaced, checker.held.places);
+            assert_eq!(got, (0, 0, 0), "{kind:?} {wired:x} {length}: {}", text(&verdict));
+
+            let (checker, verdict) =
+                judge(&world, 90_000, Reported::default(), |edges| repeat(edges, at, length));
+            assert!(verdict.failed);
+            assert_eq!(checker.doubled.places, 1, "{kind:?} {wired:x} {length}: {}", text(&verdict));
+            assert!(checker.doubled.samples.abs_diff(length) < 40, "{}", text(&verdict));
+            assert_eq!(checker.missing.places, 0, "{}", text(&verdict));
+        }
+    }
+}
+
+#[test]
+fn swapped_inputs_are_named() {
+    let world = World::new(Kind::Busy, ALL);
+    let (_, verdict) = judge(&world, 30_000, Reported::default(), |edges| edges.swap(3, 4));
+    let text = text(&verdict);
+    assert!(verdict.failed);
+    assert!(text.contains("IN3: carries the signal of IN4: the wires are swapped"), "{text}");
+    assert!(text.contains("IN4: carries the signal of IN3"), "{text}");
+    assert!(text.contains("IN5: ok"), "{text}");
+}
+
+#[test]
+fn an_input_that_is_not_connected_is_named() {
+    for (wired, gone) in [(ALL, 7), (3, 1), (1, 0)] {
+        let world = World::new(Kind::Busy, wired);
+        let (_, verdict) = judge(&world, 30_000, Reported::default(), |edges| edges[gone].clear());
+        let text = text(&verdict);
+        assert!(verdict.failed);
+        assert!(text.contains(&format!("IN{gone}: no edge at all: not connected")), "{text}");
+        if wired != 1 {
+            assert!(text.contains("IN0: ok"), "{wired:x}: {text}");
+        }
+        assert!(text.contains("Held: 0 places"), "{wired:x}: {text}");
+    }
+}
+
+#[test]
+fn a_pattern_that_stops_or_ran_too_short_fails() {
+    let world = World::new(Kind::Busy, ALL);
+    let mut checker = world.checker();
+    feed(&mut checker, &world.edges(0, 20_000), 0, world.sample(40_000), 100_000);
+    let verdict = checker.finish(Reported::default());
+    assert!(verdict.failed && text(&verdict).contains("Held: 1 places"), "{}", text(&verdict));
+
+    let (_, verdict) = judge(&world, 9_000, Reported::default(), |_| {});
+    assert!(verdict.failed && text(&verdict).contains("less than the 1 s"), "{}", text(&verdict));
+}
+
+#[test]
+fn a_capture_that_began_late_joins_the_pattern() {
+    let world = World::new(Kind::Busy, ALL);
+    // the first 3000 steps were before the capture
+    let edges = world.edges(3_000, 40_000);
+    let mut checker = world.checker();
+    feed(&mut checker, &edges, 0, world.sample(39_999), 100_000);
+    let lines = checker.take_lines().join("\n");
+    let verdict = checker.finish(Reported::default());
+    assert!(!verdict.failed, "{lines}\n{}", text(&verdict));
+    assert!(lines.contains("the pattern was found at step 300"), "{lines}");
+}
+
+#[test]
+fn a_stray_edge_long_before_the_pattern_does_not_become_its_start() {
+    let mut world = World::new(Kind::Busy, 1);
+    world.start = 2_000_000_000.0;
+    let mut edges = world.edges(0, 40_000);
+    edges[0].splice(0..0, [1_000, 1_050]);
+    let mut checker = world.checker();
+    feed(&mut checker, &edges, 0, world.sample(39_999), 10_000_000);
+    let verdict = checker.finish(Reported::default());
+    assert!(!verdict.failed, "{}", text(&verdict));
+}
+
+#[test]
+fn a_rare_pattern_is_joined_at_a_trigger() {
+    for wired in [ALL, 1] {
+        let world = World::new(Kind::Rare, wired);
+        // the capture begins 32 samples before IN0 rises at the third event
+        let event = world.pattern.first_event(0) + 2 * world.pattern.rare_every();
+        let begin = world.sample(event) - 32;
+        let mut edges = world.edges(event, event + 4 * world.pattern.rare_every());
+        for edge in edges.iter_mut().flatten() {
+            *edge -= begin;
+        }
+        let end = world.sample(event + 4 * world.pattern.rare_every() - 1) - begin;
+        let mut checker = Checker::new(&Config {
+            pattern: world.pattern,
+            rate_hz: world.rate_hz,
+            wired,
+            tolerance_ns: 500.0,
+            join: true,
+        });
+        feed(&mut checker, &edges, 0, end, 1_000_000);
+        let verdict = checker.finish(Reported::default());
+        assert!(!verdict.failed, "{wired:x}: {}", text(&verdict));
+    }
+}
+
+#[test]
+fn the_drivers_own_notes_are_read() {
+    let info =
+        ChannelInfo { index: 0, name: String::new(), colour: None, enabled: true, threshold_volts: None };
+    let mut reported = Reported::default();
+    for drops in [1, 3] {
+        let mut feeder = Feeder::new(vec![0], vec![info.clone()], 1e6, Sample::MAX);
+        for place in 0..drops {
+            feeder.dropped(1000 * place, 250);
+        }
+        reported.read(&feeder.drop_note().unwrap());
+    }
+    assert_eq!(reported, Reported { places: 4, samples: 1000 });
+    reported.read("Part of the stream did not come through: 30 samples in 2 places, the first 1.000 ms");
+    reported.read("The capture ended at the 10 samples asked for (1.0 s).");
+    assert_eq!(reported, Reported { places: 6, samples: 1030 });
+}
+
+#[test]
+fn a_busy_stretch_of_bits_gives_the_same_edges() {
+    let world = World::new(Kind::Busy, 1);
+    let mut sink = Sink { checker: world.checker(), channels: Vec::new(), reported: Reported::default() };
+    let info =
+        ChannelInfo { index: 0, name: String::new(), colour: None, enabled: true, threshold_volts: None };
+    sink.begin(&[info], &[Level::Low], world.rate_hz).unwrap();
+    let (edges, end) = (world.edges(0, 12_000), world.sample(12_000));
+    let mut high = 0;
+    for start in (0..end).step_by(6_400) {
+        let count = (end - start).min(6_400);
+        let mut words = vec![0u64; 100];
+        for at in 0..count {
+            let flips = edges[0].partition_point(|&edge| edge <= start + at);
+            words[usize::try_from(at / 64).unwrap()] |= (flips as u64 & 1) << (at % 64);
+            high = flips % 2;
+        }
+        sink.block(Block::Bits { slot: 0, start, words: &words, count }).unwrap();
+        sink.block(Block::Advance { end: start + count }).unwrap();
+        assert_eq!(sink.checker.level_after(0), high == 1);
+    }
+    let verdict = sink.checker.finish(sink.reported);
+    assert!(!verdict.failed, "{}", text(&verdict));
+}
+
+#[test]
+fn the_words_on_the_command_line() {
+    let words = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
+    let got = options(&words("one3 100000 9 --channels 8 --seconds 5 --wired f0f")).unwrap();
+    assert_eq!((got.config.pattern.kind, got.config.wired, got.seconds), (Kind::One(3), 0x0f, 5));
+    for wrong in ["busy 5 1", "busy 1000", "often 1000 1", "busy 1000 1 --wired 0", "one32 1000 1"] {
+        assert!(options(&words(wrong)).is_none(), "{wrong}");
+    }
+}
+
+/// The same values as the Nucleo's `pattern.h` gives.
+#[test]
+fn the_pattern_is_the_one_the_nucleo_computes() {
+    let at = |kind, k| Pattern { kind, step_hz: 1000, seed: 42 }.word(k);
+    let got: Vec<u32> = [
+        (Kind::Busy, 0),
+        (Kind::Busy, 1),
+        (Kind::Busy, 1 << 33),
+        (Kind::Slow, 1090),
+        (Kind::Burst, 70_000),
+        (Kind::One(3), 1001),
+        (Kind::Rare, 1000 + 2500 + 17),
+    ]
+    .map(|(kind, k)| at(kind, k))
+    .to_vec();
+    assert_eq!(got, [0xffff_ffff, 0xf5f0_1b2c, 0xb65b_18c3, 0x36dc_341c, 0xf603_149a, 0, 0x10]);
+}
