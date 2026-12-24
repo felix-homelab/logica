@@ -315,8 +315,8 @@ Logica
     │   │   │   │       four losses of the USB 3 link within minutes of a cable being connected
     │   │   │   │       not explained; the inputs designs still at 60 MHz
     │   │   │   ├── [x] stream: the packer's blocks as frames, from a test pattern at up to
-    │   │   │   │       25 MS/s, the link at 60 MHz; on a device every sample checked by the
-    │   │   │   │       host's decoder, drops reported
+    │   │   │   │       100 MS/s, the link at 120 MHz; on a device every sample checked by
+    │   │   │   │       the host's decoder, drops reported (2026-12-18, gateware/stream)
     │   │   │   └── [x] Taking settings from the MCU
     │   │   │       ├── [x] hear: receives the MCU's frames, CRC checked, and echoes them;
     │   │   │       │       on a device every frame of 1 to 256 words came back right

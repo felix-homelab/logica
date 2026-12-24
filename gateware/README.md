@@ -8,7 +8,8 @@ PHY in `memory/`. The status list below says what each has been shown to do on a
 This folder is the planned home of Logica's own FPGA design for the FNIRSI DLA-16/32 Plus:
 sampling, the capture memory, the trigger, the PWM outputs and the link to the MCU. The bootloader
 and MCU firmware go in [`firmware/`](../firmware/README.md). Both live in the same repository as
-the host software and are released with it (ADR 0012).
+the host software (ADR 0012). The capture design has the version of the DLA's firmware package,
+not the app's (ADR 0022); no release of that package exists yet.
 
 ## Status
 
@@ -37,7 +38,8 @@ the host software and are released with it (ADR 0012).
   gives the same blocks as the reference encoder, word for word (2026-12-14). Placed and
   routed for the PGL22G it takes under 5 % of the LUTs and two or three block RAMs and reaches
   116 MHz when asked for 100 MHz and about 160 MHz at most (2026-12-15); it takes one sample in a clock cycle. A second one,
-  `word_packer`, takes a word of up to eight samples a clock, for `fast/` (2026-12-20, simulated).
+  `word_packer`, takes a word of up to eight samples a clock, for `fast/` (2026-12-20,
+  simulated; it has since run on a device inside `fast/`).
 - [`stream/`](stream/README.md) puts the two together: a test pattern sampled at up to
   100 MS/s on 100 MHz from the FPGA's PLL, packed by the packer and sent one block in a frame over the link. The link
   first ran at 60 MHz (236 MB/s, measured 2026-12-15) and since 2026-12-18 runs at 120 MHz, the MCU's own
@@ -75,8 +77,9 @@ the host software and are released with it (ADR 0012).
   on a DLA-32 Plus the memory runs at 400 MHz without a wrong bit. A start-up fault in about
   one load in five was fixed by holding the I/O clocks at their buffers until the cells are let
   go (#178; [memory/README.md](memory/README.md)).
-- Verilog and Pango Design Suite are what that first design uses, not a decision: no hardware
-  description language or toolchain is chosen for the real design, and no layout is decided.
+- The first release's capture design is `fast/`'s release build
+  ([ADR 0020](../docs/adr/0020-one-capture-design-settings-and-report.md)), in Verilog and built
+  with Pango Design Suite like the other designs here.
 - The part is a **Pango PGL22G in the MBG324 package** (the open firmware project names it; the
   vendor bitstream's device ID `0x0303899` is shared with the PGL22GS), built for the 8-bit
   slave-parallel configuration interface (`AA 08` after `0xFF` padding). The two models use
@@ -139,8 +142,11 @@ than it. A design that only equals FNIRSI's is not the goal. What that means for
   down in [PROTOCOL.md](../devices/fnirsi-dla/docs/PROTOCOL.md) is not repeated in ours.
 
 Each of these is open until it has been measured on a device and written down with the
-measurement; today none is met (the MCU firmware's test stream gives 219 to 262 MB/s,
-[firmware/application/README.md](../firmware/application/README.md)).
+measurement; today none is met ([progress.md](../docs/progress.md), "The goal"). For the stream
+rate: our relay has carried 250 MB/s of a test pattern for 5.1 h and passes about 268 MB/s at
+most, and the MCU firmware's own test stream has passed about 310 MB/s
+([firmware/application/README.md](../firmware/application/README.md),
+[firmware/usb3-research.md](../firmware/usb3-research.md)).
 
 ## The rule
 

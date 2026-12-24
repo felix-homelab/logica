@@ -469,9 +469,9 @@ Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-set
 The fast design's builds with the modes send tag 12 and the status words since version 0.5.0 of
 their reports, and take the lanes in use since 0.6.0, in simulation
 ([gateware/fast](../../../gateware/fast/README.md), "The settings and the status"), and its release
-build tags 9 and 11; no design sends tag 10 yet. The driver uses tags 9 and 12, for the trigger and
-the lanes in use, and does not use tag 11 yet. A field that is absent means the design does not
-have the feature.
+build tags 9 and 11; no design sends tag 10 yet. The driver uses tags 9, 11 and 12, for the
+trigger, the outputs ("The driver's side of the outputs") and the lanes in use, and does not use
+tag 10 yet. A field that is absent means the design does not have the feature.
 
 | Tag | Content |
 |---|---|
@@ -686,7 +686,5 @@ be; they are covered by the tests in `protocol/` and the driver only.
 
 ## Not decided
 
-- How the stream is asked for and how a capture's settings travel (rate, channels, trigger):
-  that belongs to the commands of our firmware.
-- Whether the memory of the analyser holds blocks as they are sent, or samples packed in
-  another way.
+- What the analyser's memory holds in a Buffer mode, which is not started: blocks as they are
+  sent, as in Stream, or samples packed in another way.

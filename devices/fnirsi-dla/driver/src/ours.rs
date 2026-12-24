@@ -1,7 +1,9 @@
-//! The host side of our own MCU firmware (`firmware/application`). The firmware cannot capture;
-//! what it can do is here: say what it is, switch the FPGA's supply, read the MCU's ports, set
-//! single lines to the FPGA, load an FPGA image without writing the flash, and go back to the
-//! bootloader.
+//! The host side of our own MCU firmware (`firmware/application`): say what it is, switch the
+//! FPGA's supply, read the MCU's ports, set single lines to the FPGA, talk to the flash on the
+//! FPGA's bus and listen there, load an FPGA image without writing the flash, try the USB 3 link,
+//! send frames to a design and ask it for its report, have the design's blocks relayed, and go
+//! back to the bootloader. The firmware samples nothing itself: a capture design in the FPGA
+//! does, and the capture (`capture.rs`) goes through here.
 //!
 //! The wire format is in [`crate::ours_wire`] (the protocol crate's `ours` module). This talks
 //! through the same [`Link`] as the bootloader's client, so the tests run it against the
@@ -9,8 +11,9 @@
 //! adapter uses it to list such an analyser. None of it is an engine command or reachable
 //! through MCP.
 //!
-//! It has run against the firmware on a DLA-32 Plus (2026-12-14): every command here was sent
-//! and answered as the tests expect.
+//! It has run against the firmware on a DLA-32 Plus since 2026-12-14. What has run there of what
+//! was added since is in `firmware/application/README.md`; the trigger table, the outputs and a
+//! start with settings have been tested against the fake firmware only.
 
 use std::fmt;
 use std::time::{Duration, SystemTime};
