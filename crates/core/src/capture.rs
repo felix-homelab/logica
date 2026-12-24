@@ -114,7 +114,8 @@ pub struct CaptureMeta {
     pub notes: Vec<Note>,
     pub state: CaptureState,
     /// Why the capture ended in failure, as a sentence. Only on an `aborted` capture that failed;
-    /// absent for a stop by the person, a complete capture and files saved before it existed.
+    /// absent for a stop by the person, a complete capture and files saved before it existed
+    /// (there it says nothing about how an `aborted` capture ended).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
     /// Which limit ended the capture, when the engine ended it to keep memory or disk from

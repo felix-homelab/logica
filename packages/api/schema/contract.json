@@ -1637,7 +1637,7 @@
           "type": "array"
         },
         "failure": {
-          "description": "Why the capture ended in failure; absent for a stop by the person and a complete capture.",
+          "description": "Why the capture ended in failure; absent for a stop by the person, an end at a limit and a\ncomplete capture. A file saved before it existed has none either: there, not known.",
           "type": [
             "string",
             "null"
@@ -3068,7 +3068,7 @@
               "type": "string"
             },
             "failure": {
-              "description": "Why the capture failed, as a sentence; absent for a stop by the person and for a\ncomplete capture.",
+              "description": "Why the capture failed, as a sentence; absent for a stop by the person, an end at a\nlimit (`limit`) and a complete capture.",
               "type": [
                 "string",
                 "null"

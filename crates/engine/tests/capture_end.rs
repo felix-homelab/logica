@@ -15,6 +15,8 @@ use logica_engine::{Actor, Engine, EngineConfig, Event, Invocation};
 const FAILING: &str = "failing/cable";
 /// Fails after its first channel ran ahead of the second.
 const AHEAD: &str = "failing/ahead";
+/// Panics instead of returning an error: a bug in a driver.
+const PANICS: &str = "failing/panic";
 
 fn run(e: &mut Engine, command: &str, input: Value) -> Value {
     e.execute(&Actor::User, &Invocation { command: command.into(), input })
@@ -25,7 +27,6 @@ fn run(e: &mut Engine, command: &str, input: Value) -> Value {
 struct Failing {
     inner: Box<dyn Device>,
     info: DeviceInfo,
-    ahead: bool,
 }
 
 impl Device for Failing {
@@ -46,14 +47,16 @@ impl Device for Failing {
             enabled: true,
             threshold_volts: None,
         };
-        if self.ahead {
+        let ahead = self.info.id == AHEAD;
+        if ahead {
             sink.begin(&[ch(0), ch(1)], &[Level::Low, Level::Low], 1e8)?;
         } else {
             sink.begin(&[ch(0)], &[Level::Low], 1e8)?;
         }
         sink.block(Block::Transitions { slot: 0, edges: &[10, 20, 30] })?;
         sink.block(Block::Advance { end: 1_000 })?;
-        if self.ahead {
+        assert!(self.info.id != PANICS, "a driver bug, on purpose");
+        if ahead {
             // the next tile reached the first channel only
             sink.block(Block::Transitions { slot: 0, edges: &[1_500, 2_500] })?;
         }
@@ -80,7 +83,7 @@ impl VirtualDriver for FailingDriver {
     fn open(&self, _: &str) -> Result<Box<dyn Device>, DeviceError> {
         let inner = self.0.open("synthetic/mix")?;
         let info = self.enumerate().remove(0);
-        Ok(Box::new(Failing { inner, info, ahead: self.1 == AHEAD }))
+        Ok(Box::new(Failing { inner, info }))
     }
 }
 
@@ -88,6 +91,7 @@ fn engine() -> Engine {
     let mut e = Engine::new(EngineConfig { synthetic: true, ..EngineConfig::default() });
     e.add_driver(Box::new(FailingDriver(Box::new(logica_synthetic::SyntheticDriver), FAILING)));
     e.add_driver(Box::new(FailingDriver(Box::new(logica_synthetic::SyntheticDriver), AHEAD)));
+    e.add_driver(Box::new(FailingDriver(Box::new(logica_synthetic::SyntheticDriver), PANICS)));
     e
 }
 
@@ -149,6 +153,22 @@ fn a_device_error_mid_capture_is_a_failure_with_its_reason_and_the_data_kept() {
         serde_json::to_value(Event::CaptureDone { capture: id, samples, stopped, failure, limit: None })
             .unwrap();
     assert_eq!(json["failure"], "The cable came loose.");
+}
+
+#[test]
+fn a_driver_that_panics_mid_capture_is_a_failure_with_the_data_kept() {
+    let mut e = engine();
+    let rx = e.subscribe();
+    configure(&mut e, PANICS, 1_000_000);
+    let o = run(&mut e, "capture.start", json!({ "device": PANICS }));
+    let id = o["id"].as_str().unwrap().to_string();
+    let c = summary(&mut e, &id);
+    assert_eq!(c["state"], "aborted");
+    assert_eq!(c["failure"], "The device driver stopped unexpectedly.");
+    assert_eq!(c["sampleCount"], 1_000, "what arrived is kept");
+    let Event::CaptureDone { stopped, failure, .. } = done(&rx, &id) else { unreachable!() };
+    assert!(stopped);
+    assert_eq!(failure.as_deref(), Some("The device driver stopped unexpectedly."));
 }
 
 #[test]

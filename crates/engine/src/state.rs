@@ -266,7 +266,8 @@ pub struct CaptureSummary {
     pub sample_count: Sample,
     pub seconds: f64,
     pub state: CaptureState,
-    /// Why the capture ended in failure; absent for a stop by the person and a complete capture.
+    /// Why the capture ended in failure; absent for a stop by the person, an end at a limit and a
+    /// complete capture. A file saved before it existed has none either: there, not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
     /// Which limit the engine ended the capture at, before memory or disk ran out (ADR 0018);

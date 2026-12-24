@@ -138,8 +138,8 @@ samples: number
 capture: string
 event: "capture.done"
 /**
- * Why the capture failed, as a sentence; absent for a stop by the person and for a
- * complete capture.
+ * Why the capture failed, as a sentence; absent for a stop by the person, an end at a
+ * limit (`limit`) and a complete capture.
  */
 failure?: (string | null)
 /**
@@ -1593,7 +1593,8 @@ artefact?: ([number, number] | null)
 channels: ChannelEntry[]
 decoders: DecoderSummary[]
 /**
- * Why the capture ended in failure; absent for a stop by the person and a complete capture.
+ * Why the capture ended in failure; absent for a stop by the person, an end at a limit and a
+ * complete capture. A file saved before it existed has none either: there, not known.
  */
 failure?: (string | null)
 /**
