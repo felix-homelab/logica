@@ -17,6 +17,7 @@ import {
   samplesFor,
   lengthFor,
   mostSamples,
+  rateNote,
   TRIGGER_COUNT_MAX,
   untilStoppedText,
   withOfferedRate,
@@ -327,8 +328,6 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
   const wrong = [...problems(caps, plan, length, rate), ...togetherProblems({ id: device.info.id, plan }, along, length, shared, rate)];
   const samples = samplesFor(caps, plan.rateHz, length);
   const toggle = (ch: number, on: boolean) => setPlan({ ...plan, channels: on ? [...plan.channels, ch].sort((a, b) => a - b) : plan.channels.filter((c) => c !== ch) });
-  // a rate the device cannot do with this many channels in this mode is offered, but marked
-  const limit = caps.limits.find((l) => plan.channels.length <= l.maxChannels && (!l.modes?.length || l.modes.includes(plan.mode)))?.maxRateHz ?? Infinity;
   const [low, high, step] = caps.threshold ?? [0, 0, 0];
 
   return (
@@ -366,7 +365,11 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
           <Select
             label="Sample rate"
             value={plan.rateHz}
-            options={caps.ratesHz.map((r) => ({ value: r, label: r > limit ? `${rate(r)} (fewer channels)` : rate(r) }))}
+            // a rate the device cannot do with this many channels in this mode is offered, but marked
+            options={caps.ratesHz.map((r) => {
+              const note = rateNote(caps, plan.channels.length, r, plan.mode);
+              return { value: r, label: note ? `${rate(r)} (${note})` : rate(r) };
+            })}
             onChange={(rateHz) => setPlan({ ...plan, rateHz })}
           />
           {plan.mode === 'stream' && (

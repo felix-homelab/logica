@@ -80,7 +80,7 @@ test('the analyser panel checks the settings, captures live, follows the newest 
     await expect(can.locator('.facts__group', { hasText: 'Sample rate' }).locator('dd')).toHaveText('100 MS/s to 1 GS/s');
     await panel.locator('.lg-select').filter({ hasText: 'Sample rate' }).getByRole('button').click();
     const offered = await page.getByRole('option').allTextContents();
-    expect(offered.map((o) => o.replace(/ \(fewer channels\)$/, ''))).toEqual(['100 MS/s', '250 MS/s', '500 MS/s', '1 GS/s']);
+    expect(offered).toEqual(['100 MS/s', '250 MS/s', '500 MS/s', '1 GS/s']);
     await shot(page, 'analyser-rates');
     await page.keyboard.press('Escape');
 
