@@ -19,6 +19,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   switching them on to you. Tested against the fake firmware; no output has been switched on a
   device. (#290)
 
+- **A DLA capture that ended because Logica was held up or the computer slept says so,** with
+  Logica's firmware, instead of blaming the capture design. Tested against the fake firmware; not
+  run on a device. (#302)
+
 ### Added
 
 - **An analyser with Logica's firmware is back on USB 3 after the computer slept.** A computer that
