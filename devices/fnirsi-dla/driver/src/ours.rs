@@ -22,6 +22,7 @@
 //! gone (`firmware/application/README.md`, "Installed on 2026-12-24: what ran"). No output has
 //! been switched on there, and the lanes in use have not been checked on their own.
 
+use std::cell::Cell;
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
@@ -136,7 +137,19 @@ pub struct Firmware<L: Link> {
     heard: SystemTime,
     /// Whether two commands that went through were further apart than the firmware waits.
     lapsed: bool,
+    /// How long this program took nothing of the last stream just before it ended
+    /// ([`Self::held_up`]).
+    held_up: Option<Duration>,
+    /// What was sent again, and what the design refused ([`crate::tally`]).
+    pub(crate) counted: crate::tally::Counted,
 }
+
+/// A program that takes nothing of a stream for this long is held up: the firmware gives a burst
+/// that is not taken up after this time.
+pub(crate) const HELD_UP: Duration = Duration::from_secs(2);
+/// A stream that ends within this time of it ended because of it: what the computer had read
+/// before comes first, and a design that has gone silent is given 3 s.
+const AFTER_IT: Duration = Duration::from_secs(5);
 
 /// Words read past a report's own for the status that follows it (6 today).
 const STATUS_ROOM: usize = 16;
@@ -229,6 +242,8 @@ impl<L: Link> Firmware<L> {
             clock: Box::new(SystemTime::now),
             heard: SystemTime::now(),
             lapsed: false,
+            held_up: None,
+            counted: crate::tally::Counted::default(),
         })
     }
 
@@ -509,6 +524,12 @@ impl<L: Link> Firmware<L> {
         }))
     }
 
+    /// How long this program took nothing of the last stream, when that was for 2 s or more and
+    /// just before the stream ended: it was stopped, or the computer slept. By the wall clock.
+    pub fn held_up(&self) -> Option<Duration> {
+        self.held_up
+    }
+
     fn stream_in(
         &mut self,
         command: &[u8],
@@ -540,9 +561,19 @@ impl<L: Link> Firmware<L> {
         // when something last came from the stream, or was sent into it while it was quiet
         let (clock, mut heard, mut lapsed) = (&self.clock, self.heard, false);
         let limit = Duration::from_millis(wire::HOST_SILENT_MS.into());
+        // when `take` was last called, from the firmware's reply on, and the last long wait for it
+        let last = Cell::new(None);
+        let held: Cell<Option<(Duration, SystemTime)>> = Cell::new(None);
+        let looked = |now: SystemTime| {
+            let gap = last.replace(Some(now)).and_then(|last| now.duration_since(last).ok());
+            if let Some(gap) = gap.filter(|&gap| gap >= HELD_UP) {
+                held.set(Some((gap, now)));
+            }
+        };
         let take = &mut |piece: &[u8]| {
+            let now = clock();
+            looked(now);
             if speaks || !piece.is_empty() {
-                let now = clock();
                 lapsed |= now.duration_since(heard).map_or(true, |quiet| quiet > limit);
                 heard = now;
             }
@@ -552,6 +583,7 @@ impl<L: Link> Firmware<L> {
             command,
             &mut |reply| {
                 answered = true;
+                last.set(Some(clock()));
                 match wire::parse_stream_test(reply) {
                     Ok(_) => Ok(()),
                     Err(error) => {
@@ -568,6 +600,14 @@ impl<L: Link> Firmware<L> {
             stream,
             take,
         );
+        let ended = clock();
+        if last.get().is_some() {
+            looked(ended);
+        }
+        self.held_up = held
+            .get()
+            .filter(|(_, at)| ended.duration_since(*at).is_ok_and(|since| since <= AFTER_IT))
+            .map(|(gap, _)| gap);
         (self.heard, self.lapsed) = (heard, self.lapsed || lapsed);
         if let Some(refused) = refused {
             return Err(refused);

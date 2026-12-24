@@ -241,7 +241,11 @@ fn a_table_refused_because_a_capture_still_runs_is_sent_again_after_a_stop() {
         let mut device = device(&mut bench);
         device.configure(&config(vec![9], 100e6, 100, rising(9))).unwrap();
         device.run(&mut sink, &StopSignal::new()).unwrap();
+        // the design's count was not known before: only the second try is counted
+        let tally = device.firmware.lock().unwrap().counted.tally();
+        assert_eq!((tally.tables_again, tally.refused_frames), (1, 0));
     }
+    assert!(sink.notes.iter().all(|note| !note.contains("again")), "nothing for the person");
     assert_eq!(sink.trigger, Some(32));
     let sent: Vec<u32> = bench.fake.chip.sent.iter().map(|sent| sent.0).collect();
     let (table, describe) = (settings::TRIGGER_TABLE, fpga_wire::DESCRIBE);
@@ -255,11 +259,16 @@ fn a_table_refused_because_a_capture_still_runs_is_sent_again_after_a_stop() {
 fn a_capture_that_a_stop_does_not_end_gives_the_error_after_one_stop() {
     let mut bench = release(&[]);
     bench.fake.chip.running = 3;
+    // frames refused before this program came
+    bench.fake.chip.status = Some(Status { refused: 7, ..Status::default() });
     {
         let mut device = device(&mut bench);
         device.configure(&config(vec![0], 1e6, 1_000, rising(0))).unwrap();
         let error = device.run(&mut Recorder::default(), &StopSignal::new()).unwrap_err();
         assert!(error.0.contains("did not take the trigger table"), "{}", error.0);
+        // the first answer is where the count starts, the second table's refusal is seen
+        let tally = device.firmware.lock().unwrap().counted.tally();
+        assert_eq!((tally.tables_again, tally.refused_frames), (1, 1));
     }
     assert_eq!(bench.fake.chip.running, 2, "one stop");
     assert!(bench.fake.chip.sent.iter().all(|(user, _)| *user != fpga_wire::START));

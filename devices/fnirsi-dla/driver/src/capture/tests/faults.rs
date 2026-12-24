@@ -46,6 +46,8 @@ struct Faulty {
     reply: Option<Vec<u8>>,
     /// Reads of the stream that were cancelled or ended by the reader.
     stream_reads: u32,
+    /// The program is held up for so long when the stream's fault comes, on this clock.
+    held_up: Option<(Arc<Mutex<Duration>>, Duration)>,
 }
 
 fn unplugged() -> DeviceError {
@@ -64,6 +66,7 @@ impl Faulty {
             silent_reply: false,
             reply: None,
             stream_reads: 0,
+            held_up: None,
         }
     }
 
@@ -154,6 +157,9 @@ impl Link for &mut Faulty {
             if let Some((after, fault)) = self.stream_fault
                 && self.bench.played >= after
             {
+                if let Some((clock, held)) = self.held_up.take() {
+                    *clock.lock().unwrap() += held;
+                }
                 match fault {
                     StreamFault::Unplugged => {
                         self.gone = true;
@@ -613,4 +619,40 @@ fn a_device_that_does_not_identify_itself_as_our_firmware_is_not_taken_for_it() 
         assert!(error.to_string().contains(says), "{what}: {error}");
         assert!(script.sent.len() <= 2, "{what}: nothing is sent to what is not ours");
     }
+}
+
+/// The error of a capture whose stream ends with `fault` after the program was held up.
+fn error_after(held: Duration, fault: StreamFault) -> String {
+    let clock = Arc::new(Mutex::new(Duration::from_secs(1_000_000)));
+    let mut faulty = Faulty::new(&blocks_of(20_000)).with_stream(0, fault);
+    faulty.held_up = Some((Arc::clone(&clock), held));
+    let mut device = device(&mut faulty);
+    device.firmware.lock().unwrap().set_clock(move || std::time::UNIX_EPOCH + *clock.lock().unwrap());
+    run(&mut device, &mut Recorder::default(), &StopSignal::new()).unwrap_err().0
+}
+
+#[test]
+fn a_capture_lost_because_the_program_was_held_up_says_so() {
+    // the firmware from before #300 goes silent, the one after it ends the reads
+    for (fault, link) in [(StreamFault::Silent, None), (StreamFault::Stalled, Some("The endpoint stalled."))]
+    {
+        let error = error_after(Duration::from_secs(6), fault);
+        assert!(error.contains("took nothing from the analyser for 6.0 s"), "{error}");
+        assert!(!error.contains("stopped sending"), "{error}");
+        assert_eq!(error.contains("The link said"), link.is_some(), "{error}");
+        assert!(link.is_none_or(|link| error.ends_with(link)), "{error}");
+    }
+}
+
+#[test]
+fn a_capture_lost_without_that_keeps_its_own_reason() {
+    let short = Duration::from_millis(1_900);
+    assert!(error_after(short, StreamFault::Silent).contains("the capture design stopped sending"));
+    let error = error_after(short, StreamFault::Stalled);
+    assert!(error.contains("The endpoint stalled.") && !error.contains("took nothing"), "{error}");
+}
+
+#[test]
+fn the_time_a_program_counts_as_held_up_is_the_firmwares() {
+    assert_eq!(HELD_UP, Duration::from_millis(logica_dla_firmware::stall::GIVE_UP_MS.into()));
 }

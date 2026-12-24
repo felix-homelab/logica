@@ -379,7 +379,7 @@ crate's reference and the pattern. No output is switched on, and nothing needs t
 
 ```text
 cargo run --release -p logica-fnirsi-dla --example dla_trigger -- <channels> <MS/s> [seconds] [seed]
-cargo run --release -p logica-fnirsi-dla --example dla_trigger -- never <channels> <MS/s>
+cargo run --release -p logica-fnirsi-dla --example dla_trigger -- never <channels> <MS/s> [seconds]
 ```
 
 The second form waits for triggers that never come and stops them. A pattern ignores the lane map,
@@ -425,7 +425,9 @@ USB into the FPGA's memory.
 - Both load, report themselves (0.9.0, memory calibrated) and capture.
 - **Build 246:** triggers for 55 s at each of 1 channel at 1 GS/s, 4 at 500 MS/s, 8 at 250, 16
   at 125 and 32 at 50, 10, 20 and 40 MS/s, 47,804 captures in all, every one right with no drops.
-  The rows of 1, 4 and 8 channels come from a bench program that compares by position.
+  The rows of 1, 4 and 8 channels come from a bench program that compares by position: the pattern
+  does not go through the lane map, and `dla_trigger` compared by the channel's number then, which
+  gave errors of its own below 14 channels (corrected since, #300).
 - **Build 245:** 0.5 s at every offered rate for 1, 2, 4, 8, 16 and 32 channels, 77 of 77
   complete with no drops. The inputs stood high, so this shows no signal.
 - The four faults of 2026-12-23 were not seen again, with one reservation: the stop is not proven
