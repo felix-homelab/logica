@@ -274,6 +274,7 @@ src/hspi.rs      the HSPI block: its registers, the frames and their counts
 src/ring.rs      the relay's ring: which slot the next frame goes to and when it is free
 src/stall.rs     when a stream that is not taken is given up
 src/events.rs    the order in which the USB 3 block's events are handled, and how a lost one is found
+src/usb2_events.rs  the order in which the USB 2 block's events are handled, and the control requests
 src/usb3.rs      what a try of the USB 3 link keeps, and what a stream is to send
 src/usb3_control.rs  the control requests on USB 3
 src/bench.rs     the hang command of a bench build (feature `bench-hang`)
@@ -315,7 +316,9 @@ The flash layout, the stay mark and the USB descriptors are taken from the bootl
 library, so the two cannot disagree. The register code for the chip and the USB 2 device
 (`src/ch569.rs`, `src/usb2.rs`) is a copy of the bootloader's, because the bootloader's is
 part of its program and its released image is not to change for this. A crate for the chip
-that both use is the way out of that.
+that both use is the way out of that. One thing is no longer the same: the order in which USB 2
+events are handled ([below](#a-request-that-comes-while-the-loop-is-away)). The bootloader still has
+the old one.
 
 ## Which USB link it is on
 
@@ -1057,6 +1060,34 @@ every packet comes once and in order and that nothing is written to an endpoint 
 their way. With the steps as they were before, the stream and the commands stand still there. What the
 tests do not run is `src/usb3_block.rs` itself, which joins the steps to the registers and the relay.
 
+## A request that comes while the loop is away
+
+On USB 2 the firmware looks at the block's flags at every turn of its loop. When the loop is away
+for some milliseconds, two events can wait at once: the end of the last transfer and the
+computer's next request. The firmware handled the request first and prepared its answer; the older
+end of a transfer, handled second, made the control endpoint quiet and took that answer away. The
+analyser then said "busy" until the computer gave the request up, which takes seconds. Now what has
+ended comes first, then a bus reset, then the request (`src/usb2_events.rs`, #313).
+
+**It is the likely cause of the late start of 2026-12-24, inferred from the code and not measured.**
+The image of `6d1c96e` asked the FPGA's design for its report in the same turn in which it took "set
+configuration", about 12 ms with a design that does not answer, while the computer still sends
+requests, and ten times in all in about 1.1 s. A few requests lost that way could add up to the 15
+to 20 s. Since #240 the firmware asks nothing until 1 s after the enumeration or the first command, so
+the start is less exposed; a request in any later pause could still be lost.
+
+The tests run the chip's own order of steps against a stand-in for the block, with the loop held up
+at every moment of an enumeration. Not known, and the same as before:
+
+- Whether the block takes a request while an ended transfer waits, as USB asks of a device. No
+  document of ours says it. If it does not, the two events never wait together, and the late start
+  has another cause.
+- Whether the block still names the ended transfer when a request comes on top of it. For the
+  control endpoint both cases are tested. If it names the request instead, a command that arrived
+  just before is lost, and the driver sees a command without a reply.
+- Whether the block takes back a refusal ("stall") by itself when the next request comes. If not, a
+  request right after a refused one, with the loop away, is refused too.
+
 ## Installed on 2026-12-24: what ran
 
 The image of `6d1c96e` (the same bytes as `main` at `5f01a4b` builds: 43,832 bytes, CRC-32
@@ -1069,7 +1100,8 @@ FPGA's flash.
 
 **The first start was late.** The computer connected the analyser at once after the restart, but
 it answered only between 15 and 20 s after it, on USB 2. The image before took under 5 s
-(2026-12-20). The cause is open.
+(2026-12-20). The likely cause is a request whose answer was lost
+([above](#a-request-that-comes-while-the-loop-is-away)); the fix has not run on a device.
 
 | Checked | Result |
 |---|---|
@@ -1123,6 +1155,8 @@ one.
   seconds later, with our design in the flash; silent about 10 s after plugging in with FNIRSI's
   image there, with the FPGA's supply switched off and on exactly once; a design loaded from the
   bench is not reloaded.
+- After an installation and after `0x90`, on a USB 2 port and with a design that does not answer:
+  the computer has the analyser within 5 s, 10 of 10 times (#313, not run).
 - On a USB 2 port, a USB 2 cable and after `usb3 leave`, describe gives the reason that fits, and
   the app shows its sentence.
 - A computer that wakes after a minute and after an hour, the analyser on USB 3 before: on USB 3

@@ -26,6 +26,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A DLA with Logica's firmware on USB 2 answers the computer's requests also after a short pause.**
+  A request that came while the firmware was busy for some milliseconds could go unanswered until
+  the computer gave it up. That is the likely reason why an analyser answered only 15 to 20 s after
+  a firmware installation; it is read from the code, not measured. Tested on the computer; not run
+  on a device. (#314)
+
 - **A firmware update of a DLA is refused when the memory with its FPGA design seems to sleep.** It
   then reads as empty and takes no write, and the update used to stop halfway, with the analyser
   waiting for firmware. Logica now writes nothing and says to unplug the analyser and try again.
