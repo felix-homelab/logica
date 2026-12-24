@@ -19,7 +19,7 @@ use super::capture::{OurAnalyser, can_capture};
 use super::driver::{FnirsiDla, identity, is_real_serial, read_serial};
 use super::firmware::{DlaFirmware, bootloader_image, plan_unseen};
 use super::ours::Firmware;
-use super::{boot_wire, mcu, ours_wire};
+use super::{boot_wire, mcu, ours_wire, why};
 use logica_device::usb::NusbTransport;
 
 const COMMAND_OUT: u8 = 0x02;
@@ -102,7 +102,9 @@ fn our_firmware_listing(
 ) -> DeviceInfo {
     let version = description.version;
     let channels = description.model_name().map_or(32, |(_, channels)| u32::from(channels));
-    let captures = can_capture(description.link, description.capabilities, description.more_capabilities);
+    let why = why::why_not(description);
+    let captures = why.is_none()
+        && can_capture(description.link, description.capabilities, description.more_capabilities);
     let serial = serial.filter(|serial| is_real_serial(serial));
     DeviceInfo {
         id: identity(serial.as_deref(), port.as_deref()),
@@ -115,7 +117,7 @@ fn our_firmware_listing(
         channels: if captures { channels } else { 0 },
         updatable: false,
         problem: None,
-        waiting: (!captures).then(|| our_firmware_note(version)),
+        waiting: why.or_else(|| (!captures).then(|| our_firmware_note(version))),
     }
 }
 
@@ -463,6 +465,8 @@ mod tests {
             capabilities: ours_wire::CAN_RELAY,
             more_capabilities: ours_wire::CAN_SEND_TO_FPGA,
             fpga_supply_on: true,
+            design: None,
+            usb2_why: None,
         }
     }
 
@@ -475,6 +479,15 @@ mod tests {
         assert_eq!(on_usb2.channels, 0);
         assert!(on_usb2.waiting.is_some_and(|why| why.contains("USB 3")));
         assert_eq!(on_usb2.id, on_usb3.id, "the same analyser on either link");
+    }
+
+    #[test]
+    fn a_design_that_does_not_answer_is_not_listed_as_one_that_captures() {
+        let mut silent = described(3);
+        silent.design = Some(ours_wire::DesignState::Silent);
+        let listed = our_firmware_listing(&silent, None, Some("1-2".into()), None);
+        assert_eq!(listed.channels, 0);
+        assert!(listed.waiting.is_some_and(|why| why.contains("does not answer")));
     }
 
     #[test]

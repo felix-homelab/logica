@@ -51,10 +51,14 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
     running relay is ended and its endpoint halted before "off" goes out. A command that ends a
     relay another program left behind switches the outputs off too. The design's status has to
     say that nothing is on; otherwise the frame is sent again every 100 ms, for as long as the
-    host may have had one on.
+    host may have had one on. A program that reads its relay or speaks while it is quiet is
+    heard, so the 5 s never end its capture; one that does neither for 5 s with an output on
+    loses the relay and the outputs.
 - **Says what it is.** The version request `0x81`, which FNIRSI's firmware and both
   bootloaders answer too, is answered with 3 in byte 9, where our bootloader has 2. The
   describe command `0xD0` gives the firmware's version, the analyser's model and the USB link.
+  With bit 5 of byte 12 it also says in byte 13 what it knows of the design and in byte 14 why
+  it is on USB 2 ([below](#what-describe-says-of-the-design-and-of-usb-2)).
 - **Reads the model** from the factory block of the code flash, the way FNIRSI's firmware does
   ([mcu-firmware.md](../../devices/fnirsi-dla/docs/mcu-firmware.md), "Model selection"). A
   model it does not know is passed on as it is.
@@ -279,7 +283,42 @@ times are proposals, to be set on the device.
 - `dla_fw load` needs USB 2, so from now on the order is `usb3 leave`, `load`, `usb3 stay`.
 - `usb3 last` (`0xDA`) says what the last stay on USB 3 that had a host reported, also when the
   firmware went back to USB 3 by itself after a loss.
-- On USB 2 describe does not say yet why it is there (#240, slice 5).
+- On USB 2 describe says why it is there.
+
+## What describe says of the design and of USB 2
+
+Bit 5 of byte 12 says that bytes 13 and 14 mean something; older firmware has 0 in all three, and
+a driver from before ignores them.
+
+| Byte 13 | The design |
+|---|---|
+| 0 | the FPGA has no supply |
+| 1 | starting: it loads its image, or has not been asked yet |
+| 2 | answered with a report of interface 1 |
+| 3 | silent, also after one reload |
+| 4 | its report names another interface (tag 14, [packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)) |
+| 5 | answered with something that is not a report |
+
+| Byte 14 | On USB 2 because |
+|---|---|
+| 0 | on USB 3 |
+| 1 | nothing answered on USB 3 |
+| 2 | the USB 3 link came up and did not hold |
+| 3 | it was told to (`usb3 leave`, or after a try) |
+
+The design is asked with the light's exchanges: only once a computer has set the device up, never
+while the host has the HSPI block or a link trains. A report counts at once. Silence, or an answer
+that is no report, counts only from 2.5 s after the design started and three times in a row, and
+never against a design that has answered since its supply came on.
+A report the host asks for (`0xDC` with 10) counts too. A silent design gets its
+supply switched off and on **once** for each start of the firmware; after that the firmware says
+silent. There is no such reload after a command that takes the supply or the FPGA in hand (`0xD2`,
+`0xD4`, `0xD5`, `0xD6`, `0xD7`), so a design loaded from the bench stays. A command that needs the
+supply while the reload is under way waits for its end.
+
+The driver turns these into the sentence in the device list and at opening (`driver/src/why.rs`);
+an analyser whose design is starting, silent, of another interface or not reporting is listed as
+one that cannot capture.
 
 ### Two images that both say 0.1.0
 
@@ -289,7 +328,8 @@ change and one with it say the same. Tell them apart by the image, not by the ve
 | Image | Bytes | CRC-32 | After power-on at a USB 3 port |
 |---|---|---|---|
 | `main` at `5f01a4b`, before this change | 43,832 | `0x1f5bb15f` | USB 2 |
-| with this change (#240, slice 4) | 47,876 | `0x9b4d17a7` | USB 3 |
+| with USB 3 at start (#240, slice 4) | 47,876 | `0x9b4d17a7` | USB 3 |
+| with the design's state (#240, slice 5) | 49,044 | `0xb140965f` | USB 3, and `dla_fw describe` says what the design is |
 
 `dla_boot verify firmware.bin`, in the bootloader, compares a file with what is installed; the
 image script prints both numbers for a file. Without the bootloader: unplug the analyser, plug
@@ -880,6 +920,15 @@ designs that answer them, go once.
 ## After the installation: what the bench must look at
 
 None of this has been seen on a device with the images that hold it.
+
+- What `dla_fw describe` says of the design: starting just after plugging in and answered a few
+  seconds later, with our design in the flash; silent about 10 s after plugging in with FNIRSI's
+  image there, with the FPGA's supply switched off and on exactly once; a design loaded from the
+  bench is not reloaded.
+- On a USB 2 port, a USB 2 cable and after `usb3 leave`, describe gives the reason that fits, and
+  the app shows its sentence.
+- With an output on and a capture waiting for its trigger for a minute, the capture goes on; with
+  the program stopped in a debugger, the relay ends and the outputs go off after 5 s.
 
 - Triggers that come after 3 and after 10 s give their captures, and a stop after such a wait
   ends the capture.

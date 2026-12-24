@@ -180,6 +180,9 @@ pub const CAN_RELAY_SHORT_PATH: u8 = 0x08;
 /// The same byte: the firmware sets the design's light, and switches its outputs off when the
 /// host goes away (`watch.rs`).
 pub const CAN_GUARD_OUTPUTS: u8 = 0x10;
+/// Describe, byte 12: bytes 13 and 14 say the design's state and why the firmware is on USB 2
+/// (`health.rs`).
+pub const CAN_SAY_STATE: u8 = 0x20;
 /// `0xDC`, byte 2.
 pub const HSPI_READ: u8 = 0;
 pub const HSPI_START: u8 = 1;
@@ -217,6 +220,8 @@ pub const SUPPLY_OFF_AND_ON: u8 = 2;
 
 type Reply = [u8; REPLY_BYTES];
 
+mod health;
+pub use health::{LOAD_MS, SILENT_TRIES};
 mod watch;
 pub use watch::{HOST_SILENT_MS, LIGHT_AGAIN_MS, OFF_AGAIN_MS, TRIES};
 
@@ -241,6 +246,8 @@ pub struct Commands {
     hspi: Option<Config>,
     /// What the design is still to be told (`watch.rs`).
     watch: watch::Watch,
+    /// What is known of the design and of the link (`health.rs`).
+    health: health::Health,
 }
 
 /// How often at most a frame is sent because frames came in while it went out. A relay has
@@ -327,6 +334,7 @@ impl Commands {
             stream: None,
             hspi: None,
             watch: watch::Watch::new(),
+            health: health::Health::new(),
         }
     }
 
@@ -433,6 +441,8 @@ impl Commands {
             return false;
         };
         self.watch.heard();
+        self.note_start();
+        self.host_takes_the_fpga(hardware, code);
         let [major, minor, patch] = FIRMWARE_VERSION;
         let mut result = [0; REPLY_BYTES];
         let mut done = true;
@@ -469,7 +479,10 @@ impl Commands {
                     | CAN_RELAY_UNTIL_STOPPED
                     | CAN_ASK_DESIGN
                     | CAN_RELAY_SHORT_PATH
-                    | CAN_GUARD_OUTPUTS;
+                    | CAN_GUARD_OUTPUTS
+                    | CAN_SAY_STATE;
+                result[13] = self.health.design_byte(self.fpga.is_on());
+                result[14] = self.health.usb2_byte(self.link);
             }
             ENTER_BOOTLOADER => {
                 self.enter_bootloader(hardware);
@@ -785,6 +798,7 @@ impl Commands {
                     return REFUSED_HSPI_OFF;
                 };
                 ask_design(hardware, config, within_ms, result);
+                self.host_read_the_design(hardware, result);
                 return 0;
             }
             Some(&HSPI_BUFFER) => {
@@ -829,6 +843,7 @@ mod tests {
 
     mod ask;
     mod edges;
+    mod health;
     mod link;
     mod relay;
     mod send;
@@ -1049,8 +1064,9 @@ mod tests {
                 | CAN_ASK_DESIGN
                 | CAN_RELAY_SHORT_PATH
                 | CAN_GUARD_OUTPUTS
+                | CAN_SAY_STATE
         );
-        assert!(reply[13..].iter().all(|&byte| byte == 0));
+        assert!(reply[13..].iter().all(|&byte| byte == 0), "no supply, and no reason said");
 
         let mut unknown = Commands::new(0xFF, LINK_USB2);
         let reply = send(&mut unknown, &mut chip, &[MARK, DESCRIBE]).unwrap();

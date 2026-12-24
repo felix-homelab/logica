@@ -18,6 +18,10 @@ const STATUS_HEAD: u32 = 0x4453_0000;
 const TAG_WIDTHS: u32 = 4;
 const TAG_MEMORY: u32 = 7;
 const TAG_SETTINGS: u32 = 12;
+const TAG_INTERFACE: u32 = 14;
+/// The design interface this firmware is made for (`design::INTERFACE` of the protocol crate).
+/// A report that does not say is of the first one.
+pub const INTERFACE: u32 = 1;
 const STATUS_WORDS: u32 = 6;
 const MEMORY_PRESENT: u32 = 0x01;
 const MEMORY_CALIBRATED: u32 = 0x02;
@@ -48,6 +52,8 @@ pub struct Design {
     pub fault: bool,
     /// The outputs its status says are on; `None` when it sent no status that reads.
     pub outputs_on: Option<u8>,
+    /// Its interface number is [`INTERFACE`].
+    pub fits: bool,
 }
 
 fn crc(words: &[u32]) -> u32 {
@@ -63,6 +69,7 @@ pub fn read(words: &[u32; MOST_WORDS]) -> Option<Design> {
         return None;
     }
     let (mut settings, mut memory, mut widths) = (None, 0, &words[..0]);
+    let mut interface = INTERFACE;
     let mut at = 2;
     while at < end {
         let (tag, length) = (words[at] >> 16, (words[at] & 0xFFFF) as usize);
@@ -71,6 +78,7 @@ pub fn read(words: &[u32; MOST_WORDS]) -> Option<Design> {
             (TAG_WIDTHS, _) => widths = body,
             (TAG_MEMORY, [flags, ..]) => memory = *flags,
             (TAG_SETTINGS, &[version, status_words, _, ..]) => settings = Some((version, status_words)),
+            (TAG_INTERFACE, [number, ..]) => interface = *number,
             _ => {}
         }
         at += 1 + length;
@@ -83,6 +91,7 @@ pub fn read(words: &[u32; MOST_WORDS]) -> Option<Design> {
         takes_settings: status_words.is_some(),
         fault: (present && !usable) || !offers,
         outputs_on: status_words.and_then(|n| outputs_on(&words[end + 1..], n)),
+        fits: interface == INTERFACE,
     })
 }
 

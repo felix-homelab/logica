@@ -12,6 +12,7 @@
 //! computer sets the device up ([`Link::setting_up`]). What is due waits until it is done, or goes
 //! out between two links.
 
+use super::health::Answer;
 use super::{Commands, LINK_USB2, LINK_USB3, ask_design, send_frame};
 use crate::Hardware;
 use crate::design::{self, Design, Light};
@@ -84,6 +85,24 @@ impl Watch {
         self.light = Some(TRIES);
     }
 
+    pub(super) fn setting_up(&self) -> bool {
+        self.setting_up
+    }
+
+    pub(super) fn light_waits(&self) -> bool {
+        self.light.is_some()
+    }
+
+    /// The light's tries also ask the design what it is, until the firmware knows.
+    pub(super) fn has_host(&self) -> bool {
+        self.host
+    }
+
+    /// The FPGA's supply goes: nothing is driven, and nothing can be told.
+    pub(super) fn supply_goes(&mut self) {
+        (self.light, self.off, self.outputs) = (None, None, false);
+    }
+
     pub(super) fn off_due(&mut self) {
         self.off = Some(TRIES);
         // not held back by a light that waits
@@ -116,6 +135,7 @@ impl Commands {
             self.host_set_up();
         }
         self.watch.setting_up = link.setting_up();
+        self.health.note(link.why());
         self.tick(hardware, passed_ms);
     }
 
@@ -143,11 +163,19 @@ impl Commands {
 
     /// Lets this much time pass and sends what is due.
     pub fn tick<H: Hardware>(&mut self, hardware: &mut H, passed_ms: u32) {
+        if self.design_passes(hardware, passed_ms) {
+            return;
+        }
         let watch = &mut self.watch;
         watch.silent_ms = watch.silent_ms.saturating_add(passed_ms);
         watch.wait_ms = watch.wait_ms.saturating_sub(passed_ms);
         if watch.outputs && watch.off.is_none() && watch.silent_ms >= HOST_SILENT_MS {
             watch.off_due();
+            // a relay may run on the block: the chip's loop sees that "off" is due
+            // (`outputs_off_due`) and ends it before the next turn sends the frame
+            if self.hspi.is_some() {
+                return;
+            }
         }
         if watch.wait_ms > 0 || watch.setting_up {
             return;
@@ -165,7 +193,7 @@ impl Commands {
     pub(super) fn tell<H: Hardware>(&mut self, hardware: &mut H) {
         if !self.fpga.is_on() {
             // an FPGA without supply drives nothing and shows nothing
-            (self.watch.light, self.watch.off, self.watch.outputs) = (None, None, false);
+            self.watch.supply_goes();
             return;
         }
         let host_has_it = self.hspi;
@@ -176,11 +204,12 @@ impl Commands {
         }
         hardware.hspi_start(config);
 
-        let mut found = ask(hardware, config);
+        let answer = ask(hardware, config);
+        let mut found = answer.design();
         if self.watch.off.is_some() {
             if found.is_some_and(|design| design.takes_settings) {
                 send(hardware, config, design::OUTPUTS_FRAME, &design::OUTPUTS_OFF);
-                found = ask(hardware, config);
+                found = ask(hardware, config).design();
             }
             match found {
                 // nothing may be sent to it, so there is nothing more to do
@@ -193,6 +222,7 @@ impl Commands {
                 }
             }
         }
+        self.design_answered(answer);
         let mut told = false;
         if self.watch.light.is_some()
             && let Some(design) = found
@@ -209,7 +239,10 @@ impl Commands {
         }
         if told {
             self.watch.light = None;
-        } else if let Some(left) = self.watch.light {
+        } else if let Some(left) = self.watch.light
+            // the tries are not used up while it is still not known what the design is
+            && !self.health.starting()
+        {
             self.watch.light = left.checked_sub(1).filter(|&left| left > 0);
         }
         self.watch.wait_ms = if self.watch.off.is_some() {
@@ -235,14 +268,19 @@ fn send<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: &[u32])
     send_frame(hardware, config, user, words.len() as u16).done
 }
 
-fn ask<H: Hardware>(hardware: &mut H, config: Config) -> Option<Design> {
+fn ask<H: Hardware>(hardware: &mut H, config: Config) -> Answer {
     let mut reply = [0; super::REPLY_BYTES];
     ask_design(hardware, config, ANSWER_MS, &mut reply);
     if reply[4] != super::ASKED_ANSWERED {
-        return None;
+        return Answer::None;
     }
+    report_in(hardware, reply[5]).map_or(Answer::Other, Answer::Report)
+}
+
+/// The report in the block's receive buffer `buffer`, when that is one.
+pub(super) fn report_in<H: Hardware>(hardware: &mut H, buffer: u8) -> Option<Design> {
     let mut bytes = [0; 4 * design::MOST_WORDS];
-    hardware.hspi_buffer(reply[5], 0, &mut bytes);
+    hardware.hspi_buffer(buffer, 0, &mut bytes);
     let mut words = [0; design::MOST_WORDS];
     for (word, four) in words.iter_mut().zip(bytes.as_chunks::<4>().0) {
         *word = u32::from_le_bytes(*four);
