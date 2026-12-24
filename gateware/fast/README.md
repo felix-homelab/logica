@@ -473,7 +473,9 @@ gets a capture without a trigger, as until now.
 frame ([the frame](../../devices/fnirsi-dla/docs/packed-stream.md#settings-frames)) and makes four
 square waves in units of 5 ns, each with a period of 1 to 2^28 - 1 units and a high time of 0 to its
 period: 1 Hz is 200,000,000 units, 20 MHz is 10 with a true half high. The report says this in tag
-11. **Nothing sends the frame yet**: the driver's part is slice D2.
+11. The driver sends the frame between captures (slice D2,
+[packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md#the-drivers-side-of-the-outputs)),
+against the fake design only.
 
 - **Off after load, and off is low.** Only an outputs frame that is right as a whole switches an
   output on or off. A start, a stop or a frame that is refused changes nothing: an output that is
@@ -484,8 +486,8 @@ period: 1 Hz is 200,000,000 units, 20 MHz is 10 with a true half high. The repor
   on begin again in the same 5 ns.
 - **The design does not notice when the host goes away.** An output that is on then keeps running
   until a frame switches it off, another design is loaded or the power goes. Switching them off is
-  the firmware's work (#241, slice E1), which is **not built yet**, so do not rely on the design for
-  it.
+  the firmware's work (#241, slice E1), built and tested on the computer, not installed, so do not
+  rely on it yet.
 
 **What it costs** (2026-12-23, build 231, `fit/build_outputs.tcl`, the part on the output pins with
 a shift register around it, archive SHA-256 `a8bb28cd...`):

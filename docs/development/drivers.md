@@ -20,7 +20,10 @@ The interface lives in `crates/device` (`logica-device`), so a driver depends on
   (rates per channel count and mode, depth, modes, trigger levels, threshold range, outputs,
   channel names). It can be configured (rejected with an explanation when impossible), started
   with a block sink and a stop signal (returning the sample count, whether it was stopped, and
-  notes), and closed. A device with outputs takes output settings, also while a capture runs.
+  notes), and closed. A device with outputs takes output settings, while a capture runs only if
+  it offers a queue for them. Where it rounds a value or switches an output off by itself, it says
+  so (`output_state`), and the engine lists that; an off it cannot confirm when it is closed makes
+  `device.disconnect` report an error.
 
 Capabilities are data, so a client can show valid choices and reject impossible ones ("250 MS/s is
 the maximum with 17 or more channels") before touching hardware. Rate limits can apply to one mode

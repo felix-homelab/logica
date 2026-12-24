@@ -116,6 +116,8 @@ pub struct Firmware<L: Link> {
     description: Description,
     /// The relay's arming time to ask for ([`Self::set_relay_arming`]); 0 asks for nothing.
     arm_tenths: u8,
+    /// Whether a quiet relay is sent a command ([`Self::set_quiet_command`]).
+    speaks_when_quiet: bool,
 }
 
 /// Words read past a report's own for the status that follows it (6 today).
@@ -162,7 +164,7 @@ impl<L: Link> Firmware<L> {
                 wire::PROTOCOL_VERSION
             )));
         }
-        Ok(Self { link, description, arm_tenths: 0 })
+        Ok(Self { link, description, arm_tenths: 0, speaks_when_quiet: false })
     }
 
     /// What the firmware said about itself when it was identified.
@@ -189,6 +191,20 @@ impl<L: Link> Firmware<L> {
         self.description.more_capabilities & wire::CAN_RELAY_SHORT_PATH != 0
     }
 
+    /// Whether the firmware switches the design's outputs off when the host goes away
+    /// ([`wire::CAN_GUARD_OUTPUTS`]).
+    pub fn guards_outputs(&self) -> bool {
+        self.description.more_capabilities & wire::CAN_GUARD_OUTPUTS != 0
+    }
+
+    /// For the relays that follow: whether one that brings nothing for its `quiet` time is sent
+    /// a command the firmware refuses while it relays (`0xD3`), so that it knows the computer is
+    /// there. Without it, 5 s of quiet after an outputs frame end the relay
+    /// ([`wire::HOST_SILENT_MS`]); `0xD0` would end it too.
+    pub fn set_quiet_command(&mut self, speak: bool) {
+        self.speaks_when_quiet = speak;
+    }
+
     /// The least time from a burst's end to the relay's next arming, in tenths of a microsecond,
     /// for the relays that follow (0: the firmware's own, 0.3 µs). For the bench's sweep. False,
     /// and nothing changes, on firmware without the short path.
@@ -205,6 +221,13 @@ impl<L: Link> Firmware<L> {
     /// makes them.
     pub fn fpga_trigger_table(&mut self, words: &[u32]) -> Result<HspiSent, FirmwareError> {
         self.fpga_frame(logica_fnirsi_dla_protocol::settings::TRIGGER_TABLE, words)
+    }
+
+    /// Sends a capture design an outputs frame, its words as
+    /// [`Outputs::words`](logica_fnirsi_dla_protocol::settings::Outputs::words) makes them. Only
+    /// [`crate::outputs`] does, for a person who confirmed it in the app.
+    pub(crate) fn fpga_outputs(&mut self, words: &[u32]) -> Result<HspiSent, FirmwareError> {
+        self.fpga_frame(logica_fnirsi_dla_protocol::settings::OUTPUTS_FRAME, words)
     }
 
     /// Sends a capture design a start of 12 words, as [`logica_fnirsi_dla_protocol::settings::start`]
@@ -437,7 +460,14 @@ impl<L: Link> Firmware<L> {
         } else {
             burst.saturating_mul(usize::try_from(bursts).unwrap_or(usize::MAX))
         };
-        let stream = Stream { endpoint: wire::STREAM_ENDPOINT, total, chunk, timeout: quiet };
+        let relay = command.get(1) == Some(&wire::STREAM_TEST);
+        let stream = Stream {
+            endpoint: wire::STREAM_ENDPOINT,
+            total,
+            chunk,
+            timeout: quiet,
+            when_quiet: (relay && self.speaks_when_quiet).then(wire::read_ports),
+        };
         // the reply is read with the stream's reads already waiting (`command_then_stream`)
         let (mut answered, mut refused) = (false, None);
         let read = self.link.command_then_stream(
@@ -745,6 +775,8 @@ pub(crate) mod tests {
         pub(crate) status: Option<Status>,
         pub(crate) takes_table: bool,
         pub(crate) reached: u8,
+        /// Outputs frames the design refuses from now on, as for a damaged one.
+        pub(crate) refuses_outputs: u8,
         /// Stops it takes until a capture that still runs ends; until then a table is refused.
         pub(crate) running: u8,
         /// Answers from before that the next describe frames get instead of the design's own,
@@ -871,6 +903,17 @@ pub(crate) mod tests {
                         status.refused += 1;
                     }
                 }
+                if user == logica_fnirsi_dla_protocol::settings::OUTPUTS_FRAME {
+                    if self.refuses_outputs > 0 {
+                        self.refuses_outputs -= 1;
+                        status.refused += 1;
+                    } else {
+                        let words = &self.put[..usize::from(words)];
+                        let frame = logica_fnirsi_dla_protocol::settings::Outputs::from_words(words).unwrap();
+                        status.outputs = frame.nonce;
+                        status.outputs_on = (0..4).fold(0, |all, k| all | u8::from(frame.outputs[k].on) << k);
+                    }
+                }
                 if user == crate::fpga_wire::STOP {
                     self.running = self.running.saturating_sub(1);
                 }
@@ -906,6 +949,8 @@ pub(crate) mod tests {
         /// but its describe reply lacks the bits for asking the design and the relay's short
         /// path, it refuses `0xDC` with 10 as malformed and reads no byte 8 of a relay.
         pub(crate) installed: bool,
+        /// Plays firmware that does not switch the outputs off when the host goes.
+        pub(crate) unguarded: bool,
         /// The streams the firmware was asked for, as it took them.
         pub(crate) streams: Vec<logica_dla_firmware::usb3::StreamTest>,
     }
@@ -920,6 +965,7 @@ pub(crate) mod tests {
                 loaded: Vec::new(),
                 older: false,
                 installed: false,
+                unguarded: false,
                 streams: Vec::new(),
             };
             fake.commands.start(&mut fake.chip);
@@ -961,6 +1007,7 @@ pub(crate) mod tests {
                 return Ok(());
             }
             let before = self.older || self.installed;
+            let unguarded = before || self.unguarded;
             if before && command.get(1..3) == Some(&[wire::HSPI, 10]) {
                 let mut refused = vec![0; REPLY_BYTES];
                 refused[..4].copy_from_slice(&[0x0A, wire::HSPI, 0, 1]);
@@ -973,6 +1020,9 @@ pub(crate) mod tests {
                 command
             };
             let deliver = self.commands.handle(&mut self.chip, command, &mut reply);
+            if unguarded && command.get(1) == Some(&wire::DESCRIBE) {
+                reply[12] &= !wire::CAN_GUARD_OUTPUTS;
+            }
             if before && command.get(1) == Some(&wire::DESCRIBE) {
                 reply[12] &= !(wire::CAN_ASK_DESIGN | wire::CAN_RELAY_SHORT_PATH);
             }

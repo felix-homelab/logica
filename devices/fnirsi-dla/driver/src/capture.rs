@@ -10,14 +10,15 @@
 //! place; the levels are held across it.
 
 use std::hash::{BuildHasher, RandomState};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use logica_core::Sample;
 use logica_core::capture::{ChannelInfo, Note, NoteLevel};
 use logica_core::store::Level;
 use logica_device::{
-    Block, BlockSink, Capabilities, CaptureConfig, CaptureMode, Device, DeviceError, DeviceInfo, RateLimit,
-    RunOutcome, StopSignal, Trigger, TriggerKind,
+    Block, BlockSink, Capabilities, CaptureConfig, CaptureMode, Device, DeviceError, DeviceInfo, Output,
+    RateLimit, RunOutcome, StopSignal, Trigger, TriggerKind,
 };
 
 pub mod stages;
@@ -27,6 +28,7 @@ use super::design::{Report, capabilities_from, plan};
 use super::fpga_wire::{self, InputsSetting};
 use super::ours::{DESIGN_ANSWERS_WITHIN_MS, DESIGN_ASKS, Firmware, FirmwareError};
 use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
+use super::outputs::{KEEP_EVERY, Keeper, Outputs, lock, of_design};
 use logica_fnirsi_dla_protocol::design::status::{Status, TriggerState};
 use logica_fnirsi_dla_protocol::packed::{
     Gap, Item, PackedError, Reader, Run, Start, StartRule, Taken, Width,
@@ -1055,7 +1057,11 @@ fn take(
 
 /// An analyser that runs our firmware, on USB 3, with a capture design in its FPGA.
 pub struct OurAnalyser<L: Link + Send> {
-    firmware: Firmware<L>,
+    /// Shared with the outputs' [`Keeper`].
+    firmware: Arc<Mutex<Firmware<L>>>,
+    /// The design's outputs, once [`Self::with_outputs`] has switched them off.
+    outputs: Option<Outputs>,
+    keeper: Option<Keeper>,
     info: DeviceInfo,
     capabilities: Capabilities,
     config: Option<CaptureConfig>,
@@ -1077,7 +1083,9 @@ impl<L: Link + Send> OurAnalyser<L> {
     pub fn new(firmware: Firmware<L>, info: DeviceInfo) -> Self {
         let capabilities = capabilities(info.channels);
         Self {
-            firmware,
+            firmware: Arc::new(Mutex::new(firmware)),
+            outputs: None,
+            keeper: None,
             info,
             capabilities,
             config: None,
@@ -1137,6 +1145,53 @@ impl<L: Link + Send> OurAnalyser<L> {
         self
     }
 
+    /// The design's PWM outputs, when it has them: every one is switched off first, and it is an
+    /// error when the design does not confirm that. They are offered only with firmware that
+    /// switches them off when the computer goes away.
+    pub fn with_outputs(self) -> Result<Self, DeviceError>
+    where
+        L: 'static,
+    {
+        self.with_outputs_kept_every(KEEP_EVERY)
+    }
+
+    fn with_outputs_kept_every(mut self, every: Duration) -> Result<Self, DeviceError>
+    where
+        L: 'static,
+    {
+        let Some(caps) = self.report.as_ref().and_then(of_design) else {
+            return Ok(self);
+        };
+        let mut outputs = Outputs::new(caps);
+        let guards = {
+            let mut firmware = lock(&self.firmware);
+            outputs.off(&mut firmware)?;
+            firmware.guards_outputs()
+        };
+        if guards {
+            self.keeper = Some(Keeper::start(Arc::clone(&self.firmware), caps, every)?);
+            self.capabilities.outputs = outputs.count();
+        }
+        self.outputs = Some(outputs);
+        Ok(self)
+    }
+
+    /// Switches every output off, when the design has any.
+    fn outputs_off(&mut self) -> Result<(), DeviceError> {
+        let Some(outputs) = &mut self.outputs else {
+            return Ok(());
+        };
+        let off = outputs.off(&mut lock(&self.firmware));
+        self.tell_keeper();
+        off
+    }
+
+    fn tell_keeper(&self) {
+        if let (Some(keeper), Some(outputs)) = (&self.keeper, &self.outputs) {
+            keeper.keep(outputs.keep());
+        }
+    }
+
     /// The design's threshold and test outputs, for the bench (`examples/dla_capture.rs`): the
     /// engine keeps the threshold for 3.3 V logic and the outputs off.
     #[must_use]
@@ -1147,17 +1202,21 @@ impl<L: Link + Send> OurAnalyser<L> {
 
     /// Tells the design to stop (when `design`) and switches the HSPI block off, each as far as
     /// the link allows: this runs after a failure, whose reason is the one to report.
-    fn stop_the_design(&mut self, design: bool) {
+    fn stop_the_design(firmware: &mut Firmware<L>, design: bool) {
         if design {
-            let _ = self.firmware.fpga_stop();
+            let _ = firmware.fpga_stop();
         }
-        let _ = self.firmware.hspi_stop();
+        let _ = firmware.hspi_stop();
     }
 
     /// Sends the design the trigger table under a new nonce, and asks it whether it took it.
     /// Gives the nonce, which the start repeats.
-    fn send_table(&mut self, mut table: TriggerTable) -> Result<u16, DeviceError> {
-        self.firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
+    fn send_table(
+        &mut self,
+        firmware: &mut Firmware<L>,
+        mut table: TriggerTable,
+    ) -> Result<u16, DeviceError> {
+        firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
         self.nonce = self.nonce.wrapping_add(1).max(1);
         table.nonce = self.nonce;
         let sent = (|| {
@@ -1166,9 +1225,9 @@ impl<L: Link + Send> OurAnalyser<L> {
             // one (#241): so a table that a design answers as not taken gets a stop and one
             // more try. Whatever else it was refused for, it is refused again.
             for again in [true, false] {
-                self.firmware.fpga_trigger_table(&words).map_err(failed)?;
+                firmware.fpga_trigger_table(&words).map_err(failed)?;
                 let mut answered = false;
-                let taken = self.design_status(|status| {
+                let taken = design_status(firmware, |status| {
                     answered = true;
                     status.trigger_table == table.nonce
                 })?;
@@ -1178,37 +1237,16 @@ impl<L: Link + Send> OurAnalyser<L> {
                 if !(again && answered) {
                     break;
                 }
-                self.firmware.fpga_stop().map_err(failed)?;
+                firmware.fpga_stop().map_err(failed)?;
             }
             Err(DeviceError::new(
                 "The capture design did not take the trigger table, or did not say that it did, so nothing was captured: a capture now might not wait for the trigger asked for. Load the capture design again.",
             ))
         })();
-        let stopped = self.firmware.hspi_stop();
+        let stopped = firmware.hspi_stop();
         let nonce = sent?;
         stopped.map_err(failed)?;
         Ok(nonce)
-    }
-
-    /// The design's status that `belongs` to what was sent, or `None` when no such answer came.
-    /// The firmware installed today often passes on an answer from before, or a block of an
-    /// earlier capture that was still on its way comes first, so it is asked a few times
-    /// ([`DESIGN_ASKS`]). The HSPI block must be on.
-    fn design_status(
-        &mut self,
-        mut belongs: impl FnMut(&Status) -> bool,
-    ) -> Result<Option<Status>, DeviceError> {
-        for _ in 0..DESIGN_ASKS {
-            let Some(words) = self.firmware.ask_design(DESIGN_ANSWERS_WITHIN_MS).map_err(failed)? else {
-                continue;
-            };
-            if let Ok(status) = Report::status(&words)
-                && belongs(&status)
-            {
-                return Ok(Some(status));
-            }
-        }
-        Ok(None)
     }
 
     fn capture(
@@ -1253,9 +1291,13 @@ impl<L: Link + Send> OurAnalyser<L> {
             .folded(plan.times)
             .skipping(skip);
 
+        // held for the whole capture: the outputs' keeper leaves the link alone meanwhile
+        let shared = Arc::clone(&self.firmware);
+        let mut held = lock(&shared);
+        let firmware = &mut *held;
         // the table goes before the start, and the capture only when the design says it has it
-        let nonce = table.map(|table| self.send_table(table)).transpose()?;
-        self.firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
+        let nonce = table.map(|table| self.send_table(firmware, table)).transpose()?;
+        firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
         let word = if plan.times > 1 {
             fpga_wire::fast_rate_word(divide, 4 / plan.times).unwrap_or(fpga_wire::rate_word(divide, width))
         } else {
@@ -1271,23 +1313,23 @@ impl<L: Link + Send> OurAnalyser<L> {
         let started = match (settings, &plan.map, trigger) {
             (Some(settings), map, trigger) => {
                 let words = settings::start(word, top, trigger, map.as_ref(), 0, settings);
-                self.firmware.fpga_start_settings(&words)
+                firmware.fpga_start_settings(&words)
             }
-            (None, Some(map), trigger) => self.firmware.fpga_start_mapped(word, top, trigger, map),
-            (None, None, Some(trigger)) => self.firmware.fpga_start_triggered(word, top, trigger),
-            (None, None, None) => self.firmware.fpga_start(word, top),
+            (None, Some(map), trigger) => firmware.fpga_start_mapped(word, top, trigger, map),
+            (None, None, Some(trigger)) => firmware.fpga_start_triggered(word, top, trigger),
+            (None, None, None) => firmware.fpga_start(word, top),
         };
         match started {
             Ok(_) => {}
             Err(FirmwareError::NotTaken) => {
-                self.stop_the_design(false);
+                Self::stop_the_design(firmware, false);
                 return Err(DeviceError::new(
                     "The FPGA did not take the start: it holds no capture design of Logica's. Load gateware/inputs with dla_fw load, then dla_fw usb3 stay.",
                 ));
             }
             Err(error) => {
                 // the design may have taken the start, and the block is on: stop both
-                self.stop_the_design(true);
+                Self::stop_the_design(firmware, true);
                 return Err(failed(error));
             }
         }
@@ -1304,8 +1346,12 @@ impl<L: Link + Send> OurAnalyser<L> {
         let mut wrong: Option<DeviceError> = None;
         let waits_for_trigger = config.trigger.is_some();
         let mut quiet = Duration::ZERO;
-        let bursts = (!self.firmware.relays_until_stopped()).then_some(RELAY_BURSTS);
-        let firmware = &mut self.firmware;
+        let bursts = (!firmware.relays_until_stopped()).then_some(RELAY_BURSTS);
+        // outputs on: a quiet relay is spoken to, or the firmware would end it after 5 s. Also
+        // with none on, as an earlier off may still count in the firmware; never after an off
+        // that was not confirmed.
+        let speak = firmware.guards_outputs() && !self.outputs.as_ref().is_some_and(Outputs::unconfirmed);
+        firmware.set_quiet_command(speak);
         // The stream goes through the intake's stages on threads of their own (`stages`); this
         // thread only reads the link and hands the pieces on.
         let (read, outcome) = stages::run(width, rule, feeder, sink, |feed| {
@@ -1341,13 +1387,15 @@ impl<L: Link + Send> OurAnalyser<L> {
         }
         // Whatever happened, the design stops; a stop that does not go is not what the person
         // needs to hear about when the capture itself failed.
-        let stopped_design = self.firmware.fpga_stop();
+        let stopped_design = firmware.fpga_stop();
         // asked before the block goes off: the status holds until the next start
         // one from before the start would say how far an earlier capture's trigger was
         let got = nonce.filter(|_| !fired).and_then(|nonce| {
-            self.design_status(|status| status.start == nonce && status.trigger_table == nonce).ok().flatten()
+            design_status(firmware, |status| status.start == nonce && status.trigger_table == nonce)
+                .ok()
+                .flatten()
         });
-        let _ = self.firmware.hspi_stop();
+        let _ = firmware.hspi_stop();
         if let Some(error) = wrong.or(outcome.error) {
             return Err(error);
         }
@@ -1400,6 +1448,27 @@ impl<L: Link + Send> OurAnalyser<L> {
     }
 }
 
+/// The design's status that `belongs` to what was sent, or `None` when no such answer came.
+/// The firmware installed today often passes on an answer from before, or a block of an
+/// earlier capture that was still on its way comes first, so it is asked a few times
+/// ([`DESIGN_ASKS`]). The HSPI block must be on.
+pub(crate) fn design_status<L: Link>(
+    firmware: &mut Firmware<L>,
+    mut belongs: impl FnMut(&Status) -> bool,
+) -> Result<Option<Status>, DeviceError> {
+    for _ in 0..DESIGN_ASKS {
+        let Some(words) = firmware.ask_design(DESIGN_ANSWERS_WITHIN_MS).map_err(failed)? else {
+            continue;
+        };
+        if let Ok(status) = Report::status(&words)
+            && belongs(&status)
+        {
+            return Ok(Some(status));
+        }
+    }
+    Ok(None)
+}
+
 /// The samples before the trigger's that a capture keeps of those the design sends.
 const KEPT_BEFORE_TRIGGER: u64 = 32;
 
@@ -1449,7 +1518,7 @@ pub(crate) fn count_note(samples: u64, rate_hz: f64, ceiling: Option<&str>) -> N
     Note { level: NoteLevel::Info, message }
 }
 
-fn failed(error: FirmwareError) -> DeviceError {
+pub(crate) fn failed(error: FirmwareError) -> DeviceError {
     DeviceError::new(error.to_string())
 }
 
@@ -1485,11 +1554,40 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
     fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
         let config =
             self.config.clone().ok_or_else(|| DeviceError::new("Configure the DLA before capturing."))?;
-        self.capture(&config, sink, stop)
+        let result = self.capture(&config, sink, stop);
+        // after an error nothing is left driving
+        match result {
+            Err(error) if self.outputs.as_ref().is_some_and(Outputs::may_be_on) => {
+                Err(match self.outputs_off() {
+                    Ok(()) => DeviceError::new(format!("{error} Every output was switched off.")),
+                    Err(off) => DeviceError::new(format!("{error} {off}")),
+                })
+            }
+            result => result,
+        }
+    }
+
+    /// Between captures only: the engine has no queue for a running capture, as the firmware
+    /// refuses an outputs frame then.
+    fn set_output(&mut self, output: Output) -> Result<(), DeviceError> {
+        let Some(outputs) = self.outputs.as_mut().filter(|_| self.capabilities.outputs > 0) else {
+            return Err(DeviceError::new(
+                "This analyser's outputs cannot be set: it takes a capture design with outputs and firmware that switches them off when the computer goes away.",
+            ));
+        };
+        let set = outputs.set(&mut lock(&self.firmware), output);
+        self.tell_keeper();
+        set
+    }
+
+    fn output_state(&self, index: u32) -> Option<Output> {
+        self.outputs.as_ref()?.state(index)
     }
 
     fn close(&mut self) {
         self.config = None;
+        // what was not confirmed stays in `output_state`, which the engine reads and reports
+        let _ = self.outputs_off();
     }
 }
 

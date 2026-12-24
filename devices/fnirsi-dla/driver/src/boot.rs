@@ -85,6 +85,9 @@ pub struct Stream {
     pub total: usize,
     pub chunk: usize,
     pub timeout: Duration,
+    /// A command sent each time `take` goes on after a wait that brought nothing; its reply is
+    /// read and dropped. For our firmware's relay, which refuses it and runs on.
+    pub when_quiet: Option<[u8; 2]>,
 }
 
 /// What takes the reply to a command sent with a stream.
@@ -159,7 +162,7 @@ impl<T: Transport> UsbLink<T> {
         stream: Stream,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
-        let Stream { endpoint, total, chunk, timeout } = stream;
+        let Stream { endpoint, total, chunk, timeout, when_quiet } = stream;
         let (mut asked, mut got, mut waiting) = (0, 0, 0);
         let ask = |link: &mut Self, asked: &mut usize, waiting: &mut usize| -> Result<(), DeviceError> {
             while *asked < total && *waiting < link.reads_waiting {
@@ -199,39 +202,67 @@ impl<T: Transport> UsbLink<T> {
                 }
             }
         }
-        while got < total {
-            ask(self, &mut asked, &mut waiting)?;
+        // the transfers of a `when_quiet` command that have not finished
+        let mut aside = Vec::new();
+        let ended = loop {
+            if got >= total {
+                break Ok(true);
+            }
+            if let Err(error) = ask(self, &mut asked, &mut waiting) {
+                break Err(error);
+            }
             let done = match early.pop_front() {
                 Some(done) => done,
                 None => match self.transport.reap(timeout) {
                     Ok(Some(done)) => done,
                     Ok(None) => {
-                        if take(&[]) {
-                            continue;
+                        if !take(&[]) {
+                            break Ok(false);
                         }
-                        self.restart_endpoint(endpoint);
-                        return Ok(false);
+                        if let (Some(command), true) = (when_quiet, aside.is_empty()) {
+                            match self.command_aside(&command) {
+                                Ok(sent) => aside.extend(sent),
+                                Err(error) => break Err(error),
+                            }
+                        }
+                        continue;
                     }
                     Err(error) => {
-                        self.restart_endpoint(endpoint);
-                        return Err(DeviceError::new(format!(
+                        break Err(DeviceError::new(format!(
                             "The stream failed after {got} of {total} bytes. {error}"
                         )));
                     }
                 },
             };
+            if let Some(at) = aside.iter().position(|&id| id == done.id) {
+                aside.swap_remove(at);
+                continue;
+            }
             waiting -= 1;
             if done.data.is_empty() {
-                self.restart_endpoint(endpoint);
-                return Err(DeviceError::new(format!("The stream ended after {got} of {total} bytes.")));
+                break Err(DeviceError::new(format!("The stream ended after {got} of {total} bytes.")));
             }
             got += done.data.len();
             if !take(&done.data) {
-                self.restart_endpoint(endpoint);
-                return Ok(false);
+                break Ok(false);
             }
+        };
+        // a reply still on its way would be taken for that of the next command
+        while !aside.is_empty() {
+            let Ok(Some(done)) = self.transport.reap(REPLY_WAIT) else { break };
+            aside.retain(|&id| id != done.id);
         }
-        Ok(true)
+        if !matches!(ended, Ok(true)) {
+            self.restart_endpoint(endpoint);
+        }
+        ended
+    }
+
+    /// Sends a command while a stream's reads wait: the ids of its two transfers.
+    fn command_aside(&mut self, command: &[u8]) -> Result<[u64; 2], DeviceError> {
+        let sent = self.transport.submit_bulk_out(wire::COMMAND_ENDPOINT, command.to_vec())?;
+        let reply = self.transport.submit_bulk_in(wire::REPLY_ENDPOINT, READ_BYTES)?;
+        Ok([sent, reply])
     }
 }
 
@@ -255,7 +286,7 @@ impl<T: Transport> Link for UsbLink<T> {
         timeout: Duration,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
-        self.stream(None, Stream { endpoint, total, chunk, timeout }, take)
+        self.stream(None, Stream { endpoint, total, chunk, timeout, when_quiet: None }, take)
     }
 
     fn command_then_stream(
