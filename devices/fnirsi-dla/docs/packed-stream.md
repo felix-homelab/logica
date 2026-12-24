@@ -145,11 +145,14 @@ and tried out; nothing sends it.
 
 ## Blocks of changes
 
-**Not sent by any design, and refused by every reader** (2026-12-23, issue #250,
+**For testing only: no design that is released sends them** (2026-12-23, issue #250,
 [ADR 0021](../../../docs/adr/0021-blocks-of-changes.md), proposed). The section fixes the format
-for the reference encoder (`packed::ChangesEncoder`) and the trial encoder on the chip; it may
-still change until the ADR is accepted. A reader that meets such a block today says that it does
-not know flag bits 0x40.
+for the reference encoder (`packed::ChangesEncoder`), the trial encoder on the chip and the
+reader (`packed::Decoder::reading_changes`); it may still change until the ADR is accepted.
+
+**A reader takes such a block only when the design says that it sends them**, with tag 15 of its
+report ([The design reports itself](#the-design-reports-itself)). From any other design it is
+refused as before, as a block that sets flag bits 0x40, which Logica does not know.
 
 A block of changes has **flag bit 6** set and bit 2 clear, in version 1. Its other flags and words
 0 to 3 and 255 are those of every block. It holds whole 32-bit words of samples, as the word at a
@@ -230,6 +233,15 @@ The block is `4C500148 00000000 00000000 00000000 00000000 130111C2 00000118`, z
 - **By time** as the word at a time encoder, and at the latest at 131,072 words, for which the gap
   has a code. (2^17 clocks is the design's flush, so there the time comes first.)
 - **Cuts and drops** as there: a cut begins a block with flag bit 5, a drop one with bit 4.
+
+**The reader refuses a block that is not as this section says**, whole, before any of its samples
+goes on, and says why (`packed/changes/read.rs`): runs and changes at once; more than 250 words
+used, or more than 131,072 words of samples, or one of the two 0 and not the other; a distance that
+is neither the width's nor, on 4 lanes, 1 or 2; an end before the last word that is used, or
+anything but zeros after it; a change that runs past the words used or is of a word past the last;
+values 4 to 7, or 0 after a gap; value 1 or 2 with no change to repeat; a mask of fewer than two
+groups; a group that is named and has not changed. What lies past the words used is not looked at,
+as in the other blocks.
 
 ## Older and newer readers
 
@@ -339,6 +351,8 @@ with words that say what is wrong.
 | 8 | rates that pack, a word for each width that has them, laid out as in tag 4 with flag bit 3 set ("gap-free only while the signal packs") and the fewest base clocks of those faster rates in 31:16 | |
 | 13 | rates offered: one word, a bit for each entry of the stock's rate table (`PROTOCOL.md`, "Rate index"), bit 0 1 MS/s to bit 14 1 GS/s | |
 
+| 15 | **test designs only** (#250): the blocks it sends besides plain ones and runs, a word of flags: bit 0 blocks of changes | |
+
 - A width's top rate is the base rate over its least divide: for the fast design 4 lanes at
   divide 1 (1 GS/s), 8 at 2 (500 MS/s), 16 at 4 (250 MS/s), 32 at 8 (125 MS/s). Every rate
   that is the base rate over a whole divide between that and the most is offered: 200 MS/s is
@@ -366,6 +380,14 @@ with words that say what is wrong.
   firmware or host could not use the design. A report without it is of interface 1, the only one
   there is, so no design sends it yet. Our firmware says in its description when the number is not
   its own.
+- **Tag 15 (blocks)**, added 2026-12-24 (#250), for test designs: with bit 0 set the host reads
+  blocks of changes ("Blocks of changes"). Without the field, or with other bits only, it refuses
+  them. It is a field of its own and not a new settings version (tag 12), because the settings
+  frames are the same: our firmware sends the frames that switch the lights and the outputs off
+  only to settings version 1, and a design of another version would lose them. A version of Logica
+  that does not know the tag skips it and refuses the blocks, each with the sentence that says to
+  update. A design that is released would also need the next interface number (tag 14), so that
+  this is said before a capture; whether there is one is not decided.
 - **Tag 13 (rates offered)**, added 2026-12-23 (#241) for the fast design's release builds
   (`gateware/fast`, "The release build"): of the rates the widths allow, only those whose bit is
   set are to be offered. Those builds set all 15, so the rates the stock analyser lacks, such as

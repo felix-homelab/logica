@@ -1,8 +1,8 @@
 # ADR 0021: Blocks of changes in the packed stream
 
-Status: proposed (2026-12-23, issue #250). The reference encoder exists and the trial encoder on the
-chip follows; no design sends such a block and no reader takes one. The record is accepted, changed or
-withdrawn once the trial says what the encoder costs.
+Status: proposed (2026-12-23, issue #250). The reference encoder and the trial encoder on the chip
+exist. On 2026-12-24 the maintainer had a reader and a test design built, for testing only: the reader
+takes the block only from a design that says it sends it, and no design that is released does.
 
 ## Context
 
@@ -43,8 +43,12 @@ layout, bit by bit with an example, is in packed-stream.md, "Blocks of changes".
   changes they never gave a smaller block in the model, except for a folded channel that toggles at
   exactly every sample.
 
-Nothing sends the block before the host reads it. A design that sends it needs a new settings version
-(#241), so that an older driver says so before a capture instead of refusing its blocks.
+Nothing sends the block before the host reads it. **A design says that it sends it with a field of its
+own in its report** (tag 15, packed-stream.md; changed 2026-12-24). This record first asked for a new
+settings version. That is the version of the settings frames, which stay the same, and our firmware
+switches the lights and the outputs off only on a design of version 1. A design that is released would
+raise the interface number (tag 14) as well, so that an older firmware or host says so before a capture
+instead of refusing the blocks; a test design does not.
 
 **Not decided here:** whether the block may be used in a design that is released. Two patents that a
 search found are described in section 10 of #250; that question is the maintainer's and is open.
