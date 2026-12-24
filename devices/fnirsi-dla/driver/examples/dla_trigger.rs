@@ -6,13 +6,16 @@
 //!
 //! ```text
 //! cargo run --release -p logica-fnirsi-dla --example dla_trigger -- <channels> <MS/s> [seconds] [seed]
-//! cargo run --release -p logica-fnirsi-dla --example dla_trigger -- never <channels> <MS/s>
+//! cargo run --release -p logica-fnirsi-dla --example dla_trigger -- never <channels> <MS/s> [seconds]
 //! ```
 //!
 //! The first takes random triggers for `seconds` (60): every kind of condition, counts, chains
 //! of up to 16 levels, inputs that are not captured, and captures without a trigger for
 //! comparison. It stops after 12 wrong captures. The same `seed` gives the same triggers. The
-//! second waits for triggers that never come, of 1, 3 and 16 levels, and stops each after 0.7 s.
+//! second waits for triggers that never come, of 1, 3 and 16 levels, and stops each after
+//! `seconds` (0.7); with a longer time the program can be frozen while it waits (`kill -STOP`,
+//! `kill -CONT`). The pattern does not go through the lane map: the first channel captured
+//! carries the pattern's bit 0, whatever input it is, while a trigger looks at the inputs' bits.
 //! It exits with a failure when a capture was not as it must be.
 
 mod common;
@@ -173,7 +176,8 @@ fn some_trigger(rng: &mut Rng, sort: &str, channels: &[u32], place: u64) -> Vec<
 }
 
 /// Each of the `wanted` samples of the capture that began at the pattern's sample `first`:
-/// the first that is not what the pattern holds.
+/// the first that is not what the pattern holds. The pattern build puts bit 0 on the first lane,
+/// so a channel is compared by its place among those captured, not by its number.
 fn first_wrong(sink: &Edges, channels: &[u32], first: u64, wanted: u64) -> Option<(u32, Sample)> {
     channels.iter().enumerate().find_map(|(slot, &channel)| {
         let mut high = sink.initial.get(slot) == Some(&Level::High);
@@ -183,7 +187,7 @@ fn first_wrong(sink: &Edges, channels: &[u32], first: u64, wanted: u64) -> Optio
                 if edges.next_if_eq(&at).is_some() {
                     high = !high;
                 }
-                high != (stream_pattern(first + at) >> channel & 1 == 1)
+                high != (stream_pattern(first + at) >> slot & 1 == 1)
             })
             .map(|at| (channel, at))
     })
@@ -267,7 +271,7 @@ fn open() -> Result<Box<dyn Device>, String> {
 
 /// Triggers that never come: low on input 10 with high on input 0, which the pattern never is,
 /// alone and after 2 and 15 levels that do come.
-fn never(channels: u32, rate_hz: u64) -> Result<bool, String> {
+fn never(channels: u32, rate_hz: u64, wait: Duration) -> Result<bool, String> {
     let mut device = open()?;
     let channels: Vec<u32> = (0..channels).collect();
     let absent = level(vec![(10, TriggerKind::Low), (0, TriggerKind::High)], 1);
@@ -276,8 +280,8 @@ fn never(channels: u32, rate_hz: u64) -> Result<bool, String> {
     for before in [0, 2, 15] {
         let mut levels = vec![comes.clone(); before];
         levels.push(absent.clone());
-        let stop = Some(Duration::from_millis(700));
-        let waited = capture(device.as_mut(), &channels, rate_hz, 20_000, &levels, stop);
+        println!("Waiting for {} levels.", before + 1);
+        let waited = capture(device.as_mut(), &channels, rate_hz, 20_000, &levels, Some(wait));
         // the captures that follow are as ever
         let next = capture(device.as_mut(), &channels, rate_hz, 20_000, std::slice::from_ref(&comes), None);
         let plain = capture(device.as_mut(), &channels, rate_hz, 20_000, &[], None);
@@ -366,7 +370,12 @@ fn main() -> ExitCode {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let rate_hz = (rate * 1e6).round() as u64;
     let right = if quiet {
-        never(channels, rate_hz)
+        let wait = words.get(2).and_then(|word| word.parse::<f64>().ok()).unwrap_or(0.7);
+        let Ok(wait) = Duration::try_from_secs_f64(wait) else {
+            println!("The seconds to wait are a number of 0 or more.");
+            return ExitCode::FAILURE;
+        };
+        never(channels, rate_hz, wait)
     } else {
         random(channels, rate_hz, number(2, 60), number(3, 88_172_645_463_325_252))
     };
@@ -407,7 +416,32 @@ mod tests {
         sink.block(Block::Transitions { slot: 0, edges: &edges }).unwrap();
         assert_eq!(first_wrong(&sink, &[0], 1_000, 74), None);
         assert_eq!(first_wrong(&sink, &[0], 1_000, 75), Some((0, 74)), "a lost edge");
+        assert_eq!(first_wrong(&sink, &[5], 1_000, 74), None, "the only lane, whatever its input");
         assert_eq!(window(1, 1_000_000_000), (8_000, 32));
         assert_eq!(window(32, 50_000_000), (250, 1));
+    }
+
+    #[test]
+    fn channels_that_are_not_the_first_are_compared_by_their_place() {
+        let infos = [5, 9].map(|index| ChannelInfo {
+            index,
+            name: String::new(),
+            colour: None,
+            enabled: true,
+            threshold_volts: None,
+        });
+        let mut sink = Edges::keeping(100);
+        sink.begin(&infos, &[Level::Low; 2], 1e6).unwrap();
+        // from the pattern's sample 1,000: bit 0 changes at each count from 1,025, bit 1 at every
+        // second one from 1,026
+        let first: Vec<Sample> = (25..100).collect();
+        let second: Vec<Sample> = (26..100).step_by(2).collect();
+        sink.block(Block::Transitions { slot: 0, edges: &first }).unwrap();
+        sink.block(Block::Transitions { slot: 1, edges: &second }).unwrap();
+        assert_eq!(first_wrong(&sink, &[5, 9], 1_000, 100), None);
+        assert_eq!(first_wrong(&sink, &[9, 5], 1_000, 100), None, "the numbers do not matter");
+        // a lane in the other's place is an error
+        sink.edges.swap(0, 1);
+        assert_eq!(first_wrong(&sink, &[5, 9], 1_000, 100), Some((5, 25)));
     }
 }
