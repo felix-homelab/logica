@@ -198,6 +198,7 @@ As of 2026-12-24. "On a device" means the maintainer's DLA-32 Plus.
 | Bench tools and the steps for the first write of U38 | Ready. Parts of steps 1, 2 and 4 ran on 2026-12-24, none is completed, and U38 has never been written |
 | The package and updating from it | Built; the update is tested against the simulated flash, to ours, between ours and back to FNIRSI's. Not run on a device |
 | The app carrying and offering the package | Built; tested with a pretend analyser. No build carries a package, so nothing is offered yet; that waits for the first write of U38 on a device |
+| An analyser with our firmware can be updated, and says when it needs it | Built; tested on the computer, not run on a device |
 | The release workflow that asks the build server | Not built |
 
 ## The maintainer's answers

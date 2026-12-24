@@ -42,7 +42,9 @@ The FNIRSI DLA needs one step on Windows (the WinUSB driver) and one on Linux (a
 on macOS nothing has to be installed:
 [set up the DLA](../../devices/fnirsi-dla/README.md#set-up).
 
-Logica does **not** update the analyser's firmware. The official package, the FPGA/board facts and
+Capturing needs no change to the analyser's firmware. Logica writes firmware only to an analyser
+that has Logica's own bootloader, when you confirm it in the app; see
+[Logica's own firmware](dla-firmware.md) (experimental). The official package, the FPGA/board facts and
 the update risks are in the [device documentation](../../devices/fnirsi-dla/docs/FIRMWARE.md); a
 public report says DLA_Logic 1.0.4 bricked a DLA-16 during an update. Do not update a device you
 cannot recover. What can be read from the device, and how, is in the

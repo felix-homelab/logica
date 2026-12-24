@@ -107,6 +107,9 @@ Logica
     │   │       with a stop at every step on the simulated flash; not run on a device
     │   ├── [~] The app carries one and offers it, when a build has one (none does): tested
     │   │       with a pretend analyser; not run on a device
+    │   ├── [~] An analyser with our firmware can be updated from the app, and says when it
+    │   │       needs it (#315): tested on the computer; not run on a device
+    │   ├── [x] A page for owners (docs/user/dla-firmware.md): in the repository
     │   └── [ ] A release carries it
     │
     ├── [~] MCU firmware (firmware/application)

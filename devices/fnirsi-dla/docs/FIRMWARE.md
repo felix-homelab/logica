@@ -123,6 +123,8 @@ is `ab83763664fc6a0bd6b94e2e2f9248373ca9d663166feea9ae668f4c3b2a505c` and the 32
 
 ## Updating, and why Logica does not do it
 
+For what an owner does and what it costs, see [Logica's own firmware](../../../docs/user/dla-firmware.md).
+
 The official route is the DLA_Logic **Device → Firmware Upgrade** dialog, which writes the
 `.bin` over USB. The package readme says not to unplug the analyser while it runs, and the
 manual says the LED is off during an update.
