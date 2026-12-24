@@ -213,7 +213,8 @@ Logica
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [~] The outputs from the app: set between captures, confirmed by the design,
     │       │       off after errors and on close (against the fake firmware only)
-    │       ├── [ ] The threshold in volts from the app
+    │       ├── [~] The threshold in volts from the app: the driver can, once a design says its
+    │       │       voltages (tag 10); none does, as none is measured, so it stays fixed
     │       └── [ ] Buffer mode: the analyser's memory
     │
     ├── [~] Gateware for the FPGA (gateware/)
