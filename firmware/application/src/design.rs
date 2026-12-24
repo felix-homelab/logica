@@ -40,6 +40,12 @@ pub fn light_frame(light: Light) -> [u32; 1] {
     [SETTINGS_VERSION | (light as u32) << 8]
 }
 
+/// Whether an outputs frame with this first word leaves every output off, and its nonce.
+#[allow(clippy::cast_possible_truncation)] // the upper half
+pub fn outputs_off(word: u32) -> Option<u16> {
+    (word >> 8 & 0x0F == 0).then_some((word >> 16) as u16)
+}
+
 /// The payload of an outputs frame that switches every output off.
 pub const OUTPUTS_OFF: [u32; 9] = [SETTINGS_VERSION, 0, 0, 0, 0, 0, 0, 0, 0];
 
@@ -52,6 +58,8 @@ pub struct Design {
     pub fault: bool,
     /// The outputs its status says are on; `None` when it sent no status that reads.
     pub outputs_on: Option<u8>,
+    /// The nonce of the outputs frame in force, from the same status; 0 without one.
+    pub outputs_nonce: u16,
     /// Its interface number is [`INTERFACE`].
     pub fits: bool,
 }
@@ -87,21 +95,24 @@ pub fn read(words: &[u32; MOST_WORDS]) -> Option<Design> {
     let usable = present && memory & MEMORY_CALIBRATED != 0;
     let offers = widths.iter().any(|width| usable || width & WIDTH_NEEDS_MEMORY == 0);
     let status_words = settings.filter(|&(version, _)| version == SETTINGS_VERSION).map(|(_, n)| n);
+    let outputs = status_words.and_then(|n| outputs(&words[end + 1..], n));
     Some(Design {
         takes_settings: status_words.is_some(),
         fault: (present && !usable) || !offers,
-        outputs_on: status_words.and_then(|n| outputs_on(&words[end + 1..], n)),
+        outputs_on: outputs.map(|(on, _)| on),
+        outputs_nonce: outputs.map_or(0, |(_, nonce)| nonce),
         fits: interface == INTERFACE,
     })
 }
 
-#[allow(clippy::cast_possible_truncation)] // four bits
-fn outputs_on(after: &[u32], status_words: u32) -> Option<u8> {
+/// The outputs that are on and the nonce of the frame that said so.
+#[allow(clippy::cast_possible_truncation)] // four bits, and the lower half
+fn outputs(after: &[u32], status_words: u32) -> Option<(u8, u16)> {
     if status_words < STATUS_WORDS {
         return None;
     }
     let status = after.get(..usize::try_from(status_words).ok()?)?;
     let (check, rest) = status.split_last()?;
     let whole = status[0] == STATUS_HEAD && rest.iter().fold(0, |xor, word| xor ^ word) == *check;
-    whole.then(|| ((status[2] >> 16) & 0x0F) as u8)
+    whole.then(|| (((status[2] >> 16) & 0x0F) as u8, status[2] as u16))
 }
