@@ -441,6 +441,7 @@ impl Commands {
             return false;
         };
         self.watch.heard();
+        self.note_start();
         self.host_takes_the_fpga(hardware, code);
         let [major, minor, patch] = FIRMWARE_VERSION;
         let mut result = [0; REPLY_BYTES];
@@ -797,6 +798,7 @@ impl Commands {
                     return REFUSED_HSPI_OFF;
                 };
                 ask_design(hardware, config, within_ms, result);
+                self.host_read_the_design(hardware, result);
                 return 0;
             }
             Some(&HSPI_BUFFER) => {

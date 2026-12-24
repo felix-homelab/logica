@@ -151,7 +151,17 @@ already. The FPGA image is written first, then the application, with one commit 
 update that stops never starts one with the other's old version
 ([DESIGN.md](../../../firmware/bootloader/DESIGN.md#an-update-as-the-host-does-it)).
 The bootloader reads every write back and starts nothing that was not committed whole.
-The file does not say which model it is for; the dialog says so when the FPGA image is written.
+The file does not say which model it is for; when the FPGA image is written, the dialog names
+the analyser's model and says that the file has to be the one for it.
+
+The bootloader reads no flash out, but its check command (`0xC3`) gives the CRC-32 of any range,
+and the CRC-32 of one 4-byte word can be run backwards. The driver asks for the word at
+`0x6F018` and takes the model from it as the firmware does ([mcu-firmware.md](mcu-firmware.md),
+"Model selection"). An analyser that waits in the bootloader is listed by that model. One whose
+byte is neither `0xFA` nor `0xFC`, or that cannot be asked, is written no firmware file; one that
+was sent into the bootloader for that update is restarted into its firmware. Tested against the
+bootloader's simulator; on a device this word has not been asked for yet (`dla_boot describe`
+prints it and writes nothing).
 
 The firmware version the driver shows is bytes 4 and 5 of the `0x81` reply
 ([PROTOCOL.md](PROTOCOL.md)); the FPGA version is not read by the driver.

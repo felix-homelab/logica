@@ -58,10 +58,14 @@ is started that was not committed whole, and an update that stops can be run aga
   another file must be installed instead.
 
 ## Consequences
-- A firmware file does not say which model it is for, and an analyser in the bootloader cannot
-  say which model it is. When the FPGA image has to be written the dialog says that the file
-  must be the one for the model. The wrong one leaves an analyser that cannot capture but still
-  reaches the bootloader, so the right file can be installed afterwards.
+- A firmware file does not say which model it is for. An analyser in the bootloader can be asked
+  which model it is (amended for #240; before that it was thought that it could not): the check
+  command gives the CRC-32 of the four bytes of the factory block that hold the model, and over
+  four bytes the sum can be run backwards. When the FPGA image has to be written the dialog names
+  the model and says that the file must be the one for it. The wrong one leaves an analyser that
+  cannot capture but still reaches the bootloader, so the right file can be installed afterwards.
+  An analyser whose factory block holds neither model, or cannot be read, gets no firmware
+  file, with the reason: a model is never guessed. A bootloader image is for both.
 - `firmware.update` runs inside the command and holds the engine for as long as it takes (about
   a second for the application over USB 2; the FPGA image takes longer). Events still reach the
   window, because they are forwarded outside the engine's lock. A cancel is deliberately not
