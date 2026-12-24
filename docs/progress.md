@@ -94,12 +94,17 @@ Logica
     │   └── [~] Both images in one safe order, the watchdog only for our own firmware:
     │           tested with a stop at every step on the simulated flash; writing the
     │           FPGA's flash and a power cut have not run on a device (#240); the steps
-    │           and bench tools for the first write are ready, none run
-    │           (devices/fnirsi-dla/docs/first-flash-write.md)
+    │           and bench tools for the first write are ready, none completed
+    │           (devices/fnirsi-dla/docs/first-flash-write.md). On 2026-12-24 parts of
+    │           steps 1, 2 and 4 ran: the model word was read (00 fa 00 00); the
+    │           comparison of the FPGA's flash read all ones, so its content is not
+    │           confirmed; nothing wrote it
     │
     ├── [~] MCU firmware (firmware/application)
     │   ├── [x] Starts under the bootloader; clock; USB 2; identity; the way back to the
-    │   │       bootloader without a flash write; watchdog. Runs on a device
+    │   │       bootloader without a flash write; watchdog. Runs on a device; 0.1.0
+    │   │       installed on 2026-12-24 (watchdog off), and it answered 15 to 20 s after
+    │   │       the restart where the image before took under 5 s: cause open
     │   ├── [x] The host lists an analyser that runs it; on USB 2 it says why it cannot
     │   │       capture
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
@@ -110,12 +115,14 @@ Logica
     │   ├── [~] Says what it knows of the FPGA's design (with one reload of a silent one) and why
     │   │       it is on USB 2, and the device list says it in words (#240): tested on the
     │   │       computer, not run on a device
-    │   ├── [~] A serial number of its own from the chip's ID (#268): built and tested on the
-    │   │       computer, never read on a device
+    │   ├── [x] A serial number of its own from the chip's ID (#268): on a device
+    │   │       (2026-12-24, firmware 0.1.0) there on USB 2 and USB 3, the same
     │   ├── [~] Sets the design's light and switches outputs off when the host goes (#241, E1):
-    │   │       built and tested on the computer, not run on a device
+    │   │       built and tested on the computer; installed on 2026-12-24, the light seen
+    │   │       by no one and no output switched on
     │   ├── [x] Loads an FPGA design over USB without writing the flash, by answering the
-    │   │       FPGA in the flash's place. Done on a device, with our own designs
+    │   │       FPGA in the flash's place. Done on a device, with our own designs (again
+    │   │       on 2026-12-24 with firmware 0.1.0)
     │   ├── [~] USB 3, written by us in Rust (firmware/usb3-research.md)
     │   │   ├── [x] Link comes up; the computer enumerates it; commands work over it
     │   │   ├── [x] A test stream leaves at 219 to 262 MB/s (the stock device: 250); on
@@ -186,7 +193,9 @@ Logica
     │       │       reports none), a dropped block as a gap. Captures through the driver on a
     │       │       report ran on a device on 2026-12-23 with the fast release pattern (build 228,
     │       │       firmware of #227, the driver of 16b1c2c changed locally to ask twice; #241);
-    │       │       the fixes since (#275, #276, #277), the lanes in use and the outputs have not
+    │       │       again on 2026-12-24 with firmware 0.1.0, builds 245 and 246 and the driver
+    │       │       of main, where the faults of 2026-12-23 were not seen (the stop: not proven
+    │       │       gone). The lanes in use and the outputs have not been checked
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [~] The outputs from the app: set between captures, confirmed by the design,
     │       │       off after errors and on close (against the fake firmware only)
@@ -290,9 +299,14 @@ Logica
     │   │   │           its sample first in the second, in every mode, in simulation (builds
     │   │   │           227, 228). On a device (2026-12-23, build 228, the driver of 16b1c2c changed
     │   │   │           locally to ask twice, firmware of #227): the trigger on the right sample in
-    │   │   │           every one of about 38,000 pattern captures that ran; not on the inputs, and
-    │   │   │           the fixes for the four faults it showed (#274 to #277, #282, #285) have not
-    │   │   │           run there (#241). The driver sends it the table of up to
+    │   │   │           every one of about 38,000 pattern captures that ran; not on the inputs.
+    │   │   │           With the fixes for the four faults it showed (#274 to #277, #282, #285),
+    │   │   │           on 2026-12-24 (firmware 0.1.0, builds 246 and 245, nothing wired):
+    │   │   │           47,804 trigger captures right, 77 of 77 half-second captures complete;
+    │   │   │           the stop not proven gone. Open from that run: a command during a
+    │   │   │           32-channel stream at 20 or 50 MS/s breaks it, and a program frozen
+    │   │   │           for 6 s while it waits for a trigger loses the capture (#241).
+    │   │   │           The driver sends it the table of up to
     │   │   │           16 levels and keeps 32 samples from before the trigger (#241, D1),
     │   │   │           tested against the fake firmware.
     │   │   │           The driver offers the report's list of rates and no others, tested
@@ -371,7 +385,8 @@ Logica
     │               The release's build has the outputs in and follows the outputs frame
     │               through starts, stops and triggers, in simulation (#241, G6; builds 236,
     │               237); its light shows orange, white, purple, blue and red as they are due
-    │               in simulation (G7; builds 238, 239). Not on a device. The driver sets the
+    │               in simulation (G7; builds 238, 239). The build ran on a device on
+    │               2026-12-24, its outputs and light not tried. The driver sets the
     │               outputs between captures (D2, against the fake firmware)
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
@@ -406,4 +421,5 @@ Buffer mode waits. Open, in no fixed order:
 - A faster relay: the short path gained nothing, and the relay is what limits the packed
   rates (#208).
 - A signal on the inputs at the fast design's rates, and its trigger on them (#208).
+- The faults found on 2026-12-24, and proof that a stop always ends the capture (#241).
 - The design loaded by the driver, the threshold from the app, and the outputs on a device.

@@ -384,8 +384,10 @@ cargo run --release -p logica-fnirsi-dla --example dla_trigger -- never <channel
 
 The second form waits for triggers that never come and stops them. A pattern ignores the lane map,
 and with 1 to 8 channels its lines repeat every 2,048 samples, so neither shows here. The program
-builds and its checks of its own comparing run with `cargo test`; in this form it has not run on a
-device.
+builds and its checks of its own comparing run with `cargo test`; on a device it ran on 2026-12-24
+(below). **Open:** with fewer than 14 channels and other inputs than the first ones it reports wrong
+samples, because it compares by channel number while the pattern ignores the lane map. That is a
+fault of the tool.
 
 ### The release build on a device
 
@@ -411,9 +413,29 @@ design loaded into volatile memory (#241).
 Four faults came out around the trigger: the first answer to a describe frame was often an old one
 (#276, #277), an edge was lost after 16,384 busy samples (#275), a stop sometimes did not end the
 capture (#282, #285), and a relay ended after 2 s without blocks while a capture waited (#274).
-**None of the fixes has run on a device.** Nor have the outputs, the light, the lanes in use,
-builds 245 and 246 (the release builds of `main` at `5f01a4b`, with the gateware's fix), or real
-signals on the inputs.
+The fixes had not run on a device then.
+
+**With firmware 0.1.0, builds 246 and 245, 2026-12-24** (#241). The release builds of `main` at
+`5f01a4b`, with the gateware's fix: 246 (`fast_release_pattern_top`, `f25e7ddd...`, slack
++0.862 ns) and 245 (`fast_release_top`, `e960c839...`, slack +0.936 ns). Firmware
+[installed that day](../../firmware/application/README.md#installed-on-2026-12-24-what-ran), the
+driver of `main` at `2f89fa1`, USB 3 at 5 Gbit/s, nothing wired, no output switched on, loaded over
+USB into the FPGA's memory.
+
+- Both load, report themselves (0.9.0, memory calibrated) and capture.
+- **Build 246:** triggers for 55 s at each of 1 channel at 1 GS/s, 4 at 500 MS/s, 8 at 250, 16
+  at 125 and 32 at 50, 10, 20 and 40 MS/s, 47,804 captures in all, every one right with no drops.
+  The rows of 1, 4 and 8 channels come from a bench program that compares by position.
+- **Build 245:** 0.5 s at every offered rate for 1, 2, 4, 8, 16 and 32 channels, 77 of 77
+  complete with no drops. The inputs stood high, so this shows no signal.
+- The four faults of 2026-12-23 were not seen again, with one reservation: the stop is not proven
+  gone. The design counted 2 refused frames of unknown type in about 5,000 stops, which the driver's
+  retry would hide. New faults came out around a command during a stream and a program frozen while
+  it waits ([the fault by fault
+  account](../../firmware/application/README.md#installed-on-2026-12-24-what-ran)).
+
+Not run: the outputs, the light seen by anyone, the lanes in use on their own, long runs, and
+real signals on the inputs.
 
 ### The trigger
 
@@ -516,8 +538,8 @@ against the fake design only.
   on begin again in the same 5 ns.
 - **The design does not notice when the host goes away.** An output that is on then keeps running
   until a frame switches it off, another design is loaded or the power goes. Switching them off is
-  the firmware's work (#241, slice E1), built and tested on the computer, not installed, so do not
-  rely on it yet.
+  the firmware's work (#241, slice E1), in the image installed on 2026-12-24 but not tried with an
+  output on, so do not rely on it yet.
 
 **What it costs** (2026-12-23, build 231, `fit/build_outputs.tcl`, the part on the output pins with
 a shift register around it, archive SHA-256 `a8bb28cd...`):
@@ -555,8 +577,9 @@ It costs 77 LUTs and 76 registers with +7.006 ns to spare at 100 MHz (2026-12-23
 alone with six registers in front, archive SHA-256 `cdb40bec...`, whose top is not in the repository).
 In the release's build it takes the place of the core's, and the LUTs do not change (238 against 236).
 
-**The firmware does not send the light frame yet** (slice E1), so this build's light is orange
-whenever it does not capture. The design shows "waiting" only while the capture runs: a capture
+**Our firmware sends the light frame** (slice E1,
+[firmware/application](../../firmware/application/README.md#what-it-does-today)); nobody has seen
+the light on a device. The design shows "waiting" only while the capture runs: a capture
 stopped before its trigger goes back to the MCU's state. The report has no field for the light;
 version 0.8.0 is the first with it.
 
@@ -1617,8 +1640,8 @@ the hour was still running when this was written, so no full hour without a drop
 
 ## Not done
 
-- The release build with the inputs on a device, its outputs, light and lanes in use, builds 245
-  and 246, and long runs of it ("The release build on a device").
+- The release build on a device with signals on the inputs, its outputs, light and lanes in use,
+  and long runs of it ("The release build on a device").
 - A signal on the inputs (the Nucleo or the loopback of PWM0 to PWM3, with the maintainer), the
   skew between inputs and banks (an `IODELAY` sweep), and the input network at 1 Gb/s.
 - A faster relay (#208): with the memory nothing is dropped as long as the relay passes more than
@@ -1643,7 +1666,7 @@ the hour was still running when this was written, so no full hour without a drop
 - An hour of 16 channels at 250 MS/s at the limit without a drop (the one run whole dropped in
   one minute, under a build on the host), and a minute at each period around the limit on a
   quiet host.
-- The trigger on the inputs (#241, B3; on the pattern it has run), and the fixes of the faults the
-  pattern run found, on a device.
+- The trigger on the inputs (#241, B3; on the pattern it has run), and proof on a device that the
+  stop fault is gone.
 - A mark's count is 32 bits of words: a stall of more than 2^32 - 1 words (about 69 s at
   250 MS/s) in one stretch would say too few.

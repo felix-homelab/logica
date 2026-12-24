@@ -2,8 +2,9 @@
 
 Writing U38, the flash with the FPGA image, has never run on a device, and neither has the
 watchdog path (#240). This page is the order in which to try them on a DLA-32 Plus, smallest
-first. **None of these steps has been run.** Every step is the maintainer's alone, or an
-assistant's after a yes to that one step.
+first. **No step has been completed**; parts of steps 1, 2 and 4 ran on 2026-12-24 (#241), as each
+says, and they have to be run again with the images meant. Every step is the maintainer's alone, or
+an assistant's after a yes to that one step.
 
 **Stop at the first result that is not the one written here**, and note what was printed.
 Nothing below ever writes the bootloader's own part of the flash (`replace` does, and is no
@@ -47,13 +48,18 @@ dla_boot rewrite-u38 FNIRSI.bin
 To be seen:
 
 - `describe`: our bootloader, protocol version 1; a line with the four bytes of the factory word
-  at `0x6f018` and "FNIRSI DLA-32 Plus". Note the bytes: this is the first time they are asked
-  for on a device.
+  at `0x6f018` and "FNIRSI DLA-32 Plus". On the maintainer's analyser they are `00 fa 00 00`
+  (2026-12-24).
 - `check`: `0x709548a2`, the released bootloader 0.1.0.
 - `rewrite-u38` without `--write`: "The FPGA image of the file matches U38", and a dry run.
 
 Stop if the model is not the DLA-32 Plus (see [below](#if-the-model-is-not-known)), if the sum of
 the bootloader differs, or if U38 does not hold the file's image.
+
+Run on 2026-12-24: `describe` and `check` gave what is written here. `rewrite-u38` with FNIRSI's
+1.1 file said that it differs from U38, because the 757,828 bytes read as all ones. That is what a
+flash left asleep by a load over USB gives, so the content of U38 was not confirmed either way:
+unplug and plug in, and run the step again, before going on.
 
 ## 2. The new firmware, without the watchdog (writes the MCU's flash only)
 
@@ -70,6 +76,12 @@ and `dla_fw load <design>`. U38 is not touched.
 
 Stop if it does not come up every time. The way back is `dla_boot enter --write` and
 `dla_boot install FNIRSI.bin --write`.
+
+Run on 2026-12-24 in part, with an image older than `main`'s (that of `6d1c96e`, which starts on
+USB 2): the four commands and `dla_boot verify` went through, and `dla_fw load` of a design and
+`usb3 stay` worked. The first start took 15 to 20 s to answer, cause open
+([what ran](../../../firmware/application/README.md#installed-on-2026-12-24-what-ran)). The replugs,
+the USB 2 port, the hub and the sleep were not tried, so the step has to be run with `main`'s image.
 
 ## 3. The watchdog (writes the MCU's flash only)
 
@@ -107,6 +119,9 @@ To be seen: the design reports itself, every mode captures, the outputs are off 
 and a long run passes. The design is in the FPGA's memory only; U38 is untouched.
 
 Stop at any mode that does not work: there is no reason to write an image that fails here.
+
+Run on 2026-12-24 in part, with builds 246 and 245 (not those of a draft release): both reported
+themselves and captured, with nothing wired. No long run, no output, and no real signal.
 
 ## 5. One sector at the far end of U38 (the first write of U38)
 
@@ -172,9 +187,10 @@ the bootloader waits with the reason, and the update runs again to the end.
 
 ## If the model is not known
 
-The model byte is read from the factory word at `0x6F018` through the bootloader's CRC-32 of
-those four bytes, which has not run on a device yet. If `describe` says "no model Logica knows",
-the app writes no firmware file to this analyser, FNIRSI's included. Report the four bytes.
+The model byte is read from the factory word at `0x6F018` through the bootloader's CRC-32 of those
+four bytes, which ran on the maintainer's DLA-32 Plus on 2026-12-24 (`00 fa 00 00`). If `describe`
+says "no model Logica knows", the app writes no firmware file to this analyser, FNIRSI's included.
+Report the four bytes.
 
 A firmware can still be installed with `dla_boot`, which does not ask for the model:
 

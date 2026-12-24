@@ -160,8 +160,8 @@ and the CRC-32 of one 4-byte word can be run backwards. The driver asks for the 
 "Model selection"). An analyser that waits in the bootloader is listed by that model. One whose
 byte is neither `0xFA` nor `0xFC`, or that cannot be asked, is written no firmware file; one that
 was sent into the bootloader for that update is restarted into its firmware. Tested against the
-bootloader's simulator; on a device this word has not been asked for yet (`dla_boot describe`
-prints it and writes nothing).
+bootloader's simulator, and asked on the maintainer's DLA-32 Plus on 2026-12-24 with
+`dla_boot describe`, which prints it and writes nothing: `00 fa 00 00`.
 
 The firmware version the driver shows is bytes 4 and 5 of the `0x81` reply
 ([PROTOCOL.md](PROTOCOL.md)); the FPGA version is not read by the driver.
