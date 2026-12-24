@@ -86,6 +86,12 @@
 // signal that does not pack, a trigger right after a capture that left the memory full. The blocks
 // of each capture of the pattern go to a file of their own, named by the sample it fired on.
 //
+// CHANGES = 1 (with RELEASE = 1): the test build whose packer makes blocks of changes in place of
+// blocks of runs (issue #250, never to be released). Its report has another name and says so; a block
+// of changes is read here as packed-stream.md says ("Blocks of changes") and then checked as a plain
+// one of as many words. Every pattern packs then, also one that changes at every sample; only noise
+// fills the memory. sim/changes_spy.v writes down what the packer took and made, for the reference.
+//
 // It ends with "PASS" or stops at the first thing that is wrong.
 
 `timescale 1ns / 1ps
@@ -105,6 +111,7 @@ module fast_tb;
     parameter PACKED = 0;
     parameter PERIOD = 0;
     parameter RELEASE = 0;
+    parameter CHANGES = 0;
     parameter [2:0] TAKES = 3'd0;   // the settings frames the design takes (fast_design.v)
     parameter NOISE = 0;
     parameter RECOVER = 0;
@@ -115,10 +122,10 @@ module fast_tb;
     parameter SPARE = 0;
     localparam [31:0] USED = LANES_USED == 32'd0 ? 32'hFFFF_FFFF : LANES_USED;
     // the signal does not pack: with too few credits the memory fills, and then blocks drop
-    localparam BUSY = PACKED == 0 || PERIOD == 1 || NOISE != 0;
+    localparam BUSY = PACKED == 0 || PERIOD == 1 && CHANGES == 0 || NOISE != 0;
     localparam WORDS = 256;
     // the pattern packs: parts 2 and 3, which need the memory to fill, are left out
-    localparam PACKS = PACKED != 0 && PERIOD > 1;
+    localparam PACKS = PACKED != 0 && (PERIOD > 1 || CHANGES != 0 && PATTERN != 0);
     // the mode's start word 0, blocks' width code, block samples to a word, sample times in a
     // block sample, channels, nanoseconds a sample takes (rtl/fast_modes.v)
     localparam [31:0] START_WORD = (MODE == 0 ? 32'h0200_0000 : MODE == 1 ? 32'h0100_0000
@@ -198,6 +205,7 @@ module fast_tb;
         .PACKED(PACKED),
         .FLUSH_BITS(12),
         .RELEASE(RELEASE),
+        .CHANGES(CHANGES),
         .TAKES(TAKES)
     ) dut (
         .clk_50m(clk),
@@ -304,7 +312,12 @@ module fast_tb;
                 if (tag > 31 || seen[tag]) fail("the release report has a field twice, or one nobody knows");
                 seen[tag] = 1'b1;
                 case (tag)
-                    1: if (words[body] !== "tsaf" || words[body + 1] !== "ler " || words[body + 2] !== "esae"
+                    1: if (CHANGES != 0) begin
+                        if (words[body] !== "tsaf" || words[body + 1] !== "ahc " || words[body + 2] !== "segn"
+                            || length != 5 || words[body + 3] !== (PATTERN != 0 ? "tap " : "set ")
+                            || words[body + 4] !== (PATTERN != 0 ? "nret" : {24'd0, "t"}))
+                            fail("the report does not have the name of the test build with changes");
+                    end else if (words[body] !== "tsaf" || words[body + 1] !== "ler " || words[body + 2] !== "esae"
                            || length != (PATTERN != 0 ? 5 : 3)
                            || PATTERN != 0 && (words[body + 3] !== "tap " || words[body + 4] !== "nret"))
                         fail("the release report does not have the release's name");
@@ -341,12 +354,14 @@ module fast_tb;
                             fail("the release report does not say its four outputs in units of 5 ns");
                     12: if (length != 3 || words[body] !== 32'd1 || words[body + 1] !== 32'd6 || words[body + 2] !== 32'd1)
                             fail("the release report does not say settings version 1, six status words and lanes in use");
+                    15: if (CHANGES == 0 || length != 1 || words[body] !== 32'd1)
+                            fail("the report does not say, or should not say, that blocks of changes come");
                     default: fail("the release report has a field the release does not have");
                 endcase
                 at = body + length;
             end
             if (at != words[2] + 3) fail("a field runs past the end of the release report");
-            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 9 | 1 << 11 | 1 << 12 | 1 << 13))
+            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 9 | 1 << 11 | 1 << 12 | 1 << 13 | (CHANGES != 0 ? 1 << 15 : 0)))
                 fail("the release report leaves a field out");
             crc = 32'hFFFF_FFFF;
             for (at = 1; at < words[2] + 3; at = at + 1) crc_word(words[at]);
@@ -387,6 +402,94 @@ module fast_tb;
     reg  [31:0] bits_before;            // the channels of the sample time before, in the block
     reg  [31:0] blk [0:WORDS - 1];
 
+    // ---- with CHANGES = 1: a block of changes as the words of samples it holds ----
+    reg  [31:0] long [0:131071];
+    function [31:0] word_of(input integer at);      // word `at` of samples of the block, plain or not
+        word_of = blk[0][6] ? long[at] : blk[4 + at];
+    endfunction
+    function [3:0] group(input integer at);         // group `at` of the payload
+        group = blk[4 + at / 8] >> (4 * (at % 8));
+    endfunction
+    integer blocks_of_changes = 0;
+    task read_changes(input integer used, input integer held);
+        integer at, stop, to, gap, apart, bit, i;
+        reg [7:0]  mask;
+        reg [31:0] change, last, before;
+        reg        going;
+        begin
+            apart = 1 << blk[254][30:28];
+            if (blk[254][31]) fail("word 254 of a block of changes has bit 31 set");
+            if (apart != CH) fail("a block of changes compares samples at another distance than the channels");
+            if (used == 0 || held == 0 || held > 131072) fail("a block of changes without samples, or too many");
+            blocks_of_changes = blocks_of_changes + 1;
+            long[0] = blk[4];
+            to = 0;
+            at = 8;
+            stop = 8 * used;
+            last = 32'd0;
+            before = 32'd0;
+            going = 1'b1;
+            while (going && at + 1 < stop) begin
+                if (group(at) == 4'd0 && group(at + 1) == 4'd0) begin
+                    going = 1'b0;
+                    if (stop - at >= 8) fail("a block of changes says more words are used than are");
+                    for (i = at; i < stop; i = i + 1) if (group(i) != 4'd0) fail("something after the end of the changes");
+                end else begin
+                    gap = group(at);
+                    at = at + 1;
+                    if (gap == 12) begin
+                        gap = 12 + group(at);
+                        at = at + 1;
+                    end else if (gap == 13) begin
+                        gap = 28 + group(at) + 16 * group(at + 1);
+                        at = at + 2;
+                    end else if (gap >= 14) begin
+                        gap = (gap == 14 ? 284 : 65820) + group(at) + 16 * group(at + 1) + 256 * group(at + 2)
+                            + 4096 * group(at + 3);
+                        at = at + 4;
+                    end
+                    change = 32'd0;
+                    case (group(at))
+                        4'd1: change = last;
+                        4'd2: change = before;
+                        4'd3: begin
+                            mask = {group(at + 2), group(at + 1)};
+                            at = at + 2;
+                            for (i = 0; i < 8; i = i + 1) if (mask[i]) begin
+                                at = at + 1;
+                                if (group(at) == 4'd0) fail("a group that is said to have changed has not");
+                                change[4 * i +: 4] = group(at);
+                            end
+                        end
+                        4'd8, 4'd9, 4'd10, 4'd11, 4'd12, 4'd13, 4'd14, 4'd15: begin
+                            i = group(at) - 8;
+                            at = at + 1;
+                            change[4 * i +: 4] = group(at);
+                        end
+                        default: fail("what changed is said by a code without a meaning");
+                    endcase
+                    at = at + 1;
+                    if (at > stop) fail("a change runs past the words used");
+                    if (change == 32'd0) fail("a change that is none");
+                    if (to + gap + 1 >= held) fail("the changes are of more words than the block holds");
+                    for (i = 0; i <= gap; i = i + 1) begin
+                        for (bit = 0; bit < 32; bit = bit + 1)
+                            long[to + 1][bit] = (i == gap && change[bit])
+                                              ^ (bit < apart ? long[to][32 - apart + bit] : long[to + 1][bit - apart]);
+                        to = to + 1;
+                    end
+                    before = last;
+                    last = change;
+                end
+            end
+            while (to + 1 < held) begin
+                for (bit = 0; bit < 32; bit = bit + 1)
+                    long[to + 1][bit] = bit < apart ? long[to][32 - apart + bit] : long[to + 1][bit - apart];
+                to = to + 1;
+            end
+        end
+    endtask
+
     // ---- the test pattern's channels at sample time n: the stream pattern (n with bit 10 set,
     // else n with its low 10 bits 0), or the whole periods before n (the folds take no period) ----
     function [31:0] pattern_at(input [63:0] n);
@@ -426,7 +529,7 @@ module fast_tb;
             for (p = 0; p < step && phase < 0; p = p + 1) begin
                 same = 1;
                 for (at = 0; at < 8 * K * TIMES && same; at = at + 1) begin
-                    seen = (blk[4 + at / (K * TIMES)] >> (CH * (at % (K * TIMES)))) & ((64'd1 << CH) - 1);
+                    seen = (word_of(at / (K * TIMES)) >> (CH * (at % (K * TIMES)))) & ((64'd1 << CH) - 1);
                     if (seen !== noise_at(first * TIMES + at, p)) same = 0;
                 end
                 if (same) phase = p;
@@ -449,7 +552,7 @@ module fast_tb;
     endfunction
 
     task check_block;
-        integer i, used, count, lane, s, t, at_ns, at_sample, runs_left;
+        integer i, used, held, count, lane, s, t, at_ns, at_sample, runs_left;
         reg [63:0] n;
         reg [7:0] flags;
         reg [63:0] first;
@@ -459,7 +562,8 @@ module fast_tb;
             flags = blk[0][7:0];
             if (blk[0][31:8] !== 24'h4C5001) fail("a block without the mark and version 1");
             if (flags[1:0] !== WCODE || flags[2] && PACKED == 0) fail("a block that is not plain, or not the mode's width");
-            if (flags[7:6] !== 2'b00) fail("a flag is set that this design never sets");
+            if (CHANGES != 0 && flags[2]) fail("a block of runs from the build with changes");
+            if (flags[7:6] !== 2'b00 && (CHANGES == 0 || flags[7:6] !== 2'b01)) fail("a flag is set that this design never sets");
             if (flags[5] !== (waits && number == 1)) fail("the trigger's flag is not on the block after the first");
             if (ended) fail("a block after the last");
             if (blk[1] !== number) fail("the block number does not follow");
@@ -469,9 +573,9 @@ module fast_tb;
             if (waits && flags[4]) fail("a block of a triggered capture says samples were dropped");
             if (flags[5] && first !== 250 * K) fail("the trigger's block is not 250 words into the capture");
             if (waits && number == 0 && used != 0) begin
-                if (flags[2]) runs_before = runs_before + 1; else plain_before = plain_before + 1;
+                if (flags[2] || flags[6]) runs_before = runs_before + 1; else plain_before = plain_before + 1;
             end
-            if (blk[254][15:8] !== 8'd0) fail("word 254 has bits 15:8 set");
+            if (!flags[6] && blk[254][15:8] !== 8'd0) fail("word 254 has bits 15:8 set");
             if (used > 250) fail("more than 250 words of samples");
             if (flags[2]) begin
                 // runs: the samples are the tokens' counts
@@ -479,7 +583,15 @@ module fast_tb;
                 count = 0;
                 for (i = 0; i < used; i = i + (WCODE == 2'd2 ? 2 : 1))
                     count = count + (WCODE == 2'd2 ? blk[5 + i] + 1 : (blk[4 + i] >> (32 / K)) + 1);
+            end else if (flags[6]) begin
+                held = blk[254][27:8];
+                count = K * held;
+                // (the last block may be empty)
+                if (used > 0 && used <= 250) read_changes(used, held);
+                else if (used != 0 || held != 0) fail("a block of changes says other words than samples");
             end else if (count != K * used) fail("the samples are not the width's to a word");
+            // the words of samples, or of tokens
+            if (!flags[6]) held = used;
             for (i = 4 + used; i < 254; i = i + 1)
                 if (blk[i] !== 32'd0) fail("a word that is not used is not 0");
             crc = 32'hFFFF_FFFF;
@@ -510,12 +622,12 @@ module fast_tb;
             if (PATTERN == 0 && NOISE == 0) begin
                 bits_before = 32'd0;
                 at_sample = 0;
-                for (i = 0; i < used; i = i + (flags[2] && WCODE == 2'd2 ? 2 : 1)) begin
+                for (i = 0; i < held; i = i + (flags[2] && WCODE == 2'd2 ? 2 : 1)) begin
                     // a plain word's K samples, or a token's run of one value
                     runs_left = flags[2] ? (WCODE == 2'd2 ? blk[5 + i] + 1 : (blk[4 + i] >> (32 / K)) + 1) : K;
                     for (s = 0; s < runs_left; s = s + 1) begin
                         sample = flags[2] ? blk[4 + i] & ((64'd1 << (32 / K)) - 1)
-                                          : (blk[4 + i] >> ((32 / K) * s)) & ((64'd1 << (32 / K)) - 1);
+                                          : (word_of(i) >> ((32 / K) * s)) & ((64'd1 << (32 / K)) - 1);
                         for (t = 0; t < TIMES; t = t + 1) begin
                             n = (first + at_sample) * TIMES + t;
                             at_ns = (n * NS) % (32 * STEP);
@@ -539,13 +651,13 @@ module fast_tb;
             // the test pattern, or the noise on the inputs: every sample time of a plain word's K
             // samples or of a token's run
             if (PATTERN != 0 || NOISE != 0) begin
-                if (NOISE != 0 && phase < 0 && used >= 8 && !flags[2]) find_noise(first);
+                if (NOISE != 0 && phase < 0 && held >= 8 && !flags[2]) find_noise(first);
                 at_sample = 0;
-                for (i = 0; i < used; i = i + (flags[2] && WCODE == 2'd2 ? 2 : 1)) begin
+                for (i = 0; i < held; i = i + (flags[2] && WCODE == 2'd2 ? 2 : 1)) begin
                     runs_left = flags[2] ? (WCODE == 2'd2 ? blk[5 + i] + 1 : (blk[4 + i] >> (32 / K)) + 1) : K;
                     for (s = 0; s < runs_left; s = s + 1) begin
                         sample = flags[2] ? blk[4 + i] & ((64'd1 << (32 / K)) - 1)
-                                          : (blk[4 + i] >> ((32 / K) * s)) & ((64'd1 << (32 / K)) - 1);
+                                          : (word_of(i) >> ((32 / K) * s)) & ((64'd1 << (32 / K)) - 1);
                         for (t = 0; t < TIMES; t = t + 1) begin
                             bits = (sample >> (CH * t)) & ((64'd1 << CH) - 1);
                             if (PATTERN != 0) begin
@@ -859,7 +971,15 @@ module fast_tb;
     wire [31:0] fifo_fill_now;
     localparam  FIFO_AW = 11;
     generate
-        if (PACKED != 0) begin : packed_fifo
+        if (CHANGES != 0) begin : changes_fifo
+            assign fifo_lost = dut.packing_changes.packer.lost;
+            assign fifo_overrun = dut.packing_changes.fifo.overrun;
+            assign fifo_fill_now = (dut.packing_changes.fifo.w_bin - dut.packing_changes.fifo.r_bin) & ((1 << (FIFO_AW + 1)) - 1);
+            changes_spy spy (
+                .clk(dut.clk_word), .active(dut.gate_active), .in_valid(dut.gate_valid), .in_word(dut.gate_word),
+                .in_cut(dut.gate_cut), .lost(dut.packing_changes.packer.lost),
+                .out_valid(dut.packing_changes.packed_valid), .out_word(dut.packing_changes.packed_word));
+        end else if (PACKED != 0) begin : packed_fifo
             assign fifo_lost = dut.packing.packer.lost;
             assign fifo_overrun = dut.packing.fifo.overrun;
             assign fifo_fill_now = (dut.packing.fifo.w_bin - dut.packing.fifo.r_bin) & ((1 << (FIFO_AW + 1)) - 1);
@@ -971,7 +1091,7 @@ module fast_tb;
                 fires_on = 250 * IN_WORD + (place % 3) * 7 * IN_WORD + place;
                 if (PERIOD > 1 && TIMES == 1) fires_on = (fires_on + PERIOD - 1) / PERIOD * PERIOD;
                 else if (PERIOD == 0 || TIMES != 1) while (fires_on[10] == 1'b0) fires_on = fires_on + IN_WORD;
-                if (NOISE != 0 || PERIOD == 1) begin
+                if (NOISE != 0 || PERIOD == 1 && CHANGES == 0) begin
                     // an older capture, which no credit empties until the memory is full
                     start_waiting(1'b0);
                     if (place == 0) begin
@@ -1219,6 +1339,7 @@ module fast_tb;
         if (samples_said_dropped != K * fifo_lost)
             fail("the samples the blocks say were dropped are not the words the FIFO dropped");
         signals_off;
+        if (CHANGES != 0) $display("part of the blocks, %0d, were of changes", blocks_of_changes);
         $display("PASS: %0d blocks, %0d of them after drops; the FIFO dropped %0d words, the blocks said %0d samples dropped",
                  frames, blocks_dropped, fifo_lost, samples_said_dropped);
         $finish;

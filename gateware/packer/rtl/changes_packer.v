@@ -2,8 +2,9 @@
 //
 // A trial: the packer at a word a clock with blocks of changes in place of blocks of runs
 // (README.md, "Blocks of changes, a trial"; devices/fnirsi-dla/docs/packed-stream.md, "Blocks of
-// changes"; docs/adr/0021-blocks-of-changes.md, proposed). NO DESIGN MAY SEND WHAT IT MAKES: no
-// reader takes such a block. It is here to be simulated and to be placed for its size and speed.
+// changes"; docs/adr/0021-blocks-of-changes.md, proposed). NO DESIGN THAT IS RELEASED MAY SEND WHAT
+// IT MAKES. It is here to be simulated, to be placed for its size and speed, and for the fast
+// design's test build (../../fast/README.md, "The test build with blocks of changes").
 //
 // It takes the place of word_packer: the same words in, the same whole blocks out, the same
 // two slots, drops, cut, flush, capture's end and `done` (word_packer.v says how they behave), and
@@ -450,6 +451,16 @@ module changes_packer #(
         e_next[0] <= {3{d_round[0]}} & d_past;
         e_next[1] <= {3{d_round[1]}} & d_past;
         e_end <= d_end;
+    end
+
+    // Known from the first clock on, as on the chip, where a register starts at 0: what is unknown here
+    // when the clock starts would stay in the words that are filling until the first block ends.
+    integer i8;
+    initial begin
+        for (i8 = 0; i8 < 12; i8 = i8 + 1) begin c_group[i8] = 4'd0; c_place[i8] = 4'd0; end
+        for (i8 = 0; i8 < 16; i8 = i8 + 1) d_lane[i8] = 6'd0;
+        for (i8 = 0; i8 < 8; i8 = i8 + 1) b_order[i8] = 3'd0;
+        e_next[0] = 3'd0; e_next[1] = 3'd0;
     end
 
     // f: the two words that are filling. One that is full is written the clock after, and what came

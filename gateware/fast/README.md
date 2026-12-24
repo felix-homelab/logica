@@ -439,6 +439,44 @@ USB into the FPGA's memory.
 Not run: the outputs, the light seen by anyone, the lanes in use on their own, long runs, and
 real signals on the inputs.
 
+### The test build with blocks of changes
+
+**For the bench only, never to be released.** `fast_changes_top` (`build_changes.tcl`) and
+`fast_changes_pattern_top` (`build_changes_pattern.tcl`) are the two release builds with
+[`changes_packer`](../packer/README.md#blocks-of-changes-a-trial) in the place of `word_packer`
+(`CHANGES = 1` in `fast_design.v`, 2026-12-24, #250). They are here so that the denser format of
+[ADR 0021](../../docs/adr/0021-blocks-of-changes.md) can be tried on a device end to end. Whether
+any release may send it is a separate decision and open (#250, section 10).
+
+- **All else is the release's**: modes, trigger, gate, memory, settings, outputs, light. A block
+  begins at the trigger's word, block 0 of a triggered capture has exactly 250 words, and what does
+  not pack goes as plain blocks.
+- **The packer is told the fold.** With 1 or 2 channels in 4 lanes the samples to compare are 1 or 2
+  bits apart; the packer of runs has no use for that.
+- **The report tells it apart**: name `fast changes test` or `fast changes pattern`, and tag 15,
+  which says that blocks of changes come. `rtl/fast_changes_report.v` is written by
+  `design_report verilog changes` from `design::fast_changes`; `check_changes.sh` fails when the file
+  is not what that writes. A host without the reader refuses such a block and says so. So a capture
+  needs a Logica built from the reader's branch.
+- **The release build does not change by it.** `fast_release_top` and `fast_release_pattern_top` built
+  from these sources (247, 250) have the bitstreams of 243 and 244, byte for byte.
+
+On the bench later, with a `dla_fw` of these sources (nothing of it has run on a device; `usb3 leave`
+first if the firmware is on USB 3):
+
+```text
+dla_fw load fast_changes_pattern_top.bin
+dla_fw usb3 stay
+dla_fw usb3 relay 262144 4 250000000 channels 8 fast changes
+dla_fw usb3 relay 262144 4 125000000 channels 16 fast period 16 changes
+
+dla_fw load fast_changes_top.bin
+dla_fw usb3 stay
+dla_fw usb3 fast 65536 250000000 channels 8 changes
+```
+
+`dla_trigger` and Logica itself read tag 15, so they need no word for it.
+
 ### The trigger
 
 [`rtl/fast_trigger.v`](rtl/fast_trigger.v) (#241, slice G3) is the trigger as a part of its own.
@@ -599,6 +637,7 @@ has to be made on purpose.
 | [`rtl/fast_memory_top.v`](rtl/fast_memory_top.v), [`rtl/fast_pattern_memory_top.v`](rtl/fast_pattern_memory_top.v) | the same with the DDR3 in the path |
 | [`rtl/fast_release_top.v`](rtl/fast_release_top.v), [`rtl/fast_release_pattern_top.v`](rtl/fast_release_pattern_top.v) | the first release's build, and the same with the test pattern |
 | [`rtl/fast_release_report.v`](rtl/fast_release_report.v) | the release's report: the stock's stream rates |
+| [`rtl/fast_changes_top.v`](rtl/fast_changes_top.v), [`rtl/fast_changes_pattern_top.v`](rtl/fast_changes_pattern_top.v), [`rtl/fast_changes_report.v`](rtl/fast_changes_report.v) | the test build with blocks of changes, the same with the test pattern, and their report; never released |
 | [`rtl/fast_design.v`](rtl/fast_design.v) | the design: clocks, inputs, lanes, FIFO, blocks, the stream core, the threshold |
 | [`rtl/fast_clocks.v`](rtl/fast_clocks.v) | the 500 MHz I/O clocks and the 125 MHz word clock, and their start |
 | [`rtl/fast_inputs.v`](rtl/fast_inputs.v) | the 32 deserialisers |
@@ -624,9 +663,11 @@ has to be made on purpose.
 | [`fit/trigger_fit_top.v`](fit/trigger_fit_top.v), [`fit/trigger_fit.fdc`](fit/trigger_fit.fdc), [`fit/build_trigger.tcl`](fit/build_trigger.tcl) | the trigger between three pins, for its size and speed; makes no bitstream |
 | [`sim/settings_tb.v`](sim/settings_tb.v), [`sim/check_settings.sh`](sim/check_settings.sh) | the check of the settings frames on their own, and of copies with a fault |
 | [`sim/check_release.sh`](sim/check_release.sh) | the check of the release's build, and of copies with a fault |
+| [`sim/check_changes.sh`](sim/check_changes.sh), [`sim/changes_spy.v`](sim/changes_spy.v) | the check of the test build with blocks of changes, against the protocol crate's reference, and of copies with a fault |
 | [`sim/memory_stand_in.v`](sim/memory_stand_in.v) | the memory for the simulator: the controller on our model of the DDR3, without the PHY |
 | [`constraints/fast.fdc`](constraints/fast.fdc), [`constraints/fast_memory.fdc`](constraints/fast_memory.fdc) | the inputs design's pins without the second pins, and the clocks; the same with the memory's pins and clocks |
 | [`build.tcl`](build.tcl), [`build_pattern.tcl`](build_pattern.tcl), [`build_memory.tcl`](build_memory.tcl), [`build_pattern_memory.tcl`](build_pattern_memory.tcl), [`build_release.tcl`](build_release.tcl), [`build_release_pattern.tcl`](build_release_pattern.tcl) | the six builds in Pango Design Suite |
+| [`build_changes.tcl`](build_changes.tcl), [`build_changes_pattern.tcl`](build_changes_pattern.tcl) | the two test builds with blocks of changes |
 | [`PROVENANCE.md`](PROVENANCE.md) | what was looked at |
 
 ## Checking it in a simulator
@@ -855,6 +896,17 @@ All of it ran on the build server: the eight faults and 8 of the runs in sim 167
 (sim 172). The whole of `check.sh` then ran on the Mac (Icarus Verilog 13), and the reference
 decoder reads every block of the pattern's 16 release runs; the six bench runs of #249 pass too.
 `check.sh` also compares `fast_release_report.v` with what `design_report verilog release` writes.
+
+**The test build with blocks of changes** (2026-12-24, #250): `check_changes.sh` (Icarus Verilog and
+cargo) runs `fast_tb.v` with `CHANGES = 1`, which has a reader of its own for the format and compares
+every sample with the inputs or the pattern, as for the release. 62 runs: every top the release offers
+with a signal that does not pack, a stalled link that recovers, the walking one, the test pattern and
+the trigger at every place in a word; periods of 1 and 16 samples, lower rates, lanes in use. Two
+comparisons come on top. **Every block the packer made is the protocol crate's reference's, bit for
+bit**: `changes_spy.v` writes down the packer's words clock by clock and `changes_check` packs them
+again (5,423 blocks, 1,430 of them of changes). And the pattern's blocks, as they came over the link,
+go through the host's decoder. All 62 runs pass, and 7 copies with one fault each are found.
+`check_release.sh`, not changed, passes with the same testbench.
 
 **The settings frames** (2026-12-23, #241): `check_settings.sh`, which needs no cargo, sends 3,000
 frames at random through the design's receiver into `fast_settings` (`settings_tb.v`), about half
@@ -1204,6 +1256,19 @@ the first seed. The report's version stays, since what the design offers is the 
 | 244 | `fast_release_pattern_top` | +0.862 ns (word clock) | +0.862 ns (140 MHz) | +1.227 ns (113 MHz) | +1.225 ns (140 MHz) | 8,605 (49 %) | 6,729 | 21 of 48 | `f25e7ddd...` |
 
 Hold slack at least +0.143 ns. Neither build has run on a device.
+
+2026-12-24, **the test build with blocks of changes** ("The test build with blocks of changes"), from
+one archive (`84e28d47...`); timing met on the first seed:
+
+| Build | Top | Setup slack (worst clock) | Word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Block RAMs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|---|
+| 251 | `fast_changes_top` | +1.063 ns (core) | +1.536 ns (154 MHz) | +1.063 ns (111 MHz) | +1.301 ns (142 MHz) | 8,822 (50 %) | 7,605 | 22 of 48 | `7ad775e4...` |
+| 252 | `fast_changes_pattern_top` | +0.698 ns (word clock) | +0.698 ns (136 MHz) | +1.025 ns (111 MHz) | +1.287 ns (141 MHz) | 9,074 (52 %) | 7,165 | 22 of 48 | `49c61d6e...` |
+
+Hold slack at least +0.197 ns. Against the release's builds (243, 244) that is 61 LUTs, 436
+registers and 1 block RAM more with the inputs, 469, 436 and 1 with the pattern. The word clock's
+worst path is in the packer with the inputs and in the divider with the pattern. Neither has run on a
+device.
 
 ## On the bench
 

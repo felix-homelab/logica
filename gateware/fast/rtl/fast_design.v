@@ -54,6 +54,11 @@
 // release's (rtl/fast_release_report.v): the stock analyser's stream rates and no more. Nothing
 // else differs: a start that asks for a faster rate still gets it.
 //
+// With CHANGES = 1 (with RELEASE = 1 too; rtl/fast_changes_top.v) the packer makes blocks of changes
+// in place of blocks of runs (gateware/packer/rtl/changes_packer.v; issue #250) and the report says
+// so (rtl/fast_changes_report.v). FOR TESTING ONLY, never in a release: README.md, "The test build
+// with blocks of changes". With 0 the design is what it was without the parameter.
+//
 // The builds with the modes also say in status words after the report which settings are in force
 // (rtl/fast_settings.v): the start's nonce, and how many frames were refused. TAKES says which
 // of the frames for a trigger table, the outputs and the light a build takes; the others are
@@ -93,6 +98,7 @@ module fast_design #(
     parameter PACKED = 0,       // 1, with MODES = 1: the packer at a word a clock (above)
     parameter FLUSH_BITS = 17,  // with PACKED = 1: a block goes out 2^FLUSH_BITS word clocks (1 ms) after it began
     parameter RELEASE = 0,      // 1: the report offers the first release's rates (above)
+    parameter CHANGES = 0,      // 1: blocks of changes, for testing only (above)
     parameter [2:0] TAKES = 3'd0    // the settings frames taken: bit 0 trigger tables, 1 outputs, 2 light
 ) (
     input  wire        clk_50m,
@@ -313,13 +319,35 @@ module fast_design #(
     wire [1:0]  word_width = mode_word == 3'd0 ? 2'd0 : mode_word == 3'd1 ? 2'd1
                            : mode_word == 3'd2 ? 2'd2 : 2'd3;
     generate
-        if (PACKED != 0) begin : packing
+        if (PACKED != 0 && CHANGES == 0) begin : packing
             wire        packed_valid;
             wire [31:0] packed_word;
             wire        packed_room;
             word_packer #(.FLUSH_BITS(FLUSH_BITS)) packer (
                 .clk(clk_word), .active(gate_active), .width(word_width), .in_valid(gate_valid),
                 .in_word(gate_word), .in_cut(gate_cut),
+                .out_valid(packed_valid), .out_word(packed_word),
+                .out_room(packed_room), .done(words_done), .lost());
+            wire [31:0] block_data;
+            block_fifo #(.AW(FIFO_BITS)) fifo (
+                .clk_w(clk_word), .w_valid(packed_valid), .w_data(packed_word), .w_room(packed_room),
+                .overrun(),
+                .clk_r(clk), .r_valid(fifo_valid), .r_data(block_data), .r_take(fifo_take),
+                .r_empty(fifo_empty));
+            assign fifo_data = {1'b0, block_data};
+            block_pass blocks (
+                .clk(clk), .rst(restart), .in_valid(fifo_valid), .in_data(block_data),
+                .in_take(fifo_take), .lost(blk_lost),
+                .out_valid(blk_valid), .out_word(blk_word), .out_end(blk_end), .out_ready(blk_ready));
+        end else if (PACKED != 0) begin : packing_changes
+            // as above, with the other packer; beside the width it is told how the samples fold
+            wire        packed_valid;
+            wire [31:0] packed_word;
+            wire        packed_room;
+            wire [1:0]  fold = mode_word == 3'd4 ? 2'd1 : mode_word == 3'd5 ? 2'd2 : 2'd0;
+            changes_packer #(.FLUSH_BITS(FLUSH_BITS)) packer (
+                .clk(clk_word), .active(gate_active), .width(word_width), .fold(fold),
+                .in_valid(gate_valid), .in_word(gate_word), .in_cut(gate_cut),
                 .out_valid(packed_valid), .out_word(packed_word),
                 .out_room(packed_room), .done(words_done), .lost());
             wire [31:0] block_data;
@@ -357,8 +385,13 @@ module fast_design #(
     wire [32*64-1:0] report_calibrated;
     wire [5:0]       report_last;
     generate
-        if (RELEASE != 0) begin : release_report
+        if (RELEASE != 0 && CHANGES == 0) begin : release_report
             fast_release_report #(.PATTERN(PATTERN)) report (
+                .uncalibrated(report_uncalibrated),
+                .calibrated(report_calibrated),
+                .last(report_last));
+        end else if (CHANGES != 0) begin : changes_report
+            fast_changes_report #(.PATTERN(PATTERN)) report (
                 .uncalibrated(report_uncalibrated),
                 .calibrated(report_calibrated),
                 .last(report_last));

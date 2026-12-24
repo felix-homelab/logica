@@ -32,8 +32,8 @@ pub mod features;
 pub mod status;
 
 pub use features::{
-    Features, OutputCaps, SETTINGS_VERSION, SettingsCaps, TAG_OUTPUTS, TAG_SETTINGS, TAG_THRESHOLD,
-    TAG_TRIGGER, ThresholdCaps, ThresholdLine, TriggerCaps,
+    Features, OutputCaps, SETTINGS_VERSION, SettingsCaps, TAG_BLOCKS, TAG_OUTPUTS, TAG_SETTINGS,
+    TAG_THRESHOLD, TAG_TRIGGER, ThresholdCaps, ThresholdLine, TriggerCaps,
 };
 pub use status::{Status, StatusError, TriggerState};
 
@@ -210,7 +210,7 @@ pub struct Report {
     /// The rates offered, as tag 13 has them ([`Report::offers_rate`]); `None` when the design
     /// does not say.
     pub rates_offered: Option<u32>,
-    /// What the settings frames can set (tags 9 to 12).
+    /// What the settings frames can set (tags 9 to 12), and the blocks a test design sends (tag 15).
     pub features: Features,
 }
 
@@ -328,6 +328,16 @@ pub fn fast_release(pattern: bool, calibrated: bool) -> Report {
     });
     // rtl/fast_outputs.v: half a clock of 100 MHz is the unit
     report.features.outputs = Some(OutputCaps { outputs: 4, unit_ps: 5_000, most_period: (1 << 28) - 1 });
+    report
+}
+
+/// What the fast design's test builds with blocks of changes report (gateware/fast, "The test
+/// build with blocks of changes"; issue #250, never to be released): [`fast_release`] under
+/// another name, with the field that says it sends them.
+pub fn fast_changes(pattern: bool, calibrated: bool) -> Report {
+    let mut report = fast_release(pattern, calibrated);
+    report.name = if pattern { "fast changes pattern" } else { "fast changes test" }.to_string();
+    report.features.sends_changes = true;
     report
 }
 
@@ -507,7 +517,7 @@ impl Report {
             }
             let body = &words[at + 1..at + 1 + length];
             at += 1 + length;
-            if (1..=TAG_OFFERED).contains(&tag) {
+            if (1..=TAG_OFFERED).contains(&tag) || tag == TAG_BLOCKS {
                 // a tag that is known twice is a design that is wrong, not one that is newer
                 if seen & (1 << tag) != 0 {
                     return Err(ReportError::Malformed("a field is there twice"));
