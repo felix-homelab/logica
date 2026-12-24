@@ -13,7 +13,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   design that has them. The device list shows the frequency and duty the output really has, an
   output counts as off only when the design says so, and they are switched off when the analyser is
   opened or closed and after an error. Tested against the fake firmware and design; no output has
-  been switched on a device. (#PRNUM)
+  been switched on a device. (#287)
 
 - **The DLA driver names the lanes in use.** With a capture design that takes them, a capture of,
   say, 3 channels on 4 lanes is sent the spare lane as 0, so a busy input nobody asked for no longer
