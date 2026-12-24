@@ -431,6 +431,17 @@ level, a count outside 1 to the report's most and two different conditions on on
 When a capture ends without the trigger, the driver asks once more and says which level was waited
 for. The trigger position is not used in a Stream.
 
+**What the driver puts right is counted** (`driver/src/tally.rs`, #300): the tables sent again
+after a stop, and by how much the design's count of refused frames went up while the analyser was
+open. Nobody in the app is told; `dla_trigger` prints both at its end. A table sent again means a
+refused table or a stop that did not go; a refused frame without one is another frame, such as a
+first copy the firmware repeated by itself (#282).
+
+**A capture that ends because the program was held up says so.** When the driver took nothing of
+the stream for 2 s or more, by the wall clock, and the stream then fails or stays silent, the error
+gives that time and what the link said, instead of "the capture design stopped sending" (#300).
+Tested against the fake firmware; not run on a device.
+
 **Folded captures (1 and 2 channels).** A report with the folds flag makes the driver offer 1 GS/s
 for up to 2 channels. When 1 or 2 channels are asked for at the base rate and no width takes
 that rate as it is, the start carries the fold (`fpga::fast_rate_word`, divide 1) and the lane
