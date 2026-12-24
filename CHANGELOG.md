@@ -191,7 +191,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **An analyser that runs Logica's own firmware carries a badge.** The start screen and the
   analyser panel show "Logica 0.1.0", the firmware's version, next to the model, with a tooltip that says what it
   means, and "About this analyser" says whose firmware it is. An analyser on FNIRSI's own
-  firmware has no badge. (#191)
+  firmware has no badge. (#191, #298)
 
 - **A long, mostly quiet capture is saved as a small file.** A `.lacap` file now holds a run of
   quiet stretches as one record, so its size follows the activity in a capture, not its length:
