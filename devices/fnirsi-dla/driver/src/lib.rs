@@ -24,6 +24,7 @@ pub mod ours;
 pub mod outputs;
 pub mod sent;
 pub mod setup;
+pub mod tally;
 pub mod tell;
 pub mod trigger;
 pub mod why;

@@ -26,8 +26,8 @@ pub mod stages;
 use super::boot::Link;
 use super::design::{Report, capabilities_from, plan};
 use super::fpga_wire::{self, InputsSetting};
-use super::ours::{DESIGN_ANSWERS_WITHIN_MS, DESIGN_ASKS, Firmware, FirmwareError};
-use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
+use super::ours::{DESIGN_ANSWERS_WITHIN_MS, DESIGN_ASKS, Firmware, FirmwareError, HELD_UP};
+use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HOST_SILENT_MS, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
 use super::outputs::{KEEP_EVERY, Keeper, Outputs, lock, of_design};
 use logica_fnirsi_dla_protocol::design::status::{Status, TriggerState};
 use logica_fnirsi_dla_protocol::packed::{
@@ -1244,6 +1244,7 @@ impl<L: Link + Send> OurAnalyser<L> {
                 if !(again && answered) {
                     break;
                 }
+                firmware.counted.table_again();
                 firmware.fpga_stop().map_err(failed)?;
             }
             Err(DeviceError::new(
@@ -1407,10 +1408,17 @@ impl<L: Link + Send> OurAnalyser<L> {
                 .flatten()
         });
         let _ = firmware.hspi_stop();
-        if let Some(error) = wrong.or(outcome.error) {
+        let held_up = firmware.held_up();
+        if let Some(error) = wrong {
+            return Err(held_up.map_or(error, |held| lost_while_held_up(held, None)));
+        }
+        if let Some(error) = outcome.error {
             return Err(error);
         }
-        let relay_ran_out = read.map_err(failed)?;
+        let relay_ran_out = read.map_err(|error| match held_up {
+            Some(held) => lost_while_held_up(held, Some(&error)),
+            None => failed(error),
+        })?;
         if let Err(error) = stopped_design
             && error != FirmwareError::NotTaken
         {
@@ -1467,17 +1475,36 @@ pub(crate) fn design_status<L: Link>(
     firmware: &mut Firmware<L>,
     mut belongs: impl FnMut(&Status) -> bool,
 ) -> Result<Option<Status>, DeviceError> {
+    // the last answer's count: one before it can be from an earlier capture
+    let mut refused = None;
+    let mut found = None;
     for _ in 0..DESIGN_ASKS {
         let Some(words) = firmware.ask_design(DESIGN_ANSWERS_WITHIN_MS).map_err(failed)? else {
             continue;
         };
-        if let Ok(status) = Report::status(&words)
-            && belongs(&status)
-        {
-            return Ok(Some(status));
+        if let Ok(status) = Report::status(&words) {
+            refused = Some(status.refused);
+            if belongs(&status) {
+                found = Some(status);
+                break;
+            }
         }
     }
-    Ok(None)
+    if let Some(refused) = refused {
+        firmware.counted.design_refused(refused);
+    }
+    Ok(found)
+}
+
+/// Why a capture is lost that this program took nothing of for `held`, with what the link said.
+fn lost_while_held_up(held: Duration, link: Option<&FirmwareError>) -> DeviceError {
+    let link = link.map_or(String::new(), |error| format!(" The link said: {error}"));
+    DeviceError::new(format!(
+        "The capture ended because Logica took nothing from the analyser for {:.1} s: the program was held up, or the computer slept. The analyser gives a capture up when its samples are not taken for {} s, or when it hears nothing for {} s while an output may be on. Start the capture again.{link}",
+        held.as_secs_f64(),
+        HELD_UP.as_secs(),
+        HOST_SILENT_MS / 1000,
+    ))
 }
 
 /// The samples before the trigger's that a capture keeps of those the design sends.
