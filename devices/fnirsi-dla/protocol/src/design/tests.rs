@@ -400,6 +400,7 @@ fn features() -> Features {
         }),
         outputs: Some(OutputCaps { outputs: 4, unit_ps: 5_000, most_period: (1 << 28) - 1 }),
         settings: Some(SettingsCaps { version: SETTINGS_VERSION, status_words: 6, lanes_in_use: true }),
+        sends_changes: false,
     }
 }
 
@@ -436,6 +437,31 @@ fn the_features_read_back_and_an_older_reader_skips_them() {
         at += 1 + length;
     }
     assert_eq!(Report::decode(&seal(&fields)), Ok(Report { features: Features::default(), ..report }));
+}
+
+#[test]
+fn a_test_design_says_that_it_sends_blocks_of_changes_and_no_other_does() {
+    for pattern in [false, true] {
+        for report in [super::fast(pattern, true), super::fast_release(pattern, true)] {
+            assert!(!report.features.sends_changes);
+            let words = report.encode().unwrap();
+            let mut told = report.clone();
+            told.features.sends_changes = true;
+            let more = told.encode().unwrap();
+            assert_eq!(more.len(), words.len() + 2, "one word in a field of its own");
+            assert_eq!(Report::decode(&more), Ok(told));
+        }
+    }
+    let base = plain(&fast());
+    let fields = &base[2..base.len() - 1];
+    let with = |extra: &[u32]| Report::decode(&seal(&[fields, extra].concat()));
+    let tag = u32::from(TAG_BLOCKS) << 16;
+    // a longer body and other flags are a later design's
+    assert!(with(&[tag | 2, 3, 9]).unwrap().features.sends_changes);
+    assert!(!with(&[tag | 1, 2]).unwrap().features.sends_changes);
+    for extra in [vec![tag], vec![tag | 1, 1, tag | 1, 1]] {
+        assert!(matches!(with(&extra), Err(ReportError::Malformed(_))), "{extra:x?}");
+    }
 }
 
 #[test]

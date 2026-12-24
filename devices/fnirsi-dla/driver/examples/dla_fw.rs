@@ -66,7 +66,7 @@ use logica_fnirsi_dla::ours_wire::{
 };
 use logica_fnirsi_dla::{fpga_wire, sent, tell};
 use logica_fnirsi_dla_protocol::packed::{
-    BLOCK_BYTES, Decoder, Run, StreamCheck, Width, block_from_bytes, holds_runs,
+    BLOCK_BYTES, Decoder, Run, StreamCheck, Width, block_from_bytes, holds_changes, holds_runs,
 };
 
 const USAGE: &str = "\
@@ -104,6 +104,7 @@ usage: dla_fw <subcommand>
   ... period <n>                        after usb3 relay, with the fast design's test pattern build with the memory (fast_pattern_memory_top, packed): the pattern changes every n samples (1: at every sample, the worst case; at least the samples in a word otherwise) instead of the stream pattern, and is checked a run at a time
   ... seconds <s>                       after usb3 relay: stop after that long, however many blocks came (a pattern that packs makes few)
   ... fast                              after usb3 relay: the rate is the fast design's (1 GS/s divided by a whole number), as 200,000,000 or 1,000,000 for any width, or for 32 channels 100,000,000 and 4 at 1,000,000,000, more than USB carries; without a rate each mode runs at its top
+  ... changes                           after usb3 relay or usb3 fast, with a test build of the fast design that sends blocks of changes (issue #250): read them too. Without it such a block is refused
   usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
   usb3 last                             what the last such try reported
@@ -893,6 +894,8 @@ struct RelayRun {
     period: Option<u32>,
     /// Stop after this long instead of after `blocks` (`... seconds`).
     seconds: Option<f64>,
+    /// The design is a test build that sends blocks of changes.
+    changes: bool,
     /// The reads the link keeps waiting, for the gap counter.
     reads_waiting: usize,
 }
@@ -906,8 +909,18 @@ fn relay<L: Link>(
     run: RelayRun,
     trigger: Option<fpga_wire::Trigger>,
 ) -> Result<(), String> {
-    let RelayRun { blocks, packets, rate, counted, channels, fast_base, period, seconds, reads_waiting } =
-        run;
+    let RelayRun {
+        blocks,
+        packets,
+        rate,
+        counted,
+        channels,
+        fast_base,
+        period,
+        seconds,
+        changes,
+        reads_waiting,
+    } = run;
     let blocks = if seconds.is_some() { RELAY_MOST_BLOCKS } else { blocks };
     let (width, times) = fpga_wire::fast_fold(channels).ok_or("no such count of channels")?;
     if firmware.description().link != 3 {
@@ -955,7 +968,8 @@ fn relay<L: Link>(
     let mut check = match period {
         Some(period) => StreamCheck::with_period(width, period),
         None => StreamCheck::folded(width, times),
-    };
+    }
+    .reading_changes(changes);
     let mut wrong: Option<String> = None;
     let mut quiet = false;
     let mut bytes = 0u64;
@@ -984,7 +998,7 @@ fn relay<L: Link>(
             };
             let block = block_from_bytes(packet);
             match check.take(&block) {
-                Ok(taken) => shape.took(&taken, holds_runs(&block)),
+                Ok(taken) => shape.took(&taken, holds_runs(&block) || holds_changes(&block)),
                 Err(error) => {
                     let at = check.blocks + check.lost_blocks;
                     wrong = Some(format!("The block after the {at} before it ({place} in its piece): {error}"));
@@ -1036,6 +1050,9 @@ fn relay<L: Link>(
         check.dropped * per,
         check.lost_blocks
     );
+    if changes {
+        println!("{} blocks were of changes.", check.change_blocks);
+    }
     println!("{gaps}.");
     shape.report();
     if trigger.is_some() {
@@ -1247,10 +1264,10 @@ fn inputs<L: Link>(
     rate: u32,
     (width, times): (Width, u32),
     trigger: Option<fpga_wire::Trigger>,
-    // the fast design: its lane map and its start's word 0
-    fast: Option<(&fpga_wire::LaneMap, u32)>,
+    // the fast design: its lane map, its start's word 0 and whether it sends blocks of changes
+    fast: Option<(&fpga_wire::LaneMap, u32, bool)>,
 ) -> Result<(), String> {
-    let map = fast.map(|(map, _)| map);
+    let map = fast.map(|(map, ..)| map);
     if firmware.description().link != 3 || firmware.description().capabilities & CAN_RELAY == 0 {
         return Err("This runs on USB 3 with firmware that relays: load the design, then usb3 stay.".into());
     }
@@ -1262,13 +1279,13 @@ fn inputs<L: Link>(
     }
     let divide = fpga_wire::divide(rate).unwrap_or(0);
     match fast {
-        Some((map, word)) => start_design(firmware, Start::Fast(word, setting.duty, setting.sign, map))?,
+        Some((map, word, _)) => start_design(firmware, Start::Fast(word, setting.duty, setting.sign, map))?,
         None => start_design(
             firmware,
             Start::Plain(fpga_wire::rate_word(divide, width), setting.word(), trigger),
         )?,
     }
-    let mut decoder = Decoder::new(width);
+    let mut decoder = Decoder::new(width).reading_changes(fast.is_some_and(|(.., changes)| changes));
     // the channels: folded, a sample of the block holds `times` sample times of fewer
     let lines = (width.bits() / times.max(1)) as usize;
     let per = u64::from(times.max(1));
@@ -1682,6 +1699,15 @@ fn run() -> Result<(), String> {
             words.remove(at);
             true
         }
+        None => false,
+    };
+    // `... changes` with usb3 relay or usb3 fast: a test build that sends blocks of changes (#250)
+    let changes = match words.iter().position(|word| *word == "changes") {
+        Some(at) if matches!(words.as_slice(), ["usb3", "relay" | "fast", ..]) => {
+            words.remove(at);
+            true
+        }
+        Some(_) => return Err("changes belongs to usb3 relay and usb3 fast.".into()),
         None => false,
     };
     // `... period <n>` with usb3 relay: the fast design's test pattern that changes every n samples
@@ -2161,6 +2187,7 @@ fn run() -> Result<(), String> {
                     fast_base,
                     period,
                     seconds,
+                    changes,
                     reads_waiting,
                 },
                 trigger,
@@ -2174,7 +2201,7 @@ fn run() -> Result<(), String> {
             // the threshold only: the test outputs stay off (this path never sets them)
             let setting = fpga_wire::InputsSetting { duty, sign, test_outputs: false, sweep: false };
             let fold = (fpga_wire::width_of(word), fpga_wire::times_of(word));
-            inputs(&mut firmware, setting, blocks, rate, fold, None, Some((&map, word)))?;
+            inputs(&mut firmware, setting, blocks, rate, fold, None, Some((&map, word, changes)))?;
         }
         Plan::Usb3Try(tenths, mode, survey) => {
             let away_only = mode != 0 && mode != 4;
