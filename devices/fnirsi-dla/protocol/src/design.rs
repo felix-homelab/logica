@@ -331,6 +331,16 @@ pub fn fast_release(pattern: bool, calibrated: bool) -> Report {
     report
 }
 
+/// What the fast design's test builds with blocks of changes report (gateware/fast, "The test
+/// build with blocks of changes"; issue #250, never to be released): [`fast_release`] under
+/// another name, with the field that says it sends them.
+pub fn fast_changes(pattern: bool, calibrated: bool) -> Report {
+    let mut report = fast_release(pattern, calibrated);
+    report.name = if pattern { "fast changes pattern" } else { "fast changes test" }.to_string();
+    report.features.sends_changes = true;
+    report
+}
+
 /// A report from the checksummed words of its fields: for tests, and for the design's simulation
 /// to be compared with. `fields` are whole fields (a header word and its body, one after the
 /// other).

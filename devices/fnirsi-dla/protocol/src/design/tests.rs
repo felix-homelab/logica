@@ -357,6 +357,22 @@ fn the_release_report_is_the_words_its_builds_send() {
 }
 
 #[test]
+fn the_test_build_with_changes_reports_the_release_under_another_name_and_that_it_sends_them() {
+    for (pattern, calibrated) in [(false, false), (false, true), (true, false), (true, true)] {
+        let changes = super::fast_changes(pattern, calibrated);
+        let words = changes.encode().unwrap();
+        assert_eq!(Report::decode(&words), Ok(changes.clone()));
+        // with the six status words it still goes into a frame
+        assert!(words.len() + 6 <= 64, "{} words", words.len());
+        let release = super::fast_release(pattern, calibrated);
+        assert_ne!(changes.name, release.name, "nobody takes one for the other");
+        assert!(changes.features.sends_changes && !release.features.sends_changes);
+        let features = Features { sends_changes: false, ..changes.features };
+        assert_eq!(Report { name: release.name.clone(), features, ..changes }, release);
+    }
+}
+
+#[test]
 fn the_rates_offered_are_read_or_refused_in_words() {
     let release = super::fast_release(false, true);
     let words = release.encode().unwrap();
