@@ -377,6 +377,12 @@ fn show_trial(trial: &Usb3Trial) {
             println!("  the HSPI block reported a bad frame or an overflow {ms} times during the relay");
         } else if kind == 0x7C {
             println!("  {ms} times a burst of the relay could have gone before its frames had all come");
+        } else if kind == 0x7D {
+            println!("  {ms} times another endpoint's event came while one was being acknowledged");
+        } else if kind == 0x7E {
+            println!(
+                "  {ms} events were lost behind another endpoint's and found by the packets that had gone"
+            );
         } else if kind == 0x74 {
             println!("  burst {ms:>5}: nothing was taken for a while; the host was told again");
         } else if let 0x70..=0x73 = kind {

@@ -312,7 +312,8 @@ Logica
     │   │   │           47,804 trigger captures right, 77 of 77 half-second captures complete;
     │   │   │           the stop not proven gone. Open from that run: a command during a
     │   │   │           32-channel stream at 20 or 50 MS/s breaks it, and a program frozen
-    │   │   │           for 6 s while it waits for a trigger loses the capture (#241).
+    │   │   │           for 6 s while it waits for a trigger loses the capture (#241). Both
+    │   │   │           are changed in the firmware since, not run on a device (#300).
     │   │   │           The driver sends it the table of up to
     │   │   │           16 levels and keeps 32 samples from before the trigger (#241, D1),
     │   │   │           tested against the fake firmware.
