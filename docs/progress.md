@@ -179,7 +179,9 @@ Logica
     │       │       (offered only where the design reports a window; the fast design
     │       │       reports none), a dropped block as a gap; no capture through the driver on a device
     │       ├── [ ] The design loaded by the driver, not from the bench
-    │       ├── [ ] The threshold in volts and the outputs from the app
+    │       ├── [~] The outputs from the app: set between captures, confirmed by the design,
+    │       │       off after errors and on close (against the fake firmware only)
+    │       ├── [ ] The threshold in volts from the app
     │       └── [ ] Buffer mode: the analyser's memory
     │
     ├── [~] Gateware for the FPGA (gateware/)
@@ -349,8 +351,8 @@ Logica
     │               The release's build has the outputs in and follows the outputs frame
     │               through starts, stops and triggers, in simulation (#241, G6; builds 236,
     │               237); its light shows orange, white, purple, blue and red as they are due
-    │               in simulation (G7; builds 238, 239). Not on a device, and nothing sends
-    │               the outputs or the light frame yet
+    │               in simulation (G7; builds 238, 239). Not on a device. The driver sets the
+    │               outputs between captures (D2, against the fake firmware)
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
     │   ├── [x] The parts: MCU, FPGA, memory, flash
@@ -384,4 +386,4 @@ Buffer mode waits. Open, in no fixed order:
 - A faster relay: the short path gained nothing, and the relay is what limits the packed
   rates (#208).
 - A signal on the inputs at the fast design's rates, and its trigger (#208).
-- The design loaded by the driver, and the threshold and the outputs from the app.
+- The design loaded by the driver, the threshold from the app, and the outputs on a device.

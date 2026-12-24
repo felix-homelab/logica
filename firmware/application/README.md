@@ -47,7 +47,7 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
     and when the host is silent for 5 s after it sent an outputs frame. **So a host that keeps
     an output on must send a command or take a running stream at least every 5 s.** While a
     capture waits for its trigger there is no stream, so it has to send one the relay refuses
-    (`0xD3` will do; `0xD0` would end the relay). The present driver switches no output on. A
+    (`0xD3` will do; `0xD0` would end the relay). The driver does so while an output is on. A
     running relay is ended and its endpoint halted before "off" goes out. A command that ends a
     relay another program left behind switches the outputs off too. The design's status has to
     say that nothing is on; otherwise the frame is sent again every 100 ms, for as long as the
