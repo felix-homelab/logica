@@ -145,9 +145,10 @@ moves a word by a clock:
 `changes_packer` (`rtl/changes_packer.v`, 2026-12-23, #250 slice B4) is `word_packer` with blocks of
 changes in place of blocks of runs
 ([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md), "Blocks of changes";
-[ADR 0021](../../docs/adr/0021-blocks-of-changes.md), proposed). **No design uses it and none may send
-what it makes**: no reader takes such a block. It answers what the encoder costs on the chip, before
-anyone writes the host's side.
+[ADR 0021](../../docs/adr/0021-blocks-of-changes.md), proposed). **No design that is released uses it, and none may.** It answers what the encoder costs on
+the chip. One design has it, for testing only: the fast design's
+[test build with blocks of changes](../fast/README.md#the-test-build-with-blocks-of-changes), which
+says in its report that it sends them.
 
 It has `word_packer`'s ports, slots, drops, cut, flush and end of a capture, and one input more,
 `fold`: with 1 or 2 channels in 4 lanes the samples compared are 1 or 2 bits apart. Its reference is
@@ -172,6 +173,11 @@ reference's blocks bit for bit, about 850 a run, at a flush of 2^12 clocks, and 
 and 2 channels. With a FIFO that has no room for stretches a quarter of the words are dropped; the
 reference is told which (`changes_check`), and again every block is the same bit for bit. **All 14
 runs pass and all 18 copies with one fault each fail** (2026-12-23, Icarus Verilog 13).
+
+Inside the fast design the first block then came with unknown bits (2026-12-24). The registers that lead
+the groups to their places had no value at the simulation's start, and the words being filled kept
+that until a block ended; here a plain block ends first and hid it. They have one now. On the chip a
+register starts at 0, so the trial builds below were not wrong.
 
 **Built** for its size and speed, never as a bitstream (Pango Design Suite 2024.2-SP2; the word clock is
 125 MHz). In the release rows `changes_packer` takes the place of `word_packer` in a copy of the fast
@@ -202,7 +208,7 @@ best seed (word clock +1.413 and +1.239 ns), so at the lowest seed the word cloc
 | [`rtl/word_packer.v`](rtl/word_packer.v) | the packer at a word of K samples a clock, for the fast design |
 | [`sim/word_packer_tb.v`](sim/word_packer_tb.v), [`sim/check_words.sh`](sim/check_words.sh) | its check against `packed::WordEncoder`, for every width |
 | [`sim/check_cut.sh`](sim/check_cut.sh), [`sim/word_encoder_model.v`](sim/word_encoder_model.v) | its check with words that begin a block, against a model in Verilog; needs no cargo |
-| [`rtl/changes_packer.v`](rtl/changes_packer.v) | the trial with blocks of changes; for no design |
+| [`rtl/changes_packer.v`](rtl/changes_packer.v) | the packer with blocks of changes; for no design that is released |
 | [`sim/changes_packer_tb.v`](sim/changes_packer_tb.v), [`sim/check_changes.sh`](sim/check_changes.sh) | its check against `packed::ChangesEncoder`, and its faulty copies |
 | [`sim/packed_encoder_tb.v`](sim/packed_encoder_tb.v) | the check against the reference, in a simulator |
 | [`sim/check.sh`](sim/check.sh) | runs that check for 8, 16 and 32 channels, a word and two words in a cycle |
@@ -301,8 +307,8 @@ corner; one run for each width, asked for 100 MHz):
   at once; the two are separate pieces, each with its reference.
 - `word_packer` begins a block at a trigger's word (`in_cut`). A block that begins in the middle of a
   word is not provided for, and there is no skip: the fast design moves the samples instead.
-- `changes_packer` is a trial: nothing reads its blocks, no design has it, and nothing of it has run on
-  a device.
+- `changes_packer` is a trial: only the fast design's test build has it, and nothing of it has run on a
+  device.
 - A run of 8 channels longer than a token holds (2^24 samples) is not in the check: it would
   take the simulator too long. The same logic is checked with 16 channels.
 - No inputs and no memory. It runs on an FPGA inside the [stream design](../stream/README.md),

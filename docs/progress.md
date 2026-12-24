@@ -330,7 +330,9 @@ Logica
     │   │   │   │       the reference encoder and its vectors, a trial encoder for the FPGA, bit
     │   │   │   │       for bit the same in simulation and within its limits when built, and for
     │   │   │   │       testing only a reader that takes them from a design whose report says it
-    │   │   │   │       sends them. No design that is released does; whether one may is not decided
+    │   │   │   │       sends them, and a test build of the fast design that does (simulated and
+    │   │   │   │       built; not on a device). No design that is released does; whether one may
+    │   │   │   │       is not decided
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
