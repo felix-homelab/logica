@@ -24,6 +24,11 @@ The interface lives in `crates/device` (`logica-device`), so a driver depends on
   it offers a queue for them. Where it rounds a value or switches an output off by itself, it says
   so (`output_state`), and the engine lists that; an off it cannot confirm when it is closed makes
   `device.disconnect` report an error.
+- A driver that **panics** during a capture loses the device's handle. The engine never uses it
+  again: the device counts as disconnected, `device.list` says why (`disconnectedWhy`) and, for a
+  device with outputs, that they are not known to be off, until it is connected, which opens it
+  anew. The capture is a failed one, with its data and the lease kept; in a capture of several
+  devices the others are told to stop and stay connected.
 
 Capabilities are data, so a client can show valid choices and reject impossible ones ("250 MS/s is
 the maximum with 17 or more channels") before touching hardware. Rate limits can apply to one mode

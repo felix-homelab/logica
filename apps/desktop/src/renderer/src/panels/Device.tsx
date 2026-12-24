@@ -257,11 +257,13 @@ function Outputs({ device }: { device: DeviceEntry }) {
         </Button>
       </div>
       <p className="note">
-        {on.length === 0
-          ? total === 1
-            ? 'The PWM output is off. An output drives its pin, so it is switched on here and confirmed; an agent cannot switch it on.'
-            : `All ${total} PWM outputs are off. An output drives its pin, so each is switched on here and confirmed; an agent cannot switch one on.`
-          : `On: ${on.map((i) => `output ${i} (${hz(wave(i).hz)}, ${wave(i).duty} %)`).join(', ')}.`}
+        {!device.connected && device.disconnectedWhy
+          ? device.disconnectedWhy
+          : on.length === 0
+            ? total === 1
+              ? 'The PWM output is off. An output drives its pin, so it is switched on here and confirmed; an agent cannot switch it on.'
+              : `All ${total} PWM outputs are off. An output drives its pin, so each is switched on here and confirmed; an agent cannot switch one on.`
+            : `On: ${on.map((i) => `output ${i} (${hz(wave(i).hz)}, ${wave(i).duty} %)`).join(', ')}.`}
       </p>
       {device.connected && wentOff.length > 0 && (
         <p className="note" role="status">
@@ -271,7 +273,7 @@ function Outputs({ device }: { device: DeviceEntry }) {
       {open &&
         Array.from({ length: total }, (_, i) => (
           <div key={i} className="output" role="group" aria-label={`Output ${i}`}>
-            <Switch label={`Output ${i}`} note={isOn(i) ? 'On' : 'Off'} value={isOn(i)} onChange={(next) => (next ? setConfirm(i) : void send(i, false))} />
+            <Switch label={`Output ${i}`} note={isOn(i) ? 'On' : !device.connected && device.disconnectedWhy ? 'Not known' : 'Off'} value={isOn(i)} onChange={(next) => (next ? setConfirm(i) : void send(i, false))} />
             <NumberField label="Frequency (Hz)" min={1} value={wave(i).hz} onChange={(hz) => edit(i, { hz })} />
             <NumberField label="Duty (%)" min={0} max={100} value={wave(i).duty} onChange={(duty) => edit(i, { duty })} />
           </div>

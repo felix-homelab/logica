@@ -32,6 +32,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   a firmware installation; it is read from the code, not measured. Tested on the computer; not run
   on a device. (#314)
 
+- **A device whose driver stops unexpectedly during a capture can be used again without restarting
+  Logica.** It stayed busy, and an output switched on then was shown as on although nothing reached
+  the device. It now counts as disconnected, says why, and connecting it opens it anew. What was
+  captured is kept; its outputs are not reported as off, because that is not known. (#318)
+
 - **A firmware update of a DLA is refused when the memory with its FPGA design seems to sleep.** It
   then reads as empty and takes no write, and the update used to stop halfway, with the analyser
   waiting for firmware. Logica now writes nothing and says to unplug the analyser and try again.
