@@ -9,6 +9,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **An analyser with Logica's firmware comes up on USB 3 by itself** when it is plugged in, and on
+  USB 2 when the port, the cable or the hub does not do USB 3. A lost USB 3 link is tried again
+  first. If a computer cannot set the analyser up on either for a minute, it waits in Logica's
+  bootloader, so it can be updated without opening the case. Before a restart the firmware also
+  wakes the flash that holds the FPGA's design, so the bootloader can write it after a design was
+  loaded over USB. Tested on the computer; not run on a device. (#289)
+
 - **The DLA's firmware has a version of its own, 0.1.0 at its first release.** An analyser with
   Logica's firmware says "Logica 0.1.0" whatever the app's version is. Analysers from the bench
   still say 0.2.0, which does not make them newer. (#284)

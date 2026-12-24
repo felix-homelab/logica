@@ -17,6 +17,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
 - **Starts under our bootloader.** It is linked at `0x1000`, where the bootloader enters the
   application, and is installed and committed like any application, with the record's kind
   "ours".
+- **Starts on USB 3 and falls back to USB 2 by itself** (`src/link.rs`;
+  [the rules](#which-usb-link-it-is-on)). Built and tested on the computer, not run on a device.
 - **Answers on USB 2**, high speed, polled, with the bootloader's descriptors: the same IDs,
   commands out on `0x02`, 64-byte replies in on `0x82`. A computer so sees one device before
   and after the firmware starts and keeps the driver it has for it.
@@ -31,14 +33,17 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
 - **Sets the design's light and keeps outputs from being left on** (`src/commands/watch.rs`),
   only for a design that reports tag 12. It asks the design for its report itself, with the
   HSPI block, and leaves the block as it was. Not yet run on a device, and no design has the
-  light's or the outputs' part in a build yet.
+  light's or the outputs' part in a build yet. An exchange with a design that does not answer
+  holds the loop up for about 12 ms, which a USB 3 link that trains does not bear, so nothing is
+  sent from the start of USB 3 until the computer has set the device up and has either sent a
+  command or had a second more. What is due waits, or goes out between two links.
   - Light: white (ready) on USB 3 with a design that can capture, yellow on USB 2, red for a
     fault (memory not calibrated, or no width left to offer; asked again for some seconds, as
     the memory takes a moment to calibrate). Nothing is sent while the host has the block, and
     nothing before a computer has set the device up, so with power only the design's own colour
     stays.
-  - All outputs off when the stay on USB 3 ends (told to leave, link lost, nobody spoke), when
-    the computer sets the device up on USB 2, before a restart or the way into the bootloader,
+  - All outputs off when the stay on USB 3 ends (told to leave, link lost), when the computer
+    sets the device up on either link, before a restart or the way into the bootloader,
     and when the host is silent for 5 s after it sent an outputs frame. **So a host that keeps
     an output on must send a command or take a running stream at least every 5 s.** While a
     capture waits for its trigger there is no stream, so it has to send one the relay refuses
@@ -56,7 +61,9 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
 - **Goes back to the bootloader when asked**, without a flash write: `0xD1`, or the pair a
   host uses for FNIRSI's firmware, boot selection `0x89 01` and restart `0x90`. It leaves the
   bootloader's stay mark in the byte that survives a reset; the bootloader then waits and says
-  that the firmware asked.
+  that the firmware asked. Before every restart the firmware takes the FPGA's supply away and
+  wakes the flash U38: a load over USB leaves it asleep, the bootloader does not wake it, and a
+  flash that sleeps ignores every write (#240, fault 3).
 - **Switches the FPGA's supply.** It is on from the start, as with FNIRSI's firmware, so the
   FPGA loads the image in its flash and its JTAG port answers: a design can be loaded from
   the bench while this firmware runs, which it cannot while the bootloader waits. `0xD2`
@@ -96,9 +103,9 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   and USB 3 at once, so for a try the firmware answers, leaves USB 2, switches the USB 3
   block on, does what the link asks of firmware for up to 5 s, switches the block off and
   comes back on USB 2. Asked to, the control endpoint answers, so that the computer
-  enumerates the device. Asked to stay, it takes its commands on USB 3 until it is told to
-  leave. Asked for a survey, it brings the link up several times in a row and notes how
-  each start went. On USB 3 it sends a test pattern on a stream endpoint when asked
+  enumerates the device. Asked to stay, it goes to USB 3 as at its start; asked to leave, it
+  stays on USB 2 until it is told to stay on USB 3 or is unplugged. Asked for a survey, it brings the link up several times in a row and notes how
+  each start went. After a try it stays on USB 2 too. On USB 3 it sends a test pattern on a stream endpoint when asked
   (`0xDB`), for measuring how fast data leaves. Written new and polled, without interrupts ([below](#the-usb-3-link-2026-12-14)). If the computer does not
   speak to the analyser within 3 s of USB 2 being on again, the firmware resets the chip;
   what the try saw is kept through that.
@@ -200,6 +207,7 @@ src/lib.rs       the Hardware trait: the reset-surviving byte, the restart, the 
 src/identity.rs  the version and the model
 src/fpga.rs      the FPGA's supply: on, off, off and on again
 src/bus.rs       the bus between the FPGA and its flash: what is recorded while listening
+src/link.rs      which USB link it is on: the start, the fallback, the last way out
 src/lines.rs     which pins are lines to the FPGA, and what may be done with each
 src/commands.rs  the commands
 src/commands/watch.rs  the light, and outputs off when the host goes
@@ -222,7 +230,8 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-With the serial number, the light and the outputs' guard the image is 41,928 bytes (2026-12-23, not installed). The one on the
+With USB 3 at the start the image is 47,868 bytes (2026-12-24, not installed;
+[how to tell it apart](#two-images-that-both-say-010)). The one on the
 analyser is 36,556 bytes (2026-12-20, with the relay's short path and asking the design;
 installed that day. 35,732 with the relay until stopped, which was installed before it; 35,136
 before that, and 35,080 before a stream test whose packet count wraps 32 bits was refused as malformed). It is built for speed, where the bootloader, in the same
@@ -240,6 +249,52 @@ library, so the two cannot disagree. The register code for the chip and the USB 
 (`src/ch569.rs`, `src/usb2.rs`) is a copy of the bootloader's, because the bootloader's is
 part of its program and its released image is not to change for this. A crate for the chip
 that both use is the way out of that.
+
+## Which USB link it is on
+
+The firmware decides it by itself (`src/link.rs`, a state machine without registers, #240). The
+times are proposals, to be set on the device.
+
+| It is | It leaves when | And goes to |
+|---|---|---|
+| starting | the FPGA's supply is on (it does not wait for the FPGA) | USB 3 |
+| on USB 3, nothing there that speaks USB 3 | 300 ms are over | USB 2 |
+| on USB 3, not enumerated | 3 s are over | USB 2 |
+| on USB 3, enumerated | the link is lost, or the computer resets it and does not set it up again in 3 s | USB 3 again, up to 3 tries that start within 5 s of the loss, then USB 2. A stay of 10 s gives the tries back |
+| on USB 2, not enumerated | 5 s are over | USB 3 |
+| on USB 2, enumerated | unplugged, or told to (`usb3 stay`), or the computer resets it and does not set it up again in 5 s | USB 3 |
+| told to be on USB 2 (`usb3 leave`, or after a try) | told to stay on USB 3, or unplugged. Not enumerated in 5 s, it starts USB 2 again | USB 3 |
+| not enumerated on either link while a computer keeps trying | 60 s are over | our bootloader, which waits and has a USB 2 stack of its own. Unplugging starts the firmware again |
+
+- **Enumerated** means that the computer gave it an address and read its configuration. No
+  program has to speak to it, so an analyser plugged in before Logica starts stays on USB 3.
+- **A computer keeps trying** when it resets the device or sends it requests, with no pause of 20 s.
+  That something speaks USB 3 at the other end is not enough: a hub, or a computer that sleeps,
+  shows that too, and must not send the analyser into the bootloader.
+- **The way to the bootloader** is open in every state: enumerated, it takes `0xD1`; not
+  enumerated, a time limit brings the next link, and the last line ends in the bootloader. With
+  nobody there it goes on alternating.
+- **Once enumerated on USB 2 it stays there.** A computer that wakes while the analyser is just on
+  USB 2 keeps it there, on a USB 3 port too, until it is unplugged or told to stay on USB 3.
+- `dla_fw load` needs USB 2, so from now on the order is `usb3 leave`, `load`, `usb3 stay`.
+- `usb3 last` (`0xDA`) says what the last stay on USB 3 that had a host reported, also when the
+  firmware went back to USB 3 by itself after a loss.
+- On USB 2 describe does not say yet why it is there (#240, slice 5).
+
+### Two images that both say 0.1.0
+
+The version stays 0.1.0 until the first release, so an analyser with an image from before this
+change and one with it say the same. Tell them apart by the image, not by the version:
+
+| Image | Bytes | CRC-32 | After power-on at a USB 3 port |
+|---|---|---|---|
+| `main` at `5f01a4b`, before this change | 43,832 | `0x1f5bb15f` | USB 2 |
+| with this change (#240, slice 4) | 47,868 | `0xcae280e6` | USB 3 |
+
+`dla_boot verify firmware.bin`, in the bootloader, compares a file with what is installed; the
+image script prints both numbers for a file. Without the bootloader: unplug the analyser, plug
+it into a USB 3 port and ask `dla_fw describe` at once. Later images have other numbers: build
+the commit in question.
 
 ## Installing it
 
@@ -709,7 +764,8 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   also after 8 s without traffic. `usb3 leave` brings it back to USB 2. It also goes back
   by itself when the link is lost or when no first command came within 10 s, which is what
   happened on the first attempt; once a command came, it stays however long the host is
-  quiet (more than 9 minutes without one on 2026-12-20, below). A try of the link and the FPGA load are refused on USB 3.
+  quiet (more than 9 minutes without one on 2026-12-20, below). Since #240 being enumerated
+  counts, not the first command ([the rules](#which-usb-link-it-is-on)). A try of the link and the FPGA load are refused on USB 3.
 - **The link comes up cleanly every time** (`dla_fw usb3 survey`, the same day), after two
   faults were found with it. At first about one start in two was unclean: the link went to
   Recovery right after it reported ready and the host reset it, or the host stopped in the
@@ -774,7 +830,8 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   reporting a failed transfer, at a place where the firmware had noted nothing unusual.
   With bursts of four this was not seen. The pattern comes from memory; nothing is sampled
   yet.
-- The firmware still starts on USB 2 and goes to USB 3 only when asked.
+- That firmware started on USB 2 and went to USB 3 only when asked. Since #240 it starts on
+  USB 3 ([the rules](#which-usb-link-it-is-on)).
 
 ### Staying on USB 3 (2026-12-20)
 
@@ -792,7 +849,8 @@ the app moved it. Then with build 96 loaded and `usb3 stay`, on the same port:
   of the devices in 100 s by the engine (`device.list` through `logica mcp --headless`, as the
   window asks every 2 s). It was still on USB 3 11 minutes after the stay.
 - No time limit ends the stay once a command came: only `usb3 leave`, a lost link, or no first
-  command within 10 s (`src/main.rs`, `FIRST_COMMAND_MS`). `usb3 stay` asks two at once.
+  command within 10 s. `usb3 stay` asks two at once. (The firmware of that day; since #240 the
+  limit of 10 s is gone and a lost link is tried again on USB 3.)
 
 ### Which buffer holds the design's answer (fixed 2026-12-23)
 
@@ -839,6 +897,32 @@ None of this has been seen on a device with the images that hold it.
 - With an output on (a meter or the inputs on it): off 5 s after the program is killed, on
   unplugging the data link, on leaving USB 3 and before a restart; it stays on while the program
   sends commands.
+- Which link it comes up on, each time read with `dla_fw describe`, and `usb3 last` for what the
+  link reported ([the rules](#which-usb-link-it-is-on)):
+  - a cold start on a USB 3 port: USB 3, with no program running, and still there after ten
+    minutes;
+  - on a USB 2 port, and on a USB 3 port with a USB 2 cable: USB 2 within a second or so, and it
+    stays;
+  - through a USB 3 hub and through a USB 2 hub;
+  - a computer that sleeps and wakes, for a minute and for an hour, with the analyser on USB 3 and
+    on USB 2 before: which link it is on afterwards, and that it is not in the bootloader;
+  - replugging: slowly, quickly, at the computer's and at the analyser's end;
+  - 50 starts in a row, by unplugging and by `0x90`: how many come up on USB 3, and how long each
+    takes. Four losses of the link within minutes of plugging in are not explained (#200): note
+    each loss with `usb3 last`.
+  - a hub with its own supply whose computer is off, for an hour, then on: found within some
+    seconds, and not in the bootloader.
+- The way to the bootloader (`dla_fw bootloader`) from each state: on USB 3 after the start; on
+  USB 2 after a fallback; after `usb3 leave`; after `load`; during a capture. The minute without
+  an enumeration needs a bench build whose control endpoint does not answer.
+- After `load` and `bootloader`, without unplugging: the flash U38 is awake
+  (`dla_boot` reads it; a flash that sleeps gives only `FF`).
+- `usb3 leave`, `load`, `usb3 stay` and every `usb3` try work as before, with the driver and app
+  from before this change too: they find the analyser on USB 3 after plugging in, and capture.
+- The relay's rate is the one from before (268 MB/s at its ceiling): the loop beside the stream
+  has a little more to do.
+- With a design that does not answer (FNIRSI's image in the flash) the start on USB 3 is as clean
+  as with ours: `usb3 last` shows no reset in the first seconds.
 - Many stops at 10 to 40 MS/s and at 1 GS/s, each followed by a trigger table: none refused.
 
 ## What is not verified
@@ -856,6 +940,10 @@ None of this has been seen on a device with the images that hold it.
   mode, fewer than seven periods after the ready, and interrupts instead of polling. What holds the polling loop up for a few tens of microseconds
   about once in 3 ms is not known either.
 
+- **Everything about USB 3 at the start, the fallback and the last way out**
+  ([the rules](#which-usb-link-it-is-on)) on a device: the rules are tested with made-up
+  computers and a made-up clock; the times, what the block reports with a USB 2 cable, a hub or a
+  sleeping computer, and whether the bootloader's write to a woken flash works are not known.
 - That the copy of initialised data and the clearing of static data in the start-up code are
   right: nothing uses them yet, so the first run does not show it.
 - How long the watchdog gives the firmware. The loop feeds it at every turn.

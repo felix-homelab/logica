@@ -332,13 +332,26 @@ impl Commands {
         }
     }
 
-    /// The restart leaves the FPGA alone until the chip is back, and the bootloader tells a
-    /// design nothing: an output the host switched on goes off first.
-    fn off_before_a_restart<H: Hardware>(&mut self, hardware: &mut H) {
+    /// Restarts the chip, into the bootloader when `stay`. An output the host switched on goes
+    /// off first, as the bootloader tells a design nothing; then the FPGA loses its supply and
+    /// the flash is woken ([`Fpga::leave`]).
+    fn restart<H: Hardware>(&mut self, hardware: &mut H, stay: bool) {
         if self.watch.outputs {
             self.host_left();
             self.tell(hardware);
         }
+        self.stop_hspi(hardware);
+        self.fpga.leave(hardware);
+        if stay {
+            hardware.set_reset_keep(STAY_MARK);
+        }
+        hardware.reset();
+    }
+
+    /// Restarts into the bootloader, as `0xD1` does: the last way out of a link that no computer
+    /// can enumerate ([`crate::link::Go::Bootloader`]).
+    pub fn enter_bootloader<H: Hardware>(&mut self, hardware: &mut H) {
+        self.restart(hardware, true);
     }
 
     /// Switches the HSPI block off if it is on. Before the FPGA loses its supply: the block
@@ -435,11 +448,7 @@ impl Commands {
             }
             BOOT_SELECT => self.stay = command.get(2).is_some_and(|&value| value != 0),
             RESTART => {
-                self.off_before_a_restart(hardware);
-                if self.stay {
-                    hardware.set_reset_keep(STAY_MARK);
-                }
-                hardware.reset();
+                self.restart(hardware, self.stay);
                 return false;
             }
             DESCRIBE => {
@@ -465,9 +474,7 @@ impl Commands {
                     | CAN_GUARD_OUTPUTS;
             }
             ENTER_BOOTLOADER => {
-                self.off_before_a_restart(hardware);
-                hardware.set_reset_keep(STAY_MARK);
-                hardware.reset();
+                self.enter_bootloader(hardware);
                 return false;
             }
             FPGA_SUPPLY => {
@@ -824,6 +831,7 @@ mod tests {
 
     mod ask;
     mod edges;
+    mod link;
     mod relay;
     mod send;
     mod watch;
@@ -840,8 +848,9 @@ mod tests {
         lines: Vec<Setting>,
         /// What was sent to the flash, in order.
         flash: Vec<Vec<u8>>,
-        /// Whether the flash is in deep power-down.
+        /// Whether the flash is in deep power-down, and whether it was at the last restart.
         asleep: bool,
+        restarted_asleep: bool,
         /// The HSPI block, receiving the send design's frames.
         link: Link,
     }
@@ -860,6 +869,7 @@ mod tests {
 
         fn reset(&mut self) {
             self.resets += 1;
+            self.restarted_asleep = self.asleep;
         }
 
         fn set_fpga_supply(&mut self, on: bool) {
@@ -882,6 +892,8 @@ mod tests {
         }
 
         fn flash_exchange(&mut self, out: &[u8], into: &mut [u8]) {
+            let supply = self.supply.iter().rev().find(|&&step| !matches!(step, Supply::Wait(_)));
+            assert_ne!(supply, Some(&Supply::On), "the flash's bus is the FPGA's");
             self.flash.push(out.to_vec());
             match out {
                 [bus::DEEP_POWER_DOWN] => self.asleep = true,
@@ -1087,6 +1099,34 @@ mod tests {
         let (mut commands, mut chip) = firmware();
         assert_eq!(send(&mut commands, &mut chip, &[MARK, ENTER_BOOTLOADER]), None);
         assert_eq!((chip.resets, chip.reset_keep), (1, STAY_MARK));
+    }
+
+    #[test]
+    fn the_flash_is_woken_before_every_restart() {
+        type Restarts = fn(&mut Commands, &mut Chip);
+        let ways: [(&str, Restarts); 4] = [
+            ("0xD1", |commands, chip| assert!(send(commands, chip, &[MARK, ENTER_BOOTLOADER]).is_none())),
+            ("0x89 and 0x90", |commands, chip| {
+                send(commands, chip, &[MARK, BOOT_SELECT, 1]).unwrap();
+                assert!(send(commands, chip, &[MARK, RESTART]).is_none());
+            }),
+            ("0x90 alone", |commands, chip| assert!(send(commands, chip, &[MARK, RESTART]).is_none())),
+            ("no computer could enumerate it", |commands, chip| commands.enter_bootloader(chip)),
+        ];
+        for (what, restart) in ways {
+            // after a load over USB, for which the chip sent the flash to sleep
+            let (mut commands, mut chip) = firmware();
+            commands.start(&mut chip);
+            send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
+            commands.load_done(&Outcome::default(), &mut [0; REPLY_BYTES]);
+            chip.asleep = true;
+            chip.supply.clear();
+            restart(&mut commands, &mut chip);
+            assert_eq!((chip.resets, chip.restarted_asleep), (1, false), "{what}");
+            assert_eq!(chip.supply[..2], [Supply::Off, Supply::Wait(crate::fpga::OFF_MS)], "{what}");
+            assert!(chip.link.on.is_none(), "{what}: nothing drives into an FPGA without supply");
+            assert_eq!(chip.reset_keep, if what == "0x90 alone" { 0 } else { STAY_MARK }, "{what}");
+        }
     }
 
     #[test]

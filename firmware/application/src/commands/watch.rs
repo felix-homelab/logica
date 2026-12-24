@@ -2,14 +2,21 @@
 //! to go off when the computer goes away. A safety function: an output must not keep driving
 //! because a program crashed or a cable was pulled.
 //!
-//! The chip's loop says what happens ([`Commands::host_on_usb2`], [`Commands::host_on_usb3`],
-//! [`Commands::host_left`], [`Commands::host_heard`]) and how much time passes
-//! ([`Commands::tick`]). Nothing is sent to a design that does not report tag 12.
+//! The chip's loop says how much time passes on the link it is on ([`Commands::follow`]), when it
+//! is between two links ([`Commands::between_links`]) and when the host goes or speaks
+//! ([`Commands::host_left`], [`Commands::host_heard`]). Nothing is sent to a design that does not
+//! report tag 12.
+//!
+//! An exchange with a design that does not answer keeps the loop for about 12 ms. A USB 3 link
+//! that trains does not come up when the loop is held up for 0.2 ms, so nothing is sent while a
+//! computer sets the device up ([`Link::setting_up`]). What is due waits until it is done, or goes
+//! out between two links.
 
-use super::{Commands, LINK_USB2, ask_design, send_frame};
+use super::{Commands, LINK_USB2, LINK_USB3, ask_design, send_frame};
 use crate::Hardware;
 use crate::design::{self, Design, Light};
 use crate::hspi::Config;
+use crate::link::{GAP_MS, Link};
 
 /// How long the host may say nothing while it may have an output on. A host that keeps one on
 /// sends a command or takes a running stream within this time. While a relay has nothing to
@@ -36,17 +43,30 @@ pub(super) struct Watch {
     off: Option<u8>,
     /// The host has sent an outputs frame since all were last known to be off.
     pub(super) outputs: bool,
+    /// A computer has set the device up in this stay on a link, or spoken to it.
+    host: bool,
+    /// The link needs the loop: nothing is sent now.
+    setting_up: bool,
     silent_ms: u32,
     wait_ms: u32,
 }
 
 impl Watch {
     pub(super) const fn new() -> Self {
-        Self { light: None, off: None, outputs: false, silent_ms: 0, wait_ms: 0 }
+        Self {
+            light: None,
+            off: None,
+            outputs: false,
+            host: false,
+            setting_up: false,
+            silent_ms: 0,
+            wait_ms: 0,
+        }
     }
 
     /// A command came, or the host took a part of a stream.
     pub(super) fn heard(&mut self) {
+        self.host = true;
         self.silent_ms = 0;
     }
 
@@ -63,22 +83,37 @@ impl Watch {
 }
 
 impl Commands {
-    /// The computer has set the device up on USB 2: at the start, or after a stay on USB 3 or a
-    /// restart of the chip, either of which may have left an output on.
-    pub fn host_on_usb2(&mut self) {
-        self.watch.off_due();
-        self.watch.light_due();
-    }
-
-    /// The computer speaks to the device on USB 3.
-    pub fn host_on_usb3(&mut self) {
+    /// The computer has set the device up on the link it is on: at the start, or after another
+    /// link or a restart of the chip, either of which may have left an output on.
+    pub fn host_set_up(&mut self) {
         self.watch.heard();
+        self.watch.off_due();
         self.watch.light_due();
     }
 
-    /// The stay on USB 3 has ended: the host said to leave, the link is lost, or nobody spoke.
+    /// The stay on USB 3 has ended: the host said to leave, or the link is lost. Nothing is due
+    /// when no computer was there.
     pub fn host_left(&mut self) {
-        self.watch.off_due();
+        if self.watch.host || self.watch.outputs {
+            self.watch.off_due();
+        }
+        self.watch.host = false;
+    }
+
+    /// Lets this much time pass on the link, and sends the design what is due when the link does
+    /// not need the loop.
+    pub fn follow<H: Hardware>(&mut self, hardware: &mut H, link: &mut Link, passed_ms: u32) {
+        if link.take_settled() {
+            self.host_set_up();
+        }
+        self.watch.setting_up = link.setting_up();
+        self.tick(hardware, passed_ms);
+    }
+
+    /// The device is on no link for [`GAP_MS`]: what is due is sent now, whatever comes next.
+    pub fn between_links<H: Hardware>(&mut self, hardware: &mut H) {
+        self.watch.setting_up = false;
+        self.tick(hardware, GAP_MS);
     }
 
     /// The host sent a command, taken or refused, or took a part of a running stream.
@@ -88,7 +123,13 @@ impl Commands {
 
     /// Whether "all outputs off" is waiting to be sent: a running stream has to end for it.
     pub fn outputs_off_due(&self) -> bool {
-        self.watch.off.is_some()
+        self.watch.off.is_some() && !self.watch.setting_up && !self.off_can_wait()
+    }
+
+    /// On USB 3, where the host captures, an "off" that is only a precaution waits like the light
+    /// does while the host works with the block: no output was switched on through this firmware.
+    fn off_can_wait(&self) -> bool {
+        self.link == LINK_USB3 && !self.watch.outputs
     }
 
     /// Lets this much time pass and sends what is due.
@@ -99,11 +140,15 @@ impl Commands {
         if watch.outputs && watch.off.is_none() && watch.silent_ms >= HOST_SILENT_MS {
             watch.off_due();
         }
-        // the light waits while the host works with the block, in a capture above all
-        if watch.wait_ms > 0 || (watch.off.is_none() && (watch.light.is_none() || self.hspi.is_some())) {
+        if watch.wait_ms > 0 || watch.setting_up {
             return;
         }
-        self.tell(hardware);
+        let (off, light) = (watch.off.is_some(), watch.light.is_some());
+        // the light waits while the host works with the block, in a capture above all
+        let waits = self.hspi.is_some() && (!off || self.off_can_wait());
+        if (off || light) && !waits {
+            self.tell(hardware);
+        }
     }
 
     /// One exchange with the design: asks for its report and, if it takes settings, sends what

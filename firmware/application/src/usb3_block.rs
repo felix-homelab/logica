@@ -19,6 +19,7 @@ use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience};
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::{DuringRelay, REPLY_BYTES, during_relay, refuse_relaying};
 use logica_dla_firmware::hspi::{SC_NUMBER, SC_TOGGLE};
+use logica_dla_firmware::link::{Host, Seen};
 use logica_dla_firmware::ring::Ring;
 use logica_dla_firmware::serial::Answer;
 use logica_dla_firmware::usb3::{
@@ -154,6 +155,16 @@ struct Ep0 {
     stage: Stage,
     /// The host started the stream's endpoint again; a running stream ends.
     stream_reset: bool,
+    /// What the host has done to set the device up.
+    host: Host,
+}
+
+impl Ep0 {
+    /// The host reset the link: it starts from the beginning.
+    fn reset(&mut self) {
+        *self = Self::default();
+        self.host.reset();
+    }
 }
 
 /// What the control endpoint waits for.
@@ -197,6 +208,7 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
         }
         UEP0_RX_CTRL.write(0);
         acknowledge();
+        state.host.request(&setup);
         let kind = if setup[0] & 0x60 == 0 && setup[1] == 6 {
             REQUEST_EVENT | DESCRIPTOR_EVENT | (setup[3] & 0x3F)
         } else {
@@ -267,6 +279,7 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
         if let Some(address) = state.pending_address.take() {
             USB_CONTROL.write((USB_CONTROL.read() & 0x00FF_FFFF) | (u32::from(address) << 24));
             trial.ended |= ADDRESSED;
+            state.host.addressed();
         }
         UEP0_RX_CTRL.write(0);
         UEP0_TX_CTRL.write(0);
@@ -889,6 +902,18 @@ impl Port {
         core::mem::take(&mut self.orphaned)
     }
 
+    /// What was seen since the last call; `spoken` when a command came. The link is lost when
+    /// training failed or the partner went away.
+    pub fn seen(&mut self, spoken: bool) -> Seen {
+        Seen {
+            present: self.trial.ended & HOST_PRESENT != 0,
+            tried: self.ep0.host.take_tried(),
+            enumerated: self.ep0.host.enumerated(),
+            spoken,
+            lost: self.lost(),
+        }
+    }
+
     /// Milliseconds since the block was switched on.
     pub fn ms(&self) -> u32 {
         ticks_since(self.started) / TICKS_PER_MS
@@ -951,9 +976,9 @@ impl Port {
                 power(2, &mut self.trial);
                 LINK_CTRL.write(LINK_CTRL.read() | CTRL_POLLING);
             } else {
-                // The partner went away. While commands are served that ends the stay;
-                // in a try the block is switched off and on again.
-                if self.serve == Serve::Commands {
+                // The partner went away. While commands are served that ends the stay, unless
+                // none was there yet; in a try the block is switched off and on again.
+                if self.serve == Serve::Commands && self.trial.ended & HOST_PRESENT != 0 {
                     self.partner_left = true;
                     return false;
                 }
@@ -982,6 +1007,7 @@ impl Port {
         }
         if flags & INACTIVE != 0 {
             LINK_INT_FLAG.write(INACTIVE);
+            self.ep0.host.gone();
             power(2, &mut self.trial);
         }
         if flags & DISABLED != 0 {
@@ -1016,7 +1042,7 @@ impl Port {
                 feed_watchdog();
             }
             LINK_CTRL.write(LINK_CTRL.read() & !CTRL_WARM_RESET);
-            self.ep0 = Ep0::default();
+            self.ep0.reset();
         }
         if flags & HOT_RESET != 0 {
             USB_CONTROL.write(USB_CONTROL.read() | (1 << 31));
@@ -1027,7 +1053,7 @@ impl Port {
             }
             USB_CONTROL.write(USB_CONTROL.read() & 0x00FF_FFFF);
             LINK_CTRL.write(LINK_CTRL.read() & !(1 << 16));
-            self.ep0 = Ep0::default();
+            self.ep0.reset();
         }
         // What this code has no answer for is cleared, so that it is noted once.
         let rest = flags

@@ -61,6 +61,16 @@ impl Fpga {
         self.flash_asleep = false;
     }
 
+    /// Before a restart of the chip: takes the supply away and wakes the flash, which a load over
+    /// USB leaves asleep. The bootloader writes that flash and does not wake it; a flash that
+    /// sleeps ignores every write.
+    pub fn leave<H: Hardware>(&mut self, hardware: &mut H) {
+        self.switch(hardware, false);
+        // the flash's bus is the FPGA's until its supply has gone
+        hardware.wait_ms(OFF_MS);
+        self.wake_flash(hardware);
+    }
+
     /// Notes that the chip loaded an image over USB: it switched the supply on by itself
     /// and left the flash asleep.
     pub fn was_loaded(&mut self) {
