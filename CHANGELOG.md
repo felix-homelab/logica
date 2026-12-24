@@ -10,7 +10,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 ### Changed
 
 - **The sample rate list says how many channels a fast rate allows,** for example "1 GS/s (max 2
-  channels)" instead of "(fewer channels)". (#PR)
+  channels)" instead of "(fewer channels)". (#304)
 
 ### Fixed
 
