@@ -266,6 +266,7 @@ times are proposals, to be set on the device.
 | on USB 3, not enumerated | 3 s are over | USB 2 |
 | on USB 3, enumerated | the link is lost, or the computer resets it and does not set it up again in 3 s | USB 3 again, up to 3 tries that start within 5 s of the loss, then USB 2. A stay of 10 s gives the tries back |
 | on USB 2, not enumerated | 5 s are over | USB 3 |
+| on USB 2, enumerated, after USB 2 was once left with nobody there | 200 ms are over without a command | USB 3, once |
 | on USB 2, enumerated | unplugged, or told to (`usb3 stay`), or the computer resets it and does not set it up again in 5 s | USB 3 |
 | told to be on USB 2 (`usb3 leave`, or after a try) | told to stay on USB 3, or unplugged. Not enumerated in 5 s, it starts USB 2 again | USB 3 |
 | not enumerated on either link while a computer keeps trying | 60 s are over | our bootloader, which waits and has a USB 2 stack of its own. Unplugging starts the firmware again |
@@ -278,8 +279,13 @@ times are proposals, to be set on the device.
 - **The way to the bootloader** is open in every state: enumerated, it takes `0xD1`; not
   enumerated, a time limit brings the next link, and the last line ends in the bootloader. With
   nobody there it goes on alternating.
-- **Once enumerated on USB 2 it stays there.** A computer that wakes while the analyser is just on
-  USB 2 keeps it there, on a USB 3 port too, until it is unplugged or told to stay on USB 3.
+- **A computer that comes back** (it slept, or was off) often finds the analyser in one of the 5 s
+  on USB 2, where it cannot capture. So after USB 2 was once left because nobody enumerated it,
+  the next computer that does sees the firmware look for USB 3 once more, 200 ms after. A command
+  in that time means a program uses it, and it stays.
+- **Otherwise, once enumerated on USB 2 it stays there.** Plugged into a port or with a cable
+  that only does USB 2, the analyser does not switch at all: the look at the start was made with
+  that computer there. After a sleep, such a computer sees the analyser go and come once.
 - `dla_fw load` needs USB 2, so from now on the order is `usb3 leave`, `load`, `usb3 stay`.
 - `usb3 last` (`0xDA`) says what the last stay on USB 3 that had a host reported, also when the
   firmware went back to USB 3 by itself after a loss.
@@ -330,6 +336,7 @@ change and one with it say the same. Tell them apart by the image, not by the ve
 | `main` at `5f01a4b`, before this change | 43,832 | `0x1f5bb15f` | USB 2 |
 | with USB 3 at start (#240, slice 4) | 47,876 | `0x9b4d17a7` | USB 3 |
 | with the design's state (#240, slice 5) | 49,044 | `0xb140965f` | USB 3, and `dla_fw describe` says what the design is |
+| with the second look for USB 3 (#240) | 49,116 | `0xf8fdb5e5` | USB 3, also after a sleeping computer woke |
 
 `dla_boot verify firmware.bin`, in the bootloader, compares a file with what is installed; the
 image script prints both numbers for a file. Without the bootloader: unplug the analyser, plug
@@ -927,6 +934,10 @@ None of this has been seen on a device with the images that hold it.
   bench is not reloaded.
 - On a USB 2 port, a USB 2 cable and after `usb3 leave`, describe gives the reason that fits, and
   the app shows its sentence.
+- A computer that wakes after a minute and after an hour, the analyser on USB 3 before: on USB 3
+  afterwards, also when it was found on USB 2 first; how often the device is seen to come and go.
+  On a USB 2 port and cable: no switching at plug-in, once after a sleep. Whether the computer
+  complains about a device that leaves 200 ms after it was enumerated (Windows above all).
 - With an output on and a capture waiting for its trigger for a minute, the capture goes on; with
   the program stopped in a debugger, the relay ends and the outputs go off after 5 s.
 
