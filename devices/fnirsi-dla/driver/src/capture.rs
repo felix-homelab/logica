@@ -1449,8 +1449,8 @@ impl<L: Link + Send> OurAnalyser<L> {
 }
 
 /// The design's status that `belongs` to what was sent, or `None` when no such answer came.
-/// The firmware installed today often passes on an answer from before, or a block of an
-/// earlier capture that was still on its way comes first, so it is asked a few times
+/// Firmware from before the fix of #276 often passes on an answer from before, and a block of an
+/// earlier capture that was still on its way can come first, so it is asked a few times
 /// ([`DESIGN_ASKS`]). The HSPI block must be on.
 pub(crate) fn design_status<L: Link>(
     firmware: &mut Firmware<L>,

@@ -141,8 +141,8 @@ logic in `devices/fnirsi-dla/driver/src/boot.rs`. Its reading commands (`describ
 `verify`), `install` and `restart` have run against the DLA-32 Plus
 ([the firmware's installs](../application/README.md#on-a-device)). The same update logic runs in
 the app's firmware update (ADR 0016, `devices/fnirsi-dla/driver/src/firmware.rs`), which has
-also replaced the bootloader there ([On a device](#on-a-device)). `trial-sector`, `rewrite-u38`
-and `hang` have not run on a device; they are the steps of
+also replaced the bootloader there ([On a device](#on-a-device)). `trial-sector` and `hang` have
+not run on a device, and `rewrite-u38` only without `--write`; they are the steps of
 [first-flash-write.md](../../devices/fnirsi-dla/docs/first-flash-write.md). Neither the tool nor
 the app's update is reachable through MCP.
 
@@ -276,6 +276,14 @@ analyser was sent into the bootloader (`0x89 01`, `0x90`), the image with the fi
 place with `0xC5`; then FNIRSI's firmware was started again. The chip's configuration and the
 application were not touched. After that, FNIRSI's firmware was also installed once more from
 the app, starting from the running analyser.
+
+On 2026-12-24 `dla_boot describe` read the factory word at `0x6F018` for the first time,
+`00 fa 00 00` (model byte `0xFA`, DLA-32 Plus), `check code 0 4072` gave `0x709548a2`, and
+application firmware 0.1.0 was installed with `install` and `verify`
+([what ran](../application/README.md#installed-on-2026-12-24-what-ran)). `rewrite-u38` without
+`--write`, with FNIRSI's 1.1 file, reported that the file differs from U38: the 757,828 bytes read
+as all ones, as a sleeping flash does after a load over USB, so the content of U38 was not
+confirmed. U38 was not written.
 
 Not run on a device yet: the watchdog path, an update or a replacement that is cut off, and
 writing U38.
