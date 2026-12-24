@@ -18,7 +18,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   application, and is installed and committed like any application, with the record's kind
   "ours".
 - **Answers on USB 2**, high speed, polled, with the bootloader's descriptors: the same IDs,
-  commands out on `0x02`, 64-byte replies in on `0x82`. A computer so sees one device before and after the firmware starts and keeps the driver it has for it.
+  commands out on `0x02`, 64-byte replies in on `0x82`. A computer so sees one device before
+  and after the firmware starts and keeps the driver it has for it.
 - **Has a serial number of its own**, on USB 2 and USB 3 alike: the chip's eight-byte ID, read
   once at the start before USB, as 16 upper-case hex digits (`src/serial.rs`). It only reads.
   If the flash cannot be read, or the ID is all `00` or all `FF`, it reports no serial number
@@ -27,6 +28,25 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   `1337`, so an analyser changes its serial number while it is in the bootloader, and Logica
   finds it again by its USB port. To Windows the new number is a new device, which gets its
   driver by itself where nothing else claims the ID (not tried).
+- **Sets the design's light and keeps outputs from being left on** (`src/commands/watch.rs`),
+  only for a design that reports tag 12. It asks the design for its report itself, with the
+  HSPI block, and leaves the block as it was. Not yet run on a device, and no design has the
+  light's or the outputs' part in a build yet.
+  - Light: white (ready) on USB 3 with a design that can capture, yellow on USB 2, red for a
+    fault (memory not calibrated, or no width left to offer; asked again for some seconds, as
+    the memory takes a moment to calibrate). Nothing is sent while the host has the block, and
+    nothing before a computer has set the device up, so with power only the design's own colour
+    stays.
+  - All outputs off when the stay on USB 3 ends (told to leave, link lost, nobody spoke), when
+    the computer sets the device up on USB 2, before a restart or the way into the bootloader,
+    and when the host is silent for 5 s after it sent an outputs frame. **So a host that keeps
+    an output on must send a command or take a running stream at least every 5 s.** While a
+    capture waits for its trigger there is no stream, so it has to send one the relay refuses
+    (`0xD3` will do; `0xD0` would end the relay). The present driver switches no output on. A
+    running relay is ended and its endpoint halted before "off" goes out. A command that ends a
+    relay another program left behind switches the outputs off too. The design's status has to
+    say that nothing is on; otherwise the frame is sent again every 100 ms, for as long as the
+    host may have had one on.
 - **Says what it is.** The version request `0x81`, which FNIRSI's firmware and both
   bootloaders answer too, is answered with 3 in byte 9, where our bootloader has 2. The
   describe command `0xD0` gives the firmware's version, the analyser's model and the USB link.
@@ -166,8 +186,9 @@ The commands and their bytes are in the head of `src/commands.rs`.
 
 Sampling: the capture design in the FPGA samples the inputs and applies the threshold it is
 sent; the firmware sends it frames (`0xDC` with 7 to 10: a start, a stop, the request for its
-report) and passes its blocks on (the relay). The firmware has no command for the outputs or
-the light and none that sets a threshold itself. The lines it drives towards the FPGA rest low
+report) and passes its blocks on (the relay). The firmware has no command of its own for the
+outputs, the light or a threshold: the host sends the design frames, and the firmware sends the
+light and "outputs off" by itself (above). The lines it drives towards the FPGA rest low
 unless the HSPI block is switched on. With FNIRSI's image in the flash, FNIRSI's design then
 runs beside a firmware that never speaks to it; what it does then (its light, its outputs) has
 not been looked at.
@@ -181,6 +202,9 @@ src/fpga.rs      the FPGA's supply: on, off, off and on again
 src/bus.rs       the bus between the FPGA and its flash: what is recorded while listening
 src/lines.rs     which pins are lines to the FPGA, and what may be done with each
 src/commands.rs  the commands
+src/commands/watch.rs  the light, and outputs off when the host goes
+src/design.rs    what is read of a design's report, and the two frames sent to it
+src/serial.rs    the serial number
 src/main.rs      the image: start-up, the command loop, the panic handler   (chip only)
 src/start.rs     the first bytes of the image and the code before main      (chip only)
 src/ch569.rs     registers, clock, restart, watchdog, reading the code flash, timer, supply pins (chip only)
@@ -198,7 +222,7 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-With the serial number the image is 39,208 bytes (2026-12-23, not installed). The one on the
+With the serial number, the light and the outputs' guard the image is 41,928 bytes (2026-12-23, not installed). The one on the
 analyser is 36,556 bytes (2026-12-20, with the relay's short path and asking the design;
 installed that day. 35,732 with the relay until stopped, which was installed before it; 35,136
 before that, and 35,080 before a stream test whose packet count wraps 32 bits was refused as malformed). It is built for speed, where the bootloader, in the same
@@ -208,7 +232,8 @@ now carries the 250 MB/s a capture at 100 MS/s gives (firmware/usb3-research.md,
 device"). The limit is what runs fast: with the memory split this
 board needs, code above 64 KiB runs several times slower
 ([bootloader/README.md](../bootloader/README.md#on-a-device)), and the link fails above it.
-The version is Logica's (ADR 0012), unlike the bootloader's, which has its own.
+The version is the DLA firmware package's own (0.1.0, ADR 0022), not the app's. The images
+recorded below say 0.2.0: they took the app's version of the time.
 
 The flash layout, the stay mark and the USB descriptors are taken from the bootloader's
 library, so the two cannot disagree. The register code for the chip and the USB 2 device
@@ -779,6 +804,21 @@ received flag before it sends the frame and tells the buffer from the toggle aft
 frame. Found by reading the code and tested against a stand-in for the link; not tried on the
 analyser. A block held over from a capture can still come first: the driver asks again.
 
+### A frame to the design while a block comes in (fixed 2026-12-23)
+
+A stop sometimes left the design capturing (#241). The user field a frame goes out with and
+the one of a frame that comes in share two registers (`UDF0`, `UDF1`), so a block that ends
+while our frame is being sent can put its own number in place of the frame's kind: the CRC is
+right, the block reports the frame as sent and the design refuses it. Found by reading the code
+and in simulation (#241); **when the block writes the registers is not documented and was not
+measured**. The firmware now looks for a frame that came in meanwhile (the received flag and
+the receive sequence) and then sends again, up to 8 times, for the capture design's frames
+(1 to 6). A second copy of one that had arrived does no harm: a stop or a light state changes
+nothing; a start begins again before any credit for it was given; a trigger table is taken
+again, or refused if a capture runs, and stays in force; a describe brings a second report, of
+which the last is read; an outputs frame sets the same outputs, and with "align" restarts
+their phases once more, microseconds after the first. Frames of other kinds, for bench
+designs that answer them, go once.
 ## After the installation: what the bench must look at
 
 None of this has been seen on a device with the images that hold it.
@@ -792,6 +832,14 @@ None of this has been seen on a device with the images that hold it.
 - After each of 50 captures, the next opening has the design's report.
 - The serial number is there on USB 2 and on USB 3, the same, and the app finds the analyser
   again by it.
+- The analyser says "Logica 0.1.0", in the app and to `dla_probe`, and the app and an update
+  take it over an installed 0.2.0 without calling it older or newer.
+- The light: white on USB 3 with the design loaded, yellow on USB 2, red with a fault, and the
+  design's own colour with power only.
+- With an output on (a meter or the inputs on it): off 5 s after the program is killed, on
+  unplugging the data link, on leaving USB 3 and before a restart; it stays on while the program
+  sends commands.
+- Many stops at 10 to 40 MS/s and at 1 GS/s, each followed by a trigger table: none refused.
 
 ## What is not verified
 

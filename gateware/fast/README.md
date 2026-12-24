@@ -369,6 +369,21 @@ and below each the stock's other rates down to 1 MS/s, 40 and 4 MS/s included.
   `design::fast_release`, and `check.sh` fails when the file is not what that writes; the
   testbench also reads it field by field.
 
+**The trigger through the driver.** With `fast_release_pattern_top` loaded and the analyser on
+USB 3, the driver's [`dla_trigger`](../../devices/fnirsi-dla/driver/examples/dla_trigger.rs)
+takes random triggers and compares where each fired, and every captured sample, with the protocol
+crate's reference and the pattern. No output is switched on, and nothing needs to be wired.
+
+```text
+cargo run --release -p logica-fnirsi-dla --example dla_trigger -- <channels> <MS/s> [seconds] [seed]
+cargo run --release -p logica-fnirsi-dla --example dla_trigger -- never <channels> <MS/s>
+```
+
+The second form waits for triggers that never come and stops them. A pattern ignores the lane map,
+and with 1 to 8 channels its lines repeat every 2,048 samples, so neither shows here. The program
+builds and its checks of its own comparing run with `cargo test`; in this form it has not run on a
+device.
+
 ### The trigger
 
 [`rtl/fast_trigger.v`](rtl/fast_trigger.v) (#241, slice G3) is the trigger as a part of its own.

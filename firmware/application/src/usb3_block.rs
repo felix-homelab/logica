@@ -634,14 +634,10 @@ impl Port {
             Look::Leave => {}
             // A host that takes nothing for two seconds has given the stream up. Going on
             // telling it would leave the endpoint armed under whatever the host does next.
-            Look::GiveUp => {
-                self.drop_stream(STREAM_GIVEN_UP);
-                // A program that is still there, frozen for those two seconds, would wait
-                // for ever: the endpoint is halted and the host told to ask, so that its
-                // read fails. Starting the endpoint again, or the next stream, clears it.
-                UEP1_TX_CTRL.write((UEP1_TX_CTRL.read() & SEQUENCE) | STREAM_STALL);
-                USB_FC_CTRL.write(0x7 | (1 << 6));
-            }
+            // A program that is still there, frozen for those two seconds, would wait for
+            // ever: the endpoint is halted, so that its read fails. Starting the endpoint
+            // again, or the next stream, clears it.
+            Look::GiveUp => self.halt_stream(STREAM_GIVEN_UP),
             Look::TellAgain => {
                 USB_FC_CTRL.write(0x7 | (stream.waiting << 6));
                 // noted once for a burst, however long the host stays away
@@ -865,6 +861,27 @@ impl Port {
                 stream.busy = stream.busy.wrapping_add(ticks_since(noticed));
             }
         }
+    }
+
+    /// The bursts the host has taken of the running stream, if one runs.
+    pub fn stream_taken(&self) -> Option<u32> {
+        self.stream.as_ref().map(|stream| stream.number)
+    }
+
+    /// Ends a running stream because the HSPI block is wanted for something else, and halts
+    /// the endpoint: a host that is still reading learns that nothing more comes.
+    pub fn stop_stream(&mut self) {
+        self.halt_stream(STREAM_GIVEN_UP);
+    }
+
+    /// Ends a running stream and has the host's next read fail.
+    fn halt_stream(&mut self, why: u8) {
+        if self.stream.is_none() {
+            return;
+        }
+        self.drop_stream(why);
+        UEP1_TX_CTRL.write((UEP1_TX_CTRL.read() & SEQUENCE) | STREAM_STALL);
+        USB_FC_CTRL.write(0x7 | (1 << 6));
     }
 
     /// Whether a command has ended a relay since the last call.

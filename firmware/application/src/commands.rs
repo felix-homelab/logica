@@ -36,6 +36,8 @@
 
 use logica_dla_bootloader::boot::STAY_MARK;
 
+use crate::design;
+
 use crate::Hardware;
 use crate::bus::{self, Heard};
 use crate::fpga::Fpga;
@@ -177,6 +179,9 @@ pub const CAN_ASK_DESIGN: u8 = 0x04;
 /// all there (its short path), and takes the least time from a burst's end to that arming in
 /// byte 8 of [`STREAM_TEST`].
 pub const CAN_RELAY_SHORT_PATH: u8 = 0x08;
+/// The same byte: the firmware sets the design's light, and switches its outputs off when the
+/// host goes away (`watch.rs`).
+pub const CAN_GUARD_OUTPUTS: u8 = 0x10;
 /// `0xDC`, byte 2.
 pub const HSPI_READ: u8 = 0;
 pub const HSPI_START: u8 = 1;
@@ -214,6 +219,9 @@ pub const SUPPLY_OFF_AND_ON: u8 = 2;
 
 type Reply = [u8; REPLY_BYTES];
 
+mod watch;
+pub use watch::{HOST_SILENT_MS, LIGHT_AGAIN_MS, OFF_AGAIN_MS, TRIES};
+
 /// The command handler.
 #[derive(Debug)]
 pub struct Commands {
@@ -233,14 +241,37 @@ pub struct Commands {
     stream: Option<StreamTest>,
     /// What the HSPI block was switched on with, while it is on.
     hspi: Option<Config>,
+    /// What the design is still to be told (`watch.rs`).
+    watch: watch::Watch,
 }
+
+/// How often at most a frame is sent because frames came in while it went out. A relay has
+/// two credits out, so two blocks can still come after it.
+const SENDS: u32 = 8;
 
 /// Sends the first `words` words of the send buffer to the FPGA. A frame the block did not
 /// get out in time leaves it asking the FPGA for ever (a design that does not receive never
 /// answers), so the block is then switched off and on again with its configuration, which
 /// also brings its receive side back to number 0 and buffer 0.
+///
+/// The user field, which says what kind of frame it is, shares its registers with that of a
+/// frame that comes in: a block that ends meanwhile can send ours out as another kind, which the
+/// design refuses without a word. So a capture design's frame is sent again when a frame came
+/// in meanwhile, [`SENDS`] times at most; a second copy of one that arrived does no harm.
 fn send_frame<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: u16) -> hspi::Sent {
-    let mut sent = hardware.hspi_send(user, words);
+    let kinds = hspi::START_FRAME..=hspi::LAST_DESIGN_FRAME;
+    let mut sends = 1;
+    let mut sent;
+    loop {
+        hardware.hspi_write(Register::IntFlag, u32::from(hspi::FLAG_RECEIVED));
+        let before = hardware.hspi_registers().rx_sc;
+        sent = hardware.hspi_send(user, words);
+        let came = sent.flags & hspi::FLAG_RECEIVED != 0 || hardware.hspi_registers().rx_sc != before;
+        if !(sent.done && came && kinds.contains(&(user & hspi::USER_BITS))) || sends == SENDS {
+            break;
+        }
+        sends += 1;
+    }
     if !sent.done {
         hardware.hspi_stop();
         hardware.hspi_start(config);
@@ -297,6 +328,16 @@ impl Commands {
             usb3_survey: Survey { starts: 0, on_ms: 0, off_ms: 0, link_cfg: 0 },
             stream: None,
             hspi: None,
+            watch: watch::Watch::new(),
+        }
+    }
+
+    /// The restart leaves the FPGA alone until the chip is back, and the bootloader tells a
+    /// design nothing: an output the host switched on goes off first.
+    fn off_before_a_restart<H: Hardware>(&mut self, hardware: &mut H) {
+        if self.watch.outputs {
+            self.host_left();
+            self.tell(hardware);
         }
     }
 
@@ -315,6 +356,10 @@ impl Commands {
         if let Some(config) = self.hspi {
             hardware.hspi_put(0, &[0]);
             let _ = send_frame(hardware, config, hspi::STOP_FRAME, 1);
+        }
+        // the program that may have switched an output on is gone
+        if self.watch.outputs {
+            self.watch.off_due();
         }
     }
 
@@ -354,6 +399,8 @@ impl Commands {
     /// Writes the reply to a load that is over. The chip has switched the FPGA's supply on.
     pub fn load_done(&mut self, outcome: &Outcome, reply: &mut [u8; REPLY_BYTES]) {
         self.fpga.was_loaded();
+        self.watch.outputs = false;
+        self.watch.light_due();
         *reply = [0; REPLY_BYTES];
         outcome.write(reply);
         reply[0] = MARK;
@@ -374,6 +421,7 @@ impl Commands {
         let Some(&[MARK, code]) = command.first_chunk::<2>() else {
             return false;
         };
+        self.watch.heard();
         let [major, minor, patch] = FIRMWARE_VERSION;
         let mut result = [0; REPLY_BYTES];
         let mut done = true;
@@ -387,6 +435,7 @@ impl Commands {
             }
             BOOT_SELECT => self.stay = command.get(2).is_some_and(|&value| value != 0),
             RESTART => {
+                self.off_before_a_restart(hardware);
                 if self.stay {
                     hardware.set_reset_keep(STAY_MARK);
                 }
@@ -409,10 +458,14 @@ impl Commands {
                     | CAN_HSPI
                     | CAN_RELAY;
                 result[11] = u8::from(self.fpga.is_on());
-                result[12] =
-                    CAN_SEND_TO_FPGA | CAN_RELAY_UNTIL_STOPPED | CAN_ASK_DESIGN | CAN_RELAY_SHORT_PATH;
+                result[12] = CAN_SEND_TO_FPGA
+                    | CAN_RELAY_UNTIL_STOPPED
+                    | CAN_ASK_DESIGN
+                    | CAN_RELAY_SHORT_PATH
+                    | CAN_GUARD_OUTPUTS;
             }
             ENTER_BOOTLOADER => {
+                self.off_before_a_restart(hardware);
                 hardware.set_reset_keep(STAY_MARK);
                 hardware.reset();
                 return false;
@@ -429,6 +482,12 @@ impl Commands {
                         self.fpga.reload(hardware);
                     }
                     _ => done = false,
+                }
+                if done {
+                    // the design starts anew, with its own light and every output off, or
+                    // has no supply
+                    self.watch.outputs &= command.get(2) == Some(&SUPPLY_ON);
+                    self.watch.light_due();
                 }
                 result[3] = u8::from(self.fpga.is_on());
             }
@@ -688,6 +747,7 @@ impl Commands {
                 hardware.hspi_put(at as u16, &words[..count]);
                 if sending {
                     let user = u32::from_le_bytes([a, b, c, d]) & hspi::USER_BITS;
+                    self.watch.outputs |= user == design::OUTPUTS_FRAME;
                     #[allow(clippy::cast_possible_truncation)]
                     send_frame(hardware, config, user, count as u16).write(result);
                 }
@@ -705,6 +765,7 @@ impl Commands {
                     return REFUSED_HSPI_OFF;
                 };
                 let user = u32::from_le_bytes([a, b, c, d]) & hspi::USER_BITS;
+                self.watch.outputs |= user == design::OUTPUTS_FRAME;
                 send_frame(hardware, config, user, count).write(result);
                 return 0;
             }
@@ -764,6 +825,8 @@ mod tests {
     mod ask;
     mod edges;
     mod relay;
+    mod send;
+    mod watch;
 
     /// The chip as far as the commands see it: the byte that survives a reset, and how often
     /// the chip was restarted.
@@ -971,7 +1034,11 @@ mod tests {
         assert_eq!(reply[11], 0, "the supply is off until the firmware starts");
         assert_eq!(
             reply[12],
-            CAN_SEND_TO_FPGA | CAN_RELAY_UNTIL_STOPPED | CAN_ASK_DESIGN | CAN_RELAY_SHORT_PATH
+            CAN_SEND_TO_FPGA
+                | CAN_RELAY_UNTIL_STOPPED
+                | CAN_ASK_DESIGN
+                | CAN_RELAY_SHORT_PATH
+                | CAN_GUARD_OUTPUTS
         );
         assert!(reply[13..].iter().all(|&byte| byte == 0));
 

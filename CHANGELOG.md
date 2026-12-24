@@ -9,6 +9,15 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The DLA's firmware has a version of its own, 0.1.0 at its first release.** An analyser with
+  Logica's firmware says "Logica 0.1.0" whatever the app's version is. Analysers from the bench
+  still say 0.2.0, which does not make them newer. (#284)
+
+- **Logica's firmware switches the outputs off when the computer goes away,** and sets the
+  analyser's status light: ready, on USB 2 or fault. Outputs go off when the connection or the
+  program is gone for 5 s, and before a restart. Only for a capture design that takes these
+  settings. Tested on the computer; not run on a device. (#283)
+
 - **The fast capture design can leave out inputs nobody asked for.** Three channels take four lanes,
   and until now a busy input on the spare one filled the stream. A start can name the lanes in use;
   the design sends the others as 0, so they cost nothing, while the trigger still sees every input.
@@ -266,6 +275,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **A capture stopped right after its start ends in the design too.** A stop that came while the
   capture design was still emptying its memory for the new capture was forgotten: the design
   captured on and refused the next trigger. Simulated and built, not run on a device. (#285)
+
+- **A stop of a capture with Logica's firmware is no longer lost while data comes in.** A block
+  from the FPGA could overwrite the mark of the frame the firmware was sending, and the design
+  then kept capturing, so the next capture's trigger was refused. The firmware sends such a
+  frame again. Tested against a stand-in for the link; not tried on the analyser. (#282)
 
 - **The DLA driver copes with old answers from the capture design.** With today's firmware the
   answer to a question often belongs to an earlier one, so a design could look as if it had no
