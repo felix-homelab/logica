@@ -471,6 +471,11 @@ pub trait VirtualDriver: Send + Sync {
     fn firmware(&self, _id: &str) -> Result<Box<dyn FirmwareUpdate>, DeviceError> {
         Err(DeviceError::new("Logica cannot update the firmware of this device."))
     }
+    /// The most bytes a firmware file for this driver's devices can have. The engine reads no
+    /// larger file.
+    fn most_firmware_bytes(&self) -> u64 {
+        64 << 20
+    }
 }
 
 /// One image in a firmware file, compared with what the device holds.

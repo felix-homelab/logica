@@ -17,9 +17,9 @@ use logica_device::{
 use super::boot::{Bootloader, Link, UsbLink};
 use super::capture::{OurAnalyser, can_capture};
 use super::driver::{FnirsiDla, identity, is_real_serial, read_serial};
-use super::firmware::{DlaFirmware, bootloader_image, plan_unseen};
+use super::firmware::{DlaFirmware, RunsOurs, plan_unseen};
 use super::ours::Firmware;
-use super::{boot_wire, mcu, ours_wire, why};
+use super::{boot_wire, mcu, ours_wire, package_wire, why};
 use logica_device::usb::NusbTransport;
 
 const COMMAND_OUT: u8 = 0x02;
@@ -70,10 +70,6 @@ fn what_runs(transport: &mut dyn Transport) -> Runs {
             Runs::Other
         }
     }
-}
-
-fn in_our_bootloader(transport: &mut dyn Transport) -> bool {
-    what_runs(transport) == Runs::OurBootloader
 }
 
 /// The sentence for an analyser that runs our firmware.
@@ -268,14 +264,27 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
                 "The connected DLA is a different device; reconnect it or refresh the device list.",
             ));
         }
-        if in_our_bootloader(&mut transport) {
+        let runs = what_runs(&mut transport);
+        if runs == Runs::OurBootloader {
             return Ok(Box::new(DlaUpdate::Waiting(our_bootloader(transport)?)));
         }
         // it runs an application, FNIRSI's or ours: it is sent into the bootloader when the
         // update starts. Both take the two commands that does it with.
         let target = transport.location().to_string();
-        drop(transport);
-        Ok(Box::new(DlaUpdate::Running { target }))
+        let ours = if runs == Runs::OurFirmware {
+            Firmware::identify(UsbLink::new(transport)).ok().map(|firmware| {
+                let description = firmware.description();
+                RunsOurs { version: description.version, model: description.model }
+            })
+        } else {
+            None
+        };
+        Ok(Box::new(DlaUpdate::Running { target, ours }))
+    }
+
+    /// The largest package of ours. FNIRSI's file and a bootloader image are smaller.
+    fn most_firmware_bytes(&self) -> u64 {
+        package_wire::MOST_BYTES as u64
     }
 }
 
@@ -288,6 +297,8 @@ enum DlaUpdate {
     Running {
         /// Where on USB it was when it was opened (`NusbTransport::location`).
         target: String,
+        /// What it says of itself, when it is our firmware.
+        ours: Option<RunsOurs>,
     },
 }
 
@@ -390,7 +401,7 @@ impl FirmwareUpdate for DlaUpdate {
     fn plan(&mut self, file: &[u8]) -> Result<FirmwarePlan, DeviceError> {
         match self {
             Self::Waiting(firmware) => firmware.plan(file),
-            Self::Running { .. } => plan_unseen(file),
+            Self::Running { ours, .. } => plan_unseen(file, *ours),
         }
     }
 
@@ -399,26 +410,13 @@ impl FirmwareUpdate for DlaUpdate {
         file: &[u8],
         progress: &mut dyn FnMut(FirmwareProgress),
     ) -> Result<String, DeviceError> {
-        if let Self::Running { target } = self {
-            // the file is read before the analyser is touched
-            plan_unseen(file)?;
-            let mut firmware = enter(target, progress)?;
-            // only now can the model be asked: an analyser that nothing may be written to is
-            // not left waiting. A bootloader file is for either model.
-            if !bootloader_image(file)
-                && let Err(why) = firmware.model()
-            {
-                let back = match firmware.start_again() {
-                    Ok(()) => "It was restarted into its firmware again.".to_string(),
-                    Err(error) => format!("It could not be restarted and waits in its bootloader: {error}"),
-                };
-                return Err(DeviceError::new(format!("{why} Nothing was written. {back}")));
-            }
-            *self = Self::Waiting(firmware);
-        }
         match self {
             Self::Waiting(firmware) => firmware.run(file, progress),
-            Self::Running { .. } => Err(DeviceError::new("The analyser is not in its bootloader.")),
+            Self::Running { target, ours } => {
+                // the file is read before the analyser is touched
+                plan_unseen(file, *ours)?;
+                enter(target, progress)?.run_sent(file, progress)
+            }
         }
     }
 }
@@ -442,6 +440,14 @@ mod tests {
         assert_eq!(who(&version_reply(0x61, 0)), Runs::Other);
         assert_eq!(who(&[]), Runs::Other);
         assert_eq!(who(&[0x0A, 0x81, 1, 0x61, 0, 0, 0, 0, 0, 3]), Runs::Other, "too short to be ours");
+    }
+
+    #[test]
+    fn every_kind_of_firmware_file_fits_the_limit_for_reading() {
+        let room = boot_wire::APPLICATION_END - boot_wire::APPLICATION_START + boot_wire::FPGA_BYTES;
+        // FNIRSI's: a header sector, the application up to a whole sector, the FPGA image
+        assert!(u64::from(room + 2 * boot_wire::SECTOR_BYTES) < FnirsiDlaEngineDriver.most_firmware_bytes());
+        assert_eq!(FnirsiDlaEngineDriver.most_firmware_bytes(), package_wire::MOST_BYTES as u64);
     }
 
     #[test]

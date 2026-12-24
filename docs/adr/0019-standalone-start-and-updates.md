@@ -196,7 +196,8 @@ As of 2026-12-24. "On a device" means the maintainer's DLA-32 Plus.
 | The design's state in the describe reply, one reload of a silent design, why it is on USB 2 | Built and tested on the computer; not run on a device |
 | The watchdog (fault 4) | The bootloader starts it when the record asks and the firmware feeds it; neither has been tried on a device, and the firmware installed there has it off |
 | Bench tools and the steps for the first write of U38 | Ready. Parts of steps 1, 2 and 4 ran on 2026-12-24, none is completed, and U38 has never been written |
-| The package, updating from it, the app carrying and offering it | Not built |
+| The package and updating from it | Built; the update is tested against the simulated flash, to ours, between ours and back to FNIRSI's. Not run on a device |
+| The app carrying and offering the package | Not built |
 | The release workflow that asks the build server | Not built |
 
 ## The maintainer's answers

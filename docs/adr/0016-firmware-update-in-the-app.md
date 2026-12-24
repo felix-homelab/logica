@@ -4,8 +4,8 @@ Status: accepted (December 2026)
 
 [ADR 0019](0019-standalone-start-and-updates.md), accepted 2026-12-24, is in force and
 changes two things this record first said. An analyser in the bootloader can be asked its model:
-that is built, and the text below is amended. The file is no longer only FNIRSI's: the package
-with both images is not built yet.
+that is built, and the text below is amended. The file is no longer only FNIRSI's: the driver
+takes our package with both images, and the app does not offer one yet.
 
 ## Context
 `firmware/bootloader/` is our own bootloader for the DLA's CH569. It starts only an application
@@ -58,7 +58,9 @@ is started that was not committed whole, and an update that stops can be run aga
   download or redistribute vendor firmware. The driver reads the file's header, refuses a file
   that is something else, and writes an image only when the device does not hold exactly it
   already (compared by CRC-32 through the bootloader). So the FPGA image, which survives the
-  installation of the bootloader, is normally not written at all.
+  installation of the bootloader, is normally not written at all. (Amended for #240: the driver
+  also takes a package of our own firmware and FPGA design, `devices/fnirsi-dla/docs/package.md`,
+  and refuses one that is for another model before it writes.)
 - **Not undoable.** The command is recorded in the history with what it did; its undo says that
   another file must be installed instead.
 
@@ -75,8 +77,9 @@ is started that was not committed whole, and an update that stops can be run aga
   a second for the application over USB 2; the FPGA image takes longer). Events still reach the
   window, because they are forwarded outside the engine's lock. A cancel is deliberately not
   offered: a stopped update is safe, but nothing is gained by offering it.
-- The engine reads the file from a path, as `file.open` does. It refuses files larger than
-  64 MiB before reading them.
+- The engine reads the file from a path, as `file.open` does. It refuses files larger than the
+  driver's firmware files can be before reading them (`VirtualDriver::most_firmware_bytes`, 64 MiB
+  unless the driver says less).
 - Tests need a device that waits for firmware without hardware: `logica-synthetic` has a pretend
   one (`waiting.rs`), which the app's engine offers when `LOGICA_TEST_FIRMWARE_DEVICE` is set.
   The DLA's update logic is tested against the bootloader's own command code on its simulated
