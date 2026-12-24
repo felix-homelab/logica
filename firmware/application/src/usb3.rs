@@ -97,6 +97,11 @@ pub const STREAM_TROUBLE: u8 = 0x7B;
 /// After a relay's end, in place of the time: how often a burst could have gone and its
 /// frames had not all come yet.
 pub const STREAM_STARVED: u8 = 0x7C;
+/// After a stream's end, in place of the time and only when there were any: how often another
+/// endpoint's event came while one was being acknowledged, and how often an endpoint's packets
+/// had gone without an event, which was then handled without it ([`crate::events`]).
+pub const EVENTS_CROSSED: u8 = 0x7D;
+pub const EVENTS_LATE: u8 = 0x7E;
 
 /// A survey's events: one per start. The kind says how it went, the time's top four bits when the
 /// link was ready, in units of 4 ms (15 for 60 ms or more, or never), and its other twelve when

@@ -298,3 +298,85 @@ fn a_block_left_on_by_a_host_that_crashed_is_started_afresh_and_left_on() {
     assert_eq!((chip.link.starts, chip.link.stops), (starts + 1, stops + 1));
     assert!(chip.link.on.is_some());
 }
+
+/// The driver's off, as at every opening: one command with the whole frame in it.
+fn host_switches_all_off(commands: &mut Commands, chip: &mut Chip, nonce: u16) {
+    send(commands, chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
+    let words = settings::Outputs { nonce, ..Default::default() }.words().unwrap();
+    let [a, b, c, d] = OUTPUT_ON.to_le_bytes();
+    let mut frame = vec![MARK, HSPI, HSPI_SEND, u8::try_from(words.len()).unwrap(), a, b, c, d];
+    frame.extend(words.iter().flat_map(|word| word.to_le_bytes()));
+    send(commands, chip, &frame).unwrap();
+}
+
+fn host_reads_the_design(commands: &mut Commands, chip: &mut Chip) {
+    let reply = send(commands, chip, &[MARK, HSPI, HSPI_ASK, 20]).unwrap();
+    assert_eq!(reply[4], ASKED_ANSWERED);
+}
+
+/// Whether a capture that waits for its trigger, and whose program is frozen, loses its relay
+/// within a minute. The block is on, as it is then.
+fn a_frozen_program_loses_its_relay(commands: &mut Commands, chip: &mut Chip) -> bool {
+    (0..6_000).any(|_| {
+        commands.tick(chip, 10);
+        commands.outputs_off_due()
+    })
+}
+
+#[test]
+fn a_program_that_switched_nothing_on_may_be_frozen_while_its_capture_waits() {
+    let (mut commands, mut chip) = with_design(report(|_| {}));
+    commands.set_link(LINK_USB3);
+    commands.host_set_up();
+    commands.tick(&mut chip, 0);
+    host_switches_all_off(&mut commands, &mut chip, 7);
+    let starts = chip.link.starts;
+    assert!(!a_frozen_program_loses_its_relay(&mut commands, &mut chip));
+    assert_eq!(chip.link.starts, starts, "nothing goes into the capture");
+}
+
+#[test]
+fn an_output_switched_off_again_ends_no_relay_once_the_design_has_said_so() {
+    // as long as nobody has read that, it counts as on
+    for read in [true, false] {
+        let (mut commands, mut chip) = with_design(report(|_| {}));
+        commands.set_link(LINK_USB3);
+        host_switches_an_output_on(&mut commands, &mut chip);
+        host_switches_all_off(&mut commands, &mut chip, 7);
+        if read {
+            host_reads_the_design(&mut commands, &mut chip);
+        }
+        assert_eq!(a_frozen_program_loses_its_relay(&mut commands, &mut chip), !read);
+    }
+}
+
+#[test]
+fn an_off_the_design_did_not_take_still_ends_the_relay_of_a_silent_host() {
+    // the design holds the frame from before: its nonce is another one, and the output is on
+    let (mut commands, mut chip) = with_design(report(|_| {}));
+    commands.set_link(LINK_USB3);
+    host_switches_an_output_on(&mut commands, &mut chip);
+    design_of(&mut chip).lost = 1;
+    host_switches_all_off(&mut commands, &mut chip, 7);
+    host_reads_the_design(&mut commands, &mut chip);
+    assert!(a_frozen_program_loses_its_relay(&mut commands, &mut chip));
+
+    // an answer from before the output was on: off, but of an earlier frame
+    let (mut commands, mut chip) = with_design(report(|_| {}));
+    commands.set_link(LINK_USB3);
+    host_switches_an_output_on(&mut commands, &mut chip);
+    design_of(&mut chip).lost = 1;
+    host_switches_all_off(&mut commands, &mut chip, 7);
+    (design_of(&mut chip).outputs_on, design_of(&mut chip).outputs_nonce) = (0, 6);
+    host_reads_the_design(&mut commands, &mut chip);
+    assert!(a_frozen_program_loses_its_relay(&mut commands, &mut chip));
+
+    // and an off that is followed by an on
+    let (mut commands, mut chip) = with_design(report(|_| {}));
+    commands.set_link(LINK_USB3);
+    host_switches_all_off(&mut commands, &mut chip, 7);
+    host_switches_an_output_on(&mut commands, &mut chip);
+    send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
+    host_reads_the_design(&mut commands, &mut chip);
+    assert!(a_frozen_program_loses_its_relay(&mut commands, &mut chip));
+}

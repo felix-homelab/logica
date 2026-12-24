@@ -780,7 +780,7 @@ impl Commands {
                 hardware.hspi_put(at as u16, &words[..count]);
                 if sending {
                     let user = u32::from_le_bytes([a, b, c, d]) & hspi::USER_BITS;
-                    self.watch.frame_sent(user);
+                    self.watch.frame_sent(user, Some(words[0]));
                     #[allow(clippy::cast_possible_truncation)]
                     send_frame(hardware, config, user, count as u16).write(result);
                 }
@@ -798,7 +798,8 @@ impl Commands {
                     return REFUSED_HSPI_OFF;
                 };
                 let user = u32::from_le_bytes([a, b, c, d]) & hspi::USER_BITS;
-                self.watch.frame_sent(user);
+                // what was put into the send buffer is not looked at
+                self.watch.frame_sent(user, None);
                 send_frame(hardware, config, user, count).write(result);
                 return 0;
             }

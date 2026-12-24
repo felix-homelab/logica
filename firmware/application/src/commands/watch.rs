@@ -42,8 +42,11 @@ pub(super) struct Watch {
     /// The tries left for the light and for "all outputs off"; `None` when nothing is due.
     light: Option<u8>,
     off: Option<u8>,
-    /// The host has sent an outputs frame since all were last known to be off.
+    /// The host has sent an outputs frame since all were last known to be off, one that switches
+    /// an output on or may.
     pub(super) outputs: bool,
+    /// The nonce of the host's last outputs frame, when it switches all off.
+    said_off: Option<u16>,
     /// A computer has set the device up in this stay on a link, or spoken to it.
     host: bool,
     /// The link needs the loop: nothing is sent now.
@@ -58,6 +61,7 @@ impl Watch {
             light: None,
             off: None,
             outputs: false,
+            said_off: None,
             host: false,
             setting_up: false,
             silent_ms: 0,
@@ -74,9 +78,26 @@ impl Watch {
     /// The host sends the design a frame. An outputs frame sets all four outputs, so it takes the
     /// place of an "off" that is still due as a precaution only: sent later, that would switch off
     /// what the host has just switched on.
-    pub(super) fn frame_sent(&mut self, user: u32) {
-        if user == design::OUTPUTS_FRAME && !self.outputs {
+    ///
+    /// `first` is the frame's first word, when it is known. A frame that switches all off, as the
+    /// driver sends at every opening, switches nothing on: a host that then says nothing for long,
+    /// as one that is frozen while its capture waits for a trigger, has nothing to lose it for.
+    pub(super) fn frame_sent(&mut self, user: u32, first: Option<u32>) {
+        if user != design::OUTPUTS_FRAME {
+            return;
+        }
+        self.said_off = first.and_then(design::outputs_off);
+        if !self.outputs && self.said_off.is_none() {
             (self.outputs, self.off) = (true, None);
+        }
+    }
+
+    /// The host has read the design's report. After the host switched all off, the outputs count
+    /// as off once the status says so of that very frame: an answer from before has another nonce.
+    pub(super) fn host_read(&mut self, found: Design) {
+        let confirmed = self.said_off.is_some_and(|nonce| nonce != 0 && nonce == found.outputs_nonce);
+        if confirmed && found.outputs_on == Some(0) {
+            self.outputs = false;
         }
     }
 

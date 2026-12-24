@@ -14,6 +14,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A command no longer breaks a fast capture with Logica's DLA firmware,** and a program that is
+  held up for more than 5 s while its capture waits for a trigger keeps the capture when no output
+  is on. The first rests on a reading of the bench's logs, not on a measurement. Tested on the
+  computer; not run on a device. (#301)
+
 - **A DLA output is not listed as on after the computer slept.** Logica's firmware switches the
   outputs off then; Logica now asks the design again, shows them as off, says why, and leaves
   switching them on to you. Tested against the fake firmware; no output has been switched on a
