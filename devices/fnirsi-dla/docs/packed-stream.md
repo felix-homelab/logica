@@ -404,22 +404,29 @@ refuses a trigger before anything is sent: a design without either does not read
 trigger words, so the capture would begin at once and only say that the trigger did not fire. A
 design that did not report itself keeps its one level.
 
-**The driver's side of the table** (#241, slice D1, added 2026-12-23; against the fake firmware, not
-on a device). Before the start the driver sends the table under a new nonce (counted on from
-a random one, never 0) and asks for the status: only when a status gives that nonce back does a
-start follow, of 12 words, word 11 bit 0 set and the nonce. A design that answers without the
-nonce gets a stop and the table once more, as it refuses a table while a capture runs; if it
-is still not confirmed nothing is captured and the driver says so. The bench saw a stop that did
-not end the capture (#241, 2026-12-23): the driver only copes with that, and why a stop is
-sometimes lost (in the firmware, on the link or in the design) is open. The status after a
-capture without the trigger counts only with that nonce as both the table's and the start's, so
-that one from before the start does not say how far it got. The conditions name inputs, so inputs that are not captured and folded captures can
-trigger where tag 9 says so. It reads the stream with `StartRule::BeforeTrigger` and the report's
-250 words, and **keeps the last 32 samples** before the trigger's (sample times, also folded; fewer
-in a capture of 32 samples or less), so the trigger is at sample 32. A continuous level, a count
-outside 1 to the report's most and two different conditions on one input are refused. When a
-capture ends without the trigger, the driver asks once more and says which level was waited for.
-The trigger position is not used in a Stream.
+**The driver's side of the table** (#241, slice D1, added 2026-12-23; tested against the fake
+firmware, and run on a DLA-32 Plus the same day: build 228, the fast release pattern, firmware of
+#227 (it says 0.2.0), nothing wired, outputs off, the driver of `main` at `16b1c2c` changed locally,
+not committed, to ask the design for its report twice. About 38,000 captures: the trigger on the
+right sample in every one that ran; the pattern ignores the lane map, so that a trigger on an input
+and the capture of that input agree is not shown. Four faults came out around it (#241), whose fixes
+(#274, #275, #276, #277, #282, #285) have not run on a device; neither have real signals on the
+inputs, the lanes in use or builds 245 and 246, made with the gateware's fix). Before the start the
+driver sends the table under a new nonce (counted on from a random one, never 0) and asks for the
+status: only when a status gives that nonce back does a start follow, of 12 words, word 11 bit 0 set
+and the nonce. A design that answers without the nonce gets a stop and the table once more, as it
+refuses a table while a capture runs; if it is still not confirmed nothing is captured and the
+driver says so. The bench saw a stop that did not end the capture (#241, 2026-12-23): the driver
+copes with that. The likely cause found since is in the firmware (#282; a second fault of the same
+kind in the design, #285); neither fix has run on a device. The status after a capture without the
+trigger counts only with that nonce as both the table's and the start's, so that one from before the
+start does not say how far it got. The conditions name inputs, so inputs that are not captured and
+folded captures can trigger where tag 9 says so. It reads the stream with `StartRule::BeforeTrigger`
+and the report's 250 words, and **keeps the last 32 samples** before the trigger's (sample times,
+also folded; fewer in a capture of 32 samples or less), so the trigger is at sample 32. A continuous
+level, a count outside 1 to the report's most and two different conditions on one input are refused.
+When a capture ends without the trigger, the driver asks once more and says which level was waited
+for. The trigger position is not used in a Stream.
 
 **Folded captures (1 and 2 channels).** A report with the folds flag makes the driver offer 1 GS/s
 for up to 2 channels. When 1 or 2 channels are asked for at the base rate and no width takes
@@ -459,19 +466,22 @@ block of a capture, instead of the answer to the frame it has just sent (#241), 
 frame carries nothing that an answer gives back. So the driver asks up to 4 times: for a report
 until two answers in a row are the same (or takes the last that read), for a status until one
 holds the nonce just sent. That firmware is tested against the
-driver and installed since 2026-12-20; one report has been read on a device (2026-12-23, the
-fast pattern design, version 0.3.0). A design ignores the describe frame's payload; the layout
+driver and installed since 2026-12-20; reports have been read on a device on 2026-12-23 (the
+fast pattern design, version 0.3.0, and the release pattern builds 176 and 228, versions 0.4.0
+and 0.6.0). A design ignores the describe frame's payload; the layout
 is what the design's simulation and the driver are written against.
 
 ### Features and status words
 
-Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)).
-The fast design's builds with the modes send tag 12 and the status words since version 0.5.0 of
-their reports, and take the lanes in use since 0.6.0, in simulation
-([gateware/fast](../../../gateware/fast/README.md), "The settings and the status"), and its release
-build tags 9 and 11; no design sends tag 10 yet. The driver uses tags 9 and 12, for the trigger and
-the lanes in use, and does not use tag 11 yet. A field that is absent means the design does not
-have the feature.
+Added 2026-12-23 (#241, [ADR
+0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)). The fast design's builds
+with the modes send tag 12 and the status words since version 0.5.0 of their reports, and take the
+lanes in use since 0.6.0, in simulation ([gateware/fast](../../../gateware/fast/README.md), "The
+settings and the status"), and its release build tags 9 and 11; no design sends tag 10 yet. On a
+device the status words and tag 9 have been used with build 228 ("The driver's side of the table");
+tag 11 and the lanes in use have not. The driver uses tags 9, 11 and 12, for the trigger, the
+outputs ("The driver's side of the outputs") and the lanes in use, and does not use tag 10 yet. A
+field that is absent means the design does not have the feature.
 
 | Tag | Content |
 |---|---|
@@ -565,8 +575,9 @@ firmware and design; a sleeping computer has not been tried.
 The rule of our capture design's trigger (#241, added 2026-12-23). The protocol crate's
 `trigger::Trigger` is its reference. The fast design's part for it
 ([`fast_trigger.v`](../../../gateware/fast/README.md#the-trigger)) agrees with it in simulation, and
-its release build has the part in it, not yet run on a device. The table is the settings frame's
-(above).
+its release build has the part in it, which ran on a DLA-32 Plus on 2026-12-23 (build 228, on the
+test pattern, nothing wired: "The driver's side of the table"), not yet on signals on the inputs.
+The table is the settings frame's (above).
 
 - It looks at the **samples the capture keeps** (after the divider), of **all 32 inputs**,
   whether they are captured or not.
@@ -686,7 +697,5 @@ be; they are covered by the tests in `protocol/` and the driver only.
 
 ## Not decided
 
-- How the stream is asked for and how a capture's settings travel (rate, channels, trigger):
-  that belongs to the commands of our firmware.
-- Whether the memory of the analyser holds blocks as they are sent, or samples packed in
-  another way.
+- What the analyser's memory holds in a Buffer mode, which is not started: blocks as they are
+  sent, as in Stream, or samples packed in another way.
