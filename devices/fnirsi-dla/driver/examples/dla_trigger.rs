@@ -3,6 +3,8 @@
 //! interface. The design samples a test pattern instead of the inputs, so each capture is
 //! compared with what the protocol crate says it must hold: the sample the trigger fires on
 //! ([`Reference`]) and every sample captured ([`stream_pattern`]). No output is switched on.
+//! At the end it says how often the driver had to send a trigger table again and how many frames
+//! the design refused (#300).
 //!
 //! ```text
 //! cargo run --release -p logica-fnirsi-dla --example dla_trigger -- <channels> <MS/s> [seconds] [seed]
@@ -379,6 +381,12 @@ fn main() -> ExitCode {
     } else {
         random(channels, rate_hz, number(2, 60), number(3, 88_172_645_463_325_252))
     };
+    // the driver puts these right without a word, so a count of 0 wrong does not show them
+    let tally = logica_fnirsi_dla::tally::so_far();
+    println!(
+        "Trigger tables sent again after a stop: {}; frames the design counted as refused: {}.",
+        tally.tables_again, tally.refused_frames
+    );
     match right {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
