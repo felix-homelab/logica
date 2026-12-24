@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **The serial number of an analyser with Logica's firmware is a number of ten digits,** no longer
+  the 16 letters and digits of its chip's ID. Two analysers can share one, which is unlikely: about
+  1 in 20,000 among 1,000 of them. An analyser that had the longer number counts once as a new
+  device, in Logica and in Windows; the app's settings stay. Tested on the computer; not run on a
+  device. (#312)
+
 - **The sample rate list says how many channels a fast rate allows,** for example "1 GS/s (max 2
   channels)" instead of "(fewer channels)". (#304)
 

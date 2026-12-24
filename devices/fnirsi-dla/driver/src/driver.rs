@@ -168,7 +168,8 @@ fn identify(transport: &mut dyn Transport) -> Result<Option<DeviceInfo>, DeviceE
 
 /// Whether a serial number tells one analyser from another. FNIRSI's firmware reports
 /// `0123456789` on every unit, our bootloader (and our firmware before it read the chip's ID)
-/// `1337`.
+/// `1337`. Our firmware's own numbers have ten digits too: the one chip in 10^10 that gets
+/// `0123456789` is known by its port.
 pub(crate) fn is_real_serial(serial: &str) -> bool {
     !serial.is_empty() && serial != PLACEHOLDER_SERIAL && serial != BOOTLOADER_SERIAL
 }
