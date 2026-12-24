@@ -1,7 +1,9 @@
 // word counts and indices in these tests are far below any integer's limit
 #![allow(clippy::cast_possible_truncation)]
 
-use super::super::{Decoder, PackedError, holds_runs};
+use super::super::{
+    Decoder, PackedError, StreamCheck, StreamWrong, folded_pattern, holds_changes, holds_runs, period_pattern,
+};
 use super::*;
 
 /// The blocks' width and the sample times in each of their samples: every width, and the folds.
@@ -116,6 +118,32 @@ fn read(block: &Block) -> Vec<u32> {
     words
 }
 
+/// What the decoder makes of `blocks`, told of blocks of changes, as words of the blocks' width.
+fn decoded(mode: (Width, u32), blocks: &[Block]) -> Vec<u32> {
+    let bits = mode.0.bits();
+    let mut decoder = Decoder::new(mode.0).reading_changes(true);
+    let mut words = Vec::new();
+    let mut next = 0;
+    for block in blocks {
+        let taken = decoder
+            .take(block, &mut |run| {
+                assert_eq!(run.index, next);
+                assert!(run.count != 0 && run.value <= mode.0.mask());
+                next += run.count;
+                for index in run.index..next {
+                    if index % u64::from(32 / bits) == 0 {
+                        words.push(0);
+                    }
+                    let at = words.len() - 1;
+                    words[at] |= run.value << (bits * (index % u64::from(32 / bits)) as u32);
+                }
+            })
+            .unwrap();
+        assert_eq!(taken.first + taken.samples, next);
+    }
+    words
+}
+
 /// The blocks hold `words`, all of them, in order, with their numbers, indices and the last's
 /// mark; and the blocks that say "trigger" begin at `cuts`. Returns the words of each block.
 fn assert_holds(mode: (Width, u32), words: &[u32], blocks: &[Block], cuts: &[usize]) -> Vec<usize> {
@@ -137,6 +165,7 @@ fn assert_holds(mode: (Width, u32), words: &[u32], blocks: &[Block], cuts: &[usi
     }
     assert_eq!(at, words.len());
     assert_eq!(marked, cuts, "{mode:?}");
+    assert_eq!(decoded(mode, blocks), words, "{mode:?}: the decoder");
     lengths
 }
 
@@ -504,8 +533,145 @@ fn never_more_blocks_than_plain() {
 }
 
 #[test]
-fn the_reader_refuses_a_block_of_changes() {
+fn a_reader_that_is_not_told_refuses_a_block_of_changes() {
     let blocks = pack((Width::W8, 1), &[0, 1, 2], u64::MAX);
-    let refused = Decoder::new(Width::W8).take(&blocks[0], &mut |_| panic!("no samples"));
-    assert_eq!(refused, Err(PackedError::Unknown { flags: FLAG_CHANGES }));
+    for mut decoder in [Decoder::new(Width::W8), Decoder::new(Width::W8).reading_changes(false)] {
+        let refused = decoder.take(&blocks[0], &mut |_| panic!("no samples"));
+        assert_eq!(refused, Err(PackedError::Unknown { flags: FLAG_CHANGES }));
+    }
+    // and one that is told still says of another bit that it does not know it
+    let mut newer = blocks[0];
+    newer[0] |= 0x80;
+    newer[CRC] = crc32(&newer[..CRC]);
+    let refused = Decoder::new(Width::W8).reading_changes(true).take(&newer, &mut |_| panic!("no samples"));
+    assert_eq!(refused, Err(PackedError::Unknown { flags: 0x80 }));
+}
+
+#[test]
+fn a_block_of_changes_that_is_not_as_the_layout_says_is_refused_with_the_reason() {
+    // 8 channels, the first word 0, then these groups, `used` words of the payload used and `count`
+    // words of samples
+    let made = |groups: &[u32], used: u32, count: u32| {
+        let mut block = [0; BLOCK_WORDS];
+        block[0] = 0x4C50_0148;
+        for (at, group) in groups.iter().enumerate() {
+            block[PAYLOAD + 1 + at / 8] |= group << (4 * (at % 8));
+        }
+        block[USED] = used | count << 8 | 3 << 28;
+        block
+    };
+    let take = |mut block: Block| {
+        block[CRC] = crc32(&block[..CRC]);
+        let mut decoder = Decoder::new(Width::W8).reading_changes(true);
+        let mut runs = 0;
+        let result = decoder.take(&block, &mut |_| runs += 1);
+        assert_eq!(result.is_err(), runs == 0, "a refused block gives no samples");
+        assert_eq!(result.is_err(), decoder.next_sample() == 0, "and changes nothing");
+        result.map(|taken| taken.samples)
+    };
+    // a change, a repeat, and the end
+    let good = [2, 9, 4, 0, 1, 0, 0];
+    assert_eq!(take(made(&good, 2, 5)), Ok(20));
+    assert_eq!(take(made(&good, 2, MOST_WORDS as u32)), Ok(4 * MOST_WORDS as u64));
+    // what lies past the words used is not looked at, as in the other blocks
+    assert_eq!(take(made(&good, 1, 5)), Ok(20));
+    // one group left at the end of the words used is no pair, and must be 0
+    assert_eq!(take(made(&[0, 9, 4, 0, 9, 4, 0, 0], 2, 3)), Ok(12));
+    assert_eq!(take(made(&[0, 9, 4, 0, 1, 0, 1, 0], 2, 5)), Ok(20));
+
+    let wrong: &[(&[u32], u32, u32, &str)] = &[
+        (&good, 251, 5, "more words are used"),
+        (&good, 255, 5, "more words are used"),
+        (&good, 2, MOST_WORDS as u32 + 1, "more words of samples than"),
+        (&good, 2, 0, "do not fit the number of samples"),
+        (&good, 0, 5, "do not fit the number of samples"),
+        (&good, 3, 5, "end before the words used do"),
+        (&good, 2, 4, "of more words than it holds"),
+        (&[13, 15, 15, 9, 1], 2, 284, "of more words than it holds"),
+        (&[15, 15, 15, 15, 15, 9, 1], 2, MOST_WORDS as u32, "of more words than it holds"),
+        (&[0, 1], 2, 9, "one that the block does not have"),
+        (&[0, 2], 2, 9, "one that the block does not have"),
+        (&[0, 9, 4, 0, 2], 2, 9, "one that the block does not have"),
+        (&[0, 4, 1], 2, 9, "no meaning"),
+        (&[0, 7, 1], 2, 9, "no meaning"),
+        // no change after a gap
+        (&[3, 0, 1], 2, 9, "no meaning"),
+        (&[12, 0, 0, 1], 2, 40, "no meaning"),
+        (&[0, 9, 0, 1, 1], 2, 9, "has not"),
+        (&[0, 3, 3, 0, 1, 0], 2, 9, "has not"),
+        (&[0, 3, 1, 0, 1], 2, 9, "fewer than two"),
+        (&[0, 3, 0, 0, 1], 2, 9, "fewer than two"),
+        (&[2, 9, 4, 0, 0, 1], 2, 9, "follows the end"),
+        (&[0, 9, 4, 0, 9, 4, 0, 9], 2, 9, "runs past the words used"),
+        (&[0, 9, 4, 0, 9, 4, 3, 3], 2, 9, "names fewer than two"),
+        (&[0, 9, 4, 0, 9, 4, 0, 3], 2, 9, "names fewer than two"),
+        (&[0, 9, 4, 0, 1, 14, 1, 1, 1], 2, 999, "no meaning"),
+        (&[0, 9, 4, 0, 3, 15, 15, 1, 1, 1, 1, 1, 1, 1, 1], 2, 9, "runs past the words used"),
+    ];
+    for (groups, used, count, why) in wrong {
+        let Err(PackedError::Malformed(said)) = take(made(groups, *used, *count)) else {
+            panic!("{groups:?}, {used} words used, {count} words: not refused");
+        };
+        assert!(said.contains(why), "{groups:?}, {used} words used, {count} words: {said}");
+    }
+    // the distance: only the width's, or 1 or 2 bits in 4 lanes
+    for (code, distances) in [(0, 1 << 3), (1, 1 << 4), (2, 1 << 5), (3, 0b111u32)] {
+        for distance in 0..16 {
+            let mut block = made(&good, 2, 5);
+            block[0] = 0x4C50_0148 | code;
+            block[USED] = block[USED] & 0xFFF_FFFF | distance << 28;
+            block[CRC] = crc32(&block[..CRC]);
+            let mut decoder = Decoder::new(Width::from_code(code)).reading_changes(true);
+            let taken = decoder.take(&block, &mut |_| ());
+            assert_eq!(taken.is_ok(), distances >> distance & 1 != 0, "code {code}, distance {distance}");
+        }
+    }
+    // runs and changes at once, and samples past the last index there is
+    let mut both = made(&good, 2, 5);
+    both[0] |= 4;
+    assert!(matches!(take(both), Err(PackedError::Malformed(why)) if why.contains("runs and changes")));
+    let mut far = made(&good, 2, 5);
+    (far[FIRST_LOW], far[FIRST_HIGH]) = (u32::MAX - 18, u32::MAX);
+    assert!(matches!(take(far), Err(PackedError::Malformed(why)) if why.contains("last index")));
+}
+
+#[test]
+fn the_check_of_the_pattern_reads_blocks_of_changes_when_told() {
+    for (width, times, period) in
+        [(Width::W4, 1, Some(16)), (Width::W32, 1, Some(16)), (Width::W8, 1, None), (Width::W4, 2, None)]
+    {
+        let samples = 32 / width.bits();
+        let sample = |index: u64| match period {
+            Some(period) => period_pattern(index, period) & width.mask(),
+            None => folded_pattern(index, width.mask(), times),
+        };
+        let words: Vec<u32> = (0..20_000u64)
+            .map(|word| {
+                (0..samples).fold(0, |all, place| {
+                    all | sample(word * u64::from(samples) + u64::from(place)) << (width.bits() * place)
+                })
+            })
+            .collect();
+        let blocks = pack((width, times), &words, u64::MAX);
+        let check = || match period {
+            Some(period) => StreamCheck::with_period(width, period),
+            None => StreamCheck::folded(width, times),
+        };
+        let mut told = check().reading_changes(true);
+        for block in &blocks {
+            told.take(block).unwrap();
+        }
+        assert_eq!(told.samples, 20_000 * u64::from(samples));
+        let of_changes = blocks.iter().filter(|block| holds_changes(block)).count() as u64;
+        assert_eq!((told.blocks, told.change_blocks, told.run_blocks), (blocks.len() as u64, of_changes, 0));
+        assert!(of_changes > 0);
+        let refused = blocks.iter().find(|block| holds_changes(block)).map(|block| check().take(block));
+        assert!(matches!(refused, Some(Err(StreamWrong::Block(PackedError::Unknown { .. })))));
+        // a changed line that is not the pattern's is found
+        let mut wrong = words.clone();
+        wrong[700] ^= 1 << 5;
+        let mut told = check().reading_changes(true);
+        let found = pack((width, times), &wrong, u64::MAX).iter().find_map(|block| told.take(block).err());
+        assert!(matches!(found, Some(StreamWrong::Sample { .. })), "{found:?}");
+    }
 }

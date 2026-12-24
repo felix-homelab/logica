@@ -1,7 +1,9 @@
 //! The reference for blocks of changes, a denser kind of block than runs (issue #250, ADR 0021,
-//! `devices/fnirsi-dla/docs/packed-stream.md`, "Blocks of changes"). **No design sends them and
-//! the [`super::Decoder`] refuses them** (flag bit 6): this encoder is what the trial encoder on
-//! the chip is simulated against.
+//! `devices/fnirsi-dla/docs/packed-stream.md`, "Blocks of changes"). **For testing only: no design
+//! that is released sends them**, and the [`super::Decoder`] refuses them (flag bit 6) unless it is
+//! told that the design sends them ([`super::Decoder::reading_changes`]). This encoder is what the
+//! trial encoder on the chip is simulated against and what the reader (`changes/read.rs`) is tested
+//! with.
 //!
 //! It takes whole words of K = 32 / bits samples, the first in the lowest bits, as
 //! [`super::WordEncoder`] does. A word is compared with the samples one before each of its own;
@@ -30,7 +32,8 @@ use super::{
     PAYLOAD_WORDS, SEQUENCE, USED, VERSION, Width, crc32,
 };
 
-/// The flag bit of a block of changes. Not in `FLAGS_KNOWN`: the reader refuses such a block.
+/// The flag bit of a block of changes. Not in `FLAGS_KNOWN`: only a reader that is told of them
+/// takes such a block.
 pub const FLAG_CHANGES: u32 = 1 << 6;
 /// Groups of 4 bits used, the first word's 8 among them, from which a block takes no more changes.
 /// The most a word takes is 16: a gap of 5, the mask's 3 and 8 changed groups.
@@ -285,6 +288,9 @@ impl ChangesEncoder {
         self.last = [0; 2];
     }
 }
+
+mod read;
+pub(super) use read::Changes;
 
 #[cfg(test)]
 mod tests;

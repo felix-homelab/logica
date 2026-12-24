@@ -12,6 +12,7 @@
 use core::fmt;
 
 mod changes;
+use changes::Changes;
 pub use changes::{ChangesEncoder, FLAG_CHANGES, FULL, MOST_WORDS, SAVES_LITTLE};
 mod reader;
 pub use reader::{Frame, Framer, Item, MOST_STRETCHES, MOST_UNREAD_IN_A_ROW, ReadError, Reader, Sequencer};
@@ -236,6 +237,11 @@ pub const fn holds_runs(block: &Block) -> bool {
     block[0] & FLAG_RUNS != 0
 }
 
+/// Whether a block holds its samples as changes (`changes.rs`).
+pub const fn holds_changes(block: &Block) -> bool {
+    block[0] & FLAG_CHANGES != 0
+}
+
 /// Checks the blocks of the stream design one after the other: that each is a good block,
 /// and that every sample in it is [`stream_pattern`] of its index. Blocks may be missing
 /// between two that are checked; the decoder says so and the check goes on.
@@ -256,6 +262,8 @@ pub struct StreamCheck {
     pub blocks: u64,
     /// Of those, the ones that held runs.
     pub run_blocks: u64,
+    /// And the ones that held changes ([`StreamCheck::reading_changes`]).
+    pub change_blocks: u64,
     pub samples: u64,
     /// Samples the analyser says it dropped, and blocks that did not come here.
     pub dropped: u64,
@@ -354,6 +362,7 @@ impl StreamCheck {
             table,
             blocks: 0,
             run_blocks: 0,
+            change_blocks: 0,
             samples: 0,
             dropped: 0,
             lost_blocks: 0,
@@ -369,6 +378,13 @@ impl StreamCheck {
     #[must_use]
     pub const fn from_sample(mut self, from: u64) -> Self {
         self.from = from;
+        self
+    }
+
+    /// For a design that sends blocks of changes: [`Decoder::reading_changes`].
+    #[must_use]
+    pub const fn reading_changes(mut self, reads: bool) -> Self {
+        self.decoder.reads_changes = reads;
         self
     }
 
@@ -431,6 +447,7 @@ impl StreamCheck {
         self.first.get_or_insert(taken.first);
         self.blocks += 1;
         self.run_blocks += u64::from(holds_runs(block));
+        self.change_blocks += u64::from(holds_changes(block));
         self.samples += taken.samples;
         if let Some(gap) = taken.gap {
             self.lost_blocks += u64::from(gap.blocks);
@@ -790,6 +807,10 @@ pub struct Decoder {
     start: Start,
     /// The first sample of the first block taken while the start was pending.
     held_from: Option<u64>,
+    /// Blocks of changes are taken ([`Decoder::reading_changes`]).
+    reads_changes: bool,
+    /// Where one is read to.
+    changes: Changes,
 }
 
 impl Decoder {
@@ -808,7 +829,18 @@ impl Decoder {
             rule,
             start: Start::Pending,
             held_from: None,
+            reads_changes: false,
+            changes: Changes::new(),
         }
+    }
+
+    /// Whether blocks of changes (flag bit 6, `changes.rs`) are taken: for a design that says it
+    /// sends them (`design::Features::sends_changes`), a test design. Otherwise they are refused as
+    /// blocks with a flag that is not known.
+    #[must_use]
+    pub const fn reading_changes(mut self, reads: bool) -> Self {
+        self.reads_changes = reads;
+        self
     }
 
     /// Where the capture begins, as far as the blocks taken say.
@@ -894,16 +926,26 @@ impl Decoder {
         sink: &mut F,
     ) -> Result<Taken, PackedError> {
         let flags = block[0] & 0xFF;
-        if flags & !FLAGS_KNOWN != 0 {
-            return Err(PackedError::Unknown { flags: flags & !FLAGS_KNOWN });
+        let known = if self.reads_changes { FLAGS_KNOWN | FLAG_CHANGES } else { FLAGS_KNOWN };
+        if flags & !known != 0 {
+            return Err(PackedError::Unknown { flags: flags & !known });
         }
         let width = Width::from_code(flags);
         if width != self.width {
             return Err(PackedError::OtherWidth { bits: width.bits() });
         }
         let runs = flags & FLAG_RUNS != 0;
-        let used = (block[USED] & 0xFFFF) as usize;
-        let plain_samples = (block[USED] >> 16) as usize;
+        let changes = flags & FLAG_CHANGES != 0;
+        if changes {
+            if runs {
+                return Err(PackedError::Malformed("it says that it holds runs and changes at once"));
+            }
+            self.changes.read(block, width).map_err(PackedError::Malformed)?;
+        }
+        // (a block of changes has its own word 254, which was read with it)
+        let count = if changes { 0 } else { block[USED] };
+        let used = (count & 0xFFFF) as usize;
+        let plain_samples = (count >> 16) as usize;
         if used > PAYLOAD_WORDS {
             return Err(PackedError::Malformed("more words are used than a block has"));
         }
@@ -934,6 +976,8 @@ impl Decoder {
                     _ => unreachable!("a token is one or two words"),
                 })
                 .sum()
+        } else if changes {
+            self.changes.samples(width)
         } else {
             plain_samples as u64
         };
@@ -981,6 +1025,9 @@ impl Decoder {
                 sink(Run { index, value, count });
                 index += count;
             }
+        } else if changes {
+            self.changes.hand_out(width, first, sink);
+            index += held;
         } else if plain_samples != 0 {
             // equal samples in a row as one run; the samples read a word at a time
             let bits = width.bits();

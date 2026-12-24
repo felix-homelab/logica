@@ -164,6 +164,13 @@ impl Sequencer {
         }
     }
 
+    /// Whether blocks of changes are taken: [`Decoder::reading_changes`].
+    #[must_use]
+    pub fn reading_changes(mut self, reads: bool) -> Self {
+        self.decoder = self.decoder.reading_changes(reads);
+        self
+    }
+
     /// The decoder behind it, for the numbers it keeps.
     pub const fn decoder(&self) -> &Decoder {
         &self.decoder
@@ -242,6 +249,13 @@ impl Reader {
     /// A reader whose decoder works out the capture's start by `rule` when block 0 is lost.
     pub const fn with_start(width: Width, rule: StartRule) -> Self {
         Self { framer: Framer::new(), sequencer: Sequencer::with_start(width, rule), failed: None }
+    }
+
+    /// Whether blocks of changes are taken: [`Decoder::reading_changes`].
+    #[must_use]
+    pub fn reading_changes(mut self, reads: bool) -> Self {
+        self.sequencer = self.sequencer.reading_changes(reads);
+        self
     }
 
     /// The decoder behind it, for the numbers it keeps.
