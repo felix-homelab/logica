@@ -7,7 +7,8 @@ description: Run Logica's fuzz, robustness and model tests with their environmen
 
 All are seeded and deterministic. At CI size they run with plain `cargo test`. The files:
 `crates/formats/tests/fuzz.rs`, `crates/core/tests/fuzz.rs`, `crates/protocols/tests/robustness.rs`,
-`devices/fnirsi-dla/protocol/tests/stream_fuzz.rs`, `devices/fnirsi-dla/driver/tests/stream_fuzz.rs`,
+`devices/fnirsi-dla/protocol/tests/stream_fuzz.rs`,
+`devices/fnirsi-dla/protocol/tests/package_fuzz.rs`, `devices/fnirsi-dla/driver/tests/stream_fuzz.rs`,
 `crates/engine/tests/undo_model.rs`, `crates/mcp/tests/hardening.rs`, `crates/cli/tests/hardening.rs`.
 Use `--release` for soaks and run a soak at low priority (`nice -n 10`).
 
@@ -17,6 +18,7 @@ Use `--release` for soaks and run a soak at low priority (`nice -n 10`).
 | `.lacap` reader | `-p logica-core --test fuzz` | the same four |
 | decoders | `-p logica-protocols --test robustness` | `LOGICA_FUZZ_ITERS` (12), `LOGICA_FUZZ_SEED`, `LOGICA_FUZZ_SECONDS`, `LOGICA_FUZZ_CASE_SECONDS` (180), `LOGICA_FUZZ_VERBOSE` |
 | packed stream codec | `-p logica-fnirsi-dla-protocol --test stream_fuzz` | `LOGICA_FUZZ_ITERS` (40), `LOGICA_FUZZ_SEED`, `LOGICA_FUZZ_SECONDS` |
+| firmware package | `-p logica-fnirsi-dla-protocol --test package_fuzz` | the same three (200 cases) |
 | stream feeder | `-p logica-fnirsi-dla --test stream_fuzz` | the same three |
 | undo history | `-p logica-engine --test undo_model` | `LOGICA_UNDO_CASES` (16), `LOGICA_UNDO_STEPS` (40), `LOGICA_UNDO_SECONDS`, `LOGICA_UNDO_SEED`, `LOGICA_UNDO_FIRST` |
 | MCP server | `-p logica-mcp --test hardening` | `LOGICA_MCP_SOAK_ITERATIONS` (300), `LOGICA_MCP_FUZZ_MESSAGES=1` |
