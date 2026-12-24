@@ -105,7 +105,7 @@ pub enum Go {
     Bootloader,
 }
 
-/// Why the device is on USB 2. For the describe reply, which does not say it yet (#240, slice 5).
+/// Why the device is on USB 2, for the describe reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {
     /// Nothing at the other end speaks USB 3.

@@ -406,6 +406,10 @@ pub struct Description {
     pub capabilities: u8,
     pub more_capabilities: u8,
     pub fpga_supply_on: bool,
+    /// What the firmware knows of the design, and why it is on USB 2: `None` from a firmware
+    /// that does not say ([`CAN_SAY_STATE`]).
+    pub design: Option<DesignState>,
+    pub usb2_why: Option<Usb2Why>,
 }
 
 impl Description {
@@ -425,12 +429,40 @@ pub fn model_name(model: u8) -> Option<(&'static str, u8)> {
     }
 }
 
+/// What the firmware knows of the design in the FPGA.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesignState {
+    /// The FPGA has its supply and the firmware does not know yet what it runs: it loads its
+    /// image, or has not been asked.
+    Starting,
+    /// It answered with a report of this firmware's interface.
+    Answered,
+    /// No answer, also after the firmware switched the supply off and on once.
+    Silent,
+    /// Its report names another interface.
+    OtherInterface,
+    /// It answered with something that is not a report.
+    NotAReport,
+}
+
+/// Why the firmware is on USB 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Usb2Why {
+    /// Nothing answered on USB 3.
+    NoHost,
+    /// The USB 3 link came up and did not hold.
+    DidNotHold,
+    /// It was told to be there (`usb3 leave`, or after a try).
+    Asked,
+}
+
 /// Reads the reply to `0xD0`.
 pub fn parse_describe(raw: &[u8]) -> Result<Description, Error> {
     let reply = body(DESCRIBE, raw)?;
     if reply[2] != 1 {
         return Err(Error::Refused(Refused::Other(reply[3])));
     }
+    let says_state = reply[12] & CAN_SAY_STATE != 0;
     Ok(Description {
         protocol: reply[4],
         version: [reply[5], reply[6], reply[7]],
@@ -439,6 +471,21 @@ pub fn parse_describe(raw: &[u8]) -> Result<Description, Error> {
         capabilities: reply[10],
         more_capabilities: reply[12],
         fpga_supply_on: reply[11] != 0,
+        design: match says_state.then_some(reply[13]) {
+            Some(1) => Some(DesignState::Starting),
+            Some(2) => Some(DesignState::Answered),
+            Some(3) => Some(DesignState::Silent),
+            Some(4) => Some(DesignState::OtherInterface),
+            Some(5) => Some(DesignState::NotAReport),
+            // no supply, or a state this version does not know
+            _ => None,
+        },
+        usb2_why: match says_state.then_some(reply[14]) {
+            Some(1) => Some(Usb2Why::NoHost),
+            Some(2) => Some(Usb2Why::DidNotHold),
+            Some(3) => Some(Usb2Why::Asked),
+            _ => None,
+        },
     })
 }
 
@@ -736,6 +783,9 @@ pub const CAN_GUARD_OUTPUTS: u8 = 0x10;
 /// will do) or take a running stream at least this often; after this long without either, the
 /// firmware switches every output off.
 pub const HOST_SILENT_MS: u32 = 5_000;
+/// Describe, byte 12: the reply says the design's state in byte 13 ([`DesignState`]) and why
+/// the firmware is on USB 2 in byte 14 ([`Usb2Why`]). Older firmware has 0 in all three.
+pub const CAN_SAY_STATE: u8 = 0x20;
 
 pub const HSPI_CFG_PLAIN: u8 = 0x0B;
 /// The same, filling the two buffers in turn.
@@ -1361,6 +1411,19 @@ mod tests {
     }
 
     #[test]
+    fn the_designs_state_is_read_only_from_a_firmware_that_says_it() {
+        let mut raw = reply(DESCRIBE, 1, &[0, 1, 0, 2, 0, 0xFA, 2, 3, 1, 1, 3, 2]);
+        let silent = parse_describe(&raw).unwrap();
+        assert_eq!((silent.design, silent.usb2_why), (None, None), "without the bit");
+        raw[12] |= CAN_SAY_STATE;
+        let said = parse_describe(&raw).unwrap();
+        assert_eq!((said.design, said.usb2_why), (Some(DesignState::Silent), Some(Usb2Why::DidNotHold)));
+        (raw[13], raw[14]) = (9, 9);
+        let later = parse_describe(&raw).unwrap();
+        assert_eq!((later.design, later.usb2_why), (None, None), "numbers of a later firmware");
+    }
+
+    #[test]
     fn a_description_is_read() {
         let raw = reply(DESCRIBE, 1, &[0, 1, 0, 2, 0, 0xFA, 2, 3, 1, 1]);
         let description = parse_describe(&raw).unwrap();
@@ -1373,7 +1436,9 @@ mod tests {
                 link: 2,
                 capabilities: CAN_SWITCH_FPGA_SUPPLY | CAN_SET_LINES,
                 more_capabilities: CAN_SEND_TO_FPGA,
-                fpga_supply_on: true
+                fpga_supply_on: true,
+                design: None,
+                usb2_why: None
             }
         );
         assert_eq!(description.model_name(), Some(("FNIRSI DLA-32 Plus", 32)));
