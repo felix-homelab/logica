@@ -13,7 +13,8 @@
 //! of up to 16 levels, inputs that are not captured, and captures without a trigger for
 //! comparison. It stops after 12 wrong captures. The same `seed` gives the same triggers. The
 //! second waits for triggers that never come, of 1, 3 and 16 levels, and stops each after 0.7 s.
-//! It exits with a failure when a capture was not as it must be.
+//! It exits with a failure when a capture was not as it must be. At the end it says how often the
+//! driver had to send a trigger table again and how many frames the design refused (#300).
 
 mod common;
 
@@ -370,6 +371,12 @@ fn main() -> ExitCode {
     } else {
         random(channels, rate_hz, number(2, 60), number(3, 88_172_645_463_325_252))
     };
+    // the driver puts these right without a word, so a count of 0 wrong does not show them
+    let tally = logica_fnirsi_dla::tally::so_far();
+    println!(
+        "Trigger tables sent again after a stop: {}; frames the design counted as refused: {}.",
+        tally.tables_again, tally.refused_frames
+    );
     match right {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
