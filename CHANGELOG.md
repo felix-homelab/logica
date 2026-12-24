@@ -14,6 +14,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A firmware update of a DLA is refused when the memory with its FPGA design seems to sleep.** It
+  then reads as empty and takes no write, and the update used to stop halfway, with the analyser
+  waiting for firmware. Logica now writes nothing and says to unplug the analyser and try again.
+  An update that is refused before anything was written also starts the analyser's firmware again.
+  Tested against the bootloader's simulator; not run on a device. (#308)
+
 - **A command no longer breaks a fast capture with Logica's DLA firmware,** and a program that is
   held up for more than 5 s while its capture waits for a trigger keeps the capture when no output
   is on. The first rests on a reading of the bench's logs, not on a measurement. Tested on the

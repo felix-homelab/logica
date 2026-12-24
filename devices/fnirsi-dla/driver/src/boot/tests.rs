@@ -442,6 +442,7 @@ fn order(sent: &[Vec<u8>]) -> Vec<(u8, u8)> {
 fn both_images_are_written_fpga_first_with_one_commit_at_the_end() {
     let mut fake = Fake::new();
     let old = Image::application(&data(0x500, 0)).unwrap();
+    fake.sim.put_fpga(0, &data(0x3000, 9));
     fake.open().install(&old, OURS_WATCHED, &mut quiet).unwrap();
     fake.sent.clear();
 
@@ -500,6 +501,7 @@ fn an_fpga_read_back_that_differs_stops_before_the_application_and_a_repeat_succ
         true
     });
     let old = data(0x500, 0);
+    fake.sim.put_fpga(0, &data(0x2000, 9));
     installed(&mut fake, &old);
     let new = pair(&data(0x700, 1), &data(0x2000, 5), Kind::Vendor);
     let error = update(&mut fake, &new).unwrap_err();

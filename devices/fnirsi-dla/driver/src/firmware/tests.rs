@@ -9,7 +9,9 @@ use logica_dla_bootloader::layout::{APPLICATION, SETTINGS};
 use logica_dla_bootloader::sim::{Op, Sim};
 
 use super::*;
+use crate::boot::Kind;
 use crate::boot_wire::{BOOT_SELECT, CHECK, COMMIT, ERASE, MODEL_WORD_AT, PROGRAM, REPLY_BYTES};
+use crate::package_wire::Package as Ours;
 
 mod bench;
 mod order;
@@ -115,6 +117,21 @@ fn package(application: &[u8], fpga: &[u8]) -> Vec<u8> {
     file[HEADER_BYTES..HEADER_BYTES + application.len()].copy_from_slice(application);
     file[fpga_at..fpga_at + fpga.len()].copy_from_slice(fpga);
     file
+}
+
+/// A package of ours, version 0.1.0 for the DLA-32 Plus.
+fn ours<'a>(application: &'a [u8], fpga: &'a [u8]) -> Ours<'a> {
+    Ours {
+        model: 0xFA,
+        version: [0, 1, 0],
+        bootloader_protocol: 1,
+        interface: 1,
+        application,
+        fpga,
+        design: Some("made up"),
+        commit: None,
+        test: false,
+    }
 }
 
 fn open(analyser: Analyser) -> DlaFirmware<Analyser> {
@@ -422,7 +439,10 @@ fn an_analyser_of_no_known_model_gets_no_firmware() {
         assert_eq!((changed(&analyser.sim.log), changed(&analyser.sim.fpga_log)), (0, 0), "nothing written");
         assert_eq!(analyser.sim.resets, 0);
         let mut firmware = open(analyser);
-        firmware.start_again().unwrap();
+        // one that was sent here for the update is not left waiting
+        let refused = firmware.run_sent(&file, &mut |_| {}).unwrap_err();
+        assert!(refused.0.starts_with(&planned.0), "{}", refused.0);
+        assert!(refused.0.ends_with("it was restarted into its firmware again."), "{}", refused.0);
         let analyser = close(firmware);
         assert_eq!((analyser.sim.bytes(SETTINGS.start + 4, 1), analyser.sim.resets), (&[0][..], 1));
     }
@@ -445,14 +465,14 @@ fn a_model_that_cannot_be_read_is_not_guessed() {
 
 #[test]
 fn a_running_analysers_plan_is_read_from_the_file_alone() {
-    let plan = plan_unseen(&package(&data(0x2000, 1), &data(0x1000, 2))).unwrap();
+    let plan = plan_unseen(&package(&data(0x2000, 1), &data(0x1000, 2)), None).unwrap();
     assert!(plan.state.starts_with("The analyser runs its firmware."), "{}", plan.state);
     assert_eq!(
         plan.parts.iter().map(|part| part.name.as_str()).collect::<Vec<_>>(),
         ["MCU application", "FPGA image"]
     );
     assert!(plan.parts.iter().all(|part| !part.installed));
-    let plan = plan_unseen(&bootloader_file(0xFE8, 4)).unwrap();
+    let plan = plan_unseen(&bootloader_file(0xFE8, 4), None).unwrap();
     assert_eq!(plan.parts[0].name, "Bootloader");
-    assert!(plan_unseen(b"something else").unwrap_err().0.starts_with("This is not a firmware file"));
+    assert!(plan_unseen(b"something else", None).unwrap_err().0.starts_with("This is not a firmware file"));
 }

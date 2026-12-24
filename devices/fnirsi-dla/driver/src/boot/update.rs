@@ -13,6 +13,12 @@
 //! in the flash), the new pair starting (once 4 is), or the bootloader waiting. No new
 //! application starts with an old FPGA image or the reverse, and running the update again is the
 //! way on from every state.
+//!
+//! **A flash that sleeps** reads as all ones and takes no write; a load of a design over USB
+//! leaves U38 like that. When U38 reads empty although the record in force vouches for an image
+//! in it, the update is refused before step 1, so the old pair still starts ([`Held::refusal`]).
+//! When nothing vouches for U38 it may really be empty: the bootloader waits already, so the
+//! update tries, and stops at the first command U38 does not do.
 
 use super::{BootError, Bootloader, Image, Kind, Link, Memory, Progress, wire};
 use crate::boot_wire::{Record, Refusal, Wait};
@@ -39,8 +45,12 @@ pub struct Held {
     pub application: bool,
     /// U38 holds the FPGA image.
     pub fpga: bool,
+    /// U38 reads as all ones or all zeros where the FPGA image goes: it is empty, or it sleeps.
+    pub fpga_empty: bool,
     /// The record in force.
     pub record: Option<Record>,
+    /// The code flash holds the application that record describes.
+    pub recorded: bool,
     /// Why the bootloader waits.
     pub waiting: Wait,
 }
@@ -49,6 +59,14 @@ impl Held {
     /// Whether nothing is left to write: both images, and the record that says so.
     pub fn all_of(&self, pair: &Pair) -> bool {
         self.application && self.fpga && self.record == Some(pair.record())
+    }
+
+    /// Why nothing may be written now, if so: U38 seems to sleep.
+    pub fn refusal(&self) -> Option<&'static str> {
+        let vouched = self.recorded && self.record.as_ref().is_some_and(Record::fpga_whole);
+        (self.fpga_empty && vouched).then_some(
+            "The flash with the FPGA image (U38) reads as empty, but the bootloader's record says that it holds a whole image. A flash that sleeps reads like that, and takes no write. No image was written. Unplug the analyser, plug it in again, and run the update again.",
+        )
     }
 }
 
@@ -67,10 +85,19 @@ impl<L: Link> Bootloader<L> {
     /// Compares both images with what the analyser holds. It only reads.
     pub fn compare(&mut self, pair: &Pair) -> Result<Held, BootError> {
         let description = self.describe()?;
+        let application = self.verify(Memory::Code, wire::APPLICATION_START, &pair.application)?;
+        let fpga = self.verify(Memory::Fpga, 0, &pair.fpga)?;
+        let all = |byte: u8| wire::crc32(&vec![byte; pair.fpga.bytes().len()]);
+        let recorded = match &description.record {
+            Some(record) => self.holds_recorded(record)?,
+            None => false,
+        };
         Ok(Held {
-            application: self.verify(Memory::Code, wire::APPLICATION_START, &pair.application)?.matches(),
-            fpga: self.verify(Memory::Fpga, 0, &pair.fpga)?.matches(),
+            application: application.matches(),
+            fpga: fpga.matches(),
+            fpga_empty: !fpga.matches() && [all(0xFF), all(0x00)].contains(&fpga.flash),
             record: description.record,
+            recorded,
             waiting: description.waiting,
         })
     }
@@ -96,7 +123,8 @@ impl<L: Link> Bootloader<L> {
     }
 
     /// Writes what `held` says is missing of `pair`, in the order this module describes, and
-    /// commits it. Writes nothing when the analyser holds all of it.
+    /// commits it. Writes nothing when the analyser holds all of it, or when U38 seems to sleep
+    /// ([`Held::refusal`]).
     pub fn update(
         &mut self,
         pair: &Pair,
@@ -106,9 +134,19 @@ impl<L: Link> Bootloader<L> {
         if held.all_of(pair) {
             return Ok(());
         }
+        if let Some(why) = held.refusal() {
+            return Err(BootError::Stopped(why.to_string()));
+        }
         if !held.fpga {
             self.mark_fpga_not_whole(held.record, progress)?;
-            self.write(Memory::Fpga, 0, &pair.fpga, &mut |step| progress(Stage::Fpga(step)))?;
+            self.write(Memory::Fpga, 0, &pair.fpga, &mut |step| progress(Stage::Fpga(step))).map_err(
+                |error| match error {
+                    BootError::Refused { .. } if held.fpga_empty => BootError::Stopped(format!(
+                        "{error} The flash with the FPGA image (U38) read as empty before, as one that sleeps does. Unplug the analyser, plug it in again, and run the update again."
+                    )),
+                    error => error,
+                },
+            )?;
             progress(Stage::Fpga(Progress::Check));
             self.read_back(
                 Memory::Fpga,

@@ -47,6 +47,10 @@ pub const CAN_TRY_USB3: u8 = 0x20;
 pub const MODEL_DLA32: u8 = 0xFA;
 pub const MODEL_DLA16: u8 = 0xFC;
 
+/// What bytes 4 to 7 of an image of our firmware hold (`firmware/application/src/start.rs`);
+/// its version is in the three bytes after them.
+pub const FIRMWARE_MARK: [u8; 4] = *b"LGFW";
+
 /// Whether the reply to `0x81` comes from a firmware of ours.
 pub fn is_ours(raw: &[u8]) -> bool {
     matches!(raw.first_chunk::<REPLY_BYTES>(), Some(reply) if reply[0] == MARK && reply[1] == VERSION && reply[9] == FIRMWARE_KIND)

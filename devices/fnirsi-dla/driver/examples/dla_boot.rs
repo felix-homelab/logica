@@ -27,8 +27,9 @@
 //! (byte 9 of the version reply is 2 and the protocol version is 1). Without `--write` every
 //! command only reads: it says what it would do and what the flash holds now. With `--write` it
 //! says what it is about to do and then does it. Inputs are plain binary images, or a firmware
-//! file with both images (FNIRSI's), from which each command takes the one it needs; the
-//! application is linked at `0x1000`, and an image is filled with `0xFF` up to a multiple of 4 bytes.
+//! file with both images (FNIRSI's), from which each command takes the one it needs; a package of
+//! ours (`logica-dla32-X.Y.Z.fw`) is refused, it is for the app's update. The application is linked
+//! at `0x1000`, and an image is filled with `0xFF` up to a multiple of 4 bytes.
 //!
 //! `--kind` says whose application it is (FNIRSI's without it) and with that what the record gets:
 //! the watchdog is started only for ours, and only when `--watchdog` asks for it, because that
@@ -65,7 +66,7 @@ usage: dla_boot <subcommand> [--write] [--kind vendor|ours [--watchdog]]
   trial-sector                            the first write of U38: the one sector at 0xfff000, erased again
   rewrite-u38 <firmware file>             write all of the file's FPGA image over the same one in U38
   hang                                    make a bench build of our firmware hang, to try the watchdog
-<application.bin> and <image.bin> may be a firmware file with both images.
+<application.bin> and <image.bin> may be FNIRSI's firmware file with both images, not a package of Logica (.fw).
 Everything that writes needs --write; without it the command only reads and says what it would do.";
 
 fn main() -> ExitCode {
