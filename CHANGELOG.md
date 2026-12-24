@@ -54,6 +54,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **Logica offers its own firmware for the DLA-32 Plus when a build carries it.** The analyser panel
+  names the version, and the update dialog says what it replaces, what is missing in it, how long it
+  may take and how to go back to FNIRSI's. It never starts by itself, and an offer can be dismissed.
+  No build carries firmware yet, and the app says so: writing the FPGA's flash has not been tried
+  on a device. "Choose a file…" also takes `.fw` packages. Tested with a pretend analyser. (#316)
+
 - **An analyser with Logica's firmware is back on USB 3 after the computer slept.** A computer that
   wakes often finds it on USB 2, where it cannot capture; the firmware then looks for USB 3 once
   more by itself, before any program uses it. Plugged into a port that only does USB 2 it does not

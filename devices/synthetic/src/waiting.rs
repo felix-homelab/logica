@@ -171,7 +171,8 @@ impl PretendDla {
             ),
         };
         DeviceInfo {
-            id: PRETEND_DLA_ID.into(),
+            // like a real one, it can have another id while it is in its bootloader
+            id: if is == "waits" { "synthetic/dla-waiting" } else { PRETEND_DLA_ID }.into(),
             driver: "fnirsi-dla".into(),
             model: "FNIRSI DLA-32 Plus".into(),
             serial: None,
@@ -238,6 +239,10 @@ impl FirmwareUpdate for DlaUpdate {
         progress: &mut dyn FnMut(FirmwareProgress),
     ) -> Result<String, DeviceError> {
         let firmware = holds(file)?;
+        if body(file)?.starts_with(FAILS) {
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = "waits".into();
+            return Err(DeviceError::new("The bootloader did not answer program (0xC2) in time."));
+        }
         progress(FirmwareProgress { step: "Starting the firmware".into(), done: 1, total: 1 });
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = format!("runs {firmware}");
         Ok(format!("wrote the MCU application ({firmware}), started the firmware"))

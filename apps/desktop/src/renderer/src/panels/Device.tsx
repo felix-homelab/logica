@@ -7,7 +7,8 @@ import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, S
 import { count, hz, rate, time } from '../format.ts';
 import { abilityFacts, aboutText, identityFacts, INCAPABLE, incapable, ownFirmware, wentOffText, type Fact } from '../deviceabout.ts';
 import { FirmwareBadge } from '../FirmwareBadge.tsx';
-import { activate, isAgent, notify, openFirmware, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
+import { FirmwareOffer } from '../FirmwareOffer.tsx';
+import { activate, isAgent, notify, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
 import {
   captureToReplace,
   channelLabel,
@@ -587,14 +588,7 @@ function About({ device }: { device: DeviceEntry }) {
         <summary>What it can do</summary>
         <Facts facts={abilityFacts(info, caps, rate)} label="What it can do" />
       </details>
-      {info.updatable && (
-        <div className="form__row">
-          <Button size="sm" isDisabled={device.capturing} onPress={() => openFirmware(info)}>
-            Update firmware…
-          </Button>
-          <span className="note">Needs Logica's bootloader in the analyser. Nothing is written before you have seen what would be.</span>
-        </div>
-      )}
+      <FirmwareOffer info={info} busy={device.capturing} />
     </section>
   );
 }
@@ -629,11 +623,7 @@ export function Device() {
       ) : device?.info.waiting ? (
         <div className="panel__empty">
           <p className="note">{device.info.waiting}</p>
-          {(incapable(device.info) !== 'other' || device.info.updatable) && (
-            <Button variant={incapable(device.info) === 'other' ? 'default' : 'primary'} onPress={() => openFirmware(device.info)}>
-              Update firmware…
-            </Button>
-          )}
+          <FirmwareOffer info={device.info} busy={false} />
         </div>
       ) : device ? (
         // settings belong to one device: another device starts from its own

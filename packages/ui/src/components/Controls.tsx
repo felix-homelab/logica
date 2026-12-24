@@ -256,7 +256,10 @@ export function TaskDialog({ isOpen, title, children, actions, locked = false, o
           <Heading slot="title" className="lg-dialog__title">
             {title}
           </Heading>
-          <div className="lg-dialog__body">{children}</div>
+          {/* it can scroll in a low window, so the keys must reach it */}
+          <div className="lg-dialog__body lg-dialog__body--scroll" tabIndex={0}>
+            {children}
+          </div>
           <div className="lg-dialog__foot">{actions}</div>
         </Dialog>
       </Modal>

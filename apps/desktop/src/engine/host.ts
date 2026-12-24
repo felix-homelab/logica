@@ -4,6 +4,7 @@
 // process when it is ready, or why it could not start; main restarts it if it ends unexpectedly.
 import { createRequire } from 'node:module';
 import type { MessagePortMain } from 'electron';
+import { withBundled } from '../main/bundled';
 
 interface NativeEngine {
   apiVersion(): string;
@@ -68,9 +69,9 @@ function serve(port: MessagePortMain): void {
     if (typeof id !== 'number' || typeof command !== 'string') return;
     let text: string;
     try {
-      text = JSON.stringify(input ?? {});
-    } catch {
-      port.postMessage(failure(id, `The input of ${command} cannot be sent to the engine.`));
+      text = JSON.stringify(withBundled(command, input, process.env.LOGICA_FIRMWARE_PACKAGE) ?? {});
+    } catch (err) {
+      port.postMessage(failure(id, err instanceof TypeError ? `The input of ${command} cannot be sent to the engine.` : (err as Error).message));
       return;
     }
     // a window is the person: every command from it carries the actor "user" (docs/architecture.md)
