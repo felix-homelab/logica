@@ -292,11 +292,14 @@ fn the_placeholder_serial_does_not_name_the_device() {
     assert_eq!(identity(Some("0123456789"), None), "usb/0123456789");
     assert_eq!(identity(Some("1337"), Some("1-2.3")), "usb/1-2.3", "the bootloader's placeholder");
     // the id carries a hash of a real number, the same on every port, never the number
-    let id = identity(Some("0123456789ABCDEF"), Some("1-2.3"));
-    assert_eq!(id, identity(Some("0123456789ABCDEF"), None));
+    let id = identity(Some("5025903542"), Some("1-2.3"));
+    assert_eq!(id, identity(Some("5025903542"), None));
     assert!(id.starts_with("usb/sn-") && id.len() == "usb/sn-".len() + 8, "{id}");
-    assert!(!id.contains("ABCDEF"));
-    assert_ne!(id, identity(Some("0123456789ABCDEE"), Some("1-2.3")), "two analysers");
+    assert!(!id.contains("5025"));
+    assert_ne!(id, identity(Some("5025903543"), Some("1-2.3")), "two analysers");
+    // firmware from before the ten digits: its number counts too, as another analyser's
+    let before = identity(Some("0123456789ABCDEF"), Some("1-2.3"));
+    assert!(before.starts_with("usb/sn-") && before != id, "{before}");
     assert_eq!(identity(Some(""), Some("1-2.3")), "usb/1-2.3");
     assert_eq!(identity(None, Some("1-2.3")), "usb/1-2.3");
     assert_eq!(identity(None, None), "usb/fnirsi-dla");
