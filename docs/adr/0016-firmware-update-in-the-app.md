@@ -5,7 +5,7 @@ Status: accepted (December 2026)
 [ADR 0019](0019-standalone-start-and-updates.md), accepted 2026-12-24, is in force and
 changes two things this record first said. An analyser in the bootloader can be asked its model:
 that is built, and the text below is amended. The file is no longer only FNIRSI's: the driver
-takes our package with both images, and the app does not offer one yet.
+takes our package with both images, and the app offers the one a build carries (none does yet).
 
 ## Context
 `firmware/bootloader/` is our own bootloader for the DLA's CH569. It starts only an application

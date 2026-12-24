@@ -84,6 +84,7 @@ set; the engine's tests leave USB off, so an attached analyser does not change w
 | `LOGICA_VLA` | Where to look for virtual analysers: comma-separated `host:port`; default `127.0.0.1:7171` to `7174` |
 | `LOGICA_TEST_FIRMWARE_DEVICE=<ms>` | The app's engine offers a pretend analyser that waits for firmware, for tests of the update dialog; the number is how long a hundredth of its update takes |
 | `LOGICA_TEST_DLA=<state>` | The app's engine offers a pretend DLA-32 Plus, for tests of what the window says about its firmware: `runs <firmware>` (`runs Logica 0.1.0`, `runs 1.3`), `usb2 <firmware>`, `no-design <firmware>` or `waits` (in its bootloader) |
+| `LOGICA_FIRMWARE_DIR` | Where an app that is not packaged looks for the firmware package it carries, instead of `apps/desktop/firmware/`; for tests |
 | `LOGICA_UPDATE_CONTRACT=1` | Let the contract test rewrite the generated contract |
 
 ## Versions

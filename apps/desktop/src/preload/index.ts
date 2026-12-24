@@ -140,7 +140,7 @@ contextBridge.exposeInMainWorld('logica', {
   onOpenFiles: (l: (files: string[]) => void) => on('logica:open-files', l),
   onMenu: (l: (id: string) => void) => on('logica:menu', l),
   onStartedByAgent: (l: () => void) => on('logica:started-by-agent', l),
-  onEnv: (l: (e: { packaged: boolean; logFile: string | null }) => void) => on('logica:env', l),
+  onEnv: (l: (e: { packaged: boolean; logFile: string | null; firmware: { model: string; version: string } | null }) => void) => on('logica:env', l),
   /** The engine's state: starting, running, restarting (with the reason) or failed. */
   onEngine: (l: (s: { state: string; reason?: string; restarts?: number }) => void) => on('logica:engine', l),
   restartEngine: (): void => ipcRenderer.send('logica:engine-restart'),
