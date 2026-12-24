@@ -16,6 +16,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **An analyser with Logica's firmware is back on USB 3 after the computer slept.** A computer that
+  wakes often finds it on USB 2, where it cannot capture; the firmware then looks for USB 3 once
+  more by itself, before any program uses it. Plugged into a port that only does USB 2 it does not
+  switch. Tested on the computer; not run on a device. (#295)
+
 - **An analyser with Logica's firmware says why it cannot capture.** The device list tells whether
   its FPGA design is still starting, does not answer, does not fit the firmware or answers with
   something else, and why it is on USB 2: no USB 3 computer, a link that did not hold, or a
