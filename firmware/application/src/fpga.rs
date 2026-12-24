@@ -17,6 +17,8 @@ pub struct Fpga {
     /// An image was loaded over USB, for which the flash was sent to sleep: it is woken
     /// before the FPGA gets its supply the next time, so that the FPGA finds its image there.
     flash_asleep: bool,
+    /// A design started since the last look ([`Fpga::take_started`]).
+    started: bool,
 }
 
 /// A flash that was woken is given this long before the FPGA asks it for the image.
@@ -24,7 +26,7 @@ pub const WAKE_MS: u32 = 1;
 
 impl Fpga {
     pub const fn new() -> Self {
-        Self { on: false, flash_asleep: false }
+        Self { on: false, flash_asleep: false, started: false }
     }
 
     /// Whether the firmware has the supply switched on.
@@ -41,6 +43,7 @@ impl Fpga {
             }
             hardware.set_fpga_supply(on);
             self.on = on;
+            self.started = on;
         }
     }
 
@@ -50,7 +53,13 @@ impl Fpga {
         self.switch(hardware, false);
         hardware.wait_ms(OFF_MS);
         hardware.listen_while_fpga_starts(heard);
-        self.on = true;
+        (self.on, self.started) = (true, true);
+    }
+
+    /// Whether the FPGA has started a design since the last call: it got its supply, or an
+    /// image was loaded.
+    pub fn take_started(&mut self) -> bool {
+        core::mem::take(&mut self.started)
     }
 
     /// Wakes the flash from deep power-down; a flash that is awake ignores it. Only while
@@ -61,10 +70,20 @@ impl Fpga {
         self.flash_asleep = false;
     }
 
+    /// Before a restart of the chip: takes the supply away and wakes the flash, which a load over
+    /// USB leaves asleep. The bootloader writes that flash and does not wake it; a flash that
+    /// sleeps ignores every write.
+    pub fn leave<H: Hardware>(&mut self, hardware: &mut H) {
+        self.switch(hardware, false);
+        // the flash's bus is the FPGA's until its supply has gone
+        hardware.wait_ms(OFF_MS);
+        self.wake_flash(hardware);
+    }
+
     /// Notes that the chip loaded an image over USB: it switched the supply on by itself
     /// and left the flash asleep.
     pub fn was_loaded(&mut self) {
-        self.on = true;
+        (self.on, self.started) = (true, true);
         self.flash_asleep = true;
     }
 

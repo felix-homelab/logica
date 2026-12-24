@@ -72,12 +72,18 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
     So the MCU switches its block on (its number to 0), sends a start, and relays: no fresh
     load of the design before each capture, and any rate of 100 MHz / 2 to 16,777,215 without a
     build.
-  - **stop** (2): no more samples; the block in work goes out as the capture's last.
+  - **stop** (2): no more samples; the block in work goes out as the capture's last. A stop that
+    comes while a start is still being done ends that capture before its first sample, without a
+    last block. A start takes under a microsecond, or with the memory until the memory is empty.
+    Until 2026-12-23 such a stop was forgotten and the design sampled on.
   - **describe** (3), with `REPORT` = 1 (the fast design's builds with the modes,
     [gateware/fast](../fast/README.md), "The report"): the next credit gets the top's report
     as a frame of its own, before any block, and begins no sampling. The stream and inputs
     designs have `REPORT` = 0 and ignore it.
-  - Anything else, and a frame whose CRC is wrong, changes nothing.
+  - Anything else, and a frame whose CRC is wrong, changes nothing. With `FRAMES` = 1 (the fast
+    design's builds with the modes) the top sees every frame too and takes those with other free
+    bits, and its status words follow the report ([gateware/fast](../fast/README.md), "The
+    settings and the status"); the other designs have `FRAMES` = 0.
 
   A frame from the MCU is taken only while none of ours is under way. One of ours that is
   asked for in the moment the MCU asks gives way, as the research note says the open
@@ -165,7 +171,9 @@ sample 2,072 with the trigger at 3,072; and on a falling edge of line 10 (at eve
 2,048th sample) with 2,049 asked for before it, a sample in every clock: the edge at 2,048
 has one too few before it and is passed over, so the trigger is at 4,096 and the capture
 from sample 2,047. In the overflow at most three
-drops may be told to the packer. Fifteen wrong copies of the window fail (firing before the
+drops may be told to the packer. Last come 40 stops, 0 to 39 of the MCU's clocks after a start,
+with a credit in between, none of which may leave the design sampling, and two starts right
+behind another, whose settings must hold and which must wait for a credit of their own. Fifteen wrong copies of the window fail (firing before the
 samples asked for are there, or one sample sooner, discarding after
 the trigger fired, no mark, no skip to the window's start, drops not told, one short, not
 counted, told twice, or the count kept after it went in, the sample after a drop lost, the
@@ -196,7 +204,7 @@ With the settings and the flush (2026-12-16): 1,162 registers, 1,520 LUTs and 3 
 
 Built on 2026-12-15 with Pango Design Suite 2024.2-SP2, after the core was split out: 890
 registers, 1,228 LUTs and 3 block RAMs of the PGL22G; 1.2 ns to spare in the worse of the two
-clocks (the MCU's 8.33 ns). `stream_top.bin` (as committed, 1 MS/s, link at 60 MHz) is 763,724
+clocks (the MCU's 8.33 ns). `stream_top.bin` (as committed then, 1 MS/s, link at 60 MHz) is 763,724
 bytes, SHA-256 `facc42f649d84e0ad6cabd14f5e51baffed628a6b91e400ce5b8b1031b620260`; with
 `DIVIDE` 2, `8f553d2a49319050fa06d5a8b24d5b54d7f5af75a49d78f705f903c6e689b4d7`. Both were
 loaded and relayed 16,384 blocks each over USB 3, every sample right.
@@ -241,7 +249,7 @@ clock):
 - The firmware's polling counts 254 of the 255 frames of a burst; the next block's number
   shows that all 255 went (the same as with the send design).
 
-Then with the link on the MCU's clock at 60 MHz, the design as committed:
+Then with the link on the MCU's clock at 60 MHz, the design as committed then:
 
 - **Every block right again**: 17 loads, 637 blocks read and checked (one run of 301), at
   1 MS/s and 25 MS/s.

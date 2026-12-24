@@ -37,7 +37,7 @@ fn the_design_is_asked_for_its_report_with_the_block_on_only_meanwhile() {
     let mut firmware = Firmware::identify(&mut fake).unwrap();
     assert!(firmware.asks_design() && firmware.relays_on_short_path());
     assert_eq!(firmware.design_report().unwrap(), Some(Ok(fast_report())));
-    assert_eq!(fake.chip.sent, [(crate::fpga_wire::DESCRIBE, vec![0])], "one describe frame");
+    assert_eq!(fake.chip.sent, vec![(crate::fpga_wire::DESCRIBE, vec![0]); 2], "until two answers agree");
     assert_eq!(fake.chip.link, None, "the block is off again");
 }
 
@@ -47,7 +47,7 @@ fn a_design_from_before_the_report_or_one_that_takes_nothing_gives_no_report() {
     let mut fake = Fake::new(MODEL_DLA32);
     let mut firmware = Firmware::identify(&mut fake).unwrap();
     assert_eq!(firmware.design_report().unwrap(), None);
-    assert_eq!(fake.chip.sent.len(), 1, "it was asked");
+    assert_eq!(fake.chip.sent.len(), 4, "asked a limited number of times");
     assert_eq!(fake.chip.link, None);
 }
 

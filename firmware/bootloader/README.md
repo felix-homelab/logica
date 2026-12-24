@@ -138,10 +138,13 @@ flashes; the chip image is built without it and is unchanged by it.
 `devices/fnirsi-dla/driver/examples/dla_boot.rs` is a standalone tool for the host side of the
 commands, built on the wire format in `devices/fnirsi-dla/protocol/src/boot.rs` and the update
 logic in `devices/fnirsi-dla/driver/src/boot.rs`. Its reading commands (`describe`, `check`,
-`verify`) have run against the DLA-32 Plus. Its writing commands have not been run from this
-tool, but the same update logic has, from the app's firmware update (ADR 0016,
-`devices/fnirsi-dla/driver/src/firmware.rs`): installing an application and replacing the
-bootloader ([On a device](#on-a-device)). Neither is reachable through MCP.
+`verify`), `install` and `restart` have run against the DLA-32 Plus
+([the firmware's installs](../application/README.md#on-a-device)). The same update logic runs in
+the app's firmware update (ADR 0016, `devices/fnirsi-dla/driver/src/firmware.rs`), which has
+also replaced the bootloader there ([On a device](#on-a-device)). `trial-sector` and `hang` have
+not run on a device, and `rewrite-u38` only without `--write`; they are the steps of
+[first-flash-write.md](../../devices/fnirsi-dla/docs/first-flash-write.md). Neither the tool nor
+the app's update is reachable through MCP.
 
 ```
 cargo run -p logica-fnirsi-dla --example dla_boot -- describe
@@ -153,6 +156,9 @@ cargo run -p logica-fnirsi-dla --example dla_boot -- fpga fpga.bin application.b
 cargo run -p logica-fnirsi-dla --example dla_boot -- stay --write                # or: leave, restart
 cargo run -p logica-fnirsi-dla --example dla_boot -- enter --write               # a running analyser into the bootloader
 cargo run -p logica-fnirsi-dla --example dla_boot -- replace bootloader.bin --write
+cargo run -p logica-fnirsi-dla --example dla_boot -- trial-sector --write        # one sector at the end of U38
+cargo run -p logica-fnirsi-dla --example dla_boot -- rewrite-u38 FNIRSI.bin --write
+cargo run -p logica-fnirsi-dla --example dla_boot -- hang --write                # a bench build of our firmware
 ```
 
 - It goes on only if the device is our bootloader: byte 9 of the `0x81` reply is 2 and `0xC0`
@@ -160,8 +166,17 @@ cargo run -p logica-fnirsi-dla --example dla_boot -- replace bootloader.bin --wr
   are refused before any erase, program, check or commit is sent.
 - Without `--write` it only reads (`describe`, `check`, `verify` and the comparison that every
   other subcommand starts with), says what it would do, and changes nothing. With `--write` it
-  says what it is about to do and does it. `commit`, `install`, `fpga`, `stay`, `leave` and
-  `restart` need `--write`.
+  says what it is about to do and does it. Every subcommand that changes something needs
+  `--write`.
+- `trial-sector` is the first write of U38 to try: it erases the 4 KiB at `0xfff000`, programs a
+  test pattern, compares and erases again. It refuses when that sector is not erased or the flash
+  does not answer.
+- `rewrite-u38` takes FNIRSI's firmware file and writes all of its FPGA image over the same one in
+  U38, then commits the application as FNIRSI's (writing that too if the flash holds another). It
+  refuses when U38 holds another image, unless a write of it stopped, and takes no `--kind ours`.
+- `hang` tells a running firmware of ours that was built with `--features bench-hang` to hang, to
+  try the watchdog. It is the one subcommand besides `enter` that talks to the application, and it
+  writes no flash.
 - Images are plain binaries; the application is linked at `0x1000`. An image is filled with
   `0xFF` up to a multiple of 4 bytes, and the record holds that length.
 - `install` erases each sector when it is reached, programs 256-byte pages, asks for the CRC-32
@@ -261,6 +276,14 @@ analyser was sent into the bootloader (`0x89 01`, `0x90`), the image with the fi
 place with `0xC5`; then FNIRSI's firmware was started again. The chip's configuration and the
 application were not touched. After that, FNIRSI's firmware was also installed once more from
 the app, starting from the running analyser.
+
+On 2026-12-24 `dla_boot describe` read the factory word at `0x6F018` for the first time,
+`00 fa 00 00` (model byte `0xFA`, DLA-32 Plus), `check code 0 4072` gave `0x709548a2`, and
+application firmware 0.1.0 was installed with `install` and `verify`
+([what ran](../application/README.md#installed-on-2026-12-24-what-ran)). `rewrite-u38` without
+`--write`, with FNIRSI's 1.1 file, reported that the file differs from U38: the 757,828 bytes read
+as all ones, as a sleeping flash does after a load over USB, so the content of U38 was not
+confirmed. U38 was not written.
 
 Not run on a device yet: the watchdog path, an update or a replacement that is cut off, and
 writing U38.

@@ -61,7 +61,9 @@ module fast_release_pattern_top #(
         .MEMORY(1),
         .MODES(1),
         .PACKED(1),
-        .RELEASE(1)
+        .RELEASE(1),
+        .TAKES(3'd7)                // the trigger (rtl/fast_trigger.v, rtl/trigger_gate.v), the outputs
+                                    // (rtl/fast_outputs.v) and the light (rtl/fast_light.v)
     ) fast (
         .clk_50m(clk_50m),
         .from_mcu(from_mcu),

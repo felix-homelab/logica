@@ -2,6 +2,7 @@
 //! simulated flashes, so that host and bootloader are tested against each other.
 
 use logica_device::usb::replay::{ReplayTransport, Step};
+use logica_device::{ControlRequest, TransferDone};
 use logica_dla_bootloader::boot::{Start, Wait as DeviceWait, decide};
 use logica_dla_bootloader::commands::Commands;
 use logica_dla_bootloader::layout::{APPLICATION, SETTINGS};
@@ -725,9 +726,9 @@ fn a_stream_the_reader_ends_has_its_endpoint_started_again() {
         Step::BulkIn { endpoint: 0x81, len: 1024, data: vec![1; 1024] },
         Step::BulkIn { endpoint: 0x81, len: 1024, data: vec![2; 1024] },
     ];
-    // WAITING reads wait at once, and one more was asked for when the first came: these are
+    // READS_WAITING reads wait at once, and one more was asked for when the first came: these are
     // still waiting when the reader ends it
-    steps.extend((0..super::WAITING - 1).map(|_| Step::BulkInPending { endpoint: 0x81, len: 1024 }));
+    steps.extend((0..super::READS_WAITING - 1).map(|_| Step::BulkInPending { endpoint: 0x81, len: 1024 }));
     let mut link = UsbLink::new(ReplayTransport::new(steps));
     let mut got = Vec::new();
     let whole = link
@@ -783,7 +784,13 @@ fn a_command_with_a_stream_goes_once_the_streams_reads_wait() {
         Step::BulkIn { endpoint: 0x82, len: 1024, data: vec![0x0A, 0xDB, 1] },
     ]));
     let order = std::cell::RefCell::new(Vec::new());
-    let stream = Stream { endpoint: 0x81, total: 2048, chunk: 1024, timeout: Duration::from_millis(10) };
+    let stream = Stream {
+        endpoint: 0x81,
+        total: 2048,
+        chunk: 1024,
+        timeout: Duration::from_millis(10),
+        when_quiet: None,
+    };
     let whole = link
         .command_then_stream(
             &[0x0A, 0xDB],
@@ -812,7 +819,13 @@ fn a_refused_command_ends_its_stream_before_it_began() {
         Step::BulkOut { endpoint: 0x02, data: vec![0x0A, 0xDB] },
         Step::BulkIn { endpoint: 0x82, len: 1024, data: vec![0x0A, 0xDB, 0] },
     ]));
-    let stream = Stream { endpoint: 0x81, total: 1024, chunk: 1024, timeout: Duration::from_millis(10) };
+    let stream = Stream {
+        endpoint: 0x81,
+        total: 1024,
+        chunk: 1024,
+        timeout: Duration::from_millis(10),
+        when_quiet: None,
+    };
     let mut taken = 0;
     let error = link
         .command_then_stream(&[0x0A, 0xDB], &mut |_| Err(DeviceError::new("refused")), stream, &mut |_| {
@@ -822,4 +835,241 @@ fn a_refused_command_ends_its_stream_before_it_began() {
         .unwrap_err();
     assert_eq!((error.0.as_str(), taken), ("refused", 0));
     assert_eq!(link.transport.cleared(), [0x81], "the waiting reads cancelled, the endpoint started again");
+}
+
+/// A transport that answers every read of a stream at once and counts what waits.
+#[derive(Default)]
+struct Counting {
+    waiting: std::collections::VecDeque<(u64, usize)>,
+    most: usize,
+    cancelled: usize,
+    cleared: usize,
+    /// How often everything that waits was cancelled.
+    cancels: usize,
+    next: u64,
+    /// The pieces after which no read finishes any more, as from a design that fell silent.
+    silent_after: Option<u64>,
+    /// The pieces after which the device is gone: the waiting reads fail, as does every call.
+    unplugged_after: Option<u64>,
+    reaped: u64,
+}
+
+impl Transport for Counting {
+    fn control_in(&mut self, _: ControlRequest, _: usize, _: Duration) -> Result<Vec<u8>, DeviceError> {
+        Err(DeviceError::new("A stream has no control requests."))
+    }
+    fn control_out(&mut self, _: ControlRequest, _: &[u8], _: Duration) -> Result<(), DeviceError> {
+        Err(DeviceError::new("A stream has no control requests."))
+    }
+    fn submit_bulk_in(&mut self, _: u8, len: usize) -> Result<u64, DeviceError> {
+        self.next += 1;
+        self.waiting.push_back((self.next, len));
+        self.most = self.most.max(self.waiting.len());
+        Ok(self.next)
+    }
+    fn submit_bulk_out(&mut self, _: u8, _: Vec<u8>) -> Result<u64, DeviceError> {
+        Err(DeviceError::new("This stream has no command."))
+    }
+    fn reap(&mut self, _: Duration) -> Result<Option<TransferDone>, DeviceError> {
+        if self.unplugged_after.is_some_and(|pieces| self.reaped >= pieces) {
+            self.waiting.pop_front();
+            return Err(DeviceError::new("The device is gone."));
+        }
+        if self.silent_after.is_some_and(|pieces| self.reaped >= pieces) {
+            return Ok(None);
+        }
+        self.reaped += 1;
+        Ok(self.waiting.pop_front().map(|(id, len)| TransferDone { id, data: vec![0; len] }))
+    }
+    fn cancel_all(&mut self) {
+        self.cancels += 1;
+        self.cancelled += self.waiting.len();
+        self.waiting.clear();
+    }
+    fn clear_halt(&mut self, _: u8) -> Result<(), DeviceError> {
+        self.cleared += 1;
+        match self.unplugged_after {
+            Some(_) => Err(DeviceError::new("The device is gone.")),
+            None => Ok(()),
+        }
+    }
+}
+
+#[test]
+fn a_stream_keeps_as_many_reads_waiting_as_asked_and_cancels_them_when_it_stops() {
+    for (asked, most) in [(0, 1), (1, 1), (32, 32), (256, 256)] {
+        let mut link = UsbLink::new(Counting::default()).with_reads_waiting(asked);
+        let mut pieces = 0;
+        let whole = link
+            .read_stream(0x81, usize::MAX, 1024, Duration::from_millis(10), &mut |_| {
+                pieces += 1;
+                pieces < 600
+            })
+            .unwrap();
+        assert!(!whole);
+        assert_eq!(link.transport.most, most, "asked for {asked}");
+        assert_eq!(link.transport.cancelled, most - 1, "asked for {asked}");
+        assert!(link.transport.waiting.is_empty());
+        assert_eq!(link.transport.cleared, 1);
+    }
+    // a stream shorter than that never has more waiting than it needs, and ends by itself
+    let mut link = UsbLink::new(Counting::default()).with_reads_waiting(256);
+    assert!(link.read_stream(0x81, 3072, 1024, Duration::from_millis(10), &mut |_| true).unwrap());
+    assert_eq!((link.transport.most, link.transport.cancelled, link.transport.cleared), (3, 0, 0));
+}
+
+#[test]
+fn a_stop_with_the_default_reads_waiting_cancels_them_all_at_once() {
+    // ended by the reader while data comes, and while nothing comes (a trigger not yet fired)
+    for silent_after in [None, Some(10)] {
+        let transport = Counting { silent_after, ..Counting::default() };
+        let mut link = UsbLink::new(transport);
+        let mut pieces = 0;
+        let whole = link
+            .read_stream(0x81, usize::MAX, 1024, Duration::from_millis(10), &mut |part| {
+                pieces += 1;
+                pieces < 20 && !part.is_empty()
+            })
+            .unwrap();
+        assert!(!whole);
+        // one call for all of them, so that a stop does not wait for one read after another
+        assert_eq!((link.transport.cancels, link.transport.cleared), (1, 1));
+        assert!(link.transport.cancelled >= super::READS_WAITING - 1);
+        assert!(link.transport.waiting.is_empty());
+    }
+}
+
+#[test]
+fn a_device_unplugged_with_reads_waiting_ends_the_stream_and_cancels_them() {
+    let mut link = UsbLink::new(Counting { unplugged_after: Some(10), ..Counting::default() });
+    let mut pieces = 0;
+    let error = link
+        .read_stream(0x81, usize::MAX, 1024, Duration::from_millis(10), &mut |_| {
+            pieces += 1;
+            true
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("The device is gone."), "{error}");
+    assert_eq!(pieces, 10);
+    // the failure to start the endpoint again is not what is reported
+    assert_eq!((link.transport.cancels, link.transport.cleared), (1, 1));
+    assert_eq!(link.transport.cancelled, super::READS_WAITING - 1);
+    assert!(link.transport.waiting.is_empty());
+}
+
+/// A stream that is quiet until a command has been answered: the reads of the stream stay
+/// waiting, and the command's two transfers finish.
+#[derive(Default)]
+struct Quiet {
+    reads: std::collections::VecDeque<u64>,
+    finished: std::collections::VecDeque<TransferDone>,
+    commands: Vec<Vec<u8>>,
+    /// The reply is held back until the reader has given the stream up.
+    reply_late: bool,
+    waits: u32,
+    next: u64,
+}
+
+impl Transport for Quiet {
+    fn control_in(&mut self, _: ControlRequest, _: usize, _: Duration) -> Result<Vec<u8>, DeviceError> {
+        Err(DeviceError::new("A stream has no control requests."))
+    }
+    fn control_out(&mut self, _: ControlRequest, _: &[u8], _: Duration) -> Result<(), DeviceError> {
+        Err(DeviceError::new("A stream has no control requests."))
+    }
+    fn submit_bulk_in(&mut self, endpoint: u8, _: usize) -> Result<u64, DeviceError> {
+        self.next += 1;
+        if endpoint == 0x81 {
+            self.reads.push_back(self.next);
+        } else {
+            self.finished.push_back(TransferDone { id: self.next, data: vec![0x0A; 64] });
+        }
+        Ok(self.next)
+    }
+    fn submit_bulk_out(&mut self, _: u8, data: Vec<u8>) -> Result<u64, DeviceError> {
+        self.next += 1;
+        self.commands.push(data);
+        self.finished.push_back(TransferDone { id: self.next, data: Vec::new() });
+        Ok(self.next)
+    }
+    fn reap(&mut self, _: Duration) -> Result<Option<TransferDone>, DeviceError> {
+        self.waits += 1;
+        if self.reply_late && self.waits < 3 {
+            return Ok(None);
+        }
+        Ok(self.finished.pop_front())
+    }
+    fn cancel_all(&mut self) {
+        self.reads.clear();
+    }
+    fn clear_halt(&mut self, _: u8) -> Result<(), DeviceError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_quiet_stream_is_sent_its_command_and_the_reply_is_not_taken_for_data() {
+    for reply_late in [false, true] {
+        let mut link = UsbLink::new(Quiet { reply_late, ..Quiet::default() });
+        let stream = Stream {
+            endpoint: 0x81,
+            total: 1024,
+            chunk: 1024,
+            timeout: Duration::from_millis(10),
+            when_quiet: Some([0x0A, 0xD3]),
+        };
+        let (mut quiet, mut data) = (0, 0);
+        link.stream(None, stream, &mut |piece| {
+            data += piece.len();
+            quiet += 1;
+            // two quiet waits, and in the second case only one before the stream is given up
+            quiet < if reply_late { 2 } else { 4 }
+        })
+        .unwrap();
+        assert_eq!(data, 0, "the reply is not the stream's");
+        assert!(!link.transport.commands.is_empty());
+        assert!(link.transport.commands.iter().all(|command| command == &[0x0A, 0xD3]));
+        assert!(link.transport.finished.is_empty(), "no reply is left for the next command");
+    }
+}
+
+#[test]
+fn the_model_is_read_from_the_factory_block_without_writing() {
+    // the second byte, or the first where the second was never written
+    for (factory, model) in [
+        ([0xFF, 0xFA], 0xFA),
+        ([0xFF, 0xFC], 0xFC),
+        ([0xFA, 0x00], 0xFA),
+        ([0xFC, 0xFF], 0xFC),
+        ([0xFF, 0xFF], 0xFF),
+        ([0x12, 0x34], 0x34),
+    ] {
+        let mut fake = Fake::new();
+        fake.sim.put(wire::MODEL_WORD_AT, &factory);
+        assert_eq!(fake.open().model_byte(), Ok(model), "{factory:02x?}");
+        assert!(!writes_to_flash(&fake.sim));
+    }
+}
+
+#[test]
+fn a_word_is_recovered_from_its_sum_for_every_byte_value_in_every_place() {
+    for value in 0..=255u8 {
+        for at in 0..4 {
+            for fill in [0x00, 0xFF, 0x5A] {
+                let mut word = [fill; 4];
+                word[at] = value;
+                assert_eq!(wire::word_of_crc32(wire::crc32(&word)), word, "{word:02x?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_model_byte_is_chosen_as_the_firmware_chooses_it() {
+    for first in 0..=255 {
+        for second in 0..=255 {
+            let theirs = logica_dla_firmware::identity::model([first, second]);
+            assert_eq!(wire::model_byte([first, second, 0, 0]), theirs, "{first:#x} {second:#x}");
+        }
+    }
 }

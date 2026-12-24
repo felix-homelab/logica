@@ -78,7 +78,7 @@ fn read_head(word: u32) -> Result<(u32, u16), SettingsError> {
 /// What a start says beyond words 0 to 9.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StartSettings {
-    /// Word 10: a bit for each lane that is in use; 0 for all.
+    /// Word 10: a bit for each lane that is in use; 0 for all. The design sends the others as 0.
     pub lanes: u32,
     /// Word 11, bit 0: sampling waits for the trigger in the table.
     pub wait_for_table: bool,
@@ -268,7 +268,7 @@ impl Outputs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Light {
     Off = 0,
-    /// Green.
+    /// White.
     Ready = 1,
     /// Yellow: on USB 2, which cannot capture.
     Usb2 = 2,

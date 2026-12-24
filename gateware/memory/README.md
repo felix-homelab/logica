@@ -1,11 +1,12 @@
 # memory (being built)
 
-**The plan for using the board's DDR3 as the sample buffer, the facts it rests on, and its
-parts so far: the controller, run against a model of the memory in the simulator; the PHY;
-and bench designs with which the memory writes and reads every bit at 400 MHz on a DLA-32
-Plus, 7.76 billion words without a wrong one. Not yet in a capture design.** It was brought forward on the maintainer's question
-(2026-12-16) whether the DDR3 should take up what the USB link cannot carry for a while, and
-aimed at the memory's own speed on the next question: why run it at only 100 MHz.
+**The plan for using the board's DDR3 as the sample buffer, the facts it rests on, and its parts so
+far: the controller, run against a model of the memory in the simulator; the PHY; and bench designs
+with which the memory writes and reads every bit at 400 MHz on a DLA-32 Plus, 7.76 billion words
+without a wrong one. Since then it is in capture designs: a build of [inputs/](../inputs/README.md)
+and builds of [fast/](../fast/README.md).** It was brought forward on the maintainer's question
+(2026-12-16) whether the DDR3 should take up what the USB link cannot carry for a while, and aimed
+at the memory's own speed on the next question: why run it at only 100 MHz.
 
 ## Why
 

@@ -866,6 +866,8 @@ impl Engine {
         for (id, device) in devices {
             if let Some(d) = self.devices.get_mut(&id) {
                 d.device = Some(device);
+                // a capture that failed may have switched outputs off
+                crate::cmd::devices::read_outputs(d);
             }
         }
         if !r.begun {

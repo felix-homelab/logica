@@ -38,6 +38,11 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 //! ```
 //!
+//! `LOGICA_READS_WAITING=<n>` keeps `n` reads of a stream waiting, 1 to 1,024, instead of the
+//! driver's own number (256 on macOS, 4 elsewhere; on Linux the system limits how much they may
+//! hold together). The minute line and the end of `usb3 relay` say how many gaps between pieces
+//! were longer than the waiting reads last at the relay's best rate (#255).
+//!
 //! It finds `1a86:5537`, asks `0x81` and `0xD0`, and goes on only if that is our firmware (byte
 //! 9 of the version reply is 3 and the protocol version is 1). Nothing it does is kept: the
 //! supply and the lines are as the firmware sets them again after the next restart. Which lines
@@ -47,7 +52,8 @@
 use std::process::ExitCode;
 
 use logica_device::usb::NusbTransport;
-use logica_fnirsi_dla::boot::{Link, UsbLink};
+use logica_fnirsi_dla::boot::{Link, READS_WAITING, UsbLink};
+use logica_fnirsi_dla::gaps::Gaps;
 use logica_fnirsi_dla::ours::{DESIGN_ANSWERS_WITHIN_MS, Firmware, FirmwareError};
 use logica_fnirsi_dla::ours_wire::{
     CAN_ASK_DESIGN, CAN_HSPI, CAN_LOAD_FPGA, CAN_RELAY, CAN_RELAY_SHORT_PATH, CAN_RELAY_UNTIL_STOPPED,
@@ -83,7 +89,7 @@ usage: dla_fw <subcommand>
   usb3                                  registers of the MCU's USB 3 block as they read; nothing is changed
   usb3 try [seconds]                    leave USB 2, try the USB 3 link for that long (2 s unless given, at most 5), come back on USB 2 and say what the link reported. No endpoint answers on USB 3, so the computer may say that a device did not work
   usb3 enumerate                        the same for 3 s, and the control endpoint answers: says whether the computer enumerated the analyser on USB 3 and which requests it sent
-  usb3 stay                             go to USB 3 and take the commands there: every subcommand then works over USB 3. The analyser goes back to USB 2 after usb3 leave, when the link is lost, or when no first command came within 10 s (this subcommand asks two at once); after that it stays however long the host is quiet. Unplugged, it starts again on USB 2 with the FPGA's image from the flash: load and stay again
+  usb3 stay                             go to USB 3 and take the commands there: every subcommand then works over USB 3. The analyser goes back to USB 2 after usb3 leave, or when the computer does not set it up on USB 3 or the link is lost and does not come back. Firmware from #240 on starts on USB 3 by itself, so before a load comes usb3 leave; older firmware starts on USB 2 and also goes back when no first command came within 10 s. Unplugged, the FPGA has the image from its flash again: load and stay again
   usb3 survey [cfg] [starts] [on] [off]  bring the USB 3 link up again and again and say how each start went. cfg is the link configuration register's start value in hexadecimal (0 for the usual 0x140), then the number of starts (16 are kept) and the tenths of a second on and off (16, 5 and 3)
   usb3 stream [megabytes] [packets]     on USB 3: have a test pattern sent on the stream endpoint (256 MB in bursts of 4 packets), check it and say how fast it came
   usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
@@ -169,6 +175,12 @@ fn show(description: &Description) {
     );
     println!("Logica's firmware {major}.{minor}.{patch} on {model}, on USB {}.", description.link);
     println!("The FPGA's supply is {}.", if description.fpga_supply_on { "on" } else { "off" });
+    if let Some(design) = description.design {
+        println!("The design: {design:?}.");
+    }
+    if let Some(why) = description.usb2_why {
+        println!("On USB 2 because: {why:?}.");
+    }
     let can = |bit: u8, what: &str| {
         if description.capabilities & bit == 0 {
             println!("This firmware cannot {what}.");
@@ -881,6 +893,8 @@ struct RelayRun {
     period: Option<u32>,
     /// Stop after this long instead of after `blocks` (`... seconds`).
     seconds: Option<f64>,
+    /// The reads the link keeps waiting, for the gap counter.
+    reads_waiting: usize,
 }
 
 /// On USB 3, with the stream design loaded: starts it and has the firmware pass the FPGA's
@@ -892,7 +906,8 @@ fn relay<L: Link>(
     run: RelayRun,
     trigger: Option<fpga_wire::Trigger>,
 ) -> Result<(), String> {
-    let RelayRun { blocks, packets, rate, counted, channels, fast_base, period, seconds } = run;
+    let RelayRun { blocks, packets, rate, counted, channels, fast_base, period, seconds, reads_waiting } =
+        run;
     let blocks = if seconds.is_some() { RELAY_MOST_BLOCKS } else { blocks };
     let (width, times) = fpga_wire::fast_fold(channels).ok_or("no such count of channels")?;
     if firmware.description().link != 3 {
@@ -949,6 +964,8 @@ fn relay<L: Link>(
     let started = std::time::Instant::now();
     let (mut reported, mut reported_bytes) = (started, 0u64);
     let mut shape = RelayShape::new(width);
+    let mut gaps = Gaps::new(reads_waiting);
+    println!("Reads waiting: {reads_waiting}.");
     // without a rate the design samples at its own, 1 MS/s
     let per_second = least_blocks_per_second(rate.unwrap_or(1_000_000));
     let result = firmware.relay_until(packets, bursts, per_second, RELAY_QUIET, &mut |piece| {
@@ -956,6 +973,7 @@ fn relay<L: Link>(
             quiet = true;
             return false;
         }
+        gaps.arrived(started.elapsed().as_secs_f64(), piece.len());
         bytes += piece.len() as u64;
         shape.arrived(started.elapsed().as_secs_f64(), bytes);
         shape.maybe_pause(started.elapsed().as_secs_f64(), bytes);
@@ -988,6 +1006,7 @@ fn relay<L: Link>(
                 check.lost_blocks,
                 check.dropped * u64::from(times)
             );
+            println!("  so far {gaps}.");
             (reported, reported_bytes) = (std::time::Instant::now(), bytes);
         }
         // a counted relay is read to its end; one without a count is stopped here
@@ -1017,6 +1036,7 @@ fn relay<L: Link>(
         check.dropped * per,
         check.lost_blocks
     );
+    println!("{gaps}.");
     shape.report();
     if trigger.is_some() {
         match (check.first, check.trigger) {
@@ -2000,10 +2020,21 @@ fn run() -> Result<(), String> {
         _ => return Err(USAGE.into()),
     };
 
+    // read before the analyser is opened, so that a wrong value does not need it
+    let reads_waiting = match std::env::var("LOGICA_READS_WAITING") {
+        Ok(text) => text
+            .parse()
+            .ok()
+            .filter(|reads| (1..=1024).contains(reads))
+            .ok_or(format!("LOGICA_READS_WAITING={text}: give the reads to keep waiting, 1 to 1,024."))?,
+        Err(_) => READS_WAITING,
+    };
+
     let transport = NusbTransport::open(0x1a86, 0x5537)
         .map_err(|error| error.0)?
         .ok_or("No analyser with USB ID 1a86:5537 is connected.")?;
-    let mut firmware = Firmware::identify(UsbLink::new(transport)).map_err(failed)?;
+    let link = UsbLink::new(transport).with_reads_waiting(reads_waiting);
+    let mut firmware = Firmware::identify(link).map_err(failed)?;
     show(firmware.description());
     if let Ok(text) = std::env::var("LOGICA_RELAY_ARM") {
         let tenths: u8 = text
@@ -2121,7 +2152,17 @@ fn run() -> Result<(), String> {
         Plan::Relay(blocks, packets, rate) => {
             relay(
                 &mut firmware,
-                RelayRun { blocks, packets, rate, counted, channels, fast_base, period, seconds },
+                RelayRun {
+                    blocks,
+                    packets,
+                    rate,
+                    counted,
+                    channels,
+                    fast_base,
+                    period,
+                    seconds,
+                    reads_waiting,
+                },
                 trigger,
             )?;
         }

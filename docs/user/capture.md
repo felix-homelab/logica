@@ -11,8 +11,9 @@ you can ask for exactly what you want.
 | FNIRSI DLA-16/32 Plus | 16 or 32 channels, up to 1 GS/s. [What it can do and how to set it up](../../devices/fnirsi-dla/README.md) |
 | Virtual analyser | A program that generates UART, I²C, SPI, PWM, ADC readings, clocks and noise, for trying Logica without hardware: `cargo run -p logica-vla` ([its page](../../devices/virtual/analyser/README.md)) |
 
-A DLA that runs Logica's own firmware (not FNIRSI's) carries a "Logica firmware" badge with the
-version on the start screen and in the analyser panel; one on FNIRSI's firmware has none.
+A DLA that runs Logica's own firmware (not FNIRSI's) carries a badge with that firmware's
+version, such as "Logica 0.1.0", on the start screen and in the analyser panel; one on FNIRSI's
+firmware has none.
 "About this analyser" says whose firmware it is.
 
 `list_devices` shows what Logica found, with each device's state, who is using it, and what it can
@@ -30,7 +31,8 @@ A capture is set up with:
 - **Sample rate**, in samples per second. A device samples all its channels at one rate. Rule of
   thumb: at least four times the fastest signal, ten times for comfort. The window offers rates
   from 50 MS/s up; the command line and agents can still ask for slower ones. A device that has
-  nothing that fast keeps all its rates.
+  nothing that fast keeps all its rates. A rate that is too fast for the channels you enabled says
+  how many it allows, for example "1 GS/s (max 2 channels)".
 - **Length**, in seconds or samples.
 - **Mode**, where the device has a choice:
   - **Buffer**: the analyser records into its own memory at full speed, then sends the data. The
@@ -73,6 +75,10 @@ off by default, off again whenever Logica connects or disconnects, and switched 
 person in the app after a confirmation. An agent cannot switch them on, whatever it is started
 with. In the window, open the analyser panel, choose "Set up" under Outputs, set the frequency
 and duty and switch the output on; Logica asks once more before it drives the pin.
+
+With Logica's own firmware the analyser switches its outputs off when nothing reaches it for 5
+seconds, as while the computer sleeps. Logica then shows them as off and says so; it does not
+switch them on again, you do.
 
 ## Sharing a device with an agent
 

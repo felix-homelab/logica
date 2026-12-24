@@ -48,8 +48,8 @@
 // Blocks may then be runs (their samples counted from their tokens, and with the inputs checked
 // sample by sample as the plain ones), a block may hold any number of samples, a drop is of any
 // number of words, and the capture's last block may hold samples. The rate of part 1 is checked
-// only with a signal that does not pack (a block of runs holds more than 250 words' samples) and
-// blocks that fill before the packer sends them for their age.
+// as for plain blocks, by the samples the blocks say they hold against the time they took, so a
+// block of runs or one the packer sent for its age counts for what is in it.
 // PERIOD (with PATTERN = 1): the start's word 9, the test pattern that changes every PERIOD
 // samples (rtl/fast_divide.v); 0 the stream pattern. Parts 2 and 3 then only where the pattern
 // does not pack (PERIOD 0 or 1).
@@ -60,6 +60,13 @@
 // RELEASE = 1 (with MODES = 1, PACKED = 1): the first release's build. Its report is read field by
 // field as the design sends it and must offer the stock analyser's stream rates and no more.
 //
+// With MODES = 1 the status words after the report are read each time: which settings are in force.
+// Before the first start come a trigger table, outputs, a light frame, a start with a wrong CRC and
+// a table of another version. The builds take none of them (TAKES = 0, rtl/fast_settings.v) and must
+// count them as refused; with TAKES = 7 the first three nonces come back. A start of 12 words
+// (RELEASE = 1) gives its nonce back, a shorter one none. sim/check_settings.sh has the frames in
+// every shape; this is their way through the design.
+//
 // NOISE = 1 (with PATTERN = 0): a signal that does not pack. All 32 inputs change at random every
 // nanosecond, and every channel must be what its input was at the sample's time, for one place of
 // the capture's start in the signal. Parts 2 and 3 then run for the inputs too.
@@ -67,6 +74,17 @@
 // RECOVER = 1 (with MEMORY = 1 and a signal that does not pack): part 2 is a link that takes
 // nothing for the time of 24 blocks, with room for 32 in the memory, and then goes on: nothing may
 // be dropped, the memory must run empty again and the blocks after that go past it.
+//
+// TRIGGER = 1 (with RELEASE = 1, TAKES = 1, instead of the three parts): captures that wait for the
+// trigger of a table sent before them, one for each place the trigger's sample can have in a word.
+// With the test pattern the table names every bit of the sample to fire on, so the capture must
+// begin exactly 250 words before that one; on the inputs it is a rise of input 3, which no lane
+// map here captures below 32 lanes. Block 0 must be the 250 words before the trigger's sample,
+// block 1 must begin with it and carry flag bit 5, and no block may say a drop. Besides: a table
+// that comes while a capture runs is refused; the status says fired, and the levels; a stop
+// while it waits gives the empty last block alone, and the status says how far it got; and, with a
+// signal that does not pack, a trigger right after a capture that left the memory full. The blocks
+// of each capture of the pattern go to a file of their own, named by the sample it fired on.
 //
 // It ends with "PASS" or stops at the first thing that is wrong.
 
@@ -87,8 +105,15 @@ module fast_tb;
     parameter PACKED = 0;
     parameter PERIOD = 0;
     parameter RELEASE = 0;
+    parameter [2:0] TAKES = 3'd0;   // the settings frames the design takes (fast_design.v)
     parameter NOISE = 0;
     parameter RECOVER = 0;
+    parameter TRIGGER = 0;
+    // word 10 of the starts, the lanes in use (0: all). With it the walking one is only on their
+    // inputs, and on 3, the trigger's; the others are low, or with SPARE = 1 noise
+    parameter [31:0] LANES_USED = 32'd0;
+    parameter SPARE = 0;
+    localparam [31:0] USED = LANES_USED == 32'd0 ? 32'hFFFF_FFFF : LANES_USED;
     // the signal does not pack: with too few credits the memory fills, and then blocks drop
     localparam BUSY = PACKED == 0 || PERIOD == 1 || NOISE != 0;
     localparam WORDS = 256;
@@ -167,12 +192,13 @@ module fast_tb;
         .DIVIDE(4),
         .PATTERN(PATTERN),
         .SIM(1),
-        .TICK_BITS(4),
+        .TICK_BITS(8),              // the light: red for 256 clocks, a blink as long on as off
         .MEMORY(MEMORY),
         .MODES(MODES),
         .PACKED(PACKED),
         .FLUSH_BITS(12),
-        .RELEASE(RELEASE)
+        .RELEASE(RELEASE),
+        .TAKES(TAKES)
     ) dut (
         .clk_50m(clk),
         .from_mcu({credit, mcu_ready, mcu_valid, mcu_request, mclk}),
@@ -206,6 +232,8 @@ module fast_tb;
     integer frames = 0;
     integer out;
     real    began, took;            // when the first block came, and how long until the 60th
+    reg  [63:0] began_index = 64'd0, took_samples = 64'd0;    // samples (indexes) over that time
+    real    want;
 
     task fail(input [8*90-1:0] why);
         begin
@@ -266,7 +294,7 @@ module fast_tb;
         integer at, tag, length, body, width, top, seen;
         begin
             if (words[1] !== 32'h4452_0100) fail("the release report does not start with its mark and layout 1");
-            if (count - 2 != words[2] + 3) fail("the release report is not as long as it says");
+            if (count - 2 != words[2] + 3 + 6) fail("the release report and its status are not as long as they say");
             seen = 0;
             at = 3;
             while (at < words[2] + 3) begin
@@ -280,8 +308,8 @@ module fast_tb;
                            || length != (PATTERN != 0 ? 5 : 3)
                            || PATTERN != 0 && (words[body + 3] !== "tap " || words[body + 4] !== "nret"))
                         fail("the release report does not have the release's name");
-                    2: if (length != 1 || words[body] !== {8'd0, 8'd0, 8'd4, 8'd0})
-                        fail("the release report is not version 0.4.0");
+                    2: if (length != 1 || words[body] !== {8'd0, 8'd0, 8'd9, 8'd0})
+                        fail("the release report is not version 0.9.0");
                     3: if (length != 2 || words[body] !== 32'd1_000_000_000 || words[body + 1] !== 32'd1000)
                         fail("the release report does not count in ns down to 1 MS/s");
                     4: begin
@@ -300,22 +328,51 @@ module fast_tb;
                     7: if (length != 2 || words[body] !== {30'd0, calibrated, 1'b1} || words[body + 1] !== 32'd512)
                         fail("the release report does not say how the memory is");
                     8: fail("the release report offers rates that pack");
+                    // 16 levels to 255, inputs not captured seen, folded too; 250 words before
+                    9: if (length != 2 || words[body] !== {8'd0, 8'h03, 8'd255, 8'd16} || words[body + 1] !== 32'd250)
+                        fail("the release report does not say its trigger");
                     13: begin
                         // every rate of the stock's table and no other, each a whole number of ns
                         if (length != 1 || words[body] !== 32'h0000_7FFF) fail("the release report's rates are not the stock's");
                         for (width = 0; width < 15; width = width + 1)
                             if (1000 % stock_mhz(width) != 0) fail("a rate offered is not a whole number of ns");
                     end
+                    11: if (length != 3 || words[body] !== 32'd4 || words[body + 1] !== 32'd5000 || words[body + 2] !== 32'h0FFF_FFFF)
+                            fail("the release report does not say its four outputs in units of 5 ns");
+                    12: if (length != 3 || words[body] !== 32'd1 || words[body + 1] !== 32'd6 || words[body + 2] !== 32'd1)
+                            fail("the release report does not say settings version 1, six status words and lanes in use");
                     default: fail("the release report has a field the release does not have");
                 endcase
                 at = body + length;
             end
             if (at != words[2] + 3) fail("a field runs past the end of the release report");
-            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 13))
+            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 9 | 1 << 11 | 1 << 12 | 1 << 13))
                 fail("the release report leaves a field out");
             crc = 32'hFFFF_FFFF;
             for (at = 1; at < words[2] + 3; at = at + 1) crc_word(words[at]);
             if (words[words[2] + 3] !== ~crc) fail("the release report's checksum is wrong");
+        end
+    endtask
+
+    // ---- the status words after the report (devices/fnirsi-dla/docs/packed-stream.md) ----
+    reg  [15:0] start_nonce = 16'd0;        // what must be in force
+    reg  [15:0] table_nonce = 16'd0;
+    reg  [15:0] outputs_nonce = 16'd0;
+    reg  [3:0]  outputs_on = 4'd0;
+    integer     refused = 0;
+    reg  [31:0] trigger_said = 32'd0;
+    task check_status;
+        integer at;
+        begin
+            at = words[2] + 4;              // the frame's header, then the report with its checksum
+            if (count != at + 6 + 1) fail("the status words do not end the report's frame");
+            if (words[at] !== 32'h4453_0000) fail("the status does not begin with its mark");
+            if (words[at + 1] !== {table_nonce, start_nonce}) fail("the status has another start's or table's nonce");
+            if (words[at + 2] !== {12'd0, outputs_on, outputs_nonce}) fail("the status has other outputs");
+            if (words[at + 3] !== trigger_said) fail("the status does not say how far the trigger is");
+            if (words[at + 4] !== refused) fail("the status does not count the frames refused");
+            if (words[at + 5] !== (words[at] ^ words[at + 1] ^ words[at + 2] ^ words[at + 3] ^ words[at + 4]))
+                fail("the status's XOR is wrong");
         end
     endtask
 
@@ -336,7 +393,7 @@ module fast_tb;
         reg [63:0] value;
         begin
             value = PERIOD != 0 && TIMES == 1 ? n / PERIOD : n[10] ? n : {n[63:10], 10'd0};
-            pattern_at = value & ((64'd1 << CH) - 1);
+            pattern_at = value & ((64'd1 << CH) - 1) & USED;
         end
     endfunction
 
@@ -356,7 +413,7 @@ module fast_tb;
         begin
             pins_then = noise(n * NS + p);
             noise_at = 32'd0;
-            for (c = 0; c < CH; c = c + 1) noise_at[c] = pins_then[input_of[c]];
+            for (c = 0; c < CH; c = c + 1) noise_at[c] = USED[c] && pins_then[input_of[c]];
         end
     endfunction
     integer noise_checked = 0;          // sample times
@@ -378,6 +435,19 @@ module fast_tb;
         end
     endtask
 
+    // with TRIGGER = 1: this capture waits; the pattern's sample time it begins at; and input 3 at
+    // sample time n of it, from the inputs' phase
+    reg         waits = 1'b0;
+    reg  [63:0] pattern_from = 64'd0;
+    integer     runs_before = 0, plain_before = 0;
+    function input_3(input integer n);
+        reg [31:0] pins_then;
+        begin
+            pins_then = noise(n * NS + phase);
+            input_3 = NOISE != 0 ? pins_then[3] : ((n * NS + phase) / STEP) % 32 == 3;
+        end
+    endfunction
+
     task check_block;
         integer i, used, count, lane, s, t, at_ns, at_sample, runs_left;
         reg [63:0] n;
@@ -389,12 +459,18 @@ module fast_tb;
             flags = blk[0][7:0];
             if (blk[0][31:8] !== 24'h4C5001) fail("a block without the mark and version 1");
             if (flags[1:0] !== WCODE || flags[2] && PACKED == 0) fail("a block that is not plain, or not the mode's width");
-            if (flags[7:5] !== 3'b000) fail("a flag is set that this design never sets");
+            if (flags[7:6] !== 2'b00) fail("a flag is set that this design never sets");
+            if (flags[5] !== (waits && number == 1)) fail("the trigger's flag is not on the block after the first");
             if (ended) fail("a block after the last");
             if (blk[1] !== number) fail("the block number does not follow");
             first = {blk[3], blk[2]};
             used = blk[254][7:0];
             count = blk[254][31:16];
+            if (waits && flags[4]) fail("a block of a triggered capture says samples were dropped");
+            if (flags[5] && first !== 250 * K) fail("the trigger's block is not 250 words into the capture");
+            if (waits && number == 0 && used != 0) begin
+                if (flags[2]) runs_before = runs_before + 1; else plain_before = plain_before + 1;
+            end
             if (blk[254][15:8] !== 8'd0) fail("word 254 has bits 15:8 set");
             if (used > 250) fail("more than 250 words of samples");
             if (flags[2]) begin
@@ -451,7 +527,7 @@ module fast_tb;
                             end
                             if (phase >= 0) begin
                                 for (lane = 0; lane < CH; lane = lane + 1)
-                                    if (bits[lane] !== (((at_ns + phase) / STEP) % 32 == input_of[lane]))
+                                    if (bits[lane] !== (USED[lane] && ((at_ns + phase) / STEP) % 32 == input_of[lane]))
                                         fail("a channel is not the input the map names for it");
                             end
                             bits_before = bits;
@@ -473,7 +549,7 @@ module fast_tb;
                         for (t = 0; t < TIMES; t = t + 1) begin
                             bits = (sample >> (CH * t)) & ((64'd1 << CH) - 1);
                             if (PATTERN != 0) begin
-                                if (bits !== pattern_at((first + at_sample) * TIMES + t)) fail("a sample is not the test pattern's");
+                                if (bits !== pattern_at(pattern_from + (first + at_sample) * TIMES + t)) fail("a sample is not the test pattern's");
                             end else if (phase >= 0) begin
                                 if (bits !== noise_at((first + at_sample) * TIMES + t, phase))
                                     fail("a sample of the noise is not what the inputs were");
@@ -483,6 +559,11 @@ module fast_tb;
                         at_sample = at_sample + 1;
                     end
                 end
+            end
+            if (flags[5] && PATTERN == 0) begin
+                if (phase < 0) fail("the block before the trigger's does not say where the signal is");
+                if (!input_3(250 * K * TIMES) || input_3(250 * K * TIMES - 1))
+                    fail("the trigger's sample is not one where input 3 rises");
             end
             next_index = first + count;
             number = number + 1;
@@ -528,10 +609,11 @@ module fast_tb;
             crc = 32'hFFFF_FFFF;
             for (word = 0; word < count - 1; word = word + 1) crc_word(words[word]);
             if (words[count - 1] !== ~crc) fail("the report frame's CRC is wrong");
-            for (word = 1; word < count - 1; word = word + 1)
+            if (reports < 2) for (word = 1; word < count - 1; word = word + 1)
                 $fdisplay(reports == 0 ? report_first : report_second, "%08x", words[word]);
             report_words = count - 2;
             if (RELEASE != 0) check_release_report(reports != 0);
+            check_status;
             reports = reports + 1;
             expect_report = 1'b0;
             in_frame = 1'b0;
@@ -547,17 +629,44 @@ module fast_tb;
                 blk[word - 1] = words[word];
             end
             check_block;
-            if (frames == 0) began = $realtime;
-            if (frames == FIRST - 1) took = $realtime - began;
+            // when a block came and the sample after its last, which check_block has left in next_index
+            if (frames == 0) begin began = $realtime; began_index = next_index; end
+            if (frames == FIRST - 1) begin took = $realtime - began; took_samples = next_index - began_index; end
             frames = frames + 1;
             in_frame = 1'b0;
             count = 0;
         end
     end
 
-    always @(negedge clk) begin
-        if (pwm_out !== 4'b0000) fail("a PWM output is not low");
-    end
+    // ---- the signal outputs, every 5 ns: low, but for those a frame switched on (settings_frames,
+    // below), which begin within 300 ns and then never miss a step of their period of 200 units, 100
+    // of them high, whatever starts, stops and triggers do ----
+    reg  [3:0]  signals = 4'd0;         // on, as the last frame taken says
+    integer     signal_at [0:3];        // the unit in the period, -1 before it began
+    integer     signal_waits = 0;       // units since that frame
+    integer     signal_units = 0;
+    integer     o;
+    task signal_unit;
+        begin
+            signal_waits = signal_waits + 1;
+            for (o = 0; o < 4; o = o + 1) begin
+                if (^pwm_out[o] === 1'bx) fail("a signal output is not driven");
+                if (!signals[o]) begin
+                    signal_at[o] = -1;
+                    if (pwm_out[o] && signal_waits > 60) fail("a signal output that is off is not low");
+                end else if (signal_at[o] < 0) begin
+                    if (pwm_out[o]) signal_at[o] = 1;
+                    else if (signal_waits > 60) fail("a signal output did not begin");
+                end else begin
+                    if (pwm_out[o] !== (signal_at[o] < 100)) fail("a signal output missed its step");
+                    signal_at[o] = (signal_at[o] + 1) % 200;
+                    signal_units = signal_units + 1;
+                end
+            end
+        end
+    endtask
+    always @(posedge dut.clk) #2.5 signal_unit;
+    always @(negedge dut.clk) #2.5 signal_unit;
 
     task wait_frames(input integer target, input integer limit);
         integer clocks;
@@ -573,7 +682,8 @@ module fast_tb;
 
     // ---- the MCU sends: request, our ready, 10 periods, then header, words, CRC ----
     integer mcu_frames = 0;
-    reg [31:0] payload [0:9];
+    reg [31:0] payload [0:15];
+    reg        crc_broken = 1'b0;       // the frame goes with a wrong CRC
     task mcu_send(input [25:0] user, input integer count);
         integer at, waited;
         reg [31:0] value;
@@ -593,7 +703,7 @@ module fast_tb;
             for (at = 0; at < count + 2; at = at + 1) begin
                 if (at == 0) value = {2'b00, mcu_frames[3:0], user};
                 else if (at <= count) value = payload[at - 1];
-                if (at == count + 1) value = ~sum;
+                if (at == count + 1) value = ~sum ^ {31'd0, crc_broken};
                 else begin
                     crc = sum;
                     crc_word(value);
@@ -613,6 +723,63 @@ module fast_tb;
         end
     endtask
 
+    // ---- the light of the release's build, against the table of #241: orange until the light frame
+    // (settings_frames), then white; over both purple while it captures, blue or dark while that
+    // waits for the trigger, red for 256 clocks from a drop on. Not judged in the few clocks after
+    // a change ----
+    reg         light_said = 1'b0;
+    reg         light_dropped = 1'b0;
+    wire        light_waits = TRIGGER != 0 && dut.run && dut.trigger_state === 2'd1;
+    reg  [2:0]  light_was = 3'd0;
+    integer     light_quiet = 0;            // clocks since something changed
+    integer     light_drop = 1000;          // clocks since the last drop
+    reg  [6:0]  light_seen = 7'd0;          // red, dark while waiting, blue, purple, white, orange's two
+    wire [2:0]  lit = ~{led_red_n, led_green_n, led_blue_n};
+    always @(negedge dut.clk) if (TAKES[2] && dut.clk_ready) begin
+        light_was <= {light_said, dut.run, light_waits};
+        light_quiet = light_was != {light_said, dut.run, light_waits} ? 0 : light_quiet + 1;
+        light_drop = dut.blk_lost ? 0 : light_drop + 1;
+        if (dut.blk_lost) light_dropped = 1'b1;
+        if (light_drop < 250) begin
+            if (light_drop > 5 && lit !== 3'b100) fail("the light is not red after a drop");
+            if (light_drop > 5) light_seen[6] = 1'b1;
+        end else if (light_drop > 270 && light_quiet > 20) begin
+            if (light_waits) begin
+                if (lit === 3'b000) light_seen[5] = 1'b1;
+                else if (lit === 3'b001) light_seen[4] = 1'b1;
+                else fail("the light does not say that it waits");
+            end else if (dut.run) begin
+                if (lit !== 3'b101) fail("the light does not say that it captures");
+                light_seen[3] = 1'b1;
+            end else if (light_said) begin
+                if (lit !== 3'b111) fail("the light does not say ready");
+                light_seen[2] = 1'b1;
+            end else begin
+                if (lit !== 3'b110 && lit !== 3'b100) fail("the light is not orange before a light frame");
+                light_seen[lit[1]] = 1'b1;
+            end
+        end
+    end
+
+    // the last frame of a run: all off, and they are and stay low
+    task signals_off;
+        integer at;
+        begin
+            payload[0] = 32'h5678_0001;
+            for (at = 1; at < 9; at = at + 1) payload[at] = 32'd0;
+            if (MODES != 0) mcu_send(26'd5, 9);
+            signals = 4'd0;
+            signal_waits = 0;
+            repeat (1000) @(negedge clk);
+            if (pwm_out !== 4'b0000) fail("a signal output is not low after the frame that switched all off");
+            if (TAKES[1] && signal_units < 4000) fail("the signal outputs were not watched");
+            if (TAKES[2] && light_seen[3:0] !== 4'b1111) fail("the light did not show orange, white and purple");
+            if (TAKES[2] && TRIGGER != 0 && light_seen[5:4] !== 2'b11) fail("the light did not blink while it waited");
+            if (TAKES[2] && light_dropped && !light_seen[6]) fail("the light did not show the drops");
+            if (!TAKES[1] && signal_units != 0) fail("a signal output ran in a build without them");
+        end
+    endtask
+
     // ---- a describe frame, one credit, its report ----
     task describe;
         integer waited;
@@ -629,17 +796,58 @@ module fast_tb;
             end
             if (expect_report) fail("no report came for a describe");
             repeat (100) @(negedge clk);
-            if (!dut.core.armed || dut.core.go) fail("the report's credit began sampling");
-            if (dut.core.owed !== 8'd0) fail("a credit is owed after the report");
+            // (after a capture nothing is armed, and credits that found no block are still owed)
+            if (TRIGGER == 0 && (!dut.core.armed || dut.core.go)) fail("the report's credit began sampling");
+            if (TRIGGER == 0 && dut.core.owed !== 8'd0) fail("a credit is owed after the report");
+        end
+    endtask
+
+    // ---- the settings frames before the first start (above) ----
+    task settings_frames;
+        integer at;
+        begin
+            for (at = 1; at < 12; at = at + 1) payload[at] = 32'd0;
+            payload[0] = 32'h1234_0101;                             // one level, once, every input low
+            payload[1] = 32'd1;
+            mcu_send(26'd4, 9);
+            if (TAKES[0]) table_nonce = 16'h1234; else refused = refused + 1;
+            payload[0] = 32'h2345_0501;                             // outputs 0 and 2 on, period 200
+            for (at = 1; at < 9; at = at + 1) payload[at] = at % 2 == 1 ? 32'd200 : 32'd100;
+            mcu_send(26'd5, 9);
+            if (TAKES[1]) begin
+                outputs_nonce = 16'h2345;
+                outputs_on = 4'b0101;
+                signals = 4'b0101;
+                signal_waits = 0;
+            end else refused = refused + 1;
+            payload[0] = 32'h3456_0101;                             // the light: ready
+            mcu_send(26'd6, 1);
+            if (TAKES[2]) light_said = 1'b1; else refused = refused + 1;
+            payload[11] = 32'hDEAD_0000;                            // a start, its CRC wrong
+            crc_broken = 1'b1;
+            mcu_send(26'd1, 12);
+            crc_broken = 1'b0;
+            payload[0] = 32'h4567_0102;                             // a table of version 2
+            payload[1] = 32'd1;
+            for (at = 2; at < 9; at = at + 1) payload[at] = 32'd0;
+            mcu_send(26'd4, 9);
+            refused = refused + 2;
         end
     endtask
 
     // ---- the inputs: a walking one in steps of STEP ns, or noise in steps of 1, between the I/O
     // clock's edges ----
+    reg [31:0] pins_used = 32'hFFFF_FFFF;
+    integer    used_at;
     initial begin
         #0.5;
+        if (LANES_USED != 32'd0) begin
+            pins_used = 32'd8;
+            for (used_at = 0; used_at < CH; used_at = used_at + 1)
+                if (LANES_USED[used_at]) pins_used[input_of[used_at]] = 1'b1;
+        end
         forever begin
-            pins = NOISE != 0 ? noise(step) : 32'd1 << (step % 32);
+            pins = NOISE != 0 ? noise(step) : 32'd1 << (step % 32) & pins_used | (SPARE != 0 ? noise(step) & ~pins_used : 32'd0);
             step = step + 1;
             #(NOISE != 0 ? 1 : STEP);
         end
@@ -685,6 +893,168 @@ module fast_tb;
     reg [8*200-1:0] path;
     integer fast_fill;
 
+    // ---- TRIGGER = 1: a table, a capture that waits, and its stop ----
+    localparam IN_WORD = K * TIMES;     // the divider's samples in a word
+    reg [15:0] nonce = 16'h7000;
+    // a table that fires on `target` of the pattern (all 32 inputs as there), or where input 3
+    // rises; `never`: after that a level that no sample completes
+    task send_table(input [31:0] target, input never, input taken);
+        integer at;
+        begin
+            nonce = nonce + 16'd1;
+            for (at = 0; at < 16; at = at + 1) payload[at] = at < 5 ? 32'd0 : 32'h2222_2222;
+            payload[0] = {nonce, 8'd1 + {7'd0, never}, 8'd1};
+            payload[1] = 32'h0000_0101;
+            if (PATTERN != 0) for (at = 0; at < 32; at = at + 1)
+                payload[5 + at / 8][4 * (at % 8) +: 4] = {3'd0, target[at]};
+            else payload[5] = 32'h2222_3222;
+            // bit 31 rises in no pattern here, and on the inputs never do all 32 change at once
+            if (PATTERN != 0) payload[12] = 32'h3222_2222;
+            else if (never) for (at = 9; at < 13; at = at + 1) payload[at] = 32'h5555_5555;
+            mcu_send(26'd4, never ? 13 : 9);
+            if (taken) table_nonce = nonce; else refused = refused + 1;
+        end
+    endtask
+    task start_waiting(input waiting);
+        begin
+            waits = waiting;
+            frames = 0;
+            number = 0;
+            next_index = 64'd0;
+            ended = 1'b0;
+            phase = -1;
+            nonce = nonce + 16'd1;
+            for (lane_at = 0; lane_at < 12; lane_at = lane_at + 1) payload[lane_at] = 32'd0;
+            payload[0] = START_WORD;
+            payload[1] = 32'd384;
+            if (PATTERN == 0) for (lane_at = 0; lane_at < 16; lane_at = lane_at + 1)
+                payload[6 + lane_at / 6] = payload[6 + lane_at / 6] | {27'd0, map[lane_at]} << (5 * (lane_at % 6));
+            payload[9] = PERIOD;
+            payload[10] = LANES_USED;
+            payload[11] = {nonce, 15'd0, waiting};
+            mcu_send(26'd1, 12);
+            start_nonce = nonce;
+            repeat (200) @(negedge clk);
+        end
+    endtask
+    task stop_and_end;
+        begin
+            payload[0] = 32'd0;
+            mcu_send(26'd2, 1);
+            for (round = 0; round < 400 && !ended; round = round + 1) begin
+                credit = ~credit;
+                repeat (100) @(negedge clk);
+            end
+            if (!ended) fail("the last block did not come after the stop");
+            repeat (100) @(negedge clk);
+        end
+    endtask
+    // a capture that no credit empties until the memory is full, and its stop
+    task fill_memory;
+        begin
+            round = fifo_lost;
+            credit = ~credit;
+            while (fifo_lost == round) repeat (100) @(negedge clk);
+            payload[0] = 32'd0;
+            mcu_send(26'd2, 1);
+            repeat (100) @(negedge clk);
+            if (dut.held < 30 * 64) fail("the older capture did not fill the memory");
+        end
+    endtask
+    integer place, fires_on;
+    reg [8*220-1:0] capture_path;
+    task triggered;
+        begin
+            for (place = 0; place < IN_WORD; place = place + 1) begin
+                // a sample at this place: with the stream pattern one with bit 10 set, whose value no
+                // other has; with a period its first; and not always in the first word there is
+                fires_on = 250 * IN_WORD + (place % 3) * 7 * IN_WORD + place;
+                if (PERIOD > 1 && TIMES == 1) fires_on = (fires_on + PERIOD - 1) / PERIOD * PERIOD;
+                else if (PERIOD == 0 || TIMES != 1) while (fires_on[10] == 1'b0) fires_on = fires_on + IN_WORD;
+                if (NOISE != 0 || PERIOD == 1) begin
+                    // an older capture, which no credit empties until the memory is full
+                    start_waiting(1'b0);
+                    if (place == 0) begin
+                        fill_memory;
+                        // a stop while a start still empties it: nothing is sampled after it
+                        start_waiting(1'b0);
+                        credit = ~credit;
+                        payload[0] = 32'd0;
+                        mcu_send(26'd2, 1);
+                        if (!dut.core.restarting_here) fail("the start was done before the stop came");
+                        wait (!dut.core.restarting_here);
+                        repeat (200) @(negedge clk);
+                        if (dut.core.running) fail("a stop while the start emptied the memory was lost");
+                        start_waiting(1'b0);
+                        fill_memory;
+                    end else if (dut.core.running) fail("a capture ran without a credit");
+                end
+                send_table(PERIOD > 0 && TIMES == 1 ? fires_on / PERIOD : fires_on, 1'b0, 1'b1);
+                pattern_from = fires_on - 250 * IN_WORD;
+                if (PATTERN != 0) begin
+                    $fclose(out);
+                    $sformat(capture_path, "%0s.%0d", path, fires_on);
+                    out = $fopen(capture_path, "w");
+                end
+                trigger_said = 32'd0;
+                start_waiting(1'b1);
+                describe;               // the nonces, before the first credit
+                for (round = 0; round < 12; round = round + 1) begin
+                    credit = ~credit;
+                    repeat (25) @(negedge clk);
+                end
+                // (an older capture is thrown away first: sampling begins when the memory is empty)
+                for (round = 0; round < 20000 && !dut.run; round = round + 1) @(negedge clk);
+                if (!dut.run) fail("the capture did not begin");
+                repeat (10) @(negedge clk);
+                send_table(32'd0, 1'b0, 1'b0);
+                wait_frames(4, WAIT + 20 * BLOCK_NS / 20);
+                stop_and_end;
+                trigger_said = 32'h0000_0102;
+                describe;
+            end
+            // a stop while it waits for a second level
+            if (PATTERN != 0) begin
+                $fclose(out);           // the last capture's file is whole
+                out = $fopen(path, "w");
+            end
+            pattern_from = 64'd0;
+            send_table(PERIOD > 0 && TIMES == 1 ? fires_on / PERIOD : fires_on, 1'b1, 1'b1);
+            trigger_said = 32'd0;
+            start_waiting(1'b1);
+            for (round = 0; round < 12; round = round + 1) begin
+                credit = ~credit;
+                repeat (25) @(negedge clk);
+            end
+            repeat ((3 * BLOCK_NS + fires_on * NS) / 20 + 2000) @(negedge clk);
+            if (frames != 0) fail("a block came before the trigger");
+            stop_and_end;
+            if (frames != 1 || next_index != 64'd0) fail("a stop while waiting did not give the empty last block alone");
+            trigger_said = 32'h0000_0101;
+            describe;
+            // and one without a trigger after all of these
+            if (PATTERN != 0) begin
+                $fclose(out);
+                out = $fopen(path, "w");
+            end
+            trigger_said = 32'd0;
+            start_waiting(1'b0);
+            for (round = 0; round < 12; round = round + 1) begin
+                credit = ~credit;
+                repeat (25) @(negedge clk);
+            end
+            wait_frames(3, WAIT + 20 * BLOCK_NS / 20);
+            stop_and_end;
+            describe;
+            $fclose(out);
+            signals_off;
+            $display("PASS: %0d triggered captures, the 250 words before as runs in %0d, plain in %0d",
+                     IN_WORD, runs_before, plain_before);
+            $finish;
+            #1;
+        end
+    endtask
+
     initial begin
         if (!$value$plusargs("blocks=%s", path)) path = "blocks.hex";
         out = $fopen(path, "w");
@@ -709,6 +1079,7 @@ module fast_tb;
             release dut.core.calibrated_met;
             $fclose(report_first);
             repeat (20) @(negedge clk);
+            settings_frames;
             describe;
             $fclose(report_second);
             if (frames != 0) fail("a block came for a describe");
@@ -723,6 +1094,7 @@ module fast_tb;
             if (!mem_calibrated) fail("the memory did not start");
         end
         if (dut.core.lanes_given) fail("a lane map before a start");
+        if (TRIGGER != 0) triggered;
 
         // a start for the mode, the threshold at duty 384; for the inputs with the lane map in
         // words 6 to 8 (16 lanes, of which the mode reads the first) and a trigger that waits
@@ -739,12 +1111,19 @@ module fast_tb;
         if (PATTERN != 0) begin
             payload[6] = 32'd0; payload[7] = 32'd0; payload[8] = 32'd0;
         end
-        mcu_send(26'd1, PATTERN != 0 ? (PERIOD != 0 ? 10 : 2) : 9);
+        payload[10] = LANES_USED;
+        payload[11] = 32'hBEEF_0000;
+        mcu_send(26'd1, RELEASE != 0 ? 12 : PATTERN != 0 ? (PERIOD != 0 ? 10 : 2) : 9);
         repeat (200) @(negedge clk);
         if (PATTERN == 0 && (!dut.core.lanes_given || dut.map_here[39:0] !== {5'd12, 5'd24, 5'd2, 5'd9, 5'd17, 5'd0, 5'd31, 5'd5}))
             fail("the start's lane map did not arrive");
         if (MODES != 0 && dut.core.start_word !== START_WORD) fail("the start's word 0 did not arrive");
         if (PATTERN != 0 && dut.core.lanes_given) fail("a lane map from a start without one");
+
+        if (MODES != 0) begin
+            if (RELEASE != 0) start_nonce = 16'hBEEF;
+            describe;
+        end
 
         // 1. credits ahead of the blocks: 60 frames (3 at a slow rate), a credit every 500 ns
         // for 30 us
@@ -758,15 +1137,12 @@ module fast_tb;
         if (PACKED == 0 && FLOOD && fifo_lost == 0) fail("a mode of 500 MB/s dropped nothing");
         if (PACKED == 0 && OVER && took < (FIRST - 1) * BLOCK_NS * 1.1) fail("a mode over the core's way came at its rate");
         fast_fill = most_fill;
-        // FIRST - 1 full blocks at the mode's rate: 59 in 236 us for 250 MB/s, 472 for 125
-        if (!BUSY || PACKED != 0 && BLOCK_NS >= 30000)
-            // blocks of runs, or sent for their age, hold other than 250 words' samples: no rate
-            $display("part 1: %0d blocks in %0.1f us; the FIFO held %0d words at most of %0d",
-                     FIRST - 1, took / 1000.0, fast_fill, 1 << FIFO_AW);
-        else $display("part 1: %0d blocks in %0.1f us, %0.3f MS/s of %0d channels; the FIFO held %0d words at most of %0d",
-                 FIRST - 1, took / 1000.0, (FIRST - 1) * 250.0 * K * TIMES / took * 1000.0, CH, fast_fill,
-                 1 << FIFO_AW);
-        if (BUSY && !OVER && (PACKED == 0 || BLOCK_NS < 30000) && (took < (FIRST - 1) * BLOCK_NS * 0.99 || took > (FIRST - 1) * BLOCK_NS * 1.01))
+        // the samples the FIRST - 1 blocks hold, by their indexes, came in the time the samples take:
+        // 250 K a block that is plain and full, any number for one of runs or sent for its age
+        want = 1.0 * took_samples * TIMES * NS;
+        $display("part 1: %0d blocks in %0.1f us, %0.3f MS/s of %0d channels; the FIFO held %0d words at most of %0d",
+                 FIRST - 1, took / 1000.0, took_samples * TIMES / took * 1000.0, CH, fast_fill, 1 << FIFO_AW);
+        if (!OVER && (took < want * 0.99 || took > want * 1.01))
             fail("the blocks did not come at the mode's rate");
 
         if (RECOVER != 0) begin
@@ -842,6 +1218,7 @@ module fast_tb;
         if (fifo_overrun) fail("a word of a block that was begun found the FIFO full");
         if (samples_said_dropped != K * fifo_lost)
             fail("the samples the blocks say were dropped are not the words the FIFO dropped");
+        signals_off;
         $display("PASS: %0d blocks, %0d of them after drops; the FIFO dropped %0d words, the blocks said %0d samples dropped",
                  frames, blocks_dropped, fifo_lost, samples_said_dropped);
         $finish;
@@ -850,6 +1227,7 @@ module fast_tb;
     // nothing goes on for ever
     initial begin
         #(5_000_000 + 2 * FIRST * BLOCK_NS);
+        if (TRIGGER != 0) #(20_000_000 + 40 * IN_WORD * BLOCK_NS);
         fail("the test took too long");
     end
 

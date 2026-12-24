@@ -44,7 +44,8 @@ fn main() -> ExitCode {
     for info in found {
         println!("{}", info.model);
         println!("  id:       {}", info.id);
-        println!("  serial:   {:?}", info.serial);
+        // not the number itself: what this prints is meant to be shared
+        println!("  serial:   {}", if info.serial.is_some() { "reported" } else { "none" });
         println!("  firmware: {:?}", info.firmware);
         println!("  port:     {:?}", info.port);
         println!("  link:     {:?}", info.link_speed);

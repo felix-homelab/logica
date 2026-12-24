@@ -270,6 +270,50 @@ module stream_tb;
         end
     endtask
 
+    // A stop at every moment after a start and its first credit, most of them while the start is
+    // still being done: nothing may be sampled after it. Then a second start while the first is
+    // being done, before and after the first one's credit: the second one's settings hold.
+    integer gap;
+    integer early_frames;
+    task after_early;
+        begin
+            early_frames = frames;
+            out = $fopen("early.hex", "w");
+            for (gap = 0; gap < 40; gap = gap + 1) begin
+                frames = 0;
+                mcu_send(26'd1, 32'd4, 32'd0, 2, 1'b0);
+                repeat (gap) @(negedge mclk);
+                credit = ~credit;
+                repeat (2) @(negedge mclk);
+                mcu_send(26'd2, 32'd0, 32'd0, 1, 1'b0);
+                repeat (50) @(negedge clk);
+                wait (!dut.core.restarting_here);
+                repeat (100) @(negedge clk);
+                if (dut.core.running) fail("a stop while a start was being done was lost");
+                repeat (1000) @(negedge clk);
+            end
+            for (gap = 0; gap < 2; gap = gap + 1) begin
+                frames = 0;
+                mcu_send(26'd1, 32'h0100_0005, 32'h0000_0123, 2, 1'b0);
+                if (gap == 1) credit = ~credit;
+                mcu_send(26'd1, 32'h0200_0003, 32'h0000_0456, 2, 1'b0);
+                repeat (200) @(negedge clk);
+                wait (!dut.core.restarting_here);
+                repeat (100) @(negedge clk);
+                if (dut.core.running) fail("the credit before a second start began its sampling");
+                credit = ~credit;
+                wait_frames(1, 400000);
+                if (dut.core.divide !== 24'd3 || dut.core.width_code !== 2'd0 || dut.core.setting !== 32'h0000_0456)
+                    fail("a start while another was being done was lost");
+                mcu_send(26'd2, 32'd0, 32'd0, 1, 1'b0);
+                repeat (2000) @(negedge clk);
+                if (dut.core.running) fail("sampling goes on after a stop");
+            end
+            $fclose(out);
+            frames = early_frames;
+        end
+    endtask
+
     reg [8*200-1:0] path;
     reg             red_seen = 1'b0;
     always @(negedge clk) if (led_red_n === 1'b0) red_seen = 1'b1;
@@ -456,6 +500,7 @@ module stream_tb;
         end
         repeat (20000) @(negedge clk);
         $fclose(out);
+        after_early;
         ways;
         $display("PASS: 82 frames, then %0d after a start, %0d and %0d with a trigger", after_start,
                  trigger_frames, frames);

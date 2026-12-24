@@ -30,8 +30,10 @@ use crate::boot_wire::{
     self as wire, BuildError, Command, Description, MEMORY_CODE, MEMORY_FPGA, Record, Refusal, ReplyError,
 };
 
+mod bench;
 mod update;
 
+pub use bench::{Hang, TRIAL_SECTOR, TrialLook, hang, model_report, rewrite_refusal, trial_pattern};
 pub use update::{Held, Pair, Stage};
 
 /// How a command and its reply cross the USB link.
@@ -85,6 +87,9 @@ pub struct Stream {
     pub total: usize,
     pub chunk: usize,
     pub timeout: Duration,
+    /// A command sent each time `take` goes on after a wait that brought nothing; its reply is
+    /// read and dropped. For our firmware's relay, which refuses it and runs on.
+    pub when_quiet: Option<[u8; 2]>,
 }
 
 /// What takes the reply to a command sent with a stream.
@@ -94,9 +99,16 @@ pub(crate) fn no_answer() -> DeviceError {
     DeviceError::new("The analyser did not answer the command.")
 }
 
+/// How much of a stream came; one that runs until it is stopped has no whole.
+fn so_much(got: usize, total: usize) -> String {
+    if total == usize::MAX { format!("{got} bytes") } else { format!("{got} of {total} bytes") }
+}
+
 /// The link over a `logica_device` transport: commands on bulk `0x02`, replies on bulk `0x82`.
 pub struct UsbLink<T: Transport> {
     transport: T,
+    /// How many reads of a stream wait at once ([`Self::with_reads_waiting`]).
+    reads_waiting: usize,
 }
 
 /// What `0x82` is read with. The bootloader answers with 64 bytes; FNIRSI's application answers
@@ -115,17 +127,30 @@ const REPLY_WAIT: Duration = Duration::from_secs(3);
 /// reads stay as large as they were.
 pub(crate) const BURST_READS: bool = cfg!(target_os = "macos");
 
-/// How many reads of a stream wait at once: more where they are one burst each.
+/// How many reads of a stream wait at once: many more where they are one burst each, as each
+/// then holds little of the stream.
 ///
-/// On the MacBook 32 reads of one burst carried the firmware's test pattern at 296 MiB/s in
-/// bursts of four where 16 carried 284, and kept bursts of five at 311 MiB/s with every core
-/// busy where 16 fell to 292; 64 and 128 gave no more (firmware/usb3-research.md, "Read on a
-/// device").
-const WAITING: usize = if BURST_READS { 32 } else { 4 };
+/// 256 reads of one burst of four packets hold about 4 ms of the stream at the relay's best,
+/// 32 held 0.5 ms. On a busy MacBook 32 let the relay fall to 181 to 207 MB/s where 256 kept
+/// 231 to 242; on an idle one the firmware's test pattern came no faster with more than 32
+/// (firmware/usb3-research.md, "A busy computer and the reads that wait"). Elsewhere nothing
+/// was measured and the reads are large, so it stays 4.
+///
+/// The default of [`UsbLink::with_reads_waiting`].
+pub const READS_WAITING: usize = if BURST_READS { 256 } else { 4 };
 
 impl<T: Transport> UsbLink<T> {
     pub fn new(transport: T) -> Self {
-        Self { transport }
+        Self { transport, reads_waiting: READS_WAITING }
+    }
+
+    /// Keeps `reads` reads of a stream waiting instead of [`READS_WAITING`], at least one. More
+    /// of them hold more of the stream while the reading thread is held up, and are more to
+    /// cancel when it stops.
+    #[must_use]
+    pub fn with_reads_waiting(mut self, reads: usize) -> Self {
+        self.reads_waiting = reads.max(1);
+        self
     }
 
     /// Cancels what waits and starts `endpoint` again. A failure of that is not reported: the
@@ -144,10 +169,10 @@ impl<T: Transport> UsbLink<T> {
         stream: Stream,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
-        let Stream { endpoint, total, chunk, timeout } = stream;
+        let Stream { endpoint, total, chunk, timeout, when_quiet } = stream;
         let (mut asked, mut got, mut waiting) = (0, 0, 0);
         let ask = |link: &mut Self, asked: &mut usize, waiting: &mut usize| -> Result<(), DeviceError> {
-            while *asked < total && *waiting < WAITING {
+            while *asked < total && *waiting < link.reads_waiting {
                 let bytes = chunk.min(total - *asked);
                 link.transport.submit_bulk_in(endpoint, bytes)?;
                 *asked += bytes;
@@ -184,39 +209,68 @@ impl<T: Transport> UsbLink<T> {
                 }
             }
         }
-        while got < total {
-            ask(self, &mut asked, &mut waiting)?;
+        // the transfers of a `when_quiet` command that have not finished
+        let mut aside = Vec::new();
+        let ended = loop {
+            if got >= total {
+                break Ok(true);
+            }
+            if let Err(error) = ask(self, &mut asked, &mut waiting) {
+                break Err(error);
+            }
             let done = match early.pop_front() {
                 Some(done) => done,
                 None => match self.transport.reap(timeout) {
                     Ok(Some(done)) => done,
                     Ok(None) => {
-                        if take(&[]) {
-                            continue;
+                        if !take(&[]) {
+                            break Ok(false);
                         }
-                        self.restart_endpoint(endpoint);
-                        return Ok(false);
+                        if let (Some(command), true) = (when_quiet, aside.is_empty()) {
+                            match self.command_aside(&command) {
+                                Ok(sent) => aside.extend(sent),
+                                Err(error) => break Err(error),
+                            }
+                        }
+                        continue;
                     }
                     Err(error) => {
-                        self.restart_endpoint(endpoint);
-                        return Err(DeviceError::new(format!(
-                            "The stream failed after {got} of {total} bytes. {error}"
+                        break Err(DeviceError::new(format!(
+                            "The stream failed after {}. {error}",
+                            so_much(got, total)
                         )));
                     }
                 },
             };
+            if let Some(at) = aside.iter().position(|&id| id == done.id) {
+                aside.swap_remove(at);
+                continue;
+            }
             waiting -= 1;
             if done.data.is_empty() {
-                self.restart_endpoint(endpoint);
-                return Err(DeviceError::new(format!("The stream ended after {got} of {total} bytes.")));
+                break Err(DeviceError::new(format!("The stream ended after {}.", so_much(got, total))));
             }
             got += done.data.len();
             if !take(&done.data) {
-                self.restart_endpoint(endpoint);
-                return Ok(false);
+                break Ok(false);
             }
+        };
+        // a reply still on its way would be taken for that of the next command
+        while !aside.is_empty() {
+            let Ok(Some(done)) = self.transport.reap(REPLY_WAIT) else { break };
+            aside.retain(|&id| id != done.id);
         }
-        Ok(true)
+        if !matches!(ended, Ok(true)) {
+            self.restart_endpoint(endpoint);
+        }
+        ended
+    }
+
+    /// Sends a command while a stream's reads wait: the ids of its two transfers.
+    fn command_aside(&mut self, command: &[u8]) -> Result<[u64; 2], DeviceError> {
+        let sent = self.transport.submit_bulk_out(wire::COMMAND_ENDPOINT, command.to_vec())?;
+        let reply = self.transport.submit_bulk_in(wire::REPLY_ENDPOINT, READ_BYTES)?;
+        Ok([sent, reply])
     }
 }
 
@@ -240,7 +294,7 @@ impl<T: Transport> Link for UsbLink<T> {
         timeout: Duration,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
-        self.stream(None, Stream { endpoint, total, chunk, timeout }, take)
+        self.stream(None, Stream { endpoint, total, chunk, timeout, when_quiet: None }, take)
     }
 
     fn command_then_stream(
@@ -282,6 +336,8 @@ pub enum BootError {
     Unbuildable(BuildError),
     /// The image cannot be used.
     Image(String),
+    /// A step of the bench does not go on, and why.
+    Stopped(String),
     /// What the flash holds is not the image. Nothing was committed.
     ReadBack { what: &'static str, expected: u32, got: u32, consequence: &'static str },
 }
@@ -313,7 +369,7 @@ impl fmt::Display for BootError {
                 write!(f, "The bootloader refused {}: {}.", name(*command), refusal.reason())
             }
             Self::Unbuildable(error) => write!(f, "{}", error.reason()),
-            Self::Image(why) => write!(f, "{why}"),
+            Self::Image(why) | Self::Stopped(why) => write!(f, "{why}"),
             Self::ReadBack { what, expected, got, consequence } => {
                 write!(f, "{what} reads back with CRC-32 {got:#010x}, not {expected:#010x}. {consequence}")
             }
@@ -562,6 +618,17 @@ impl<L: Link> Bootloader<L> {
     /// `0xC0`: what the bootloader is waiting for and which record is in force.
     pub fn describe(&mut self) -> Result<Description, BootError> {
         Self::ask(&mut self.link, &wire::describe(), wire::parse_describe)
+    }
+
+    /// The analyser's model byte, from the CRC-32 of the word that holds it
+    /// ([`wire::MODEL_WORD_AT`]). It only reads. The byte may be one of no model we know.
+    pub fn model_byte(&mut self) -> Result<u8, BootError> {
+        Ok(wire::model_byte(self.model_word()?))
+    }
+
+    /// The four bytes at [`wire::MODEL_WORD_AT`], found the same way. It only reads.
+    pub fn model_word(&mut self) -> Result<[u8; 4], BootError> {
+        Ok(wire::word_of_crc32(self.check(Memory::Code, wire::MODEL_WORD_AT, 4)?))
     }
 
     /// Whether the device says it stays in the bootloader at the next start (`0x81`).

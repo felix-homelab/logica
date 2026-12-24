@@ -6,8 +6,9 @@ on USB 3 with a capture design of ours loaded from the bench.**
 
 This folder is the planned home of Logica's own bootloader and MCU firmware for the FNIRSI
 DLA-16/32 Plus; the FPGA design goes in [`gateware/`](../gateware/README.md). Both live in the same
-repository as the host software so that the two ends of the USB protocol are changed and released
-together (ADR 0012): the wire format is one crate, `devices/fnirsi-dla/protocol`, meant to be used
+repository as the host software so that the two ends of the USB protocol are changed
+together (ADR 0012; the firmware and the bootloader have versions of their own, ADR 0017
+and 0022): the wire format is one crate, `devices/fnirsi-dla/protocol`, meant to be used
 by the firmware and the host driver alike.
 
 ## Status

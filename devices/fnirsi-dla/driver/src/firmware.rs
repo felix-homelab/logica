@@ -17,6 +17,7 @@ use logica_device::{DeviceError, FirmwarePart, FirmwarePlan, FirmwareProgress, F
 
 use crate::boot::{BootError, Bootloader, Image, Kind, Link, Memory, Pair, Progress, Stage};
 use crate::boot_wire::{BOOTLOADER_BYTES, BOOTLOADER_MARK};
+use crate::ours_wire::model_name;
 
 /// The header's length; the images follow it.
 const HEADER_BYTES: usize = 0x1000;
@@ -135,6 +136,13 @@ fn record<'a>(file: &'a [u8], index: usize, prefix: &str, what: &str) -> Result<
 }
 
 impl<'a> Package<'a> {
+    /// For the bench tool, which takes a firmware file or a plain image: the package when
+    /// `file` starts like one (its first record names the application), refused when it then
+    /// is not a whole one; `None` for a plain image, which starts with an instruction.
+    pub fn recognise(file: &'a [u8]) -> Result<Option<Self>, String> {
+        if file.starts_with(b"APP") { Self::parse(file).map(Some) } else { Ok(None) }
+    }
+
     /// Reads a firmware file. Everything the header says is checked against the file; a file
     /// that is something else is refused with the reason.
     pub fn parse(file: &'a [u8]) -> Result<Self, String> {
@@ -182,6 +190,28 @@ pub struct DlaFirmware<L: Link> {
 impl<L: Link> DlaFirmware<L> {
     pub fn new(boot: Bootloader<L>) -> Self {
         Self { boot }
+    }
+
+    /// The analyser's name, or why no firmware may be written to it: the FPGA image is for one
+    /// model, and a model is never guessed.
+    pub fn model(&mut self) -> Result<&'static str, DeviceError> {
+        let byte = self.boot.model_byte().map_err(|error| {
+            DeviceError::new(format!(
+                "Logica could not read which model the analyser is, so it writes no firmware to it: {error}"
+            ))
+        })?;
+        model_name(byte).map(|(name, _)| name).ok_or_else(|| {
+            DeviceError::new(format!(
+                "The analyser's factory settings hold the model byte {byte:#04x}, which is neither a DLA-32 Plus (0xfa) nor a DLA-16 Plus (0xfc). The FPGA image is made for one model, so Logica writes no firmware to it."
+            ))
+        })
+    }
+
+    /// Lets an analyser that was sent into its bootloader for an update start its application
+    /// again, when nothing was written.
+    pub fn start_again(&mut self) -> Result<(), DeviceError> {
+        self.boot.set_boot_selection(false).map_err(device)?;
+        self.boot.restart().map_err(device)
     }
 
     /// Takes the bootloader back (the tests look at the device afterwards).
@@ -304,13 +334,13 @@ impl<L: Link + Send> FirmwareUpdate for DlaFirmware<L> {
         }
         let package = Package::parse(file).map_err(DeviceError::new)?;
         let pair = pair(&package)?;
+        let model = self.model()?;
         let held = self.boot.compare(&pair).map_err(device)?;
         let mut notes = Vec::new();
         if !held.fpga {
-            notes.push(
-                "The FPGA image must be the one for this model (16 or 32 channels). The file does not say which model it is for, and the analyser cannot tell: with the other model's image it cannot capture until the right file is installed."
-                    .to_string(),
-            );
+            notes.push(format!(
+                "This analyser is the {model}, and the FPGA image must be the one for it. The file does not say which model it is for: with the other model's image the analyser cannot capture until the right file is installed."
+            ));
         }
         if held.fpga && held.application && !held.all_of(&pair) {
             notes.push(
@@ -354,7 +384,9 @@ impl<L: Link + Send> FirmwareUpdate for DlaFirmware<L> {
             return self.run_bootloader(file, progress);
         }
         let package = Package::parse(file).map_err(DeviceError::new)?;
-        self.write(&package, &pair(&package)?, progress)
+        let pair = pair(&package)?;
+        self.model()?;
+        self.write(&package, &pair, progress)
     }
 }
 

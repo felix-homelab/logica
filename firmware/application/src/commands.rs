@@ -10,7 +10,7 @@
 //! | `0x81` version | | byte 3: `0x62` when the bootloader was asked for at the next restart, else `0x61`; bytes 4 and 5: the firmware's version, major and minor; byte 6: 1; byte 9: 3, this firmware |
 //! | `0x89` boot selection | byte 2: 1 asks for the bootloader at the next restart, 0 takes that back | |
 //! | `0x90` restart | | no reply |
-//! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply; 11: 1 while the FPGA's supply is on; 12: more it can do, bit 0: send frames to the FPGA, bit 1: relay until stopped, bit 2: ask the design for its report, bit 3: the relay's short path and its arming time |
+//! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply, bit 1: set single lines, bit 2: the flash's bus, bit 3: load an FPGA image, bit 4: read the USB 3 block, bit 5: try the USB 3 link, bit 6: receive frames from the FPGA, bit 7: relay them; 11: 1 while the FPGA's supply is on; 12: more it can do, bit 0: send frames to the FPGA, bit 1: relay until stopped, bit 2: ask the design for its report, bit 3: the relay's short path and its arming time, bit 4: set the light and switch outputs off when the host goes, bit 5: bytes 13 and 14 mean something; 13: what is known of the design, 0 no supply, 1 starting, 2 a report of interface 1, 3 silent, 4 another interface, 5 not a report; 14: why it is on USB 2, 0 it is not, 1 nothing answered on USB 3, 2 the link did not hold, 3 told to |
 //! | `0xD1` restart into the bootloader | | no reply |
 //! | `0xD2` FPGA supply | byte 2: 0 off, 1 on, 2 off and on again | byte 3: 1 while the supply is on |
 //! | `0xD3` read the ports | | byte 4: the levels at port A's pins; 8: at port B's; 12: which pins of port A the MCU drives; 16: of port B |
@@ -18,7 +18,16 @@
 //! | `0xD6` listen while the FPGA starts | | the supply goes off and on; byte 4: 1 if the flash was selected; 5, 6: bits recorded after the first and second select; 7: pauses; 8: selects; 12: clock edges; 16: timer ticks to the first select; 20: ticks from there to the last release; 24: 16 bytes to the flash after the first select; 40: 16 bytes from it; 56: 8 bytes to the flash after the second select |
 //! | `0xD7` load an FPGA image over USB | byte 2: flags ([`crate::load`]); 4: the image's length. The image follows on the same endpoint | when it is over; byte 4: how it ended; 8: bytes received; 12: bytes the FPGA took; 16: the least the ring was ahead; 20: timer ticks; 24: the SPI block's counter, flags and state; 28: how often the FPGA selected; 29 to 63: what was seen at the first release and the second select ([`crate::load::Outcome`]). Refused at once with byte 3: 1 for a length of 0 or above 16 MiB |
 //! | `0xD4` set a line to the FPGA | byte 2: port, 0 A or 1 B; 3: pin; 4: 0 input, 1 pulled down, 2 pulled up, 3 driven low, 4 driven high | refused with byte 3: 1 malformed, 2 not a line to the FPGA or not one to drive, 3 the supply is off |
+//! | `0xD8` read the USB 3 block | | from byte 4, four bytes each: link configuration, link control, link interrupt enables, link interrupt flags, link status, USB control, USB status, the endpoint enables |
+//! | `0xD9` try the USB 3 link | byte 2: how long, in tenths of a second (1 to 50); 3: what to do ([`crate::usb3::MODE_LINK`] and the others; 0 if not sent); for a survey 4: how many starts, 5: the time off between them in tenths, 6, 7: the link configuration | the reply goes out before the device leaves the link. Refused with byte 3: 1 malformed, 6 for leaving USB 3 while on USB 2, or anything else while on USB 3 |
+//! | `0xDA` what the last try saw | | byte 4: how it ended; 5: events seen; 6: how the firmware came back; 7: which events are kept; 8: link status; 12: link configuration; from 16: 16 events, a kind and two bytes of time each ([`crate::usb3::Trial`]). Refused with byte 3: 5 while nothing was tried |
+//! | `0xDB` send on the stream endpoint ([`STREAM_TEST`]) | byte 2: packets in a burst (1 to 16); 3: 0 a test pattern, 1 relay the FPGA's frames; 4 to 7: bursts (0 for a relay without a count); 8, if sent: the relay's arming time in tenths of a microsecond | the reply comes at once. Refused with byte 3: 1 malformed, 6 on USB 2, 7 for a relay while the HSPI block is off or receives into one buffer only |
 //! | `0xDC` the link to the FPGA | byte 2: 0 read the HSPI block's registers; 1 switch the block on to receive, with `R8_HSPI_CFG` in byte 3 and `R8_HSPI_AUX` in byte 4; 2 switch it off; 3 take frames: byte 3 how many, 4 and 5 the payload words to check in each, 6 the milliseconds to wait for each; 4 read a receive buffer: byte 3 which, 4 and 5 from where; 5 write a register: byte 3 its offset, 4 to 7 the value; 6 take frames back to back: byte 3 how many credits to give at once, 4 the milliseconds without a frame after which to stop; 7 send a frame to the FPGA: byte 3 the payload words (1 to 14), 4 to 7 the free bits of its header, the words from byte 8; 8 put words into the send buffer: byte 3 how many (1 to 14), 4 and 5 the word they go to (the buffer has 256), the words from byte 8; 9 send what was put: 4 to 7 the free bits, 8 and 9 the words (1 to 256); 10 ask the design: byte 3 the milliseconds to wait for its answer (1 to 100). A frame that does not go within 10 ms switches the block off and on again | 0, 1, 2 and 5: the registers ([`crate::hspi::Registers`]); 3: the count of the frames ([`crate::hspi::Tally`]); 4: 56 bytes of the buffer from byte 8; 6: the count of the frames ([`crate::hspi::Burst`]); 7 and 9: what the block did ([`crate::hspi::Sent`]); 10: byte 4 0 answered, 1 no answer in time, 2 the describe frame did not go; 5 the buffer the answer went to; 6 and 7 the block's flags and status; 56 bytes of the answer from byte 8 ([`ask_design`]). Refused with byte 3: 1 malformed, 3 while the FPGA has no supply, 7 while the block is off |
+//!
+//! While a relay runs, a command that shows that a new program has begun or that this one is
+//! leaving ends it ([`ENDS_A_RELAY`], and `0xD9` asking to leave USB 3), the design's stop is
+//! passed on, and every other command is refused with 8 in byte 3 ([`during_relay`]). A bench
+//! build (feature `bench-hang`) has `0xDF` as well, with which it hangs.
 //!
 //! `0x81`, `0x89` and `0x90` are the three commands FNIRSI's application and both bootloaders
 //! take, so a host that knows only those can find out what answers and send it into the
@@ -45,6 +54,54 @@ use crate::lines::{Refusal, Setting};
 use crate::load::{self, Outcome, Request};
 use crate::usb3::{MODE_LEAVE, MODE_SURVEY, StreamTest, Survey, Trial};
 use crate::usb3_control::STREAM_BURST;
+
+/// A command is refused with this while a relay runs, which goes on.
+pub const REFUSED_RELAYING: u8 = 8;
+
+/// The commands that show that a new program has begun, or that this one is leaving: they end a
+/// relay. Identifying the analyser (its version, its description), a new stream, loading a
+/// design, and a restart. `0xD9` ends it too when it asks to leave USB 3 ([`during_relay`]).
+pub const ENDS_A_RELAY: [u8; 6] = [VERSION, DESCRIBE, STREAM_TEST, LOAD, RESTART, ENTER_BOOTLOADER];
+
+/// What a command that arrives while a relay runs does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DuringRelay {
+    /// The relay is ended, then the command is handled.
+    EndsIt,
+    /// The command is handled and the relay runs on: the design's stop, and packets that are
+    /// no command.
+    Passes,
+    /// The command is refused ([`refuse_relaying`]) and the relay runs on. So are the other
+    /// frames to the design, a new setting among them, as long as the link to the FPGA is not
+    /// known to carry one while the relay receives.
+    Refused,
+}
+
+/// What `command` does to a relay that runs.
+pub fn during_relay(command: &[u8]) -> DuringRelay {
+    let Some(&[MARK, code]) = command.first_chunk::<2>() else {
+        return DuringRelay::Passes;
+    };
+    if ENDS_A_RELAY.contains(&code) || (code == TRY_USB3 && command.get(3) == Some(&MODE_LEAVE)) {
+        return DuringRelay::EndsIt;
+    }
+    let stop = code == HSPI
+        && command.get(2) == Some(&HSPI_SEND)
+        && command.get(4..8).is_some_and(|user| {
+            user.iter().rev().fold(0, |all, &byte| all << 8 | u32::from(byte)) & hspi::USER_BITS
+                == hspi::STOP_FRAME
+        });
+    if stop { DuringRelay::Passes } else { DuringRelay::Refused }
+}
+
+/// The reply to a command that is refused because a relay runs.
+pub fn refuse_relaying(command: &[u8], reply: &mut Reply) -> bool {
+    *reply = [0; REPLY_BYTES];
+    reply[0] = MARK;
+    reply[1] = command.get(1).copied().unwrap_or(0);
+    reply[3] = REFUSED_RELAYING;
+    true
+}
 
 /// Every reply is this long.
 pub const REPLY_BYTES: usize = 64;
@@ -129,6 +186,12 @@ pub const CAN_ASK_DESIGN: u8 = 0x04;
 /// all there (its short path), and takes the least time from a burst's end to that arming in
 /// byte 8 of [`STREAM_TEST`].
 pub const CAN_RELAY_SHORT_PATH: u8 = 0x08;
+/// The same byte: the firmware sets the design's light, and switches its outputs off when the
+/// host goes away (`watch.rs`).
+pub const CAN_GUARD_OUTPUTS: u8 = 0x10;
+/// Describe, byte 12: bytes 13 and 14 say the design's state and why the firmware is on USB 2
+/// (`health.rs`).
+pub const CAN_SAY_STATE: u8 = 0x20;
 /// `0xDC`, byte 2.
 pub const HSPI_READ: u8 = 0;
 pub const HSPI_START: u8 = 1;
@@ -166,6 +229,11 @@ pub const SUPPLY_OFF_AND_ON: u8 = 2;
 
 type Reply = [u8; REPLY_BYTES];
 
+mod health;
+pub use health::{LOAD_MS, SILENT_TRIES};
+mod watch;
+pub use watch::{HOST_SILENT_MS, LIGHT_AGAIN_MS, OFF_AGAIN_MS, TRIES};
+
 /// The command handler.
 #[derive(Debug)]
 pub struct Commands {
@@ -185,14 +253,39 @@ pub struct Commands {
     stream: Option<StreamTest>,
     /// What the HSPI block was switched on with, while it is on.
     hspi: Option<Config>,
+    /// What the design is still to be told (`watch.rs`).
+    watch: watch::Watch,
+    /// What is known of the design and of the link (`health.rs`).
+    health: health::Health,
 }
+
+/// How often at most a frame is sent because frames came in while it went out. A relay has
+/// two credits out, so two blocks can still come after it.
+const SENDS: u32 = 8;
 
 /// Sends the first `words` words of the send buffer to the FPGA. A frame the block did not
 /// get out in time leaves it asking the FPGA for ever (a design that does not receive never
 /// answers), so the block is then switched off and on again with its configuration, which
 /// also brings its receive side back to number 0 and buffer 0.
+///
+/// The user field, which says what kind of frame it is, shares its registers with that of a
+/// frame that comes in: a block that ends meanwhile can send ours out as another kind, which the
+/// design refuses without a word. So a capture design's frame is sent again when a frame came
+/// in meanwhile, [`SENDS`] times at most; a second copy of one that arrived does no harm.
 fn send_frame<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: u16) -> hspi::Sent {
-    let mut sent = hardware.hspi_send(user, words);
+    let kinds = hspi::START_FRAME..=hspi::LAST_DESIGN_FRAME;
+    let mut sends = 1;
+    let mut sent;
+    loop {
+        hardware.hspi_write(Register::IntFlag, u32::from(hspi::FLAG_RECEIVED));
+        let before = hardware.hspi_registers().rx_sc;
+        sent = hardware.hspi_send(user, words);
+        let came = sent.flags & hspi::FLAG_RECEIVED != 0 || hardware.hspi_registers().rx_sc != before;
+        if !(sent.done && came && kinds.contains(&(user & hspi::USER_BITS))) || sends == SENDS {
+            break;
+        }
+        sends += 1;
+    }
     if !sent.done {
         hardware.hspi_stop();
         hardware.hspi_start(config);
@@ -207,8 +300,14 @@ fn send_frame<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: u
 /// and the others), the receive buffer the frame went to, the block's flags and status after it,
 /// and from byte 8 the frame's first bytes; the host reads the rest of a longer report from that
 /// buffer (`0xDC` with 4). A design from before the report takes the frame and sends nothing.
+///
+/// A design that is still owed a credit, as after a capture whose relay gave credits ahead,
+/// answers as soon as it has the describe frame, before this gives its own. So the buffer is
+/// not told from the block's toggle before the credit, but from the toggle after the last frame.
 fn ask_design<H: Hardware>(hardware: &mut H, config: Config, within_ms: u8, result: &mut Reply) {
     hardware.hspi_put(0, &[0]);
+    // a frame that came before this one is not the answer to it
+    hardware.hspi_write(Register::IntFlag, u32::from(hspi::FLAG_RECEIVED));
     if !send_frame(hardware, config, hspi::DESCRIBE_FRAME, 1).done {
         result[4] = ASKED_NOT_TAKEN;
         return;
@@ -218,8 +317,10 @@ fn ask_design<H: Hardware>(hardware: &mut H, config: Config, within_ms: u8, resu
         result[4] = ASKED_SILENT;
         return;
     }
-    // the block fills the buffer its toggle pointed at before the frame
-    let buffer = u8::from(config.cfg & hspi::CFG_RX_TOGGLE != 0 && frame.sc_before & hspi::SC_TOGGLE != 0);
+    // the toggle has moved on past the buffer of the last frame, unless its CRC was wrong
+    let flipped = frame.status & hspi::STATUS_CRC == 0;
+    let buffer =
+        u8::from(config.cfg & hspi::CFG_RX_TOGGLE != 0 && (frame.sc_after & hspi::SC_TOGGLE != 0) != flipped);
     result[4] = ASKED_ANSWERED;
     result[5] = buffer;
     result[6] = frame.flags;
@@ -241,7 +342,31 @@ impl Commands {
             usb3_survey: Survey { starts: 0, on_ms: 0, off_ms: 0, link_cfg: 0 },
             stream: None,
             hspi: None,
+            watch: watch::Watch::new(),
+            health: health::Health::new(),
         }
+    }
+
+    /// Restarts the chip, into the bootloader when `stay`. An output the host switched on goes
+    /// off first, as the bootloader tells a design nothing; then the FPGA loses its supply and
+    /// the flash is woken ([`Fpga::leave`]).
+    fn restart<H: Hardware>(&mut self, hardware: &mut H, stay: bool) {
+        if self.watch.outputs {
+            self.host_left();
+            self.tell(hardware);
+        }
+        self.stop_hspi(hardware);
+        self.fpga.leave(hardware);
+        if stay {
+            hardware.set_reset_keep(STAY_MARK);
+        }
+        hardware.reset();
+    }
+
+    /// Restarts into the bootloader, as `0xD1` does: the last way out of a link that no computer
+    /// can enumerate ([`crate::link::Go::Bootloader`]).
+    pub fn enter_bootloader<H: Hardware>(&mut self, hardware: &mut H) {
+        self.restart(hardware, true);
     }
 
     /// Switches the HSPI block off if it is on. Before the FPGA loses its supply: the block
@@ -249,6 +374,20 @@ impl Commands {
     fn stop_hspi<H: Hardware>(&mut self, hardware: &mut H) {
         if self.hspi.take().is_some() {
             hardware.hspi_stop();
+        }
+    }
+
+    /// A command came while a relay was on: the program that started it is gone, or has given
+    /// it up. Its design may still be waiting for a trigger and would take no new trigger
+    /// table, so it is told to stop. A frame the block does not get out is left at that.
+    pub fn relay_left<H: Hardware>(&mut self, hardware: &mut H) {
+        if let Some(config) = self.hspi {
+            hardware.hspi_put(0, &[0]);
+            let _ = send_frame(hardware, config, hspi::STOP_FRAME, 1);
+        }
+        // the program that may have switched an output on is gone
+        if self.watch.outputs {
+            self.watch.off_due();
         }
     }
 
@@ -288,6 +427,8 @@ impl Commands {
     /// Writes the reply to a load that is over. The chip has switched the FPGA's supply on.
     pub fn load_done(&mut self, outcome: &Outcome, reply: &mut [u8; REPLY_BYTES]) {
         self.fpga.was_loaded();
+        self.watch.outputs = false;
+        self.watch.light_due();
         *reply = [0; REPLY_BYTES];
         outcome.write(reply);
         reply[0] = MARK;
@@ -308,6 +449,9 @@ impl Commands {
         let Some(&[MARK, code]) = command.first_chunk::<2>() else {
             return false;
         };
+        self.watch.heard();
+        self.note_start();
+        self.host_takes_the_fpga(hardware, code);
         let [major, minor, patch] = FIRMWARE_VERSION;
         let mut result = [0; REPLY_BYTES];
         let mut done = true;
@@ -321,10 +465,7 @@ impl Commands {
             }
             BOOT_SELECT => self.stay = command.get(2).is_some_and(|&value| value != 0),
             RESTART => {
-                if self.stay {
-                    hardware.set_reset_keep(STAY_MARK);
-                }
-                hardware.reset();
+                self.restart(hardware, self.stay);
                 return false;
             }
             DESCRIBE => {
@@ -343,12 +484,17 @@ impl Commands {
                     | CAN_HSPI
                     | CAN_RELAY;
                 result[11] = u8::from(self.fpga.is_on());
-                result[12] =
-                    CAN_SEND_TO_FPGA | CAN_RELAY_UNTIL_STOPPED | CAN_ASK_DESIGN | CAN_RELAY_SHORT_PATH;
+                result[12] = CAN_SEND_TO_FPGA
+                    | CAN_RELAY_UNTIL_STOPPED
+                    | CAN_ASK_DESIGN
+                    | CAN_RELAY_SHORT_PATH
+                    | CAN_GUARD_OUTPUTS
+                    | CAN_SAY_STATE;
+                result[13] = self.health.design_byte(self.fpga.is_on());
+                result[14] = self.health.usb2_byte(self.link);
             }
             ENTER_BOOTLOADER => {
-                hardware.set_reset_keep(STAY_MARK);
-                hardware.reset();
+                self.enter_bootloader(hardware);
                 return false;
             }
             FPGA_SUPPLY => {
@@ -363,6 +509,12 @@ impl Commands {
                         self.fpga.reload(hardware);
                     }
                     _ => done = false,
+                }
+                if done {
+                    // the design starts anew, with its own light and every output off, or
+                    // has no supply
+                    self.watch.outputs &= command.get(2) == Some(&SUPPLY_ON);
+                    self.watch.light_due();
                 }
                 result[3] = u8::from(self.fpga.is_on());
             }
@@ -542,6 +694,12 @@ impl Commands {
                     bus::SAMPLE_TO_FLASH,
                 ));
             }
+            // no reply: nothing goes on after it
+            #[cfg(feature = "bench-hang")]
+            crate::bench::HANG if crate::bench::asks_to_hang(command) => {
+                hardware.hang();
+                return false;
+            }
             _ => return false,
         }
         result[0] = MARK;
@@ -622,6 +780,7 @@ impl Commands {
                 hardware.hspi_put(at as u16, &words[..count]);
                 if sending {
                     let user = u32::from_le_bytes([a, b, c, d]) & hspi::USER_BITS;
+                    self.watch.frame_sent(user);
                     #[allow(clippy::cast_possible_truncation)]
                     send_frame(hardware, config, user, count as u16).write(result);
                 }
@@ -639,6 +798,7 @@ impl Commands {
                     return REFUSED_HSPI_OFF;
                 };
                 let user = u32::from_le_bytes([a, b, c, d]) & hspi::USER_BITS;
+                self.watch.frame_sent(user);
                 send_frame(hardware, config, user, count).write(result);
                 return 0;
             }
@@ -653,6 +813,7 @@ impl Commands {
                     return REFUSED_HSPI_OFF;
                 };
                 ask_design(hardware, config, within_ms, result);
+                self.host_read_the_design(hardware, result);
                 return 0;
             }
             Some(&HSPI_BUFFER) => {
@@ -696,7 +857,13 @@ mod tests {
     use crate::identity::MODEL_DLA32;
 
     mod ask;
+    mod bench;
     mod edges;
+    mod health;
+    mod link;
+    mod relay;
+    mod send;
+    mod watch;
 
     /// The chip as far as the commands see it: the byte that survives a reset, and how often
     /// the chip was restarted.
@@ -710,10 +877,14 @@ mod tests {
         lines: Vec<Setting>,
         /// What was sent to the flash, in order.
         flash: Vec<Vec<u8>>,
-        /// Whether the flash is in deep power-down.
+        /// Whether the flash is in deep power-down, and whether it was at the last restart.
         asleep: bool,
+        restarted_asleep: bool,
         /// The HSPI block, receiving the send design's frames.
         link: Link,
+        /// How often a bench build was told to hang.
+        #[cfg(feature = "bench-hang")]
+        hangs: u32,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -724,12 +895,18 @@ mod tests {
     }
 
     impl Hardware for Chip {
+        #[cfg(feature = "bench-hang")]
+        fn hang(&mut self) {
+            self.hangs += 1;
+        }
+
         fn set_reset_keep(&mut self, value: u8) {
             self.reset_keep = value;
         }
 
         fn reset(&mut self) {
             self.resets += 1;
+            self.restarted_asleep = self.asleep;
         }
 
         fn set_fpga_supply(&mut self, on: bool) {
@@ -752,6 +929,8 @@ mod tests {
         }
 
         fn flash_exchange(&mut self, out: &[u8], into: &mut [u8]) {
+            let supply = self.supply.iter().rev().find(|&&step| !matches!(step, Supply::Wait(_)));
+            assert_ne!(supply, Some(&Supply::On), "the flash's bus is the FPGA's");
             self.flash.push(out.to_vec());
             match out {
                 [bus::DEEP_POWER_DOWN] => self.asleep = true,
@@ -797,6 +976,9 @@ mod tests {
         }
 
         fn hspi_write(&mut self, register: Register, value: u32) {
+            if register == Register::IntFlag && value & u32::from(hspi::FLAG_RECEIVED) != 0 {
+                self.link.waiting = false;
+            }
             self.link.written.push((register, value));
         }
 
@@ -860,6 +1042,17 @@ mod tests {
     }
 
     #[test]
+    fn a_relay_left_behind_tells_the_design_to_stop() {
+        let (mut commands, mut chip) = firmware();
+        commands.relay_left(&mut chip);
+        assert!(chip.link.sent.is_empty(), "the block is off");
+        send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, 1]).unwrap();
+        send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
+        commands.relay_left(&mut chip);
+        assert_eq!(chip.link.sent, [(hspi::STOP_FRAME, vec![0])]);
+    }
+
+    #[test]
     fn describe_gives_the_version_the_model_and_the_link() {
         let (mut commands, mut chip) = firmware();
         let reply = send(&mut commands, &mut chip, &[MARK, DESCRIBE]).unwrap();
@@ -890,9 +1083,14 @@ mod tests {
         assert_eq!(reply[11], 0, "the supply is off until the firmware starts");
         assert_eq!(
             reply[12],
-            CAN_SEND_TO_FPGA | CAN_RELAY_UNTIL_STOPPED | CAN_ASK_DESIGN | CAN_RELAY_SHORT_PATH
+            CAN_SEND_TO_FPGA
+                | CAN_RELAY_UNTIL_STOPPED
+                | CAN_ASK_DESIGN
+                | CAN_RELAY_SHORT_PATH
+                | CAN_GUARD_OUTPUTS
+                | CAN_SAY_STATE
         );
-        assert!(reply[13..].iter().all(|&byte| byte == 0));
+        assert!(reply[13..].iter().all(|&byte| byte == 0), "no supply, and no reason said");
 
         let mut unknown = Commands::new(0xFF, LINK_USB2);
         let reply = send(&mut unknown, &mut chip, &[MARK, DESCRIBE]).unwrap();
@@ -939,6 +1137,34 @@ mod tests {
         let (mut commands, mut chip) = firmware();
         assert_eq!(send(&mut commands, &mut chip, &[MARK, ENTER_BOOTLOADER]), None);
         assert_eq!((chip.resets, chip.reset_keep), (1, STAY_MARK));
+    }
+
+    #[test]
+    fn the_flash_is_woken_before_every_restart() {
+        type Restarts = fn(&mut Commands, &mut Chip);
+        let ways: [(&str, Restarts); 4] = [
+            ("0xD1", |commands, chip| assert!(send(commands, chip, &[MARK, ENTER_BOOTLOADER]).is_none())),
+            ("0x89 and 0x90", |commands, chip| {
+                send(commands, chip, &[MARK, BOOT_SELECT, 1]).unwrap();
+                assert!(send(commands, chip, &[MARK, RESTART]).is_none());
+            }),
+            ("0x90 alone", |commands, chip| assert!(send(commands, chip, &[MARK, RESTART]).is_none())),
+            ("no computer could enumerate it", |commands, chip| commands.enter_bootloader(chip)),
+        ];
+        for (what, restart) in ways {
+            // after a load over USB, for which the chip sent the flash to sleep
+            let (mut commands, mut chip) = firmware();
+            commands.start(&mut chip);
+            send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
+            commands.load_done(&Outcome::default(), &mut [0; REPLY_BYTES]);
+            chip.asleep = true;
+            chip.supply.clear();
+            restart(&mut commands, &mut chip);
+            assert_eq!((chip.resets, chip.restarted_asleep), (1, false), "{what}");
+            assert_eq!(chip.supply[..2], [Supply::Off, Supply::Wait(crate::fpga::OFF_MS)], "{what}");
+            assert!(chip.link.on.is_none(), "{what}: nothing drives into an FPGA without supply");
+            assert_eq!(chip.reset_keep, if what == "0x90 alone" { 0 } else { STAY_MARK }, "{what}");
+        }
     }
 
     #[test]

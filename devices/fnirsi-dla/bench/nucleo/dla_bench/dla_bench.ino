@@ -31,7 +31,14 @@
 //   HELD            -> OK HELD low <hex32> high <hex32>   undriven inputs that something
 //                                         else holds low or high; run it before OUT
 //   STATUS          -> OK <driven hex32> <levels hex32> <jtag state>
+//   PAT <kind> <steps/s> <seed>  -> OK PAT ...   drives the pattern of pattern.h on the
+//                                         inputs OUT named, one step after another until
+//                                         stopped. Kinds: busy, slow, burst, one<n>, rare.
+//                                         Steps: 10 to 500000 a second
+//   PAT STOP        -> OK                 stops it; the driven inputs go low
+//   PAT STATUS      -> OK PAT <steps> <late refills>
 //   STOP            -> OK                 lets go of everything, as after a reset
+// OUT, SET, SETM, ALL0, STOP and JTAG FIND end a running pattern.
 //
 // What is safe by construction:
 // - After a reset every pin wired to the analyser is an input. Nothing is driven until a
@@ -60,12 +67,14 @@
 // nucleo.md, "Loading a design".
 //
 // Not here yet: the PWM measurement, the console, the analogue level, and
-// the generator's patterns and protocols.
+// the generator's protocols.
 
 #include "Arduino.h"
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "pattern.h"
 
 namespace {
 
@@ -186,6 +195,177 @@ void command_held() {
   reply("OK HELD low %08lx high %08lx (bit n = INn; a set bit means something else drives "
         "that line)",
         static_cast<unsigned long>(held_low), static_cast<unsigned long>(held_high));
+}
+
+// ---- the pattern -----------------------------------------------------------------------
+
+// TIM1 and four DMA streams write one word a step to the four ports' set/reset registers, so
+// the edges come from hardware and no interrupt can shift one. The interrupt only computes
+// the steps that come later. The four streams answer the same compare value and the DMA
+// serves them one after the other (D, E, F, G), so the ports switch a little apart: not
+// measured; expected tens of nanoseconds, which the checker's tolerance covers.
+constexpr uint16_t RING = 1024;  // steps in each port's ring, refilled by halves
+// DMA1 cannot reach the DTCM, so the rings are in the first 16 KB of the AHB SRAM of domain 2,
+// which nothing else here uses.
+uint32_t* const RINGS = reinterpret_cast<uint32_t*>(0x30000000UL);  // PORT_COUNT * RING words
+DMA_Stream_TypeDef* const STREAMS[PORT_COUNT] = {DMA1_Stream0, DMA1_Stream1, DMA1_Stream2,
+                                                 DMA1_Stream3};
+DMAMUX_Channel_TypeDef* const MUXES[PORT_COUNT] = {DMAMUX1_Channel0, DMAMUX1_Channel1,
+                                                   DMAMUX1_Channel2, DMAMUX1_Channel3};
+const uint32_t REQUESTS[PORT_COUNT] = {DMA_REQUEST_TIM1_CH1, DMA_REQUEST_TIM1_CH2,
+                                       DMA_REQUEST_TIM1_CH3, DMA_REQUEST_TIM1_CH4};
+
+pattern::Pattern running = {pattern::Kind::Busy, 0, 0, 0};
+bool pattern_on = false;
+volatile uint64_t next_step = 0;  // the first step not yet computed
+volatile uint32_t late = 0;       // refills that came too late: old steps were sent again
+
+// The bits of ports D, E, F and G that carry the inputs of `w` (the INPUTS table above).
+inline void port_bits(uint32_t w, uint32_t bits[PORT_COUNT]) {
+  bits[0] = w & 0x000000FF;                             // IN0-7 on PD0-7
+  bits[1] = (w & 0x0000FF00) | ((w >> 24) & 0xFD);      // IN8-15, IN24, IN26-31
+  bits[2] = (w >> 16) & 0xFF;                           // IN16-23 on PF0-7
+  bits[3] = (w >> 24) & 0x02;                           // IN25 on PG1
+}
+
+void fill_half(uint16_t half) {
+  uint32_t mask[PORT_COUNT];
+  port_bits(driven, mask);
+  uint64_t k = next_step;
+  const uint16_t first = half * (RING / 2);
+  for (uint16_t i = first; i < first + RING / 2; i++, k++) {
+    uint32_t bits[PORT_COUNT];
+    port_bits(pattern::word(running, k), bits);
+    for (uint8_t p = 0; p < PORT_COUNT; p++) {
+      RINGS[p * RING + i] = (bits[p] & mask[p]) | ((~bits[p] & mask[p]) << 16);
+    }
+  }
+  next_step = k;
+  for (uint8_t p = 0; p < PORT_COUNT; p++) {
+    SCB_CleanDCache_by_Addr(&RINGS[p * RING + first], RING / 2 * sizeof(uint32_t));
+  }
+}
+
+void pattern_stop() {
+  if (!pattern_on) return;
+  TIM1->CR1 = 0;
+  TIM1->DIER = 0;
+  HAL_NVIC_DisableIRQ(DMA1_Stream0_IRQn);
+  for (uint8_t p = 0; p < PORT_COUNT; p++) {
+    STREAMS[p]->CR = 0;
+    while (STREAMS[p]->CR & DMA_SxCR_EN) {
+    }
+  }
+  pattern_on = false;
+  levels = 0;
+  write_levels();
+}
+
+// Starts the timer at `step_hz`, after 100 ms with every driven input low, so that step 0 is
+// the first edge a waiting checker sees. Returns the rate the timer really runs at.
+double pattern_start(const pattern::Pattern& wanted) {
+  pattern_stop();
+  levels = 0;
+  write_levels();
+  delay(100);
+  running = wanted;
+  next_step = 0;
+  late = 0;
+  __HAL_RCC_D2SRAM1_CLK_ENABLE();
+  __HAL_RCC_DMA1_CLK_ENABLE();
+  __HAL_RCC_TIM1_CLK_ENABLE();
+  fill_half(0);
+  fill_half(1);
+  DMA1->LIFCR = 0x0F7D0F7D;  // every flag of streams 0 to 3
+  for (uint8_t p = 0; p < PORT_COUNT; p++) {
+    MUXES[p]->CCR = REQUESTS[p];
+    STREAMS[p]->FCR = 0;  // direct mode
+    STREAMS[p]->PAR = reinterpret_cast<uint32_t>(&PORTS[p]->BSRR);
+    STREAMS[p]->M0AR = reinterpret_cast<uint32_t>(&RINGS[p * RING]);
+    STREAMS[p]->NDTR = RING;
+    STREAMS[p]->CR = DMA_SxCR_PL | DMA_SxCR_MSIZE_1 | DMA_SxCR_PSIZE_1 | DMA_SxCR_MINC |
+                     DMA_SxCR_CIRC | DMA_SxCR_DIR_0 |
+                     (p == 0 ? DMA_SxCR_HTIE | DMA_SxCR_TCIE : 0);
+    STREAMS[p]->CR |= DMA_SxCR_EN;
+  }
+  HAL_NVIC_SetPriority(DMA1_Stream0_IRQn, 1, 0);
+  HAL_NVIC_EnableIRQ(DMA1_Stream0_IRQn);
+  // The APB2 timers run at twice the bus clock when the bus is divided.
+  uint32_t clock = HAL_RCC_GetPCLK2Freq();
+  if ((RCC->D2CFGR & RCC_D2CFGR_D2PPRE2) >= RCC_D2CFGR_D2PPRE2_DIV2) clock *= 2;
+  const uint32_t ticks = (clock + running.step_hz / 2) / running.step_hz;
+  const uint32_t prescale = (ticks - 1) / 65536 + 1;
+  const uint32_t period = ticks / prescale;
+  TIM1->CR1 = 0;
+  TIM1->CR2 = 0;
+  TIM1->PSC = prescale - 1;
+  TIM1->ARR = period - 1;
+  TIM1->CCR1 = TIM1->CCR2 = TIM1->CCR3 = TIM1->CCR4 = 1;
+  TIM1->EGR = TIM_EGR_UG;  // takes the prescaler
+  TIM1->SR = 0;
+  TIM1->DIER = TIM_DIER_CC1DE | TIM_DIER_CC2DE | TIM_DIER_CC3DE | TIM_DIER_CC4DE;
+  pattern_on = true;
+  TIM1->CR1 = TIM_CR1_CEN;  // no pin is given to the timer: it only asks the DMA
+  return static_cast<double>(clock) / (static_cast<double>(prescale) * period);
+}
+
+void command_pattern(char** save) {
+  const char* what = strtok_r(nullptr, " \t", save);
+  if (what != nullptr && strcmp(what, "STOP") == 0) {
+    pattern_stop();
+    reply("OK");
+    return;
+  }
+  if (what != nullptr && strcmp(what, "STATUS") == 0) {
+    noInterrupts();
+    const uint64_t computed = next_step;
+    const uint32_t missed = late;
+    interrupts();
+    // the steps computed, which run up to one ring ahead of those sent
+    reply("OK PAT %s %lu steps computed, %lu late refills", pattern_on ? "on" : "off",
+          static_cast<unsigned long>(computed), static_cast<unsigned long>(missed));
+    return;
+  }
+  pattern::Pattern wanted = {pattern::Kind::Busy, 0, 0, 0};
+  bool known = what != nullptr;
+  if (known && strcmp(what, "busy") == 0) {
+    wanted.kind = pattern::Kind::Busy;
+  } else if (known && strcmp(what, "slow") == 0) {
+    wanted.kind = pattern::Kind::Slow;
+  } else if (known && strcmp(what, "burst") == 0) {
+    wanted.kind = pattern::Kind::Burst;
+  } else if (known && strcmp(what, "rare") == 0) {
+    wanted.kind = pattern::Kind::Rare;
+  } else if (known && strncmp(what, "one", 3) == 0) {
+    char* end = nullptr;
+    const long n = strtol(what + 3, &end, 10);
+    known = end != what + 3 && *end == '\0' && n >= 0 && n < INPUT_COUNT;
+    wanted.kind = pattern::Kind::One;
+    wanted.one = static_cast<uint8_t>(n);
+  } else {
+    known = false;
+  }
+  const char* rate_text = strtok_r(nullptr, " \t", save);
+  const char* seed_text = strtok_r(nullptr, " \t", save);
+  char* rate_end = nullptr;
+  char* seed_end = nullptr;
+  wanted.step_hz = rate_text == nullptr ? 0 : strtoul(rate_text, &rate_end, 10);
+  wanted.seed = seed_text == nullptr ? 0 : strtoul(seed_text, &seed_end, 10);
+  if (!known || rate_text == nullptr || *rate_end != '\0' || wanted.step_hz < 10 ||
+      wanted.step_hz > 500000 || seed_text == nullptr || *seed_end != '\0') {
+    reply("ERR PAT needs busy, slow, burst, one<n> or rare, then 10 to 500000 steps a second "
+          "and a start value; or STOP or STATUS");
+    return;
+  }
+  if (driven == 0) {
+    reply("ERR PAT drives the inputs OUT named, and none is named yet");
+    return;
+  }
+  const double real = pattern_start(wanted);
+  reply("OK PAT %s at %lu.%03lu steps a second on %08lx, start value %lu", what,
+        static_cast<unsigned long>(real),
+        static_cast<unsigned long>((real - static_cast<unsigned long>(real)) * 1000),
+        static_cast<unsigned long>(driven), static_cast<unsigned long>(wanted.seed));
 }
 
 // ---- JTAG ------------------------------------------------------------------------------
@@ -446,6 +626,7 @@ void command_jtag_find(long n) {
     reply("ERR IN%ld is not driven by the Nucleo; name it in OUT first", n);
     return;
   }
+  pattern_stop();
   const uint32_t before = levels;
   memset(follows, 0xFF, CELL_BYTES);
   memset(inverted, 0xFF, CELL_BYTES);
@@ -764,6 +945,7 @@ void handle(char* text) {
       reply("ERR OUT needs up to 8 hex digits; bit n = INn");
       return;
     }
+    pattern_stop();
     set_driven(mask);
     reply("OK");
   } else if (strcmp(word, "SET") == 0) {
@@ -784,6 +966,7 @@ void handle(char* text) {
       reply("ERR IN%ld is not driven by the Nucleo; name it in OUT first", n);
       return;
     }
+    pattern_stop();
     levels = level_text[0] == '1' ? (levels | bit) : (levels & ~bit);
     write_levels();
     reply("OK");
@@ -798,10 +981,14 @@ void handle(char* text) {
             static_cast<unsigned long>(mask), static_cast<unsigned long>(driven));
       return;
     }
+    pattern_stop();
     levels = mask;
     write_levels();
     reply("OK");
+  } else if (strcmp(word, "PAT") == 0) {
+    command_pattern(&save);
   } else if (strcmp(word, "ALL0") == 0) {
+    pattern_stop();
     levels = 0;
     write_levels();
     reply("OK");
@@ -813,6 +1000,7 @@ void handle(char* text) {
     reply("OK %08lx %08lx %s", static_cast<unsigned long>(driven),
           static_cast<unsigned long>(levels), state);
   } else if (strcmp(word, "STOP") == 0) {
+    pattern_stop();
     set_driven(0);
     jtag_off();
     reply("OK");
@@ -822,6 +1010,15 @@ void handle(char* text) {
 }
 
 }  // namespace
+
+// Half a ring was sent: compute it anew while the other half goes out.
+extern "C" void DMA1_Stream0_IRQHandler(void) {
+  const uint32_t flags = DMA1->LISR & (DMA_LISR_HTIF0 | DMA_LISR_TCIF0);
+  DMA1->LIFCR = flags;  // the clear bits lie where the flags do
+  if (flags == (DMA_LISR_HTIF0 | DMA_LISR_TCIF0)) late = late + 1;
+  if (flags & DMA_LISR_HTIF0) fill_half(0);
+  if (flags & DMA_LISR_TCIF0) fill_half(1);
+}
 
 void setup() {
   // Every pin towards the analyser is an input after a reset, and stays one until asked.

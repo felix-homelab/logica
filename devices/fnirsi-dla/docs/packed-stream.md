@@ -128,8 +128,8 @@ choice differs from the sample-at-a-time encoder's, and the reference for it is
 - **A block before the trigger's word** (`word_packer`'s `in_cut`, #241): the word whose first
   sample the trigger fired on begins a block with flag bit 5, and the block in work goes out before
   it, as by time. A block still holds whole words: the design moves the samples so that the
-  trigger's is a word's first. If that word is dropped, no block carries the bit. No design drives
-  this yet. `packed::WordEncoder::cut` is the same in the reference.
+  trigger's is a word's first. If that word is dropped, no block carries the bit. The fast design's
+  release build drives it, in simulation. `packed::WordEncoder::cut` is the same in the reference.
 - **Words dropped** (no room on the way to the link) are dropped between whole blocks: the block
   in work is sent first, the words are counted, and the next block's first index is further on
   by their samples with flag bit 4, as a plain design's whole blocks. No block is cut short and
@@ -362,6 +362,10 @@ with words that say what is wrong.
   at divide 1 (1 GS/s), 8 at 2, 16 at 4, 32 at 8 (125 MS/s), each needing the memory. The
   driver offers those rates as the width's top and, after a capture there that dropped, says
   why in a note.
+- **Tag 14 (interface number)**, one word, added 2026-12-24 (#240): changes when an older
+  firmware or host could not use the design. A report without it is of interface 1, the only one
+  there is, so no design sends it yet. Our firmware says in its description when the number is not
+  its own.
 - **Tag 13 (rates offered)**, added 2026-12-23 (#241) for the fast design's release builds
   (`gateware/fast`, "The release build"): of the rates the widths allow, only those whose bit is
   set are to be offered. Those builds set all 15, so the rates the stock analyser lacks, such as
@@ -387,14 +391,56 @@ of that width), so the engine's existing check by the count of enabled channels 
 "rates depend on the channel count" needs; the contract does not change. With a report the
 driver picks the narrowest width that holds the number of channels, builds the lane map from
 the inputs chosen (in order, with the lowest unused inputs filling the lanes left over, which
-the capture ignores) and sends none when those are the first inputs. A trigger on an input
-that is not read is refused. `OurAnalyser::with_report` takes a report.
+the capture ignores) and sends none when those are the first inputs. To a design that takes
+them (tag 12, "Settings frames") the start also names the lanes in use in word 10, folded or not,
+so that the spare lanes are 0; such a start has 12 words and carries the map even when it is the
+first inputs. A trigger in the start's words on an input that is not read is refused (a trigger
+table may name any input, "The trigger"). `OurAnalyser::with_report` takes a report.
 
-**Trigger.** The driver offers one trigger level when the report gives a window (tag 6, a depth
-above 0) and none when it does not, and then refuses a trigger before anything is sent: a design
-without a window does not read the start's trigger words, so the capture would begin at once and
-only say that the trigger did not fire. The fast design reports no window. A design that did not
-report itself keeps its one level.
+**Trigger.** A design with a trigger table (tag 9) and settings (tag 12) is offered with the
+table's levels; see "The driver's side of the table" below. Otherwise the driver offers one trigger
+level when the report gives a window (tag 6, a depth above 0) and none when it does not, and then
+refuses a trigger before anything is sent: a design without either does not read the start's
+trigger words, so the capture would begin at once and only say that the trigger did not fire. A
+design that did not report itself keeps its one level.
+
+**The driver's side of the table** (#241, slice D1, added 2026-12-23; tested against the fake
+firmware, and run on a DLA-32 Plus the same day: build 228, the fast release pattern, firmware of
+#227 (it says 0.2.0), nothing wired, outputs off, the driver of `main` at `16b1c2c` changed locally,
+not committed, to ask the design for its report twice. About 38,000 captures: the trigger on the
+right sample in every one that ran; the pattern ignores the lane map, so that a trigger on an input
+and the capture of that input agree is not shown. Four faults came out around it (#241), whose fixes
+(#274, #275, #276, #277, #282, #285) ran on 2026-12-24 with firmware 0.1.0, builds 245 and 246 and
+the driver of `main` at `2f89fa1`: none of the faults was seen again, though the stop is not proven
+gone ([what ran](../../../firmware/application/README.md#installed-on-2026-12-24-what-ran)). Real
+signals on the inputs and the lanes in use have not been checked). Before the start the driver sends
+the table under a new nonce (counted on from a random one, never 0) and asks for the status: only
+when a status gives that nonce back does a start follow, of 12 words, word 11 bit 0 set and the
+nonce. A design that answers without the nonce gets a stop and the table once more, as it refuses a
+table while a capture runs; if it is still not confirmed nothing is captured and the driver says so.
+The bench saw a stop that did not end the capture (#241, 2026-12-23): the driver copes with that.
+The likely cause found since is in the firmware (#282; a second fault of the same kind in the
+design, #285); both ran on 2026-12-24, where no capture was affected in about 9,000 stops but the
+design counted 2 refused frames of unknown type. The status after a capture without the trigger
+counts only with that nonce as both the table's and the start's, so that one from before the start
+does not say how far it got. The conditions name inputs, so inputs that are not captured and folded
+captures can trigger where tag 9 says so. It reads the stream with `StartRule::BeforeTrigger` and
+the report's 250 words, and **keeps the last 32 samples** before the trigger's (sample times, also
+folded; fewer in a capture of 32 samples or less), so the trigger is at sample 32. A continuous
+level, a count outside 1 to the report's most and two different conditions on one input are refused.
+When a capture ends without the trigger, the driver asks once more and says which level was waited
+for. The trigger position is not used in a Stream.
+
+**What the driver puts right is counted** (`driver/src/tally.rs`, #300): the tables sent again
+after a stop, and by how much the design's count of refused frames went up while the analyser was
+open. Nobody in the app is told; `dla_trigger` prints both at its end. A table sent again means a
+refused table or a stop that did not go; a refused frame without one is another frame, such as a
+first copy the firmware repeated by itself (#282).
+
+**A capture that ends because the program was held up says so.** When the driver took nothing of
+the stream for 2 s or more, by the wall clock, and the stream then fails or stays silent, the error
+gives that time and what the link said, instead of "the capture design stopped sending" (#300).
+Tested against the fake firmware; not run on a device.
 
 **Folded captures (1 and 2 channels).** A report with the folds flag makes the driver offer 1 GS/s
 for up to 2 channels. When 1 or 2 channels are asked for at the base rate and no width takes
@@ -408,7 +454,7 @@ runs), so a fold costs no more than the width it rides on; a run of one value wh
 differ is a periodic signal and is unfolded as far as the capture takes it (a run may be 2^32
 samples). Dropped samples and lost blocks are counted and placed in sample times, and the
 levels are held at the last sample time of the sample before. **A folded capture has no
-trigger:** the design compares whole 4-lane samples, and a channel's level is in one lane for
+trigger through a window:** that design compares whole 4-lane samples, and a channel's level is in one lane for
 each sample time, so no mask says "this channel high"; the driver refuses a trigger with the
 reason. A report without the flag offers no 1 GS/s for these channel counts (they capture at
 500 MS/s in the 4-lane mode, not folded).
@@ -424,16 +470,32 @@ cannot (every one before #227, also 0.2.0) is not asked. A design from before th
 one before the fast design's builds with the modes) either sends nothing, or, where a credit
 alone starts it, answers with a block, which is not a report. A design that sends nothing or
 takes no frame leaves the fixed capabilities; so does an answer that cannot be read as a
-report, and the first capture then says why in a note. That firmware is tested against the
-driver and installed since 2026-12-20; one report has been read on a device (2026-12-23, the
-fast pattern design, version 0.3.0). A design ignores the describe frame's payload; the layout
-is what the design's simulation and the driver are written against.
+report. The first capture then says why in a note, and **a trigger is refused** when
+configured: whether the design would wait is not known, and one that ignores the start's trigger
+words would capture at once. Designs from before the report therefore take no trigger on a
+firmware that can ask; on one that cannot, they do as before.
+
+**Answers from before.** Firmware from before the fix of #276 often passes on an older answer, or a
+block of a capture, instead of the answer to the frame it has just sent (#241), and the describe
+frame carries nothing that an answer gives back. So the driver asks up to 4 times: for a report
+until two answers in a row are the same (or takes the last that read), for a status until one holds
+the nonce just sent. That firmware is tested against the driver and installed since 2026-12-20;
+reports have been read on a device on 2026-12-23 (the fast pattern design, version 0.3.0, and the
+release pattern builds 176 and 228, versions 0.4.0 and 0.6.0), and on 2026-12-24 (builds 246 and
+245, version 0.9.0, firmware 0.1.0). A design ignores the describe frame's payload; the layout is
+what the design's simulation and the driver are written against.
 
 ### Features and status words
 
-Added 2026-12-23 (#241, [ADR 0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)).
-No design sends them yet, and the driver does not use them yet. A field that is absent means the
-design does not have the feature.
+Added 2026-12-23 (#241, [ADR
+0020](../../../docs/adr/0020-one-capture-design-settings-and-report.md)). The fast design's builds
+with the modes send tag 12 and the status words since version 0.5.0 of their reports, and take the
+lanes in use since 0.6.0, in simulation ([gateware/fast](../../../gateware/fast/README.md), "The
+settings and the status"), and its release build tags 9 and 11; no design sends tag 10 yet. On a
+device the status words and tag 9 have been used with build 228 ("The driver's side of the table");
+tag 11 and the lanes in use have not. The driver uses tags 9, 11 and 12, for the trigger, the
+outputs ("The driver's side of the outputs") and the lanes in use, and does not use tag 10 yet. A
+field that is absent means the design does not have the feature.
 
 | Tag | Content |
 |---|---|
@@ -454,7 +516,7 @@ them. Report and status fit one frame of 64 words.
 | 1 | the nonce of the start in force in 15:0, of the trigger table in 31:16 |
 | 2 | the nonce of the outputs frame in 15:0, the outputs that are on in 19:16 |
 | 3 | the trigger in bits 1:0 (0 none, 1 waiting, 2 fired), the level reached in 12:8 |
-| 4 | frames refused |
+| 4 | frames refused: a wrong CRC, unknown free bits, or a settings frame that is not as below or for a feature the design does not report |
 | last | the XOR of the status words before it |
 
 A status without the mark or with a wrong XOR is not taken (`Report::status`), so zeros or an
@@ -462,17 +524,118 @@ old buffer do not pass for one.
 
 ### Settings frames
 
-For a design that reports tag 12 (`protocol/src/settings.rs`); no design takes them yet. Each
-frame but the start says the settings version (1) in bits 7:0 of its word 0 and a nonce in
-31:16, which comes back in the status words. A design takes a frame only when its CRC is right
-and its version is the design's; anything else changes nothing.
+For a design that reports tag 12 (`protocol/src/settings.rs`). The fast design takes the start's
+nonce and lanes in use, and its release build all three others. Each frame but the start says the
+settings version (1) in bits 7:0 of its word 0 and a nonce in 31:16, which comes back in the status
+words. A design takes a frame only when its CRC is right and its version is the design's; anything
+else changes nothing.
 
 | Free bits | Frame | Words |
 |---|---|---|
-| 1 | start | words 0 to 9 as before; word 10: the lanes in use, a bit each (0: all); word 11: bit 0 wait for the trigger table, 31:16 the nonce. A start this long carries a lane map in words 6 to 8, which below 32 lanes must name the inputs |
+| 1 | start | words 0 to 9 as before; word 10: the lanes in use, bit i for lane i of the map, or for channel i when folded (0: all; bits past the width mean nothing); the design sends the others as 0; word 11: bit 0 wait for the trigger table, 31:16 the nonce. A start this long carries a lane map in words 6 to 8, which below 32 lanes must name the inputs |
 | 4 | trigger table | word 0: levels (1 to 16) in 12:8; words 1 to 4: the 16 counts, a byte each (1 to 255 for the levels there are); then 4 words a level, 4 bits an input, input 0 lowest: low 0, high 1, off 2, rising 3, falling 4, either edge 5 |
 | 5 | outputs | word 0: the outputs on in 11:8, align in 12; then for each of the four its period and high time in the design's units. A period of an output that is on is 1 to 2^28 - 1, the high time at most the period |
 | 6 | light | word 0: the state in 11:8: off 0, ready 1, on USB 2 2, fault 3 |
+
+Our MCU firmware sends the light by itself, and an outputs frame with every output off when the
+host goes away, to a design that reports tag 12 and to no other
+([the firmware](../../../firmware/application/README.md#what-it-does-today); capability bit `0x10` of the
+describe reply's second byte). A host that keeps an output on has to send the firmware a
+command, or take a running stream, at least every 5 s (`ours::HOST_SILENT_MS`); otherwise the
+firmware switches the outputs off. While a capture waits for its trigger that command is one
+the relay refuses (`0xD3`). The firmware's frames carry the nonce 0.
+
+### The driver's side of the outputs
+
+The driver (`driver/src/outputs.rs`, #241, slice D2, added 2026-12-24; tested against the fake
+firmware and design; on a device, 2026-12-24, only the frame that switches all off at an opening has
+run, and no output has been switched on) sets them **between captures only**: during one the
+firmware refuses the frame, so the driver offers no queue, and the engine says that the outputs can
+be changed once the capture has ended.
+
+- **Offered** only with a design that reports tag 11 and settings version 1, and firmware with
+  capability bit `0x10`, which switches them off when the computer goes away.
+- **Values.** 1 Hz to 20 MHz and 0 to 100 percent, as for the stock analyser; anything else is
+  refused with the reason. The period and the high time are rounded to the design's unit (5 ns),
+  and the device list then holds what the output really does: 3 MHz is 67 units, 2.985 MHz, and at
+  20 MHz (10 units) the duty moves in steps of 10 percent.
+- **Confirmed.** An output counts as on only when the status gives the frame's nonce and the
+  output's bit back, and as off only when it says off. A frame that is not confirmed is followed by
+  one that switches all off; an off that is not confirmed is an error, the output stays listed as
+  on, and the driver stops holding it on, so that the firmware's 5 s take effect.
+- **Off** when the analyser is opened (which fails if that is not confirmed), closed or dropped,
+  after a capture or a setting that fails, and by the firmware.
+- **Held on** by a thread of the analyser's that asks for the MCU's ports (`0xD3`) once a second
+  while an output is on and the analyser is idle. During a capture the stream does that, and each
+  quiet wait of 250 ms sends the same command, which the relay refuses.
+- **Through a capture they stay on**: a start and a stop of the design leave them alone
+  ([gateware/fast](../../../gateware/fast/README.md#the-outputs)), and the firmware switches them off
+  only for the reasons above.
+
+**Where it differs from the stock analyser:** no change while a capture runs; a running output
+keeps its phase across captures; the 5 s guard; the rounding above (the stock firmware takes whole
+hertz and percent).
+
+**After the computer slept.** The firmware then switched the outputs off and nobody heard it. So
+when more than those 5 s lie between two commands that went through, by the wall clock (it counts
+sleep, which Rust's `Instant` does not on macOS and Linux), the driver asks the design again before
+it says anything of an output, and before it sends a setting: what the design says is off is listed
+off and stays off. The design is asked for more than one answer and the last one counts. One that
+does not answer is sent an off. The engine asks for this at every `device.list` and `session.get`
+(`Device::refresh_outputs`), and the window says that an output went off and why. Against the fake
+firmware and design; a sleeping computer has not been tried.
+
+## The trigger
+
+The rule of our capture design's trigger (#241, added 2026-12-23). The protocol crate's
+`trigger::Trigger` is its reference. The fast design's part for it
+([`fast_trigger.v`](../../../gateware/fast/README.md#the-trigger)) agrees with it in simulation, and
+its release build has the part in it, which ran on a DLA-32 Plus on 2026-12-23 (build 228, on the
+test pattern, nothing wired: "The driver's side of the table") and on 2026-12-24 (builds 246 and
+245), not yet on signals on the inputs.
+The table is the settings frame's (above).
+
+- It looks at the **samples the capture keeps** (after the divider), of **all 32 inputs**,
+  whether they are captured or not.
+- A sample matches a level when every condition holds. An edge compares with the kept sample
+  before, so two edges in a level fall on the same sample, and the capture's first sample has no
+  edge.
+- A level is complete when it has counted to its count. The next one looks from the sample
+  **after** it. The sample that completes the last level is the one the trigger fires on.
+- A level with an edge condition counts every sample that matches. A level of low and high only
+  counts each time it *becomes* true, and counts at once if it is true at the first sample it
+  looks at. So a level with no condition is true once, and with a count above 1 never completes.
+  The stock analyser's count was measured with edges only; for levels this is our choice.
+- **What a capture that waits sends** (a start with word 11 bit 0): nothing until the trigger fires;
+  then block 0 with the samples before the trigger's, 250 words of them (tag 9 says how many), and
+  block 1, which begins with the trigger's sample and has flag bit 5. Index 0 is so the first of the
+  samples before, not the first after the start. A stop before it fires gives an empty last block
+  alone.
+- **The order**: the table, then the start, then the start's first credit. A table that comes while a
+  capture runs is refused and counted. The table in force stays for the next captures.
+- It looks from a given sample on. The design is to look once it holds the block that comes
+  before the trigger's, so from 250 times the samples in a word; an edge at that sample compares
+  with the one before.
+
+### The vectors
+
+`cargo run -p logica-fnirsi-dla-protocol --example trigger_vectors -- <folder> [random cases]
+[seed]` writes `vectors.hex` for the design's testbench: a directed set and 200 random cases, one
+36-bit number a line for `$readmemh`, the kind in bits 35:32 and the value in 31:0. A case is its
+lines of kind 1, 2, 3 and 4, in this order:
+
+| Kind | Value |
+|---|---|
+| 1 | a word of the trigger table's frame, in order (5 words and 4 a level) |
+| 2 | the first sample the trigger looks at |
+| 3 | a kept sample, all 32 inputs, input 0 in bit 0; the first is sample 0 |
+| 4 | the end of the case: the sample it fires on, `ffffffff` for none |
+| f | the end of the file (value 0) |
+
+At a divide above 1 the testbench gives each sample at the sample time the divide keeps, and the
+opposite of every input at the others. `trigger_check
+<vectors.hex> <fired>` takes a file with the sample the design fired on in each case, one a line
+in hexadecimal, and compares it with the reference.
 
 ## What the reader checks
 
@@ -550,7 +713,5 @@ be; they are covered by the tests in `protocol/` and the driver only.
 
 ## Not decided
 
-- How the stream is asked for and how a capture's settings travel (rate, channels, trigger):
-  that belongs to the commands of our firmware.
-- Whether the memory of the analyser holds blocks as they are sent, or samples packed in
-  another way.
+- What the analyser's memory holds in a Buffer mode, which is not started: blocks as they are
+  sent, as in Stream, or samples packed in another way.

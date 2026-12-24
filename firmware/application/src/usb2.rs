@@ -10,6 +10,8 @@ use core::ptr::{read_volatile, write_volatile};
 
 use logica_dla_bootloader::usb::{BULK_BYTES, COMMAND_ENDPOINT, Control, EP0_BYTES, REPLY_ENDPOINT, control};
 use logica_dla_firmware::commands::REPLY_BYTES;
+use logica_dla_firmware::link::{Host, Seen};
+use logica_dla_firmware::serial::Answer;
 
 use crate::ch569::Reg;
 
@@ -72,6 +74,8 @@ pub struct Usb2 {
     configuration: u8,
     /// Whether the host has sent a request since the device was switched on.
     heard: bool,
+    /// What the host has done to set the device up.
+    host: Host,
 }
 
 impl Usb2 {
@@ -86,7 +90,7 @@ impl Usb2 {
         UEP0_RT_DMA.write(EP0_BUFFER as u32);
         UEP2_RX_DMA.write(COMMAND_BUFFER as u32);
         UEP2_TX_DMA.write(REPLY_BUFFER as u32);
-        let mut usb = Self { pending_address: 0, configuration: 0, heard: false };
+        let mut usb = Self { pending_address: 0, configuration: 0, heard: false, host: Host::default() };
         usb.bus_reset();
         usb
     }
@@ -104,6 +108,12 @@ impl Usb2 {
     /// Whether the host has spoken to the device since it was switched on.
     pub fn heard(&self) -> bool {
         self.heard
+    }
+
+    /// What was seen since the last call; `spoken` when a command came.
+    pub fn seen(&mut self, spoken: bool) -> Seen {
+        let (tried, enumerated) = (self.host.take_tried(), self.host.enumerated());
+        Seen { tried, enumerated, spoken, ..Seen::default() }
     }
 
     fn bus_reset(&mut self) {
@@ -152,6 +162,7 @@ impl Usb2 {
         }
         if flags & FLAG_BUS_RESET != 0 {
             self.bus_reset();
+            self.host.reset();
             INT_FG.write(FLAG_BUS_RESET);
         }
         if flags & FLAG_SETUP != 0 {
@@ -187,8 +198,14 @@ impl Usb2 {
             // SAFETY: the control endpoint's buffer is 64 bytes of RAMX the chip has filled.
             *byte = unsafe { read_volatile(EP0_BUFFER.add(i)) };
         }
+        self.host.request(&packet);
+        let answer = match crate::serial().usb2(&packet) {
+            Answer::Data(data) => Control::Data(data),
+            Answer::Stall => Control::Stall,
+            Answer::Other => control(&packet, self.configuration),
+        };
         let mut length = 0;
-        match control(&packet, self.configuration) {
+        match answer {
             Control::Data(data) => {
                 for (i, &byte) in data.iter().take(EP0_BYTES).enumerate() {
                     // SAFETY: at most 64 bytes into the 64-byte buffer.
@@ -218,6 +235,7 @@ impl Usb2 {
         if token == TOKEN_IN && self.pending_address != 0 {
             DEV_AD.write(self.pending_address);
             self.pending_address = 0;
+            self.host.addressed();
         }
         UEP0_T_LEN.write(0);
         UEP0_TX_CTRL.write(NAK);
