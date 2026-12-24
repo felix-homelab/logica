@@ -70,6 +70,15 @@ impl Watch {
         self.silent_ms = 0;
     }
 
+    /// The host sends the design a frame. An outputs frame sets all four outputs, so it takes the
+    /// place of an "off" that is still due as a precaution only: sent later, that would switch off
+    /// what the host has just switched on.
+    pub(super) fn frame_sent(&mut self, user: u32) {
+        if user == design::OUTPUTS_FRAME && !self.outputs {
+            (self.outputs, self.off) = (true, None);
+        }
+    }
+
     /// The design changed: the light it shows is the one it starts with.
     pub(super) fn light_due(&mut self) {
         self.light = Some(TRIES);

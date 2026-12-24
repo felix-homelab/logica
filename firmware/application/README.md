@@ -230,7 +230,7 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-With USB 3 at the start the image is 47,868 bytes (2026-12-24, not installed;
+With USB 3 at the start the image is 47,876 bytes (2026-12-24, not installed;
 [how to tell it apart](#two-images-that-both-say-010)). The one on the
 analyser is 36,556 bytes (2026-12-20, with the relay's short path and asking the design;
 installed that day. 35,732 with the relay until stopped, which was installed before it; 35,136
@@ -289,7 +289,7 @@ change and one with it say the same. Tell them apart by the image, not by the ve
 | Image | Bytes | CRC-32 | After power-on at a USB 3 port |
 |---|---|---|---|
 | `main` at `5f01a4b`, before this change | 43,832 | `0x1f5bb15f` | USB 2 |
-| with this change (#240, slice 4) | 47,868 | `0xcae280e6` | USB 3 |
+| with this change (#240, slice 4) | 47,876 | `0x9b4d17a7` | USB 3 |
 
 `dla_boot verify firmware.bin`, in the bootloader, compares a file with what is installed; the
 image script prints both numbers for a file. Without the bootloader: unplug the analyser, plug

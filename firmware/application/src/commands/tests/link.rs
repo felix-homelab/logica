@@ -107,6 +107,24 @@ fn a_capture_started_at_once_is_not_ended_by_a_precaution() {
 }
 
 #[test]
+fn an_output_the_host_sets_is_not_switched_off_by_a_late_precaution() {
+    for usb3 in [true, false] {
+        // the FPGA still loads its design when the computer has set the device up
+        let (mut commands, mut chip) = with_design(report(|_| {}));
+        let design = chip.link.design.take();
+        let (mut link, _) = Link::start(!usb3);
+        commands.set_link(if usb3 { LINK_USB3 } else { LINK_USB2 });
+        turns((&mut commands, &mut chip), &mut link, SETTLED_MS + 50, USES);
+        chip.link.design = design;
+        host_switches_an_output_on(&mut commands, &mut chip);
+        turns((&mut commands, &mut chip), &mut link, HOST_SILENT_MS / 2, USES);
+        assert_eq!(design_of(&mut chip).outputs_on, 1, "USB 3: {usb3}");
+        turns((&mut commands, &mut chip), &mut link, HOST_SILENT_MS, USES);
+        assert_eq!(design_of(&mut chip).outputs_on, 0, "the guard is as before");
+    }
+}
+
+#[test]
 fn with_nobody_there_the_design_is_left_alone_on_both_links() {
     let (mut commands, mut chip) = with_design(report(|_| {}));
     let (mut link, first) = Link::start(false);

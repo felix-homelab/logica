@@ -36,8 +36,6 @@
 
 use logica_dla_bootloader::boot::STAY_MARK;
 
-use crate::design;
-
 use crate::Hardware;
 use crate::bus::{self, Heard};
 use crate::fpga::Fpga;
@@ -754,7 +752,7 @@ impl Commands {
                 hardware.hspi_put(at as u16, &words[..count]);
                 if sending {
                     let user = u32::from_le_bytes([a, b, c, d]) & hspi::USER_BITS;
-                    self.watch.outputs |= user == design::OUTPUTS_FRAME;
+                    self.watch.frame_sent(user);
                     #[allow(clippy::cast_possible_truncation)]
                     send_frame(hardware, config, user, count as u16).write(result);
                 }
@@ -772,7 +770,7 @@ impl Commands {
                     return REFUSED_HSPI_OFF;
                 };
                 let user = u32::from_le_bytes([a, b, c, d]) & hspi::USER_BITS;
-                self.watch.outputs |= user == design::OUTPUTS_FRAME;
+                self.watch.frame_sent(user);
                 send_frame(hardware, config, user, count).write(result);
                 return 0;
             }
