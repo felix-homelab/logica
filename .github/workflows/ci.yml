@@ -85,6 +85,17 @@ jobs:
           node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware \
             --limit 61440 --bin "$RUNNER_TEMP/firmware.bin"
           sha256sum "$RUNNER_TEMP/firmware.bin"
+      - name: No hang command in the release image, one in a bench build
+        run: |
+          if grep -aq LOGICA-BENCH-HANG "$RUNNER_TEMP/firmware.bin"; then
+            echo "The release image holds the bench command." >&2
+            exit 1
+          fi
+          cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unknown-none-elf --features bench-hang
+          node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware \
+            --limit 61440 --bin "$RUNNER_TEMP/bench.bin"
+          grep -aq LOGICA-BENCH-HANG "$RUNNER_TEMP/bench.bin"
+          cargo test -p logica-dla-firmware --features bench-hang
 
   rust-other:
     name: Rust tests (${{ matrix.os }})

@@ -11,6 +11,7 @@ use logica_dla_bootloader::sim::{Op, Sim};
 use super::*;
 use crate::boot_wire::{BOOT_SELECT, CHECK, COMMIT, ERASE, MODEL_WORD_AT, PROGRAM, REPLY_BYTES};
 
+mod bench;
 mod order;
 
 /// An analyser in our bootloader, on the computer.

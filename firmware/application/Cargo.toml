@@ -16,6 +16,11 @@ name = "logica-dla-firmware"
 test = false
 bench = false
 
+[features]
+# only for the bench: a command with which the firmware hangs, to try the watchdog
+# (devices/fnirsi-dla/docs/first-flash-write.md). No release is built with it
+bench-hang = []
+
 [dependencies]
 # the flash layout, the mark that asks for the bootloader and the USB descriptors are the
 # bootloader's: the two must agree, so there is one definition

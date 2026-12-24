@@ -28,6 +28,7 @@ pub mod tell;
 pub mod trigger;
 pub mod why;
 
+pub use logica_fnirsi_dla_protocol::bench as bench_wire;
 pub use logica_fnirsi_dla_protocol::boot as boot_wire;
 pub use logica_fnirsi_dla_protocol::fpga as fpga_wire;
 pub use logica_fnirsi_dla_protocol::ours as ours_wire;

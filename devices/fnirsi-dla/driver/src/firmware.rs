@@ -136,6 +136,13 @@ fn record<'a>(file: &'a [u8], index: usize, prefix: &str, what: &str) -> Result<
 }
 
 impl<'a> Package<'a> {
+    /// For the bench tool, which takes a firmware file or a plain image: the package when
+    /// `file` starts like one (its first record names the application), refused when it then
+    /// is not a whole one; `None` for a plain image, which starts with an instruction.
+    pub fn recognise(file: &'a [u8]) -> Result<Option<Self>, String> {
+        if file.starts_with(b"APP") { Self::parse(file).map(Some) } else { Ok(None) }
+    }
+
     /// Reads a firmware file. Everything the header says is checked against the file; a file
     /// that is something else is refused with the reason.
     pub fn parse(file: &'a [u8]) -> Result<Self, String> {

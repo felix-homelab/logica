@@ -366,6 +366,12 @@ the watchdog only with `--watchdog`, because its path has not run on a device. T
 bootloader is reached with SW4 and the chip's factory bootloader, with the case open
 ([bootloader/README.md](../bootloader/README.md#on-a-device)).
 
+**A bench build** (`--features bench-hang`) has one command more, `0xDF` with the words
+`LOGICA-BENCH-HANG`, with which it hangs, so that the watchdog can be tried
+([first-flash-write.md](../../devices/fnirsi-dla/docs/first-flash-write.md), step 3;
+`dla_boot hang --write` sends it). Without the feature the image has no such command and is the
+same byte for byte as before the feature existed; CI looks that the words are not in it.
+
 ## From the computer
 
 Logica lists an analyser that runs this firmware with its model and the firmware's version,

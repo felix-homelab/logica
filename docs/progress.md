@@ -93,7 +93,9 @@ Logica
     │   ├── [x] The app lists an analyser that waits in it and writes firmware to it
     │   └── [~] Both images in one safe order, the watchdog only for our own firmware:
     │           tested with a stop at every step on the simulated flash; writing the
-    │           FPGA's flash and a power cut have not run on a device (#240)
+    │           FPGA's flash and a power cut have not run on a device (#240); the steps
+    │           and bench tools for the first write are ready, none run
+    │           (devices/fnirsi-dla/docs/first-flash-write.md)
     │
     ├── [~] MCU firmware (firmware/application)
     │   ├── [x] Starts under the bootloader; clock; USB 2; identity; the way back to the

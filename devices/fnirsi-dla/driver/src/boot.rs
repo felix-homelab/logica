@@ -30,8 +30,10 @@ use crate::boot_wire::{
     self as wire, BuildError, Command, Description, MEMORY_CODE, MEMORY_FPGA, Record, Refusal, ReplyError,
 };
 
+mod bench;
 mod update;
 
+pub use bench::{Hang, TRIAL_SECTOR, TrialLook, hang, model_report, rewrite_refusal, trial_pattern};
 pub use update::{Held, Pair, Stage};
 
 /// How a command and its reply cross the USB link.
@@ -328,6 +330,8 @@ pub enum BootError {
     Unbuildable(BuildError),
     /// The image cannot be used.
     Image(String),
+    /// A step of the bench does not go on, and why.
+    Stopped(String),
     /// What the flash holds is not the image. Nothing was committed.
     ReadBack { what: &'static str, expected: u32, got: u32, consequence: &'static str },
 }
@@ -359,7 +363,7 @@ impl fmt::Display for BootError {
                 write!(f, "The bootloader refused {}: {}.", name(*command), refusal.reason())
             }
             Self::Unbuildable(error) => write!(f, "{}", error.reason()),
-            Self::Image(why) => write!(f, "{why}"),
+            Self::Image(why) | Self::Stopped(why) => write!(f, "{why}"),
             Self::ReadBack { what, expected, got, consequence } => {
                 write!(f, "{what} reads back with CRC-32 {got:#010x}, not {expected:#010x}. {consequence}")
             }
@@ -613,8 +617,12 @@ impl<L: Link> Bootloader<L> {
     /// The analyser's model byte, from the CRC-32 of the word that holds it
     /// ([`wire::MODEL_WORD_AT`]). It only reads. The byte may be one of no model we know.
     pub fn model_byte(&mut self) -> Result<u8, BootError> {
-        let crc = self.check(Memory::Code, wire::MODEL_WORD_AT, 4)?;
-        Ok(wire::model_byte(wire::word_of_crc32(crc)))
+        Ok(wire::model_byte(self.model_word()?))
+    }
+
+    /// The four bytes at [`wire::MODEL_WORD_AT`], found the same way. It only reads.
+    pub fn model_word(&mut self) -> Result<[u8; 4], BootError> {
+        Ok(wire::word_of_crc32(self.check(Memory::Code, wire::MODEL_WORD_AT, 4)?))
     }
 
     /// Whether the device says it stays in the bootloader at the next start (`0x81`).

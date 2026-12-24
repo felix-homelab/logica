@@ -1,0 +1,193 @@
+# The first write of the FPGA's flash, step by step
+
+Writing U38, the flash with the FPGA image, has never run on a device, and neither has the
+watchdog path (#240). This page is the order in which to try them on a DLA-32 Plus, smallest
+first. **None of these steps has been run.** Every step is the maintainer's alone, or an
+assistant's after a yes to that one step.
+
+**Stop at the first result that is not the one written here**, and note what was printed.
+Nothing below ever writes the bootloader's own part of the flash (`replace` does, and is no
+step of this list).
+
+At hand before the first step: FNIRSI's firmware file for this model (called `FNIRSI.bin`
+here; never committed), WCHISPStudio, and access to the button SW4.
+
+`dla_boot` below stands for `cargo run -p logica-fnirsi-dla --example dla_boot --`, and
+`dla_fw` for `cargo run --release -p logica-fnirsi-dla --example dla_fw --`. Without `--write`,
+no `dla_boot` command writes anything; with it, it first says what it will write and where.
+
+Two things recur:
+
+- **Into the bootloader and back.** `dla_boot enter --write` sends a running analyser into the
+  bootloader, and `dla_boot leave --write` followed by `dla_boot restart --write` starts the
+  application again. `enter` and `leave` each store one byte in the settings block of the MCU's
+  flash, which is a write, though one that has run many times.
+- **The two images of the MCU firmware**, both built from the same source:
+
+  ```
+  cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unknown-none-elf
+  node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --bin application.bin
+  cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unknown-none-elf --features bench-hang
+  node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --bin bench.bin
+  ```
+
+  `bench.bin` has one command more, with which it hangs. It is for step 3 only, and never for a
+  release.
+
+## 1. Look (writes nothing)
+
+In the bootloader (`enter --write` first, if it runs an application):
+
+```
+dla_boot describe
+dla_boot check code 0 4072
+dla_boot rewrite-u38 FNIRSI.bin
+```
+
+To be seen:
+
+- `describe`: our bootloader, protocol version 1; a line with the four bytes of the factory word
+  at `0x6f018` and "FNIRSI DLA-32 Plus". Note the bytes: this is the first time they are asked
+  for on a device.
+- `check`: `0x709548a2`, the released bootloader 0.1.0.
+- `rewrite-u38` without `--write`: "The FPGA image of the file matches U38", and a dry run.
+
+Stop if the model is not the DLA-32 Plus (see [below](#if-the-model-is-not-known)), if the sum of
+the bootloader differs, or if U38 does not hold the file's image.
+
+## 2. The new firmware, without the watchdog (writes the MCU's flash only)
+
+```
+dla_boot enter --write
+dla_boot install application.bin --write --kind ours
+dla_boot leave --write
+dla_boot restart --write
+```
+
+To be seen: "Installed and committed", then the analyser comes up with our firmware on USB 3 by
+itself. Try: 50 replugs, a USB 2 port, a hub, the computer asleep and awake, `dla_fw usb3 leave`
+and `dla_fw load <design>`. U38 is not touched.
+
+Stop if it does not come up every time. The way back is `dla_boot enter --write` and
+`dla_boot install FNIRSI.bin --write`.
+
+## 3. The watchdog (writes the MCU's flash only)
+
+```
+dla_boot enter --write
+dla_boot install bench.bin --write --kind ours --watchdog
+dla_boot leave --write
+dla_boot restart --write
+```
+
+Wait a minute and see that it still runs (`dla_fw describe`). Then:
+
+```
+dla_boot hang --write
+dla_boot describe
+```
+
+To be seen: "The firmware answers no more", and after a moment `describe` finds the bootloader,
+waiting because "the application ran and then the watchdog reset the chip". Unplug and plug in:
+the firmware starts again.
+
+`hang` writes nothing. Stop if the firmware still answers (it is not the bench build), or if no
+bootloader appears: then the watchdog does not work, and unplugging starts the firmware again.
+
+Afterwards put the normal image back: the four commands of step 2.
+
+## 4. The release candidate's own design, over USB (writes nothing)
+
+```
+dla_fw load <the design from the draft release>
+dla_fw design
+```
+
+To be seen: the design reports itself, every mode captures, the outputs are off at the start,
+and a long run passes. The design is in the FPGA's memory only; U38 is untouched.
+
+Stop at any mode that does not work: there is no reason to write an image that fails here.
+
+## 5. One sector at the far end of U38 (the first write of U38)
+
+**Unplug the analyser and plug it in first.** That wakes the flash: one that a load over USB
+left asleep ignores every write.
+
+```
+dla_boot enter --write
+dla_boot trial-sector
+dla_boot trial-sector --write
+```
+
+It writes the 4 KiB at `0xfff000` and nothing else: erase, program a test pattern, compare,
+erase again. FNIRSI's image ends far below. It refuses when the sector does not read as erased,
+and when the start of U38 reads as all ones or all zeros, as a sleeping flash does.
+
+To be seen: "The sector at 0xfff000 of U38 is erased", then "The trial sector was written, read
+back right, erased again and reads as erased". Then `dla_boot leave --write` and
+`dla_boot restart --write`.
+
+Stop at anything else. The sector is left as it is; nothing lives there.
+
+## 6. FNIRSI's image over itself (writes U38, and the MCU's flash)
+
+The first full write uses the image that is known to work, and shows the way back before it is
+needed.
+
+```
+dla_boot enter --write
+dla_boot rewrite-u38 FNIRSI.bin
+dla_boot rewrite-u38 FNIRSI.bin --write
+dla_boot leave --write
+dla_boot restart --write
+```
+
+It first takes "FPGA image whole" out of the record, then erases and programs every sector of
+the image from address 0 (187 sectors for the image of firmware 1.1), compares the CRC-32,
+writes FNIRSI's application if the flash holds another, and commits. It refuses an image that
+U38 does not hold, unless a write of it stopped.
+
+To be seen: "U38 is written and reads back right, and the record is committed". Then unplug,
+plug in, and capture with Logica.
+
+If it stops in the middle, the bootloader waits and starts nothing; run the same command again.
+If it cannot be written at all, stop: the MCU and its bootloader are not affected, and a design
+can still be loaded from the bench (`dla_fw load`, with our firmware installed).
+
+## 7. Our package, from the app (writes U38 and the MCU's flash)
+
+From the app of the same draft release (not built yet, #240 slice 10; so is step 8). Then 50 cold starts,
+each with a capture.
+
+## 8. Back to FNIRSI's from the app, and ours again (writes both)
+
+Choose `FNIRSI.bin` in the app's firmware update, capture, and install ours again. The record
+of FNIRSI's application has the watchdog off: check that with `dla_boot describe` in between.
+
+## 9. Power cuts (writes both)
+
+Cut the power four times: just after the update has taken "FPGA image whole" out of the record,
+in the middle of U38, in the middle of the application, and just before the commit. Each time
+the bootloader waits with the reason, and the update runs again to the end.
+
+## If the model is not known
+
+The model byte is read from the factory word at `0x6F018` through the bootloader's CRC-32 of
+those four bytes, which has not run on a device yet. If `describe` says "no model Logica knows",
+the app writes no firmware file to this analyser, FNIRSI's included. Report the four bytes.
+
+A firmware can still be installed with `dla_boot`, which does not ask for the model:
+
+```
+dla_boot enter --write
+dla_boot install FNIRSI.bin --write
+dla_boot leave --write
+dla_boot restart --write
+```
+
+`install` takes the MCU application out of the file (or takes a plain image, with `--kind ours`
+for ours) and does not touch U38. That is enough while U38 holds the FPGA image that goes with
+it; `dla_boot rewrite-u38 FNIRSI.bin` without `--write` says whether it does. If U38 holds
+another, `dla_boot fpga FNIRSI.bin FNIRSI.bin --write` writes it afterwards. **Nothing checks
+the model then:** with the other model's image the analyser cannot capture until the right file
+is written, in the same way.
