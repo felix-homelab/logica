@@ -126,7 +126,10 @@ test('an analyser that runs Logica\'s firmware carries a badge that says so, and
   // on the start screen, next to the model
   const row = page.locator('.device', { hasText: 'FNIRSI DLA-32 Plus' });
   const badge = row.locator('.fwtag');
-  await expect(badge).toHaveText('Logica firmware 0.1.0');
+  // the version as the analyser reports it is what shows; a screen reader hears first that it is the firmware's
+  await expect(badge).toHaveText('Firmware: Logica 0.1.0');
+  await expect(badge.locator('.lg-visually-hidden')).toHaveText('Firmware:');
+  await expect(row).toMatchAriaSnapshot(`- listitem: /FNIRSI DLA-32 Plus Firmware\\W+Logica 0\\.1\\.0/`);
   await expect(badge).toHaveAttribute('title', /Logica's own firmware 0\.1\.0, not FNIRSI's/);
   // it says what it needs, and offers no firmware update; the one in its bootloader still does
   await expect(row).toContainText('Needs a capture design');
@@ -148,7 +151,7 @@ test('an analyser that runs Logica\'s firmware carries a badge that says so, and
   await expect(page.getByRole('option', { name: 'FNIRSI DLA-32 Plus (Logica firmware)' })).toBeVisible();
   await expect(page.getByRole('option', { name: 'Pretend analyser', exact: true })).toBeVisible();
   await page.getByRole('option', { name: 'FNIRSI DLA-32 Plus (Logica firmware)' }).click();
-  await expect(panel.locator('.panel__head .fwtag')).toHaveText('Logica firmware 0.1.0');
+  await expect(panel.locator('.panel__head .fwtag')).toHaveText('Firmware: Logica 0.1.0');
   await expect(panel).toContainText("It runs Logica's own firmware 0.1.0, so its firmware needs no update");
   // it does not wait for firmware: it needs a capture design, and no update is offered
   await expect(panel.getByRole('status')).toContainText('Needs a capture design');

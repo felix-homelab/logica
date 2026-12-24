@@ -189,7 +189,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   MCP clients get a `capture.limit` event and an updated summary. (#196)
 
 - **An analyser that runs Logica's own firmware carries a badge.** The start screen and the
-  analyser panel show "Logica firmware 0.1.0" next to the model, with a tooltip that says what it
+  analyser panel show "Logica 0.1.0", the firmware's version, next to the model, with a tooltip that says what it
   means, and "About this analyser" says whose firmware it is. An analyser on FNIRSI's own
   firmware has no badge. (#191)
 
