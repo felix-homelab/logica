@@ -121,6 +121,9 @@ pub struct Firmware<L: Link> {
 /// Words read past a report's own for the status that follows it (6 today).
 const STATUS_ROOM: usize = 16;
 
+/// How often a design is asked for an answer that belongs to what was just sent: the firmware
+/// installed today passes on an older one about every other time.
+pub(crate) const DESIGN_ASKS: usize = 4;
 /// How long a design is given to answer a describe frame, in milliseconds: a design that reports
 /// itself answers at once, one from before the report never does.
 pub const DESIGN_ANSWERS_WITHIN_MS: u8 = 20;
@@ -246,18 +249,41 @@ impl<L: Link> Firmware<L> {
     /// Asks the loaded design for its report ([`Self::ask_design`]), with the HSPI block
     /// switched on for it and off afterwards: `None` when the firmware cannot ask or the design
     /// does not answer, an error in words when it answers with something that is not a report
-    /// this version of Logica reads. The wait is bounded: at most 10 ms for the describe frame
-    /// to go and [`DESIGN_ANSWERS_WITHIN_MS`] for the answer.
+    /// this version of Logica reads.
+    ///
+    /// Firmware installed today often passes on an answer from before (an earlier report, or a
+    /// block of a capture) instead of the one to the frame just sent (#241), and the describe
+    /// frame carries nothing that an answer gives back. So the design is asked up to
+    /// [`DESIGN_ASKS`] times, and a report is taken when two answers in a row are the same
+    /// (or, failing that, the last one that read). Each ask is bounded: at most 10 ms for the
+    /// describe frame to go and [`DESIGN_ANSWERS_WITHIN_MS`] for the answer.
     pub fn design_report(&mut self) -> Result<Option<Result<Report, ReportError>>, FirmwareError> {
         if !self.asks_design() {
             return Ok(None);
         }
         self.hspi_start(wire::HSPI_CFG_TOGGLE, wire::HSPI_AUX_PLAIN)?;
-        let answer = self.ask_design(DESIGN_ANSWERS_WITHIN_MS);
+        let answer = self.settled_report();
         let stopped = self.hspi_stop();
         let answer = answer?;
         stopped?;
-        Ok(answer.map(|words| Report::decode(&words)))
+        Ok(answer)
+    }
+
+    /// [`Self::design_report`] with the HSPI block already on.
+    fn settled_report(&mut self) -> Result<Option<Result<Report, ReportError>>, FirmwareError> {
+        let (mut read, mut unread) = (None, None);
+        for _ in 0..DESIGN_ASKS {
+            let Some(words) = self.ask_design(DESIGN_ANSWERS_WITHIN_MS)? else {
+                continue;
+            };
+            match Report::decode(&words) {
+                Ok(report) if read.as_ref() == Some(&report) => return Ok(Some(Ok(report))),
+                Ok(report) => read = Some(report),
+                Err(newer @ ReportError::Newer { .. }) => return Ok(Some(Err(newer))),
+                Err(error) => unread = Some(error),
+            }
+        }
+        Ok(read.map(Ok).or_else(|| unread.map(Err)))
     }
 
     /// `0xD0`: asks again, for what may have changed (the FPGA's supply).
@@ -719,6 +745,11 @@ pub(crate) mod tests {
         pub(crate) status: Option<Status>,
         pub(crate) takes_table: bool,
         pub(crate) reached: u8,
+        /// Stops it takes until a capture that still runs ends; until then a table is refused.
+        pub(crate) running: u8,
+        /// Answers from before that the next describe frames get instead of the design's own,
+        /// as the installed firmware passes them on; `None` in the queue is the design's own.
+        pub(crate) old: std::collections::VecDeque<Option<Vec<u32>>>,
     }
 
     impl Hardware for Chip {
@@ -782,11 +813,15 @@ pub(crate) mod tests {
                 return Frame::default();
             }
             if self.sent.last().is_some_and(|(user, _)| *user == crate::fpga_wire::DESCRIBE) {
-                let Some(report) = &self.report else {
+                let answer = self.old.pop_front().flatten().or_else(|| {
+                    let mut words = self.report.clone()?;
+                    words.extend(self.status.map(|status| status.encode()).iter().flatten());
+                    Some(words)
+                });
+                let Some(answer) = answer else {
                     return Frame::default();
                 };
-                let status = self.status.map(|status| status.encode());
-                for (at, word) in report.iter().chain(status.iter().flatten()).enumerate() {
+                for (at, word) in answer.iter().enumerate() {
                     self.buffer[4 * at..4 * at + 4].copy_from_slice(&word.to_le_bytes());
                 }
                 return Frame { arrived: true, flags: hspi::FLAG_RECEIVED, ..Frame::default() };
@@ -828,9 +863,19 @@ pub(crate) mod tests {
             self.put.resize(256, 0);
             self.sent.push((user, self.put[..usize::from(words)].to_vec()));
             if let Some(status) = &mut self.status {
-                if user == logica_fnirsi_dla_protocol::settings::TRIGGER_TABLE && self.takes_table {
-                    let table = TriggerTable::from_words(&self.put[..usize::from(words)]).unwrap();
-                    status.trigger_table = table.nonce;
+                if user == logica_fnirsi_dla_protocol::settings::TRIGGER_TABLE {
+                    if self.takes_table && self.running == 0 {
+                        let table = TriggerTable::from_words(&self.put[..usize::from(words)]).unwrap();
+                        status.trigger_table = table.nonce;
+                    } else {
+                        status.refused += 1;
+                    }
+                }
+                if user == crate::fpga_wire::STOP {
+                    self.running = self.running.saturating_sub(1);
+                }
+                if user == crate::fpga_wire::START && words == 12 {
+                    status.start = (self.put[11] >> 16) as u16;
                 }
                 if user == crate::fpga_wire::STOP {
                     (status.trigger, status.level) = (TriggerState::Waiting, self.reached);

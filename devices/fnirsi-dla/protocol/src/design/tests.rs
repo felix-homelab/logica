@@ -266,7 +266,7 @@ fn the_fast_design_divides_every_width_down_to_one_megasample() {
     let report = crate::design::fast(false, true);
     let words = plain(&report);
     assert_eq!(Report::decode(&words).unwrap(), report);
-    assert_eq!(report.version, [0, 5, 0], "the version that divides, and packs");
+    assert_eq!(report.version, [0, 6, 0], "the version that divides, and packs");
     assert_eq!(report.most_divide, FAST_MOST_DIVIDE);
     // no width says top rate only; the 4-lane one still folds
     assert!(words.contains(&(4 | u32::from(MODE_FOLDS) << 8 | 2 << 16)));
@@ -304,7 +304,7 @@ fn design_fast_packed() -> Report {
 #[test]
 fn the_fast_design_packs_each_width_at_twice_its_plain_top_with_the_memory() {
     let report = super::fast(true, true);
-    assert_eq!(report.version, [0, 5, 0]);
+    assert_eq!(report.version, [0, 6, 0]);
     let tops: Vec<(u8, u16)> =
         report.offered_packs().iter().map(|packs| (packs.lanes, packs.least_divide)).collect();
     assert_eq!(tops, [(4, 1), (8, 2), (16, 4), (32, 8)]);
@@ -330,17 +330,17 @@ fn the_release_report_is_the_words_its_builds_send() {
     // the length and checksum in gateware/fast/rtl/fast_release_report.v; check.sh compares the
     // whole file
     for (pattern, calibrated, count, crc) in [
-        (false, false, 35, 0xe6fc_8161),
-        (false, true, 35, 0xa82a_9a3e),
-        (true, false, 37, 0x00c8_6eeb),
-        (true, true, 37, 0x4e1e_75b4),
+        (false, false, 35, 0x3b40_c734),
+        (false, true, 35, 0x7596_dc6b),
+        (true, false, 37, 0xdd74_28be),
+        (true, true, 37, 0x93a2_33e1),
     ] {
         let words = super::fast_release(pattern, calibrated).encode().unwrap();
         assert_eq!((words.len(), words[words.len() - 1]), (count, crc), "{pattern} {calibrated}");
         assert_eq!(Report::decode(&words), Ok(super::fast_release(pattern, calibrated)));
         // it says its settings version and six status words, which the frame has room for
         let settings = super::fast_release(pattern, calibrated).features.settings.unwrap();
-        assert_eq!((settings.version, settings.status_words, settings.lanes_in_use), (1, 6, false));
+        assert_eq!((settings.version, settings.status_words, settings.lanes_in_use), (1, 6, true));
         // and the trigger it has, with the block of 250 words before it
         let trigger = super::fast_release(pattern, calibrated).features.trigger.unwrap();
         assert_eq!((trigger.levels, trigger.most_count, trigger.words_before), (16, 255, 250));
