@@ -10,7 +10,8 @@ pack every capture at a word a clock, so each width also samples at twice its pl
 channels at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at 125), gap-free while the signal packs:
 about 64 million changes a second on the bench ("Packed"). The first release's build is these
 builds with a report that offers the stock analyser's stream rates and no more ("The release
-build"); it has not run on a device. For the bench; nothing here is for installing.**
+build"); its test pattern build has run on a device, stock's rates and the trigger ("The release
+build on a device"). For the bench; nothing here is for installing.**
 
 The first gateware step of issue #208 (modes up to 1 GS/s). The 32 inputs are deserialised in
 the I/O at 1 GS/s, the lanes the start's lane map names are kept at the build's rate, packed into
@@ -232,7 +233,8 @@ the report's layout already says a width that divides (no flag) and the most div
 **Read on a device on 2026-12-23**, from build 135 through the firmware of #227: name `fast
 pattern`, version 0.3.0, base 1 GS/s, most divide 1,000, the four widths, the four rates that
 pack, 32 inputs of which any may be chosen, the memory present with 512 MiB and calibrated
-(`dla_fw design`). No capture through the driver was run on the report. The inputs builds'
+(`dla_fw design`). No capture through the driver was run on that report; captures on the release
+pattern build's report followed the same day ("The release build on a device"). The inputs builds'
 reports have not been read on a device.
 
 ### The settings and the status
@@ -384,6 +386,34 @@ The second form waits for triggers that never come and stops them. A pattern ign
 and with 1 to 8 channels its lines repeat every 2,048 samples, so neither shows here. The program
 builds and its checks of its own comparing run with `cargo test`; in this form it has not run on a
 device.
+
+### The release build on a device
+
+Two runs on the maintainer's DLA-32 Plus on 2026-12-23, both with a test pattern build, our
+firmware of #227 installed (it says 0.2.0), USB 3 at 5 Gbit/s, nothing wired, the outputs off, the
+design loaded into volatile memory (#241).
+
+- **Stock's rates, build 176** (`e9dd71a9...`, report 0.4.0), read with `dla_fw` from `c4af2f5`,
+  every block and sample checked: 2 channels at 1 GS/s, 4 at 500 MS/s, 8 at 250, 16 at 125 and 32
+  at 50 MS/s, 60 s each and the last two also with a change at every sample, and 32 at 40 and
+  4 MS/s, 20 s each. Nine runs, 102.5 million blocks, none lost or wrong, no sample dropped. 1
+  channel, the other rates, long runs, the inputs build and captures through the driver were not
+  run.
+- **The trigger through the driver, build 228** (`d7ea1b84...`, report 0.6.0), with the driver of
+  `main` at `16b1c2c` changed locally (not committed) to ask the design for its report twice.
+  About 38,000 captures at 1 to 32 channels, from 1 MS/s to 1 GS/s, each with its trigger table and
+  a start with settings that named no lanes in use: the trigger's place and every sample compared
+  with the reference. The trigger fired on the right sample in every capture that ran; 47 captures
+  of 1 channel at 1 GS/s had a wrong sample from a fault of the driver. The pattern ignores the lane
+  map, so that a trigger on an input and the capture of that input agree is not shown, and with 1 to
+  8 channels a trigger off by a multiple of 2,048 samples would not show.
+
+Four faults came out around the trigger: the first answer to a describe frame was often an old one
+(#276, #277), an edge was lost after 16,384 busy samples (#275), a stop sometimes did not end the
+capture (#282, #285), and a relay ended after 2 s without blocks while a capture waited (#274).
+**None of the fixes has run on a device.** Nor have the outputs, the light, the lanes in use,
+builds 245 and 246 (the release builds of `main` at `5f01a4b`, with the gateware's fix), or real
+signals on the inputs.
 
 ### The trigger
 
@@ -1071,7 +1101,8 @@ Hold slack at least +0.200 ns. The cut is tied to 0 in these, so the suite remov
 registers. **With the cut in use** (`in_cut` from a register fed by the samples, set in the archive
 only, a trial and not a design to load): +1.037 ns on the word clock and 6,589 LUTs with the inputs
 (177), +0.933 ns and 6,105 LUTs with the pattern (178). One seed each. The blocks are those of 165
-and 166, clock for clock, in simulation; none of these builds has run on a device. The bench's
+and 166, clock for clock, in simulation; of these builds only 176 has run on a device, later that
+day ("The release build on a device"). The bench's
 packed builds (`fast_memory_top`, `fast_pattern_memory_top`) share the packer and so no longer give
 the bitstreams of 141 and 144; they were not built again.
 
@@ -1102,7 +1133,7 @@ Hold slack at least +0.189 ns. The trigger, its table, the gate and the status c
 registers and 10 block RAMs with the inputs (against 194), 1,467, 837 and 10 with the pattern (against
 195), whose generator then makes all 32 bits of every sample. The word clock's worst path is in the
 packer with the inputs and in the pattern's generator with the pattern, in the trigger or the gate in
-neither. Neither build has run on a device.
+neither. Build 228 ran on a device later that day ("The release build on a device"); 227 has not.
 
 Later on 2026-12-23, **with the outputs in** ("The outputs"), from one archive (`c999ff64...`);
 timing met on the first seed:
@@ -1586,8 +1617,8 @@ the hour was still running when this was written, so no full hour without a drop
 
 ## Not done
 
-- The release build on a device: no run yet of builds 165 and 166, and none is recorded at 32
-  channels and 50 MS/s with any build ("The release build").
+- The release build with the inputs on a device, its outputs, light and lanes in use, builds 245
+  and 246, and long runs of it ("The release build on a device").
 - A signal on the inputs (the Nucleo or the loopback of PWM0 to PWM3, with the maintainer), the
   skew between inputs and banks (an `IODELAY` sweep), and the input network at 1 Gb/s.
 - A faster relay (#208): with the memory nothing is dropped as long as the relay passes more than
@@ -1596,8 +1627,7 @@ the hour was still running when this was written, so no full hour without a drop
   blocks, said.
 - A stream that starts while the memory still holds a stopped capture's blocks waits for them to
   be thrown away (the first piece came after 102 to 354 ms when the memory had been full).
-- A capture through the driver on the report a device gave ("The report"), and the inputs
-  builds' reports. The builds without the memory fix 8 channels at 250 MS/s.
+- The inputs builds' reports on a device. The builds without the memory fix 8 channels at 250 MS/s.
 - Rates under 1 MS/s (the design takes up to 2^24 - 1 ns; the report stops at 1,000), and
   folded 1 and 2 channels at lower rates (the driver captures them in the 4-lane width).
 - A signal on the inputs at a divided rate: which sample time each lane keeps is checked in
@@ -1613,6 +1643,7 @@ the hour was still running when this was written, so no full hour without a drop
 - An hour of 16 channels at 250 MS/s at the limit without a drop (the one run whole dropped in
   one minute, under a build on the host), and a minute at each period around the limit on a
   quiet host.
-- The trigger on a device: on the pattern, then on the inputs (#241, B3).
+- The trigger on the inputs (#241, B3; on the pattern it has run), and the fixes of the faults the
+  pattern run found, on a device.
 - A mark's count is 32 bits of words: a stall of more than 2^32 - 1 words (about 69 s at
   250 MS/s) in one stretch would say too few.

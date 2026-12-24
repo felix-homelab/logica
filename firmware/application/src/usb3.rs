@@ -1,10 +1,11 @@
-//! A first try of the chip's USB 3 link: what is kept of it for the host to read afterwards.
+//! The words of the chip's USB 3 link that need no register: what is kept of a try or a stay for
+//! the host to read afterwards, what a try is to do, and what a stream is to send.
 //!
-//! The firmware talks to the computer over USB 2, and a device must not be on both at once. So
-//! a try takes the firmware off USB 2, switches the USB 3 block on, serves the link for a
-//! while, switches it off and comes back on USB 2. What happened meanwhile is kept here and
-//! asked for afterwards (`README.md`, "The USB 3 link"). Nothing is enumerated: no endpoint
-//! answers, so a host that gets a link finds a device that says nothing.
+//! A device must not be on USB 2 and USB 3 at once. So a try takes the firmware off USB 2,
+//! switches the USB 3 block on, serves the link for a while, switches it off and comes back on
+//! USB 2; a stay serves it until the link is to change (`link.rs`). Asked to, the control
+//! endpoint answers and the computer enumerates the device. What happened is kept here and asked
+//! for afterwards (`README.md`, "The USB 3 link"). The block itself is in `usb3_block.rs`.
 
 /// The most events that are kept; more are counted.
 pub const EVENTS: usize = 16;
