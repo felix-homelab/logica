@@ -12,7 +12,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **An analyser in Logica's bootloader is listed by its model,** DLA-32 Plus or DLA-16 Plus, and
   the update dialog names it. An analyser whose factory settings hold neither gets no firmware,
   with the reason, rather than a guess. Tested against the bootloader's simulator, not on a device.
-  (#PR)
+  (#291)
 
 ### Added
 
