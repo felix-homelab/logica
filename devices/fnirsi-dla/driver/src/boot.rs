@@ -610,6 +610,13 @@ impl<L: Link> Bootloader<L> {
         Self::ask(&mut self.link, &wire::describe(), wire::parse_describe)
     }
 
+    /// The analyser's model byte, from the CRC-32 of the word that holds it
+    /// ([`wire::MODEL_WORD_AT`]). It only reads. The byte may be one of no model we know.
+    pub fn model_byte(&mut self) -> Result<u8, BootError> {
+        let crc = self.check(Memory::Code, wire::MODEL_WORD_AT, 4)?;
+        Ok(wire::model_byte(wire::word_of_crc32(crc)))
+    }
+
     /// Whether the device says it stays in the bootloader at the next start (`0x81`).
     pub fn stays(&mut self) -> Result<bool, BootError> {
         Self::ask(&mut self.link, &wire::version(), wire::parse_version).map(|version| version.stays())
