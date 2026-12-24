@@ -69,6 +69,10 @@ There is one engine per desktop (ADR 0007). When the app is not running, `logica
 - Hardware commands (`device.configure`, `capture.start`, `output.*`) need the device's lease. The
   first actor to use a device holds it; others get a clear "in use by …" error. The person can take
   the lease at any time. Analysis state has no locks: last writer wins, visible and undoable.
+- A driver that panics during a capture leaves no handle to use. The engine disconnects the device
+  and keeps why until it is connected again (`disconnectedWhy` in the device list): its outputs
+  are then not known to be off, and nothing reports them so. The lease stays, as after any failed
+  capture.
 
 ## Repository layout
 

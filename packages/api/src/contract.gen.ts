@@ -1904,6 +1904,11 @@ capabilities: Capabilities
 capturing: boolean
 connected: boolean
 /**
+ * Why the engine disconnected it by itself (its driver stopped unexpectedly), until it is
+ * connected again. Its outputs are then not known to be off.
+ */
+disconnectedWhy?: (string | null)
+/**
  * Who holds the lease, if anyone.
  */
 holder?: (Actor | null)

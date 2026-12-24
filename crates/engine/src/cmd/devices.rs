@@ -31,6 +31,9 @@ pub struct DeviceEntry {
     pub capturing: bool,
     /// Its outputs as last set while connected (all off on connect); empty when not connected.
     pub outputs: Vec<Output>,
+    /// Why the engine disconnected it by itself (its driver stopped unexpectedly), until it is
+    /// connected again. Its outputs are then not known to be off.
+    pub disconnected_why: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -86,6 +89,7 @@ fn entries_of(e: &Engine) -> Vec<DeviceEntry> {
             holder: e.leases.get(&info.id).cloned(),
             capturing: e.running.iter().any(|r| r.devices.contains(&info.id)),
             outputs: e.devices.get(&info.id).map(|d| d.outputs.clone()).unwrap_or_default(),
+            disconnected_why: e.lost.get(&info.id).cloned(),
         })
         .collect()
 }
@@ -167,6 +171,7 @@ pub(crate) fn connect(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done, C
             .map(|index| Output { index, enabled: false, frequency_hz: 1_000.0, duty_percent: 50.0 })
             .collect();
         let output_queue = dev.output_queue();
+        e.lost.remove(&i.device);
         e.devices.insert(
             i.device.clone(),
             OpenDevice {
@@ -239,9 +244,11 @@ pub(crate) fn read_outputs(d: &mut OpenDevice) {
 }
 
 fn connected_device<'a>(e: &'a mut Engine, device: &str) -> Result<&'a mut OpenDevice, CommandError> {
-    e.devices
-        .get_mut(device)
-        .ok_or_else(|| err(ErrorCode::InvalidInput, format!("Connect {device} first with device.connect.")))
+    let lost = e.lost.get(device);
+    e.devices.get_mut(device).ok_or_else(|| {
+        let why = lost.map_or_else(|| format!("Connect {device} first with device.connect."), Clone::clone);
+        err(ErrorCode::InvalidInput, why)
+    })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]

@@ -203,6 +203,8 @@ pub struct Engine {
     pub(crate) devices: BTreeMap<String, OpenDevice>,
     pub(crate) leases: BTreeMap<String, Actor>,
     pub(crate) running: Vec<Running>,
+    /// Devices disconnected because their driver panicked, with why; until connected again.
+    pub(crate) lost: BTreeMap<String, String>,
     /// The person's "stop agent actions" switch (`docs/development/ui.md`): agents' capture and output commands
     /// are refused while it is on.
     pub(crate) agents_paused: bool,
@@ -213,6 +215,20 @@ pub struct Engine {
     watch: Watch,
     revision: u64,
     next_id: u64,
+}
+
+/// Why a capture failed, and why its device is disconnected, after its driver panicked. With
+/// `outputs`, nothing is known of them: no one is left to ask.
+pub(crate) fn driver_lost(outputs: usize) -> String {
+    let mut why = String::from(
+        "The device driver stopped unexpectedly, so the device was disconnected. Connect it again to use it.",
+    );
+    if outputs > 0 {
+        why.push_str(
+            " Logica could not confirm that its outputs are off: check what is wired to them, or unplug the analyser.",
+        );
+    }
+    why
 }
 
 pub(crate) fn err(code: ErrorCode, message: impl Into<String>) -> CommandError {
@@ -243,6 +259,7 @@ impl Engine {
             devices: BTreeMap::new(),
             leases: BTreeMap::new(),
             running: Vec::new(),
+            lost: BTreeMap::new(),
             agents_paused: false,
             catalogue: Vec::new(),
             subscribers: Vec::new(),
@@ -854,15 +871,19 @@ impl Engine {
             }
         }
         self.pump(&mut r, None);
-        let Ok((devices, result)) = r.handle.join() else {
-            if r.begun {
-                let why = Some("The device driver stopped unexpectedly.".into());
-                self.end_live(&r.capture, None, true, why, r.limit.clone());
-            } else {
-                self.capture_failed(&r.capture, "the device driver stopped unexpectedly");
+        // a panic took the devices with it: their handles never come back
+        let (devices, result) = r.handle.join().unwrap_or_else(|_| {
+            let outputs = r.devices.iter().filter_map(|id| self.devices.get(id));
+            let outputs = outputs.map(|d| d.outputs.len()).sum();
+            (Vec::new(), Err(driver_lost(outputs)))
+        });
+        for id in &r.devices {
+            if !devices.iter().any(|(d, _)| d == id)
+                && let Some(d) = self.devices.remove(id)
+            {
+                self.lost.insert(id.clone(), driver_lost(d.outputs.len()));
             }
-            return;
-        };
+        }
         for (id, device) in devices {
             if let Some(d) = self.devices.get_mut(&id) {
                 d.device = Some(device);
@@ -874,6 +895,7 @@ impl Engine {
             let why =
                 r.failed.clone().or(result.err()).unwrap_or_else(|| "The device delivered no data.".into());
             self.capture_failed(&r.capture, &why);
+            self.changed();
             return;
         }
         match result {
