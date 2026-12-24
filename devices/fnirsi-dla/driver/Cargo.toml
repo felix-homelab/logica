@@ -36,3 +36,7 @@ test = true
 [[example]]
 name = "dla_accept"
 test = true
+
+[[example]]
+name = "dla_aside"
+test = true

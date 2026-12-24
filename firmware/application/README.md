@@ -45,7 +45,12 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
     stays.
   - All outputs off when the stay on USB 3 ends (told to leave, link lost), when the computer
     sets the device up on either link, before a restart or the way into the bootloader,
-    and when the host is silent for 5 s after it sent an outputs frame. **So a host that keeps
+    and when the host is silent for 5 s after it sent an outputs frame that switched one on. A
+    frame that switches all off, as the driver sends at every opening, does not count, and after
+    an output was on it counts as off once the host has read a status that says so of the very
+    frame that switched it off. So a program that is held up for longer while its capture waits
+    for a trigger loses it only with an output on (#300; until then with none on as well, which
+    the bench saw on 2026-12-24). **So a host that keeps
     an output on must send a command or take a running stream at least every 5 s.** While a
     capture waits for its trigger there is no stream, so it has to send one the relay refuses
     (`0xD3` will do; `0xD0` would end the relay). The driver does so while an output is on. A
@@ -226,6 +231,7 @@ src/load.rs      an FPGA image loaded over USB: the request and how it ended
 src/hspi.rs      the HSPI block: its registers, the frames and their counts
 src/ring.rs      the relay's ring: which slot the next frame goes to and when it is free
 src/stall.rs     when a stream that is not taken is given up
+src/events.rs    which event of the USB 3 block is acknowledged, and how a lost one is found
 src/usb3.rs      what a try of the USB 3 link keeps, and what a stream is to send
 src/usb3_control.rs  the control requests on USB 3
 src/bench.rs     the hang command of a bench build (feature `bench-hang`)
@@ -955,6 +961,39 @@ again, or refused if a capture runs, and stays in force; a describe brings a sec
 which the last is read; an outputs frame sets the same outputs, and with "align" restarts
 their phases once more, microseconds after the first. Frames of other kinds, for bench
 designs that answer them, go once.
+
+### A command while a stream runs (changed on 2026-12-24, not tried on the analyser)
+
+On 2026-12-24 a command during a stream of 32 channels at 20 or 50 MS/s broke the stream, 10 of 10
+(#300). The block says in one register (`USB_STATUS`) that a transaction has ended and on which
+endpoint, and a write to it clears what it says. The firmware read a command's event, handled it
+and wrote; a burst of the stream that ended in between was cleared with it, unseen, and nothing
+armed the next one. The same can happen to a command, or to the taking of its reply, while the
+stream's event is handled.
+
+What speaks for it is the time at which each of the 27 streams died in the bench's logs. In 10 the
+command and its reply were done, and the read failed 30.1 or 30.2 ms after the command: 5 ms until
+the firmware tells the host again of a burst that has gone long ago, then 25 ms until the host
+gives a transaction up that nobody answers. In 15 the command or its reply was still open, and that
+took the 25 ms alone. (The other 2 failed within 0.1 ms.) Up to 10 MS/s nothing broke, though the
+fault is the same there: the test sent each command a fixed time after a burst, and there the next
+burst came later than that. **That is a conclusion from the code and the logs, not a measurement**,
+and how the block keeps two events is not documented.
+
+- An event is acknowledged only while the register names that very event (`src/events.rs`). One that
+  could not be is known as a second report if it comes again.
+- While a stream runs, every 50 µs each endpoint's sequence number is compared with the one it was
+  armed with. Packets that have gone without an event for two such looks are handled as if it had
+  come; the relay's ring holds what the FPGA sends meanwhile (190 µs at 250 MB/s).
+- `usb3 last` says after a stay how often two events met and how often one was lost and found. Both
+  at 0 after commands that broke a stream would mean that the cause is another one. Many meetings
+  in a stream without a command would mean that the register is slow to clear; that costs nothing.
+
+The tests run the firmware's order of steps against three stand-ins for the block: one that keeps
+the newest event only, one that keeps one of each endpoint, and one that keeps all. The old order
+loses events on the first two, the new one on none. Two reads of the register were added to the way
+from a burst's end to the next arming; whether that costs throughput has to be measured.
+
 ## After the installation: what the bench must look at
 
 None of this has been seen on a device with the images that hold it.
@@ -976,7 +1015,10 @@ None of this has been seen on a device with the images that hold it.
   ends the capture.
 - A program killed while its capture waits: the next one identifies the analyser and captures,
   with and without a trigger, without replugging.
-- A command during a capture (a stream that runs): refused with reason 8, the capture goes on.
+- A command during a capture (a stream that runs): refused with reason 8, the capture goes on, also
+  at 20 and 50 MS/s on 32 channels and at any moment of a burst (`dla_aside`), and `usb3 last`
+  afterwards. The rate of a relay is what it was.
+- A program frozen for a minute while its capture waits, no output on: the capture goes on.
 - A program frozen for more than 2 s while samples come gets a failed read, not a wait.
 - After each of 50 captures, the next opening has the design's report.
 - The serial number is there on USB 2 and on USB 3, the same, and the app finds the analyser

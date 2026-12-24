@@ -251,6 +251,10 @@ How bit 0 gets cleared is not stated anywhere. The source-form handlers never wr
 apparently drops the request **[I]**. The MIT firmware does write `USB_STATUS = 1` at the end of
 its own IN handling **[E-mit]**. Which of the two is required is open.
 
+What the register does when a second endpoint's event comes before the first is cleared is not
+stated either: whether it names the newer one, keeps both, or drops one. Our firmware relies on none
+of it (`application/src/events.rs`, #300).
+
 ### 1.8 The link management packet registers
 
 `LMP_TX_DATA0`…`2` hold the three header words of a packet the device sends; `LMP_RX_DATA0`…`2`
