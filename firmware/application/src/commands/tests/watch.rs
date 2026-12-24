@@ -10,14 +10,14 @@ use crate::hspi::tests::Design;
 
 const OUTPUT_ON: u32 = settings::OUTPUTS_FRAME;
 
-fn report(change: impl FnOnce(&mut Report)) -> Vec<u32> {
+pub(super) fn report(change: impl FnOnce(&mut Report)) -> Vec<u32> {
     let mut report = fast_release(false, true);
     change(&mut report);
     report.encode().unwrap()
 }
 
 /// A firmware that has started, with a design that reports `words`.
-fn with_design(words: Vec<u32>) -> (Commands, Chip) {
+pub(super) fn with_design(words: Vec<u32>) -> (Commands, Chip) {
     let (mut commands, mut chip) = firmware();
     commands.start(&mut chip);
     chip.link.words = 0;
@@ -32,16 +32,16 @@ fn pass(commands: &mut Commands, chip: &mut Chip, milliseconds: u32) {
     }
 }
 
-fn frames(chip: &Chip, user: u32) -> Vec<Vec<u32>> {
+pub(super) fn frames(chip: &Chip, user: u32) -> Vec<Vec<u32>> {
     chip.link.sent.iter().filter(|(sent, _)| *sent == user).map(|(_, words)| words.clone()).collect()
 }
 
-fn design_of(chip: &mut Chip) -> &mut Design {
+pub(super) fn design_of(chip: &mut Chip) -> &mut Design {
     chip.link.design.as_mut().unwrap()
 }
 
 /// The host switches output 0 on, the way the driver will: a frame through the firmware.
-fn host_switches_an_output_on(commands: &mut Commands, chip: &mut Chip) {
+pub(super) fn host_switches_an_output_on(commands: &mut Commands, chip: &mut Chip) {
     send(commands, chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
     let mut outputs = settings::Outputs::default();
     outputs.outputs[0] = settings::OutputSetting { on: true, period: 10, high: 5 };
@@ -112,12 +112,8 @@ fn the_light_says_which_state_the_analyser_is_in() {
         (uncalibrated, false, settings::Light::Usb2),
     ] {
         let (mut commands, mut chip) = with_design(words);
-        if usb3 {
-            commands.set_link(LINK_USB3);
-            commands.host_on_usb3();
-        } else {
-            commands.host_on_usb2();
-        }
+        commands.set_link(if usb3 { LINK_USB3 } else { LINK_USB2 });
+        commands.host_set_up();
         commands.tick(&mut chip, 0);
         assert_eq!(design_of(&mut chip).lights.last(), Some(&(want as u32)), "{want:?}");
         assert!(chip.link.on.is_none(), "the block is left as it was");
@@ -135,7 +131,7 @@ fn with_no_computer_nothing_is_sent() {
 fn a_fault_is_shown_until_the_memory_has_calibrated() {
     let (mut commands, mut chip) = with_design(report(|r| r.memory.as_mut().unwrap().calibrated = false));
     commands.set_link(LINK_USB3);
-    commands.host_on_usb3();
+    commands.host_set_up();
     commands.tick(&mut chip, 0);
     design_of(&mut chip).report = report(|_| {});
     pass(&mut commands, &mut chip, LIGHT_AGAIN_MS + 100);
@@ -149,7 +145,7 @@ fn a_fault_is_shown_until_the_memory_has_calibrated() {
 fn the_light_waits_while_the_host_has_the_block() {
     let (mut commands, mut chip) = with_design(report(|_| {}));
     send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
-    commands.host_on_usb2();
+    commands.host_set_up();
     // "off" is due as well and does not wait; a light on its own does
     pass(&mut commands, &mut chip, 500);
     let sent = chip.link.sent.len();
@@ -166,14 +162,14 @@ fn the_light_waits_while_the_host_has_the_block() {
 fn every_way_a_host_goes_away_switches_the_outputs_off() {
     type Goes = fn(&mut Commands, &mut Chip);
     let ways: [(&str, Goes); 5] = [
-        // the loop calls this when it is told to leave, the link is lost, or nobody speaks
+        // the loop calls this when it is told to leave or the link is lost
         ("the stay on USB 3 ends", |commands, chip| {
             commands.host_left();
             commands.tick(chip, 0);
         }),
         ("the host falls silent", |commands, chip| pass(commands, chip, HOST_SILENT_MS)),
         ("the computer sets the device up anew", |commands, chip| {
-            commands.host_on_usb2();
+            commands.host_set_up();
             commands.tick(chip, 0);
         }),
         ("a restart", |commands, chip| {
@@ -264,7 +260,7 @@ fn a_frame_that_did_not_go_through_is_sent_again() {
 fn a_design_without_tag_12_is_sent_nothing_but_the_question() {
     for words in [report(|r| r.features.settings = None), vec![0; 8]] {
         let (mut commands, mut chip) = with_design(words);
-        commands.host_on_usb2();
+        commands.host_set_up();
         commands.host_left();
         pass(&mut commands, &mut chip, 30_000);
         assert!(chip.link.sent.iter().all(|(user, _)| *user == crate::hspi::DESCRIBE_FRAME));
