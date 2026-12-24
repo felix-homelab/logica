@@ -22,22 +22,24 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
 - **Answers on USB 2**, high speed, polled, with the bootloader's descriptors: the same IDs,
   commands out on `0x02`, 64-byte replies in on `0x82`. A computer so sees one device before
   and after the firmware starts and keeps the driver it has for it.
-- **Has a serial number of its own**, on USB 2 and USB 3 alike: the chip's eight-byte ID, read
-  once at the start before USB, as 16 upper-case hex digits (`src/serial.rs`). It only reads.
-  If the flash cannot be read, or the ID is all `00` or all `FF`, it reports no serial number
-  rather than one that every unit shares. **The ID has never been read on a device:** where it
-  lies is a fact from another project's code (`PROVENANCE.md`). The bootloader still says
-  `1337`, so an analyser changes its serial number while it is in the bootloader, and Logica
-  finds it again by its USB port. To Windows the new number is a new device, which gets its
-  driver by itself where nothing else claims the ID (not tried).
+- **Has a serial number of its own**, on USB 2 and USB 3 alike: the chip's eight-byte ID, read once
+  at the start before USB, as 16 upper-case hex digits (`src/serial.rs`). It only reads. If the
+  flash cannot be read, or the ID is all `00` or all `FF`, it reports no serial number rather than
+  one that every unit shares. Where the ID lies is a fact from another project's code
+  (`PROVENANCE.md`). A serial number was there on the maintainer's analyser on USB 2 and USB 3, the
+  same on both (2026-12-24, [below](#installed-on-2026-12-24-what-ran)). The bootloader still says
+  `1337`, so an analyser changes its serial number while it is in the bootloader, and Logica finds
+  it again by its USB port. To Windows the new number is a new device, which gets its driver by
+  itself where nothing else claims the ID (not tried).
 - **Sets the design's light and keeps outputs from being left on** (`src/commands/watch.rs`), only
   for a design that reports tag 12. It asks the design for its report itself, with the HSPI block,
-  and leaves the block as it was. Not yet run on a device; the fast design's release builds have the
-  light's and the outputs' part, simulated and not run on a device either
-  ([gateware/fast](../../gateware/fast/README.md#the-release-build)). An exchange with a design that
-  does not answer holds the loop up for about 12 ms, which a USB 3 link that trains does not bear,
-  so nothing is sent from the start of USB 3 until the computer has set the device up and has either
-  sent a command or had a second more. What is due waits, or goes out between two links.
+  and leaves the block as it was. It is in the image installed on 2026-12-24, and the fast design's
+  release builds, which have the light's and the outputs' part, ran beside it; nobody has seen the
+  light, and no output was switched on
+  ([gateware/fast](../../gateware/fast/README.md#the-release-build-on-a-device)). An exchange with a
+  design that does not answer holds the loop up for about 12 ms, which a USB 3 link that trains does
+  not bear, so nothing is sent from the start of USB 3 until the computer has set the device up and
+  has either sent a command or had a second more. What is due waits, or goes out between two links.
   - Light: white (ready) on USB 3 with a design that can capture, yellow on USB 2, red for a
     fault (memory not calibrated, or no width left to offer; asked again for some seconds, as
     the memory takes a moment to calibrate). Nothing is sent while the host has the block, and
@@ -247,20 +249,21 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-An image built from `main` with USB 3 at the start is a little under 50,000 bytes of the 61,440
-the limit allows (2026-12-24, not installed; the script prints the size of yours, and
-[how to tell images apart](#two-images-that-both-say-010) lists some). The one on the
-analyser is 36,556 bytes (2026-12-20, with the relay's short path and asking the design;
-installed that day. 35,732 with the relay until stopped, which was installed before it; 35,136
-before that, and 35,080 before a stream test whose packet count wraps 32 bits was refused as malformed). It is built for speed, where the bootloader, in the same
-profile, is built for size: built for size (20,016 bytes) the stream's loops were slow enough to
-miss the moments at which the host takes a burst, and a relay carried 226 to 245 MB/s where it
-now carries the 250 MB/s a capture at 100 MS/s gives (firmware/usb3-research.md, "Read on a
-device"). The limit is what runs fast: with the memory split this
-board needs, code above 64 KiB runs several times slower
-([bootloader/README.md](../bootloader/README.md#on-a-device)), and the link fails above it.
-The version is the DLA firmware package's own (0.1.0, ADR 0022), not the app's. The images
-recorded below say 0.2.0: they took the app's version of the time.
+An image built from `main` with USB 3 at the start is a little under 50,000 bytes of the 61,440 the
+limit allows (2026-12-24, not installed; the script prints the size of yours, and [how to tell
+images apart](#two-images-that-both-say-010) lists some). The one on the analyser is 43,832 bytes,
+built from an older `main` ([installed on 2026-12-24](#installed-on-2026-12-24-what-ran)). Before it
+was one of 36,556 bytes (2026-12-20, with the relay's short path and asking the design. 35,732 with
+the relay until stopped, which was installed before it; 35,136 before that, and 35,080 before a
+stream test whose packet count wraps 32 bits was refused as malformed). It is built for speed, where
+the bootloader, in the same profile, is built for size: built for size (20,016 bytes) the stream's
+loops were slow enough to miss the moments at which the host takes a burst, and a relay carried 226
+to 245 MB/s where it now carries the 250 MB/s a capture at 100 MS/s gives
+(firmware/usb3-research.md, "Read on a device"). The limit is what runs fast: with the memory split
+this board needs, code above 64 KiB runs several times slower
+([bootloader/README.md](../bootloader/README.md#on-a-device)), and the link fails above it. The
+version is the DLA firmware package's own (0.1.0, ADR 0022), not the app's. The images recorded
+below say 0.2.0, but for the one of 2026-12-24: they took the app's version of the time.
 
 The flash layout, the stay mark and the USB descriptors are taken from the bootloader's
 library, so the two cannot disagree. The register code for the chip and the USB 2 device
@@ -347,7 +350,7 @@ change and one with it say the same. Tell them apart by the image, not by the ve
 
 | Image | Bytes | CRC-32 | After power-on at a USB 3 port |
 |---|---|---|---|
-| `main` at `5f01a4b`, before this change | 43,832 | `0x1f5bb15f` | USB 2 |
+| `main` at `5f01a4b`, before this change ([installed](#installed-on-2026-12-24-what-ran), built at `6d1c96e`) | 43,832 | `0x1f5bb15f` | USB 2 |
 | with USB 3 at start (#240, slice 4) | 47,876 | `0x9b4d17a7` | USB 3 |
 | with the design's state (#240, slice 5) | 49,044 | `0xb140965f` | USB 3, and `dla_fw describe` says what the design is |
 | with the second look for USB 3 (#240) | 49,116 | `0xf8fdb5e5` | USB 3, also after a sleeping computer woke |
@@ -404,7 +407,9 @@ the fast design's release pattern build 228, the firmware of #227 installed (it 
 wired and the outputs off, with the driver of `main` at `16b1c2c` changed locally (not committed) to
 ask for the report twice
 ([gateware/fast](../../gateware/fast/README.md#the-release-build-on-a-device)). The driver's fixes
-since (#275, #277), outputs, the lanes in use and real signals have not run on a device. On USB 2
+since (#275, #277) ran on 2026-12-24 with firmware 0.1.0 and builds 245 and 246, nothing wired and
+no output switched on ([what ran](#installed-on-2026-12-24-what-ran)). Outputs, the
+lanes in use on their own and real signals have not been checked on a device. On USB 2
 the list says why it cannot capture, and opening it is refused with the same sentence. A firmware
 that relays until stopped is asked for a relay without a count, which the capture's end or the
 person's stop ends; on the firmware before it the relay has the most packets it counts, and a
@@ -901,9 +906,11 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   not wait for ever. A program that dies while nothing is armed may end nothing: the relay then
   stays until the next program identifies the analyser, at which the firmware also tells the
   design to stop, or until the trigger fires and nobody takes the burst. Tested on the computer
-  as far as it can be (the count, what each command does and the stop frame); the wait, the
-  ends, the halt and a first burst after a long sleep of the link have not been tried on the
-  analyser.
+  as far as it can be (the count, what each command does and the stop frame). On the analyser
+  (2026-12-24, [what ran](#installed-on-2026-12-24-what-ran)) the wait, the refusal of
+  other commands (up to 10 MS/s on 32 channels, not above), the next capture after a killed
+  program and the failed read of a frozen one were seen; a reset or loss of the link and a first
+  burst after a long sleep of the link have not been tried.
 - **Open:** with bursts of sixteen, two of about ten runs of 512 MB ended with the computer
   reporting a failed transfer, at a place where the firmware had noted nothing unusual.
   With bursts of four this was not seen. The pattern comes from memory; nothing is sampled
@@ -955,9 +962,65 @@ again, or refused if a capture runs, and stays in force; a describe brings a sec
 which the last is read; an outputs frame sets the same outputs, and with "align" restarts
 their phases once more, microseconds after the first. Frames of other kinds, for bench
 designs that answer them, go once.
+
+## Installed on 2026-12-24: what ran
+
+The image of `6d1c96e` (the same bytes as `main` at `5f01a4b` builds: 43,832 bytes, CRC-32
+`0x1f5bb15f`, record kind "ours", watchdog off) was installed on the maintainer's DLA-32 Plus
+through the bootloader on 2026-12-24, and `dla_boot verify` found the flash to match (#241). The
+bench check ran the driver of `main` at `2f89fa1`, with builds 246 (test pattern) and 245
+(release) of [gateware/fast](../../gateware/fast/README.md#the-release-build-on-a-device) loaded
+over USB into the FPGA's memory, nothing wired and no output switched on. It did not write the
+FPGA's flash.
+
+**The first start was late.** The computer connected the analyser at once after the restart, but
+it answered only between 15 and 20 s after it, on USB 2. The image before took under 5 s
+(2026-12-20). The cause is open.
+
+| Checked | Result |
+|---|---|
+| `dla_fw load`, twice, and `usb3 stay`, twice | loads of 2 s; off USB for 0.12 and 0.14 s at the move |
+| Serial number, `dla_probe` | there on USB 2 and USB 3, the same; "Logica 0.1.0" |
+| Triggers after 1.05 to 10.5 s; triggers that never come, stopped after 0.7 to 10 s | 6 of 6 and 13 of 13 right |
+| A program killed while waiting or streaming; frozen 6 s while streaming | the next captures right (5 of 5); a failed read, then right (2 of 2) |
+| A command during a stream of 32 channels, up to 10 MS/s | refused with reason 8, 20 of 20 captures right |
+| The design's report at each opening | there at each of 716 |
+| Stops, each followed by a trigger table: 4,325, and about 5,000 more | none failed; see below |
+
+What this says of the faults of 2026-12-23:
+
+| Fault | Fix | Seen on 2026-12-24 |
+|---|---|---|
+| An old or missing report | #276 (firmware), #277 (driver) | not seen |
+| An edge lost after 16,384 busy samples | #275 (driver) | not seen in 6,437 captures of 1 channel at 1 GS/s |
+| A stop that does not end the capture | #282 (firmware), #285 (design) | no capture affected, **not proven gone** (below) |
+| A relay ended after 2 s without blocks | #274 (firmware) | not seen |
+
+The driver sends a refused trigger table again by itself, so that a stop that failed could stay
+unseen there. In the further 5,000 stops the design's count of refused frames went up by 2 (1 in
+2,487 stops at 1 channel and 1 GS/s, 1 in 603 at 4 channels and 500 MS/s, 0 in 1,965 at 32
+channels and 10 to 40 MS/s); the count does not say which frame it was.
+
+**Open, found in this run:**
+
+- A command during a stream of 32 channels at 20 or 50 MS/s breaks the stream (10 of 10; without
+  commands 6 of 6 right). The driver sends none while samples come. Whether the firmware or the
+  computer's side is at fault is not known.
+- A program frozen for 6 s while its capture waits for a trigger loses the capture, with the
+  message that the capture design stopped sending (2 of 2; frozen 1 and 3 s: right). The cause is
+  not proven.
+- One capture of 61 right after a killed program was not right, with no reason printed; not seen
+  again in 10 repeats.
+
+Not run: outputs, signals on the inputs (a capture right with nothing wired does not show that
+the inputs are captured right), a replug or a cold start, sleep, long runs, the light seen by
+anyone, and the newer firmware of `main`, which starts on USB 3.
+
 ## After the installation: what the bench must look at
 
-None of this has been seen on a device with the images that hold it.
+What the image of 2026-12-24 [showed](#installed-on-2026-12-24-what-ran) is marked "seen on
+2026-12-24". The rest has not been seen on a device, and much of it needs a newer image than that
+one.
 
 - What `dla_fw describe` says of the design: starting just after plugging in and answered a few
   seconds later, with our design in the flash; silent about 10 s after plugging in with FNIRSI's
@@ -973,16 +1036,19 @@ None of this has been seen on a device with the images that hold it.
   the program stopped in a debugger, the relay ends and the outputs go off after 5 s.
 
 - Triggers that come after 3 and after 10 s give their captures, and a stop after such a wait
-  ends the capture.
+  ends the capture. Seen on 2026-12-24.
 - A program killed while its capture waits: the next one identifies the analyser and captures,
-  with and without a trigger, without replugging.
+  with and without a trigger, without replugging. Seen on 2026-12-24 with a trigger (without:
+  not tried), but for one capture that was not right.
 - A command during a capture (a stream that runs): refused with reason 8, the capture goes on.
-- A program frozen for more than 2 s while samples come gets a failed read, not a wait.
-- After each of 50 captures, the next opening has the design's report.
-- The serial number is there on USB 2 and on USB 3, the same, and the app finds the analyser
-  again by it.
-- The analyser says "Logica 0.1.0", in the app and to `dla_probe`, and the app and an update
-  take it over an installed 0.2.0 without calling it older or newer.
+  Seen on 2026-12-24 up to 10 MS/s on 32 channels; at 20 and 50 MS/s the stream breaks.
+- A program frozen for more than 2 s while samples come gets a failed read, not a wait. Seen on
+  2026-12-24.
+- After each of 50 captures, the next opening has the design's report. Seen on 2026-12-24.
+- The serial number is there on USB 2 and on USB 3, the same (seen on 2026-12-24), and the app
+  finds the analyser again by it (not tried).
+- The analyser says "Logica 0.1.0" to `dla_probe` (seen on 2026-12-24) and in the app, and the
+  app and an update take it over an installed 0.2.0 without calling it older or newer.
 - The light: white on USB 3 with the design loaded, yellow on USB 2, red with a fault, and the
   design's own colour with power only.
 - With an output on (a meter or the inputs on it): off 5 s after the program is killed, on
@@ -1008,13 +1074,16 @@ None of this has been seen on a device with the images that hold it.
   an enumeration needs a bench build whose control endpoint does not answer.
 - After `load` and `bootloader`, without unplugging: the flash U38 is awake
   (`dla_boot` reads it; a flash that sleeps gives only `FF`).
-- `usb3 leave`, `load`, `usb3 stay` and every `usb3` try work as before, with the driver and app
-  from before this change too: they find the analyser on USB 3 after plugging in, and capture.
+- `usb3 leave`, `load` and `usb3 stay` were seen on 2026-12-24 with the driver of `main`; still to
+  see: `usb3 leave`, `load`, `usb3 stay` and every `usb3` try work as before, with the driver and
+  app from before this change too: they find the analyser on USB 3 after plugging in, and capture.
 - The relay's rate is the one from before (268 MB/s at its ceiling): the loop beside the stream
   has a little more to do.
 - With a design that does not answer (FNIRSI's image in the flash) the start on USB 3 is as clean
   as with ours: `usb3 last` shows no reset in the first seconds.
-- Many stops at 10 to 40 MS/s and at 1 GS/s, each followed by a trigger table: none refused.
+- Many stops at 10 to 40 MS/s and at 1 GS/s, each followed by a trigger table: none refused. Seen on
+  2026-12-24: no capture failed, but 2 frames were refused
+  ([above](#installed-on-2026-12-24-what-ran)).
 
 ## What is not verified
 

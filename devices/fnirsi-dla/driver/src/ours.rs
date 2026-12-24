@@ -16,9 +16,11 @@
 //! ran there on 2026-12-23: captures with a trigger through the driver of `main` at `16b1c2c`,
 //! changed locally (not committed) to ask the design for its report twice, with the fast design's
 //! release pattern build 228 and the firmware of #227 (`gateware/fast/README.md`, "The release
-//! build on a device"). The starts named no lanes in use. The outputs frame and the lanes in use
-//! have been tested against the fake firmware only, and the fixes made after that run
-//! (#274, #275, #276, #277, #282, #285) have not run on a device.
+//! build on a device"). The driver of `main` at `2f89fa1` ran there on 2026-12-24 with firmware
+//! 0.1.0 and builds 245 and 246, which have the fixes of the faults of 2026-12-23
+//! (#274, #275, #276, #277, #282, #285): the faults were not seen again, but the stop is not proven
+//! gone (`firmware/application/README.md`, "Installed on 2026-12-24: what ran"). No output has
+//! been switched on there, and the lanes in use have not been checked on their own.
 
 use std::fmt;
 use std::time::{Duration, SystemTime};
@@ -139,8 +141,8 @@ pub struct Firmware<L: Link> {
 /// Words read past a report's own for the status that follows it (6 today).
 const STATUS_ROOM: usize = 16;
 
-/// How often a design is asked for an answer that belongs to what was just sent: the firmware
-/// installed today passes on an older one about every other time.
+/// How often a design is asked for an answer that belongs to what was just sent: firmware from
+/// before the fix of #276 passes on an older one about every other time.
 pub(crate) const DESIGN_ASKS: usize = 4;
 /// How long a design is given to answer a describe frame, in milliseconds: a design that reports
 /// itself answers at once, one from before the report never does.
@@ -338,9 +340,9 @@ impl<L: Link> Firmware<L> {
     /// does not answer, an error in words when it answers with something that is not a report
     /// this version of Logica reads.
     ///
-    /// Firmware installed today often passes on an answer from before (an earlier report, or a
-    /// block of a capture) instead of the one to the frame just sent (#241), and the describe
-    /// frame carries nothing that an answer gives back. So the design is asked up to
+    /// Firmware from before the fix of #276 often passes on an answer from before (an earlier
+    /// report, or a block of a capture) instead of the one to the frame just sent (#241), and the
+    /// describe frame carries nothing that an answer gives back. So the design is asked up to
     /// [`DESIGN_ASKS`] times, and a report is taken when two answers in a row are the same
     /// (or, failing that, the last one that read). Each ask is bounded: at most 10 ms for the
     /// describe frame to go and [`DESIGN_ANSWERS_WITHIN_MS`] for the answer.
