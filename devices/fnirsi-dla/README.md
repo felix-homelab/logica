@@ -14,6 +14,7 @@ up to 1 GS/s, USB 3.
 | [`docs/FIRMWARE.md`](docs/FIRMWARE.md) | The official update package: what it contains, how the two models differ, and when Logica writes it to an analyser |
 | [`docs/DUMPING.md`](docs/DUMPING.md) | What can and cannot be read out of the device, and how to dump the SPI flash and (where possible) the MCU |
 | [`docs/packed-stream.md`](docs/packed-stream.md) | The sample stream our own gateware sends: compressed, in counted and checked blocks |
+| [`docs/package.md`](docs/package.md) | The file that will hold our own MCU firmware and FPGA design for an update. Nothing uses it yet |
 | [`docs/usb-spike.md`](docs/usb-spike.md) | The record of the first feasibility work (December 2026), kept for its evidence |
 | [`fixtures/`](fixtures/README.md) | USB transcripts for the tests |
 
