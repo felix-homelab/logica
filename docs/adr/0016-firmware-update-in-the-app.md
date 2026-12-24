@@ -2,9 +2,10 @@
 
 Status: accepted (December 2026)
 
-[ADR 0019](0019-standalone-start-and-updates.md), proposed and not in force, would change what
-below says that the file is FNIRSI's own, and that an analyser in the bootloader cannot say which
-model it is.
+[ADR 0019](0019-standalone-start-and-updates.md), accepted 2026-12-24, is in force and
+changes two things this record first said. An analyser in the bootloader can be asked its model:
+that is built, and the text below is amended. The file is no longer only FNIRSI's: the package
+with both images is not built yet.
 
 ## Context
 `firmware/bootloader/` is our own bootloader for the DLA's CH569. It starts only an application

@@ -1,29 +1,32 @@
 # ADR 0019: Our DLA firmware and FPGA design are installed as one package that comes with the app
 
-Status: proposed (December 2026). Some [questions](#open-questions) are open, and nothing this
-record proposes is built. The design and the slices it is to be built in are in
-[#240](https://github.com/felix-homelab/logica/issues/240).
+Status: accepted 2026-12-24, with [the maintainer's answers](#the-maintainers-answers). Parts of
+it are built and others are not; [what is built](#what-is-built) says which. The design and the
+slices it is built in are in [#240](https://github.com/felix-homelab/logica/issues/240).
 
 ## Context
 
 The goal of the first firmware release is every feature of the stock firmware (Buffer mode and
 the DLA-16 Plus left out for now), and more stable. So plugging the analyser in has to be enough.
-Today it is not:
+When this record was proposed it was not:
 
 - The FPGA reads its image from the flash U38 by itself, in about 1.9 s, once the MCU gives it
   supply. U38 holds FNIRSI's design. Our designs are loaded over USB from the bench (`0xD7`) and
   are gone when the analyser is unplugged.
-- Our firmware starts on USB 2 and moves to USB 3 only when told to (`0xD9`). It goes back when
-  the link is lost or no command came within 10 s.
+- Our firmware started on USB 2 and moved to USB 3 only when told to (`0xD9`). It went back when
+  the link was lost or no command came within 10 s.
 - The app writes FNIRSI's package or a bootloader image of ours (ADR 0016). An analyser that runs
   our firmware is not offered an update.
-- ADR 0012 and 0017 say that the firmware and gateware are released with Logica, not how. CI
-  builds the firmware and keeps nothing. It cannot build the bitstream itself, which needs
+- ADR 0012 and 0017 say that the firmware and gateware are released with Logica, not how
+  ([ADR 0022](0022-firmware-has-its-own-version.md) has since given them a version of their own).
+  CI builds the firmware and keeps nothing. It cannot build the bitstream itself, which needs
   Pango's suite, but it can ask the maintainer's build server to.
 - **Writing U38 through our bootloader is coded and simulated, and has never run on a device.**
   Neither have the bootloader's watchdog or an update that is cut off.
 
-Reading the code also showed four faults that any way of doing this has to fix:
+Reading the code also showed four faults that any way of doing this has to fix (all four are
+fixed in the code since, and not all of it has run on a device; see
+[what is built](#what-is-built)):
 
 1. A new commit record keeps the flags of the one in force. Once our firmware is committed with
    "start the watchdog", FNIRSI's put back would keep it. Whether FNIRSI's application feeds the
@@ -66,7 +69,10 @@ Reading the code also showed four faults that any way of doing this has to fix:
 **The package and the update**
 
 - **One file holds the MCU application and the FPGA image**, `logica-dla32-X.Y.Z.fw`, with one
-  reader and one writer in `devices/fnirsi-dla/protocol`. It names the model, Logica's version,
+  reader and one writer in `devices/fnirsi-dla/protocol`. It names the model, the firmware
+  package's own version ([ADR 0022](0022-firmware-has-its-own-version.md): not Logica's, 0.1.0 at
+  the first release, the same for the firmware and the design; it is also the `X.Y.Z` of the file
+  name),
   the lowest bootloader protocol and the interface number, and has a CRC-32 over each image and
   over the whole. Unknown optional fields are skipped, unknown required ones refused. The
   bootloader is never in it (ADR 0017).
@@ -122,13 +128,23 @@ the maintainer's build server builds it from source when CI asks, and it ships a
   attestation shows that this repository's workflow published these bytes from that commit, and
   so what CI received and packed. **It does not show that the server built the bitstream
   honestly**; only a rebuild does, which needs Pango's licence, and the release notes say so.
-- The package names Logica's version without `-rc.N` and holds no time. No new kind of tag.
+- The package names its own version without `-rc.N` and holds no time. ADR 0022 proposes a tag
+  `dla-firmware-vX.Y.Z` for the package; there is no release workflow for it, and the first
+  release of the package settles the name. Nothing above waits for it.
+- **The first release is public and experimental**, for owners of a DLA-32 Plus, and says so
+  where it is offered: the case has to be opened, FNIRSI's bootloader is erased for good, and it
+  was tested on one analyser only.
+- **The firmware keeps WCH's USB ID `1a86:5537`**, the one the analyser has today.
+- **Capture is on USB 3 only** in the first release; on USB 2 Logica says clearly that it cannot
+  capture there. Capture on USB 2 may come later.
 
-**The first write of U38** is made in steps, each by the maintainer or after a yes to that step,
-and stops at the first unexpected result: read and compare what is there; try the firmware and the
+**The first write of U38** is made in steps, each by the maintainer or after a yes to that step
+(accepting this record is not that yes), and stops at the first unexpected result: read and compare what is there; try the firmware and the
 watchdog with U38 untouched; try the release candidate's own bitstream over USB; after a replug write one erased
 sector at the far end of U38; write FNIRSI's own image over itself and start it; only then write
-ours, go back to FNIRSI's, and cut the power during updates. The full list is in #240.
+ours, go back to FNIRSI's, and cut the power during updates. The commands, and what has to be seen
+at each step, are in
+[first-flash-write.md](../../devices/fnirsi-dla/docs/first-flash-write.md).
 
 ## Rejected
 
@@ -165,22 +181,42 @@ ours, go back to FNIRSI's, and cut the power during updates. The full list is in
   back to FNIRSI's application are not affected, and loading from the bench still works.
 - `firmware.update` holds the engine while it writes (ADR 0016). If writing U38 proves long on the
   device, that is decided again.
-- Our firmware cannot capture on USB 2.
+- Our firmware cannot capture on USB 2 (in the first release).
 - All of this rests on one analyser. Nothing was tried on a second one.
 
-## Open questions
+## What is built
 
-The maintainer's to answer; this record stays proposed until they are. Question 2 was answered
-on 2026-12-23; the numbers are those of #240.
+As of 2026-12-24. "On a device" means the maintainer's DLA-32 Plus.
 
-1. Is capture on USB 3 only acceptable for the first release, with a clear sentence on USB 2? If
-   capture on USB 2 counts as a stock feature, it needs a design of its own.
-2. *Answered 2026-12-23:* the bitstream may be published and is not committed
-   ([the release](#decision)). **Still open:** may a release carry an already approved package,
-   under its old version, when its images are unchanged? Recommended: yes, because otherwise
-   every patch needs the build server and the bench.
-3. Does a release to others keep WCH's USB ID `1a86:5537`, or first get one from pid.codes?
-   Changing it later also means replacing the bootloader, which is not safe against a power cut.
-4. Is the first release meant for owners of stock analysers? If so, is an open case with
-   WCHISPStudio acceptable, and is there a second DLA-32 Plus to try the whole way from the
-   factory state?
+| Part | State |
+|---|---|
+| One order of writing, flags by the kind of application (faults 1 and 2) | Built; tested against the simulated flash with a stop at every step. Writing U38 has not run on a device |
+| The model of an analyser in the bootloader | Built; the word was read on a device on 2026-12-24 (`00 fa 00 00`, DLA-32 Plus) |
+| USB 3 by itself at start, falling back, the way out, and USB 3 again after a computer slept; the flash woken before every restart (fault 3) | Built and tested on the computer; not run on a device |
+| The design's state in the describe reply, one reload of a silent design, why it is on USB 2 | Built and tested on the computer; not run on a device |
+| The watchdog (fault 4) | The bootloader starts it when the record asks and the firmware feeds it; neither has been tried on a device, and the firmware installed there has it off |
+| Bench tools and the steps for the first write of U38 | Ready. Parts of steps 1, 2 and 4 ran on 2026-12-24, none is completed, and U38 has never been written |
+| The package, updating from it, the app carrying and offering it | Not built |
+| The release workflow that asks the build server | Not built |
+
+## The maintainer's answers
+
+The numbers are those of #240.
+
+1. *2026-12-24:* capture on USB 3 only is acceptable for the first release, with a clear sentence
+   on USB 2. Capture on USB 2 may come later, and needs a design of its own.
+2. *2026-12-23:* the bitstream may be published and is not committed
+   ([the release](#decision)).
+3. *2026-12-24:* a release keeps WCH's USB ID `1a86:5537`. Changing it later also means replacing
+   the bootloader, which is not safe against a power cut.
+4. *2026-12-24:* the first release is public and experimental, for DLA-32 Plus owners, with clear
+   warnings: the case has to be opened, FNIRSI's bootloader is erased for good, and it was tested
+   on one analyser only.
+
+The plan as a whole was accepted on 2026-12-24: firmware and FPGA design ship as one package
+inside the app, and the app writes both after the person confirms. The first real write of U38
+still needs a yes of its own.
+
+**Still open, and not blocking:** may a release carry an already approved package, under its old
+version, when its images are unchanged? Recommended: yes, because otherwise every patch needs the
+build server and the bench. It has to be settled before the release workflow is built.
