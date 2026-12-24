@@ -722,6 +722,15 @@ pub const CAN_RELAY_SHORT_PATH: u8 = 0x08;
 /// `R8_HSPI_CFG` for receiving without an acknowledge: 32 bits wide, dual DMA, the upper
 /// end, always into the first buffer. Bit 6 (`0x40`) fills the two buffers in turn and
 /// bit 7 (`0x80`) switches the acknowledge on.
+/// The same byte: the firmware sets the light of a design that reports tag 12, and switches its
+/// outputs off when the host goes away: the USB link is lost, the stay on USB 3 ends, the
+/// analyser is restarted, or the host is silent for [`HOST_SILENT_MS`].
+pub const CAN_GUARD_OUTPUTS: u8 = 0x10;
+/// A host that keeps an output on must send the firmware a command (any, the describe request
+/// will do) or take a running stream at least this often; after this long without either, the
+/// firmware switches every output off.
+pub const HOST_SILENT_MS: u32 = 5_000;
+
 pub const HSPI_CFG_PLAIN: u8 = 0x0B;
 /// The same, filling the two buffers in turn.
 pub const HSPI_CFG_TOGGLE: u8 = 0x4B;

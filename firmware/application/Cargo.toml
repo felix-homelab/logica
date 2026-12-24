@@ -1,7 +1,8 @@
 [package]
 name = "logica-dla-firmware"
 description = "Logica's own firmware for the CH569 of the FNIRSI DLA-16/32 Plus. Captures on USB 3 with a capture design of ours loaded from the bench"
-version.workspace = true
+# the version of the DLA's firmware package, not the product's (ADR 0022)
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -24,6 +25,9 @@ logica-dla-bootloader = { path = "../bootloader" }
 # a test runs the bootloader's start decision on its simulated flash, to see that it acts on
 # the mark this firmware leaves
 logica-dla-bootloader = { path = "../bootloader", features = ["sim"] }
+# the tests hold the firmware's little report reader and its frames against the host's
+# definition of them
+logica-fnirsi-dla-protocol = { path = "../../devices/fnirsi-dla/protocol" }
 
 [lints]
 workspace = true
