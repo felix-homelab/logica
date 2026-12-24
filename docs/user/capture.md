@@ -31,7 +31,8 @@ A capture is set up with:
 - **Sample rate**, in samples per second. A device samples all its channels at one rate. Rule of
   thumb: at least four times the fastest signal, ten times for comfort. The window offers rates
   from 50 MS/s up; the command line and agents can still ask for slower ones. A device that has
-  nothing that fast keeps all its rates.
+  nothing that fast keeps all its rates. A rate that is too fast for the channels you enabled says
+  how many it allows, for example "1 GS/s (max 2 channels)".
 - **Length**, in seconds or samples.
 - **Mode**, where the device has a choice:
   - **Buffer**: the analyser records into its own memory at full speed, then sends the data. The

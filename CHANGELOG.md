@@ -7,6 +7,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Changed
+
+- **The sample rate list says how many channels a fast rate allows,** for example "1 GS/s (max 2
+  channels)" instead of "(fewer channels)". (#PR)
+
 ### Fixed
 
 - **A DLA output is not listed as on after the computer slept.** Logica's firmware switches the
