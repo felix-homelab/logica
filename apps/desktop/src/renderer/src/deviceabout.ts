@@ -180,3 +180,9 @@ export function aboutText(info: AboutInfo, c: AboutCaps, rate: (sps: number) => 
     })
     .join('\n');
 }
+
+/** For outputs that went off without the person switching them off here. */
+export function wentOffText(outputs: number[]): string {
+  const which = outputs.length === 1 ? `Output ${outputs[0]} is` : `Outputs ${outputs.join(', ')} are`;
+  return `${which} off without being switched off here. The analyser switches its outputs off when nothing reaches it for 5 seconds, as while the computer sleeps, and after an error. Nothing switches them on again by itself.`;
+}
