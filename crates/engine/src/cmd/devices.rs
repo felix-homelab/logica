@@ -93,12 +93,14 @@ fn entries_of(e: &Engine) -> Vec<DeviceEntry> {
 /// The devices known, without asking hotplug drivers again (for `session.get`).
 pub(crate) fn known_entries(e: &mut Engine) -> Vec<DeviceEntry> {
     catalogue(e, false);
+    e.devices.values_mut().for_each(read_outputs);
     entries_of(e)
 }
 
 /// Every device, asking hotplug drivers again (`device.list`).
 pub(crate) fn entries(e: &mut Engine) -> Vec<DeviceEntry> {
     catalogue(e, true);
+    e.devices.values_mut().for_each(read_outputs);
     entries_of(e)
 }
 
@@ -225,9 +227,10 @@ pub(crate) fn disconnect(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done
 
 /// Takes over what the device says of its outputs ([`Device::output_state`]).
 pub(crate) fn read_outputs(d: &mut OpenDevice) {
-    let Some(device) = &d.device else {
+    let Some(device) = &mut d.device else {
         return;
     };
+    device.refresh_outputs();
     for output in &mut d.outputs {
         if let Some(state) = device.output_state(output.index) {
             *output = state;
