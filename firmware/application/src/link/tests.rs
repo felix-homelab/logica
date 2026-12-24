@@ -117,10 +117,11 @@ fn a_lost_link_is_tried_three_times_on_usb_3_and_then_usb_2() {
     assert_eq!(device.went(), [Go::Usb3], "at once");
     // the cable is one for USB 2 now
     device.run(60_000, computer(false, true));
-    assert_eq!(device.went(), [Go::Usb3, Go::Usb3, Go::Usb3, Go::Usb2]);
+    // the last pair is the look made for a computer that may have slept
+    assert_eq!(device.went(), [Go::Usb3, Go::Usb3, Go::Usb3, Go::Usb2, Go::Usb3, Go::Usb2]);
     let (lost, last) = (device.moves[0].0, device.moves[3].0);
     assert!(last - lost <= MEND_MS, "{lost} to {last}");
-    assert_eq!(device.link.why(), Some(Why::DidNotHold));
+    assert_eq!(device.link.why(), Some(Why::NoHost));
 }
 
 #[test]
@@ -130,7 +131,8 @@ fn no_try_starts_more_than_5_s_after_the_loss() {
     device.step(10, GONE);
     // a hub: the link comes up each time and nobody enumerates the device
     device.run(20_000, |usb3, on_ms| if usb3 { THERE } else { computer(true, true)(usb3, on_ms) });
-    assert_eq!(device.went(), [Go::Usb3, Go::Usb3, Go::Usb2], "3 s each");
+    // the last pair: nobody asked on USB 3, so one more look once the computer takes it on USB 2
+    assert_eq!(device.went(), [Go::Usb3, Go::Usb3, Go::Usb2, Go::Usb3, Go::Usb2], "3 s each");
 }
 
 #[test]
@@ -185,13 +187,101 @@ fn with_nobody_there_it_alternates_and_never_ends_in_the_bootloader() {
             device.run(moment * 130, |_, _| idle);
             let mut woken = Device { moves: Vec::new(), ..device };
             woken.run(3_600_000, computer(true, true));
-            assert!(woken.moves.len() <= 1, "{:?}", woken.moves);
+            assert!(woken.moves.len() <= 2, "{:?}", woken.moves);
             assert!(woken.link.enumerated_ms.is_some());
+            assert_eq!(woken.usb3, Some(true), "wherever it was found, moment {moment}");
             device = Device { moves: Vec::new(), ..woken };
             device.step(10, NOTHING);
             device.run(10_000, |_, _| idle);
         }
     }
+}
+
+/// Left alone until it is on USB 2 with nobody there.
+fn alone_on_usb_2() -> Device {
+    let mut device = Device::start();
+    device.run(HOST_MS + GAP_MS + USB2_MS + GAP_MS + HOST_MS + 100, |_, _| NOTHING);
+    assert_eq!(device.usb3, Some(false));
+    device.moves.clear();
+    device
+}
+
+#[test]
+fn a_computer_that_comes_back_on_usb_2_only_sees_one_look_for_usb_3() {
+    let mut device = alone_on_usb_2();
+    device.run(DAY_MS, computer(false, true));
+    assert_eq!(device.went(), [Go::Usb3, Go::Usb2], "once, and then it stays");
+    assert_eq!(device.link.why(), Some(Why::NoHost));
+    // the computer resets it and sets it up again: no new look
+    device.step(10, TRIES_IT);
+    device.run(DAY_MS, computer(false, true));
+    assert_eq!(device.moves.len(), 2);
+}
+
+#[test]
+fn a_usb_3_link_that_does_not_hold_on_the_new_look_ends_on_usb_2_for_good() {
+    let mut device = alone_on_usb_2();
+    device.run(DAY_MS, |usb3, on_ms| if usb3 { TRIES_IT } else { computer(true, true)(usb3, on_ms) });
+    assert_eq!(device.went(), [Go::Usb3, Go::Usb2]);
+    assert_eq!(device.link.why(), Some(Why::DidNotHold));
+}
+
+#[test]
+fn a_computer_that_wakes_on_the_first_usb_2_stay_after_the_loss_gets_usb_3() {
+    let mut device = Device::start();
+    device.run(60_000, computer(true, true));
+    device.step(10, GONE);
+    device.run(2_000, |_, _| NOTHING);
+    assert_eq!(device.usb3, Some(false), "not yet left a second time");
+    device.run(60_000, computer(true, true));
+    assert_eq!((device.usb3, device.link.why()), (Some(true), None));
+}
+
+/// The worst there is: a USB 3 link that holds for a moment and then fails without a word,
+/// and a computer that takes the device on USB 2.
+#[test]
+fn the_looks_for_usb_3_are_counted() {
+    let mut device = alone_on_usb_2();
+    let mut looked = 0;
+    for _ in 0..100 {
+        for _ in 0..100 {
+            if device.usb3 == Some(false) {
+                device.run(10, computer(false, true));
+            }
+        }
+        if device.usb3 != Some(true) {
+            continue;
+        }
+        looked += 1;
+        device.step(10, TRIES_IT);
+        device.step(200, USES);
+        device.step(10, GONE);
+        while device.usb3 == Some(true) {
+            device.step(100, NOTHING);
+        }
+    }
+    assert_eq!((looked, device.usb3), (LOOKS, Some(false)));
+}
+
+#[test]
+fn a_program_that_speaks_keeps_it_on_usb_2() {
+    let mut device = alone_on_usb_2();
+    device.run(200, computer(true, true));
+    assert_eq!((device.usb3, device.went()), (Some(false), vec![]), "not yet");
+    device.step(10, Seen { spoken: true, ..USES });
+    device.run(DAY_MS, |_, _| USES);
+    assert_eq!(device.went(), []);
+}
+
+#[test]
+fn told_to_be_on_usb_2_it_does_not_look_again() {
+    let mut device = Device::start();
+    let go = device.link.leave();
+    device.goes(go);
+    device.run(60_000, |_, _| NOTHING);
+    device.moves.clear();
+    device.run(DAY_MS, computer(true, true));
+    assert!(device.went().iter().all(|&go| go == Go::Usb2), "{:?}", device.went());
 }
 
 #[test]

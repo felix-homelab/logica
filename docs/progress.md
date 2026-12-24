@@ -104,8 +104,9 @@ Logica
     │   │       capture
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
     │   ├── [~] USB 3 by itself from power-on, back to USB 2 when that fails, always with a
-    │   │       way to the bootloader (#240): built and tested on the computer, not run on a
-    │   │       device. Before, it started on USB 2 and moved only when asked
+    │   │       way to the bootloader, and back to USB 3 after a computer slept (#240): built
+    │   │       and tested on the computer, not run on a device. Before, it started on USB 2 and
+    │   │       moved only when asked
     │   ├── [~] Says what it knows of the FPGA's design (with one reload of a silent one) and why
     │   │       it is on USB 2, and the device list says it in words (#240): tested on the
     │   │       computer, not run on a device

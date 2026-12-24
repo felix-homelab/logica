@@ -14,6 +14,13 @@
 //!   ends on USB 2.
 //! - **Told to be on USB 2** (`usb3 leave`, and after every try of the bench) it stays off USB 3
 //!   until it is told to stay there or is unplugged.
+//! - **A computer that comes back** (it slept, or was off) may find the device in one of the
+//!   moments on USB 2. So when nobody was there (USB 2 was left without an enumeration, or a
+//!   lost USB 3 link ended with no computer asking), the next computer that enumerates it on
+//!   USB 2 is given one more look for USB 3, [`LOOK_AGAIN_MS`] after, if no command came until
+//!   then; [`LOOKS`] looks at most without a stay that held. Plugged into a port that only does
+//!   USB 2, it does not switch at all; a computer with only USB 2 that comes back sees it go
+//!   and come once.
 //! - **Last way out:** a computer that keeps trying and could not enumerate it on either link for
 //!   [`FAILING_MS`] gets the bootloader, which has a USB 2 stack of its own.
 //!
@@ -28,6 +35,11 @@ pub const USB2_MS: u32 = 5_000;
 /// How often a lost link is tried again, and within which time the last try starts.
 pub const TRIES: u8 = 3;
 pub const MEND_MS: u32 = 5_000;
+/// How long after a computer enumerated it on USB 2 the firmware looks for USB 3 again. A
+/// program that speaks before that keeps the device where it is.
+pub const LOOK_AGAIN_MS: u32 = 200;
+/// How many such looks are made at most until USB 3 holds or the computer goes.
+pub const LOOKS: u8 = 3;
 /// A stay this long has held: the next loss has all its tries again.
 pub const HELD_MS: u32 = 10_000;
 /// How long a computer may try in vain before the bootloader gets its turn.
@@ -130,6 +142,12 @@ pub struct Link {
     trying: bool,
     settled: bool,
     newly_settled: bool,
+    /// A program has spoken in this stay.
+    spoken: bool,
+    /// Nobody was there since USB 3 was last looked for with a computer, and how many looks
+    /// that has led to.
+    look_again: bool,
+    looks: u8,
     /// The tries used up, and how long ago the link was lost while it is being tried again.
     tries: u8,
     lost_ms: Option<u32>,
@@ -151,6 +169,9 @@ impl Link {
             trying: false,
             settled: false,
             newly_settled: false,
+            spoken: false,
+            look_again: false,
+            looks: 0,
             tries: 0,
             lost_ms: None,
             failing_ms: None,
@@ -174,6 +195,7 @@ impl Link {
 
     fn asked(&mut self, usb3: bool) -> Go {
         (self.tries, self.lost_ms, self.failing_ms) = (0, None, None);
+        (self.look_again, self.looks) = (false, 0);
         self.go(usb3)
     }
 
@@ -209,11 +231,21 @@ impl Link {
             self.enumerated_ms = Some(ms);
             self.used = true;
             (self.waiting_ms, self.lost_ms, self.failing_ms) = (0, None, None);
+            self.spoken |= seen.spoken;
+            // on USB 3 there is nothing to look for any more
+            self.look_again &= !self.usb3;
+            if self.look_again && !self.held && !self.spoken && self.looks < LOOKS && ms >= LOOK_AGAIN_MS {
+                (self.look_again, self.looks) = (false, self.looks + 1);
+                return Some(self.go(true));
+            }
             if !self.settled && (seen.spoken || ms >= SETTLED_MS) {
                 (self.settled, self.newly_settled) = (true, true);
             }
             if ms >= HELD_MS {
                 self.tries = 0;
+                if self.usb3 {
+                    self.looks = 0;
+                }
             }
             return None;
         }
@@ -235,6 +267,8 @@ impl Link {
             return None;
         }
         if !self.usb3 {
+            // nobody there for the whole stay
+            (self.look_again, self.looks) = (true, 0);
             return Some(self.go(!self.held));
         }
         // a link that was good for something, or is already being tried again
@@ -247,6 +281,8 @@ impl Link {
         }
         let held_badly = seen.present || lost || self.used || self.lost_ms.is_some();
         self.why = Some(if held_badly { Why::DidNotHold } else { Why::NoHost });
+        // a link that was lost and that no computer asked about any more: it may sleep
+        self.look_again = !self.trying && (self.look_again || self.used || self.lost_ms.is_some());
         (self.tries, self.lost_ms) = (0, None);
         Some(self.go(false))
     }
@@ -256,6 +292,7 @@ impl Link {
         self.waiting_ms = 0;
         self.enumerated_ms = None;
         (self.used, self.trying, self.settled, self.newly_settled) = (false, false, false, false);
+        self.spoken = false;
         if usb3 { Go::Usb3 } else { Go::Usb2 }
     }
 }
