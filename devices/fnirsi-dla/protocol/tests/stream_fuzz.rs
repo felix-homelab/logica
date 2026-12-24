@@ -24,6 +24,10 @@ use logica_fnirsi_dla_protocol::packed::{
     StartRule, Taken, Width, block_from_bytes, block_to_bytes, crc32,
 };
 
+/// Blocks of changes, which only a reader that is told of them takes.
+#[path = "stream_fuzz/changes.rs"]
+mod changes;
+
 // ------------------------------------------------------------------ PRNG and the run loop
 
 /// SplitMix64: small, fast, good enough, and the same on every platform.

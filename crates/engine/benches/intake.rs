@@ -17,9 +17,13 @@
 //!    2 ms as the MCP host's pump does, with a working file on disk. This is the whole path
 //!    except USB.
 //!
+//! `LOGICA_BENCH_BLOCKS=changes` packs the signals into blocks of changes (issue #250, for testing
+//! only: a test design sends them) instead of blocks of runs, and has the intake read them. The signals
+//! `spi4` to `mix16` are models of dense buses at the stock's top rates, for that comparison.
+//!
 //! `LOGICA_BENCH_MB` (default 64) sets the packed bytes of stages 1 to 4; `LOGICA_BENCH_SECONDS`
 //! (default 5) the length of stage 5 (60 for the sustained run); `LOGICA_BENCH_SIGNALS` a
-//! comma-separated subset of `pattern4,pattern8,pattern16,pattern32,sparse,worst,plain4,plain8,plain16,plain32,fold2,fold1,foldrun2,foldrun1`; `LOGICA_BENCH_DIR` where
+//! comma-separated subset of `pattern4,pattern8,pattern16,pattern32,sparse,worst,plain4,plain8,plain16,plain32,fold2,fold1,foldrun2,foldrun1` or of the buses `spi4,qspi8,sdio8,emmc16,mix16,bus32`, which run only when named; `LOGICA_BENCH_DIR` where
 //! the working files go (the temporary folder); `LOGICA_BENCH_PIECE` the bytes of one piece (358,400; the
 //! relay's reads on macOS are 4,096), in whole blocks; `LOGICA_BENCH_STAGES` a subset of
 //! `generate,reader,feeder,stages,relay,store,engine`.
@@ -41,8 +45,8 @@ use logica_engine::live::relay;
 use logica_engine::{Actor, Engine, EngineConfig, Invocation};
 use logica_fnirsi_dla::capture::{Feeder, Intake, stages};
 use logica_fnirsi_dla_protocol::packed::{
-    BLOCK_BYTES, Decoder, Encoder, Reader, StartRule, Width, block_from_bytes, block_to_bytes, crc32,
-    stream_pattern,
+    BLOCK_BYTES, Block as PackedBlock, ChangesEncoder, Decoder, Encoder, Reader, Sequencer, StartRule, Width,
+    block_from_bytes, block_to_bytes, crc32, stream_pattern,
 };
 use serde_json::json;
 
@@ -56,6 +60,16 @@ fn piece_bytes() -> usize {
             .filter(|bytes: &usize| *bytes > 0 && bytes.is_multiple_of(BLOCK_BYTES))
             .expect("LOGICA_BENCH_PIECE: whole blocks of 1,024 bytes"),
         Err(_) => 350 * BLOCK_BYTES,
+    })
+}
+
+/// Whether the signals are packed into blocks of changes (`LOGICA_BENCH_BLOCKS`).
+fn changes() -> bool {
+    static CHANGES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CHANGES.get_or_init(|| match std::env::var("LOGICA_BENCH_BLOCKS").as_deref() {
+        Err(_) | Ok("runs") => false,
+        Ok("changes") => true,
+        Ok(other) => panic!("LOGICA_BENCH_BLOCKS: runs or changes, not {other}"),
     })
 }
 
@@ -99,7 +113,60 @@ fn third(i: u64) -> u32 {
     (i / 3) as u32
 }
 
-const SIGNALS: [Signal; 14] = [
+/// Line `line` of a bus at `ns`: a new random level every `every` ns, up to 1 ns early or late as
+/// the lines of a real bus are.
+fn data(ns: u64, line: u32, every: u64) -> u32 {
+    let skew = u64::from(line * 7 % 5) / 2;
+    (worst((ns + skew) / every * 64 + u64::from(line)) & 1) << line
+}
+
+/// Line `line`: a clock with a period of `period` ns.
+fn clock(ns: u64, line: u32, period: u64) -> u32 {
+    u32::from(ns * 2 / period % 2 == 1) << line
+}
+
+/// `lines` data lines from line 1 on that change every `every` ns, and line 0 their clock.
+fn bus(ns: u64, lines: u32, every: u64, period: u64) -> u32 {
+    (1..=lines).fold(clock(ns, 0, period), |all, line| all | data(ns, line, every))
+}
+
+/// SPI at 25 MHz on 4 channels at 500 MS/s.
+fn spi4(i: u64) -> u32 {
+    bus(i * 2, 2, 40, 40)
+}
+
+/// QSPI at 50 MHz on both edges, 8 channels at 250 MS/s: next to noise.
+fn qspi8(i: u64) -> u32 {
+    bus(i * 4, 4, 10, 20)
+}
+
+/// SDIO at 50 MHz with 4 data lines, 8 channels at 250 MS/s.
+fn sdio8(i: u64) -> u32 {
+    bus(i * 4, 4, 20, 20)
+}
+
+/// eMMC at 50 MHz with 8 data lines, 16 channels at 125 MS/s.
+fn emmc16(i: u64) -> u32 {
+    bus(i * 8, 8, 20, 20)
+}
+
+/// SDIO at 50 MHz, SPI at 25 MHz, a UART and a free clock of 12 MHz, 16 channels at 125 MS/s.
+fn mix16(i: u64) -> u32 {
+    let ns = i * 8;
+    bus(ns, 4, 20, 20) | bus(ns + 7, 2, 40, 40) << 5 | data(ns, 8, 1_085) | clock(ns, 9, 83)
+}
+
+/// 32 channels at 50 MS/s: SPI at 10 MHz twice, JTAG at 10 MHz, a clock of 12 MHz and slow lines.
+fn bus32(i: u64) -> u32 {
+    let ns = i * 20;
+    bus(ns, 2, 100, 100)
+        | bus(ns + 31, 2, 100, 100) << 8
+        | bus(ns + 57, 3, 100, 100) << 16
+        | clock(ns, 24, 83)
+        | (25..32).fold(0, |all, line| all | data(ns, line, 2_500))
+}
+
+const SIGNALS: [Signal; 20] = [
     Signal { name: "pattern4", width: Width::W4, channels: 4, sample: pattern, times: 1 },
     Signal { name: "pattern32", width: Width::W32, channels: 32, sample: pattern, times: 1 },
     Signal { name: "pattern16", width: Width::W16, channels: 16, sample: pattern, times: 1 },
@@ -117,19 +184,40 @@ const SIGNALS: [Signal; 14] = [
     Signal { name: "fold1", width: Width::W4, channels: 1, sample: third, times: 4 },
     Signal { name: "foldrun2", width: Width::W4, channels: 2, sample: pattern, times: 2 },
     Signal { name: "foldrun1", width: Width::W4, channels: 1, sample: pattern, times: 4 },
+    // buses, for blocks of changes
+    Signal { name: "spi4", width: Width::W4, channels: 4, sample: spi4, times: 1 },
+    Signal { name: "qspi8", width: Width::W8, channels: 8, sample: qspi8, times: 1 },
+    Signal { name: "sdio8", width: Width::W8, channels: 8, sample: sdio8, times: 1 },
+    Signal { name: "emmc16", width: Width::W16, channels: 16, sample: emmc16, times: 1 },
+    Signal { name: "mix16", width: Width::W16, channels: 16, sample: mix16, times: 1 },
+    Signal { name: "bus32", width: Width::W32, channels: 32, sample: bus32, times: 1 },
 ];
+
+/// The encoder of a signal's blocks: a sample at a time into runs, a word at a time into changes.
+// one of a kind in each generator
+#[allow(clippy::large_enum_variant)]
+enum Packer {
+    Runs(Encoder),
+    Changes(ChangesEncoder),
+}
 
 /// Packed pieces of a signal, from its first sample on, as the encoder makes them.
 struct Generator {
     signal: Signal,
-    encoder: Encoder,
+    encoder: Packer,
     next: u64,
     bytes: Vec<u8>,
 }
 
 impl Generator {
     fn new(signal: Signal) -> Self {
-        Self { signal, encoder: Encoder::new(signal.width), next: 0, bytes: Vec::new() }
+        // (a block of changes goes out after 1 ms at the latest, as the design's do)
+        let encoder = match (changes(), signal.times) {
+            (false, _) => Packer::Runs(Encoder::new(signal.width)),
+            (true, 1) => Packer::Changes(ChangesEncoder::new(signal.width, 1 << 17)),
+            (true, times) => Packer::Changes(ChangesEncoder::folded(times, 1 << 17)),
+        };
+        Self { signal, encoder, next: 0, bytes: Vec::new() }
     }
 
     /// The next `piece_bytes` bytes (or a little more: whole blocks).
@@ -137,10 +225,24 @@ impl Generator {
         let mut out = std::mem::take(&mut self.bytes);
         out.clear();
         out.reserve(piece_bytes() + BLOCK_BYTES);
+        let (sample, bits) = (self.signal.sample, self.signal.width.bits());
         while out.len() < piece_bytes() {
             let i = self.next;
-            self.next += 1;
-            self.encoder.push((self.signal.sample)(i), &mut |b| out.extend_from_slice(&block_to_bytes(b)));
+            let mut put = |b: &PackedBlock| out.extend_from_slice(&block_to_bytes(b));
+            match &mut self.encoder {
+                Packer::Runs(encoder) => {
+                    encoder.push(sample(i), &mut put);
+                    self.next += 1;
+                }
+                Packer::Changes(encoder) => {
+                    let samples = 32 / bits;
+                    let word = (0..samples).fold(0, |word, at| {
+                        word | (sample(i + u64::from(at)) & self.signal.width.mask()) << (bits * at)
+                    });
+                    encoder.push(word, i / u64::from(samples), &mut put);
+                    self.next += u64::from(samples);
+                }
+            }
         }
         out
     }
@@ -161,7 +263,7 @@ impl Template {
         while blocks.len() < 24 << 20 {
             blocks.extend_from_slice(&generator.piece());
         }
-        let mut decoder = Decoder::new(signal.width);
+        let mut decoder = Decoder::new(signal.width).reading_changes(changes());
         let mut firsts = Vec::new();
         let mut samples = 0;
         for bytes in blocks.as_chunks::<BLOCK_BYTES>().0 {
@@ -224,8 +326,12 @@ fn new_feeder(signal: Signal) -> Feeder {
     Feeder::new(lines, channel_infos(signal.channels), 100e6, u64::MAX >> 12).folded(signal.times)
 }
 
+fn new_sequencer(signal: Signal) -> Sequencer {
+    Sequencer::with_start(signal.width, StartRule::FromZero).reading_changes(changes())
+}
+
 fn new_intake(signal: Signal) -> Intake {
-    Intake::new(signal.width, StartRule::FromZero, new_feeder(signal))
+    Intake::new(signal.width, StartRule::FromZero, new_feeder(signal)).reading_changes(changes())
 }
 
 /// Counts what it is given, copies nothing.
@@ -333,7 +439,7 @@ fn stage_generate(signal: Signal) {
 fn stage_reader(signal: Signal, data: &[Vec<u8>], samples: u64) {
     let bytes: u64 = data.iter().map(|p| p.len() as u64).sum();
     let (seconds, runs) = best(3, || {
-        let mut reader = Reader::new(signal.width);
+        let mut reader = Reader::new(signal.width).reading_changes(changes());
         let mut runs = 0u64;
         let t = Instant::now();
         for p in data {
@@ -377,12 +483,11 @@ fn stage_stages(signal: Signal, data: &[Vec<u8>], samples: u64) {
     let (seconds, edges) = best(3, || {
         let mut sink = Counting::default();
         let t = Instant::now();
-        let ((), outcome) =
-            stages::run(signal.width, StartRule::FromZero, new_feeder(signal), &mut sink, |feed| {
-                for p in data {
-                    assert!(feed.push(p));
-                }
-            });
+        let ((), outcome) = stages::run_with(new_sequencer(signal), new_feeder(signal), &mut sink, |feed| {
+            for p in data {
+                assert!(feed.push(p));
+            }
+        });
         assert!(outcome.error.is_none());
         (t.elapsed().as_secs_f64(), sink.edges)
     });
@@ -505,7 +610,7 @@ impl Device for Replay {
         let bytes = &self.bytes;
         // the driver's stages: this thread stands for the read loop and hands the pieces on
         let (_, outcome) =
-            stages::run(self.signal.width, StartRule::FromZero, new_feeder(self.signal), sink, |feed| {
+            stages::run_with(new_sequencer(self.signal), new_feeder(self.signal), sink, |feed| {
                 let mut next = 0usize;
                 while !stop.is_stopped() {
                     let Ok(piece) = receivers[next % PRODUCERS].recv_timeout(Duration::from_millis(100))

@@ -309,6 +309,17 @@ pub fn run<R>(
     sink: &mut dyn BlockSink,
     drive: impl FnOnce(&Feed<'_>) -> R,
 ) -> (R, Outcome) {
+    run_with(Sequencer::with_start(width, rule), feeder, sink, drive)
+}
+
+/// [`run`] with the sequencer that decodes the blocks: for a design whose blocks need one that is
+/// told of them ([`Sequencer::reading_changes`]).
+pub fn run_with<R>(
+    sequencer: Sequencer,
+    feeder: Feeder,
+    sink: &mut dyn BlockSink,
+    drive: impl FnOnce(&Feed<'_>) -> R,
+) -> (R, Outcome) {
     let shared = Shared::new();
     let shared = &shared;
     let mut feeder = feeder.awaiting_start();
@@ -316,7 +327,7 @@ pub fn run<R>(
     let result = std::thread::scope(|scope| {
         let (feeder, fired) = (&mut feeder, &mut fired);
         let started = spawn(scope, "dla-framing", move || framing(shared))
-            .and_then(|()| spawn(scope, "dla-decoding", move || decoding(shared, width, rule)))
+            .and_then(|()| spawn(scope, "dla-decoding", move || decoding(shared, sequencer)))
             .and_then(|()| spawn(scope, "dla-feeding", move || feeding(shared, feeder, fired, sink)));
         if let Err(error) = started {
             // the stages that did start end at once; the failure is the outcome's
@@ -357,9 +368,8 @@ fn framing(shared: &Shared) {
 }
 
 /// Stage 2: blocks to runs.
-fn decoding(shared: &Shared, width: Width, rule: StartRule) {
+fn decoding(shared: &Shared, mut sequencer: Sequencer) {
     let _ends = Ends(shared);
-    let mut sequencer = Sequencer::with_start(width, rule);
     while let Some(mut frames) = shared.frames.pop() {
         let mut decoded = shared.spare_decoded.take().unwrap_or_default();
         decoded.runs.clear();

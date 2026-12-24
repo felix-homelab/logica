@@ -32,8 +32,8 @@ pub mod features;
 pub mod status;
 
 pub use features::{
-    Features, OutputCaps, SETTINGS_VERSION, SettingsCaps, TAG_OUTPUTS, TAG_SETTINGS, TAG_THRESHOLD,
-    TAG_TRIGGER, ThresholdCaps, ThresholdLine, TriggerCaps,
+    Features, OutputCaps, SETTINGS_VERSION, SettingsCaps, TAG_BLOCKS, TAG_OUTPUTS, TAG_SETTINGS,
+    TAG_THRESHOLD, TAG_TRIGGER, ThresholdCaps, ThresholdLine, TriggerCaps,
 };
 pub use status::{Status, StatusError, TriggerState};
 
@@ -210,7 +210,7 @@ pub struct Report {
     /// The rates offered, as tag 13 has them ([`Report::offers_rate`]); `None` when the design
     /// does not say.
     pub rates_offered: Option<u32>,
-    /// What the settings frames can set (tags 9 to 12).
+    /// What the settings frames can set (tags 9 to 12), and the blocks a test design sends (tag 15).
     pub features: Features,
 }
 
@@ -507,7 +507,7 @@ impl Report {
             }
             let body = &words[at + 1..at + 1 + length];
             at += 1 + length;
-            if (1..=TAG_OFFERED).contains(&tag) {
+            if (1..=TAG_OFFERED).contains(&tag) || tag == TAG_BLOCKS {
                 // a tag that is known twice is a design that is wrong, not one that is newer
                 if seen & (1 << tag) != 0 {
                     return Err(ReportError::Malformed("a field is there twice"));
