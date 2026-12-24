@@ -91,6 +91,9 @@ What has been verified for the DLA-32 Plus, and on what basis, is in
   through the driver's feeder. `LOGICA_FUZZ_ITERS` (default 40), `LOGICA_FUZZ_SECONDS`,
   `LOGICA_FUZZ_SEED`; a soak: `CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true LOGICA_FUZZ_SECONDS=600 cargo
   test --release -p logica-fnirsi-dla-protocol --test stream_fuzz -- --test-threads=4`.
+- `devices/fnirsi-dla/protocol/tests/package_fuzz.rs` does the same for the firmware package: any
+  package is read back, a damaged one is always refused, and hostile fields with right checksums
+  never panic. Same variables (default 200 cases); a soak as above with `--test package_fuzz`.
 - `crates/protocols/tests/robustness.rs`: the streaming decoders and custom protocols (row
   "Robustness" above). `LOGICA_FUZZ_ITERS` (default 12), `LOGICA_FUZZ_SEED`, `LOGICA_FUZZ_SECONDS`,
   `LOGICA_FUZZ_CASE_SECONDS` (the longest one case may take, default 180); a failure prints its seed and

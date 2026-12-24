@@ -100,6 +100,11 @@ Logica
     │           comparison of the FPGA's flash read all ones, so its content is not
     │           confirmed; nothing wrote it
     │
+    ├── [~] One file with the MCU firmware and the FPGA design, for updates (#240)
+    │   ├── [x] Its format, reader, writer and a tool (devices/fnirsi-dla/docs/package.md):
+    │   │       tested and fuzzed with made-up images
+    │   └── [ ] The driver updates from it, a release carries it, the app offers it
+    │
     ├── [~] MCU firmware (firmware/application)
     │   ├── [x] Starts under the bootloader; clock; USB 2; identity; the way back to the
     │   │       bootloader without a flash write; watchdog. Runs on a device; 0.1.0

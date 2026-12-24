@@ -13,6 +13,7 @@ use crate::boot_wire::{BOOT_SELECT, CHECK, COMMIT, ERASE, MODEL_WORD_AT, PROGRAM
 
 mod bench;
 mod order;
+mod ours;
 
 /// An analyser in our bootloader, on the computer.
 struct Analyser {
