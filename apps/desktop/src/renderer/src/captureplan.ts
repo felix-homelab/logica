@@ -148,6 +148,23 @@ function maxRate(c: Caps, n: number, mode: 'buffer' | 'stream'): number {
 }
 
 /**
+ * The most channels the device allows at `rateHz` in `mode`: all of them when it limits no rate
+ * in that mode, 0 when no number of channels reaches the rate.
+ */
+export function mostChannels(c: Caps, rateHz: number, mode: 'buffer' | 'stream'): number {
+  const limits = c.limits.filter((l) => !l.modes?.length || l.modes.includes(mode));
+  if (limits.length === 0) return c.channels.length;
+  return Math.max(0, ...limits.filter((l) => l.maxRateHz >= rateHz).map((l) => Math.min(l.maxChannels, c.channels.length)));
+}
+
+/** What a rate in the list says when it is too fast for `n` enabled channels; null when it is not. */
+export function rateNote(c: Caps, n: number, rateHz: number, mode: 'buffer' | 'stream'): string | null {
+  if (rateHz <= maxRate(c, n, mode)) return null;
+  const most = mostChannels(c, rateHz, mode);
+  return most === 0 ? 'not in this mode' : `max ${most} channel${most === 1 ? '' : 's'}`;
+}
+
+/**
  * The most samples per channel one capture can have with `n` channels enabled in `mode`, and
  * whether the channels decide it (a memory they share); null when the device sets no limit.
  */
@@ -225,7 +242,9 @@ export function problems(c: Caps, choice: Choice, length: Length, rate: (sps: nu
   if (!c.ratesHz.some((r) => sameRate(r, choice.rateHz))) {
     out.push(`${rate(choice.rateHz)} is not a rate this device offers; it offers ${c.ratesHz.map(rate).join(', ')}.`);
   } else if (n > 0 && choice.rateHz > maxRate(c, n, choice.mode)) {
-    out.push(`${rate(choice.rateHz)} is not available with ${n} channels; the most is ${rate(maxRate(c, n, choice.mode))}. Choose fewer channels or a lower rate.`);
+    const most = mostChannels(c, choice.rateHz, choice.mode);
+    const advice = most === 0 ? 'Choose a lower rate.' : `Choose at most ${most} channel${most === 1 ? '' : 's'} or a lower rate.`;
+    out.push(`${rate(choice.rateHz)} is not available with ${n} channel${n === 1 ? '' : 's'}; the most is ${rate(maxRate(c, n, choice.mode))}. ${advice}`);
   }
   if (!c.modes.includes(choice.mode)) out.push('This device cannot capture in that mode.');
   const most = mostSamples(c, n, choice.mode);
