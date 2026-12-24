@@ -113,7 +113,8 @@ Logica
     │   ├── [x] Starts under the bootloader; clock; USB 2; identity; the way back to the
     │   │       bootloader without a flash write; watchdog. Runs on a device; 0.1.0
     │   │       installed on 2026-12-24 (watchdog off), and it answered 15 to 20 s after
-    │   │       the restart where the image before took under 5 s: cause open
+    │   │       the restart where the image before took under 5 s: likely a lost
+    │   │       answer on USB 2 (#313), fixed in code, not run on a device
     │   ├── [x] The host lists an analyser that runs it; on USB 2 it says why it cannot
     │   │       capture
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
