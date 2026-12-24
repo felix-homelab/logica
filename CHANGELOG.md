@@ -14,6 +14,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A firmware update of a DLA is refused when the memory with its FPGA design seems to sleep.** It
+  then reads as empty and takes no write, and the update used to stop halfway, with the analyser
+  waiting for firmware. Logica now writes nothing and says to unplug the analyser and try again.
+  An update that is refused before anything was written also starts the analyser's firmware again.
+  Tested against the bootloader's simulator; not run on a device. (#308)
+
 - **A DLA output is not listed as on after the computer slept.** Logica's firmware switches the
   outputs off then; Logica now asks the design again, shows them as off, says why, and leaves
   switching them on to you. Tested against the fake firmware; no output has been switched on a
