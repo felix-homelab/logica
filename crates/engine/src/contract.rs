@@ -168,8 +168,8 @@ pub enum Event {
         samples: u64,
         /// True when the capture ended early for any reason, a failure too (`failure` says which).
         stopped: bool,
-        /// Why the capture failed, as a sentence; absent for a stop by the person and for a
-        /// complete capture.
+        /// Why the capture failed, as a sentence; absent for a stop by the person, an end at a
+        /// limit (`limit`) and a complete capture.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failure: Option<String>,
         /// Which limit the engine ended it at, before memory or disk ran out (ADR 0018); absent

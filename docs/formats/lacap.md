@@ -64,8 +64,9 @@ What a chunk, its kinds and the levels of detail (LOD) mean is in
   flipped once per transition, each chunk's entry = the previous chunk's exit, blob places inside
   the file, and that the records cover exactly the chunks of the capture.
 - **Optional index keys.** `capture.failure` (why a capture ended in failure, a string) is written
-  only when there is one; files without it open as before, and a reader that does not know it
-  ignores it (the index reader does not refuse unknown keys), so it needs no version bump.
+  only when there is one; files without it open as before (in a file saved before the key existed,
+  its absence on an `aborted` capture does not say that the person stopped it), and a reader that
+  does not know it ignores it (the index reader does not refuse unknown keys), so it needs no version bump.
   `capture.limit` (`{ resource: "memory" | "disk", message }`, the capture guard ended it, ADR 0018)
   is the same. `firstSample` (top level) is where the kept part of a ring capture begins, a chunk
   start: the capture kept its newest part only, its sample numbers stay those of the whole capture,

@@ -124,7 +124,8 @@ Logica
     │   │       it is on USB 2, and the device list says it in words (#240): tested on the
     │   │       computer, not run on a device
     │   ├── [x] A serial number of its own from the chip's ID (#268): on a device
-    │   │       (2026-12-24, firmware 0.1.0) there on USB 2 and USB 3, the same
+    │   │       (2026-12-24, firmware 0.1.0) there on USB 2 and USB 3, the same. Since then ten
+    │   │       decimal digits instead of 16 hex digits (#310): tested on the computer only
     │   ├── [~] Sets the design's light and switches outputs off when the host goes (#241, E1):
     │   │       built and tested on the computer; installed on 2026-12-24, the light seen
     │   │       by no one and no output switched on

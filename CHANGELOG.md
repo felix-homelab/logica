@@ -9,6 +9,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **The serial number of an analyser with Logica's firmware is a number of ten digits,** no longer
+  the 16 letters and digits of its chip's ID. Two analysers can share one, which is unlikely: about
+  1 in 20,000 among 1,000 of them. An analyser that had the longer number counts once as a new
+  device, in Logica and in Windows; the app's settings stay. Tested on the computer; not run on a
+  device. (#312)
+
 - **The sample rate list says how many channels a fast rate allows,** for example "1 GS/s (max 2
   channels)" instead of "(fewer channels)". (#304)
 
@@ -228,9 +234,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 - **A capture that ended in failure says why, apart from one you stopped.** The capture's
   summary, its saved file and the `capture.done` event carry an optional `failure` with the
-  reason; it is absent for a stop and for a complete capture. MCP summaries and the window
-  show it, and the data that arrived is kept. The state is still `aborted` for both. Part of
-  #156. (#170)
+  reason; it is absent for a stop, for an end at a memory or disk limit and for a complete
+  capture. MCP summaries and the window show it, and the data that arrived is kept. The state is
+  still `aborted`. A file saved before this existed says nothing either way. (#170, #309)
 
 - **An analyser that runs Logica's own experimental firmware is listed.** That firmware cannot
   capture yet. The list now shows such an FNIRSI DLA with its model and the firmware's
