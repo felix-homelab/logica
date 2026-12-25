@@ -19,6 +19,10 @@ nusb = "0.2"
 logica-dla-bootloader = { path = "../../../firmware/bootloader", features = ["sim"] }
 # and the host side of our firmware against the firmware's own command code
 logica-dla-firmware = { path = "../../../firmware/application" }
+# dla_play has the test board play generated signals and compares what is decoded from the capture;
+# the board checks each block of an upload with a CRC-32 (the crate the engine uses already)
+logica-protocols.workspace = true
+crc32fast = "1"
 
 [lints]
 workspace = true
@@ -35,6 +39,10 @@ test = true
 
 [[example]]
 name = "dla_accept"
+test = true
+
+[[example]]
+name = "dla_play"
 test = true
 
 [[example]]

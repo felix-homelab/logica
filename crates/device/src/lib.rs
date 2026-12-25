@@ -581,6 +581,13 @@ pub trait Transport: Send {
     }
     /// Cancels every pending transfer and forgets it; afterwards nothing is pending.
     fn cancel_all(&mut self);
+    /// Cancels the reads that are pending on one bulk-in endpoint, so that the device is asked
+    /// for nothing there, and gives what they had already brought, in order; reads that brought
+    /// nothing are left out. The endpoint can be read again at once. Unlike [`Self::cancel_all`]
+    /// it loses no data and leaves the other endpoints alone.
+    fn take_back(&mut self, endpoint: u8) -> Result<Vec<TransferDone>, DeviceError> {
+        Err(DeviceError::new(format!("The reads from endpoint 0x{endpoint:02x} cannot be taken back.")))
+    }
     /// Makes a bulk endpoint usable again after a transfer on it failed: the host's side is
     /// reset and the device is told (a cleared halt). Nothing may be pending on it. A
     /// transport that has no such state does nothing.
