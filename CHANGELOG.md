@@ -30,6 +30,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A failed USB command to a DLA with Logica's firmware no longer stops the commands after it.** Only
+  the stream's endpoint was started again after an error, so a later command could fail with
+  "endpoint stalled" until the analyser was plugged in again. The error now also names the endpoint
+  that failed. An analyser that answers nothing at all still has to be reset or plugged in again.
+  (#339)
+
 - **Logica no longer takes another maker's analyser for a FNIRSI DLA.** Some have the same USB ID,
   for example the WeAct Studio Logic Analyzer V2; Logica opened whichever came first and sent it a
   request. It now reads the maker's name from the computer's list of USB devices and leaves such a
