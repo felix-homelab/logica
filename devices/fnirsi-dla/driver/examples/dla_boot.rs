@@ -42,12 +42,12 @@
 use std::io::Write as _;
 use std::process::ExitCode;
 
-use logica_device::usb::NusbTransport;
 use logica_fnirsi_dla::boot::{
     BootError, Bootloader, Hang, Image, Kind, Link, Memory, Pair, Progress, Stage, TRIAL_SECTOR, UsbLink,
     Verification, hang, model_report, rewrite_refusal,
 };
 use logica_fnirsi_dla::boot_wire::{self as wire, Description, KIND_VENDOR};
+use logica_fnirsi_dla::find;
 use logica_fnirsi_dla::firmware::Package;
 use logica_fnirsi_dla::mcu;
 
@@ -195,9 +195,9 @@ fn run() -> Result<(), String> {
         _ => return Err(USAGE.into()),
     };
 
-    let transport = NusbTransport::open(0x1a86, 0x5537)
+    let transport = find::open_only()
         .map_err(|error| error.0)?
-        .ok_or("No analyser with USB ID 1a86:5537 is connected.")?;
+        .ok_or("No FNIRSI DLA (USB ID 1a86:5537) is connected.")?;
     if matches!(plan, Plan::Enter) {
         return enter(UsbLink::new(transport), &options);
     }

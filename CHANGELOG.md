@@ -30,6 +30,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **Logica no longer takes another maker's analyser for a FNIRSI DLA.** Some have the same USB ID,
+  for example the WeAct Studio Logic Analyzer V2; Logica opened whichever came first and sent it a
+  request. It now reads the maker's name from the computer's list of USB devices and leaves such a
+  device alone. The bench tools do the same, and refuse to choose when two devices can be the DLA.
+  (#327)
+
 - **A DLA with Logica's firmware on USB 2 answers the computer's requests also after a short pause.**
   A request that came while the firmware was busy for some milliseconds could go unanswered until
   the computer gave it up. That is the likely reason why an analyser answered only 15 to 20 s after

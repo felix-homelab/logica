@@ -16,14 +16,14 @@
 use std::process::ExitCode;
 
 use logica_device::VirtualDriver;
-use logica_device::usb::NusbTransport;
 use logica_fnirsi_dla::FnirsiDlaEngineDriver;
 use logica_fnirsi_dla::boot::UsbLink;
+use logica_fnirsi_dla::find;
 use logica_fnirsi_dla::ours::Firmware;
 
 /// How our firmware relays, asked of it directly: the list does not say.
 fn relay() -> Option<String> {
-    let transport = NusbTransport::open(0x1a86, 0x5537).ok()??;
+    let transport = find::open_only().ok()??;
     let firmware = Firmware::identify(UsbLink::new(transport)).ok()?;
     let count = if firmware.relays_until_stopped() {
         "until stopped"
@@ -36,6 +36,10 @@ fn relay() -> Option<String> {
 }
 
 fn main() -> ExitCode {
+    if let Err(error) = find::only() {
+        eprintln!("{}", error.0);
+        return ExitCode::FAILURE;
+    }
     let found = FnirsiDlaEngineDriver.enumerate();
     if found.is_empty() {
         eprintln!("No FNIRSI DLA is connected.");

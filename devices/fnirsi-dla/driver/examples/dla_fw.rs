@@ -55,8 +55,8 @@ use std::process::ExitCode;
 
 mod threshold;
 
-use logica_device::usb::NusbTransport;
 use logica_fnirsi_dla::boot::{Link, READS_WAITING, UsbLink};
+use logica_fnirsi_dla::find;
 use logica_fnirsi_dla::gaps::Gaps;
 use logica_fnirsi_dla::ours::{DESIGN_ANSWERS_WITHIN_MS, Firmware, FirmwareError};
 use logica_fnirsi_dla::ours_wire::{
@@ -2067,9 +2067,9 @@ fn run() -> Result<(), String> {
         Err(_) => READS_WAITING,
     };
 
-    let transport = NusbTransport::open(0x1a86, 0x5537)
+    let transport = find::open_only()
         .map_err(|error| error.0)?
-        .ok_or("No analyser with USB ID 1a86:5537 is connected.")?;
+        .ok_or("No FNIRSI DLA (USB ID 1a86:5537) is connected.")?;
     let link = UsbLink::new(transport).with_reads_waiting(reads_waiting);
     let mut firmware = Firmware::identify(link).map_err(failed)?;
     show(firmware.description());
@@ -2241,7 +2241,7 @@ fn run() -> Result<(), String> {
             let mut found = None;
             for _ in 0..80 {
                 std::thread::sleep(std::time::Duration::from_millis(250));
-                if let Ok(Some(transport)) = NusbTransport::open(0x1a86, 0x5537)
+                if let Ok(Some(transport)) = find::open_only()
                     && let Ok(firmware) = Firmware::identify(UsbLink::new(transport))
                 {
                     found = Some(firmware);
