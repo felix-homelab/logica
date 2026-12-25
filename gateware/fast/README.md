@@ -237,6 +237,20 @@ pack, 32 inputs of which any may be chosen, the memory present with 512 MiB and 
 pattern build's report followed the same day ("The release build on a device"). The inputs builds'
 reports have not been read on a device.
 
+**The threshold in volts (tag 10) is not in any report yet**, as no voltage has been measured (#241,
+slices B2 and D3). `dla_fw usb3 threshold` measures it and `dla_fw threshold fit` gives the values
+([bench/threshold.md](../../devices/fnirsi-dla/bench/threshold.md)). What it takes once the numbers
+are there:
+
+- `design::fast_release` gets them as `features.threshold` and the next version number;
+  `design_report verilog release` then writes `rtl/fast_release_report.v` anew. No other source
+  changes: the start's word 1 sets duty and sign already.
+- 9 more constant words in each of the four reports: 44 with the checksum in the inputs build and 46
+  in the pattern build, 50 and 52 with the six status words, of the 64 a frame holds.
+- The words are constants behind the core's word select: some LUTs, no register, no block RAM and
+  no new path to the pins. How many LUTs and what it does to the slack is **not built**, so not
+  known. It needs a new build, and with it the checks of a new release image.
+
 ### The settings and the status
 
 Since version 0.5.0 of their reports (#241, slice G2) the builds with the modes say in the report
