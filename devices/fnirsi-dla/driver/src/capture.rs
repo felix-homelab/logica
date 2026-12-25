@@ -21,7 +21,10 @@ use logica_device::{
     RateLimit, RunOutcome, StopSignal, Trigger, TriggerKind,
 };
 
+pub mod flow;
 pub mod stages;
+
+use flow::Bench;
 
 use super::boot::Link;
 use super::design::{Report, capabilities_from, plan};
@@ -1080,6 +1083,8 @@ pub struct OurAnalyser<L: Link + Send> {
     threshold_set: Option<(u16, bool)>,
     /// Waits for a new threshold to settle; the tests count what it is asked for.
     pause: fn(Duration),
+    /// Where a bench program reads how the stages did.
+    bench: Bench,
 }
 
 impl<L: Link + Send> OurAnalyser<L> {
@@ -1104,7 +1109,14 @@ impl<L: Link + Send> OurAnalyser<L> {
             nonce: RandomState::new().hash_one(0u8) as u16,
             threshold_set: None,
             pause: std::thread::sleep,
+            bench: Bench::default(),
         }
+    }
+
+    /// The same, saying to `bench` how the stages of each capture did.
+    #[must_use]
+    pub fn for_bench(self, bench: &Bench) -> Self {
+        Self { bench: bench.clone(), ..self }
     }
 
     /// An analyser as it is opened: firmware that can ask the design for its report
@@ -1407,6 +1419,7 @@ impl<L: Link + Send> OurAnalyser<L> {
                 feed.push(piece) && !feed.done() && !stop.is_stopped()
             })
         });
+        self.bench.ran(outcome.flow);
         let fired = outcome.fired;
         let feeder = outcome.feeder;
         if let Some(message) = self.unread_report.take() {

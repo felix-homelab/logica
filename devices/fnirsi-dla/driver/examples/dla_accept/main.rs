@@ -29,6 +29,7 @@ use logica_device::{
     TriggerKind, TriggerLevel, VirtualDriver,
 };
 use logica_fnirsi_dla::FnirsiDlaEngineDriver;
+use logica_fnirsi_dla::capture::flow::Bench;
 use logica_fnirsi_dla::find;
 
 use check::{Checker, Config, Reported};
@@ -161,7 +162,8 @@ fn run(options: &Options) -> Result<u8, String> {
     let Some(info) = listed.first() else { return Err("No FNIRSI DLA is connected.".into()) };
     println!("{} with {}", info.model, info.firmware.as_deref().unwrap_or("unknown firmware"));
     // the driver keeps the test outputs off
-    let mut device = driver.open(&info.id).map_err(|error| error.0)?;
+    let bench = Bench::default();
+    let mut device = driver.open_for_bench(&info.id, &bench).map_err(|error| error.0)?;
     let trigger = options.config.join.then(|| Trigger {
         levels: vec![TriggerLevel {
             conditions: vec![TriggerCondition {
@@ -190,6 +192,10 @@ fn run(options: &Options) -> Result<u8, String> {
     let verdict = sink.checker.finish(sink.reported);
     for line in &verdict.lines {
         println!("{line}");
+    }
+    // which stage set the pace: the feeding one holds this program's check
+    if let Some(flow) = bench.flow() {
+        println!("{flow}");
     }
     let outcome = outcome?;
     if outcome.samples < config.samples {
