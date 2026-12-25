@@ -9,6 +9,8 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::boot::{Reaped, Reaps};
+
 /// The times something waited.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Waits {
@@ -89,12 +91,14 @@ pub struct Flow {
     pub queues: [QueueFlow; 3],
     /// From the first read of the link to the end of the last stage.
     pub took: Duration,
+    /// How the reads were got, when the link counts it.
+    pub reaped: Reaped,
 }
 
 impl Flow {
     pub(super) fn new(link: LinkFlow, queues: [QueueFlow; 3], ended: Instant) -> Self {
         let took = link.first.map_or(Duration::ZERO, |first| ended.saturating_duration_since(first));
-        Self { link, queues, took }
+        Self { link, queues, took, reaped: Reaped::default() }
     }
 }
 
@@ -111,6 +115,15 @@ impl fmt::Display for Flow {
             longest_at.as_secs_f64(),
             self.queues[0].full
         )?;
+        let Reaped { ready, waited, waiting, asking } = self.reaped;
+        if ready + waited > 0 {
+            write!(
+                out,
+                "\nThe link: {ready} reads were there already, {waited} were waited for, {:.3} s together; asking for new ones took {:.3} s",
+                waiting.as_secs_f64(),
+                asking.as_secs_f64()
+            )?;
+        }
         for (at, name) in ["Framing", "Decoding", "Feeding"].into_iter().enumerate() {
             let queue = &self.queues[at];
             // the last stage hands to the sink, whose time is its own
@@ -142,6 +155,7 @@ impl fmt::Display for Flow {
 #[derive(Clone, Debug, Default)]
 pub struct Bench {
     flow: Arc<Mutex<Option<Flow>>>,
+    pub(crate) reaps: Arc<Reaps>,
 }
 
 impl Bench {
@@ -152,6 +166,7 @@ impl Bench {
     }
 
     pub(super) fn ran(&self, flow: Flow) {
+        let flow = Flow { reaped: self.reaps.take(), ..flow };
         *self.flow.lock().unwrap_or_else(PoisonError::into_inner) = Some(flow);
     }
 }
@@ -205,6 +220,7 @@ mod tests {
         let bench = Bench::default();
         let kept = bench.clone();
         assert!(kept.flow().is_none());
+        assert!(!Flow::default().to_string().contains("The link:"), "nothing was counted");
         bench.ran(Flow { took: Duration::from_secs(3), ..Flow::default() });
         assert_eq!(kept.flow().unwrap().took, Duration::from_secs(3));
     }

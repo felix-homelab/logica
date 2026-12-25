@@ -142,7 +142,10 @@ fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     };
-    match run(&options) {
+    // On a thread of its own, as the engine captures: on macOS a program's first thread has a
+    // higher quality of service than any it starts, so a capture on it would not be like the app's.
+    let ran = std::thread::scope(|scope| scope.spawn(|| run(&options)).join());
+    match ran.unwrap_or_else(|panic| std::panic::resume_unwind(panic)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             println!("{error}");

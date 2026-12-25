@@ -7,6 +7,7 @@
 //! firmware (`firmware/application/`) captures with a capture design of ours in its FPGA, on
 //! USB 3 (`capture.rs`); on USB 2 it is listed as one that cannot, and says why.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use logica_device::{
@@ -203,8 +204,8 @@ impl FnirsiDlaEngineDriver {
         if what_runs(&mut transport) == Runs::OurFirmware {
             let (port, link_speed) = (transport.port_path(), transport.link_speed());
             let serial = read_serial(&mut transport);
-            let firmware = Firmware::identify(UsbLink::new(transport))
-                .map_err(|error| DeviceError::new(error.to_string()))?;
+            let link = UsbLink::new(transport).counting(Arc::clone(&bench.reaps));
+            let firmware = Firmware::identify(link).map_err(|error| DeviceError::new(error.to_string()))?;
             let info = our_firmware_listing(firmware.description(), serial, port, link_speed);
             if let Some(why) = info.waiting {
                 return Err(DeviceError::new(why));

@@ -82,7 +82,10 @@ fn main() -> ExitCode {
         println!("usage: dla_flow [--rate hz] [--channels 1-32] [--seconds n]");
         return ExitCode::FAILURE;
     };
-    match run(&options) {
+    // On a thread of its own, as the engine captures: on macOS a program's first thread has a
+    // higher quality of service than any it starts, so a capture on it would not be like the app's.
+    let ran = std::thread::scope(|scope| scope.spawn(|| run(&options)).join());
+    match ran.unwrap_or_else(|panic| std::panic::resume_unwind(panic)) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(2),
         Err(error) => {
@@ -90,6 +93,15 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Whether the link kept pace with the signal. The analyser's memory hides a link that is too
+/// slow until it is full, so a short capture without a drop does not say so (#255).
+fn behind(read: f64, signal: f64) -> String {
+    format!(
+        "Pace: {signal:.2} s of signal were read in {read:.2} s, {:.1} % longer than they took.",
+        if signal > 0.0 { 100.0 * (read / signal - 1.0) } else { 0.0 }
+    )
 }
 
 /// Whether nothing was dropped.
@@ -120,7 +132,10 @@ fn run(options: &Options) -> Result<bool, String> {
     );
     // said also when the capture failed
     match bench.flow() {
-        Some(flow) => println!("{flow}"),
+        Some(flow) => {
+            println!("{flow}");
+            println!("{}", behind(flow.link.seconds(), sink.end as f64 / options.rate_hz));
+        }
         None => println!("This firmware's captures have no stages to measure."),
     }
     let outcome = outcome?;
@@ -148,6 +163,13 @@ mod tests {
         for wrong in ["--channels 0", "--channels 33", "--seconds 0", "--rate x", "--rate", "60"] {
             assert_eq!(read(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_link_that_is_too_slow_shows_before_anything_is_dropped() {
+        assert!(behind(12.78, 12.0).ends_with("6.5 % longer than they took."));
+        assert!(behind(12.0, 12.0).contains(" 0.0 % longer"));
+        assert!(behind(0.0, 0.0).contains(" 0.0 % longer"), "a capture without a sample");
     }
 
     #[test]
