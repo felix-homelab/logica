@@ -1,0 +1,335 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1500" viewBox="0 0 1500 1500" font-family="Helvetica,Arial,sans-serif"><rect width="1500" height="1500" fill="#fff"/>
+<text x="40" y="52" font-size="32" fill="#1b2430" font-weight="700" text-anchor="start">STM32H743 test board to FNIRSI DLA-32 Plus</text>
+<text x="40" y="86" font-size="20" fill="#c81e1e" font-weight="700" text-anchor="start">FRONT of the board: the side with the display and buttons, USB socket at the bottom</text>
+<text x="40" y="114" font-size="17" fill="#4b5563" font-weight="400" text-anchor="start">P1 and P2 on this board are its two pin headers. From the other side, left and right are swapped. The names are printed on the back only: check there before you plug in a wire.</text>
+<rect x="300" y="140" width="900" height="1142" rx="22" fill="#eef1f5" stroke="#1b2430" stroke-width="2.5"/>
+<text x="375.0" y="168" font-size="22" fill="#1b2430" font-weight="700" text-anchor="middle">P2</text>
+<rect x="381" y="188" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="405" y="210" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">GND</text>
+<rect x="321" y="188" width="48" height="32" rx="6" fill="#9aa1ab"/>
+<text x="345" y="210" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">3V3</text>
+<line x1="317" y1="204" x2="303" y2="204" stroke="#9aa1ab" stroke-width="3"/>
+<text x="297" y="210" font-size="17" text-anchor="end" fill="#9aa1ab" font-weight="700">supply: leave open<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 2</tspan></text>
+<rect x="381" y="234" width="48" height="32" rx="6" fill="#0b7d74"/>
+<text x="405" y="256" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">E2</text>
+<line x1="433" y1="250" x2="447" y2="250" stroke="#0b7d74" stroke-width="3"/>
+<text x="453" y="256" font-size="17" text-anchor="start" fill="#0b7d74" font-weight="700">IN18<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 3</tspan></text>
+<rect x="321" y="234" width="48" height="32" rx="6" fill="#0b7d74"/>
+<text x="345" y="256" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">E3</text>
+<line x1="317" y1="250" x2="303" y2="250" stroke="#0b7d74" stroke-width="3"/>
+<text x="297" y="256" font-size="17" text-anchor="end" fill="#0b7d74" font-weight="700">IN19<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 4</tspan></text>
+<rect x="381" y="280" width="48" height="32" rx="6" fill="#0b7d74"/>
+<text x="405" y="302" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">E4</text>
+<line x1="433" y1="296" x2="447" y2="296" stroke="#0b7d74" stroke-width="3"/>
+<text x="453" y="302" font-size="17" text-anchor="start" fill="#0b7d74" font-weight="700">IN20<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 5</tspan></text>
+<rect x="321" y="280" width="48" height="32" rx="6" fill="#0b7d74"/>
+<text x="345" y="302" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">E5</text>
+<line x1="317" y1="296" x2="303" y2="296" stroke="#0b7d74" stroke-width="3"/>
+<text x="297" y="302" font-size="17" text-anchor="end" fill="#0b7d74" font-weight="700">IN21<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 6</tspan></text>
+<rect x="381" y="326" width="48" height="32" rx="6" fill="#0b7d74"/>
+<text x="405" y="348" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">E6</text>
+<line x1="433" y1="342" x2="447" y2="342" stroke="#0b7d74" stroke-width="3"/>
+<text x="453" y="348" font-size="17" text-anchor="start" fill="#0b7d74" font-weight="700">IN22<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 7</tspan></text>
+<rect x="321" y="326" width="48" height="32" rx="6" fill="#9aa1ab"/>
+<text x="345" y="348" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">VB</text>
+<line x1="317" y1="342" x2="303" y2="342" stroke="#9aa1ab" stroke-width="3"/>
+<text x="297" y="348" font-size="17" text-anchor="end" fill="#9aa1ab" font-weight="700">supply: leave open<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 8</tspan></text>
+<rect x="381" y="372" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="405" y="394" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">C13</text>
+<rect x="321" y="372" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="345" y="394" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">NR</text>
+<rect x="381" y="418" width="48" height="32" rx="6" fill="#b01657"/>
+<text x="405" y="440" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">C0</text>
+<line x1="433" y1="434" x2="447" y2="434" stroke="#b01657" stroke-width="3"/>
+<text x="453" y="440" font-size="17" text-anchor="start" fill="#b01657" font-weight="700">JTAG TCK<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 11</tspan></text>
+<rect x="321" y="418" width="48" height="32" rx="6" fill="#b01657"/>
+<text x="345" y="440" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">C1</text>
+<line x1="317" y1="434" x2="303" y2="434" stroke="#b01657" stroke-width="3"/>
+<text x="297" y="440" font-size="17" text-anchor="end" fill="#b01657" font-weight="700">JTAG TDO<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 12</tspan></text>
+<rect x="381" y="464" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="405" y="486" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">C2</text>
+<rect x="321" y="464" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="345" y="486" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">C3</text>
+<rect x="381" y="510" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="405" y="532" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">GND</text>
+<rect x="321" y="510" width="48" height="32" rx="6" fill="#9aa1ab"/>
+<text x="345" y="532" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">V+</text>
+<line x1="317" y1="526" x2="303" y2="526" stroke="#9aa1ab" stroke-width="3"/>
+<text x="297" y="532" font-size="17" text-anchor="end" fill="#9aa1ab" font-weight="700">supply: leave open<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 16</tspan></text>
+<rect x="381" y="556" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="405" y="578" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">A0</text>
+<rect x="321" y="556" width="48" height="32" rx="6" fill="#4b5563"/>
+<text x="345" y="578" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">A1</text>
+<line x1="317" y1="572" x2="303" y2="572" stroke="#4b5563" stroke-width="3"/>
+<text x="297" y="578" font-size="17" text-anchor="end" fill="#4b5563" font-weight="700">Console TX<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 18</tspan></text>
+<rect x="381" y="602" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="405" y="624" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">A2</text>
+<rect x="321" y="602" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="345" y="624" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">A3</text>
+<rect x="381" y="648" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="405" y="670" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">A4</text>
+<rect x="321" y="648" width="48" height="32" rx="6" fill="#8a6a00"/>
+<text x="345" y="670" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">A5</text>
+<line x1="317" y1="664" x2="303" y2="664" stroke="#8a6a00" stroke-width="3"/>
+<text x="297" y="670" font-size="17" text-anchor="end" fill="#8a6a00" font-weight="700">Voltage out<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 22</tspan></text>
+<rect x="381" y="694" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="405" y="716" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">A6</text>
+<rect x="321" y="694" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="345" y="716" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">A7</text>
+<rect x="381" y="740" width="48" height="32" rx="6" fill="#b01657"/>
+<text x="405" y="762" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">C4</text>
+<line x1="433" y1="756" x2="447" y2="756" stroke="#b01657" stroke-width="3"/>
+<text x="453" y="762" font-size="17" text-anchor="start" fill="#b01657" font-weight="700">JTAG TMS<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 25</tspan></text>
+<rect x="321" y="740" width="48" height="32" rx="6" fill="#b01657"/>
+<text x="345" y="762" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">C5</text>
+<line x1="317" y1="756" x2="303" y2="756" stroke="#b01657" stroke-width="3"/>
+<text x="297" y="762" font-size="17" text-anchor="end" fill="#b01657" font-weight="700">JTAG TDI<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 26</tspan></text>
+<rect x="381" y="786" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="405" y="808" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">B0</text>
+<rect x="321" y="786" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="345" y="808" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">B1</text>
+<rect x="381" y="832" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="405" y="854" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">B2</text>
+<rect x="321" y="832" width="48" height="32" rx="6" fill="#0b7d74"/>
+<text x="345" y="854" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">E7</text>
+<line x1="317" y1="848" x2="303" y2="848" stroke="#0b7d74" stroke-width="3"/>
+<text x="297" y="854" font-size="17" text-anchor="end" fill="#0b7d74" font-weight="700">IN23<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 30</tspan></text>
+<rect x="381" y="878" width="48" height="32" rx="6" fill="#0b7d74"/>
+<text x="405" y="900" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">E8</text>
+<line x1="433" y1="894" x2="447" y2="894" stroke="#0b7d74" stroke-width="3"/>
+<text x="453" y="900" font-size="17" text-anchor="start" fill="#0b7d74" font-weight="700">IN24<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 31</tspan></text>
+<rect x="321" y="878" width="48" height="32" rx="6" fill="#0b7d74"/>
+<text x="345" y="900" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">E9</text>
+<line x1="317" y1="894" x2="303" y2="894" stroke="#0b7d74" stroke-width="3"/>
+<text x="297" y="900" font-size="17" text-anchor="end" fill="#0b7d74" font-weight="700">IN25<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 32</tspan></text>
+<rect x="381" y="924" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="405" y="946" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">E10</text>
+<rect x="321" y="924" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="345" y="946" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">E11</text>
+<rect x="381" y="970" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="405" y="992" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">E12</text>
+<rect x="321" y="970" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="345" y="992" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">E13</text>
+<rect x="381" y="1016" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="405" y="1038" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">E14</text>
+<rect x="321" y="1016" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="345" y="1038" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">E15</text>
+<rect x="381" y="1062" width="48" height="32" rx="6" fill="#7a3fb0"/>
+<text x="405" y="1084" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">B10</text>
+<line x1="433" y1="1078" x2="447" y2="1078" stroke="#7a3fb0" stroke-width="3"/>
+<text x="453" y="1084" font-size="17" text-anchor="start" fill="#7a3fb0" font-weight="700">IN26<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 39</tspan></text>
+<rect x="321" y="1062" width="48" height="32" rx="6" fill="#7a3fb0"/>
+<text x="345" y="1084" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">B11</text>
+<line x1="317" y1="1078" x2="303" y2="1078" stroke="#7a3fb0" stroke-width="3"/>
+<text x="297" y="1084" font-size="17" text-anchor="end" fill="#7a3fb0" font-weight="700">IN27<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 40</tspan></text>
+<rect x="381" y="1108" width="48" height="32" rx="6" fill="#9aa1ab"/>
+<text x="405" y="1130" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">3V3</text>
+<line x1="433" y1="1124" x2="447" y2="1124" stroke="#9aa1ab" stroke-width="3"/>
+<text x="453" y="1130" font-size="17" text-anchor="start" fill="#9aa1ab" font-weight="700">supply: leave open<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 41</tspan></text>
+<rect x="321" y="1108" width="48" height="32" rx="6" fill="#c81e1e"/>
+<text x="345" y="1130" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">5V</text>
+<line x1="317" y1="1124" x2="303" y2="1124" stroke="#c81e1e" stroke-width="3"/>
+<text x="297" y="1130" font-size="17" text-anchor="end" fill="#c81e1e" font-weight="700">5 V: NO WIRE<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 42</tspan></text>
+<rect x="381" y="1154" width="48" height="32" rx="6" fill="#111827"/>
+<text x="405" y="1176" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">GND</text>
+<line x1="433" y1="1170" x2="447" y2="1170" stroke="#111827" stroke-width="3"/>
+<text x="453" y="1176" font-size="17" text-anchor="start" fill="#111827" font-weight="700">GROUND, first<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 43</tspan></text>
+<rect x="321" y="1154" width="48" height="32" rx="6" fill="#111827"/>
+<text x="345" y="1176" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">GND</text>
+<line x1="317" y1="1170" x2="303" y2="1170" stroke="#111827" stroke-width="3"/>
+<text x="297" y="1176" font-size="17" text-anchor="end" fill="#111827" font-weight="700">second ground<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 44</tspan></text>
+<text x="1125.0" y="168" font-size="22" fill="#1b2430" font-weight="700" text-anchor="middle">P1</text>
+<rect x="1131" y="188" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1155" y="210" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">GND</text>
+<rect x="1071" y="188" width="48" height="32" rx="6" fill="#c81e1e"/>
+<text x="1095" y="210" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">5V</text>
+<line x1="1067" y1="204" x2="1053" y2="204" stroke="#c81e1e" stroke-width="3"/>
+<text x="1047" y="210" font-size="17" text-anchor="end" fill="#c81e1e" font-weight="700">5 V: NO WIRE<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 2</tspan></text>
+<rect x="1131" y="234" width="48" height="32" rx="6" fill="#0b7d74"/>
+<text x="1155" y="256" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">E1</text>
+<line x1="1183" y1="250" x2="1197" y2="250" stroke="#0b7d74" stroke-width="3"/>
+<text x="1203" y="256" font-size="17" text-anchor="start" fill="#0b7d74" font-weight="700">IN17<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 3</tspan></text>
+<rect x="1071" y="234" width="48" height="32" rx="6" fill="#0b7d74"/>
+<text x="1095" y="256" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">E0</text>
+<line x1="1067" y1="250" x2="1053" y2="250" stroke="#0b7d74" stroke-width="3"/>
+<text x="1047" y="256" font-size="17" text-anchor="end" fill="#0b7d74" font-weight="700">IN16<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 4</tspan></text>
+<rect x="1131" y="280" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1155" y="302" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">B9</text>
+<rect x="1071" y="280" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1095" y="302" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">B8</text>
+<rect x="1131" y="326" width="48" height="32" rx="6" fill="#c2560a"/>
+<text x="1155" y="348" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">B7</text>
+<line x1="1183" y1="342" x2="1197" y2="342" stroke="#c2560a" stroke-width="3"/>
+<text x="1203" y="348" font-size="17" text-anchor="start" fill="#c2560a" font-weight="700">PWM out P2<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 7</tspan></text>
+<rect x="1071" y="326" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1095" y="348" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">B6</text>
+<rect x="1131" y="372" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1155" y="394" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">B5</text>
+<rect x="1071" y="372" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1095" y="394" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">B4</text>
+<rect x="1131" y="418" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1155" y="440" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">B3</text>
+<rect x="1071" y="418" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1095" y="440" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D7</text>
+<line x1="1067" y1="434" x2="1053" y2="434" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1047" y="440" font-size="17" text-anchor="end" fill="#1f5fbf" font-weight="700">IN7<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 12</tspan></text>
+<rect x="1131" y="464" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1155" y="486" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D6</text>
+<line x1="1183" y1="480" x2="1197" y2="480" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1203" y="486" font-size="17" text-anchor="start" fill="#1f5fbf" font-weight="700">IN6<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 13</tspan></text>
+<rect x="1071" y="464" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1095" y="486" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D5</text>
+<line x1="1067" y1="480" x2="1053" y2="480" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1047" y="486" font-size="17" text-anchor="end" fill="#1f5fbf" font-weight="700">IN5<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 14</tspan></text>
+<rect x="1131" y="510" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1155" y="532" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D4</text>
+<line x1="1183" y1="526" x2="1197" y2="526" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1203" y="532" font-size="17" text-anchor="start" fill="#1f5fbf" font-weight="700">IN4<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 15</tspan></text>
+<rect x="1071" y="510" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1095" y="532" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D3</text>
+<line x1="1067" y1="526" x2="1053" y2="526" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1047" y="532" font-size="17" text-anchor="end" fill="#1f5fbf" font-weight="700">IN3<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 16</tspan></text>
+<rect x="1131" y="556" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1155" y="578" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D2</text>
+<line x1="1183" y1="572" x2="1197" y2="572" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1203" y="578" font-size="17" text-anchor="start" fill="#1f5fbf" font-weight="700">IN2<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 17</tspan></text>
+<rect x="1071" y="556" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1095" y="578" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D1</text>
+<line x1="1067" y1="572" x2="1053" y2="572" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1047" y="578" font-size="17" text-anchor="end" fill="#1f5fbf" font-weight="700">IN1<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 18</tspan></text>
+<rect x="1131" y="602" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1155" y="624" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D0</text>
+<line x1="1183" y1="618" x2="1197" y2="618" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1203" y="624" font-size="17" text-anchor="start" fill="#1f5fbf" font-weight="700">IN0<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 19</tspan></text>
+<rect x="1071" y="602" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1095" y="624" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">C12</text>
+<rect x="1131" y="648" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1155" y="670" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">C11</text>
+<rect x="1071" y="648" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1095" y="670" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">C10</text>
+<rect x="1131" y="694" width="48" height="32" rx="6" fill="#c2560a"/>
+<text x="1155" y="716" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">A15</text>
+<line x1="1183" y1="710" x2="1197" y2="710" stroke="#c2560a" stroke-width="3"/>
+<text x="1203" y="716" font-size="17" text-anchor="start" fill="#c2560a" font-weight="700">PWM out P3<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 23</tspan></text>
+<rect x="1071" y="694" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1095" y="716" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">A12</text>
+<rect x="1131" y="740" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1155" y="762" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">A11</text>
+<rect x="1071" y="740" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1095" y="762" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">A10</text>
+<rect x="1131" y="786" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1155" y="808" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">A9</text>
+<rect x="1071" y="786" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1095" y="808" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">A8</text>
+<rect x="1131" y="832" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1155" y="854" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">C9</text>
+<rect x="1071" y="832" width="48" height="32" rx="6" fill="#d3d8df"/>
+<text x="1095" y="854" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">C8</text>
+<rect x="1131" y="878" width="48" height="32" rx="6" fill="#c2560a"/>
+<text x="1155" y="900" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">C7</text>
+<line x1="1183" y1="894" x2="1197" y2="894" stroke="#c2560a" stroke-width="3"/>
+<text x="1203" y="900" font-size="17" text-anchor="start" fill="#c2560a" font-weight="700">PWM out P1<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 31</tspan></text>
+<rect x="1071" y="878" width="48" height="32" rx="6" fill="#c2560a"/>
+<text x="1095" y="900" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">C6</text>
+<line x1="1067" y1="894" x2="1053" y2="894" stroke="#c2560a" stroke-width="3"/>
+<text x="1047" y="900" font-size="17" text-anchor="end" fill="#c2560a" font-weight="700">PWM out P0<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 32</tspan></text>
+<rect x="1131" y="924" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1155" y="946" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D15</text>
+<line x1="1183" y1="940" x2="1197" y2="940" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1203" y="946" font-size="17" text-anchor="start" fill="#1f5fbf" font-weight="700">IN15<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 33</tspan></text>
+<rect x="1071" y="924" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1095" y="946" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D14</text>
+<line x1="1067" y1="940" x2="1053" y2="940" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1047" y="946" font-size="17" text-anchor="end" fill="#1f5fbf" font-weight="700">IN14<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 34</tspan></text>
+<rect x="1131" y="970" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1155" y="992" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D13</text>
+<line x1="1183" y1="986" x2="1197" y2="986" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1203" y="992" font-size="17" text-anchor="start" fill="#1f5fbf" font-weight="700">IN13<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 35</tspan></text>
+<rect x="1071" y="970" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1095" y="992" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D12</text>
+<line x1="1067" y1="986" x2="1053" y2="986" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1047" y="992" font-size="17" text-anchor="end" fill="#1f5fbf" font-weight="700">IN12<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 36</tspan></text>
+<rect x="1131" y="1016" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1155" y="1038" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D11</text>
+<line x1="1183" y1="1032" x2="1197" y2="1032" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1203" y="1038" font-size="17" text-anchor="start" fill="#1f5fbf" font-weight="700">IN11<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 37</tspan></text>
+<rect x="1071" y="1016" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1095" y="1038" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D10</text>
+<line x1="1067" y1="1032" x2="1053" y2="1032" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1047" y="1038" font-size="17" text-anchor="end" fill="#1f5fbf" font-weight="700">IN10<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 38</tspan></text>
+<rect x="1131" y="1062" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1155" y="1084" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D9</text>
+<line x1="1183" y1="1078" x2="1197" y2="1078" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1203" y="1084" font-size="17" text-anchor="start" fill="#1f5fbf" font-weight="700">IN9<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 39</tspan></text>
+<rect x="1071" y="1062" width="48" height="32" rx="6" fill="#1f5fbf"/>
+<text x="1095" y="1084" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">D8</text>
+<line x1="1067" y1="1078" x2="1053" y2="1078" stroke="#1f5fbf" stroke-width="3"/>
+<text x="1047" y="1084" font-size="17" text-anchor="end" fill="#1f5fbf" font-weight="700">IN8<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 40</tspan></text>
+<rect x="1131" y="1108" width="48" height="32" rx="6" fill="#7a3fb0"/>
+<text x="1155" y="1130" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">B15</text>
+<line x1="1183" y1="1124" x2="1197" y2="1124" stroke="#7a3fb0" stroke-width="3"/>
+<text x="1203" y="1130" font-size="17" text-anchor="start" fill="#7a3fb0" font-weight="700">IN31<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 41</tspan></text>
+<rect x="1071" y="1108" width="48" height="32" rx="6" fill="#7a3fb0"/>
+<text x="1095" y="1130" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">B14</text>
+<line x1="1067" y1="1124" x2="1053" y2="1124" stroke="#7a3fb0" stroke-width="3"/>
+<text x="1047" y="1130" font-size="17" text-anchor="end" fill="#7a3fb0" font-weight="700">IN30<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 42</tspan></text>
+<rect x="1131" y="1154" width="48" height="32" rx="6" fill="#7a3fb0"/>
+<text x="1155" y="1176" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">B13</text>
+<line x1="1183" y1="1170" x2="1197" y2="1170" stroke="#7a3fb0" stroke-width="3"/>
+<text x="1203" y="1176" font-size="17" text-anchor="start" fill="#7a3fb0" font-weight="700">IN29<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 43</tspan></text>
+<rect x="1071" y="1154" width="48" height="32" rx="6" fill="#7a3fb0"/>
+<text x="1095" y="1176" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">B12</text>
+<line x1="1067" y1="1170" x2="1053" y2="1170" stroke="#7a3fb0" stroke-width="3"/>
+<text x="1047" y="1176" font-size="17" text-anchor="end" fill="#7a3fb0" font-weight="700">IN28<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 44</tspan></text>
+<rect x="618" y="236" width="264" height="262" rx="10" fill="#fff" stroke="#c9d0d9"/>
+<text x="632" y="264" font-size="17" fill="#1b2430" font-weight="700" text-anchor="start">Colours</text>
+<rect x="632" y="278" width="20" height="18" rx="4" fill="#1f5fbf"/>
+<text x="660" y="293" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">IN0 to IN15</text>
+<rect x="632" y="305" width="20" height="18" rx="4" fill="#0b7d74"/>
+<text x="660" y="320" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">IN16 to IN25</text>
+<rect x="632" y="332" width="20" height="18" rx="4" fill="#7a3fb0"/>
+<text x="660" y="347" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">IN26 to IN31</text>
+<rect x="632" y="359" width="20" height="18" rx="4" fill="#c2560a"/>
+<text x="660" y="374" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">DLA PWM outputs P0 to P3</text>
+<rect x="632" y="386" width="20" height="18" rx="4" fill="#b01657"/>
+<text x="660" y="401" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">JTAG, small DLA connector P1</text>
+<rect x="632" y="413" width="20" height="18" rx="4" fill="#8a6a00"/>
+<text x="660" y="428" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">voltage for the threshold test</text>
+<rect x="632" y="440" width="20" height="18" rx="4" fill="#4b5563"/>
+<text x="660" y="455" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">DLA connector P5, TX</text>
+<rect x="632" y="467" width="20" height="18" rx="4" fill="#111827"/>
+<text x="660" y="482" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">ground: DLA input connector</text>
+<rect x="618" y="512" width="264" height="82" rx="10" fill="#fff" stroke="#c9d0d9"/>
+<text x="632" y="539" font-size="17" fill="#1b2430" font-weight="700" text-anchor="start">Grey pins</text>
+<text x="632" y="562" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">Leave them open. The display,</text>
+<text x="632" y="583" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">button and flash chips use some.</text>
+<rect x="618" y="608" width="264" height="124" rx="10" fill="#fff" stroke="#c9d0d9"/>
+<text x="632" y="635" font-size="17" fill="#1b2430" font-weight="700" text-anchor="start">Before wiring</text>
+<text x="632" y="658" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">1. Flash the program first.</text>
+<text x="632" y="679" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">2. Only USB plugged in: send HELD.</text>
+<text x="632" y="700" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">    If IN4 reads low, stop and ask.</text>
+<text x="632" y="721" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">3. Unplug both, ground first.</text>
+<rect x="618" y="746" width="264" height="103" rx="10" fill="#fff" stroke="#c9d0d9"/>
+<text x="632" y="773" font-size="17" fill="#1b2430" font-weight="700" text-anchor="start">DLA PWM outputs P0 to P3</text>
+<text x="632" y="796" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">Connect them only to C6, C7, B7</text>
+<text x="632" y="817" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">and A15, never also to IN0 to IN3</text>
+<text x="632" y="838" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">while the board drives those.</text>
+<rect x="618" y="863" width="264" height="103" rx="10" fill="#fff" stroke="#c9d0d9"/>
+<text x="632" y="890" font-size="17" fill="#1b2430" font-weight="700" text-anchor="start">Threshold test</text>
+<text x="632" y="913" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">A5 (voltage out) feeds DLA inputs</text>
+<text x="632" y="934" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">IN16 and IN24. Unplug the wires</text>
+<text x="632" y="955" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">at E0 and E8 first.</text>
+<rect x="618" y="980" width="264" height="124" rx="10" fill="#fff" stroke="#c9d0d9"/>
+<text x="632" y="1007" font-size="17" fill="#1b2430" font-weight="700" text-anchor="start">JTAG and console</text>
+<text x="632" y="1030" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">Optional. First measure each DLA</text>
+<text x="632" y="1051" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">pin: it must not exceed 3.3 V.</text>
+<text x="632" y="1072" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">TDI is the pin without a label</text>
+<text x="632" y="1093" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">on the DLA connector P1.</text>
+<rect x="675" y="1230" width="150" height="66" rx="10" fill="#aab2bd" stroke="#1b2430" stroke-width="2"/>
+<text x="750" y="1269" font-size="18" fill="#1b2430" font-weight="700" text-anchor="middle">USB-C</text>
+<rect x="40" y="1342" width="1420" height="112" rx="12" fill="#fdecec" stroke="#c81e1e" stroke-width="2"/>
+<text x="60" y="1370" font-size="18" fill="#c81e1e" font-weight="700" text-anchor="start">Never connect 5 V or any other supply pin. Cover the two 5V pins with tape. No pin of this board may get more than 3.3 V.</text>
+<text x="60" y="1400" font-size="17" fill="#1b2430" font-weight="400" text-anchor="start">Minimum for all 32 inputs: 33 wires (32 signals and ground). The PWM, JTAG, console and voltage wires can be added later.</text>
+<text x="60" y="1428" font-size="17" fill="#1b2430" font-weight="400" text-anchor="start">WeAct Logic Analyzer V2: ground and D0 to D15 only, the same names on both boards. Set its input level to 3.3 V first.</text>
+<text x="40" y="1480" font-size="14" fill="#6b7280" font-weight="400" text-anchor="start">Drawn from the tables in bench/weact-h743/README.md. Not yet tried on a real board. Not to scale.</text>
+</svg>

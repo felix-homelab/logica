@@ -47,6 +47,14 @@ is PD0. Seen from the back with the USB socket at the bottom, P1 is on the left 
 in both, odd numbers are in the left column and pin 1 is at the top (documented: schematic V1.2,
 photo of the back).
 
+Every wire to the DLA-32 Plus as a drawing, USB socket at the bottom in both:
+
+- [wiring-back.svg](wiring-back.svg): the **back**, the side with the printed names. Wire from this one.
+- [wiring-front.svg](wiring-front.svg): the **front**, the side with the display and the buttons. Left
+  and right are swapped, and no names are printed there.
+
+[draw.py](draw.py) makes both from the tables below; run it again after changing a table.
+
 ## The 32 outputs
 
 | Channel | Chip pin | Header, pin | Printed | On the board it also goes to |
