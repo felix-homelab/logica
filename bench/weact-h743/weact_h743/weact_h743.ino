@@ -1631,10 +1631,12 @@ void handle(char* text) {
   } else if (strcmp(word, "PAT") == 0) {
     command_pattern(&save);
   } else if (strcmp(word, "PLAY") == 0) {
-    // STOP and STATUS are the pattern's
-    char* rest = save;
-    const char* what = strtok_r(nullptr, " \t", &rest);
-    if (what != nullptr && (strcmp(what, "STOP") == 0 || strcmp(what, "STATUS") == 0)) {
+    // STOP and STATUS are the pattern's. Looked at without strtok_r, which would end the line
+    // behind the word; `save` is null when nothing follows PLAY
+    const char* what = save == nullptr ? "" : save + strspn(save, " \t");
+    const size_t length = strcspn(what, " \t");
+    if ((length == 4 && strncmp(what, "STOP", 4) == 0) ||
+        (length == 6 && strncmp(what, "STATUS", 6) == 0)) {
       command_pattern(&save);
     } else {
       command_play(&save);
