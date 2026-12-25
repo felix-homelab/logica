@@ -48,7 +48,7 @@ Unpowered, by the [rules](../../../bench/weact-h743/README.md#rules-before-conne
    shown; the reply is.
 4. In it: `PING`, then `HELD` (before anything is driven; compare it with
    [what the bare board shows](../../../bench/weact-h743/README.md#before-the-first-wire)), then
-   `OUT 00000001` for one wire or `OUT ffffffff` for all.
+   `OUT 00000001` for one wire or `OUT ffffffff` for all, and `DISP OFF`.
 5. On the computer, in a second terminal, the checker with the same kind, rate and start value
    as the pattern will have:
 

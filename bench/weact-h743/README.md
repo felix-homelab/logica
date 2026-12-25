@@ -235,7 +235,7 @@ it can be used once this analyser has a driver (#324).
 | State | The outputs | Other pins |
 |---|---|---|
 | Reset, power-up, before a command | inputs, driving nothing | the same. IN19 is held low by the light, IN2 and IN6 are held high by resistors of 47 and 100 kOhm; the display's light is off |
-| The program running | nothing is driven until `OUT`, a pattern, or the button | the flash chips' clocks low, the display's pins in use |
+| The program running | nothing is driven until `OUT` or the button | the flash chips' clocks low, the display's pins in use |
 | **The chip's own loader** (flashing) | inputs, except **IN26 and IN30 (PB10, PB14)**: serial outputs of the loader, which it may drive high (documented) | also PA2, PA6, PA9, PC11, PE13, of which only PE13 is used: the display's |
 | `STOP` | inputs again | JTAG, the analogue level let go |
 
@@ -270,7 +270,8 @@ matter. The port goes away while the board resets, so the terminal has to be ope
 
 [`weact_h743`](weact_h743/weact_h743.ino), one command per line, one line back, `OK ...` or `ERR ...`.
 **Not built for the board and not run on it.** It was compiled as Cortex-M7 code against ST's and the
-core's headers, and its command, output and pattern logic ran on a computer against pretend pins.
+core's headers, and its command,
+output, pattern, button and display logic ran on a computer against pretend parts.
 
 | Command | What it does |
 |---|---|
@@ -282,9 +283,50 @@ core's headers, and its command, output and pattern logic ran on a computer agai
 | `PAT <kind> <steps/s> <start value>`, `PAT STOP`, `PAT STATUS` | a pattern on the driven channels; the kinds are in [acceptance.md](../../devices/fnirsi-dla/bench/acceptance.md#the-signals) |
 | `DAC <mV> [<hex>]`, `DAC OFF` | the analogue level, 200 to 3,100 mV. The mask names the channels it is wired to, IN16 and IN24 for `DLA32` and IN0 and IN8 for the others; the board does not drive those meanwhile |
 | `JTAG ...` | ID, wiring test, pins, state and loading a design, as [with the Nucleo](../../devices/fnirsi-dla/bench/nucleo.md#the-program). The four lines are let go by `JTAG OFF` and after a minute without a JTAG command |
+| `PWM` | frequency and duty on the four PWM inputs, or no signal and its level |
+| `DISP ON`, `OFF`, `INVERT`, `TURN` | the display: on after a reset; colours the other way and the other way up, for other panels |
 | `STATUS`, `STOP` | what is driven; let go of everything |
 
-Not in it yet: the console, the PWM measurement and the display.
+Not in it yet: the console.
+
+**The button K1** goes through `busy`, `slow`, `burst` and `rare` at 100,000 steps a second with start
+value 1, then lets go of all outputs. It drives the channels `OUT` named. If none was named it takes
+all the analyser has, except where the level is, and only after the check of `HELD`: with a line held
+by something else it drives nothing and the display says so. A line that changes at that moment can
+slip through the check, so pull the analyser's own outputs off IN0 to IN3 first.
+
+**The PWM inputs** measure from about 1 Hz to 20 MHz: period and high time in the timers, and above
+500 kHz the edges counted for up to 20 ms. The duty gets coarse at the top, as a count is 4.2 ns (8 %
+at 20 MHz). Measured against the board's ordinary crystal, so not a frequency reference.
+
+### The display
+
+0.96 inch, 160 by 80 dots, controller ST7735S, on the board's own connector (PE10 to PE14, SPI4). Ten
+lines:
+
+| Line | Shows |
+|---|---|
+| 1 | the analyser set and its channels |
+| 2 | the pattern and its steps a second; red with a count when a refill came late |
+| 3 | which channels are driven, or that a line is in use |
+| 4 | the level in millivolts and the channels it is on |
+| 5 to 8 | P0 to P3: frequency and duty, or no signal and its level |
+| 9 | JTAG: let go, in use, or in use with the data input proven |
+| 10 | a warning: for the WeAct analyser `MAX 3.3 V! SET LEVEL 3.3 V` |
+
+**It cannot stall a pattern.** The edges come from TIM1 and DMA1 alone. The display has no interrupt
+and no DMA: the main loop sends one changed character a turn, about 0.1 ms, and the interrupt that
+computes the next steps goes before it at any moment. What is left is a few nanoseconds (assumed) when
+the display's command line and a pattern write port E at once. `DISP OFF` ends even that: use it for
+the acceptance run, or compare the checker's port offsets with it on and off.
+
+**Without a display everything is the same**: the port makes its own clock and nothing waits for an
+answer. The program cannot tell whether one is fitted.
+
+The driver and the letters are ours, from the controller's datasheet. The SPI port is run by the `SPI`
+library that is part of the Arduino core (GPL-2.0 or LGPL-2.1, not copied here), so that no more
+unproven register code is added. Assumed until a panel is seen: that the glass sits in the middle of
+the controller's dots, that colours need inverting, and that blue comes first.
 
 ### How fast the pattern runs
 

@@ -54,6 +54,11 @@
 //                                         Steps: 10 to 500000 a second
 //   PAT STOP        -> OK                 stops it; the driven inputs go low
 //   PAT STATUS      -> OK PAT <steps> <late refills>
+//   PWM             -> OK PWM P0 ...      what the four PWM inputs carry: frequency and duty, or
+//                                         no signal and its level
+//   DISP ON|OFF     -> OK                 the board's display; on after a reset. OFF sends it
+//                                         nothing more
+//   DISP INVERT|TURN -> OK                other panels: colours the other way, the other way up
 //   STOP            -> OK                 lets go of everything, as after a reset
 // OUT, SET, SETM, ALL0, STOP and JTAG FIND end a running pattern.
 //
@@ -86,7 +91,11 @@
 // - PD4 (IN4) also goes to the card socket's switch, which may tie it to ground. OUT reads the
 //   pin against its own pull-up before it drives it, and refuses when it stays low.
 //
-// Not here yet: the PWM measurement, the console, and the generator's protocols.
+// The button K1 goes through busy, slow, burst and rare at 100,000 steps a second with start value
+// 1, then off. It drives the inputs OUT named; if none, every input the analyser has, after the
+// check HELD makes: with a line held by something else it drives nothing.
+//
+// Not here yet: the console, and the generator's protocols.
 
 #include "Arduino.h"
 #include <stdarg.h>
@@ -94,6 +103,8 @@
 #include <string.h>
 
 #include "pattern.h"
+#include "pwm_in.h"
+#include "screen.h"
 
 #if !defined(ARDUINO_WeActMiniH743VITX)
 #error "Tools, Board part number: choose WeAct MiniSTM32H743VITX. The pins below are that board's."
@@ -122,6 +133,8 @@ constexpr uint32_t CARD_SWITCH_INPUT = 1UL << 4;
 constexpr uint32_t PIN_SPI_FLASH_CLOCK = PB3;   // P1 pin 11
 constexpr uint32_t PIN_QSPI_FLASH_CLOCK = PB2;  // P2 pin 29
 constexpr uint32_t PIN_QSPI_FLASH_SELECT = PB6; // P1 pin 8
+
+constexpr uint32_t PIN_BUTTON = PC13;  // K1, high while pressed
 
 constexpr uint8_t INPUT_COUNT = 32;
 
@@ -154,14 +167,20 @@ struct Analyser {
   uint8_t channels;
   uint32_t dac_inputs;  // where the analogue level goes unless DAC names others
   const char* mind;
+  const char* title;    // for the display, 18 characters
+  const char* warning;  // for the display, 26 characters
 };
 
 const Analyser ANALYSERS[] = {
-    {"DLA32", 32, (1UL << 16) | (1UL << 24), "FNIRSI DLA-32 Plus"},
-    {"DLA16", 16, (1UL << 0) | (1UL << 8), "FNIRSI DLA-16 Plus"},
+    {"DLA32", 32, (1UL << 16) | (1UL << 24), "FNIRSI DLA-32 Plus",
+     "FNIRSI DLA-32 PLUS", "THIS BOARD: 3.3 V AT MOST"},
+    {"DLA16", 16, (1UL << 0) | (1UL << 8), "FNIRSI DLA-16 Plus",
+     "FNIRSI DLA-16 PLUS", "THIS BOARD: 3.3 V AT MOST"},
     {"WEACT", 16, (1UL << 0) | (1UL << 8),
-     "WeAct Logic Analyzer V2: AT MOST 3.3 V, and set its input level to 3.3 V before OUT"},
-    {"OTHER", 32, (1UL << 0) | (1UL << 8), "any other: check what its inputs can take first"},
+     "WeAct Logic Analyzer V2: AT MOST 3.3 V, and set its input level to 3.3 V before OUT",
+     "WEACT ANALYZER V2", "MAX 3.3 V! SET LEVEL 3.3 V"},
+    {"OTHER", 32, (1UL << 0) | (1UL << 8), "any other: check what its inputs can take first",
+     "OTHER ANALYSER", "CHECK WHAT ITS INPUTS TAKE"},
 };
 const Analyser* analyser = &ANALYSERS[0];
 uint8_t channels = 32;
@@ -253,6 +272,7 @@ bool card_switch_closed() {
 // ---- the analogue level ----------------------------------------------------------------
 
 uint32_t dac_inputs = 0;  // the inputs the level is on; 0 while it is off
+uint32_t dac_mv = 0;
 
 void dac_off() {
   if (dac_inputs) DAC1->CR &= ~DAC_CR_EN2;
@@ -295,6 +315,7 @@ void command_dac(const char* text, const char* inputs_text) {
     DAC1->CR = (DAC1->CR & ~DAC_CR_TEN2) | DAC_CR_EN2;  // no trigger: a level is taken at once
   }
   dac_inputs = inputs;
+  dac_mv = mv;
   delay(5);
   reply("OK DAC %lu: about that many millivolts; measure it", mv);
 }
@@ -305,9 +326,9 @@ void command_dac(const char* text, const char* inputs_text) {
 // each is read against the chip's own weak pull-up and then its weak pull-down (about
 // 40 kOhm; the analyser's input alone is 250 kOhm and gives way to both). Nothing is driven.
 // Some pins read as held with no wire on them, through parts of the board: ../README.md.
-void command_held() {
-  uint32_t held_low = 0;
-  uint32_t held_high = 0;
+void find_held(uint32_t& held_low, uint32_t& held_high) {
+  held_low = 0;
+  held_high = 0;
   for (uint8_t n = 0; n < INPUT_COUNT; n++) {
     if (driven & (1UL << n)) continue;
     pinMode(INPUTS[n].pin, INPUT_PULLUP);
@@ -324,6 +345,12 @@ void command_held() {
     if (digitalRead(INPUTS[n].pin) == HIGH) held_high |= 1UL << n;
     pinMode(INPUTS[n].pin, INPUT);
   }
+}
+
+void command_held() {
+  uint32_t held_low = 0;
+  uint32_t held_high = 0;
+  find_held(held_low, held_high);
   reply("OK HELD low %08lx high %08lx (bit n = INn; a set bit means something else drives "
         "that line)",
         static_cast<unsigned long>(held_low), static_cast<unsigned long>(held_high));
@@ -496,6 +523,129 @@ void command_pattern(char** save) {
         static_cast<unsigned long>(real),
         static_cast<unsigned long>((real - static_cast<unsigned long>(real)) * 1000),
         static_cast<unsigned long>(driven), static_cast<unsigned long>(wanted.seed));
+}
+
+// ---- the button and the display --------------------------------------------------------
+
+// What the board itself does to a line with no wire on it (../README.md): the light pulls IN19
+// low, the card socket's resistor may hold IN2 high.
+constexpr uint32_t BOARD_HOLDS_LOW = 1UL << 19;
+constexpr uint32_t BOARD_HOLDS_HIGH = 1UL << 2;
+constexpr uint32_t BUTTON_STEPS_HZ = 100000;
+constexpr uint32_t BUTTON_SEED = 1;
+constexpr uint32_t DEBOUNCE_MS = 30;
+
+const char* const KIND_NAMES[] = {"busy", "slow", "burst", "one", "rare"};  // as in pattern::Kind
+uint32_t notice_until_ms = 0;  // the button's refusal stays on the display until then
+const pattern::Kind BUTTON_KINDS[] = {pattern::Kind::Busy, pattern::Kind::Slow,
+                                      pattern::Kind::Burst, pattern::Kind::Rare};
+uint8_t button_at = 0;  // the next of BUTTON_KINDS; past the last one, off
+
+void button_pressed() {
+  if (!pattern_on) button_at = 0;  // a command may have ended the pattern
+  if (button_at == sizeof(BUTTON_KINDS) / sizeof(BUTTON_KINDS[0])) {
+    pattern_stop();
+    set_driven(0);
+    button_at = 0;
+    return;
+  }
+  if (driven == 0) {
+    const uint32_t mask = present() & ~dac_inputs;
+    uint32_t low = 0;
+    uint32_t high = 0;
+    find_held(low, high);
+    if (((low & ~BOARD_HOLDS_LOW) | (high & ~BOARD_HOLDS_HIGH)) & mask) {
+      notice_until_ms = millis() + 5000;
+      return;
+    }
+    set_driven(mask);
+  }
+  pattern_start({BUTTON_KINDS[button_at], BUTTON_STEPS_HZ, BUTTON_SEED, 0});
+  button_at++;
+}
+
+void watch_button() {
+  static bool down = false;
+  static uint32_t since_ms = 0;
+  const bool now_down = digitalRead(PIN_BUTTON) == HIGH;
+  if (now_down == down) {
+    since_ms = millis();
+    return;
+  }
+  if (millis() - since_ms < DEBOUNCE_MS) return;
+  down = now_down;
+  if (down) button_pressed();
+}
+
+// Writes the board's state into the display's memory; screen::step sends it.
+void describe() {
+  char text[48];
+  snprintf(text, sizeof(text), "%-18s %2u CH", analyser->title, channels);
+  screen::show(0, screen::WHITE, text);
+  noInterrupts();
+  const uint32_t missed = late;
+  interrupts();
+  if (!pattern_on) {
+    screen::show(1, screen::GREY, "NO PATTERN");
+  } else {
+    const uint8_t kind = static_cast<uint8_t>(running.kind);
+    char one[4] = "";
+    if (running.kind == pattern::Kind::One) snprintf(one, sizeof(one), "%u", running.one);
+    snprintf(text, sizeof(text), "%s%s %lu/S", KIND_NAMES[kind], one,
+             static_cast<unsigned long>(running.step_hz));
+    if (missed) snprintf(text, sizeof(text), "%s%s LATE %lu", KIND_NAMES[kind], one,
+                         static_cast<unsigned long>(missed));
+    screen::show(1, missed ? screen::RED : screen::GREEN, text);
+  }
+  if (driven) {
+    snprintf(text, sizeof(text), "DRIVES %08lx", static_cast<unsigned long>(driven));
+    screen::show(2, screen::GREEN, text);
+  } else if (static_cast<int32_t>(notice_until_ms - millis()) > 0) {
+    screen::show(2, screen::RED, "LINE IN USE: SEND HELD");
+  } else {
+    notice_until_ms = millis();
+    screen::show(2, screen::GREY, "DRIVES NOTHING");
+  }
+  if (dac_inputs) {
+    snprintf(text, sizeof(text), "%lu MV ON %08lx", static_cast<unsigned long>(dac_mv),
+             static_cast<unsigned long>(dac_inputs));
+    screen::show(3, screen::GREEN, text);
+  } else {
+    screen::show(3, screen::GREY, "LEVEL OFF");
+  }
+  for (uint8_t n = 0; n < pwm_in::COUNT; n++) {
+    pwm_in::write(n, text, sizeof(text));
+    screen::show(4 + n, pwm_in::readings[n].present ? screen::WHITE : screen::GREY, text);
+  }
+  screen::show(8, jtag == Jtag::Off ? screen::GREY : screen::GREEN,
+               jtag == Jtag::Off     ? "JTAG LET GO"
+               : jtag == Jtag::Reset ? "JTAG IN USE"
+                                     : "JTAG IN USE, TDI PROVEN");
+  screen::show(9, screen::YELLOW, analyser->warning);
+}
+
+void command_display(const char* what) {
+  if (what != nullptr && strcmp(what, "OFF") == 0) {
+    screen::off();
+  } else if (what != nullptr && strcmp(what, "ON") == 0) {
+    screen::on();
+  } else if (what != nullptr && strcmp(what, "INVERT") == 0) {
+    screen::inverted = !screen::inverted;
+    screen::on();
+  } else if (what != nullptr && strcmp(what, "TURN") == 0) {
+    screen::turned = !screen::turned;
+    screen::on();
+  } else {
+    reply("ERR DISP needs ON, OFF, INVERT or TURN");
+    return;
+  }
+  reply("OK");
+}
+
+void command_pwm() {
+  char texts[pwm_in::COUNT][40];
+  for (uint8_t n = 0; n < pwm_in::COUNT; n++) pwm_in::write(n, texts[n], sizeof(texts[n]));
+  reply("OK PWM %s; %s; %s; %s", texts[0], texts[1], texts[2], texts[3]);
 }
 
 // ---- JTAG ------------------------------------------------------------------------------
@@ -942,6 +1092,8 @@ void command_jtag_load(uint32_t total, bool slow) {
           before, ready);
     return;
   }
+  screen::show(8, screen::YELLOW, "JTAG LOADS A DESIGN");  // nothing is drawn while it does
+  screen::finish();
   clock_bit(true, true);   // Select-DR-Scan
   clock_bit(false, true);  // Capture-DR
   clock_bit(false, true);  // Shift-DR; the clock now rests here between blocks
@@ -1161,6 +1313,10 @@ void handle(char* text) {
   } else if (strcmp(word, "DAC") == 0) {
     const char* level = strtok_r(nullptr, " \t", &save);
     command_dac(level, strtok_r(nullptr, " \t", &save));
+  } else if (strcmp(word, "PWM") == 0) {
+    command_pwm();
+  } else if (strcmp(word, "DISP") == 0) {
+    command_display(strtok_r(nullptr, " \t", &save));
   } else if (strcmp(word, "HELD") == 0) {
     command_held();
   } else if (strcmp(word, "STATUS") == 0) {
@@ -1200,12 +1356,24 @@ void setup() {
   digitalWrite(PIN_QSPI_FLASH_CLOCK, LOW);
   pinMode(PIN_QSPI_FLASH_CLOCK, OUTPUT);
   pinMode(PIN_QSPI_FLASH_SELECT, INPUT_PULLUP);
+  pinMode(PIN_BUTTON, INPUT_PULLDOWN);
+  pwm_in::set_up();
+  screen::set_up();
   Serial.begin(921600);  // over USB the rate means nothing
+  screen::on();
 }
 
 void loop() {
   // an idle port is let go, so that nothing pulls on an analyser that is not being looked at
   if (jtag != Jtag::Off && millis() - jtag_used_ms > JTAG_IDLE_MS) jtag_off();
+  watch_button();
+  pwm_in::step();
+  static uint32_t described_ms = 0;
+  if (millis() - described_ms >= 200) {
+    described_ms = millis();
+    describe();
+  }
+  screen::step();
   while (Serial.available() > 0) {
     const char c = static_cast<char>(Serial.read());
     if (c == '\n' || c == '\r') {
