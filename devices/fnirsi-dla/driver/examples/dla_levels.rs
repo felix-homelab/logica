@@ -17,11 +17,11 @@ use std::process::ExitCode;
 
 use logica_core::capture::{ChannelInfo, Note};
 use logica_core::store::Level;
-use logica_device::usb::NusbTransport;
 use logica_device::{
     Block, BlockSink, CaptureConfig, CaptureMode, Device, DeviceError, StopSignal, UsbDriver,
 };
 use logica_fnirsi_dla::FnirsiDla;
+use logica_fnirsi_dla::find;
 
 const SAMPLES: u64 = 100_000;
 
@@ -79,8 +79,7 @@ fn summarise(highs: &Highs) -> (u32, Vec<u32>) {
 
 fn main() -> ExitCode {
     let run = || -> Result<(), DeviceError> {
-        let transport = NusbTransport::open(0x1a86, 0x5537)?
-            .ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
+        let transport = find::open_only()?.ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
         let mut device: Box<dyn Device> = FnirsiDla.open(Box::new(transport))?;
         let channels = device.info().channels;
         device.configure(&CaptureConfig {

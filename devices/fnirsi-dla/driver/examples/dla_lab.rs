@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use logica_fnirsi_dla::find::{may_be_dla, only};
 use logica_fnirsi_dla::mcu;
 use logica_fnirsi_dla::setup::{self, Method, Mode, Setup};
 use logica_fnirsi_dla::wire::{Frame, cmd};
@@ -46,10 +47,15 @@ struct Dla {
 
 impl Dla {
     fn open() -> Dla {
+        only().expect("one DLA");
         let info = nusb::list_devices()
             .wait()
             .unwrap()
-            .find(|d| d.vendor_id() == 0x1a86 && d.product_id() == 0x5537)
+            .find(|d| {
+                d.vendor_id() == 0x1a86
+                    && d.product_id() == 0x5537
+                    && may_be_dla(d.manufacturer_string(), d.product_string())
+            })
             .expect("no DLA");
         println!("speed {:?}", info.speed());
         let dev = info.open().wait().unwrap();

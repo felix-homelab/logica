@@ -117,20 +117,22 @@ Logica
     │   │       bootloader without a flash write; watchdog. Runs on a device; 0.1.0
     │   │       installed on 2026-12-24 (watchdog off), and it answered 15 to 20 s after
     │   │       the restart where the image before took under 5 s: likely a lost
-    │   │       answer on USB 2 (#313), fixed in code, not run on a device
+    │   │       answer on USB 2 (#313), fixed in code, not run on a device. The image of
+    │   │       2026-12-25 answered after 4.2 s, on USB 3
     │   ├── [x] The host lists an analyser that runs it; on USB 2 it says why it cannot
     │   │       capture
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
     │   ├── [~] USB 3 by itself from power-on, back to USB 2 when that fails, always with a
-    │   │       way to the bootloader, and back to USB 3 after a computer slept (#240): built
-    │   │       and tested on the computer, not run on a device. Before, it started on USB 2 and
-    │   │       moved only when asked
+    │   │       way to the bootloader, and back to USB 3 after a computer slept (#240): on
+    │   │       USB 3 by itself after a restart on a device (2026-12-25, once); a cold start,
+    │   │       the way back to USB 2 and sleep tested on the computer only
     │   ├── [~] Says what it knows of the FPGA's design (with one reload of a silent one) and why
-    │   │       it is on USB 2, and the device list says it in words (#240): tested on the
-    │   │       computer, not run on a device
+    │   │       it is on USB 2, and the device list says it in words (#240): on a device
+    │   │       (2026-12-25) for a silent design and for "asked"; the other reasons tested on
+    │   │       the computer only
     │   ├── [x] A serial number of its own from the chip's ID (#268): on a device
     │   │       (2026-12-24, firmware 0.1.0) there on USB 2 and USB 3, the same. Since then ten
-    │   │       decimal digits instead of 16 hex digits (#310): tested on the computer only
+    │   │       decimal digits instead of 16 hex digits (#310): on a device on 2026-12-25
     │   ├── [~] Sets the design's light and switches outputs off when the host goes (#241, E1):
     │   │       built and tested on the computer; installed on 2026-12-24, the light seen
     │   │       by no one and no output switched on
@@ -323,7 +325,12 @@ Logica
     │   │   │           the stop not proven gone. Open from that run: a command during a
     │   │   │           32-channel stream at 20 or 50 MS/s breaks it, and a program frozen
     │   │   │           for 6 s while it waits for a trigger loses the capture (#241). Both
-    │   │   │           are changed in the firmware since, not run on a device (#300).
+    │   │   │           are changed in the firmware since (#300). With that firmware
+    │   │   │           (2026-12-25) a program frozen for 6 s kept its capture (3 of 3), but
+    │   │   │           commands beside a stream from 5 MS/s on still break it, and at 10 MS/s
+    │   │   │           so does a status request on endpoint 0; with nothing sent, 39 of 39 were
+    │   │   │           right. After several such breaks the analyser can hang; a reset over USB
+    │   │   │           (`dla_fw recover`) ends that.
     │   │   │           The driver sends it the table of up to
     │   │   │           16 levels and keeps 32 samples from before the trigger (#241, D1),
     │   │   │           tested against the fake firmware.

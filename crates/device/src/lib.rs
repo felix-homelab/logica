@@ -570,6 +570,11 @@ pub trait Transport: Send {
     /// pending). Each endpoint's transfers finish in submission order; across endpoints the first
     /// to finish comes first. A failed transfer is an error.
     fn reap(&mut self, timeout: Duration) -> Result<Option<TransferDone>, DeviceError>;
+    /// The endpoint of the transfer whose failure [`Self::reap`] returned last, when the transport
+    /// can name it: with several endpoints in use the error alone does not say which one failed.
+    fn failed_endpoint(&self) -> Option<u8> {
+        None
+    }
     /// Cancels every pending transfer and forgets it; afterwards nothing is pending.
     fn cancel_all(&mut self);
     /// Makes a bulk endpoint usable again after a transfer on it failed: the host's side is

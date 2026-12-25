@@ -19,8 +19,8 @@ use super::capture::{OurAnalyser, can_capture};
 use super::driver::{FnirsiDla, identity, is_real_serial, read_serial};
 use super::firmware::{DlaFirmware, RunsOurs, plan_unseen};
 use super::ours::Firmware;
-use super::{boot_wire, mcu, ours_wire, package_wire, why};
-use logica_device::usb::NusbTransport;
+use super::{boot_wire, find, mcu, ours_wire, package_wire, why};
+use logica_device::usb::{NusbTransport, UsbDevice};
 
 const COMMAND_OUT: u8 = 0x02;
 const MCU_IN: u8 = 0x82;
@@ -195,19 +195,20 @@ fn unopened(error: &DeviceError) -> DeviceInfo {
 
 impl FnirsiDlaEngineDriver {
     fn open_transport() -> Result<Option<NusbTransport>, DeviceError> {
-        let filter = FnirsiDla.filters().first().expect("the DLA has one USB filter");
-        NusbTransport::open(filter.vendor_id, filter.product_id.unwrap_or_default())
+        find::candidates()?.first().map(UsbDevice::open).transpose()
     }
 
     /// Where every connected analyser is on USB.
     fn locations() -> Result<Vec<String>, DeviceError> {
-        let filter = FnirsiDla.filters().first().expect("the DLA has one USB filter");
-        NusbTransport::locations(filter.vendor_id, filter.product_id.unwrap_or_default())
+        Ok(find::candidates()?.iter().map(UsbDevice::location).collect())
     }
 
     fn open_at(location: &str) -> Result<Option<NusbTransport>, DeviceError> {
-        let filter = FnirsiDla.filters().first().expect("the DLA has one USB filter");
-        NusbTransport::open_at(filter.vendor_id, filter.product_id.unwrap_or_default(), location)
+        find::candidates()?
+            .iter()
+            .find(|device| device.location() == location)
+            .map(UsbDevice::open)
+            .transpose()
     }
 }
 
@@ -279,7 +280,7 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
         }
         let runs = what_runs(&mut transport);
         if runs == Runs::OurBootloader {
-            return Ok(Box::new(DlaUpdate::Waiting(our_bootloader(transport)?)));
+            return Ok(Box::new(DlaUpdate::Waiting(Box::new(our_bootloader(transport)?))));
         }
         // it runs an application, FNIRSI's or ours: it is sent into the bootloader when the
         // update starts. Both take the two commands that does it with.
@@ -306,7 +307,7 @@ type UsbFirmware = DlaFirmware<UsbLink<NusbTransport>>;
 /// An analyser opened for an update: in our bootloader already, or still running its
 /// application, which is sent into the bootloader when the update starts.
 enum DlaUpdate {
-    Waiting(UsbFirmware),
+    Waiting(Box<UsbFirmware>),
     Running {
         /// Where on USB it was when it was opened (`NusbTransport::location`).
         target: String,

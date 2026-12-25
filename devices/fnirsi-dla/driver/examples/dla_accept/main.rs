@@ -28,6 +28,7 @@ use logica_device::{
     TriggerKind, TriggerLevel, VirtualDriver,
 };
 use logica_fnirsi_dla::FnirsiDlaEngineDriver;
+use logica_fnirsi_dla::find;
 
 use check::{Checker, Config, Reported};
 use pattern::{Kind, Pattern};
@@ -149,6 +150,7 @@ fn main() -> ExitCode {
 
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn run(options: &Options) -> Result<u8, String> {
+    find::only().map_err(|error| error.0)?;
     let driver = FnirsiDlaEngineDriver;
     let listed = driver.enumerate();
     let Some(info) = listed.first() else { return Err("No FNIRSI DLA is connected.".into()) };

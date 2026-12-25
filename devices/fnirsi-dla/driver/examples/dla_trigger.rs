@@ -33,6 +33,7 @@ use logica_device::{
     VirtualDriver,
 };
 use logica_fnirsi_dla::FnirsiDlaEngineDriver;
+use logica_fnirsi_dla::find;
 use logica_fnirsi_dla_protocol::design::fast_release;
 use logica_fnirsi_dla_protocol::packed::stream_pattern;
 use logica_fnirsi_dla_protocol::settings::{Condition, Level as TableLevel, TriggerTable};
@@ -261,6 +262,7 @@ fn capture(
 }
 
 fn open() -> Result<Box<dyn Device>, String> {
+    find::only().map_err(|error| error.0)?;
     let driver = FnirsiDlaEngineDriver;
     let listed = driver.enumerate();
     let info = listed.first().ok_or("No FNIRSI DLA is connected.")?;
