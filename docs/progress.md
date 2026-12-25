@@ -322,7 +322,9 @@ Logica
     │   │   │           the stop not proven gone. Open from that run: a command during a
     │   │   │           32-channel stream at 20 or 50 MS/s breaks it, and a program frozen
     │   │   │           for 6 s while it waits for a trigger loses the capture (#241). Both
-    │   │   │           are changed in the firmware since, not run on a device (#300).
+    │   │   │           are changed in the firmware since; on 2026-12-25 the change did not
+    │   │   │           cure the first there (#300). The firmware keeps a record of such a
+    │   │   │           failure for the host to read, not run on a device.
     │   │   │           The driver sends it the table of up to
     │   │   │           16 levels and keeps 32 samples from before the trigger (#241, D1),
     │   │   │           tested against the fake firmware.

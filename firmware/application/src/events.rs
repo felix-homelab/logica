@@ -18,6 +18,8 @@
 //! The order of the steps is here, and the registers behind [`Block`]: `usb3_block.rs` runs it on
 //! the chip, the tests on stand-ins for the block.
 
+use crate::failure::LATER_US;
+
 /// The registers of the block that the handling of events touches. `event` names an endpoint and
 /// a direction.
 pub trait Block {
@@ -53,6 +55,8 @@ const PART_STANDS: u32 = 50 * TICKS_PER_US;
 /// The part of an endpoint's control register that holds its sequence number: kept when the
 /// rest is cleared.
 pub const SEQUENCE: u32 = 0x03E0_0000;
+/// The part that counts the packets an endpoint still has a buffer or data for.
+const PACKETS_LEFT: u32 = 0x1F << 16;
 /// The bytes of a full packet.
 const PACKET: u32 = 1024;
 /// Full packets to send, with the bit the examples set whenever data is armed.
@@ -126,6 +130,9 @@ pub struct Burst {
     /// How often another event was there after one was acknowledged, and how often one was lost.
     pub crossed: u32,
     pub lost: u32,
+    /// Since the arming an event was held for a second report; and how often one was at all.
+    held: bool,
+    pub holds: u32,
 }
 
 impl Burst {
@@ -141,6 +148,8 @@ impl Burst {
             settled: 0,
             crossed: 0,
             lost: 0,
+            held: false,
+            holds: 0,
         }
     }
 
@@ -163,6 +172,8 @@ impl Burst {
             if went == self.waiting {
                 self.settled = self.settled.wrapping_add(1);
             } else if self.repeats {
+                self.held = true;
+                self.holds = self.holds.wrapping_add(1);
                 self.acknowledge(block);
                 return None;
             }
@@ -214,6 +225,7 @@ impl Burst {
         self.sequence = (control >> 21) & 0x1F;
         self.waiting = packets;
         self.gone = None;
+        self.held = false;
     }
 
     /// Makes the endpoint quiet, acknowledges the event and counts the packets that have gone.
@@ -250,6 +262,7 @@ impl Burst {
         block.tell(STREAM_READY | (self.waiting << 6));
         self.armed = block.now();
         self.gone = None;
+        self.held = false;
     }
 
     #[inline(always)]
@@ -264,6 +277,20 @@ impl Burst {
     #[inline(always)]
     pub fn is_unsure(&self) -> bool {
         self.repeats
+    }
+
+    /// The sequence number its next packet has, and whether an event from before may still come:
+    /// for the record of a failure.
+    pub fn stands(&self) -> (u32, bool) {
+        (self.sequence, self.repeats)
+    }
+
+    /// [`Self::look`], and whether what it found is to be handled. Without `search`
+    /// ([`crate::failure::NO_SEARCH`]) that is so only after an event was held, which nothing else
+    /// would look after.
+    #[inline(always)]
+    pub fn finds(&mut self, block: &mut impl Block, search: bool) -> bool {
+        self.look(block) && (search || self.held)
     }
 
     /// One look at the burst right after the register named no event: whether it has gone, or
@@ -307,6 +334,8 @@ pub struct Aside {
     /// the last of them.
     looks: u8,
     gone: bool,
+    /// Since the arming an event was held for a second report.
+    held: bool,
 }
 
 impl Aside {
@@ -314,12 +343,12 @@ impl Aside {
     /// taking has not been noticed when the next command is answered, may still bring its event.
     pub fn arm(&mut self, sequence: u32) {
         self.repeats |= self.armed.is_some();
-        (self.armed, self.looks, self.gone) = (Some(sequence & 0x1F), 0, false);
+        (self.armed, self.looks, self.gone, self.held) = (Some(sequence & 0x1F), 0, false, false);
     }
 
     /// Nothing is armed.
     pub fn disarm(&mut self) {
-        (self.armed, self.looks, self.gone) = (None, 0, false);
+        (self.armed, self.looks, self.gone, self.held) = (None, 0, false, false);
     }
 
     fn has_gone(&self, control: u32) -> bool {
@@ -340,6 +369,7 @@ impl Aside {
         let gone = self.has_gone(control);
         self.counts |= gone;
         if !gone && self.repeats && (self.counts || self.armed.is_none()) {
+            self.held = true;
             acknowledge(block, event);
             return None;
         }
@@ -358,6 +388,43 @@ impl Aside {
         more
     }
 
+    /// Acknowledges an event that is handled later ([`Later`]). The endpoint turns the host away
+    /// meanwhile, as its one packet has gone. Returns whether another event was there afterwards.
+    pub fn put_off(&mut self, block: &mut impl Block, event: Event) -> bool {
+        let more = acknowledge(block, event);
+        self.repeats |= more;
+        more
+    }
+
+    /// Looks again at the endpoint of an event that was just held ([`Self::ended`] gave `None`),
+    /// for [`crate::failure::HELD_LOOKS_AGAIN`].
+    pub fn look_again(&self, block: &mut impl Block, event: Event) -> Again {
+        let from = block.now();
+        loop {
+            let control = block.control(event);
+            if self.armed.is_none() || self.has_gone(control) {
+                return Again::Nothing;
+            }
+            if control & PACKETS_LEFT != 0 {
+                return Again::Tell;
+            }
+            if block.since(from) >= SETTLE_TICKS {
+                return Again::Real(control);
+            }
+        }
+    }
+
+    /// The sequence number it is armed with, whether an event from before may still come, and
+    /// whether its number has been seen to move: for the record of a failure.
+    pub fn stands(&self) -> (Option<u32>, bool, bool) {
+        (self.armed, self.repeats, self.counts)
+    }
+
+    /// [`Self::look`], and whether what it found is to be handled, as [`Burst::finds`].
+    pub fn finds(&mut self, block: &mut impl Block, event: Event, search: bool) -> bool {
+        self.look(block, event) && (search || self.held)
+    }
+
     /// One look, [`LOOK_US`] after the last, right after the register named no event: whether the
     /// packet has gone and its event was lost.
     pub fn look(&mut self, block: &mut impl Block, event: Event) -> bool {
@@ -367,6 +434,64 @@ impl Aside {
         }
         let gone = self.armed.is_some() && self.has_gone(block.control(event));
         core::mem::replace(&mut self.gone, gone) && gone
+    }
+}
+
+/// What [`Aside::look_again`] found of a held event's endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Again {
+    /// Nothing is armed, or its packet has gone by its number and [`Aside::look`] finds it.
+    Nothing,
+    /// It is armed: only the "ready" can have been lost.
+    Tell,
+    /// The block has no buffer there any more, though its number did not move: the event was no
+    /// second report. The control register is given.
+    Real(u32),
+}
+
+/// The command's and the reply's events that wait until no burst of a stream is out
+/// ([`crate::failure::BETWEEN_BURSTS`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Later {
+    command: bool,
+    reply: bool,
+    since: u32,
+}
+
+impl Later {
+    /// Keeps `event`, acknowledged at `now`.
+    pub fn put(&mut self, event: Event, now: u32) {
+        if !self.any() {
+            self.since = now;
+        }
+        if event == Event::REPLY { self.reply = true } else { self.command = true }
+    }
+
+    #[inline(always)]
+    pub fn any(&self) -> bool {
+        self.command | self.reply
+    }
+
+    pub fn has(&self, event: Event) -> bool {
+        if event == Event::REPLY { self.reply } else { self.command }
+    }
+
+    /// Whether they are to be handled now: no burst is out, or they have waited long enough.
+    pub fn is_due(&self, block: &mut impl Block, burst_out: bool) -> bool {
+        self.any() && (!burst_out || block.since(self.since) >= LATER_US * TICKS_PER_US)
+    }
+
+    /// The next of them, a taken reply before the command that came after it.
+    pub fn take(&mut self) -> Option<Event> {
+        if core::mem::take(&mut self.reply) {
+            Some(Event::REPLY)
+        } else {
+            core::mem::take(&mut self.command).then_some(Event::COMMAND)
+        }
+    }
+
+    pub fn clear(&mut self) {
+        (self.command, self.reply) = (false, false);
     }
 }
 

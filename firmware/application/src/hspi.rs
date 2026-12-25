@@ -797,6 +797,9 @@ pub(crate) mod tests {
     struct Chip(Link);
 
     impl Hardware for Chip {
+        fn failures(&mut self) -> &mut crate::failure::Recorder {
+            unreachable!("the link to the FPGA keeps none")
+        }
         fn set_reset_keep(&mut self, _: u8) {}
         fn reset(&mut self) {}
         fn set_fpga_supply(&mut self, _: bool) {}

@@ -69,6 +69,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **Logica's DLA firmware keeps the first failure of its USB 3 link** and gives it to the bench
+  program over the control endpoint, which can work when the analyser answers no command.
+  `dla_fw usb3 failure` says in words what the firmware and the USB block each believed at that
+  moment. Four behaviours can be switched on for comparing them; none is by default. Tested on the
+  computer; not run on a device. (#341)
+
 - **Logica offers its own firmware for the DLA-32 Plus when a build carries it.** The analyser panel
   names the version, and the update dialog says what it replaces, what is missing in it, how long it
   may take and how to go back to FNIRSI's. It never starts by itself, and an offer can be dismissed.

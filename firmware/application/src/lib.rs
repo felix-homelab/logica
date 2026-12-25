@@ -17,6 +17,7 @@ pub mod bus;
 pub mod commands;
 pub mod design;
 pub mod events;
+pub mod failure;
 pub mod fpga;
 pub mod hspi;
 pub mod identity;
@@ -85,6 +86,8 @@ pub trait Hardware {
     /// words of the send buffer (1 to [`hspi::SEND_BUFFER_WORDS`]), and waits until the block
     /// says it went, at most [`hspi::SEND_WAIT_MS`]. The block is on.
     fn hspi_send(&mut self, user: u32, words: u16) -> hspi::Sent;
+    /// The record of a failure of the USB 3 link and what it is made of ([`failure`]).
+    fn failures(&mut self) -> &mut failure::Recorder;
     /// Never goes on and never feeds the watchdog ([`bench`], a bench build only).
     #[cfg(feature = "bench-hang")]
     fn hang(&mut self) {
