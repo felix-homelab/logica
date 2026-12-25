@@ -32,6 +32,14 @@ pub fn may_be_dla(manufacturer: Option<&str>, product: Option<&str>) -> bool {
     }
 }
 
+/// Whether these names, of a device that can be a DLA, are those of FNIRSI's firmware: it is not
+/// asked what only ours knows.
+#[must_use]
+pub fn is_fnirsis(manufacturer: Option<&str>, product: Option<&str>) -> bool {
+    let named = |name: &Option<&str>| name.is_some_and(|name| !name.trim().is_empty());
+    [manufacturer, product].iter().any(named) && may_be_dla(manufacturer, product)
+}
+
 /// Every connected device that can be a DLA. Opens none.
 pub fn candidates() -> Result<Vec<UsbDevice>, DeviceError> {
     let mut devices = UsbDevice::list(VENDOR, PRODUCT)?;
@@ -73,6 +81,14 @@ mod tests {
         assert!(may_be_dla(None, Some("WCH USB3.0 DEVICE")), "as Windows lists it");
         assert!(may_be_dla(None, None), "our bootloader and our firmware");
         assert!(may_be_dla(Some(""), Some(" ")), "an empty name is no name");
+    }
+
+    #[test]
+    fn only_a_named_dla_runs_fnirsis_firmware() {
+        assert!(is_fnirsis(Some("WCH"), Some("WCH USB3.0 DEVICE")));
+        assert!(is_fnirsis(None, Some("WCH USB2.0 DEVICE")), "as Windows lists it");
+        assert!(!is_fnirsis(None, None), "our bootloader and our firmware");
+        assert!(!is_fnirsis(Some("WeAct Studio"), Some("Logic Analyzer V2")));
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub mod boot;
 pub mod capture;
 pub mod design;
 pub mod driver;
+pub mod failure;
 pub mod find;
 pub mod firmware;
 pub mod gaps;
