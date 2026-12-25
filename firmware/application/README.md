@@ -1110,6 +1110,12 @@ endpoint 0 was silent as well. So the order is:
    0.5 s. Then `dla_fw usb3 failure`.
 3. Only then unplug it, which clears the record.
 
+Read it before anything else is tried: the reset does not replace the record of a stopped stream, but
+one thing can. When the analyser went on answering commands after the stop, and more than 2 s later
+the computer starts the command's or the reply's endpoint again, as `dla_fw recover` does before the
+reset, that counts as a new failure. The record is then of that moment, without the stream. In a hang
+where endpoint 0 is silent too, those requests do not reach the firmware.
+
 On USB 3 it is read with the vendor request `0x4C` on endpoint 0 (`bmRequestType` `0xC0`):
 value 0 gives the record, 512 bytes, and value 1 (`usb3 failure now`) the state of that moment. That
 needs no other endpoint and changes nothing in the analyser. The command `0xDD` gives the same in pieces of 56 bytes, on USB 2 too, and
