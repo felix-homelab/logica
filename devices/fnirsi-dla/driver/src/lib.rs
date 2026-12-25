@@ -11,7 +11,8 @@
 //! (ADR 0016, ADR 0019). The standalone flasher (`examples/dla_boot.rs`) uses `boot` directly. [`ours`] is the host side of
 //! our own MCU firmware; the bench tool `examples/dla_fw.rs` uses it, and [`capture`] captures
 //! with it and a capture design of ours in the FPGA, on USB 3; [`outputs`] sets that design's PWM
-//! outputs. [`find`] tells a DLA from other devices with its USB ID before one is opened.
+//! outputs, and [`threshold`] its input threshold in volts once a design can say it. [`find`]
+//! tells a DLA from other devices with its USB ID before one is opened.
 
 pub mod adapter;
 pub mod boot;
@@ -27,6 +28,7 @@ pub mod sent;
 pub mod setup;
 pub mod tally;
 pub mod tell;
+pub mod threshold;
 pub mod trigger;
 pub mod why;
 

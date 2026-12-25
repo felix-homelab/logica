@@ -18,6 +18,7 @@ mod opened;
 mod outputs;
 mod stages;
 mod table;
+mod threshold;
 mod words;
 
 #[test]
@@ -89,12 +90,14 @@ struct Recorder {
     end: Sample,
     trigger: Option<Sample>,
     rate: f64,
+    thresholds: Vec<Option<f64>>,
 }
 
 impl BlockSink for Recorder {
     fn begin(&mut self, channels: &[ChannelInfo], initial: &[Level], rate: f64) -> Result<(), DeviceError> {
         assert_eq!(channels.len(), initial.len());
         self.initial = initial.to_vec();
+        self.thresholds = channels.iter().map(|channel| channel.threshold_volts).collect();
         self.edges = vec![Vec::new(); channels.len()];
         self.rate = rate;
         Ok(())
@@ -297,6 +300,8 @@ struct Bench {
     codes: Vec<u8>,
     /// No output was on at some time the design waited.
     cut: bool,
+    /// Every relay is played the blocks from the first on, as each start begins a capture.
+    from_the_start: bool,
 }
 
 impl Bench {
@@ -320,6 +325,7 @@ impl Bench {
             when_quiet: None,
             codes: Vec::new(),
             cut: false,
+            from_the_start: false,
         }
     }
 }
@@ -327,6 +333,7 @@ impl Bench {
 impl Link for &mut Bench {
     fn send(&mut self, command: &[u8]) -> Result<(), DeviceError> {
         self.codes.extend(command.get(1));
+        threshold::sent(command)?;
         (&mut self.fake).send(command)
     }
 
@@ -338,6 +345,9 @@ impl Link for &mut Bench {
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
         self.when_quiet = stream.when_quiet;
+        if self.from_the_start {
+            self.played = 0;
+        }
         self.send(command)?;
         answer(&self.receive(stream.timeout)?.unwrap())?;
         self.read_stream(stream.endpoint, stream.total, stream.chunk, stream.timeout, take)
