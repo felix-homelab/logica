@@ -1,6 +1,6 @@
 //! What the device says about itself at SuperSpeed, and what it does with a request on the
-//! control endpoint there. The same device as on USB 2 (`logica_dla_bootloader::usb`): the
-//! same IDs, serial number and Microsoft descriptors, so a computer keeps the driver it has.
+//! control endpoint there. The same device as on USB 2 (`names.rs`): the same IDs, names, serial
+//! number and Microsoft descriptors, so a computer keeps the driver it has.
 //!
 //! What SuperSpeed asks for beyond USB 2 is from the USB 3 specification as
 //! `firmware/usb3-research.md` (section 4) has it: 512-byte packets on the control endpoint,
@@ -9,14 +9,34 @@
 
 use logica_dla_bootloader::usb::{self, COMMAND_ENDPOINT, REPLY_ENDPOINT};
 
+use crate::names::{MANUFACTURER_STRING, PRODUCT_STRING};
+
 /// Packet size of the control endpoint and of the bulk endpoints at SuperSpeed.
 pub const EP0_BYTES: usize = 512;
 pub const BULK_BYTES: usize = 1024;
 
 /// The device descriptor: USB 3.0, and 9 for the control endpoint's packet size, which means
 /// two to the power of 9.
-pub const DEVICE: [u8; 18] =
-    [18, 1, 0x00, 0x03, 0xFF, 0x00, 0x00, 9, 0x86, 0x1A, 0x37, 0x55, 0x00, 0x01, 0, 0, 1, 1];
+pub const DEVICE: [u8; 18] = [
+    18,
+    1,
+    0x00,
+    0x03,
+    0xFF,
+    0x00,
+    0x00,
+    9,
+    0x86,
+    0x1A,
+    0x37,
+    0x55,
+    0x00,
+    0x01,
+    MANUFACTURER_STRING,
+    PRODUCT_STRING,
+    1,
+    1,
+];
 
 /// The endpoint a stream of samples leaves on. So far it carries a test pattern.
 pub const STREAM_ENDPOINT: u8 = 0x81;
@@ -155,7 +175,7 @@ pub fn control(setup: &[u8; 8], configuration: u8) -> Control {
             _ => {}
         }
     }
-    // Strings, the Microsoft request, configuration and halt are as on USB 2.
+    // The languages, the Microsoft request, configuration and halt are as on USB 2.
     match usb::control(setup, configuration) {
         usb::Control::Data(data) => Control::Data(data),
         usb::Control::SetAddress(address) => Control::SetAddress(address),
@@ -179,7 +199,11 @@ mod tests {
         assert_eq!(usize::from(DEVICE[0]), DEVICE.len());
         assert_eq!(1usize << DEVICE[7], EP0_BYTES);
         assert_eq!(DEVICE[2..4], [0x00, 0x03]);
-        assert_eq!(DEVICE[8..], usb::DEVICE[8..], "the same IDs, version and serial number as on USB 2");
+        assert_eq!(
+            DEVICE[8..],
+            crate::names::DEVICE[8..],
+            "the same IDs, names and serial number as on USB 2"
+        );
         assert_eq!(
             usize::from(u16::from_le_bytes([CONFIGURATION[2], CONFIGURATION[3]])),
             CONFIGURATION.len()

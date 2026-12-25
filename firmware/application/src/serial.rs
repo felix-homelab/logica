@@ -3,10 +3,10 @@
 //! bootloader's descriptors.
 //!
 //! The device descriptors say which string it is, so this answers them too: with no ID to
-//! report they point to none, rather than to a number that every unit shares.
+//! report they point to none, rather than to a number that every unit shares. And with them the
+//! names they point to ([`crate::names`]), of which the product's depends on the model.
 
-use logica_dla_bootloader::usb;
-
+use crate::names::{self, MANUFACTURER, MANUFACTURER_STRING, PRODUCT_STRING};
 use crate::usb3_control;
 
 const DIGITS: usize = 10;
@@ -21,12 +21,13 @@ const DEVICE_KIND: u8 = 1;
 const STRING_KIND: u8 = 3;
 const SERIAL_STRING: u8 = 1;
 
-/// The descriptors that depend on the chip's ID.
+/// The descriptors that depend on the chip's ID and the analyser's model, and those with them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Serial {
     string: Option<[u8; DESCRIPTOR_BYTES]>,
     usb2: [u8; 18],
     usb3: [u8; 18],
+    product: &'static [u8],
 }
 
 /// What this has to say about a setup packet.
@@ -42,26 +43,27 @@ pub enum Answer<'a> {
 
 impl Default for Serial {
     fn default() -> Self {
-        Self::new(None)
+        Self::new(None, 0)
     }
 }
 
 impl Serial {
     /// From the eight bytes of the chip's ID; `None` when they could not be read. All zeros and
-    /// all ones are what an unwritten or unreadable place reads as, and count as no ID.
+    /// all ones are what an unwritten or unreadable place reads as, and count as no ID. `model` is
+    /// the model byte ([`crate::identity::model`]).
     #[must_use]
-    pub const fn new(id: Option<[u8; 8]>) -> Self {
+    pub const fn new(id: Option<[u8; 8]>, model: u8) -> Self {
         let string = match id {
             Some(id) if !all(&id, 0x00) && !all(&id, 0xFF) => Some(descriptor(&id)),
             _ => None,
         };
-        let mut usb2 = usb::DEVICE;
+        let mut usb2 = names::DEVICE;
         let mut usb3 = usb3_control::DEVICE;
         if string.is_none() {
             usb2[INDEX_AT] = 0;
             usb3[INDEX_AT] = 0;
         }
-        Self { string, usb2, usb3 }
+        Self { string, usb2, usb3, product: names::product(model) }
     }
 
     /// The answer to a setup packet on USB 2.
@@ -87,6 +89,8 @@ impl Serial {
                 Some(string) => string,
                 None => return Answer::Stall,
             },
+            (STRING_KIND, MANUFACTURER_STRING) => &MANUFACTURER,
+            (STRING_KIND, PRODUCT_STRING) => self.product,
             _ => return Answer::Other,
         };
         let requested = usize::from(u16::from_le_bytes([length_low, length_high]));
@@ -141,6 +145,7 @@ const fn descriptor(id: &[u8; 8]) -> [u8; DESCRIPTOR_BYTES] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::{MODEL_DLA16, MODEL_DLA32};
 
     const ID: [u8; 8] = [0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF];
 
@@ -159,10 +164,10 @@ mod tests {
 
     #[test]
     fn the_number_is_ten_digits_on_both_links() {
-        let serial = Serial::new(Some(ID));
+        let serial = Serial::new(Some(ID), MODEL_DLA32);
         assert_eq!(text(serial.usb2(&get(3, 1, 255))), "5025903542");
         assert_eq!(serial.usb2(&get(3, 1, 255)), serial.usb3(&get(3, 1, 255)));
-        assert_eq!(serial.usb2(&get(1, 0, 64)), Answer::Data(&usb::DEVICE), "string 1, as before");
+        assert_eq!(serial.usb2(&get(1, 0, 64)), Answer::Data(&names::DEVICE), "string 1, as before");
         assert_eq!(serial.usb3(&get(1, 0, 64)), Answer::Data(&usb3_control::DEVICE));
         let Answer::Data(cut) = serial.usb2(&get(3, 1, 2)) else { panic!() };
         assert_eq!(cut, [22, 3]);
@@ -181,7 +186,7 @@ mod tests {
             // leading zeros stay
             ([0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x00, 0x2A], "0011906183"),
         ] {
-            assert_eq!(text(Serial::new(Some(id)).usb2(&get(3, 1, 255))), expected, "{id:02X?}");
+            assert_eq!(text(Serial::new(Some(id), MODEL_DLA32).usb2(&get(3, 1, 255))), expected, "{id:02X?}");
         }
     }
 
@@ -208,15 +213,15 @@ mod tests {
     fn two_chips_give_two_numbers() {
         let mut other = ID;
         other[7] ^= 1;
-        assert_ne!(Serial::new(Some(ID)), Serial::new(Some(other)));
+        assert_ne!(Serial::new(Some(ID), 0), Serial::new(Some(other), 0));
     }
 
     #[test]
     fn without_an_id_no_number_is_reported() {
         for id in [None, Some([0x00; 8]), Some([0xFF; 8])] {
-            let serial = Serial::new(id);
+            let serial = Serial::new(id, MODEL_DLA32);
             for (answer, device) in [
-                (serial.usb2(&get(1, 0, 18)), usb::DEVICE),
+                (serial.usb2(&get(1, 0, 18)), names::DEVICE),
                 (serial.usb3(&get(1, 0, 18)), usb3_control::DEVICE),
             ] {
                 let Answer::Data(data) = answer else { panic!("{id:?}") };
@@ -228,13 +233,36 @@ mod tests {
             assert_eq!(serial.usb3(&get(3, 1, 255)), Answer::Stall, "{id:?}");
         }
         // an ID that only starts or ends with zeros is one
-        assert!(Serial::new(Some([0, 0, 0, 0, 0, 0, 0, 1])).string.is_some());
+        assert!(Serial::new(Some([0, 0, 0, 0, 0, 0, 0, 1]), 0).string.is_some());
+    }
+
+    #[test]
+    fn the_names_are_the_same_on_both_links_with_and_without_a_number() {
+        for (model, expected) in
+            [(MODEL_DLA32, "Logica DLA-32 Plus"), (MODEL_DLA16, "Logica DLA-16 Plus"), (0xFF, "Logica DLA")]
+        {
+            for id in [Some(ID), None] {
+                let serial = Serial::new(id, model);
+                for answer in [Serial::usb2, Serial::usb3] {
+                    // by the numbers the device descriptor gives
+                    let Answer::Data(device) = answer(&serial, &get(1, 0, 18)) else { panic!() };
+                    assert_eq!(text(answer(&serial, &get(3, device[14], 255))), "Logica");
+                    assert_eq!(text(answer(&serial, &get(3, device[15], 255))), expected);
+                    assert_eq!(device[8..12], [0x86, 0x1A, 0x37, 0x55], "the ID stays WCH's");
+                }
+            }
+        }
+        // cut to what the host asks for, as Linux does first
+        let serial = Serial::new(None, MODEL_DLA32);
+        assert_eq!(serial.usb2(&get(3, PRODUCT_STRING, 2)), Answer::Data(&[38, 3]));
     }
 
     #[test]
     fn every_other_request_is_left_to_the_link() {
-        let serial = Serial::new(Some(ID));
-        for setup in [get(2, 0, 9), get(3, 0, 255), get(0x0F, 0, 5), [0xC0, 1, 0, 0, 7, 0, 30, 0]] {
+        let serial = Serial::new(Some(ID), MODEL_DLA32);
+        for setup in
+            [get(3, 4, 255), get(2, 0, 9), get(3, 0, 255), get(0x0F, 0, 5), [0xC0, 1, 0, 0, 7, 0, 30, 0]]
+        {
             assert_eq!(serial.usb2(&setup), Answer::Other);
             assert_eq!(serial.usb3(&setup), Answer::Other);
         }

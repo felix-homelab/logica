@@ -133,6 +133,8 @@ Logica
     │   ├── [x] A serial number of its own from the chip's ID (#268): on a device
     │   │       (2026-12-24, firmware 0.1.0) there on USB 2 and USB 3, the same. Since then ten
     │   │       decimal digits instead of 16 hex digits (#310): on a device on 2026-12-25
+    │   ├── [~] USB names of its own (#326): tested on the computer, not run on a device; an ID
+    │   │       of its own waits for pid.codes
     │   ├── [~] Sets the design's light and switches outputs off when the host goes (#241, E1):
     │   │       built and tested on the computer; installed on 2026-12-24, the light seen
     │   │       by no one and no output switched on
@@ -331,6 +333,8 @@ Logica
     │   │   │           so does a status request on endpoint 0; with nothing sent, 39 of 39 were
     │   │   │           right. After several such breaks the analyser can hang; a reset over USB
     │   │   │           (`dla_fw recover`) ends that.
+    │   │   │           The firmware keeps a record of such a failure for the host to read,
+    │   │   │           not run on a device.
     │   │   │           The driver sends it the table of up to
     │   │   │           16 levels and keeps 32 samples from before the trigger (#241, D1),
     │   │   │           tested against the fake firmware.

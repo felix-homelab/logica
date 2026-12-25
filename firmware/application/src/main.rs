@@ -20,14 +20,15 @@ mod usb3_block;
 
 #[cfg(target_arch = "riscv32")]
 mod image {
-    use logica_dla_firmware::commands::{Commands, LINK_USB2, LINK_USB3};
+    use logica_dla_firmware::commands::{Commands, LINK_USB2, LINK_USB3, REPLY_BYTES};
+    use logica_dla_firmware::failure::{PLACE_BETWEEN, PLACE_COMMAND, PLACE_FOLLOW, PLACE_USB2, PLACE_USB3};
     use logica_dla_firmware::identity::model;
     use logica_dla_firmware::link::{GAP_MS, Go, Link};
     use logica_dla_firmware::serial::Serial;
 
     use crate::ch569::{
-        Chip, TICKS_PER_MS, clock_120mhz, factory_model_bytes, feed_watchdog, load_fpga, now, start_timer,
-        ticks_since, unique_id, wait_ms,
+        Chip, TICKS_PER_MS, clock_120mhz, factory_model_bytes, failures, feed_watchdog, load_fpga, now,
+        start_timer, ticks_since, unique_id, wait_ms,
     };
     use crate::usb2::Usb2;
     use crate::usb3_block::{Port, Serve, survey, try_link};
@@ -38,7 +39,7 @@ mod image {
     };
 
     /// The serial number's descriptors, for both USB links.
-    static mut SERIAL: Serial = Serial::new(None);
+    static mut SERIAL: Serial = Serial::new(None, 0);
 
     pub fn serial() -> &'static Serial {
         // SAFETY: written once, at the start of `main`, before anything that reads it runs;
@@ -52,12 +53,14 @@ mod image {
         clock_120mhz();
         feed_watchdog();
         start_timer();
+        failures().start();
         // before USB and before anything could interrupt: the flash is read once
-        let id = Serial::new(unique_id());
+        let model = model(factory_model_bytes());
+        let id = Serial::new(unique_id(), model);
         // SAFETY: nothing reads it yet (`serial`).
         unsafe { core::ptr::addr_of_mut!(SERIAL).write(id) };
         let mut chip = Chip;
-        let mut commands = Commands::new(model(factory_model_bytes()), LINK_USB3);
+        let mut commands = Commands::new(model, LINK_USB3);
         commands.start(&mut chip);
         // a try that ended in a reset of the chip stays on USB 2, where the host waits for it
         let kept = kept();
@@ -90,6 +93,7 @@ mod image {
                         Go::Usb2 // not reached: the chip restarts
                     }
                 };
+                failures().place(PLACE_BETWEEN);
                 self.commands.between_links(&mut self.chip);
                 wait_ms(GAP_MS);
             }
@@ -99,6 +103,7 @@ mod image {
         fn on_usb2(&mut self) -> Go {
             let Self { commands, chip, link, .. } = self;
             commands.set_link(LINK_USB2);
+            failures().place(PLACE_USB2);
             let mut usb = Usb2::start();
             let started = now();
             let mut clock = now();
@@ -107,13 +112,15 @@ mod image {
                 let mut spoken = false;
                 usb.poll(|command, reply| {
                     spoken = true;
-                    commands.handle(chip, command, reply)
+                    handle(commands, chip, command, reply)
                 });
                 let passed = passed_ms(&mut clock);
                 if let Some(go) = link.turn(passed, usb.seen(spoken)) {
                     break go;
                 }
-                commands.follow(chip, link, passed);
+                failures().turn();
+                failures().passed(passed);
+                follow(commands, chip, link, passed);
                 if let Some(request) = commands.take_load() {
                     // The image follows on the command endpoint; the reply is sent when it is over.
                     let outcome = load_fpga(&mut usb, request);
@@ -163,13 +170,14 @@ mod image {
         fn on_usb3(&mut self) -> Go {
             let Self { commands, chip, link, .. } = self;
             commands.set_link(LINK_USB3);
+            failures().place(PLACE_USB3);
             let mut port = Port::start(Serve::Commands);
             let mut clock = now();
             let mut taken = None;
             let mut told = false;
             let go = loop {
                 feed_watchdog();
-                let arrived = port.turn(&mut |command, reply| commands.handle(chip, command, reply));
+                let arrived = port.turn(&mut |command, reply| handle(commands, chip, command, reply));
                 if arrived {
                     // also a command that was refused because a relay runs
                     commands.host_heard();
@@ -182,6 +190,10 @@ mod image {
                     commands.host_heard();
                 }
                 let passed = passed_ms(&mut clock);
+                if passed > 0 {
+                    failures().passed(passed);
+                    port.watch(passed);
+                }
                 // not at every turn: a stream's next burst waits for this loop
                 if (passed > 0 || arrived || port.lost())
                     && let Some(go) = link.turn(passed, port.seen(arrived))
@@ -192,7 +204,7 @@ mod image {
                     // the relay has the block: it ends before "off" is sent
                     port.stop_stream();
                 }
-                commands.follow(chip, link, passed);
+                follow(commands, chip, link, passed);
                 if let Some(test) = commands.take_stream() {
                     port.stream(test);
                 }
@@ -221,6 +233,29 @@ mod image {
         }
     }
 
+    /// Handles a command, and notes meanwhile which: a loop that stops there can say so after a
+    /// restart.
+    fn handle(
+        commands: &mut Commands,
+        chip: &mut Chip,
+        command: &[u8],
+        reply: &mut [u8; REPLY_BYTES],
+    ) -> bool {
+        let code = command.get(1).copied().unwrap_or(0);
+        let place = failures().place(PLACE_COMMAND | u32::from(code));
+        let answered = commands.handle(chip, command, reply);
+        failures().place(place);
+        answered
+    }
+
+    /// The same for what the firmware tells the design by itself.
+    #[inline(always)]
+    fn follow(commands: &mut Commands, chip: &mut Chip, link: &mut Link, passed: u32) {
+        let place = failures().place(PLACE_FOLLOW);
+        commands.follow(chip, link, passed);
+        failures().place(place);
+    }
+
     /// Keeps the link going until the reply to the last command has gone out.
     fn turn_for_a_reply(mut turn: impl FnMut()) {
         let asked = now();
@@ -232,6 +267,7 @@ mod image {
 
     /// The end of a try the host asked for. Should the host not speak once USB 2 is on again, the
     /// chip is reset; the try is kept through that, saying so.
+    #[inline(never)]
     fn comes_back(mut trial: Trial) -> Trial {
         trial.came_back = BACK_BY_RESET_AFTER_SILENCE;
         keep(&trial);
@@ -255,6 +291,7 @@ mod image {
     const KEPT: *mut u8 = 0x2002_0C00 as *mut u8;
     const KEPT_MARK: [u8; 4] = *b"LGT3";
 
+    #[inline(never)]
     fn keep(trial: &Trial) {
         let mut bytes = [0; 64];
         trial.write(&mut bytes);
@@ -271,6 +308,7 @@ mod image {
     }
 
     /// A try that was kept through a reset, once.
+    #[inline(never)]
     fn kept() -> Option<Trial> {
         let mut bytes = [0; 64];
         for (index, byte) in bytes.iter_mut().enumerate() {
@@ -287,7 +325,8 @@ mod image {
     /// A panic stops the firmware. When the bootloader started the watchdog, the watchdog then
     /// restarts the chip and the bootloader waits for the host, saying why.
     #[panic_handler]
-    fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
+    fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+        failures().panicked(info.location().map_or(0, core::panic::Location::line));
         loop {
             core::hint::spin_loop();
         }
