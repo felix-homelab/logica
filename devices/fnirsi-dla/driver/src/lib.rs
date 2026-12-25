@@ -23,6 +23,7 @@ pub mod firmware;
 pub mod gaps;
 pub mod ours;
 pub mod outputs;
+pub mod recover;
 pub mod sent;
 pub mod setup;
 pub mod tally;

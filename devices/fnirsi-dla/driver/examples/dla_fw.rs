@@ -25,6 +25,7 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets] [rate] [counted]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 fast [blocks] [rate] [duty] [sign] [lanes <list>|channels <n>]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- recover [all]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
@@ -50,7 +51,9 @@
 //! with its reason. On Windows the device needs WinUSB, as for the other examples.
 
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
+use logica_device::{DeviceError, Transport};
 use logica_fnirsi_dla::boot::{Link, READS_WAITING, UsbLink};
 use logica_fnirsi_dla::find;
 use logica_fnirsi_dla::gaps::Gaps;
@@ -64,6 +67,7 @@ use logica_fnirsi_dla::ours_wire::{
     TRIAL_CONFIGURED, TRIAL_DESCRIPTOR_EVENT, TRIAL_HOST_PRESENT, TRIAL_LINK_DISABLED, TRIAL_LINK_READY,
     TRIAL_REQUEST_EVENT, TRIAL_SET_UP, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT, Usb3Trial, link_flag_name,
 };
+use logica_fnirsi_dla::recover::{self, Asked};
 use logica_fnirsi_dla::{fpga_wire, sent, tell};
 use logica_fnirsi_dla_protocol::packed::{
     BLOCK_BYTES, Decoder, Run, StreamCheck, Width, block_from_bytes, holds_runs,
@@ -107,6 +111,7 @@ usage: dla_fw <subcommand>
   usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
   usb3 last                             what the last such try reported
+  recover [all]                         for an analyser that is on USB and answers no command (#300): ask it on endpoint 0 and with a command, clear the halts of the stream's endpoint and then of the command's and the reply's, then reset it over USB, asking again after each and stopping at the first that helps. Nothing is written to it. An FPGA image loaded over USB stays. With all, every step is taken even while it answers
   hspi                                  registers of the MCU's HSPI block, the link to the FPGA, as they read; nothing is changed
   hspi on [cfg] [aux]                   switch the block on to receive, with these values for R8_HSPI_CFG and R8_HSPI_AUX in hexadecimal (0b and 21 unless given: 32 bits, no acknowledge, one buffer). The MCU then drives its clock towards the FPGA
   hspi frames [count] [words] [ms]      with the send design loaded (gateware/send) and the block on: ask for that many frames (16), one credit each, and check them: what the block says of each, that their counts follow, and that many payload words (256; 0 looks at none). A frame is waited for that many milliseconds (20)
@@ -212,6 +217,68 @@ fn show_ports(ports: &Ports) {
         println!("  high:   {}", names(port, ports.levels[index]));
         println!("  driven: {}", names(port, ports.driven[index]));
     }
+}
+
+fn show_asked(when: &str, asked: &Asked) {
+    let said = |result: &Result<(), DeviceError>| match result {
+        Ok(()) => "answers".to_string(),
+        Err(error) => format!("does not answer ({})", error.0),
+    };
+    println!("{when}: endpoint 0 {}; the commands: {}", said(&asked.control), said(&asked.command));
+}
+
+/// Tries to bring back an analyser that answers no command, one step after another. It is not
+/// identified first, as that needs an answer.
+fn recover(all: bool) -> Result<(), String> {
+    const NONE: &str = "No analyser with USB ID 1a86:5537 that can be a DLA is connected.";
+    let mut usb = find::open_only().map_err(|error| error.0)?.ok_or(NONE)?;
+    println!("Open at {}, {}.", usb.location(), usb.link_speed().unwrap_or_default());
+    let asked = recover::ask(&mut usb);
+    show_asked("before", &asked);
+    if asked.answers() && !all {
+        println!("It answers: nothing was changed.");
+        return Ok(());
+    }
+    for step in recover::clear_halts(&mut usb, all) {
+        let names: Vec<String> = step.endpoints.iter().map(|endpoint| format!("{endpoint:#04x}")).collect();
+        let how =
+            step.cleared.as_ref().map_or_else(|error| format!("failed: {}", error.0), |()| "done".into());
+        let what = format!("halt of {} cleared ({how})", names.join(" and "));
+        show_asked(&what, &step.asked);
+        if step.asked.answers() && !all {
+            println!("That step helped.");
+            return Ok(());
+        }
+    }
+    let from = Instant::now();
+    usb.reset().map_err(|error| format!("{} What is left is to unplug it.", error.0))?;
+    println!("Reset over USB.");
+    // it leaves the computer's list and comes back
+    let mut last = NONE.to_string();
+    while from.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(500));
+        let mut usb = match find::open_only() {
+            Ok(Some(usb)) => usb,
+            Ok(None) => continue,
+            Err(error) => {
+                last = error.0;
+                continue;
+            }
+        };
+        let asked = recover::ask(&mut usb);
+        let when = format!(
+            "{:.1} s after the reset, {}",
+            from.elapsed().as_secs_f64(),
+            usb.link_speed().unwrap_or_default()
+        );
+        show_asked(&when, &asked);
+        if asked.answers() {
+            println!("It answers after the reset.");
+            return Ok(());
+        }
+        last = "It answers nothing after the reset either.".into();
+    }
+    Err(format!("{last} What is left is to unplug it."))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -1629,6 +1696,11 @@ fn map_lines<L: Link>(
 fn run() -> Result<(), String> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["recover"] => return recover(false),
+        ["recover", "all"] => return recover(true),
+        _ => {}
+    }
     // `... channels <1|2|4|8|16|32>` at the end of usb3 relay, inputs or fast (before a trigger);
     // 1 and 2 are the fast design's folded modes, in blocks of 4 lanes
     let channels_given = words.contains(&"channels");
