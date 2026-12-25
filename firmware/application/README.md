@@ -269,7 +269,8 @@ src/commands.rs  the commands
 src/commands/watch.rs  the light, and outputs off when the host goes
 src/commands/health.rs  what is known of the design and of why it is on USB 2
 src/design.rs    what is read of a design's report, and the two frames sent to it
-src/serial.rs    the serial number
+src/serial.rs    the serial number, and the USB descriptors that depend on the chip or the model
+src/names.rs     the names on USB, and the device descriptor for USB 2
 src/load.rs      an FPGA image loaded over USB: the request and how it ended
 src/hspi.rs      the HSPI block: its registers, the frames and their counts
 src/ring.rs      the relay's ring: which slot the next frame goes to and when it is free
@@ -298,7 +299,7 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-An image with the record of a failure is a little under 52,000 bytes of the 61,440 the
+An image with the record of a failure and names on USB is a little over 52,000 bytes of the 61,440 the
 limit allows (2026-12-25, not installed). The one before it had 54,532 bytes: what runs only when a
 link starts or stops, or a design is loaded, is no longer copied into every place that uses it. The
 stream's loop, in RAM, is not touched by that. (The script prints the size of yours, and [how to
@@ -318,7 +319,8 @@ version is the DLA firmware package's own (0.1.0, ADR 0022), not the app's. The 
 below say 0.2.0, but for the one of 2026-12-24: they took the app's version of the time.
 
 The flash layout, the stay mark and the USB descriptors are taken from the bootloader's
-library, so the two cannot disagree. The register code for the chip and the USB 2 device
+library, so the two cannot disagree. The device descriptor is not: it has names, which the
+bootloader's has not (`src/names.rs`), and a test holds the rest of it against the bootloader's. The register code for the chip and the USB 2 device
 (`src/ch569.rs`, `src/usb2.rs`) is a copy of the bootloader's, because the bootloader's is
 part of its program and its released image is not to change for this. A crate for the chip
 that both use is the way out of that. One thing is no longer the same: the order in which USB 2
@@ -525,9 +527,16 @@ a line that does not is held by the FPGA. The command bytes are in the protocol 
 (`devices/fnirsi-dla/protocol/src/ours.rs`) and the driver's client in `driver/src/ours.rs`,
 which is tested against this firmware's own command code.
 
-On Windows the tool needs the WinUSB driver for the device. The firmware shows the
-bootloader's USB descriptors, and Windows binds WCH's CH375 driver to both where that driver
-is installed (seen 2026-12-14); Zadig gives the device WinUSB.
+**Its names on USB** are "Logica" and "Logica DLA-32 Plus", or its model's, on USB 2 and USB 3
+(#326, [ADR 0023](../../docs/adr/0023-usb-names-of-our-own.md); not run on a device). Firmware from
+before has none, and the bootloader has none. The ID is still WCH's `1a86:5537`. Logica takes a device
+with that ID for a DLA when it is called so, is called WCH, or has no name (the driver's `find.rs`).
+Logica 0.1.0 and 0.2.0 look at the ID alone and find it too; a build between #325 and #326 leaves a
+named analyser out.
+
+On Windows the tool needs the WinUSB driver for the device. Windows chooses by the ID, not by the
+name, and binds WCH's CH375 driver to the firmware and the bootloader where that driver is installed
+(seen 2026-12-14); Zadig gives the device WinUSB.
 
 ## The relay's short path and asking the design
 

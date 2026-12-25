@@ -108,7 +108,8 @@ driver (`CH375_A64`, shown as "USB CH372/CH375") in its place; Logica then canno
 and says so. Switch the device to WinUSB:
 
 - with [Zadig](https://zadig.akeo.ie): Options → List All Devices, choose "USB CH372/CH375" or
-  "WCH USB3.0 DEVICE", choose WinUSB, Replace Driver; or
+  "WCH USB3.0 DEVICE" (an analyser with Logica's firmware: "Logica DLA-32 Plus"), choose WinUSB,
+  Replace Driver; or
 - in Device Manager: Update driver → Browse → Let me pick → "WinUSB Device".
 
 Switching back for DLA_Logic is the same with its driver. Both programs cannot use the device

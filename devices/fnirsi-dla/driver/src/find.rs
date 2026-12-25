@@ -10,9 +10,14 @@
 //! | FNIRSI's firmware, USB 3 | `WCH` | `WCH USB3.0 DEVICE` | `0123456789` |
 //! | FNIRSI's firmware, USB 2 | `WCH` | `WCH USB2.0 DEVICE` | none |
 //! | our bootloader (USB 2) | none | none | `1337` |
-//! | our firmware, USB 2 and USB 3 | none | none | ten digits; before #310, 16 hex digits |
+//! | our firmware, USB 2 and USB 3 | `Logica` | `Logica DLA-32 Plus`, or its model | ten digits |
+//! | our firmware from before the names (#326) | none | none | ten digits; before #310, 16 hex digits |
 //!
 //! A device without a name can still be another one: the driver asks it who it is.
+//!
+//! **An older Logica** finds a named analyser as before if it goes by the USB ID alone, which every
+//! version up to the one that looks at names does. A build with #325 and without #326 takes the
+//! names for another maker's and does not list it.
 
 use logica_device::DeviceError;
 use logica_device::usb::{NusbTransport, UsbDevice};
@@ -20,24 +25,45 @@ use logica_device::usb::{NusbTransport, UsbDevice};
 const VENDOR: u16 = 0x1a86;
 const PRODUCT: u16 = 0x5537;
 
-/// Whether a device with the DLA's USB ID and these names can be a DLA: it is called WCH or has
-/// no name. Windows knows only the product without asking the device, so that decides where the
-/// manufacturer is not known.
-#[must_use]
-pub fn may_be_dla(manufacturer: Option<&str>, product: Option<&str>) -> bool {
-    let named = |name: &&str| !name.trim().is_empty();
-    match manufacturer.filter(named).or(product.filter(named)) {
-        None => true,
-        Some(name) => name.trim().get(..3).is_some_and(|start| start.eq_ignore_ascii_case("WCH")),
-    }
+/// Whose names a device with the DLA's USB ID has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Named {
+    /// It has none, as our bootloader and our firmware from before the names.
+    Not,
+    Wch,
+    /// Our firmware's.
+    Ours,
+    Another,
 }
 
-/// Whether these names, of a device that can be a DLA, are those of FNIRSI's firmware: it is not
-/// asked what only ours knows.
+/// The manufacturer decides where it is known. Windows knows only the product without asking the
+/// device. Another device of Logica's is not a DLA.
+fn named(manufacturer: Option<&str>, product: Option<&str>) -> Named {
+    let known =
+        |name: Option<&'_ str>| name.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
+    let begins =
+        |name: &str, with: &str| name.get(..with.len()).is_some_and(|start| start.eq_ignore_ascii_case(with));
+    let (manufacturer, product) = (known(manufacturer), known(product));
+    let Some(name) = manufacturer.as_ref().or(product.as_ref()) else { return Named::Not };
+    if begins(name, "WCH") {
+        return Named::Wch;
+    }
+    let ours = manufacturer.is_none_or(|maker| maker == "Logica")
+        && product.is_none_or(|product| begins(&product, "Logica DLA"));
+    if ours { Named::Ours } else { Named::Another }
+}
+
+/// Whether a device with the DLA's USB ID and these names can be a DLA: it is called WCH or
+/// Logica's DLA, or has no name.
+#[must_use]
+pub fn may_be_dla(manufacturer: Option<&str>, product: Option<&str>) -> bool {
+    named(manufacturer, product) != Named::Another
+}
+
+/// Whether these names are those of FNIRSI's firmware: it is not asked what only ours knows.
 #[must_use]
 pub fn is_fnirsis(manufacturer: Option<&str>, product: Option<&str>) -> bool {
-    let named = |name: &Option<&str>| name.is_some_and(|name| !name.trim().is_empty());
-    [manufacturer, product].iter().any(named) && may_be_dla(manufacturer, product)
+    named(manufacturer, product) == Named::Wch
 }
 
 /// Every connected device that can be a DLA. Opens none.
@@ -79,7 +105,7 @@ mod tests {
         assert!(may_be_dla(Some("WCH"), Some("WCH USB3.0 DEVICE")), "FNIRSI's firmware on USB 3");
         assert!(may_be_dla(Some("WCH"), Some("WCH USB2.0 DEVICE")), "and on USB 2");
         assert!(may_be_dla(None, Some("WCH USB3.0 DEVICE")), "as Windows lists it");
-        assert!(may_be_dla(None, None), "our bootloader and our firmware");
+        assert!(may_be_dla(None, None), "our bootloader, and our firmware from before the names");
         assert!(may_be_dla(Some(""), Some(" ")), "an empty name is no name");
     }
 
@@ -87,15 +113,52 @@ mod tests {
     fn only_a_named_dla_runs_fnirsis_firmware() {
         assert!(is_fnirsis(Some("WCH"), Some("WCH USB3.0 DEVICE")));
         assert!(is_fnirsis(None, Some("WCH USB2.0 DEVICE")), "as Windows lists it");
-        assert!(!is_fnirsis(None, None), "our bootloader and our firmware");
+        assert!(!is_fnirsis(None, None), "our bootloader, and our firmware from before the names");
+        assert!(!is_fnirsis(Some("Logica"), Some("Logica DLA-32 Plus")));
         assert!(!is_fnirsis(Some("WeAct Studio"), Some("Logic Analyzer V2")));
     }
 
+    /// The names as the image reports them, by the numbers in its device descriptor (bytes 14 and
+    /// 15: the manufacturer's and the product's string).
     #[test]
-    fn our_images_have_no_name_that_would_leave_them_out() {
-        // bytes 14 and 15 of a device descriptor: the manufacturer's and the product's string
+    fn our_images_are_found_by_the_names_they_report() {
+        use logica_dla_firmware::identity::{MODEL_DLA16, MODEL_DLA32};
+        use logica_dla_firmware::serial::{Answer, Serial};
+        for model in [MODEL_DLA32, MODEL_DLA16, 0xFF] {
+            let serial = Serial::new(None, model);
+            for answer in [Serial::usb2, Serial::usb3] {
+                let get = |kind: u8, index: u8| {
+                    let Answer::Data(data) = answer(&serial, &[0x80, 6, index, kind, 0, 0, 255, 0]) else {
+                        panic!("{kind}, {index} is not answered");
+                    };
+                    data
+                };
+                let string = |index: u8| {
+                    let units =
+                        get(3, index)[2..].as_chunks::<2>().0.iter().map(|two| u16::from_le_bytes(*two));
+                    String::from_utf16(&units.collect::<Vec<_>>()).unwrap()
+                };
+                let (maker, product) = (string(get(1, 0)[14]), string(get(1, 0)[15]));
+                assert_eq!(named(Some(&maker), Some(&product)), Named::Ours);
+                assert_eq!(named(None, Some(&product)), Named::Ours, "as Windows lists it");
+                assert_eq!(named(Some(&maker), None), Named::Ours);
+            }
+        }
+        // the bootloader has none
         assert_eq!(logica_dla_bootloader::usb::DEVICE[14..16], [0, 0]);
-        assert_eq!(logica_dla_firmware::usb3_control::DEVICE[14..16], [0, 0]);
+    }
+
+    #[test]
+    fn a_name_that_only_looks_like_ours_is_another_makers() {
+        for (maker, product) in [
+            (Some("Logica"), Some("Logica WeAct LA")),
+            (Some("Logican"), Some("Logica DLA-32 Plus")),
+            (Some("WeAct Studio"), Some("Logica DLA-32 Plus")),
+            (None, Some("Logica")),
+            (None, Some("Logic Analyzer")),
+        ] {
+            assert!(!may_be_dla(maker, product), "{maker:?}, {product:?}");
+        }
     }
 
     #[test]

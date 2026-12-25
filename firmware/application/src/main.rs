@@ -39,7 +39,7 @@ mod image {
     };
 
     /// The serial number's descriptors, for both USB links.
-    static mut SERIAL: Serial = Serial::new(None);
+    static mut SERIAL: Serial = Serial::new(None, 0);
 
     pub fn serial() -> &'static Serial {
         // SAFETY: written once, at the start of `main`, before anything that reads it runs;
@@ -55,11 +55,12 @@ mod image {
         start_timer();
         failures().start();
         // before USB and before anything could interrupt: the flash is read once
-        let id = Serial::new(unique_id());
+        let model = model(factory_model_bytes());
+        let id = Serial::new(unique_id(), model);
         // SAFETY: nothing reads it yet (`serial`).
         unsafe { core::ptr::addr_of_mut!(SERIAL).write(id) };
         let mut chip = Chip;
-        let mut commands = Commands::new(model(factory_model_bytes()), LINK_USB3);
+        let mut commands = Commands::new(model, LINK_USB3);
         commands.start(&mut chip);
         // a try that ended in a reset of the chip stays on USB 2, where the host waits for it
         let kept = kept();

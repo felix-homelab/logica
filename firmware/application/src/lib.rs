@@ -24,6 +24,7 @@ pub mod identity;
 pub mod lines;
 pub mod link;
 pub mod load;
+pub mod names;
 pub mod ring;
 pub mod serial;
 pub mod stall;
