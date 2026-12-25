@@ -232,7 +232,8 @@ Logica
     │   │   ├── [~] Sampling the inputs
     │   │   │   ├── [x] inputs: the 32 inputs at up to 100 MS/s, one sample in a clock; on a
     │   │   │   │       device the PWM outputs' square waves arrive on inputs 0 to 3
-    │   │   │   ├── [x] The threshold: a PWM and a sign that move it as expected (swept)
+    │   │   │   ├── [x] The threshold: a PWM and a sign that move it; a larger duty lowers it, at
+    │   │   │   │       both signs (swept, no voltage measured)
     │   │   │   ├── [x] Rate, threshold, sign, sweep and test outputs from the MCU's start, one
     │   │   │   │       build for all; on a device rates and sweep switched on one load
     │   │   │   ├── [ ] The threshold in volts
