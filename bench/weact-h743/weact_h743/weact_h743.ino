@@ -52,8 +52,12 @@
 //                                         inputs OUT named, one step after another until
 //                                         stopped. Kinds: busy, slow, burst, one<n>, rare.
 //                                         Steps: 10 to 500000 a second
+//   PAT loop <steps/s> <seed> -> OK PAT ...  1024 steps that the DMA repeats on its own.
+//                                         Steps: 10000 to 30000000 a second, a divisor of
+//                                         240000000; PAT STATUS says whether the DMA keeps up
 //   PAT STOP        -> OK                 stops it; the driven inputs go low
-//   PAT STATUS      -> OK PAT <steps> <late refills>
+//   PAT STATUS      -> OK PAT <steps> <late refills>, for loop the steps each port missed;
+//                                         counted exactly once PAT STOP was sent
 //   PWM             -> OK PWM P0 ...      what the four PWM inputs carry: frequency and duty, or
 //                                         no signal and its level
 //   EDGES [0-3]     -> OK EDGES <n>       how sharp the outputs switch, 0 (soft) after a reset
@@ -397,6 +401,19 @@ bool pattern_on = false;
 volatile uint64_t next_step = 0;  // the first step not yet computed
 volatile uint32_t late = 0;       // refills that came too late: old steps were sent again
 
+// The loop kind is sent by the DMA alone. Where it is too slow for the rate, a request comes while
+// the one before still waits and is lost: that port stays a step behind from then on. So TIM5 counts
+// TIM1's steps, and each stream's place in its ring is compared with that count.
+constexpr uint32_t LOOP_MIN_HZ = 10000;
+// Port D alone misses none at 40 million either, but its pulses then shrink to 1 to 4 ns (1 GS/s,
+// 2026-12-25), and no count here can tell.
+constexpr uint32_t LOOP_MAX_HZ = 30000000;
+constexpr uint32_t ON_THE_WAY = 2;  // steps a stream may be behind without having missed one
+uint64_t loop_steps = 0;            // what TIM5 counted, beyond its 32 bits
+uint32_t behind[PORT_COUNT] = {};   // steps each port fell behind, at least
+uint32_t missed[PORT_COUNT] = {};   // of those the ones that were missed
+static_assert(pattern::LOOP_STEPS == RING, "the loop is the ring");
+
 // The bits of ports D, E and B that carry the inputs of `w` (the INPUTS table above).
 inline void port_bits(uint32_t w, uint32_t bits[PORT_COUNT]) {
   bits[0] = w & 0xFFFF;          // IN0-15 on PD0-15
@@ -422,9 +439,42 @@ void fill_half(uint16_t half) {
   }
 }
 
+// Compares each port's place with the steps the timer asked for. The two are known only within a
+// ring, so what is missed beyond that between two looks is not counted.
+void watch_loop(bool stopped = false) {
+  noInterrupts();
+  // the timer first: a stream that moves on meanwhile looks less far behind, never further
+  for (uint8_t look = 0; look < (stopped ? 1 : 8); look++) {
+    for (uint8_t p = 0; p < PORT_COUNT; p++) {
+      if (!(TIM1->DIER & (TIM_DIER_CC1DE << p))) continue;  // not in use
+      const uint32_t count = TIM5->CNT;
+      const uint32_t sent = RING - STREAMS[p]->NDTR;
+      loop_steps += static_cast<uint32_t>(count - static_cast<uint32_t>(loop_steps));
+      // TIM5 counts a step's end; the request comes one tick into the step, so one more is due
+      const uint32_t due = count + (stopped && TIM1->CNT == 0 ? 0 : 1);
+      const int32_t more = static_cast<int32_t>((due - sent - behind[p] + 8) % RING) - 8;
+      // While it runs, a few steps less than before is the time between the two readings.
+      if (more > 0 || (stopped && behind[p] >= static_cast<uint32_t>(-more))) behind[p] += more;
+      missed[p] = stopped ? behind[p] : behind[p] > ON_THE_WAY ? behind[p] - ON_THE_WAY : 0;
+    }
+  }
+  interrupts();
+}
+
+uint32_t most_missed() {
+  uint32_t most = 0;
+  for (uint8_t p = 0; p < PORT_COUNT; p++) most = max(most, missed[p]);
+  return most;
+}
+
 void pattern_stop() {
   if (!pattern_on) return;
   TIM1->CR1 = 0;
+  if (running.kind == pattern::Kind::Loop) {
+    delayMicroseconds(5);  // the last steps go out
+    watch_loop(true);
+    TIM5->CR1 = 0;
+  }
   TIM1->DIER = 0;
   HAL_NVIC_DisableIRQ(DMA1_Stream0_IRQn);
   for (uint8_t p = 0; p < PORT_COUNT; p++) {
@@ -437,6 +487,12 @@ void pattern_stop() {
   write_levels();
 }
 
+// TIM1's clock: the APB2 timers run at twice the bus clock when the bus is divided.
+uint32_t timer_clock() {
+  const uint32_t clock = HAL_RCC_GetPCLK2Freq();
+  return (RCC->D2CFGR & RCC_D2CFGR_D2PPRE2) >= RCC_D2CFGR_D2PPRE2_DIV2 ? 2 * clock : clock;
+}
+
 // Starts the timer at `step_hz`, after 100 ms with every driven input low, so that step 0 is
 // the first edge a waiting checker sees. Returns the rate the timer really runs at.
 double pattern_start(const pattern::Pattern& wanted) {
@@ -447,39 +503,60 @@ double pattern_start(const pattern::Pattern& wanted) {
   running = wanted;
   next_step = 0;
   late = 0;
+  loop_steps = 0;
+  const bool loop = running.kind == pattern::Kind::Loop;
+  uint32_t mask[PORT_COUNT];
+  port_bits(driven, mask);
+  uint32_t requests = 0;
   __HAL_RCC_D2SRAM1_CLK_ENABLE();
   __HAL_RCC_DMA1_CLK_ENABLE();
   __HAL_RCC_TIM1_CLK_ENABLE();
+  __HAL_RCC_TIM5_CLK_ENABLE();
   fill_half(0);
   fill_half(1);
   DMA1->LIFCR = 0x003D0F7D;  // every flag of streams 0 to 2
   for (uint8_t p = 0; p < PORT_COUNT; p++) {
+    behind[p] = missed[p] = 0;
+    // a loop leaves out the ports without a driven input: the fewer, the faster the others go
+    if (loop && mask[p] == 0) continue;
+    requests |= TIM_DIER_CC1DE << p;
     MUXES[p]->CCR = REQUESTS[p];
-    STREAMS[p]->FCR = 0;  // direct mode
+    // Direct mode; a loop reads its ring four steps at a time through the FIFO, which leaves the
+    // bus to the writes.
+    STREAMS[p]->FCR = loop ? DMA_SxFCR_DMDIS | DMA_SxFCR_FTH : 0;
     STREAMS[p]->PAR = reinterpret_cast<uint32_t>(&PORTS[p]->BSRR);
     STREAMS[p]->M0AR = reinterpret_cast<uint32_t>(&RINGS[p * RING]);
     STREAMS[p]->NDTR = RING;
     STREAMS[p]->CR = DMA_SxCR_PL | DMA_SxCR_MSIZE_1 | DMA_SxCR_PSIZE_1 | DMA_SxCR_MINC |
                      DMA_SxCR_CIRC | DMA_SxCR_DIR_0 |
-                     (p == 0 ? DMA_SxCR_HTIE | DMA_SxCR_TCIE : 0);
+                     (loop ? DMA_SxCR_MBURST_0 : 0) |
+                     (p == 0 && !loop ? DMA_SxCR_HTIE | DMA_SxCR_TCIE : 0);
     STREAMS[p]->CR |= DMA_SxCR_EN;
   }
   HAL_NVIC_SetPriority(DMA1_Stream0_IRQn, 1, 0);
-  HAL_NVIC_EnableIRQ(DMA1_Stream0_IRQn);
-  // The APB2 timers run at twice the bus clock when the bus is divided.
-  uint32_t clock = HAL_RCC_GetPCLK2Freq();
-  if ((RCC->D2CFGR & RCC_D2CFGR_D2PPRE2) >= RCC_D2CFGR_D2PPRE2_DIV2) clock *= 2;
+  if (!loop) HAL_NVIC_EnableIRQ(DMA1_Stream0_IRQn);
+  const uint32_t clock = timer_clock();
   const uint32_t ticks = (clock + running.step_hz / 2) / running.step_hz;
   const uint32_t prescale = (ticks - 1) / 65536 + 1;
   const uint32_t period = ticks / prescale;
   TIM1->CR1 = 0;
-  TIM1->CR2 = 0;
+  TIM1->CR2 = TIM_CR2_MMS_1;  // each update to TIM5
   TIM1->PSC = prescale - 1;
   TIM1->ARR = period - 1;
   TIM1->CCR1 = TIM1->CCR2 = TIM1->CCR3 = 1;
   TIM1->EGR = TIM_EGR_UG;  // takes the prescaler
   TIM1->SR = 0;
-  TIM1->DIER = TIM_DIER_CC1DE | TIM_DIER_CC2DE | TIM_DIER_CC3DE;
+  TIM1->DIER = requests;
+  if (loop) {
+    TIM5->CR1 = 0;
+    TIM5->PSC = 0;
+    TIM5->ARR = 0xFFFFFFFFUL;
+    TIM5->SMCR = 0;  // the first trigger input, TIM1's, as the clock
+    TIM5->EGR = TIM_EGR_UG;
+    TIM5->SMCR = TIM_SMCR_SMS_0 | TIM_SMCR_SMS_1 | TIM_SMCR_SMS_2;
+    TIM5->CR1 = TIM_CR1_CEN;
+    TIM5->CNT = 0;
+  }
   pattern_on = true;
   TIM1->CR1 = TIM_CR1_CEN;  // no pin is given to the timer: it only asks the DMA
   return static_cast<double>(clock) / (static_cast<double>(prescale) * period);
@@ -492,14 +569,29 @@ void command_pattern(char** save) {
     reply("OK");
     return;
   }
+  if (what != nullptr && strcmp(what, "STATUS") == 0 && running.kind == pattern::Kind::Loop) {
+    if (pattern_on) watch_loop();
+    char steps[24];
+    const unsigned long millions = static_cast<unsigned long>(loop_steps / 1000000);
+    const unsigned long rest = static_cast<unsigned long>(loop_steps % 1000000);
+    if (millions) {
+      snprintf(steps, sizeof(steps), "%lu%06lu", millions, rest);
+    } else {
+      snprintf(steps, sizeof(steps), "%lu", rest);
+    }
+    reply("OK PAT %s %s steps due, missed on port D %lu, E %lu, B %lu%s", pattern_on ? "on" : "off",
+          steps, static_cast<unsigned long>(missed[0]), static_cast<unsigned long>(missed[1]),
+          static_cast<unsigned long>(missed[2]), most_missed() ? ": the rate is too high" : "");
+    return;
+  }
   if (what != nullptr && strcmp(what, "STATUS") == 0) {
     noInterrupts();
     const uint64_t computed = next_step;
-    const uint32_t missed = late;
+    const uint32_t refills = late;
     interrupts();
     // the steps computed, which run up to one ring ahead of those sent
     reply("OK PAT %s %lu steps computed, %lu late refills", pattern_on ? "on" : "off",
-          static_cast<unsigned long>(computed), static_cast<unsigned long>(missed));
+          static_cast<unsigned long>(computed), static_cast<unsigned long>(refills));
     return;
   }
   pattern::Pattern wanted = {pattern::Kind::Busy, 0, 0, 0};
@@ -512,6 +604,8 @@ void command_pattern(char** save) {
     wanted.kind = pattern::Kind::Burst;
   } else if (known && strcmp(what, "rare") == 0) {
     wanted.kind = pattern::Kind::Rare;
+  } else if (known && strcmp(what, "loop") == 0) {
+    wanted.kind = pattern::Kind::Loop;
   } else if (known && strncmp(what, "one", 3) == 0) {
     char* end = nullptr;
     const long n = strtol(what + 3, &end, 10);
@@ -527,10 +621,19 @@ void command_pattern(char** save) {
   char* seed_end = nullptr;
   wanted.step_hz = rate_text == nullptr ? 0 : strtoul(rate_text, &rate_end, 10);
   wanted.seed = seed_text == nullptr ? 0 : strtoul(seed_text, &seed_end, 10);
+  if (wanted.kind == pattern::Kind::Loop &&
+      (rate_text == nullptr || *rate_end != '\0' || wanted.step_hz < LOOP_MIN_HZ ||
+       wanted.step_hz > LOOP_MAX_HZ || timer_clock() % wanted.step_hz != 0 || seed_text == nullptr ||
+       *seed_end != '\0')) {
+    reply("ERR PAT loop needs 10000 to 30000000 steps a second, a divisor of %lu, and a start value",
+          static_cast<unsigned long>(timer_clock()));
+    return;
+  }
+  const bool loop = wanted.kind == pattern::Kind::Loop;
   if (!known || rate_text == nullptr || *rate_end != '\0' || wanted.step_hz < 10 ||
-      wanted.step_hz > 500000 || seed_text == nullptr || *seed_end != '\0') {
+      (!loop && wanted.step_hz > 500000) || seed_text == nullptr || *seed_end != '\0') {
     reply("ERR PAT needs busy, slow, burst, one<n> or rare, then 10 to 500000 steps a second "
-          "and a start value; or STOP or STATUS");
+          "and a start value; or loop, STOP or STATUS");
     return;
   }
   if (driven == 0) {
@@ -554,7 +657,7 @@ constexpr uint32_t BUTTON_STEPS_HZ = 100000;
 constexpr uint32_t BUTTON_SEED = 1;
 constexpr uint32_t DEBOUNCE_MS = 30;
 
-const char* const KIND_NAMES[] = {"busy", "slow", "burst", "one", "rare"};  // as in pattern::Kind
+const char* const KIND_NAMES[] = {"busy", "slow", "burst", "one", "rare", "loop"};  // as in Kind
 constexpr uint32_t FRAME_MS = 33;
 uint32_t notice_until_ms = 0;  // the button's refusal stays on the display until then
 const pattern::Kind BUTTON_KINDS[] = {pattern::Kind::Busy, pattern::Kind::Slow,
@@ -617,7 +720,7 @@ void describe(const char* busy = nullptr) {
     state.pattern = name;
     state.step_hz = running.step_hz;
     noInterrupts();
-    state.late = late;
+    state.late = running.kind == pattern::Kind::Loop ? most_missed() : late;
     interrupts();
   }
   state.driven = driven;
@@ -1418,6 +1521,7 @@ void loop() {
   if (jtag != Jtag::Off && millis() - jtag_used_ms > JTAG_IDLE_MS) jtag_off();
   watch_button();
   pwm_in::step();
+  if (pattern_on && running.kind == pattern::Kind::Loop) watch_loop();
   static uint32_t described_ms = 0;
   if (millis() - described_ms >= FRAME_MS && screen::ready()) {
     described_ms = millis();

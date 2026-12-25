@@ -410,7 +410,8 @@ Logica
     │   ├── [~] The long acceptance run (#241, Z1): the test board's pattern on the inputs and
     │   │       its checker (bench/acceptance.md): short runs with all 32 inputs wired passed on
     │   │       a device on 2026-12-25, up to 250 MS/s and with the trigger, once the wiring
-    │   │       had four grounds and the board soft edges; the long run is still to do
+    │   │       had four grounds and the board soft edges; also dense signals, up to 30 million
+    │   │       steps a second on 8 inputs and fewer; the long run is still to do
     │   └── [~] The PWM outputs, the threshold and the light under the MCU's control
     │               The release's build has the outputs in and follows the outputs frame
     │               through starts, stops and triggers, in simulation (#241, G6; builds 236,
