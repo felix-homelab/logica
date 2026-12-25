@@ -2,9 +2,9 @@
 
 The test Z1 of issue #241: the [logic analyser test board](../../../bench/weact-h743/README.md) drives
 known signals on the inputs for hours, and [`dla_accept`](../driver/examples/dla_accept/main.rs)
-captures them through Logica's driver and checks every wired input. **Nothing of it has run on
-hardware:** the checker is tested on made-up captures, and the board's program has not been built for
-the board.
+captures them through Logica's driver and checks every wired input. **It has not run on an
+analyser:** the checker is tested on made-up captures, and the board's program has run
+with nothing wired to it.
 
 ## The signals
 

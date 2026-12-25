@@ -398,7 +398,7 @@ Logica
     │   │           the memory saves (gateware/memory, "The way past the memory")
     │   ├── [~] The long acceptance run (#241, Z1): the test board's pattern on the inputs and
     │   │       its checker (bench/acceptance.md), tested on made-up captures; the board's
-    │   │       program not built for the board, nothing run on a device
+    │   │       program runs with nothing wired to it; nothing run on a device
     │   └── [~] The PWM outputs, the threshold and the light under the MCU's control
     │               The release's build has the outputs in and follows the outputs frame
     │               through starts, stops and triggers, in simulation (#241, G6; builds 236,
