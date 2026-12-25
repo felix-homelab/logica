@@ -182,6 +182,11 @@ macOS run.
   Logica's firmware with the inputs design loaded, on USB 3, and counts each channel's edges.
   `LOGICA_TEST_OUTPUTS=1` switches on the design's square waves on PWM0 to PWM3 (bench only,
   wired to IN0 to IN3).
+- `dla_flow` captures what is on the inputs into a sink that only counts, for a number of channels,
+  rate and a time, and prints a line a stage of the driver's intake: how full its queue got, and how
+  long it waited or was held back (#255). It also says how many reads of the link were finished before
+  the driver asked about them, and whether the link kept pace with the signal: the analyser's memory
+  hides a link that is too slow, for half a minute and more.
 - `dla_aside` sends commands while a capture's samples flow and says what broke first (#300); with
   `quiet` it sends them only while the stream is not asked for, and with `back` it makes the driver
   take its waiting reads back in the middle of a stream.

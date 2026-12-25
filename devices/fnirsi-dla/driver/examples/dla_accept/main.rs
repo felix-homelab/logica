@@ -29,6 +29,7 @@ use logica_device::{
     TriggerKind, TriggerLevel, VirtualDriver,
 };
 use logica_fnirsi_dla::FnirsiDlaEngineDriver;
+use logica_fnirsi_dla::capture::flow::Bench;
 use logica_fnirsi_dla::find;
 
 use check::{Checker, Config, Reported};
@@ -141,7 +142,10 @@ fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     };
-    match run(&options) {
+    // On a thread of its own, as the engine captures: on macOS a program's first thread has a
+    // higher quality of service than any it starts, so a capture on it would not be like the app's.
+    let ran = std::thread::scope(|scope| scope.spawn(|| run(&options)).join());
+    match ran.unwrap_or_else(|panic| std::panic::resume_unwind(panic)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             println!("{error}");
@@ -161,7 +165,8 @@ fn run(options: &Options) -> Result<u8, String> {
     let Some(info) = listed.first() else { return Err("No FNIRSI DLA is connected.".into()) };
     println!("{} with {}", info.model, info.firmware.as_deref().unwrap_or("unknown firmware"));
     // the driver keeps the test outputs off
-    let mut device = driver.open(&info.id).map_err(|error| error.0)?;
+    let bench = Bench::default();
+    let mut device = driver.open_for_bench(&info.id, &bench).map_err(|error| error.0)?;
     let trigger = options.config.join.then(|| Trigger {
         levels: vec![TriggerLevel {
             conditions: vec![TriggerCondition {
@@ -190,6 +195,10 @@ fn run(options: &Options) -> Result<u8, String> {
     let verdict = sink.checker.finish(sink.reported);
     for line in &verdict.lines {
         println!("{line}");
+    }
+    // which stage set the pace: the feeding one holds this program's check
+    if let Some(flow) = bench.flow() {
+        println!("{flow}");
     }
     let outcome = outcome?;
     if outcome.samples < config.samples {

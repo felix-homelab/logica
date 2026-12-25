@@ -72,6 +72,9 @@ Unpowered, by the [rules](../../../bench/weact-h743/README.md#rules-before-conne
 
    Without `--wired`, every captured channel is checked. `--channels` (32) and `--rate`
    (50,000,000) choose the mode, for example `--channels 8 --rate 250000000`.
+   At its end it also prints a line a stage of the driver's intake. When samples were dropped and the
+   feeding stage was working all the time with full queues before it, this check was too slow for the
+   signal, not the driver: `dla_flow` captures the same without a check.
 6. When it says `Capturing`, in the serial terminal: `PAT busy 100000 1`.
 7. When it has ended: `PAT STOP`, `STOP`.
 

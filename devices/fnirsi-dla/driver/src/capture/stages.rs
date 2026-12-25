@@ -14,15 +14,18 @@
 //! (the sink, a stream that cannot be read on, a panic) closes every queue, ends every thread
 //! and is reported once, by the first stage that had it.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::Instant;
 
 use logica_device::{BlockSink, DeviceError};
 use logica_fnirsi_dla_protocol::packed::{
     Frame, Framer, Item, PackedError, ReadError, Sequencer, StartRule, Taken, Width,
 };
 
+use super::flow::{Flow, LinkFlow, QueueFlow};
 use super::{Feeder, take};
 
 /// Bytes each queue holds, about 16 ms of the stream at the planned 512 MB/s for the first two
@@ -40,7 +43,6 @@ struct Queue<T> {
     space: Condvar,
     /// Something was put in, or the queue was closed or aborted.
     items: Condvar,
-    capacity: usize,
 }
 
 struct QueueState<T> {
@@ -48,15 +50,25 @@ struct QueueState<T> {
     bytes: usize,
     closed: bool,
     aborted: bool,
+    /// Something was put in: what is waited for before that is the capture's start.
+    begun: bool,
+    /// How the queue did, with its capacity.
+    flow: QueueFlow,
 }
 
 impl<T> Queue<T> {
     fn new(capacity: usize) -> Self {
         Self {
-            state: Mutex::new(QueueState { items: VecDeque::new(), bytes: 0, closed: false, aborted: false }),
+            state: Mutex::new(QueueState {
+                items: VecDeque::new(),
+                bytes: 0,
+                closed: false,
+                aborted: false,
+                begun: false,
+                flow: QueueFlow { capacity, ..QueueFlow::default() },
+            }),
             space: Condvar::new(),
             items: Condvar::new(),
-            capacity,
         }
     }
 
@@ -70,13 +82,20 @@ impl<T> Queue<T> {
     /// dropped.
     fn push(&self, item: T, size: usize) -> bool {
         let mut state = self.lock();
-        while !state.aborted && state.bytes > 0 && state.bytes + size > self.capacity {
+        let mut since = None;
+        while !state.aborted && state.bytes > 0 && state.bytes + size > state.flow.capacity {
+            since.get_or_insert_with(Instant::now);
             state = self.space.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        if let Some(since) = since {
+            state.flow.full.add(since.elapsed());
         }
         if state.aborted {
             return false;
         }
+        state.begun = true;
         state.bytes += size;
+        state.flow.most = state.flow.most.max(state.bytes);
         state.items.push_back((item, size));
         self.items.notify_one();
         true
@@ -85,17 +104,25 @@ impl<T> Queue<T> {
     /// The next item, waiting for one. `None` once the queue is closed and empty, or aborted.
     fn pop(&self) -> Option<T> {
         let mut state = self.lock();
+        // the wait for the first item is the capture's start, and one for the end finds none
+        let mut since: Option<Instant> = None;
         loop {
             if state.aborted {
                 return None;
             }
             if let Some((item, size)) = state.items.pop_front() {
                 state.bytes -= size;
+                if let Some(since) = since {
+                    state.flow.empty.add(since.elapsed());
+                }
                 self.space.notify_one();
                 return Some(item);
             }
             if state.closed {
                 return None;
+            }
+            if state.begun {
+                since.get_or_insert_with(Instant::now);
             }
             state = self.items.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
@@ -233,12 +260,15 @@ impl Drop for Ends<'_> {
 
 /// What the thread that reads the link works with: gives pieces of the stream to the stages and
 /// asks how they are doing.
-pub struct Feed<'a>(&'a Shared);
+pub struct Feed<'a>(&'a Shared, Cell<LinkFlow>);
 
 impl Feed<'_> {
     /// Copies `piece` into the first queue, waiting while the stages are behind. False when the
     /// stages ended (a failure): reading should stop and the failure is in the outcome.
     pub fn push(&self, piece: &[u8]) -> bool {
+        let mut link = self.1.get();
+        link.arrived(Instant::now(), piece.len());
+        self.1.set(link);
         let mut bytes = self.0.spare_pieces.take().unwrap_or_default();
         bytes.clear();
         bytes.extend_from_slice(piece);
@@ -285,6 +315,8 @@ pub struct Outcome {
     pub fired: bool,
     /// The first stage failure: the sink's, or a stream that could not be read on.
     pub error: Option<DeviceError>,
+    /// How the stages did.
+    pub flow: Flow,
 }
 
 fn spawn<'scope, 'env>(
@@ -313,7 +345,7 @@ pub fn run<R>(
     let shared = &shared;
     let mut feeder = feeder.awaiting_start();
     let mut fired = false;
-    let result = std::thread::scope(|scope| {
+    let (result, link) = std::thread::scope(|scope| {
         let (feeder, fired) = (&mut feeder, &mut fired);
         let started = spawn(scope, "dla-framing", move || framing(shared))
             .and_then(|()| spawn(scope, "dla-decoding", move || decoding(shared, width, rule)))
@@ -333,10 +365,13 @@ pub fn run<R>(
             }
         }
         let _closes = Closes(shared);
-        drive(&Feed(shared))
+        let feed = Feed(shared, Cell::default());
+        (drive(&feed), feed.1.get())
     });
+    let queues = [shared.pieces.lock().flow, shared.frames.lock().flow, shared.decoded.lock().flow];
+    let flow = Flow::new(link, queues, Instant::now());
     let error = shared.error.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
-    (result, Outcome { feeder, fired, error })
+    (result, Outcome { feeder, fired, error, flow })
 }
 
 /// Stage 1: bytes to blocks.
@@ -459,5 +494,56 @@ fn feeding(shared: &Shared, feeder: &mut Feeder, fired: &mut bool, sink: &mut dy
             shared.fail(error);
             break 'pieces;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    const LATE: Duration = Duration::from_millis(100);
+
+    #[test]
+    fn a_queue_that_is_full_or_empty_counts_who_waited_and_how_long() {
+        let queue = Queue::new(10);
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let mut got = Vec::new();
+                std::thread::sleep(LATE);
+                while let Some(item) = queue.pop() {
+                    got.push(item);
+                }
+                got
+            });
+            assert!(queue.push(1, 6));
+            // full until the reader comes
+            assert!(queue.push(2, 6));
+            // and empty until this comes
+            std::thread::sleep(LATE);
+            assert!(queue.push(3, 4));
+            queue.close();
+            assert_eq!(reader.join().unwrap(), [1, 2, 3]);
+        });
+        let flow = queue.lock().flow;
+        assert_eq!((flow.capacity, flow.most), (10, 6));
+        assert_eq!(flow.full.times, 1);
+        assert!(flow.full.longest >= LATE / 2, "{flow:?}");
+        assert!((1..=2).contains(&flow.empty.times), "{flow:?}");
+        assert!(flow.empty.longest >= LATE / 2, "{flow:?}");
+    }
+
+    #[test]
+    fn waiting_for_the_first_item_or_for_the_end_is_not_counted() {
+        let queue: Queue<u8> = Queue::new(10);
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| (queue.pop(), queue.pop()));
+            std::thread::sleep(LATE);
+            assert!(queue.push(1, 1));
+            std::thread::sleep(LATE);
+            queue.close();
+            assert_eq!(reader.join().unwrap(), (Some(1), None));
+        });
+        assert_eq!(queue.lock().flow.empty.times, 0);
     }
 }
