@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use logica_core::Sample;
 
+use crate::buses::{CHANCE_EVEN_LOOSE, select_of, tolerance};
 use crate::format;
 use crate::protocol::{DetectContext, DetectorOutput, Protocol, ProtocolInfo};
 use crate::stream::{DecoderSetup, Edges, Machine, NewFrame, Out, Res, StreamDecoder, decoder, run_steps};
@@ -386,7 +387,7 @@ fn detect(ctx: &DetectContext<'_>) -> DetectorOutput {
         bursts.push((s, e[e.len() - 1]));
     }
     let tol = 1f64.max((p / 2.0).ceil());
-    let cs_like = others.iter().copied().find(|c| {
+    let framing = |c: &WinChannel| {
         let rest = ctx.m(c.index).rest_level;
         bursts.iter().all(|&(a, b)| {
             let inside = if (b - a) as f64 > 2.0 * tol {
@@ -396,6 +397,10 @@ fn detect(ctx: &DetectContext<'_>) -> DetectorOutput {
             };
             inside == 0 && c.level_at((a + b) >> 1) != rest
         })
+    };
+    let cs_like = others.iter().copied().find(|c| framing(c)).or_else(|| {
+        // a window that begins or ends inside a frame hides the rest level
+        select_of(tck, others.iter().copied(), tolerance(per), CHANCE_EVEN_LOOSE).map(|(c, _)| c)
     });
 
     // every assignment of the other lines to TMS, TDI and TDO; the best explanation wins

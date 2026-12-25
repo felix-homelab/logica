@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use logica_core::{Level, Sample};
 
+use crate::buses::{CHANCE_EVEN_LOOSE, select_of, tolerance};
 use crate::calc::{ClockEdge, spi_mode, spi_mode_parts};
 use crate::format::{self, char_of, hex2};
 use crate::num;
@@ -405,14 +406,10 @@ fn detect(ctx: &DetectContext<'_>, specs: &[SettingSpec]) -> DetectorOutput {
     // chip select: no edges inside any burst, and away from its rest level during every burst
     let mut cs: Option<&WinChannel> = None;
     let mut cs_fit = 0.0;
-    for &c in &chs {
-        if c.index == clk.index {
-            continue;
-        }
-        let m = ctx.m(c.index);
-        // allow chip select to change on the same sample as the first or last clock edge (or one
-        // sample inside) when the clock is barely sampled
-        let tol = 1f64.max((p / 2.0).ceil());
+    // allow chip select to change on the same sample as the first or last clock edge (or one
+    // sample inside) when the clock is barely sampled
+    let tol = 1f64.max((p / 2.0).ceil());
+    let fit_of = |c: &WinChannel, rest: Level| {
         let mut fit = 0;
         for &(b0, b1) in &bursts {
             let inside = if (b1 - b0) as f64 > 2.0 * tol {
@@ -420,18 +417,29 @@ fn detect(ctx: &DetectContext<'_>, specs: &[SettingSpec]) -> DetectorOutput {
             } else {
                 0
             };
-            if inside == 0 && c.level_at((b0 + b1) >> 1) != m.rest_level {
+            if inside == 0 && c.level_at((b0 + b1) >> 1) != rest {
                 fit += 1;
             }
         }
-        let f = f64::from(fit) / bursts.len() as f64;
+        f64::from(fit) / bursts.len() as f64
+    };
+    for &c in chs.iter().filter(|c| c.index != clk.index) {
+        let f = fit_of(c, ctx.m(c.index).rest_level);
         if f > cs_fit || (f == cs_fit && cs.is_some_and(|x| c.edges.len() < x.edges.len())) {
             cs_fit = f;
             cs = Some(c);
         }
     }
+    let mut cs_rest = cs.map_or(Level::High, |c| ctx.m(c.index).rest_level);
     if cs_fit < 0.9 {
         cs = None;
+        // a window that begins or ends inside a frame hides the rest level: take it from the pauses
+        if let Some((c, rest)) = select_of(clk, chs.iter().copied(), tolerance(per), CHANCE_EVEN_LOOSE) {
+            let f = fit_of(c, rest);
+            if f >= 0.9 {
+                (cs, cs_fit, cs_rest) = (Some(c), f, rest);
+            }
+        }
     }
     let data: Vec<&WinChannel> = chs
         .iter()
@@ -476,8 +484,7 @@ fn detect(ctx: &DetectContext<'_>, specs: &[SettingSpec]) -> DetectorOutput {
     };
     let mode = spi_mode(cpol, changes_on);
 
-    let cs_polarity =
-        if cs.is_some_and(|c| ctx.m(c.index).rest_level == Level::Low) { "high" } else { "low" };
+    let cs_polarity = if cs.is_some() && cs_rest == Level::Low { "high" } else { "low" };
     let mut settings = SettingSpec::with_defaults(
         specs,
         &crate::types::settings(&[
@@ -488,7 +495,12 @@ fn detect(ctx: &DetectContext<'_>, specs: &[SettingSpec]) -> DetectorOutput {
     let w = (ctx.window.start, ctx.window.end);
     let two: Vec<&WinChannel> = data.iter().copied().take(2).collect();
     let trial = spi_stats(clk, cs, &two, &settings, w);
-    let counts: Vec<usize> = trial.pulses_per_frame.iter().copied().filter(|&n| n > 0).collect();
+    // a frame the window cuts off says nothing about the word size
+    let frames = &trial.pulses_per_frame;
+    let cut_start = usize::from(cs.is_some_and(|c| c.initial != cs_rest));
+    let cut_end = usize::from(cs.is_some_and(|c| c.level_at(ctx.window.end) != cs_rest));
+    let whole = if frames.len() > 2 { &frames[cut_start..frames.len() - cut_end] } else { &frames[..] };
+    let counts: Vec<usize> = whole.iter().copied().filter(|&n| n > 0).collect();
     let g = counts.iter().fold(0, |a, &b| gcd(a, b));
     let (word_size, word_conf) = if g % 8 == 0 && g > 0 {
         (8u32, 0.9)
@@ -575,7 +587,7 @@ fn detect(ctx: &DetectContext<'_>, specs: &[SettingSpec]) -> DetectorOutput {
         true,
     ));
     if let Some(c) = cs {
-        let active = if ctx.m(c.index).rest_level == Level::High { "low" } else { "high" };
+        let active = if cs_rest == Level::High { "low" } else { "high" };
         ev.push(evidence(
             format!(
                 "Channel {} goes {active} before every clock burst and stays {active} until it ends, so it is chip select (active {active}).",
@@ -691,9 +703,9 @@ fn detect(ctx: &DetectContext<'_>, specs: &[SettingSpec]) -> DetectorOutput {
             note(
                 if cs.is_some() { 0.9 } else { 0.3 },
                 match cs {
-                    Some(c) => format!(
+                    Some(_) => format!(
                         "Chip select rests {} between frames.",
-                        if ctx.m(c.index).rest_level == Level::High { "high" } else { "low" }
+                        if cs_rest == Level::High { "high" } else { "low" }
                     ),
                     None => "No chip select found.".into(),
                 },
