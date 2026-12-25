@@ -1214,8 +1214,10 @@ is the tool for it.
     parts with looks before each, and the relay is looked at once more before the short path is
     given up. **The relay then passed 302 to 307 MB/s, the test stream 311.** From an arming to its
     event 11.3 µs (the test stream 11.7), from an event to the arming 1.3 µs (0.7). 941 of a
-    thousand bursts were followed on the short path and none waited for frames; how many of the
-    other 59 the host had stopped was not counted (it stopped 42 of a thousand in the trace).
+    thousand events were answered on the short path, and none waited for frames. The others are
+    the bursts the host stops: in a counted relay of 65,536 bursts (291.7 MB/s) it stopped one
+    7,130 times, and 901 of a thousand of the 72,666 events took the short path; about 60 of
+    the others were not such a stop.
   - **So 268 MB/s was not the limit** of the relay or of the link from the FPGA (#256): the
     firmware's own loop was.
 

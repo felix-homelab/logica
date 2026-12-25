@@ -1372,6 +1372,12 @@ maintainer's DLA-32 Plus since 2026-12-25 (#356; why it was slow before is in
 - **Every step of a counting signal**, 40 s each: 953,693,919 steps at 24 million a second (8
   channels, 250 MS/s) and 1,192,304,809 at 30 million (4 channels, 500 MS/s). None wrong, missing
   or doubled.
+- **While the computer is busy**, the same signal: 150 s under memory load at 4 channels and 500 MS/s
+  (244.4 MB/s) and at 8 and 250 MS/s (255.5), 60 s under disk load at 8 and 250 (255.5), 60 s under
+  processor load at 4 and 500 (244.3). No drop, and no run took longer than its signal.
+- **Commands beside a stream**, one every 5 ms, 3 captures of 4 s in each of three modes (8 channels at
+  250 MS/s, 32 at 50, 4 at 500): with the reads taken back first, as the driver does it, all 9 were
+  whole. Without that each mode broke in its first capture, as before (#300).
 
 ## What breaks a stream: measured on 2026-12-25
 
@@ -1521,11 +1527,12 @@ one.
 - After an installation and after `0x90`, on a USB 2 port and with a design that does not answer:
   the computer has the analyser within 5 s, 10 of 10 times (#313, not run).
 - **The relay's rate, after every installation**, with the design of build 246 loaded and on USB 3:
-  `dla_fw usb3 relay 262144 4 100000000` three times and `dla_fw usb3 stream` once. Each run at
-  least 280 MB/s, and after `usb3 leave` at least 900 of a
-  thousand bursts followed on the short path. An image below that is not kept: one that passed
-  every other step had lost a tenth of its rate unnoticed (#356). Seen on 2026-12-25: 306 and
-  311 MB/s, and 941.
+  `dla_fw usb3 relay 262144 4 100000000 counted` three times and `dla_fw usb3 stream` once. Each run
+  at least 280 MB/s. `usb3 leave` then says how often the host stopped a burst and how many of a
+  thousand events were answered on the short path: with S stops in 65,536 bursts at least
+  990 x 65,536 / (65,536 + S). An image below that is not kept: one that passed every other step had
+  lost a tenth of its rate unnoticed (#356). Seen on 2026-12-25: 291.7 and 311 MB/s, 7,130 stops
+  and 901.
 - On a USB 2 port, a USB 2 cable and after `usb3 leave`, describe gives the reason that fits, and
   the app shows its sentence.
 - A computer that wakes after a minute and after an hour, the analyser on USB 3 before: on USB 3
