@@ -61,8 +61,8 @@
 //   PLAY LOAD <steps> -> OK PLAY READY <block>, then the steps in blocks as JTAG LOAD takes them,
 //                        then OK PLAY LOAD ...   any signal, worked out by the computer: 32 bits a
 //                                         step, the low byte first, bit n = INn. A multiple of 4
-//                                         steps, at most 65468 with one port driven, 49088 with
-//                                         two, 32704 with three. The first step is on the
+//                                         steps, at most 65468 with one port driven, 32704 with
+//                                         two, 21780 with three. PAT overwrites them. The first step is on the
 //                                         outputs from here on
 //   PLAY <steps/s> [LOOP] -> OK PLAY ...  sends them, after 100 ms at the first step, once or
 //                                         again and again. Rates as for PAT loop. Afterwards the
@@ -121,6 +121,7 @@
 
 #include "loader.h"
 #include "pattern.h"
+#include "play.h"
 #include "pwm_in.h"
 #include "screen.h"
 
@@ -397,8 +398,10 @@ void command_held() {
 // them one after the other (D, E, B), so the ports switch a little apart: not measured;
 // expected tens of nanoseconds, which the checker's tolerance covers.
 constexpr uint16_t RING = 1024;  // steps in each port's ring, refilled by halves
-// DMA1 cannot reach the DTCM, so the rings are in the first 12 KB of the AHB SRAM of domain 2,
-// which nothing else here uses.
+// DMA1 cannot reach the DTCM, so the rings are at the start of the AHB SRAM of domain 2, which
+// nothing else here uses: SRAM1 and SRAM2, 256 KB in a row. Kind::Play has its steps in the same
+// place. From the AXI SRAM, where this program's own data is, the DMA was too slow for them: 3 of
+// 20,000 steps were missed at 20 million a second (2026-12-25).
 uint32_t* const RINGS = reinterpret_cast<uint32_t*>(0x30000000UL);  // PORT_COUNT * RING words
 DMA_Stream_TypeDef* const STREAMS[PORT_COUNT] = {DMA1_Stream0, DMA1_Stream1, DMA1_Stream2};
 DMAMUX_Channel_TypeDef* const MUXES[PORT_COUNT] = {DMAMUX1_Channel0, DMAMUX1_Channel1,
@@ -414,10 +417,10 @@ volatile uint32_t late = 0;       // refills that came too late: old steps were 
 // The loop kind is sent by the DMA alone. Where it is too slow for the rate, a request comes while
 // the one before still waits and is lost: that port stays a step behind from then on. So TIM5 counts
 // TIM1's steps, and each stream's place in its ring is compared with that count.
-constexpr uint32_t LOOP_MIN_HZ = 10000;
+constexpr uint32_t LOOP_MIN_HZ = play::MIN_HZ;
 // Port D alone misses none at 40 million either, but its pulses then shrink to 1 to 4 ns (1 GS/s,
 // 2026-12-25), and no count here can tell.
-constexpr uint32_t LOOP_MAX_HZ = 30000000;
+constexpr uint32_t LOOP_MAX_HZ = play::MAX_HZ;
 constexpr uint32_t ON_THE_WAY = 2;  // steps a stream may be behind without having missed one
 uint64_t loop_steps = 0;            // what TIM5 counted, beyond its 32 bits
 uint32_t behind[PORT_COUNT] = {};   // steps each port fell behind, at least
@@ -425,13 +428,10 @@ uint32_t missed[PORT_COUNT] = {};   // of those the ones that were missed
 static_assert(pattern::LOOP_STEPS == RING, "the loop is the ring");
 
 // Kind::Play: the steps the computer sent, as each driven port's set/reset words, one port after the
-// other. After them comes the last step again, PLAY_SPARE times: when it is played once, TIM5 has
+// other. After them comes the last step again, play::SPARE times: when it is played once, TIM5 has
 // a fourth stream write 0 to TIM1's control register after the last step, and these go out until
 // that is done. As no stream runs out of steps by then, the count of those missed stays exact.
-constexpr uint32_t PLAY_WORDS = 96 * 1024;
-constexpr uint32_t PLAY_SPARE = 64;
-constexpr uint32_t PLAY_MOST = 65532;  // the DMA counts to 65,535 and reads four at a time
-uint32_t play_words[PLAY_WORDS] __attribute__((aligned(32)));
+uint32_t* const play_words = RINGS;  // play::WORDS of them
 uint32_t play_steps = 0;  // 0: nothing loaded
 uint32_t play_mask = 0;   // the driven inputs they were loaded for
 uint32_t play_first = 0;  // the levels of the first step and of the last
@@ -566,13 +566,14 @@ double pattern_start(const pattern::Pattern& wanted) {
   play_done = false;
   const bool alone = sent_by_dma_alone();
   const bool once = play && play_once;
-  const uint32_t stride = play ? play_steps + PLAY_SPARE : RING;  // from one port's steps to the next's
+  const uint32_t stride = play ? play_steps + play::SPARE : RING;  // from one port's steps to the next's
   ring_steps = play && !once ? play_steps : stride;
-  uint32_t* words = play ? play_words : RINGS;
+  uint32_t* words = RINGS;
   uint32_t mask[PORT_COUNT];
   port_bits(driven, mask);
   uint32_t requests = 0;
   __HAL_RCC_D2SRAM1_CLK_ENABLE();
+  if (!play) play_steps = 0;  // the ring overwrites them
   __HAL_RCC_DMA1_CLK_ENABLE();
   __HAL_RCC_TIM1_CLK_ENABLE();
   __HAL_RCC_TIM5_CLK_ENABLE();
@@ -646,14 +647,8 @@ double pattern_start(const pattern::Pattern& wanted) {
   return static_cast<double>(clock) / (static_cast<double>(prescale) * period);
 }
 
-void command_pattern(char** save) {
-  const char* what = strtok_r(nullptr, " \t", save);
-  if (what != nullptr && strcmp(what, "STOP") == 0) {
-    pattern_stop();
-    reply("OK");
-    return;
-  }
-  if (what != nullptr && strcmp(what, "STATUS") == 0 && sent_by_dma_alone()) {
+void reply_pattern_status() {
+  if (sent_by_dma_alone()) {
     watch_streams();
     const bool play = running.kind == pattern::Kind::Play;
     if (play_done) loop_steps = play_steps;
@@ -671,14 +666,24 @@ void command_pattern(char** save) {
           static_cast<unsigned long>(missed[2]), most_missed() ? ": the rate is too high" : "");
     return;
   }
+  noInterrupts();
+  const uint64_t computed = next_step;
+  const uint32_t refills = late;
+  interrupts();
+  // the steps computed, which run up to one ring ahead of those sent
+  reply("OK PAT %s %lu steps computed, %lu late refills", pattern_on ? "on" : "off",
+        static_cast<unsigned long>(computed), static_cast<unsigned long>(refills));
+}
+
+void command_pattern(char** save) {
+  const char* what = strtok_r(nullptr, " \t", save);
+  if (what != nullptr && strcmp(what, "STOP") == 0) {
+    pattern_stop();
+    reply("OK");
+    return;
+  }
   if (what != nullptr && strcmp(what, "STATUS") == 0) {
-    noInterrupts();
-    const uint64_t computed = next_step;
-    const uint32_t refills = late;
-    interrupts();
-    // the steps computed, which run up to one ring ahead of those sent
-    reply("OK PAT %s %lu steps computed, %lu late refills", pattern_on ? "on" : "off",
-          static_cast<unsigned long>(computed), static_cast<unsigned long>(refills));
+    reply_pattern_status();
     return;
   }
   pattern::Pattern wanted = {pattern::Kind::Busy, 0, 0, 0};
@@ -1297,19 +1302,13 @@ void abandon_load() {
   drain();
 }
 
-void command_play_load(const char* text) {
-  char* end = nullptr;
-  const uint32_t steps = text == nullptr ? 0 : strtoul(text, &end, 10);
-  if (text == nullptr || *end != '\0' || steps == 0 || steps % 4 != 0) {
-    reply("ERR PLAY LOAD needs the number of steps that follow, a multiple of 4");
-    return;
-  }
+void command_play_load(uint32_t steps) {
   if (driven == 0) {
     reply("ERR PLAY drives the inputs OUT named, and none is named yet");
     return;
   }
   const uint32_t ports = ports_driven();
-  const uint32_t most = min(PLAY_MOST, PLAY_WORDS / ports) - PLAY_SPARE;
+  const uint32_t most = play::most_steps(ports);
   if (steps > most) {
     reply("ERR PLAY LOAD takes at most %lu steps with %lu of the three ports driven",
           static_cast<unsigned long>(most), static_cast<unsigned long>(ports));
@@ -1317,11 +1316,14 @@ void command_play_load(const char* text) {
   }
   pattern_stop();
   play_steps = 0;
+  play_done = false;
   uint32_t mask[PORT_COUNT];
   port_bits(driven, mask);
   describe("Loading");  // nothing is drawn while it does
   screen::finish();
   reply("OK PLAY READY %u", LOAD_BLOCK);
+  __HAL_RCC_D2SRAM1_CLK_ENABLE();
+  __HAL_RCC_D2SRAM2_CLK_ENABLE();
   uint32_t word = 0;
   for (uint32_t done = 0; done < steps;) {
     const uint32_t count = min(steps - done, static_cast<uint32_t>(LOAD_BLOCK / 4));
@@ -1343,7 +1345,7 @@ void command_play_load(const char* text) {
       for (uint8_t p = 0; p < PORT_COUNT; p++) {
         if (mask[p] == 0) continue;
         *at = (bits[p] & mask[p]) | ((~bits[p] & mask[p]) << 16);
-        at += steps + PLAY_SPARE;
+        at += steps + play::SPARE;
       }
     }
     done += count;
@@ -1351,11 +1353,11 @@ void command_play_load(const char* text) {
   }
   play_last = word & driven;
   for (uint32_t port = 0; port < ports; port++) {
-    uint32_t* spare = &play_words[port * (steps + PLAY_SPARE) + steps];
+    uint32_t* spare = &play_words[port * (steps + play::SPARE) + steps];
     const uint32_t last = spare[-1];
-    for (uint32_t i = 0; i < PLAY_SPARE; i++) spare[i] = last;
+    for (uint32_t i = 0; i < play::SPARE; i++) spare[i] = last;
   }
-  SCB_CleanDCache_by_Addr(play_words, (steps + PLAY_SPARE) * ports * sizeof(uint32_t));
+  SCB_CleanDCache_by_Addr(play_words, (steps + play::SPARE) * ports * sizeof(uint32_t));
   play_steps = steps;
   play_mask = driven;
   levels = play_first;
@@ -1364,31 +1366,40 @@ void command_play_load(const char* text) {
         static_cast<unsigned long>(driven));
 }
 
-void command_play(char** save) {
-  const char* what = strtok_r(nullptr, " \t", save);
-  const char* how = strtok_r(nullptr, " \t", save);
-  if (what != nullptr && strcmp(what, "LOAD") == 0) {
-    command_play_load(how);
-    return;
-  }
-  char* end = nullptr;
-  const uint32_t step_hz = what == nullptr ? 0 : strtoul(what, &end, 10);
-  if (what == nullptr || *end != '\0' || step_hz < LOOP_MIN_HZ || step_hz > LOOP_MAX_HZ ||
-      timer_clock() % step_hz != 0 || (how != nullptr && strcmp(how, "LOOP") != 0)) {
-    reply("ERR PLAY needs 10000 to 30000000 steps a second, a divisor of %lu, and LOOP or nothing; or "
-          "LOAD, STOP or STATUS",
-          static_cast<unsigned long>(timer_clock()));
-    return;
+// `rest` is the line behind the word PLAY.
+void command_play(const char* rest) {
+  const play::Command command = play::parse(rest, timer_clock());
+  switch (command.ask) {
+    case play::Ask::Stop:
+      pattern_stop();
+      reply("OK");
+      return;
+    case play::Ask::Status:
+      reply_pattern_status();
+      return;
+    case play::Ask::Load:
+      command_play_load(command.number);
+      return;
+    case play::Ask::WrongSteps:
+      reply("ERR PLAY LOAD needs the number of steps that follow, a multiple of 4");
+      return;
+    case play::Ask::WrongPlay:
+      reply("ERR PLAY needs 10000 to 30000000 steps a second, a divisor of %lu, and LOOP or nothing; or "
+            "LOAD, STOP or STATUS",
+            static_cast<unsigned long>(timer_clock()));
+      return;
+    case play::Ask::Play:
+      break;
   }
   if (play_steps == 0 || play_mask != driven) {
-    reply(play_steps == 0 ? "ERR nothing is loaded; PLAY LOAD first"
+    reply(play_steps == 0 ? "ERR nothing is loaded, or a PAT overwrote it; PLAY LOAD first"
                           : "ERR the steps were loaded for other inputs than OUT names now; load again");
     return;
   }
-  play_once = how == nullptr;
-  pattern_start({pattern::Kind::Play, step_hz, 0, 0});
+  play_once = !command.loop;
+  pattern_start({pattern::Kind::Play, command.number, 0, 0});
   reply("OK PLAY %lu steps at %lu a second on %08lx, %s", static_cast<unsigned long>(play_steps),
-        static_cast<unsigned long>(step_hz), static_cast<unsigned long>(driven),
+        static_cast<unsigned long>(command.number), static_cast<unsigned long>(driven),
         play_once ? "once" : "again and again");
 }
 
@@ -1631,16 +1642,7 @@ void handle(char* text) {
   } else if (strcmp(word, "PAT") == 0) {
     command_pattern(&save);
   } else if (strcmp(word, "PLAY") == 0) {
-    // STOP and STATUS are the pattern's. Looked at without strtok_r, which would end the line
-    // behind the word; `save` is null when nothing follows PLAY
-    const char* what = save == nullptr ? "" : save + strspn(save, " \t");
-    const size_t length = strcspn(what, " \t");
-    if ((length == 4 && strncmp(what, "STOP", 4) == 0) ||
-        (length == 6 && strncmp(what, "STATUS", 6) == 0)) {
-      command_pattern(&save);
-    } else {
-      command_play(&save);
-    }
+    command_play(save);
   } else if (strcmp(word, "ALL0") == 0) {
     pattern_stop();
     levels = 0;

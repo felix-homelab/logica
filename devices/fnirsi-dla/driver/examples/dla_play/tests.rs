@@ -12,6 +12,9 @@ use super::board::Board;
 use super::play::{Steps, difference, line_up, same_but_for_durations};
 use super::signals::{SIGNALS, Signal};
 
+/// The most the board takes with one of its ports driven (`play.h`).
+const MOST_STEPS: usize = 65_468;
+
 /// The steps as an analyser with its own clock and start sees them on eight inputs, with single steps
 /// late as the board sends them.
 fn seen(steps: &Steps, rate: f64) -> GenCapture {
@@ -56,7 +59,7 @@ fn every_signal_comes_back_as_it_was_and_fits_the_board() {
             240_000_000u32.is_multiple_of(signal.step_hz) && (10_000..=30_000_000).contains(&signal.step_hz)
         );
         let steps = Steps::of(&signal.capture().unwrap(), signal.step_hz).unwrap();
-        assert!(steps.words.len() <= 65_468 && steps.words.len().is_multiple_of(4), "{}", signal.name);
+        assert!(steps.words.len() <= MOST_STEPS && steps.words.len().is_multiple_of(4), "{}", signal.name);
         assert!(steps.inputs <= 0xf, "{}: IN0 to IN3 are enough", signal.name);
         if let Err(why) = played(signal, |_| {}) {
             wrong.push(format!("{}: {why}", signal.name));
@@ -194,4 +197,79 @@ fn a_measured_duration_may_differ_as_far_as_an_edge_may() {
     assert!(same("80 µs", "80.02 µs") && !same("80 µs", "80 ms"));
     // other numbers are what was decoded
     assert!(!same("command 45", "command 46") && !same("a 45", "a 45 b"));
+}
+
+/// Compiles the sketch's `play.h` and puts lines to it, among them those that this program sends. It is
+/// what the board runs. Needs a C++ compiler and says so where there is none.
+#[test]
+fn the_board_understands_what_is_sent() {
+    const HEADER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bench/weact-h743/weact_h743/play.h");
+    // what follows PLAY, and what the board makes of it: what is asked, the number, LOOP
+    let mut lines: Vec<(String, String)> = [
+        ("STOP", "0 0 0"),
+        ("STATUS", "1 0 0"),
+        (" \tSTATUS ", "1 0 0"),
+        ("LOAD 3200", "2 3200 0"),
+        ("LOAD\t  65468 ", "2 65468 0"),
+        ("30000000", "3 30000000 0"),
+        ("24000000 LOOP", "3 24000000 1"),
+    ]
+    .map(|(line, made)| (line.into(), made.into()))
+    .into();
+    let not_steps =
+        ["LOAD", "LOAD 0", "LOAD 6", "LOAD -4", "LOAD 4x", "LOAD 4 4", "LOAD 99999999999999999996"];
+    lines.extend(not_steps.map(|line| (line.into(), "4".into())));
+    let not_play = [
+        "",
+        " ",
+        "LOADS 4",
+        "STATUS 1",
+        "STOPPED",
+        "5000",
+        "7000000",
+        "40000000",
+        "24000000 loop",
+        "24000000 LOOP 2",
+        "24e6",
+    ];
+    lines.extend(not_play.map(|line| (line.into(), "5".into())));
+    for signal in SIGNALS {
+        lines.push((signal.step_hz.to_string(), format!("3 {} 0", signal.step_hz)));
+        let steps = Steps::of(&signal.capture().unwrap(), signal.step_hz).unwrap().words.len();
+        lines.push((format!("LOAD {steps}"), format!("2 {steps} 0")));
+    }
+    let folder = std::env::temp_dir().join(format!("logica-play-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = folder.join("main.cpp");
+    let program = folder.join(format!("play{}", std::env::consts::EXE_SUFFIX));
+    // each line is parsed twice and must be the same after it: the first version cut it
+    let text = format!(
+        "#include \"{}\"\n#include <cstdio>\nint main() {{\n\
+         const char* const lines[] = {{{}}};\n\
+         std::printf(\"%u %u %u\\n\", play::most_steps(1), play::most_steps(2), play::most_steps(3));\n\
+         std::printf(\"%d\\n\", (int)play::parse(nullptr, 240000000).ask);\n\
+         for (auto text : lines) {{\n  char line[96];\n  strcpy(line, text);\n\
+         play::parse(line, 240000000);\n  auto c = play::parse(line, 240000000);\n\
+         if (c.ask >= play::Ask::WrongSteps) std::printf(\"%d\\n\", (int)c.ask);\n\
+         else std::printf(\"%d %u %d\\n\", (int)c.ask, c.number, (int)c.loop);\n}}\n}}\n",
+        HEADER.replace('\\', "/"),
+        lines.iter().map(|(line, _)| format!("{line:?}")).collect::<Vec<_>>().join(", "),
+    );
+    std::fs::write(&source, text).unwrap();
+    let compiled =
+        std::process::Command::new("c++").arg("-std=c++17").arg(&source).arg("-o").arg(&program).output();
+    let Ok(compiled) = compiled else {
+        eprintln!("No C++ compiler (c++) here: play.h was not tried.");
+        return;
+    };
+    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    let ran = std::process::Command::new(&program).output().unwrap();
+    let said = String::from_utf8(ran.stdout).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    let mut said = said.lines();
+    assert_eq!(said.next(), Some(format!("{MOST_STEPS} 32704 21780").as_str()));
+    assert_eq!(said.next(), Some("5"));
+    for (line, made) in &lines {
+        assert_eq!(said.next(), Some(made.as_str()), "PLAY {line}");
+    }
 }
