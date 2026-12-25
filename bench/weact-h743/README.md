@@ -209,6 +209,9 @@ every setting:
 - Its other app, USB serial and CMSIS-DAP, **drives some of the terminals**. Send `STOP` before the
   button on the analyser is held to change apps, and check that it runs as an analyser before `OUT`.
 
+Send `ANALYSER WEACT` first: `OUT` then refuses channels it does not have, the level goes to D0 and D8,
+and the display shows the limit.
+
 | To see | Send | What is right |
 |---|---|---|
 | The channel order | `OUT ffff`, `PAT rare 100000 1` | after one second at random, every 5 s one pulse of 40 us on each channel in turn, CH0 first. A swap shows as pulses out of turn |
