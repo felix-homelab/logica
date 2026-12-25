@@ -772,7 +772,7 @@ fn a_stream_that_stops_or_fails_has_its_endpoint_started_again() {
     }]));
     let error = link.read_stream(0x81, 1024, 1024, Duration::from_millis(10), &mut |_| true).unwrap_err();
     assert!(error.to_string().contains("ended after 0 of 1024 bytes"), "{error}");
-    assert_eq!(link.transport.cleared(), [0x81]);
+    assert_eq!(link.transport.cleared(), [0x81, 0x02, 0x82], "an error may have come from any of them");
 }
 
 #[test]
@@ -959,6 +959,97 @@ fn a_device_unplugged_with_reads_waiting_ends_the_stream_and_cancels_them() {
     assert!(link.transport.waiting.is_empty());
 }
 
+#[test]
+fn a_command_that_failed_does_not_keep_the_next_one_from_its_answer() {
+    use crate::recover::tests::Stuck;
+    let describe = crate::ours_wire::describe();
+    for fails in super::COMMAND_ENDPOINTS {
+        let mut link = UsbLink::new(Stuck { fails: vec![fails], ..Stuck::new(&[]) });
+        let failed = link.send(&describe).and_then(|()| link.receive(Duration::from_secs(1)));
+        assert!(failed.unwrap_err().0.contains(&format!("0x{fails:02x}")));
+        // both, as the computer and the analyser may no longer agree on either
+        assert_eq!(link.transport.cleared, super::COMMAND_ENDPOINTS);
+        assert!(link.transport.stopped.is_empty());
+        link.send(&describe).unwrap();
+        let reply = link.receive(Duration::from_secs(1)).unwrap().unwrap();
+        assert!(crate::ours_wire::parse_describe(&reply).is_ok(), "{reply:02x?}");
+    }
+}
+
+#[test]
+fn a_command_that_is_not_taken_starts_its_endpoint_again() {
+    let mut link =
+        UsbLink::new(ReplayTransport::new(vec![Step::BulkInPending { endpoint: 0x82, len: 1024 }]));
+    // a reply that does not come is no error: the caller may go on waiting
+    assert_eq!(link.receive(Duration::from_millis(1)).unwrap(), None);
+    assert!(link.transport.cleared().is_empty());
+    let mut link = UsbLink::new(Untaken::default());
+    assert!(link.send(&[0x0A, 0xD0]).unwrap_err().0.contains("did not take the command"));
+    assert_eq!((link.transport.0.as_slice(), link.transport.1), (&super::COMMAND_ENDPOINTS[..], 1));
+}
+
+/// Takes no command. The endpoints that were started again, and how often all was cancelled.
+#[derive(Default)]
+struct Untaken(Vec<u8>, u32);
+
+impl Transport for Untaken {
+    fn control_in(&mut self, _: ControlRequest, _: usize, _: Duration) -> Result<Vec<u8>, DeviceError> {
+        Err(DeviceError::new("No control requests."))
+    }
+    fn control_out(&mut self, _: ControlRequest, _: &[u8], _: Duration) -> Result<(), DeviceError> {
+        Err(DeviceError::new("No control requests."))
+    }
+    fn submit_bulk_in(&mut self, _: u8, _: usize) -> Result<u64, DeviceError> {
+        Ok(1)
+    }
+    fn submit_bulk_out(&mut self, _: u8, _: Vec<u8>) -> Result<u64, DeviceError> {
+        Ok(1)
+    }
+    fn reap(&mut self, _: Duration) -> Result<Option<TransferDone>, DeviceError> {
+        Ok(None)
+    }
+    fn cancel_all(&mut self) {
+        self.1 += 1;
+    }
+    fn clear_halt(&mut self, endpoint: u8) -> Result<(), DeviceError> {
+        assert_eq!(self.1, 1, "cancelled first");
+        self.0.push(endpoint);
+        Ok(())
+    }
+}
+
+#[test]
+fn a_stream_that_fails_leaves_every_endpoint_ready_and_says_whose_failure_it_was() {
+    use crate::recover::tests::Stuck;
+    let describe = crate::ours_wire::describe();
+    let stream = |when_quiet| Stream {
+        endpoint: 0x81,
+        total: usize::MAX,
+        chunk: 1024,
+        timeout: Duration::ZERO,
+        when_quiet,
+    };
+    for fails in [0x81, 0x02, 0x82] {
+        let after = u32::from(fails == 0x81) * 5;
+        let mut link = UsbLink::new(Stuck { fails: vec![fails], after, ..Stuck::new(&[]) });
+        let error = if fails == 0x81 {
+            link.read_stream(0x81, usize::MAX, 1024, Duration::ZERO, &mut |_| true).unwrap_err().0
+        } else {
+            // the command that starts it
+            link.command_then_stream(&describe, &mut |_| Ok(()), stream(None), &mut |_| true).unwrap_err().0
+        };
+        assert!(error.contains(&format!("0x{fails:02x}")), "{error}");
+        assert_eq!(error.contains("The stream failed after 5120 bytes"), fails == 0x81, "{error}");
+        assert_eq!(link.transport.cleared, [0x81, 0x02, 0x82], "{fails:#x}");
+        link.send(&describe).unwrap();
+        assert!(link.receive(Duration::from_secs(1)).unwrap().is_some());
+    }
+    // a command sent beside a quiet stream
+    let mut link = UsbLink::new(Quiet { reply_fails: true, ..Quiet::default() });
+    let error = link.stream(None, stream(Some([0x0A, 0xD3])), &mut |_| true).unwrap_err().0;
+    assert!(error.starts_with("A command beside the stream failed after 0 bytes."), "{error}");
+}
+
 /// A stream that is quiet until a command has been answered: the reads of the stream stay
 /// waiting, and the command's two transfers finish.
 #[derive(Default)]
@@ -968,6 +1059,8 @@ struct Quiet {
     commands: Vec<Vec<u8>>,
     /// The reply is held back until the reader has given the stream up.
     reply_late: bool,
+    /// The reply's transfer fails.
+    reply_fails: bool,
     waits: u32,
     next: u64,
 }
@@ -999,7 +1092,14 @@ impl Transport for Quiet {
         if self.reply_late && self.waits < 3 {
             return Ok(None);
         }
-        Ok(self.finished.pop_front())
+        let done = self.finished.pop_front();
+        if self.reply_fails && done.as_ref().is_some_and(|done| !done.data.is_empty()) {
+            return Err(DeviceError::new("Stalled."));
+        }
+        Ok(done)
+    }
+    fn failed_endpoint(&self) -> Option<u8> {
+        self.reply_fails.then_some(0x82)
     }
     fn cancel_all(&mut self) {
         self.reads.clear();

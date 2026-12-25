@@ -24,7 +24,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::time::Duration;
 
-use logica_device::{DeviceError, Transport};
+use logica_device::{DeviceError, TransferDone, Transport};
 
 use crate::boot_wire::{
     self as wire, BuildError, Command, Description, MEMORY_CODE, MEMORY_FPGA, Record, Refusal, ReplyError,
@@ -114,6 +114,7 @@ pub struct UsbLink<T: Transport> {
 /// What `0x82` is read with. The bootloader answers with 64 bytes; FNIRSI's application answers
 /// `0x81` with a longer packet, and a read must be whole max packets (1024 on USB 3).
 const READ_BYTES: usize = 1024;
+const COMMAND_ENDPOINTS: [u8; 2] = [wire::COMMAND_ENDPOINT, wire::REPLY_ENDPOINT];
 const SEND_TIMEOUT: Duration = Duration::from_secs(2);
 /// The least a reply sent with a stream is waited for, however short the stream's waits are.
 const REPLY_WAIT: Duration = Duration::from_secs(3);
@@ -153,16 +154,34 @@ impl<T: Transport> UsbLink<T> {
         self
     }
 
-    /// Cancels what waits and starts `endpoint` again. A failure of that is not reported: the
-    /// caller is already reporting why the stream ended, and the next use says if it is stuck.
-    fn restart_endpoint(&mut self, endpoint: u8) {
+    /// Cancels what waits and starts these endpoints again, up to the first where that fails: the
+    /// analyser is then gone or answers nothing, and each more would only take its time. A failure
+    /// of that is not reported: the caller is already reporting what went wrong before, and the
+    /// next use says if it is stuck.
+    fn restart(&mut self, endpoints: &[u8]) {
         self.transport.cancel_all();
-        let _ = self.transport.clear_halt(endpoint);
+        for &endpoint in endpoints {
+            if self.transport.clear_halt(endpoint).is_err() {
+                break;
+            }
+        }
+    }
+
+    /// The next finished transfer of a command or a reply. After one that failed both endpoints
+    /// are started again: a failed one stays stopped on the computer, also for the next program,
+    /// and then every later command fails.
+    fn reap_command(&mut self, timeout: Duration) -> Result<Option<TransferDone>, DeviceError> {
+        let reaped = self.transport.reap(timeout);
+        if reaped.is_err() {
+            self.restart(&COMMAND_ENDPOINTS);
+        }
+        reaped
     }
 
     /// A stream read, with a command sent once its first reads wait when `first` has one.
     /// However the stream ends early, its endpoint is started again, on the computer and in
-    /// the analyser: without that the next stream fails at once.
+    /// the analyser: without that the next stream fails at once. After a failure the command
+    /// endpoints are too, as it may have been theirs.
     fn stream(
         &mut self,
         first: Option<(&[u8], &mut Answer<'_>)>,
@@ -170,6 +189,7 @@ impl<T: Transport> UsbLink<T> {
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
         let Stream { endpoint, total, chunk, timeout, when_quiet } = stream;
+        let all = [endpoint, wire::COMMAND_ENDPOINT, wire::REPLY_ENDPOINT];
         let (mut asked, mut got, mut waiting) = (0, 0, 0);
         let ask = |link: &mut Self, asked: &mut usize, waiting: &mut usize| -> Result<(), DeviceError> {
             while *asked < total && *waiting < link.reads_waiting {
@@ -193,17 +213,17 @@ impl<T: Transport> UsbLink<T> {
                     Ok(Some(done)) if done.id == read => {
                         replied = true;
                         if let Err(error) = answer(&done.data) {
-                            self.restart_endpoint(endpoint);
+                            self.restart(&[endpoint]);
                             return Err(error);
                         }
                     }
                     Ok(Some(done)) => early.push_back(done),
                     Ok(None) => {
-                        self.restart_endpoint(endpoint);
+                        self.restart(&all);
                         return Err(no_answer());
                     }
                     Err(error) => {
-                        self.restart_endpoint(endpoint);
+                        self.restart(&all);
                         return Err(error);
                     }
                 }
@@ -235,8 +255,12 @@ impl<T: Transport> UsbLink<T> {
                         continue;
                     }
                     Err(error) => {
+                        let what = match self.transport.failed_endpoint() {
+                            Some(failed) if failed != endpoint => "A command beside the stream failed",
+                            _ => "The stream failed",
+                        };
                         break Err(DeviceError::new(format!(
-                            "The stream failed after {}. {error}",
+                            "{what} after {}. {error}",
                             so_much(got, total)
                         )));
                     }
@@ -260,8 +284,10 @@ impl<T: Transport> UsbLink<T> {
             let Ok(Some(done)) = self.transport.reap(REPLY_WAIT) else { break };
             aside.retain(|&id| id != done.id);
         }
-        if !matches!(ended, Ok(true)) {
-            self.restart_endpoint(endpoint);
+        match ended {
+            Ok(true) => {}
+            Ok(false) => self.restart(&[endpoint]),
+            Err(_) => self.restart(&all),
         }
         ended
     }
@@ -277,10 +303,10 @@ impl<T: Transport> UsbLink<T> {
 impl<T: Transport> Link for UsbLink<T> {
     fn send(&mut self, command: &[u8]) -> Result<(), DeviceError> {
         self.transport.submit_bulk_out(wire::COMMAND_ENDPOINT, command.to_vec())?;
-        match self.transport.reap(SEND_TIMEOUT)? {
+        match self.reap_command(SEND_TIMEOUT)? {
             Some(_) => Ok(()),
             None => {
-                self.transport.cancel_all();
+                self.restart(&COMMAND_ENDPOINTS);
                 Err(DeviceError::new("The analyser did not take the command within 2 seconds."))
             }
         }
@@ -309,7 +335,7 @@ impl<T: Transport> Link for UsbLink<T> {
 
     fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError> {
         self.transport.submit_bulk_in(wire::REPLY_ENDPOINT, READ_BYTES)?;
-        match self.transport.reap(timeout)? {
+        match self.reap_command(timeout)? {
             Some(done) => Ok(Some(done.data)),
             None => {
                 self.transport.cancel_all();
