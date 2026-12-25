@@ -14,6 +14,7 @@ use logica_fnirsi_dla_protocol::packed::Width;
 use logica_fnirsi_dla_protocol::settings::{Condition, Level, TriggerTable};
 
 use crate::capture::{MAX_SAMPLES, capabilities, width_for};
+use crate::threshold::Threshold;
 
 /// The rates a person is offered, as far as a design's base rate and divider allow them.
 const RATES_HZ: [f64; 25] = [
@@ -64,7 +65,8 @@ fn takes(report: &Report, mode: &Mode, divide: u32, most_divide: u32) -> bool {
 /// width that says so), and for each width it offers (with the memory as it is) the top rate for
 /// that many channels, the top of its rates that pack where it has them (gap-free only while
 /// the signal packs: [`Plan::packs`]); and the levels of the trigger table it takes, or else one
-/// trigger level with a window and none without. `None` when the report offers no width, in which case the fixed capabilities stand.
+/// trigger level with a window and none without; and the threshold, when the design says which
+/// voltage its settings give ([`Threshold::of_design`]). `None` when the report offers no width, in which case the fixed capabilities stand.
 pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities> {
     let modes = report.offered();
     modes.last()?;
@@ -123,6 +125,7 @@ pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities>
         limits,
         max_samples: Some(MAX_SAMPLES),
         modes: vec![CaptureMode::Stream],
+        threshold: Threshold::of_design(report).map(|threshold| threshold.range()),
         trigger_levels: table_trigger(report)
             .map_or_else(|| u32::from(has_trigger(report)), |caps| u32::from(caps.levels)),
         ..capabilities(inputs)

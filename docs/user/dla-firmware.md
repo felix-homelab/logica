@@ -50,7 +50,7 @@ What is different:
 | | State |
 |---|---|
 | Capture on USB 3 only. On a USB 2 port the analyser cannot capture, and the app says why | The reason it gives has not run on a device |
-| **The threshold cannot be chosen.** It is set for 3.3 V logic; FNIRSI's firmware takes -5 V to +5 V | Not measured in volts |
+| **The threshold cannot be chosen yet.** It is set for 3.3 V logic; FNIRSI's firmware takes -5 V to +5 V | Not measured in volts |
 | Trigger: up to 16 levels, with 32 samples kept from before it. None when 1 or 2 channels are captured at 1 GS/s | On a device with the test pattern, not on the inputs |
 | PWM outputs: set between captures, not during one. They go off when the computer is silent for 5 s, as when it sleeps | Not run on a device |
 | Dropped samples are counted and shown in the capture | On a device with the test pattern |
@@ -101,6 +101,7 @@ build has not run on a device.
    - It is experimental and has run on one analyser only.
    - It has no Buffer mode: a capture is sent to the computer while it runs.
    - It captures on USB 3 only. On a USB 2 port the analyser cannot capture.
+   - The threshold cannot be chosen yet. It is set for 3.3 V logic.
    - FNIRSI's own software does not work with it.
    - The way back is FNIRSI's firmware file for your model. Download it from FNIRSI's site before
      you start.

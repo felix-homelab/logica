@@ -494,13 +494,14 @@ lanes in use since 0.6.0, in simulation ([gateware/fast](../../../gateware/fast/
 settings and the status"), and its release build tags 9 and 11; no design sends tag 10 yet. On a
 device the status words and tag 9 have been used with build 228 ("The driver's side of the table");
 tag 11 and the lanes in use have not. The driver uses tags 9, 11 and 12, for the trigger, the
-outputs ("The driver's side of the outputs") and the lanes in use, and does not use tag 10 yet. A
+outputs ("The driver's side of the outputs") and the lanes in use, and tag 10 for the threshold in
+volts once a design sends it ("The driver's side of the threshold"). A
 field that is absent means the design does not have the feature.
 
 | Tag | Content |
 |---|---|
 | 9 trigger | word 0: levels (1 to 16) in bits 7:0, the most count of a level in 15:8, flags in 23:16 (bit 0: sees inputs not captured; bit 1: works when folded). Word 1: words sent from before the trigger |
-| 10 threshold | 8 words: the duty's steps, the settling time in µs, the lowest and highest voltage, then for sign 0 and sign 1 the voltage at duty 0 and per step. Voltages are signed µV |
+| 10 threshold | 8 words: the duty's steps (at most 2,048), the settling time in µs, the lowest and highest voltage, then for sign 0 and sign 1 the voltage at duty 0 and per step. Voltages are signed µV |
 | 11 outputs | how many (1 to 4), the unit of period and high time in ps, the longest period in units |
 | 12 settings | the settings version (1), how many status words follow the report (6 or more), flags (bit 0: the start's word 10 names the lanes in use) |
 
@@ -586,6 +587,29 @@ off and stays off. The design is asked for more than one answer and the last one
 does not answer is sent an off. The engine asks for this at every `device.list` and `session.get`
 (`Device::refresh_outputs`), and the window says that an output went off and why. Against the fake
 firmware and design; a sleeping computer has not been tried.
+
+### The driver's side of the threshold
+
+The driver (`driver/src/threshold.rs`, #241, slice D3, added 2026-12-24) sets the threshold in volts
+**only with a design that reports tag 10. No design does**: no voltage has been measured, so with
+every design there is, the driver says that the threshold is fixed, as before, and sends duty 384 and
+sign 0. What follows is tested with made-up voltages against the fake firmware, and nothing of it has
+run on a device.
+
+- **Offered**: the whole hundredths of a volt in the design's range, at most the stock analyser's
+  -5 V to +5 V. Nothing is offered when a voltage in the range is one neither sign gives, when 1.6 V is
+  not in it, when the duty has more than 2,048 steps, or when settling takes more than 1 s.
+- **Volts to a setting** (`ThresholdCaps::setting`): the nearest duty. Where both signs reach a
+  voltage, the one with the finer steps is taken, sign 0 when they are alike. So the sign changes at
+  one voltage only, where the finer line ends.
+- **When none is chosen**: 1.6 V, as the stock driver.
+- **What a capture says** of its threshold is the voltage the setting gives, to the hundredth: with
+  steps coarser than 0.01 V not always the one asked for.
+- **Settling**: a start sets the threshold at once, and sampling begins with the first credit
+  ([gateware/stream](../../../gateware/stream/README.md)). When duty or sign differ from the last
+  start's, or are not known (after opening, after a start that failed), the driver waits the
+  report's settling time between the two. The stock analyser takes the first 1,024 samples at
+  the old threshold ([PROTOCOL.md](PROTOCOL.md)).
 
 ## The trigger
 
