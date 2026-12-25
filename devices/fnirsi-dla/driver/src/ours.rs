@@ -111,8 +111,14 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(3);
 /// How many bytes one read of a stream asks for: whole bursts of `burst` bytes, as many as
 /// fit in `most`, or one burst only where that is faster ([`crate::boot::BURST_READS`]).
 fn read_size(burst: usize, most: usize) -> usize {
-    if crate::boot::BURST_READS { burst } else { burst * (most / burst).max(1) }
+    read_size_of(burst, most, if crate::boot::BURST_READS { 1 } else { usize::MAX })
 }
+
+/// `bursts` whole bursts, or as many as fit in `most`; one at least.
+fn read_size_of(burst: usize, most: usize, bursts: usize) -> usize {
+    burst * bursts.min(most / burst).max(1)
+}
+
 /// Listening takes the supply off for 200 ms and then listens for up to 4 s.
 const HEARD_WITHIN: Duration = Duration::from_secs(8);
 
@@ -141,6 +147,9 @@ pub struct Firmware<L: Link> {
     arm_tenths: u8,
     /// Whether a quiet relay is sent a command ([`Self::set_quiet_command`]).
     speaks_when_quiet: bool,
+    /// Bursts one read of a relay asks for, instead of what [`read_size`] says
+    /// ([`Self::with_bursts_a_read`]).
+    bursts_a_read: Option<usize>,
     /// What tells the time. The wall clock, because it goes on while the computer sleeps:
     /// `Instant` does not on macOS and Linux. A clock that was set back counts as silence too,
     /// which only costs a question.
@@ -251,6 +260,7 @@ impl<L: Link> Firmware<L> {
             description,
             arm_tenths: 0,
             speaks_when_quiet: false,
+            bursts_a_read: None,
             clock: Box::new(SystemTime::now),
             heard: SystemTime::now(),
             lapsed: false,
@@ -492,6 +502,15 @@ impl<L: Link> Firmware<L> {
         }
     }
 
+    /// Has each read of a relay ask for so many bursts, but for no more than half a second of the
+    /// stream: fewer reads to finish and to ask for, each of which the host takes more slowly
+    /// ([`crate::boot::BURST_READS`]). For the bench (#255).
+    #[must_use]
+    pub fn with_bursts_a_read(mut self, bursts: Option<usize>) -> Self {
+        self.bursts_a_read = bursts;
+        self
+    }
+
     /// A relay as [`Self::stream_relay`] that `take` may end early by returning false: the
     /// reads still waiting are cancelled and the stream endpoint is started again, which
     /// ends the firmware's relay. When nothing came for `quiet`, `take` gets an empty piece
@@ -510,7 +529,11 @@ impl<L: Link> Firmware<L> {
         let burst = usize::from(packets) * wire::STREAM_PACKET;
         let half_second =
             usize::try_from(per_second / 2).unwrap_or(usize::MAX).saturating_mul(wire::STREAM_PACKET);
-        let chunk = read_size(burst, half_second.min(1 << 20));
+        let most = half_second.min(1 << 20);
+        let chunk = match self.bursts_a_read {
+            Some(bursts) => read_size_of(burst, most, bursts),
+            None => read_size(burst, most),
+        };
         let bursts = bursts.unwrap_or(wire::RELAY_UNTIL_STOPPED);
         let command = if self.arm_tenths == 0 {
             wire::stream_relay(packets, bursts).to_vec()
@@ -877,6 +900,9 @@ pub(crate) mod tests {
                 if crate::boot::BURST_READS {
                     assert_eq!(size, burst);
                 }
+                // the bench's own number of bursts, within the same limit
+                let eight = super::read_size_of(burst, most, 8);
+                assert_eq!(eight, burst * (most / burst).clamp(1, 8), "{packets} packets, at most {most}");
             }
         }
     }

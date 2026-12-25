@@ -6,7 +6,7 @@
 //! ```text
 //! cargo run --release -p logica-fnirsi-dla --example dla_accept -- <kind> <steps/s> <seed>
 //!     [--rate 50000000] [--channels 32] [--wired ffffffff] [--seconds 60] [--tolerance-ns 500]
-//!     [--trigger] [--queue-mb 8] [--reads 256] [--urgent none|link|all]
+//!     [--trigger] [--queue-mb 8] [--reads 256] [--bursts n] [--urgent none|link|all]
 //! ```
 //!
 //! `kind`, `steps/s` and `seed` are those of the board's `PAT` command. Start this first and

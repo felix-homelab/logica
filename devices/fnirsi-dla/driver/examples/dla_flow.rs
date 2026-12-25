@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cargo run --release -p logica-fnirsi-dla --example dla_flow -- [--rate 500000000]
-//!     [--channels 4] [--seconds 60] [--queue-mb 8] [--reads 256] [--urgent none|link|all]
+//!     [--channels 4] [--seconds 60] [--queue-mb 8] [--reads 256] [--bursts n] [--urgent none|link|all]
 //! ```
 //!
 //! The last three change the driver's intake for this run (`common/switches.rs`).
@@ -99,6 +99,15 @@ fn main() -> ExitCode {
     }
 }
 
+/// Whether the link kept pace with the signal. The analyser's memory hides a link that is too
+/// slow until it is full, so a short capture without a drop does not say so (#255).
+fn behind(read: f64, signal: f64) -> String {
+    format!(
+        "Pace: {signal:.2} s of signal were read in {read:.2} s, {:.1} % longer than they took.",
+        if signal > 0.0 { 100.0 * (read / signal - 1.0) } else { 0.0 }
+    )
+}
+
 /// Whether nothing was dropped.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
 fn run(options: &Options) -> Result<bool, String> {
@@ -128,7 +137,10 @@ fn run(options: &Options) -> Result<bool, String> {
     );
     // said also when the capture failed
     match bench.flow() {
-        Some(flow) => println!("{flow}"),
+        Some(flow) => {
+            println!("{flow}");
+            println!("{}", behind(flow.link.seconds(), sink.end as f64 / options.rate_hz));
+        }
         None => println!("This firmware's captures have no stages to measure."),
     }
     let outcome = outcome?;
@@ -165,6 +177,13 @@ mod tests {
         {
             assert_eq!(read(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_link_that_is_too_slow_shows_before_anything_is_dropped() {
+        assert!(behind(12.78, 12.0).ends_with("6.5 % longer than they took."));
+        assert!(behind(12.0, 12.0).contains(" 0.0 % longer"));
+        assert!(behind(0.0, 0.0).contains(" 0.0 % longer"), "a capture without a sample");
     }
 
     #[test]

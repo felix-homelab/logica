@@ -1252,3 +1252,21 @@ fn the_model_byte_is_chosen_as_the_firmware_chooses_it() {
         }
     }
 }
+
+#[test]
+fn reads_that_were_there_are_told_apart_from_reads_that_were_waited_for() {
+    let reaps = Arc::new(Reaps::default());
+    reaps.got(Duration::from_nanos(800));
+    reaps.got(Duration::from_micros(12));
+    reaps.got(Duration::from_micros(15));
+    reaps.asked(Duration::from_micros(5));
+    let sums =
+        Reaped { ready: 1, waited: 2, waiting: Duration::from_micros(27), asking: Duration::from_micros(5) };
+    assert_eq!(reaps.take(), sums);
+    assert_eq!(reaps.take(), Reaped::default(), "each capture counts for itself");
+    // a link that counts counts every read of a stream it took
+    let mut link = UsbLink::new(Counting::default()).with_reads_waiting(8).counting(Arc::clone(&reaps));
+    assert!(link.read_stream(0x81, 32 * 1024, 1024, Duration::from_millis(10), &mut |_| true).unwrap());
+    let got = reaps.take();
+    assert_eq!(got.ready + got.waited, 32);
+}

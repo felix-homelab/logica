@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::stages::PIECES_BYTES;
-use crate::boot::READS_WAITING;
+use crate::boot::{READS_WAITING, Reaped, Reaps};
 
 /// The times something waited.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,12 +92,14 @@ pub struct Flow {
     pub queues: [QueueFlow; 3],
     /// From the first read of the link to the end of the last stage.
     pub took: Duration,
+    /// How the reads were got, when the link counts it.
+    pub reaped: Reaped,
 }
 
 impl Flow {
     pub(super) fn new(link: LinkFlow, queues: [QueueFlow; 3], ended: Instant) -> Self {
         let took = link.first.map_or(Duration::ZERO, |first| ended.saturating_duration_since(first));
-        Self { link, queues, took }
+        Self { link, queues, took, reaped: Reaped::default() }
     }
 }
 
@@ -114,6 +116,15 @@ impl fmt::Display for Flow {
             longest_at.as_secs_f64(),
             self.queues[0].full
         )?;
+        let Reaped { ready, waited, waiting, asking } = self.reaped;
+        if ready + waited > 0 {
+            write!(
+                out,
+                "\nThe link: {ready} reads were there already, {waited} were waited for, {:.3} s together; asking for new ones took {:.3} s",
+                waiting.as_secs_f64(),
+                asking.as_secs_f64()
+            )?;
+        }
         for (at, name) in ["Framing", "Decoding", "Feeding"].into_iter().enumerate() {
             let queue = &self.queues[at];
             // the last stage hands to the sink, whose time is its own
@@ -158,12 +169,19 @@ pub struct Tuning {
     pub first_queue: usize,
     /// How many reads of the stream wait at once.
     pub reads_waiting: usize,
+    /// Bursts one read asks for; `None` is the driver's own choice, one on macOS.
+    pub bursts_a_read: Option<usize>,
     pub urgent: Urgent,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self { first_queue: PIECES_BYTES, reads_waiting: READS_WAITING, urgent: Urgent::None }
+        Self {
+            first_queue: PIECES_BYTES,
+            reads_waiting: READS_WAITING,
+            bursts_a_read: None,
+            urgent: Urgent::None,
+        }
     }
 }
 
@@ -174,6 +192,7 @@ impl Default for Tuning {
 pub struct Bench {
     pub tuning: Tuning,
     flow: Arc<Mutex<Option<Flow>>>,
+    pub(crate) reaps: Arc<Reaps>,
 }
 
 impl Bench {
@@ -188,6 +207,7 @@ impl Bench {
     }
 
     pub(super) fn ran(&self, flow: Flow) {
+        let flow = Flow { reaped: self.reaps.take(), ..flow };
         *self.flow.lock().unwrap_or_else(PoisonError::into_inner) = Some(flow);
     }
 }
@@ -241,6 +261,7 @@ mod tests {
         let bench = Bench::default();
         let kept = bench.clone();
         assert!(kept.flow().is_none());
+        assert!(!Flow::default().to_string().contains("The link:"), "nothing was counted");
         bench.ran(Flow { took: Duration::from_secs(3), ..Flow::default() });
         assert_eq!(kept.flow().unwrap().took, Duration::from_secs(3));
     }
