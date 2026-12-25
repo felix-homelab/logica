@@ -517,7 +517,11 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 
 `recover` is for an analyser that is on USB and answers no command (#300): it clears the halts of
 its endpoints, then resets it over USB, asks after each step and stops at the first that helps. It
-writes nothing, and an FPGA image loaded over USB stays.
+writes nothing, and an FPGA image loaded over USB stays. **Use it only when the analyser is the only
+device with USB ID `1a86:5537` plugged in.** It cannot ask first who it talks to, and its filter goes
+by the names in the computer's list: a DLA with FNIRSI's firmware passes it, and so does another
+maker's device that has no name. Such a device is sent the command, and is reset when it does not
+answer as ours does.
 
 `scan` pulls every line the MCU does not drive down and up and says which follow the pull;
 a line that does not is held by the FPGA. The command bytes are in the protocol crate
@@ -1252,8 +1256,11 @@ and its loop did not stand still for good.
 Starting `0x02` and `0x82` again too (the driver does since) makes it rarer at most: the same tool on
 that driver hung once in three runs of 15 captures, at the twelfth failure, and the reset helped again.
 In both hangs `0x02` and `0x81` had failed in the same millisecond; that also happened three times
-without a hang. After each of the 91 single runs with a failure (one failure to a run) the
-analyser answered.
+without a hang. After each of the 92 single runs with a failure (one failure to a run) the
+analyser answered: the 85 in the table that broke, the ninth stream of the test pattern, and 6 with the
+relay in bursts of 8 packets. Those 6 are not in the table because they show nothing about what is
+sent beside a stream: each failed after 8,192 bytes, before anything was sent, also the one where
+nothing was to be sent. Why is not known.
 
 **What is left as the cause.**
 
