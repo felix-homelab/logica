@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use crate::{ControlRequest, DeviceError, TransferDone, Transport};
 use nusb::MaybeFuture;
-use nusb::transfer::{Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, Recipient};
+use nusb::transfer::{Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, Recipient, TransferError};
 
 /// A bulk transfer that has been submitted and is waiting for its completion.
 #[derive(Clone, Copy, Debug)]
@@ -249,6 +249,22 @@ fn transfer_failed(p: Pending, error: impl Display) -> DeviceError {
     failed(&format!("The USB {what} endpoint 0x{:02x} failed", p.endpoint), error)
 }
 
+/// What a cancelled read had brought, `None` when that is nothing. One that finished before the
+/// cancel reached it brought all it asked for, and one that was cut off a part of it.
+fn taken_back(
+    p: Pending,
+    completion: nusb::transfer::Completion,
+) -> Result<Option<TransferDone>, DeviceError> {
+    match completion.status {
+        Ok(()) | Err(TransferError::Cancelled) => {
+            let mut data = completion.buffer.into_vec();
+            data.truncate(completion.actual_len);
+            Ok((!data.is_empty()).then_some(TransferDone { id: p.id, data }))
+        }
+        Err(error) => Err(transfer_failed(p, error)),
+    }
+}
+
 /// Maps the raw `bmRequestType` bits to nusb's type and recipient enums.
 ///
 /// The direction bit is the transport method's (read or write), so it is ignored here.
@@ -411,6 +427,34 @@ impl Transport for NusbTransport {
         self.pending.clear();
     }
 
+    fn take_back(&mut self, endpoint: u8) -> Result<Vec<TransferDone>, DeviceError> {
+        self.failed = None;
+        let Some(reads) = self.ins.get_mut(&endpoint) else { return Ok(Vec::new()) };
+        reads.cancel_all();
+        // each still completes, in order, and says how much it had brought
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut brought = Vec::new();
+        while let Some(at) = self.pending.iter().position(|p| p.kind == Kind::In && p.endpoint == endpoint) {
+            let p = self.pending[at];
+            let left = deadline.saturating_duration_since(Instant::now());
+            let taken = match self.poll(p, left) {
+                Some(completion) => {
+                    self.pending.remove(at);
+                    taken_back(p, completion)
+                }
+                None => Err(transfer_failed(p, "it did not come back within a second of its cancel")),
+            };
+            match taken {
+                Ok(done) => brought.extend(done),
+                Err(error) => {
+                    self.failed = Some(endpoint);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(brought)
+    }
+
     fn clear_halt(&mut self, endpoint: u8) -> Result<(), DeviceError> {
         let what = format!("The analyser's endpoint 0x{endpoint:02x} could not be started again");
         if endpoint & 0x80 != 0 {
@@ -430,6 +474,22 @@ mod tests {
         let said = |kind, endpoint| transfer_failed(Pending { id: 1, kind, endpoint }, "endpoint stalled").0;
         assert_eq!(said(Kind::In, 0x81), "The USB read from endpoint 0x81 failed: endpoint stalled.");
         assert_eq!(said(Kind::Out, 0x02), "The USB write to endpoint 0x02 failed: endpoint stalled.");
+    }
+
+    #[test]
+    fn a_read_taken_back_gives_what_it_had_brought() {
+        let p = Pending { id: 7, kind: Kind::In, endpoint: 0x81 };
+        let back = |data: Vec<u8>, status| {
+            let completion =
+                nusb::transfer::Completion { actual_len: data.len(), buffer: data.into(), status };
+            taken_back(p, completion)
+        };
+        let some = |data| Ok(Some(TransferDone { id: 7, data }));
+        assert_eq!(back(vec![1; 4096], Ok(())), some(vec![1; 4096]), "it finished before the cancel");
+        assert_eq!(back(vec![2; 1024], Err(TransferError::Cancelled)), some(vec![2; 1024]), "a part");
+        assert_eq!(back(Vec::new(), Err(TransferError::Cancelled)), Ok(None));
+        let failed = back(vec![3; 1024], Err(TransferError::Stall)).unwrap_err();
+        assert!(failed.0.starts_with("The USB read from endpoint 0x81 failed"), "{failed}");
     }
 
     #[test]

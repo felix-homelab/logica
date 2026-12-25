@@ -35,6 +35,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A capture that waits for its trigger is no longer at risk from Logica's own command.** With Logica's
+  firmware on the DLA the app speaks to the analyser while it waits, and a trigger at that very moment
+  could break the USB link. The app now stops asking for samples first, and does it every 2.5 s
+  instead of four times a second. Tested against a simulated analyser; not run on a device. (#347)
+
 - **A failed USB command to a DLA with Logica's firmware no longer stops the commands after it.** Only
   the stream's endpoint was started again after an error, so a later command could fail with
   "endpoint stalled" until the analyser was plugged in again. The error now also names the endpoint

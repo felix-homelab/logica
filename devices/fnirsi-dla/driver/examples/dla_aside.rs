@@ -4,7 +4,7 @@
 //! switched on.
 //!
 //! ```text
-//! cargo run --release -p logica-fnirsi-dla --example dla_aside -- <channels> <MS/s> [captures] [seconds] [ms] [commands|packets|status] [quiet [settle us] [reads]]
+//! cargo run --release -p logica-fnirsi-dla --example dla_aside -- <channels> <MS/s> [captures] [seconds] [ms] [commands|packets|status|back] [quiet [settle us] [reads]]
 //! ```
 //!
 //! Each of the `captures` (10) takes `seconds` (2). One command is on its way at a time, `0xD3`
@@ -17,6 +17,11 @@
 //! The last word says what is sent: `commands` as above; `packets`, two bytes on the command
 //! endpoint that are no command and have no reply; or `status`, the standard status request on
 //! endpoint 0, one at a time while the reads wait. So a failure can be put down to an endpoint.
+//!
+//! `back` sends nothing. It makes the driver take its waiting reads back every `ms` and ask again, in
+//! the middle of the stream: the driver does that before it speaks to a quiet stream, which may begin
+//! at that moment. A right capture says that no sample was lost by it; `cut off` counts the reads that
+//! had brought a part of theirs, without which the run says little. It needs a capture (1 to 32 channels).
 //!
 //! `quiet` sends each only while the computer asks for nothing of the stream: no new read is queued,
 //! the queued ones finish, nothing happens for `settle us` (300), then the command goes and its reply
@@ -71,6 +76,8 @@ struct Tally {
     others: Vec<Vec<u8>>,
     failure: Option<Failure>,
     pauses: Pauses,
+    /// The reads that were taken back with a part of theirs.
+    cut: usize,
 }
 
 /// How long a stream was not asked for in the quiet mode, and how long the queued reads took before.
@@ -151,6 +158,8 @@ enum Traffic {
     Commands,
     Packets,
     Status,
+    /// Nothing: the driver takes its reads back.
+    Back,
 }
 
 impl Traffic {
@@ -159,6 +168,7 @@ impl Traffic {
             "commands" => Self::Commands,
             "packets" => Self::Packets,
             "status" => Self::Status,
+            "back" => Self::Back,
             _ => return None,
         })
     }
@@ -293,7 +303,7 @@ impl<T: Transport> Aside<T> {
 
     fn command(&mut self) -> Result<(), DeviceError> {
         let Some(every) = self.every else { return Ok(()) };
-        let idle = self.out.is_none() && self.reply.is_none();
+        let idle = self.out.is_none() && self.reply.is_none() && self.traffic != Traffic::Back;
         if self.streamed < UNDER_WAY || !idle || Instant::now() < self.due {
             return Ok(());
         }
@@ -344,6 +354,14 @@ impl<T: Transport> Aside<T> {
         let now = Instant::now();
         (self.sent_at, self.due) = (Some(now), now + every);
         Ok(())
+    }
+
+    /// Whether the driver is to believe that nothing comes, until it takes its reads back.
+    fn acts_quiet(&self) -> bool {
+        self.traffic == Traffic::Back
+            && self.every.is_some()
+            && self.streamed >= UNDER_WAY
+            && Instant::now() >= self.due
     }
 
     /// Asks for the status on endpoint 0 and waits for it.
@@ -488,6 +506,9 @@ impl<T: Transport> Transport for Aside<T> {
     fn reap(&mut self, timeout: Duration) -> Result<Option<TransferDone>, DeviceError> {
         let from = Instant::now();
         loop {
+            if self.acts_quiet() {
+                return Ok(None);
+            }
             self.command()?;
             self.ask_again()?;
             let mut done = match self.usb.reap(timeout.saturating_sub(from.elapsed())) {
@@ -528,6 +549,17 @@ impl<T: Transport> Transport for Aside<T> {
         self.usb.cancel_all();
     }
 
+    fn take_back(&mut self, endpoint: u8) -> Result<Vec<TransferDone>, DeviceError> {
+        let back = self.usb.take_back(endpoint)?;
+        self.streamed += back.iter().map(|done| done.data.len()).sum::<usize>();
+        self.due = Instant::now() + self.every.unwrap_or_default();
+        let mut tally = self.tally.lock().unwrap();
+        (tally.sent, tally.refused) = (tally.sent + 1, tally.refused + 1);
+        tally.cut +=
+            back.iter().filter(|done| !done.data.len().is_multiple_of(4 * wire::STREAM_PACKET)).count();
+        Ok(back)
+    }
+
     fn clear_halt(&mut self, endpoint: u8) -> Result<(), DeviceError> {
         let cleared = self.usb.clear_halt(endpoint);
         if let Some(failure) = &mut self.tally.lock().unwrap().failure {
@@ -565,7 +597,7 @@ fn test_pattern<L: Link>(
                 number += 1;
             }
         });
-        let Tally { sent, refused, others, failure, pauses } = tally.lock().unwrap().clone();
+        let Tally { sent, refused, others, failure, pauses, .. } = tally.lock().unwrap().clone();
         let good = outcome.is_ok() && wrong == 0 && (sent > 0) == sends;
         let said = outcome.map_or_else(|error| error.to_string(), |_| "whole".into());
         println!(
@@ -618,12 +650,16 @@ fn run(
     traffic: Traffic,
     quietly: Quietly,
 ) -> Result<bool, String> {
+    if channels == 0 && traffic == Traffic::Back {
+        return Err("The driver speaks to a capture only, not to the test pattern: give channels.".into());
+    }
     find::only().map_err(|error| error.0)?;
     let listed = FnirsiDlaEngineDriver.enumerate();
     let info = listed.into_iter().next().ok_or("No FNIRSI DLA is connected.")?;
     let usb = find::open_only().map_err(|error| error.0)?.ok_or("It cannot be opened.")?;
     let tally = Arc::new(Mutex::new(Tally::default()));
-    let mut link = UsbLink::new(Aside::new(usb, Arc::clone(&tally), every, traffic).quietly(quietly.settle));
+    let settle = quietly.settle.filter(|_| traffic != Traffic::Back);
+    let mut link = UsbLink::new(Aside::new(usb, Arc::clone(&tally), every, traffic).quietly(settle));
     if let Some(reads) = quietly.reads {
         link = link.with_reads_waiting(reads);
     }
@@ -651,7 +687,7 @@ fn run(
         let outcome = device.run(&mut sink, &StopSignal::new());
         let notes: Vec<&String> =
             sink.notes.iter().filter(|note| !note.starts_with("The capture ended at the")).collect();
-        let Tally { sent, refused, others, failure, pauses } = tally.lock().unwrap().clone();
+        let Tally { sent, refused, others, failure, pauses, cut } = tally.lock().unwrap().clone();
         let whole = outcome.as_ref().is_ok_and(|outcome| outcome.samples == samples && !outcome.stopped);
         // the last command may have no reply yet when the stream is over
         let good = whole
@@ -669,6 +705,9 @@ fn run(
             if good { "right" } else { "WRONG" }
         );
         pauses.show();
+        if traffic == Traffic::Back {
+            println!("  the waiting reads were taken back {sent} times, {cut} of them cut off");
+        }
         if let Some(failure) = failure {
             failure.show();
             println!("Stopped after the first failed transfer, {} of {captures} captures run.", capture);
@@ -684,12 +723,12 @@ fn main() -> ExitCode {
     let number = |at: usize| words.get(at).and_then(|word| word.parse::<f64>().ok());
     let (Some(channels), Some(rate)) = (words.first().and_then(|word| word.parse().ok()), number(1)) else {
         println!(
-            "Usage: dla_aside <channels 1 to 32, or 0> <MS/s> [captures] [seconds] [ms between commands, 0: none] [commands|packets|status] [quiet [settle us] [reads waiting]]"
+            "Usage: dla_aside <channels 1 to 32, or 0> <MS/s> [captures] [seconds] [ms between commands, 0: none] [commands|packets|status|back] [quiet [settle us] [reads waiting]]"
         );
         return ExitCode::FAILURE;
     };
     let Some(traffic) = words.get(5).map_or(Some(Traffic::Commands), |word| Traffic::named(word)) else {
-        println!("The sixth word is commands, packets or status.");
+        println!("The sixth word is commands, packets, status or back.");
         return ExitCode::FAILURE;
     };
     let Some(quietly) = Quietly::from_words(words.get(6..).unwrap_or_default()) else {
@@ -770,6 +809,10 @@ mod tests {
             self.done.clear();
             self.cancelled = true;
         }
+
+        fn take_back(&mut self, _: u8) -> Result<Vec<TransferDone>, DeviceError> {
+            Ok(self.done.drain(..).collect())
+        }
     }
 
     const PACE: Option<Duration> = Some(Duration::from_millis(5));
@@ -816,6 +859,26 @@ mod tests {
             assert!(tally.sent > 0 && tally.refused == tally.sent && tally.others.is_empty(), "{tally:?}");
         }
         assert!(Traffic::named("packets").is_some() && Traffic::named("5").is_none());
+    }
+
+    #[test]
+    fn a_stream_acts_quiet_until_the_driver_takes_its_reads_back() {
+        let tally = Arc::new(Mutex::new(Tally::default()));
+        let mut usb = Aside::new(Fake::default(), Arc::clone(&tally), PACE, Traffic::Back);
+        while usb.streamed < UNDER_WAY {
+            usb.submit_bulk_in(STREAM_ENDPOINT, 1 << 16).unwrap();
+            assert!(usb.reap(Duration::ZERO).unwrap().is_some());
+        }
+        usb.submit_bulk_in(STREAM_ENDPOINT, 1024).unwrap();
+        for _ in 0..3 {
+            assert_eq!(usb.reap(Duration::ZERO).unwrap(), None, "though a read has finished");
+        }
+        assert_eq!(usb.take_back(STREAM_ENDPOINT).unwrap().len(), 1);
+        usb.submit_bulk_in(STREAM_ENDPOINT, 1024).unwrap();
+        assert!(usb.reap(Duration::ZERO).unwrap().is_some(), "the stream goes on");
+        let tally = tally.lock().unwrap().clone();
+        assert_eq!((tally.sent, tally.refused, tally.cut), (1, 1, 1));
+        assert!(Traffic::named("back").is_some());
     }
 
     #[test]

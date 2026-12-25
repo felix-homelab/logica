@@ -333,8 +333,11 @@ Logica
     │   │   │           so does a status request on endpoint 0; with nothing sent, 39 of 39 were
     │   │   │           right. After several such breaks the analyser can hang; a reset over USB
     │   │   │           (`dla_fw recover`) ends that.
-    │   │   │           The firmware keeps a record of such a failure for the host to read,
-    │   │   │           not run on a device.
+    │   │   │           With a signal that hardly packs a few dozen commands break it; none
+    │   │   │           of the 21,501 sent while the stream was not asked for broke it. The
+    │   │   │           driver keeps to that (tested against a replay, not run on a device).
+    │   │   │           The cause in the firmware is open.
+    │   │   │           The firmware keeps a record of such a failure for the host to read.
     │   │   │           The driver sends it the table of up to
     │   │   │           16 levels and keeps 32 samples from before the trigger (#241, D1),
     │   │   │           tested against the fake firmware.
