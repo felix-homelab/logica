@@ -122,7 +122,7 @@ fn rank(reason: u8, flags: u8) -> u8 {
 pub const REPLY_LEFT_MS: u32 = 10;
 pub const UNARMED_MS: u32 = 10;
 /// A host whose transfer failed starts the stream's endpoint first and then the others: a record
-/// of the stop is the failure's when it is no older than this.
+/// of the stop is the failure's when it is no older than this, or when no reply was taken since.
 const SAME_FAILURE_MS: u32 = 2_000;
 
 /// The record's flags: what the host did next says that this was a failure; the stream was given
@@ -460,7 +460,7 @@ impl Recorder {
     #[cold]
     #[inline(never)]
     pub fn trouble(&mut self, reason: Reason, detail: u32, state: &State, now: u32) {
-        if reason.is_the_hosts_answer() && self.is_of_this_failure() {
+        if reason.is_the_hosts_answer() && self.is_of_this_failure(reason) {
             // that record is of the moment itself, and this is what the host did about it
             self.flag(CONFIRMED);
             return;
@@ -468,6 +468,9 @@ impl Recorder {
         let replaces = match self.reason() {
             None => true,
             Some(_) if self.flags() & CONFIRMED != 0 => false,
+            // A reset is also how a person gets a silent analyser back to read what is held, long
+            // after the stop. It does not make that a failure either: a sleeping computer resets.
+            Some(_) if reason == Reason::LinkReset => false,
             Some(held) => {
                 let (new, old) = (rank(reason as u8, 0), rank(held, self.flags()));
                 new > old || new == old && reason == Reason::HostStopped
@@ -480,13 +483,14 @@ impl Recorder {
 
     /// Whether a record is held of a burst that waits still, or of a stream that ended a moment ago
     /// without it being known yet whether that was a failure.
-    fn is_of_this_failure(&self) -> bool {
+    fn is_of_this_failure(&self, answer: Reason) -> bool {
         if self.flags() & (CONFIRMED | GIVEN_UP | SURVIVED | BLOCK_RESTARTED) != 0 {
             return false;
         }
         let ended = self.reason() == Some(Reason::HostStopped as u8) || self.flags() & STOPPED != 0;
         if ended {
             self.beat.ms.wrapping_sub(self.record[DETAIL]) <= SAME_FAILURE_MS
+                || answer == Reason::HaltCleared && self.record[REPLIES_TAKEN] == self.beat.replies_taken
         } else {
             self.reason() == Some(Reason::ToldAgain as u8)
         }
@@ -639,6 +643,8 @@ impl Recorder {
 
 /// Where the stream's words begin in the head.
 const STREAM: usize = 18;
+/// Where the count of the replies the host took is.
+const REPLIES_TAKEN: usize = STREAM + 7;
 
 /// The burst a step met: its number, the ticks since it was armed (`u32::MAX`: none is out), and
 /// the low bytes of the stream's counts of events that met and that were lost.
