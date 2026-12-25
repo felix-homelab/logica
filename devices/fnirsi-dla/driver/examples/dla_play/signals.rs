@@ -71,7 +71,7 @@ fn uart(baud: f64) -> GenCapture {
 }
 
 // The pauses are long on purpose: only when they are over 30 times a frame's length is the chip select
-// grouped with the other lines (2026-12-25); without it this is taken for JTAG.
+// grouped with the other lines; without it this is taken for JTAG (#349).
 fn spi(hz: f64) -> GenCapture {
     let rate = 100e6;
     let (mut clk, mut cs) = (Lane::low(rate), Lane::high(rate));
