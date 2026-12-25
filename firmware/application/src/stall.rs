@@ -20,6 +20,29 @@ pub enum Look {
     GiveUp,
 }
 
+/// How long an endpoint has been armed with the same number.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Rests {
+    armed: Option<u32>,
+    ms: u32,
+}
+
+impl Rests {
+    /// Whether that is [`NUDGE_MS`] or a multiple of it now, `passed_ms` after the last look.
+    pub fn is_due(&mut self, passed_ms: u32, armed: Option<u32>) -> bool {
+        if armed.is_none() || armed != self.armed {
+            *self = Self { armed, ms: 0 };
+            return false;
+        }
+        self.ms = self.ms.saturating_add(passed_ms);
+        let due = self.ms >= NUDGE_MS;
+        if due {
+            self.ms = 0;
+        }
+        due
+    }
+}
+
 /// How long the armed burst has stood where it is.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Patience {
@@ -128,5 +151,17 @@ mod tests {
         // the same place after a time with nothing armed is a new count
         assert_eq!(patience.look(None), Look::Leave);
         assert_eq!(patience.look(Some(3)), Look::TellAgain);
+    }
+
+    #[test]
+    fn an_endpoint_that_rests_is_due_every_few_milliseconds_until_its_number_moves() {
+        let mut rests = Rests::default();
+        assert!(!rests.is_due(100, None), "nothing is armed");
+        let mut due = |armed, looks| (0..looks).filter(|_| rests.is_due(1, armed)).count();
+        assert_eq!(due(Some(3), 5), 0, "the first look only sees the number");
+        assert_eq!(due(Some(3), 1), 1);
+        assert_eq!(due(Some(3), 10), 2, "again and again");
+        assert_eq!(due(Some(4), 5), 0, "a command came");
+        assert_eq!(due(None, 9), 0);
     }
 }

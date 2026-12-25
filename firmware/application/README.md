@@ -1171,6 +1171,8 @@ relay runs.
 | `spaced-ready` | at least 2 µs between two writes to `USB_FC_CTRL`, whichever endpoint they are for | is a "ready" lost when another follows it too soon? |
 | `held-looks-again` | an event of the command endpoints that is held for a second report counts after all when the block has no buffer left there, and the host is told again when it has | does holding an event leave endpoint 2 without a buffer? |
 | `restarts-silent` | when a burst or a reply waits for the host and no endpoint had an event for 1 s, the firmware takes the link for lost: it switches its USB 3 block off, waits 100 ms and starts it again, up to 3 times within 5 s, then it goes to USB 2. Outputs go off, as whenever the host goes | does the block come back without the host's reset? |
+| `arms-again` | while a stream runs, a burst nobody has come for in 5 ms, and the command endpoint when no command came for 5 ms, are armed anew with the same number and the host is told | does an endpoint that went deaf by a [meeting](#two-faults-read-out-of-the-records) answer the host's next try, some 8 ms later? |
+| `last-went` | when only the last packet of a burst is left and stands for 1 ms, it counts as taken: the number goes on by one and the next burst is armed | has the host that packet, and was only its word for it lost? |
 
 **What they cost in stream rate**, from the code and the simulation, not measured:
 
@@ -1184,10 +1186,16 @@ relay runs.
   without taking its reply, looks the same from the analyser as a stuck block, and then the analyser
   leaves the computer for a moment. Without it such a stream is given up after 2 s and the connection
   stays. A block that goes silent while nothing waits is not noticed.
+- `arms-again`: nothing at a burst; looked at once a millisecond. A command whose packet comes in the
+  moment of the arming is turned away and told to come again. What the block does with a packet it is
+  just taking in is not known.
+- `last-went`: a packet of the stream when it is wrong. The blocks are numbered, so the driver says so.
 
 The tests run the first four with the same simulated host as above: no packet and no command is lost or
 repeated by them, but for the stop named with `no-search`. Of the fifth they run when a silence has
-lasted (`src/stall.rs`) and what the link does then (`src/link.rs`). The recorder, the
+lasted (`src/stall.rs`) and what the link does then (`src/link.rs`). The last two run against a host
+and a block that break as the records show: without them everything stands still at the first
+meeting, with them it goes on. The recorder, the
 command and the words are tested on the computer against the firmware's own code; the hooks in
 `src/usb3_block.rs`, and with them endpoint 0 between bursts, are read, not run.
 
@@ -1448,6 +1456,37 @@ about 1 ms apart, the STM32H743 board as the signal on the inputs, the record cl
   `dla_aside 32 10 6 2 5 back` is the test for that.
 - Stopping a capture early with this signal gave no warning in 36 of 36: the driver cancels its reads
   before it sends the stop.
+
+### Two faults, read out of the records
+
+The 40 records of that day that belong to a capture which broke, each set beside what the computer had
+got by then (the bytes that were read, in bursts of 4 KiB):
+
+| First to fail | Records | What the computer had | What the firmware saw |
+|---|---|---|---|
+| `0x02`, a command | 20 | every burst it had asked for: in 16 exactly the 256 reads that waited, all filled | the command never; its endpoint armed with a free buffer. The stream was well |
+| `0x81`, the stream | 20 | 7: the last burst whole. 13: all before it | in 19 a command that came while that burst was out, and then no more of the burst taken |
+
+- **It takes a command and a burst at the same time,** not a command as such. Of the commands the
+  records place in the first 100 µs of a burst, all 15 that were noticed 12 µs or more after its arming
+  were followed by the failure, and 9 of the 12 noticed earlier were not. A signal that packs well leaves
+  the link idle most of the time, so the two seldom meet.
+- **The first fault loses the command's packet.** The computer tries three times within 25 ms and has no
+  answer, although the endpoint is armed.
+- **The second loses what the computer says of the burst.** In 5 of the 7 where it had the burst whole,
+  the firmware still had exactly the last packet down as not taken. The computer then asks for the
+  next number and the analyser waits with the one before. In the other 13 how much of the burst had
+  arrived is not known, as a read that fails says nothing.
+- *Inferred:* the block loses what the host sends while two endpoints are at work. The firmware cannot
+  keep the host from sending then, so it can only repair it. That is why the behaviours that order
+  the firmware's own steps changed nothing.
+
+Two behaviours try the repair, `arms-again` for the first fault and for a burst of which nothing was
+taken, `last-went` for the 5 above ([what they do](#what-is-kept-of-a-failure-of-the-usb-3-link)). They
+run in the simulation, **not on a device**. On the bench, with the signal of 5 million new values a
+second: `dla_fw usb3 behaviour arms-again`, `last-went` and both, `dla_aside 32 10 5 2 1` three times
+each, and `dla_fw usb3 failure` after each run. Without a cure for the 13 the stream still breaks at
+times; what counts is whether `0x02` still fails first, and how many commands it takes.
 
 ## After the installation: what the bench must look at
 

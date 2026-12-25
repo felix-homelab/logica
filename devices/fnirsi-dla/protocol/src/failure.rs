@@ -37,8 +37,10 @@ pub const BETWEEN_BURSTS: u8 = 0x02;
 pub const SPACED_READY: u8 = 0x04;
 pub const HELD_LOOKS_AGAIN: u8 = 0x08;
 pub const RESTARTS_SILENT: u8 = 0x10;
+pub const ARMS_AGAIN: u8 = 0x20;
+pub const LAST_WENT: u8 = 0x40;
 /// Their names for a command line, and what each does.
-pub const BEHAVIOURS: [(u8, &str, &str); 5] = [
+pub const BEHAVIOURS: [(u8, &str, &str); 7] = [
     (
         NO_SEARCH,
         "no-search",
@@ -59,6 +61,16 @@ pub const BEHAVIOURS: [(u8, &str, &str); 5] = [
         RESTARTS_SILENT,
         "restarts-silent",
         "the firmware starts its USB 3 side again when something waits for the computer and nothing was heard for 1 s",
+    ),
+    (
+        ARMS_AGAIN,
+        "arms-again",
+        "beside a stream, a burst or a command's buffer that the computer did not use for 5 ms is set up anew",
+    ),
+    (
+        LAST_WENT,
+        "last-went",
+        "when only the last packet of a burst stands for 1 ms, it counts as taken and the stream goes on after it",
     ),
 ];
 

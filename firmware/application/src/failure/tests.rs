@@ -41,7 +41,7 @@ fn the_numbers_are_the_hosts() {
     assert_eq!((RECORD_BYTES, 4 * HEAD_WORDS), (wire::RECORD_BYTES, wire::HEAD_BYTES));
     assert_eq!((FORMAT, REQUEST), (wire::FORMAT, wire::REQUEST));
     assert_eq!(
-        [NO_SEARCH, BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN, RESTARTS_SILENT],
+        [NO_SEARCH, BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN, RESTARTS_SILENT, ARMS_AGAIN, LAST_WENT],
         wire::BEHAVIOURS.map(|(bit, ..)| bit)
     );
     assert_eq!(
@@ -458,7 +458,7 @@ fn a_behaviour_that_does_not_exist_changes_nothing() {
     let mut recorder = Recorder::new();
     recorder.start();
     assert!(recorder.set_behaviour(BETWEEN_BURSTS | NO_SEARCH));
-    assert!(!recorder.set_behaviour(0x20 | HELD_LOOKS_AGAIN));
+    assert!(!recorder.set_behaviour(0x80 | HELD_LOOKS_AGAIN));
     assert_eq!(recorder.behaviour(), BETWEEN_BURSTS | NO_SEARCH);
     recorder.forget();
     assert_eq!(recorder.behaviour(), BETWEEN_BURSTS | NO_SEARCH, "forgetting is about the record");

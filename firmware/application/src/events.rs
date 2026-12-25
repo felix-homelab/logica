@@ -253,6 +253,34 @@ impl Burst {
         self.arm(block, self.base + (packets - self.waiting) * PACKET);
     }
 
+    /// Arms what waits of a burst of `packets` once more, with the same number, and tells the host
+    /// ([`crate::failure::ARMS_AGAIN`]). `false` when a packet has gone: its event will come, or is
+    /// found.
+    pub fn again(&mut self, block: &mut impl Block, packets: u32) -> bool {
+        let control = block.control(Event::STREAM);
+        if self.waiting == 0 || moved(control >> 21, self.sequence) != 0 {
+            return false;
+        }
+        block.set_control(Event::STREAM, control & SEQUENCE);
+        self.rest(block, packets);
+        true
+    }
+
+    /// Counts the one packet that is left of a burst as taken, and leaves the endpoint quiet with the
+    /// number after it ([`crate::failure::LAST_WENT`]). `false` when it is not the only one left, or
+    /// has gone by its number.
+    pub fn last_went(&mut self, block: &mut impl Block) -> bool {
+        let control = block.control(Event::STREAM);
+        if self.waiting != 1 || moved(control >> 21, self.sequence) != 0 {
+            return false;
+        }
+        self.sequence = (self.sequence + 1) & 0x1F;
+        block.set_control(Event::STREAM, self.sequence << 21);
+        (self.waiting, self.gone) = (0, None);
+        self.lost = self.lost.wrapping_add(1);
+        true
+    }
+
     #[inline(always)]
     fn arm(&mut self, block: &mut impl Block, address: u32) {
         block.point(Event::STREAM, address);
@@ -412,6 +440,17 @@ impl Aside {
                 return Again::Real(control);
             }
         }
+    }
+
+    /// Makes the endpoint quiet, to be armed once more ([`crate::failure::ARMS_AGAIN`]). `false` when
+    /// it is not armed or its packet has gone: that is an event to handle.
+    pub fn again(&self, block: &mut impl Block, event: Event) -> bool {
+        let control = block.control(event);
+        if self.armed.is_none() || self.has_gone(control) {
+            return false;
+        }
+        block.set_control(event, control & SEQUENCE);
+        true
     }
 
     /// The sequence number it is armed with, whether an event from before may still come, and

@@ -33,8 +33,15 @@ pub const HELD_LOOKS_AGAIN: u8 = 0x08;
 /// The firmware starts its USB 3 block again when something waits for the host and nothing was
 /// heard on any endpoint for [`crate::stall::SILENT_MS`].
 pub const RESTARTS_SILENT: u8 = 0x10;
+/// While a stream runs, a burst that the host has not come for in [`crate::stall::NUDGE_MS`], and the
+/// command's endpoint when no command came for as long, are armed anew, and the host is told.
+pub const ARMS_AGAIN: u8 = 0x20;
+/// When the last packet of a burst stands for a millisecond after the others were taken, it counts as
+/// taken: the host then had it, and its word for that was lost.
+pub const LAST_WENT: u8 = 0x40;
 /// Every behaviour there is.
-pub const BEHAVIOURS: u8 = NO_SEARCH | BETWEEN_BURSTS | SPACED_READY | HELD_LOOKS_AGAIN | RESTARTS_SILENT;
+pub const BEHAVIOURS: u8 =
+    NO_SEARCH | BETWEEN_BURSTS | SPACED_READY | HELD_LOOKS_AGAIN | RESTARTS_SILENT | ARMS_AGAIN | LAST_WENT;
 pub const READY_GAP_US: u32 = 2;
 /// With [`BETWEEN_BURSTS`], an event waits this long at most: a burst nobody takes would
 /// otherwise keep out the command that ends its stream.

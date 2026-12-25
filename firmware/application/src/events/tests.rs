@@ -6,7 +6,11 @@
 use std::collections::VecDeque;
 
 use super::*;
-use crate::failure::{BEHAVIOURS, BETWEEN_BURSTS, HELD_LOOKS_AGAIN, NO_SEARCH, READY_GAP_US, SPACED_READY};
+use crate::failure::{
+    ARMS_AGAIN, BEHAVIOURS, BETWEEN_BURSTS, HELD_LOOKS_AGAIN, LAST_WENT, NO_SEARCH, READY_GAP_US,
+    SPACED_READY,
+};
+use crate::stall::Rests;
 
 /// What the block does with an event that comes while it holds another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +46,10 @@ struct Endpoint {
     told: bool,
     /// When the host's next packet is through.
     next: u32,
+    /// The block answers nothing here since then, until the endpoint is armed anew.
+    deaf: Option<u32>,
+    /// The host took the last packet and its word for that was lost.
+    unheard: bool,
 }
 
 struct Usb {
@@ -68,6 +76,20 @@ struct Usb {
     /// When the host was told last, and the shortest time between two such.
     told: Option<u32>,
     told_after: u32,
+    /// A command that meets a burst breaks something, as a DLA's block does.
+    breaks: Option<Breaks>,
+    /// How often one did, and the longest an endpoint stood still by it.
+    broke: u32,
+    stands: u32,
+}
+
+/// What the bench's records show of a command that meets a burst (`README.md`, "Two faults").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Breaks {
+    /// The command's packet is lost, and its endpoint answers no further try.
+    TheCommand,
+    /// The host's word for the burst's last packet is lost.
+    TheLastWord,
 }
 
 impl Usb {
@@ -90,6 +112,9 @@ impl Usb {
             tells_again: false,
             told: None,
             told_after: u32::MAX,
+            breaks: None,
+            broke: 0,
+            stands: 0,
         }
     }
 
@@ -120,6 +145,9 @@ impl Usb {
         }
         for event in ENDPOINTS {
             let endpoint = &self.endpoints[at(event)];
+            if endpoint.deaf.is_some() || endpoint.unheard {
+                continue;
+            }
             if !endpoint.told || endpoint.armed == 0 || endpoint.next > self.time {
                 continue;
             }
@@ -132,6 +160,23 @@ impl Usb {
 
     /// A packet goes through.
     fn packet(&mut self, event: Event) {
+        let burst = &mut self.endpoints[at(Event::STREAM)];
+        let meets = burst.told && (1..PACKETS).contains(&burst.armed);
+        if event == Event::COMMAND && meets && !burst.unheard {
+            match self.breaks {
+                Some(Breaks::TheCommand) => {
+                    self.broke += 1;
+                    self.endpoints[at(event)].deaf = Some(self.time);
+                    return;
+                }
+                Some(Breaks::TheLastWord) if burst.armed == 1 => {
+                    self.broke += 1;
+                    burst.unheard = true;
+                    self.packets += 1;
+                }
+                _ => {}
+            }
+        }
         let stops = event == Event::STREAM && self.busy && self.below(40) == 0;
         let time = self.time;
         let endpoint = &mut self.endpoints[at(event)];
@@ -221,7 +266,24 @@ impl Block for Usb {
 
     fn set_control(&mut self, event: Event, value: u32) {
         self.access();
+        let time = self.time;
         let endpoint = &mut self.endpoints[at(event)];
+        if let Some(since) = endpoint.deaf.take() {
+            self.stands = self.stands.max(time - since);
+            endpoint.told = false;
+        }
+        if endpoint.unheard {
+            endpoint.told = false;
+            // the host goes on only after the packet it has
+            if moved(value >> 21, endpoint.sequence) == 1 {
+                endpoint.unheard = false;
+                endpoint.sequence = (endpoint.sequence + 1) & 0x1F;
+            }
+        }
+        if event == Event::COMMAND && self.breaks.is_some() {
+            // turned away for the moment, and told afterwards
+            endpoint.told = false;
+        }
         assert!(!endpoint.told, "{event:?}: written while its packets are on their way");
         assert_eq!(moved(value >> 21, endpoint.sequence), 0, "{event:?}: with another number");
         assert_eq!(endpoint.uncounted, None, "{event:?}: before all is counted");
@@ -285,6 +347,9 @@ struct Firmware {
     /// The events that waited for the end of a burst, and the commands handled with one out.
     waited: u32,
     beside: u32,
+    /// When it last looked at what [`ARMS_AGAIN`] and [`LAST_WENT`] look at, once a millisecond.
+    looked_ms: u32,
+    rests: Rests,
 }
 
 impl Firmware {
@@ -301,6 +366,8 @@ impl Firmware {
             later: Later::default(),
             waited: 0,
             beside: 0,
+            looked_ms: 0,
+            rests: Rests::default(),
         };
         firmware.arm_aside(usb, Event::COMMAND);
         firmware
@@ -342,7 +409,30 @@ impl Firmware {
         }
     }
 
+    /// What the chip does once a millisecond (`watch`).
+    fn watch(&mut self, usb: &mut Usb) {
+        if usb.time - self.looked_ms < 1000 * TICKS_PER_US {
+            return;
+        }
+        self.looked_ms = usb.time;
+        if self.behaviour & ARMS_AGAIN != 0
+            && self.rests.is_due(1, self.command.stands().0)
+            && self.command.again(usb, Event::COMMAND)
+        {
+            self.arm_aside(usb, Event::COMMAND);
+        }
+        if self.behaviour & LAST_WENT != 0
+            && self.burst.waiting < PACKETS
+            && usb.since(self.burst.armed) >= 1000 * TICKS_PER_US
+            && self.burst.last_went(usb)
+        {
+            self.number += 1;
+            self.burst.start(usb, self.base(), PACKETS);
+        }
+    }
+
     fn turn(&mut self, usb: &mut Usb, streams: bool) {
+        self.watch(usb);
         let search = self.behaviour & NO_SEARCH == 0;
         for look in 0..64 {
             if !streams || (self.later.any() && self.burst.waiting == 0) {
@@ -469,8 +559,9 @@ fn a_stream_with_commands_at_any_moment_stays_whole_whatever_the_block_keeps() {
 /// repeats a packet or a command.
 #[test]
 fn every_behaviour_keeps_the_stream_whole() {
-    let together = BEHAVIOURS & !NO_SEARCH;
-    for behaviour in [0, BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN, together] {
+    // ARMS_AGAIN writes to a command's endpoint that the host may use; it has a test of its own
+    let together = BEHAVIOURS & !(NO_SEARCH | ARMS_AGAIN);
+    for behaviour in [0, BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN, LAST_WENT, together] {
         let (mut sent, mut commands) = (0, 0);
         for keeps in ALL {
             for seed in 1..=8u32 {
@@ -497,6 +588,60 @@ fn every_behaviour_keeps_the_stream_whole() {
         // what the README says a behaviour costs beside commands that come all the time
         println!("{behaviour:#x}: {sent} packets, {commands} commands");
     }
+}
+
+/// The two faults the bench's records show, each with the behaviour made for it and without: with it
+/// the stream and the commands go on, and nothing stands as long as the host tries (some 25 ms).
+#[test]
+fn what_a_command_breaks_goes_on_with_the_behaviour_made_for_it() {
+    for (breaks, behaviour) in [(Breaks::TheCommand, ARMS_AGAIN), (Breaks::TheLastWord, LAST_WENT)] {
+        for on in [0, behaviour, ARMS_AGAIN | LAST_WENT] {
+            for seed in 1..=8u32 {
+                let mut usb = Usb::new(Keeps::OldestFirst, 0x9E37_79B9u32.wrapping_mul(seed));
+                usb.breaks = Some(breaks);
+                usb.tells_again = true;
+                let mut firmware = Firmware::new(&mut usb);
+                firmware.behaviour = on;
+                firmware.stream(&mut usb);
+                while usb.time < 5_000_000 {
+                    firmware.turn(&mut usb, true);
+                }
+                let which = format!("{breaks:?}, {on:#x}, {seed}: {} broke", usb.broke);
+                if on == 0 {
+                    assert_eq!(usb.broke, 1, "{which}: nothing comes after it");
+                    continue;
+                }
+                assert!(usb.broke > 20, "{which}");
+                assert!(usb.packets > 10_000, "{which}: {} packets", usb.packets);
+                assert!(usb.stands < 8_000 * TICKS_PER_US, "{which}: {}", usb.stands / TICKS_PER_US);
+                assert!(usb.commands - firmware.handled <= 1, "{which}");
+            }
+        }
+    }
+}
+
+/// Neither touches what the host is served with: a packet that has gone, or a burst that has more
+/// than its last one left.
+#[test]
+fn nothing_is_armed_again_whose_packet_has_gone() {
+    let mut usb = Usb::new(Keeps::OldestFirst, 3);
+    usb.busy = false;
+    let now = usb.now();
+    let mut burst = Burst::new(now);
+    assert!(!burst.again(&mut usb, PACKETS) && !burst.last_went(&mut usb), "none is armed");
+    burst.start(&mut usb, 0, PACKETS);
+    assert!(!burst.last_went(&mut usb), "all four are left");
+    usb.endpoints[at(Event::STREAM)].deaf = Some(0);
+    assert!(burst.again(&mut usb, PACKETS));
+    assert_eq!(burst.waiting, PACKETS);
+    while usb.packets == 0 {
+        usb.ticks(1);
+    }
+    assert!(!burst.again(&mut usb, PACKETS), "one has gone since");
+    let mut aside = Aside::default();
+    assert!(!aside.again(&mut usb, Event::COMMAND), "it is not armed");
+    aside.arm(30);
+    assert!(!aside.again(&mut usb, Event::COMMAND), "its packet has gone: the number is 31");
 }
 
 /// Without the search a lost event ends the stream, which is what the behaviour is for. Three of the

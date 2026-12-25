@@ -15,7 +15,7 @@
 
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience, SILENT_MS, Silence};
+use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience, Rests, SILENT_MS, Silence};
 
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::{DuringRelay, REPLY_BYTES, during_relay, refuse_relaying};
@@ -23,8 +23,9 @@ use logica_dla_firmware::events::{
     Again, Aside, Block, Burst, Event, LOOK_US, Later, SEQUENCE, TICKS_PER_US, TRANSACTION, acknowledge,
 };
 use logica_dla_firmware::failure::{
-    self, Asked, BETWEEN_BURSTS, HEAD_WORDS, HELD_LOOKS_AGAIN, NO_SEARCH, READY_GAP_US, REPLY_LEFT_MS,
-    RESTARTS_SILENT, Reason, SPACED_READY, SideState, State, Step, StreamMet, StreamState, UNARMED_MS,
+    self, ARMS_AGAIN, Asked, BETWEEN_BURSTS, HEAD_WORDS, HELD_LOOKS_AGAIN, LAST_WENT, NO_SEARCH,
+    READY_GAP_US, REPLY_LEFT_MS, RESTARTS_SILENT, Reason, SPACED_READY, SideState, State, Step, StreamMet,
+    StreamState, UNARMED_MS,
 };
 use logica_dla_firmware::hspi::{SC_NUMBER, SC_TOGGLE};
 use logica_dla_firmware::link::{Host, Seen};
@@ -567,6 +568,8 @@ pub struct Port {
     /// came by.
     replied: u32,
     unarmed_ms: u32,
+    /// How long no command has come, for [`ARMS_AGAIN`].
+    rests: Rests,
     turned: u32,
 }
 
@@ -794,6 +797,7 @@ impl Port {
             silent: false,
             replied: now(),
             unarmed_ms: 0,
+            rests: Rests::default(),
             turned: now(),
         }
     }
@@ -851,6 +855,22 @@ impl Port {
         self.unarmed_ms = if unarmed { before.saturating_add(passed_ms) } else { 0 };
         if before < UNARMED_MS && self.unarmed_ms >= UNARMED_MS {
             self.trouble(Reason::CommandUnarmed, 0, bulk_controls());
+        }
+        if self.behaviour & ARMS_AGAIN != 0
+            && self.stream.is_some()
+            && !self.later.has(Event::COMMAND)
+            && self.rests.is_due(passed_ms, self.command.stands().0)
+            && self.command.again(&mut Registers, Event::COMMAND)
+        {
+            self.command.arm(take_command(true));
+        }
+        if self.behaviour & LAST_WENT != 0
+            && let Some(stream) = &mut self.stream
+            && stream.burst.waiting < stream.packets
+            && ticks_since(stream.burst.armed) >= TICKS_PER_MS
+            && stream.burst.last_went(&mut Registers)
+        {
+            self.burst_gone(now(), !self.later.any());
         }
         let burst = self.stream.as_ref().filter(|stream| stream.burst.waiting != 0);
         let reply = self.reply.stands().0.map(|armed| (u32::MAX, armed));
@@ -971,7 +991,14 @@ impl Port {
                     self.step(Step::ToldAgain, waiting.to_le_bytes()[0], now());
                     self.trouble(Reason::ToldAgain, 0, bulk_controls());
                 }
-                tell_host(0x7 | (waiting << 6));
+                let again = self.behaviour & ARMS_AGAIN != 0
+                    && self
+                        .stream
+                        .as_mut()
+                        .is_some_and(|stream| stream.burst.again(&mut Registers, stream.packets));
+                if !again {
+                    tell_host(0x7 | (waiting << 6));
+                }
             }
         }
     }
@@ -1120,6 +1147,14 @@ impl Port {
             stream.busy = stream.busy.wrapping_add(ticks_since(noticed));
             return;
         }
+        self.burst_gone(noticed, at_once);
+    }
+
+    /// The burst has gone whole and its endpoint is quiet: counts it, and arms the next with
+    /// `at_once` when its frames are there.
+    #[inline(always)]
+    fn burst_gone(&mut self, noticed: u32, at_once: bool) {
+        let Some(stream) = &mut self.stream else { return };
         if let Some(left) = &mut stream.left {
             *left -= 1;
         }
