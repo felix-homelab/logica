@@ -1,0 +1,13 @@
+[package]
+name = "logica-weact-la-protocol"
+description = "The WeAct Studio Logic Analyzer V2's wire format: commands, replies, rates and samples"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
