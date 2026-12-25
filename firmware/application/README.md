@@ -1439,13 +1439,21 @@ about 1 ms apart, the STM32H743 board as the signal on the inputs, the record cl
   sends the command, takes its reply and only then asks for the stream again; the analyser's DDR3
   keeps what comes meanwhile. How long the queued reads take depends on the signal: up to 34 ms with 8
   of them and still inputs, which fill a read slowly.
-- **The driver keeps to it** (tested against a replay, not run on a device). While samples flow it
+- **The driver keeps to it** (tested against a replay; the command before a trigger was not run on a
+  device). While samples flow it
   sends nothing: taking the stream keeps the outputs on. The one command it sends beside a stream is
   the `0xD3` into a relay that is quiet, as before a trigger. It goes every 2.5 s, half the firmware's
   limit, and not every 250 ms as before, and only after the driver has taken its waiting reads back. If
   these had brought something, the trigger has fired and no command is sent.
-- **Not measured:** whether a read that is taken back in the middle of a burst loses anything.
-  `dla_aside 32 10 6 2 5 back` is the test for that.
+- **Reads that are taken back lose nothing,** measured the same night with 5 million new values a second
+  and `dla_aside ... back`, which has the driver take its waiting reads back every 5 ms in the middle of
+  the stream: 14 of 14 captures right and complete, 4 each with 32 channels at 10 and at 50 MS/s, 3 each
+  with 16 at 125 MS/s and 8 at 250 MS/s. That was 3,322 times, and 53 of the reads had brought a part of
+  theirs. Not run at 500 MS/s and 1 GS/s.
+- **Two repairs in the firmware were tried and failed** (#348, closed without merging): arming anew what
+  rests for 5 ms, and counting a last packet that stands as taken. With commands 1 ms apart beside the
+  stream at 10 MS/s all 16 runs broke, 4 each: 76 commands without them, 85 and 56 with either, 71
+  with both. What the records say of the cause is in #300.
 - Stopping a capture early with this signal gave no warning in 36 of 36: the driver cancels its reads
   before it sends the stop.
 

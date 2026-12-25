@@ -575,8 +575,9 @@ be changed once the capture has ended.
   ([measured](../../../firmware/application/README.md#the-input-decides-and-a-pause-makes-commands-safe-measured-later-on-2026-12-25),
   #300), and a quiet stream may begin at any moment, so the driver first takes its waiting reads back
   (`UsbLink::speak`). Leaving them to finish, as `dla_aside ... quiet` does, is no way there: a quiet
-  stream finishes none. What they had brought is handed on, and then no command is needed. Not run on
-  a device.
+  stream finishes none. What they had brought is handed on, and then no command is needed. On a DLA-32
+  Plus nothing was lost by it in 3,322 times in the middle of a stream, up to 8 channels at 250 MS/s;
+  500 MS/s and 1 GS/s, and the command before a trigger itself, were not run.
 - **Through a capture they stay on**: a start and a stop of the design leave them alone
   ([gateware/fast](../../../gateware/fast/README.md#the-outputs)), and the firmware switches them off
   only for the reasons above.
