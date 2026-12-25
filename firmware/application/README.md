@@ -1208,6 +1208,8 @@ the driver, those with `dla_trigger` also sample by sample.
 
 **Anything sent beside a fast stream breaks it; alone it runs.** "Not responding" is `0xe00002ed`, which
 macOS logs as "transaction error": the analyser did not answer the computer within 25 ms.
+Commands were tried at every rate; the packets and the status requests only at 10 MS/s and beside the
+test pattern.
 
 | Beside the stream | Rate | Broke | Sent |
 |---|---|---|---|
@@ -1313,8 +1315,8 @@ one.
 - A command during a capture (a stream that runs): refused with reason 8, the capture goes on.
   Seen on 2026-12-24 up to 10 MS/s on 32 channels; at 20 and 50 MS/s the stream broke. On
   2026-12-25, with the change of #300, it broke at 10 MS/s with commands at any moment of a burst
-  (`dla_aside`), and the same evening from 5 MS/s on, with anything sent on any endpoint
-  ([measured](#what-breaks-a-stream-measured-on-2026-12-25)).
+  (`dla_aside`), and the same evening from 5 MS/s on; at 10 MS/s also with a packet that has no reply
+  or a status request on endpoint 0 ([measured](#what-breaks-a-stream-measured-on-2026-12-25)).
 - A program frozen for a minute while its capture waits, no output on: the capture goes on (#300;
   for 6 s seen on 2026-12-25, 3 of 3; a minute not run).
 - A program frozen for more than 2 s while samples come gets a failed read, not a wait. Seen on

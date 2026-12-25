@@ -327,9 +327,10 @@ Logica
     │   │   │           for 6 s while it waits for a trigger loses the capture (#241). Both
     │   │   │           are changed in the firmware since (#300). With that firmware
     │   │   │           (2026-12-25) a program frozen for 6 s kept its capture (3 of 3), but
-    │   │   │           anything sent beside a stream from 5 MS/s on still breaks it, on any
-    │   │   │           endpoint; without it 39 of 39 were right. After several such breaks the
-    │   │   │           analyser can hang; a reset over USB (`dla_fw recover`) ends that.
+    │   │   │           commands beside a stream from 5 MS/s on still break it, and at 10 MS/s
+    │   │   │           so does a status request on endpoint 0; with nothing sent, 39 of 39 were
+    │   │   │           right. After several such breaks the analyser can hang; a reset over USB
+    │   │   │           (`dla_fw recover`) ends that.
     │   │   │           The driver sends it the table of up to
     │   │   │           16 levels and keeps 32 samples from before the trigger (#241, D1),
     │   │   │           tested against the fake firmware.
