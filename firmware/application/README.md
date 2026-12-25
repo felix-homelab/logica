@@ -969,6 +969,13 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   arrives whole. Before, every further stream failed until USB 3 was left. A stream that
   the computer stops reading is given up by the firmware after two seconds, and the record
   (`0xDA`) says which of the two ended it.
+  Giving it up halts the endpoint, so that a program that was only frozen has its read fail. A
+  program that was killed never reads that, and the halt stays until the host clears it: the next
+  capture then failed at once with "endpoint stalled", 6 of 6 times when it began more than two
+  seconds after the kill (2026-12-25, #353). The driver now clears the endpoint once before the
+  first read of each stream it starts: after a pause of 2.5 or 4 s, 4 of 4 next captures then
+  worked on the same analyser and firmware. `dla_fw recover` says when the endpoint is halted, and
+  clearing it was the step that helped.
 - **What ends a relay.** The two seconds count only while a burst is armed and the computer
   does not take it. While there is nothing to send, as while a capture waits for its trigger,
   the relay waits as long as the host does. Until 2026-12-23 that time counted too, and a

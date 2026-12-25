@@ -170,4 +170,27 @@ These ran with a tolerance of at most three eighths of a step. The 898 edges are
 of a sample, which the tolerance above now allows for; that has not been run again. At 30 million, 16 channels
 gave 2,000 wrong steps, all on IN11, and 3,788 edges out of place: the checker now refuses that combination.
 
+### Decoders over the wires
+
+`dla_play` has the board play generated signals, captures them, and compares what Logica detects and decodes
+with the generated original: every frame's text and problems, its place, and the packets. A place may be off by
+half a step and 35 ns at each of two edges, and by the clocks; so may a duration that a frame's text names.
+
+```
+cargo run --release -p logica-fnirsi-dla --example dla_play -- /dev/cu.usbmodem1101
+```
+
+The port is the board's; names behind it play only those signals, and `dla_play list` shows them. IN0 to IN3
+must be wired. It works on macOS and Linux.
+
+On 2026-12-25 with a DLA-32 Plus on Logica's firmware 0.1.0, **12 of 16 came back right**: UART at 115,200 baud,
+SPI at 1 MHz, I2C at 100 and 400 kHz, CAN, SWD, JTAG, servo PWM, NEC, DHT22, 1-Wire and DMX512. The other four
+need 20 million steps a second or more (UART at 3 Mbaud, SPI at 5 MHz, I2S, WS2812), and the board itself missed
+steps, so they say nothing about the analyser. The board's program was changed for that and has
+not been run again.
+
+The generated signals are kinder than real ones: SPI has long pauses, because with short ones it is not
+detected ([#349](https://github.com/felix-homelab/logica/issues/349)), and I2S has a clock of 3 MHz instead of
+3.072, which the board's steps cannot make evenly.
+
 **Not run yet:** the five minutes of each kind, `one<n>` with four grounds, and the long run.

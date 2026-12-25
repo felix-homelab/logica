@@ -811,6 +811,7 @@ fn a_command_with_a_stream_goes_once_the_streams_reads_wait() {
         .unwrap();
     assert!(whole);
     assert_eq!(*order.borrow(), [101, 1, 2], "the reply first, then the stream in its order");
+    assert_eq!(link.transport.cleared(), [0x81], "once, for a halt an earlier program left");
     assert!(link.transport.finished());
 }
 
@@ -838,7 +839,56 @@ fn a_refused_command_ends_its_stream_before_it_began() {
         })
         .unwrap_err();
     assert_eq!((error.0.as_str(), taken), ("refused", 0));
-    assert_eq!(link.transport.cleared(), [0x81], "the waiting reads cancelled, the endpoint started again");
+    assert_eq!(
+        link.transport.cleared(),
+        [0x81, 0x81],
+        "before the stream, and again with the waiting reads cancelled"
+    );
+}
+
+/// A relay begun with a command that changes nothing, taking `pieces` pieces of it.
+fn relayed(usb: crate::recover::tests::Stuck, pieces: usize) -> (Result<bool, String>, usize, Vec<u8>) {
+    let mut link = UsbLink::new(usb).with_reads_waiting(4);
+    let stream = Stream {
+        endpoint: 0x81,
+        total: usize::MAX,
+        chunk: 1024,
+        timeout: Duration::from_millis(10),
+        when_quiet: None,
+    };
+    let mut taken = 0;
+    let ended = link.command_then_stream(&crate::ours_wire::describe(), &mut |_| Ok(()), stream, &mut |_| {
+        taken += 1;
+        taken < pieces
+    });
+    (ended.map_err(|error| error.0), taken, link.transport.cleared)
+}
+
+#[test]
+fn a_halt_that_an_earlier_program_left_does_not_fail_the_next_stream() {
+    use crate::recover::tests::Stuck;
+
+    let (ended, taken, cleared) = relayed(Stuck::new(&[0x81]), 3);
+    assert_eq!((ended, taken), (Ok(false), 3));
+    assert_eq!(cleared, [0x81, 0x81], "before the first read and at the stop");
+}
+
+#[test]
+fn a_stall_of_the_stream_itself_is_told_and_not_cleared_away() {
+    use crate::recover::tests::Stuck;
+
+    // the stream fails with its first read, and after some of it came
+    for after in [0, 5] {
+        let usb = Stuck { fails: vec![0x81], after, ..Stuck::new(&[]) };
+        let (ended, _, cleared) = relayed(usb, 100);
+        assert!(ended.unwrap_err().contains("0x81 stalled"), "after {after}");
+        // the endpoints are started again after the failure, for the next capture
+        assert_eq!(cleared, [0x81, 0x81, 0x02, 0x82], "after {after}");
+    }
+    // one that cannot be cleared is told before a command goes
+    let (ended, taken, cleared) = relayed(Stuck { deaf: true, ..Stuck::new(&[0x81]) }, 3);
+    assert!(ended.is_err());
+    assert_eq!((taken, cleared), (0, vec![0x81]));
 }
 
 /// A transport that answers every read of a stream at once and counts what waits.
@@ -1042,7 +1092,9 @@ fn a_stream_that_fails_leaves_every_endpoint_ready_and_says_whose_failure_it_was
         };
         assert!(error.contains(&format!("0x{fails:02x}")), "{error}");
         assert_eq!(error.contains("The stream failed after 5120 bytes"), fails == 0x81, "{error}");
-        assert_eq!(link.transport.cleared, [0x81, 0x02, 0x82], "{fails:#x}");
+        // a stream that a command starts clears its endpoint before it, too
+        let before = usize::from(fails != 0x81);
+        assert_eq!(link.transport.cleared[before..], [0x81, 0x02, 0x82], "{fails:#x}");
         link.send(&describe).unwrap();
         assert!(link.receive(Duration::from_secs(1)).unwrap().is_some());
     }
