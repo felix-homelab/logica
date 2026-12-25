@@ -960,6 +960,10 @@ impl Hardware for Chip {
         [PA_PIN.read(), PB_PIN.read(), PA_DIR.read(), PB_DIR.read()]
     }
 
+    fn read_trace(&mut self, page: u8) -> [u32; 15] {
+        crate::usb3_block::trace_page(page)
+    }
+
     fn read_usb3(&mut self) -> [u32; 8] {
         USBSS_READ.map(|offset| Reg::<u32>::at(USBSS + offset).read())
     }

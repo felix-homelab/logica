@@ -191,7 +191,9 @@ mod image {
                 }
                 let passed = passed_ms(&mut clock);
                 if passed > 0 {
-                    failures().passed(passed);
+                    if !port.spares_record() {
+                        failures().passed(passed);
+                    }
                     port.watch(passed);
                 }
                 // not at every turn: a stream's next burst waits for this loop
@@ -204,7 +206,11 @@ mod image {
                     // the relay has the block: it ends before "off" is sent
                     port.stop_stream();
                 }
-                follow(commands, chip, link, passed);
+                if port.spares_record() {
+                    commands.follow(chip, link, passed);
+                } else {
+                    follow(commands, chip, link, passed);
+                }
                 if let Some(test) = commands.take_stream() {
                     port.stream(test);
                 }

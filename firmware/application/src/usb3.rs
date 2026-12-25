@@ -126,6 +126,8 @@ pub struct StreamTest {
     /// The least time from a burst's end to the relay's arming of the next, in tenths of a
     /// microsecond: 0 for the firmware's own, which is also the least it takes (0.3 µs).
     pub arm_tenths: u8,
+    /// The bench's variant of the steps (#356).
+    pub order: u8,
 }
 
 impl StreamTest {
@@ -305,8 +307,9 @@ mod tests {
     #[test]
     fn the_relay_arms_no_sooner_than_0_3_us_and_as_late_as_asked() {
         // the chip's timer: 15 ticks a microsecond
-        let ticks =
-            |arm_tenths| StreamTest { packets: 4, bursts: 0, relay: true, arm_tenths }.arm_ticks(15_000);
+        let ticks = |arm_tenths| {
+            StreamTest { packets: 4, bursts: 0, relay: true, arm_tenths, order: 0 }.arm_ticks(15_000)
+        };
         assert_eq!(ticks(0), 5, "the firmware's own: 0.33 µs");
         assert_eq!(ticks(1), 5, "less than 0.3 µs is not taken");
         assert_eq!(ticks(3), 5);

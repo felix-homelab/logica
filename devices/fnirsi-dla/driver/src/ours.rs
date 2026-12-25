@@ -139,6 +139,7 @@ pub struct Firmware<L: Link> {
     description: Description,
     /// The relay's arming time to ask for ([`Self::set_relay_arming`]); 0 asks for nothing.
     arm_tenths: u8,
+    order: u8,
     /// Whether a quiet relay is sent a command ([`Self::set_quiet_command`]).
     speaks_when_quiet: bool,
     /// What tells the time. The wall clock, because it goes on while the computer sleeps:
@@ -250,6 +251,7 @@ impl<L: Link> Firmware<L> {
             link,
             description,
             arm_tenths: 0,
+            order: 0,
             speaks_when_quiet: false,
             clock: Box::new(SystemTime::now),
             heard: SystemTime::now(),
@@ -437,6 +439,26 @@ impl<L: Link> Firmware<L> {
         self.exchange(&wire::survey_usb3(starts, on, off, link_cfg), wire::parse_try_usb3)
     }
 
+    /// The bench's variant of the stream's steps (#356).
+    pub fn set_order(&mut self, order: u8) {
+        self.order = order;
+    }
+
+    /// What the last traced stream counted (#356).
+    pub fn trace(&mut self) -> Result<Vec<u32>, FirmwareError> {
+        let mut words = Vec::new();
+        for page in 0..5 {
+            words.extend(self.exchange(&[0x0A, wire::STREAM_TEST, page, 2], |raw| {
+                wire::parse_stream_test(raw)?;
+                Ok(raw[4..64]
+                    .chunks(4)
+                    .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+                    .collect::<Vec<_>>())
+            })?);
+        }
+        Ok(words)
+    }
+
     /// `0xDB`: has the firmware send a test pattern on its stream endpoint, `bursts` bursts
     /// of `packets` packets, and reads it. `take` gets the bytes as they come, in pieces that
     /// are whole bursts. On USB 3 only.
@@ -446,7 +468,11 @@ impl<L: Link> Firmware<L> {
         bursts: u32,
         take: &mut dyn FnMut(&[u8]),
     ) -> Result<(), FirmwareError> {
-        self.stream(&wire::stream_test(packets, bursts), packets, bursts, take)
+        let mut command = wire::stream_test(packets, bursts).to_vec();
+        if self.order != 0 {
+            command.extend([0, self.order]);
+        }
+        self.stream(&command, packets, bursts, take)
     }
 
     /// `0xDB`, relaying: has the firmware pass the frames that come from the FPGA on to its
@@ -512,7 +538,11 @@ impl<L: Link> Firmware<L> {
             usize::try_from(per_second / 2).unwrap_or(usize::MAX).saturating_mul(wire::STREAM_PACKET);
         let chunk = read_size(burst, half_second.min(1 << 20));
         let bursts = bursts.unwrap_or(wire::RELAY_UNTIL_STOPPED);
-        let command = if self.arm_tenths == 0 {
+        let command = if self.order != 0 {
+            let mut command = wire::stream_relay_armed(packets, bursts, self.arm_tenths).to_vec();
+            command.push(self.order);
+            command
+        } else if self.arm_tenths == 0 {
             wire::stream_relay(packets, bursts).to_vec()
         } else {
             wire::stream_relay_armed(packets, bursts, self.arm_tenths).to_vec()

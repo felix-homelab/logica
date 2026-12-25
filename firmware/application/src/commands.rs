@@ -568,6 +568,13 @@ impl Commands {
                     result[3] = REFUSED_NOT_TRIED;
                 }
             },
+            STREAM_TEST if command.get(3) == Some(&2) => {
+                let page = command.get(2).copied().unwrap_or(0);
+                for (index, word) in hardware.read_trace(page).iter().enumerate() {
+                    let at = 4 + 4 * index;
+                    result[at..at + 4].copy_from_slice(&word.to_le_bytes());
+                }
+            }
             STREAM_TEST => {
                 let bursts = command
                     .get(4..8)
@@ -594,7 +601,8 @@ impl Commands {
                             result[3] = REFUSED_HSPI_OFF;
                         } else {
                             let arm_tenths = command.get(8).copied().unwrap_or(0);
-                            self.stream = Some(StreamTest { packets, bursts, relay, arm_tenths });
+                            let order = command.get(9).copied().unwrap_or(0);
+                            self.stream = Some(StreamTest { packets, bursts, relay, arm_tenths, order });
                         }
                     }
                     _ => {
@@ -1361,7 +1369,7 @@ mod tests {
         assert_eq!(send(&mut commands, &mut chip, &ask(16, 100)).unwrap()[..4], [MARK, STREAM_TEST, 1, 0]);
         assert_eq!(
             commands.take_stream(),
-            Some(StreamTest { packets: 16, bursts: 100, relay: false, arm_tenths: 0 })
+            Some(StreamTest { packets: 16, bursts: 100, relay: false, arm_tenths: 0, order: 0 })
         );
         assert_eq!(commands.take_stream(), None, "once");
         let mut unknown = ask(16, 100);
@@ -1480,7 +1488,7 @@ mod tests {
         assert_eq!(send(&mut commands, &mut chip, &relay(4)).unwrap()[..4], [MARK, STREAM_TEST, 1, 0]);
         assert_eq!(
             commands.take_stream(),
-            Some(StreamTest { packets: 16, bursts: 4, relay: true, arm_tenths: 0 })
+            Some(StreamTest { packets: 16, bursts: 4, relay: true, arm_tenths: 0, order: 0 })
         );
     }
 
@@ -1507,7 +1515,7 @@ mod tests {
             );
             assert_eq!(
                 commands.take_stream(),
-                Some(StreamTest { packets, bursts: 0, relay: true, arm_tenths: 0 })
+                Some(StreamTest { packets, bursts: 0, relay: true, arm_tenths: 0, order: 0 })
             );
         }
         assert_eq!(
@@ -1523,7 +1531,7 @@ mod tests {
         );
         assert_eq!(
             commands.take_stream(),
-            Some(StreamTest { packets: 4, bursts: 16, relay: true, arm_tenths: 0 })
+            Some(StreamTest { packets: 4, bursts: 16, relay: true, arm_tenths: 0, order: 0 })
         );
         let reply = send(&mut commands, &mut chip, &[MARK, DESCRIBE]).unwrap();
         assert_eq!(reply[12] & CAN_RELAY_UNTIL_STOPPED, CAN_RELAY_UNTIL_STOPPED);

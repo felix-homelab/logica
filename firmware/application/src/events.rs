@@ -105,6 +105,22 @@ pub fn acknowledge(block: &mut impl Block, event: Event) -> bool {
     block.status() & TRANSACTION != 0
 }
 
+/// The bench's variants of the order of steps (#356): without a look at whether the event is still
+/// named; without the look after the clear; no second report is expected and nothing is searched
+/// for (the three together are #227's order); the endpoint quiet before the clear; a look at the
+/// control register after the clear.
+pub const NO_NAME: u8 = 0x01;
+pub const NOT_AFTER: u8 = 0x02;
+pub const NEVER_UNSURE: u8 = 0x04;
+pub const QUIET_FIRST: u8 = 0x08;
+pub const READS_CONTROL: u8 = 0x10;
+/// The variants' own code with the usual order, for the cost of the code itself.
+pub const AS_USUAL: u8 = 0x20;
+/// Nothing of the failure record is kept in the loop.
+pub const NO_RECORD: u8 = 0x40;
+/// The steps are timed and counted.
+pub const TRACED: u8 = 0x80;
+
 /// The packets that went since an arming, from the two sequence numbers (5 bits).
 #[inline(always)]
 pub const fn moved(now: u32, armed: u32) -> u32 {
@@ -159,7 +175,14 @@ impl Burst {
     /// acknowledged and changes nothing: the burst may be on its way.
     #[inline(always)]
     pub fn ended(&mut self, block: &mut impl Block, late: bool) -> Option<u32> {
-        let mut control = block.control(Event::STREAM);
+        let control = block.control(Event::STREAM);
+        self.ended_from(block, late, control)
+    }
+
+    /// [`Self::ended`], from a first reading of the control register.
+    #[inline(always)]
+    pub fn ended_from(&mut self, block: &mut impl Block, late: bool, first: u32) -> Option<u32> {
+        let mut control = first;
         let mut went = moved(control >> 21, self.sequence);
         if went != self.waiting && !late {
             if went != 0 || !self.repeats {
@@ -226,6 +249,85 @@ impl Burst {
         self.waiting = packets;
         self.gone = None;
         self.held = false;
+    }
+
+    /// The bench's variants of [`Self::follow`] (#356), by the bits of `order`; `mark` is called
+    /// after each step. Gives whether an event was there right after the clear.
+    #[inline(always)]
+    pub fn follow_as<B: Block>(
+        &mut self,
+        block: &mut B,
+        next: (u32, u32, u32),
+        order: u8,
+        mark: &mut impl FnMut(usize),
+    ) -> bool {
+        let (control, base, packets) = next;
+        let armed = (control & SEQUENCE) | SEND | (packets << 16);
+        let there;
+        if order & QUIET_FIRST == 0 {
+            block.point(Event::STREAM, base);
+            block.set_control(Event::STREAM, armed);
+            mark(3);
+            there = self.clear_as(block, order, mark);
+        } else {
+            block.set_control(Event::STREAM, control & SEQUENCE);
+            there = self.clear_as(block, order, mark);
+            block.point(Event::STREAM, base);
+            block.set_control(Event::STREAM, armed);
+            mark(3);
+        }
+        block.tell(STREAM_READY | (packets << 6));
+        self.armed = block.now();
+        mark(6);
+        self.base = base;
+        self.sequence = (control >> 21) & 0x1F;
+        self.waiting = packets;
+        self.gone = None;
+        self.held = false;
+        there
+    }
+
+    #[inline(always)]
+    fn clear_as<B: Block>(&mut self, block: &mut B, order: u8, mark: &mut impl FnMut(usize)) -> bool {
+        if order & NO_NAME != 0 || Event::STREAM.is_named_by(block.status()) {
+            block.clear();
+        }
+        mark(4);
+        let mut there = false;
+        if order & READS_CONTROL != 0 {
+            let _ = block.control(Event::STREAM);
+        }
+        if order & NOT_AFTER == 0 {
+            there = block.status() & TRANSACTION != 0;
+            if there {
+                self.repeats = true;
+                self.crossed = self.crossed.wrapping_add(1);
+            }
+        }
+        mark(5);
+        there
+    }
+
+    /// [`Self::take`] in a variant.
+    #[inline(always)]
+    pub fn take_as(&mut self, block: &mut impl Block, control: u32, order: u8) {
+        block.set_control(Event::STREAM, control & SEQUENCE);
+        self.clear_as(block, order, &mut |_| {});
+        self.waiting = self.waiting.saturating_sub(moved(control >> 21, self.sequence));
+        self.sequence = (control >> 21) & 0x1F;
+        self.gone = None;
+    }
+
+    /// No event from before is expected ([`NEVER_UNSURE`]).
+    #[inline(always)]
+    pub fn sure(&mut self) {
+        self.repeats = false;
+    }
+
+    /// The packets that have gone by a reading of the control register.
+    #[inline(always)]
+    pub fn went(&self, control: u32) -> u32 {
+        moved(control >> 21, self.sequence)
     }
 
     /// Makes the endpoint quiet, acknowledges the event and counts the packets that have gone.

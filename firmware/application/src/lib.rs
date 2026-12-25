@@ -49,6 +49,10 @@ pub trait Hardware {
     /// Eight registers of the USB 3 block as they read: link configuration, link control,
     /// link interrupt enables, link interrupt flags, link status, USB control, USB status and
     /// the endpoint enables. Reading changes nothing.
+    /// Fifteen counts of a traced stream (#356); a stand-in has none.
+    fn read_trace(&mut self, _page: u8) -> [u32; 15] {
+        [0; 15]
+    }
     fn read_usb3(&mut self) -> [u32; 8];
     /// Sets one line to the FPGA. The caller has checked that it may ([`lines::Setting::check`]).
     fn set_line(&mut self, setting: lines::Setting);

@@ -14,7 +14,7 @@ fn a_relay_takes_its_arming_time_from_byte_8_when_it_is_sent() {
         command.extend(extra);
         assert_eq!(send(&mut commands, &mut chip, &command).unwrap()[..4], [MARK, STREAM_TEST, 1, 0]);
         let stream = commands.take_stream().unwrap();
-        assert_eq!(stream, StreamTest { packets: 4, bursts: 0, relay: true, arm_tenths });
+        assert_eq!(stream, StreamTest { packets: 4, bursts: 0, relay: true, arm_tenths, order: 0 });
     }
 }
 

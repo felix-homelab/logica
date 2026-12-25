@@ -2211,6 +2211,19 @@ fn run() -> Result<(), String> {
         }
     }
 
+    if std::env::var_os("LOGICA_TRACE").is_some() {
+        show_trace(&firmware.trace().map_err(failed)?);
+    }
+    let order = std::env::var("LOGICA_ORDER").ok().map(|text| {
+        u8::from_str_radix(text.trim_start_matches("0x"), 16)
+            .map_err(|_| format!("LOGICA_ORDER={text}: give the bits in hexadecimal."))
+    });
+    let order = order.transpose()?.unwrap_or(0);
+    firmware.set_order(order);
+    if order != 0 {
+        println!("Variant {order:#04x} of the stream's steps (#356).");
+    }
+
     match plan {
         Plan::Describe => {}
         Plan::Design => design(&mut firmware)?,
@@ -2568,4 +2581,69 @@ mod tests {
             assert!(divide.is_some(), "{channels} channels: a whole number of nanoseconds");
         }
     }
+}
+
+/// What a traced stream counted (#356), by the places the firmware keeps it in.
+fn show_trace(words: &[u32]) {
+    let at = |index: usize| f64::from(words.get(index).copied().unwrap_or(0));
+    let each = |sum: usize, times: f64| if times > 0.0 { at(sum) / 15.0 / times } else { 0.0 };
+    let range = |from: usize, many: usize| words.get(from..from + many).unwrap_or_default();
+    println!("trace: {} events, {} held for a second report", at(0), at(1));
+    println!(
+        "trace: not fast because the next frames were not there {}, the register did not stand {}; readings until it stood {:.2} an event",
+        at(2),
+        at(3),
+        at(4) / at(26).max(1.0)
+    );
+    println!(
+        "trace: packets gone at the first reading, 0 to 4 and more: {:?}; unsent by the block, 0 to 4: {:?}",
+        range(8, 6),
+        range(14, 5)
+    );
+    println!("trace: waited for the count {} times, {:.2} us each", at(6), each(7, at(6)));
+    println!(
+        "trace: an event named right after the clear {}, at the first, second, third look after the ready {:?}; the first look {:.2} us after the ready",
+        at(5),
+        range(68, 3),
+        each(71, at(0))
+    );
+    for (step, name) in [
+        "first reading",
+        "gone or not",
+        "settling",
+        "address and control written",
+        "name read and cleared",
+        "looked after",
+        "told",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let times = if step < 3 { at(0) } else { at(26) };
+        println!("trace: step {name}: {:.3} us", each(19 + step, times));
+    }
+    for (path, name) in [
+        "fast",
+        "slow, sent at once",
+        "slow, frames missing",
+        "stopped by the host",
+        "found without an event",
+    ]
+    .iter()
+    .enumerate()
+    {
+        println!(
+            "trace: path {name}: {} times, {:.2} us from the event to the ready",
+            at(26 + path),
+            each(31 + path, at(26 + path))
+        );
+    }
+    println!("trace: event to ready, in half microseconds: {:?}", range(36, 16));
+    println!("trace: arming to event, 8 us or less, 9, ... 23 or more: {:?}", range(52, 16));
+    println!(
+        "trace: the rest of the loop {} times, {:.2} us each, {:.2} at most",
+        at(72),
+        each(73, at(72)),
+        at(74) / 15.0
+    );
 }

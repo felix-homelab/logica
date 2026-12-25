@@ -20,7 +20,8 @@ use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience, Rests, SILENT_MS, Sil
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::{DuringRelay, REPLY_BYTES, during_relay, refuse_relaying};
 use logica_dla_firmware::events::{
-    Again, Aside, Block, Burst, Event, LOOK_US, Later, SEQUENCE, TICKS_PER_US, TRANSACTION, acknowledge,
+    Again, Aside, Block, Burst, Event, LOOK_US, Later, NEVER_UNSURE, NO_RECORD, QUIET_FIRST, SEQUENCE,
+    SETTLE_TICKS, TICKS_PER_US, TRACED, TRANSACTION, acknowledge,
 };
 use logica_dla_firmware::failure::{
     self, ARMS_AGAIN, Asked, BETWEEN_BURSTS, HEAD_WORDS, HELD_LOOKS_AGAIN, LAST_WENT, NO_SEARCH,
@@ -571,6 +572,8 @@ pub struct Port {
     /// How long no command has come, for [`ARMS_AGAIN`].
     rests: Rests,
     turned: u32,
+    /// When the stream's looks were left, 0 when they were not (#356).
+    away_from: u32,
 }
 
 /// A stream on its way: the packets in a burst, the bursts still to send (`None` for a relay
@@ -599,6 +602,9 @@ struct Stream {
     /// How often a command's or a reply's event met another, and how often one was lost.
     crossed: u32,
     lost: u32,
+    /// The bench's variant, and the looks since the last event (#356).
+    order: u8,
+    fresh: usize,
 }
 
 impl Stream {
@@ -744,6 +750,38 @@ fn relay_look(relay: &mut Relay) {
 /// In the control register: answer with a STALL (`usb3-research.md`, section 5.4).
 const STREAM_STALL: u32 = 2 << 26;
 
+/// What a traced stream counted and summed, by the places `dla_fw usb3 trace` names (#356).
+static TRACE: [AtomicU32; 75] = [const { AtomicU32::new(0) }; 75];
+
+#[inline(always)]
+fn count(at: usize, more: u32) {
+    if let Some(place) = TRACE.get(at) {
+        place.store(place.load(Relaxed).wrapping_add(more), Relaxed);
+    }
+}
+
+/// What one event of a traced stream was.
+struct Traced {
+    went: u32,
+    unsent: u32,
+    frames_missing: bool,
+    stands: bool,
+    readings: u32,
+    there: bool,
+    settled: u32,
+    times: [u32; 7],
+    path: usize,
+    noticed: u32,
+    armed: u32,
+}
+
+/// Fifteen of the counts.
+pub fn trace_page(page: u8) -> [u32; 15] {
+    core::array::from_fn(|index| {
+        TRACE.get(usize::from(page) * 15 + index).map_or(0, |place| place.load(Relaxed))
+    })
+}
+
 /// How often the stream's endpoint is looked at before the loop looks at the rest: some tens
 /// of microseconds.
 const STREAM_LOOKS: u32 = 64;
@@ -799,6 +837,7 @@ impl Port {
             unarmed_ms: 0,
             rests: Rests::default(),
             turned: now(),
+            away_from: 0,
         }
     }
 
@@ -831,6 +870,12 @@ impl Port {
         }
     }
 
+    /// Whether the stream that runs asks for nothing of the record in the loop (#356).
+    #[inline(always)]
+    pub fn spares_record(&self) -> bool {
+        self.stream.as_ref().is_some_and(|stream| stream.order & NO_RECORD != 0)
+    }
+
     /// Whether the burst that was told of again has been taken since, which lets its record go.
     fn stream_moved(&self) {
         if let Some(stream) = &self.stream {
@@ -842,6 +887,9 @@ impl Port {
     /// command endpoint that is not armed. Once in a millisecond or less often.
     #[inline(never)]
     pub fn watch(&mut self, passed_ms: u32) {
+        if self.spares_record() {
+            return;
+        }
         self.stream_moved();
         if self.stream.is_some()
             && self.reply.stands().0.is_some()
@@ -936,7 +984,13 @@ impl Port {
             arm_ticks: test.arm_ticks(TICKS_PER_MS),
             crossed: 0,
             lost: 0,
+            order: test.order,
+            fresh: 3,
         });
+        self.away_from = 0;
+        for place in &TRACE {
+            place.store(0, Relaxed);
+        }
         self.step(Step::StreamStarted, test.packets, now());
         self.send_burst();
     }
@@ -1038,9 +1092,237 @@ impl Port {
     /// The endpoint comes first, so that a burst's end is seen as soon as it can be; when it
     /// has none, a relay's HSPI block is looked at, and a burst whose frames have all come is
     /// armed. Gives way as soon as anything else has happened.
+    fn serve_stream(&mut self) {
+        if self.stream.as_ref().is_some_and(|stream| stream.order != 0) {
+            self.serve_variant();
+        } else {
+            self.serve_usual();
+        }
+    }
+
+    /// [`Self::serve_usual`] for the bench's variants (#356), timed and counted when asked for.
     #[unsafe(link_section = ".data.stream")]
     #[inline(never)]
-    fn serve_stream(&mut self) {
+    fn serve_variant(&mut self) {
+        let Some(stream) = &self.stream else { return };
+        let order = stream.order;
+        let traced = order & TRACED != 0;
+        let search = self.behaviour & NO_SEARCH == 0 && order & NEVER_UNSURE == 0;
+        if traced && self.away_from != 0 {
+            let away = self.away_from.wrapping_sub(now());
+            count(72, 1);
+            count(73, away);
+            TRACE[74].store(TRACE[74].load(Relaxed).max(away), Relaxed);
+        }
+        self.away_from = 0;
+        for look in 0..STREAM_LOOKS {
+            let Some(stream) = &mut self.stream else { return };
+            let status = USB_STATUS.read();
+            if traced && stream.fresh < 3 {
+                if stream.fresh == 0 {
+                    count(71, ticks_since(stream.burst.armed));
+                }
+                if status & TRANSACTION != 0 {
+                    count(68 + stream.fresh, 1);
+                }
+                stream.fresh += 1;
+            }
+            if Event::STREAM.is_named_by(status) {
+                self.variant_event(false);
+                if self.later.any() {
+                    break;
+                }
+                continue;
+            }
+            if order & NEVER_UNSURE == 0
+                && (look % LOST_EVERY == 0 || stream.burst.is_unsure())
+                && status & TRANSACTION == 0
+                && stream.burst.finds(&mut Registers, search)
+            {
+                self.variant_event(true);
+                if self.later.any() {
+                    break;
+                }
+                continue;
+            }
+            if let Some(stream) = &mut self.stream
+                && let Some(relay) = &mut stream.relay
+            {
+                relay_look(relay);
+                if stream.burst.waiting == 0 && relay.ring.burst_ready() {
+                    self.send_burst();
+                }
+            }
+            if status & (TRANSACTION | USB_LINK_PACKET) != 0 || LINK_INT_FLAG.read() != 0 {
+                break;
+            }
+        }
+        if traced {
+            self.away_from = now() | 1;
+        }
+    }
+
+    /// [`Self::stream_event`] in a variant.
+    #[unsafe(link_section = ".data.stream")]
+    #[inline(never)]
+    fn variant_event(&mut self, late: bool) {
+        let block = &mut Registers;
+        let noticed = now();
+        let Some(stream) = &mut self.stream else { return };
+        let order = stream.order;
+        let traced = order & TRACED != 0;
+        if order & NEVER_UNSURE != 0 {
+            stream.burst.sure();
+        }
+        let first = block.control(Event::STREAM);
+        let mut times = [noticed; 7];
+        let mut mark = |step: usize| {
+            if traced && let Some(time) = times.get_mut(step) {
+                *time = now();
+            }
+        };
+        mark(0);
+        let went = stream.burst.went(first);
+        let settled = stream.burst.settled;
+        let Some(mut event) = stream.burst.ended_from(block, late, first) else {
+            if traced {
+                count(1, 1);
+            }
+            return;
+        };
+        mark(1);
+        let armed = stream.burst.armed;
+        let mut readings = 0;
+        let mut stands = true;
+        let mut there = false;
+        let path;
+        let at_once = !self.later.any();
+        let fast = at_once && stream.burst.is_whole(event) && stream.left.is_none_or(|left| left > 1);
+        let mut base = None;
+        let waits_for_frames = fast;
+        if fast {
+            if let Some(relay) = &mut stream.relay {
+                if let Some(slot) = relay.ring.burst_after_ready() {
+                    stands = loop {
+                        let control = block.control(Event::STREAM);
+                        let waited = ticks_since(noticed);
+                        readings += 1;
+                        if control == event && waited >= stream.arm_ticks {
+                            break true;
+                        }
+                        if waited >= stream.arm_ticks + SETTLE_TICKS {
+                            break false;
+                        }
+                        event = control;
+                    };
+                    if stands && stream.burst.is_whole(event) {
+                        base = Some(slot_address(slot));
+                    } else {
+                        event = UEP1_TX_CTRL.read();
+                    }
+                }
+            } else {
+                let number = stream.number.wrapping_add(1);
+                // SAFETY: the first word of the stream's buffer; the burst has gone.
+                unsafe { write_volatile(STREAM_BUFFER as *mut u32, number) };
+                base = Some(STREAM_BUFFER);
+            }
+        }
+        mark(2);
+        if let Some(base) = base {
+            there = stream.burst.follow_as(block, (event, base, stream.packets), order, &mut mark);
+            if let Some(relay) = &mut stream.relay {
+                relay.ring.burst_taken();
+            }
+            stream.followed(armed, noticed);
+            path = 0;
+        } else {
+            stream.burst.take_as(block, event, order);
+            stream.away = stream.away.wrapping_add(ticks_since(armed));
+            stream.events = stream.events.wrapping_add(1);
+            let waiting = stream.burst.waiting;
+            let unsent = (event >> 16) & 0x1F;
+            if unsent != waiting {
+                #[allow(clippy::cast_possible_truncation)]
+                self.trial.note_last(STREAM_MISCOUNTED | (unsent as u8 & 0x1F), waiting);
+            }
+            if waiting != 0 {
+                stream.stops = stream.stops.wrapping_add(1);
+                stream.burst.rest(block, stream.packets);
+                stream.busy = stream.busy.wrapping_add(ticks_since(noticed));
+                path = 3;
+            } else {
+                self.variant_gone(noticed, at_once);
+                path =
+                    if self.stream.as_ref().is_some_and(|stream| stream.burst.waiting == 0) { 2 } else { 1 };
+            }
+        }
+        if traced {
+            let seen = Traced {
+                went,
+                unsent: (first >> 16) & 0x1F,
+                frames_missing: path != 0 && stands && at_once && waits_for_frames,
+                stands,
+                readings,
+                there,
+                settled,
+                times,
+                path: if late { 4 } else { path },
+                noticed,
+                armed,
+            };
+            self.sum_up(&seen);
+        }
+    }
+
+    #[inline(never)]
+    fn sum_up(&mut self, seen: &Traced) {
+        let Some(stream) = &mut self.stream else { return };
+        let (noticed, times) = (seen.noticed, &seen.times);
+        count(0, 1);
+        count(8 + seen.went.min(5) as usize, 1);
+        count(14 + seen.unsent.min(4) as usize, 1);
+        count(2, u32::from(seen.frames_missing));
+        count(3, u32::from(!seen.stands));
+        count(4, seen.readings);
+        count(5, u32::from(seen.there));
+        let gone_after = times[0].wrapping_sub(times[1]);
+        if gone_after > 6 || stream.burst.settled != seen.settled {
+            count(6, 1);
+            count(7, gone_after);
+        }
+        const USUAL: [usize; 7] = [0, 1, 2, 3, 4, 5, 6];
+        const QUIET: [usize; 7] = [0, 1, 2, 4, 5, 3, 6];
+        let steps = if stream.order & QUIET_FIRST == 0 { &USUAL } else { &QUIET };
+        let mut last = noticed;
+        for &step in steps.iter().take(if seen.path == 0 { 7 } else { 3 }) {
+            let time = times.get(step).copied().unwrap_or(last);
+            count(19 + step, last.wrapping_sub(time));
+            last = time;
+        }
+        let busy = if stream.burst.waiting != 0 {
+            noticed.wrapping_sub(stream.burst.armed)
+        } else {
+            ticks_since(noticed)
+        };
+        count(26 + seen.path, 1);
+        count(31 + seen.path, busy);
+        count(36 + (busy * 2 / TICKS_PER_US).min(15) as usize, 1);
+        let away = seen.armed.wrapping_sub(noticed) / TICKS_PER_US;
+        count(52 + away.clamp(8, 23) as usize - 8, 1);
+        stream.fresh = 0;
+    }
+
+    /// [`Self::burst_gone`], once more only where it is called for a variant.
+    #[inline(never)]
+    fn variant_gone(&mut self, noticed: u32, at_once: bool) {
+        self.burst_gone(noticed, at_once);
+    }
+
+    /// While a stream runs, its endpoint is looked at (see [`Self::serve_stream`]).
+    #[unsafe(link_section = ".data.stream")]
+    #[inline(never)]
+    fn serve_usual(&mut self) {
         let search = self.behaviour & NO_SEARCH == 0;
         for look in 0..STREAM_LOOKS {
             let Some(stream) = &mut self.stream else { return };
@@ -1394,8 +1676,10 @@ impl Port {
         const LARGER: u32 = READY | INACTIVE | DISABLED | WARM_RESET | HOT_RESET;
         self.serve_stream();
         let turned = now();
-        failures().turn();
-        failures().pass(self.turned.wrapping_sub(turned));
+        if !self.spares_record() {
+            failures().turn();
+            failures().pass(self.turned.wrapping_sub(turned));
+        }
         self.turned = turned;
         let mut arrived = self.later.any() && self.serve_later(command);
         let enumerate = self.serve != Serve::Link;
@@ -1588,6 +1872,9 @@ impl Port {
                     self.later.put_control(&mut Registers, event);
                 }
                 Event::CONTROL_OUT | Event::CONTROL_IN => self.control_event(event, None),
+                Event::STREAM if commands && self.stream.as_ref().is_some_and(|stream| stream.order != 0) => {
+                    self.variant_event(false);
+                }
                 Event::STREAM if commands => self.stream_event(false),
                 Event::COMMAND | Event::REPLY if commands => {
                     if waits {
