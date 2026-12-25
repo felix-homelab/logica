@@ -333,6 +333,32 @@ fn the_synthetic_device_is_only_offered_when_asked_for() {
 }
 
 #[test]
+fn a_channel_named_twice_is_refused_and_any_order_gives_each_channel_its_signal() {
+    let mut e = Engine::new(EngineConfig { synthetic: true, ..EngineConfig::default() });
+    let dev = json!({ "device": "synthetic/mix" });
+    run(&mut e, &Actor::User, "device.connect", dev.clone());
+    let config = |channels: Value| json!({ "device": "synthetic/mix", "config": { "channels": channels, "sampleRateHz": 1e8, "samples": 300_000, "mode": "stream" } });
+    let edges = |e: &mut Engine| {
+        let c = run(e, &Actor::User, "capture.start", dev.clone())["id"].as_str().unwrap().to_string();
+        [0, 6].map(|channel| {
+            let input = json!({ "capture": c, "channels": [channel], "limit": 64 });
+            run(e, &Actor::User, "measure.edges", input)["edges"].clone()
+        })
+    };
+    run(&mut e, &Actor::User, "device.configure", config(json!([0, 6])));
+    let ascending = edges(&mut e);
+    assert!(ascending.iter().all(|c| !c.as_array().unwrap().is_empty()), "{ascending:?}");
+
+    let (code, msg) = fail(&mut e, &Actor::User, "device.configure", config(json!([6, 6])));
+    assert_eq!(code, ErrorCode::InvalidInput);
+    assert_eq!(msg, "Channel 6 is listed twice; name each channel once.");
+    assert_eq!(edges(&mut e), ascending, "the configuration from before still holds");
+
+    run(&mut e, &Actor::User, "device.configure", config(json!([6, 0])));
+    assert_eq!(edges(&mut e), ascending);
+}
+
+#[test]
 fn leases_busy_errors_take_over_and_release() {
     let mut e = Engine::new(EngineConfig { synthetic: true, ..EngineConfig::default() });
     let dev = json!({ "device": "synthetic/mix" });
