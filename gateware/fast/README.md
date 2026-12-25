@@ -238,7 +238,9 @@ pattern build's report followed the same day ("The release build on a device"). 
 reports have not been read on a device.
 
 **The threshold in volts (tag 10) is not in any report yet**, as no voltage has been measured (#241,
-slices B2 and D3). What it takes once the numbers are there:
+slices B2 and D3). `dla_fw usb3 threshold` measures it and `dla_fw threshold fit` gives the values
+([bench/threshold.md](../../devices/fnirsi-dla/bench/threshold.md)). What it takes once the numbers
+are there:
 
 - `design::fast_release` gets them as `features.threshold` and the next version number;
   `design_report verilog release` then writes `rtl/fast_release_report.v` anew. No other source

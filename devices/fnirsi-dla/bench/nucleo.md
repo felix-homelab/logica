@@ -180,7 +180,8 @@ known yet.
 **An analogue level**, for threshold tests: CN7 pin 17 (PA4) to IN16, **in place of** the wire
 from CN9 pin 21. It reaches 0 to about 3.3 V; the analyser's threshold goes from -5 V to +5 V,
 so only that part of the range can be tested. Its accuracy depends on the Nucleo's own 3.3 V
-supply, which has to be measured before a level is trusted.
+supply, which has to be measured before a level is trusted. The session that uses it, with cells for
+the voltages the Nucleo does not have, is [threshold.md](threshold.md).
 
 ## Acceptance run
 
@@ -361,6 +362,7 @@ commands marked "not run" below have not been tried. It takes one command per li
 | `SET <n> <0 or 1>`, `SETM <hex>`, `ALL0` | levels on the driven inputs (`SET` and `ALL0` not run) |
 | `PAT <kind> <steps/s> <start value>` | drives the pattern of [`pattern.h`](nucleo/dla_bench/pattern.h) on the inputs `OUT` named, until stopped ([Acceptance run](#acceptance-run)); **not compiled, not run** |
 | `PAT STOP`, `PAT STATUS` | ends it, the inputs going low; the steps computed and the late refills. `OUT`, `SET`, `SETM`, `ALL0`, `STOP` and `JTAG FIND` end it too |
+| `DAC <mV>`, `DAC OFF` | a steady level of 200 to 3,100 mV on PA4 for IN16 and IN24 ([threshold.md](threshold.md)), about as exact as the board's 3.3 V supply; refused while `OUT` names either input, and `OUT` refuses them while it is on. `DAC OFF` and `STOP` let go of the pin; **not compiled, not run** |
 | `STATUS`, `STOP` | what is driven; let go of everything |
 
 ### What has been measured
@@ -450,7 +452,7 @@ The first form names the pad and the pin of each cell. The second lists every pi
 FNIRSI's design uses as outputs. Both forms have run, the second on readouts from the
 analyser.
 
-Not in it yet: measuring the PWM outputs, the console, the analogue level, and the protocols of
+Not in it yet: measuring the PWM outputs, the console, and the protocols of
 the Arduino sketch.
 
 It keeps off the pins the Nucleo uses itself: the LEDs (PB0, PE1, PB14), the button (PC13), the

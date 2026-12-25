@@ -18,7 +18,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   application, and is installed and committed like any application, with the record's kind
   "ours".
 - **Starts on USB 3 and falls back to USB 2 by itself** (`src/link.rs`;
-  [the rules](#which-usb-link-it-is-on)). Built and tested on the computer, not run on a device.
+  [the rules](#which-usb-link-it-is-on)). Seen on 2026-12-25 after a restart at a USB 3 port
+  ([below](#installed-on-2026-12-25-what-ran)); the fallback has not run on a device.
 - **Answers on USB 2**, high speed, polled, with the bootloader's descriptors: the same IDs,
   commands out on `0x02`, 64-byte replies in on `0x82`. A computer so sees one device before
   and after the firmware starts and keeps the driver it has for it.
@@ -304,8 +305,9 @@ stream's loop, in RAM, is not touched by that. (The script prints the size of yo
 tell images apart](#two-images-that-both-say-010) lists some.) That one is on the analyser since
 2026-12-25. Before it was one of 43,832 bytes, built from an older `main` ([installed on
 2026-12-24](#installed-on-2026-12-24-what-ran)), and before that one of 36,556 bytes (2026-12-20,
-with the relay's short path and asking the design. 35,732 with the relay until stopped, which was installed before it; 35,136 before that, and 35,080 before a
-stream test whose packet count wraps 32 bits was refused as malformed). It is built for speed, where
+with the relay's short path and asking the design. 35,732 with the relay until stopped, which was
+installed before it; 35,136 before that, and 35,080 before a stream test whose packet count wraps
+32 bits was refused as malformed). It is built for speed, where
 the bootloader, in the same profile, is built for size: built for size (20,016 bytes) the stream's
 loops were slow enough to miss the moments at which the host takes a burst, and a relay carried 226
 to 245 MB/s where it now carries the 250 MB/s a capture at 100 MS/s gives
@@ -407,7 +409,7 @@ change and one with it say the same. Tell them apart by the image, not by the ve
 | with the design's state (#240, slice 5) | 49,044 | `0xb140965f` | USB 3, and `dla_fw describe` says what the design is |
 | with the second look for USB 3 (#240) | 49,116 | `0xf8fdb5e5` | USB 3, also after a sleeping computer woke |
 | with commands beside a stream (#300) | 53,640 | `0x6def96e6` | USB 3; not installed |
-| `main` at `b849cb5`, installed on 2026-12-25 | 54,532 | `0x34badaf8` | USB 3 |
+| `main` at `b849cb5` ([installed](#installed-on-2026-12-25-what-ran)) | 54,532 | `0x34badaf8` | USB 3 |
 
 `dla_boot verify firmware.bin`, in the bootloader, compares a file with what is installed and prints
 the file's size and CRC-32; the image script prints the size only. Without the bootloader: unplug
@@ -1019,12 +1021,13 @@ which the last is read; an outputs frame sets the same outputs, and with "align"
 their phases once more, microseconds after the first. Frames of other kinds, for bench
 designs that answer them, go once.
 
-### A command while a stream runs (changed on 2026-12-24, no cure on the analyser)
+### A command while a stream runs (changed on 2026-12-24, still breaks the stream)
 
-**The change below did not cure it.** With it installed, commands beside a stream of 32 channels at
-10 MS/s still broke the stream on 2026-12-25, after 13 to 49 commands, and after six broken streams
-the analyser answered no command (#300). Why is not known; the [record of a
-failure](#what-is-kept-of-a-failure-of-the-usb-3-link) is there to show it.
+**The change below did not cure it.** On 2026-12-25 commands at any moment of a burst broke 6 of 6
+streams of 32 channels at 10 MS/s, and after that the analyser answered nothing on USB 3
+([what ran](#installed-on-2026-12-25-what-ran)). So the cause given here is not the whole cause, or
+not the cause. The [record of a failure](#what-is-kept-of-a-failure-of-the-usb-3-link) is
+there to show it.
 
 On 2026-12-24 a command during a stream of 32 channels at 20 or 50 MS/s broke the stream, 10 of 10
 (#300). The block says in one register (`USB_STATUS`) that a transaction has ended and on which
@@ -1213,9 +1216,9 @@ channels and 10 to 40 MS/s); the count does not say which frame it was.
 **Found in this run:**
 
 - A command during a stream of 32 channels at 20 or 50 MS/s breaks the stream (10 of 10; without
-  commands 6 of 6 right). The driver sends none while samples come. **Changed in code since, not
-  run on a device:** the likely cause is in the firmware
-  ([above](#a-command-while-a-stream-runs-changed-on-2026-12-24-not-tried-on-the-analyser), #300).
+  commands 6 of 6 right). The driver sends none while samples come. **Changed in code since,
+  and it still breaks** (2026-12-25): the supposed cause is in the firmware
+  ([above](#a-command-while-a-stream-runs-changed-on-2026-12-24-still-breaks-the-stream), #300).
 - A program frozen for 6 s while its capture waits for a trigger loses the capture, with the
   message that the capture design stopped sending (2 of 2; frozen 1 and 3 s: right). **Fixed in
   code since, not run on a device:** the firmware took the all-off frame of every opening for one
@@ -1227,6 +1230,45 @@ channels and 10 to 40 MS/s); the count does not say which frame it was.
 Not run: outputs, signals on the inputs (a capture right with nothing wired does not show that
 the inputs are captured right), a replug or a cold start, sleep, long runs, the light seen by
 anyone, and the newer firmware of `main`, which starts on USB 3.
+
+## Installed on 2026-12-25: what ran
+
+The image of `main` at `b849cb5` (54,532 bytes, CRC-32 `0x34badaf8`, SHA-256 `5ad20176...`, record
+kind "ours", watchdog off) was installed on the maintainer's DLA-32 Plus through the bootloader over
+the image of 2026-12-24, and `dla_boot verify` found the flash to match. The FPGA's flash was not
+written and no output was switched on. Whether the inputs were unwired is not confirmed. Host: macOS,
+load average 4.7, another USB analyser connected to another port.
+
+**What failed, and what it stopped.** With build 246 (the release pattern build, `f25e7ddd...`)
+loaded over USB, `dla_aside 32 10 10 2` sent commands at any moment of a burst during a stream of 32
+channels at 10 MS/s (40 MB/s):
+
+- Captures 1 to 6 broke after 2.6 to 7.3 MB, with "not responding" (`0xe00002ed`). Of 171 commands
+  168 were refused with reason 8 as they should be; the last one of captures 2, 4 and 6 had no answer.
+- Captures 7 to 10 failed at once with "endpoint stalled", before a command was sent.
+- After that every command failed with `0xe00002ed`, still so 5 minutes later, while the computer went
+  on listing the analyser on USB 3. Nothing more could be run, and nothing was tried to bring it back:
+  it has to be unplugged.
+
+On 2026-12-24 20 of 20 captures at 10 MS/s were right with the image before, but the commands then
+followed the end of a burst by a fixed time, so the two runs do not say that the new image is worse.
+There was no run of the same capture without commands. `usb3 last`, which would say whether events met
+or were lost, needs a command and could not be read.
+
+| Checked | Result |
+|---|---|
+| Which link after the restart | USB 3 (5 Gbit/s) by itself, in the computer's list 0.09 s after it |
+| Time from the restart to the first answer | 4.2 s; the image before took 15 to 20 s, on USB 2. One restart |
+| What it waited for | not a request without an answer: the firmware's list has every request of the enumeration done at 120 ms and the next one at 4,236 ms, when the tool opened it. Before that the tool did not find it in the computer's list. Why is not known |
+| Serial number | `0119074154`, the same on USB 2 and USB 3; `1337` in the bootloader |
+| `usb3 leave` | on USB 2, first command answered; describe gives "asked" as the reason |
+| The design in the flash | "starting" at 4 s, "silent" at 16 s; `dla_probe` says it does not answer, also after the reload |
+| `dla_fw load` of build 246, then `usb3 stay` | loaded, on USB 3, the design's report there, 32 channels offered |
+
+Not run, because the analyser stopped answering: commands at 20 and 50 MS/s, a program frozen for 6 s
+while it waits for a trigger, and triggers and stops with this image. Not run, because it needs hands:
+a replug or a cold start, a USB 2 port or cable, sleep. #313 is about a start on USB 2, which did not
+happen here, so its fix has still not been tried.
 
 ## After the installation: what the bench must look at
 
@@ -1255,16 +1297,17 @@ one.
   with and without a trigger, without replugging. Seen on 2026-12-24 with a trigger (without:
   not tried), but for one capture that was not right.
 - A command during a capture (a stream that runs): refused with reason 8, the capture goes on.
-  Seen on 2026-12-24 up to 10 MS/s on 32 channels; at 20 and 50 MS/s the stream broke. With the
-  fix of #300 (not run) at those rates too and at any moment of a burst (`dla_aside`), and
-  `usb3 last` afterwards; the rate of a relay is what it was.
+  Seen on 2026-12-24 up to 10 MS/s on 32 channels; at 20 and 50 MS/s the stream broke. On
+  2026-12-25, with the change of #300, it broke at 10 MS/s with commands at any moment of a burst
+  (`dla_aside`). Next: the same capture without commands, then with them, and `usb3 last` while the
+  analyser still answers; the rate of a relay is what it was.
 - A program frozen for a minute while its capture waits, no output on: the capture goes on (#300,
   not run).
 - A program frozen for more than 2 s while samples come gets a failed read, not a wait. Seen on
   2026-12-24.
 - After each of 50 captures, the next opening has the design's report. Seen on 2026-12-24.
-- The serial number has ten digits (not run) and is there on USB 2 and on USB 3, the same (seen on
-  2026-12-24 with the 16 digits of before), and the app finds the analyser again by it (not tried).
+- The serial number has ten digits and is there on USB 2 and on USB 3, the same (seen on
+  2026-12-25), and the app finds the analyser again by it (not tried).
 - The analyser says "Logica 0.1.0" to `dla_probe` (seen on 2026-12-24) and in the app, and the
   app and an update take it over an installed 0.2.0 without calling it older or newer.
 - The light: white on USB 3 with the design loaded, yellow on USB 2, red with a fault, and the
