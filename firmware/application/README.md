@@ -500,6 +500,7 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 fast [blocks] [rate] [du
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away [engine|chip]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
+cargo run -p logica-fnirsi-dla --example dla_fw -- recover [all]
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
@@ -513,6 +514,10 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- hspi set <offset> <value>
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi off
 cargo run -p logica-fnirsi-dla --example dla_fw -- bootloader
 ```
+
+`recover` is for an analyser that is on USB and answers no command (#300): it clears the halts of
+its endpoints, then resets it over USB, asks after each step and stops at the first that helps. It
+writes nothing, and an FPGA image loaded over USB stays.
 
 `scan` pulls every line the MCU does not drive down and up and says which follow the pull;
 a line that does not is held by the FPGA. The command bytes are in the protocol crate
