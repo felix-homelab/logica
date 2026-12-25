@@ -432,12 +432,13 @@ fn a_synthetic_capture_appears_and_decodes() {
             && found.contains(&"pwm".to_string()),
         "{found:?}"
     );
-    // a capture without waiting, then stopped
+    // a capture without waiting, then stopped: so long that it cannot be done before (50 billion samples of
+    // one channel are, in 50 ms)
     run(
         &mut e,
         &agent(),
         "device.configure",
-        json!({ "device": dev, "config": { "channels": [0], "sampleRateHz": 1e8, "samples": 50_000_000_000u64, "mode": "stream" } }),
+        json!({ "device": dev, "config": { "channels": [0], "sampleRateHz": 1e8, "samples": 1u64 << 52, "mode": "stream" } }),
     );
     let o = run(&mut e, &agent(), "capture.start", json!({ "device": dev, "wait": false }));
     assert_eq!(o["running"], true);

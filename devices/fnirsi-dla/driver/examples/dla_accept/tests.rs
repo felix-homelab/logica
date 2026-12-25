@@ -11,6 +11,8 @@ use super::check::{Checker, Config, Reported, Verdict, port_of};
 use super::pattern::{Kind, Pattern};
 use super::{Sink, options};
 
+mod drops;
+
 /// Seconds by which the board's ports D, E and B switch after their step.
 const SKEW: [f64; 3] = [0.0, 150e-9, 300e-9];
 const ALL: u32 = u32::MAX;
@@ -308,6 +310,35 @@ fn how_fast_the_checker_is() {
         let took = begun.elapsed().as_secs_f64();
         println!("{samples} {wired:x}: {:.1} million steps a second", steps as f64 / took / 1e6);
     }
+    // the levels held for 1,500 of every 2,000 steps
+    let world = World::fast_loop(5.0, ALL);
+    let steps = 2_000_000;
+    let mut edges = world.edges(0, steps);
+    for edges in &mut edges {
+        let mut level = (false, false);
+        let mut seen = Vec::new();
+        let mut hold = 0;
+        for &edge in edges.iter() {
+            if edge / 10_000 != hold {
+                hold = edge / 10_000;
+                if level.0 != level.1 {
+                    seen.push(hold * 10_000);
+                    level.1 = level.0;
+                }
+            }
+            level.0 ^= true;
+            if edge % 10_000 < 2_500 {
+                seen.push(edge);
+                level.1 = level.0;
+            }
+        }
+        *edges = seen;
+    }
+    let mut checker = world.checker();
+    let begun = std::time::Instant::now();
+    feed(&mut checker, &edges, 0, world.sample(steps - 1), 500_000);
+    let took = begun.elapsed().as_secs_f64();
+    println!("with {} drops: {:.1} million steps a second", checker.held.places, steps as f64 / took / 1e6);
 }
 
 #[test]
@@ -482,6 +513,47 @@ fn a_stray_edge_long_before_the_pattern_does_not_become_its_start() {
     feed(&mut checker, &edges, 0, world.sample(39_999), 10_000_000);
     let verdict = checker.finish(Reported::default());
     assert!(!verdict.failed, "{}", text(&verdict));
+}
+
+/// The lines of the board change long before it starts, as when an earlier pattern's levels go: the
+/// quiet after that says nothing of the clocks.
+#[test]
+fn a_stray_edge_long_before_a_loop_does_not_spoil_the_clocks() {
+    for (phase, stray) in [(5.0, vec![1_000]), (20.0, vec![1_000, 1_003]), (55.5, vec![1_000])] {
+        let mut world = World::fast_loop(62.5, 0xf);
+        (world.rate_hz, world.pattern.step_hz, world.pattern.seed) = (500e6, 8_000_000, 77);
+        (world.drift, world.start) = (-9.6e-6, 25_000_000.0 + phase);
+        let steps = 1_000_000;
+        let mut edges = world.edges(0, steps);
+        edges[0].splice(0..0, stray.iter().copied());
+        let mut checker = world.checker();
+        if stray.len() % 2 == 1 {
+            checker.starts_high(0);
+        }
+        feed(&mut checker, &edges, 0, world.sample(steps - 1), 1_000_000);
+        let text = text(&checker.finish(Reported::default()));
+        assert_eq!(faults(&checker), (0, 0, 0), "{phase} {stray:?}:\n{text}");
+        assert!(text.contains("the clocks -9.6 ppm"), "{text}");
+    }
+}
+
+#[test]
+fn edges_out_of_place_say_by_how_much_and_when() {
+    let mut world = World::fast_loop(62.5, 0xf);
+    (world.rate_hz, world.pattern.step_hz, world.jitter) = (500e6, 8_000_000, 0.0);
+    let at = world.sample(100_000);
+    // from there on one of the four inputs is 12 samples late
+    let (_, text) = judge_loop(&world, 200_000, |edges| {
+        edges[2].iter_mut().filter(|edge| **edge > at).for_each(|edge| *edge += 12);
+    });
+    let line = text.lines().find(|line| line.starts_with("Out of place: ")).unwrap();
+    let number = |after: &str| -> f64 {
+        line.split(after).nth(1).unwrap().split_whitespace().next().unwrap().parse().unwrap()
+    };
+    assert!((23.0..25.0).contains(&number(" by ")), "{line}");
+    assert!((number(" from ") - at as f64 / 500e6).abs() < 1e-5, "{line}");
+    assert!((20.0..30.0).contains(&number("about ")), "{line}");
+    assert!(text.contains("IN2: 0 steps wrong") && text.contains("IN1: ok"), "{text}");
 }
 
 #[test]

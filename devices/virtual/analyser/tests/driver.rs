@@ -1,7 +1,7 @@
 //! Logica's `vla` driver against the real analyser on a loopback port: listing, capturing,
 //! decoding what arrives, stopping, and the refusals a person can run into.
 
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -156,8 +156,11 @@ fn the_analyser_explains_refusals_and_is_listed_while_busy() {
 
 #[test]
 fn nothing_is_listed_where_nothing_answers() {
-    // a port that was free a moment ago
-    let at = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    // a port on which nothing listens and nothing can: it is this end of a connection. One that was only free a
+    // moment ago may by now be another test's analyser
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let at = taken.local_addr().unwrap().to_string();
     let driver = VlaDriver::new(vec![at.clone(), "not an address".into()]);
     assert!(driver.enumerate().is_empty());
     let e = driver.open(&format!("vla/{at}")).err().unwrap();
