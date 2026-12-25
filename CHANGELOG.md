@@ -35,6 +35,15 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **SPI with short or evenly spaced pauses is detected as SPI.** It was taken for JTAG on the clock and
+  data lines, with the chip select as a UART or PWM line of its own, unless the pauses were very long.
+  A range or live capture that begins or ends inside a frame is recognised too. (#352)
+
+- **The first capture after a crash no longer fails.** When Logica was killed during a capture with
+  its own firmware on the DLA, the next capture failed with "The USB read from endpoint 0x81 failed:
+  endpoint stalled" if it began more than two seconds later, and only the one after it worked. The
+  start of a capture now clears what the last one left behind. (#355)
+
 - **A capture that waits for its trigger is no longer at risk from Logica's own command.** With Logica's
   firmware on the DLA the app speaks to the analyser while it waits, and a trigger at that very moment
   could break the USB link. The app now stops asking for samples first, and does it every 2.5 s

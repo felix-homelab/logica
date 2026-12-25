@@ -354,6 +354,10 @@ impl<T: Transport> Link for UsbLink<T> {
         stream: Stream,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
+        // The firmware halts the stream's endpoint when nobody takes the stream for two seconds,
+        // and a program that was killed never read that: the halt would fail this stream's first
+        // read (#353). Once, before anything waits, so that a stall of this stream is still told.
+        self.transport.clear_halt(stream.endpoint)?;
         self.stream(Some((command, answer)), stream, take)
     }
 
