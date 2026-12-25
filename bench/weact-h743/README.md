@@ -47,7 +47,8 @@ is PD0. Seen from the back with the USB socket at the bottom, P1 is on the left 
 in both, odd numbers are in the left column and pin 1 is at the top (documented: schematic V1.2,
 photo of the back).
 
-Every wire to the DLA-32 Plus as a drawing, USB socket at the bottom in both:
+Every wire to the DLA-32 Plus as a drawing, with the inputs grouped as on the analyser, one connector
+for every four channels. The board's USB socket is at the bottom in both:
 
 - [wiring-back.svg](wiring-back.svg): the **back**, the side with the printed names. Wire from this one.
 - [wiring-front.svg](wiring-front.svg): the **front**, the side with the display and the buttons. Left
@@ -178,6 +179,10 @@ The camera, the card and the two flash chips cannot be used beside the outputs.
 | JTAG | P1 of the analyser: `TCK`, `TDO`, `TMS`, and the unlabelled pin for TDI | 4 |
 | Console, in | `TX` of P5 | 1 |
 
+- **The analyser's port**, with its numbers above the pins, reads from left to right P3 to P0, 31 to 28,
+  27 to 24 and so on to 3 to 0 (documented: FNIRSI's manual V1.2, page 05). It has two rows of pins, and
+  the manual does not say what each row carries. Find the ground pins with a meter, everything
+  unplugged, and put no signal on them.
 - **All 32 inputs: 33 wires.** A second ground, P2 pin 44, is worth its wire.
 - **The threshold calibration: 6 wires**: ground, P2 22 to a breadboard row, that row to IN16 and to
   IN24, P1 3 to IN17 and P2 3 to IN18. The outputs of IN16 and IN24 (P1 4 and P2 31) stay
@@ -382,6 +387,7 @@ Looked at on 2026-12-25.
 | ST, AN2606 revision 71, "STM32H74xxx/75xxx devices" | the pins the built-in loader uses |
 | [Arduino core for STM32](https://github.com/stm32duino/Arduino_Core_STM32) 3.1.0 (BSD-3-Clause, Apache-2.0 for ST's headers): `boards.txt`, `platform.txt`, this board's variant | menu names, clocks; its pin comments agree with the schematic |
 | WeAct Studio, [LogicAnalyzerV2](https://github.com/WeActStudio/WeActStudio.LogicAnalyzerV2) at `36a5053`: `README.md`, `Doc/usage.md`; issue #324 | the analyser's terminals and limits |
+| FNIRSI, DLA-32 Plus [manual V1.2](https://www.fnirsi.com.cn/uploads/file1/20260801/8b81a2843d4acfbf252eb971519e60f01785579063046.pdf), page 05 | the order of the channels on its port |
 
 The board maker's repository is GPL-3.0. Only the documents named here were opened, for facts; its
 example code (`SDK/`, `Soft/`) was not.
