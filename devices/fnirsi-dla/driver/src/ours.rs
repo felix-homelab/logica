@@ -69,6 +69,7 @@ fn name(command: u8) -> &'static str {
         wire::READ_USB3_TRIAL => "the request for what the USB 3 link trial saw (0xDA)",
         wire::STREAM_TEST => "the stream test (0xDB)",
         wire::HSPI => "the command for the link to the FPGA (0xDC)",
+        crate::failure_wire::FAILURE => "the command for the record of a failure (0xDD)",
         _ => "a command",
     }
 }
@@ -177,7 +178,7 @@ impl<L: Link> Firmware<L> {
     }
 
     /// A command that must go through: [`Self::ask`], noting when it did.
-    fn exchange<T>(
+    pub(crate) fn exchange<T>(
         &mut self,
         command: &[u8],
         parse: impl FnOnce(&[u8]) -> Result<T, wire::Error>,
@@ -870,6 +871,7 @@ pub(crate) mod tests {
 
     #[derive(Default)]
     pub(crate) struct Chip {
+        pub(crate) failures: logica_dla_firmware::failure::Recorder,
         reset_keep: u8,
         resets: u32,
         supply: Vec<bool>,
@@ -903,6 +905,9 @@ pub(crate) mod tests {
     }
 
     impl Hardware for Chip {
+        fn failures(&mut self) -> &mut logica_dla_firmware::failure::Recorder {
+            &mut self.failures
+        }
         fn set_reset_keep(&mut self, value: u8) {
             self.reset_keep = value;
         }
@@ -1142,7 +1147,7 @@ pub(crate) mod tests {
                 reply[12] &= !wire::CAN_GUARD_OUTPUTS;
             }
             if before && command.get(1) == Some(&wire::DESCRIBE) {
-                reply[12] &= !(wire::CAN_ASK_DESIGN | wire::CAN_RELAY_SHORT_PATH);
+                reply[12] &= !(wire::CAN_ASK_DESIGN | wire::CAN_RELAY_SHORT_PATH | wire::CAN_RECORD_FAILURE);
             }
             if self.older && command.get(1) == Some(&wire::DESCRIBE) {
                 reply[12] &= !wire::CAN_RELAY_UNTIL_STOPPED;

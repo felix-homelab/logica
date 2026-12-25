@@ -137,6 +137,7 @@ pub fn listen() -> [u8; 2] {
 
 /// The system timer's ticks in a millisecond: an eighth of the 120 MHz clock.
 pub const TICKS_PER_MS: u32 = 15_000;
+pub const TICKS_PER_US: u32 = 15;
 
 /// What the firmware heard on the flash's bus while the FPGA started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -383,7 +384,7 @@ pub enum Error {
 
 /// The reply to `expected`, checked for its mark and its command byte. The status is the
 /// caller's to read.
-fn body(expected: u8, raw: &[u8]) -> Result<&[u8; REPLY_BYTES], Error> {
+pub(crate) fn body(expected: u8, raw: &[u8]) -> Result<&[u8; REPLY_BYTES], Error> {
     let reply = raw.first_chunk::<REPLY_BYTES>().ok_or(Error::Reply(ReplyError::NotAReply))?;
     if reply[0] != MARK {
         return Err(Error::Reply(ReplyError::NotAReply));
@@ -790,6 +791,8 @@ pub const HOST_SILENT_MS: u32 = 5_000;
 /// Describe, byte 12: the reply says the design's state in byte 13 ([`DesignState`]) and why
 /// the firmware is on USB 2 in byte 14 ([`Usb2Why`]). Older firmware has 0 in all three.
 pub const CAN_SAY_STATE: u8 = 0x20;
+/// The same byte: the firmware keeps a record of a failure of the USB 3 link ([`crate::failure`]).
+pub const CAN_RECORD_FAILURE: u8 = 0x40;
 
 pub const HSPI_CFG_PLAIN: u8 = 0x0B;
 /// The same, filling the two buffers in turn.

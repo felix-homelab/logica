@@ -9,6 +9,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **An analyser with Logica's firmware has a name on USB,** "Logica DLA-32 Plus" from "Logica", so
+  that it can be told from other makers' devices with the same USB ID. Logica accepts these names,
+  and still an analyser without one. Released versions find it too. Tested on the computer; not run
+  on a device. (#342)
+
 - **The app says before it installs Logica's DLA firmware that the threshold cannot be chosen yet.**
   It is set for 3.3 V logic; FNIRSI's firmware takes -5 V to +5 V. The line stands in the list of
   what is missing and in the firmware's guide. (#321)
@@ -74,6 +79,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   run on a device. (#302)
 
 ### Added
+
+- **Logica's DLA firmware keeps the first failure of its USB 3 link** and gives it to the bench
+  program over the control endpoint, which can work when the analyser answers no command.
+  `dla_fw usb3 failure` says in words what the firmware and the USB block each believed at that
+  moment. Read it after a stream or after a reset over USB, not beside a stream. Five behaviours can
+  be switched on for comparing them; none is by default. Tested on the
+  computer; not run on a device. (#341)
 
 - **Logica offers its own firmware for the DLA-32 Plus when a build carries it.** The analyser panel
   names the version, and the update dialog says what it replaces, what is missing in it, how long it

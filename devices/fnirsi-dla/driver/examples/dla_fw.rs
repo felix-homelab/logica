@@ -22,6 +22,8 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 failure [now|forget]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 behaviour [usual|<name>...]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets] [rate] [counted]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 fast [blocks] [rate] [duty] [sign] [lanes <list>|channels <n>]
@@ -59,6 +61,7 @@ mod threshold;
 
 use logica_device::{DeviceError, Transport};
 use logica_fnirsi_dla::boot::{Link, READS_WAITING, UsbLink};
+use logica_fnirsi_dla::failure::{self, FailureError, Which};
 use logica_fnirsi_dla::find;
 use logica_fnirsi_dla::gaps::Gaps;
 use logica_fnirsi_dla::ours::{DESIGN_ANSWERS_WITHIN_MS, Firmware, FirmwareError};
@@ -72,7 +75,7 @@ use logica_fnirsi_dla::ours_wire::{
     TRIAL_REQUEST_EVENT, TRIAL_SET_UP, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT, Usb3Trial, link_flag_name,
 };
 use logica_fnirsi_dla::recover::{self, Asked};
-use logica_fnirsi_dla::{fpga_wire, sent, tell};
+use logica_fnirsi_dla::{failure_wire, fpga_wire, sent, tell};
 use logica_fnirsi_dla_protocol::packed::{
     BLOCK_BYTES, Decoder, Run, StreamCheck, Width, block_from_bytes, holds_runs,
 };
@@ -118,6 +121,8 @@ usage: dla_fw <subcommand>
   usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
   usb3 last                             what the last such try reported
+  usb3 failure [now|forget]             what the firmware kept of the first failure of its USB 3 link, in words (#300). It is read over endpoint 0, which can work when the analyser answers no command, and with a command where that fails. now says how the link stands at the moment; forget has the firmware drop the record, so that the next failure makes one. Read it after the stream, never beside one: that breaks it. If the analyser answers nothing at all, reset it over USB first, which the record outlasts. Read it before unplugging: losing the supply clears it
+  usb3 behaviour [usual|<name>...]      which behaviours of the firmware's USB 3 side are switched on for comparing them (#300), or switch exactly these on until it starts again: no-search, between-bursts, spaced-ready, held-looks-again, restarts-silent. usual switches all of them off, as after every start
   recover [all]                         for an analyser that is on USB and answers no command (#300): ask it on endpoint 0 and with a command, clear the halts of the stream's endpoint and then of the command's and the reply's, then reset it over USB, asking again after each and stopping at the first that helps. Nothing is written to it. An FPGA image loaded over USB stays. With all, every step is taken even while it answers
   hspi                                  registers of the MCU's HSPI block, the link to the FPGA, as they read; nothing is changed
   hspi on [cfg] [aux]                   switch the block on to receive, with these values for R8_HSPI_CFG and R8_HSPI_AUX in hexadecimal (0b and 21 unless given: 32 bits, no acknowledge, one buffer). The MCU then drives its clock towards the FPGA
@@ -215,6 +220,41 @@ fn show(description: &Description) {
     } else if description.more_capabilities & CAN_SEND_TO_FPGA != 0 {
         println!("It cannot ask the design for its report: the analyser keeps the fixed capabilities.");
     }
+}
+
+/// Reads the firmware's record of a failure and says what it shows. Endpoint 0 is asked first and
+/// nothing else before it, as an analyser with a dead command endpoint answers nothing there.
+fn show_failure(which: Which) -> Result<(), String> {
+    let device =
+        find::only().map_err(|error| error.0)?.ok_or("No FNIRSI DLA (USB ID 1a86:5537) is connected.")?;
+    if find::is_fnirsis(device.manufacturer(), device.product()) {
+        return Err(
+            "The analyser runs FNIRSI's firmware, which keeps no such record. Nothing was sent to it.".into(),
+        );
+    }
+    let mut transport = device.open().map_err(|error| error.0)?;
+    let record = match (failure::over_endpoint0(&mut transport, which), which) {
+        (Ok(record), _) => record,
+        (Err(error @ FailureError::Unreadable(_)), _) => return Err(error.to_string()),
+        (Err(error), Which::Now) => {
+            return Err(format!(
+                "{error} The state of now is given over endpoint 0, on USB 3 and by a firmware that keeps a record only."
+            ));
+        }
+        (Err(error), Which::Held) => {
+            println!("Endpoint 0 gave no record: {error}");
+            println!(
+                "That is so on USB 2, and with a firmware from before the record. Asking with a command."
+            );
+            let mut firmware = Firmware::identify(UsbLink::new(transport)).map_err(failed)?;
+            firmware.failure().map_err(|error| error.to_string())?
+        }
+    };
+    match record {
+        Some(record) => print!("{}", failure::explain(&record)),
+        None => println!("The firmware has kept no failure since it started or was told to forget the last."),
+    }
+    Ok(())
 }
 
 fn show_ports(ports: &Ports) {
@@ -1840,6 +1880,10 @@ fn run() -> Result<(), String> {
         /// Tenths of a second, the mode, and for a survey the starts, the tenths off and the link
         /// configuration.
         Usb3Try(u8, u8, Option<(u8, u8, u16)>),
+        Failure(Which),
+        FailureForget,
+        /// Switch exactly these on, or only say which are.
+        Behaviour(Option<u8>),
         Usb3Last,
         /// Megabytes and the packets in a burst.
         Stream(u32, u8),
@@ -2046,6 +2090,11 @@ fn run() -> Result<(), String> {
             _ => return Err("A try lasts 1 to 5 whole seconds.".into()),
         },
         ["usb3", "last"] => Plan::Usb3Last,
+        ["usb3", "failure"] => Plan::Failure(Which::Held),
+        ["usb3", "failure", "now"] => Plan::Failure(Which::Now),
+        ["usb3", "failure", "forget"] => Plan::FailureForget,
+        ["usb3", "behaviour"] => Plan::Behaviour(None),
+        ["usb3", "behaviour", names @ ..] => Plan::Behaviour(Some(failure::behaviours_named(names)?)),
         ["hspi"] => Plan::Hspi,
         ["hspi", "off"] => Plan::HspiOff,
         ["hspi", "on", bytes @ ..] if bytes.len() <= 2 => Plan::HspiOn(
@@ -2139,6 +2188,9 @@ fn run() -> Result<(), String> {
         Err(_) => READS_WAITING,
     };
 
+    if let Plan::Failure(which) = plan {
+        return show_failure(which);
+    }
     let transport = find::open_only()
         .map_err(|error| error.0)?
         .ok_or("No FNIRSI DLA (USB ID 1a86:5537) is connected.")?;
@@ -2208,6 +2260,25 @@ fn run() -> Result<(), String> {
                 ("UEP_CFG", r.uep_cfg),
             ] {
                 println!("  {name:<14} {value:#010x}");
+            }
+        }
+        Plan::Failure(_) => unreachable!("shown before the firmware is asked anything"),
+        Plan::FailureForget => {
+            firmware.forget_failure().map_err(|error| error.to_string())?;
+            println!("The firmware holds no record now. The next failure makes one.");
+        }
+        Plan::Behaviour(change) => {
+            let on = match change {
+                Some(behaviours) => firmware.set_behaviours(behaviours),
+                None => firmware.behaviours(),
+            }
+            .map_err(|error| error.to_string())?;
+            println!(
+                "The firmware's USB 3 side behaves {}, until it starts again.",
+                failure::behaviour_names(on)
+            );
+            for (bit, name, does) in failure_wire::BEHAVIOURS {
+                println!("  {} {name:<16} {does}", if on & bit != 0 { "on " } else { "off" });
             }
         }
         Plan::Usb3Last => show_trial(&firmware.usb3_trial().map_err(failed)?),

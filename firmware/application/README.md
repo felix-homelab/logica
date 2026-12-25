@@ -269,12 +269,14 @@ src/commands.rs  the commands
 src/commands/watch.rs  the light, and outputs off when the host goes
 src/commands/health.rs  what is known of the design and of why it is on USB 2
 src/design.rs    what is read of a design's report, and the two frames sent to it
-src/serial.rs    the serial number
+src/serial.rs    the serial number, and the USB descriptors that depend on the chip or the model
+src/names.rs     the names on USB, and the device descriptor for USB 2
 src/load.rs      an FPGA image loaded over USB: the request and how it ended
 src/hspi.rs      the HSPI block: its registers, the frames and their counts
 src/ring.rs      the relay's ring: which slot the next frame goes to and when it is free
 src/stall.rs     when a stream that is not taken is given up
 src/events.rs    the order in which the USB 3 block's events are handled, and how a lost one is found
+src/failure.rs   what is kept of a failure of the USB 3 link, and the behaviours the bench compares
 src/usb2_events.rs  the order in which the USB 2 block's events are handled, and the control requests
 src/usb3.rs      what a try of the USB 3 link keeps, and what a stream is to send
 src/usb3_control.rs  the control requests on USB 3
@@ -297,13 +299,16 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-An image built from `main` with USB 3 at the start is a little over 53,000 bytes of the 61,440 the
-limit allows (2026-12-24, not installed; the script prints the size of yours, and [how to tell
-images apart](#two-images-that-both-say-010) lists some). The one on the analyser is 43,832 bytes,
-built from an older `main` ([installed on 2026-12-24](#installed-on-2026-12-24-what-ran)). Before it
-was one of 36,556 bytes (2026-12-20, with the relay's short path and asking the design. 35,732 with
-the relay until stopped, which was installed before it; 35,136 before that, and 35,080 before a
-stream test whose packet count wraps 32 bits was refused as malformed). It is built for speed, where
+An image with the record of a failure and names on USB is a little over 53,000 bytes of the 61,440 the
+limit allows (2026-12-25, not installed). The one before it had 54,532 bytes: what runs only when a
+link starts or stops, or a design is loaded, is no longer copied into every place that uses it. The
+stream's loop, in RAM, is not touched by that. (The script prints the size of yours, and [how to
+tell images apart](#two-images-that-both-say-010) lists some.) That one is on the analyser since
+2026-12-25. Before it was one of 43,832 bytes, built from an older `main` ([installed on
+2026-12-24](#installed-on-2026-12-24-what-ran)), and before that one of 36,556 bytes (2026-12-20,
+with the relay's short path and asking the design. 35,732 with the relay until stopped, which was
+installed before it; 35,136 before that, and 35,080 before a stream test whose packet count wraps
+32 bits was refused as malformed). It is built for speed, where
 the bootloader, in the same profile, is built for size: built for size (20,016 bytes) the stream's
 loops were slow enough to miss the moments at which the host takes a burst, and a relay carried 226
 to 245 MB/s where it now carries the 250 MB/s a capture at 100 MS/s gives
@@ -314,7 +319,8 @@ version is the DLA firmware package's own (0.1.0, ADR 0022), not the app's. The 
 below say 0.2.0, but for the one of 2026-12-24: they took the app's version of the time.
 
 The flash layout, the stay mark and the USB descriptors are taken from the bootloader's
-library, so the two cannot disagree. The register code for the chip and the USB 2 device
+library, so the two cannot disagree. The device descriptor is not: it has names, which the
+bootloader's has not (`src/names.rs`), and a test holds the rest of it against the bootloader's. The register code for the chip and the USB 2 device
 (`src/ch569.rs`, `src/usb2.rs`) is a copy of the bootloader's, because the bootloader's is
 part of its program and its released image is not to change for this. A crate for the chip
 that both use is the way out of that. One thing is no longer the same: the order in which USB 2
@@ -500,6 +506,8 @@ cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 fast [blocks] [rate] [du
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away [engine|chip]
 cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 failure [now|forget]
+cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 behaviour [usual|<name>...]
 cargo run -p logica-fnirsi-dla --example dla_fw -- recover [all]
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi
 cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
@@ -528,9 +536,16 @@ a line that does not is held by the FPGA. The command bytes are in the protocol 
 (`devices/fnirsi-dla/protocol/src/ours.rs`) and the driver's client in `driver/src/ours.rs`,
 which is tested against this firmware's own command code.
 
-On Windows the tool needs the WinUSB driver for the device. The firmware shows the
-bootloader's USB descriptors, and Windows binds WCH's CH375 driver to both where that driver
-is installed (seen 2026-12-14); Zadig gives the device WinUSB.
+**Its names on USB** are "Logica" and "Logica DLA-32 Plus", or its model's, on USB 2 and USB 3
+(#326, [ADR 0023](../../docs/adr/0023-usb-names-of-our-own.md); not run on a device). Firmware from
+before has none, and the bootloader has none. The ID is still WCH's `1a86:5537`. Logica takes a device
+with that ID for a DLA when it is called so, is called WCH, or has no name (the driver's `find.rs`).
+Logica 0.1.0 and 0.2.0 look at the ID alone and find it too; a build between #325 and #326 leaves a
+named analyser out.
+
+On Windows the tool needs the WinUSB driver for the device. Windows chooses by the ID, not by the
+name, and binds WCH's CH375 driver to the firmware and the bootloader where that driver is installed
+(seen 2026-12-14); Zadig gives the device WinUSB.
 
 ## The relay's short path and asking the design
 
@@ -1031,6 +1046,7 @@ streams of 32 channels at 10 MS/s, and after that the analyser answered nothing 
 ([what ran](#installed-on-2026-12-25-what-ran)). The cause given here is not the cause of that: in two
 of three captures read out no event had met another and none was lost, and a status request on
 endpoint 0 breaks a stream just as well ([measured](#what-breaks-a-stream-measured-on-2026-12-25)).
+The [record of a failure](#what-is-kept-of-a-failure-of-the-usb-3-link) is there to show what is.
 
 On 2026-12-24 a command during a stream of 32 channels at 20 or 50 MS/s broke the stream, 10 of 10
 (#300). The block says in one register (`USB_STATUS`) that a transaction has ended and on which
@@ -1076,6 +1092,107 @@ the oldest or the newest first. The host sends commands at any moment, stops bur
 every packet comes once and in order and that nothing is written to an endpoint whose packets are on
 their way. With the steps as they were before, the stream and the commands stand still there. What the
 tests do not run is `src/usb3_block.rs` itself, which joins the steps to the registers and the relay.
+
+### What is kept of a failure of the USB 3 link
+
+When the link fails, the analyser often answers nothing afterwards, and unplugging it clears what it
+knew. So the firmware keeps the first failure (`src/failure.rs`, #300). **Nothing of this has run on
+a device.**
+
+`dla_fw usb3 failure` says in words what is kept: why the record was made; where the firmware
+believed the stream, the command's and the reply's endpoint to be and what the block's registers
+said of each; the counts of events that met, were lost or were held; the turns of the loop and the
+longest one; and the last 32 steps on the command endpoints and of the link, with their times.
+
+**When a record is made**, and what replaces it:
+
+| Sign | Replaced by |
+|---|---|
+| nothing of a burst taken for 5 ms, so that the host is told again | nothing. If the host takes it after all, the record is dropped and counted: the computer was slow |
+| a reply not taken for 10 ms while a stream runs | nothing. Dropped in the same way when it is taken |
+| the command endpoint without a buffer for 10 ms | nothing |
+| the host started the command's or the reply's endpoint again, as after a transfer that failed | nothing |
+| the link reset or gone under a stream | nothing |
+| the chip started again without the firmware having asked for it (watchdog, a panic) | nothing |
+| something waited for the host and nothing was heard on any endpoint for 1 s; only with `restarts-silent`, and only when none of the signs above was there first | nothing |
+| the link reset with no stream running; kept only when nothing is held | any of those above |
+| the host stopped a stream, or stopped one whose burst had waited | any other, and the next stop: every program does that. But not a reset with no stream running, which `dla_fw recover` makes. Followed by a sign of a failed transfer within 2 s, or by a cleared halt before another reply was taken, it is the failure itself and stays |
+
+`usb3 failure forget` drops it, so that the next failure makes one.
+
+**How it is read: after the stream, never beside one.** On the bench on 2026-12-25 any transfer beside
+a stream could break it, status requests on endpoint 0 too (#340), and when the analyser hung,
+endpoint 0 was silent as well. So the order is:
+
+1. The stream has ended or broken: `dla_fw usb3 failure`.
+2. No answer: `dla_fw recover` (#339), which resets the analyser over USB. That ended both hangs in
+   0.5 s. Then `dla_fw usb3 failure`.
+3. Only then unplug it, which clears the record.
+
+Read it before anything else is tried: the reset does not replace the record of a stopped stream, but
+one thing can. When the analyser went on answering commands after the stop, and more than 2 s later
+the computer starts the command's or the reply's endpoint again, as `dla_fw recover` does before the
+reset, that counts as a new failure. The record is then of that moment, without the stream. In a hang
+where endpoint 0 is silent too, those requests do not reach the firmware.
+
+On USB 3 it is read with the vendor request `0x4C` on endpoint 0 (`bmRequestType` `0xC0`):
+value 0 gives the record, 512 bytes, and value 1 (`usb3 failure now`) the state of that moment. That
+needs no other endpoint and changes nothing in the analyser. The command `0xDD` gives the same in pieces of 56 bytes, on USB 2 too, and
+is refused while a relay runs.
+
+**What it outlasts.** A reset over USB: the firmware runs on, and its handling of one writes nothing
+over the record (from the code; the recorder's part is tested, a real reset is not). A move to USB 2 and
+back, in the same way. **A restart of the chip too, as far as is known:** the record lies in 960 bytes of RAMX, from `0x20020C40`, that neither this
+firmware nor the bootloader uses for anything else and that no start-up code clears. A mark and a
+checksum tell whether it is whole. That RAMX keeps its content through a restart the firmware asks
+for is known from the 64 bytes just before it: the try of USB 3 that is kept there was read back
+after one (`usb3 away chip`, [2026-12-14](#the-usb-3-link-2026-12-14)). For these addresses, for a
+restart by the watchdog and for the way through the bootloader it is concluded from that, not
+measured. Losing the supply clears it.
+
+**What it costs.** 960 bytes of RAMX and 8 of RAM. A burst of a stream is not noted, so its usual
+path has the same nine accesses to the block's registers (tested) and, by the length of the code, at
+most about 40 instructions more, with every behaviour off, under 0.4 µs of the 16 µs a burst has at 250 MB/s. A command beside
+a stream is noted twice, after the host has been told. Making the record is estimated at 20 to 40 µs,
+once, where the relay's ring holds 190 µs. None of these times is measured.
+
+**Behaviours to compare.** `usb3 behaviour <name>...` switches exactly the named ones on, until the
+firmware starts again; `usual` switches all off, which every start does too. None is a proven cure,
+so none is the default. A stream takes them from its start on, as the command is refused while a
+relay runs.
+
+| Name | What is different | For the question |
+|---|---|---|
+| `no-search` | an event that never came is not looked for. One that came and was held still is | does the search of #301 act on an endpoint in the middle of a packet? A lost event then ends the stream: in the simulation it does with three of the four stand-ins for the block |
+| `between-bursts` | an event of endpoint 0 or of the command endpoints is acknowledged at once, and handled only when no burst is out, after 1 ms at the latest. So these endpoints are armed, and the host told of them, only between two bursts | does it matter that another endpoint is served while endpoint 1 sends? The host still chooses when it sends: a command's packet, a request and the fetching of a reply can meet a burst. An event found by the search is still handled at once |
+| `spaced-ready` | at least 2 µs between two writes to `USB_FC_CTRL`, whichever endpoint they are for | is a "ready" lost when another follows it too soon? |
+| `held-looks-again` | an event of the command endpoints that is held for a second report counts after all when the block has no buffer left there, and the host is told again when it has | does holding an event leave endpoint 2 without a buffer? |
+| `restarts-silent` | when a burst or a reply waits for the host and no endpoint had an event for 1 s, the firmware takes the link for lost: it switches its USB 3 block off, waits 100 ms and starts it again, up to 3 times within 5 s, then it goes to USB 2. Outputs go off, as whenever the host goes | does the block come back without the host's reset? |
+
+**What they cost in stream rate**, from the code and the simulation, not measured:
+
+- `between-bursts`: nothing while nothing comes beside the stream. The next burst waits until the
+  event is handled, about 6 µs of sending for each command in the simulation, where a command takes up
+  to 10 µs to handle: 0.1 % at 200 commands a second, 5 % at the 8,000 a second of the simulation. A
+  request on endpoint 0 has three such events, not simulated.
+- `spaced-ready`: under 1 % in the same simulation.
+- `restarts-silent`: nothing. It is looked at once in a millisecond, not at a burst. What it costs is
+  the connection when it is wrong: a program that is frozen for 1 s with a burst waiting, or that ended
+  without taking its reply, looks the same from the analyser as a stuck block, and then the analyser
+  leaves the computer for a moment. Without it such a stream is given up after 2 s and the connection
+  stays. A block that goes silent while nothing waits is not noticed.
+
+The tests run the first four with the same simulated host as above: no packet and no command is lost or
+repeated by them, but for the stop named with `no-search`. Of the fifth they run when a silence has
+lasted (`src/stall.rs`) and what the link does then (`src/link.rs`). The recorder, the
+command and the words are tested on the computer against the firmware's own code; the hooks in
+`src/usb3_block.rs`, and with them endpoint 0 between bursts, are read, not run.
+
+**The watchdog** would end a hang of the loop and would leave a record that says where the loop was.
+It is not switched on by this. What it needs first is in
+[first-flash-write.md](../../devices/fnirsi-dla/docs/first-flash-write.md), step 3: its path has never
+run on a device, and it ends in the bootloader, which waits there for the host. Nor would it help
+against a hang in which the loop goes on turning, which the record's count of turns tells.
 
 ## A request that comes while the loop is away
 
@@ -1279,7 +1396,8 @@ it, none wrong; 9 waits for a trigger that never comes, stopped, each followed b
 three of those the program was frozen for 6 s while it waited, which lost the capture on
 2026-12-24.
 
-**For the next image:**
+**For the next image.** Built since, not run on a device
+([the record and the behaviours](#what-is-kept-of-a-failure-of-the-usb-3-link)):
 
 - A record that freezes at the first trouble and lives through a USB reset. The list of 16 entries
   does not: the requests of the new enumeration push everything out. It should hold `USB_STATUS`, the
