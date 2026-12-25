@@ -40,6 +40,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   could break the USB link. The app now stops asking for samples first, and does it every 2.5 s
   instead of four times a second. Tested against a simulated analyser; not run on a device. (#347)
 
+- **A capture configuration that names a channel twice is refused** with a message that names the
+  channel. It was accepted before, and the capture then showed no edges on that channel. (#345)
+
 - **A failed USB command to a DLA with Logica's firmware no longer stops the commands after it.** Only
   the stream's endpoint was started again after an error, so a later command could fail with
   "endpoint stalled" until the analyser was plugged in again. The error now also names the endpoint

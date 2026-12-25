@@ -206,6 +206,10 @@ impl Capabilities {
         if let Some(ch) = c.channels.iter().find(|ch| !self.channels.contains(ch)) {
             return Err(DeviceError::new(format!("This device has no channel {ch}.")));
         }
+        // a channel named twice would get two places in the capture, and its samples only one
+        if let Some((_, ch)) = c.channels.iter().enumerate().find(|&(i, ch)| c.channels[..i].contains(ch)) {
+            return Err(DeviceError::new(format!("Channel {ch} is listed twice; name each channel once.")));
+        }
         if c.samples == 0 {
             return Err(DeviceError::new("Choose how many samples to capture."));
         }
@@ -780,6 +784,16 @@ mod tests {
         x = cfg(4, 1e9);
         x.threshold_volts = Some(7.0);
         assert!(c.check(&x).unwrap_err().0.contains("between -5 V and 5 V"));
+    }
+
+    #[test]
+    fn a_channel_named_twice_is_refused_in_any_place() {
+        let c = caps();
+        let with = |channels: &[u32]| c.check(&CaptureConfig { channels: channels.to_vec(), ..cfg(1, 1e8) });
+        for channels in [&[3, 3][..], &[3, 5, 3], &[5, 3, 3]] {
+            assert_eq!(with(channels).unwrap_err().0, "Channel 3 is listed twice; name each channel once.");
+        }
+        assert!(with(&[5, 2]).is_ok(), "the order of the channels is free");
     }
 
     #[test]
