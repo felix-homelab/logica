@@ -237,6 +237,8 @@ fn an_ordinary_stop_makes_room_for_a_failure() {
         recorder.start();
         recorder.passed(10);
         stop(&mut recorder);
+        // commands were answered in between
+        recorder.step(Step::ReplyTaken, 1, 0, None);
         recorder.passed(SAME_FAILURE_MS + 1);
         recorder.trouble(Reason::HaltCleared, 0x82, &state(9, 1), 0);
         assert_eq!(read(&recorder).unwrap().detail, 0x82, "{index}");
@@ -261,6 +263,58 @@ fn an_ordinary_stop_makes_room_for_a_failure() {
         assert_ne!(record.flags & wire::CONFIRMED, 0, "{index}");
         assert_eq!(record.stream.unwrap().number, 5, "{index}: of the moment itself");
     }
+}
+
+/// What the README tells a person to do: the stream breaks, the host stops it, and much later the
+/// silent analyser is reset over USB (`dla_fw recover`) and the record read. The halts that are cleared
+/// before the reset may reach the firmware or not. It is the record of the stop, with its registers.
+#[test]
+fn the_record_of_a_broken_stream_outlasts_a_reset_long_after() {
+    for waited in [false, true] {
+        for halts in [&[][..], &[0x02, 0x82]] {
+            for replies in 0..2 {
+                let mut recorder = Recorder::new();
+                recorder.start();
+                recorder.passed(10);
+                if waited {
+                    recorder.trouble(Reason::ToldAgain, 0, &state(5, 4), 0);
+                    recorder.passed(700);
+                }
+                recorder.trouble(Reason::HostStopped, 0, &state(5, 4), 0);
+                recorder.stream_ends();
+                // the program's last command may have been answered still, but then no halt follows
+                if halts.is_empty() {
+                    (0..replies).for_each(|_| recorder.step(Step::ReplyTaken, 1, 0, None));
+                }
+                recorder.passed(60_000);
+                for &endpoint in halts {
+                    recorder.trouble(Reason::HaltCleared, endpoint, &state(9, 1), 0);
+                }
+                recorder.trouble(Reason::LinkReset, 1 << 13, &State::default(), 0);
+                recorder.trouble(Reason::LinkReset, 1 << 15, &State::default(), 0);
+
+                let which = format!("{waited}, {halts:x?}, {replies}");
+                let record = read(&recorder).unwrap();
+                let reason = if waited { wire::Reason::ToldAgain } else { wire::Reason::HostStopped };
+                assert_eq!(record.reason, reason, "{which}");
+                assert_eq!(record.registers.stream_ctrl, 7, "{which}");
+                assert_eq!(record.stream.unwrap().number, 5, "{which}");
+                assert_eq!(record.flags & wire::CONFIRMED != 0, !halts.is_empty(), "{which}");
+            }
+        }
+    }
+}
+
+/// A sleeping computer resets the link too: that makes no failure of an ordinary stop.
+#[test]
+fn a_reset_after_an_ordinary_stop_leaves_room_for_the_next_failure() {
+    let mut recorder = Recorder::new();
+    recorder.start();
+    recorder.trouble(Reason::HostStopped, 0, &state(5, 4), 0);
+    recorder.passed(60_000);
+    recorder.trouble(Reason::LinkReset, 1 << 13, &State::default(), 0);
+    recorder.trouble(Reason::LinkLost, 1 << 13, &state(9, 1), 0);
+    assert_eq!(read(&recorder).unwrap().reason, wire::Reason::LinkLost);
 }
 
 #[test]

@@ -498,13 +498,13 @@ impl Later {
         self.any() && (!burst_out || block.since(self.since) >= LATER_US * TICKS_PER_US)
     }
 
-    /// The next of the others, a taken reply before the command that came after it.
-    pub fn take(&mut self) -> Option<Event> {
-        if core::mem::take(&mut self.reply) {
-            Some(Event::REPLY)
-        } else {
-            core::mem::take(&mut self.command).then_some(Event::COMMAND)
-        }
+    /// The others, a taken reply before the command that came after it. Both leave at once: one
+    /// that is put back while they are handled, as a command that ends a relay is, stays for the
+    /// next turn, after the design was told to stop.
+    pub fn take(&mut self) -> impl Iterator<Item = Event> + use<> {
+        let reply = core::mem::take(&mut self.reply).then_some(Event::REPLY);
+        let command = core::mem::take(&mut self.command).then_some(Event::COMMAND);
+        reply.into_iter().chain(command)
     }
 
     pub fn clear(&mut self) {

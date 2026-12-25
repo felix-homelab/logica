@@ -1105,8 +1105,8 @@ longest one; and the last 32 steps on the command endpoints and of the link, wit
 | the link reset or gone under a stream | nothing |
 | the chip started again without the firmware having asked for it (watchdog, a panic) | nothing |
 | something waited for the host and nothing was heard on any endpoint for 1 s; only with `restarts-silent`, and only when none of the signs above was there first | nothing |
-| the link reset with no stream running | any of those above |
-| the host stopped a stream, or stopped one whose burst had waited | any other, and the next stop: every program does that. Followed within 2 s by a sign of a failed transfer, it is the failure itself and stays |
+| the link reset with no stream running; kept only when nothing is held | any of those above |
+| the host stopped a stream, or stopped one whose burst had waited | any other, and the next stop: every program does that. But not a reset with no stream running, which `dla_fw recover` makes. Followed by a sign of a failed transfer within 2 s, or by a cleared halt before another reply was taken, it is the failure itself and stays |
 
 `usb3 failure forget` drops it, so that the next failure makes one.
 
