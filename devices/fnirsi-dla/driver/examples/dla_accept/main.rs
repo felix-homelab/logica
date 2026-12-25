@@ -11,7 +11,8 @@
 //!
 //! `kind`, `steps/s` and `seed` are those of the board's `PAT` command. Start this first and
 //! send `PAT` when it says so. `--trigger` (kind `rare`) waits for a rising edge on the first
-//! wired input of a pattern that already runs. It exits with 0 when everything was right, 1 on
+//! wired input of a pattern that already runs. An edge further than `--tolerance-ns` from its place, or
+//! than three eighths of a step where that is less, is an error. It exits with 0 when everything was right, 1 on
 //! an error and 2 when the only fault is a drop the analyser reported.
 
 mod check;
@@ -98,9 +99,10 @@ struct Options {
 
 fn options(words: &[String]) -> Option<Options> {
     let [kind, step_hz, seed, rest @ ..] = words else { return None };
+    let kind = Kind::parse(kind)?;
     let pattern = Pattern {
-        kind: Kind::parse(kind)?,
-        step_hz: step_hz.parse().ok().filter(|hz| (10..=500_000).contains(hz))?,
+        kind,
+        step_hz: step_hz.parse().ok().filter(|&hz| kind.runs_at(hz))?,
         seed: seed.parse().ok()?,
     };
     let (mut rate_hz, mut channels, mut wired, mut seconds) = (50e6, 32u32, None, 60);
@@ -135,7 +137,7 @@ fn main() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let Some(options) = options(&words) else {
         println!(
-            "usage: dla_accept <busy|slow|burst|one<n>|rare> <steps/s 10-500000> <seed> [--rate hz] [--channels n] [--wired hex] [--seconds n] [--tolerance-ns n] [--trigger]"
+            "usage: dla_accept <busy|slow|burst|one<n>|rare> <steps/s 10-500000> <seed>, or loop <steps/s 10000-40000000, a divisor of 240000000> <seed>, [--rate hz] [--channels n] [--wired hex] [--seconds n] [--tolerance-ns n] [--trigger]"
         );
         return ExitCode::FAILURE;
     };
@@ -150,6 +152,9 @@ fn main() -> ExitCode {
 
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn run(options: &Options) -> Result<u8, String> {
+    if let Some(why) = options.config.refusal() {
+        return Err(why);
+    }
     find::only().map_err(|error| error.0)?;
     let driver = FnirsiDlaEngineDriver;
     let listed = driver.enumerate();

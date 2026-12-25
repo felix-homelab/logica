@@ -10,11 +10,14 @@
 //! reports. When the edges stop fitting, the next ones are searched for in the pattern around
 //! the current step: found elsewhere, samples are *missing* from the capture or *doubled*.
 //!
+//! The loop kind repeats itself, so a place in it is known only within one round: a slip of whole
+//! rounds cannot be seen.
+//!
 //! Memory is bounded: the edges of the steps not yet judged, and counters.
 
 use std::collections::VecDeque;
 
-use super::pattern::{Kind, Pattern};
+use super::pattern::{Kind, LOOP_STEPS, Pattern};
 
 /// The search for a lost place looks this many steps back and on.
 const SEARCH: u64 = 1 << 16;
@@ -33,6 +36,16 @@ const LISTED: u32 = 40;
 const SETTLING: u64 = 4096;
 /// The two clocks' rates are trusted to this once they are measured.
 const RATE_DOUBT: f64 = 2e-6;
+/// Fewer samples in a step, and an edge a sample off can no longer be told from its neighbour.
+const SAMPLES_A_STEP: f64 = 4.0;
+/// An edge this share of a step off is out of place whatever the tolerance: past a half it is the next
+/// step's.
+const SHARE_OF_A_STEP: f64 = 0.375;
+/// Until they are measured, the two clocks are taken to run this close to each other. A rate measured
+/// over a stretch in which that makes less than four samples would be worse than none.
+const CLOCKS_APART: f64 = 1e-4;
+/// The steps of a loop judged at once while everything is right.
+const STRETCH: u64 = 256;
 
 pub struct Config {
     pub pattern: Pattern,
@@ -44,6 +57,19 @@ pub struct Config {
     pub tolerance_ns: f64,
     /// Join a running rare pattern, for a capture that starts at a trigger.
     pub join: bool,
+}
+
+impl Config {
+    /// Why a capture at these rates cannot be judged.
+    #[allow(clippy::cast_precision_loss)]
+    pub fn refusal(&self) -> Option<String> {
+        let samples = self.rate_hz / self.pattern.step_hz as f64;
+        (samples < SAMPLES_A_STEP).then(|| {
+            format!(
+                "{samples:.1} samples a step are too few to judge: it takes {SAMPLES_A_STEP}. Capture faster or send fewer steps a second."
+            )
+        })
+    }
 }
 
 /// What the analyser itself says it dropped or lost.
@@ -178,6 +204,8 @@ pub struct Checker {
     events: u32,
     lines: Vec<String>,
     next_minute: u64,
+    /// For the loop kind: the steps of a round at which each input changes.
+    round: Vec<Vec<u64>>,
 }
 
 fn bits(mut mask: u32) -> impl Iterator<Item = usize> {
@@ -190,6 +218,12 @@ fn bits(mut mask: u32) -> impl Iterator<Item = usize> {
     })
 }
 
+/// The steps of a loop's round at which each input changes, once the loop has come round.
+fn round(pattern: Pattern) -> Vec<Vec<u64>> {
+    let change = |k: u64| pattern.word(k) ^ pattern.word(k + LOOP_STEPS - 1);
+    (0..32).map(|n| (0..LOOP_STEPS).filter(|&k| change(k) >> n & 1 == 1).collect()).collect()
+}
+
 // sample and step counts as f64: exact far beyond any run's length
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 impl Checker {
@@ -199,7 +233,7 @@ impl Checker {
             pattern: config.pattern,
             rate_hz: config.rate_hz,
             wired: config.wired,
-            tolerance: config.tolerance_ns * 1e-9 * config.rate_hz + 3.0,
+            tolerance: (config.tolerance_ns * 1e-9 * config.rate_hz + 3.0).min(nominal * SHARE_OF_A_STEP),
             join: config.join && config.pattern.kind == Kind::Rare,
             nominal,
             queues: vec![VecDeque::new(); 32],
@@ -238,6 +272,7 @@ impl Checker {
             events: 0,
             lines: Vec::new(),
             next_minute: 1,
+            round: if config.pattern.kind == Kind::Loop { round(config.pattern) } else { Vec::new() },
         }
     }
 
@@ -323,11 +358,38 @@ impl Checker {
             let Some(first) = bits(self.wired).filter_map(|n| self.queues[n].front().copied()).min() else {
                 return false;
             };
+            if self.pattern.kind == Kind::Loop {
+                let to = first + (64.0 * self.p) as u64;
+                if self.end < to {
+                    return false;
+                }
+                let mut edges: Vec<u64> = bits(self.wired)
+                    .flat_map(|n| self.queues[n].iter().copied().take_while(|&at| at < to))
+                    .collect();
+                edges.sort_unstable();
+                self.k = 0;
+                self.anchor(0, self.step_of_first(&edges));
+                return true;
+            }
             self.k = 0;
             first
         };
         self.anchor(self.k, at as f64);
         true
+    }
+
+    /// Where the step of the first of `edges` is. With few samples a step a single edge does not say it
+    /// well enough: all of a loop's edges lie whole steps apart, and their mean does.
+    fn step_of_first(&self, edges: &[u64]) -> f64 {
+        let first = edges[0];
+        if self.pattern.kind != Kind::Loop {
+            return first as f64;
+        }
+        let (sin, cos) = edges.iter().fold((0.0, 0.0), |(sin, cos), &at| {
+            let turn = (at - first) as f64 / self.p * std::f64::consts::TAU;
+            (sin + turn.sin(), cos + turn.cos())
+        });
+        first as f64 + f64::atan2(sin, cos) / std::f64::consts::TAU * self.p
     }
 
     fn anchor(&mut self, k: u64, at: f64) {
@@ -351,17 +413,26 @@ impl Checker {
         if let Some(&(old_k, old_t)) = self.anchors.front()
             // a short stretch does not undo what a long one said
             && k - old_k > (self.pattern.step_hz as f64 / 10.0).min(self.rate_over).max(4.0)
+            && (k - old_k) * self.nominal * CLOCKS_APART > 4.0
         {
             self.rate_over = k - old_k;
             self.p = (t - old_t) / (k - old_k);
         }
         (self.k0, self.t0) = (k, t);
         self.anchors.push_back((k, t));
-        if self.anchors.len() > 8 {
+        // a loop's rate is measured first over all there was, in windows too short for the clocks to show
+        let unmeasured = self.pattern.kind == Kind::Loop && self.rate_over == 0.0;
+        if self.anchors.len() > 8 && !unmeasured {
             self.anchors.pop_front();
         }
         // a fifth of a second at most: the clocks' rates change with warmth
-        self.window = (self.window * 2).min((self.pattern.step_hz / 5).clamp(8, 4096));
+        // and long enough that eight windows are the tenth of a second above
+        let most = if unmeasured {
+            (0.2 / CLOCKS_APART / self.nominal).max(8.0) as u64
+        } else {
+            (self.pattern.step_hz / 5).clamp(8, (self.pattern.step_hz / 50).max(4096))
+        };
+        self.window = (self.window * 2).min(most);
         self.window_from = self.k;
         (self.sum_k, self.sum_off, self.summed) = (0.0, 0.0, 0);
     }
@@ -375,9 +446,80 @@ impl Checker {
             if last >= self.end as f64 {
                 break;
             }
-            self.step();
+            if !self.stretch(lag) {
+                self.step();
+            }
             self.minute();
         }
+    }
+
+    /// Judges `STRETCH` steps of a loop at once, edge by edge instead of step by step, which a stream of
+    /// many million steps a second needs. Only when every edge is in its place and none is too many: false
+    /// without having changed anything otherwise, and `step` looks closer.
+    fn stretch(&mut self, lag: u64) -> bool {
+        let (from, to) = (self.k, self.k + STRETCH);
+        let ends = self.time(to) - self.p / 2.0;
+        if self.round.is_empty()
+            || !self.confirmed
+            || self.bad > 0
+            || self.good < 2
+            || self.silence.is_some()
+            || !from.is_multiple_of(STRETCH)
+            || from < self.settled_from.max(1)
+            || ends + self.p * (lag as f64 + 1.0) >= self.end as f64
+        {
+            return false;
+        }
+        let round_at = self.time(from - from % LOOP_STEPS);
+        let (first, last) = (from % LOOP_STEPS, from % LOOP_STEPS + STRETCH);
+        let mut found = [(0usize, 0.0f64, 0.0f64); 32];
+        let mut sum_k = 0;
+        for n in bits(self.wired) {
+            let due = &self.round[n];
+            let due = &due[due.partition_point(|&k| k < first)..due.partition_point(|&k| k < last)];
+            let mut edges = self.queues[n].iter();
+            let (mut sum, mut most) = (0.0, 0.0f64);
+            for &k in due {
+                let Some(&edge) = edges.next() else { return false };
+                let off = edge as f64 - (round_at + k as f64 * self.p);
+                sum += off;
+                most = most.max(off.abs());
+                sum_k += k;
+            }
+            if most > self.tolerance || edges.next().is_some_and(|&edge| (edge as f64) < ends) {
+                return false;
+            }
+            found[n] = (due.len(), sum, most);
+        }
+        // the levels before were right, or the last steps would not have been
+        if (self.level ^ self.word(from - 1)) & self.wired != 0 {
+            return false;
+        }
+        let mut count = 0;
+        for n in bits(self.wired) {
+            let (edges, sum, most) = found[n];
+            self.queues[n].drain(..edges);
+            self.level ^= (edges as u32 & 1) << n;
+            self.inputs[n].edges += edges as u64;
+            self.inputs[n].due += edges as u64;
+            let port = &mut self.offsets[port_of(n)];
+            port.sum += sum;
+            port.count += edges as u64;
+            port.most = port.most.max(most);
+            self.sum_off += sum;
+            count += edges as u64;
+        }
+        self.sum_k += (sum_k + count * (from - first)) as f64;
+        self.summed += count;
+        if count > 0 {
+            self.placed_at = self.time(to - 1);
+        }
+        self.steps += STRETCH;
+        self.k = to;
+        self.good = self.good.saturating_add(STRETCH as u32);
+        self.commit();
+        self.fit();
+        true
     }
 
     /// Judges step `k` on every wired input.
@@ -489,7 +631,7 @@ impl Checker {
             }
         }
         if fits {
-            self.good += 1;
+            self.good = self.good.saturating_add(1);
             self.confirmed |= self.good >= 32;
             // before the pattern is found, nothing is told of yet
             if self.good >= 2 {
@@ -541,13 +683,15 @@ impl Checker {
         }
         events.sort_unstable();
         events.truncate(EVENTS);
-        let from = events[0].0 as f64;
+        let first: Vec<u64> = events.iter().map(|&(at, _)| at).collect();
+        let from = self.step_of_first(&first);
         let here = (self.k0 + (from - self.t0) / self.p).round().max(0.0) as u64;
-        let found = (0..=2 * SEARCH)
+        let around = if self.pattern.kind == Kind::Loop { LOOP_STEPS / 2 } else { SEARCH };
+        let found = (0..=2 * around)
             .filter_map(|i| if i % 2 == 0 { here.checked_add(i / 2) } else { here.checked_sub(i / 2 + 1) })
             // and the pattern's beginning, for a stray edge taken for step 0 long before it
             .chain((!self.confirmed).then_some(0..SEARCH).into_iter().flatten())
-            .find(|&step| self.fits_at(step, &events));
+            .find(|&step| self.fits_at(step, from, &events));
         self.bad = 0;
         self.search_from = self.k + LAG;
         let Some(step) = found else {
@@ -596,8 +740,7 @@ impl Checker {
     }
 
     /// Whether the edges fit the pattern when the first of them is at `step`; one in ten may not.
-    fn fits_at(&self, step: u64, events: &[(u64, usize)]) -> bool {
-        let from = events[0].0 as f64;
+    fn fits_at(&self, step: u64, from: f64, events: &[(u64, usize)]) -> bool {
         // before the edges have fitted once, the clocks' rates are only nominal
         let doubt = if self.confirmed { self.tolerance + 1.0 } else { self.p / 4.0 };
         let mut misses = 0;
