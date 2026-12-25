@@ -25,6 +25,8 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets] [rate] [counted]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 fast [blocks] [rate] [duty] [sign] [lanes <list>|channels <n>]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 threshold <file> <input>=<volts>... [runs <n>]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- threshold fit <file>...
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
@@ -50,6 +52,8 @@
 //! with its reason. On Windows the device needs WinUSB, as for the other examples.
 
 use std::process::ExitCode;
+
+mod threshold;
 
 use logica_fnirsi_dla::boot::{Link, READS_WAITING, UsbLink};
 use logica_fnirsi_dla::find;
@@ -96,6 +100,9 @@ usage: dla_fw <subcommand>
                                         on USB 3, with the inputs design loaded (gateware/inputs): start it at rate samples per second (5,000,000) with the threshold's duty (384, of 2,048) and sign (0) and the test signals on the PWM outputs 0 to 3 on, relay that many blocks (65,536) and say how each input behaved; sweep: for each threshold setting the design steps through, plain: for the whole run. Then stop it
   usb3 fast [blocks] [rate] [duty] [sign]
                                         on USB 3, with the fast design's inputs build loaded (gateware/fast, fast_top or fast_memory_top): start it with the threshold's duty (384, of 2,048) and sign (0) and the lane map, WITHOUT the test outputs: PWM0 to PWM3 stay off. Relay that many blocks (65,536) and say how each channel's input behaved. Channels: the first 8 inputs, or `... lanes 5,31,0,17,9,2,24,12` (1, 2, 4, 8 or 16 inputs, each once, lane 0 first) or `... channels 1|2|4|8|16|32` for the first that many. The build with the modes (fast_memory_top) takes the mode from the start: 1 and 2 channels at 1 GS/s (folded into blocks of 4 lanes), 4 at 500 MS/s, 8 at 250, 16 at 125, 32 at 62.5, and since its version 0.2.0 each width also slower (any rate 1 GS/s divided by a whole number, such as 200,000,000 or 1,000,000); rate (the mode's top unless given) may ask for more than USB carries, as 1,000,000,000 for 4 channels or 100,000,000 for 32, which drops whole blocks, said. The one-mode builds sample 8 at 250 MS/s whatever is asked. For the test pattern (fast_pattern_top, fast_pattern_memory_top) use usb3 relay with channels
+  usb3 threshold <file> <input>=<volts>... [runs <n>]
+                                        on USB 3, with an inputs build of the fast design loaded (gateware/fast) and a voltage you measured on each input named (16=1.650 for IN16): find the duty at which each input flips, at both signs of the threshold, with the duty rising and falling, n times each (3), and how long an input takes to follow a jump. Prints a table and writes the file for threshold fit. No output is switched on, and it does not begin while one is on. The procedure is in devices/fnirsi-dla/bench/threshold.md
+  threshold fit <file>...               needs no analyser: from the files of usb3 threshold, the volts of every duty and sign, how far each point is from its line, and the values for the design's report; refuses what is not good enough and says why
   ... channels <1|2|4|8|16|32>          after usb3 relay, usb3 inputs or usb3 fast: only the first 4, 8 or 16 inputs go in a sample, so a block holds 8, 4 or 2 times as many (all 32). 1 and 2 are the fast design's: its blocks of 4 lanes hold 4 or 2 sample times of them
   ... trigger <mask> <value> <edge> <before>
                                         after usb3 relay or usb3 inputs: wait for the first sample that has value on the lines of mask and, if edge has a line, changes on one of those; keep about before samples from before it (at most 4,088). Numbers may be 0x hexadecimal
@@ -1629,6 +1636,11 @@ fn map_lines<L: Link>(
 fn run() -> Result<(), String> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+    if let ["threshold", "fit", paths @ ..] = &words[..]
+        && !paths.is_empty()
+    {
+        return threshold::fit::run(paths);
+    }
     // `... channels <1|2|4|8|16|32>` at the end of usb3 relay, inputs or fast (before a trigger);
     // 1 and 2 are the fast design's folded modes, in blocks of 4 lanes
     let channels_given = words.contains(&"channels");
@@ -1781,6 +1793,8 @@ fn run() -> Result<(), String> {
         HspiSend(u16),
         HspiLines,
         Bootloader,
+        /// The file to write, the inputs with their millivolts, and the runs each way.
+        Threshold(String, Vec<(u8, i32)>, u32),
     }
     let plan = match words.as_slice() {
         ["describe"] => Plan::Describe,
@@ -1933,6 +1947,23 @@ fn run() -> Result<(), String> {
             let [link_cfg, starts, on, off] = values;
             let byte = |value: u16| u8::try_from(value).unwrap_or(u8::MAX);
             Plan::Usb3Try(byte(on), 7, Some((byte(starts), byte(off), link_cfg)))
+        }
+        ["usb3", "threshold", path, rest @ ..] => {
+            let (inputs, runs) = match rest {
+                [inputs @ .., "runs", runs] => {
+                    (inputs, runs.parse().ok().filter(|runs| (1..=20).contains(runs)))
+                }
+                inputs => (inputs, Some(3)),
+            };
+            let runs = runs.ok_or("runs takes how often to go over each flip in each direction, 1 to 20.")?;
+            if path.contains('=') {
+                return Err("usb3 threshold takes the file to write first, then the inputs.".into());
+            }
+            // before the analyser is opened: a session's file is not written over
+            if std::path::Path::new(path).exists() {
+                return Err(format!("{path} is there already; name another file."));
+            }
+            Plan::Threshold((*path).to_string(), threshold::named(inputs)?, runs)
         }
         ["usb3", "leave"] => Plan::Usb3Try(1, 6, None),
         ["usb3", "away"] => Plan::Usb3Try(10, 1, None),
@@ -2182,6 +2213,7 @@ fn run() -> Result<(), String> {
             let fold = (fpga_wire::width_of(word), fpga_wire::times_of(word));
             inputs(&mut firmware, setting, blocks, rate, fold, None, Some((&map, word)))?;
         }
+        Plan::Threshold(path, inputs, runs) => threshold::bench::run(&mut firmware, &inputs, runs, &path)?,
         Plan::Usb3Try(tenths, mode, survey) => {
             let away_only = mode != 0 && mode != 4;
             let mut away = u64::from(tenths) * 100;

@@ -31,6 +31,10 @@
 //   HELD            -> OK HELD low <hex32> high <hex32>   undriven inputs that something
 //                                         else holds low or high; run it before OUT
 //   STATUS          -> OK <driven hex32> <levels hex32> <jtag state>
+//   DAC <mV>        -> OK DAC <mV> ...    a steady level on PA4, 200 to 3100 mV, for IN16 and
+//                                         IN24 (threshold.md). Refused while OUT names either
+//                                         of them; OUT refuses them while the level is on
+//   DAC OFF         -> OK                 lets go of PA4
 //   PAT <kind> <steps/s> <seed>  -> OK PAT ...   drives the pattern of pattern.h on the
 //                                         inputs OUT named, one step after another until
 //                                         stopped. Kinds: busy, slow, burst, one<n>, rare.
@@ -66,8 +70,7 @@
 // powered up again. What the loaded design does to the board is the design's business:
 // nucleo.md, "Loading a design".
 //
-// Not here yet: the PWM measurement, the console, the analogue level, and
-// the generator's protocols.
+// Not here yet: the PWM measurement, the console, and the generator's protocols.
 
 #include "Arduino.h"
 #include <stdarg.h>
@@ -84,6 +87,10 @@ constexpr uint32_t PIN_TCK = PC8;   // CN8 pin 2
 constexpr uint32_t PIN_TMS = PC9;   // CN8 pin 4
 constexpr uint32_t PIN_TDI = PC10;  // CN8 pin 6, the unlabelled pin of P1
 constexpr uint32_t PIN_TDO = PC11;  // CN8 pin 8
+
+constexpr uint32_t PIN_DAC = PA4;   // CN7 pin 17, channel 1 of the DAC
+// The inputs that level is wired to instead of their own pins (threshold.md).
+constexpr uint32_t DAC_INPUTS = (1UL << 16) | (1UL << 24);
 
 constexpr uint8_t INPUT_COUNT = 32;
 
@@ -169,6 +176,49 @@ void set_driven(uint32_t mask) {
   driven = mask;
   write_levels();
 }
+
+// ---- the analogue level ----------------------------------------------------------------
+
+bool dac_on = false;
+
+void dac_off() {
+  if (dac_on) DAC1->CR &= ~DAC_CR_EN1;
+  dac_on = false;
+  pinMode(PIN_DAC, INPUT);
+}
+
+// The DAC's own output buffer drives the pin. It is not expected to reach the last 0.2 V at
+// either end, hence the limits. The level is a share of the board's 3.3 V supply, so it is only
+// about what was asked for: measure it.
+void command_dac(const char* text) {
+  if (text != nullptr && strcmp(text, "OFF") == 0) {
+    dac_off();
+    reply("OK");
+    return;
+  }
+  char* end = nullptr;
+  const unsigned long mv = text == nullptr ? 0 : strtoul(text, &end, 10);
+  if (text == nullptr || *end != '\0' || mv < 200 || mv > 3100) {
+    reply("ERR DAC needs 200 to 3100 millivolts, or OFF");
+    return;
+  }
+  if (driven & DAC_INPUTS) {
+    reply("ERR the Nucleo drives IN16 or IN24, which this level is for; leave them out of OUT");
+    return;
+  }
+  __HAL_RCC_DAC12_CLK_ENABLE();
+  pinMode(PIN_DAC, INPUT_ANALOG);
+  DAC1->DHR12R1 = (mv * 4095 + 1650) / 3300;
+  if (!dac_on) {
+    DAC1->MCR &= ~DAC_MCR_MODE1;  // to the pin, through the buffer; only while it is off
+    DAC1->CR = (DAC1->CR & ~DAC_CR_TEN1) | DAC_CR_EN1;  // no trigger: a level is taken at once
+    dac_on = true;
+  }
+  delay(5);
+  reply("OK DAC %lu: about that many millivolts; measure it", mv);
+}
+
+// ---- other drivers ---------------------------------------------------------------------
 
 // Looks for another driver on the inputs the Nucleo does not drive, before it drives them:
 // each is read against the Nucleo's own weak pull-up and then its weak pull-down (about
@@ -945,6 +995,10 @@ void handle(char* text) {
       reply("ERR OUT needs up to 8 hex digits; bit n = INn");
       return;
     }
+    if (dac_on && (mask & DAC_INPUTS)) {
+      reply("ERR the analogue level is on, and it is wired to IN16 and IN24; DAC OFF first");
+      return;
+    }
     pattern_stop();
     set_driven(mask);
     reply("OK");
@@ -992,6 +1046,8 @@ void handle(char* text) {
     levels = 0;
     write_levels();
     reply("OK");
+  } else if (strcmp(word, "DAC") == 0) {
+    command_dac(strtok_r(nullptr, " \t", &save));
   } else if (strcmp(word, "HELD") == 0) {
     command_held();
   } else if (strcmp(word, "STATUS") == 0) {
@@ -1002,6 +1058,7 @@ void handle(char* text) {
   } else if (strcmp(word, "STOP") == 0) {
     pattern_stop();
     set_driven(0);
+    dac_off();
     jtag_off();
     reply("OK");
   } else {
@@ -1023,6 +1080,7 @@ extern "C" void DMA1_Stream0_IRQHandler(void) {
 void setup() {
   // Every pin towards the analyser is an input after a reset, and stays one until asked.
   for (uint8_t n = 0; n < INPUT_COUNT; n++) pinMode(INPUTS[n].pin, INPUT);
+  dac_off();
   jtag_off();
   Serial.begin(921600);
 }

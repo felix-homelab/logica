@@ -236,7 +236,8 @@ Logica
     │   │   │   │       both signs (swept, no voltage measured)
     │   │   │   ├── [x] Rate, threshold, sign, sweep and test outputs from the MCU's start, one
     │   │   │   │       build for all; on a device rates and sweep switched on one load
-    │   │   │   ├── [ ] The threshold in volts
+    │   │   │   ├── [~] The threshold in volts: the tool, the fit and the bench procedure are
+    │   │   │   │       ready (bench/threshold.md); nothing measured, no design reports it
     │   │   │   ├── [x] A sampling clock of 100 MHz from the FPGA's PLL: 50 MS/s of 32
     │   │   │   │       channels on a device, every sample right or reported dropped
     │   │   │   ├── [x] A sample in every clock: 100 MS/s of 32 channels; on a device the
