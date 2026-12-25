@@ -1,0 +1,296 @@
+# The logic analyser test board
+
+**Planned on paper from the maker's schematic. Nothing here has been wired, flashed or measured.**
+
+A WeAct Studio MiniSTM32H743VIT6 ("STM32H7xx Core Board", chip STM32H743VI) that gives any logic
+analyser something known to look at. It takes the place of the [NUCLEO-H723ZG](../../devices/fnirsi-dla/bench/nucleo.md)
+(maintainer's decision, 2026-12-25). Everything has its own pins, so all of it can stay wired at once:
+
+| What | Pins | For |
+|---|---|---|
+| 32 signal outputs, IN0 to IN31 | 32 | patterns and levels for 8, 16 or 32 channels |
+| 4 PWM inputs | 4 | measuring an analyser's own outputs back |
+| JTAG | 4 | an analyser's FPGA |
+| An analogue level, 0.2 to 3.1 V | 1 | thresholds |
+| A serial console | 2 | an analyser's log |
+| The board's 0.96 inch display | 5 | what the board is doing |
+
+It is not under `devices/`, because it belongs to no single analyser. Each analyser's own bench
+steps stay with that analyser and point here for the wiring.
+
+Marks used below: **documented** (a source in [the list](#sources)), **assumed** (a conclusion, not
+checked on a board).
+
+## Rules before connecting anything
+
+1. **Ground first**, with both boards unpowered: P2 pin 43 or 44 to the analyser's ground.
+2. **Signals and ground only, never a supply pin.** Cover the 5 V pins, **P1 pin 2 and P2 pin 42**,
+   with tape or an empty jumper housing: a signal wire one pin off must not touch them. The board
+   takes its power from its own USB cable.
+3. **One driver per line.** Where a line has two possible sources, plug in one. Send `HELD` before
+   `OUT`: it finds lines that something else drives.
+4. **Never more than 3.3 V, never below 0 V, on any pin of this board.** Nothing here gives more
+   than 3.3 V either.
+5. **Leave the camera connector and the card socket empty.** Their pins carry signals here. A
+   display may be fitted or not.
+6. **Drive an analyser only while it has power.** Send `STOP` before its cable is pulled: a signal
+   into an unpowered chip feeds it through its input pins.
+7. **One analyser at a time** is the simple way. Two may listen to the same outputs with all grounds
+   joined, but then the stricter limits hold for both, and an analyser's own outputs and the
+   analogue level must not reach a line the other one is on.
+
+## Finding the pins
+
+Two double rows of 22 pins, P1 and P2. **The names are printed on the back** without the "P": `D0`
+is PD0. Seen from the back with the USB socket at the bottom, P1 is on the left and P2 on the right;
+in both, odd numbers are in the left column and pin 1 is at the top (documented: schematic V1.2,
+photo of the back).
+
+## The 32 outputs
+
+| Channel | Chip pin | Header, pin | Printed | On the board it also goes to |
+|---|---|---|---|---|
+| 0 | PD0 | P1 19 | `D0` |  |
+| 1 | PD1 | P1 18 | `D1` |  |
+| 2 | PD2 | P1 17 | `D2` | 47 kOhm to 3.3 V on the board (card socket) |
+| 3 | PD3 | P1 16 | `D3` | camera connector |
+| 4 | PD4 | P1 15 | `D4` | **the card socket's switch**: [check it first](#before-the-first-wire) |
+| 5 | PD5 | P1 14 | `D5` |  |
+| 6 | PD6 | P1 13 | `D6` | selects the SPI flash chip |
+| 7 | PD7 | P1 12 | `D7` | SPI flash chip |
+| 8 | PD8 | P1 40 | `D8` |  |
+| 9 | PD9 | P1 39 | `D9` |  |
+| 10 | PD10 | P1 38 | `D10` |  |
+| 11 | PD11 | P1 37 | `D11` | QSPI flash chip |
+| 12 | PD12 | P1 36 | `D12` | QSPI flash chip |
+| 13 | PD13 | P1 35 | `D13` | QSPI flash chip |
+| 14 | PD14 | P1 34 | `D14` |  |
+| 15 | PD15 | P1 33 | `D15` |  |
+| 16 | PE0 | P1 4 | `E0` | camera connector. **Beside the 5 V pin**; or the analogue level |
+| 17 | PE1 | P1 3 | `E1` | camera connector |
+| 18 | PE2 | P2 3 | `E2` | QSPI flash chip |
+| 19 | PE3 | P2 4 | `E3` | the blue light E3: it shows this output |
+| 20 | PE4 | P2 5 | `E4` | camera connector |
+| 21 | PE5 | P2 6 | `E5` | camera connector |
+| 22 | PE6 | P2 7 | `E6` | camera connector |
+| 23 | PE7 | P2 30 | `E7` |  |
+| 24 | PE8 | P2 31 | `E8` | or the analogue level |
+| 25 | PE9 | P2 32 | `E9` |  |
+| 26 | PB10 | P2 39 | `B10` | the ROM loader may drive it |
+| 27 | PB11 | P2 40 | `B11` | close to the 5 V pin |
+| 28 | PB12 | P1 44 | `B12` |  |
+| 29 | PB13 | P1 43 | `B13` |  |
+| 30 | PB14 | P1 42 | `B14` | the ROM loader may drive it |
+| 31 | PB15 | P1 41 | `B15` |  |
+
+**Three ports, and why.** Outputs on one port (the letter in the chip's pin name) change in one write,
+at the same instant. The display hangs on PE10 to PE14, so port E cannot carry a second whole
+group of 16, and no other port has 16 pins free. So:
+
+| Group | Port | Channels |
+|---|---|---|
+| 1 | D, whole | IN0 to IN15: everything an 8 or 16 channel analyser needs |
+| 2 | E, bits 0 to 9 | IN16 to IN25 |
+| 3 | B, bits 10 to 15 | IN26 to IN31 |
+
+**Skew that remains.** Within a group, only the difference between output stages and wires, a few
+nanoseconds (assumed). Between groups, the time the DMA takes from one port to the next: tens of
+nanoseconds (assumed; the Nucleo's was never measured either). The checker's summary gives each
+port's offset, so the first run measures it. Use wires of equal length.
+
+No resistors in the 32 wires: they would slow the edges.
+
+## Before the first wire
+
+With nothing but the USB cable connected and the program on the board, send `HELD`. Expected from the
+schematic, and worth writing down for this board:
+
+- **low, IN19**: the light's transistor;
+- **high, IN2, perhaps**: 47 kOhm on the card socket against the chip's own 40 kOhm;
+- **IN4 low means a problem.** PD4 goes to the card socket's switch through the solder bridge SB2.
+  Whether SB2 is closed on a new board, and whether the switch is closed with no card in it, is not
+  documented. If both are, PD4 is tied to ground, and driving it high is a short beyond the pin's
+  20 mA. `OUT` therefore refuses IN4 while its pin reads low. Then open SB2 with a soldering iron (it
+  is beside the card socket, marked) or do without IN4.
+
+The two flash chips on the board share pins with the outputs. Neither can take a command without its
+clock, and the program holds both clocks low (PB3, P1 11; PB2, P2 29: leave them open).
+
+## The other pins
+
+| What | Chip pin | Header, pin | Printed | To |
+|---|---|---|---|---|
+| PWM input 0 | PC6 | P1 32 | `C6` | the analyser's P0 |
+| PWM input 1 | PC7 | P1 31 | `C7` | P1 |
+| PWM input 2 | PB7 | P1 7 | `B7` | P2 |
+| PWM input 3 | PA15 | P1 23 | `A15` | P3 |
+| JTAG TCK, out | PC0 | P2 11 | `C0` | TCK |
+| JTAG TDO, in | PC1 | P2 12 | `C1` | TDO |
+| JTAG TMS, out | PC4 | P2 25 | `C4` | TMS |
+| JTAG TDI, out | PC5 | P2 26 | `C5` | TDI |
+| Analogue level | PA5 | P2 22 | `A5` | in place of the channels it feeds |
+| Console, in | PA1 | P2 18 | `A1` | the analyser's TX |
+| Console, out | PA0 | P2 17 | `A0` | leave open until it is known what a byte does there |
+
+- **The PWM inputs only listen**, so their wires can stay in while P0 to P3 also feed inputs. Each
+  sits on a timer of its own (TIM8, TIM3, TIM4, TIM2) that measures period and high time without the
+  processor.
+- **JTAG** keeps to port C, which the outputs do not use. 100 ohm in each wire is a precaution.
+- **The analogue level** is a share of the board's 3.3 V supply (3.32 V by its two resistors), so
+  about right. Measure it.
+
+## Pin budget
+
+The headers carry 76 signal pins (PA13 and PA14 are on the debug header).
+
+| | Pins |
+|---|---|
+| Outputs 32, PWM 4, JTAG 4, analogue 1, console 2 | 43 |
+| Display: PE10 to PE14 | 5 |
+| USB: PA11, PA12 | 2 |
+| Button K1: PC13 | 1 |
+| Held quiet for the flash chips: PB2, PB3, PB6 | 3 |
+| **Free** | **22** |
+
+Free without a catch: PA3, PA4, PA7, PA8, PA10, PB0, PB1, PB5 and PE15. With one: PB8 and PB9 have
+4.7 kOhm to 3.3 V, PC2 and PC3 may carry only 1 mA, PB4 is the SPI flash's output, PC8 to PC12 are the
+card's, and the loader may drive PA2, PA6 and PA9.
+
+**What clashes:** one thing only, the display and a second whole port. Nothing had to be left out.
+The camera, the card and the two flash chips cannot be used beside the outputs.
+
+## For the FNIRSI DLA-32 Plus
+
+| From | To | Wires |
+|---|---|---|
+| P2 pin 43 (`GND`) | ground of the input connector | 1 |
+| IN0 to IN31 (table above) | IN0 to IN31 | 32 |
+| PWM inputs 0 to 3 | P0 to P3 | 4 |
+| JTAG | P1 of the analyser: `TCK`, `TDO`, `TMS`, and the unlabelled pin for TDI | 4 |
+| Console, in | `TX` of P5 | 1 |
+
+- **All 32 inputs: 33 wires.** A second ground, P2 pin 44, is worth its wire.
+- **The threshold calibration: 6 wires**: ground, P2 22 to a breadboard row, that row to IN16 and to
+  IN24, P1 3 to IN17 and P2 3 to IN18. The outputs of IN16 and IN24 (P1 4 and P2 31) stay
+  unplugged. The steps are in [threshold.md](../../devices/fnirsi-dla/bench/threshold.md).
+- **IN0 to IN3 have two possible sources**: this board, or the analyser's own P0 to P3. One of them.
+- The analyser's inputs are rated -40 to +40 V. **This board's pins are not:** pull its wire before a
+  battery cell or a 5 V board goes on the same line.
+- Before P1 and P5 are wired, measure each of their pins against ground with the analyser running, as
+  the [Nucleo's page](../../devices/fnirsi-dla/bench/nucleo.md#rules-before-connecting-anything) says.
+
+## For the WeAct Studio Logic Analyzer V2
+
+16 channels, wired directly, one port, **17 wires**:
+
+| Analyser | Board | Analyser | Board |
+|---|---|---|---|
+| ground | P2 43 (`GND`) | | |
+| D0 (CH0) | P1 19 (`D0`) | D8 (CH8) | P1 40 (`D8`) |
+| D1 | P1 18 (`D1`) | D9 | P1 39 (`D9`) |
+| D2 | P1 17 (`D2`) | D10 | P1 38 (`D10`) |
+| D3 | P1 16 (`D3`) | D11 | P1 37 (`D11`) |
+| D4 | P1 15 (`D4`) | D12 | P1 36 (`D12`) |
+| D5 | P1 14 (`D5`) | D13 | P1 35 (`D13`) |
+| D6 | P1 13 (`D6`) | D14 | P1 34 (`D14`) |
+| D7 | P1 12 (`D7`) | D15 | P1 33 (`D15`) |
+
+The names printed on the two boards are the same, `D0` to `D0`. For 8 channels, the left half: 9 wires.
+
+**What it can take.** Its pins are not known to stand more than 3.3 V, and perhaps not even that at
+every setting:
+
+- The chip's limit is **its input supply plus 0.3 V** (documented). The maker's "input level" of 1.0
+  to 3.3 V is probably that supply (assumed: the threshold follows it, and the maker's other app names
+  a DAC for the same range). After power-on it is documented as standing at the 2.3 V entry.
+- So **set the input level to 3.3 V before any output is switched on**, and never apply more than the
+  level that is set.
+- Its other app, USB serial and CMSIS-DAP, **drives some of the terminals**. Send `STOP` before the
+  button on the analyser is held to change apps, and check that it runs as an analyser before `OUT`.
+
+| To see | Send | What is right |
+|---|---|---|
+| The channel order | `OUT ffff`, `PAT rare 100000 1` | after one second at random, every 5 s one pulse of 40 us on each channel in turn, CH0 first. A swap shows as pulses out of turn |
+| Lost samples | `PAT busy 100000 1` | every channel's level at every step follows from the start value, so a gap shows as the pattern going on elsewhere. The analyser's stream has no counter, so this is the only way to see one |
+| The rate | `PAT busy 100000 1` | edges 10 us apart or a multiple |
+| The threshold of a setting | `STOP`, `DAC <mV> 101` | below |
+
+`dla_accept` captures through the DLA's driver only. Its checker does not depend on the analyser, so
+it can be used once this analyser has a driver (#324).
+
+**The threshold per input level** (documented range 0.6 to 1.5 V), 4 wires:
+
+1. `STOP`. Pull the wires at P1 19 and P1 40 and bring P2 22 (`A5`) to D0 and D8 instead, through one
+   1 kOhm resistor. The other wires can stay: nothing drives them.
+2. Set the analyser's input level, from 3.3 V down to 1.0 V.
+3. Send `DAC <mV> 101` from 300 mV upwards in steps of 50 mV until both channels read high, then down
+   until they read low; again in steps of 10 mV around that place. **Never above the input level that
+   is set:** at 1.0 V stop at 1000.
+4. Measure the level with a meter at D0 when it flips, both ways. The difference is hysteresis.
+5. `DAC OFF` before the wires go back.
+
+## What the pins do during reset and flashing
+
+| State | The outputs | Other pins |
+|---|---|---|
+| Reset, power-up, before a command | inputs, driving nothing | the same. IN19 is held low by the light, IN2 and IN6 are held high by resistors of 47 and 100 kOhm; the display's light is off |
+| The program running | nothing is driven until `OUT`, a pattern, or the button | the flash chips' clocks low, the display's pins in use |
+| **The chip's own loader** (flashing) | inputs, except **IN26 and IN30 (PB10, PB14)**: serial outputs of the loader, which it may drive high (documented) | also PA2, PA6, PA9, PC11, PE13, of which only PE13 is used: the display's |
+| `STOP` | inputs again | JTAG, the analogue level let go |
+
+IN26 and IN30 meet only an analyser's inputs, so that does no harm. The PWM, JTAG, console and
+analogue pins were chosen among those the loader never drives.
+
+## Putting a program on the board
+
+The board has no ST-LINK. It is flashed over its own USB socket with the chip's built-in loader (DFU,
+documented). In the Arduino IDE, with the "STM32 MCU based boards" core (read for 3.1.0):
+
+| Menu | Choose |
+|---|---|
+| Board | Generic STM32H7 Series |
+| Board part number | **WeAct MiniSTM32H743VITX** |
+| USB support | **CDC (generic 'Serial' supersede U(S)ART)** |
+| U(S)ART support | Enabled (generic 'Serial') |
+| Upload method | **STM32CubeProgrammer (DFU)** |
+
+ST's STM32CubeProgrammer has to be installed; the core calls it to upload.
+
+1. Hold **B0**, press and release **NR**, let go of B0 after half a second. The buttons are on the
+   front beside the display.
+2. Upload.
+3. **Pull the USB cable and plug it in again.** Some versions of the loader lock the chip's supply
+   settings until power goes (documented), and the program sets them when it starts.
+
+The serial port is then the board's own USB, `/dev/cu.usbmodem...` on macOS. The baud rate does not
+matter. The port goes away while the board resets, so the terminal has to be opened again.
+
+The program itself, the Nucleo's with these pins, comes with the next change (#241).
+
+## What it cannot do that the Nucleo could
+
+- **No drag and drop and no debugger**: flashing needs the B0 button. A separate ST-LINK on the
+  four-pin debug header would give both back.
+- **The serial port comes from the program itself.** If the program hangs, the port does too; NR
+  brings it back.
+- **IN4 depends on SB2** (above).
+- It is a little slower, 480 MHz against 550; the patterns do not need the difference.
+
+In return an 8 or 16 channel analyser gets all its edges from one write, and the 32 channels take
+three ports instead of four.
+
+## Sources
+
+Looked at on 2026-12-25.
+
+| Source | Used for |
+|---|---|
+| WeAct Studio, [MiniSTM32H7xx](https://github.com/WeActStudio/MiniSTM32H7xx) at `bac8d71`: `README.md`, `Hardware/README.md`, the schematic V1.2 of 2023-07-18, the board drawing and two photos | headers, what each pin also goes to, buttons, the loader, the supply |
+| `Datasheet/ST7735S_V1.5` in the same repository | the display |
+| ST, STM32H743 datasheet DS12110 revision 11 | pin functions and limits |
+| ST, AN2606 revision 71, "STM32H74xxx/75xxx devices" | the pins the built-in loader uses |
+| [Arduino core for STM32](https://github.com/stm32duino/Arduino_Core_STM32) 3.1.0 (BSD-3-Clause, Apache-2.0 for ST's headers): `boards.txt`, `platform.txt`, this board's variant | menu names, clocks; its pin comments agree with the schematic |
+| WeAct Studio, [LogicAnalyzerV2](https://github.com/WeActStudio/WeActStudio.LogicAnalyzerV2) at `36a5053`: `README.md`, `Doc/usage.md`; issue #324 | the analyser's terminals and limits |
+
+The board maker's repository is GPL-3.0. Only the documents named here were opened, for facts; its
+example code (`SDK/`, `Soft/`) was not.

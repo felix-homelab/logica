@@ -1,5 +1,9 @@
 # The Nucleo on the bench
 
+> **The bench's board until 2026-12-25.** New work uses the
+> [logic analyser test board](../../../bench/weact-h743/README.md), with other pins. This page stays as
+> the record of how the Nucleo was wired and what was measured with it.
+
 **Stages 1 and 2 are wired and work (2026-12-11): the program reads the FPGA's ID and its
 pins over P1 and drives all 32 inputs, and the FPGA pins of all 32 inputs are found. Stage 3
 is planned; nothing of it is wired or measured.**
