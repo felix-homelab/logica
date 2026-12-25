@@ -308,7 +308,9 @@ impl<T: Transport> Aside<T> {
             return Ok(());
         }
         if let Some(quiet) = &mut self.quiet {
-            if !quiet.silent() {
+            // the reads held back for the last command go first, or a reply that takes longer than the pace
+            // would keep the stream from being asked for at all
+            if quiet.phase == Phase::Paused || !quiet.silent() {
                 return Ok(());
             }
             while quiet.last_read.elapsed() < quiet.settle {
@@ -918,11 +920,21 @@ mod tests {
         reads: std::collections::HashSet<u64>,
         sent_with: Vec<usize>,
         lengths: usize,
+        /// `lengths` at the last command.
+        lengths_then: Option<usize>,
+    }
+
+    impl Watched {
+        fn sent(&mut self) {
+            self.sent_with.push(self.reads.len());
+            let then = self.lengths_then.replace(self.lengths);
+            assert_ne!(then, Some(self.lengths), "the stream is asked for between two commands");
+        }
     }
 
     impl Transport for Watched {
         fn control_in(&mut self, a: ControlRequest, b: usize, c: Duration) -> Result<Vec<u8>, DeviceError> {
-            self.sent_with.push(self.reads.len());
+            self.sent();
             self.fake.control_in(a, b, c)
         }
         fn control_out(&mut self, _: ControlRequest, _: &[u8], _: Duration) -> Result<(), DeviceError> {
@@ -937,7 +949,7 @@ mod tests {
             Ok(id)
         }
         fn submit_bulk_out(&mut self, endpoint: u8, data: Vec<u8>) -> Result<u64, DeviceError> {
-            self.sent_with.push(self.reads.len());
+            self.sent();
             self.fake.submit_bulk_out(endpoint, data)
         }
         fn reap(&mut self, timeout: Duration) -> Result<Option<TransferDone>, DeviceError> {
@@ -961,7 +973,8 @@ mod tests {
             let fake = Fake { answer: vec![0x0A, 0, 0, 8, 0], ..Fake::default() };
             let watched = Watched { fake, ..Watched::default() };
             let settle = Duration::from_micros(50);
-            let pace = Some(Duration::from_micros(1));
+            // the next command is always due by the time the last one is through
+            let pace = Some(Duration::ZERO);
             let mut usb = Aside::new(watched, Arc::clone(&tally), pace, traffic).quietly(Some(settle));
             // as the driver reads: eight at a time, and each finished one is followed by another
             let (mut waits, mut asked) = (std::collections::VecDeque::new(), 0);

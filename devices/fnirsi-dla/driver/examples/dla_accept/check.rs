@@ -7,7 +7,9 @@
 //! input whose level is wrong at the middle of a step, or that has an edge too many, counts a
 //! *wrong* step; a right edge further off counts as *out of place*. A stretch without any edge
 //! where some were due is *held*: what a drop looks like, to be set against what the analyser
-//! reports. When the edges stop fitting, the next ones are searched for in the pattern around
+//! reports. The levels at both ends of a held stretch are judged too: up to it every edge is right or
+//! missing, and at its end every input goes to the right level in one sample. Anything else is an error of its
+//! own. When the edges stop fitting, the next ones are searched for in the pattern around
 //! the current step: found elsewhere, samples are *missing* from the capture or *doubled*.
 //!
 //! The loop kind repeats itself, so a place in it is known only within one round: a slip of whole
@@ -127,34 +129,119 @@ pub struct Input {
     pub first_bad: Option<u64>,
 }
 
-/// Errors not yet told apart: they stand when the edges after them fit, and go when the place
-/// turns out to have been lost.
+/// The errors of one step, an input a bit.
+#[derive(Clone, Copy, Default)]
+struct Bad {
+    wrong: u32,
+    misplaced: u32,
+}
+
+impl Bad {
+    fn of(self, inputs: u32) -> Self {
+        Self { wrong: self.wrong & inputs, misplaced: self.misplaced & inputs }
+    }
+
+    fn inputs(self) -> u32 {
+        self.wrong | self.misplaced
+    }
+}
+
+/// Errors added up.
 #[derive(Clone, Default)]
-struct Pending {
+struct Errors {
+    /// The inputs that have some.
+    inputs: u32,
     wrong: [u64; 32],
     misplaced: [u64; 32],
-    first: [Option<u64>; 32],
+    /// How far the misplaced edges were from their places, added up, in samples.
+    off: [f64; 32],
+    first: [u64; 32],
+    /// The first and the last misplaced edge, and how far off the misplaced ones were at least and at most.
+    between: Option<(u64, u64)>,
+    range: Option<(f64, f64)>,
+}
+
+/// The wider of two ranges.
+fn both<T: Copy + PartialOrd>(one: Option<(T, T)>, other: Option<(T, T)>) -> Option<(T, T)> {
+    let (Some(a), Some(b)) = (one, other) else { return one.or(other) };
+    Some((if b.0 < a.0 { b.0 } else { a.0 }, if b.1 > a.1 { b.1 } else { a.1 }))
+}
+
+impl Errors {
+    /// A step's errors at sample `at`, with the first edge of each input in it.
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn note(&mut self, bad: Bad, at: f64, firsts: &[u64; 32]) {
+        let place = at.max(0.0) as u64;
+        for n in bits(bad.inputs()) {
+            if self.inputs >> n & 1 == 0 {
+                self.first[n] = place;
+            }
+            self.wrong[n] += u64::from(bad.wrong >> n & 1);
+            if bad.misplaced >> n & 1 == 1 {
+                let off = firsts[n] as f64 - at;
+                self.misplaced[n] += 1;
+                self.off[n] += off;
+                self.between = both(self.between, Some((place, place)));
+                self.range = both(self.range, Some((off, off)));
+            }
+        }
+        self.inputs |= bad.inputs();
+    }
+
+    fn add(&mut self, other: &Self) {
+        for n in bits(other.inputs) {
+            self.first[n] =
+                if self.inputs >> n & 1 == 0 { other.first[n] } else { self.first[n].min(other.first[n]) };
+            self.wrong[n] += other.wrong[n];
+            self.misplaced[n] += other.misplaced[n];
+            self.off[n] += other.off[n];
+        }
+        self.inputs |= other.inputs;
+        self.between = both(self.between, other.between);
+        self.range = both(self.range, other.range);
+    }
+}
+
+/// What is not yet told apart: it stands when the edges after it fit, and goes when the place turns
+/// out to have been lost.
+#[derive(Clone, Default)]
+struct Pending {
+    errors: Errors,
     held_places: u64,
     held_samples: u64,
     held_at: Option<u64>,
-}
-
-struct Silence {
-    /// From the first edge missing to the last: less than the stretch by a step at most.
-    from: f64,
-    to: f64,
-    due: u64,
-    errors: Pending,
+    short_places: u64,
+    short: Errors,
 }
 
 impl Pending {
-    fn add(&mut self, other: &Self) {
-        for n in 0..32 {
-            self.wrong[n] += other.wrong[n];
-            self.misplaced[n] += other.misplaced[n];
-            self.first[n] = self.first[n].or(other.first[n]);
-        }
+    fn is_empty(&self) -> bool {
+        self.errors.inputs == 0 && self.held_places + self.short_places == 0
     }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn hold(&mut self, silence: &Silence) {
+        self.held_places += 1;
+        self.held_samples += (silence.to - silence.from) as u64;
+        self.held_at.get_or_insert(silence.from.max(0.0) as u64);
+    }
+}
+
+/// Levels that may be held: from a step at which edges are missing until the next edge on any input.
+struct Silence {
+    /// From the first silent step with edges due to the last: less than the stretch by a step at most.
+    from: f64,
+    to: f64,
+    /// The edges due in steps without any.
+    due: u64,
+    errors: Errors,
+}
+
+/// The edges of the wired inputs in one step.
+struct Seen {
+    counts: [u32; 32],
+    firsts: [u64; 32],
+    lasts: [u64; 32],
 }
 
 /// The test board's ports, in the order they switch, and which one an input is on
@@ -208,6 +295,12 @@ pub struct Checker {
     settled_from: u64,
     pub inputs: [Input; 32],
     pending: Pending,
+    /// The errors that stand.
+    errors: Errors,
+    /// Errors that a drop of a few samples explains, and in how many places: too few edges are
+    /// missing to say so without the analyser's own count.
+    pub short_places: u64,
+    short: Errors,
     silence: Option<Silence>,
     bad: u32,
     good: u32,
@@ -226,8 +319,9 @@ pub struct Checker {
     events: u32,
     lines: Vec<String>,
     next_minute: u64,
-    /// For the loop kind: the steps of a round at which each input changes.
+    /// For the loop kind: the steps of a round at which each input changes, and the levels of its steps.
     round: Vec<Vec<u64>>,
+    words: Vec<u32>,
 }
 
 fn bits(mut mask: u32) -> impl Iterator<Item = usize> {
@@ -278,6 +372,9 @@ impl Checker {
             settled_from: 0,
             inputs: [Input::default(); 32],
             pending: Pending::default(),
+            errors: Errors::default(),
+            short_places: 0,
+            short: Errors::default(),
             silence: None,
             bad: 0,
             good: 0,
@@ -295,6 +392,11 @@ impl Checker {
             lines: Vec::new(),
             next_minute: 1,
             round: if config.pattern.kind == Kind::Loop { round(config.pattern) } else { Vec::new() },
+            words: if config.pattern.kind == Kind::Loop {
+                (0..LOOP_STEPS).map(|k| config.pattern.word(k)).collect()
+            } else {
+                Vec::new()
+            },
         }
     }
 
@@ -332,7 +434,7 @@ impl Checker {
     }
 
     fn word(&self, k: u64) -> u32 {
-        self.pattern.word(k)
+        if self.words.is_empty() { self.pattern.word(k) } else { self.words[(k % LOOP_STEPS) as usize] }
     }
 
     /// The inputs whose level changes at step `k`.
@@ -469,6 +571,7 @@ impl Checker {
                 break;
             }
             if !self.stretch(lag) {
+                self.skip_held(lag);
                 self.step();
             }
             self.minute();
@@ -544,6 +647,34 @@ impl Checker {
         true
     }
 
+    /// Goes to the step of the next edge while the levels are held for certain: the steps between say no more.
+    /// With drops one after the other most steps are of this kind, and judging them slower than they come
+    /// would itself hold the stream up.
+    fn skip_held(&mut self, lag: u64) {
+        if self.round.is_empty() || self.silence.as_ref().is_none_or(|silence| silence.due < HELD_AT_LEAST) {
+            return;
+        }
+        let known = self.end as f64 - self.p * lag as f64;
+        let next = bits(self.wired).filter_map(|n| self.queues[n].front()).min();
+        let next = next.map_or(known, |&edge| known.min(edge as f64));
+        // the last step that ends before it, less one for rounding
+        let to = ((next - self.t0) / self.p + self.k0 - 0.5).floor() as u64;
+        let to = to.saturating_sub(1);
+        if to <= self.k {
+            return;
+        }
+        // the silence lasts to the last edge missing
+        let due = (self.k..to).rev().take(LOOP_STEPS as usize).find(|&k| self.changes(k) & self.wired != 0);
+        if let Some(due) = due {
+            let ends = self.time(due) + self.p / 2.0;
+            if let Some(silence) = &mut self.silence {
+                silence.to = ends;
+            }
+        }
+        self.steps += to - self.k;
+        self.k = to;
+    }
+
     /// Judges step `k` on every wired input.
     fn step(&mut self) {
         let k = self.k;
@@ -553,41 +684,39 @@ impl Checker {
         let half = self.p / 2.0;
         let settling = if k < self.settled_from { self.p / 4.0 } else { 0.0 };
         let tolerance = self.tolerance.max(settling) + RATE_DOUBT * (at - self.placed_at).abs();
-        let mut now = Pending::default();
+        // at the end of a silence the edges say nothing of the clocks
+        let resumes = self.silence.is_some();
+        let before = self.level;
+        let mut edges = Seen { counts: [0; 32], firsts: [0; 32], lasts: [0; 32] };
+        let (mut bad, mut missing, mut live) = (Bad::default(), 0u32, 0u32);
         let (mut seen, mut due, mut unfit, mut with) = (0u32, 0u64, 0u32, 0u32);
         let summed = self.summed;
         for n in bits(self.wired) {
-            let (mut edges, mut first) = (0u32, 0u64);
+            let (mut count, mut first, mut last) = (0u32, 0u64, 0u64);
             while let Some(&edge) = self.queues[n].front()
                 && (edge as f64) < at + half
             {
                 self.queues[n].pop_front();
-                if edges == 0 {
+                if count == 0 {
                     first = edge;
                 }
-                edges += 1;
+                last = edge;
+                count += 1;
             }
-            self.level ^= (edges & 1) << n;
+            (edges.counts[n], edges.firsts[n], edges.lasts[n]) = (count, first, last);
+            self.level ^= (count & 1) << n;
             let change = changes >> n & 1;
             let input = &mut self.inputs[n];
-            input.edges += u64::from(edges);
+            input.edges += u64::from(count);
             input.due += u64::from(change);
             // an input that never had an edge is not connected: it says nothing about the rest
             let dead = input.edges == 0 && input.due > 32;
             let off = first as f64 - at;
-            let wrong = (self.level ^ word) >> n & 1 == 1 || edges != change;
+            let wrong = (self.level ^ word) >> n & 1 == 1 || count != change;
             let misplaced = !wrong && change == 1 && off.abs() > tolerance;
-            if wrong {
-                now.wrong[n] += 1;
-            }
-            if misplaced {
-                now.misplaced[n] += 1;
-            }
-            if wrong || misplaced {
-                now.first[n] = Some(at.max(0.0) as u64);
-                self.suspects |= 1 << n;
-            }
-            if !wrong && !misplaced && change == 1 {
+            bad.wrong |= u32::from(wrong) << n;
+            bad.misplaced |= u32::from(misplaced) << n;
+            if !wrong && !misplaced && change == 1 && !resumes {
                 self.sum_k += k as f64;
                 self.sum_off += off;
                 self.summed += 1;
@@ -597,13 +726,32 @@ impl Checker {
                 port.most = port.most.max(off.abs());
             }
             if !dead {
-                seen += edges;
+                live |= 1 << n;
+                missing |= u32::from(count == 0 && change == 1) << n;
+                seen += count;
                 due += u64::from(change);
-                if edges > 0 || change == 1 {
+                if count > 0 || change == 1 {
                     with += 1;
-                    unfit += u32::from(edges != change || misplaced);
+                    unfit += u32::from(count != change || misplaced);
                 }
             }
+        }
+        if self.summed > summed {
+            self.placed_at = at;
+        }
+        if seen == 0 {
+            self.silent(at, bad, due, &edges);
+        } else {
+            let fits = unfit == 0 || unfit * 2 < with;
+            if resumes {
+                let unlike = self.unlike_held(k, at, tolerance, before, live, &edges);
+                bad = self.resumed(at, bad, unlike, &edges);
+            } else if self.late_at_once(at, bad, live, &edges) {
+                self.pending.short_places += 1;
+                self.pending.short.note(bad, at, &edges.firsts);
+                bad = Bad::default();
+            }
+            self.classify(at, bad, missing, fits, &edges);
         }
         for n in bits(self.suspects) {
             self.compared[n] += 1;
@@ -612,46 +760,116 @@ impl Checker {
                 self.mirrors[n][j] += 1;
             }
         }
-        if self.summed > summed {
-            self.placed_at = at;
-        }
         self.steps += 1;
         self.k += 1;
-        self.classify(at, now, seen, due, unfit, with);
         self.fit();
         if self.bad >= LOST_AFTER && self.k >= self.search_from {
             self.search();
         }
     }
 
-    fn classify(&mut self, at: f64, now: Pending, seen: u32, due: u64, unfit: u32, with: u32) {
-        if seen == 0 {
-            if let Some(silence) = &mut self.silence {
-                silence.due += due;
-                if due > 0 {
-                    silence.to = at + self.p / 2.0;
-                }
-                silence.errors.add(&now);
-            } else if due > 0 {
-                let (from, to) = (at - self.p / 2.0, at + self.p / 2.0);
-                self.silence = Some(Silence { from, to, due, errors: now });
-            } else {
-                self.pending.add(&now);
-            }
+    /// A step without an edge on any input that ever had one.
+    fn silent(&mut self, at: f64, bad: Bad, due: u64, edges: &Seen) {
+        let (from, to) = (at - self.p / 2.0, at + self.p / 2.0);
+        if self.silence.is_none() && due == 0 {
+            self.errors_at(at, bad, edges);
             return;
         }
-        let fits = unfit == 0 || unfit * 2 < with;
-        let mut resumed = false;
-        if let Some(silence) = self.silence.take() {
-            if silence.due >= HELD_AT_LEAST {
-                self.pending.held_places += 1;
-                self.pending.held_samples += (silence.to - silence.from) as u64;
-                self.pending.held_at.get_or_insert(silence.from.max(0.0) as u64);
-                resumed = true;
-            } else {
-                self.pending.add(&silence.errors);
+        let silence =
+            self.silence.get_or_insert_with(|| Silence { from, to, due: 0, errors: Errors::default() });
+        if due > 0 {
+            if silence.due == 0 {
+                silence.from = from;
             }
+            silence.to = to;
+            silence.due += due;
         }
+        silence.errors.note(bad, at, &edges.firsts);
+    }
+
+    /// The first edges after a silence, in the step at `at`: what of the errors in it stands. `unlike` are
+    /// the inputs that did not do what held levels do.
+    fn resumed(&mut self, at: f64, bad: Bad, unlike: u32, edges: &Seen) -> Bad {
+        let Some(silence) = self.silence.take() else { return bad };
+        if silence.due >= HELD_AT_LEAST {
+            self.pending.hold(&silence);
+        } else if unlike == 0 {
+            self.pending.short_places += 1;
+            self.pending.short.add(&silence.errors);
+            self.pending.short.note(bad, at, &edges.firsts);
+        } else {
+            self.suspects |= silence.errors.inputs;
+            self.pending.errors.add(&silence.errors);
+            return bad;
+        }
+        bad.of(unlike)
+    }
+
+    /// The inputs whose edges in step `k` cannot come from levels that were held until some sample: there
+    /// every input goes from the level `held` to the right one, at once, and from there on its edges are in
+    /// their places. The sample is not known: the one that explains the most inputs is taken.
+    fn unlike_held(&self, k: u64, at: f64, tolerance: f64, held: u32, live: u32, edges: &Seen) -> u32 {
+        let after = self.word(k);
+        let before = after ^ self.changes(k);
+        let in_place = |edge: u64| (edge as f64 - at).abs() <= tolerance;
+        let unlike = |end: Option<u64>| {
+            bits(live)
+                .filter(|&n| {
+                    let differs = |word: u32| (held ^ word) >> n & 1;
+                    let change = (before ^ after) >> n & 1;
+                    let (count, first, last) = (edges.counts[n], edges.firsts[n], edges.lasts[n]);
+                    let jumps = |jump: u32| jump == 0 || Some(first) == end;
+                    // the levels came back before this input's edge, or with it or after it
+                    let earlier = end.is_none_or(|end| end as f64 <= at + tolerance)
+                        && count == differs(before) + change
+                        && jumps(differs(before))
+                        && (change == 0 || (in_place(last) && end.is_none_or(|end| last >= end)));
+                    let later = end.is_some_and(|end| end as f64 >= at - tolerance)
+                        && count == differs(after)
+                        && jumps(count);
+                    !earlier && !later
+                })
+                .fold(0u32, |mask, n| mask | 1 << n)
+        };
+        let mut best = unlike(None);
+        let mut tried = [0u64; 32];
+        for n in bits(live) {
+            let end = edges.firsts[n];
+            if best == 0 {
+                break;
+            }
+            if edges.counts[n] > 0 && !tried[..n].contains(&end) {
+                let got = unlike(Some(end));
+                if got.count_ones() < best.count_ones() {
+                    best = got;
+                }
+            }
+            tried[n] = end;
+        }
+        best
+    }
+
+    /// Whether levels held for a few samples explain a step's errors: every edge out of place is late, and
+    /// all of them came in one sample, the last with an edge.
+    fn late_at_once(&self, at: f64, bad: Bad, live: u32, edges: &Seen) -> bool {
+        let Some(one) = bits(bad.misplaced).next() else { return false };
+        let end = edges.firsts[one];
+        bad.wrong & live == 0
+            && end as f64 > at
+            && bits(bad.misplaced).all(|n| edges.firsts[n] == end)
+            && bits(live).all(|n| edges.lasts[n] <= end)
+    }
+
+    /// Errors that no held levels explain.
+    fn errors_at(&mut self, at: f64, bad: Bad, edges: &Seen) {
+        if bad.inputs() != 0 {
+            self.suspects |= bad.inputs();
+            self.pending.errors.note(bad, at, &edges.firsts);
+        }
+    }
+
+    /// A step with edges, and the errors in it that are not explained yet.
+    fn classify(&mut self, at: f64, bad: Bad, missing: u32, fits: bool, edges: &Seen) {
         if fits {
             self.good = self.good.saturating_add(1);
             self.confirmed |= self.good >= 32;
@@ -666,13 +884,21 @@ impl Checker {
             self.good = 0;
             self.bad += 1;
         }
-        // the levels held over a silence change at its end wherever that falls: not an error
-        if !resumed {
-            self.pending.add(&now);
+        // the levels may be held from between this step's edges on: what follows tells
+        let cut = bad.of(missing);
+        if cut.wrong != 0 {
+            let to = at + self.p / 2.0;
+            let mut errors = Errors::default();
+            errors.note(cut, at, &edges.firsts);
+            self.silence = Some(Silence { from: to, to, due: 0, errors });
         }
+        self.errors_at(at, bad.of(!cut.wrong), edges);
     }
 
     fn commit(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
         let pending = std::mem::take(&mut self.pending);
         if pending.held_places > 0 {
             self.held.places += pending.held_places;
@@ -681,17 +907,24 @@ impl Checker {
                 format!("no edge for {} samples where some were due (held levels)", pending.held_samples);
             self.event(pending.held_at.unwrap_or(0) as f64, &what);
         }
-        for n in 0..32 {
-            let input = &mut self.inputs[n];
-            if input.first_bad.is_none()
-                && let Some(at) = pending.first[n]
-            {
-                input.first_bad = Some(at);
-                let what = if pending.wrong[n] > 0 { "a wrong value" } else { "an edge out of place" };
-                self.event(at as f64, &format!("IN{n}: {what}"));
+        self.short_places += pending.short_places;
+        self.short.add(&pending.short);
+        self.stands(&pending.errors);
+    }
+
+    /// Counts errors as the inputs' own.
+    fn stands(&mut self, errors: &Errors) {
+        for n in bits(errors.inputs) {
+            if self.errors.inputs >> n & 1 == 0 {
+                let what = if errors.wrong[n] > 0 { "a wrong value" } else { "an edge out of place" };
+                self.event(errors.first[n] as f64, &format!("IN{n}: {what}"));
             }
-            self.inputs[n].wrong += pending.wrong[n];
-            self.inputs[n].misplaced += pending.misplaced[n];
+        }
+        self.errors.add(errors);
+        for n in bits(errors.inputs) {
+            let input = &mut self.inputs[n];
+            (input.wrong, input.misplaced) = (self.errors.wrong[n], self.errors.misplaced[n]);
+            input.first_bad = Some(self.errors.first[n]);
         }
     }
 
@@ -734,18 +967,23 @@ impl Checker {
             .collect();
         offs.sort_by(f64::total_cmp);
         let off = offs[offs.len() / 2];
-        if off.abs() <= self.tolerance {
+        if self.confirmed && off.abs() <= self.tolerance {
             return;
         }
         // what came between is the shift's doing, not the inputs'
         self.pending = Pending::default();
         self.silence = None;
         self.search_from = step + 16;
+        let at = self.time(step) + off;
         if !self.confirmed {
             self.event(
                 from,
                 &format!("the pattern was found at step {step}, not where it was taken to start"),
             );
+            // a rate measured from the wrong start would count as well measured, for the time since
+            if !self.join {
+                (self.p, self.rate_over) = (self.nominal, 0.0);
+            }
         } else {
             let samples = off.abs().round() as u64;
             let (kind, what) = if off < 0.0 {
@@ -758,7 +996,7 @@ impl Checker {
             self.event(from, &format!("about {samples} samples are {what}"));
         }
         self.k = step;
-        self.anchor(step, self.time(step) + off);
+        self.anchor(step, at);
     }
 
     /// Whether the edges fit the pattern when the first of them is at `step`; one in ten may not.
@@ -824,14 +1062,19 @@ impl Checker {
         self.judge(0);
         if let Some(silence) = self.silence.take() {
             if silence.due >= HELD_AT_LEAST {
-                self.pending.held_places += 1;
-                self.pending.held_samples += (silence.to - silence.from) as u64;
-                self.pending.held_at.get_or_insert(silence.from.max(0.0) as u64);
+                self.pending.hold(&silence);
             } else {
-                self.pending.add(&silence.errors);
+                self.pending.errors.add(&silence.errors);
             }
         }
         self.commit();
+        // as many drops as were reported and not seen as such may have been the short ones
+        let spare = reported.places.saturating_sub(self.held.places);
+        let excused = self.short_places <= spare;
+        if !excused {
+            let short = std::mem::take(&mut self.short);
+            self.stands(&short);
+        }
         let mut failed = false;
         let mut line = |text: String, lines: &mut Vec<String>, wrong: bool| {
             failed |= wrong;
@@ -866,6 +1109,24 @@ impl Checker {
             })
             .collect();
         line(format!("Edges from their place, by the board's port: {}", ports.join(", ")), &mut lines, false);
+        if let Some(text) = self.about_misplaced() {
+            line(text, &mut lines, false);
+        }
+        if self.short_places > 0 {
+            let edges: u64 = self.short.wrong.iter().chain(&self.short.misplaced).sum();
+            let text = if excused {
+                format!(
+                    "Short drops: {} places with {edges} errors look like drops of a few samples, and the analyser reports {spare} drops more than were held: they are not counted",
+                    self.short_places
+                )
+            } else {
+                format!(
+                    "Short drops: {} places look like drops of a few samples, but the analyser reports only {spare} more than were held: their errors are counted",
+                    self.short_places
+                )
+            };
+            line(text, &mut lines, false);
+        }
         // what is held is less than what was dropped, but for rounding at its ends
         let slack = self.held.places * (2.0 * self.p) as u64;
         let unreported = self.held.places > reported.places || self.held.samples > reported.samples + slack;
@@ -907,6 +1168,27 @@ impl Checker {
         Verdict { lines, failed, dropped }
     }
 
+    /// How the edges out of place lie, so that a shift that stays is told from single late edges.
+    fn about_misplaced(&self) -> Option<String> {
+        let ((from, to), (least, most)) = (self.errors.between?, self.errors.range?);
+        let count: u64 = self.errors.misplaced.iter().sum();
+        let off: f64 = self.errors.off.iter().sum();
+        let edges: u64 = self.inputs.iter().map(|input| input.edges).sum();
+        let ns = 1e9 / self.rate_hz;
+        // as if the edges came evenly over the run
+        let ran = (self.steps as f64 * self.p).max(1.0);
+        let there = (edges as f64 * ((to - from) as f64 / ran).min(1.0)).max(count as f64);
+        Some(format!(
+            "Out of place: {count} edges by {:+.1} ns on average ({:+.1} to {:+.1}), from {:.6} s to {:.6} s: about {:.1} % of the edges in that time",
+            off / count as f64 * ns,
+            least * ns,
+            most * ns,
+            self.seconds(from as f64),
+            self.seconds(to as f64),
+            count as f64 / there * 100.0,
+        ))
+    }
+
     /// What is said of one input, and whether it is an error.
     fn about(&self, n: usize, input: Input) -> (String, bool) {
         if input.edges == 0 && (input.due > 0 || !self.started) {
@@ -920,8 +1202,16 @@ impl Checker {
         let swapped = compared >= 64 && input.wrong * 8 >= compared;
         let like = (0..32).find(|&j| j != n && swapped && self.mirrors[n][j] * 50 <= compared);
         let first = input.first_bad.map_or(0.0, |at| self.seconds(at as f64));
+        let by = if input.misplaced > 0 {
+            format!(
+                " by {:+.1} ns on average",
+                self.errors.off[n] / input.misplaced as f64 * 1e9 / self.rate_hz
+            )
+        } else {
+            String::new()
+        };
         let counts = format!(
-            "{} steps wrong, {} edges out of place, the first at {first:.6} s",
+            "{} steps wrong, {} edges out of place{by}, the first at {first:.6} s",
             input.wrong, input.misplaced
         );
         match like {
