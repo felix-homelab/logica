@@ -9,6 +9,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **The app says before it installs Logica's DLA firmware that the threshold cannot be chosen yet.**
+  It is set for 3.3 V logic; FNIRSI's firmware takes -5 V to +5 V. The line stands in the list of
+  what is missing and in the firmware's guide. (#321)
+
 - **An analyser with Logica's firmware can be updated from the app,** as one with FNIRSI's firmware
   behind Logica's bootloader could before. One whose FPGA design is missing or does not fit reads
   "Needs a firmware update"; one on USB 2 says that Logica's firmware captures on USB 3 only and what
