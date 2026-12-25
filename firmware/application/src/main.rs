@@ -189,6 +189,8 @@ mod image {
                     taken = port.stream_taken();
                     commands.host_heard();
                 }
+                // between the parts of this loop, since a stream's next burst waits for it
+                port.serve_stream();
                 let passed = passed_ms(&mut clock);
                 if passed > 0 {
                     failures().passed(passed);
@@ -200,6 +202,7 @@ mod image {
                 {
                     break go;
                 }
+                port.serve_stream();
                 if commands.outputs_off_due() {
                     // the relay has the block: it ends before "off" is sent
                     port.stop_stream();

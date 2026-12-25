@@ -505,6 +505,8 @@ fn show_trial(trial: &Usb3Trial) {
             println!(
                 "  {ms} events were lost behind another endpoint's and found by the packets that had gone"
             );
+        } else if kind == 0x7F {
+            println!("  {ms} of a thousand bursts of the relay were followed on the short path");
         } else if kind == 0x74 {
             println!("  burst {ms:>5}: nothing was taken for a while; the host was told again");
         } else if let 0x70..=0x73 = kind {

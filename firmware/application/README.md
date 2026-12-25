@@ -328,6 +328,29 @@ that both use is the way out of that. One thing is no longer the same: the order
 events are handled ([below](#a-request-that-comes-while-the-loop-is-away)). The bootloader still has
 the old one.
 
+### Whether an image keeps up with a stream
+
+```
+node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --bin fw.bin
+cargo run --release -p logica-dla-emulator -- fw.bin
+```
+
+`firmware/emulator` runs the image itself on a model of the CH569: the core, the USB 3 block with
+a host behind it and the HSPI block with a design behind it. It brings the image up on USB 3,
+starts a relay and the test stream, and fails when fewer than 95 % of the whole bursts are
+followed on the short path, when a relay is slower than frames that come at 256 MB/s, when a
+burst is armed with the wrong packet, or when a command beside a stream gets no reply. CI runs it
+on every image. It is there because the relay once lost a tenth of its rate while every unit test
+passed ([#356](https://github.com/felix-homelab/logica/issues/356)): each function was right, and
+the loop around them was too slow.
+
+Its times are the measured ones: 13.3 µs from a "ready" to the event at the burst's end, and
+register accesses that cost 8 cycles more than an instruction to read from the USB block. A link
+flag that needs no answer is raised once a burst, since that alone made the model show what a
+trace on the analyser showed; which flag it is there is not known. So the model finds a loop that
+is too slow and says nothing of the real link: the rates that count are the ones measured on the
+analyser.
+
 ## Which USB link it is on
 
 The firmware decides it by itself (`src/link.rs`, a state machine without registers, #240). The
@@ -663,6 +686,11 @@ design for its report; before the install it said that it cannot ask.
   times, and a design that answers with a report. They were measured on 2026-12-23 (below).
 
 ### The relay's short path, measured (2026-12-23)
+
+**Found on 2026-12-25 (#356): the short path was hardly ever taken, since nobody had looked
+whether the frames had come. With the image of `ec9a748` the relay passes 302 to 307 MB/s**
+(`../usb3-research.md`, "Who looks at the relay decides its rate"). What follows is the older
+image.
 
 On the installed image, the test pattern only, nothing wired to the inputs, no loss on USB 3 in
 any run. With build 114 (`4297f8f5...`), 8 channels, bursts of 4, the reading paused once:
@@ -1329,6 +1357,28 @@ a replug or a cold start, a USB 2 port or cable, sleep. #313 is about a start on
 happen here, so its fix has still not been tried. What was run after a replug the same evening is
 in the next section.
 
+## The relay looked at in time: measured on 2026-12-25
+
+The image of `ec9a748` (52,720 bytes, CRC-32 `0x5ef420b6`, SHA-256
+`27f9c571ca06550b4533f35468ed19e101a4bba9138d7b2c842c9d1b1b662731`) is installed on the
+maintainer's DLA-32 Plus since 2026-12-25 (#356; why it was slow before is in
+`../usb3-research.md`, "Who looks at the relay decides its rate").
+
+- **The test pattern**, build 246, relays of 262,144 blocks in bursts of 4: 302.4, 306.0, 307.2 and
+  307.2 MB/s, every sample right and no block lost. The test stream: 311.6 and 311.5 MB/s.
+- **Real inputs**, build 245, idle, 10 s each, every one as fast as the signal: 8 channels at
+  250 MS/s 255.5 MB/s, 4 at 500 MS/s 244.3, 16 at 125 MS/s 135.3, 32 at 50 MS/s 180.2, 1 at 1 GS/s
+  127.7.
+- **Every step of a counting signal**, 40 s each: 953,693,919 steps at 24 million a second (8
+  channels, 250 MS/s) and 1,192,304,809 at 30 million (4 channels, 500 MS/s). None wrong, missing
+  or doubled.
+- **While the computer is busy**, the same signal: 150 s under memory load at 4 channels and 500 MS/s
+  (244.4 MB/s) and at 8 and 250 MS/s (255.5), 60 s under disk load at 8 and 250 (255.5), 60 s under
+  processor load at 4 and 500 (244.3). No drop, and no run took longer than its signal.
+- **Commands beside a stream**, one every 5 ms, 3 captures of 4 s in each of three modes (8 channels at
+  250 MS/s, 32 at 50, 4 at 500): with the reads taken back first, as the driver does it, all 9 were
+  whole. Without that each mode broke in its first capture, as before (#300).
+
 ## What breaks a stream: measured on 2026-12-25
 
 The same analyser and image, after a replug; 19:09 to 19:20. Host: a MacBook with macOS 27.4 on its
@@ -1476,6 +1526,13 @@ one.
   bench is not reloaded.
 - After an installation and after `0x90`, on a USB 2 port and with a design that does not answer:
   the computer has the analyser within 5 s, 10 of 10 times (#313, not run).
+- **The relay's rate, after every installation**, with the design of build 246 loaded and on USB 3:
+  `dla_fw usb3 relay 262144 4 100000000 counted` three times and `dla_fw usb3 stream` once. Each run
+  at least 280 MB/s. `usb3 leave` then says how often the host stopped a burst and how many of a
+  thousand events were answered on the short path: with S stops in 65,536 bursts at least
+  990 x 65,536 / (65,536 + S). An image below that is not kept: one that passed every other step had
+  lost a tenth of its rate unnoticed (#356). Seen on 2026-12-25: 291.7 and 311 MB/s, 7,130 stops
+  and 901.
 - On a USB 2 port, a USB 2 cable and after `usb3 leave`, describe gives the reason that fits, and
   the app shows its sentence.
 - A computer that wakes after a minute and after an hour, the analyser on USB 3 before: on USB 3

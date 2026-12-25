@@ -161,12 +161,12 @@ Logica
     │   │   │       the host asks for it when the firmware says it can and falls back to
     │   │   │       the counted one. On a device 4.5 billion blocks in 5.1 h at 250 MB/s,
     │   │   │       every one right; a stop ends it within 1 ms
-    │   │   └── [~] The relay's short path: the next burst armed as soon as the host has
+    │   │   └── [x] The relay's short path: the next burst armed as soon as the host has
     │   │           taken one and its frames are there, as the test stream does, with an
-    │   │           arming time for a sweep. Installed on 2026-12-20; measured on 2026-12-23:
-    │   │           the relay passes 268 MB/s at most as before, at every arming time from
-    │   │           0.3 to 2.0 µs, not the 290 to 310 hoped for; the test stream passed
-    │   │           295.6 MB/s (#208)
+    │   │           arming time for a sweep. It gained nothing at first (268 MB/s at most,
+    │   │           #208), since the frames that had come were not looked at in time; with
+    │   │           that put right the relay passes 302 to 307 MB/s, measured on 2026-12-25
+    │   │           with the test pattern (#356)
     │   ├── [~] The link to the FPGA (HSPI)
     │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md),
     │   │   │       with what the device showed of it
@@ -266,7 +266,7 @@ Logica
     │   │   │           15 minutes once running, every drop said, all at the start. With the
     │   │   │           DDR3 in the path (builds 114, 115) and drops of whole blocks only,
     │   │   │           nothing is dropped from the first block: runs of 1 s to 60 minutes,
-    │   │   │           900 billion samples; the relay passes 268 MB/s at most, 4.6 % above
+    │   │   │           900 billion samples; the relay passed 268 MB/s at most then, 4.6 % above
     │   │   │           what the mode needs. The inputs' blocks arrive well formed; no signal
     │   │   │           on the inputs yet. Every stock stream mode in one build, the mode from
     │   │   │           the start (builds 122 to 127): 16 channels at 125 MS/s, 4 at
