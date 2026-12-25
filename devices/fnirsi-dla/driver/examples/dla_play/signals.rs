@@ -31,6 +31,9 @@ pub const SIGNALS: &[Signal] = &[
     made("uart-fast", 24_000_000, || uart(3e6)),
     made("spi", 10_000_000, || spi(1e6)),
     made("spi-fast", 30_000_000, || spi(5e6)),
+    made("spi-short", 10_000_000, || spi_frames(1e6, 0, 8, 4, 20e-6)),
+    made("spi-even", 10_000_000, || spi_frames(1e6, 0, 20, 4, 60e-6)),
+    made("spi-mode3", 10_000_000, || spi_frames(1e6, 3, 8, 2, 200e-6)),
     made("i2c", 4_000_000, || i2c(100e3)),
     made("i2c-fast", 10_000_000, || i2c(400e3)),
     known("can", 5_000_000),
@@ -70,18 +73,33 @@ fn uart(baud: f64) -> GenCapture {
     make_capture("UART", 100e6, t + 50.0 * bit, vec![(0, "TX", tx)])
 }
 
-// The pauses are long on purpose: only when they are over 30 times a frame's length is the chip select
-// grouped with the other lines; without it this is taken for JTAG (#349).
+// Pauses of over 30 times a frame's length: the chip select's frames stand alone.
 fn spi(hz: f64) -> GenCapture {
+    spi_frames(hz, 0, 5, 4, 1100.0 / hz)
+}
+
+/// `frames` transfers of `bytes` bytes with the same pause between them, which in the shorter pauses
+/// were once taken for JTAG (#349).
+fn spi_frames(hz: f64, mode: u8, frames: u8, bytes: usize, pause: f64) -> GenCapture {
     let rate = 100e6;
-    let (mut clk, mut cs) = (Lane::low(rate), Lane::high(rate));
-    let (mut mosi, mut miso) = (Lane::low(rate), Lane::low(rate));
+    let mut clk = if mode >= 2 { Lane::high(rate) } else { Lane::low(rate) };
+    let (mut cs, mut mosi, mut miso) = (Lane::high(rate), Lane::low(rate), Lane::low(rate));
     let mut t = 50.0 / hz;
-    for k in 0..5u8 {
-        let out = [0x9f, k, 0xa5, !k];
-        let back = [0x00, 0xef, 0x40, k.wrapping_mul(37)];
-        t = spi_frame(&mut clk, Some(&mut cs), Some(&mut mosi), Some(&mut miso), t, hz, 0, &out, &back, true)
-            + 1100.0 / hz;
+    for k in 0..frames {
+        let out = &[0x9f, k, 0xa5, !k][..bytes];
+        let back = &[0x00, 0xef, 0x40, k.wrapping_mul(37)][..bytes];
+        t = spi_frame(
+            &mut clk,
+            Some(&mut cs),
+            Some(&mut mosi),
+            Some(&mut miso),
+            t,
+            hz,
+            mode,
+            out,
+            back,
+            true,
+        ) + pause;
     }
     make_capture(
         "SPI",
