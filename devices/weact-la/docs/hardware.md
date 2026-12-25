@@ -32,7 +32,11 @@ Observed on 2026-12-25 on macOS with standard requests only; no vendor command w
 - One interface, number 0, class `ff/ff/ff`, no alternate setting, six bulk endpoints (`0x81` and
   `0x01`, `0x82` and `0x02`, `0x83` and `0x03`), each 1024 bytes with `bMaxBurst` 15.
 - The BOS has a USB 2.0 extension and a SuperSpeed capability, and no Microsoft OS 2.0
-  descriptor. The maker says that firmware 0.2 binds WinUSB by itself; how is unknown.
+  descriptor.
+- For Windows, firmware 0.2 carries Microsoft OS 1.0 compatible descriptors (WCID) and binds
+  WinUSB by itself; version 0.1 has none and needs Zadig. Where Windows has bound the CH375
+  driver, the device is uninstalled with its driver software and plugged in again (documented:
+  the maker's `Firmware/README.md`, read on 2026-12-25; not tried).
 
 The same vendor ID and product ID are WCH's, and the FNIRSI DLA uses them too. The two devices
 have nothing else in common, so a program has to tell them apart by the manufacturer and product
