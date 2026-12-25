@@ -315,7 +315,7 @@ has to be installed. That way was not tried.
 | `JTAG ...` | ID, wiring test, pins, state and loading a design, as [with the Nucleo](../../devices/fnirsi-dla/bench/nucleo.md#the-program). The four lines are let go by `JTAG OFF` and after a minute without a JTAG command |
 | `PWM` | frequency and duty on the four PWM inputs, or no signal and its level |
 | `DISP ON`, `OFF`, `INVERT`, `TURN` | the display: on after a reset; colours the other way and the other way up, for other panels |
-| `DISP ROW <0 to 79>` | one row of the picture as the display was sent it, four hexadecimal digits a dot |
+| `DISP ROW <0 to 79>` | one row of the picture, four hexadecimal digits a dot: what was sent, not what the glass shows |
 | `STATUS`, `STOP` | what is driven; let go of everything |
 | `BOOTLOADER` | lets go of everything and restarts into the chip's loader, for [a new program](#putting-a-program-on-the-board) |
 
@@ -354,6 +354,11 @@ any moment. What is left is a few nanoseconds (assumed) when the display's comma
 write port E at once. `DISP OFF` ends even that: use it for the acceptance run, or compare the checker's
 port offsets with it on and off.
 
+Two things learnt from looking at it. Grey shades at the edges of letters look like spots on a display this
+small, so the letters use full dots only. And the program cannot see a dot that went wrong on its way, so the
+display's whole memory is cleared at the start and one row is sent again with each picture; bright white dots
+were seen before this, and which of the changes removed them is not known.
+
 **Without a display everything is the same**: the port makes its own clock and nothing waits for an
 answer. The program cannot tell whether one is fitted.
 
@@ -376,8 +381,11 @@ On the maintainer's board on 2026-12-25, with nothing wired.
   analyser does not have, `DISP ROW 80`, an unknown command.
 - **Patterns:** all of `busy`, `slow`, `burst` and `rare` at 100,000 steps a second, and `busy` at 500,000
   for 45 s with the display on and 277 commands in between: no late refill.
-- **Display:** the picture read back with `DISP ROW` was right, and a person has looked at the display: it
-  shows the picture. The letters have been redrawn since and are not judged yet.
+- **Display:** seen by a person: colours, position and orientation are right with the default settings. The
+  picture read back with `DISP ROW` was right too.
+
+The commands and patterns ran before the last changes to the letters and to how the display is cleared and
+refreshed; the program with those changes was loaded, read back identical and looked at.
 
 **Not run:** the levels on the pins (no instrument), the voltage of the analogue level, the PWM
 inputs with a signal, JTAG, and the button.

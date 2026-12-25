@@ -41,6 +41,10 @@ bool inverted = true;  // most of these panels need it; DISP INVERT if the groun
 bool turned = false;
 bool sent_all = false;
 uint8_t next_row = 0;
+// Each picture also sends one whole row again: a dot that went wrong on its way, which this program
+// cannot see, is right again within about 3 s.
+uint8_t again_row = 0;
+uint8_t again_from = 0;
 
 void send(uint8_t command, const uint8_t* data, uint8_t length) {
   uint8_t bytes[RUN * 2];  // transfer may write into what it is given
@@ -80,6 +84,13 @@ bool step() {
   for (; next_row < face::HEIGHT; next_row++) {
     const uint16_t* now = face::dots[next_row];
     const uint16_t* there = shown[next_row];
+    if (next_row == again_row && again_from < face::WIDTH) {
+      const uint8_t from = again_from;
+      const uint8_t to = from + RUN < face::WIDTH ? from + RUN - 1 : face::WIDTH - 1;
+      again_from = to + 1;
+      send_run(next_row, from, to);
+      return true;
+    }
     if (memcmp(now, there, sizeof(shown[0])) == 0) continue;
     uint8_t from = 0;
     while (now[from] == there[from]) from++;
@@ -90,6 +101,8 @@ bool step() {
     send_run(next_row, from, to);
     return true;
   }
+  again_row = (again_row + 1) % face::HEIGHT;
+  again_from = 0;
   sent_all = true;
   return false;
 }
@@ -125,9 +138,6 @@ void on() {
   const uint8_t colours = 0x05;  // 16 bits a dot
   // across: rows and columns exchanged (MV) and one of them mirrored; the panel's blue comes first
   const uint8_t way = turned ? 0xA8 : 0x68;
-  const uint8_t across[4] = {0, 0, 0, 161};
-  const uint8_t down[4] = {0, 0, 0, 131};
-  const uint8_t black[RUN * 2] = {};
   send(0x01);  // 10.1.2, reset
   delay(150);
   send(0x11);  // 10.1.12, out of sleep
@@ -135,16 +145,18 @@ void on() {
   send(0x3A, &colours, 1);      // 10.1.33
   send(0x36, &way, 1);          // 10.1.29
   send(inverted ? 0x21 : 0x20);  // 10.1.15 and 16
-  send(0x2A, across, sizeof(across));
-  send(0x2B, down, sizeof(down));
-  send(0x2C);
-  digitalWrite(PIN_SELECT, LOW);  // the window goes on being filled until the next command
-  for (uint16_t sent = 0; sent < 162 * 132 * 2 / sizeof(black) + 1; sent++) {
-    uint8_t bytes[sizeof(black)];
-    memcpy(bytes, black, sizeof(bytes));
-    port.transfer(bytes, sizeof(bytes), SPI_TRANSMITONLY);
+  // All of its memory, also around the glass: what it holds after power on is chance.
+  const uint8_t black[RUN * 2] = {};
+  for (uint8_t y = 0; y < 132; y++) {
+    const uint8_t down[4] = {0, y, 0, y};
+    for (uint8_t x = 0; x < 162; x += RUN) {
+      const uint8_t last = x + RUN < 162 ? x + RUN - 1 : 161;
+      const uint8_t across[4] = {0, x, 0, last};
+      send(0x2A, across, sizeof(across));
+      send(0x2B, down, sizeof(down));
+      send(0x2C, black, (last - x + 1) * 2);
+    }
   }
-  digitalWrite(PIN_SELECT, HIGH);
   send(0x29);  // 10.1.19, show it
   memset(shown, 0, sizeof(shown));
   sent_all = false;

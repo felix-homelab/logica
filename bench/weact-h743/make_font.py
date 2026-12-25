@@ -111,14 +111,10 @@ def small(rows):
 
 
 def large(rows):
-    width = 2 * len(rows[0])
-    big = double(double(double(rows)))  # eight times, then four by four dots become one shade
-    shades = []
-    for y in range(18):
-        for x in range(width):
-            shades.append(round(sum(sum(big[4 * y + v][4 * x : 4 * x + 4]) for v in range(4)) * 15 / 16))
-        shades += [0, 0]
-    return width + 2, [0] * (width + 2) * 3 + shades + [0] * (width + 2)
+    """Full dots only: shades between them look like spots on a display this small."""
+    width = 2 * len(rows[0]) + 2
+    shades = [15 * dot for row in double(rows) for dot in [*row, False, False]]
+    return width, [0] * width * 3 + shades + [0] * width
 
 
 def table(name, draw, height):

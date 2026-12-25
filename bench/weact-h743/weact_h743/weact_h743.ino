@@ -628,6 +628,7 @@ void command_display_row(const char* which) {
     reply("ERR DISP ROW needs a row, 0 to 79");
     return;
   }
+  screen::finish();
   static char text[3 + face::WIDTH * 4 + 1] = "OK ";
   for (uint8_t x = 0; x < face::WIDTH; x++) snprintf(&text[3 + x * 4], 5, "%04x", screen::shown[row][x]);
   Serial.println(text);
