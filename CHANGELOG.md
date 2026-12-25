@@ -35,6 +35,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **Our firmware for the DLA-32 Plus streams faster on USB 3.** It passes what the FPGA sends at 302 to
+  307 MB/s instead of 217 to 268: the frames that had arrived were often not looked at when the
+  computer had taken the ones before. (#359)
+
 - **SPI with short or evenly spaced pauses is detected as SPI.** It was taken for JTAG on the clock and
   data lines, with the chip select as a UART or PWM line of its own, unless the pauses were very long.
   A range or live capture that begins or ends inside a frame is recognised too. (#352)

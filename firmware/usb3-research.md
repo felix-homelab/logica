@@ -1196,6 +1196,29 @@ places and the "off" values agree with what was collected. Whether `LINK_STATUS`
 follow the link once the block runs is still open (point 4 of the list above); this read-out
 is the tool for it.
 
+- **Who looks at the relay decides its rate** (#356, 2026-12-25, build 246, the test pattern at
+  100 MS/s, bursts of 4). The image of `6601aa2` passed 217 to 229 MB/s where the one of #227
+  had passed 258 on the same day. An image that counted its own steps showed why: of 68,385
+  bursts none took the short path, every time because the next burst's frames were "not there".
+  They were there: only a look at the HSPI block counts them, and the looks at the stream were
+  left once a burst, 7.4 µs after the ready on average, for the rest of the loop, 13.0 µs each
+  time (17.5 at most). The long path then took 4.1 µs from the event to the next arming, the
+  short one takes 1.3 (seen on the test stream).
+  - The order of the register accesses is not the reason: 13 orders were tried on the device,
+    and none was faster.
+  - Why the looks were left once a burst is inferred, not measured: they ended at any flag of
+    the link, and a model of the chip shows the device's numbers when one flag that needs no
+    answer is raised once a burst. Bit 16, which no source names, was seen standing in a
+    failure's record.
+  - Since `ec9a748` the looks end right after an arming, the rest of the loop is cut into four
+    parts with looks before each, and the relay is looked at once more before the short path is
+    given up. **The relay then passed 302 to 307 MB/s, the test stream 311.** From an arming to its
+    event 11.3 µs (the test stream 11.7), from an event to the arming 1.3 µs (0.7). 941 of a
+    thousand bursts were followed on the short path and none waited for frames; how many of the
+    other 59 the host had stopped was not counted (it stopped 42 of a thousand in the trace).
+  - **So 268 MB/s was not the limit** of the relay or of the link from the FPGA (#256): the
+    firmware's own loop was.
+
 ## Provenance
 
 All sources were opened on 2026-12-14. Nothing was copied, translated or ported: register and bit

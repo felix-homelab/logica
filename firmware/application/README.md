@@ -687,6 +687,11 @@ design for its report; before the install it said that it cannot ask.
 
 ### The relay's short path, measured (2026-12-23)
 
+**Found on 2026-12-25 (#356): the short path was hardly ever taken, since nobody had looked
+whether the frames had come. With the image of `ec9a748` the relay passes 302 to 307 MB/s**
+(`../usb3-research.md`, "Who looks at the relay decides its rate"). What follows is the older
+image.
+
 On the installed image, the test pattern only, nothing wired to the inputs, no loss on USB 3 in
 any run. With build 114 (`4297f8f5...`), 8 channels, bursts of 4, the reading paused once:
 
@@ -1352,6 +1357,22 @@ a replug or a cold start, a USB 2 port or cable, sleep. #313 is about a start on
 happen here, so its fix has still not been tried. What was run after a replug the same evening is
 in the next section.
 
+## The relay looked at in time: measured on 2026-12-25
+
+The image of `ec9a748` (52,720 bytes, CRC-32 `0x5ef420b6`, SHA-256
+`27f9c571ca06550b4533f35468ed19e101a4bba9138d7b2c842c9d1b1b662731`) is installed on the
+maintainer's DLA-32 Plus since 2026-12-25 (#356; why it was slow before is in
+`../usb3-research.md`, "Who looks at the relay decides its rate").
+
+- **The test pattern**, build 246, relays of 262,144 blocks in bursts of 4: 302.4, 306.0, 307.2 and
+  307.2 MB/s, every sample right and no block lost. The test stream: 311.6 and 311.5 MB/s.
+- **Real inputs**, build 245, idle, 10 s each, every one as fast as the signal: 8 channels at
+  250 MS/s 255.5 MB/s, 4 at 500 MS/s 244.3, 16 at 125 MS/s 135.3, 32 at 50 MS/s 180.2, 1 at 1 GS/s
+  127.7.
+- **Every step of a counting signal**, 40 s each: 953,693,919 steps at 24 million a second (8
+  channels, 250 MS/s) and 1,192,304,809 at 30 million (4 channels, 500 MS/s). None wrong, missing
+  or doubled.
+
 ## What breaks a stream: measured on 2026-12-25
 
 The same analyser and image, after a replug; 19:09 to 19:20. Host: a MacBook with macOS 27.4 on its
@@ -1499,6 +1520,12 @@ one.
   bench is not reloaded.
 - After an installation and after `0x90`, on a USB 2 port and with a design that does not answer:
   the computer has the analyser within 5 s, 10 of 10 times (#313, not run).
+- **The relay's rate, after every installation**, with the design of build 246 loaded and on USB 3:
+  `dla_fw usb3 relay 262144 4 100000000` three times and `dla_fw usb3 stream` once. Each run at
+  least 280 MB/s, and after `usb3 leave` at least 900 of a
+  thousand bursts followed on the short path. An image below that is not kept: one that passed
+  every other step had lost a tenth of its rate unnoticed (#356). Seen on 2026-12-25: 306 and
+  311 MB/s, and 941.
 - On a USB 2 port, a USB 2 cable and after `usb3 leave`, describe gives the reason that fits, and
   the app shows its sentence.
 - A computer that wakes after a minute and after an hour, the analyser on USB 3 before: on USB 3
