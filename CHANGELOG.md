@@ -31,7 +31,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 ### Fixed
 
 - **On Windows, the message about another installed driver no longer names FNIRSI,** so it also
-  fits another maker's analyser. (#PR)
+  fits another maker's analyser. (#334)
 
 - **Logica no longer takes another maker's analyser for a FNIRSI DLA.** Some have the same USB ID,
   for example the WeAct Studio Logic Analyzer V2; Logica opened whichever came first and sent it a
