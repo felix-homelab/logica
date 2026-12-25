@@ -191,7 +191,8 @@ fn a_failure_is_saved_and_read_back_and_a_stop_leaves_none() {
 
     // a capture stopped by the person has none, in the summary or the event
     let rx = e.subscribe();
-    configure(&mut e, "synthetic/mix", 50_000_000_000);
+    // so long that it cannot be done before
+    configure(&mut e, "synthetic/mix", 1 << 52);
     let o = run(&mut e, "capture.start", json!({ "device": "synthetic/mix", "wait": false }));
     let id = o["id"].as_str().unwrap().to_string();
     run(&mut e, "capture.stop", json!({ "device": "synthetic/mix" }));
