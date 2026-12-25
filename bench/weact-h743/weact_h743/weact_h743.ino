@@ -8,7 +8,7 @@
 // Arduino generator (devices/fnirsi-dla/bench/arduino).
 //
 // It was written for a NUCLEO-H723ZG (devices/fnirsi-dla/bench/nucleo.md), where the JTAG
-// commands, OUT and SETM ran. On this board nothing has run, and it has not been compiled for it.
+// commands, OUT and SETM ran. What has run on this board is in ../README.md, "What has been run".
 //
 //   PING            -> OK PONG <ms>
 //   ID              -> OK LOGICA-BENCH 2 WEACT-H743VI
@@ -60,6 +60,7 @@
 //                                         nothing more
 //   DISP INVERT|TURN -> OK                other panels: colours the other way, the other way up
 //   STOP            -> OK                 lets go of everything, as after a reset
+//   BOOTLOADER      -> OK                 lets go of everything and restarts into the chip's USB loader
 // OUT, SET, SETM, ALL0, STOP and JTAG FIND end a running pattern.
 //
 // What is safe by construction:
@@ -102,6 +103,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "loader.h"
 #include "pattern.h"
 #include "pwm_in.h"
 #include "screen.h"
@@ -1041,6 +1043,7 @@ uint32_t crc32_of(const uint8_t* data, size_t length) {
 bool read_bytes(uint8_t* into, size_t count) {
   uint32_t last = millis();
   for (size_t i = 0; i < count;) {
+    loader::alive();  // a load may take longer than the watchdog waits; silence ends it below
     if (Serial.available() > 0) {
       into[i++] = static_cast<uint8_t>(Serial.read());
       last = millis();
@@ -1330,6 +1333,14 @@ void handle(char* text) {
     dac_off();
     jtag_off();
     reply("OK");
+  } else if (strcmp(word, "BOOTLOADER") == 0) {
+    pattern_stop();
+    set_driven(0);
+    dac_off();
+    jtag_off();
+    reply("OK the chip's loader comes next; this port goes away");
+    delay(100);  // the answer leaves first
+    loader::restart_into();
   } else {
     reply("ERR %s is not a command", word);
   }
@@ -1364,6 +1375,7 @@ void setup() {
 }
 
 void loop() {
+  loader::alive();
   // an idle port is let go, so that nothing pulls on an analyser that is not being looked at
   if (jtag != Jtag::Off && millis() - jtag_used_ms > JTAG_IDLE_MS) jtag_off();
   watch_button();

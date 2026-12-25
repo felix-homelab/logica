@@ -1,7 +1,7 @@
 # The logic analyser test board
 
-**Planned from the maker's schematic, with a program that has not been built for the board. Nothing
-here has been wired, flashed or measured.**
+**The program runs on the board ([what has been run](#what-has-been-run)). Nothing has been wired to it
+and no pin has been measured:** the wiring below is planned from the maker's schematic.
 
 A WeAct Studio MiniSTM32H743VIT6 ("STM32H7xx Core Board", chip STM32H743VI) that gives any logic
 analyser something known to look at. It takes the place of the [NUCLEO-H723ZG](../../devices/fnirsi-dla/bench/nucleo.md)
@@ -20,7 +20,7 @@ It is not under `devices/`, because it belongs to no single analyser. Each analy
 steps stay with that analyser and point here for the wiring.
 
 Marks used below: **documented** (a source in [the list](#sources)), **assumed** (a conclusion, not
-checked on a board).
+checked on a board). What was seen on the board says so.
 
 ## Rules before connecting anything
 
@@ -112,13 +112,14 @@ No resistors in the 32 wires: they would slow the edges.
 
 ## Before the first wire
 
-With nothing but the USB cable connected and the program on the board, send `HELD`. Expected from the
-schematic, and worth writing down for this board:
+With nothing but the USB cable connected and the program on the board, send `HELD`. The maintainer's board
+answers `low 00080000 high 00000004` (2026-12-25), which is what the schematic lets expect:
 
 - **low, IN19**: the light's transistor;
-- **high, IN2, perhaps**: 47 kOhm on the card socket against the chip's own 40 kOhm;
-- **IN4 low means a problem.** PD4 goes to the card socket's switch through the solder bridge SB2.
-  Whether SB2 is closed on a new board, and whether the switch is closed with no card in it, is not
+- **high, IN2**: 47 kOhm on the card socket against the chip's own 40 kOhm;
+- **IN4 low would mean a problem.** On the maintainer's board it is not held.
+  PD4 goes to the card socket's switch through the solder bridge SB2.
+  Whether SB2 is closed on another board, and whether the switch is closed with no card in it, is not
   documented. If both are, PD4 is tied to ground, and driving it high is a short beyond the pin's
   20 mA. `OUT` therefore refuses IN4 while its pin reads low. Then open SB2 with a soldering iron (it
   is beside the card socket, marked) or do without IN4.
@@ -260,34 +261,47 @@ analogue pins were chosen among those the loader never drives.
 
 ## Putting a program on the board
 
-The board has no ST-LINK. It is flashed over its own USB socket with the chip's built-in loader (DFU,
-documented). In the Arduino IDE, with the "STM32 MCU based boards" core (read for 3.1.0):
+The board has no ST-LINK. It is loaded over its own USB socket by the loader that is built into the
+chip (DFU, documented), with two free tools: `arduino-cli` with the "STM32 MCU based boards" core, and
+`dfu-util`. Used on 2026-12-25 with core 3.1.0 and dfu-util 0.11 on macOS.
 
-| Menu | Choose |
-|---|---|
-| Board | Generic STM32H7 Series |
-| Board part number | **WeAct MiniSTM32H743VITX** |
-| USB support | **CDC (generic 'Serial' supersede U(S)ART)** |
-| U(S)ART support | Enabled (generic 'Serial') |
-| Upload method | **STM32CubeProgrammer (DFU)** |
+1. **Build**, from the top of the repository:
 
-ST's STM32CubeProgrammer has to be installed; the core calls it to upload.
+   ```sh
+   arduino-cli compile --warnings all --build-path /tmp/weact_h743 \
+     -b "STMicroelectronics:stm32:GenH7:pnum=WeActMiniH743VITX,usb=CDCgen,xusb=FS,xserial=generic,upload_method=dfuMethod" \
+     bench/weact-h743/weact_h743
+   ```
 
-1. Hold **B0**, press and release **NR**, let go of B0 after half a second. The buttons are on the
-   front beside the display.
-2. Upload.
-3. **Pull the USB cable and plug it in again.** Some versions of the loader lock the chip's supply
-   settings until power goes (documented), and the program sets them when it starts.
+2. **Start the loader.** Send `BOOTLOADER` to the program that is on the board: the loader appears at
+   once, no button needed. **The first time**, or when the board does not answer: hold **B0**, press and
+   release **NR**, let go of B0 after half a second. The buttons are on the front beside the display.
+   `dfu-util -l` then lists "Internal Flash".
+3. **Load** the program, then start it:
+
+   ```sh
+   dfu-util -d 0483:df11 -a 0 -s 0x08000000 -D /tmp/weact_h743/weact_h743.ino.bin
+   dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave
+   ```
+
+   The program starts without the USB cable being pulled. If it does not, pull the cable and plug it in
+   again: some versions of the loader lock the chip's supply settings until power goes (documented).
 
 The serial port is then the board's own USB, `/dev/cu.usbmodem...` on macOS. The baud rate does not
 matter. The port goes away while the board resets, so the terminal has to be opened again.
 
+**A program that hangs comes back in the loader by itself.** The chip's watchdog resets it after 16 s
+(nominal), and [`loader.h`](weact_h743/loader.h) takes that reset as a wish for the loader. The buttons
+are still needed for a program that hangs before the watchdog is started, and for one without
+`loader.h`.
+
+The Arduino IDE can build the same (Generic STM32H7 Series, part number "WeAct MiniSTM32H743VITX", USB
+support "CDC (generic 'Serial' supersede U(S)ART)"), but its upload calls ST's STM32CubeProgrammer, which
+has to be installed. That way was not tried.
+
 ## The program
 
 [`weact_h743`](weact_h743/weact_h743.ino), one command per line, one line back, `OK ...` or `ERR ...`.
-**Not built for the board and not run on it.** It was compiled as Cortex-M7 code against ST's and the
-core's headers, and its command,
-output, pattern, button and display logic ran on a computer against pretend parts.
 
 | Command | What it does |
 |---|---|
@@ -302,6 +316,7 @@ output, pattern, button and display logic ran on a computer against pretend part
 | `PWM` | frequency and duty on the four PWM inputs, or no signal and its level |
 | `DISP ON`, `OFF`, `INVERT`, `TURN` | the display: on after a reset; colours the other way and the other way up, for other panels |
 | `STATUS`, `STOP` | what is driven; let go of everything |
+| `BOOTLOADER` | lets go of everything and restarts into the chip's loader, for [a new program](#putting-a-program-on-the-board) |
 
 Not in it yet: the console.
 
@@ -344,6 +359,26 @@ library that is part of the Arduino core (GPL-2.0 or LGPL-2.1, not copied here),
 unproven register code is added. Assumed until a panel is seen: that the glass sits in the middle of
 the controller's dots, that colours need inverting, and that blue comes first.
 
+### What has been run
+
+On the maintainer's board on 2026-12-25, with nothing wired. The runs were made with the display's part in
+the program (#338).
+
+- **Loading:** the flash read back identical, and the program started without the cable being pulled.
+- **`BOOTLOADER`:** the loader appeared at once, and a new program was loaded that way. A build made to
+  freeze 4 s after its start came back in the loader by itself about 21 s after its start.
+- **Commands:** `PING`, `ID`, `STATUS`, `HELD`, `ANALYSER`, `OUT`, `SETM` and `ALL0` gave the right
+  answers. So did the refusals: a rate of 1,000,000, `DAC 5000`, an input the analyser does not have, an
+  unknown command.
+- **Patterns:** all of `busy`, `slow`, `burst` and `rare` at 100,000 steps a second, and `busy` at 500,000
+  for 45 s with 277 commands in between: no late refill.
+
+**Not run:** the levels on the pins (no instrument), the voltage of the analogue level, and JTAG.
+
+**Open:** once, about 20 s after a start, the USB serial port went away for a moment while the program
+kept running (its uptime and state were kept). It was not seen again in the later runs. The cause is not
+known.
+
 ### How fast the pattern runs
 
 **500,000 steps a second at most, exactly.** The chip runs from a 25 MHz crystal: 25 MHz / 5 x 96 is
@@ -360,15 +395,15 @@ the controller's dots, that colours need inverting, and that blue comes first.
 The edges come from the timer and the DMA, so no work of the processor can move one. The processor
 only computes the steps that follow, 512 at a time: at 500,000 a second it has 960 cycles for each and
 needs perhaps 100 to 300 (an estimate, not measured). `PAT STATUS` counts the times it came late,
-which must stay 0. The timer could go faster; the limit is the checker's, whose 500 ns tolerance is a
-quarter of a step at this rate.
+which must stay 0, and did for 45 s at this rate. The timer could go faster; the limit is the checker's,
+whose 500 ns tolerance is a quarter of a step at this rate.
 
 ## What it cannot do that the Nucleo could
 
-- **No drag and drop and no debugger**: flashing needs the B0 button. A separate ST-LINK on the
+- **No drag and drop and no debugger**: a program is loaded with `dfu-util`. A separate ST-LINK on the
   four-pin debug header would give both back.
 - **The serial port comes from the program itself.** If the program hangs, the port does too; NR
-  brings it back.
+  brings it back, and without it the board is in the loader after about 16 s.
 - **IN4 depends on SB2** (above).
 - It is a little slower, 480 MHz against 550; the patterns do not need the difference.
 
@@ -385,7 +420,7 @@ Looked at on 2026-12-25.
 | `Datasheet/ST7735S_V1.5` in the same repository | the display |
 | ST, STM32H743 datasheet DS12110 revision 11 | pin functions and limits |
 | ST, AN2606 revision 71, "STM32H74xxx/75xxx devices" | the pins the built-in loader uses |
-| [Arduino core for STM32](https://github.com/stm32duino/Arduino_Core_STM32) 3.1.0 (BSD-3-Clause, Apache-2.0 for ST's headers): `boards.txt`, `platform.txt`, this board's variant | menu names, clocks; its pin comments agree with the schematic |
+| [Arduino core for STM32](https://github.com/stm32duino/Arduino_Core_STM32) 3.1.0 (BSD-3-Clause, Apache-2.0 for ST's headers): `boards.txt`, `platform.txt`, this board's variant | board names, clocks; its pin comments agree with the schematic |
 | WeAct Studio, [LogicAnalyzerV2](https://github.com/WeActStudio/WeActStudio.LogicAnalyzerV2) at `36a5053`: `README.md`, `Doc/usage.md`; issue #324 | the analyser's terminals and limits |
 | FNIRSI, DLA-32 Plus [manual V1.2](https://www.fnirsi.com.cn/uploads/file1/20260801/8b81a2843d4acfbf252eb971519e60f01785579063046.pdf), page 05 | the order of the channels on its port |
 
