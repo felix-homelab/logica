@@ -61,8 +61,9 @@ pub enum Which {
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(1);
 
-/// Asks for the record over endpoint 0, which works on USB 3 and also while the command endpoints
-/// are dead. `None` when the firmware holds none. A firmware from before the record, and any on
+/// Asks for the record over endpoint 0, which works on USB 3 and can work while the command
+/// endpoints are dead. Not for beside a stream, which it can break, and when endpoint 0 is silent
+/// too, after a reset over USB, which the record outlasts. `None` when the firmware holds none. A firmware from before the record, and any on
 /// USB 2, refuses the request, which is an error of the transport.
 pub fn over_endpoint0(transport: &mut impl Transport, which: Which) -> Result<Option<Record>, FailureError> {
     let (value, bytes) = match which {
@@ -249,6 +250,10 @@ fn why(record: &Record) -> String {
         ),
         Reason::LinkLost => format!("The link went away under a stream: {}.", flags(record.detail)),
         Reason::Restarted => restarted(record.detail),
+        Reason::Silent => format!(
+            "Something waited for the computer, and nothing was heard from it on any endpoint for {} ms.",
+            record.detail
+        ),
         Reason::Other(reason) => {
             format!("The firmware gives the reason {reason}, which this program does not know.")
         }
@@ -256,6 +261,10 @@ fn why(record: &Record) -> String {
     for (flag, said) in [
         (wire::GIVEN_UP, " Two seconds later the firmware gave the stream up."),
         (wire::STOPPED, " Then the stream was stopped before the burst was taken."),
+        (
+            wire::BLOCK_RESTARTED,
+            " Nothing more was heard from the computer on any endpoint, and the firmware started its USB 3 side again by itself.",
+        ),
         (wire::CONFIRMED, " What the computer did next says that a transfer had failed."),
         (wire::SURVIVED, " The record is from before the chip's last start."),
     ] {

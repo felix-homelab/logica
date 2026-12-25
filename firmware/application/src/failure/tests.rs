@@ -41,12 +41,12 @@ fn the_numbers_are_the_hosts() {
     assert_eq!((RECORD_BYTES, 4 * HEAD_WORDS), (wire::RECORD_BYTES, wire::HEAD_BYTES));
     assert_eq!((FORMAT, REQUEST), (wire::FORMAT, wire::REQUEST));
     assert_eq!(
-        [NO_SEARCH, BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN],
+        [NO_SEARCH, BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN, RESTARTS_SILENT],
         wire::BEHAVIOURS.map(|(bit, ..)| bit)
     );
     assert_eq!(
-        [CONFIRMED, GIVEN_UP, SURVIVED, STOPPED],
-        [wire::CONFIRMED, wire::GIVEN_UP, wire::SURVIVED, wire::STOPPED]
+        [CONFIRMED, GIVEN_UP, SURVIVED, STOPPED, BLOCK_RESTARTED],
+        [wire::CONFIRMED, wire::GIVEN_UP, wire::SURVIVED, wire::STOPPED, wire::BLOCK_RESTARTED]
     );
     let places = [
         (PLACE_START, wire::PLACE_START),
@@ -181,6 +181,40 @@ fn a_stream_given_up_stays_a_failure() {
     recorder.trouble(Reason::HaltCleared, 2, &state(6, 4), 0);
     let record = read(&recorder).unwrap();
     assert_eq!((record.reason, record.flags, record.ms), (wire::Reason::ToldAgain, wire::GIVEN_UP, 0));
+}
+
+/// The first sign is what is kept, with what the firmware did about it, and the resets that follow
+/// on the new link change nothing.
+#[test]
+fn a_block_that_is_started_again_leaves_the_record_of_its_first_sign() {
+    for (first, expected) in [
+        (Some(Reason::ToldAgain), wire::Reason::ToldAgain),
+        (Some(Reason::ReplyLeft), wire::Reason::ReplyLeft),
+        (Some(Reason::HostStopped), wire::Reason::Silent),
+        (None, wire::Reason::Silent),
+    ] {
+        let mut recorder = Recorder::new();
+        recorder.start();
+        if let Some(first) = first {
+            recorder.trouble(first, 0, &state(5, 4), 0);
+        }
+        recorder.passed(1_000);
+        recorder.silent(1_000, &state(5, 4), 0);
+        recorder.stream_ends();
+        recorder.stream_at(u32::MAX, 0);
+        recorder.reply_taken();
+        for reason in [Reason::LinkReset, Reason::HaltCleared, Reason::Silent] {
+            recorder.trouble(reason, 0, &state(6, 4), 0);
+        }
+        let record = read(&recorder).unwrap();
+        assert_eq!((record.reason, record.flags), (expected, wire::BLOCK_RESTARTED), "{first:?}");
+    }
+    // a failure from before is not this one's
+    let mut recorder = Recorder::new();
+    recorder.start();
+    recorder.trouble(Reason::LinkLost, 0, &state(5, 4), 0);
+    recorder.silent(1_000, &state(9, 4), 0);
+    assert_eq!(read(&recorder).unwrap().flags, 0);
 }
 
 /// Every stop of a program looks like the beginning of a failure. What the host does next tells
@@ -370,7 +404,7 @@ fn a_behaviour_that_does_not_exist_changes_nothing() {
     let mut recorder = Recorder::new();
     recorder.start();
     assert!(recorder.set_behaviour(BETWEEN_BURSTS | NO_SEARCH));
-    assert!(!recorder.set_behaviour(0x10 | HELD_LOOKS_AGAIN));
+    assert!(!recorder.set_behaviour(0x20 | HELD_LOOKS_AGAIN));
     assert_eq!(recorder.behaviour(), BETWEEN_BURSTS | NO_SEARCH);
     recorder.forget();
     assert_eq!(recorder.behaviour(), BETWEEN_BURSTS | NO_SEARCH, "forgetting is about the record");

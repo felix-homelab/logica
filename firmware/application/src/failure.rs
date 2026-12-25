@@ -8,8 +8,10 @@
 //! to have been a slow computer ([`Reason::ToldAgain`], [`Reason::ReplyLeft`]): when it goes on
 //! after all, the record is let go and only counted.
 //!
-//! The record is read over endpoint 0 ([`asked`]), which works while the command endpoints do not,
-//! and with a command (`0xDD`, `commands.rs`). It lies in RAMX that neither the bootloader nor
+//! The record is read over endpoint 0 ([`asked`]), which can work while the command endpoints do
+//! not, and with a command (`0xDD`, `commands.rs`): **after a stream, not beside one**, as any
+//! transfer beside a stream can break it (bench, 2026-12-25). When endpoint 0 is silent too, a
+//! reset over USB comes first; nothing of that touches the record. It lies in RAMX that neither the bootloader nor
 //! this firmware uses for anything else, so a restart of the chip can leave it there; the mark and
 //! the checksum say whether it did. Losing the supply clears it.
 //!
@@ -19,7 +21,8 @@
 /// The host has the firmware not look for events that never came (`events.rs`). One that came and
 /// was held for a second report is still looked after, as nothing else would.
 pub const NO_SEARCH: u8 = 0x01;
-/// Commands and taken replies are handled only while no burst of a stream is out.
+/// Events of endpoint 0 and of the command's and the reply's endpoint are handled, and those
+/// endpoints armed and told, only while no burst of a stream is out.
 pub const BETWEEN_BURSTS: u8 = 0x02;
 /// At least [`READY_GAP_US`] pass between two "ready"s, whichever endpoints they are for.
 pub const SPACED_READY: u8 = 0x04;
@@ -27,10 +30,13 @@ pub const SPACED_READY: u8 = 0x04;
 /// again: it counts as a real one when the block has no buffer left there, and the host is told
 /// again when it has (`events.rs`, `Again`).
 pub const HELD_LOOKS_AGAIN: u8 = 0x08;
+/// The firmware starts its USB 3 block again when something waits for the host and nothing was
+/// heard on any endpoint for [`crate::stall::SILENT_MS`].
+pub const RESTARTS_SILENT: u8 = 0x10;
 /// Every behaviour there is.
-pub const BEHAVIOURS: u8 = NO_SEARCH | BETWEEN_BURSTS | SPACED_READY | HELD_LOOKS_AGAIN;
+pub const BEHAVIOURS: u8 = NO_SEARCH | BETWEEN_BURSTS | SPACED_READY | HELD_LOOKS_AGAIN | RESTARTS_SILENT;
 pub const READY_GAP_US: u32 = 2;
-/// With [`BETWEEN_BURSTS`], a command waits this long at most: a burst nobody takes would
+/// With [`BETWEEN_BURSTS`], an event waits this long at most: a burst nobody takes would
 /// otherwise keep out the command that ends its stream.
 pub const LATER_US: u32 = 1_000;
 
@@ -95,6 +101,9 @@ pub enum Reason {
     LinkLost = 7,
     /// The chip started again without the firmware having asked for it.
     Restarted = 8,
+    /// Something waited for the host and nothing was heard on any endpoint; the firmware starts its
+    /// block again ([`RESTARTS_SILENT`]).
+    Silent = 9,
 }
 
 impl Reason {
@@ -118,11 +127,12 @@ const SAME_FAILURE_MS: u32 = 2_000;
 
 /// The record's flags: what the host did next says that this was a failure; the stream was given
 /// up later; the record is from before the chip's last start; the stream was stopped before the
-/// burst was taken.
+/// burst was taken; the firmware then started its block again.
 pub const CONFIRMED: u8 = 0x01;
 pub const GIVEN_UP: u8 = 0x02;
 pub const SURVIVED: u8 = 0x04;
 pub const STOPPED: u8 = 0x08;
+pub const BLOCK_RESTARTED: u8 = 0x10;
 
 /// What a step was. Its detail is in the comment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -471,7 +481,7 @@ impl Recorder {
     /// Whether a record is held of a burst that waits still, or of a stream that ended a moment ago
     /// without it being known yet whether that was a failure.
     fn is_of_this_failure(&self) -> bool {
-        if self.flags() & (CONFIRMED | GIVEN_UP | SURVIVED) != 0 {
+        if self.flags() & (CONFIRMED | GIVEN_UP | SURVIVED | BLOCK_RESTARTED) != 0 {
             return false;
         }
         let ended = self.reason() == Some(Reason::HostStopped as u8) || self.flags() & STOPPED != 0;
@@ -494,6 +504,18 @@ impl Recorder {
     pub fn given_up(&mut self) {
         if self.reason() == Some(Reason::ToldAgain as u8) {
             self.flag(GIVEN_UP);
+        }
+    }
+
+    /// Nothing was heard for `ms` and the firmware is about to start its block again. The record of
+    /// the first sign of this silence says so, or one made now.
+    #[cold]
+    #[inline(never)]
+    pub fn silent(&mut self, ms: u32, state: &State, now: u32) {
+        self.trouble(Reason::Silent, ms, state, now);
+        let signs = [Reason::ToldAgain, Reason::ReplyLeft, Reason::Silent];
+        if self.flags() == 0 && signs.iter().any(|&sign| self.reason() == Some(sign as u8)) {
+            self.flag(BLOCK_RESTARTED);
         }
     }
 

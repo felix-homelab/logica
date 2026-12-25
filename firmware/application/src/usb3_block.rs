@@ -15,7 +15,7 @@
 
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience};
+use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience, SILENT_MS, Silence};
 
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::{DuringRelay, REPLY_BYTES, during_relay, refuse_relaying};
@@ -24,7 +24,7 @@ use logica_dla_firmware::events::{
 };
 use logica_dla_firmware::failure::{
     self, Asked, BETWEEN_BURSTS, HEAD_WORDS, HELD_LOOKS_AGAIN, NO_SEARCH, READY_GAP_US, REPLY_LEFT_MS,
-    Reason, SPACED_READY, SideState, State, Step, StreamMet, StreamState, UNARMED_MS,
+    RESTARTS_SILENT, Reason, SPACED_READY, SideState, State, Step, StreamMet, StreamState, UNARMED_MS,
 };
 use logica_dla_firmware::hspi::{SC_NUMBER, SC_TOGGLE};
 use logica_dla_firmware::link::{Host, Seen};
@@ -254,23 +254,31 @@ enum Stage {
 
 /// Handles one event on endpoint 0 (`usb3-research.md`, section 4). Every answer is one
 /// packet: nothing this device says is longer than 512 bytes. `now` gives the state of the link.
+/// `kept` is the control register of an event that was acknowledged before and waited ([`Later`]).
 #[inline(never)]
 fn endpoint0(
     state: &mut Ep0,
     in_taken: bool,
+    kept: Option<u32>,
     bulk: bool,
     trial: &mut Trial,
     ms: u32,
     now: &dyn Fn() -> State,
 ) {
+    // a second write would clear an event that has come since
+    let acknowledge = |event: Event| {
+        if kept.is_none() {
+            acknowledge(&mut Registers, event);
+        }
+    };
     if in_taken {
         if state.stage != Stage::DataIn {
-            acknowledge(&mut Registers, Event::CONTROL_IN);
+            acknowledge(Event::CONTROL_IN);
             trial.note_last(STAGE_UNEXPECTED, ms);
             return;
         }
         UEP0_TX_CTRL.write(0);
-        acknowledge(&mut Registers, Event::CONTROL_IN);
+        acknowledge(Event::CONTROL_IN);
         state.stage = Stage::Status;
         if !state.unnoted {
             trial.note_last(STAGE_IN_TAKEN, ms);
@@ -281,7 +289,7 @@ fn endpoint0(
         UEP0_TX_CTRL.write(EP0_SEND_ONE);
         return;
     }
-    let event = UEP0_RX_CTRL.read();
+    let event = kept.unwrap_or_else(|| UEP0_RX_CTRL.read());
     if event & EP0_IS_SETUP != 0 {
         let mut setup = [0u8; 8];
         for (index, byte) in setup.iter_mut().enumerate() {
@@ -289,7 +297,7 @@ fn endpoint0(
             *byte = unsafe { read_volatile((EP0_BUFFER as *const u8).add(index)) };
         }
         UEP0_RX_CTRL.write(0);
-        acknowledge(&mut Registers, Event::CONTROL_OUT);
+        acknowledge(Event::CONTROL_OUT);
         state.host.request(&setup);
         let asked = failure::asked(&setup);
         state.unnoted = asked.is_some();
@@ -385,15 +393,15 @@ fn endpoint0(
         }
         UEP0_RX_CTRL.write(0);
         UEP0_TX_CTRL.write(0);
-        acknowledge(&mut Registers, Event::CONTROL_OUT);
+        acknowledge(Event::CONTROL_OUT);
     } else if state.stage != Stage::DataOut {
-        acknowledge(&mut Registers, Event::CONTROL_OUT);
+        acknowledge(Event::CONTROL_OUT);
         // an event without a setup packet, a status stage or awaited data in it: a second
         // report of one that has been handled
         trial.note_last(STAGE_UNEXPECTED, ms);
     } else {
         UEP0_RX_CTRL.write(0);
-        acknowledge(&mut Registers, Event::CONTROL_OUT);
+        acknowledge(Event::CONTROL_OUT);
         state.stage = Stage::Status;
         trial.note_last(STAGE_DATA_OUT, ms);
         // data from the host: now its status stage
@@ -550,6 +558,11 @@ pub struct Port {
     /// of a burst.
     behaviour: u8,
     later: Later,
+    /// How long nothing was heard, whether something was since the last look, and whether that has
+    /// lasted so long that the block is to be started again.
+    silence: Silence,
+    heard: bool,
+    silent: bool,
     /// When the last reply was armed, for how long no command could come, and when the loop last
     /// came by.
     replied: u32,
@@ -776,6 +789,9 @@ impl Port {
             looked: now(),
             behaviour,
             later: Later::default(),
+            silence: Silence::default(),
+            heard: false,
+            silent: false,
             replied: now(),
             unarmed_ms: 0,
             turned: now(),
@@ -835,6 +851,20 @@ impl Port {
         self.unarmed_ms = if unarmed { before.saturating_add(passed_ms) } else { 0 };
         if before < UNARMED_MS && self.unarmed_ms >= UNARMED_MS {
             self.trouble(Reason::CommandUnarmed, 0, bulk_controls());
+        }
+        let burst = self.stream.as_ref().filter(|stream| stream.burst.waiting != 0);
+        let reply = self.reply.stands().0.map(|armed| (u32::MAX, armed));
+        let waits = burst.map(|stream| (stream.number, stream.burst.waiting)).or(reply);
+        let heard = core::mem::take(&mut self.heard);
+        if self.silence.lasts(passed_ms, waits, heard)
+            && self.behaviour & RESTARTS_SILENT != 0
+            && !self.silent
+        {
+            // the loop outside takes the link for lost and starts it afresh (`link.rs`)
+            self.silent = true;
+            let sides = [&self.command, &self.reply];
+            let state = state_of(self.stream.as_ref(), sides, &self.later, bulk_controls());
+            failures().silent(SILENT_MS, &state, now());
         }
     }
 
@@ -1143,6 +1173,7 @@ impl Port {
     ) -> bool {
         let block = &mut Registers;
         let noticed = now();
+        self.heard = true;
         let reply_taken = event == Event::REPLY;
         let which = if reply_taken { 3 } else { 2 };
         let side = if reply_taken { &mut self.reply } else { &mut self.command };
@@ -1241,6 +1272,9 @@ impl Port {
             return false;
         }
         let mut arrived = false;
+        if let Some((event, control)) = self.later.take_control() {
+            self.control_event(event, Some(control));
+        }
         // two at most: one that ends a relay is put back for the next turn
         for _ in 0..2 {
             if let Some(event) = self.later.take() {
@@ -1315,9 +1349,9 @@ impl Port {
         ticks_since(self.started) / TICKS_PER_MS
     }
 
-    /// Whether training failed or the partner went away.
+    /// Whether training failed, the partner went away or the block went silent.
     pub fn lost(&self) -> bool {
-        self.trial.ended & LINK_DISABLED != 0 || self.partner_left
+        self.trial.ended & LINK_DISABLED != 0 || self.partner_left || self.silent
     }
 
     /// Does what the link and the endpoints ask for since the last call. `command` gets a
@@ -1514,32 +1548,17 @@ impl Port {
         }
         if enumerate && let Some(event) = Event::of(status) {
             let commands = self.serve == Serve::Commands;
+            let burst_out = self.stream.as_ref().is_some_and(|stream| stream.burst.waiting != 0);
+            let waits = self.behaviour & BETWEEN_BURSTS != 0 && burst_out;
             match event {
-                Event::CONTROL_OUT | Event::CONTROL_IN => {
-                    // what the request is about to clear
-                    let before = bulk_controls();
-                    let now_state =
-                        || state_of(self.stream.as_ref(), [&self.command, &self.reply], &self.later, before);
-                    let configured = self.ep0.configuration;
-                    let taken = event == Event::CONTROL_IN;
-                    endpoint0(&mut self.ep0, taken, commands, &mut self.trial, ms, &now_state);
-                    self.note_control(configured, before);
-                    if core::mem::take(&mut self.ep0.stream_reset) {
-                        self.drop_stream(STREAM_RESET);
-                    }
-                    if core::mem::take(&mut self.ep0.commands_reset) {
-                        self.later.clear();
-                        // both cases have just written it with the number 0
-                        self.command.arm(0);
-                    }
-                    if core::mem::take(&mut self.ep0.replies_reset) {
-                        self.reply.disarm();
-                    }
+                Event::CONTROL_OUT | Event::CONTROL_IN if waits => {
+                    self.heard = true;
+                    self.later.put_control(&mut Registers, event);
                 }
+                Event::CONTROL_OUT | Event::CONTROL_IN => self.control_event(event, None),
                 Event::STREAM if commands => self.stream_event(false),
                 Event::COMMAND | Event::REPLY if commands => {
-                    let burst_out = self.stream.as_ref().is_some_and(|stream| stream.burst.waiting != 0);
-                    if self.behaviour & BETWEEN_BURSTS != 0 && burst_out {
+                    if waits {
                         let reply = event == Event::REPLY;
                         let side = if reply { &mut self.reply } else { &mut self.command };
                         if side.put_off(&mut Registers, event) {
@@ -1561,6 +1580,33 @@ impl Port {
         }
         self.nudge_stream();
         arrived
+    }
+
+    /// Handles one event of endpoint 0, and what it asks for of the other endpoints. `kept` as
+    /// [`endpoint0`] has it.
+    #[inline(never)]
+    fn control_event(&mut self, event: Event, kept: Option<u32>) {
+        self.heard = true;
+        let commands = self.serve == Serve::Commands;
+        let ms = self.ms();
+        // what the request is about to clear
+        let before = bulk_controls();
+        let now_state = || state_of(self.stream.as_ref(), [&self.command, &self.reply], &self.later, before);
+        let configured = self.ep0.configuration;
+        let taken = event == Event::CONTROL_IN;
+        endpoint0(&mut self.ep0, taken, kept, commands, &mut self.trial, ms, &now_state);
+        self.note_control(configured, before);
+        if core::mem::take(&mut self.ep0.stream_reset) {
+            self.drop_stream(STREAM_RESET);
+        }
+        if core::mem::take(&mut self.ep0.commands_reset) {
+            self.later.clear();
+            // both cases have just written it with the number 0
+            self.command.arm(0);
+        }
+        if core::mem::take(&mut self.ep0.replies_reset) {
+            self.reply.disarm();
+        }
     }
 
     /// Notes what a request on endpoint 0 did to the other endpoints, whose control registers read

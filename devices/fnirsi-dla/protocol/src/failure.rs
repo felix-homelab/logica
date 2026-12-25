@@ -4,7 +4,8 @@
 //!
 //! It is read in two ways. On USB 3, the vendor request [`REQUEST`] on endpoint 0 gives the whole
 //! record at once, also while the command endpoints are dead. On either link, the command
-//! [`FAILURE`] gives it in pieces of [`PIECE_BYTES`].
+//! [`FAILURE`] gives it in pieces of [`PIECE_BYTES`]. Neither is for beside a stream: any transfer
+//! there can break it (bench, 2026-12-25).
 
 use crate::boot::{MARK, REPLY_BYTES};
 use crate::ours::{Error, Refused, TICKS_PER_US, body};
@@ -35,8 +36,9 @@ pub const NO_SEARCH: u8 = 0x01;
 pub const BETWEEN_BURSTS: u8 = 0x02;
 pub const SPACED_READY: u8 = 0x04;
 pub const HELD_LOOKS_AGAIN: u8 = 0x08;
+pub const RESTARTS_SILENT: u8 = 0x10;
 /// Their names for a command line, and what each does.
-pub const BEHAVIOURS: [(u8, &str, &str); 4] = [
+pub const BEHAVIOURS: [(u8, &str, &str); 5] = [
     (
         NO_SEARCH,
         "no-search",
@@ -45,13 +47,18 @@ pub const BEHAVIOURS: [(u8, &str, &str); 4] = [
     (
         BETWEEN_BURSTS,
         "between-bursts",
-        "a command's or a reply's event is handled once no burst of a stream is out, after 1 ms at the latest",
+        "a request on endpoint 0, a command and a taken reply are handled once no burst of a stream is out, after 1 ms at the latest",
     ),
     (SPACED_READY, "spaced-ready", "at least 2 µs pass between two \"ready\"s to the computer"),
     (
         HELD_LOOKS_AGAIN,
         "held-looks-again",
         "an event of the command's or the reply's endpoint that is held counts after all if the block has no buffer left there; if it has, the computer is told again",
+    ),
+    (
+        RESTARTS_SILENT,
+        "restarts-silent",
+        "the firmware starts its USB 3 side again when something waits for the computer and nothing was heard for 1 s",
     ),
 ];
 
@@ -112,6 +119,7 @@ pub enum Reason {
     HaltCleared,
     LinkLost,
     Restarted,
+    Silent,
     /// One this version does not know.
     Other(u8),
 }
@@ -121,6 +129,7 @@ pub const CONFIRMED: u8 = 0x01;
 pub const GIVEN_UP: u8 = 0x02;
 pub const SURVIVED: u8 = 0x04;
 pub const STOPPED: u8 = 0x08;
+pub const BLOCK_RESTARTED: u8 = 0x10;
 
 /// Where the loop was, in the detail of a record of a restart; [`PLACE_COMMAND`] has the command
 /// byte below it.
@@ -350,6 +359,7 @@ fn head(words: &[u32]) -> Result<Record, Unreadable> {
             6 => Reason::HaltCleared,
             7 => Reason::LinkLost,
             8 => Reason::Restarted,
+            9 => Reason::Silent,
             other => Reason::Other(other),
         },
         flags,
