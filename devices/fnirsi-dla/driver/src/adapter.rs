@@ -280,7 +280,7 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
         }
         let runs = what_runs(&mut transport);
         if runs == Runs::OurBootloader {
-            return Ok(Box::new(DlaUpdate::Waiting(our_bootloader(transport)?)));
+            return Ok(Box::new(DlaUpdate::Waiting(Box::new(our_bootloader(transport)?))));
         }
         // it runs an application, FNIRSI's or ours: it is sent into the bootloader when the
         // update starts. Both take the two commands that does it with.
@@ -307,7 +307,7 @@ type UsbFirmware = DlaFirmware<UsbLink<NusbTransport>>;
 /// An analyser opened for an update: in our bootloader already, or still running its
 /// application, which is sent into the bootloader when the update starts.
 enum DlaUpdate {
-    Waiting(UsbFirmware),
+    Waiting(Box<UsbFirmware>),
     Running {
         /// Where on USB it was when it was opened (`NusbTransport::location`).
         target: String,
