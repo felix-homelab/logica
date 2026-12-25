@@ -182,6 +182,9 @@ macOS run.
   Logica's firmware with the inputs design loaded, on USB 3, and counts each channel's edges.
   `LOGICA_TEST_OUTPUTS=1` switches on the design's square waves on PWM0 to PWM3 (bench only,
   wired to IN0 to IN3).
+- `dla_aside` sends commands while a capture's samples flow and says what broke first (#300); with
+  `quiet` it sends them only while the stream is not asked for, and with `back` it makes the driver
+  take its waiting reads back in the middle of a stream.
 - `dla_stale` repeats the stale-capture check (#44) with PWM0 to PWM3 wired to IN0 to IN3: each
   capture drives a different 4-bit code and the tool says whether the capture is that code, one
   process per capture or one open for all. `threshold` mode needs no wiring.

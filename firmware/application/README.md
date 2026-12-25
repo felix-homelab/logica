@@ -57,7 +57,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
     the bench saw on 2026-12-24). **So a host that keeps
     an output on must send a command or take a running stream at least every 5 s.** While a
     capture waits for its trigger there is no stream, so it has to send one the relay refuses
-    (`0xD3` will do; `0xD0` would end the relay). The driver does so while an output is on. A
+    (`0xD3` will do; `0xD0` would end the relay), and while it is on its way must not ask for the
+    stream (#300). The driver does so every 2.5 s. A
     running relay is ended and its endpoint halted before "off" goes out. A command that ends a
     relay another program left behind switches the outputs off too. The design's status has to
     say that nothing is on; otherwise the frame is sent again every 100 ms, for as long as the
@@ -1046,6 +1047,8 @@ streams of 32 channels at 10 MS/s, and after that the analyser answered nothing 
 ([what ran](#installed-on-2026-12-25-what-ran)). The cause given here is not the cause of that: in two
 of three captures read out no event had met another and none was lost, and a status request on
 endpoint 0 breaks a stream just as well ([measured](#what-breaks-a-stream-measured-on-2026-12-25)).
+How fast it breaks depends on the signal, and a command while the stream is not asked for is safe
+([measured](#the-input-decides-and-a-pause-makes-commands-safe-measured-later-on-2026-12-25)).
 The [record of a failure](#what-is-kept-of-a-failure-of-the-usb-3-link) is there to show what is.
 
 On 2026-12-24 a command during a stream of 32 channels at 20 or 50 MS/s broke the stream, 10 of 10
@@ -1409,7 +1412,50 @@ three of those the program was frozen for 6 s while it waited, which lost the ca
 - A way out of the hang by itself: when nothing at all has ended for some time although the host is
   there, start the USB 3 block again, which is what the reset does.
 
-Until then the rule stays: nothing is sent while samples flow.
+Until the cause is found the rule stays: nothing is sent while the computer asks for the stream.
+
+### The input decides, and a pause makes commands safe: measured later on 2026-12-25
+
+The image of `cfa4b52` with the record and the behaviours, design build 245, 32 channels, commands
+about 1 ms apart, the STM32H743 board as the signal on the inputs, the record cleared
+(`dla_fw usb3 failure forget`) after every reading.
+
+| The inputs | How the commands went | Rate | Runs that broke | Commands |
+|---|---|---|---|---|
+| still | beside the stream | 10 MS/s | 0 of 5 | 3,235 |
+| still, the computer's processors loaded | beside the stream | 10 MS/s | 0 | 9,283 |
+| 500,000 new values a second | beside the stream | 10 MS/s | 0 of 5 | 13,919 |
+| 5 million new values a second | beside the stream | 10 MS/s | 5 of 5, after 5 to 41 commands | 85 |
+| 5 million, in a second session | beside the stream | 10 MS/s | 3 of 3 | 24 |
+| 5 million | with the stream not asked for | 10 MS/s | 0 of 12 captures | 9,962 |
+| 5 million | with the stream not asked for | 50 MS/s | 0 of 12 captures, nothing dropped | 11,539 |
+| 5 million, each behaviour alone and three together | beside the stream | 10 MS/s | 18 of 18 | 20 to 72 a run |
+
+- **What the stream carries decides.** A signal that hardly packs fills the link, and then a few
+  commands are enough. A test of commands beside a stream says nothing without the signal it had.
+- **None of the behaviours is the cure:** no-search, between-bursts, spaced-ready, held-looks-again,
+  and the last three together.
+- **A pause is.** `dla_aside ... quiet` queues no new read, lets the queued ones finish, waits 300 µs,
+  sends the command, takes its reply and only then asks for the stream again; the analyser's DDR3
+  keeps what comes meanwhile. How long the queued reads take depends on the signal: up to 34 ms with 8
+  of them and still inputs, which fill a read slowly.
+- **The driver keeps to it** (tested against a replay; the command before a trigger was not run on a
+  device). While samples flow it
+  sends nothing: taking the stream keeps the outputs on. The one command it sends beside a stream is
+  the `0xD3` into a relay that is quiet, as before a trigger. It goes every 2.5 s, half the firmware's
+  limit, and not every 250 ms as before, and only after the driver has taken its waiting reads back. If
+  these had brought something, the trigger has fired and no command is sent.
+- **Reads that are taken back lose nothing,** measured the same night with 5 million new values a second
+  and `dla_aside ... back`, which has the driver take its waiting reads back every 5 ms in the middle of
+  the stream: 14 of 14 captures right and complete, 4 each with 32 channels at 10 and at 50 MS/s, 3 each
+  with 16 at 125 MS/s and 8 at 250 MS/s. That was 3,322 times, and 53 of the reads had brought a part of
+  theirs. Not run at 500 MS/s and 1 GS/s.
+- **Two repairs in the firmware were tried and failed** (#348, closed without merging): arming anew what
+  rests for 5 ms, and counting a last packet that stands as taken. With commands 1 ms apart beside the
+  stream at 10 MS/s all 16 runs broke, 4 each: 76 commands without them, 85 and 56 with either, 71
+  with both. What the records say of the cause is in #300.
+- Stopping a capture early with this signal gave no warning in 36 of 36: the driver cancels its reads
+  before it sends the stop.
 
 ## After the installation: what the bench must look at
 

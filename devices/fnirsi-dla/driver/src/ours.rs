@@ -28,7 +28,7 @@ use std::time::{Duration, SystemTime};
 
 use logica_device::DeviceError;
 
-use crate::boot::{Link, Stream};
+use crate::boot::{KeepAlive, Link, Stream};
 use crate::boot_wire;
 use crate::design::{Report, ReportError};
 use crate::ours_wire::{
@@ -121,6 +121,17 @@ const LOADED_WITHIN: Duration = Duration::from_secs(14);
 /// The image is sent in transfers of this size: whole packets, and small enough that one is
 /// taken well within the link's time for a transfer even while the firmware holds the host back.
 const IMAGE_CHUNK: usize = 16 * 512;
+
+/// How often a relay that brings nothing is sent a command ([`Firmware::set_quiet_command`]): at
+/// half the time after which the firmware takes the computer for gone. No oftener, as the stream
+/// is not asked for meanwhile, and a design without a memory for what comes then drops it.
+pub(crate) const SPEAK_EVERY: Duration = Duration::from_millis(wire::HOST_SILENT_MS as u64 / 2);
+
+/// When a relay that is quiet at `now` was last spoken to for sure: [`SPEAK_EVERY`] before, or at
+/// `heard` when that was later.
+fn spoken_by(now: SystemTime, heard: SystemTime) -> SystemTime {
+    now.checked_sub(SPEAK_EVERY).map_or(heard, |spoken| spoken.max(heard))
+}
 
 /// A firmware of ours that has been identified.
 pub struct Firmware<L: Link> {
@@ -278,9 +289,9 @@ impl<L: Link> Firmware<L> {
         self.description.more_capabilities & wire::CAN_GUARD_OUTPUTS != 0
     }
 
-    /// For the relays that follow: whether one that brings nothing for its `quiet` time is sent
-    /// a command the firmware refuses while it relays (`0xD3`), so that it knows the computer is
-    /// there. Without it, 5 s of quiet after an outputs frame end the relay
+    /// For the relays that follow: whether one that brings nothing for [`SPEAK_EVERY`] is sent a
+    /// command the firmware refuses while it relays (`0xD3`), so that it knows the computer is
+    /// there. The stream's reads are taken back while it is on its way (#300). Without it, 5 s of quiet after an outputs frame end the relay
     /// ([`wire::HOST_SILENT_MS`]); `0xD0` would end it too.
     pub fn set_quiet_command(&mut self, speak: bool) {
         self.speaks_when_quiet = speak;
@@ -554,7 +565,8 @@ impl<L: Link> Firmware<L> {
             total,
             chunk,
             timeout: quiet,
-            when_quiet: (relay && self.speaks_when_quiet).then(wire::read_ports),
+            when_quiet: (relay && self.speaks_when_quiet)
+                .then(|| KeepAlive { command: wire::read_ports(), every: SPEAK_EVERY }),
         };
         // the reply is read with the stream's reads already waiting (`command_then_stream`)
         let (mut answered, mut refused) = (false, None);
@@ -576,7 +588,7 @@ impl<L: Link> Firmware<L> {
             looked(now);
             if speaks || !piece.is_empty() {
                 lapsed |= now.duration_since(heard).map_or(true, |quiet| quiet > limit);
-                heard = now;
+                heard = if piece.is_empty() { spoken_by(now, heard) } else { now };
             }
             take(piece)
         };
@@ -1427,6 +1439,20 @@ pub(crate) mod tests {
         assert_eq!(firmware.flash(Flash::Id), Ok([0x85; 3]));
         assert_eq!(firmware.flash(Flash::Sleep), Ok([0xFF; 3]));
         assert_eq!(firmware.flash(Flash::Wake), Ok([0x85; 3]));
+    }
+
+    #[test]
+    fn a_quiet_relay_was_heard_when_it_was_last_spoken_to_at_the_latest() {
+        let at = |ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms);
+        let limit = Duration::from_millis(wire::HOST_SILENT_MS.into());
+        // just begun: what started it counts; then each command, sent every 2.5 s
+        assert_eq!(spoken_by(at(10_250), at(10_000)), at(10_000));
+        let heard = spoken_by(at(20_000), at(10_000));
+        assert_eq!(heard, at(17_500));
+        // the next look of a relay that goes on is within the firmware's limit, and one after a
+        // sleep of 3 s, which the firmware may have had enough of, is not
+        assert!(at(20_250).duration_since(heard).unwrap() < limit);
+        assert!(at(23_250).duration_since(heard).unwrap() > limit);
     }
 
     #[test]

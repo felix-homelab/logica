@@ -546,7 +546,7 @@ command, or take a running stream, at least every 5 s (`ours::HOST_SILENT_MS`); 
 firmware switches the outputs off, and ends a relay that runs. A frame that switches all off, as
 at every opening, does not start that watch, so a program that is held up while its capture waits
 keeps it when no output is on (#300; not run on a device). While a capture waits for its trigger that command is one
-the relay refuses (`0xD3`). The firmware's frames carry the nonce 0.
+the relay refuses (`0xD3`), sent while the driver asks for nothing of the stream. The firmware's frames carry the nonce 0.
 
 ### The driver's side of the outputs
 
@@ -569,8 +569,15 @@ be changed once the capture has ended.
 - **Off** when the analyser is opened (which fails if that is not confirmed), closed or dropped,
   after a capture or a setting that fails, and by the firmware.
 - **Held on** by a thread of the analyser's that asks for the MCU's ports (`0xD3`) once a second
-  while an output is on and the analyser is idle. During a capture the stream does that, and each
-  quiet wait of 250 ms sends the same command, which the relay refuses.
+  while an output is on and the analyser is idle. During a capture the stream does that and nothing is
+  sent; a relay that has brought nothing for 2.5 s, as before a trigger, is sent the same command,
+  which it refuses. A command beside a stream that is asked for breaks both
+  ([measured](../../../firmware/application/README.md#the-input-decides-and-a-pause-makes-commands-safe-measured-later-on-2026-12-25),
+  #300), and a quiet stream may begin at any moment, so the driver first takes its waiting reads back
+  (`UsbLink::speak`). Leaving them to finish, as `dla_aside ... quiet` does, is no way there: a quiet
+  stream finishes none. What they had brought is handed on, and then no command is needed. On a DLA-32
+  Plus nothing was lost by it in 3,322 times in the middle of a stream, up to 8 channels at 250 MS/s;
+  500 MS/s and 1 GS/s, and the command before a trigger itself, were not run.
 - **Through a capture they stay on**: a start and a stop of the design leave them alone
   ([gateware/fast](../../../gateware/fast/README.md#the-outputs)), and the firmware switches them off
   only for the reasons above.
