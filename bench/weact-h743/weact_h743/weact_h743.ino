@@ -53,7 +53,7 @@
 //                                         stopped. Kinds: busy, slow, burst, one<n>, rare.
 //                                         Steps: 10 to 500000 a second
 //   PAT loop <steps/s> <seed> -> OK PAT ...  1024 steps that the DMA repeats on its own.
-//                                         Steps: 10000 to 40000000 a second, a divisor of
+//                                         Steps: 10000 to 30000000 a second, a divisor of
 //                                         240000000; PAT STATUS says whether the DMA keeps up
 //   PAT STOP        -> OK                 stops it; the driven inputs go low
 //   PAT STATUS      -> OK PAT <steps> <late refills>, for loop the steps each port missed;
@@ -405,7 +405,9 @@ volatile uint32_t late = 0;       // refills that came too late: old steps were 
 // the one before still waits and is lost: that port stays a step behind from then on. So TIM5 counts
 // TIM1's steps, and each stream's place in its ring is compared with that count.
 constexpr uint32_t LOOP_MIN_HZ = 10000;
-constexpr uint32_t LOOP_MAX_HZ = 40000000;
+// Port D alone misses none at 40 million either, but its pulses then shrink to 1 to 4 ns (1 GS/s,
+// 2026-12-25), and no count here can tell.
+constexpr uint32_t LOOP_MAX_HZ = 30000000;
 constexpr uint32_t ON_THE_WAY = 2;  // steps a stream may be behind without having missed one
 uint64_t loop_steps = 0;            // what TIM5 counted, beyond its 32 bits
 uint32_t behind[PORT_COUNT] = {};   // steps each port fell behind, at least
@@ -623,7 +625,7 @@ void command_pattern(char** save) {
       (rate_text == nullptr || *rate_end != '\0' || wanted.step_hz < LOOP_MIN_HZ ||
        wanted.step_hz > LOOP_MAX_HZ || timer_clock() % wanted.step_hz != 0 || seed_text == nullptr ||
        *seed_end != '\0')) {
-    reply("ERR PAT loop needs 10000 to 40000000 steps a second, a divisor of %lu, and a start value",
+    reply("ERR PAT loop needs 10000 to 30000000 steps a second, a divisor of %lu, and a start value",
           static_cast<unsigned long>(timer_clock()));
     return;
   }

@@ -11,8 +11,8 @@
 //!
 //! `kind`, `steps/s` and `seed` are those of the board's `PAT` command. Start this first and
 //! send `PAT` when it says so. `--trigger` (kind `rare`) waits for a rising edge on the first
-//! wired input of a pattern that already runs. An edge further than `--tolerance-ns` from its place, or
-//! than three eighths of a step where that is less, is an error. It exits with 0 when everything was right, 1 on
+//! wired input of a pattern that already runs. An edge further than `--tolerance-ns` from its place is an error;
+//! for kind `loop` that is one sample and 14 ns unless given, and never half a step. It exits with 0 when everything was right, 1 on
 //! an error and 2 when the only fault is a drop the analyser reported.
 
 mod check;
@@ -106,7 +106,7 @@ fn options(words: &[String]) -> Option<Options> {
         seed: seed.parse().ok()?,
     };
     let (mut rate_hz, mut channels, mut wired, mut seconds) = (50e6, 32u32, None, 60);
-    let (mut tolerance_ns, mut join) = (500.0, false);
+    let (mut tolerance_ns, mut join) = (None, false);
     let mut rest = rest.iter();
     while let Some(word) = rest.next() {
         if word == "--trigger" {
@@ -119,7 +119,7 @@ fn options(words: &[String]) -> Option<Options> {
             "--channels" => channels = value.parse().ok().filter(|n| (1..=32).contains(n))?,
             "--wired" => wired = Some(u32::from_str_radix(value, 16).ok()?),
             "--seconds" => seconds = value.parse().ok()?,
-            "--tolerance-ns" => tolerance_ns = value.parse().ok()?,
+            "--tolerance-ns" => tolerance_ns = Some(value.parse().ok()?),
             _ => return None,
         }
     }
@@ -137,7 +137,7 @@ fn main() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let Some(options) = options(&words) else {
         println!(
-            "usage: dla_accept <busy|slow|burst|one<n>|rare> <steps/s 10-500000> <seed>, or loop <steps/s 10000-40000000, a divisor of 240000000> <seed>, [--rate hz] [--channels n] [--wired hex] [--seconds n] [--tolerance-ns n] [--trigger]"
+            "usage: dla_accept <busy|slow|burst|one<n>|rare> <steps/s 10-500000> <seed>, or loop <steps/s 10000-30000000, a divisor of 240000000> <seed>, [--rate hz] [--channels n] [--wired hex] [--seconds n] [--tolerance-ns n] [--trigger]"
         );
         return ExitCode::FAILURE;
     };

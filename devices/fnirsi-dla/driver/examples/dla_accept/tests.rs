@@ -26,6 +26,8 @@ struct World {
     /// The share of `SKEW` there is, and the samples an edge comes early or late before rounding.
     skew: f64,
     jitter: f64,
+    /// Seconds by which one step in 16 comes late.
+    late: f64,
     /// The sample of step 0.
     start: f64,
 }
@@ -40,6 +42,7 @@ impl World {
             wander: 5e-7,
             skew: 1.0,
             jitter: 0.75,
+            late: 0.0,
             start: 12_345.0,
         }
     }
@@ -72,10 +75,14 @@ impl World {
         for k in from..to {
             let word = self.pattern.word(k);
             for (n, edges) in edges.iter_mut().enumerate() {
+                let late = if k % 16 == 5 { self.late * self.rate_hz } else { 0.0 };
                 if (word ^ before) & self.wired & (1 << n) != 0 {
                     let jitter = f64::from((k as u32).wrapping_mul(2_654_435_761) >> 30) / 1.5 - 1.0;
                     edges.push(
-                        (self.time(k) + SKEW[port_of(n)] * self.skew * self.rate_hz + jitter * self.jitter)
+                        (self.time(k)
+                            + SKEW[port_of(n)] * self.skew * self.rate_hz
+                            + jitter * self.jitter
+                            + late)
                             .round() as u64,
                     );
                 }
@@ -90,7 +97,7 @@ impl World {
             pattern: self.pattern,
             rate_hz: self.rate_hz,
             wired: self.wired,
-            tolerance_ns: 500.0,
+            tolerance_ns: None,
             join: false,
         })
     }
@@ -219,6 +226,24 @@ fn a_loop_passes_down_to_four_samples_a_step() {
     }
 }
 
+/// The rates the board was run at, with steps as late as it sends them.
+#[test]
+fn a_loop_with_late_steps_passes_where_it_is_not_refused() {
+    for (rate_hz, step_hz) in
+        [(125e6, 24_000_000), (250e6, 30_000_000), (500e6, 30_000_000), (1e9, 30_000_000)]
+    {
+        let mut world = World::fast_loop(5.0, 0xff);
+        (world.rate_hz, world.pattern.step_hz) = (rate_hz, step_hz);
+        (world.skew, world.jitter, world.late) = (0.0, 0.0, 13e-9);
+        let (checker, text) = judge_loop(&world, 200_000, |_| {});
+        assert_eq!(faults(&checker), (0, 0, 0), "{rate_hz} {step_hz}:\n{text}");
+        // and one later than half a step is an error
+        world.late = 24e-9;
+        let (checker, _) = judge_loop(&world, 200_000, |_| {});
+        assert!(faults(&checker).0 > 0, "{rate_hz} {step_hz}");
+    }
+}
+
 #[test]
 fn a_second_of_a_fast_loop_passes() {
     let world = World::fast_loop(5.0, 0x0401_0001);
@@ -258,10 +283,15 @@ fn faults_in_a_loop_are_found_but_for_whole_rounds() {
 fn too_few_samples_a_step_are_refused() {
     let refusal = |rate_hz, step_hz| {
         let pattern = Pattern { kind: Kind::Loop, step_hz, seed: 1 };
-        Config { pattern, rate_hz, wired: 1, tolerance_ns: 500.0, join: false }.refusal()
+        Config { pattern, rate_hz, wired: 1, tolerance_ns: None, join: false }.refusal()
     };
     assert_eq!(refusal(50e6, 12_000_000), None);
     assert!(refusal(50e6, 15_000_000).unwrap().starts_with("3.3 samples a step are too few"));
+    assert_eq!(refusal(125e6, 24_000_000), None);
+    assert_eq!(refusal(250e6, 30_000_000), None);
+    assert!(
+        refusal(125e6, 30_000_000).unwrap().contains("18.0 ns from its place, and half a step is 16.7 ns")
+    );
 }
 
 /// How long the checker takes for a second of a loop on all inputs: it has to keep up with the stream.
@@ -470,7 +500,7 @@ fn a_rare_pattern_is_joined_at_a_trigger() {
             pattern: world.pattern,
             rate_hz: world.rate_hz,
             wired,
-            tolerance_ns: 500.0,
+            tolerance_ns: None,
             join: true,
         });
         feed(&mut checker, &edges, 0, end, 1_000_000);
@@ -529,7 +559,7 @@ fn the_words_on_the_command_line() {
     assert_eq!((got.config.pattern.kind, got.config.wired, got.seconds), (Kind::One(3), 0x0f, 5));
     let got = options(&words("loop 12000000 1")).unwrap();
     assert_eq!((got.config.pattern.kind, got.config.pattern.step_hz), (Kind::Loop, 12_000_000));
-    for wrong in ["loop 11000000 1", "loop 48000000 1", "loop 5000 1", "busy 600000 1"] {
+    for wrong in ["loop 11000000 1", "loop 40000000 1", "loop 5000 1", "busy 600000 1"] {
         assert!(options(&words(wrong)).is_none(), "{wrong}");
     }
     for wrong in ["busy 5 1", "busy 1000", "often 1000 1", "busy 1000 1 --wired 0", "one32 1000 1"] {

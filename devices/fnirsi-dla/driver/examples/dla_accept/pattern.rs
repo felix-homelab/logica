@@ -43,7 +43,7 @@ impl Kind {
     /// kinds as they go; those of the loop are sent again and again without it.
     pub fn runs_at(self, step_hz: u64) -> bool {
         if self == Self::Loop {
-            (10_000..=40_000_000).contains(&step_hz) && TIMER_HZ.is_multiple_of(step_hz)
+            (10_000..=30_000_000).contains(&step_hz) && TIMER_HZ.is_multiple_of(step_hz)
         } else {
             (10..=500_000).contains(&step_hz)
         }

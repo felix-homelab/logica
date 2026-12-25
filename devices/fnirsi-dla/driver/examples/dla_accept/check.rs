@@ -38,9 +38,12 @@ const SETTLING: u64 = 4096;
 const RATE_DOUBT: f64 = 2e-6;
 /// Fewer samples in a step, and an edge a sample off can no longer be told from its neighbour.
 const SAMPLES_A_STEP: f64 = 4.0;
-/// An edge this share of a step off is out of place whatever the tolerance: past a half it is the next
-/// step's.
-const SHARE_OF_A_STEP: f64 = 0.375;
+/// How late the board sends single steps of a loop, with a little to spare (measured: 13 ns).
+const LOOP_LATE_NS: f64 = 14.0;
+/// The tolerance ends at this share of a step: from a half on an edge is taken for the next step's.
+const SHARE_OF_A_STEP: f64 = 0.49;
+/// The tolerance of the other kinds, in nanoseconds, to which three samples are added.
+const TOLERANCE_NS: f64 = 500.0;
 /// Until they are measured, the two clocks are taken to run this close to each other. A rate measured
 /// over a stretch in which that makes less than four samples would be worse than none.
 const CLOCKS_APART: f64 = 1e-4;
@@ -53,8 +56,9 @@ pub struct Config {
     pub rate_hz: f64,
     /// The inputs the test board is wired to and drives, bit n for INn.
     pub wired: u32,
-    /// How far from its place an edge may be: port skew, wiring and one sample.
-    pub tolerance_ns: f64,
+    /// How far from its place an edge may be: port skew, wiring and one sample. Without a
+    /// number what the kind needs.
+    pub tolerance_ns: Option<f64>,
     /// Join a running rare pattern, for a capture that starts at a trigger.
     pub join: bool,
 }
@@ -64,11 +68,29 @@ impl Config {
     #[allow(clippy::cast_precision_loss)]
     pub fn refusal(&self) -> Option<String> {
         let samples = self.rate_hz / self.pattern.step_hz as f64;
-        (samples < SAMPLES_A_STEP).then(|| {
-            format!(
+        if samples < SAMPLES_A_STEP {
+            return Some(format!(
                 "{samples:.1} samples a step are too few to judge: it takes {SAMPLES_A_STEP}. Capture faster or send fewer steps a second."
+            ));
+        }
+        // an edge is seen up to half a sample from where it was, and the board sends some late
+        let off = 0.5e9 / self.rate_hz + LOOP_LATE_NS;
+        let half = 0.5e9 / self.pattern.step_hz as f64;
+        (self.pattern.kind == Kind::Loop && off >= half).then(|| {
+            format!(
+                "An edge can be seen {off:.1} ns from its place, and half a step is {half:.1} ns: it could not be told from the next step's. Capture faster or send fewer steps a second."
             )
         })
+    }
+
+    /// How far from its place an edge may be, in samples.
+    fn tolerance(&self) -> f64 {
+        let samples = |ns: f64| ns * 1e-9 * self.rate_hz;
+        if self.pattern.kind != Kind::Loop {
+            return samples(self.tolerance_ns.unwrap_or(TOLERANCE_NS)) + 3.0;
+        }
+        let asked = self.tolerance_ns.map_or(samples(LOOP_LATE_NS) + 1.0, samples);
+        asked.min(self.rate_hz / self.pattern.step_hz as f64 * SHARE_OF_A_STEP)
     }
 }
 
@@ -233,7 +255,7 @@ impl Checker {
             pattern: config.pattern,
             rate_hz: config.rate_hz,
             wired: config.wired,
-            tolerance: (config.tolerance_ns * 1e-9 * config.rate_hz + 3.0).min(nominal * SHARE_OF_A_STEP),
+            tolerance: config.tolerance(),
             join: config.join && config.pattern.kind == Kind::Rare,
             nominal,
             queues: vec![VecDeque::new(); 32],
