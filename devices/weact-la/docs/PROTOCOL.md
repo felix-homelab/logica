@@ -117,6 +117,30 @@ seen** in the data. The description names no case in which that happens.
 No other command is sent during a capture. Stop is sent once for a capture: the description warns
 that repeating it on an idle device "leads to abnormal behaviour".
 
+## What Logica's driver does
+
+The driver (`../driver/`) is not registered in the app yet and has run only against traffic made
+up from this document.
+
+- **Which device.** It asks for the device descriptor and the names with standard requests and
+  sends nothing else unless the product is `Logic Analyzer V2` and the manufacturer, where
+  known, is `WeAct Studio`. Then `0xAC` must be answered.
+- **Width.** 8 channels when every enabled channel is below D8, else 16. On USB 2 that limits a
+  capture with any of D8 to D15 to 20 MS/s.
+- **Reading.** 32 reads of about 20 ms of data each (4 to 256 KiB), queued before `0xA2`, on a
+  thread that does nothing else. Up to 256 of them wait for the engine (64 MiB); beyond that the
+  reading waits and the device stops.
+- **500 ms without data** ends the capture with what arrived, marked as stopped and not as
+  complete, with a warning that gives the reason. The data of a read that was not filled when
+  the device stopped is lost: the end is cut, at most 20 ms or 256 KiB of it.
+- **Fewer samples than the time allows** are warned about: more missing than the device's
+  buffer, one read, 50 ms and 1 % of the expected count. This is the driver's own check, not
+  the maker's.
+
+**What can go unnoticed:** a lost stretch smaller than that allowance in a stream that goes on.
+A capture without a warning is one where nothing was seen to be lost, not one that was checked.
+The button cannot end a capture (the driver sends 0), and no threshold is set.
+
 ## Threshold
 
 The threshold is set by a converter in the chip. Bit 15 of the 16 bits of `0xA1` chooses one of

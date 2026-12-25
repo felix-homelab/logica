@@ -25,6 +25,11 @@ text is not copied.
 appendix, `doc/acquisition-sequence.md`, the upgrade tool's code, any firmware image and any
 vendor program.
 
+## Test traffic
+
+The bytes in the tests of `protocol/` and `driver/` are made up from [PROTOCOL.md](PROTOCOL.md);
+none was recorded.
+
 ## Not verified
 
 Everything in [PROTOCOL.md](PROTOCOL.md): no vendor command and no bulk transfer has been sent to
