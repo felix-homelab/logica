@@ -1,5 +1,10 @@
 # The Nucleo on the bench
 
+> **The bench's board until 2026-12-25.** New work uses the
+> [logic analyser test board](../../../bench/weact-h743/README.md), with other pins. This page stays as
+> the record of how the Nucleo was wired and what was measured with it. Its program has become the
+> test board's; the links here go to the last version for the Nucleo.
+
 **Stages 1 and 2 are wired and work (2026-12-11): the program reads the FPGA's ID and its
 pins over P1 and drives all 32 inputs, and the FPGA pins of all 32 inputs are found. Stage 3
 is planned; nothing of it is wired or measured.**
@@ -185,95 +190,8 @@ the voltages the Nucleo does not have, is [threshold.md](threshold.md).
 
 ## Acceptance run
 
-The test Z1 of issue #241: the Nucleo drives known signals on the inputs for hours, and
-[`dla_accept`](../driver/examples/dla_accept/main.rs) captures them through Logica's driver and
-checks every wired input. **Nothing of it has run on hardware:** the checker is tested on
-made-up captures; the `PAT` commands have not been compiled.
-
-### The signals
-
-Time on the Nucleo is a *step*. The level of each input at step `k` follows from the start value
-alone, so the computer works out the same levels
-([`pattern.rs`](../driver/examples/dla_accept/pattern.rs), [`pattern.h`](nucleo/dla_bench/pattern.h)).
-Step 0 raises every driven input, after 100 ms of all low. The first second is busy on every
-input whatever the kind: that is where the checker learns how fast the two clocks run against
-each other.
-
-| Kind | After the first second |
-|---|---|
-| `busy` | every input at random, anew at each step |
-| `slow` | the same, a new value every 64 steps |
-| `burst` | 1,024 busy steps, then held until step 65,536 comes round |
-| `one<n>` | only INn at random, the others low (`one0` with one wire) |
-| `rare` | all low, but every 5 s each input pulses for 4 steps, IN0 first: the events for a trigger |
-
-TIM1 and DMA write the ports, so no interrupt shifts an edge. The inputs lie on four ports (D:
-IN0-7; E: IN8-15, IN24, IN26-31; F: IN16-23; G: IN25). The inputs of one port switch together;
-the ports are served one after the other. How far apart is **not measured** (tens of
-nanoseconds are expected). The checker allows 500 ns (`--tolerance-ns`) and its summary says
-where each port's edges really were.
-
-### Wiring
-
-Unpowered, JP5 on `3V3`, the [rules](#rules-before-connecting-anything) above. **Ground first:**
-CN9 pin 12 to the ground of the analyser's input connector. Nothing of the analyser's PWM
-outputs goes to an input the Nucleo drives.
-
-- **One wire:** CN9 pin 25 (PD0) to IN0.
-- **All 32:** the table of [stage 2](#stage-2-the-32-inputs), IN0 to IN31.
-
-### The commands, in order
-
-1. Build the sketch and copy the `.bin` onto the Nucleo's drive.
-2. Start the analyser with Logica's firmware and the capture design, on USB 3
-   ([gateware/fast](../../../gateware/fast/README.md)).
-3. Open the Nucleo's serial port at 921600 baud, for example
-   `screen /dev/cu.usbmodem<number> 921600`. What is typed is not shown; the reply is.
-4. In it: `PING`, then `HELD` (before anything is driven: a set bit means another driver on that
-   line, so find it first), then `OUT 00000001` for one wire or `OUT ffffffff` for all.
-5. On the computer, in a second terminal, the checker with the same kind, rate and start value
-   as the pattern will have:
-
-   ```text
-   cargo run --release -p logica-fnirsi-dla --example dla_accept -- busy 100000 1 --wired 1 --seconds 300 | tee accept.log
-   ```
-
-   Without `--wired`, every captured channel is checked. `--channels` (32) and `--rate`
-   (50,000,000) choose the mode, for example `--channels 8 --rate 250000000`.
-6. When it says `Capturing`, in the serial terminal: `PAT busy 100000 1`.
-7. When it has ended: `PAT STOP`, `STOP`.
-
-**First the short run**, five minutes each of `busy`, `slow`, `burst`, `one0` and `rare`, first
-with one wire, then with all 32. Each must end in `PASSED`. **Then the long one**: the same
-command with `--seconds 43200` (12 h).
-
-For a trigger: `PAT rare 100000 1` first, then the checker with `rare 100000 1 --trigger`. It
-waits for a rising edge on the first wired input and checks from there.
-
-### Reading the result
-
-A line a minute of signal says the steps judged, how far the clocks are apart and the counts so
-far; faults are listed as they are found (the first 40). At the end each wired input has a line,
-then the held, missing and doubled stretches, then the verdict.
-
-| It says | It means |
-|---|---|
-| steps *wrong* | the level at the middle of a step was not the pattern's, or an edge too many |
-| edges *out of place* | the right edge, further from its step than the tolerance |
-| *not connected* | not one edge on that input |
-| *carries the signal of INj* | two wires are swapped |
-| *held* | no edge where some were due: what a drop looks like. An error unless the analyser reports at least as many places and samples |
-| *missing*, *doubled* | the pattern goes on elsewhere: samples left out of the capture, or sent twice, with about how many |
-| *not found* | the next edges are nowhere within 65,536 steps: check kind, rate and start value |
-
-`PASSED`, exit code 0: nothing wrong and nothing dropped. `FAILED`, 1. Exit code 2: the only
-fault is a drop the analyser reported.
-
-What it cannot see: the analyser says how much it dropped but not where, so held stretches are
-matched to its report by their number and length; a missing or doubled stretch shorter than the
-tolerance passes for jitter; `rare` repeats every 5 s, so a stretch of exactly that length is
-invisible in it (and `slow` and `burst` hold still for long). A capture that a firmware's relay
-ends early is `FAILED` with the count of samples it reached.
+Planned with the Nucleo and never run with it. It is now [acceptance.md](acceptance.md), with the
+logic analyser test board.
 
 ## Loading a design over JTAG
 
@@ -338,7 +256,7 @@ it receives over USB, with the case closed
 
 ## The program
 
-[`nucleo/dla_bench`](nucleo/dla_bench/dla_bench.ino) is a sketch for the STM32 Arduino core
+[`nucleo/dla_bench`](https://github.com/felix-homelab/logica/blob/7ebc9afb7b7f731bd0f6867578cda40f1d9e340a/devices/fnirsi-dla/bench/nucleo/dla_bench/dla_bench.ino) is a sketch for the STM32 Arduino core
 (board "Nucleo-144", part "Nucleo H723ZG"). It builds with version 3.1.0 of that core and is
 installed by copying the built `.bin` onto the drive the Nucleo shows on the computer. The
 commands marked "not run" below have not been tried. It takes one command per line on the ST-LINK's serial port at
@@ -360,7 +278,7 @@ commands marked "not run" below have not been tried. It takes one command per li
 | `OUT <hex>` | which inputs the Nucleo drives, bit n for INn; all others are left alone |
 | `HELD` | looks for another driver on the inputs the Nucleo does not drive, by reading each against the Nucleo's own weak pull-up and pull-down; run it before `OUT`. It drives nothing |
 | `SET <n> <0 or 1>`, `SETM <hex>`, `ALL0` | levels on the driven inputs (`SET` and `ALL0` not run) |
-| `PAT <kind> <steps/s> <start value>` | drives the pattern of [`pattern.h`](nucleo/dla_bench/pattern.h) on the inputs `OUT` named, until stopped ([Acceptance run](#acceptance-run)); **not compiled, not run** |
+| `PAT <kind> <steps/s> <start value>` | drives the pattern of [`pattern.h`](https://github.com/felix-homelab/logica/blob/7ebc9afb7b7f731bd0f6867578cda40f1d9e340a/devices/fnirsi-dla/bench/nucleo/dla_bench/pattern.h) on the inputs `OUT` named, until stopped ([Acceptance run](#acceptance-run)); **not compiled, not run** |
 | `PAT STOP`, `PAT STATUS` | ends it, the inputs going low; the steps computed and the late refills. `OUT`, `SET`, `SETM`, `ALL0`, `STOP` and `JTAG FIND` end it too |
 | `DAC <mV>`, `DAC OFF` | a steady level of 200 to 3,100 mV on PA4 for IN16 and IN24 ([threshold.md](threshold.md)), about as exact as the board's 3.3 V supply; refused while `OUT` names either input, and `OUT` refuses them while it is on. `DAC OFF` and `STOP` let go of the pin; **not compiled, not run** |
 | `STATUS`, `STOP` | what is driven; let go of everything |
@@ -398,7 +316,8 @@ Windows 11:
 - `HELD` before driving: no line held on the first run. On the second it reported IN31 held
   low, which was a wire on the wrong pin; the search ran without IN31 until that was fixed.
 - The channels in the software, with all 32 inputs driven and the driver example
-  `dla_levels` (`cargo run --release -p logica-fnirsi-dla --example dla_levels`; one Buffer
+  `dla_levels`. It speaks FNIRSI's protocol only; with Logica's firmware it ends with "did not answer an
+  identification reply" (`cargo run --release -p logica-fnirsi-dla --example dla_levels`; one Buffer
   capture of 32 channels at 1 MS/s, 100,000 samples, threshold 1.65 V, the analyser opened
   anew each time). 272 captures: a walking one over all 32 inputs five times, a walking zero
   twice, and twelve patterns that give each channel its own code four times. **198 read

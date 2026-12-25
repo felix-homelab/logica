@@ -1,5 +1,5 @@
-//! The pattern the Nucleo drives (`bench/nucleo/dla_bench/pattern.h` is the same in C++):
-//! the levels of the 32 inputs at step `k`, from a start value. Bit n is INn.
+//! The pattern the test board drives (`bench/weact-h743/weact_h743/pattern.h` in the repository's
+//! root is the same in C++): the levels of the 32 inputs at step `k`, from a start value. Bit n is INn.
 
 /// How long the pattern stays busy on every input before its kind begins, in seconds: the
 /// stretch in which the checker learns how fast the two clocks run against each other.

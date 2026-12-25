@@ -1,8 +1,8 @@
-//! Compares what an analyser captured with what the Nucleo drives, as it comes. No I/O: edges
+//! Compares what an analyser captured with what the test board drives, as it comes. No I/O: edges
 //! and the point up to which every channel is known go in, lines of text come out.
 //!
 //! The pattern's step `k` is expected at sample `t0 + (k - k0) * p`. `p`, the samples of the
-//! analyser in one step of the Nucleo, and the anchor follow the edges seen, so the two clocks
+//! analyser in one step of the board, and the anchor follow the edges seen, so the two clocks
 //! may drift apart for as long as the run lasts. An edge is *in place* within the tolerance. An
 //! input whose level is wrong at the middle of a step, or that has an edge too many, counts a
 //! *wrong* step; a right edge further off counts as *out of place*. A stretch without any edge
@@ -38,7 +38,7 @@ pub struct Config {
     pub pattern: Pattern,
     /// The capture's sample rate as configured.
     pub rate_hz: f64,
-    /// The inputs the Nucleo is wired to and drives, bit n for INn.
+    /// The inputs the test board is wired to and drives, bit n for INn.
     pub wired: u32,
     /// How far from its place an edge may be: port skew, wiring and one sample.
     pub tolerance_ns: f64,
@@ -109,13 +109,15 @@ impl Pending {
     }
 }
 
-/// How the port an input is on switches: D, E, F, G (`dla_bench.ino`).
+/// The test board's ports, in the order they switch, and which one an input is on
+/// (`weact_h743.ino`).
+const PORTS: [&str; 3] = ["D", "E", "B"];
+
 pub fn port_of(input: usize) -> usize {
     match input {
-        0..=7 => 0,
-        16..=23 => 2,
-        25 => 3,
-        _ => 1,
+        0..=15 => 0,
+        16..=25 => 1,
+        _ => 2,
     }
 }
 
@@ -169,7 +171,7 @@ pub struct Checker {
     pub doubled: Reported,
     /// The search did not find the pattern at all.
     pub unplaced: u64,
-    offsets: [Offset; 4],
+    offsets: [Offset; PORTS.len()],
     suspects: u32,
     mirrors: Box<[[u64; 32]; 32]>,
     compared: [u64; 32],
@@ -229,7 +231,7 @@ impl Checker {
             missing: Reported::default(),
             doubled: Reported::default(),
             unplaced: 0,
-            offsets: [Offset::default(); 4],
+            offsets: [Offset::default(); PORTS.len()],
             suspects: 0,
             mirrors: Box::new([[0; 32]; 32]),
             compared: [0; 32],
@@ -239,7 +241,7 @@ impl Checker {
         }
     }
 
-    /// The level of an input before the first edge: the Nucleo holds it low until step 0.
+    /// The level of an input before the first edge: the board holds it low until step 0.
     pub fn starts_high(&mut self, input: usize) {
         self.level |= 1 << input;
     }
@@ -299,7 +301,7 @@ impl Checker {
         }
     }
 
-    /// Finds step 0: the first edge after the quiet the Nucleo begins with. To join a rare
+    /// Finds step 0: the first edge after the quiet the board begins with. To join a rare
     /// pattern, the first input's pulse and the next one.
     fn begin(&mut self) -> bool {
         let at = if self.join {
@@ -692,17 +694,13 @@ impl Checker {
         let ports: Vec<String> = self
             .offsets
             .iter()
-            .zip(["D", "E", "F", "G"])
+            .zip(PORTS)
             .filter(|(port, _)| port.count > 0)
             .map(|(port, name)| {
                 format!("{name} {:+.0} ns (at most {:.0})", port.sum / port.count as f64 * ns, port.most * ns)
             })
             .collect();
-        line(
-            format!("Edges from their place, by the Nucleo's port: {}", ports.join(", ")),
-            &mut lines,
-            false,
-        );
+        line(format!("Edges from their place, by the board's port: {}", ports.join(", ")), &mut lines, false);
         // what is held is less than what was dropped, but for rounding at its ends
         let slack = self.held.places * (2.0 * self.p) as u64;
         let unreported = self.held.places > reported.places || self.held.samples > reported.samples + slack;
