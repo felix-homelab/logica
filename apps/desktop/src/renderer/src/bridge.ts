@@ -23,6 +23,13 @@ export interface McpStatus {
   error: string | null;
 }
 
+export interface Env {
+  packaged: boolean;
+  logFile: string | null;
+  /** The firmware that comes with this build of the app: the analyser it is for and its version. */
+  firmware: { model: string; version: string } | null;
+}
+
 export interface LogicaBridge {
   call(command: string, input: unknown): Promise<unknown>;
   onEvent(listener: (event: unknown) => void): () => void;
@@ -43,7 +50,7 @@ export interface LogicaBridge {
   onOpenFiles(l: (files: string[]) => void): () => void;
   onMenu(l: (id: string) => void): () => void;
   onStartedByAgent(l: () => void): () => void;
-  onEnv(l: (e: { packaged: boolean; logFile: string | null }) => void): () => void;
+  onEnv(l: (e: Env) => void): () => void;
   onEngine(l: (s: EngineState) => void): () => void;
   restartEngine(): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;

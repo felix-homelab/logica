@@ -2,12 +2,13 @@
 // length, threshold, channels), a hardware trigger as steps, and start. The checks of
 // captureplan.ts say what is wrong while choosing, not after pressing start. A device's outputs
 // are below; they are off until the person switches one on here and confirms it.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
 import { count, hz, rate, time } from '../format.ts';
-import { abilityFacts, aboutText, identityFacts, incapable, ownFirmware, type Fact } from '../deviceabout.ts';
+import { abilityFacts, aboutText, identityFacts, INCAPABLE, incapable, ownFirmware, wentOffText, type Fact } from '../deviceabout.ts';
 import { FirmwareBadge } from '../FirmwareBadge.tsx';
-import { activate, isAgent, notify, openFirmware, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
+import { FirmwareOffer } from '../FirmwareOffer.tsx';
+import { activate, isAgent, notify, refresh, run, useDeviceWatch, useStore, who, type Session } from '../store.ts';
 import {
   captureToReplace,
   channelLabel,
@@ -17,6 +18,7 @@ import {
   samplesFor,
   lengthFor,
   mostSamples,
+  rateNote,
   TRIGGER_COUNT_MAX,
   untilStoppedText,
   withOfferedRate,
@@ -73,7 +75,8 @@ function load(d: DeviceEntry): Stored {
 
 function stateOf(d: DeviceEntry): string {
   if (d.info.problem) return 'Cannot be opened';
-  if (d.info.waiting) return incapable(d.info) === 'design' ? 'Needs a capture design' : 'Waits for firmware';
+  const why = incapable(d.info);
+  if (why) return INCAPABLE[why];
   if (d.capturing) return 'Capturing';
   if (d.holder && d.holder !== 'user') return `In use by ${who(d.holder)}`;
   return d.connected ? 'Ready' : 'Found';
@@ -219,9 +222,19 @@ function Outputs({ device }: { device: DeviceEntry }) {
   const isOn = (i: number) => device.connected && (state(i)?.enabled ?? false);
   const wave = (i: number) => drafts[i] ?? { hz: state(i)?.frequencyHz ?? 1000, duty: state(i)?.dutyPercent ?? 50 };
   const on = Array.from({ length: total }, (_, i) => i).filter(isOn);
+  // what was on at the last look: what is off now without the switch here was switched off elsewhere
+  const wasOn = useRef(on);
+  const [wentOff, setWentOff] = useState<number[]>([]);
+  useEffect(() => {
+    const gone = wasOn.current.filter((i) => !on.includes(i));
+    wasOn.current = on;
+    if (gone.length > 0 && device.connected) setWentOff(gone);
+  }, [on.join()]);
 
   const send = async (index: number, enabled: boolean, w = wave(index)) => {
     const id = device.info.id;
+    setWentOff([]);
+    if (!enabled) wasOn.current = wasOn.current.filter((i) => i !== index);
     if (!device.connected && !(await run('device.connect', { device: id }))) return;
     const sent = await run('output.set', { device: id, output: { index, enabled, frequencyHz: w.hz, dutyPercent: w.duty } });
     // the engine's state is the truth from here on
@@ -244,16 +257,23 @@ function Outputs({ device }: { device: DeviceEntry }) {
         </Button>
       </div>
       <p className="note">
-        {on.length === 0
-          ? total === 1
-            ? 'The PWM output is off. An output drives its pin, so it is switched on here and confirmed; an agent cannot switch it on.'
-            : `All ${total} PWM outputs are off. An output drives its pin, so each is switched on here and confirmed; an agent cannot switch one on.`
-          : `On: ${on.map((i) => `output ${i} (${hz(wave(i).hz)}, ${wave(i).duty} %)`).join(', ')}.`}
+        {!device.connected && device.disconnectedWhy
+          ? device.disconnectedWhy
+          : on.length === 0
+            ? total === 1
+              ? 'The PWM output is off. An output drives its pin, so it is switched on here and confirmed; an agent cannot switch it on.'
+              : `All ${total} PWM outputs are off. An output drives its pin, so each is switched on here and confirmed; an agent cannot switch one on.`
+            : `On: ${on.map((i) => `output ${i} (${hz(wave(i).hz)}, ${wave(i).duty} %)`).join(', ')}.`}
       </p>
+      {device.connected && wentOff.length > 0 && (
+        <p className="note" role="status">
+          {wentOffText(wentOff)}
+        </p>
+      )}
       {open &&
         Array.from({ length: total }, (_, i) => (
           <div key={i} className="output" role="group" aria-label={`Output ${i}`}>
-            <Switch label={`Output ${i}`} note={isOn(i) ? 'On' : 'Off'} value={isOn(i)} onChange={(next) => (next ? setConfirm(i) : void send(i, false))} />
+            <Switch label={`Output ${i}`} note={isOn(i) ? 'On' : !device.connected && device.disconnectedWhy ? 'Not known' : 'Off'} value={isOn(i)} onChange={(next) => (next ? setConfirm(i) : void send(i, false))} />
             <NumberField label="Frequency (Hz)" min={1} value={wave(i).hz} onChange={(hz) => edit(i, { hz })} />
             <NumberField label="Duty (%)" min={0} max={100} value={wave(i).duty} onChange={(duty) => edit(i, { duty })} />
           </div>
@@ -312,8 +332,6 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
   const wrong = [...problems(caps, plan, length, rate), ...togetherProblems({ id: device.info.id, plan }, along, length, shared, rate)];
   const samples = samplesFor(caps, plan.rateHz, length);
   const toggle = (ch: number, on: boolean) => setPlan({ ...plan, channels: on ? [...plan.channels, ch].sort((a, b) => a - b) : plan.channels.filter((c) => c !== ch) });
-  // a rate the device cannot do with this many channels in this mode is offered, but marked
-  const limit = caps.limits.find((l) => plan.channels.length <= l.maxChannels && (!l.modes?.length || l.modes.includes(plan.mode)))?.maxRateHz ?? Infinity;
   const [low, high, step] = caps.threshold ?? [0, 0, 0];
 
   return (
@@ -351,7 +369,11 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
           <Select
             label="Sample rate"
             value={plan.rateHz}
-            options={caps.ratesHz.map((r) => ({ value: r, label: r > limit ? `${rate(r)} (fewer channels)` : rate(r) }))}
+            // a rate the device cannot do with this many channels in this mode is offered, but marked
+            options={caps.ratesHz.map((r) => {
+              const note = rateNote(caps, plan.channels.length, r, plan.mode);
+              return { value: r, label: note ? `${rate(r)} (${note})` : rate(r) };
+            })}
             onChange={(rateHz) => setPlan({ ...plan, rateHz })}
           />
           {plan.mode === 'stream' && (
@@ -504,7 +526,7 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
               )}
           </section>
         )}
-        {device.capabilities.outputs > 0 && <Outputs device={device} />}
+        {device.capabilities.outputs > 0 && <Outputs key={device.info.id} device={device} />}
         <About device={device} />
       </div>
       <div className="panel__foot">
@@ -568,14 +590,7 @@ function About({ device }: { device: DeviceEntry }) {
         <summary>What it can do</summary>
         <Facts facts={abilityFacts(info, caps, rate)} label="What it can do" />
       </details>
-      {info.updatable && (
-        <div className="form__row">
-          <Button size="sm" isDisabled={device.capturing} onPress={() => openFirmware(info)}>
-            Update firmware…
-          </Button>
-          <span className="note">Needs Logica's bootloader in the analyser. Nothing is written before you have seen what would be.</span>
-        </div>
-      )}
+      <FirmwareOffer info={info} busy={device.capturing} />
     </section>
   );
 }
@@ -610,11 +625,7 @@ export function Device() {
       ) : device?.info.waiting ? (
         <div className="panel__empty">
           <p className="note">{device.info.waiting}</p>
-          {incapable(device.info) === 'firmware' && (
-            <Button variant="primary" onPress={() => openFirmware(device.info)}>
-              Update firmware…
-            </Button>
-          )}
+          <FirmwareOffer info={device.info} busy={false} />
         </div>
       ) : device ? (
         // settings belong to one device: another device starts from its own

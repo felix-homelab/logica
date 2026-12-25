@@ -89,7 +89,7 @@ usage: dla_fw <subcommand>
   usb3                                  registers of the MCU's USB 3 block as they read; nothing is changed
   usb3 try [seconds]                    leave USB 2, try the USB 3 link for that long (2 s unless given, at most 5), come back on USB 2 and say what the link reported. No endpoint answers on USB 3, so the computer may say that a device did not work
   usb3 enumerate                        the same for 3 s, and the control endpoint answers: says whether the computer enumerated the analyser on USB 3 and which requests it sent
-  usb3 stay                             go to USB 3 and take the commands there: every subcommand then works over USB 3. The analyser goes back to USB 2 after usb3 leave, when the link is lost, or when no first command came within 10 s (this subcommand asks two at once); after that it stays however long the host is quiet. Unplugged, it starts again on USB 2 with the FPGA's image from the flash: load and stay again
+  usb3 stay                             go to USB 3 and take the commands there: every subcommand then works over USB 3. The analyser goes back to USB 2 after usb3 leave, or when the computer does not set it up on USB 3 or the link is lost and does not come back. Firmware from #240 on starts on USB 3 by itself, so before a load comes usb3 leave; older firmware starts on USB 2 and also goes back when no first command came within 10 s. Unplugged, the FPGA has the image from its flash again: load and stay again
   usb3 survey [cfg] [starts] [on] [off]  bring the USB 3 link up again and again and say how each start went. cfg is the link configuration register's start value in hexadecimal (0 for the usual 0x140), then the number of starts (16 are kept) and the tenths of a second on and off (16, 5 and 3)
   usb3 stream [megabytes] [packets]     on USB 3: have a test pattern sent on the stream endpoint (256 MB in bursts of 4 packets), check it and say how fast it came
   usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
@@ -175,6 +175,12 @@ fn show(description: &Description) {
     );
     println!("Logica's firmware {major}.{minor}.{patch} on {model}, on USB {}.", description.link);
     println!("The FPGA's supply is {}.", if description.fpga_supply_on { "on" } else { "off" });
+    if let Some(design) = description.design {
+        println!("The design: {design:?}.");
+    }
+    if let Some(why) = description.usb2_why {
+        println!("On USB 2 because: {why:?}.");
+    }
     let can = |bit: u8, what: &str| {
         if description.capabilities & bit == 0 {
             println!("This firmware cannot {what}.");
@@ -371,6 +377,12 @@ fn show_trial(trial: &Usb3Trial) {
             println!("  the HSPI block reported a bad frame or an overflow {ms} times during the relay");
         } else if kind == 0x7C {
             println!("  {ms} times a burst of the relay could have gone before its frames had all come");
+        } else if kind == 0x7D {
+            println!("  {ms} times another endpoint's event came while one was being acknowledged");
+        } else if kind == 0x7E {
+            println!(
+                "  {ms} events were lost behind another endpoint's and found by the packets that had gone"
+            );
         } else if kind == 0x74 {
             println!("  burst {ms:>5}: nothing was taken for a while; the host was told again");
         } else if let 0x70..=0x73 = kind {

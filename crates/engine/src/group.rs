@@ -626,6 +626,23 @@ impl Merger<'_> {
     }
 }
 
+/// Held by a member's thread: a panic sends no end, so this says it while the thread unwinds,
+/// and the merger stops the others.
+struct SaysPanic {
+    k: usize,
+    tx: SyncSender<(usize, Msg)>,
+    outputs: usize,
+}
+
+impl Drop for SaysPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            // the merger is gone only when the capture is over anyway
+            let _ = self.tx.send((self.k, Msg::Done(Err(crate::engine::driver_lost(self.outputs)))));
+        }
+    }
+}
+
 /// Runs every member at once into `sink` as one capture and returns the devices with the result:
 /// the samples the capture reached, whether it was stopped, or why it failed.
 pub fn run(members: Vec<Member>, sink: &mut dyn BlockSink, stop: &StopSignal) -> RunResult {
@@ -654,9 +671,11 @@ pub fn run(members: Vec<Member>, sink: &mut dyn BlockSink, stop: &StopSignal) ->
         index_base += next;
         let mut tagged = Tagged { k, tx: tx.clone(), levels: Vec::new() };
         let mut dev = m.device;
+        let guard = SaysPanic { k, tx: tx.clone(), outputs: dev.capabilities().outputs as usize };
         let stop = stop.clone();
         let id = m.id;
         handles.push(std::thread::spawn(move || {
+            let _guard = guard;
             let r = dev.run(&mut tagged, &stop).map_err(|e| e.0);
             let _ = tagged.send(Msg::Done(r));
             (id, dev)
@@ -681,9 +700,6 @@ pub fn run(members: Vec<Member>, sink: &mut dyn BlockSink, stop: &StopSignal) ->
         m.on(k, msg);
     }
     let devices: Vec<(String, Box<dyn Device>)> = handles.into_iter().filter_map(|h| h.join().ok()).collect();
-    if devices.len() < m.parts.len() && m.error.is_none() {
-        m.error = Some("A device driver stopped unexpectedly.".into());
-    }
     if m.parts.iter().any(|p| p.done.is_none()) && m.error.is_none() {
         m.error = Some("A device ended without saying how.".into());
     }
@@ -742,6 +758,7 @@ mod tests {
                 updatable: false,
                 problem: None,
                 waiting: None,
+                needs_firmware: false,
             },
             caps: Capabilities {
                 channels: vec![0, 1],

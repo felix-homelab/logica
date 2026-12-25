@@ -1,0 +1,178 @@
+# Logica's own firmware for the DLA-32 Plus
+
+For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware.
+
+## Where it stands (2026-12-24)
+
+**Experimental. Until the points below change, this page is preparation, not an invitation.**
+
+- **No released build carries the firmware.** Logica 0.2.0, the latest release, has no package to
+  install, and it does not list an analyser that runs the firmware. There is no package to
+  download either.
+- **It has run on one analyser only.**
+- **Writing the FPGA's flash has never been tried on a device.** Installing the firmware needs it.
+- **Much of what follows has not run on a device.** The test images there were older than today's
+  code, installed with a bench tool, with the FPGA design loaded from the computer. "On a device"
+  below means that one analyser. "Not run on a device" means tested on a computer only, against a
+  simulation or a stand-in.
+
+## What it is
+
+Three parts:
+
+- **Logica's bootloader** replaces FNIRSI's bootloader in the analyser's microcontroller. You
+  install it yourself, once, with the case open.
+- **The firmware** for that microcontroller.
+- **A design for the FPGA**, the chip that samples the inputs.
+
+The firmware and the FPGA design belong together in one file. A build of the app that carries it
+writes both after you confirm.
+
+## What it does, and what is different
+
+As with FNIRSI's firmware, a capture can be sent to the computer while it runs (Stream), at these
+rates:
+
+| Channels | Up to |
+|---|---|
+| 1 or 2 | 1 GS/s |
+| 3 or 4 | 500 MS/s |
+| 5 to 8 | 250 MS/s |
+| 9 to 16 | 125 MS/s |
+| 17 to 32 | 50 MS/s |
+
+The lower rates are the same as with FNIRSI's firmware, down to 1 MS/s. On a device these rates
+ran with a test pattern made inside the FPGA, or with nothing wired. **Real signals on the inputs
+have not been checked.**
+
+What is different:
+
+| | State |
+|---|---|
+| Capture on USB 3 only. On a USB 2 port the analyser cannot capture, and the app says why | The reason it gives has not run on a device |
+| **The threshold cannot be chosen.** It is set for 3.3 V logic; FNIRSI's firmware takes -5 V to +5 V | Not measured in volts |
+| Trigger: up to 16 levels, with 32 samples kept from before it. None when 1 or 2 channels are captured at 1 GS/s | On a device with the test pattern, not on the inputs |
+| PWM outputs: set between captures, not during one. They go off when the computer is silent for 5 s, as when it sleeps | Not run on a device |
+| Dropped samples are counted and shown in the capture | On a device with the test pattern |
+
+What is missing:
+
+- Buffer mode (capture into the analyser's own memory, then download).
+- Capture on USB 2.
+- The DLA-16 Plus. The firmware package is for the DLA-32 Plus only.
+- FNIRSI's software, which does not work with this firmware.
+
+## What it takes
+
+**Logica's bootloader.** Logica does not install it and does not offer to. Read this first; the app
+says the same where it offers the firmware:
+
+- Installing it erases FNIRSI's bootloader for good. FNIRSI's own updater does not work on this
+  analyser again; FNIRSI's firmware is put back with Logica, from FNIRSI's file.
+- The case has to be opened, and two settings of the chip have to be right (64 KB + 64 KB of
+  memory, download pin PA13). If they are not, the firmware does not start, or starts late.
+- It has been tried on one analyser only, and there is no warranty.
+- It is for the DLA-32 Plus only.
+
+It is written through the chip's factory bootloader (button SW4 inside the case) with WCH's tool,
+WCHISPStudio. Choose "RAMX 64KB + ROM 64KB" for the memory allocation and "Download Cfg Pin PA13"
+for the download pin; the tool's defaults are wrong for this board. That also erases FNIRSI's
+firmware, so the analyser then waits in the new bootloader. The image is in the release
+[DLA bootloader 0.1.0](https://github.com/felix-homelab/logica/releases/tag/dla-bootloader-v0.1.0),
+and [the bootloader's README](../../firmware/bootloader/README.md#on-a-device) says how it was
+installed on a device.
+
+On Windows the analyser needs the WinUSB driver, also in the bootloader
+([set up](../../devices/fnirsi-dla/README.md#set-up)).
+
+## Installing and updating from the app
+
+This needs a build of Logica that carries the firmware, which no release does. Writing from such a
+build has not run on a device.
+
+1. Download FNIRSI's firmware file for your model from FNIRSI's site and keep it. It is the way
+   back.
+2. Plug the analyser into a USB 3 port. Close FNIRSI's software.
+3. In the analyser's panel, choose **Update firmware…**. An analyser that waits in the bootloader
+   has the same button on the start screen.
+4. Choose **Install Logica X.Y.Z…**. Nothing is written yet.
+5. Read what the dialog shows: what would be written, and before Logica's firmware replaces
+   FNIRSI's, these points:
+   - It is experimental and has run on one analyser only.
+   - It has no Buffer mode: a capture is sent to the computer while it runs.
+   - It captures on USB 3 only. On a USB 2 port the analyser cannot capture.
+   - FNIRSI's own software does not work with it.
+   - The way back is FNIRSI's firmware file for your model. Download it from FNIRSI's site before
+     you start.
+6. Choose **Update the firmware**. **Keep the analyser plugged in until the update has finished.**
+   Writing the FPGA image may take a few minutes; that is an estimate.
+7. When the dialog says it is done, choose **Close**. The analyser restarts and is listed again.
+
+If the analyser does not have Logica's bootloader, nothing is written, and the app says so.
+
+Updating later is the same. The app offers the version it carries when the analyser runs another
+one; it never starts an update by itself. It checks no signature on a file you choose yourself.
+
+## Going back to FNIRSI's firmware
+
+Choose **Update firmware…**, then **Choose a file…**, and pick FNIRSI's `.bin` file for your model.
+FNIRSI's FPGA image goes back with it. The file does not say which model it is for, so check that
+it is the DLA-32 Plus one.
+
+- FNIRSI's firmware has been put back through Logica's bootloader on a device. The FPGA image was
+  untouched then.
+- **Putting back FNIRSI's FPGA image after ours was written has not been tried**: it is the same
+  write of the FPGA's flash.
+- **FNIRSI's bootloader cannot be put back**, ever.
+
+## When something goes wrong
+
+Most of this has not happened or been tried on a device.
+
+| What you see | What to do |
+|---|---|
+| "The update stopped" | The bootloader starts only firmware that was written whole and checked. If the analyser is listed as waiting for firmware now, plug it in again if it was unplugged and run the update again. If the button **Try again** is greyed out, close the dialog and choose **Update firmware…** once it is listed |
+| The analyser is not listed | Wait half a minute, then unplug it and plug it in. Close other programs that use it. On Windows, check the WinUSB driver |
+| "Waits for firmware" | It is in the bootloader. Choose **Update firmware…** |
+| "Needs a firmware update" | The FPGA design is silent or does not fit the firmware. Unplug and plug in first; if it stays, update the firmware |
+| "Cannot capture yet", on USB 2 | Use a USB 3 port and cable, then plug the analyser in again |
+| It does not answer after the computer slept | Unplug it and plug it in |
+| "The flash with the FPGA image (U38) reads as empty", or the update is refused for this | The flash sleeps. Unplug the analyser, plug it in again, and run the update again |
+
+**When the case has to be opened:** when the analyser stays unlisted after plugging it in again, on
+another port and cable and with the driver checked. The button SW4 then starts the chip's factory
+bootloader, and Logica's bootloader can be written again with WCHISPStudio as above. SW4 bringing
+up the factory bootloader has been seen on a device. A power cut while the app replaces the
+bootloader itself can lead here.
+
+A firmware that hangs is meant to end in the bootloader by the watchdog, a timer that restarts the
+chip. That has not been tried on a device.
+
+## The status light
+
+This is the light of Logica's FPGA design. Its states were checked in simulation only: **nobody has
+looked at the light on a device.** With power but no computer it keeps the orange it starts with.
+
+| Light | Meaning |
+|---|---|
+| Orange, steady | Just started |
+| White | Ready |
+| Yellow | On USB 2, cannot capture |
+| Blue, blinking | Waiting for the trigger |
+| Purple | Capturing |
+| Red for about 0.3 s | Samples were dropped |
+| Red, steady | Fault: the design's memory did not start, or the design has nothing to offer |
+
+## The serial number
+
+The analyser has a serial number of ten digits, computed from the chip's ID. An analyser that ran
+an earlier test firmware, which showed 16 characters, appears once as a new device. While it waits
+in the bootloader it has another number, the same on every unit. The ten digits have not run on a
+device.
+
+## More
+
+- [The firmware](../../firmware/application/README.md), with what ran on a device.
+- [The update package](../../devices/fnirsi-dla/docs/package.md).
+- [Decision 0019](../adr/0019-standalone-start-and-updates.md), with what is built.
+- [Where the project stands](../progress.md).

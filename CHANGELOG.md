@@ -7,7 +7,108 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Changed
+
+- **An analyser with Logica's firmware can be updated from the app,** as one with FNIRSI's firmware
+  behind Logica's bootloader could before. One whose FPGA design is missing or does not fit reads
+  "Needs a firmware update"; one on USB 2 says that Logica's firmware captures on USB 3 only and what
+  to do. `device.list` has a new field, `needsFirmware`, for the difference. Tested with a pretend
+  analyser; not run on a device. (#315)
+
+- **The serial number of an analyser with Logica's firmware is a number of ten digits,** no longer
+  the 16 letters and digits of its chip's ID. Two analysers can share one, which is unlikely: about
+  1 in 20,000 among 1,000 of them. An analyser that had the longer number counts once as a new
+  device, in Logica and in Windows; the app's settings stay. Tested on the computer; not run on a
+  device. (#312)
+
+- **The sample rate list says how many channels a fast rate allows,** for example "1 GS/s (max 2
+  channels)" instead of "(fewer channels)". (#304)
+
+### Fixed
+
+- **A DLA with Logica's firmware on USB 2 answers the computer's requests also after a short pause.**
+  A request that came while the firmware was busy for some milliseconds could go unanswered until
+  the computer gave it up. That is the likely reason why an analyser answered only 15 to 20 s after
+  a firmware installation; it is read from the code, not measured. Tested on the computer; not run
+  on a device. (#314)
+
+- **A device whose driver stops unexpectedly during a capture can be used again without restarting
+  Logica.** It stayed busy, and an output switched on then was shown as on although nothing reached
+  the device. It now counts as disconnected, says why, and connecting it opens it anew. What was
+  captured is kept; its outputs are not reported as off, because that is not known. (#318)
+
+- **A firmware update of a DLA is refused when the memory with its FPGA design seems to sleep.** It
+  then reads as empty and takes no write, and the update used to stop halfway, with the analyser
+  waiting for firmware. Logica now writes nothing and says to unplug the analyser and try again.
+  An update that is refused before anything was written also starts the analyser's firmware again.
+  Tested against the bootloader's simulator; not run on a device. (#308)
+
+- **A command no longer breaks a fast capture with Logica's DLA firmware,** and a program that is
+  held up for more than 5 s while its capture waits for a trigger keeps the capture when no output
+  is on. The first rests on a reading of the bench's logs, not on a measurement. Tested on the
+  computer; not run on a device. (#301)
+
+- **A DLA output is not listed as on after the computer slept.** Logica's firmware switches the
+  outputs off then; Logica now asks the design again, shows them as off, says why, and leaves
+  switching them on to you. Tested against the fake firmware; no output has been switched on a
+  device. (#290)
+
+- **A DLA capture that ended because Logica was held up or the computer slept says so,** with
+  Logica's firmware, instead of blaming the capture design. Tested against the fake firmware; not
+  run on a device. (#302)
+
 ### Added
+
+- **Logica offers its own firmware for the DLA-32 Plus when a build carries it.** The analyser panel
+  names the version, and the update dialog says what it replaces, what is missing in it, how long it
+  may take and how to go back to FNIRSI's. It never starts by itself, and an offer can be dismissed.
+  No build carries firmware yet, and the app says so: writing the FPGA's flash has not been tried
+  on a device. "Choose a file…" also takes `.fw` packages. Tested with a pretend analyser. (#316)
+
+- **An analyser with Logica's firmware is back on USB 3 after the computer slept.** A computer that
+  wakes often finds it on USB 2, where it cannot capture; the firmware then looks for USB 3 once
+  more by itself, before any program uses it. Plugged into a port that only does USB 2 it does not
+  switch. Tested on the computer; not run on a device. (#295)
+
+- **An analyser with Logica's firmware says why it cannot capture.** The device list tells whether
+  its FPGA design is still starting, does not answer, does not fit the firmware or answers with
+  something else, and why it is on USB 2: no USB 3 computer, a link that did not hold, or a
+  command. The firmware restarts a silent design once by itself. It no longer switches outputs off
+  under a running capture stream without ending the stream first. Tested on the computer; not run
+  on a device. (#293)
+
+- **An analyser with Logica's firmware comes up on USB 3 by itself** when it is plugged in, and on
+  USB 2 when the port, the cable or the hub does not do USB 3. A lost USB 3 link is tried again
+  first. If a computer cannot set the analyser up on either for a minute, it waits in Logica's
+  bootloader, so it can be updated without opening the case. Before a restart the firmware also
+  wakes the flash that holds the FPGA's design, so the bootloader can write it after a design was
+  loaded over USB. Tested on the computer; not run on a device. (#289)
+
+- **The DLA's four PWM outputs can be set with Logica's firmware,** between captures, with a capture
+  design that has them. The device list shows the frequency and duty the output really has, an
+  output counts as off only when the design says so, and they are switched off when the analyser is
+  opened or closed and after an error. Tested against the fake firmware and design; no output has
+  been switched on a device. (#287)
+
+- **The DLA driver names the lanes in use.** With a capture design that takes them, a capture of,
+  say, 3 channels on 4 lanes is sent the spare lane as 0, so a busy input nobody asked for no longer
+  fills the stream. A trigger table still sees every input. Tested against the fake firmware; not
+  run on a device. (#286)
+
+- **The DLA's firmware has a version of its own, 0.1.0 at its first release.** An analyser with
+  Logica's firmware says "Logica 0.1.0" whatever the app's version is. Analysers from the bench
+  still say 0.2.0, which does not make them newer. (#284)
+
+- **Logica's firmware switches the outputs off when the computer goes away,** and sets the
+  analyser's status light: ready, on USB 2 or fault. Outputs go off when the connection or the
+  program is gone for 5 s, and before a restart. Only for a capture design that takes these
+  settings. Tested on the computer; not run on a device. (#283)
+
+- **The fast capture design can leave out inputs nobody asked for.** Three channels take four lanes,
+  and until now a busy input on the spare one filled the stream. A start can name the lanes in use;
+  the design sends the others as 0, so they cost nothing, while the trigger still sees every input.
+  Nothing in Logica names them yet, and without that captures are as before. Simulated and built,
+  not run on a device. (#280)
 
 - **The first release's capture design shows what the analyser does on its status light.** Orange:
   just started; purple: capturing; blue, blinking: waiting for the trigger; red for a third of a
@@ -137,9 +238,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   MCP clients get a `capture.limit` event and an updated summary. (#196)
 
 - **An analyser that runs Logica's own firmware carries a badge.** The start screen and the
-  analyser panel show "Logica firmware 0.1.0" next to the model, with a tooltip that says what it
+  analyser panel show "Logica 0.1.0", the firmware's version, next to the model, with a tooltip that says what it
   means, and "About this analyser" says whose firmware it is. An analyser on FNIRSI's own
-  firmware has no badge. (#191)
+  firmware has no badge. (#191, #298)
 
 - **A long, mostly quiet capture is saved as a small file.** A `.lacap` file now holds a run of
   quiet stretches as one record, so its size follows the activity in a capture, not its length:
@@ -150,9 +251,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 - **A capture that ended in failure says why, apart from one you stopped.** The capture's
   summary, its saved file and the `capture.done` event carry an optional `failure` with the
-  reason; it is absent for a stop and for a complete capture. MCP summaries and the window
-  show it, and the data that arrived is kept. The state is still `aborted` for both. Part of
-  #156. (#170)
+  reason; it is absent for a stop, for an end at a memory or disk limit and for a complete
+  capture. MCP summaries and the window show it, and the data that arrived is kept. The state is
+  still `aborted`. A file saved before this existed says nothing either way. (#170, #309)
 
 - **An analyser that runs Logica's own experimental firmware is listed.** That firmware cannot
   capture yet. The list now shows such an FNIRSI DLA with its model and the firmware's
@@ -186,6 +287,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   instead of guessing. (#172)
 
 ### Changed
+
+- **An analyser in Logica's bootloader is listed by its model,** DLA-32 Plus or DLA-16 Plus, and
+  the update dialog names it. An analyser whose factory settings hold neither gets no firmware,
+  with the reason, rather than a guess. Tested against the bootloader's simulator, not on a device.
+  (#291)
 
 - **A busy Mac loses less of a DLA stream.** On macOS the driver keeps 256 reads of the stream
   waiting instead of 32. On a DLA-32 Plus, measured with the bench tool while the computer was
@@ -262,6 +368,33 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   another capture; a client had to notice the missing capture and got no reason. It now fails
   with the device's reason ("The capture did not start on …"). `wait: false` is unchanged: the
   window and the event stream report the failure as before. (#173)
+
+- **The decoded table no longer shows frames twice or skips some** when a decoder decodes again
+  while a next page is being read, and it stays as long as it was instead of going back to its
+  first 200 frames (up to 1,000). (#292)
+
+- **A capture stopped right after its start ends in the design too.** A stop that came while the
+  capture design was still emptying its memory for the new capture was forgotten: the design
+  captured on and refused the next trigger. Simulated and built, not run on a device. (#285)
+
+- **A stop of a capture with Logica's firmware is no longer lost while data comes in.** A block
+  from the FPGA could overwrite the mark of the frame the firmware was sending, and the design
+  then kept capturing, so the next capture's trigger was refused. The firmware sends such a
+  frame again. Tested against a stand-in for the link; not tried on the analyser. (#282)
+
+- **The DLA driver copes with old answers from the capture design.** With today's firmware the
+  answer to a question often belongs to an earlier one, so a design could look as if it had no
+  report or had refused a trigger. The driver now asks again, a few times, and sends a refused
+  trigger once more after a stop. When no report comes at all it says so and refuses a capture
+  with a trigger, instead of capturing without waiting. Tested against the fake firmware; not run
+  on a device. (#277)
+
+
+- **A capture with Logica's firmware waits for its trigger as long as it takes.** The firmware
+  ended the stream when nothing had come for two seconds, and the capture failed. It now gives a
+  stream up only when the computer stops taking what is there, and then halts it, so that the
+  program learns of it. A capture left waiting by a program that ended is stopped when the next
+  program sends its first command. Not tried on the analyser. (#274)
 
 - **Logica's firmware gives the capture design's answer to the question just asked.** After a
   capture the design still had a credit and answered early, and the firmware then read the other

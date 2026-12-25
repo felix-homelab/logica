@@ -6,7 +6,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { CommandError, type CommandName, type Input, type Output } from '@logica/api';
-import { bridge, client, type EngineState, type McpStatus, type Settings } from './bridge.ts';
+import type { Target } from './firmwareoffer.ts';
+import { bridge, client, type EngineState, type Env, type McpStatus, type Settings } from './bridge.ts';
 import { captureFailure, captureLimit, sessionLiveNeeds, sessionNeeds, type EngineEvent } from './relevance.ts';
 import { adoptEngineView, centreOn, type Range } from './viewmath.ts';
 import { restore, type Panel, type Sizes } from './panelsize.ts';
@@ -78,7 +79,11 @@ interface State {
   /** The Start screen is in front, with the open captures still in their tabs. */
   home: boolean;
   /** The analyser whose firmware update dialog is open (FirmwareUpdate.tsx), as it was when opened. */
-  firmware: { id: string; model: string; waiting: string } | null;
+  firmware: Target | null;
+  /** The firmware package this build of the app carries, if any. */
+  pack: Env['firmware'];
+  /** The version of the app's package whose offer the person dismissed (firmwareoffer.ts). */
+  dismissed: string | null;
   /** The capture whose waveform has the measuring tool on (measuretool.ts). */
   measuring: string | null;
   /** The digital channel the tool last measured a stretch on, for the Measurements panel. */
@@ -87,6 +92,8 @@ interface State {
 
 /** Where the panel sizes are kept between runs. */
 const SIZES_KEY = 'logica.sizes';
+/** Where the dismissed firmware version is kept between runs. */
+const DISMISSED_KEY = 'logica.firmwareDismissed';
 
 function readStored(key: string): string | null {
   try {
@@ -114,6 +121,8 @@ export const useStore = create<State>(() => ({
   found: null,
   home: false,
   firmware: null,
+  pack: null,
+  dismissed: readStored(DISMISSED_KEY),
   measuring: null,
   measured: null,
 }));
@@ -469,6 +478,7 @@ export function connect(): () => void {
       applyTheme(settings.theme);
     }),
     bridge().onMcp((mcp) => set({ mcp })),
+    bridge().onEnv((env) => set({ pack: env.firmware })),
     bridge().onStartedByAgent(() => set({ startedByAgent: true })),
     bridge().onUpdate((u) => notify('ok', `Logica ${u.version} is ready; it is installed when you quit.`)),
     bridge().onOpenFiles((files) => void openFiles(files)),
@@ -505,9 +515,17 @@ export function jumpTo(capture: CaptureInfo, from: number, to: number): void {
   setView(capture.id, { ...cur, ...r, selection: to > from ? [from, to] : null });
 }
 
-/** Opens the firmware update dialog for an analyser that waits for firmware. */
-export function openFirmware(info: { id: string; model: string; waiting?: string | null }): void {
-  set({ firmware: { id: info.id, model: info.model, waiting: info.waiting ?? '' } });
+/** Opens the firmware update dialog for an analyser. */
+export const openFirmware = (info: Target): void => set({ firmware: info });
+
+/** Does not offer this version of the app's firmware by itself again. */
+export function dismissFirmware(version: string): void {
+  set({ dismissed: version });
+  try {
+    window.localStorage.setItem(DISMISSED_KEY, version);
+  } catch {
+    // a full or closed store only means the offer comes back at the next start
+  }
 }
 
 /** Engine events as they arrive, for a part of the window that follows one closely (a live view). */
@@ -521,10 +539,10 @@ export function onEngineEvent(listener: (e: EngineEvent) => void): () => void {
 /** How often the window looks for devices while devices are on screen. */
 export const DEVICE_WATCH_MS = 2000;
 
-type Listed = { info: { id: string; waiting?: string | null; problem?: string | null; firmware?: string | null }; connected: boolean; capturing: boolean; holder?: string | null };
+type Listed = { info: { id: string; needsFirmware?: boolean; waiting?: string | null; problem?: string | null; firmware?: string | null }; connected: boolean; capturing: boolean; holder?: string | null; outputs?: { enabled: boolean }[] };
 // an analyser that got its firmware keeps its id: what changes is that it no longer waits
 const listed = (devices: Listed[]): string =>
-  JSON.stringify(devices.map((d) => [d.info.id, d.connected, d.capturing, d.holder ?? null, d.info.waiting ?? null, d.info.problem ?? null, d.info.firmware ?? null]));
+  JSON.stringify(devices.map((d) => [d.info.id, d.connected, d.capturing, d.holder ?? null, d.info.waiting ?? null, d.info.problem ?? null, d.info.firmware ?? null, d.outputs?.map((o) => o.enabled) ?? []]));
 
 /**
  * While `on`, looks for devices every two seconds (a virtual analyser or a plugged-in device can

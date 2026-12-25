@@ -2,7 +2,7 @@
 // choices, sample counts, and problems explained before anything starts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { offeredRates, offeredCaps, withOfferedRate, MIN_OFFERED_RATE_HZ, captureToReplace, untilStoppedLimit, untilStoppedText, MOST_SAMPLES, longTime, mostSamples, lengthFor, UNTIL_STOPPED_SECONDS, channelLabel, commonRates, configFor, defaultChoice, guessShared, problems, samplesFor, titleFor, togetherIssues, togetherProblems, captureSteps, currentStep, shortModel, togetherTitle } from '../src/renderer/src/captureplan.ts';
+import { offeredRates, offeredCaps, withOfferedRate, MIN_OFFERED_RATE_HZ, captureToReplace, untilStoppedLimit, untilStoppedText, MOST_SAMPLES, longTime, mostSamples, mostChannels, rateNote, lengthFor, UNTIL_STOPPED_SECONDS, channelLabel, commonRates, configFor, defaultChoice, guessShared, problems, samplesFor, titleFor, togetherIssues, togetherProblems, captureSteps, currentStep, shortModel, togetherTitle } from '../src/renderer/src/captureplan.ts';
 import { rate } from '../src/renderer/src/format.ts';
 
 const vla = {
@@ -382,4 +382,44 @@ test('the rates a design reports follow the number of channels without a change 
   // a first choice with every channel on is the 32-channel mode's top rate
   assert.equal(defaultChoice(fast, 'DLA-32 Plus').rateHz, 125e6);
   assert.equal(defaultChoice({ ...fast, channels: [0, 1, 2, 3], limits: [fast.limits[0]] }, 'DLA-32 Plus').rateHz, 1e9);
+});
+
+// what Logica's DLA capture design reports for its 32 inputs, and FNIRSI's firmware for its Stream
+const inputs = Array.from({ length: 32 }, (_, i) => i);
+const design = {
+  ...dla,
+  channels: inputs,
+  modes: ['stream'],
+  limits: [[2, 1e9], [4, 500e6], [8, 250e6], [16, 125e6], [32, 50e6]].map(([maxChannels, maxRateHz]) => ({ maxChannels, maxRateHz })),
+};
+
+test('a rate too fast for the enabled channels says how many it allows', () => {
+  assert.deepEqual(
+    [50e6, 100e6, 125e6, 200e6, 250e6, 500e6, 1e9].map((r) => rateNote(design, 32, r, 'stream')),
+    [null, 'max 16 channels', 'max 16 channels', 'max 8 channels', 'max 8 channels', 'max 4 channels', 'max 2 channels'],
+  );
+  assert.equal(rateNote(design, 2, 1e9, 'stream'), null);
+  assert.equal(rateNote(design, 3, 1e9, 'stream'), 'max 2 channels');
+  // never more than the analyser has
+  assert.equal(mostChannels({ ...design, channels: inputs.slice(0, 16) }, 50e6, 'stream'), 16);
+  // no limits at all (the virtual analyser): nothing is marked
+  assert.equal(rateNote(vla, 3, 25e6, 'stream'), null);
+  assert.equal(mostChannels(vla, 25e6, 'stream'), 3);
+});
+
+test('one channel is singular, and a rate no channel count reaches says so without a number', () => {
+  const stream = {
+    ...design,
+    ratesHz: [500e6, 1e9],
+    limits: [
+      { maxChannels: 1, maxRateHz: 500e6, modes: ['stream'] },
+      { maxChannels: 32, maxRateHz: 50e6, modes: ['stream'] },
+      { maxChannels: 8, maxRateHz: 1e9, modes: ['buffer'] },
+    ],
+  };
+  assert.equal(rateNote(stream, 2, 500e6, 'stream'), 'max 1 channel');
+  assert.equal(rateNote(stream, 2, 1e9, 'stream'), 'not in this mode');
+  const at = (rateHz) => problems(stream, { mode: 'stream', rateHz, channels: [0, 1], thresholdVolts: null, trigger: null, title: 'x' }, { untilStopped: true, seconds: 1 }, rate);
+  assert.deepEqual(at(500e6), ['500 MS/s is not available with 2 channels; the most is 50 MS/s. Choose at most 1 channel or a lower rate.']);
+  assert.deepEqual(at(1e9), ['1 GS/s is not available with 2 channels; the most is 50 MS/s. Choose a lower rate.']);
 });

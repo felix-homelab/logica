@@ -1,7 +1,7 @@
 // "About this analyser": what a device reports about itself, as rows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { abilityFacts, aboutText, firmwareBadge, identityFacts, incapable, isPlaceholderSerial, ownFirmware } from '../src/renderer/src/deviceabout.ts';
+import { abilityFacts, aboutText, firmwareBadge, identityFacts, incapable, isPlaceholderSerial, ownFirmware, wentOffText } from '../src/renderer/src/deviceabout.ts';
 
 const rate = (sps) => `${sps / 1e6} MS/s`;
 const dla = { id: 'usb/2-1.4', driver: 'fnirsi-dla', model: 'FNIRSI DLA-32 Plus', serial: '0123456789', firmware: '1.3.32', port: '2-1.4', linkSpeed: 'SuperSpeed', channels: 32 };
@@ -36,6 +36,8 @@ test('the identity says firmware, serial, connection and port, and what a placeh
   assert.equal(isPlaceholderSerial('0123456789ABCDEF'), false);
   assert.equal(isPlaceholderSerial('A1B2C3'), false);
   assert.equal(isPlaceholderSerial('4711'), false);
+  assert.equal(isPlaceholderSerial('5025903542'), false);
+  assert.equal(isPlaceholderSerial('0011906183'), false);
 });
 
 test('what a device does not report is said, not left out or guessed', () => {
@@ -89,18 +91,19 @@ test('a DLA on Logica\'s firmware is told from one on the stock firmware by the 
   assert.equal(ownFirmware({ driver: 'fnirsi-dla', firmware: 'Logicalx 0.1.0' }), null);
 });
 
-test('an analyser that cannot capture waits for firmware in its bootloader, or needs a capture design under ours', () => {
+test('an analyser that cannot capture waits for firmware in its bootloader, or needs a design or another port under ours', () => {
   const why = 'It cannot capture.';
   assert.equal(incapable({ driver: 'fnirsi-dla', firmware: null, waiting: why }), 'firmware', 'the bootloader has no firmware');
   assert.equal(incapable({ driver: 'fnirsi-dla', firmware: '1.3', waiting: why }), 'firmware', 'the vendor firmware');
-  assert.equal(incapable({ driver: 'fnirsi-dla', firmware: 'Logica 0.2.0', waiting: why }), 'design', 'ours: no update helps');
+  assert.equal(incapable({ driver: 'fnirsi-dla', firmware: 'Logica 0.2.0', waiting: why, needsFirmware: true }), 'design', 'ours: its design is missing');
+  assert.equal(incapable({ driver: 'fnirsi-dla', firmware: 'Logica 0.2.0', waiting: why, needsFirmware: false }), 'other', 'ours on USB 2: no update helps');
   assert.equal(incapable({ driver: 'fnirsi-dla', firmware: 'Logica 0.2.0', waiting: null }), null, 'it captures');
   assert.equal(incapable({ driver: 'fnirsi-dla', firmware: null }), null);
 });
 
 test('the badge names the firmware and says what it means; the stock firmware has none', () => {
   const badge = firmwareBadge({ driver: 'fnirsi-dla', firmware: 'Logica 0.1.0' });
-  assert.equal(badge.text, 'Logica firmware 0.1.0');
+  assert.equal(badge.text, 'Logica 0.1.0');
   assert.match(badge.meaning, /Logica's own firmware 0\.1\.0, not FNIRSI's/);
   assert.equal(firmwareBadge(dla), null);
 });
@@ -124,10 +127,15 @@ test('the longest stream says how long it lasts at the slowest and the fastest r
 });
 
 test('copied text leaves the serial number out, the window shows it', () => {
-  const info = { ...dla, serial: '00112233AABBCCDD' };
-  assert.equal(identityFacts(info).find((f) => f.label === 'Serial number').value, '00112233AABBCCDD');
+  const info = { ...dla, serial: '0011906183' };
+  assert.equal(identityFacts(info).find((f) => f.label === 'Serial number').value, '0011906183');
   const text = aboutText(info, dlaCaps, rate);
   assert.doesNotMatch(text, /AABBCCDD/);
   assert.match(text, /Serial number: Reported, left out of copied text/);
   assert.match(aboutText({ ...dla, serial: '0123456789' }, dlaCaps, rate), /Serial number: 0123456789/);
+});
+
+test('an output that went off by itself is named, with why', () => {
+  assert.match(wentOffText([0]), /^Output 0 is off without being switched off here\..*sleeps.*Nothing switches them on again/);
+  assert.match(wentOffText([0, 2]), /^Outputs 0, 2 are off/);
 });

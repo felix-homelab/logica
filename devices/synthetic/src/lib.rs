@@ -139,6 +139,7 @@ fn info(p: &Program) -> DeviceInfo {
         updatable: false,
         problem: None,
         waiting: None,
+        needs_firmware: false,
     }
 }
 

@@ -106,7 +106,11 @@ fn a_design_owed_a_credit_answers_before_it_is_given_one_and_that_answer_is_read
             let next = chip.link.count;
             let reply = send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_ASK, 20]).unwrap();
             assert_eq!(reply[4], ASKED_ANSWERED, "toggle {toggle}");
-            assert_eq!(frame_read(&reply), hspi::word(u16::try_from(next).unwrap(), 0), "toggle {toggle}");
+            // a frame that came while the describe went out has it sent again, so the answer
+            // is the last of the new ones
+            let last = u16::try_from(chip.link.count - 1).unwrap();
+            assert!(chip.link.count > next, "toggle {toggle}");
+            assert_eq!(frame_read(&reply), hspi::word(last, 0), "toggle {toggle}");
             // then a trigger table, which the design answers nothing to
             let table = [MARK, HSPI, HSPI_SEND, 1, 0x10, 0, 0, 0, 1, 0, 0, 0];
             assert_eq!(send(&mut commands, &mut chip, &table).unwrap()[3], 0);

@@ -138,8 +138,8 @@ samples: number
 capture: string
 event: "capture.done"
 /**
- * Why the capture failed, as a sentence; absent for a stop by the person and for a
- * complete capture.
+ * Why the capture failed, as a sentence; absent for a stop by the person, an end at a
+ * limit (`limit`) and a complete capture.
  */
 failure?: (string | null)
 /**
@@ -1593,7 +1593,8 @@ artefact?: ([number, number] | null)
 channels: ChannelEntry[]
 decoders: DecoderSummary[]
 /**
- * Why the capture ended in failure; absent for a stop by the person and a complete capture.
+ * Why the capture ended in failure; absent for a stop by the person, an end at a limit and a
+ * complete capture. A file saved before it existed has none either: there, not known.
  */
 failure?: (string | null)
 /**
@@ -1903,6 +1904,11 @@ capabilities: Capabilities
 capturing: boolean
 connected: boolean
 /**
+ * Why the engine disconnected it by itself (its driver stopped unexpectedly), until it is
+ * connected again. Its outputs are then not known to be off.
+ */
+disconnectedWhy?: (string | null)
+/**
  * Who holds the lease, if anyone.
  */
 holder?: (Actor | null)
@@ -1986,6 +1992,12 @@ id: string
 linkSpeed?: (string | null)
 model: string
 /**
+ * Whether writing firmware is what the device needs before it can capture: it waits in its
+ * bootloader, or what its firmware needs in the device is missing or does not fit. False
+ * when `waiting` has another reason, such as a slow USB port.
+ */
+needsFirmware?: boolean
+/**
  * The physical port path (bus and hub ports), so two devices with the same serial differ.
  */
 port?: (string | null)
@@ -2003,7 +2015,8 @@ serial?: (string | null)
 updatable?: boolean
 /**
  * Why the device cannot capture as it is, when it cannot: it waits in its bootloader for
- * firmware. A sentence for the person; absent for a device that is ready.
+ * firmware, or is on a USB port too slow for it. A sentence for the person; absent for a
+ * device that is ready.
  */
 waiting?: (string | null)
 }

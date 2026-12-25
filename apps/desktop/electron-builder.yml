@@ -19,6 +19,10 @@ extraResources:
 # the engine's command-line tool ships with the app (logica mcp, logica open, inspect, convert)
   - from: bin
     to: bin
+# our firmware package for the DLA, when a build has one (firmware/README.md); none is committed
+  - from: firmware
+    to: firmware
+    filter: ["logica-dla32-*.fw"]
 # updates come from GitHub Releases (Windows, and the Linux AppImage)
 publish:
   provider: github

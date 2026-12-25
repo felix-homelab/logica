@@ -598,10 +598,10 @@ mod tests {
 
     #[test]
     fn an_answer_never_carries_the_analysers_serial_number() {
-        let info = json!({ "id": "usb/sn-1a2b3c4d", "driver": "fnirsi-dla", "serial": "0123456789ABCDEF" });
+        let info = json!({ "id": "usb/sn-1a2b3c4d", "driver": "fnirsi-dla", "serial": "5025903542" });
         let mut out = json!({ "devices": [{ "info": info.clone(), "connected": true }], "device": info });
         keep_serial_numbers(&mut out);
-        assert!(!out.to_string().contains("ABCDEF"), "{out}");
+        assert!(!out.to_string().contains("5025903542"), "{out}");
         assert_eq!(out["devices"][0]["info"]["id"], "usb/sn-1a2b3c4d", "the rest stays");
         let mut other = json!({ "driver": "vla", "serial": "V1" });
         keep_serial_numbers(&mut other);

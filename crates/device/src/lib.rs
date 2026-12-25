@@ -45,9 +45,15 @@ pub struct DeviceInfo {
     #[serde(default)]
     pub problem: Option<String>,
     /// Why the device cannot capture as it is, when it cannot: it waits in its bootloader for
-    /// firmware. A sentence for the person; absent for a device that is ready.
+    /// firmware, or is on a USB port too slow for it. A sentence for the person; absent for a
+    /// device that is ready.
     #[serde(default)]
     pub waiting: Option<String>,
+    /// Whether writing firmware is what the device needs before it can capture: it waits in its
+    /// bootloader, or what its firmware needs in the device is missing or does not fit. False
+    /// when `waiting` has another reason, such as a slow USB port.
+    #[serde(default)]
+    pub needs_firmware: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -437,6 +443,16 @@ pub trait Device: Send {
     fn set_output(&mut self, _output: Output) -> Result<(), DeviceError> {
         Err(DeviceError::new("This device has no controllable outputs."))
     }
+    /// The output as the device has it, where that may differ from what was last asked: a
+    /// frequency it rounded, or one it switched off (or could not confirm off) by itself. `None`
+    /// when the device says nothing beyond what was set.
+    fn output_state(&self, _index: u32) -> Option<Output> {
+        None
+    }
+    /// Asks the hardware again where its outputs may have changed without a command, as when
+    /// the device switched them off while the computer slept; [`Self::output_state`] says the
+    /// result. It never switches an output on.
+    fn refresh_outputs(&mut self) {}
     /// Where output settings go while a capture runs (the capture applies them between reads);
     /// `None` when the device cannot change an output during a capture.
     fn output_queue(&self) -> Option<OutputQueue> {
@@ -460,6 +476,11 @@ pub trait VirtualDriver: Send + Sync {
     /// `enumerate` listed; it need not be able to capture.
     fn firmware(&self, _id: &str) -> Result<Box<dyn FirmwareUpdate>, DeviceError> {
         Err(DeviceError::new("Logica cannot update the firmware of this device."))
+    }
+    /// The most bytes a firmware file for this driver's devices can have. The engine reads no
+    /// larger file.
+    fn most_firmware_bytes(&self) -> u64 {
+        64 << 20
     }
 }
 

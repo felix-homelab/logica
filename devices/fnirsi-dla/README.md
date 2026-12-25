@@ -14,6 +14,7 @@ up to 1 GS/s, USB 3.
 | [`docs/FIRMWARE.md`](docs/FIRMWARE.md) | The official update package: what it contains, how the two models differ, and when Logica writes it to an analyser |
 | [`docs/DUMPING.md`](docs/DUMPING.md) | What can and cannot be read out of the device, and how to dump the SPI flash and (where possible) the MCU |
 | [`docs/packed-stream.md`](docs/packed-stream.md) | The sample stream our own gateware sends: compressed, in counted and checked blocks |
+| [`docs/package.md`](docs/package.md) | The file that holds our own MCU firmware and FPGA design for an update, and how the driver updates from it. No release carries one yet, and none was written to a device |
 | [`docs/usb-spike.md`](docs/usb-spike.md) | The record of the first feasibility work (December 2026), kept for its evidence |
 | [`fixtures/`](fixtures/README.md) | USB transcripts for the tests |
 
@@ -83,7 +84,8 @@ Logica is not affiliated with FNIRSI.
   treated as a 32-channel device; channels 16-31 and the advanced trigger do not work on it.
 - **Firmware updates**: Logica does not use FNIRSI's update protocol and does not install a
   bootloader. An analyser that already has Logica's own bootloader is updated from FNIRSI's
-  package, by the person in the app (ADR 0016). The package, the two images and the risks are
+  package or from a package of our own, by the person in the app (ADR 0016, 0019); see
+  [the page for owners](../../docs/user/dla-firmware.md). The package, the two images and the risks are
   described in [FIRMWARE.md](docs/FIRMWARE.md).
 - The trigger's continuous flag is sent as the written description lays it out, but it had no
   visible effect: setting it on level 0 did not keep the trigger there (2026-12-06). The

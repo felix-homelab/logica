@@ -337,6 +337,8 @@ button.wave__tag { cursor: pointer; pointer-events: auto; }
 .firmware__parts th .note { display: block; font-weight: 400; }
 .firmware__parts tr[data-installed] td:last-child { color: var(--text-2); }
 .firmware__problem { color: var(--bad); }
+.firmware h3 { margin: 0 0 var(--space-1); font-size: var(--size-2); }
+.firmware__points { margin: 0; padding-left: var(--space-4); list-style: disc; }
 .note--wrap { white-space: normal !important; }
 .panel__empty .lg-button { margin-top: var(--space-3); }
 .form__row { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-2); }

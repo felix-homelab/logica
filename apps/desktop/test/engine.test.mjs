@@ -54,11 +54,19 @@ test('a recording opens and its events arrive by long poll', async () => {
 });
 
 test('commands run off the JavaScript thread', async () => {
-  // several detections at once: the event loop keeps turning while they run
-  let ticks = 0;
-  const timer = setInterval(() => ticks++, 1);
-  const all = await Promise.all([1, 2, 3].map(() => run('analysis.detect', { capture: 'c1' })));
-  clearInterval(timer);
-  assert.ok(all.every((r) => r.ok));
-  assert.ok(ticks > 0, 'the event loop was blocked');
+  // Both calls take a thread of libuv's pool. With every thread held by an event poll, a command
+  // that runs there has to wait for one; one that ran on the JavaScript thread would not. No
+  // clock is involved, so the machine's speed does not matter.
+  const threads = Number(process.env.UV_THREADPOOL_SIZE || 4);
+  await engine.nextEvents(0);
+  const settled = [];
+  const polls = Array.from({ length: threads }, () => engine.nextEvents(50).then(() => settled.push('poll')));
+  const command = run('analysis.detect', { capture: 'c1' }).then((r) => {
+    settled.push('command');
+    return r;
+  });
+  const r = await command;
+  await Promise.all(polls);
+  assert.equal(r.ok, true, JSON.stringify(r.error));
+  assert.equal(settled[0], 'poll', 'the command did not wait for a worker thread');
 });

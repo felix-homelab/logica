@@ -143,8 +143,9 @@ Details: [MCP](docs/user/mcp.md).
 | **Open** | `.lacap`, FNIRSI `.demo`, sigrok `.sr`, VCD |
 | **Save and export** | `.lacap`; virtual analog values as CSV |
 
-Logica does not change a working analyser's firmware. An analyser that waits in Logica's own
-bootloader gets its firmware back from FNIRSI's firmware file, in the app (ADR 0016). What is known about the FNIRSI hardware (a Pango PGL22G FPGA
+Logica writes firmware only to an analyser that has Logica's own bootloader, which Logica does not
+install, and only when the person confirms it in the app (ADR 0016, 0019). What Logica's own
+firmware is and takes: [the DLA-32 Plus page](docs/user/dla-firmware.md). What is known about the FNIRSI hardware (a Pango PGL22G FPGA
 with 512 MB of DDR3), the official update package and the ways to dump the device is written
 down: [firmware](devices/fnirsi-dla/docs/FIRMWARE.md) ·
 [dumping](devices/fnirsi-dla/docs/DUMPING.md) · [USB protocol](devices/fnirsi-dla/docs/PROTOCOL.md).
@@ -202,7 +203,8 @@ More in [docs/development/building.md](docs/development/building.md).
 
 **Is Logica a replacement for FNIRSI's DLA_Logic software?**
 For capturing and decoding with a DLA-16 Plus or DLA-32 Plus, yes: it drives the analyser's
-own firmware over USB. It does not update the firmware.
+own firmware over USB. It writes firmware only to an analyser that has
+[Logica's own bootloader](docs/user/dla-firmware.md).
 
 **Does it work with sigrok or PulseView captures?**
 It opens `.sr` session files and VCD. Logica is its own code base under Apache-2.0 and shares no
@@ -237,7 +239,8 @@ docs/        user guide, architecture, file formats, development, decisions
 ## Documentation
 
 - For users: [install](docs/user/install.md), [capture](docs/user/capture.md),
-  [decode](docs/user/decode.md), [MCP](docs/user/mcp.md), [command line](docs/user/cli.md).
+  [decode](docs/user/decode.md), [MCP](docs/user/mcp.md), [command line](docs/user/cli.md),
+  [Logica's own firmware for the DLA-32 Plus](docs/user/dla-firmware.md) (experimental).
 - The devices: [FNIRSI DLA-16/32 Plus](devices/fnirsi-dla/README.md), its
   [firmware package](devices/fnirsi-dla/docs/FIRMWARE.md) and
   [dumping guide](devices/fnirsi-dla/docs/DUMPING.md).

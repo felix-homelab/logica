@@ -11,7 +11,8 @@ A second board, an ST NUCLEO-H723ZG, is planned as the bench's main tool: it rea
 JTAG port and the serial console, drives all 32 inputs and measures the outputs. What it is for
 and how it is to be wired is in [nucleo.md](nucleo.md). Its JTAG wires and all 32 inputs are in, and its program
 reads the FPGA's ID and pins and found the FPGA pins of every input (2026-12-11); the rig
-below still uses the Arduino.
+below still uses the Arduino. The long acceptance run with the Nucleo is in
+[nucleo.md](nucleo.md#acceptance-run).
 
 ## Wiring
 

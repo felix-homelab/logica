@@ -24,8 +24,10 @@ same pull request as the change it allows.
 | [0016](0016-firmware-update-in-the-app.md) | Logica updates the firmware of an analyser that waits in our bootloader; only the person, in the app |
 | [0017](0017-bootloader-has-its-own-version.md) | The DLA's bootloader has a version and a release of its own |
 | [0018](0018-bounded-live-capture.md) | A live capture is ended, with its data kept, before memory or disk run out |
+| [0019](0019-standalone-start-and-updates.md) | Our DLA firmware and FPGA design are installed as one package that comes with the app |
 | [0020](0020-one-capture-design-settings-and-report.md) | The DLA has one capture design, and its report is the source of what is offered; settings are confirmed before a capture |
 | [0021](0021-blocks-of-changes.md) | **Proposed:** blocks of changes in the DLA's packed stream |
+| [0022](0022-firmware-has-its-own-version.md) | The DLA's firmware package has a version of its own |
 
 Records 0001 to 0011 were written in the first code base and keep their numbers, because code
 comments cite them; their references were brought up to date for this repository's layout. Other
@@ -36,7 +38,8 @@ decisions of that time that still hold:
 - One maintainer: the merge gate is a pull request with green CI, without an approval
   ([CONTRIBUTING.md](../../CONTRIBUTING.md#reviews)).
 - One version for everything, written in the files ([RELEASING.md](../../RELEASING.md#versioning));
-  since ADR 0017 the DLA's bootloader is the exception.
+  the DLA's bootloader (ADR 0017) and its firmware package (ADR 0022)
+  are the exceptions.
 - Signal Detective, an earlier tool by the same author, is the behavioural reference for detection
   and decoding; its sample captures and answer keys are acceptance tests.
 - Performance budgets are checked on a reference machine; CI only catches large regressions.

@@ -44,3 +44,6 @@ fault "slot 2 takes the wrong time at divide 3" "$divide" "{2'b11, next[0]}" "3'
 fault "the word starts again with every clock" "$modes" "{fill, 2'b00}" "5'd0"
 fault "the folds begin a clock late" "$modes" "(folded || active_before)" "active_before"
 fault "slot 1 has the lanes of slot 0" "$modes" "samples[32*s +: 32]" "samples[32*(s == 1 ? 0 : s) +: 32]"
+fault "a lane that is not in use is let through" "$modes" "beside & used_bits" "beside"
+fault "the lanes in use of 16 channels as at 8" "$modes" "{2{used[15:0]}}" "{4{used[7:0]}}"
+fault "the lanes in use of a fold as at 4" "$modes" "{16{used[1:0]}}" "{8{used[3:0]}}"

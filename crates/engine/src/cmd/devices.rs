@@ -31,6 +31,9 @@ pub struct DeviceEntry {
     pub capturing: bool,
     /// Its outputs as last set while connected (all off on connect); empty when not connected.
     pub outputs: Vec<Output>,
+    /// Why the engine disconnected it by itself (its driver stopped unexpectedly), until it is
+    /// connected again. Its outputs are then not known to be off.
+    pub disconnected_why: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -86,6 +89,7 @@ fn entries_of(e: &Engine) -> Vec<DeviceEntry> {
             holder: e.leases.get(&info.id).cloned(),
             capturing: e.running.iter().any(|r| r.devices.contains(&info.id)),
             outputs: e.devices.get(&info.id).map(|d| d.outputs.clone()).unwrap_or_default(),
+            disconnected_why: e.lost.get(&info.id).cloned(),
         })
         .collect()
 }
@@ -93,12 +97,14 @@ fn entries_of(e: &Engine) -> Vec<DeviceEntry> {
 /// The devices known, without asking hotplug drivers again (for `session.get`).
 pub(crate) fn known_entries(e: &mut Engine) -> Vec<DeviceEntry> {
     catalogue(e, false);
+    e.devices.values_mut().for_each(read_outputs);
     entries_of(e)
 }
 
 /// Every device, asking hotplug drivers again (`device.list`).
 pub(crate) fn entries(e: &mut Engine) -> Vec<DeviceEntry> {
     catalogue(e, true);
+    e.devices.values_mut().for_each(read_outputs);
     entries_of(e)
 }
 
@@ -165,6 +171,7 @@ pub(crate) fn connect(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done, C
             .map(|index| Output { index, enabled: false, frequency_hz: 1_000.0, duty_percent: 50.0 })
             .collect();
         let output_queue = dev.output_queue();
+        e.lost.remove(&i.device);
         e.devices.insert(
             i.device.clone(),
             OpenDevice {
@@ -197,20 +204,51 @@ pub(crate) fn disconnect(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done
     entry(e, &i.device)?;
     use_lease(e, &i.device, &ctx.actor)?;
     need_free(e, &i.device)?;
+    let mut still_on = Vec::new();
     if let Some(mut d) = e.devices.remove(&i.device)
         && let Some(dev) = d.device.as_mut()
     {
         dev.close();
+        // an output the device could not confirm off
+        still_on = (0..dev.capabilities().outputs)
+            .filter(|&index| dev.output_state(index).is_some_and(|output| output.enabled))
+            .map(|index| index.to_string())
+            .collect();
     }
     e.leases.remove(&i.device);
     e.emit(Event::LeaseChanged { device: i.device.clone(), holder: None });
+    if !still_on.is_empty() {
+        return Err(err(
+            ErrorCode::Failed,
+            format!(
+                "{} was disconnected, but it could not confirm that output {} is off. Check what is wired to it, or unplug the analyser.",
+                i.device,
+                still_on.join(", ")
+            ),
+        ));
+    }
     Ok(Done::never(out(&Nothing {}), format!("disconnected {}", i.device)))
 }
 
+/// Takes over what the device says of its outputs ([`Device::output_state`]).
+pub(crate) fn read_outputs(d: &mut OpenDevice) {
+    let Some(device) = &mut d.device else {
+        return;
+    };
+    device.refresh_outputs();
+    for output in &mut d.outputs {
+        if let Some(state) = device.output_state(output.index) {
+            *output = state;
+        }
+    }
+}
+
 fn connected_device<'a>(e: &'a mut Engine, device: &str) -> Result<&'a mut OpenDevice, CommandError> {
-    e.devices
-        .get_mut(device)
-        .ok_or_else(|| err(ErrorCode::InvalidInput, format!("Connect {device} first with device.connect.")))
+    let lost = e.lost.get(device);
+    e.devices.get_mut(device).ok_or_else(|| {
+        let why = lost.map_or_else(|| format!("Connect {device} first with device.connect."), Clone::clone);
+        err(ErrorCode::InvalidInput, why)
+    })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -246,14 +284,18 @@ pub(crate) fn set_output(e: &mut Engine, ctx: &Ctx, i: OutputSetIn) -> Result<Do
         (None, None) => {
             return Err(err(
                 ErrorCode::Busy,
-                "This device cannot change an output while it captures; stop the capture first with capture.stop.",
+                "This device cannot change an output while it captures; it can once the capture has ended, or stop it now with capture.stop.",
             ));
         }
     };
-    applied.map_err(|x| err(ErrorCode::InvalidInput, x.0))?;
-    if let Some(state) = d.outputs.iter_mut().find(|o| o.index == i.output.index) {
+    if applied.is_ok()
+        && let Some(state) = d.outputs.iter_mut().find(|o| o.index == i.output.index)
+    {
         *state = i.output;
     }
+    // what the device says stands, also after an error: it may have switched outputs off
+    read_outputs(d);
+    applied.map_err(|x| err(ErrorCode::InvalidInput, x.0))?;
     Ok(Done::never(out(&Nothing {}), format!("set output {} on {}", i.output.index, i.device)))
 }
 

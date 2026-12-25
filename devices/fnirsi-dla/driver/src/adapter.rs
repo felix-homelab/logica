@@ -17,9 +17,9 @@ use logica_device::{
 use super::boot::{Bootloader, Link, UsbLink};
 use super::capture::{OurAnalyser, can_capture};
 use super::driver::{FnirsiDla, identity, is_real_serial, read_serial};
-use super::firmware::{DlaFirmware, plan_unseen};
+use super::firmware::{DlaFirmware, RunsOurs, plan_unseen};
 use super::ours::Firmware;
-use super::{boot_wire, mcu, ours_wire};
+use super::{boot_wire, mcu, ours_wire, package_wire, why};
 use logica_device::usb::NusbTransport;
 
 const COMMAND_OUT: u8 = 0x02;
@@ -72,16 +72,19 @@ fn what_runs(transport: &mut dyn Transport) -> Runs {
     }
 }
 
-fn in_our_bootloader(transport: &mut dyn Transport) -> bool {
-    what_runs(transport) == Runs::OurBootloader
-}
-
-/// The sentence for an analyser that runs our firmware.
-fn our_firmware_note(version: [u8; 3]) -> String {
-    format!(
-        "It runs Logica's own firmware {}.{}.{}, so its firmware needs no update. It cannot capture yet: that firmware captures on USB 3 with a capture design of Logica's in the FPGA, and this analyser has no design loaded or is on USB 2. Load a design and move it to USB 3 from the bench (dla_fw load, dla_fw usb3 stay).",
-        version[0], version[1], version[2]
-    )
+/// The sentence for an analyser that cannot capture with our firmware when the firmware does not
+/// say why itself: it is on USB 2, or it is a build that cannot relay a capture.
+fn our_firmware_note(version: [u8; 3], link: u8) -> String {
+    let [major, minor, patch] = version;
+    if link == 3 {
+        format!(
+            "It runs Logica's own firmware {major}.{minor}.{patch}, an early build that cannot capture. Update its firmware to use it."
+        )
+    } else {
+        format!(
+            "It is on USB 2, and Logica's own firmware {major}.{minor}.{patch} captures on USB 3 only. Use a USB 3 port and cable, then plug the analyser in again. An early build moves to USB 3 only when told to from the bench (dla_fw usb3 stay)."
+        )
+    }
 }
 
 /// The analyser as the list shows it while it runs our firmware.
@@ -102,7 +105,9 @@ fn our_firmware_listing(
 ) -> DeviceInfo {
     let version = description.version;
     let channels = description.model_name().map_or(32, |(_, channels)| u32::from(channels));
-    let captures = can_capture(description.link, description.capabilities, description.more_capabilities);
+    let why = why::why_not(description);
+    let captures = why.is_none()
+        && can_capture(description.link, description.capabilities, description.more_capabilities);
     let serial = serial.filter(|serial| is_real_serial(serial));
     DeviceInfo {
         id: identity(serial.as_deref(), port.as_deref()),
@@ -113,9 +118,13 @@ fn our_firmware_listing(
         port,
         link_speed,
         channels: if captures { channels } else { 0 },
-        updatable: false,
+        // through our bootloader, which started it (ADR 0019)
+        updatable: true,
         problem: None,
-        waiting: (!captures).then(|| our_firmware_note(version)),
+        // a slow port is not helped by firmware, nor is a design that is still starting
+        needs_firmware: why::design_is_wrong(description)
+            || (!captures && why.is_none() && description.link == 3),
+        waiting: why.or_else(|| (!captures).then(|| our_firmware_note(version, description.link))),
     }
 }
 
@@ -124,11 +133,28 @@ fn waiting_info(transport: NusbTransport) -> Option<DeviceInfo> {
     let (port, link_speed) = (transport.port_path(), transport.link_speed());
     let mut bootloader = Bootloader::identify(UsbLink::new(transport)).ok()?;
     let description = bootloader.describe().ok()?;
-    Some(DeviceInfo {
+    // a model that cannot be read is listed as one that is not known
+    let model = bootloader.model_byte().ok();
+    Some(waiting_listing(&description, model, port, link_speed))
+}
+
+/// What the list says of an analyser in our bootloader, with the model byte that was read.
+fn waiting_listing(
+    description: &boot_wire::Description,
+    model: Option<u8>,
+    port: Option<String>,
+    link_speed: Option<String>,
+) -> DeviceInfo {
+    let name = model.and_then(ours_wire::model_name).map(|(name, _)| name);
+    let advice = if name.is_some() {
+        "Update its firmware to use it."
+    } else {
+        "Logica does not know which model it is, so it writes no firmware to it."
+    };
+    DeviceInfo {
         id: identity(None, port.as_deref()),
         driver: "fnirsi-dla".to_string(),
-        // which of the two it is, is in a part of the flash the bootloader does not read out
-        model: "FNIRSI DLA-16/32 Plus".to_string(),
+        model: name.unwrap_or("FNIRSI DLA-16/32 Plus").to_string(),
         serial: None,
         firmware: None,
         port,
@@ -137,10 +163,11 @@ fn waiting_info(transport: NusbTransport) -> Option<DeviceInfo> {
         updatable: false,
         problem: None,
         waiting: Some(format!(
-            "It waits in its bootloader and cannot capture: {}. Update its firmware to use it.",
+            "It waits in its bootloader and cannot capture: {}. {advice}",
             description.waiting.reason()
         )),
-    })
+        needs_firmware: true,
+    }
 }
 
 /// The analyser as the list shows it when it is connected but cannot be opened.
@@ -162,6 +189,7 @@ fn unopened(error: &DeviceError) -> DeviceInfo {
         updatable: false,
         problem: Some(format!("It is connected, but Logica cannot open it: {} {advice}", error.0)),
         waiting: None,
+        needs_firmware: false,
     }
 }
 
@@ -228,7 +256,7 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
                     "The connected DLA is a different device; reconnect it or refresh the device list.",
                 ));
             }
-            return Ok(Box::new(OurAnalyser::opened(firmware, info)));
+            return Ok(Box::new(OurAnalyser::opened(firmware, info).with_outputs()?));
         }
         let device = FnirsiDla.open(Box::new(transport))?;
         if device.info().id != id {
@@ -249,14 +277,27 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
                 "The connected DLA is a different device; reconnect it or refresh the device list.",
             ));
         }
-        if in_our_bootloader(&mut transport) {
+        let runs = what_runs(&mut transport);
+        if runs == Runs::OurBootloader {
             return Ok(Box::new(DlaUpdate::Waiting(our_bootloader(transport)?)));
         }
         // it runs an application, FNIRSI's or ours: it is sent into the bootloader when the
         // update starts. Both take the two commands that does it with.
         let target = transport.location().to_string();
-        drop(transport);
-        Ok(Box::new(DlaUpdate::Running { target }))
+        let ours = if runs == Runs::OurFirmware {
+            Firmware::identify(UsbLink::new(transport)).ok().map(|firmware| {
+                let description = firmware.description();
+                RunsOurs { version: description.version, model: description.model }
+            })
+        } else {
+            None
+        };
+        Ok(Box::new(DlaUpdate::Running { target, ours }))
+    }
+
+    /// The largest package of ours. FNIRSI's file and a bootloader image are smaller.
+    fn most_firmware_bytes(&self) -> u64 {
+        package_wire::MOST_BYTES as u64
     }
 }
 
@@ -269,6 +310,8 @@ enum DlaUpdate {
     Running {
         /// Where on USB it was when it was opened (`NusbTransport::location`).
         target: String,
+        /// What it says of itself, when it is our firmware.
+        ours: Option<RunsOurs>,
     },
 }
 
@@ -371,7 +414,7 @@ impl FirmwareUpdate for DlaUpdate {
     fn plan(&mut self, file: &[u8]) -> Result<FirmwarePlan, DeviceError> {
         match self {
             Self::Waiting(firmware) => firmware.plan(file),
-            Self::Running { .. } => plan_unseen(file),
+            Self::Running { ours, .. } => plan_unseen(file, *ours),
         }
     }
 
@@ -380,14 +423,13 @@ impl FirmwareUpdate for DlaUpdate {
         file: &[u8],
         progress: &mut dyn FnMut(FirmwareProgress),
     ) -> Result<String, DeviceError> {
-        if let Self::Running { target } = self {
-            // the file is read before the analyser is touched
-            plan_unseen(file)?;
-            *self = Self::Waiting(enter(target, progress)?);
-        }
         match self {
             Self::Waiting(firmware) => firmware.run(file, progress),
-            Self::Running { .. } => Err(DeviceError::new("The analyser is not in its bootloader.")),
+            Self::Running { target, ours } => {
+                // the file is read before the analyser is touched
+                plan_unseen(file, *ours)?;
+                enter(target, progress)?.run_sent(file, progress)
+            }
         }
     }
 }
@@ -414,15 +456,40 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_of_firmware_file_fits_the_limit_for_reading() {
+        let room = boot_wire::APPLICATION_END - boot_wire::APPLICATION_START + boot_wire::FPGA_BYTES;
+        // FNIRSI's: a header sector, the application up to a whole sector, the FPGA image
+        assert!(u64::from(room + 2 * boot_wire::SECTOR_BYTES) < FnirsiDlaEngineDriver.most_firmware_bytes());
+        assert_eq!(FnirsiDlaEngineDriver.most_firmware_bytes(), package_wire::MOST_BYTES as u64);
+    }
+
+    #[test]
     fn the_note_for_our_firmware_says_why_and_what_to_do() {
-        let note = our_firmware_note([0, 2, 0]);
-        assert!(
-            note.contains("0.2.0")
-                && note.contains("USB 3")
-                && note.contains("dla_fw load")
-                && note.contains("needs no update")
-                && !note.contains("Update firmware")
-        );
+        let on_usb2 = our_firmware_note([0, 2, 0], 2);
+        assert!(on_usb2.contains("0.2.0 captures on USB 3 only") && on_usb2.contains("Use a USB 3 port"));
+        assert!(!on_usb2.contains("Update its firmware"), "that does not help on USB 2");
+        assert!(our_firmware_note([0, 2, 0], 3).contains("Update its firmware"));
+    }
+
+    #[test]
+    fn our_firmware_can_be_updated_and_needs_it_only_when_that_helps() {
+        use ours_wire::{DesignState, Usb2Why};
+        let listed = |link, design, usb2_why, capabilities| {
+            let description = ours_wire::Description { design, usb2_why, capabilities, ..described(link) };
+            let info = our_firmware_listing(&description, None, Some("1-2".into()), None);
+            assert!(info.updatable, "{design:?}");
+            (info.waiting.is_some(), info.needs_firmware)
+        };
+        let relays = ours_wire::CAN_RELAY;
+        assert_eq!(listed(3, Some(DesignState::Answered), None, relays), (false, false), "it captures");
+        assert_eq!(listed(3, Some(DesignState::Starting), None, relays), (true, false), "soon ready");
+        for wrong in [DesignState::Silent, DesignState::OtherInterface, DesignState::NotAReport] {
+            assert_eq!(listed(3, Some(wrong), None, relays), (true, true), "{wrong:?}");
+            assert_eq!(listed(2, Some(wrong), Some(Usb2Why::NoHost), relays), (true, true), "{wrong:?}");
+        }
+        assert_eq!(listed(2, None, Some(Usb2Why::NoHost), relays), (true, false), "another port helps");
+        assert_eq!(listed(2, None, None, relays), (true, false), "a firmware that does not say why");
+        assert_eq!(listed(3, None, None, 0), (true, true), "a build that cannot relay");
     }
 
     fn described(link: u8) -> ours_wire::Description {
@@ -434,6 +501,8 @@ mod tests {
             capabilities: ours_wire::CAN_RELAY,
             more_capabilities: ours_wire::CAN_SEND_TO_FPGA,
             fpga_supply_on: true,
+            design: None,
+            usb2_why: None,
         }
     }
 
@@ -449,15 +518,24 @@ mod tests {
     }
 
     #[test]
+    fn a_design_that_does_not_answer_is_not_listed_as_one_that_captures() {
+        let mut silent = described(3);
+        silent.design = Some(ours_wire::DesignState::Silent);
+        let listed = our_firmware_listing(&silent, None, Some("1-2".into()), None);
+        assert_eq!(listed.channels, 0);
+        assert!(listed.waiting.is_some_and(|why| why.contains("does not answer")));
+    }
+
+    #[test]
     fn our_firmware_is_known_by_its_serial_number_on_any_port() {
         let listed = |serial: Option<&str>, port: &str| {
             our_firmware_listing(&described(3), serial.map(Into::into), Some(port.into()), None)
         };
-        let here = listed(Some("00112233AABBCCDD"), "1-2");
-        assert_eq!(here.serial.as_deref(), Some("00112233AABBCCDD"), "the window shows it whole");
-        assert!(here.id.starts_with("usb/sn-") && !here.id.contains("AABB"), "{}", here.id);
-        assert_eq!(listed(Some("00112233AABBCCDD"), "3").id, here.id, "replugged elsewhere");
-        assert_ne!(listed(Some("00112233AABBCCDE"), "1-2").id, here.id, "another analyser");
+        let here = listed(Some("0011906183"), "1-2");
+        assert_eq!(here.serial.as_deref(), Some("0011906183"), "the window shows it whole");
+        assert!(here.id.starts_with("usb/sn-") && !here.id.contains("1190"), "{}", here.id);
+        assert_eq!(listed(Some("0011906183"), "3").id, here.id, "replugged elsewhere");
+        assert_ne!(listed(Some("0011906184"), "1-2").id, here.id, "another analyser");
         for placeholder in [Some("1337"), Some("0123456789"), Some(""), None] {
             let info = listed(placeholder, "1-2");
             assert_eq!((info.serial, info.id.as_str()), (None, "usb/1-2"), "{placeholder:?}");
@@ -476,5 +554,27 @@ mod tests {
         assert_eq!(found(&["1/1", "2/7"]).as_deref(), Some("2/7"), "the only one that is new");
         assert_eq!(found(&["1/1", "2/7", "2/8"]), None, "two new ones: it is not clear");
         assert_eq!(found(&["2/2", "1/1", "2/8"]).as_deref(), Some("2/2"));
+    }
+
+    #[test]
+    fn an_analyser_in_the_bootloader_is_listed_by_its_model() {
+        let description = boot_wire::Description {
+            protocol: boot_wire::PROTOCOL_VERSION,
+            waiting: boot_wire::Wait::NoRecord,
+            record: None,
+        };
+        let listed = |model| waiting_listing(&description, model, Some("1-2".into()), None);
+        for (byte, name) in [(0xFA, "FNIRSI DLA-32 Plus"), (0xFC, "FNIRSI DLA-16 Plus")] {
+            let info = listed(Some(byte));
+            assert_eq!(info.model, name);
+            assert!(info.needs_firmware);
+            assert!(info.waiting.unwrap().contains("Update its firmware"));
+        }
+        for unknown in [None, Some(0xFF), Some(0x00), Some(0x32)] {
+            let info = listed(unknown);
+            assert_eq!(info.model, "FNIRSI DLA-16/32 Plus", "{unknown:?}");
+            assert!(info.waiting.unwrap().contains("does not know which model"), "{unknown:?}");
+            assert_eq!((info.id.as_str(), info.channels), ("usb/1-2", 0));
+        }
     }
 }

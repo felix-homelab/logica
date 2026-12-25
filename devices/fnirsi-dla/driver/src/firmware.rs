@@ -1,8 +1,10 @@
 //! Updating an analyser that waits in our bootloader, from FNIRSI's firmware file
-//! (`devices/fnirsi-dla/docs/FIRMWARE.md`, "The container"; ADR 0016).
+//! (`devices/fnirsi-dla/docs/FIRMWARE.md`, "The container"; ADR 0016) or from a package of ours
+//! (`devices/fnirsi-dla/docs/package.md`; ADR 0019).
 //!
-//! [`Package`] reads the file: a header that names two images, the MCU application and the FPGA
-//! image. [`DlaFirmware`] is the analyser opened for an update, as the engine uses it
+//! [`Package`] reads FNIRSI's file: a header that names two images, the MCU application and the
+//! FPGA image. A package of ours holds the same two and says what it is for; both go the same way
+//! from there. [`DlaFirmware`] is the analyser opened for an update, as the engine uses it
 //! (`logica_device::FirmwareUpdate`): it compares both images with what the analyser holds,
 //! writes only what differs through [`crate::boot`], in the order that never starts a new
 //! application with an old FPGA image or the reverse, and starts the firmware.
@@ -15,8 +17,14 @@
 
 use logica_device::{DeviceError, FirmwarePart, FirmwarePlan, FirmwareProgress, FirmwareUpdate};
 
-use crate::boot::{BootError, Bootloader, Image, Kind, Link, Memory, Pair, Progress, Stage};
-use crate::boot_wire::{BOOTLOADER_BYTES, BOOTLOADER_MARK};
+use crate::boot::{BootError, Bootloader, Held, Image, Link, Memory, Pair, Progress, Stage};
+use crate::boot_wire::{APPLICATION_START, BOOTLOADER_BYTES, BOOTLOADER_MARK, KIND_VENDOR};
+use crate::ours_wire::{FIRMWARE_MARK, model_name};
+use crate::package_wire::is_package;
+
+mod file;
+
+use file::{File, Firmware, Installed};
 
 /// The header's length; the images follow it.
 const HEADER_BYTES: usize = 0x1000;
@@ -34,38 +42,63 @@ pub fn bootloader_image(file: &[u8]) -> bool {
     file.len() <= BOOTLOADER_BYTES as usize && file.get(4..8) == Some(&BOOTLOADER_MARK[..])
 }
 
+/// What an analyser that runs our firmware says of itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunsOurs {
+    pub version: [u8; 3],
+    pub model: u8,
+}
+
 /// What a firmware file would write, read from the file alone, for an analyser that still runs
-/// its application and so cannot be compared with it yet.
-pub fn plan_unseen(file: &[u8]) -> Result<FirmwarePlan, DeviceError> {
+/// its application and so cannot be compared with it yet. `runs` is what our firmware says of
+/// itself, when that is what runs.
+pub fn plan_unseen(file: &[u8], runs: Option<RunsOurs>) -> Result<FirmwarePlan, DeviceError> {
     let state = "The analyser runs its firmware. To update it, Logica restarts it into its bootloader first, compares the file with what it holds, and writes only what differs.".to_string();
-    if bootloader_image(file) {
-        return Ok(FirmwarePlan {
-            state,
-            parts: vec![FirmwarePart {
-                name: BOOTLOADER.to_string(),
-                label: None,
-                bytes: file.len() as u64,
-                installed: false,
-            }],
-            notes: bootloader_notes(false),
-        });
-    }
-    let package = Package::parse(file).map_err(DeviceError::new)?;
-    let part = |name: &str, part: &Part<'_>| FirmwarePart {
+    let firmware = match File::read(file)? {
+        File::Bootloader => {
+            return Ok(FirmwarePlan {
+                state,
+                parts: vec![bootloader_part(file, false)],
+                notes: bootloader_notes(false),
+            });
+        }
+        File::Firmware(firmware) => firmware,
+    };
+    let model = if let Some(ours) = &firmware.ours {
+        // which bootloader it has is seen only there
+        firmware.check_for(runs.map_or(ours.model, |runs| runs.model), u8::MAX)?;
+        format!(
+            "The package is for the {}. Once the analyser is in its bootloader, Logica asks it for its model and writes nothing to another one.",
+            model_name(ours.model).map_or("DLA-16/32 Plus", |(name, _)| name)
+        )
+    } else {
+        "If the FPGA image is written, it must be the one for this model (16 or 32 channels). The file does not say which model it is for.".to_string()
+    };
+    let mut notes: Vec<String> =
+        firmware.change(runs.map(|runs| Installed::Ours(runs.version))).into_iter().collect();
+    notes.extend([
+        "What the analyser holds already is not written again; which images that are is known only once it is in its bootloader.".to_string(),
+        model,
+        STOPS_AND_RESTARTS.to_string(),
+    ]);
+    Ok(FirmwarePlan { state, parts: firmware_parts(&firmware.images, false, false), notes })
+}
+
+const STOPS_AND_RESTARTS: &str = "When the update is done, the analyser restarts with this firmware. If the update stops, for example because the cable is pulled, the analyser waits in its bootloader and the update can be run again.";
+
+fn bootloader_part(file: &[u8], installed: bool) -> FirmwarePart {
+    FirmwarePart { name: BOOTLOADER.to_string(), label: None, bytes: file.len() as u64, installed }
+}
+
+/// Both images, and whether the analyser holds them.
+fn firmware_parts(images: &Package<'_>, application: bool, fpga: bool) -> Vec<FirmwarePart> {
+    let part = |name: &str, part: &Part<'_>, installed| FirmwarePart {
         name: name.to_string(),
         label: Some(part.label.clone()),
         bytes: part.bytes.len() as u64,
-        installed: false,
+        installed,
     };
-    Ok(FirmwarePlan {
-        state,
-        parts: vec![part(APPLICATION, &package.application), part(FPGA, &package.fpga)],
-        notes: vec![
-            "What the analyser holds already is not written again; which images that are is known only once it is in its bootloader.".to_string(),
-            "If the FPGA image is written, it must be the one for this model (16 or 32 channels). The file does not say which model it is for.".to_string(),
-            "If the update stops, the analyser waits in its bootloader and the update can be run again.".to_string(),
-        ],
-    })
+    vec![part(APPLICATION, &images.application, application), part(FPGA, &images.fpga, fpga)]
 }
 
 fn bootloader_notes(installed: bool) -> Vec<String> {
@@ -135,6 +168,18 @@ fn record<'a>(file: &'a [u8], index: usize, prefix: &str, what: &str) -> Result<
 }
 
 impl<'a> Package<'a> {
+    /// For the bench tool, which takes a firmware file or a plain image: the package when
+    /// `file` starts like one (its first record names the application), refused when it then
+    /// is not a whole one; `None` for a plain image, which starts with an instruction. A package
+    /// of ours is refused: the tool writes one image or FNIRSI's file, and would take the whole
+    /// package for an image.
+    pub fn recognise(file: &'a [u8]) -> Result<Option<Self>, String> {
+        if is_package(file) {
+            return Err("This is a firmware package of Logica with both images, not a plain image. Install it in the app with \"Update firmware…\", which checks what it is for and writes both images in the safe order; here, use the .bin images it was made from.".to_string());
+        }
+        if file.starts_with(b"APP") { Self::parse(file).map(Some) } else { Ok(None) }
+    }
+
     /// Reads a firmware file. Everything the header says is checked against the file; a file
     /// that is something else is refused with the reason.
     pub fn parse(file: &'a [u8]) -> Result<Self, String> {
@@ -165,23 +210,78 @@ fn step_text(what: &str, step: Progress) -> Option<String> {
     }
 }
 
-/// Both images of FNIRSI's package, as they are written.
-fn pair(package: &Package<'_>) -> Result<Pair, DeviceError> {
-    Ok(Pair {
-        application: Image::application(package.application.bytes).map_err(device)?,
-        fpga: Image::fpga(package.fpga.bytes).map_err(device)?,
-        kind: Kind::Vendor,
-    })
-}
-
 /// An analyser in our bootloader, opened for an update.
 pub struct DlaFirmware<L: Link> {
     boot: Bootloader<L>,
+    /// The update has come to its first command that changes flash.
+    changed: bool,
 }
 
 impl<L: Link> DlaFirmware<L> {
     pub fn new(boot: Bootloader<L>) -> Self {
-        Self { boot }
+        Self { boot, changed: false }
+    }
+
+    /// The analyser's model byte and name, or why no firmware may be written to it: the FPGA
+    /// image is for one model, and a model is never guessed.
+    pub fn model(&mut self) -> Result<(u8, &'static str), DeviceError> {
+        let byte = self.boot.model_byte().map_err(|error| {
+            DeviceError::new(format!(
+                "Logica could not read which model the analyser is, so it writes no firmware to it: {error}"
+            ))
+        })?;
+        model_name(byte).map(|(name, _)| (byte, name)).ok_or_else(|| {
+            DeviceError::new(format!(
+                "The analyser's factory settings hold the model byte {byte:#04x}, which is neither a DLA-32 Plus (0xfa) nor a DLA-16 Plus (0xfc). The FPGA image is made for one model, so Logica writes no firmware to it."
+            ))
+        })
+    }
+
+    /// Whether `firmware` may be written to this analyser, by what the analyser itself says: its
+    /// model's name, or why not.
+    fn admit(&mut self, firmware: &Firmware<'_>) -> Result<&'static str, DeviceError> {
+        let (model, name) = self.model()?;
+        let protocol = self.boot.describe().map_err(device)?.protocol;
+        firmware.check_for(model, protocol)?;
+        Ok(name)
+    }
+
+    /// The firmware the record in force is for, when the flash holds it. Ours says its version.
+    fn installed(&mut self, held: &Held) -> Result<Option<Installed>, DeviceError> {
+        let Some(record) = held.record.filter(|_| held.recorded) else {
+            return Ok(None);
+        };
+        if self.boot.code_word(APPLICATION_START + 4).map_err(device)? == FIRMWARE_MARK {
+            let [version @ .., _] = self.boot.code_word(APPLICATION_START + 8).map_err(device)?;
+            return Ok(Some(Installed::Ours(version)));
+        }
+        Ok((record.kind == KIND_VENDOR).then_some(Installed::Vendor))
+    }
+
+    /// [`FirmwareUpdate::run`] for an analyser that was sent into its bootloader for it: when the
+    /// update is refused before anything was changed, the analyser is not left waiting but
+    /// started again. That also wakes a flash that sleeps, if our firmware runs on it.
+    pub fn run_sent(
+        &mut self,
+        file: &[u8],
+        progress: &mut dyn FnMut(FirmwareProgress),
+    ) -> Result<String, DeviceError> {
+        self.changed = false;
+        self.update(file, progress).map_err(|why| {
+            if self.changed {
+                return why;
+            }
+            let back = match self.start_again() {
+                Ok(()) => "it was restarted into its firmware again.".to_string(),
+                Err(error) => format!("it could not be restarted and waits in its bootloader: {error}"),
+            };
+            DeviceError::new(format!("{why} Nothing in the analyser was changed, and {back}"))
+        })
+    }
+
+    fn start_again(&mut self) -> Result<(), DeviceError> {
+        self.boot.set_boot_selection(false).map_err(device)?;
+        self.boot.restart().map_err(device)
     }
 
     /// Takes the bootloader back (the tests look at the device afterwards).
@@ -207,6 +307,7 @@ impl<L: Link> DlaFirmware<L> {
             let mut written = 0;
             self.boot
                 .replace(file, &mut |step| {
+                    self.changed = true;
                     let step = match step {
                         Progress::Erase { .. } => return,
                         Progress::Program { done, .. } => {
@@ -244,6 +345,7 @@ impl<L: Link> DlaFirmware<L> {
         let mut done = 0;
         self.boot
             .update(pair, &held, &mut |stage| {
+                self.changed = true;
                 let step = match stage {
                     Stage::Mark => Some("Recording that the FPGA image is being replaced".to_string()),
                     Stage::Fpga(step) => {
@@ -284,39 +386,66 @@ impl<L: Link> DlaFirmware<L> {
         did.push("started the firmware".to_string());
         Ok(did.join(", "))
     }
+
+    fn update(
+        &mut self,
+        file: &[u8],
+        progress: &mut dyn FnMut(FirmwareProgress),
+    ) -> Result<String, DeviceError> {
+        let firmware = match File::read(file)? {
+            File::Bootloader => return self.run_bootloader(file, progress),
+            File::Firmware(firmware) => firmware,
+        };
+        let pair = firmware.pair()?;
+        self.admit(&firmware)?;
+        self.write(&firmware.images, &pair, progress)
+    }
 }
 
 impl<L: Link + Send> FirmwareUpdate for DlaFirmware<L> {
     fn plan(&mut self, file: &[u8]) -> Result<FirmwarePlan, DeviceError> {
-        if bootloader_image(file) {
-            let installed = self.holds_bootloader(file)?;
-            let waiting = self.boot.describe().map_err(device)?.waiting.reason();
-            return Ok(FirmwarePlan {
-                state: format!("The analyser waits in its bootloader: {waiting}."),
-                parts: vec![FirmwarePart {
-                    name: BOOTLOADER.to_string(),
-                    label: None,
-                    bytes: file.len() as u64,
-                    installed,
-                }],
-                notes: bootloader_notes(installed),
-            });
-        }
-        let package = Package::parse(file).map_err(DeviceError::new)?;
-        let pair = pair(&package)?;
+        let firmware = match File::read(file)? {
+            File::Bootloader => {
+                let installed = self.holds_bootloader(file)?;
+                let waiting = self.boot.describe().map_err(device)?.waiting.reason();
+                return Ok(FirmwarePlan {
+                    state: format!("The analyser waits in its bootloader: {waiting}."),
+                    parts: vec![bootloader_part(file, installed)],
+                    notes: bootloader_notes(installed),
+                });
+            }
+            File::Firmware(firmware) => firmware,
+        };
+        let pair = firmware.pair()?;
+        let model = self.admit(&firmware)?;
         let held = self.boot.compare(&pair).map_err(device)?;
+        if let Some(why) = held.refusal() {
+            return Err(DeviceError::new(why));
+        }
         let mut notes = Vec::new();
-        if !held.fpga {
+        if !held.all_of(&pair) {
+            notes.extend(firmware.change(self.installed(&held)?));
+        }
+        if held.fpga_empty {
             notes.push(
-                "The FPGA image must be the one for this model (16 or 32 channels). The file does not say which model it is for, and the analyser cannot tell: with the other model's image it cannot capture until the right file is installed."
+                "The flash with the FPGA image (U38) reads as empty. If the update cannot write it, it sleeps: unplug the analyser, plug it in again, and run the update again."
                     .to_string(),
             );
+        }
+        if !held.fpga && firmware.ours.is_none() {
+            notes.push(format!(
+                "This analyser is the {model}, and the FPGA image must be the one for it. The file does not say which model it is for: with the other model's image the analyser cannot capture until the right file is installed."
+            ));
         }
         if held.fpga && held.application && !held.all_of(&pair) {
-            notes.push(
-                "The analyser holds both images already, but the bootloader has no record that says so. The update writes only that record."
-                    .to_string(),
-            );
+            let record = if held.record.is_some() {
+                "the bootloader's record is not the one this firmware gets"
+            } else {
+                "the bootloader has no record that says so"
+            };
+            notes.push(format!(
+                "The analyser holds both images already, but {record}. The update writes only that record."
+            ));
         }
         if held.all_of(&pair) {
             notes.push(
@@ -324,23 +453,11 @@ impl<L: Link + Send> FirmwareUpdate for DlaFirmware<L> {
                     .to_string(),
             );
         } else {
-            notes.push(
-                "If the update stops, for example because the cable is pulled, the analyser waits in its bootloader and the update can be run again."
-                    .to_string(),
-            );
+            notes.push(STOPS_AND_RESTARTS.to_string());
         }
-        let part = |name: &str, part: &Part<'_>, installed| FirmwarePart {
-            name: name.to_string(),
-            label: Some(part.label.clone()),
-            bytes: part.bytes.len() as u64,
-            installed,
-        };
         Ok(FirmwarePlan {
             state: format!("The analyser waits in its bootloader: {}.", held.waiting.reason()),
-            parts: vec![
-                part(APPLICATION, &package.application, held.application),
-                part(FPGA, &package.fpga, held.fpga),
-            ],
+            parts: firmware_parts(&firmware.images, held.application, held.fpga),
             notes,
         })
     }
@@ -350,11 +467,7 @@ impl<L: Link + Send> FirmwareUpdate for DlaFirmware<L> {
         file: &[u8],
         progress: &mut dyn FnMut(FirmwareProgress),
     ) -> Result<String, DeviceError> {
-        if bootloader_image(file) {
-            return self.run_bootloader(file, progress);
-        }
-        let package = Package::parse(file).map_err(DeviceError::new)?;
-        self.write(&package, &pair(&package)?, progress)
+        self.update(file, progress)
     }
 }
 

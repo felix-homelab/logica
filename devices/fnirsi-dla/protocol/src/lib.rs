@@ -9,16 +9,20 @@
 //! [`packed`] is the sample stream our own gateware sends (`gateware/`), compressed and in
 //! counted, checked blocks.
 //!
+//! [`package`] is the file that holds our MCU firmware and our FPGA design, for an update.
+//!
 //! [`trigger`] is the reference for the trigger of our own capture design.
 //!
 //! This crate is only data layout and checksums, with no USB and no engine types, so the host
 //! driver and, later, the firmware in this repository can share one definition.
 
+pub mod bench;
 pub mod boot;
 pub mod design;
 pub mod fpga;
 pub mod mcu;
 pub mod ours;
+pub mod package;
 pub mod packed;
 pub mod settings;
 pub mod trigger;
