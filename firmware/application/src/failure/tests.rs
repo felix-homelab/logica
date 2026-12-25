@@ -42,7 +42,7 @@ fn the_numbers_are_the_hosts() {
     assert_eq!((FORMAT, REQUEST), (wire::FORMAT, wire::REQUEST));
     assert_eq!(
         [NO_SEARCH, BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN, RESTARTS_SILENT],
-        wire::BEHAVIOURS.map(|(bit, ..)| bit)
+        wire::BEHAVIOURS.map(|(bit, ..)| bit)[..5]
     );
     assert_eq!(
         [CONFIRMED, GIVEN_UP, SURVIVED, STOPPED, BLOCK_RESTARTED],

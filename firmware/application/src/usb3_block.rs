@@ -23,8 +23,9 @@ use logica_dla_firmware::events::{
     Again, Aside, Block, Burst, Event, LOOK_US, Later, SEQUENCE, TICKS_PER_US, TRANSACTION, acknowledge,
 };
 use logica_dla_firmware::failure::{
-    self, Asked, BETWEEN_BURSTS, HEAD_WORDS, HELD_LOOKS_AGAIN, NO_SEARCH, READY_GAP_US, REPLY_LEFT_MS,
-    RESTARTS_SILENT, Reason, SPACED_READY, SideState, State, Step, StreamMet, StreamState, UNARMED_MS,
+    self, Asked, BETWEEN_BURSTS, CLEARS_AFTER, HEAD_WORDS, HELD_LOOKS_AGAIN, HOLDS_OTHERS, HOLDS_OWN,
+    NO_SEARCH, READY_GAP_US, REPLY_LEFT_MS, RESTARTS_SILENT, Reason, SPACED_READY, SideState, State, Step,
+    StreamMet, StreamState, UNARMED_MS,
 };
 use logica_dla_firmware::hspi::{SC_NUMBER, SC_TOGGLE};
 use logica_dla_firmware::link::{Host, Seen};
@@ -105,6 +106,62 @@ fn tell_host(value: u32) {
         wait_to_tell();
     }
     USB_FC_CTRL.write(value);
+    mark(MARK_TOLD, value);
+}
+
+/// The last changes of what the block says of the stream's and the command's endpoint, for the
+/// bench (#300). Words 0 to 19: how many changes there were, whether the log stands, and how often
+/// another endpoint's event was first seen in each microsecond of a burst (15: later) and, last,
+/// with no burst out. Then the changes, four words each: the time, the stream's register, the
+/// command's, and the status with a mark of the firmware's own steps above it.
+static TRACE: [AtomicU32; 20 + 4 * CHANGES] = [const { AtomicU32::new(0) }; 20 + 4 * CHANGES];
+const CHANGES: usize = 64;
+const MARK_TOLD: u32 = 1;
+const MARK_CLEARED: u32 = 2;
+const MARK_BURST: u32 = 3;
+const MARK_TROUBLE: u32 = 4;
+
+#[inline(always)]
+fn change(info: u32) {
+    if TRACE[1].load(Relaxed) != 0 {
+        return;
+    }
+    let many = TRACE[0].load(Relaxed);
+    let at = 20 + 4 * (many as usize % CHANGES);
+    TRACE[at].store(now(), Relaxed);
+    TRACE[at + 1].store(UEP1_TX_CTRL.read(), Relaxed);
+    TRACE[at + 2].store(UEP2_RX_CTRL.read(), Relaxed);
+    TRACE[at + 3].store(info, Relaxed);
+    TRACE[0].store(many.wrapping_add(1), Relaxed);
+}
+
+#[unsafe(link_section = ".data.stream")]
+#[inline(never)]
+fn mark(kind: u32, value: u32) {
+    change(kind << 24 | (value & 0xFF) << 16 | USB_STATUS.read() & 0xFFFF);
+}
+
+/// Notes what the block says if it says something else than before. Returns whether the status
+/// changed.
+#[unsafe(link_section = ".data.stream")]
+#[inline(never)]
+fn sample(status: u32) -> bool {
+    let last = 20 + 4 * (TRACE[0].load(Relaxed).wrapping_sub(1) as usize % CHANGES);
+    // the timestamps' bit comes and goes by itself
+    let named = (TRACE[last + 3].load(Relaxed) ^ status) & 0xFFF7 != 0;
+    if named
+        || TRACE[last + 1].load(Relaxed) != UEP1_TX_CTRL.read()
+        || TRACE[last + 2].load(Relaxed) != UEP2_RX_CTRL.read()
+    {
+        change(status & 0xFFFF);
+    }
+    named
+}
+
+pub fn trace_page(page: u8) -> [u32; 15] {
+    core::array::from_fn(|index| {
+        TRACE.get(usize::from(page) * 15 + index).map_or(0, |place| place.load(Relaxed))
+    })
 }
 
 #[cold]
@@ -567,6 +624,8 @@ pub struct Port {
     /// came by.
     replied: u32,
     unarmed_ms: u32,
+    /// Since when another endpoint's event is left standing (#300).
+    stands_since: Option<u32>,
     turned: u32,
 }
 
@@ -796,6 +855,7 @@ impl Port {
             silent: false,
             replied: now(),
             unarmed_ms: 0,
+            stands_since: None,
             turned: now(),
         }
     }
@@ -920,6 +980,9 @@ impl Port {
             crossed: 0,
             lost: 0,
         });
+        for place in &TRACE {
+            place.store(0, Relaxed);
+        }
         self.step(Step::StreamStarted, test.packets, now());
         self.send_burst();
     }
@@ -976,6 +1039,8 @@ impl Port {
                 if stream.nudged != stream.number {
                     let number = stream.number;
                     stream.nudged = number;
+                    mark(MARK_TROUBLE, 0);
+                    TRACE[1].store(1, Relaxed);
                     self.trial.note_last(STREAM_NUDGED, number);
                     self.step(Step::ToldAgain, waiting.to_le_bytes()[0], now());
                     self.trouble(Reason::ToldAgain, 0, bulk_controls());
@@ -1058,7 +1123,13 @@ impl Port {
                 return;
             }
             let status = USB_STATUS.read();
+            let changed = sample(status);
             if Event::STREAM.is_named_by(status) {
+                if self.behaviour & HOLDS_OWN != 0 {
+                    let from = now();
+                    while ticks_since(from) < 40 * TICKS_PER_US {}
+                }
+                mark(MARK_BURST, 0);
                 self.stream_event(false);
                 armed = true;
                 continue;
@@ -1080,10 +1151,47 @@ impl Port {
                     armed = true;
                 }
             }
-            if armed || status & TRANSACTION != 0 {
+            if status & TRANSACTION != 0 {
+                if changed {
+                    self.note_phase();
+                }
+                if self.leaves_alone() {
+                    continue;
+                }
+                return;
+            }
+            if armed {
                 return;
             }
         }
+    }
+
+    /// Whether another endpoint's event is to stand for now, for the bench (#300): for 200 µs, or
+    /// until the burst that is out has gone by its sequence number, 40 µs at most, as one the host
+    /// stopped does not go whole.
+    #[unsafe(link_section = ".data.stream")]
+    #[inline(never)]
+    fn leaves_alone(&mut self) -> bool {
+        let Some(stream) = &self.stream else { return false };
+        if self.behaviour & HOLDS_OTHERS != 0 {
+            let since = *self.stands_since.get_or_insert(now());
+            return ticks_since(since) < 200 * TICKS_PER_US;
+        }
+        self.behaviour & CLEARS_AFTER != 0
+            && stream.burst.waiting != 0
+            && !stream.burst.is_whole(UEP1_TX_CTRL.read())
+            && ticks_since(stream.burst.armed) < 40 * TICKS_PER_US
+    }
+
+    #[inline(never)]
+    fn note_phase(&self) {
+        let phase = match &self.stream {
+            Some(stream) if stream.burst.waiting != 0 => {
+                (ticks_since(stream.burst.armed) / TICKS_PER_US).min(15) as usize
+            }
+            _ => 16,
+        };
+        TRACE[2 + phase].store(TRACE[2 + phase].load(Relaxed).wrapping_add(1), Relaxed);
     }
 
     /// The host took packets of the stream; `late` when their event was lost.
@@ -1583,10 +1691,17 @@ impl Port {
         if status & USB_TIMESTAMP != 0 {
             USB_STATUS.write(USB_TIMESTAMP);
         }
-        if enumerate && let Some(event) = Event::of(status) {
+        if enumerate
+            && !self.leaves_alone()
+            && let Some(event) = Event::of(status)
+        {
+            self.stands_since = None;
             let commands = self.serve == Serve::Commands;
             let burst_out = self.stream.as_ref().is_some_and(|stream| stream.burst.waiting != 0);
             let waits = self.behaviour & BETWEEN_BURSTS != 0 && burst_out;
+            if self.stream.is_some() {
+                mark(MARK_CLEARED, 0);
+            }
             match event {
                 Event::CONTROL_OUT | Event::CONTROL_IN if waits => {
                     self.heard = true;

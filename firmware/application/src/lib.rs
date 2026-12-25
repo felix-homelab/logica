@@ -50,6 +50,10 @@ pub trait Hardware {
     /// link interrupt enables, link interrupt flags, link status, USB control, USB status and
     /// the endpoint enables. Reading changes nothing.
     fn read_usb3(&mut self) -> [u32; 8];
+    /// Fifteen words of the bench's trace (#300).
+    fn read_trace(&mut self, _page: u8) -> [u32; 15] {
+        [0; 15]
+    }
     /// Sets one line to the FPGA. The caller has checked that it may ([`lines::Setting::check`]).
     fn set_line(&mut self, setting: lines::Setting);
     /// One exchange with the flash U38 as its master: selects it, sends `out`, fills `into`,

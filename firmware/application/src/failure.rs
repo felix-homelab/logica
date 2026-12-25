@@ -33,8 +33,15 @@ pub const HELD_LOOKS_AGAIN: u8 = 0x08;
 /// The firmware starts its USB 3 block again when something waits for the host and nothing was
 /// heard on any endpoint for [`crate::stall::SILENT_MS`].
 pub const RESTARTS_SILENT: u8 = 0x10;
+/// For the bench (#300): another endpoint's event is left standing for 200 µs.
+pub const HOLDS_OTHERS: u8 = 0x20;
+/// For the bench (#300): nothing at all is written for another endpoint's event until the burst has
+/// gone.
+pub const CLEARS_AFTER: u8 = 0x40;
+/// For the bench (#300): the stream's own event is left standing for 40 µs.
+pub const HOLDS_OWN: u8 = 0x80;
 /// Every behaviour there is.
-pub const BEHAVIOURS: u8 = NO_SEARCH | BETWEEN_BURSTS | SPACED_READY | HELD_LOOKS_AGAIN | RESTARTS_SILENT;
+pub const BEHAVIOURS: u8 = 0xFF;
 pub const READY_GAP_US: u32 = 2;
 /// With [`BETWEEN_BURSTS`], an event waits this long at most: a burst nobody takes would
 /// otherwise keep out the command that ends its stream.
@@ -398,6 +405,7 @@ impl Recorder {
 
     /// Switches exactly these on. `false`, and nothing changes, when there is no such one.
     pub fn set_behaviour(&mut self, behaviour: u8) -> bool {
+        #[allow(clippy::bad_bit_mask)]
         let known = behaviour & !BEHAVIOURS == 0;
         if known {
             self.beat.behaviour = behaviour.into();

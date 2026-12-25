@@ -37,8 +37,11 @@ pub const BETWEEN_BURSTS: u8 = 0x02;
 pub const SPACED_READY: u8 = 0x04;
 pub const HELD_LOOKS_AGAIN: u8 = 0x08;
 pub const RESTARTS_SILENT: u8 = 0x10;
+pub const HOLDS_OTHERS: u8 = 0x20;
+pub const CLEARS_AFTER: u8 = 0x40;
+pub const HOLDS_OWN: u8 = 0x80;
 /// Their names for a command line, and what each does.
-pub const BEHAVIOURS: [(u8, &str, &str); 5] = [
+pub const BEHAVIOURS: [(u8, &str, &str); 8] = [
     (
         NO_SEARCH,
         "no-search",
@@ -60,6 +63,13 @@ pub const BEHAVIOURS: [(u8, &str, &str); 5] = [
         "restarts-silent",
         "the firmware starts its USB 3 side again when something waits for the computer and nothing was heard for 1 s",
     ),
+    (HOLDS_OTHERS, "holds-others", "#300: another endpoint's event is left standing for 200 µs"),
+    (
+        CLEARS_AFTER,
+        "clears-after",
+        "#300: nothing is written for another endpoint's event while a burst is out",
+    ),
+    (HOLDS_OWN, "holds-own", "#300: the stream's own event is left standing for 40 µs"),
 ];
 
 /// Reads the record from byte `offset` on.

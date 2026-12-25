@@ -2221,6 +2221,10 @@ fn run() -> Result<(), String> {
         }
     }
 
+    if std::env::var_os("LOGICA_TRACE").is_some() {
+        show_trace(&firmware.trace().map_err(failed)?);
+    }
+
     match plan {
         Plan::Describe => {}
         Plan::Design => design(&mut firmware)?,
@@ -2521,6 +2525,54 @@ fn run() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The bench's trace of a stream (#300): what the block said, one line a change.
+fn show_trace(words: &[u32]) {
+    let word = |index: usize| words.get(index).copied().unwrap_or(0);
+    let many = word(0);
+    println!(
+        "trace: {many} changes, {}",
+        if word(1) == 1 { "stopped by a burst nobody took" } else { "still running" }
+    );
+    println!(
+        "trace: another endpoint's event first seen in microsecond 0 to 14 of a burst, later, and with none out: {:?}",
+        &words[2..19]
+    );
+    let kept = many.min(64);
+    let at = |nth: u32| 20 + 4 * (nth as usize % 64);
+    let last = word(at(many.wrapping_sub(1)));
+    for nth in many - kept..many {
+        let from = at(nth);
+        let (time, stream, command, info) = (word(from), word(from + 1), word(from + 2), word(from + 3));
+        let status = info & 0xFFFF;
+        let who = if status & 1 == 0 {
+            "no event".to_owned()
+        } else {
+            format!(
+                "event of endpoint {} {}",
+                status >> 8 & 7,
+                if status >> 12 & 1 == 1 { "in" } else { "out" }
+            )
+        };
+        let step = match (info >> 24, info >> 16 & 0xFF) {
+            (1, value) if value & 0x3F == 0x07 => {
+                format!("; told the host of {} packets", value >> 6 & 3 | (stream >> 16 & 0x1C))
+            }
+            (1, value) => format!("; told the host ({value:#04x})"),
+            (2, _) => "; the event is handled".to_owned(),
+            (3, _) => "; the burst's event is handled".to_owned(),
+            (4, _) => "; nobody took the burst".to_owned(),
+            _ => String::new(),
+        };
+        println!(
+            "trace: {:>10.1} us  stream {stream:#010x} ({} left, next {}, answer {}), command {command:#010x}, {who}{step}",
+            -f64::from(time.wrapping_sub(last)) / 15.0,
+            stream >> 16 & 0x1F,
+            stream >> 21 & 0x1F,
+            stream >> 26 & 3,
+        );
+    }
 }
 
 #[cfg(test)]

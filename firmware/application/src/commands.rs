@@ -568,6 +568,13 @@ impl Commands {
                     result[3] = REFUSED_NOT_TRIED;
                 }
             },
+            STREAM_TEST if command.get(3) == Some(&2) => {
+                let page = command.get(2).copied().unwrap_or(0);
+                for (index, word) in hardware.read_trace(page).iter().enumerate() {
+                    let at = 4 + 4 * index;
+                    result[at..at + 4].copy_from_slice(&word.to_le_bytes());
+                }
+            }
             STREAM_TEST => {
                 let bursts = command
                     .get(4..8)

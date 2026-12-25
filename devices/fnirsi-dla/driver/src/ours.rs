@@ -437,6 +437,24 @@ impl<L: Link> Firmware<L> {
         self.exchange(&wire::survey_usb3(starts, on, off, link_cfg), wire::parse_try_usb3)
     }
 
+    /// The bench's trace of the last stream (#300), in words.
+    pub fn trace(&mut self) -> Result<Vec<u32>, FirmwareError> {
+        let mut words = Vec::new();
+        for page in 0..19 {
+            words.extend(self.exchange(&[0x0A, wire::STREAM_TEST, page, 2], |raw| {
+                Ok(raw
+                    .get(4..)
+                    .unwrap_or_default()
+                    .as_chunks()
+                    .0
+                    .iter()
+                    .map(|word| u32::from_le_bytes(*word))
+                    .collect::<Vec<_>>())
+            })?);
+        }
+        Ok(words)
+    }
+
     /// `0xDB`: has the firmware send a test pattern on its stream endpoint, `bursts` bursts
     /// of `packets` packets, and reads it. `take` gets the bytes as they come, in pieces that
     /// are whole bursts. On USB 3 only.
