@@ -1,8 +1,8 @@
 // The board's own display: 0.96 inch, 160 by 80 dots, controller ST7735S, on SPI4. Commands from
-// the controller's datasheet (V1.5, the section numbers below); the letters are ours (font.h).
+// the controller's datasheet (V1.5, the section numbers below); the picture is ours (face.h).
 //
-// It holds 10 rows of 26 characters. `show` only writes into memory; `step` sends at most one
-// changed character, about 0.1 ms, and the program calls it once per turn of its main loop. So:
+// face.h draws a whole picture into memory, about 30 times a second; `step` sends at most 48 changed
+// dots of it, about 0.1 ms, and the program calls it once per turn of its main loop. So:
 // - No interrupt and no DMA belongs to the display. The pattern's edges come from TIM1 and DMA1,
 //   and its interrupt, which computes the next steps, goes before the main loop at any moment.
 // - The chip's SPI port makes its own clock and never waits for an answer, so everything runs the
@@ -16,7 +16,7 @@
 #include <SPI.h>
 #include <string.h>
 
-#include "font.h"
+#include "face.h"
 
 namespace screen {
 
@@ -26,35 +26,24 @@ constexpr uint32_t PIN_CLOCK = PE12;    // SPI4
 constexpr uint32_t PIN_COMMAND = PE13;  // low for a command, high for its data
 constexpr uint32_t PIN_DATA = PE14;     // SPI4
 
-constexpr uint8_t ROWS = 10;
-constexpr uint8_t COLUMNS = 26;
-constexpr uint8_t CELL_WIDTH = 6;
-constexpr uint8_t CELL_HEIGHT = 8;
+constexpr uint8_t RUN = 48;  // dots sent at a time, at most
 // The controller drives 162 by 132 dots; the glass is assumed to sit in the middle of them.
 constexpr uint8_t LEFT = 1;
 constexpr uint8_t TOP = 26;
 
-constexpr uint16_t WHITE = 0xFFFF;
-constexpr uint16_t YELLOW = 0xFFE0;
-constexpr uint16_t RED = 0xF800;
-constexpr uint16_t GREEN = 0x07E0;
-constexpr uint16_t GREY = 0x8410;
-
-struct Cell {
-  char letter;
-  uint16_t colour;
-};
-
-SPIClass port(PIN_DATA, PNUM_NOT_DEFINED, PIN_CLOCK);
-Cell wanted[ROWS][COLUMNS];
-Cell shown[ROWS][COLUMNS];
+// The core refuses a port without a pin for data in: it then leaves the port unset, and the first
+// byte waits forever (seen on the board, core 3.1.0). PE13 can be that pin, so it is named here, and
+// `set_up` takes it back for the command line. The display sends nothing.
+SPIClass port(PIN_DATA, PIN_COMMAND, PIN_CLOCK);
+uint16_t shown[face::HEIGHT][face::WIDTH];  // what the display has
 bool is_on = false;
 bool inverted = true;  // most of these panels need it; DISP INVERT if the ground is not black
 bool turned = false;
-uint16_t next_cell = 0;
+bool sent_all = false;
+uint8_t next_row = 0;
 
 void send(uint8_t command, const uint8_t* data, uint8_t length) {
-  uint8_t bytes[CELL_WIDTH * CELL_HEIGHT * 2];  // transfer may write into what it is given
+  uint8_t bytes[RUN * 2];  // transfer may write into what it is given
   digitalWrite(PIN_SELECT, LOW);
   digitalWrite(PIN_COMMAND, LOW);
   port.transfer(&command, 1, SPI_TRANSMITONLY);
@@ -68,61 +57,55 @@ void send(uint8_t command, const uint8_t* data, uint8_t length) {
 
 void send(uint8_t command) { send(command, nullptr, 0); }
 
-void draw(uint8_t row, uint8_t column, const Cell& cell) {
-  const uint8_t x = LEFT + column * CELL_WIDTH + 2;  // 26 letters leave 4 dots over
-  const uint8_t y = TOP + row * CELL_HEIGHT;
-  const uint8_t across[4] = {0, x, 0, static_cast<uint8_t>(x + CELL_WIDTH - 1)};
-  const uint8_t down[4] = {0, y, 0, static_cast<uint8_t>(y + CELL_HEIGHT - 1)};
-  uint8_t dots[CELL_WIDTH * CELL_HEIGHT * 2] = {};
-  const uint8_t* letter = font::ROWS[cell.letter - font::FIRST];
-  for (uint8_t line = 0; line < 7; line++) {
-    for (uint8_t dot = 0; dot < 5; dot++) {
-      if (!(letter[line] & (0x10 >> dot))) continue;
-      uint8_t* at = &dots[(line * CELL_WIDTH + dot) * 2];
-      at[0] = cell.colour >> 8;
-      at[1] = cell.colour & 0xFF;
-    }
+// Sends the dots from `from` to `to` of a row.
+void send_run(uint8_t row, uint8_t from, uint8_t to) {
+  const uint8_t across[4] = {0, static_cast<uint8_t>(LEFT + from), 0, static_cast<uint8_t>(LEFT + to)};
+  const uint8_t down[4] = {0, static_cast<uint8_t>(TOP + row), 0, static_cast<uint8_t>(TOP + row)};
+  uint8_t bytes[RUN * 2];
+  uint8_t count = 0;
+  for (uint8_t x = from; x <= to; x++) {
+    const uint16_t dot = face::dots[row][x];
+    shown[row][x] = dot;
+    bytes[count++] = dot >> 8;
+    bytes[count++] = dot & 0xFF;
   }
   send(0x2A, across, sizeof(across));  // 10.1.20, the columns
   send(0x2B, down, sizeof(down));      // 10.1.21, the rows
-  send(0x2C, dots, sizeof(dots));      // 10.1.22, the dots of that window
+  send(0x2C, bytes, count);            // 10.1.22, the dots of that window
 }
 
-// Sends one changed character, if there is one. True when it did.
+// Sends one run of changed dots, if there is one. True when it did.
 bool step() {
-  if (!is_on) return false;
-  for (uint16_t looked = 0; looked < ROWS * COLUMNS; looked++) {
-    const uint8_t row = next_cell / COLUMNS;
-    const uint8_t column = next_cell % COLUMNS;
-    next_cell = (next_cell + 1) % (ROWS * COLUMNS);
-    const Cell& cell = wanted[row][column];
-    Cell& there = shown[row][column];
-    if (cell.letter == there.letter && cell.colour == there.colour) continue;
-    draw(row, column, cell);
-    there = cell;
+  if (!is_on || sent_all) return false;
+  for (; next_row < face::HEIGHT; next_row++) {
+    const uint16_t* now = face::dots[next_row];
+    const uint16_t* there = shown[next_row];
+    if (memcmp(now, there, sizeof(shown[0])) == 0) continue;
+    uint8_t from = 0;
+    while (now[from] == there[from]) from++;
+    uint8_t to = from;
+    for (uint8_t x = from; x < face::WIDTH && x < from + RUN; x++) {
+      if (now[x] != there[x]) to = x;
+    }
+    send_run(next_row, from, to);
     return true;
   }
+  sent_all = true;
   return false;
 }
 
-// Sends everything that is outstanding: at most about 30 ms.
-void finish() {
-  while (step()) {
-  }
+// Takes a new picture. Only when the last one is out, so that no half of one is seen.
+bool ready() { return is_on && sent_all; }
+
+void show(const face::State& state) {
+  face::draw(state);
+  sent_all = false;
+  next_row = 0;
 }
 
-// Puts a text into a row, in capitals, cut at the edge.
-void show(uint8_t row, uint16_t colour, const char* text) {
-  bool ended = false;
-  for (uint8_t column = 0; column < COLUMNS; column++) {
-    char letter = ended ? ' ' : text[column];
-    if (letter == '\0') {
-      ended = true;
-      letter = ' ';
-    }
-    if (letter >= 'a' && letter <= 'z') letter -= 'a' - 'A';
-    if (letter < font::FIRST || letter > font::LAST) letter = '?';
-    wanted[row][column] = {letter, letter == ' ' ? WHITE : colour};
+// Sends everything that is outstanding: at most about 50 ms.
+void finish() {
+  while (step()) {
   }
 }
 
@@ -131,11 +114,10 @@ void set_up() {
   pinMode(PIN_LIGHT, OUTPUT);
   digitalWrite(PIN_SELECT, HIGH);
   pinMode(PIN_SELECT, OUTPUT);
-  digitalWrite(PIN_COMMAND, HIGH);
-  pinMode(PIN_COMMAND, OUTPUT);
   port.begin();
   port.beginTransaction(SPISettings(10000000, MSBFIRST, SPI_MODE0));  // the display takes 15 MHz
-  for (uint8_t row = 0; row < ROWS; row++) show(row, WHITE, "");
+  digitalWrite(PIN_COMMAND, HIGH);  // only now: both calls above give the pin to the port
+  pinMode(PIN_COMMAND, OUTPUT);
 }
 
 // Starts the display and clears it. Takes about 0.3 s, waits the datasheet asks for.
@@ -145,7 +127,7 @@ void on() {
   const uint8_t way = turned ? 0xA8 : 0x68;
   const uint8_t across[4] = {0, 0, 0, 161};
   const uint8_t down[4] = {0, 0, 0, 131};
-  const uint8_t black[CELL_WIDTH * CELL_HEIGHT * 2] = {};
+  const uint8_t black[RUN * 2] = {};
   send(0x01);  // 10.1.2, reset
   delay(150);
   send(0x11);  // 10.1.12, out of sleep
@@ -164,9 +146,9 @@ void on() {
   }
   digitalWrite(PIN_SELECT, HIGH);
   send(0x29);  // 10.1.19, show it
-  for (auto& row : shown) {
-    for (Cell& cell : row) cell = {' ', WHITE};
-  }
+  memset(shown, 0, sizeof(shown));
+  sent_all = false;
+  next_row = 0;
   digitalWrite(PIN_LIGHT, LOW);
   is_on = true;
 }

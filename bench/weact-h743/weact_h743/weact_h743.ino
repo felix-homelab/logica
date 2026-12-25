@@ -58,6 +58,7 @@
 //                                         no signal and its level
 //   DISP ON|OFF     -> OK                 the board's display; on after a reset. OFF sends it
 //                                         nothing more
+//   DISP ROW <n>    -> OK <dots>          a row of the picture, 4 hexadecimal digits a dot
 //   DISP INVERT|TURN -> OK                other panels: colours the other way, the other way up
 //   STOP            -> OK                 lets go of everything, as after a reset
 //   BOOTLOADER      -> OK                 lets go of everything and restarts into the chip's USB loader
@@ -169,20 +170,20 @@ struct Analyser {
   uint8_t channels;
   uint32_t dac_inputs;  // where the analogue level goes unless DAC names others
   const char* mind;
-  const char* title;    // for the display, 18 characters
-  const char* warning;  // for the display, 26 characters
+  const char* title;       // for the display
+  const char* warning[2];  // for the display, in place of the PWM inputs, or none
 };
 
 const Analyser ANALYSERS[] = {
     {"DLA32", 32, (1UL << 16) | (1UL << 24), "FNIRSI DLA-32 Plus",
-     "FNIRSI DLA-32 PLUS", "THIS BOARD: 3.3 V AT MOST"},
+     "FNIRSI DLA-32 Plus", {nullptr, nullptr}},
     {"DLA16", 16, (1UL << 0) | (1UL << 8), "FNIRSI DLA-16 Plus",
-     "FNIRSI DLA-16 PLUS", "THIS BOARD: 3.3 V AT MOST"},
+     "FNIRSI DLA-16 Plus", {nullptr, nullptr}},
     {"WEACT", 16, (1UL << 0) | (1UL << 8),
      "WeAct Logic Analyzer V2: AT MOST 3.3 V, and set its input level to 3.3 V before OUT",
-     "WEACT ANALYZER V2", "MAX 3.3 V! SET LEVEL 3.3 V"},
+     "WeAct Analyzer V2", {"Never above 3.3 V", "Set its input level to 3.3 V"}},
     {"OTHER", 32, (1UL << 0) | (1UL << 8), "any other: check what its inputs can take first",
-     "OTHER ANALYSER", "CHECK WHAT ITS INPUTS TAKE"},
+     "Other analyser", {"Outputs are 3.3 V", "Check what its inputs take"}},
 };
 const Analyser* analyser = &ANALYSERS[0];
 uint8_t channels = 32;
@@ -538,6 +539,7 @@ constexpr uint32_t BUTTON_SEED = 1;
 constexpr uint32_t DEBOUNCE_MS = 30;
 
 const char* const KIND_NAMES[] = {"busy", "slow", "burst", "one", "rare"};  // as in pattern::Kind
+constexpr uint32_t FRAME_MS = 33;
 uint32_t notice_until_ms = 0;  // the button's refusal stays on the display until then
 const pattern::Kind BUTTON_KINDS[] = {pattern::Kind::Busy, pattern::Kind::Slow,
                                       pattern::Kind::Burst, pattern::Kind::Rare};
@@ -579,51 +581,56 @@ void watch_button() {
   if (down) button_pressed();
 }
 
-// Writes the board's state into the display's memory; screen::step sends it.
-void describe() {
-  char text[48];
-  snprintf(text, sizeof(text), "%-18s %2u CH", analyser->title, channels);
-  screen::show(0, screen::WHITE, text);
-  noInterrupts();
-  const uint32_t missed = late;
-  interrupts();
-  if (!pattern_on) {
-    screen::show(1, screen::GREY, "NO PATTERN");
-  } else {
-    const uint8_t kind = static_cast<uint8_t>(running.kind);
-    char one[4] = "";
-    if (running.kind == pattern::Kind::One) snprintf(one, sizeof(one), "%u", running.one);
-    snprintf(text, sizeof(text), "%s%s %lu/S", KIND_NAMES[kind], one,
-             static_cast<unsigned long>(running.step_hz));
-    if (missed) snprintf(text, sizeof(text), "%s%s LATE %lu", KIND_NAMES[kind], one,
-                         static_cast<unsigned long>(missed));
-    screen::show(1, missed ? screen::RED : screen::GREEN, text);
+// Draws the board's state; screen::step sends it. `busy` is shown in place of the rest.
+void describe(const char* busy = nullptr) {
+  face::State state = {};
+  state.title = analyser->title;
+  state.busy = busy;
+  state.channels = channels;
+  state.mind[0] = analyser->warning[0];
+  state.mind[1] = analyser->warning[1];
+  char name[12];
+  if (pattern_on) {
+    const char* kind = KIND_NAMES[static_cast<uint8_t>(running.kind)];
+    if (running.kind == pattern::Kind::One) {
+      snprintf(name, sizeof(name), "%s%u", kind, running.one);
+    } else {
+      snprintf(name, sizeof(name), "%s", kind);
+    }
+    state.running = true;
+    state.pattern = name;
+    state.step_hz = running.step_hz;
+    noInterrupts();
+    state.late = late;
+    interrupts();
   }
-  if (driven) {
-    snprintf(text, sizeof(text), "DRIVES %08lx", static_cast<unsigned long>(driven));
-    screen::show(2, screen::GREEN, text);
-  } else if (static_cast<int32_t>(notice_until_ms - millis()) > 0) {
-    screen::show(2, screen::RED, "LINE IN USE: SEND HELD");
+  state.driven = driven;
+  if (!driven && static_cast<int32_t>(notice_until_ms - millis()) > 0) {
+    state.line_in_use = true;
   } else {
     notice_until_ms = millis();
-    screen::show(2, screen::GREY, "DRIVES NOTHING");
   }
-  if (dac_inputs) {
-    snprintf(text, sizeof(text), "%lu MV ON %08lx", static_cast<unsigned long>(dac_mv),
-             static_cast<unsigned long>(dac_inputs));
-    screen::show(3, screen::GREEN, text);
-  } else {
-    screen::show(3, screen::GREY, "LEVEL OFF");
-  }
+  state.level_mv = dac_inputs ? dac_mv : 0;
+  state.jtag = jtag == Jtag::Off ? 0 : jtag == Jtag::Reset ? 1 : 2;
   for (uint8_t n = 0; n < pwm_in::COUNT; n++) {
-    pwm_in::write(n, text, sizeof(text));
-    screen::show(4 + n, pwm_in::readings[n].present ? screen::WHITE : screen::GREY, text);
+    const pwm_in::Reading& in = pwm_in::readings[n];
+    state.pwm[n] = {in.present, in.high, in.hz, in.duty};
   }
-  screen::show(8, jtag == Jtag::Off ? screen::GREY : screen::GREEN,
-               jtag == Jtag::Off     ? "JTAG LET GO"
-               : jtag == Jtag::Reset ? "JTAG IN USE"
-                                     : "JTAG IN USE, TDI PROVEN");
-  screen::show(9, screen::YELLOW, analyser->warning);
+  state.ms = millis();
+  screen::show(state);
+}
+
+// One row of the picture as the display has it, four hexadecimal digits a dot: a check without eyes.
+void command_display_row(const char* which) {
+  char* end = nullptr;
+  const unsigned long row = which == nullptr ? face::HEIGHT : strtoul(which, &end, 10);
+  if (row >= face::HEIGHT || end == which || *end != '\0') {
+    reply("ERR DISP ROW needs a row, 0 to 79");
+    return;
+  }
+  static char text[3 + face::WIDTH * 4 + 1] = "OK ";
+  for (uint8_t x = 0; x < face::WIDTH; x++) snprintf(&text[3 + x * 4], 5, "%04x", screen::shown[row][x]);
+  Serial.println(text);
 }
 
 void command_display(const char* what) {
@@ -638,7 +645,7 @@ void command_display(const char* what) {
     screen::turned = !screen::turned;
     screen::on();
   } else {
-    reply("ERR DISP needs ON, OFF, INVERT or TURN");
+    reply("ERR DISP needs ON, OFF, INVERT, TURN or ROW and a number");
     return;
   }
   reply("OK");
@@ -1095,7 +1102,7 @@ void command_jtag_load(uint32_t total, bool slow) {
           before, ready);
     return;
   }
-  screen::show(8, screen::YELLOW, "JTAG LOADS A DESIGN");  // nothing is drawn while it does
+  describe("Loading");  // nothing is drawn while it does
   screen::finish();
   clock_bit(true, true);   // Select-DR-Scan
   clock_bit(false, true);  // Capture-DR
@@ -1319,7 +1326,12 @@ void handle(char* text) {
   } else if (strcmp(word, "PWM") == 0) {
     command_pwm();
   } else if (strcmp(word, "DISP") == 0) {
-    command_display(strtok_r(nullptr, " \t", &save));
+    const char* what = strtok_r(nullptr, " \t", &save);
+    if (what != nullptr && strcmp(what, "ROW") == 0) {
+      command_display_row(strtok_r(nullptr, " \t", &save));
+    } else {
+      command_display(what);
+    }
   } else if (strcmp(word, "HELD") == 0) {
     command_held();
   } else if (strcmp(word, "STATUS") == 0) {
@@ -1381,7 +1393,7 @@ void loop() {
   watch_button();
   pwm_in::step();
   static uint32_t described_ms = 0;
-  if (millis() - described_ms >= 200) {
+  if (millis() - described_ms >= FRAME_MS && screen::ready()) {
     described_ms = millis();
     describe();
   }

@@ -315,6 +315,7 @@ has to be installed. That way was not tried.
 | `JTAG ...` | ID, wiring test, pins, state and loading a design, as [with the Nucleo](../../devices/fnirsi-dla/bench/nucleo.md#the-program). The four lines are let go by `JTAG OFF` and after a minute without a JTAG command |
 | `PWM` | frequency and duty on the four PWM inputs, or no signal and its level |
 | `DISP ON`, `OFF`, `INVERT`, `TURN` | the display: on after a reset; colours the other way and the other way up, for other panels |
+| `DISP ROW <0 to 79>` | one row of the picture as the display was sent it, four hexadecimal digits a dot |
 | `STATUS`, `STOP` | what is driven; let go of everything |
 | `BOOTLOADER` | lets go of everything and restarts into the chip's loader, for [a new program](#putting-a-program-on-the-board) |
 
@@ -332,48 +333,54 @@ at 20 MHz). Measured against the board's ordinary crystal, so not a frequency re
 
 ### The display
 
-0.96 inch, 160 by 80 dots, controller ST7735S, on the board's own connector (PE10 to PE14, SPI4). Ten
-lines:
+0.96 inch, 160 by 80 dots, controller ST7735S, on the board's own connector (PE10 to PE14, SPI4). From
+top to bottom:
 
-| Line | Shows |
+| Part | Shows |
 |---|---|
-| 1 | the analyser set and its channels |
-| 2 | the pattern and its steps a second; red with a count when a refill came late |
-| 3 | which channels are driven, or that a line is in use |
-| 4 | the level in millivolts and the channels it is on |
-| 5 to 8 | P0 to P3: frequency and duty, or no signal and its level |
-| 9 | JTAG: let go, in use, or in use with the data input proven |
-| 10 | a warning: for the WeAct analyser `MAX 3.3 V! SET LEVEL 3.3 V` |
+| Bar | the analyser that is set and its channels. While a pattern runs, the analogue level or `JTAG` takes the place of the channels if it is in use |
+| Large | the pattern's rate in S/s, kS/s or MS/s, with its name and a small wave that moves (it is not the pattern itself). `Levels` or `Idle` without one, with the analogue level and JTAG beside it. Red with a count when a refill came late; `A line is in use` when the button refused |
+| Blocks | one for each channel, lit when the board drives it, with a colour for each connector of four as in the [drawings](#finding-the-pins) |
+| Bottom | P0 to P3: the frequency with the duty as a bar, or `low` or `high` without a signal |
+
+For the WeAct analyser the bar is amber and the bottom says `Never above 3.3 V` and `Set its input level to
+3.3 V` in place of the PWM inputs; `OTHER` has a warning there too. The DLA's view has none: that this
+board's own pins take 3.3 V at most is in the [rules](#rules-before-connecting-anything) and the drawings.
 
 **It cannot stall a pattern.** The edges come from TIM1 and DMA1 alone. The display has no interrupt
-and no DMA: the main loop sends one changed character a turn, about 0.1 ms, and the interrupt that
-computes the next steps goes before it at any moment. What is left is a few nanoseconds (assumed) when
-the display's command line and a pattern write port E at once. `DISP OFF` ends even that: use it for
-the acceptance run, or compare the checker's port offsets with it on and off.
+and no DMA. A picture is drawn in memory about 30 times a second, and each turn of the main loop sends at
+most 48 changed dots of it, about 0.1 ms; the interrupt that computes the next steps goes before that at
+any moment. What is left is a few nanoseconds (assumed) when the display's command line and a pattern
+write port E at once. `DISP OFF` ends even that: use it for the acceptance run, or compare the checker's
+port offsets with it on and off.
 
 **Without a display everything is the same**: the port makes its own clock and nothing waits for an
 answer. The program cannot tell whether one is fitted.
 
-The driver and the letters are ours, from the controller's datasheet. The SPI port is run by the `SPI`
-library that is part of the Arduino core (GPL-2.0 or LGPL-2.1, not copied here), so that no more
-unproven register code is added. Assumed until a panel is seen: that the glass sits in the middle of
-the controller's dots, that colours need inverting, and that blue comes first.
+The driver and the letters are ours, the driver from the controller's datasheet. [make_font.py](make_font.py)
+holds the letters dot by dot and writes `font.h`; run it in this folder after changing one. The SPI port is run
+by the `SPI` library that is part of the Arduino core (GPL-2.0 or LGPL-2.1, not copied here), so that no more
+unproven register code is added. That library refuses a port without a data-in pin and then waits forever at
+the first byte, which hung the first version on the board; so PE13 is named as that pin and taken back as the
+display's command line.
 
 ### What has been run
 
-On the maintainer's board on 2026-12-25, with nothing wired. The runs were made with the display's part in
-the program (#338).
+On the maintainer's board on 2026-12-25, with nothing wired.
 
 - **Loading:** the flash read back identical, and the program started without the cable being pulled.
 - **`BOOTLOADER`:** the loader appeared at once, and a new program was loaded that way. A build made to
   freeze 4 s after its start came back in the loader by itself about 21 s after its start.
-- **Commands:** `PING`, `ID`, `STATUS`, `HELD`, `ANALYSER`, `OUT`, `SETM` and `ALL0` gave the right
-  answers. So did the refusals: a rate of 1,000,000, `DAC 5000`, an input the analyser does not have, an
-  unknown command.
+- **Commands:** `PING`, `ID`, `STATUS`, `HELD`, `ANALYSER`, `OUT`, `SETM`, `ALL0` and `PWM` (no
+  signal) gave the right answers. So did the refusals: a rate of 1,000,000, `DAC 5000`, an input the
+  analyser does not have, `DISP ROW 80`, an unknown command.
 - **Patterns:** all of `busy`, `slow`, `burst` and `rare` at 100,000 steps a second, and `busy` at 500,000
-  for 45 s with 277 commands in between: no late refill.
+  for 45 s with the display on and 277 commands in between: no late refill.
+- **Display:** the picture read back with `DISP ROW` was right, and a person has looked at the display: it
+  shows the picture. The letters have been redrawn since and are not judged yet.
 
-**Not run:** the levels on the pins (no instrument), the voltage of the analogue level, and JTAG.
+**Not run:** the levels on the pins (no instrument), the voltage of the analogue level, the PWM
+inputs with a signal, JTAG, and the button.
 
 **Open:** once, about 20 s after a start, the USB serial port went away for a moment while the program
 kept running (its uptime and state were kept). It was not seen again in the later runs. The cause is not
