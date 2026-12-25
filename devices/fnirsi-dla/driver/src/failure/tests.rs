@@ -127,6 +127,17 @@ fn an_analyser_that_gives_none_is_told_from_one_that_holds_none() {
 }
 
 #[test]
+fn a_block_that_was_started_again_is_said_in_words() {
+    let mut recorder = Recorder::new();
+    recorder.start();
+    recorder.silent(1_000, &State::default(), 0);
+    let record = over_endpoint0(&mut dead(recorder), Which::Held).unwrap().unwrap();
+    let words = explain(&record);
+    assert!(words.contains("nothing was heard from it on any endpoint for 1000 ms"), "{words}");
+    assert!(words.contains("started its USB 3 side again by itself"), "{words}");
+}
+
+#[test]
 fn commands_read_the_same_record_and_forget_it() {
     let mut fake = Fake::new(MODEL_DLA32);
     fake.chip.failures = broken();

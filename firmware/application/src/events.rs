@@ -449,10 +449,13 @@ pub enum Again {
     Real(u32),
 }
 
-/// The command's and the reply's events that wait until no burst of a stream is out
-/// ([`crate::failure::BETWEEN_BURSTS`]).
+/// The events of endpoint 0 and of the command's and the reply's that wait until no burst of a
+/// stream is out ([`crate::failure::BETWEEN_BURSTS`]).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Later {
+    /// Endpoint 0's, with its control register as the event found it. One is enough: until it is
+    /// handled nothing is armed there, and only a new request can come, which replaces the old.
+    control: Option<(Event, u32)>,
     command: bool,
     reply: bool,
     since: u32,
@@ -467,9 +470,23 @@ impl Later {
         if event == Event::REPLY { self.reply = true } else { self.command = true }
     }
 
+    /// Keeps an event of endpoint 0 and acknowledges it.
+    pub fn put_control(&mut self, block: &mut impl Block, event: Event) {
+        if !self.any() {
+            self.since = block.now();
+        }
+        self.control = Some((event, block.control(event)));
+        acknowledge(block, event);
+    }
+
+    /// The one of endpoint 0, which comes before the others: it can end what they belong to.
+    pub fn take_control(&mut self) -> Option<(Event, u32)> {
+        self.control.take()
+    }
+
     #[inline(always)]
     pub fn any(&self) -> bool {
-        self.command | self.reply
+        self.command | self.reply | self.control.is_some()
     }
 
     pub fn has(&self, event: Event) -> bool {
@@ -481,7 +498,7 @@ impl Later {
         self.any() && (!burst_out || block.since(self.since) >= LATER_US * TICKS_PER_US)
     }
 
-    /// The next of them, a taken reply before the command that came after it.
+    /// The next of the others, a taken reply before the command that came after it.
     pub fn take(&mut self) -> Option<Event> {
         if core::mem::take(&mut self.reply) {
             Some(Event::REPLY)
@@ -491,7 +508,7 @@ impl Later {
     }
 
     pub fn clear(&mut self) {
-        (self.command, self.reply) = (false, false);
+        *self = Self::default();
     }
 }
 

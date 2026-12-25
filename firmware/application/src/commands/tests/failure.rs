@@ -53,7 +53,7 @@ fn the_behaviours_are_off_until_the_host_switches_them() {
     let (mut commands, mut chip) = firmware();
     assert_eq!(ask(&mut commands, &mut chip, &wire::read(0)).unwrap().behaviours, 0);
     assert_eq!(ask(&mut commands, &mut chip, &wire::behave(0x0A)).unwrap().behaviours, 0x0A);
-    assert_eq!(ask(&mut commands, &mut chip, &wire::behave(0x10)), Err(1), "there is none such");
+    assert_eq!(ask(&mut commands, &mut chip, &wire::behave(0x20)), Err(1), "there is none such");
     assert_eq!(ask(&mut commands, &mut chip, &wire::read(0)).unwrap().behaviours, 0x0A);
     assert_eq!(ask(&mut commands, &mut chip, &wire::behave(0)).unwrap().behaviours, 0);
 }

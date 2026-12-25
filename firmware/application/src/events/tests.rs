@@ -470,7 +470,8 @@ fn a_stream_with_commands_at_any_moment_stays_whole_whatever_the_block_keeps() {
 #[test]
 fn every_behaviour_keeps_the_stream_whole() {
     let together = BEHAVIOURS & !NO_SEARCH;
-    for behaviour in [BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN, together] {
+    for behaviour in [0, BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN, together] {
+        let (mut sent, mut commands) = (0, 0);
         for keeps in ALL {
             for seed in 1..=8u32 {
                 let mut usb = Usb::new(keeps, 0x9E37_79B9u32.wrapping_mul(seed));
@@ -481,6 +482,7 @@ fn every_behaviour_keeps_the_stream_whole() {
                 while usb.time < 5_000_000 {
                     firmware.turn(&mut usb, true);
                 }
+                (sent, commands) = (sent + usb.packets, commands + usb.commands);
                 let which = format!("{behaviour:#x}, {keeps:?}, {seed}");
                 assert!(usb.packets > 60_000, "{which}: {} packets", usb.packets);
                 assert!(usb.commands > 1_500, "{which}: {} commands", usb.commands);
@@ -492,6 +494,8 @@ fn every_behaviour_keeps_the_stream_whole() {
                 }
             }
         }
+        // what the README says a behaviour costs beside commands that come all the time
+        println!("{behaviour:#x}: {sent} packets, {commands} commands");
     }
 }
 
@@ -557,6 +561,61 @@ fn what_waits_for_a_burst_nobody_takes_is_handled_after_a_millisecond() {
     later.put(Event::COMMAND, now);
     later.clear();
     assert!(!later.any());
+}
+
+/// Endpoint 0 alone, for what is kept of its events: the register names one, and counts the writes
+/// that clear it.
+struct Control {
+    said: u32,
+    event: bool,
+    clears: u32,
+}
+
+impl Block for Control {
+    fn status(&mut self) -> u32 {
+        u32::from(self.event)
+    }
+    fn clear(&mut self) {
+        self.event = false;
+        self.clears += 1;
+    }
+    fn control(&mut self, event: Event) -> u32 {
+        assert_eq!(event, Event::CONTROL_OUT);
+        self.said
+    }
+    fn set_control(&mut self, _: Event, _: u32) {
+        panic!("it is made quiet when it is handled");
+    }
+    fn point(&mut self, _: Event, _: u32) {}
+    fn tell(&mut self, _: u32) {
+        panic!("the host is told between two bursts");
+    }
+    fn now(&mut self) -> u32 {
+        0
+    }
+    fn since(&mut self, _: u32) -> u32 {
+        0
+    }
+}
+
+/// A request on endpoint 0 waits as a command does. What its register said is kept with it, and it is
+/// acknowledged once, so that handling it cannot clear an event that has come since.
+#[test]
+fn a_request_on_endpoint_0_waits_with_what_its_register_said() {
+    let mut block = Control { said: 1 << 30, event: true, clears: 0 };
+    let mut later = Later::default();
+    later.put_control(&mut block, Event::CONTROL_OUT);
+    assert_eq!((block.event, block.clears), (false, 1));
+    assert!(later.any() && !later.has(Event::COMMAND) && !later.has(Event::REPLY));
+    assert!(!later.is_due(&mut block, true));
+    later.put(Event::COMMAND, 0);
+    assert_eq!(later.take(), Some(Event::COMMAND));
+    assert!(later.is_due(&mut block, false), "it is there still");
+    // a new request takes the place of one the computer gave up
+    (block.said, block.event) = (1 << 30 | 8, true);
+    later.put_control(&mut block, Event::CONTROL_OUT);
+    assert_eq!(later.take_control(), Some((Event::CONTROL_OUT, 1 << 30 | 8)));
+    assert_eq!((later.take_control(), later.any(), block.clears), (None, false, 2));
 }
 
 #[test]

@@ -299,7 +299,7 @@ cargo build -p logica-dla-firmware --profile firmware --target riscv32imac-unkno
 node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --limit 61440 --symbols
 ```
 
-An image with the record of a failure and names on USB is a little over 52,000 bytes of the 61,440 the
+An image with the record of a failure and names on USB is a little over 53,000 bytes of the 61,440 the
 limit allows (2026-12-25, not installed). The one before it had 54,532 bytes: what runs only when a
 link starts or stops, or a design is loaded, is no longer copied into every place that uses it. The
 stream's loop, in RAM, is not touched by that. (The script prints the size of yours, and [how to
@@ -1104,21 +1104,29 @@ longest one; and the last 32 steps on the command endpoints and of the link, wit
 | the host started the command's or the reply's endpoint again, as after a transfer that failed | nothing |
 | the link reset or gone under a stream | nothing |
 | the chip started again without the firmware having asked for it (watchdog, a panic) | nothing |
+| something waited for the host and nothing was heard on any endpoint for 1 s; only with `restarts-silent`, and only when none of the signs above was there first | nothing |
 | the link reset with no stream running | any of those above |
 | the host stopped a stream, or stopped one whose burst had waited | any other, and the next stop: every program does that. Followed within 2 s by a sign of a failed transfer, it is the failure itself and stays |
 
 `usb3 failure forget` drops it, so that the next failure makes one.
 
-**How it is read.** On USB 3 with the vendor request `0x4C` on endpoint 0 (`bmRequestType` `0xC0`):
+**How it is read: after the stream, never beside one.** On the bench on 2026-12-25 any transfer beside
+a stream could break it, status requests on endpoint 0 too (#340), and when the analyser hung,
+endpoint 0 was silent as well. So the order is:
+
+1. The stream has ended or broken: `dla_fw usb3 failure`.
+2. No answer: `dla_fw recover` (#339), which resets the analyser over USB. That ended both hangs in
+   0.5 s. Then `dla_fw usb3 failure`.
+3. Only then unplug it, which clears the record.
+
+On USB 3 it is read with the vendor request `0x4C` on endpoint 0 (`bmRequestType` `0xC0`):
 value 0 gives the record, 512 bytes, and value 1 (`usb3 failure now`) the state of that moment. That
-needs no other endpoint, works while a relay runs, and changes nothing. But it too is a transfer
-beside the stream, and in two hangs on 2026-12-25 endpoint 0 was silent as well (#339); a reset over
-USB brought the analyser back there, and the record is in memory that such a reset does not touch. So
-the order is: `usb3 failure`; if there is no answer, `dla_fw recover` (#339); then `usb3 failure`
-again, before unplugging. The command `0xDD` gives the same in pieces of 56 bytes, on USB 2 too, and
+needs no other endpoint and changes nothing in the analyser. The command `0xDD` gives the same in pieces of 56 bytes, on USB 2 too, and
 is refused while a relay runs.
 
-**A restart of the chip.** The record lies in 960 bytes of RAMX, from `0x20020C40`, that neither this
+**What it outlasts.** A reset over USB: the firmware runs on, and its handling of one writes nothing
+over the record (from the code; the recorder's part is tested, a real reset is not). A move to USB 2 and
+back, in the same way. **A restart of the chip too, as far as is known:** the record lies in 960 bytes of RAMX, from `0x20020C40`, that neither this
 firmware nor the bootloader uses for anything else and that no start-up code clears. A mark and a
 checksum tell whether it is whole. That RAMX keeps its content through a restart the firmware asks
 for is known from the 64 bytes just before it: the try of USB 3 that is kept there was read back
@@ -1128,7 +1136,7 @@ measured. Losing the supply clears it.
 
 **What it costs.** 960 bytes of RAMX and 8 of RAM. A burst of a stream is not noted, so its usual
 path has the same nine accesses to the block's registers (tested) and, by the length of the code, at
-most about 40 instructions more, under 0.4 µs of the 16 µs a burst has at 250 MB/s. A command beside
+most about 40 instructions more, with every behaviour off, under 0.4 µs of the 16 µs a burst has at 250 MB/s. A command beside
 a stream is noted twice, after the host has been told. Making the record is estimated at 20 to 40 µs,
 once, where the relay's ring holds 190 µs. None of these times is measured.
 
@@ -1140,14 +1148,29 @@ relay runs.
 | Name | What is different | For the question |
 |---|---|---|
 | `no-search` | an event that never came is not looked for. One that came and was held still is | does the search of #301 act on an endpoint in the middle of a packet? A lost event then ends the stream: in the simulation it does with three of the four stand-ins for the block |
-| `between-bursts` | an event of the command endpoints is acknowledged at once, and handled only when no burst is out, after 1 ms at the latest | does it matter that endpoint 2 is written while endpoint 1 sends? An event found by the search is still handled at once |
+| `between-bursts` | an event of endpoint 0 or of the command endpoints is acknowledged at once, and handled only when no burst is out, after 1 ms at the latest. So these endpoints are armed, and the host told of them, only between two bursts | does it matter that another endpoint is served while endpoint 1 sends? The host still chooses when it sends: a command's packet, a request and the fetching of a reply can meet a burst. An event found by the search is still handled at once |
 | `spaced-ready` | at least 2 µs between two writes to `USB_FC_CTRL`, whichever endpoint they are for | is a "ready" lost when another follows it too soon? |
 | `held-looks-again` | an event of the command endpoints that is held for a second report counts after all when the block has no buffer left there, and the host is told again when it has | does holding an event leave endpoint 2 without a buffer? |
+| `restarts-silent` | when a burst or a reply waits for the host and no endpoint had an event for 1 s, the firmware takes the link for lost: it switches its USB 3 block off, waits 100 ms and starts it again, up to 3 times within 5 s, then it goes to USB 2. Outputs go off, as whenever the host goes | does the block come back without the host's reset? |
 
-The tests run all four with the same simulated host as above: no packet and no command is lost or
-repeated by them, but for the stop named with `no-search`. The recorder, the
+**What they cost in stream rate**, from the code and the simulation, not measured:
+
+- `between-bursts`: nothing while nothing comes beside the stream. The next burst waits until the
+  event is handled, about 6 µs of sending for each command in the simulation, where a command takes up
+  to 10 µs to handle: 0.1 % at 200 commands a second, 5 % at the 8,000 a second of the simulation. A
+  request on endpoint 0 has three such events, not simulated.
+- `spaced-ready`: under 1 % in the same simulation.
+- `restarts-silent`: nothing. It is looked at once in a millisecond, not at a burst. What it costs is
+  the connection when it is wrong: a program that is frozen for 1 s with a burst waiting, or that ended
+  without taking its reply, looks the same from the analyser as a stuck block, and then the analyser
+  leaves the computer for a moment. Without it such a stream is given up after 2 s and the connection
+  stays. A block that goes silent while nothing waits is not noticed.
+
+The tests run the first four with the same simulated host as above: no packet and no command is lost or
+repeated by them, but for the stop named with `no-search`. Of the fifth they run when a silence has
+lasted (`src/stall.rs`) and what the link does then (`src/link.rs`). The recorder, the
 command and the words are tested on the computer against the firmware's own code; the hooks in
-`src/usb3_block.rs` are read, not run.
+`src/usb3_block.rs`, and with them endpoint 0 between bursts, are read, not run.
 
 **The watchdog** would end a hang of the loop and would leave a record that says where the loop was.
 It is not switched on by this. What it needs first is in
