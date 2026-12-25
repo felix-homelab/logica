@@ -10,7 +10,7 @@ Everything here needs the analyser and the wiring; none of it runs in CI.
 A second board is the bench's main tool for new work: the
 [logic analyser test board](../../../bench/weact-h743/README.md), a WeAct Studio MiniSTM32H743VIT6. It
 drives all 32 inputs, reaches the FPGA's JTAG port and the serial console, and has pins for the four
-outputs. Its program runs; it is not wired yet. Until 2026-12-25 that was an ST NUCLEO-H723ZG
+outputs. Its program runs, and IN0 to IN3 are wired. Until 2026-12-25 that was an ST NUCLEO-H723ZG
 ([nucleo.md](nucleo.md)), whose program read the FPGA's ID and pins and found the FPGA pins of every
 input (2026-12-11); the rig below still uses the Arduino. The long acceptance run is in
 [acceptance.md](acceptance.md). Which voltage each threshold setting of our own design gives is

@@ -1,7 +1,8 @@
 # The logic analyser test board
 
-**The program runs on the board ([what has been run](#what-has-been-run)). Nothing has been wired to it
-and no pin has been measured:** the wiring below is planned from the maker's schematic.
+**The program runs on the board, and its patterns on IN0 to IN3 have been checked with a DLA-32 Plus
+([what has been run](#what-has-been-run)).** The rest of the wiring below is planned from the maker's
+schematic and not tried, and no pin has been measured with an instrument.
 
 A WeAct Studio MiniSTM32H743VIT6 ("STM32H7xx Core Board", chip STM32H743VI) that gives any logic
 analyser something known to look at. It takes the place of the [NUCLEO-H723ZG](../../devices/fnirsi-dla/bench/nucleo.md)
@@ -371,7 +372,7 @@ display's command line.
 
 ### What has been run
 
-On the maintainer's board on 2026-12-25, with nothing wired.
+On the maintainer's board on 2026-12-25. First with nothing wired:
 
 - **Loading:** the flash read back identical, and the program started without the cable being pulled.
 - **`BOOTLOADER`:** the loader appeared at once, and a new program was loaded that way. A build made to
@@ -387,8 +388,13 @@ On the maintainer's board on 2026-12-25, with nothing wired.
 The commands and patterns ran before the last changes to the letters and to how the display is cleared and
 refreshed; the program with those changes was loaded, read back identical and looked at.
 
-**Not run:** the levels on the pins (no instrument), the voltage of the analogue level, the PWM
-inputs with a signal, JTAG, and the button.
+Then with ground and IN0 to IN3 wired to the DLA-32 Plus and the display on: six acceptance runs of 8 to
+15 s with `busy`, `slow` and `burst`, up to 500,000 steps a second. All passed, with no step wrong and every
+edge at most 35 ns from its place ([the runs](../../devices/fnirsi-dla/bench/acceptance.md#what-has-been-run)).
+
+**Not run:** the other 28 outputs on an analyser and the distance between the ports (all four wires are on
+port D), `rare` and `one<n>` on an analyser, the levels on the pins with an instrument, the voltage of the
+analogue level, the PWM inputs with a signal, JTAG, and the button.
 
 **Open:** once, about 20 s after a start, the USB serial port went away for a moment while the program
 kept running (its uptime and state were kept). It was not seen again in the later runs. The cause is not

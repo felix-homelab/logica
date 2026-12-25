@@ -94,7 +94,7 @@ def view(back):
     t(60,yb,'Never connect 5 V or any other supply pin. Cover the two 5V pins with tape. No pin of this board may get more than 3.3 V.',18,'#dc2626',700)
     t(60,yb+30,'Minimum for all 32 inputs: 33 wires (32 signals and ground). Everything else can be added later. Grey pins stay open.',17)
     t(60,yb+58,'WeAct Logic Analyzer V2: ground and D0 to D15 only, the same names on both boards. Set its input level to 3.3 V first.',17)
-    t(40,yb+112,'Drawn from the tables in bench/weact-h743/README.md and FNIRSI manual V1.2, page 05. Not yet wired. Not to scale.',14,'#6b7280')
+    t(40,yb+112,'Drawn from the tables in bench/weact-h743/README.md and FNIRSI manual V1.2, page 05. Of these, ground and IN0 to IN3 have been wired and checked. Not to scale.',14,'#6b7280')
     assert yb+120<H,(yb+120,H)
     a('</svg>'); return '\n'.join(o)
 for b,f in((True,'back'),(False,'front')):

@@ -316,7 +316,8 @@ Windows 11:
 - `HELD` before driving: no line held on the first run. On the second it reported IN31 held
   low, which was a wire on the wrong pin; the search ran without IN31 until that was fixed.
 - The channels in the software, with all 32 inputs driven and the driver example
-  `dla_levels` (`cargo run --release -p logica-fnirsi-dla --example dla_levels`; one Buffer
+  `dla_levels`. It speaks FNIRSI's protocol only; with Logica's firmware it ends with "did not answer an
+  identification reply" (`cargo run --release -p logica-fnirsi-dla --example dla_levels`; one Buffer
   capture of 32 channels at 1 MS/s, 100,000 samples, threshold 1.65 V, the analyser opened
   anew each time). 272 captures: a walking one over all 32 inputs five times, a walking zero
   twice, and twelve patterns that give each channel its own code four times. **198 read

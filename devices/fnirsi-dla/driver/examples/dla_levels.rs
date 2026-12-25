@@ -9,6 +9,9 @@
 //! and behind it the channels that were neither low nor high throughout. It is the driver's
 //! side of the bench's channel check: the test board holds a known pattern on the
 //! inputs (`bench/weact-h743` in the repository's root) and this says what the software sees. It does not touch the outputs.
+//!
+//! It speaks FNIRSI's protocol only: with Logica's firmware it ends with "did not answer an
+//! identification reply".
 
 use std::process::ExitCode;
 
