@@ -271,7 +271,15 @@ fn show_asked(when: &str, asked: &Asked) {
         Ok(()) => "answers".to_string(),
         Err(error) => format!("does not answer ({})", error.0),
     };
-    println!("{when}: endpoint 0 {}; the commands: {}", said(&asked.control), said(&asked.command));
+    let stream = match &asked.stream {
+        Ok(()) => "is not halted".to_string(),
+        Err(error) => format!("is halted or fails ({})", error.0),
+    };
+    println!(
+        "{when}: endpoint 0 {}; the commands: {}; the stream's endpoint {stream}",
+        said(&asked.control),
+        said(&asked.command)
+    );
 }
 
 /// Tries to bring back an analyser that answers no command, one step after another. It is not

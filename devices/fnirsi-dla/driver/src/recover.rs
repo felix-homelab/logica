@@ -12,10 +12,12 @@ use std::time::Duration;
 use logica_device::{ControlRequest, DeviceError, Transport};
 
 use crate::boot_wire::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
-use crate::ours_wire::{STREAM_ENDPOINT, describe, parse_describe};
+use crate::ours_wire::{STREAM_ENDPOINT, STREAM_PACKET, describe, parse_describe};
 
 /// How long one transfer may take. An analyser that works answers within a millisecond.
 const WAIT: Duration = Duration::from_secs(1);
+/// How long a read of the stream waits: a halted endpoint fails it at once.
+const STREAM_WAIT: Duration = Duration::from_millis(100);
 /// So many commands in a row have to be answered.
 const TIMES: u32 = 3;
 
@@ -26,16 +28,20 @@ pub struct Asked {
     pub control: Result<(), DeviceError>,
     /// The command and the reply endpoint, with `0xD0`, which changes nothing.
     pub command: Result<(), DeviceError>,
+    /// The stream's endpoint: a read of it waits, as nothing is sent, or fails when the endpoint
+    /// is halted. The firmware halts it when nobody takes a stream for two seconds (#353).
+    pub stream: Result<(), DeviceError>,
 }
 
 impl Asked {
     #[must_use]
     pub fn answers(&self) -> bool {
-        self.control.is_ok() && self.command.is_ok()
+        self.control.is_ok() && self.command.is_ok() && self.stream.is_ok()
     }
 }
 
-/// Asks the analyser on endpoint 0 and with a command. Nothing waits on it afterwards.
+/// Asks the analyser on endpoint 0, with a command, and with a read of its stream. Nothing waits
+/// on it afterwards.
 pub fn ask(usb: &mut impl Transport) -> Asked {
     let status = ControlRequest { request_type: 0x80, request: 0, value: 0, index: 0 };
     let control = usb.control_in(status, 2, WAIT).and_then(|got| match got.len() {
@@ -44,7 +50,10 @@ pub fn ask(usb: &mut impl Transport) -> Asked {
     });
     let command = (0..TIMES).try_for_each(|_| described(usb));
     usb.cancel_all();
-    Asked { control, command }
+    let stream =
+        usb.submit_bulk_in(STREAM_ENDPOINT, STREAM_PACKET).and_then(|_| usb.reap(STREAM_WAIT)).map(drop);
+    usb.cancel_all();
+    Asked { control, command, stream }
 }
 
 fn described(usb: &mut impl Transport) -> Result<(), DeviceError> {
@@ -214,8 +223,15 @@ pub(crate) mod tests {
 
     #[test]
     fn the_step_that_helps_is_the_last_one() {
-        // a stopped stream does not keep a command from its answer
-        assert!(ask(&mut Stuck::new(&[STREAM_ENDPOINT])).answers());
+        // a halted stream does not keep a command from its answer, and is noticed all the same
+        let mut usb = Stuck::new(&[STREAM_ENDPOINT]);
+        let asked = ask(&mut usb);
+        assert!(asked.control.is_ok() && asked.command.is_ok() && !asked.answers());
+        assert!(asked.stream.unwrap_err().0.contains("0x81"));
+        assert!(usb.cleared.is_empty() && usb.waiting.is_empty(), "asking changes nothing");
+        let steps = clear_halts(&mut usb, false);
+        assert_eq!(steps.iter().map(|step| step.asked.answers()).collect::<Vec<_>>(), [true]);
+        assert_eq!(usb.cleared, [0x81]);
         for stopped in [COMMAND_ENDPOINT, REPLY_ENDPOINT] {
             let mut usb = Stuck::new(&[stopped]);
             let asked = ask(&mut usb);
