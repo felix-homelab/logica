@@ -77,6 +77,8 @@ Logica
 │   │   └── [ ] Linux: not run with this driver
 │   ├── [~] FNIRSI DLA-16 Plus: model check and limits, tested against recorded USB traffic;
 │   │       never run on hardware
+│   ├── [ ] WeAct Studio Logic Analyzer V2 (devices/weact-la): the protocol written down from
+│   │       the maker's description; no driver yet; nothing tried on a device (#324)
 │   ├── [x] Virtual analyser (logica-vla): live capture without hardware, every system
 │   └── [x] Synthetic device, in process, for tests and benchmarks
 │
