@@ -6,7 +6,10 @@
 use std::collections::VecDeque;
 
 use super::*;
-use crate::failure::{BEHAVIOURS, BETWEEN_BURSTS, HELD_LOOKS_AGAIN, NO_SEARCH, READY_GAP_US, SPACED_READY};
+use crate::failure::{
+    BEHAVIOURS, BETWEEN_BURSTS, HELD_LOOKS_AGAIN, NO_SEARCH, READS_FIRST, READS_NOTHING, READY_GAP_US,
+    SPACED_READY,
+};
 
 /// What the block does with an event that comes while it holds another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,7 +294,7 @@ impl Firmware {
     fn new(usb: &mut Usb) -> Self {
         let now = usb.now();
         let mut firmware = Self {
-            burst: Burst::new(now),
+            burst: Burst::new(now, Reads::Usual),
             number: 0,
             command: Aside::default(),
             reply: Aside::default(),
@@ -307,6 +310,7 @@ impl Firmware {
     }
 
     fn stream(&mut self, usb: &mut Usb) {
+        self.burst = Burst::new(usb.now(), Reads::asked(self.behaviour));
         self.burst.start(usb, self.base(), PACKETS);
     }
 
@@ -349,6 +353,7 @@ impl Firmware {
                 break;
             }
             let status = usb.status();
+            self.burst.seen(status);
             if Event::STREAM.is_named_by(status) {
                 self.stream_event(usb, false);
             } else if status & TRANSACTION != 0 {
@@ -362,7 +367,9 @@ impl Firmware {
         if self.later.any() {
             self.serve_later(usb);
         }
-        match Event::of(usb.status()) {
+        let status = usb.status();
+        self.burst.seen(status);
+        match Event::of(status) {
             Some(Event::STREAM) => self.stream_event(usb, false),
             Some(event) if self.behaviour & BETWEEN_BURSTS != 0 && streams && self.burst.waiting != 0 => {
                 let side = if event == Event::REPLY { &mut self.reply } else { &mut self.command };
@@ -391,11 +398,10 @@ impl Firmware {
         if self.burst.is_whole(control) {
             self.number += 1;
             // now and then the frames of the next are not all there
-            if !self.later.any()
-                && usb.below(8) != 0
-                && let Some(control) = self.burst.steady(usb, control, noticed, 5)
-            {
-                self.burst.follow(usb, control, self.base(), PACKETS);
+            let next = !self.later.any() && usb.below(8) != 0;
+            let named = next && self.burst.is_named(usb);
+            if next && let Some(control) = self.burst.steady(usb, control, noticed, 5) {
+                self.burst.follow(usb, control, self.base(), PACKETS, named);
                 return;
             }
             self.burst.take(usb, control);
@@ -470,7 +476,8 @@ fn a_stream_with_commands_at_any_moment_stays_whole_whatever_the_block_keeps() {
 #[test]
 fn every_behaviour_keeps_the_stream_whole() {
     let together = BEHAVIOURS & !NO_SEARCH;
-    for behaviour in [0, BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN, together] {
+    for behaviour in [0, BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN, READS_FIRST, READS_NOTHING, together]
+    {
         let (mut sent, mut commands) = (0, 0);
         for keeps in ALL {
             for seed in 1..=8u32 {
@@ -519,6 +526,92 @@ fn without_the_search_a_block_that_loses_an_event_stops() {
         }
         assert_eq!(stopped == 0, keeps == Keeps::OldestFirst, "{keeps:?}: {stopped} stopped");
     }
+}
+
+/// Every register that is read or written between a burst's end and the "ready" for the next one is
+/// time the host waits, and two too many cost a relay a seventh of its rate (#356). So the steps
+/// have a number: read the control register, whether the event is still named, the control register
+/// until it stands, then the four writes. Before #300 a relay's were six, with a blind write to
+/// acknowledge. A step more is a measurement on the bench first.
+#[test]
+fn the_host_is_told_of_the_next_burst_after_so_many_accesses() {
+    for (reads, relay, most) in [
+        (Reads::Usual, true, 7),
+        (Reads::Usual, false, 5),
+        (Reads::Nothing, true, 6),
+        (Reads::First, true, 8),
+    ] {
+        let mut usb = Usb::new(Keeps::OldestFirst, 1);
+        usb.busy = false;
+        let now = usb.now();
+        let mut burst = Burst::new(now, reads);
+        burst.start(&mut usb, 0, PACKETS);
+        while !Event::STREAM.is_named_by(usb.events.first().map_or(0, |event| TRANSACTION | event.0)) {
+            usb.ticks(1);
+        }
+        usb.ticks(SETTLE_TICKS);
+        (usb.accesses, usb.told_after) = (0, u32::MAX);
+        let noticed = usb.now();
+        let mut control = usb.control(Event::STREAM);
+        assert!(burst.is_whole(control));
+        let mut named = true;
+        if relay {
+            named = burst.is_named(&mut usb);
+            // the least wait is over by then: what is counted is the steps, not the wait
+            control = burst.steady(&mut usb, control, noticed, 0).unwrap();
+        }
+        burst.follow(&mut usb, control, PACKETS * PACKET, PACKETS, named);
+        assert!(usb.told_after != u32::MAX, "the host was told");
+        assert_eq!(usb.accesses, most, "{reads:?}, relay {relay}");
+        assert_eq!(burst.waiting, PACKETS);
+    }
+}
+
+/// What the register names at the first look after an acknowledgement makes the endpoint wary, and
+/// what it names later does not: that is the next burst's own event.
+#[test]
+fn only_the_first_look_after_an_event_says_that_another_was_there() {
+    let mut usb = Usb::new(Keeps::OldestFirst, 1);
+    usb.busy = false;
+    let now = usb.now();
+    let mut burst = Burst::new(now, Reads::Usual);
+    burst.start(&mut usb, 0, PACKETS);
+    // the event from before has not come
+    usb.ticks(NOTHING_LEFT);
+    burst.look(&mut usb);
+    assert!(!burst.is_unsure());
+    burst.seen(TRANSACTION | Event::COMMAND.0);
+    assert!(!burst.is_unsure(), "nothing was acknowledged");
+    for (first, unsure) in [(0, false), (TRANSACTION | Event::COMMAND.0, true)] {
+        usb.ticks(PACKETS * PACKET_TICKS + SETTLE_TICKS);
+        let control = usb.control(Event::STREAM);
+        let base = usb.packets * PACKET;
+        burst.follow(&mut usb, control, base, PACKETS, true);
+        burst.seen(first);
+        burst.seen(TRANSACTION | Event::STREAM.0);
+        assert_eq!(burst.is_unsure(), unsure, "{first:#x}");
+    }
+    assert_eq!(burst.crossed, 1);
+}
+
+/// An event that is no longer named is left alone: the write would clear another endpoint's.
+#[test]
+fn another_endpoints_event_is_not_cleared() {
+    let mut usb = Usb::new(Keeps::TheNewest, 1);
+    usb.busy = false;
+    let now = usb.now();
+    let mut burst = Burst::new(now, Reads::Usual);
+    burst.start(&mut usb, 0, PACKETS);
+    usb.ticks(PACKETS * PACKET_TICKS + 2 * SETTLE_TICKS);
+    usb.keep(Event::COMMAND);
+    let control = usb.control(Event::STREAM);
+    let named = burst.is_named(&mut usb);
+    assert!(!named);
+    burst.follow(&mut usb, control, PACKETS * PACKET, PACKETS, named);
+    assert_eq!(usb.events, [Event::COMMAND]);
+    let status = usb.status();
+    burst.seen(status);
+    assert!(burst.is_unsure(), "the one of this endpoint may still be behind it");
 }
 
 /// What [`HELD_LOOKS_AGAIN`] makes of a held event, by what the block says of the endpoint.
@@ -722,24 +815,6 @@ fn an_endpoint_whose_number_never_moved_has_no_event_held_back() {
     // a new packet, across the wrap
     usb.endpoints[at(Event::COMMAND)].sequence = 0;
     assert!(aside.ended(&mut usb, Event::COMMAND, false).is_some());
-}
-
-/// The block's registers a burst of a relay costs from the look that finds its event to telling
-/// the host of the next. It was 7 before #300, with one blind write to acknowledge.
-#[test]
-fn a_burst_in_the_usual_case_takes_nine_register_accesses() {
-    let mut usb = Usb::new(Keeps::TheNewest, 1);
-    usb.busy = false;
-    let mut firmware = Firmware::new(&mut usb);
-    firmware.stream(&mut usb);
-    usb.ticks(20 * TICKS_PER_US);
-    let before = usb.accesses;
-    assert!(Event::STREAM.is_named_by(usb.status()));
-    let noticed = usb.now();
-    let control = firmware.burst.ended(&mut usb, false).unwrap();
-    let control = firmware.burst.steady(&mut usb, control, noticed, 0).unwrap();
-    firmware.burst.follow(&mut usb, control, PACKETS * PACKET, PACKETS);
-    assert_eq!(usb.accesses - before, 9);
 }
 
 #[test]

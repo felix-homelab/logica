@@ -33,8 +33,23 @@ pub const HELD_LOOKS_AGAIN: u8 = 0x08;
 /// The firmware starts its USB 3 block again when something waits for the host and nothing was
 /// heard on any endpoint for [`crate::stall::SILENT_MS`].
 pub const RESTARTS_SILENT: u8 = 0x10;
+/// From the next stream on, the event register is read before and after an event of the stream is
+/// acknowledged and only then is the host told of the next burst, as up to firmware 0.1.0 (#356).
+pub const READS_FIRST: u8 = 0x20;
+/// From the next stream on, an event of the stream is acknowledged without a look at the register.
+pub const READS_NOTHING: u8 = 0x40;
+/// While a stream runs its endpoint is looked at as often as everything else, and the rest gets its
+/// turn after so many looks, wherever the burst is: as up to firmware 0.1.0.
+pub const LOOKS_EVENLY: u8 = 0x80;
 /// Every behaviour there is.
-pub const BEHAVIOURS: u8 = NO_SEARCH | BETWEEN_BURSTS | SPACED_READY | HELD_LOOKS_AGAIN | RESTARTS_SILENT;
+pub const BEHAVIOURS: u8 = NO_SEARCH
+    | BETWEEN_BURSTS
+    | SPACED_READY
+    | HELD_LOOKS_AGAIN
+    | RESTARTS_SILENT
+    | READS_FIRST
+    | READS_NOTHING
+    | LOOKS_EVENLY;
 pub const READY_GAP_US: u32 = 2;
 /// With [`BETWEEN_BURSTS`], an event waits this long at most: a burst nobody takes would
 /// otherwise keep out the command that ends its stream.
@@ -396,13 +411,17 @@ impl Recorder {
         self.beat.behaviour.to_le_bytes()[0] & BEHAVIOURS
     }
 
-    /// Switches exactly these on. `false`, and nothing changes, when there is no such one.
+    /// Switches exactly these on. `false`, and nothing changes, when two of them exclude each
+    /// other.
     pub fn set_behaviour(&mut self, behaviour: u8) -> bool {
-        let known = behaviour & !BEHAVIOURS == 0;
-        if known {
+        const EITHER: u8 = READS_FIRST | READS_NOTHING;
+        // every bit is a behaviour by now, so that no number names one that does not exist
+        const _: () = assert!(BEHAVIOURS == u8::MAX, "an unknown one would have to be refused");
+        let fits = behaviour & EITHER != EITHER;
+        if fits {
             self.beat.behaviour = behaviour.into();
         }
-        known
+        fits
     }
 
     fn last(&self) -> usize {

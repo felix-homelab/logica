@@ -10,7 +10,9 @@
 //! - an event is acknowledged only while the register names it ([`acknowledge`]);
 //! - when the register still names one afterwards, whichever it is, an event of this endpoint may
 //!   come again. One that does finds nothing gone, or a burst that is still on its way, and leaves
-//!   what is armed alone;
+//!   what is armed alone. For the stream "afterwards" is the next look at the register, once the host
+//!   has been told of the next burst ([`Burst::seen`]): reading it before that cost the stream a
+//!   twentieth of its rate and a relay a seventh (#356);
 //! - an endpoint whose packets have gone, by its sequence number, and that stays without an event is
 //!   handled without one ([`Burst::look`], [`Aside::look`]). That also takes care of an event that
 //!   was wrongly held for a second report, or wiped between the look at the register and the write.
@@ -18,7 +20,7 @@
 //! The order of the steps is here, and the registers behind [`Block`]: `usb3_block.rs` runs it on
 //! the chip, the tests on stand-ins for the block.
 
-use crate::failure::LATER_US;
+use crate::failure::{LATER_US, READS_FIRST, READS_NOTHING};
 
 /// The registers of the block that the handling of events touches. `event` names an endpoint and
 /// a direction.
@@ -133,11 +135,40 @@ pub struct Burst {
     /// Since the arming an event was held for a second report; and how often one was at all.
     held: bool,
     pub holds: u32,
+    /// An event was acknowledged and the register not read since.
+    unread: bool,
+    /// How the event is acknowledged, for comparing on the bench.
+    reads: Reads,
+}
+
+/// What is read of the event register between a burst's end and the "ready" for the next one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reads {
+    /// Whether it still names the event, while a relay waits for the control register to settle.
+    Usual,
+    /// That right before the write, and what is there after it ([`crate::failure::READS_FIRST`]).
+    First,
+    /// Nothing ([`crate::failure::READS_NOTHING`]).
+    Nothing,
+}
+
+impl Reads {
+    /// What the switches in `behaviour` ask for.
+    #[must_use]
+    pub const fn asked(behaviour: u8) -> Self {
+        if behaviour & READS_FIRST != 0 {
+            Self::First
+        } else if behaviour & READS_NOTHING != 0 {
+            Self::Nothing
+        } else {
+            Self::Usual
+        }
+    }
 }
 
 impl Burst {
     /// None is armed yet. An event of the stream before may still come.
-    pub fn new(now: u32) -> Self {
+    pub fn new(now: u32, reads: Reads) -> Self {
         Self {
             base: 0,
             waiting: 0,
@@ -150,7 +181,30 @@ impl Burst {
             lost: 0,
             held: false,
             holds: 0,
+            unread: false,
+            reads,
         }
+    }
+
+    /// What the event register says at the first look after an event was acknowledged. When it
+    /// names one, one of this endpoint may be kept behind it, or not have been cleared, and be
+    /// reported again. To be told of every reading before the event in it is handled.
+    #[inline(always)]
+    pub fn seen(&mut self, status: u32) {
+        if self.unread {
+            self.unread = false;
+            if status & TRANSACTION != 0 {
+                self.repeats = true;
+                self.crossed = self.crossed.wrapping_add(1);
+            }
+        }
+    }
+
+    /// Whether the event register still names this endpoint's event, read where that costs nothing:
+    /// before a wait ([`Self::steady`]).
+    #[inline(always)]
+    pub fn is_named(&self, block: &mut impl Block) -> bool {
+        self.reads != Reads::Usual || Event::STREAM.is_named_by(block.status())
     }
 
     /// An event of the stream's endpoint, or (`late`) what [`Self::look`] found without one. Gives
@@ -212,13 +266,21 @@ impl Burst {
         }
     }
 
-    /// The burst has gone whole: arms the next with one write, acknowledges the event and only
-    /// then tells the host, which is what it answers.
+    /// The burst has gone whole: arms the next with one write, acknowledges the event if the
+    /// register was found to name it (`named`), and only then tells the host, which is what it
+    /// answers. Nothing is read here, since every access to a register is time the host waits.
     #[inline(always)]
-    pub fn follow(&mut self, block: &mut impl Block, control: u32, base: u32, packets: u32) {
+    pub fn follow(&mut self, block: &mut impl Block, control: u32, base: u32, packets: u32, named: bool) {
         block.point(Event::STREAM, base);
         block.set_control(Event::STREAM, (control & SEQUENCE) | SEND | (packets << 16));
-        self.acknowledge(block);
+        if self.reads == Reads::First {
+            self.acknowledge(block);
+        } else {
+            if named {
+                block.clear();
+            }
+            self.unread = true;
+        }
         block.tell(STREAM_READY | (packets << 6));
         self.armed = block.now();
         self.base = base;
@@ -267,9 +329,13 @@ impl Burst {
 
     #[inline(always)]
     fn acknowledge(&mut self, block: &mut impl Block) {
-        if acknowledge(block, Event::STREAM) {
-            self.repeats = true;
-            self.crossed = self.crossed.wrapping_add(1);
+        if Event::STREAM.is_named_by(block.status()) {
+            block.clear();
+        }
+        self.unread = true;
+        if self.reads == Reads::First {
+            let status = block.status();
+            self.seen(status);
         }
     }
 

@@ -37,8 +37,11 @@ pub const BETWEEN_BURSTS: u8 = 0x02;
 pub const SPACED_READY: u8 = 0x04;
 pub const HELD_LOOKS_AGAIN: u8 = 0x08;
 pub const RESTARTS_SILENT: u8 = 0x10;
+pub const READS_FIRST: u8 = 0x20;
+pub const READS_NOTHING: u8 = 0x40;
+pub const LOOKS_EVENLY: u8 = 0x80;
 /// Their names for a command line, and what each does.
-pub const BEHAVIOURS: [(u8, &str, &str); 5] = [
+pub const BEHAVIOURS: [(u8, &str, &str); 8] = [
     (
         NO_SEARCH,
         "no-search",
@@ -59,6 +62,24 @@ pub const BEHAVIOURS: [(u8, &str, &str); 5] = [
         RESTARTS_SILENT,
         "restarts-silent",
         "the firmware starts its USB 3 side again when something waits for the computer and nothing was heard for 1 s",
+    ),
+    (
+        READS_FIRST,
+        "reads-first",
+        "from the next stream on, the event register is read before and after an event of the stream is \
+         acknowledged, and only then is the host told of the next burst (as firmware 0.1.0 did)",
+    ),
+    (
+        READS_NOTHING,
+        "reads-nothing",
+        "from the next stream on, an event of the stream is acknowledged without a look at whether the \
+         register still names it",
+    ),
+    (
+        LOOKS_EVENLY,
+        "looks-evenly",
+        "while a stream runs, everything else gets its turn wherever the burst is, and a relay's event is \
+         not waited for more closely at a burst's end (as firmware 0.1.0 did)",
     ),
 ];
 

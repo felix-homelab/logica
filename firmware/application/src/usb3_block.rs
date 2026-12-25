@@ -20,11 +20,13 @@ use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience, SILENT_MS, Silence};
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::{DuringRelay, REPLY_BYTES, during_relay, refuse_relaying};
 use logica_dla_firmware::events::{
-    Again, Aside, Block, Burst, Event, LOOK_US, Later, SEQUENCE, TICKS_PER_US, TRANSACTION, acknowledge,
+    Again, Aside, Block, Burst, Event, LOOK_US, Later, Reads, SEQUENCE, TICKS_PER_US, TRANSACTION,
+    acknowledge,
 };
 use logica_dla_firmware::failure::{
-    self, Asked, BETWEEN_BURSTS, HEAD_WORDS, HELD_LOOKS_AGAIN, NO_SEARCH, READY_GAP_US, REPLY_LEFT_MS,
-    RESTARTS_SILENT, Reason, SPACED_READY, SideState, State, Step, StreamMet, StreamState, UNARMED_MS,
+    self, Asked, BETWEEN_BURSTS, HEAD_WORDS, HELD_LOOKS_AGAIN, LOOKS_EVENLY, NO_SEARCH, READY_GAP_US,
+    REPLY_LEFT_MS, RESTARTS_SILENT, Reason, SPACED_READY, SideState, State, Step, StreamMet, StreamState,
+    UNARMED_MS,
 };
 use logica_dla_firmware::hspi::{SC_NUMBER, SC_TOGGLE};
 use logica_dla_firmware::link::{Host, Seen};
@@ -612,6 +614,55 @@ impl Stream {
 }
 
 impl Stream {
+    /// Where the burst after the one that is out starts, when there is one and, in a relay, its
+    /// frames have all come. Worked out while the burst is on its way, so that at its end the
+    /// next one is armed without a thought.
+    #[inline(always)]
+    fn next(&self) -> Option<u32> {
+        if self.burst.waiting == 0 || self.left.is_some_and(|left| left <= 1) {
+            return None;
+        }
+        match &self.relay {
+            Some(relay) => relay.ring.burst_after_ready().map(slot_address),
+            None => Some(STREAM_BUFFER),
+        }
+    }
+
+    /// The usual end of a burst, with as little as can be before the host is told: it has gone
+    /// whole and the one at `base` follows. `false`, with nothing done, when it is not that.
+    ///
+    /// Right at its event the block's registers are not final, and an address written in the first
+    /// 0.3 µs is at times taken bursts later (firmware/usb3-research.md): so a relay reads the
+    /// register until two readings agree and the least time has passed, and only then arms the next
+    /// burst. All bookkeeping comes after the "ready".
+    #[inline(always)]
+    fn goes_on(&mut self, base: u32) -> bool {
+        let block = &mut Registers;
+        let noticed = now();
+        let mut control = block.control(Event::STREAM);
+        if !self.burst.is_whole(control) {
+            return false;
+        }
+        let armed = self.burst.armed;
+        let mut named = true;
+        if self.relay.is_some() {
+            named = self.burst.is_named(block);
+            match self.burst.steady(block, control, noticed, self.arm_ticks) {
+                Some(steady) if self.burst.is_whole(steady) => control = steady,
+                _ => return false,
+            }
+        } else {
+            // SAFETY: the first word of the stream's buffer; the burst has gone.
+            unsafe { write_volatile(STREAM_BUFFER as *mut u32, self.number.wrapping_add(1)) };
+        }
+        self.burst.follow(block, control, base, self.packets, named);
+        if let Some(relay) = &mut self.relay {
+            relay.ring.burst_taken();
+        }
+        self.followed(armed, noticed);
+        true
+    }
+
     /// The burst as a step meets it, at the timer's reading `at`.
     fn met(&self, at: u32) -> StreamMet {
         StreamMet {
@@ -744,8 +795,16 @@ const STREAM_STALL: u32 = 2 << 26;
 /// How often the stream's endpoint is looked at before the loop looks at the rest: some tens
 /// of microseconds.
 const STREAM_LOOKS: u32 = 64;
+/// Past them the loop is left only once the next burst has been armed, which leaves the rest some
+/// 12 µs before the endpoint is needed again; or after this many, when no burst ends.
+const STREAM_LOOKS_MOST: u32 = 256;
 /// At every so many of these looks a burst that stands without an event is looked for.
 const LOST_EVERY: u32 = 8;
+
+/// A burst of a relay takes at least this long. From then on, with the next one's frames all there,
+/// only its event is waited for, [`CLOSE_LOOKS`] times between two looks at the HSPI block.
+const NEARLY_GONE: u32 = 12 * TICKS_PER_US;
+const CLOSE_LOOKS: u32 = 8;
 
 /// The stream's buffer: one burst of sixteen packets, in RAMX where the FPGA loader has its
 /// ring on USB 2.
@@ -905,7 +964,7 @@ impl Port {
             packets,
             left: (test.bursts != 0 || !test.relay).then_some(test.bursts),
             number: 0,
-            burst: Burst::new(now()),
+            burst: Burst::new(now(), Reads::asked(self.behaviour)),
             relay,
             stops: 0,
             nudged: u32::MAX,
@@ -945,6 +1004,10 @@ impl Port {
     #[inline(never)]
     fn nudge_stream(&mut self) {
         let Some(stream) = &mut self.stream else { return };
+        if stream.away > u32::MAX / 2 {
+            // the sums are full after five minutes: the later bursts count for more from here on
+            (stream.away, stream.busy, stream.events) = (stream.away / 2, stream.busy / 2, stream.events / 2);
+        }
         if ticks_since(stream.burst.armed) < NUDGE_MS * TICKS_PER_MS {
             return;
         }
@@ -976,11 +1039,27 @@ impl Port {
         }
     }
 
+    /// Notes what a stream's steps took on average and how its frames came.
+    #[inline(never)]
+    fn note_times(&mut self, stream: &Stream) {
+        let events = stream.events.max(1);
+        self.trial.note_last(STREAM_UNSETTLED, stream.burst.settled);
+        self.trial.note_last(STREAM_AWAY_TICKS, stream.away / events);
+        self.trial.note_last(STREAM_BUSY_TICKS, stream.busy / events);
+        if let Some(relay) = &stream.relay {
+            self.trial.note_last(STREAM_TROUBLE, relay.trouble);
+            self.trial.note_last(STREAM_STARVED, relay.starved);
+        }
+    }
+
     /// Ends a stream the host is not going to finish, leaves its endpoint quiet and notes why.
     fn drop_stream(&mut self, why: u8) {
         if let Some(stream) = self.end_stream() {
             UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
             self.trial.note_last(why, stream.number);
+            if stream.relay.is_some() {
+                self.note_times(&stream);
+            }
             failures().stream_ends();
             failures().step(Step::StreamEnded, why, now(), Some(&stream.met(now())));
         }
@@ -1015,10 +1094,40 @@ impl Port {
     #[inline(never)]
     fn serve_stream(&mut self) {
         let search = self.behaviour & NO_SEARCH == 0;
-        for look in 0..STREAM_LOOKS {
+        // events that wait for a burst's end come before the next burst
+        let waits = self.later.any();
+        let mut next = None;
+        let (least, close) = if self.behaviour & LOOKS_EVENLY == 0 {
+            (STREAM_LOOKS, true)
+        } else {
+            (STREAM_LOOKS_MOST, false)
+        };
+        for look in 0..if close { STREAM_LOOKS_MOST } else { STREAM_LOOKS } {
             let Some(stream) = &mut self.stream else { return };
-            let status = USB_STATUS.read();
+            let mut status = USB_STATUS.read();
+            if close
+                && next.is_some()
+                && stream.relay.is_some()
+                && ticks_since(stream.burst.armed) >= NEARLY_GONE
+            {
+                for _ in 0..CLOSE_LOOKS {
+                    if status & TRANSACTION != 0 {
+                        break;
+                    }
+                    status = USB_STATUS.read();
+                }
+            }
+            stream.burst.seen(status);
             if Event::STREAM.is_named_by(status) {
+                if let Some(base) = next.take()
+                    && stream.goes_on(base)
+                {
+                    if look >= least {
+                        return;
+                    }
+                    next = stream.next();
+                    continue;
+                }
                 self.stream_event(false);
                 if self.later.any() {
                     return;
@@ -1029,19 +1138,24 @@ impl Port {
                 && status & TRANSACTION == 0
                 && stream.burst.finds(&mut Registers, search)
             {
+                next = None;
                 self.stream_event(true);
                 if self.later.any() {
                     return;
                 }
                 continue;
             }
-            if let Some(stream) = &mut self.stream
-                && let Some(relay) = &mut stream.relay
-            {
+            if let Some(relay) = &mut stream.relay {
                 relay_look(relay);
                 if stream.burst.waiting == 0 && relay.ring.burst_ready() {
                     self.send_burst();
                 }
+            }
+            if next.is_none()
+                && !waits
+                && let Some(stream) = &self.stream
+            {
+                next = stream.next();
             }
             if status & (TRANSACTION | USB_LINK_PACKET) != 0 || LINK_INT_FLAG.read() != 0 {
                 return;
@@ -1062,46 +1176,9 @@ impl Port {
             acknowledge(block, Event::STREAM);
             return;
         };
-        let Some(mut event) = stream.burst.ended(block, late) else { return };
+        let Some(event) = stream.burst.ended(block, late) else { return };
         let armed = stream.burst.armed;
-        // The usual case first and with as little as can be before the host is told: the
-        // burst has gone whole and another follows. Events that wait for this end come first.
         let at_once = !self.later.any();
-        if at_once
-            && stream.burst.is_whole(event)
-            && let Some(left) = stream.left
-            && left > 1
-            && stream.relay.is_none()
-        {
-            let number = stream.number.wrapping_add(1);
-            // SAFETY: the first word of the stream's buffer; the burst has gone.
-            unsafe { write_volatile(STREAM_BUFFER as *mut u32, number) };
-            stream.burst.follow(block, event, STREAM_BUFFER, stream.packets);
-            stream.followed(armed, noticed);
-            return;
-        }
-        // The relay's usual case: the burst has gone whole, another follows and its frames are
-        // all in the ring. Right at its event the block's registers are not final, and an
-        // address written in the first 0.3 µs is at times taken bursts later
-        // (firmware/usb3-research.md): so the register is read until two readings agree and the
-        // least time has passed, and only then is the next burst armed, before any bookkeeping.
-        if at_once
-            && stream.burst.is_whole(event)
-            && stream.left.is_none_or(|left| left > 1)
-            && let Some(relay) = &mut stream.relay
-            && let Some(slot) = relay.ring.burst_after_ready()
-        {
-            let steady = stream.burst.steady(block, event, noticed, stream.arm_ticks);
-            if let Some(control) = steady
-                && stream.burst.is_whole(control)
-            {
-                stream.burst.follow(block, control, slot_address(slot), stream.packets);
-                relay.ring.burst_taken();
-                stream.followed(armed, noticed);
-                return;
-            }
-            event = UEP1_TX_CTRL.read();
-        }
         stream.burst.take(block, event);
         stream.away = stream.away.wrapping_add(ticks_since(armed));
         stream.events = stream.events.wrapping_add(1);
@@ -1132,20 +1209,14 @@ impl Port {
             }
         }
         if stream.left == Some(0) {
-            let (stops, events, settled) = (stream.stops, stream.events.max(1), stream.burst.settled);
-            let (away, busy) = (stream.away / events, stream.busy / events);
-            let relayed = stream.relay.as_ref().map(|relay| (relay.trouble, relay.starved));
-            self.end_stream();
+            let stops = stream.stops;
+            let ended = self.end_stream();
             // all of it was taken
             failures().stream_at(u32::MAX, 0);
             self.trial.note_last(STREAM_ENDED, stops);
             failures().step(Step::StreamEnded, STREAM_ENDED, now(), None);
-            self.trial.note_last(STREAM_UNSETTLED, settled);
-            self.trial.note_last(STREAM_AWAY_TICKS, away);
-            self.trial.note_last(STREAM_BUSY_TICKS, busy);
-            if let Some((trouble, starved)) = relayed {
-                self.trial.note_last(STREAM_TROUBLE, trouble);
-                self.trial.note_last(STREAM_STARVED, starved);
+            if let Some(stream) = ended {
+                self.note_times(&stream);
             }
         } else if at_once {
             self.send_burst();
@@ -1520,6 +1591,9 @@ impl Port {
         }
 
         let status = USB_STATUS.read();
+        if let Some(stream) = &mut self.stream {
+            stream.burst.seen(status);
+        }
         let new = status & 0xFF & !self.status_seen;
         if new != 0 && !enumerate {
             for bit in 0..8u8 {

@@ -41,7 +41,16 @@ fn the_numbers_are_the_hosts() {
     assert_eq!((RECORD_BYTES, 4 * HEAD_WORDS), (wire::RECORD_BYTES, wire::HEAD_BYTES));
     assert_eq!((FORMAT, REQUEST), (wire::FORMAT, wire::REQUEST));
     assert_eq!(
-        [NO_SEARCH, BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN, RESTARTS_SILENT],
+        [
+            NO_SEARCH,
+            BETWEEN_BURSTS,
+            SPACED_READY,
+            HELD_LOOKS_AGAIN,
+            RESTARTS_SILENT,
+            READS_FIRST,
+            READS_NOTHING,
+            LOOKS_EVENLY
+        ],
         wire::BEHAVIOURS.map(|(bit, ..)| bit)
     );
     assert_eq!(
@@ -378,7 +387,7 @@ fn a_time_the_timer_cannot_tell_is_not_told() {
 fn a_record_outlasts_a_restart_and_says_so() {
     let mut recorder = Recorder::new();
     recorder.start();
-    recorder.set_behaviour(BEHAVIOURS);
+    assert!(recorder.set_behaviour(BEHAVIOURS & !READS_FIRST));
     recorder.trouble(Reason::LinkLost, 0, &state(5, 4), 0);
     recorder.place(PLACE_RESTART);
     recorder.start();
@@ -454,11 +463,11 @@ fn whatever_the_memory_holds_at_the_start_is_no_record_unless_it_is_whole() {
 }
 
 #[test]
-fn a_behaviour_that_does_not_exist_changes_nothing() {
+fn behaviours_that_exclude_each_other_change_nothing() {
     let mut recorder = Recorder::new();
     recorder.start();
     assert!(recorder.set_behaviour(BETWEEN_BURSTS | NO_SEARCH));
-    assert!(!recorder.set_behaviour(0x20 | HELD_LOOKS_AGAIN));
+    assert!(!recorder.set_behaviour(READS_FIRST | READS_NOTHING));
     assert_eq!(recorder.behaviour(), BETWEEN_BURSTS | NO_SEARCH);
     recorder.forget();
     assert_eq!(recorder.behaviour(), BETWEEN_BURSTS | NO_SEARCH, "forgetting is about the record");
