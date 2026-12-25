@@ -12,6 +12,10 @@ const BURST_BUSY: u64 = 1024;
 /// The rare kind's events: every this many seconds, each input's pulse this many steps long.
 const RARE_SECONDS: u64 = 5;
 pub const PULSE_STEPS: u64 = 4;
+/// The steps of the loop kind, which the board repeats for as long as it runs.
+pub const LOOP_STEPS: u64 = 1024;
+/// The board's timer: a loop's rate divides it.
+const TIMER_HZ: u64 = 240_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -20,6 +24,7 @@ pub enum Kind {
     Burst,
     One(u32),
     Rare,
+    Loop,
 }
 
 impl Kind {
@@ -29,8 +34,19 @@ impl Kind {
             "slow" => Self::Slow,
             "burst" => Self::Burst,
             "rare" => Self::Rare,
+            "loop" => Self::Loop,
             _ => Self::One(word.strip_prefix("one")?.parse().ok().filter(|&n| n < 32)?),
         })
+    }
+
+    /// Whether the board can make this kind at `step_hz`. The board computes the steps of the other
+    /// kinds as they go; those of the loop are sent again and again without it.
+    pub fn runs_at(self, step_hz: u64) -> bool {
+        if self == Self::Loop {
+            (10_000..=30_000_000).contains(&step_hz) && TIMER_HZ.is_multiple_of(step_hz)
+        } else {
+            (10..=500_000).contains(&step_hz)
+        }
     }
 }
 
@@ -58,6 +74,8 @@ impl Pattern {
 
     /// The levels at step `k`. Every input is low before step 0 and high at it.
     pub fn word(&self, k: u64) -> u32 {
+        // the loop is the same from its first step on, so step 0 comes again with every round
+        let k = if self.kind == Kind::Loop { k % LOOP_STEPS } else { k };
         if k == 0 {
             return u32::MAX;
         }
@@ -66,7 +84,7 @@ impl Pattern {
             return self.random(k);
         }
         match self.kind {
-            Kind::Busy => self.random(k),
+            Kind::Busy | Kind::Loop => self.random(k),
             Kind::Slow => self.random(k - k % SLOW_STEPS),
             Kind::Burst => {
                 let at = k % BURST_FRAME;

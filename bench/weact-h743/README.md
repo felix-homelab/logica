@@ -342,7 +342,7 @@ has to be installed. That way was not tried.
 | `HELD` | lines that something else holds low or high. Drives nothing |
 | `OUT <hex>` | which channels the board drives, bit n for INn; the others are let go |
 | `SET <n> <0 or 1>`, `SETM <hex>`, `ALL0` | steady levels on driven channels |
-| `PAT <kind> <steps/s> <start value>`, `PAT STOP`, `PAT STATUS` | a pattern on the driven channels; the kinds are in [acceptance.md](../../devices/fnirsi-dla/bench/acceptance.md#the-signals) |
+| `PAT <kind> <steps/s> <start value>`, `PAT STOP`, `PAT STATUS` | a pattern on the driven channels; the kinds are in [acceptance.md](../../devices/fnirsi-dla/bench/acceptance.md#the-signals). `loop` goes [up to 30,000,000 steps a second](#how-fast-the-pattern-runs) |
 | `EDGES [0 to 3]` | how sharp the outputs switch: the chip's four speeds, 0 the softest and as after a reset. Without a number it says which one is set. Leave it at 0 ([why](#four-grounds-and-soft-edges)) |
 | `DAC <mV> [<hex>]`, `DAC OFF` | the analogue level, 200 to 3,100 mV. The mask names the channels it is wired to, IN16 and IN24 for `DLA32` and IN0 and IN8 for the others; the board does not drive those meanwhile |
 | `JTAG ...` | ID, wiring test, pins, state and loading a design, as [with the Nucleo](../../devices/fnirsi-dla/bench/nucleo.md#the-program). The four lines are let go by `JTAG OFF` and after a minute without a JTAG command |
@@ -429,6 +429,9 @@ and `EDGES 0` all passed with no step wrong**: `busy` up to 500,000 steps a seco
 the analyser's trigger, for 5 to 12 s each and with every edge at most 45 ns from its place
 ([the runs](../../devices/fnirsi-dla/bench/acceptance.md#what-has-been-run)).
 
+Then `loop`, with the same wiring, at up to 30,000,000 steps a second for about 3 s each
+([the runs](../../devices/fnirsi-dla/bench/acceptance.md#dense-signals)).
+
 **Not run:** a long run (hours) on an analyser, `one<n>` with four grounds, the levels and edges on the pins
 with an instrument, the voltage of the analogue level, the PWM inputs with a signal, JTAG, and the button.
 
@@ -438,7 +441,7 @@ known.
 
 ### How fast the pattern runs
 
-**500,000 steps a second at most, exactly.** The chip runs from a 25 MHz crystal: 25 MHz / 5 x 96 is
+**500,000 steps a second at most, exactly, and 30,000,000 for `loop`.** The chip runs from a 25 MHz crystal: 25 MHz / 5 x 96 is
 480 MHz for the processor, half of that for the bus, and the pattern's timer TIM1 counts at 240 MHz
 (from the core's clock setup for this board). One step is a whole number of those counts:
 
@@ -454,6 +457,22 @@ only computes the steps that follow, 512 at a time: at 500,000 a second it has 9
 needs perhaps 100 to 300 (an estimate, not measured). `PAT STATUS` counts the times it came late,
 which must stay 0, and did for 45 s at this rate. The timer could go faster; the limit is the checker's,
 whose 500 ns tolerance is a quarter of a step at this rate.
+
+**`loop` needs no processor**: the DMA sends the same 1,024 steps again and again, only to the ports with a
+driven channel. Its rate must divide 240,000,000. A request that comes while the DMA is still busy with the
+one before is lost, and that port stays a step behind. So the timer TIM5 counts the steps due, and `PAT STATUS`
+compares each port's place with it; the display shows the most missed in red. While the pattern runs, one or
+two missed steps can hide in the time a step is on its way; after `PAT STOP` the count is exact. It is known
+only within 1,024 steps, so where very many are missed it is too low.
+
+**Why 30,000,000 is the limit.** Measured on 2026-12-25:
+
+- No step was missed at up to 30,000,000 on all three ports, and at 40,000,000 on port D alone. At 40,000,000 on
+  all three, port B missed 419,832 in 1.3 s.
+- But single steps come up to 13 ns late at every rate (seen at 1 GS/s on three channels): about 1 % of the
+  edges by more than 5 ns at 24 and 30 million, 8 to 9 % at 40 million. At 30 million the shortest pulse is still
+  23 ns of the 33. At 40 million some are 1 to 4 ns, and the checker found wrong steps although `PAT STATUS`
+  counted none.
 
 ## What it cannot do that the Nucleo could
 

@@ -23,12 +23,20 @@ other.
 | `burst` | 1,024 busy steps, then held until step 65,536 comes round |
 | `one<n>` | only INn at random, the others low (`one0` with one wire) |
 | `rare` | all low, but every 5 s each input pulses for 4 steps, IN0 first: the events for a trigger |
+| `loop` | `busy`'s first 1,024 steps again and again, step 0 with them: for dense signals at high rates |
 
 The inputs lie on three ports (D: IN0-15; E: IN16-25; B: IN26-31). The inputs of one port switch
 together, the ports one after the other, about 8 ns from the first to the last
 ([why](../../../bench/weact-h743/README.md#the-32-outputs)). The checker allows 500 ns
-(`--tolerance-ns`) and its summary says where each port's edges really were. Which rates are exact is
+(`--tolerance-ns`), but less for `loop`, and its summary says where each port's edges really were. Which rates are exact is
 [on the board's page](../../../bench/weact-h743/README.md#how-fast-the-pattern-runs).
+
+`loop` runs at 10,000 to 30,000,000 steps a second, a divisor of 240,000,000; the other kinds end at
+500,000. Its steps are short, so an edge may be one sample and 14 ns from its place (the board sends single
+steps up to 13 ns late), and never half a step: from there on it would be the next step's. The checker
+refuses what it could not judge fairly: fewer than 4 samples a step, or half a sample and 14 ns reaching half
+a step. So 24 million a second is the most for 16 channels at 125 MS/s, 12 million for 32 at 50 MS/s, and
+8 channels or fewer in the faster modes take all 30 million.
 
 ## Wiring
 
@@ -97,7 +105,8 @@ fault is a drop the analyser reported.
 
 What it cannot see: the analyser says how much it dropped but not where, so held stretches are
 matched to its report by their number and length; a missing or doubled stretch shorter than the
-tolerance passes for jitter; `rare` repeats every 5 s, so a stretch of exactly that length is
+tolerance passes for jitter; `loop` is the same every 1,024 steps, so a slip of exactly that many or a
+multiple is invisible in it, and any other is told only within that; `rare` repeats every 5 s, so a stretch of exactly that length is
 invisible in it (and `slow` and `burst` hold still for long). A capture that a firmware's relay
 ends early is `FAILED` with the count of samples it reached.
 
@@ -140,5 +149,25 @@ With all 32 inputs busy the ports are at D -3 ns, E +1 ns and B +5 ns from their
 4,250 with `EDGES 3`. Four grounds with `EDGES 3`: 32 steps wrong on 8 inputs. Nothing was held or missing in
 any of them, so the analyser lost nothing. That the pulses come from the shared ground is inferred from these
 runs, not measured with an instrument.
+
+### Dense signals
+
+`loop` on the same wiring and day, with the same firmware and design, about 3 s a run (32 inputs at 2 and
+6 million: 2 s). `PAT STATUS` said that no step was missed.
+
+| Steps/s | Inputs | Mode | Steps judged | Edges at most from their place | |
+|---|---|---|---|---|---|
+| 2,000,000 | 32 | 50 MS/s, 32 channels | 3,672,069 | 29 ns | passed |
+| 6,000,000 | 32 | 50 MS/s, 32 channels | 11,026,344 | 30 ns | passed |
+| 12,000,000 | 32 | 50 MS/s, 32 channels | 34,105,395 | 30 ns | passed, with `EDGES 3` too |
+| 24,000,000 | 16 | 125 MS/s, 16 channels | 68,050,768 | over 16 ns | no step wrong, 898 edges out of place |
+| 30,000,000 | 8 | 250 MS/s, 8 channels | 85,128,538 | 11 ns | passed |
+| 30,000,000 | 4 | 500 MS/s, 4 channels | 85,291,797 | 9 ns | passed |
+| 30,000,000 | 2 | 1 GS/s, 2 channels | 85,058,864 | 8 ns | passed |
+| 30,000,000 | 1 | 1 GS/s, 1 channel | 85,202,610 | 8 ns | passed |
+
+These ran with a tolerance of at most three eighths of a step. The 898 edges are the board's 13 ns and the 8 ns
+of a sample, which the tolerance above now allows for; that has not been run again. At 30 million, 16 channels
+gave 2,000 wrong steps, all on IN11, and 3,788 edges out of place: the checker now refuses that combination.
 
 **Not run yet:** the five minutes of each kind, `one<n>` with four grounds, and the long run.
