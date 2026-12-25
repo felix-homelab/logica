@@ -20,7 +20,6 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use logica_device::usb::NusbTransport;
 use logica_device::{
     CaptureConfig, CaptureMode, ControlRequest, Device, DeviceError, StopSignal, TransferDone, Transport,
     VirtualDriver,
@@ -29,6 +28,7 @@ use logica_fnirsi_dla::FnirsiDlaEngineDriver;
 use logica_fnirsi_dla::boot::UsbLink;
 use logica_fnirsi_dla::boot_wire::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_fnirsi_dla::capture::OurAnalyser;
+use logica_fnirsi_dla::find;
 use logica_fnirsi_dla::ours::Firmware;
 use logica_fnirsi_dla::ours_wire as wire;
 
@@ -184,9 +184,10 @@ impl<T: Transport> Transport for Aside<T> {
 }
 
 fn run(channels: u32, rate_hz: f64, captures: u32, seconds: f64) -> Result<bool, String> {
+    find::only().map_err(|error| error.0)?;
     let listed = FnirsiDlaEngineDriver.enumerate();
     let info = listed.into_iter().next().ok_or("No FNIRSI DLA is connected.")?;
-    let usb = NusbTransport::open(0x1A86, 0x5537).map_err(|error| error.0)?.ok_or("It cannot be opened.")?;
+    let usb = find::open_only().map_err(|error| error.0)?.ok_or("It cannot be opened.")?;
     let tally = Arc::new(Mutex::new(Tally::default()));
     let link = UsbLink::new(Aside::new(usb, Arc::clone(&tally)));
     let firmware = Firmware::identify(link).map_err(|error| error.to_string())?;

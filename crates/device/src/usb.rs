@@ -30,7 +30,7 @@ enum Kind {
     Out,
 }
 
-/// The real USB transport, through nusb.
+/// The real USB transport, through nusb, opened with [`UsbDevice::open`].
 ///
 /// Opening the device also performs the S3 finding that it enumerates unconfigured: the
 /// transport sends `SET_CONFIGURATION(1)` before claiming interface 0. Completions are
@@ -58,12 +58,44 @@ fn port_of(info: &nusb::DeviceInfo) -> String {
     chain.join(".")
 }
 
-fn matching(vendor_id: u16, product_id: u16) -> Result<Vec<nusb::DeviceInfo>, DeviceError> {
-    let devices =
-        nusb::list_devices().wait().map_err(|error| failed("The USB devices could not be listed", error))?;
-    Ok(devices
-        .filter(|device| device.vendor_id() == vendor_id && device.product_id() == product_id)
-        .collect())
+/// A connected device as the computer's own list has it. It is not opened, and nothing is sent to
+/// it, before [`UsbDevice::open`].
+#[derive(Clone, Debug)]
+pub struct UsbDevice(nusb::DeviceInfo);
+
+impl UsbDevice {
+    /// Every connected device with this vendor and product id. Chip makers' ids are shared by
+    /// products of several makers, so the caller looks at the names before it opens one.
+    pub fn list(vendor_id: u16, product_id: u16) -> Result<Vec<Self>, DeviceError> {
+        let devices = nusb::list_devices()
+            .wait()
+            .map_err(|error| failed("The USB devices could not be listed", error))?;
+        Ok(devices
+            .filter(|device| device.vendor_id() == vendor_id && device.product_id() == product_id)
+            .map(Self)
+            .collect())
+    }
+
+    /// The manufacturer's name, where the computer knows it without asking the device: not on
+    /// Windows.
+    pub fn manufacturer(&self) -> Option<&str> {
+        self.0.manufacturer_string()
+    }
+
+    /// The product's name, where the computer knows it without asking the device.
+    pub fn product(&self) -> Option<&str> {
+        self.0.product_string()
+    }
+
+    /// Where it is: its bus and the hub ports, "1/2.3".
+    pub fn location(&self) -> String {
+        location(self.0.bus_id(), &port_of(&self.0))
+    }
+
+    /// Opens it and claims its interface.
+    pub fn open(&self) -> Result<NusbTransport, DeviceError> {
+        NusbTransport::claim(&self.0)
+    }
 }
 
 fn failed(context: &str, error: impl Display) -> DeviceError {
@@ -71,32 +103,7 @@ fn failed(context: &str, error: impl Display) -> DeviceError {
 }
 
 impl NusbTransport {
-    /// Opens the analyser with this vendor and product id.
-    ///
-    /// Returns `None` when no such device is connected; the driver's probe then rejects
-    /// shared WCH ids with the MCU model check.
-    pub fn open(vendor_id: u16, product_id: u16) -> Result<Option<Self>, DeviceError> {
-        matching(vendor_id, product_id)?.first().map(Self::claim).transpose()
-    }
-
-    /// Where every connected device with this vendor and product id is (`location`).
-    pub fn locations(vendor_id: u16, product_id: u16) -> Result<Vec<String>, DeviceError> {
-        Ok(matching(vendor_id, product_id)?
-            .iter()
-            .map(|info| location(info.bus_id(), &port_of(info)))
-            .collect())
-    }
-
-    /// Opens the device with these ids at this location, or `None` when there is none there.
-    pub fn open_at(vendor_id: u16, product_id: u16, at: &str) -> Result<Option<Self>, DeviceError> {
-        matching(vendor_id, product_id)?
-            .iter()
-            .find(|info| location(info.bus_id(), &port_of(info)) == at)
-            .map(Self::claim)
-            .transpose()
-    }
-
-    /// Where this device is (`locations`).
+    /// Where this device is ([`UsbDevice::location`]).
     pub fn location(&self) -> &str {
         &self.location
     }
