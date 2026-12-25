@@ -35,8 +35,8 @@ use logica_dla_firmware::usb3::{
     LINK_READY, RECORD_LAST, RECORD_SURVEY, REQUEST_EVENT, SET_UP, STAGE_DATA_OUT, STAGE_IN_TAKEN,
     STAGE_STATUS, STAGE_UNEXPECTED, START_ADDRESSED, START_READY, START_RECOVERY, START_RESET, START_SET_UP,
     STAYED_BUSY, STREAM_AWAY_TICKS, STREAM_BUSY_TICKS, STREAM_ENDED, STREAM_GIVEN_UP, STREAM_MISCOUNTED,
-    STREAM_NUDGED, STREAM_RESET, STREAM_STARVED, STREAM_TROUBLE, STREAM_UNSETTLED, StreamTest, Survey, TRIED,
-    Trial, USB_STATUS_EVENT,
+    STREAM_NUDGED, STREAM_QUICK, STREAM_RESET, STREAM_STARVED, STREAM_TROUBLE, STREAM_UNSETTLED, StreamTest,
+    Survey, TRIED, Trial, USB_STATUS_EVENT,
 };
 use logica_dla_firmware::usb3_control::{BULK_BYTES, Control, EP0_BYTES, STREAM_ENDPOINT, control};
 
@@ -591,6 +591,8 @@ struct Stream {
     away: u32,
     busy: u32,
     events: u32,
+    /// How many of those events the relay's short path answered.
+    quick: u32,
     /// The least ticks from noticing a burst's end to the relay's short-path arming.
     arm_ticks: u32,
     /// How often a command's or a reply's event met another, and how often one was lost.
@@ -913,6 +915,7 @@ impl Port {
             away: 0,
             busy: 0,
             events: 0,
+            quick: 0,
             arm_ticks: test.arm_ticks(TICKS_PER_MS),
             crossed: 0,
             lost: 0,
@@ -945,6 +948,12 @@ impl Port {
     #[inline(never)]
     fn nudge_stream(&mut self) {
         let Some(stream) = &mut self.stream else { return };
+        if stream.away > u32::MAX / 2 {
+            // the sums are full after five minutes: the later bursts count for more from here on
+            for sum in [&mut stream.away, &mut stream.busy, &mut stream.events, &mut stream.quick] {
+                *sum /= 2;
+            }
+        }
         if ticks_since(stream.burst.armed) < NUDGE_MS * TICKS_PER_MS {
             return;
         }
@@ -976,11 +985,32 @@ impl Port {
         }
     }
 
+    /// Notes what a stream's steps took on average and how its frames came.
+    #[inline(never)]
+    fn note_times(&mut self, stream: &Stream) {
+        let events = stream.events.max(1);
+        self.trial.note_last(STREAM_UNSETTLED, stream.burst.settled);
+        self.trial.note_last(STREAM_AWAY_TICKS, stream.away / events);
+        self.trial.note_last(STREAM_BUSY_TICKS, stream.busy / events);
+        if let Some(relay) = &stream.relay {
+            self.trial.note_last(STREAM_TROUBLE, relay.trouble);
+            self.trial.note_last(STREAM_STARVED, relay.starved);
+            // a share, since sixteen bits hold the count of one second only
+            let long = events.leading_zeros() < 12;
+            let (quick, of) = if long { (stream.quick >> 4, events >> 4) } else { (stream.quick, events) };
+            self.trial.note_last(STREAM_QUICK, quick * 1000 / of);
+        }
+    }
+
     /// Ends a stream the host is not going to finish, leaves its endpoint quiet and notes why.
     fn drop_stream(&mut self, why: u8) {
         if let Some(stream) = self.end_stream() {
             UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
             self.trial.note_last(why, stream.number);
+            if stream.relay.is_some() {
+                // a relay without an end is always stopped
+                self.note_times(&stream);
+            }
             failures().stream_ends();
             failures().step(Step::StreamEnded, why, now(), Some(&stream.met(now())));
         }
@@ -1006,23 +1036,31 @@ impl Port {
         stream
     }
 
-    /// While a stream runs, its endpoint is looked at many times for each look at everything
+    /// While a stream runs, its endpoint is looked at many times for each part of everything
     /// else: the time from a burst's end to the next one's arming is what limits the rate.
     /// The endpoint comes first, so that a burst's end is seen as soon as it can be; when it
     /// has none, a relay's HSPI block is looked at, and a burst whose frames have all come is
-    /// armed. Gives way as soon as anything else has happened.
+    /// armed. The loop calls this before each of its parts, and it gives way at the best moment
+    /// for one: right after an arming, when the burst's end is furthest away and a relay's block
+    /// has just been looked at. Another endpoint's event does not wait for that, and nothing
+    /// waits for more than [`STREAM_LOOKS`]. The link's flags and packets are no reason to give
+    /// way sooner: when they were, the whole loop ran once a burst, 13 µs in which nobody looked
+    /// here, and the relay lost a tenth of its rate (firmware/usb3-research.md).
     #[unsafe(link_section = ".data.stream")]
     #[inline(never)]
-    fn serve_stream(&mut self) {
+    pub fn serve_stream(&mut self) {
         let search = self.behaviour & NO_SEARCH == 0;
+        let mut armed = false;
         for look in 0..STREAM_LOOKS {
             let Some(stream) = &mut self.stream else { return };
+            if stream.burst.waiting == 0 && self.later.any() {
+                // what waited for the burst's end comes before the next one
+                return;
+            }
             let status = USB_STATUS.read();
             if Event::STREAM.is_named_by(status) {
                 self.stream_event(false);
-                if self.later.any() {
-                    return;
-                }
+                armed = true;
                 continue;
             }
             if (look % LOST_EVERY == 0 || stream.burst.is_unsure())
@@ -1030,9 +1068,7 @@ impl Port {
                 && stream.burst.finds(&mut Registers, search)
             {
                 self.stream_event(true);
-                if self.later.any() {
-                    return;
-                }
+                armed = true;
                 continue;
             }
             if let Some(stream) = &mut self.stream
@@ -1041,9 +1077,10 @@ impl Port {
                 relay_look(relay);
                 if stream.burst.waiting == 0 && relay.ring.burst_ready() {
                     self.send_burst();
+                    armed = true;
                 }
             }
-            if status & (TRANSACTION | USB_LINK_PACKET) != 0 || LINK_INT_FLAG.read() != 0 {
+            if armed || status & TRANSACTION != 0 {
                 return;
             }
         }
@@ -1085,11 +1122,18 @@ impl Port {
         // address written in the first 0.3 µs is at times taken bursts later
         // (firmware/usb3-research.md): so the register is read until two readings agree and the
         // least time has passed, and only then is the next burst armed, before any bookkeeping.
+        let whole = stream.burst.is_whole(event);
         if at_once
-            && stream.burst.is_whole(event)
+            && whole
             && stream.left.is_none_or(|left| left > 1)
             && let Some(relay) = &mut stream.relay
-            && let Some(slot) = relay.ring.burst_after_ready()
+            && let Some(slot) = {
+                // only a look moves the ring on: the frames may be there and not counted yet
+                if relay.ring.burst_after_ready().is_none() {
+                    relay_look(relay);
+                }
+                relay.ring.burst_after_ready()
+            }
         {
             let steady = stream.burst.steady(block, event, noticed, stream.arm_ticks);
             if let Some(control) = steady
@@ -1097,6 +1141,7 @@ impl Port {
             {
                 stream.burst.follow(block, control, slot_address(slot), stream.packets);
                 relay.ring.burst_taken();
+                stream.quick = stream.quick.wrapping_add(1);
                 stream.followed(armed, noticed);
                 return;
             }
@@ -1132,20 +1177,14 @@ impl Port {
             }
         }
         if stream.left == Some(0) {
-            let (stops, events, settled) = (stream.stops, stream.events.max(1), stream.burst.settled);
-            let (away, busy) = (stream.away / events, stream.busy / events);
-            let relayed = stream.relay.as_ref().map(|relay| (relay.trouble, relay.starved));
-            self.end_stream();
+            let stops = stream.stops;
+            let ended = self.end_stream();
             // all of it was taken
             failures().stream_at(u32::MAX, 0);
             self.trial.note_last(STREAM_ENDED, stops);
             failures().step(Step::StreamEnded, STREAM_ENDED, now(), None);
-            self.trial.note_last(STREAM_UNSETTLED, settled);
-            self.trial.note_last(STREAM_AWAY_TICKS, away);
-            self.trial.note_last(STREAM_BUSY_TICKS, busy);
-            if let Some((trouble, starved)) = relayed {
-                self.trial.note_last(STREAM_TROUBLE, trouble);
-                self.trial.note_last(STREAM_STARVED, starved);
+            if let Some(stream) = &ended {
+                self.note_times(stream);
             }
         } else if at_once {
             self.send_burst();
@@ -1519,6 +1558,7 @@ impl Port {
             LINK_INT_FLAG.write(rest);
         }
 
+        self.serve_stream();
         let status = USB_STATUS.read();
         let new = status & 0xFF & !self.status_seen;
         if new != 0 && !enumerate {
@@ -1575,6 +1615,7 @@ impl Port {
         } else if self.serve == Serve::Commands {
             arrived |= self.look_for_lost(command);
         }
+        self.serve_stream();
         self.nudge_stream();
         arrived
     }
