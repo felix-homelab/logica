@@ -328,6 +328,29 @@ that both use is the way out of that. One thing is no longer the same: the order
 events are handled ([below](#a-request-that-comes-while-the-loop-is-away)). The bootloader still has
 the old one.
 
+### Whether an image keeps up with a stream
+
+```
+node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware --bin fw.bin
+cargo run --release -p logica-dla-emulator -- fw.bin
+```
+
+`firmware/emulator` runs the image itself on a model of the CH569: the core, the USB 3 block with
+a host behind it and the HSPI block with a design behind it. It brings the image up on USB 3,
+starts a relay and the test stream, and fails when fewer than 95 % of the whole bursts are
+followed on the short path, when a relay is slower than frames that come at 256 MB/s, when a
+burst is armed with the wrong packet, or when a command beside a stream gets no reply. CI runs it
+on every image. It is there because the relay once lost a tenth of its rate while every unit test
+passed ([#356](https://github.com/felix-homelab/logica/issues/356)): each function was right, and
+the loop around them was too slow.
+
+Its times are the measured ones: 13.3 µs from a "ready" to the event at the burst's end, and
+register accesses that cost 8 cycles more than an instruction to read from the USB block. A link
+flag that needs no answer is raised once a burst, since that alone made the model show what a
+trace on the analyser showed; which flag it is there is not known. So the model finds a loop that
+is too slow and says nothing of the real link: the rates that count are the ones measured on the
+analyser.
+
 ## Which USB link it is on
 
 The firmware decides it by itself (`src/link.rs`, a state machine without registers, #240). The

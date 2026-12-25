@@ -516,6 +516,10 @@ name = "logica-dla-bootloader"
 version = "0.1.0"
 
 [[package]]
+name = "logica-dla-emulator"
+version = "0.2.0"
+
+[[package]]
 name = "logica-dla-firmware"
 version = "0.1.0"
 dependencies = [
