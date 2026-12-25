@@ -3,8 +3,8 @@
 The test Z1 of issue #241: the [logic analyser test board](../../../bench/weact-h743/README.md) drives
 known signals on the inputs for hours, and [`dla_accept`](../driver/examples/dla_accept/main.rs)
 captures them through Logica's driver and checks every wired input. **Short runs with
-four inputs passed on 2026-12-25 ([below](#what-has-been-run)); the other 28 inputs and the long run are
-still to do.** The checker itself is tested on made-up captures.
+all 32 inputs passed on 2026-12-25 ([below](#what-has-been-run)); the long run is still to do.** The checker
+itself is tested on made-up captures.
 
 ## The signals
 
@@ -25,7 +25,7 @@ other.
 | `rare` | all low, but every 5 s each input pulses for 4 steps, IN0 first: the events for a trigger |
 
 The inputs lie on three ports (D: IN0-15; E: IN16-25; B: IN26-31). The inputs of one port switch
-together, the ports one after the other, tens of nanoseconds apart as far as is known
+together, the ports one after the other, about 8 ns from the first to the last
 ([why](../../../bench/weact-h743/README.md#the-32-outputs)). The checker allows 500 ns
 (`--tolerance-ns`) and its summary says where each port's edges really were. Which rates are exact is
 [on the board's page](../../../bench/weact-h743/README.md#how-fast-the-pattern-runs).
@@ -38,7 +38,9 @@ Unpowered, by the [rules](../../../bench/weact-h743/README.md#rules-before-conne
 - **One wire:** P1 pin 19 (`D0`) to IN0, and ground: 2 wires.
 - **Four wires:** `D0` to `D3` (P1 pins 19 to 16) to IN0 to IN3, and ground: 5 wires, `OUT 0000000f`,
   `--wired f`.
-- **All 32:** the board's [table](../../../bench/weact-h743/README.md#the-32-outputs), 33 wires.
+- **All 32:** the board's [table](../../../bench/weact-h743/README.md#the-32-outputs) and **at least four grounds**, 36 wires.
+  With one ground the check fails on short wrong pulses
+  ([what was seen](../../../bench/weact-h743/README.md#four-grounds-and-soft-edges)). Leave `EDGES` at 0.
 
 ## The commands, in order
 
@@ -81,6 +83,7 @@ then the held, missing and doubled stretches, then the verdict.
 | It says | It means |
 |---|---|
 | steps *wrong* | the level at the middle of a step was not the pattern's, or an edge too many |
+| steps *wrong* on many inputs, nothing held or missing | short pulses on the wires, not the analyser's fault: too few ground wires, or `EDGES` above 0 |
 | edges *out of place* | the right edge, further from its step than the tolerance |
 | *not connected* | not one edge on that input |
 | *carries the signal of INj* | two wires are swapped |
@@ -115,5 +118,27 @@ passed**: no step wrong, nothing held, missing or doubled, and the analyser repo
 
 That is about 26.1 million edges. The two clocks are 9.9 to 10.0 ppm apart.
 
-**Not run yet:** the other 28 inputs, the distance between the ports (all four wires are on port D), `rare`,
-`one<n>`, a trigger on the board's signal, and long runs.
+### All 32 inputs
+
+The same evening, with the same firmware and design and **four ground wires** (P2 43, P2 44, P2 15 and P1 1 on
+the board, spread along the analyser's port) and `EDGES 0`. **All passed**: no step wrong, nothing held,
+missing or doubled, nothing reported dropped.
+
+| Pattern | Steps/s | Inputs | Mode | Seconds | Steps judged | Edges at most from their place |
+|---|---|---|---|---|---|---|
+| `busy` | 100,000 | 32 | 50 MS/s, 32 channels | 8 | 751,917 | 42 ns |
+| `busy` | 100,000 | IN24 to IN31 | 50 MS/s, 32 channels | 5 | 451,784 | 45 ns |
+| `busy` | 500,000 | 32 | 50 MS/s, 32 channels | 8 | 3,758,130 | 28 ns |
+| `burst` | 100,000 | 32 | 50 MS/s, 32 channels | 6 | 552,036 | 30 ns |
+| `busy` | 500,000 | IN0 to IN15 | 100 MS/s, 16 channels | 6 | 2,758,492 | 19 ns |
+| `busy` | 500,000 | IN0 to IN7 | 250 MS/s, 8 channels | 6 | 2,753,897 | 16 ns |
+| `rare`, with the trigger | 100,000 | 32 | 50 MS/s, 32 channels | 12 | 1,200,011 | 39 ns |
+
+With all 32 inputs busy the ports are at D -3 ns, E +1 ns and B +5 ns from their place.
+
+**Two settings failed**, and both are needed. One ground wire: 1,630 steps wrong in 5 s with `EDGES 0` and
+4,250 with `EDGES 3`. Four grounds with `EDGES 3`: 32 steps wrong on 8 inputs. Nothing was held or missing in
+any of them, so the analyser lost nothing. That the pulses come from the shared ground is inferred from these
+runs, not measured with an instrument.
+
+**Not run yet:** the five minutes of each kind, `one<n>` with four grounds, and the long run.

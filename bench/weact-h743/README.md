@@ -1,8 +1,8 @@
 # The logic analyser test board
 
-**The program runs on the board, and its patterns on IN0 to IN3 have been checked with a DLA-32 Plus
-([what has been run](#what-has-been-run)).** The rest of the wiring below is planned from the maker's
-schematic and not tried, and no pin has been measured with an instrument.
+**The program runs on the board, and its patterns on all 32 outputs have been checked with a DLA-32 Plus
+([what has been run](#what-has-been-run)).** The other wires below (PWM, JTAG, the level, the console) are
+planned from the maker's schematic and not tried, and no pin has been measured with an instrument.
 
 A WeAct Studio MiniSTM32H743VIT6 ("STM32H7xx Core Board", chip STM32H743VI) that gives any logic
 analyser something known to look at. It takes the place of the [NUCLEO-H723ZG](../../devices/fnirsi-dla/bench/nucleo.md)
@@ -25,7 +25,9 @@ checked on a board). What was seen on the board says so.
 
 ## Rules before connecting anything
 
-1. **Ground first**, with both boards unpowered: P2 pin 43 or 44 to the analyser's ground.
+1. **Ground first**, with both boards unpowered, and **at least four ground wires for 32 lines**: P2 pins
+   43, 44 and 15 and P1 pin 1, spread along the analyser's port ([why](#four-grounds-and-soft-edges)). **P1
+   pin 1 is beside a 5 V pin and P2 pin 15 beside `V+`**: count twice before those two go in.
 2. **Signals and ground only, never a supply pin.** Cover the 5 V pins, **P1 pin 2 and P2 pin 42**,
    with tape or an empty jumper housing: a signal wire one pin off must not touch them. The board
    takes its power from its own USB cable.
@@ -107,9 +109,34 @@ group of 16, and no other port has 16 pins free. So:
 **Skew that remains.** Within a group, only the difference between output stages and wires, a few
 nanoseconds (assumed). Between groups, the time the DMA takes from one port to the next: tens of
 nanoseconds (assumed; the Nucleo's was never measured either). The checker's summary gives each
-port's offset, so the first run measures it. Use wires of equal length.
+port's offset. With a DLA-32 Plus on 2026-12-25 port D was 3 ns before the common place, E 1 ns and B 5 ns
+behind it, so the ports are about 8 ns apart (through the analyser, not with an instrument). Use wires of
+equal length.
 
-No resistors in the 32 wires: they would slow the edges.
+No resistors in the 32 wires: the outputs' own setting makes the edges soft enough.
+
+### Four grounds and soft edges
+
+**32 lines need both: at least four ground wires, and the softest edges** (`EDGES 0`, as after a reset).
+With one ground wire and the sharpest edges, which is what the core sets, every wire was right and nothing was
+missing, but the analyser saw short pulses that nobody sent. Steps read wrong, `busy` at 100,000 steps a
+second for 5 s, 2026-12-25:
+
+| Ground wires | Lines | `EDGES 3` | `2` | `1` | `0` |
+|---|---|---|---|---|---|
+| 1 | IN0 to IN31 | 4,250 | 4,258 | 4,139 | 1,630 |
+| 1 | IN16 to IN31 | 3,501 | | | 1,527 |
+| 1 | IN0 to IN15 | 1,213 | | | 464 |
+| 1 | IN24 to IN31 | 1,473 | | | 486 |
+| 1 | every fourth | | | | 62 |
+| 1 | IN0 to IN7 | | | | 1 |
+| 1 | IN28 to IN31 | 0 | | | |
+| **4** | IN0 to IN31 | 32 | | | **0** |
+
+With one ground the higher channels were hit more. The likely cause is the current of many lines that switch
+at once, all going back through one wire, which lifts the board's ground for a moment. **That, and what the
+grounds and the edges each contribute, is inferred from these runs, not measured with an instrument.** Where
+on the analyser's port the four grounds went was not recorded.
 
 ## Before the first wire
 
@@ -175,7 +202,7 @@ The camera, the card and the two flash chips cannot be used beside the outputs.
 
 | From | To | Wires |
 |---|---|---|
-| P2 pin 43 (`GND`) | ground of the input connector | 1 |
+| P2 pins 43, 44 and 15, P1 pin 1 (`GND`) | ground pins of the input connector, spread along it | 4 |
 | IN0 to IN31 (table above) | IN0 to IN31 | 32 |
 | PWM inputs 0 to 3 | P0 to P3 | 4 |
 | JTAG | P1 of the analyser: `TCK`, `TDO`, `TMS`, and the unlabelled pin for TDI | 4 |
@@ -185,7 +212,8 @@ The camera, the card and the two flash chips cannot be used beside the outputs.
   27 to 24 and so on to 3 to 0 (documented: FNIRSI's manual V1.2, page 05). It has two rows of pins, and
   the manual does not say what each row carries. Find the ground pins with a meter, everything
   unplugged, and put no signal on them.
-- **All 32 inputs: 33 wires.** A second ground, P2 pin 44, is worth its wire.
+- **All 32 inputs: 36 wires**, 32 signals and four grounds. One ground was enough for four lines and not for
+  eight or more ([what was seen](#four-grounds-and-soft-edges)).
 - **The threshold calibration: 6 wires**: ground, P2 22 to a breadboard row, that row to IN16 and to
   IN24, P1 3 to IN17 and P2 3 to IN18. The outputs of IN16 and IN24 (P1 4 and P2 31) stay
   unplugged. The steps are in [threshold.md](../../devices/fnirsi-dla/bench/threshold.md).
@@ -212,6 +240,9 @@ The camera, the card and the two flash chips cannot be used beside the outputs.
 | D7 | P1 12 (`D7`) | D15 | P1 33 (`D15`) |
 
 The names printed on the two boards are the same, `D0` to `D0`. For 8 channels, the left half: 9 wires.
+**One ground is the least.** On the DLA-32 Plus 16 lines over one ground gave wrong pulses even with soft
+edges ([what was seen](#four-grounds-and-soft-edges)), so use as many of this analyser's ground terminals as
+it has, from P2 44, P2 15 and P1 1. Not tried with this analyser.
 
 **What it can take.** Its pins are not known to stand more than 3.3 V, and perhaps not even that at
 every setting:
@@ -312,6 +343,7 @@ has to be installed. That way was not tried.
 | `OUT <hex>` | which channels the board drives, bit n for INn; the others are let go |
 | `SET <n> <0 or 1>`, `SETM <hex>`, `ALL0` | steady levels on driven channels |
 | `PAT <kind> <steps/s> <start value>`, `PAT STOP`, `PAT STATUS` | a pattern on the driven channels; the kinds are in [acceptance.md](../../devices/fnirsi-dla/bench/acceptance.md#the-signals) |
+| `EDGES [0 to 3]` | how sharp the outputs switch: the chip's four speeds, 0 the softest and as after a reset. Without a number it says which one is set. Leave it at 0 ([why](#four-grounds-and-soft-edges)) |
 | `DAC <mV> [<hex>]`, `DAC OFF` | the analogue level, 200 to 3,100 mV. The mask names the channels it is wired to, IN16 and IN24 for `DLA32` and IN0 and IN8 for the others; the board does not drive those meanwhile |
 | `JTAG ...` | ID, wiring test, pins, state and loading a design, as [with the Nucleo](../../devices/fnirsi-dla/bench/nucleo.md#the-program). The four lines are let go by `JTAG OFF` and after a minute without a JTAG command |
 | `PWM` | frequency and duty on the four PWM inputs, or no signal and its level |
@@ -388,13 +420,17 @@ On the maintainer's board on 2026-12-25. First with nothing wired:
 The commands and patterns ran before the last changes to the letters and to how the display is cleared and
 refreshed; the program with those changes was loaded, read back identical and looked at.
 
-Then with ground and IN0 to IN3 wired to the DLA-32 Plus and the display on: six acceptance runs of 8 to
+Then with one ground and IN0 to IN3 wired to the DLA-32 Plus and the display on: six acceptance runs of 8 to
 15 s with `busy`, `slow` and `burst`, up to 500,000 steps a second. All passed, with no step wrong and every
 edge at most 35 ns from its place ([the runs](../../devices/fnirsi-dla/bench/acceptance.md#what-has-been-run)).
 
-**Not run:** the other 28 outputs on an analyser and the distance between the ports (all four wires are on
-port D), `rare` and `one<n>` on an analyser, the levels on the pins with an instrument, the voltage of the
-analogue level, the PWM inputs with a signal, JTAG, and the button.
+Then with all 32 outputs wired. Over one ground the runs with eight or more lines failed; **with four grounds
+and `EDGES 0` all passed with no step wrong**: `busy` up to 500,000 steps a second, `burst`, and `rare` with
+the analyser's trigger, for 5 to 12 s each and with every edge at most 45 ns from its place
+([the runs](../../devices/fnirsi-dla/bench/acceptance.md#what-has-been-run)).
+
+**Not run:** a long run (hours) on an analyser, `one<n>` with four grounds, the levels and edges on the pins
+with an instrument, the voltage of the analogue level, the PWM inputs with a signal, JTAG, and the button.
 
 **Open:** once, about 20 s after a start, the USB serial port went away for a moment while the program
 kept running (its uptime and state were kept). It was not seen again in the later runs. The cause is not
