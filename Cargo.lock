@@ -661,6 +661,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "logica-weact-la"
+version = "0.2.0"
+dependencies = [
+ "logica-core",
+ "logica-device",
+ "logica-weact-la-protocol",
+]
+
+[[package]]
 name = "logica-weact-la-protocol"
 version = "0.2.0"
 

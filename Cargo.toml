@@ -15,6 +15,7 @@ members = [
     "devices/virtual/driver",
     "devices/virtual/analyser",
     "devices/weact-la/protocol",
+    "devices/weact-la/driver",
     "devices/synthetic",
     "firmware/bootloader",
     "firmware/application",
@@ -36,6 +37,7 @@ logica-engine = { path = "crates/engine" }
 logica-mcp = { path = "crates/mcp" }
 logica-fnirsi-dla-protocol = { path = "devices/fnirsi-dla/protocol" }
 logica-fnirsi-dla = { path = "devices/fnirsi-dla/driver" }
+logica-weact-la-protocol = { path = "devices/weact-la/protocol" }
 logica-vla-protocol = { path = "devices/virtual/protocol" }
 logica-vla-driver = { path = "devices/virtual/driver" }
 logica-vla = { path = "devices/virtual/analyser" }
