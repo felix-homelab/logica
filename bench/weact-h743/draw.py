@@ -29,7 +29,8 @@ for k,n in name.items():
     if n=='5V': use[k]=('5 V: NO WIRE','bad')
     elif n in('3V3','V+','VB'): use[k]=('supply: leave open','off')
 of={u[0]:name[k] for k,u in use.items()}
-use[(2,43)]=('GROUND, first','gnd'); use[(2,44)]=('second ground','gnd')
+use[(2,43)]=('GROUND, first','gnd'); use[(2,44)]=('ground','gnd')
+use[(1,1)]=('ground, 5 V beside it!','gnd'); use[(2,15)]=('ground, by V+!','gnd')
 
 C={'g0':'#1d4ed8','g1':'#0f766e','g2':'#4d7c0f','g3':'#7e22ce','g4':'#7c3f12','g5':'#be185d','g6':'#a16207','g7':'#475569','pwm':'#ea580c',
  'jtag':'#111827','dac':'#111827','con':'#111827','gnd':'#111827','bad':'#dc2626','off':'#9aa1ab'}
@@ -84,7 +85,7 @@ def view(back):
         return y+58+len(lines)*21
     y=notes(y,'Colours',['Each colour is one connector with','four channels. Orange: the PWM','outputs P0 to P3.'])
     y=notes(y,'Connectors on both headers',['IN16 to IN19: two pins on each','header. IN20 to IN23 and','IN24 to IN27: all on header P2.'])
-    y=notes(y,'Before wiring',['1. The test program is on the board.','2. Only USB plugged in: send HELD.','3. IN4 must not read low.','4. Unplug both, ground first.'])
+    y=notes(y,'Before wiring',['1. The test program is on the board.','2. Only USB plugged in: send HELD.','3. IN4 must not read low.','4. Unplug both, 4 grounds first.'])
     y=notes(y,'PWM outputs P0 to P3',['Connect them only to C6, C7, B7','and A15, never also to IN0 to IN3','while the board drives those.'])
     y=notes(y,'Threshold test',['A5 (voltage out) feeds DLA inputs','IN16 and IN24. Unplug the wires','at E0 and E8 first.'])
     y=notes(y,'JTAG and console (optional)',['On the small DLA connectors P1','and P5 inside the case. Measure','each pin first: at most 3.3 V.','TDI is the pin without a label.'])
@@ -92,9 +93,9 @@ def view(back):
     a(f'<rect x="675" y="{by+bh-46}" width="150" height="62" rx="10" fill="#aab2bd" stroke="#1b2430" stroke-width="2"/>'); t(750,by+bh-8,'USB-C',18,w=700,an='middle')
     yb=by+bh+72; a(f'<rect x="40" y="{yb-30}" width="{W-80}" height="112" rx="12" fill="#fdecec" stroke="#dc2626" stroke-width="2"/>')
     t(60,yb,'Never connect 5 V or any other supply pin. Cover the two 5V pins with tape. No pin of this board may get more than 3.3 V.',18,'#dc2626',700)
-    t(60,yb+30,'Minimum for all 32 inputs: 33 wires (32 signals and ground). Everything else can be added later. Grey pins stay open.',17)
-    t(60,yb+58,'WeAct Logic Analyzer V2: ground and D0 to D15 only, the same names on both boards. Set its input level to 3.3 V first.',17)
-    t(40,yb+112,'Drawn from the tables in bench/weact-h743/README.md and FNIRSI manual V1.2, page 05. Of these, ground and IN0 to IN3 have been wired and checked. Not to scale.',14,'#6b7280')
+    t(60,yb+30,'All 32 inputs: 36 wires, 32 signals and FOUR grounds, spread along the port. With one ground wrong pulses were seen. Grey pins stay open.',17)
+    t(60,yb+58,'WeAct Logic Analyzer V2: grounds and D0 to D15 only, the same names on both boards. Set its input level to 3.3 V first.',17)
+    t(40,yb+112,'Drawn from the tables in bench/weact-h743/README.md and FNIRSI manual V1.2, page 05. The four grounds and IN0 to IN31 have been wired and checked. Not to scale.',14,'#6b7280')
     assert yb+120<H,(yb+120,H)
     a('</svg>'); return '\n'.join(o)
 for b,f in((True,'back'),(False,'front')):

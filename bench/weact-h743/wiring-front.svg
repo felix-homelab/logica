@@ -216,8 +216,10 @@
 <text x="405" y="791.76" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">C2</text>
 <rect x="321.0" y="770.0" width="48" height="32" rx="5" fill="#d3d8df" stroke="#d3d8df" stroke-width="2"/>
 <text x="345" y="791.76" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">C3</text>
-<rect x="381.0" y="816.0" width="48" height="32" rx="5" fill="#d3d8df" stroke="#d3d8df" stroke-width="2"/>
-<text x="405" y="837.76" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">GND</text>
+<rect x="381.0" y="816.0" width="48" height="32" rx="5" fill="#111827" stroke="#111827" stroke-width="2"/>
+<text x="405" y="837.76" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">GND</text>
+<line x1="433" y1="832" x2="445" y2="832" stroke="#111827" stroke-width="3"/>
+<text x="453" y="838" font-size="17" text-anchor="start" fill="#111827" font-weight="700">ground, by V+!<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 15</tspan></text>
 <rect x="321.0" y="816.0" width="48" height="32" rx="5" fill="#9aa1ab" stroke="#9aa1ab" stroke-width="2"/>
 <text x="345" y="837.76" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">V+</text>
 <line x1="317" y1="832" x2="305" y2="832" stroke="#9aa1ab" stroke-width="3"/>
@@ -303,10 +305,12 @@
 <rect x="321.0" y="1460.0" width="48" height="32" rx="5" fill="#111827" stroke="#111827" stroke-width="2"/>
 <text x="345" y="1481.76" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">GND</text>
 <line x1="317" y1="1476" x2="305" y2="1476" stroke="#111827" stroke-width="3"/>
-<text x="297" y="1482" font-size="17" text-anchor="end" fill="#111827" font-weight="700">second ground<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 44</tspan></text>
+<text x="297" y="1482" font-size="17" text-anchor="end" fill="#111827" font-weight="700">ground<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 44</tspan></text>
 <text x="1125.0" y="472" font-size="18" fill="#1b2430" font-weight="700" text-anchor="middle">Header P1</text>
-<rect x="1131.0" y="494.0" width="48" height="32" rx="5" fill="#d3d8df" stroke="#d3d8df" stroke-width="2"/>
-<text x="1155" y="515.76" font-size="16" fill="#59616c" font-weight="700" text-anchor="middle">GND</text>
+<rect x="1131.0" y="494.0" width="48" height="32" rx="5" fill="#111827" stroke="#111827" stroke-width="2"/>
+<text x="1155" y="515.76" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">GND</text>
+<line x1="1183" y1="510" x2="1195" y2="510" stroke="#111827" stroke-width="3"/>
+<text x="1203" y="516" font-size="17" text-anchor="start" fill="#111827" font-weight="700">ground, 5 V beside it!<tspan font-size="12" font-weight="400" fill="#6b7280" dx="6">pin 1</tspan></text>
 <rect x="1071.0" y="494.0" width="48" height="32" rx="5" fill="#dc2626" stroke="#dc2626" stroke-width="2"/>
 <text x="1095" y="515.76" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">5V</text>
 <line x1="1067" y1="510" x2="1055" y2="510" stroke="#dc2626" stroke-width="3"/>
@@ -462,7 +466,7 @@
 <text x="632" y="826" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">1. The test program is on the board.</text>
 <text x="632" y="847" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">2. Only USB plugged in: send HELD.</text>
 <text x="632" y="868" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">3. IN4 must not read low.</text>
-<text x="632" y="889" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">4. Unplug both, ground first.</text>
+<text x="632" y="889" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">4. Unplug both, 4 grounds first.</text>
 <rect x="618" y="918" width="264" height="103" rx="10" fill="#fff" stroke="#c9d0d9"/>
 <text x="632" y="945" font-size="17" fill="#1b2430" font-weight="700" text-anchor="start">PWM outputs P0 to P3</text>
 <text x="632" y="968" font-size="14.5" fill="#1b2430" font-weight="400" text-anchor="start">Connect them only to C6, C7, B7</text>
@@ -483,7 +487,7 @@
 <text x="750" y="1574" font-size="18" fill="#1b2430" font-weight="700" text-anchor="middle">USB-C</text>
 <rect x="40" y="1624" width="1420" height="112" rx="12" fill="#fdecec" stroke="#dc2626" stroke-width="2"/>
 <text x="60" y="1654" font-size="18" fill="#dc2626" font-weight="700" text-anchor="start">Never connect 5 V or any other supply pin. Cover the two 5V pins with tape. No pin of this board may get more than 3.3 V.</text>
-<text x="60" y="1684" font-size="17" fill="#1b2430" font-weight="400" text-anchor="start">Minimum for all 32 inputs: 33 wires (32 signals and ground). Everything else can be added later. Grey pins stay open.</text>
-<text x="60" y="1712" font-size="17" fill="#1b2430" font-weight="400" text-anchor="start">WeAct Logic Analyzer V2: ground and D0 to D15 only, the same names on both boards. Set its input level to 3.3 V first.</text>
-<text x="40" y="1766" font-size="14" fill="#6b7280" font-weight="400" text-anchor="start">Drawn from the tables in bench/weact-h743/README.md and FNIRSI manual V1.2, page 05. Of these, ground and IN0 to IN3 have been wired and checked. Not to scale.</text>
+<text x="60" y="1684" font-size="17" fill="#1b2430" font-weight="400" text-anchor="start">All 32 inputs: 36 wires, 32 signals and FOUR grounds, spread along the port. With one ground wrong pulses were seen. Grey pins stay open.</text>
+<text x="60" y="1712" font-size="17" fill="#1b2430" font-weight="400" text-anchor="start">WeAct Logic Analyzer V2: grounds and D0 to D15 only, the same names on both boards. Set its input level to 3.3 V first.</text>
+<text x="40" y="1766" font-size="14" fill="#6b7280" font-weight="400" text-anchor="start">Drawn from the tables in bench/weact-h743/README.md and FNIRSI manual V1.2, page 05. The four grounds and IN0 to IN31 have been wired and checked. Not to scale.</text>
 </svg>

@@ -56,6 +56,7 @@
 //   PAT STATUS      -> OK PAT <steps> <late refills>
 //   PWM             -> OK PWM P0 ...      what the four PWM inputs carry: frequency and duty, or
 //                                         no signal and its level
+//   EDGES [0-3]     -> OK EDGES <n>       how sharp the outputs switch, 0 (soft) after a reset
 //   DISP ON|OFF     -> OK                 the board's display; on after a reset. OFF sends it
 //                                         nothing more
 //   DISP ROW <n>    -> OK <dots>          a row of the picture, 4 hexadecimal digits a dot
@@ -247,6 +248,20 @@ void write_levels() {
 
 // Makes exactly the inputs in `mask` outputs, and every other one an input again. A pin
 // that becomes an output starts low.
+// How sharp the outputs' edges are: the chip's four speeds for a pin, 0 the softest. The core sets the
+// sharpest, and with 8 or more lines switching together over one ground wire an analyser then saw
+// short pulses that nobody sent (32 lines, 2026-12-25). 0 is made for up to 12 MHz, far more than here.
+uint8_t edges = 0;
+
+void set_edge(uint8_t n) {
+  const PinName pin = digitalPinToPinName(INPUTS[n].pin);
+  LL_GPIO_SetPinSpeed(get_GPIO_Port(STM_PORT(pin)), STM_LL_GPIO_PIN(pin),
+                      edges == 0   ? LL_GPIO_SPEED_FREQ_LOW
+                      : edges == 1 ? LL_GPIO_SPEED_FREQ_MEDIUM
+                      : edges == 2 ? LL_GPIO_SPEED_FREQ_HIGH
+                                   : LL_GPIO_SPEED_FREQ_VERY_HIGH);
+}
+
 void set_driven(uint32_t mask) {
   for (uint8_t n = 0; n < INPUT_COUNT; n++) {
     const uint32_t bit = 1UL << n;
@@ -254,6 +269,7 @@ void set_driven(uint32_t mask) {
       levels &= ~bit;
       digitalWrite(INPUTS[n].pin, LOW);
       pinMode(INPUTS[n].pin, OUTPUT);
+      set_edge(n);
     } else if (!(mask & bit) && (driven & bit)) {
       pinMode(INPUTS[n].pin, INPUT);
       levels &= ~bit;
@@ -1326,6 +1342,15 @@ void handle(char* text) {
     command_dac(level, strtok_r(nullptr, " \t", &save));
   } else if (strcmp(word, "PWM") == 0) {
     command_pwm();
+  } else if (strcmp(word, "EDGES") == 0) {
+    const char* how = strtok_r(nullptr, " \t", &save);
+    if (how != nullptr && (how[0] < '0' || how[0] > '3' || how[1] != '\0')) {
+      reply("ERR EDGES needs 0 (soft) to 3 (sharp), or nothing to ask");
+    } else {
+      if (how != nullptr) edges = how[0] - '0';
+      for (uint8_t n = 0; n < INPUT_COUNT; n++) set_edge(n);
+      reply("OK EDGES %u", edges);
+    }
   } else if (strcmp(word, "DISP") == 0) {
     const char* what = strtok_r(nullptr, " \t", &save);
     if (what != nullptr && strcmp(what, "ROW") == 0) {

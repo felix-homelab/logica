@@ -408,9 +408,9 @@ Logica
     │   │           memory never given the capture still works, dropping at 100 MS/s what
     │   │           the memory saves (gateware/memory, "The way past the memory")
     │   ├── [~] The long acceptance run (#241, Z1): the test board's pattern on the inputs and
-    │   │       its checker (bench/acceptance.md): six short runs with IN0 to IN3 wired passed
-    │   │       on a device on 2026-12-25, up to 250 MS/s; the other 28 inputs, the trigger
-    │   │       and the long runs are still to do
+    │   │       its checker (bench/acceptance.md): short runs with all 32 inputs wired passed on
+    │   │       a device on 2026-12-25, up to 250 MS/s and with the trigger, once the wiring
+    │   │       had four grounds and the board soft edges; the long run is still to do
     │   └── [~] The PWM outputs, the threshold and the light under the MCU's control
     │               The release's build has the outputs in and follows the outputs frame
     │               through starts, stops and triggers, in simulation (#241, G6; builds 236,
