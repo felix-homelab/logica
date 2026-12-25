@@ -1024,8 +1024,9 @@ designs that answer them, go once.
 
 **The change below did not cure it.** On 2026-12-25 commands at any moment of a burst broke 6 of 6
 streams of 32 channels at 10 MS/s, and after that the analyser answered nothing on USB 3
-([what ran](#installed-on-2026-12-25-what-ran)). So the cause given here is not the whole cause, or
-not the cause.
+([what ran](#installed-on-2026-12-25-what-ran)). The cause given here is not the cause of that: in two
+of three captures read out no event had met another and none was lost, and a status request on
+endpoint 0 breaks a stream just as well ([measured](#what-breaks-a-stream-measured-on-2026-12-25)).
 
 On 2026-12-24 a command during a stream of 32 channels at 20 or 50 MS/s broke the stream, 10 of 10
 (#300). The block says in one register (`USB_STATUS`) that a transaction has ended and on which
@@ -1194,7 +1195,94 @@ or were lost, needs a command and could not be read.
 Not run, because the analyser stopped answering: commands at 20 and 50 MS/s, a program frozen for 6 s
 while it waits for a trigger, and triggers and stops with this image. Not run, because it needs hands:
 a replug or a cold start, a USB 2 port or cable, sleep. #313 is about a start on USB 2, which did not
-happen here, so its fix has still not been tried.
+happen here, so its fix has still not been tried. What was run after a replug the same evening is
+in the next section.
+
+## What breaks a stream: measured on 2026-12-25
+
+The same analyser and image, after a replug; 19:09 to 19:20. Host: a MacBook with macOS 27.4 on its
+own port, load average 1.4 to 1.9, another USB analyser on another port. Build 246 over USB, no output
+on, no flash written, nothing installed. 32 channels, commands about 5 ms apart from the second
+MiB on, unless it says otherwise. The captures here were checked for their length and the messages of
+the driver, those with `dla_trigger` also sample by sample.
+
+**Anything sent beside a fast stream breaks it; alone it runs.** "Not responding" is `0xe00002ed`, which
+macOS logs as "transaction error": the analyser did not answer the computer within 25 ms.
+
+| Beside the stream | Rate | Broke | Sent |
+|---|---|---|---|
+| nothing | 10, 20, 50 MS/s | 0 of 39 captures | |
+| commands | 1 MS/s, 10 s each | 0 of 3 | 4,680 |
+| commands | 2 MS/s, 4 s each | 0 of 3 | 1,988 |
+| commands | 5 MS/s | 3 of 3 | 319 |
+| commands | 10 MS/s | 46 of 46 | 974 |
+| commands | 20 MS/s | 3 of 3 | 34 |
+| commands | 50 MS/s | 3 of 3 | 13 |
+| two bytes on `0x02` that are no command, so without a reply | 10 MS/s | 6 of 6 | 179 |
+| status requests on endpoint 0 | 10 MS/s | 6 of 6 | 99 |
+| commands, relay in bursts of 1 packet instead of 4 | 10 MS/s | 5 of 5 | 68 |
+| commands, bursts of 2 packets | 10 MS/s | 5 of 5 | 197 |
+| nothing, the firmware's own test pattern | as fast as it goes | 0 of 6 streams of 256 MiB | |
+| any of the three, the firmware's own test pattern | as fast as it goes | 8 of 8 | 21 |
+
+A ninth stream of the test pattern failed at its start with "endpoint stalled", before anything was
+sent beside it; the stream before it had just broken.
+
+**Which endpoint fails first: either.** Of the 46 at 10 MS/s it was `0x02`, the command's write, in
+21, and `0x81`, the stream, in 25; `0x82` never. With status requests it was endpoint 0 in 3 of 6. In
+50 of the 55 captures from 5 to 50 MS/s the failure came 25.1 to 25.4 ms after the last command, so the
+transfer that failed was started with it; in the other 5 it came after 30.2 ms, which is the 5 ms until
+the firmware tells the host again and the 25 ms. When the command failed (24 of the 55), **the stream
+was not broken**: all 256 reads that still waited were filled, and in the capture read out the count
+of bursts was right to the byte. The driver took that for a broken stream. Once, at 50 MS/s, the reply
+to a command came a second time instead of the next one's.
+
+**What the firmware noted** (`usb3 last`, three captures at 10 MS/s): no event met another's in any of
+them, and in one of the three one event had been lost and found.
+
+**The hang is the whole USB block, and a USB reset ends it.** The tool as it was in the first run
+(which starts only `0x81` again) hung the analyser at its fifth failure. Endpoint 0 was then silent
+too. `dla_fw recover` cleared no halt, as that needs endpoint 0; its reset over USB brought the
+analyser back in 0.5 s, on USB 3 and with build 246 still in the FPGA, and captures without commands
+were right after it. The firmware's clock had run on through the hang, so the firmware did not restart
+and its loop did not stand still for good.
+
+Starting `0x02` and `0x82` again too (the driver does since) makes it rarer at most: the same tool on
+that driver hung once in three runs of 15 captures, at the twelfth failure, and the reset helped again.
+In both hangs `0x02` and `0x81` had failed in the same millisecond; that also happened three times
+without a hang. After each of the 91 single runs with a failure (one failure to a run) the
+analyser answered.
+
+**What is left as the cause.**
+
+- Not the reply, not endpoint 2, not the relay, the FPGA's link or bursts of several packets: each was
+  taken away and it still broke. Not lost events alone.
+- *Inferred:* the block does not answer a request on one endpoint when it comes while data of the
+  stream is on the wire. From 10 MS/s on, the failures per command times the time between two
+  bursts give 7 to 8 µs; four packets are on the wire for about 8 µs at 5 Gbit/s. The counts at 20 and
+  50 MS/s are small. It then stays silent on that endpoint, as the computer's further tries within
+  25 ms had no answer either.
+- *Not explained:* the same sum gives some 20 failures at 1 MS/s and at 2 MS/s, and there were none.
+- *Not excluded:* the computer's side. Only one computer was used.
+
+**Also run, all right:** 5,259 captures with `dla_trigger` at 10 and 50 MS/s before this and 793 after
+it, none wrong; 9 waits for a trigger that never comes, stopped, each followed by two right captures; in
+three of those the program was frozen for 6 s while it waited, which lost the capture on
+2026-12-24.
+
+**For the next image:**
+
+- A record that freezes at the first trouble and lives through a USB reset. The list of 16 entries
+  does not: the requests of the new enumeration push everything out. It should hold `USB_STATUS`, the
+  control registers of endpoints 0, 1 and 2, `LINK_STATUS`, `LINK_ERR_CNT`, what the firmware believed of
+  each endpoint, and the last steps with their times.
+- It must be read **after** the stream, not during it: a request on endpoint 0 breaks a stream too.
+- Two behaviours to choose from at the relay's start, to compare without another installation: as now,
+  and with endpoints 0 and 2 armed or told only while no burst is out.
+- A way out of the hang by itself: when nothing at all has ended for some time although the host is
+  there, start the USB 3 block again, which is what the reset does.
+
+Until then the rule stays: nothing is sent while samples flow.
 
 ## After the installation: what the bench must look at
 
@@ -1225,10 +1313,10 @@ one.
 - A command during a capture (a stream that runs): refused with reason 8, the capture goes on.
   Seen on 2026-12-24 up to 10 MS/s on 32 channels; at 20 and 50 MS/s the stream broke. On
   2026-12-25, with the change of #300, it broke at 10 MS/s with commands at any moment of a burst
-  (`dla_aside`). Next: the same capture without commands, then with them, and `usb3 last` while the
-  analyser still answers; the rate of a relay is what it was.
-- A program frozen for a minute while its capture waits, no output on: the capture goes on (#300,
-  not run).
+  (`dla_aside`), and the same evening from 5 MS/s on, with anything sent on any endpoint
+  ([measured](#what-breaks-a-stream-measured-on-2026-12-25)).
+- A program frozen for a minute while its capture waits, no output on: the capture goes on (#300;
+  for 6 s seen on 2026-12-25, 3 of 3; a minute not run).
 - A program frozen for more than 2 s while samples come gets a failed read, not a wait. Seen on
   2026-12-24.
 - After each of 50 captures, the next opening has the design's report. Seen on 2026-12-24.
