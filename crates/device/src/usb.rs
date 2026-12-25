@@ -9,9 +9,11 @@ pub mod replay;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Display;
+use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
+use crate::urgent::UrgentEvents;
 use crate::{ControlRequest, DeviceError, TransferDone, Transport};
 use nusb::MaybeFuture;
 use nusb::transfer::{Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, Recipient, TransferError};
@@ -48,6 +50,8 @@ pub struct NusbTransport {
     speed: Option<&'static str>,
     /// The endpoint of the last transfer that failed.
     failed: Option<u8>,
+    /// What makes the thread of nusb's events urgent, when that is asked for.
+    events: Option<Arc<UrgentEvents>>,
 }
 
 /// Where a device is: its bus and the hub ports, "1/2.3". The port path alone is the same on
@@ -111,6 +115,14 @@ impl NusbTransport {
         &self.location
     }
 
+    /// Makes the thread that hears of finished transfers urgent from the first one that is
+    /// waited for ([`urgent`](crate::urgent)); for the bench, to see whether it helps (#255).
+    #[must_use]
+    pub fn with_urgent_events(mut self) -> Self {
+        self.events = Some(UrgentEvents::new());
+        self
+    }
+
     fn claim(info: &nusb::DeviceInfo) -> Result<Self, DeviceError> {
         let port = port_of(info);
         let location = location(info.bus_id(), &port);
@@ -169,6 +181,7 @@ impl NusbTransport {
             location,
             speed,
             failed: None,
+            events: None,
         })
     }
 
@@ -205,19 +218,48 @@ impl NusbTransport {
     /// The next completion of `p`'s endpoint within `wait`; a zero wait only looks.
     fn poll(&mut self, p: Pending, wait: Duration) -> Option<nusb::transfer::Completion> {
         if wait.is_zero() {
-            let mut cx = Context::from_waker(Waker::noop());
-            let ready = match p.kind {
-                Kind::In => self.ins.get_mut(&p.endpoint)?.poll_next_complete(&mut cx),
-                Kind::Out => self.outs.get_mut(&p.endpoint)?.poll_next_complete(&mut cx),
-            };
-            return match ready {
-                Poll::Ready(completion) => Some(completion),
-                Poll::Pending => None,
-            };
+            return self.look(p, Waker::noop());
+        }
+        if self.events.is_some() {
+            return self.wait_urgently(p, wait);
         }
         match p.kind {
             Kind::In => self.ins.get_mut(&p.endpoint)?.wait_next_complete(wait),
             Kind::Out => self.outs.get_mut(&p.endpoint)?.wait_next_complete(wait),
+        }
+    }
+
+    /// The next completion of `p`'s endpoint if there is one, else `waker` is woken by it.
+    fn look(&mut self, p: Pending, waker: &Waker) -> Option<nusb::transfer::Completion> {
+        let mut cx = Context::from_waker(waker);
+        let ready = match p.kind {
+            Kind::In => self.ins.get_mut(&p.endpoint)?.poll_next_complete(&mut cx),
+            Kind::Out => self.outs.get_mut(&p.endpoint)?.poll_next_complete(&mut cx),
+        };
+        match ready {
+            Poll::Ready(completion) => Some(completion),
+            Poll::Pending => None,
+        }
+    }
+
+    /// [`Self::poll`] that is woken through [`UrgentEvents`].
+    fn wait_urgently(&mut self, p: Pending, wait: Duration) -> Option<nusb::transfer::Completion> {
+        let until = Instant::now() + wait;
+        // a transport may be opened on one thread and read on another
+        let events = match &self.events {
+            Some(events) if events.reader.id() == std::thread::current().id() => Arc::clone(events),
+            _ => Arc::clone(self.events.insert(UrgentEvents::new())),
+        };
+        let waker = Waker::from(events);
+        loop {
+            if let Some(completion) = self.look(p, &waker) {
+                return Some(completion);
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            std::thread::park_timeout(left);
         }
     }
 

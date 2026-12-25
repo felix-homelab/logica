@@ -9,6 +9,9 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::stages::PIECES_BYTES;
+use crate::boot::READS_WAITING;
+
 /// The times something waited.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Waits {
@@ -136,15 +139,48 @@ impl fmt::Display for Flow {
     }
 }
 
+/// Which threads of a capture are urgent ([`logica_device::urgent`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Urgent {
+    #[default]
+    None,
+    /// The one that reads the link, and the one of the USB library's events.
+    Link,
+    /// Those and the stages.
+    All,
+}
+
+/// What the bench can change about a capture, to see what helps on a busy computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tuning {
+    /// Bytes the first queue may hold, between the reading thread and the framing. A piece takes
+    /// memory only while it is in the queue.
+    pub first_queue: usize,
+    /// How many reads of the stream wait at once.
+    pub reads_waiting: usize,
+    pub urgent: Urgent,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self { first_queue: PIECES_BYTES, reads_waiting: READS_WAITING, urgent: Urgent::None }
+    }
+}
+
 /// What a bench program asks of the captures of an analyser it opens
 /// ([`open_for_bench`](crate::adapter::FnirsiDlaEngineDriver::open_for_bench)). A clone is the
 /// same one, so the program keeps one to read.
 #[derive(Clone, Debug, Default)]
 pub struct Bench {
+    pub tuning: Tuning,
     flow: Arc<Mutex<Option<Flow>>>,
 }
 
 impl Bench {
+    pub fn new(tuning: Tuning) -> Self {
+        Self { tuning, ..Self::default() }
+    }
+
     /// How the stages of the last capture did, also of one that failed. `None` before the first,
     /// and for FNIRSI's firmware, whose captures have no such stages.
     pub fn flow(&self) -> Option<Flow> {

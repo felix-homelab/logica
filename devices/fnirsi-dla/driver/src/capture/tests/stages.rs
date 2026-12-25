@@ -5,6 +5,8 @@
 #![allow(clippy::cast_possible_truncation)]
 
 use super::*;
+use crate::capture::flow::{Tuning, Urgent};
+use crate::capture::stages::Outcome;
 use logica_fnirsi_dla_protocol::packed::stream_pattern;
 
 fn busy(i: u64) -> u32 {
@@ -310,6 +312,51 @@ fn many_pieces_through_small_queues_do_not_deadlock_and_keep_their_order() {
     assert_eq!(outcome.feeder.samples(), 3_000_000);
     assert_eq!(sink.last_end, 3_000_000);
     assert!(sink.in_order);
+}
+
+/// `busy` through the stages with `tuning`, the reading thread not waiting for them.
+fn tuned(tuning: Tuning) -> (Counts, Outcome) {
+    let width = Width::W8;
+    let bytes = bytes_of(&stream(width, busy, 3_000_000, None));
+    let lines = lines_of(width);
+    let feeder = Feeder::new(lines.clone(), lines.iter().map(|&l| info(l)).collect(), 1e6, 12_000_000);
+    let mut sink = Counts::default();
+    let ((), outcome) =
+        crate::capture::stages::run_tuned(width, StartRule::FromZero, feeder, &mut sink, tuning, |feed| {
+            for part in bytes.chunks(4_096) {
+                if !feed.push(part) {
+                    break;
+                }
+            }
+        });
+    (sink, outcome)
+}
+
+#[test]
+fn a_small_first_queue_holds_the_reads_back_and_a_large_one_takes_them_and_no_sample_is_lost() {
+    let small = tuned(Tuning { first_queue: 8_192, ..Tuning::default() });
+    let large = tuned(Tuning { first_queue: 1 << 30, ..Tuning::default() });
+    for (sink, outcome) in [&small, &large] {
+        assert!(outcome.error.is_none());
+        assert_eq!((sink.last_end, sink.in_order), (3_000_000, true));
+    }
+    let (small, large) = (small.1.flow.queues[0], large.1.flow.queues[0]);
+    assert_eq!((small.capacity, small.most), (8_192, 8_192));
+    assert!(small.full.times > 0, "{small:?}");
+    assert_eq!(large.full.times, 0, "{large:?}");
+}
+
+#[test]
+fn urgent_threads_make_the_same_capture_or_say_why_they_cannot() {
+    for urgent in [Urgent::Link, Urgent::All] {
+        let (sink, outcome) = tuned(Tuning { urgent, ..Tuning::default() });
+        if cfg!(target_os = "macos") {
+            assert!(outcome.error.is_none());
+            assert_eq!((sink.last_end, sink.in_order), (3_000_000, true));
+        } else {
+            assert!(outcome.error.unwrap().0.contains("could not be made urgent"));
+        }
+    }
 }
 
 #[derive(Default)]

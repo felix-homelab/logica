@@ -1113,7 +1113,8 @@ impl<L: Link + Send> OurAnalyser<L> {
         }
     }
 
-    /// The same, saying to `bench` how the stages of each capture did.
+    /// The same with what `bench` changes about a capture, saying to it how the stages did. The
+    /// reads that wait and the USB library's thread are the link's, set where it is opened.
     #[must_use]
     pub fn for_bench(self, bench: &Bench) -> Self {
         Self { bench: bench.clone(), ..self }
@@ -1393,7 +1394,7 @@ impl<L: Link + Send> OurAnalyser<L> {
         firmware.set_quiet_command(speak);
         // The stream goes through the intake's stages on threads of their own (`stages`); this
         // thread only reads the link and hands the pieces on.
-        let (read, outcome) = stages::run(width, rule, feeder, sink, |feed| {
+        let (read, outcome) = stages::run_tuned(width, rule, feeder, sink, self.bench.tuning, |feed| {
             firmware.relay_until(PACKETS, bursts, per_second, LOOK, &mut |piece| {
                 if feed.aborted() {
                     return false;

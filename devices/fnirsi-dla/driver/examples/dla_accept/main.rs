@@ -6,7 +6,7 @@
 //! ```text
 //! cargo run --release -p logica-fnirsi-dla --example dla_accept -- <kind> <steps/s> <seed>
 //!     [--rate 50000000] [--channels 32] [--wired ffffffff] [--seconds 60] [--tolerance-ns 500]
-//!     [--trigger]
+//!     [--trigger] [--queue-mb 8] [--reads 256] [--urgent none|link|all]
 //! ```
 //!
 //! `kind`, `steps/s` and `seed` are those of the board's `PAT` command. Start this first and
@@ -14,6 +14,9 @@
 //! wired input of a pattern that already runs. An edge further than `--tolerance-ns` from its place is an error;
 //! for kind `loop` that is one sample and 14 ns unless given, and never half a step. It exits with 0 when everything was right, 1 on
 //! an error and 2 when the only fault is a drop the analyser reported.
+
+#[path = "../common/switches.rs"]
+mod switches;
 
 mod check;
 mod pattern;
@@ -29,7 +32,7 @@ use logica_device::{
     TriggerKind, TriggerLevel, VirtualDriver,
 };
 use logica_fnirsi_dla::FnirsiDlaEngineDriver;
-use logica_fnirsi_dla::capture::flow::Bench;
+use logica_fnirsi_dla::capture::flow::{Bench, Tuning};
 use logica_fnirsi_dla::find;
 
 use check::{Checker, Config, Reported};
@@ -96,6 +99,8 @@ struct Options {
     config: Config,
     channels: u32,
     seconds: u64,
+    /// What the bench changes about the driver's intake (`common/switches.rs`).
+    tuning: Tuning,
 }
 
 fn options(words: &[String]) -> Option<Options> {
@@ -108,6 +113,7 @@ fn options(words: &[String]) -> Option<Options> {
     };
     let (mut rate_hz, mut channels, mut wired, mut seconds) = (50e6, 32u32, None, 60);
     let (mut tolerance_ns, mut join) = (None, false);
+    let mut tuning = Tuning::default();
     let mut rest = rest.iter();
     while let Some(word) = rest.next() {
         if word == "--trigger" {
@@ -121,6 +127,7 @@ fn options(words: &[String]) -> Option<Options> {
             "--wired" => wired = Some(u32::from_str_radix(value, 16).ok()?),
             "--seconds" => seconds = value.parse().ok()?,
             "--tolerance-ns" => tolerance_ns = Some(value.parse().ok()?),
+            _ if switches::take(&mut tuning, word, value)? => {}
             _ => return None,
         }
     }
@@ -131,6 +138,7 @@ fn options(words: &[String]) -> Option<Options> {
         config: Config { pattern, rate_hz, wired, tolerance_ns, join },
         channels,
         seconds,
+        tuning,
     })
 }
 
@@ -138,11 +146,12 @@ fn main() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let Some(options) = options(&words) else {
         println!(
-            "usage: dla_accept <busy|slow|burst|one<n>|rare> <steps/s 10-500000> <seed>, or loop <steps/s 10000-30000000, a divisor of 240000000> <seed>, [--rate hz] [--channels n] [--wired hex] [--seconds n] [--tolerance-ns n] [--trigger]"
+            "usage: dla_accept <busy|slow|burst|one<n>|rare> <steps/s 10-500000> <seed>, or loop <steps/s 10000-30000000, a divisor of 240000000> <seed>, [--rate hz] [--channels n] [--wired hex] [--seconds n] [--tolerance-ns n] [--trigger] {}",
+            switches::USAGE
         );
         return ExitCode::FAILURE;
     };
-    match run(&options) {
+    match switches::as_the_engine_does(|| run(&options)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             println!("{error}");
@@ -162,7 +171,8 @@ fn run(options: &Options) -> Result<u8, String> {
     let Some(info) = listed.first() else { return Err("No FNIRSI DLA is connected.".into()) };
     println!("{} with {}", info.model, info.firmware.as_deref().unwrap_or("unknown firmware"));
     // the driver keeps the test outputs off
-    let bench = Bench::default();
+    switches::say(&options.tuning);
+    let bench = Bench::new(options.tuning);
     let mut device = driver.open_for_bench(&info.id, &bench).map_err(|error| error.0)?;
     let trigger = options.config.join.then(|| Trigger {
         levels: vec![TriggerLevel {

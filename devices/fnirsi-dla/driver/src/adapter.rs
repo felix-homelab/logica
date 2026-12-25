@@ -15,7 +15,7 @@ use logica_device::{
 };
 
 use super::boot::{Bootloader, Link, UsbLink};
-use super::capture::flow::Bench;
+use super::capture::flow::{Bench, Urgent};
 use super::capture::{OurAnalyser, can_capture};
 use super::driver::{FnirsiDla, identity, is_real_serial, read_serial};
 use super::firmware::{DlaFirmware, RunsOurs, plan_unseen};
@@ -196,15 +196,19 @@ fn unopened(error: &DeviceError) -> DeviceInfo {
 
 impl FnirsiDlaEngineDriver {
     /// Opens the analyser as [`VirtualDriver::open`] does, for a program that measures its
-    /// captures: `bench` then says how their stages did.
+    /// captures: with what `bench` changes about them, and it then says how their stages did.
+    /// FNIRSI's firmware is opened as ever.
     pub fn open_for_bench(&self, id: &str, bench: &Bench) -> Result<Box<dyn Device>, DeviceError> {
         let mut transport =
             Self::open_transport()?.ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
         if what_runs(&mut transport) == Runs::OurFirmware {
             let (port, link_speed) = (transport.port_path(), transport.link_speed());
             let serial = read_serial(&mut transport);
-            let firmware = Firmware::identify(UsbLink::new(transport))
-                .map_err(|error| DeviceError::new(error.to_string()))?;
+            if bench.tuning.urgent != Urgent::None {
+                transport = transport.with_urgent_events();
+            }
+            let link = UsbLink::new(transport).with_reads_waiting(bench.tuning.reads_waiting);
+            let firmware = Firmware::identify(link).map_err(|error| DeviceError::new(error.to_string()))?;
             let info = our_firmware_listing(firmware.description(), serial, port, link_speed);
             if let Some(why) = info.waiting {
                 return Err(DeviceError::new(why));

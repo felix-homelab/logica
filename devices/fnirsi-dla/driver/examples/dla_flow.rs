@@ -4,11 +4,16 @@
 //!
 //! ```text
 //! cargo run --release -p logica-fnirsi-dla --example dla_flow -- [--rate 500000000]
-//!     [--channels 4] [--seconds 60]
+//!     [--channels 4] [--seconds 60] [--queue-mb 8] [--reads 256] [--urgent none|link|all]
 //! ```
+//!
+//! The last three change the driver's intake for this run (`common/switches.rs`).
 //!
 //! It exits with 0 when every sample came and none was dropped, 2 when the analyser reported a
 //! drop, and 1 on a failure.
+
+#[path = "common/switches.rs"]
+mod switches;
 
 use std::process::ExitCode;
 
@@ -17,7 +22,7 @@ use logica_core::capture::{ChannelInfo, Note, NoteLevel};
 use logica_core::store::Level;
 use logica_device::{Block, BlockSink, CaptureConfig, CaptureMode, DeviceError, StopSignal, VirtualDriver};
 use logica_fnirsi_dla::FnirsiDlaEngineDriver;
-use logica_fnirsi_dla::capture::flow::Bench;
+use logica_fnirsi_dla::capture::flow::{Bench, Tuning};
 use logica_fnirsi_dla::find;
 
 /// Counts what comes and keeps none of it.
@@ -59,10 +64,11 @@ struct Options {
     rate_hz: f64,
     channels: u32,
     seconds: u64,
+    tuning: Tuning,
 }
 
 fn options(words: &[String]) -> Option<Options> {
-    let mut options = Options { rate_hz: 500e6, channels: 4, seconds: 60 };
+    let mut options = Options { rate_hz: 500e6, channels: 4, seconds: 60, tuning: Tuning::default() };
     let mut words = words.iter();
     while let Some(word) = words.next() {
         let value = words.next()?;
@@ -70,6 +76,7 @@ fn options(words: &[String]) -> Option<Options> {
             "--rate" => options.rate_hz = value.parse().ok().filter(|&hz: &f64| hz >= 1.0)?,
             "--channels" => options.channels = value.parse().ok().filter(|n| (1..=32).contains(n))?,
             "--seconds" => options.seconds = value.parse().ok().filter(|&seconds| seconds > 0)?,
+            _ if switches::take(&mut options.tuning, word, value)? => {}
             _ => return None,
         }
     }
@@ -79,10 +86,10 @@ fn options(words: &[String]) -> Option<Options> {
 fn main() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let Some(options) = options(&words) else {
-        println!("usage: dla_flow [--rate hz] [--channels 1-32] [--seconds n]");
+        println!("usage: dla_flow [--rate hz] [--channels 1-32] [--seconds n] {}", switches::USAGE);
         return ExitCode::FAILURE;
     };
-    match run(&options) {
+    match switches::as_the_engine_does(|| run(&options)) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(2),
         Err(error) => {
@@ -100,7 +107,8 @@ fn run(options: &Options) -> Result<bool, String> {
     let listed = driver.enumerate();
     let Some(info) = listed.first() else { return Err("No FNIRSI DLA is connected.".into()) };
     println!("{} with {}", info.model, info.firmware.as_deref().unwrap_or("unknown firmware"));
-    let bench = Bench::default();
+    switches::say(&options.tuning);
+    let bench = Bench::new(options.tuning);
     let mut device = driver.open_for_bench(&info.id, &bench).map_err(|error| error.0)?;
     let config = CaptureConfig {
         channels: (0..options.channels).collect(),
@@ -140,12 +148,21 @@ mod tests {
 
     #[test]
     fn the_options_are_read_and_a_wrong_one_is_refused() {
-        assert_eq!(read(""), Some(Options { rate_hz: 500e6, channels: 4, seconds: 60 }));
         assert_eq!(
-            read("--channels 16 --rate 250000000 --seconds 5"),
-            Some(Options { rate_hz: 250e6, channels: 16, seconds: 5 })
+            read(""),
+            Some(Options { rate_hz: 500e6, channels: 4, seconds: 60, tuning: Tuning::default() })
         );
-        for wrong in ["--channels 0", "--channels 33", "--seconds 0", "--rate x", "--rate", "60"] {
+        assert_eq!(
+            read("--channels 16 --rate 250000000 --reads 1024 --seconds 5"),
+            Some(Options {
+                rate_hz: 250e6,
+                channels: 16,
+                seconds: 5,
+                tuning: Tuning { reads_waiting: 1024, ..Tuning::default() },
+            })
+        );
+        for wrong in ["--channels 0", "--channels 33", "--seconds 0", "--rate x", "--rate", "60", "--reads 0"]
+        {
             assert_eq!(read(wrong), None, "{wrong}");
         }
     }

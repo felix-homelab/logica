@@ -20,18 +20,19 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Instant;
 
+use logica_device::urgent::raise;
 use logica_device::{BlockSink, DeviceError};
 use logica_fnirsi_dla_protocol::packed::{
     Frame, Framer, Item, PackedError, ReadError, Sequencer, StartRule, Taken, Width,
 };
 
-use super::flow::{Flow, LinkFlow, QueueFlow};
+use super::flow::{Flow, LinkFlow, QueueFlow, Tuning, Urgent};
 use super::{Feeder, take};
 
 /// Bytes each queue holds, about 16 ms of the stream at the planned 512 MB/s for the first two
 /// and as much decoded for the third (a decoded run is more bytes than the sample it came from
 /// when the signal is busy).
-const PIECES_BYTES: usize = 8 << 20;
+pub(super) const PIECES_BYTES: usize = 8 << 20;
 const FRAMES_BYTES: usize = 8 << 20;
 const DECODED_BYTES: usize = 32 << 20;
 
@@ -213,9 +214,9 @@ struct Shared {
 }
 
 impl Shared {
-    fn new() -> Self {
+    fn new(first_queue: usize) -> Self {
         Self {
-            pieces: Queue::new(PIECES_BYTES),
+            pieces: Queue::new(first_queue),
             frames: Queue::new(FRAMES_BYTES),
             decoded: Queue::new(DECODED_BYTES),
             spare_pieces: Pool::new(),
@@ -321,12 +322,17 @@ pub struct Outcome {
 
 fn spawn<'scope, 'env>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
+    shared: &'scope Shared,
+    urgent: Urgent,
     name: &str,
     work: impl FnOnce() + Send + 'scope,
 ) -> Result<(), DeviceError> {
     std::thread::Builder::new()
         .name(name.to_string())
-        .spawn_scoped(scope, work)
+        .spawn_scoped(scope, move || {
+            let _raised = (urgent == Urgent::All).then(|| raise().map_err(|error| shared.fail(error)));
+            work();
+        })
         .map(drop)
         .map_err(|e| DeviceError::new(format!("The intake could not start a thread: {e}")))
 }
@@ -341,15 +347,33 @@ pub fn run<R>(
     sink: &mut dyn BlockSink,
     drive: impl FnOnce(&Feed<'_>) -> R,
 ) -> (R, Outcome) {
-    let shared = Shared::new();
+    run_tuned(width, rule, feeder, sink, Tuning::default(), drive)
+}
+
+/// [`run`] with what the bench changes about it. A thread that was to be urgent and could not be
+/// made so ends the stages with the reason, so that no measurement is taken for what it is not.
+pub fn run_tuned<R>(
+    width: Width,
+    rule: StartRule,
+    feeder: Feeder,
+    sink: &mut dyn BlockSink,
+    tuning: Tuning,
+    drive: impl FnOnce(&Feed<'_>) -> R,
+) -> (R, Outcome) {
+    let urgent = tuning.urgent;
+    let shared = Shared::new(tuning.first_queue);
     let shared = &shared;
     let mut feeder = feeder.awaiting_start();
     let mut fired = false;
     let (result, link) = std::thread::scope(|scope| {
         let (feeder, fired) = (&mut feeder, &mut fired);
-        let started = spawn(scope, "dla-framing", move || framing(shared))
-            .and_then(|()| spawn(scope, "dla-decoding", move || decoding(shared, width, rule)))
-            .and_then(|()| spawn(scope, "dla-feeding", move || feeding(shared, feeder, fired, sink)));
+        let started = spawn(scope, shared, urgent, "dla-framing", move || framing(shared))
+            .and_then(|()| {
+                spawn(scope, shared, urgent, "dla-decoding", move || decoding(shared, width, rule))
+            })
+            .and_then(|()| {
+                spawn(scope, shared, urgent, "dla-feeding", move || feeding(shared, feeder, fired, sink))
+            });
         if let Err(error) = started {
             // the stages that did start end at once; the failure is the outcome's
             shared.fail(error);
@@ -365,6 +389,7 @@ pub fn run<R>(
             }
         }
         let _closes = Closes(shared);
+        let _raised = (urgent != Urgent::None).then(|| raise().map_err(|error| shared.fail(error)));
         let feed = Feed(shared, Cell::default());
         (drive(&feed), feed.1.get())
     });
