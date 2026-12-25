@@ -333,7 +333,7 @@ impl Firmware {
     fn serve_later(&mut self, usb: &mut Usb) {
         let burst_out = self.burst.waiting != 0;
         if self.later.is_due(usb, burst_out) {
-            while let Some(event) = self.later.take() {
+            for event in self.later.take() {
                 self.bulk_event(usb, event, false);
             }
             if !burst_out {
@@ -557,10 +557,34 @@ fn what_waits_for_a_burst_nobody_takes_is_handled_after_a_millisecond() {
     assert!(later.is_due(&mut usb, true));
     assert!(later.has(Event::REPLY) && later.has(Event::COMMAND));
     // the taken reply comes first: the command's answer needs its endpoint
-    assert_eq!([later.take(), later.take(), later.take()], [Some(Event::REPLY), Some(Event::COMMAND), None]);
+    assert!(later.take().eq([Event::REPLY, Event::COMMAND]));
+    assert!(!later.any());
     later.put(Event::COMMAND, now);
     later.clear();
     assert!(!later.any());
+}
+
+/// A command that ends a relay is put back while it is handled. It is not taken again before the
+/// next turn, whether a taken reply waited with it or not: until then the design runs.
+#[test]
+fn a_command_that_is_put_back_waits_for_the_next_turn() {
+    for with_a_reply in [false, true] {
+        let mut later = Later::default();
+        if with_a_reply {
+            later.put(Event::REPLY, 0);
+        }
+        later.put(Event::COMMAND, 0);
+        let mut handled = 0;
+        for event in later.take() {
+            if event == Event::COMMAND {
+                handled += 1;
+                later.put(event, 0);
+            }
+        }
+        assert_eq!(handled, 1, "{with_a_reply}");
+        assert!(later.has(Event::COMMAND) && !later.has(Event::REPLY));
+        assert!(later.take().eq([Event::COMMAND]));
+    }
 }
 
 /// Endpoint 0 alone, for what is kept of its events: the register names one, and counts the writes
@@ -609,7 +633,7 @@ fn a_request_on_endpoint_0_waits_with_what_its_register_said() {
     assert!(later.any() && !later.has(Event::COMMAND) && !later.has(Event::REPLY));
     assert!(!later.is_due(&mut block, true));
     later.put(Event::COMMAND, 0);
-    assert_eq!(later.take(), Some(Event::COMMAND));
+    assert!(later.take().eq([Event::COMMAND]));
     assert!(later.is_due(&mut block, false), "it is there still");
     // a new request takes the place of one the computer gave up
     (block.said, block.event) = (1 << 30 | 8, true);

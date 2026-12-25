@@ -1275,11 +1275,8 @@ impl Port {
         if let Some((event, control)) = self.later.take_control() {
             self.control_event(event, Some(control));
         }
-        // two at most: one that ends a relay is put back for the next turn
-        for _ in 0..2 {
-            if let Some(event) = self.later.take() {
-                arrived |= self.bulk_event(event, false, true, command);
-            }
+        for event in self.later.take() {
+            arrived |= self.bulk_event(event, false, true, command);
         }
         if !burst_out {
             self.send_burst();
