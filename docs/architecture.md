@@ -459,6 +459,13 @@ on an SPI decoder, the memory of an I2C EEPROM on an I2C decoder (both built in)
 
 - Pipeline: measure channels → group them into buses → run every detector → choose the best
   non-overlapping explanation. Detectors trial-decode with the streaming decoders.
+- Channels go into one bus when they are busy at the same moments, when their edges line up with a
+  clock, or when a line frames a clock's bursts like a chip select: the clock stands still while the
+  line rests and runs in every frame, clearly more often than chance would have it. The last needs no
+  long pauses. A line that repeats evenly must hold the bursts closely, because a PWM on the same
+  timer also meets them at the same place every time. A looser one is only taken as the chip select
+  when the clock's bus would otherwise be called JTAG, SPI without a chip select, or a PWM. SPI whose
+  chip select is not in the capture cannot be told from JTAG for certain; both are listed.
 - Runs on a window, so it stays fast on huge captures: from the end of a start-up artefact, at
   most 2^26 samples, ending earlier after 2^20 edges on any one channel; the analysis says so in a
   note when the window is shorter than the capture.
