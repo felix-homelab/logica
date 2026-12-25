@@ -22,7 +22,9 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use logica_device::{DeviceError, TransferDone, Transport};
 
@@ -117,6 +119,63 @@ pub struct UsbLink<T: Transport> {
     transport: T,
     /// How many reads of a stream wait at once ([`Self::with_reads_waiting`]).
     reads_waiting: usize,
+    /// Told how each read of a stream was got, for a bench program.
+    reaps: Option<Arc<Reaps>>,
+}
+
+/// How the reads of a stream were got: a program that finds each one finished is what the stream
+/// waits for; one that waits for each is quicker than the analyser and the link.
+#[derive(Debug, Default)]
+pub struct Reaps {
+    /// Reads that were finished when they were asked about, as far as the time it took says.
+    ready: AtomicU64,
+    waited: AtomicU64,
+    /// Nanoseconds waited for the link.
+    waiting: AtomicU64,
+    /// Nanoseconds in which new reads were asked for.
+    asking: AtomicU64,
+}
+
+/// The sums of [`Reaps`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reaped {
+    pub ready: u64,
+    pub waited: u64,
+    pub waiting: Duration,
+    pub asking: Duration,
+}
+
+impl Reaps {
+    /// Getting a read that is there takes about a microsecond; one that is not is slept for, and
+    /// being woken alone takes longer than this.
+    const READY: Duration = Duration::from_micros(3);
+
+    fn got(&self, took: Duration) {
+        let counter = if took < Self::READY { &self.ready } else { &self.waited };
+        counter.fetch_add(1, Ordering::Relaxed);
+        if took >= Self::READY {
+            Self::add(&self.waiting, took);
+        }
+    }
+
+    fn asked(&self, took: Duration) {
+        Self::add(&self.asking, took);
+    }
+
+    fn add(sum: &AtomicU64, took: Duration) {
+        sum.fetch_add(u64::try_from(took.as_nanos()).unwrap_or(u64::MAX), Ordering::Relaxed);
+    }
+
+    /// What was counted since the last call.
+    pub fn take(&self) -> Reaped {
+        let sum = |counter: &AtomicU64| counter.swap(0, Ordering::Relaxed);
+        Reaped {
+            ready: sum(&self.ready),
+            waited: sum(&self.waited),
+            waiting: Duration::from_nanos(sum(&self.waiting)),
+            asking: Duration::from_nanos(sum(&self.asking)),
+        }
+    }
 }
 
 /// What `0x82` is read with. The bootloader answers with 64 bytes; FNIRSI's application answers
@@ -154,7 +213,14 @@ pub const READS_WAITING: usize = if BURST_READS { 256 } else { 4 };
 
 impl<T: Transport> UsbLink<T> {
     pub fn new(transport: T) -> Self {
-        Self { transport, reads_waiting: READS_WAITING }
+        Self { transport, reads_waiting: READS_WAITING, reaps: None }
+    }
+
+    /// Counts in `reaps` how the reads of a stream are got.
+    #[must_use]
+    pub fn counting(mut self, reaps: Arc<Reaps>) -> Self {
+        self.reaps = Some(reaps);
+        self
     }
 
     /// Keeps `reads` reads of a stream waiting instead of [`READS_WAITING`], at least one. More
@@ -255,13 +321,24 @@ impl<T: Transport> UsbLink<T> {
             if got >= total {
                 break Ok(true);
             }
+            let from = self.reaps.is_some().then(Instant::now);
             if let Err(error) = ask(self, &mut asked, &mut waiting) {
                 break Err(error);
             }
+            let ready = from.map(|from| {
+                let now = Instant::now();
+                self.reaps.iter().for_each(|reaps| reaps.asked(now - from));
+                now
+            });
             let done = match early.pop_front() {
                 Some(done) => done,
                 None => match self.transport.reap(timeout) {
-                    Ok(Some(done)) => done,
+                    Ok(Some(done)) => {
+                        if let (Some(reaps), Some(from)) = (&self.reaps, ready) {
+                            reaps.got(from.elapsed());
+                        }
+                        done
+                    }
                     Ok(None) => {
                         if !take(&[]) {
                             break Ok(false);

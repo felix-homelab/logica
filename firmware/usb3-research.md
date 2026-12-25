@@ -1179,14 +1179,45 @@ examples have them **[O]**:
     macOS since. More than 256 were not tried.
   - **A raised priority did nothing** beyond the spread of the repeats: the reading thread with
     the quality of service "user interactive", under ten `yes`, gave 181.6 MB/s with 32 reads
-    and 230.7 with 256. The code was taken out again. It did not reach nusb's own thread, on
-    which every completion arrives first and which nusb gives no way to change, so priority as
-    such is not ruled out.
+    and 230.7 with 256. The code was taken out again. The comparison says nothing, though: the
+    bench tool reads on its first thread, and on macOS that one has this class from the start,
+    while every thread a program starts has the default one (measured 2026-12-25). It did not
+    reach nusb's own thread either, on which every completion arrives first. Both have been tried
+    since, below, and changed nothing.
   - **There is a second cause.** Four `dd` slow the relay with 1 gap in 30 s, and with 256
     reads under the other loads the rate stays well below idle although the gaps add up to
     about 2 % of the time. What makes each burst slower is not established; that the host's
     controller answers later under load is a guess. **256 MB/s, what 2 to 16 channels need at
     their top rates with a busy signal, was not reached under any load.**
+- **Whether the driver keeps up on a busy computer** (2026-12-25, #255). The same MacBook with a DLA-32
+  Plus and firmware `6601aa2`: captures through the driver into a sink that only counts (`dla_flow`), a
+  dense signal from the test board on the inputs, 256 reads waiting, 12 s each at 4 channels and 10 s at
+  the others. None of the 9 dropped a sample, and no stage was held back by a full queue:
+
+  | Channels, rate | Load | MB/s | Longest between two reads | First queue, of 8 MB | Busiest stage |
+  | --- | --- | --- | --- | --- | --- |
+  | 4, 500 MS/s | ten busy loops | 229.4 | 3.65 ms | 1.4 | decoding, 27 % |
+  | 4, 500 MS/s | four processes copying 300 MB | 229.1 | 7.42 ms | 1.0 | feeding, 40 % |
+  | 4, 500 MS/s | two writers with `fsync` | 229.4 | 2.90 ms | 0.5 | feeding, 36 % |
+  | 32, 50 MS/s | ten busy loops | 180.0 | 1.27 ms | 0.3 | feeding, 31 % |
+  | 32, 50 MS/s | two writers with `fsync` | 180.0 | 1.39 ms | 0.2 | feeding, 29 % |
+  | 16, 125 MS/s | ten busy loops | 135.2 | 1.58 ms | 0.3 | feeding, 36 % |
+  | 16, 125 MS/s | two writers with `fsync` | 135.2 | 0.19 ms | 0.0 | feeding, 31 % |
+  | 8, 250 MS/s | ten busy loops | 229.4 | 2.18 ms | 0.4 | feeding, 21 % |
+  | 8, 250 MS/s | two writers with `fsync` | 229.4 | 0.16 ms | 0.0 | framing and decoding, 20 % |
+
+  - **No drop in such a short capture says little.** At 4 and 8 channels the signal needs 244 and
+    255 MB/s and the link gave 229, under every load. The analyser's 512 MiB of memory took the
+    difference for some 35 s; a capture of 120 s at 4 channels lost 4.5 % of its samples. So
+    `dla_flow` says how much longer the reading took than the signal lasted.
+  - **The computer was not what held it back, but the firmware (#356).** With `28fe325` on the same
+    computer minutes later, 8 channels came at 255.5 MB/s and 4 at 244.3, with no time lost, 8 also
+    beside the four copying processes.
+  - What was tried on the computer's side at 4 channels, with `6601aa2`, and is not in the code: 1,024
+    reads waiting instead of 256 gave 229.4 MB/s; the class for user-interactive work on every thread,
+    nusb's own included, 229.3; reads of 4, 16 and 64 bursts, so that fewer of them end, 200.2, 208.1
+    and 202.8. In 8 s with nothing else running, 381,970 reads were finished when the driver asked about
+    them and 95,278 were waited for, 6.6 s together.
 - Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
   enough on this board: the device did not come back when USB 2 was started again. With
   `0x06` written while it is off, it does.

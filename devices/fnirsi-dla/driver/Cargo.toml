@@ -42,6 +42,10 @@ name = "dla_accept"
 test = true
 
 [[example]]
+name = "dla_flow"
+test = true
+
+[[example]]
 name = "dla_play"
 test = true
 
