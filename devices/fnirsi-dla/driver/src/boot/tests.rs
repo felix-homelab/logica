@@ -742,6 +742,8 @@ fn a_stream_the_reader_ends_has_its_endpoint_started_again() {
     assert!(!whole);
     assert_eq!(got, [1, 2]);
     assert_eq!(link.transport.cleared(), [0x81], "the firmware ends its stream when the endpoint is cleared");
+    // nothing of the stream is asked for when the next command goes: it would meet a burst (#300)
+    assert!(link.transport.reap(Duration::ZERO).unwrap_err().0.contains("no completion left"));
 }
 
 #[test]
@@ -1044,24 +1046,41 @@ fn a_stream_that_fails_leaves_every_endpoint_ready_and_says_whose_failure_it_was
         link.send(&describe).unwrap();
         assert!(link.receive(Duration::from_secs(1)).unwrap().is_some());
     }
-    // a command sent beside a quiet stream
-    let mut link = UsbLink::new(Quiet { reply_fails: true, ..Quiet::default() });
-    let error = link.stream(None, stream(Some([0x0A, 0xD3])), &mut |_| true).unwrap_err().0;
-    assert!(error.starts_with("A command beside the stream failed after 0 bytes."), "{error}");
+    // a command sent beside a quiet stream: its transfer fails, or no reply comes
+    let spoken = stream(Some(KeepAlive { command: [0x0A, 0xD3], every: Duration::ZERO }));
+    for (reply, why) in [
+        (Reply::Fails, "A command beside the stream failed after 0 bytes. Stalled."),
+        (Reply::Never, "The analyser did not answer the command."),
+    ] {
+        let mut link = UsbLink::new(Quiet { reply, ..Quiet::default() });
+        let error = link.stream(None, spoken, &mut |_| true).unwrap_err().0;
+        assert!(error.contains(why), "{error}");
+        assert_eq!(link.transport.cleared, [0x81, 0x02, 0x82]);
+        assert!(link.transport.reads.is_empty(), "nothing is asked for any more");
+    }
+    // a transport that cannot take the reads back: no command goes, and the stream says why it ended
+    let mut link = UsbLink::new(Counting { silent_after: Some(3), ..Counting::default() });
+    let error = link.stream(None, spoken, &mut |_| true).unwrap_err().0;
+    assert!(error.contains("after 3072 bytes") && error.contains("cannot be taken back"), "{error}");
 }
 
-/// A stream that is quiet until a command has been answered: the reads of the stream stay
-/// waiting, and the command's two transfers finish.
+/// What comes of the reply to a command.
+#[derive(Default, PartialEq)]
+enum Reply {
+    #[default]
+    Comes,
+    Fails,
+    Never,
+}
+
+/// A stream that stays quiet: its reads wait, and a command's two transfers finish.
 #[derive(Default)]
 struct Quiet {
-    reads: std::collections::VecDeque<u64>,
+    reads: Vec<u64>,
     finished: std::collections::VecDeque<TransferDone>,
     commands: Vec<Vec<u8>>,
-    /// The reply is held back until the reader has given the stream up.
-    reply_late: bool,
-    /// The reply's transfer fails.
-    reply_fails: bool,
-    waits: u32,
+    reply: Reply,
+    cleared: Vec<u8>,
     next: u64,
 }
 
@@ -1075,64 +1094,122 @@ impl Transport for Quiet {
     fn submit_bulk_in(&mut self, endpoint: u8, _: usize) -> Result<u64, DeviceError> {
         self.next += 1;
         if endpoint == 0x81 {
-            self.reads.push_back(self.next);
-        } else {
+            self.reads.push(self.next);
+        } else if self.reply != Reply::Never {
             self.finished.push_back(TransferDone { id: self.next, data: vec![0x0A; 64] });
         }
         Ok(self.next)
     }
     fn submit_bulk_out(&mut self, _: u8, data: Vec<u8>) -> Result<u64, DeviceError> {
+        assert!(self.reads.is_empty(), "the stream is asked for while a command goes");
         self.next += 1;
         self.commands.push(data);
         self.finished.push_back(TransferDone { id: self.next, data: Vec::new() });
         Ok(self.next)
     }
     fn reap(&mut self, _: Duration) -> Result<Option<TransferDone>, DeviceError> {
-        self.waits += 1;
-        if self.reply_late && self.waits < 3 {
-            return Ok(None);
-        }
         let done = self.finished.pop_front();
-        if self.reply_fails && done.as_ref().is_some_and(|done| !done.data.is_empty()) {
+        if self.reply == Reply::Fails && done.as_ref().is_some_and(|done| !done.data.is_empty()) {
             return Err(DeviceError::new("Stalled."));
         }
         Ok(done)
     }
     fn failed_endpoint(&self) -> Option<u8> {
-        self.reply_fails.then_some(0x82)
+        (self.reply == Reply::Fails).then_some(0x82)
     }
     fn cancel_all(&mut self) {
         self.reads.clear();
     }
-    fn clear_halt(&mut self, _: u8) -> Result<(), DeviceError> {
+    fn take_back(&mut self, endpoint: u8) -> Result<Vec<TransferDone>, DeviceError> {
+        assert_eq!(endpoint, 0x81);
+        self.reads.clear();
+        Ok(Vec::new())
+    }
+    fn clear_halt(&mut self, endpoint: u8) -> Result<(), DeviceError> {
+        self.cleared.push(endpoint);
         Ok(())
     }
 }
 
 #[test]
-fn a_quiet_stream_is_sent_its_command_and_the_reply_is_not_taken_for_data() {
-    for reply_late in [false, true] {
-        let mut link = UsbLink::new(Quiet { reply_late, ..Quiet::default() });
-        let stream = Stream {
-            endpoint: 0x81,
-            total: 1024,
-            chunk: 1024,
-            timeout: Duration::from_millis(10),
-            when_quiet: Some([0x0A, 0xD3]),
-        };
-        let (mut quiet, mut data) = (0, 0);
-        link.stream(None, stream, &mut |piece| {
-            data += piece.len();
-            quiet += 1;
-            // two quiet waits, and in the second case only one before the stream is given up
-            quiet < if reply_late { 2 } else { 4 }
-        })
-        .unwrap();
-        assert_eq!(data, 0, "the reply is not the stream's");
-        assert!(!link.transport.commands.is_empty());
-        assert!(link.transport.commands.iter().all(|command| command == &[0x0A, 0xD3]));
-        assert!(link.transport.finished.is_empty(), "no reply is left for the next command");
-    }
+fn a_quiet_stream_is_sent_its_command_as_rarely_as_asked_and_the_reply_is_not_data() {
+    let mut link = UsbLink::new(Quiet::default());
+    let every = Duration::from_millis(50);
+    let stream = Stream {
+        endpoint: 0x81,
+        total: usize::MAX,
+        chunk: 1024,
+        timeout: Duration::from_millis(10),
+        when_quiet: Some(KeepAlive { command: [0x0A, 0xD3], every }),
+    };
+    let (mut waits, mut data) = (0, 0);
+    let whole = link.stream(None, stream, &mut |piece| {
+        data += piece.len();
+        waits += 1;
+        waits < 13
+    });
+    assert_eq!((whole, data), (Ok(false), 0), "the reply is not the stream's");
+    // after the fifth and the tenth quiet wait of 10 ms
+    assert_eq!(link.transport.commands, [[0x0A, 0xD3], [0x0A, 0xD3]]);
+    assert!(link.transport.finished.is_empty(), "no reply is left for the next command");
+}
+
+/// A stream of three reads of 4 KiB, two waiting at once, that is spoken to after 20 ms of quiet:
+/// the numbers its pieces begin with and their lengths, over a replay of `steps`.
+fn spoken_to(steps: Vec<Step>) -> Vec<(u8, usize)> {
+    let mut link = UsbLink::new(ReplayTransport::new(steps)).with_reads_waiting(2);
+    let stream = Stream {
+        endpoint: 0x81,
+        total: 3 * 4096,
+        chunk: 4096,
+        timeout: Duration::from_millis(10),
+        when_quiet: Some(KeepAlive { command: [0x0A, 0xD3], every: Duration::from_millis(20) }),
+    };
+    let mut got = Vec::new();
+    let whole = link.stream(None, stream, &mut |piece| {
+        got.extend(piece.first().map(|&first| (first, piece.len())));
+        true
+    });
+    assert_eq!(whole, Ok(true));
+    assert!(link.transport.finished(), "every step of the replay, in its order");
+    assert!(link.transport.cleared().is_empty(), "the relay runs on");
+    got
+}
+
+fn stream_read(first: u8, len: usize) -> Step {
+    Step::BulkIn { endpoint: 0x81, len, data: vec![first; len] }
+}
+
+const STREAM_WAITS: Step = Step::BulkInPending { endpoint: 0x81, len: 4096 };
+
+#[test]
+fn no_command_leaves_while_a_read_waits_and_the_stream_goes_on_after_it() {
+    let got = spoken_to(vec![
+        stream_read(1, 4096),
+        STREAM_WAITS,
+        STREAM_WAITS,
+        // the replay refuses any other order
+        Step::TakeBack { endpoint: 0x81, data: Vec::new() },
+        Step::BulkOut { endpoint: 0x02, data: vec![0x0A, 0xD3] },
+        Step::BulkIn { endpoint: 0x82, len: 1024, data: vec![0x0A, 0xD3, 0, 8] },
+        stream_read(2, 4096),
+        stream_read(3, 4096),
+    ]);
+    assert_eq!(got, [(1, 4096), (2, 4096), (3, 4096)]);
+}
+
+#[test]
+fn a_stream_that_begins_while_its_reads_are_taken_back_loses_nothing_and_gets_no_command() {
+    // one packet had come: it is handed on, and the next read asks for the rest of the piece
+    let got = spoken_to(vec![
+        stream_read(1, 4096),
+        STREAM_WAITS,
+        STREAM_WAITS,
+        Step::TakeBack { endpoint: 0x81, data: vec![2; 1024] },
+        stream_read(3, 3072),
+        stream_read(4, 4096),
+    ]);
+    assert_eq!(got, [(1, 4096), (2, 1024), (3, 3072), (4, 4096)]);
 }
 
 #[test]

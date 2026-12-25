@@ -35,6 +35,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A capture that waits for its trigger is no longer at risk from Logica's own command.** With Logica's
+  firmware on the DLA the app speaks to the analyser while it waits, and a trigger at that very moment
+  could break the USB link. The app now stops asking for samples first, and does it every 2.5 s
+  instead of four times a second. That it loses no samples by it was measured on a DLA-32 Plus; the
+  command before a trigger was tested against a simulated analyser only. (#347)
+
 - **A capture configuration that names a channel twice is refused** with a message that names the
   channel. It was accepted before, and the capture then showed no edges on that channel. (#345)
 
