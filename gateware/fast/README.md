@@ -1658,7 +1658,7 @@ the hour was still running when this was written, so no full hour without a drop
 
 - The release build on a device with signals on the inputs, its outputs, light and lanes in use,
   and long runs of it ("The release build on a device").
-- A signal on the inputs (the Nucleo or the loopback of PWM0 to PWM3, with the maintainer), the
+- A signal on the inputs (the test board, `bench/weact-h743`, or the loopback of PWM0 to PWM3, with the maintainer), the
   skew between inputs and banks (an `IODELAY` sweep), and the input network at 1 Gb/s.
 - A faster relay (#208): with the memory nothing is dropped as long as the relay passes more than
   256 MB/s on average, and it has 4.6 % to spare; the firmware's short path did not add to
@@ -1677,7 +1677,7 @@ the hour was still running when this was written, so no full hour without a drop
   also at the core (100 MHz, a word a clock) before the link.
 - Folded 1 and 2 channels pack as 4 lanes: a run is of the 4-lane value, so a fold packs only
   where all its sample times hold.
-- A signal on the inputs at the packed rates (the Nucleo or the loopback, with the maintainer);
+- A signal on the inputs at the packed rates (the test board or the loopback, with the maintainer);
   the inputs build was run with nothing wired only.
 - An hour of 16 channels at 250 MS/s at the limit without a drop (the one run whole dropped in
   one minute, under a build on the host), and a minute at each period around the limit on a

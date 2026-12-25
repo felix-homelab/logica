@@ -7,8 +7,8 @@
 //! It captures every channel for 100 ms at 1 MS/s with the threshold at 1.65 V and prints one
 //! line: `LEVELS <hex>`, bit n set when channel n was high for more than half of the samples,
 //! and behind it the channels that were neither low nor high throughout. It is the driver's
-//! side of the bench's channel check: the Nucleo holds a known pattern on the inputs
-//! (`bench/nucleo.md`) and this says what the software sees. It does not touch the outputs.
+//! side of the bench's channel check: the test board holds a known pattern on the
+//! inputs (`bench/weact-h743` in the repository's root) and this says what the software sees. It does not touch the outputs.
 
 use std::process::ExitCode;
 

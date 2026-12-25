@@ -1,12 +1,21 @@
-// DLA-32 Plus bench: the NUCLEO-H723ZG program. Wiring and rules: ../../nucleo.md.
+// The logic analyser test board: a WeAct Studio MiniSTM32H743VIT6 that gives an analyser known
+// signals. Wiring, rules and how this gets onto the board: ../README.md.
 //
-// Built with the STM32 Arduino core ("STM32 MCU based boards"), board "Nucleo-144",
-// part number "Nucleo H723ZG". The host speaks one command per line over the ST-LINK's
-// serial port (921600 baud) and gets one reply line back (`OK ...` or `ERR ...`), as with
-// the Arduino generator (../../arduino/dla_signal_gen).
+// Built with the STM32 Arduino core ("STM32 MCU based boards"), board "Generic STM32H7
+// Series", part number "WeAct MiniSTM32H743VITX", USB support "CDC (generic 'Serial'
+// supersede U(S)ART)". The host speaks one command per line over the board's own USB serial
+// port (any baud rate) and gets one reply line back (`OK ...` or `ERR ...`), as with the
+// Arduino generator (devices/fnirsi-dla/bench/arduino).
+//
+// It was written for a NUCLEO-H723ZG (devices/fnirsi-dla/bench/nucleo.md), where the JTAG
+// commands, OUT and SETM ran. On this board nothing has run, and it has not been compiled for it.
 //
 //   PING            -> OK PONG <ms>
-//   ID              -> OK DLA-BENCH 1 NUCLEO-H723ZG
+//   ID              -> OK LOGICA-BENCH 2 WEACT-H743VI
+//   ANALYSER [<name> [<channels>]] -> OK ANALYSER ...  what is on the outputs: DLA32 (as after a
+//                                         reset), DLA16, WEACT or OTHER, with 8, 16 or 32
+//                                         channels. Lets go of the outputs and the level; OUT
+//                                         then refuses inputs the analyser does not have
 //   JTAG RESET      -> OK                 drives TCK and TMS, resets the port
 //   JTAG ID         -> OK ID <hex> ...    reads the FPGA's ID; needs TCK, TMS and TDO only
 //   JTAG TDI        -> OK TDI ...         proves the data input: a pattern sent in behind the
@@ -23,18 +32,22 @@
 //                                         next power-up. SLOW shifts at the 100 kHz of the
 //                                         other commands, for wiring the fast clock is too
 //                                         much for
-//   JTAG OFF        -> OK                 lets go of every JTAG pin
-//   OUT <hex32>     -> OK                 which inputs the Nucleo drives; bit n = INn
+//   JTAG OFF        -> OK                 lets go of every JTAG pin, as a minute without a JTAG
+//                                         command does
+//   OUT <hex32>     -> OK                 which inputs the board drives; bit n = INn. Refuses
+//                                         IN4 while something ties its pin low (below)
 //   SET <n> <0|1>   -> OK                 one driven input
 //   SETM <hex32>    -> OK                 all driven inputs at once; bit n = INn
 //   ALL0            -> OK                 all driven inputs low
 //   HELD            -> OK HELD low <hex32> high <hex32>   undriven inputs that something
 //                                         else holds low or high; run it before OUT
 //   STATUS          -> OK <driven hex32> <levels hex32> <jtag state>
-//   DAC <mV>        -> OK DAC <mV> ...    a steady level on PA4, 200 to 3100 mV, for IN16 and
-//                                         IN24 (threshold.md). Refused while OUT names either
-//                                         of them; OUT refuses them while the level is on
-//   DAC OFF         -> OK                 lets go of PA4
+//   DAC <mV> [<hex32>] -> OK DAC <mV> ... a steady level on PA5, 200 to 3100 mV. The mask names
+//                                         the inputs it is wired to instead of their own pins;
+//                                         left out, IN16 and IN24 (DLA32) or IN0 and IN8. Refused
+//                                         while OUT names one of them; OUT refuses them while
+//                                         the level is on
+//   DAC OFF         -> OK                 lets go of PA5
 //   PAT <kind> <steps/s> <seed>  -> OK PAT ...   drives the pattern of pattern.h on the
 //                                         inputs OUT named, one step after another until
 //                                         stopped. Kinds: busy, slow, burst, one<n>, rare.
@@ -47,7 +60,7 @@
 // What is safe by construction:
 // - After a reset every pin wired to the analyser is an input. Nothing is driven until a
 //   command asks for it, and OUT names the inputs one by one, so IN0-IN3 and IN16 stay free
-//   for their other source (nucleo.md, "One driver per line").
+//   for their other source (../README.md, "One driver per line").
 // - The JTAG code only reads, with one exception, JTAG LOAD (below). The ID and the TDI test use the instruction a reset selects
 //   (the ID register, which only shifts); IRLEN leaves all ones in the instruction register,
 //   which is BYPASS on every JTAG device; SAMPLE and FIND load one instruction, SAMPLE, which
@@ -68,7 +81,10 @@
 // <bytes so far>` before the next. A wrong CRC or three seconds of silence ends the load;
 // the FPGA is then left without a design (all pins let go) until it is loaded again or
 // powered up again. What the loaded design does to the board is the design's business:
-// nucleo.md, "Loading a design".
+// devices/fnirsi-dla/bench/nucleo.md, "Loading a design over JTAG".
+//
+// - PD4 (IN4) also goes to the card socket's switch, which may tie it to ground. OUT reads the
+//   pin against its own pull-up before it drives it, and refuses when it stays low.
 //
 // Not here yet: the PWM measurement, the console, and the generator's protocols.
 
@@ -79,18 +95,33 @@
 
 #include "pattern.h"
 
+#if !defined(ARDUINO_WeActMiniH743VITX)
+#error "Tools, Board part number: choose WeAct MiniSTM32H743VITX. The pins below are that board's."
+#endif
+#if !defined(USBD_USE_CDC) || defined(DISABLE_GENERIC_SERIALUSB)
+#error "Tools, USB support: choose CDC (generic 'Serial' supersede U(S)ART). The commands come over USB."
+#endif
+
 namespace {
 
-// ---- pins (nucleo.md) ------------------------------------------------------------------
+// ---- pins (../README.md) ---------------------------------------------------------------
 
-constexpr uint32_t PIN_TCK = PC8;   // CN8 pin 2
-constexpr uint32_t PIN_TMS = PC9;   // CN8 pin 4
-constexpr uint32_t PIN_TDI = PC10;  // CN8 pin 6, the unlabelled pin of P1
-constexpr uint32_t PIN_TDO = PC11;  // CN8 pin 8
+constexpr uint32_t PIN_TCK = PC0;  // P2 pin 11
+constexpr uint32_t PIN_TDO = PC1;  // P2 pin 12
+constexpr uint32_t PIN_TMS = PC4;  // P2 pin 25
+constexpr uint32_t PIN_TDI = PC5;  // P2 pin 26, to the unlabelled pin of the analyser's P1
 
-constexpr uint32_t PIN_DAC = PA4;   // CN7 pin 17, channel 1 of the DAC
-// The inputs that level is wired to instead of their own pins (threshold.md).
-constexpr uint32_t DAC_INPUTS = (1UL << 16) | (1UL << 24);
+constexpr uint32_t PIN_DAC = PA5;  // P2 pin 22, channel 2 of the DAC
+
+// PD4 also goes to the card socket's switch, through the solder bridge SB2.
+constexpr uint32_t PIN_CARD_SWITCH = PD4;
+constexpr uint32_t CARD_SWITCH_INPUT = 1UL << 4;
+
+// The board's two flash chips share pins with the inputs: PD6 even selects one of them. They
+// take a command only with a clock, so their clocks are held low and stay unwired.
+constexpr uint32_t PIN_SPI_FLASH_CLOCK = PB3;   // P1 pin 11
+constexpr uint32_t PIN_QSPI_FLASH_CLOCK = PB2;  // P2 pin 29
+constexpr uint32_t PIN_QSPI_FLASH_SELECT = PB6; // P1 pin 8
 
 constexpr uint8_t INPUT_COUNT = 32;
 
@@ -103,27 +134,51 @@ struct InputPin {
 };
 
 const InputPin INPUTS[INPUT_COUNT] = {
-    {PD0, GPIOD, 0},   {PD1, GPIOD, 1},   {PD2, GPIOD, 2},   {PD3, GPIOD, 3},
-    {PD4, GPIOD, 4},   {PD5, GPIOD, 5},   {PD6, GPIOD, 6},   {PD7, GPIOD, 7},
-    {PE8, GPIOE, 8},   {PE9, GPIOE, 9},   {PE10, GPIOE, 10}, {PE11, GPIOE, 11},
-    {PE12, GPIOE, 12}, {PE13, GPIOE, 13}, {PE14, GPIOE, 14}, {PE15, GPIOE, 15},
-    {PF0, GPIOF, 0},   {PF1, GPIOF, 1},   {PF2, GPIOF, 2},   {PF3, GPIOF, 3},
-    {PF4, GPIOF, 4},   {PF5, GPIOF, 5},   {PF6, GPIOF, 6},   {PF7, GPIOF, 7},
-    {PE0, GPIOE, 0},   {PG1, GPIOG, 1},   {PE2, GPIOE, 2},   {PE3, GPIOE, 3},
-    {PE4, GPIOE, 4},   {PE5, GPIOE, 5},   {PE6, GPIOE, 6},   {PE7, GPIOE, 7},
+    {PD0, GPIOD, 0}, {PD1, GPIOD, 1}, {PD2, GPIOD, 2}, {PD3, GPIOD, 3},
+    {PD4, GPIOD, 4}, {PD5, GPIOD, 5}, {PD6, GPIOD, 6}, {PD7, GPIOD, 7},
+    {PD8, GPIOD, 8}, {PD9, GPIOD, 9}, {PD10, GPIOD, 10}, {PD11, GPIOD, 11},
+    {PD12, GPIOD, 12}, {PD13, GPIOD, 13}, {PD14, GPIOD, 14}, {PD15, GPIOD, 15},
+    {PE0, GPIOE, 0}, {PE1, GPIOE, 1}, {PE2, GPIOE, 2}, {PE3, GPIOE, 3},
+    {PE4, GPIOE, 4}, {PE5, GPIOE, 5}, {PE6, GPIOE, 6}, {PE7, GPIOE, 7},
+    {PE8, GPIOE, 8}, {PE9, GPIOE, 9}, {PB10, GPIOB, 10}, {PB11, GPIOB, 11},
+    {PB12, GPIOB, 12}, {PB13, GPIOB, 13}, {PB14, GPIOB, 14}, {PB15, GPIOB, 15},
 };
 
-GPIO_TypeDef* const PORTS[] = {GPIOD, GPIOE, GPIOF, GPIOG};
+GPIO_TypeDef* const PORTS[] = {GPIOD, GPIOE, GPIOB};
 constexpr uint8_t PORT_COUNT = sizeof(PORTS) / sizeof(PORTS[0]);
+
+// ---- the analyser ----------------------------------------------------------------------
+
+struct Analyser {
+  const char* name;
+  uint8_t channels;
+  uint32_t dac_inputs;  // where the analogue level goes unless DAC names others
+  const char* mind;
+};
+
+const Analyser ANALYSERS[] = {
+    {"DLA32", 32, (1UL << 16) | (1UL << 24), "FNIRSI DLA-32 Plus"},
+    {"DLA16", 16, (1UL << 0) | (1UL << 8), "FNIRSI DLA-16 Plus"},
+    {"WEACT", 16, (1UL << 0) | (1UL << 8),
+     "WeAct Logic Analyzer V2: AT MOST 3.3 V, and set its input level to 3.3 V before OUT"},
+    {"OTHER", 32, (1UL << 0) | (1UL << 8), "any other: check what its inputs can take first"},
+};
+const Analyser* analyser = &ANALYSERS[0];
+uint8_t channels = 32;
+
+// The inputs the analyser has, bit n for INn.
+uint32_t present() { return 0xFFFFFFFFUL >> (32 - channels); }
 
 // ---- state -----------------------------------------------------------------------------
 
-uint32_t driven = 0;  // bit n: the Nucleo drives INn
+uint32_t driven = 0;  // bit n: the board drives INn
 uint32_t levels = 0;  // bit n: the level asked for on INn
 
 enum class Jtag : uint8_t { Off, Reset, TdiProven };
 Jtag jtag = Jtag::Off;
-uint32_t proven_id = 0;  // the ID read when the TDI test passed
+uint32_t proven_id = 0;      // the ID read when the TDI test passed
+uint32_t jtag_used_ms = 0;  // when the last JTAG command ended
+constexpr uint32_t JTAG_IDLE_MS = 60000;
 
 char line[96];
 uint8_t line_len = 0;
@@ -137,6 +192,15 @@ void reply(const char* fmt, ...) {
   // No Serial.flush(): on the Arduino generator it blocked forever when the host stopped
   // reading. A reply is far shorter than the transmit buffer.
   Serial.println(text);
+}
+
+bool parse_hex32(const char* text, uint32_t* value) {
+  if (text == nullptr || *text == '\0') return false;
+  char* end = nullptr;
+  const unsigned long long parsed = strtoull(text, &end, 16);
+  if (*end != '\0' || parsed > 0xFFFFFFFFULL) return false;
+  *value = static_cast<uint32_t>(parsed);
+  return true;
 }
 
 // ---- the inputs ------------------------------------------------------------------------
@@ -177,20 +241,29 @@ void set_driven(uint32_t mask) {
   write_levels();
 }
 
+// Whether something holds IN4's pin low, read against its own pull-up while nobody drives it.
+bool card_switch_closed() {
+  pinMode(PIN_CARD_SWITCH, INPUT_PULLUP);
+  delay(5);
+  const bool low = digitalRead(PIN_CARD_SWITCH) == LOW;
+  pinMode(PIN_CARD_SWITCH, INPUT);
+  return low;
+}
+
 // ---- the analogue level ----------------------------------------------------------------
 
-bool dac_on = false;
+uint32_t dac_inputs = 0;  // the inputs the level is on; 0 while it is off
 
 void dac_off() {
-  if (dac_on) DAC1->CR &= ~DAC_CR_EN1;
-  dac_on = false;
+  if (dac_inputs) DAC1->CR &= ~DAC_CR_EN2;
+  dac_inputs = 0;
   pinMode(PIN_DAC, INPUT);
 }
 
 // The DAC's own output buffer drives the pin. It is not expected to reach the last 0.2 V at
 // either end, hence the limits. The level is a share of the board's 3.3 V supply, so it is only
 // about what was asked for: measure it.
-void command_dac(const char* text) {
+void command_dac(const char* text, const char* inputs_text) {
   if (text != nullptr && strcmp(text, "OFF") == 0) {
     dac_off();
     reply("OK");
@@ -202,27 +275,36 @@ void command_dac(const char* text) {
     reply("ERR DAC needs 200 to 3100 millivolts, or OFF");
     return;
   }
-  if (driven & DAC_INPUTS) {
-    reply("ERR the Nucleo drives IN16 or IN24, which this level is for; leave them out of OUT");
+  uint32_t inputs = analyser->dac_inputs & present();
+  if (inputs_text != nullptr &&
+      (!parse_hex32(inputs_text, &inputs) || inputs == 0 || (inputs & ~present()))) {
+    reply("ERR DAC takes the inputs it is wired to as up to 8 hex digits; bit n = INn, and the "
+          "analyser has %u", channels);
+    return;
+  }
+  if (driven & inputs) {
+    reply("ERR the board drives %08lx, which this level is wired to; leave them out of OUT",
+          static_cast<unsigned long>(driven & inputs));
     return;
   }
   __HAL_RCC_DAC12_CLK_ENABLE();
   pinMode(PIN_DAC, INPUT_ANALOG);
-  DAC1->DHR12R1 = (mv * 4095 + 1650) / 3300;
-  if (!dac_on) {
-    DAC1->MCR &= ~DAC_MCR_MODE1;  // to the pin, through the buffer; only while it is off
-    DAC1->CR = (DAC1->CR & ~DAC_CR_TEN1) | DAC_CR_EN1;  // no trigger: a level is taken at once
-    dac_on = true;
+  DAC1->DHR12R2 = (mv * 4095 + 1650) / 3300;
+  if (!dac_inputs) {
+    DAC1->MCR &= ~DAC_MCR_MODE2;  // to the pin, through the buffer; only while it is off
+    DAC1->CR = (DAC1->CR & ~DAC_CR_TEN2) | DAC_CR_EN2;  // no trigger: a level is taken at once
   }
+  dac_inputs = inputs;
   delay(5);
   reply("OK DAC %lu: about that many millivolts; measure it", mv);
 }
 
 // ---- other drivers ---------------------------------------------------------------------
 
-// Looks for another driver on the inputs the Nucleo does not drive, before it drives them:
-// each is read against the Nucleo's own weak pull-up and then its weak pull-down (about
+// Looks for another driver on the inputs the board does not drive, before it drives them:
+// each is read against the chip's own weak pull-up and then its weak pull-down (about
 // 40 kOhm; the analyser's input alone is 250 kOhm and gives way to both). Nothing is driven.
+// Some pins read as held with no wire on them, through parts of the board: ../README.md.
 void command_held() {
   uint32_t held_low = 0;
   uint32_t held_high = 0;
@@ -249,33 +331,31 @@ void command_held() {
 
 // ---- the pattern -----------------------------------------------------------------------
 
-// TIM1 and four DMA streams write one word a step to the four ports' set/reset registers, so
+// TIM1 and three DMA streams write one word a step to the three ports' set/reset registers, so
 // the edges come from hardware and no interrupt can shift one. The interrupt only computes
-// the steps that come later. The four streams answer the same compare value and the DMA
-// serves them one after the other (D, E, F, G), so the ports switch a little apart: not
-// measured; expected tens of nanoseconds, which the checker's tolerance covers.
+// the steps that come later. The streams answer the same compare value and the DMA serves
+// them one after the other (D, E, B), so the ports switch a little apart: not measured;
+// expected tens of nanoseconds, which the checker's tolerance covers.
 constexpr uint16_t RING = 1024;  // steps in each port's ring, refilled by halves
-// DMA1 cannot reach the DTCM, so the rings are in the first 16 KB of the AHB SRAM of domain 2,
+// DMA1 cannot reach the DTCM, so the rings are in the first 12 KB of the AHB SRAM of domain 2,
 // which nothing else here uses.
 uint32_t* const RINGS = reinterpret_cast<uint32_t*>(0x30000000UL);  // PORT_COUNT * RING words
-DMA_Stream_TypeDef* const STREAMS[PORT_COUNT] = {DMA1_Stream0, DMA1_Stream1, DMA1_Stream2,
-                                                 DMA1_Stream3};
+DMA_Stream_TypeDef* const STREAMS[PORT_COUNT] = {DMA1_Stream0, DMA1_Stream1, DMA1_Stream2};
 DMAMUX_Channel_TypeDef* const MUXES[PORT_COUNT] = {DMAMUX1_Channel0, DMAMUX1_Channel1,
-                                                   DMAMUX1_Channel2, DMAMUX1_Channel3};
+                                                   DMAMUX1_Channel2};
 const uint32_t REQUESTS[PORT_COUNT] = {DMA_REQUEST_TIM1_CH1, DMA_REQUEST_TIM1_CH2,
-                                       DMA_REQUEST_TIM1_CH3, DMA_REQUEST_TIM1_CH4};
+                                       DMA_REQUEST_TIM1_CH3};
 
 pattern::Pattern running = {pattern::Kind::Busy, 0, 0, 0};
 bool pattern_on = false;
 volatile uint64_t next_step = 0;  // the first step not yet computed
 volatile uint32_t late = 0;       // refills that came too late: old steps were sent again
 
-// The bits of ports D, E, F and G that carry the inputs of `w` (the INPUTS table above).
+// The bits of ports D, E and B that carry the inputs of `w` (the INPUTS table above).
 inline void port_bits(uint32_t w, uint32_t bits[PORT_COUNT]) {
-  bits[0] = w & 0x000000FF;                             // IN0-7 on PD0-7
-  bits[1] = (w & 0x0000FF00) | ((w >> 24) & 0xFD);      // IN8-15, IN24, IN26-31
-  bits[2] = (w >> 16) & 0xFF;                           // IN16-23 on PF0-7
-  bits[3] = (w >> 24) & 0x02;                           // IN25 on PG1
+  bits[0] = w & 0xFFFF;          // IN0-15 on PD0-15
+  bits[1] = (w >> 16) & 0x03FF;  // IN16-25 on PE0-9
+  bits[2] = (w >> 16) & 0xFC00;  // IN26-31 on PB10-15
 }
 
 void fill_half(uint16_t half) {
@@ -326,7 +406,7 @@ double pattern_start(const pattern::Pattern& wanted) {
   __HAL_RCC_TIM1_CLK_ENABLE();
   fill_half(0);
   fill_half(1);
-  DMA1->LIFCR = 0x0F7D0F7D;  // every flag of streams 0 to 3
+  DMA1->LIFCR = 0x003D0F7D;  // every flag of streams 0 to 2
   for (uint8_t p = 0; p < PORT_COUNT; p++) {
     MUXES[p]->CCR = REQUESTS[p];
     STREAMS[p]->FCR = 0;  // direct mode
@@ -350,10 +430,10 @@ double pattern_start(const pattern::Pattern& wanted) {
   TIM1->CR2 = 0;
   TIM1->PSC = prescale - 1;
   TIM1->ARR = period - 1;
-  TIM1->CCR1 = TIM1->CCR2 = TIM1->CCR3 = TIM1->CCR4 = 1;
+  TIM1->CCR1 = TIM1->CCR2 = TIM1->CCR3 = 1;
   TIM1->EGR = TIM_EGR_UG;  // takes the prescaler
   TIM1->SR = 0;
-  TIM1->DIER = TIM_DIER_CC1DE | TIM_DIER_CC2DE | TIM_DIER_CC3DE | TIM_DIER_CC4DE;
+  TIM1->DIER = TIM_DIER_CC1DE | TIM_DIER_CC2DE | TIM_DIER_CC3DE;
   pattern_on = true;
   TIM1->CR1 = TIM_CR1_CEN;  // no pin is given to the timer: it only asks the DMA
   return static_cast<double>(clock) / (static_cast<double>(prescale) * period);
@@ -553,7 +633,7 @@ void command_jtag_tdi() {
   reply("OK TDI: both patterns came back behind the ID. The wire is the data input");
 }
 
-// What holds the TDI wire when the Nucleo does not drive it: its level against the Nucleo's
+// What holds the TDI wire when the board does not drive it: its level against the chip's
 // own weak pull-down and against its weak pull-up (about 40 kOhm each). Nothing is driven.
 void command_jtag_wire() {
   if (jtag == Jtag::TdiProven) {
@@ -673,7 +753,7 @@ void command_jtag_find(long n) {
   constexpr uint8_t ROUNDS = 12;
   const uint32_t bit = 1UL << n;
   if (!(driven & bit)) {
-    reply("ERR IN%ld is not driven by the Nucleo; name it in OUT first", n);
+    reply("ERR IN%ld is not driven by the board; name it in OUT first", n);
     return;
   }
   pattern_stop();
@@ -774,13 +854,13 @@ void command_jtag_state() {
 constexpr uint16_t LOAD_BLOCK = 4096;
 
 // The design's bits go out with direct writes to the port's set/reset register, about ten
-// times faster than clock_bit. TCK, TMS and TDI are bits 8, 9 and 10 of port C (the pins
+// times faster than clock_bit. TCK, TMS and TDI are bits 0, 4 and 5 of port C (the pins
 // above); the upper half of the register clears a pin, the lower half sets it.
-constexpr uint32_t FAST_TCK = 1UL << 8;
-constexpr uint32_t FAST_TMS = 1UL << 9;
-constexpr uint32_t FAST_TDI = 1UL << 10;
-// Half a clock period, in turns of an empty loop. Tuned on the bench for about 1 MHz; the
-// reply of a load says what the clock really was.
+constexpr uint32_t FAST_TCK = 1UL << 0;
+constexpr uint32_t FAST_TMS = 1UL << 4;
+constexpr uint32_t FAST_TDI = 1UL << 5;
+// Half a clock period, in turns of an empty loop. Tuned for about 1 MHz on the
+// Nucleo's 550 MHz, so a little slower here; the reply of a load says what it really was.
 constexpr uint32_t FAST_HALF_TURNS = 150;
 
 inline void fast_wait() {
@@ -923,13 +1003,29 @@ void command_jtag_load(uint32_t total, bool slow) {
 
 // ---- commands --------------------------------------------------------------------------
 
-bool parse_hex32(const char* text, uint32_t* value) {
-  if (text == nullptr || *text == '\0') return false;
-  char* end = nullptr;
-  const unsigned long long parsed = strtoull(text, &end, 16);
-  if (*end != '\0' || parsed > 0xFFFFFFFFULL) return false;
-  *value = static_cast<uint32_t>(parsed);
-  return true;
+// Another analyser may have other limits, so nothing stays driven across the change.
+void command_analyser(const char* name, const char* channels_text) {
+  if (name != nullptr) {
+    const Analyser* wanted = nullptr;
+    for (const Analyser& one : ANALYSERS) {
+      if (strcmp(name, one.name) == 0) wanted = &one;
+    }
+    char* end = nullptr;
+    const unsigned long count = channels_text != nullptr ? strtoul(channels_text, &end, 10)
+                                : wanted != nullptr      ? wanted->channels
+                                                         : 0;
+    if (wanted == nullptr || (end != nullptr && *end != '\0') || count > wanted->channels ||
+        (count != 8 && count != 16 && count != 32)) {
+      reply("ERR ANALYSER needs DLA32, DLA16, WEACT or OTHER, and 8, 16 or 32 channels if not all");
+      return;
+    }
+    pattern_stop();
+    set_driven(0);
+    dac_off();
+    analyser = wanted;
+    channels = static_cast<uint8_t>(count);
+  }
+  reply("OK ANALYSER %s %u: %s", analyser->name, channels, analyser->mind);
 }
 
 void handle(char* text) {
@@ -940,7 +1036,10 @@ void handle(char* text) {
   if (strcmp(word, "PING") == 0) {
     reply("OK PONG %lu", static_cast<unsigned long>(millis()));
   } else if (strcmp(word, "ID") == 0) {
-    reply("OK DLA-BENCH 1 NUCLEO-H723ZG");
+    reply("OK LOGICA-BENCH 2 WEACT-H743VI");
+  } else if (strcmp(word, "ANALYSER") == 0) {
+    const char* name = strtok_r(nullptr, " \t", &save);
+    command_analyser(name, strtok_r(nullptr, " \t", &save));
   } else if (strcmp(word, "JTAG") == 0) {
     const char* what = strtok_r(nullptr, " \t", &save);
     if (what == nullptr) {
@@ -989,14 +1088,27 @@ void handle(char* text) {
       reply("ERR JTAG %s is not a command; there is RESET, ID, TDI, WIRE, IRLEN, SAMPLE, FIND, STATE, LOAD and OFF",
             what);
     }
+    jtag_used_ms = millis();
   } else if (strcmp(word, "OUT") == 0) {
     uint32_t mask = 0;
     if (!parse_hex32(strtok_r(nullptr, " \t", &save), &mask)) {
       reply("ERR OUT needs up to 8 hex digits; bit n = INn");
       return;
     }
-    if (dac_on && (mask & DAC_INPUTS)) {
-      reply("ERR the analogue level is on, and it is wired to IN16 and IN24; DAC OFF first");
+    if (mask & ~present()) {
+      reply("ERR OUT %08lx names inputs the analyser does not have: it is %s with %u channels "
+            "(ANALYSER)",
+            static_cast<unsigned long>(mask), analyser->name, channels);
+      return;
+    }
+    if (mask & dac_inputs) {
+      reply("ERR the analogue level is on, and it is wired to %08lx; DAC OFF first",
+            static_cast<unsigned long>(dac_inputs));
+      return;
+    }
+    if ((mask & ~driven & CARD_SWITCH_INPUT) && card_switch_closed()) {
+      reply("ERR something ties IN4's pin PD4 low, maybe the card socket's switch through SB2 "
+            "(README.md); nothing was changed. OUT without bit 4 works");
       return;
     }
     pattern_stop();
@@ -1017,7 +1129,7 @@ void handle(char* text) {
     }
     const uint32_t bit = 1UL << n;
     if (!(driven & bit)) {
-      reply("ERR IN%ld is not driven by the Nucleo; name it in OUT first", n);
+      reply("ERR IN%ld is not driven by the board; name it in OUT first", n);
       return;
     }
     pattern_stop();
@@ -1031,7 +1143,7 @@ void handle(char* text) {
       return;
     }
     if (mask & ~driven) {
-      reply("ERR SETM %08lx asks for inputs the Nucleo does not drive (driven: %08lx)",
+      reply("ERR SETM %08lx asks for inputs the board does not drive (driven: %08lx)",
             static_cast<unsigned long>(mask), static_cast<unsigned long>(driven));
       return;
     }
@@ -1047,7 +1159,8 @@ void handle(char* text) {
     write_levels();
     reply("OK");
   } else if (strcmp(word, "DAC") == 0) {
-    command_dac(strtok_r(nullptr, " \t", &save));
+    const char* level = strtok_r(nullptr, " \t", &save);
+    command_dac(level, strtok_r(nullptr, " \t", &save));
   } else if (strcmp(word, "HELD") == 0) {
     command_held();
   } else if (strcmp(word, "STATUS") == 0) {
@@ -1082,10 +1195,17 @@ void setup() {
   for (uint8_t n = 0; n < INPUT_COUNT; n++) pinMode(INPUTS[n].pin, INPUT);
   dac_off();
   jtag_off();
-  Serial.begin(921600);
+  digitalWrite(PIN_SPI_FLASH_CLOCK, LOW);
+  pinMode(PIN_SPI_FLASH_CLOCK, OUTPUT);
+  digitalWrite(PIN_QSPI_FLASH_CLOCK, LOW);
+  pinMode(PIN_QSPI_FLASH_CLOCK, OUTPUT);
+  pinMode(PIN_QSPI_FLASH_SELECT, INPUT_PULLUP);
+  Serial.begin(921600);  // over USB the rate means nothing
 }
 
 void loop() {
+  // an idle port is let go, so that nothing pulls on an analyser that is not being looked at
+  if (jtag != Jtag::Off && millis() - jtag_used_ms > JTAG_IDLE_MS) jtag_off();
   while (Serial.available() > 0) {
     const char c = static_cast<char>(Serial.read());
     if (c == '\n' || c == '\r') {

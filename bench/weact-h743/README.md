@@ -1,6 +1,7 @@
 # The logic analyser test board
 
-**Planned on paper from the maker's schematic. Nothing here has been wired, flashed or measured.**
+**Planned from the maker's schematic, with a program that has not been built for the board. Nothing
+here has been wired, flashed or measured.**
 
 A WeAct Studio MiniSTM32H743VIT6 ("STM32H7xx Core Board", chip STM32H743VI) that gives any logic
 analyser something known to look at. It takes the place of the [NUCLEO-H723ZG](../../devices/fnirsi-dla/bench/nucleo.md)
@@ -265,7 +266,44 @@ ST's STM32CubeProgrammer has to be installed; the core calls it to upload.
 The serial port is then the board's own USB, `/dev/cu.usbmodem...` on macOS. The baud rate does not
 matter. The port goes away while the board resets, so the terminal has to be opened again.
 
-The program itself, the Nucleo's with these pins, comes with the next change (#241).
+## The program
+
+[`weact_h743`](weact_h743/weact_h743.ino), one command per line, one line back, `OK ...` or `ERR ...`.
+**Not built for the board and not run on it.** It was compiled as Cortex-M7 code against ST's and the
+core's headers, and its command, output and pattern logic ran on a computer against pretend pins.
+
+| Command | What it does |
+|---|---|
+| `PING`, `ID` | says it is there |
+| `ANALYSER <name> [8, 16 or 32]` | which analyser is wired: `DLA32` (as after a reset), `DLA16`, `WEACT`, `OTHER`. Lets go of all outputs and the level; `OUT` then refuses channels it does not have. Without a name it says which one is set |
+| `HELD` | lines that something else holds low or high. Drives nothing |
+| `OUT <hex>` | which channels the board drives, bit n for INn; the others are let go |
+| `SET <n> <0 or 1>`, `SETM <hex>`, `ALL0` | steady levels on driven channels |
+| `PAT <kind> <steps/s> <start value>`, `PAT STOP`, `PAT STATUS` | a pattern on the driven channels; the kinds are in [acceptance.md](../../devices/fnirsi-dla/bench/acceptance.md#the-signals) |
+| `DAC <mV> [<hex>]`, `DAC OFF` | the analogue level, 200 to 3,100 mV. The mask names the channels it is wired to, IN16 and IN24 for `DLA32` and IN0 and IN8 for the others; the board does not drive those meanwhile |
+| `JTAG ...` | ID, wiring test, pins, state and loading a design, as [with the Nucleo](../../devices/fnirsi-dla/bench/nucleo.md#the-program). The four lines are let go by `JTAG OFF` and after a minute without a JTAG command |
+| `STATUS`, `STOP` | what is driven; let go of everything |
+
+Not in it yet: the console, the PWM measurement and the display.
+
+### How fast the pattern runs
+
+**500,000 steps a second at most, exactly.** The chip runs from a 25 MHz crystal: 25 MHz / 5 x 96 is
+480 MHz for the processor, half of that for the bus, and the pattern's timer TIM1 counts at 240 MHz
+(from the core's clock setup for this board). One step is a whole number of those counts:
+
+- a rate is exact when it divides 240,000,000, for example 100,000 (2,400 counts), 240,000 (1,000) and
+  500,000 (480). Others are rounded to the nearest count, at most 0.1 % off, and the reply says the
+  rate it became;
+- below 3,663 steps a second the counter is divided first, which can add an error of up to 0.003 %; whole thousands
+  such as 1,000 stay exact;
+- "exactly" is measured in the board's own crystal, which is an ordinary one. The checker follows it.
+
+The edges come from the timer and the DMA, so no work of the processor can move one. The processor
+only computes the steps that follow, 512 at a time: at 500,000 a second it has 960 cycles for each and
+needs perhaps 100 to 300 (an estimate, not measured). `PAT STATUS` counts the times it came late,
+which must stay 0. The timer could go faster; the limit is the checker's, whose 500 ns tolerance is a
+quarter of a step at this rate.
 
 ## What it cannot do that the Nucleo could
 

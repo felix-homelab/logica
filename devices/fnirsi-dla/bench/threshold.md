@@ -13,17 +13,18 @@ duty **lowers** the threshold, at both signs.
 
 - The DLA-32 Plus with Logica's firmware, on USB 3, and the image of the **inputs** build of the
   release design (`fast_release_top`, not the pattern build).
-- The Nucleo with the sketch of this version, wired as in [nucleo.md](nucleo.md), stage 2.
+- The [logic analyser test board](../../../bench/weact-h743/README.md) with its program. **6 wires** are enough: ground, two from
+  its outputs, one from its analogue level and two to share that level.
 - A multimeter that shows millivolts. Its error becomes the threshold's error: at 0.5 % that is
   17 mV at 3.3 V.
 - A small breadboard and jumper wires, to bring one voltage to two inputs.
 - For negative voltages and above 3.3 V: **three 1.5 V cells (AA) in a holder** with a tap after
-  each, or three single holders. The Nucleo gives nothing below 0 V or above 3.3 V.
+  each, or three single holders. The board gives nothing below 0 V or above 3.3 V.
 
 | Range | Source | Without it |
 |---|---|---|
-| 0 V and about 3.3 V | the Nucleo's pins on IN17 and IN18 | |
-| 0.5 to 2.8 V | the Nucleo's DAC (PA4) | |
+| 0 V and about 3.3 V | the board's outputs on IN17 and IN18 | |
+| 0.5 to 2.8 V | the board's analogue level (PA5) | |
 | about -1.5, -3 and -4.5 V | the cells, plus pole on ground | nothing below 0 V is measured, and the fit offers nothing there |
 | about 4.5 V | the cells, minus pole on ground | nothing above about 3.3 V is measured or offered |
 
@@ -40,23 +41,23 @@ all is not known.
   more can damage the analyser for good. The manual does not say whether it holds for every input
   at once, for any length of time or with the analyser unpowered, and nobody here has tested it.
   Nothing here goes past 5 V, the end of the threshold range the same table gives (-5 V to +5 V).
-- **The Nucleo's pins** are not: a negative voltage or more than 3.3 V must never reach one. **Pull
-  the DAC's wire out of the Nucleo before a cell is connected**, and check that the stage 2 wires of
-  IN16 and IN24 are out as well.
+- **The test board's pins** are not: a negative voltage or more than 3.3 V must never reach one. **Pull
+  the wire at P2 pin 22 out of the board before a cell is connected**, and check that the board's own
+  wires to IN16 and IN24 are out as well.
 - The cells touch only the analyser's ground and the two inputs. With a 1 kOhm resistor in the
   wire to the inputs a slip shorts nothing; measure on the inputs' side of it.
 - The tool switches no output of the analyser on, and does not begin while one is on.
 
 ## Wiring
 
-Unpowered, ground first (CN9 pin 12 to the ground of the analyser's input connector).
+Unpowered, ground first (P2 pin 43, `GND`, to the ground of the analyser's input connector).
 
-1. Pull the stage 2 wires of **IN16** (CN9 pin 21) and **IN24** (CN10 pin 33), and anything else
-   that feeds them, such as the Arduino's A0.
+1. If all 32 inputs are wired, pull the wires of **IN16** (P1 pin 4, `E0`) and **IN24** (P2 pin 31,
+   `E8`), and anything else that feeds them, such as the Arduino's A0.
 2. Join IN16 and IN24 on the breadboard, in a row called *level* here. The two are in different
    banks of the FPGA, so a difference between the banks shows.
-3. CN7 pin 17 (PA4) to *level*.
-4. IN17 (CN9 pin 19) and IN18 (CN9 pin 17) stay as in stage 2.
+3. P2 pin 22 (`A5`) to *level*.
+4. P1 pin 3 (`E1`) to IN17 and P2 pin 3 (`E2`) to IN18.
 
 ## The commands, in order
 
@@ -74,7 +75,7 @@ Logica must be closed: only one program can use the analyser. `fw` stands for
 
    The first is only needed if the analyser is on USB 3. The last must name the release design,
    without "pattern".
-2. In the Nucleo's serial terminal (921600 baud): `STOP`, `HELD` (IN17 and IN18 must not be held by
+2. In the board's serial terminal: `STOP`, `HELD` (IN17 and IN18 must not be held by
    anything else), `OUT 00060000`, `SET 17 0`, `SET 18 1`, `DAC 500`.
 3. Measure IN17, IN18 and *level* against ground **at the analyser's connector**, and give what the
    meter shows, not what was asked for:
@@ -85,7 +86,7 @@ Logica must be closed: only one program can use the analyser. `fw` stands for
 
 4. The same with `DAC 1200`, `DAC 2000` and `DAC 2800`, a new file each, now with
    `16=<level> 24=<level>` only.
-5. **`DAC OFF`, then pull the wire at CN7 pin 17.** Minus pole of the cells to ground, plus pole of
+5. **`DAC OFF`, then pull the wire at P2 pin 22.** Minus pole of the cells to ground, plus pole of
    the third to *level*: about 4.5 V. Measure, run, a new file.
 6. Turn the cells round: plus pole to ground, *level* to the minus pole after one, two and three
    cells: about -1.5, -3 and -4.5 V. Measure and run each time.
@@ -99,7 +100,7 @@ Logica must be closed: only one program can use the analyser. `fw` stands for
    the level near that voltage and run once more. The place where the two signs meet is not known
    beforehand. The cells and the DAC never together: the cells off before the DAC's wire goes
    back in, and the wire out before a cell is connected.
-9. `STOP` on the Nucleo; put the wires of IN16 and IN24 back.
+9. `STOP` on the board; put the wires of IN16 and IN24 back.
 
 **How long:** about a minute for the file with four voltages and half a minute for the others,
 reckoned from the tool's waits and not measured, so 5 minutes of measuring; with the wiring and the

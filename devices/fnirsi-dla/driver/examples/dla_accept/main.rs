@@ -1,7 +1,7 @@
-//! The acceptance test of issue #241 (Z1): a NUCLEO-H723ZG drives the pattern of
-//! `bench/nucleo/dla_bench` on the analyser's inputs, and this captures through Logica's driver
-//! and checks every wired input, for as long as asked. No output of the analyser is switched
-//! on. The wiring and the commands: `bench/nucleo.md`, "Acceptance run".
+//! The acceptance test of issue #241 (Z1): the test board (`bench/weact-h743` in the
+//! repository's root) drives a pattern on the analyser's inputs, and this captures through
+//! Logica's driver and checks every wired input, for as long as asked. No output of the analyser
+//! is switched on. The wiring and the commands: `devices/fnirsi-dla/bench/acceptance.md`.
 //!
 //! ```text
 //! cargo run --release -p logica-fnirsi-dla --example dla_accept -- <kind> <steps/s> <seed>
@@ -9,7 +9,7 @@
 //!     [--trigger]
 //! ```
 //!
-//! `kind`, `steps/s` and `seed` are those of the Nucleo's `PAT` command. Start this first and
+//! `kind`, `steps/s` and `seed` are those of the board's `PAT` command. Start this first and
 //! send `PAT` when it says so. `--trigger` (kind `rare`) waits for a rising edge on the first
 //! wired input of a pattern that already runs. It exits with 0 when everything was right, 1 on
 //! an error and 2 when the only fault is a drop the analyser reported.
@@ -47,7 +47,7 @@ impl BlockSink for Sink {
                 self.checker.starts_high(input as usize);
             }
         }
-        println!("Capturing. Send PAT to the Nucleo now.");
+        println!("Capturing. Send PAT to the test board now.");
         Ok(())
     }
 

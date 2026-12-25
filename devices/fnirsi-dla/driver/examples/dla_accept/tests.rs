@@ -1,4 +1,4 @@
-//! Made-up captures: the Nucleo's pattern as an analyser with its own clock would see it, with
+//! Made-up captures: the test board's pattern as an analyser with its own clock would see it, with
 //! drift, jitter and port skew, and faults put in one at a time.
 
 use logica_core::Sample;
@@ -11,8 +11,8 @@ use super::check::{Checker, Config, Reported, Verdict, port_of};
 use super::pattern::{Kind, Pattern};
 use super::{Sink, options};
 
-/// Seconds by which the Nucleo's ports D, E, F and G switch after their step.
-const SKEW: [f64; 4] = [0.0, 100e-9, 200e-9, 300e-9];
+/// Seconds by which the board's ports D, E and B switch after their step.
+const SKEW: [f64; 3] = [0.0, 150e-9, 300e-9];
 const ALL: u32 = u32::MAX;
 
 #[derive(Clone, Copy)]
@@ -431,9 +431,9 @@ fn the_words_on_the_command_line() {
     }
 }
 
-/// The same values as the Nucleo's `pattern.h` gives.
+/// The same values as the board's `pattern.h` gives.
 #[test]
-fn the_pattern_is_the_one_the_nucleo_computes() {
+fn the_pattern_gives_its_reference_values() {
     let at = |kind, k| Pattern { kind, step_hz: 1000, seed: 42 }.word(k);
     let got: Vec<u32> = [
         (Kind::Busy, 0),
@@ -447,4 +447,55 @@ fn the_pattern_is_the_one_the_nucleo_computes() {
     .map(|(kind, k)| at(kind, k))
     .to_vec();
     assert_eq!(got, [0xffff_ffff, 0xf5f0_1b2c, 0xb65b_18c3, 0x36dc_341c, 0xf603_149a, 0, 0x10]);
+}
+
+/// Compiles the sketch's `pattern.h` and compares it with ours, kind by kind. Needs a C++ compiler
+/// and says so where there is none.
+#[test]
+fn the_pattern_is_the_one_the_board_computes() {
+    const HEADER: &str =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bench/weact-h743/weact_h743/pattern.h");
+    const RATE: u64 = 1000;
+    let kinds = [Kind::Busy, Kind::Slow, Kind::Burst, Kind::One(17), Kind::Rare];
+    // the first second, two bursts and two rare events, and steps past 32 bits
+    let stretches = [(0, 140_000), ((1 << 32) - 500, 1000), (u64::from(u32::MAX) * 40, 1000)];
+    let folder = std::env::temp_dir().join(format!("logica-pattern-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = folder.join("main.cpp");
+    let program = folder.join(format!("pattern{}", std::env::consts::EXE_SUFFIX));
+    // FNV-1a over the words of each kind, so that little text goes back
+    let text = format!(
+        "#include \"{}\"\n#include <cstdio>\nint main() {{\n\
+         const pattern::Kind kinds[] = {{pattern::Kind::Busy, pattern::Kind::Slow, \
+         pattern::Kind::Burst, pattern::Kind::One, pattern::Kind::Rare}};\n\
+         const uint64_t stretches[][2] = {{{}}};\n\
+         for (auto kind : kinds) {{\n  uint64_t sum = 0xcbf29ce484222325ULL;\n\
+         for (auto& s : stretches) for (uint64_t k = s[0]; k < s[0] + s[1]; k++)\n\
+         sum = (sum ^ pattern::word({{kind, {RATE}, 42, 17}}, k)) * 0x100000001b3ULL;\n\
+         std::printf(\"%016llx\\n\", (unsigned long long)sum);\n}}\n}}\n",
+        HEADER.replace('\\', "/"),
+        stretches.map(|(from, count)| format!("{{{from}ULL, {count}ULL}}")).join(", "),
+    );
+    std::fs::write(&source, text).unwrap();
+    let compiled =
+        std::process::Command::new("c++").arg("-std=c++17").arg(&source).arg("-o").arg(&program).output();
+    let Ok(compiled) = compiled else {
+        eprintln!("No C++ compiler (c++) here: pattern.h was not compared.");
+        return;
+    };
+    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    let ran = std::process::Command::new(&program).output().unwrap();
+    let theirs = String::from_utf8(ran.stdout).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    let ours = kinds.map(|kind| {
+        let pattern = Pattern { kind, step_hz: RATE, seed: 42 };
+        let sum = stretches
+            .iter()
+            .flat_map(|&(from, count)| from..from + count)
+            .fold(0xcbf2_9ce4_8422_2325_u64, |sum, k| {
+                (sum ^ u64::from(pattern.word(k))).wrapping_mul(0x0100_0000_01b3)
+            });
+        format!("{sum:016x}")
+    });
+    assert_eq!(theirs.split_whitespace().collect::<Vec<_>>(), ours);
 }

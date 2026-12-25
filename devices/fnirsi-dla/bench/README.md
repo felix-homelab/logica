@@ -12,8 +12,8 @@ A second board is the bench's main tool for new work: the
 drives all 32 inputs, reaches the FPGA's JTAG port and the serial console, and has pins for the four
 outputs. It is planned and not wired yet. Until 2026-12-25 that was an ST NUCLEO-H723ZG
 ([nucleo.md](nucleo.md)), whose program read the FPGA's ID and pins and found the FPGA pins of every
-input (2026-12-11); the rig below still uses the Arduino. The long acceptance run with the Nucleo is in
-[nucleo.md](nucleo.md#acceptance-run). Which voltage each threshold setting of our own design gives is
+input (2026-12-11); the rig below still uses the Arduino. The long acceptance run is in
+[acceptance.md](acceptance.md). Which voltage each threshold setting of our own design gives is
 measured by the procedure in [threshold.md](threshold.md), not run yet.
 
 ## Wiring

@@ -1,7 +1,7 @@
 // The pattern on the analyser's inputs: the levels of all 32 at step k, from a start value.
 // Bit n is INn. The checker computes the same on the computer
-// (../../../driver/examples/dla_accept/pattern.rs); change both together. Plain C++, no
-// Arduino headers, so it can be compiled on a computer to compare the two.
+// (devices/fnirsi-dla/driver/examples/dla_accept/pattern.rs), whose tests compile this file and
+// compare the two; change both together. Plain C++, no Arduino headers, for that reason.
 
 #pragma once
 
