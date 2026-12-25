@@ -185,7 +185,8 @@ with the lower cell number.
 Sampled by our own design (gateware/inputs, 2026-12-15), read as 3.3 V CMOS: square waves
 from the PWM outputs on IN0 to IN3 arrived on those inputs and no other, and both pins of each
 of IN0 to IN3 read the same at every threshold that was tried. The threshold (E1 as an 11-bit
-PWM, E2 its sign) moved where the inputs switch as its names say
+PWM, E2 its sign) moves where the inputs switch: a larger duty lowers it, with either sign. Which
+voltage a setting gives is not measured
 ([gateware/inputs](../../../gateware/inputs/README.md#on-a-device-2026-12-15)).
 
 Inputs 0 to 6, 8 and 16 to 23 are in bank R1, the others in bank R2. All sixteen input pairs

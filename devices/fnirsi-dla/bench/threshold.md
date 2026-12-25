@@ -34,8 +34,12 @@ all is not known.
 
 ## What is safe
 
-- **The analyser's inputs** are rated -40 V to +40 V with 250 kOhm ([README.md](README.md)). Nothing
-  here goes past 5 V.
+- **The analyser's inputs** are rated -40 V to +40 V with 250 kOhm in the maker's
+  [manual V1.2](https://www.fnirsi.com.cn/uploads/file1/20260801/8b81a2843d4acfbf252eb971519e60f01785579063046.pdf):
+  one figure in the specification table for the DLA-16 Plus and DLA-32 Plus, with the warning that
+  more can damage the analyser for good. The manual does not say whether it holds for every input
+  at once, for any length of time or with the analyser unpowered, and nobody here has tested it.
+  Nothing here goes past 5 V, the end of the threshold range the same table gives (-5 V to +5 V).
 - **The Nucleo's pins** are not: a negative voltage or more than 3.3 V must never reach one. **Pull
   the DAC's wire out of the Nucleo before a cell is connected**, and check that the stage 2 wires of
   IN16 and IN24 are out as well.
@@ -93,7 +97,8 @@ Logica must be closed: only one program can use the analyser. `fw` stands for
 
 8. If it says that the range ends at a voltage because the other sign was not measured there, put
    the level near that voltage and run once more. The place where the two signs meet is not known
-   beforehand.
+   beforehand. The cells and the DAC never together: the cells off before the DAC's wire goes
+   back in, and the wire out before a cell is connected.
 9. `STOP` on the Nucleo; put the wires of IN16 and IN24 back.
 
 **How long:** about a minute for the file with four voltages and half a minute for the others,

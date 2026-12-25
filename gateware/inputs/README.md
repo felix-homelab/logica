@@ -105,12 +105,21 @@ sign duty  IN0a      IN1a      IN2a      IN3a      | IN0b      IN1b      IN2b   
   frequencies on their inputs and on no other.
 - **Both pins of a pair read the same** at every setting, read as 3.3 V CMOS. Which one the
   threshold works on, if either, does not show this way.
-- **The threshold does what its name says.** With sign 0 a larger duty raises it: inputs
-  with nothing connected read low up to duty 224 and high from 288, the 3.3 V square waves
-  are clean up to about 416, turn high-heavy from about 480 and stay high from 672. With
-  sign 1 it goes the other way: open inputs turn high between 1,760 and 1,824. Where 0 V and
-  3.3 V lie in duty is therefore about 256 and 600 for sign 0, roughly 10 mV a step; more
-  than that this sweep does not say.
+- **A larger duty lowers the threshold, at both signs.** The table shows it: as the duty grows,
+  an input reads high more of the time, which is what a falling threshold does to a signal that
+  stays the same. With sign 0 the inputs with nothing connected read low up to duty 224 and high
+  from 288; the 3.3 V square waves are high 40 % of the time at 224, 50 % at 416, 60 % at 544, and
+  always from 672. With sign 1 the slowest square wave is high 2 % of the time at duty 32 and 50 %
+  at 1,504, and the open inputs turn high between 1,760 and 1,824.
+- **What that says about volts, and what it does not.** With sign 0 the low level of the signals,
+  near 0 V, is passed between duty 544 and 672. With sign 1 their high level, near 3.3 V, lies
+  close to duty 32. **No voltage was measured**: the levels at the inputs were not measured, and
+  the level an open input floats at is not known, so its two points name no voltage. How many
+  millivolts a step makes, whether the two signs' steps are the same size, and how far above 3.3 V
+  and below 0 V the threshold reaches are open. The measurement for it is slice B2 of #241.
+  (Corrected 2026-12-24: this note said before that with sign 0 a larger duty raises the
+  threshold, that sign 1 goes the other way, and that 0 V and 3.3 V lie at about 256 and 600 with
+  10 mV a step. The table contradicts the first two, and the third rested on them.)
 
 Plain at 25 MS/s, sign 0, duty 384, after the cable was changed: 71 million samples, nothing
 dropped:
@@ -209,6 +218,6 @@ holds); since the packer takes a flush together with a sample
 
 - **Faster than one sample in a clock**: the 1 GS/s of the analyser needs the input
   deserialisers and a faster clock.
-- **The threshold in volts**, beyond the two points above, and set from the app.
+- **The threshold in volts**: nothing of it is measured (above), and it cannot be set from the app.
 - **Which pin of a pair is the one to sample**, if it matters; and the inputs of the
   DLA-16 Plus.
