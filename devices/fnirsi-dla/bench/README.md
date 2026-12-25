@@ -12,7 +12,8 @@ JTAG port and the serial console, drives all 32 inputs and measures the outputs.
 and how it is to be wired is in [nucleo.md](nucleo.md). Its JTAG wires and all 32 inputs are in, and its program
 reads the FPGA's ID and pins and found the FPGA pins of every input (2026-12-11); the rig
 below still uses the Arduino. The long acceptance run with the Nucleo is in
-[nucleo.md](nucleo.md#acceptance-run).
+[nucleo.md](nucleo.md#acceptance-run). Which voltage each threshold setting of our own design gives is
+measured by the procedure in [threshold.md](threshold.md), not run yet.
 
 ## Wiring
 

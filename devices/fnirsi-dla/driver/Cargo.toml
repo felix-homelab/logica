@@ -40,3 +40,7 @@ test = true
 [[example]]
 name = "dla_aside"
 test = true
+
+[[example]]
+name = "dla_fw"
+test = true
