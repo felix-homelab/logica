@@ -3,7 +3,7 @@
 //! firmware update (ADR 0016) uses the same update logic, not this program. Its reading
 //! commands, `install` and `restart` have run against a DLA-32 Plus; its other writing
 //! commands were only run there through the app. `trial-sector`, `rewrite-u38` and `hang` are
-//! the steps of `devices/fnirsi-dla/docs/first-flash-write.md`; none has run on a device.
+//! the steps of `devices/fnirsi-dla/docs/first-flash-write.md`; all three have run on a device.
 //!
 //! ```text
 //! cargo run -p logica-fnirsi-dla --example dla_boot -- describe
@@ -32,8 +32,8 @@
 //! at `0x1000`, and an image is filled with `0xFF` up to a multiple of 4 bytes.
 //!
 //! `--kind` says whose application it is (FNIRSI's without it) and with that what the record gets:
-//! the watchdog is started only for ours, and only when `--watchdog` asks for it, because that
-//! path has not run on a device yet. Nothing is taken over from the record before.
+//! the watchdog is started only for ours, and only when `--watchdog` asks for it. That path
+//! has run on one device. Nothing is taken over from the record before.
 //!
 //! The bootloader does not start an application that is not the committed one, so a stopped
 //! update ends in the bootloader and can be repeated. On Windows the device needs WinUSB, as for
@@ -42,12 +42,12 @@
 use std::io::Write as _;
 use std::process::ExitCode;
 
-use logica_device::usb::NusbTransport;
 use logica_fnirsi_dla::boot::{
     BootError, Bootloader, Hang, Image, Kind, Link, Memory, Pair, Progress, Stage, TRIAL_SECTOR, UsbLink,
     Verification, hang, model_report, rewrite_refusal,
 };
 use logica_fnirsi_dla::boot_wire::{self as wire, Description, KIND_VENDOR};
+use logica_fnirsi_dla::find;
 use logica_fnirsi_dla::firmware::Package;
 use logica_fnirsi_dla::mcu;
 
@@ -195,9 +195,9 @@ fn run() -> Result<(), String> {
         _ => return Err(USAGE.into()),
     };
 
-    let transport = NusbTransport::open(0x1a86, 0x5537)
+    let transport = find::open_only()
         .map_err(|error| error.0)?
-        .ok_or("No analyser with USB ID 1a86:5537 is connected.")?;
+        .ok_or("No FNIRSI DLA (USB ID 1a86:5537) is connected.")?;
     if matches!(plan, Plan::Enter) {
         return enter(UsbLink::new(transport), &options);
     }

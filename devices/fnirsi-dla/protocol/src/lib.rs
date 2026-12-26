@@ -19,6 +19,7 @@
 pub mod bench;
 pub mod boot;
 pub mod design;
+pub mod failure;
 pub mod fpga;
 pub mod mcu;
 pub mod ours;

@@ -50,7 +50,7 @@ What is different:
 | | State |
 |---|---|
 | Capture on USB 3 only. On a USB 2 port the analyser cannot capture, and the app says why | The reason it gives has not run on a device |
-| **The threshold cannot be chosen.** It is set for 3.3 V logic; FNIRSI's firmware takes -5 V to +5 V | Not measured in volts |
+| **The threshold cannot be chosen yet.** It is set for 3.3 V logic; FNIRSI's firmware takes -5 V to +5 V | Not measured in volts |
 | Trigger: up to 16 levels, with 32 samples kept from before it. None when 1 or 2 channels are captured at 1 GS/s | On a device with the test pattern, not on the inputs |
 | PWM outputs: set between captures, not during one. They go off when the computer is silent for 5 s, as when it sleeps | Not run on a device |
 | Dropped samples are counted and shown in the capture | On a device with the test pattern |
@@ -78,9 +78,15 @@ It is written through the chip's factory bootloader (button SW4 inside the case)
 WCHISPStudio. Choose "RAMX 64KB + ROM 64KB" for the memory allocation and "Download Cfg Pin PA13"
 for the download pin; the tool's defaults are wrong for this board. That also erases FNIRSI's
 firmware, so the analyser then waits in the new bootloader. The image is in the release
-[DLA bootloader 0.1.0](https://github.com/felix-homelab/logica/releases/tag/dla-bootloader-v0.1.0),
+[DLA bootloader 0.1.1](https://github.com/felix-homelab/logica/releases/tag/dla-bootloader-v0.1.1),
 and [the bootloader's README](../../firmware/bootloader/README.md#on-a-device) says how it was
 installed on a device.
+
+**Version 0.1.0 of the bootloader cannot write the FPGA's flash.** Logica's firmware with its FPGA
+design needs version 0.1.1 or later. With 0.1.0 the app refuses such an update before it writes anything.
+To replace it, choose **Update firmware…** and the file of the newer bootloader, and keep the
+analyser plugged in until the app is done: a power cut in that moment can leave it without a
+bootloader, and the way back needs the case open.
 
 On Windows the analyser needs the WinUSB driver, also in the bootloader
 ([set up](../../devices/fnirsi-dla/README.md#set-up)).
@@ -101,6 +107,7 @@ build has not run on a device.
    - It is experimental and has run on one analyser only.
    - It has no Buffer mode: a capture is sent to the computer while it runs.
    - It captures on USB 3 only. On a USB 2 port the analyser cannot capture.
+   - The threshold cannot be chosen yet. It is set for 3.3 V logic.
    - FNIRSI's own software does not work with it.
    - The way back is FNIRSI's firmware file for your model. Download it from FNIRSI's site before
      you start.
@@ -146,7 +153,7 @@ up the factory bootloader has been seen on a device. A power cut while the app r
 bootloader itself can lead here.
 
 A firmware that hangs is meant to end in the bootloader by the watchdog, a timer that restarts the
-chip. That has not been tried on a device.
+chip. That was tried once on a device, with a firmware made to hang for it, and worked.
 
 ## The status light
 

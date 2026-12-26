@@ -9,6 +9,15 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- **An analyser with Logica's firmware has a name on USB,** "Logica DLA-32 Plus" from "Logica", so
+  that it can be told from other makers' devices with the same USB ID. Logica accepts these names,
+  and still an analyser without one. Released versions find it too. Tested on the computer; not run
+  on a device. (#342)
+
+- **The app says before it installs Logica's DLA firmware that the threshold cannot be chosen yet.**
+  It is set for 3.3 V logic; FNIRSI's firmware takes -5 V to +5 V. The line stands in the list of
+  what is missing and in the firmware's guide. (#321)
+
 - **An analyser with Logica's firmware can be updated from the app,** as one with FNIRSI's firmware
   behind Logica's bootloader could before. One whose FPGA design is missing or does not fit reads
   "Needs a firmware update"; one on USB 2 says that Logica's firmware captures on USB 3 only and what
@@ -25,6 +34,47 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   channels)" instead of "(fewer channels)". (#304)
 
 ### Fixed
+
+- **A firmware update of the DLA no longer starts if Logica's bootloader 0.1.0 cannot finish it.** That
+  version cannot write the FPGA's flash, and the analyser would have been left waiting in the
+  bootloader. The app now says so before anything is written, and that version 0.1.1 is needed. (#368)
+
+- **Our firmware for the DLA-32 Plus streams faster on USB 3.** It passes what the FPGA sends at 302 to
+  307 MB/s instead of 217 to 268: the frames that had arrived were often not looked at when the
+  computer had taken the ones before. (#359)
+
+- **SPI with short or evenly spaced pauses is detected as SPI.** It was taken for JTAG on the clock and
+  data lines, with the chip select as a UART or PWM line of its own, unless the pauses were very long.
+  A range or live capture that begins or ends inside a frame is recognised too. (#352)
+
+- **The first capture after a crash no longer fails.** When Logica was killed during a capture with
+  its own firmware on the DLA, the next capture failed with "The USB read from endpoint 0x81 failed:
+  endpoint stalled" if it began more than two seconds later, and only the one after it worked. The
+  start of a capture now clears what the last one left behind. (#355)
+
+- **A capture that waits for its trigger is no longer at risk from Logica's own command.** With Logica's
+  firmware on the DLA the app speaks to the analyser while it waits, and a trigger at that very moment
+  could break the USB link. The app now stops asking for samples first, and does it every 2.5 s
+  instead of four times a second. That it loses no samples by it was measured on a DLA-32 Plus; the
+  command before a trigger was tested against a simulated analyser only. (#347)
+
+- **A capture configuration that names a channel twice is refused** with a message that names the
+  channel. It was accepted before, and the capture then showed no edges on that channel. (#345)
+
+- **A failed USB command to a DLA with Logica's firmware no longer stops the commands after it.** Only
+  the stream's endpoint was started again after an error, so a later command could fail with
+  "endpoint stalled" until the analyser was plugged in again. The error now also names the endpoint
+  that failed. An analyser that answers nothing at all still has to be reset or plugged in again.
+  (#339)
+
+- **On Windows, the message about another installed driver no longer names FNIRSI,** so it also
+  fits another maker's analyser. (#334)
+
+- **Logica no longer takes another maker's analyser for a FNIRSI DLA.** Some have the same USB ID,
+  for example the WeAct Studio Logic Analyzer V2; Logica opened whichever came first and sent it a
+  request. It now reads the maker's name from the computer's list of USB devices and leaves such a
+  device alone. The bench tools do the same, and refuse to choose when two devices can be the DLA.
+  (#327)
 
 - **A DLA with Logica's firmware on USB 2 answers the computer's requests also after a short pause.**
   A request that came while the firmware was busy for some milliseconds could go unanswered until
@@ -58,6 +108,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   run on a device. (#302)
 
 ### Added
+
+- **Logica's DLA firmware keeps the first failure of its USB 3 link** and gives it to the bench
+  program over the control endpoint, which can work when the analyser answers no command.
+  `dla_fw usb3 failure` says in words what the firmware and the USB block each believed at that
+  moment. Read it after a stream or after a reset over USB, not beside a stream. Five behaviours can
+  be switched on for comparing them; none is by default. Tested on the
+  computer; not run on a device. (#341)
 
 - **Logica offers its own firmware for the DLA-32 Plus when a build carries it.** The analyser panel
   names the version, and the update dialog says what it replaces, what is missing in it, how long it

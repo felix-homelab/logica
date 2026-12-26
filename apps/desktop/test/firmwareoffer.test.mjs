@@ -75,10 +75,10 @@ test("before ours replaces FNIRSI's the dialog says what is missing and the way 
   assert.equal(installsOurs(ours), true);
   assert.equal(installsOurs(vendor), false);
   const said = beforeOurs(dla, ours).join(' ');
-  for (const words of ['experimental', 'one analyser only', 'no Buffer mode', 'USB 3 only', "FNIRSI's firmware file for your model"]) assert.ok(said.includes(words), words);
+  for (const words of ['experimental', 'one analyser only', 'no Buffer mode', 'USB 3 only', 'The threshold cannot be chosen yet. It is set for 3.3 V logic.', "FNIRSI's firmware file for your model"]) assert.ok(said.includes(words), words);
   assert.equal(replaces(dla, ours), "This replaces FNIRSI's firmware 1.3 with Logica 0.1.0.");
   // in the bootloader it is not known what was there
-  assert.equal(beforeOurs(waits, ours).length, 5);
+  assert.equal(beforeOurs(waits, ours).length, 6);
   assert.equal(replaces(waits, ours), null);
   // ours to ours, FNIRSI's file, and nothing to write
   assert.deepEqual(beforeOurs(on('Logica 0.2.0'), ours), []);

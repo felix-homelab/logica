@@ -63,7 +63,7 @@ const SETTLE: Duration = Duration::from_millis(500);
 /// The trigger position when the configuration does not choose one (the vendor app's default).
 const DEFAULT_TRIGGER_PERCENT: f64 = 1.0;
 /// The DLA's threshold default when the configuration does not choose one.
-const DEFAULT_THRESHOLD_VOLTS: f64 = 1.6;
+pub(crate) const DEFAULT_THRESHOLD_VOLTS: f64 = 1.6;
 /// The threshold preset code for a custom level; the device follows the hundredths field.
 const THRESHOLD_CUSTOM: u8 = 0;
 /// PWM0's channel byte in the `0x17` frames; PWM1-PWM3 follow (measured).

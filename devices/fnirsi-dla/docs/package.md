@@ -106,6 +106,10 @@ bootloader for the update is then restarted into its firmware.
   update is refused, the old pair still starts, and the person is told to unplug the analyser.
   Without such a record U38 may really be empty; the bootloader waits already, and the update
   stops at the first erase or program that U38 does not do.
+- **Bootloader 0.1.0 gets no other FPGA image.** It cannot write U38 (seen on a device on
+  2026-12-26) and reports the same protocol as 0.1.1, which can, so it is known by the CRC-32 of its
+  4,072 bytes. If the FPGA image differs, the update is refused before anything is written, a
+  package and FNIRSI's file alike. An update of the application alone goes through.
 - `dla_boot` refuses a package wherever it takes a plain image or FNIRSI's file.
 
 ## An example

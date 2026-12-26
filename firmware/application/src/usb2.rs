@@ -68,6 +68,7 @@ struct Registers;
 
 impl Usb2 {
     /// Switches the device on. The host sees it from here.
+    #[inline(never)]
     pub fn start() -> Self {
         CTRL.write(0);
         CTRL.write(CTRL_DEVICE);
@@ -86,6 +87,7 @@ impl Usb2 {
     /// With `engine_reset` the block's engine is held in reset meanwhile. Without it the
     /// device did not come back on a DLA-32 Plus when it was started again: that way is
     /// kept only so that the experiment can be repeated.
+    #[inline(never)]
     pub fn stop(self, engine_reset: bool) {
         INT_EN.write(0);
         CTRL.write(if engine_reset { CTRL_RESET } else { 0 });
@@ -146,6 +148,7 @@ impl Block for Registers {
         INT_ST.read()
     }
 
+    #[inline(never)]
     fn reset(&mut self) {
         DEV_AD.write(0);
         UEP0_T_LEN.write(0);
@@ -160,6 +163,7 @@ impl Block for Registers {
         DEV_AD.write(address);
     }
 
+    #[inline(never)]
     fn request(&mut self) -> [u8; 8] {
         let mut packet = [0u8; 8];
         for (i, byte) in packet.iter_mut().enumerate() {
@@ -169,6 +173,7 @@ impl Block for Registers {
         packet
     }
 
+    #[inline(never)]
     fn put(&mut self, answer: &[u8]) -> u16 {
         let mut length = 0;
         for (i, &byte) in answer.iter().take(EP0_BYTES).enumerate() {
@@ -189,6 +194,7 @@ impl Block for Registers {
         UEP2_TX_CTRL.write(((UEP2_TX_CTRL.read() ^ DATA1) & !RESPONSE) | NAK);
     }
 
+    #[inline(never)]
     fn clear_halt(&mut self, endpoint: u8) {
         match endpoint {
             COMMAND_ENDPOINT => UEP2_RX_CTRL.write(ACK),
