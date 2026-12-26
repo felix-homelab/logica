@@ -41,6 +41,11 @@
 //   ALL0            -> OK                 all driven inputs low
 //   HELD            -> OK HELD low <hex32> high <hex32>   undriven inputs that something
 //                                         else holds low or high; run it before OUT
+//   WIRES           -> OK WIRES connected <hex32> open <hex32> unsure <hex32> held <hex32> short <hex32>
+//                                         which lines end at an analyser. Drives each for a moment, so
+//                                         it wants STOP first and leaves out what HELD would name
+//   WIRES TIMES     -> OK WIRES TIMES ... the same, and how many us each line took to rise, IN0
+//                                         first: > for over 1000, - for a line left out
 //   STATUS          -> OK <driven hex32> <levels hex32> <jtag state>
 //   DAC <mV> [<hex32>] -> OK DAC <mV> ... a steady level on PA5, 200 to 3100 mV. The mask names
 //                                         the inputs it is wired to instead of their own pins;
@@ -124,6 +129,7 @@
 #include "play.h"
 #include "pwm_in.h"
 #include "screen.h"
+#include "wires.h"
 
 #if !defined(ARDUINO_WeActMiniH743VITX)
 #error "Tools, Board part number: choose WeAct MiniSTM32H743VITX. The pins below are that board's."
@@ -395,17 +401,19 @@ void command_held() {
 // TIM1 and three DMA streams write one word a step to the three ports' set/reset registers, so
 // the edges come from hardware and no interrupt can shift one. The interrupt only computes
 // the steps that come later. The streams answer the same compare value and the DMA serves
-// them one after the other (D, E, B), so the ports switch a little apart: not measured;
-// expected tens of nanoseconds, which the checker's tolerance covers.
+// them one after the other (D and E, which have a DMA each, then B), so the ports switch a little apart,
+// which the checker's tolerance covers.
 constexpr uint16_t RING = 1024;  // steps in each port's ring, refilled by halves
 // DMA1 cannot reach the DTCM, so the rings are at the start of the AHB SRAM of domain 2, which
 // nothing else here uses: SRAM1 and SRAM2, 256 KB in a row. Kind::Play has its steps in the same
 // place. From the AXI SRAM, where this program's own data is, the DMA was too slow for them: 3 of
 // 20,000 steps were missed at 20 million a second (2026-12-25).
 uint32_t* const RINGS = reinterpret_cast<uint32_t*>(0x30000000UL);  // PORT_COUNT * RING words
-DMA_Stream_TypeDef* const STREAMS[PORT_COUNT] = {DMA1_Stream0, DMA1_Stream1, DMA1_Stream2};
-DMAMUX_Channel_TypeDef* const MUXES[PORT_COUNT] = {DMAMUX1_Channel0, DMAMUX1_Channel1,
-                                                   DMAMUX1_Channel2};
+// Two DMAs share the work: with all three streams on DMA1, port B lost a step now and then above 20 million
+// steps a second.
+DMA_Stream_TypeDef* const STREAMS[PORT_COUNT] = {DMA1_Stream0, DMA2_Stream0, DMA2_Stream1};
+DMAMUX_Channel_TypeDef* const MUXES[PORT_COUNT] = {DMAMUX1_Channel0, DMAMUX1_Channel8,
+                                                   DMAMUX1_Channel9};
 const uint32_t REQUESTS[PORT_COUNT] = {DMA_REQUEST_TIM1_CH1, DMA_REQUEST_TIM1_CH2,
                                        DMA_REQUEST_TIM1_CH3};
 
@@ -575,13 +583,14 @@ double pattern_start(const pattern::Pattern& wanted) {
   __HAL_RCC_D2SRAM1_CLK_ENABLE();
   if (!play) play_steps = 0;  // the ring overwrites them
   __HAL_RCC_DMA1_CLK_ENABLE();
+  __HAL_RCC_DMA2_CLK_ENABLE();
   __HAL_RCC_TIM1_CLK_ENABLE();
   __HAL_RCC_TIM5_CLK_ENABLE();
   if (!play) {
     fill_half(0);
     fill_half(1);
   }
-  DMA1->LIFCR = 0x003D0F7D;  // every flag of streams 0 to 2
+  DMA1->LIFCR = DMA2->LIFCR = 0x00000F7D;  // every flag of streams 0 and 1
   for (uint8_t p = 0; p < PORT_COUNT; p++) {
     behind[p] = missed[p] = 0;
     // the DMA alone leaves out the ports without a driven input: the fewer, the faster the others go
@@ -591,16 +600,16 @@ double pattern_start(const pattern::Pattern& wanted) {
     }
     requests |= TIM_DIER_CC1DE << p;
     MUXES[p]->CCR = REQUESTS[p];
-    // Direct mode; the DMA alone reads its ring four steps at a time through the FIFO, which leaves the
-    // bus to the writes.
-    STREAMS[p]->FCR = alone ? DMA_SxFCR_DMDIS | DMA_SxFCR_FTH : 0;
+    // Direct mode; the DMA alone reads its ring through the FIFO, a step at a time to keep it filled. Read
+    // four at a time, all streams did so at the same step, when their FIFOs were empty, and port B was too
+    // late for the next one.
+    STREAMS[p]->FCR = alone ? DMA_SxFCR_DMDIS : 0;
     STREAMS[p]->PAR = reinterpret_cast<uint32_t>(&PORTS[p]->BSRR);
     STREAMS[p]->M0AR = reinterpret_cast<uint32_t>(words);
     STREAMS[p]->NDTR = ring_steps;
     words += stride;
     STREAMS[p]->CR = DMA_SxCR_PL | DMA_SxCR_MSIZE_1 | DMA_SxCR_PSIZE_1 | DMA_SxCR_MINC |
                      (once ? 0 : DMA_SxCR_CIRC) | DMA_SxCR_DIR_0 |
-                     (alone ? DMA_SxCR_MBURST_0 : 0) |
                      (p == 0 && !alone ? DMA_SxCR_HTIE | DMA_SxCR_TCIE : 0);
     STREAMS[p]->CR |= DMA_SxCR_EN;
   }
@@ -739,12 +748,116 @@ void command_pattern(char** save) {
         static_cast<unsigned long>(driven), static_cast<unsigned long>(wanted.seed));
 }
 
-// ---- the button and the display --------------------------------------------------------
+// ---- the wires -------------------------------------------------------------------------
 
-// What the board itself does to a line with no wire on it (../README.md): the light pulls IN19
-// low, the card socket's resistor may hold IN2 high.
+// What the board itself does to a line with no wire on it (../README.md): the light pulls IN19 low, and
+// resistors hold IN2 (the card socket) and IN6 (the flash chip) high, IN6 too weakly for HELD.
 constexpr uint32_t BOARD_HOLDS_LOW = 1UL << 19;
 constexpr uint32_t BOARD_HOLDS_HIGH = 1UL << 2;
+constexpr uint32_t BOARD_PULLS = BOARD_HOLDS_LOW | BOARD_HOLDS_HIGH | (1UL << 6);
+
+uint32_t read_lines() {
+  uint32_t port[PORT_COUNT];
+  for (uint8_t p = 0; p < PORT_COUNT; p++) port[p] = PORTS[p]->IDR;
+  return (port[0] & 0xFFFF) | (port[1] & 0x03FF) << 16 | (port[2] & 0xFC00) << 16;
+}
+
+// Pulls a line low, lets it go and says how long it stays low.
+uint32_t rise_ns(uint8_t n) {
+  const InputPin& input = INPUTS[n];
+  const uint32_t bit = 1UL << input.bit;
+  const uint32_t mode = 3UL << (input.bit * 2);
+  digitalWrite(input.pin, LOW);
+  pinMode(input.pin, OUTPUT);
+  delayMicroseconds(20);
+  const uint32_t per_us = SystemCoreClock / 1000000;
+  noInterrupts();
+  input.port->MODER &= ~mode;  // an input, without a pull
+  const uint32_t from = DWT->CYCCNT;
+  uint32_t cycles = 0;
+  while (!(input.port->IDR & bit) && cycles < wires::LONGEST_NS / 1000 * per_us) cycles = DWT->CYCCNT - from;
+  interrupts();
+  pinMode(input.pin, INPUT);
+  return cycles / per_us * 1000 + cycles % per_us * 1000 / per_us;
+}
+
+// The lines of `mask` that follow another one: each is driven alone, high against the others' pull-downs and
+// then low against their pull-ups. A line the board itself holds is no witness of that level.
+uint32_t find_shorts(uint32_t mask) {
+  uint32_t shorts = 0;
+  for (uint8_t high = 0; high < 2; high++) {
+    const uint32_t pull = high ? INPUT_PULLDOWN : INPUT_PULLUP;
+    const uint32_t witnesses = mask & ~(high ? BOARD_HOLDS_HIGH : BOARD_HOLDS_LOW);
+    for (uint8_t n = 0; n < INPUT_COUNT; n++) {
+      if (mask & (1UL << n)) pinMode(INPUTS[n].pin, pull);
+    }
+    delayMicroseconds(50);
+    for (uint8_t n = 0; n < INPUT_COUNT; n++) {
+      const uint32_t bit = 1UL << n;
+      if (!(mask & bit)) continue;
+      digitalWrite(INPUTS[n].pin, high ? HIGH : LOW);
+      pinMode(INPUTS[n].pin, OUTPUT);
+      set_edge(n);
+      delayMicroseconds(50);
+      const uint32_t followed = (high ? read_lines() : ~read_lines()) & witnesses & ~bit;
+      if (followed) shorts |= followed | bit;
+      pinMode(INPUTS[n].pin, pull);
+      delayMicroseconds(50);
+    }
+    for (uint8_t n = 0; n < INPUT_COUNT; n++) {
+      if (mask & (1UL << n)) pinMode(INPUTS[n].pin, INPUT);
+    }
+  }
+  return shorts;
+}
+
+void command_wires(const char* what) {
+  const bool times = what != nullptr && strcmp(what, "TIMES") == 0;
+  if (what != nullptr && !times) {
+    reply("ERR WIRES takes TIMES or nothing");
+    return;
+  }
+  if (driven || dac_inputs) {
+    reply("ERR WIRES needs the lines to itself; STOP first");
+    return;
+  }
+  uint32_t held_low = 0;
+  uint32_t held_high = 0;
+  find_held(held_low, held_high);
+  // never against another driver
+  const uint32_t held = ((held_low & ~BOARD_HOLDS_LOW) | (held_high & ~BOARD_HOLDS_HIGH)) & present();
+  const uint32_t mask = present() & ~held;
+  uint32_t took[wires::LINES] = {};
+  for (uint8_t n = 0; n < INPUT_COUNT; n++) {
+    if (mask & (1UL << n)) took[n] = rise_ns(n);
+  }
+  const uint32_t shorts = find_shorts(mask);
+  if (times) {
+    char text[wires::LINES * 6 + 1];
+    size_t at = 0;
+    for (uint8_t n = 0; n < channels; n++) {
+      if (!(mask & (1UL << n))) {
+        at += snprintf(text + at, sizeof(text) - at, " -");
+      } else if (took[n] >= wires::LONGEST_NS) {
+        at += snprintf(text + at, sizeof(text) - at, " >");
+      } else {
+        const unsigned long tenths = took[n] / 100;
+        at += snprintf(text + at, sizeof(text) - at, tenths < 1000 ? " %lu.%lu" : " %lu", tenths / 10, tenths % 10);
+      }
+    }
+    reply("OK WIRES TIMES%s", text);
+    return;
+  }
+  // only the DLA-32 Plus's inputs were measured
+  const wires::Found found = wires::judge(took, mask, BOARD_PULLS, analyser == &ANALYSERS[0]);
+  reply("OK WIRES connected %08lx open %08lx unsure %08lx held %08lx short %08lx",
+        static_cast<unsigned long>(found.connected), static_cast<unsigned long>(found.open),
+        static_cast<unsigned long>(found.unsure), static_cast<unsigned long>(held),
+        static_cast<unsigned long>(shorts));
+}
+
+// ---- the button and the display --------------------------------------------------------
+
 constexpr uint32_t BUTTON_STEPS_HZ = 100000;
 constexpr uint32_t BUTTON_SEED = 1;
 constexpr uint32_t DEBOUNCE_MS = 30;
@@ -1671,6 +1784,8 @@ void handle(char* text) {
     }
   } else if (strcmp(word, "HELD") == 0) {
     command_held();
+  } else if (strcmp(word, "WIRES") == 0) {
+    command_wires(strtok_r(nullptr, " \t", &save));
   } else if (strcmp(word, "STATUS") == 0) {
     const char* state = jtag == Jtag::Off ? "jtag-off"
                         : jtag == Jtag::Reset ? "jtag-on" : "jtag-on-tdi-proven";
