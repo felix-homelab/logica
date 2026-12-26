@@ -1,5 +1,6 @@
 //! Live decoding (`docs/architecture.md`): a decode that follows a growing capture gives exactly the decode of
-//! the finished capture, however the data arrives.
+//! the finished capture, however the data arrives, and one of a ring capture begins where its kept
+//! part does.
 
 use std::sync::Arc;
 
@@ -7,6 +8,7 @@ use logica_core::io::MemFile;
 use logica_core::store::CaptureStore;
 use logica_protocols::analyse::{Batching, LiveDecode, analyse_capture, decode_store};
 use logica_protocols::examples::EXAMPLES;
+use logica_protocols::synth::{Lane, UartOptions, uart_send};
 use logica_protocols::types::{DecodeResult, roles};
 
 /// Feeds a generated capture into a new store in `steps` pieces, advancing the live decode after
@@ -85,4 +87,43 @@ fn a_live_decode_explains_wrong_roles_and_waits_for_data() {
     let mut out = DecodeResult::default();
     assert!(!d.advance(&store, &mut out).unwrap());
     assert!(out.frames.is_empty());
+}
+
+/// A UART line that is dropped up to `cut` while it is decoded. The line goes on at `cut` exactly.
+#[test]
+fn a_ring_that_dropped_all_it_had_still_sees_an_edge_at_its_first_sample() {
+    const C: u64 = 1 << 24;
+    let reg = logica_protocols::registry();
+    let (rate, r) = (1e6, roles(&[("data", Some(0))]));
+    let s = [("baud".to_string(), logica_protocols::types::SettingValue::Number(1e4))].into();
+    let mut lane = Lane::high(rate);
+    uart_send(&mut lane, C as f64 / rate - 0.01, b"early", UartOptions::baud(1e4));
+    lane.edges.retain(|&e| e < C - 2000);
+    let g = logica_protocols::synth::make_capture("ring", rate, 1.0, vec![(0, "TX", lane)]);
+    let mut store = CaptureStore::new(&[logica_core::Level::High], Arc::new(MemFile::new()), 16, 64 << 20);
+    store.push_edges(0, &g.channels[0].2.edges).unwrap();
+    store.advance_to(C).unwrap();
+    let mut before = LiveDecode::new(&reg, &store, &g.meta(), "uart", &r, &s).unwrap();
+    let mut out = DecodeResult::default();
+    before.advance(&store, &mut out).unwrap();
+
+    assert_eq!(store.drop_before(C), C, "nothing is left");
+    let after = LiveDecode::new(&reg, &store, &g.meta(), "uart", &r, &s).unwrap();
+    // the start bit of the next byte is the first sample kept
+    let mut next = Lane::high(rate);
+    uart_send(&mut next, 0.0, b"U!", UartOptions::baud(1e4));
+    let edges: Vec<u64> = next.edges.iter().map(|e| e + C).collect();
+    assert_eq!(edges[0], C);
+    store.push_edges(0, &edges).unwrap();
+    store.finish(C + 100_000).unwrap();
+    let end = store.sample_count();
+    let mut fresh = DecodeResult::default();
+    before.finish(&store, end, &mut out).unwrap();
+    after.finish(&store, end, &mut fresh).unwrap();
+    let whole = decode_store(&reg, &store, &g.meta(), "uart", &r, &s, Batching::Whole).unwrap();
+    for (d, what) in [(&out, "running on"), (&fresh, "added then"), (&whole, "added at the end")] {
+        let kept: Vec<_> = d.frames.iter().filter(|f| f.start >= C).map(|f| (f.start, f.value)).collect();
+        assert_eq!(kept, [(C, Some(85.0)), (C + 1000, Some(33.0))], "{what}: {:?}", d.frames);
+    }
+    assert_eq!(fresh, whole);
 }

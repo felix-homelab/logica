@@ -792,8 +792,9 @@ impl Engine {
         self.changed();
     }
 
-    /// A ring capture: drops the oldest chunks beyond what `r` keeps, with the decoded frames
-    /// and analog points that came from them only. Called after the decoders took in everything.
+    /// A ring capture: drops the oldest chunks beyond what `r` keeps, with the decoded frames that
+    /// began in them and analog points that came from them only. Called after the decoders took in
+    /// everything.
     fn ring(&mut self, r: &Running) {
         let (Some(keep), Some(c)) = (&r.keep, self.captures.get_mut(&r.capture)) else { return };
         let count = c.store.sample_count();
@@ -979,25 +980,30 @@ impl Engine {
         c.meta.failure = failed.clone();
         c.meta.limit = limit.clone();
         c.meta.segments = whole(end);
-        let mut updated = Vec::new();
-        for id in crate::stack::order(&c.decoders) {
-            let Some(mut d) = c.decoders.remove(&id) else { continue };
-            let below = d.config.input.as_ref().and_then(|i| c.decoders.get(i)).map(|b| &b.result);
-            if d.finish_live(&c.store, end, below) {
-                updated.push(id.clone());
+        let (updated, analog) = if first > 0 {
+            crate::cmd::decoders::decode_kept(self, capture)
+        } else {
+            let mut updated = Vec::new();
+            for id in crate::stack::order(&c.decoders) {
+                let Some(mut d) = c.decoders.remove(&id) else { continue };
+                let below = d.config.input.as_ref().and_then(|i| c.decoders.get(i)).map(|b| &b.result);
+                if d.finish_live(&c.store, end, below) {
+                    updated.push(id.clone());
+                }
+                c.decoders.insert(id, d);
             }
-            c.decoders.insert(id, d);
-        }
-        let mut analog: Vec<String> = c
-            .analog
-            .iter_mut()
-            .filter_map(|(id, a)| a.finish_live(&c.store, end).then(|| id.clone()))
-            .collect();
-        for id in crate::math::refresh(c) {
-            if !analog.contains(&id) {
-                analog.push(id);
+            let mut analog: Vec<String> = c
+                .analog
+                .iter_mut()
+                .filter_map(|(id, a)| a.finish_live(&c.store, end).then(|| id.clone()))
+                .collect();
+            for id in crate::math::refresh(c) {
+                if !analog.contains(&id) {
+                    analog.push(id);
+                }
             }
-        }
+            (updated, analog)
+        };
         for decoder in updated {
             self.emit(Event::DecoderUpdated { capture: capture.into(), decoder });
         }

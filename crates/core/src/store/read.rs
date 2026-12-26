@@ -188,9 +188,9 @@ impl CaptureStore {
         self.edges(slot, from, to)?.collect()
     }
 
-    /// Merged edges of `slots` after sample `start` and before `end`, in batches (`docs/architecture.md`). The
-    /// levels at `start` are [`EdgeMerger::start_levels`]; a `start` before the first sample kept
-    /// is that sample (what was dropped has no edges).
+    /// Merged edges of `slots` in `[start, end)`, in batches (`docs/architecture.md`). The levels
+    /// just before `start` are [`EdgeMerger::start_levels`]; a `start` before the first sample kept
+    /// is that sample (what was dropped has no edges), so an edge exactly there is delivered.
     pub fn merger(&self, slots: &[usize], start: Sample, end: Sample) -> StoreResult<EdgeMerger<'_>> {
         if slots.len() > 256 {
             return Err(StoreError::Invalid("A decoder can use at most 256 channels.".into()));
@@ -200,8 +200,8 @@ impl CaptureStore {
         let mut levels = Vec::with_capacity(slots.len());
         let mut iters = Vec::with_capacity(slots.len());
         for &slot in slots {
-            levels.push(self.level_at(slot, start)?);
-            iters.push(self.edges(slot, start + 1, end)?);
+            levels.push(self.level_before(slot, start)?);
+            iters.push(self.edges(slot, start, end)?);
         }
         let mut heads = Vec::with_capacity(slots.len());
         for it in &mut iters {
@@ -445,7 +445,7 @@ pub struct EdgeMerger<'a> {
 }
 
 impl EdgeMerger<'_> {
-    /// Levels of the channels at the start sample.
+    /// Levels of the channels just before the start sample.
     pub fn start_levels(&self) -> &[Level] {
         &self.start_levels
     }

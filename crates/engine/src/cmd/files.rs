@@ -181,18 +181,8 @@ pub(crate) fn open(e: &mut Engine, _: &Ctx, i: FileOpenIn) -> Result<Done, Comma
     for (aid, cfg) in session.analog {
         e.reserve_id(&aid);
         let c = e.capture_mut(&id)?;
-        // math channels are computed below, once the channels they read are there
-        let made = if cfg.source == crate::math::MATH {
-            crate::analog::Analog::empty(cfg)
-        } else {
-            crate::analog::Analog::compute(cfg, &c.store, &c.meta)
-        };
-        match made {
-            Ok(mut a) => {
-                // its decoder was removed before the capture was saved: it says so, as it did
-                if let Some(did) = a.config.decoder.as_deref().filter(|d| !c.decoders.contains_key(*d)) {
-                    a.result.notes.push(super::analog::removed_note(did));
-                }
+        match super::analog::computed(c, cfg) {
+            Ok(a) => {
                 c.analog.insert(aid, a);
             }
             Err(x) => c.meta.notes.push(logica_core::capture::Note {

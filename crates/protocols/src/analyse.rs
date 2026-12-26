@@ -185,9 +185,11 @@ pub fn analyse_window(window: &Window, sample_rate_hz: f64, registry: &Registry)
     }
 }
 
-/// Where analysis of a capture starts: after its start-up artefact, if any.
-pub fn analysis_start(meta: &CaptureMeta) -> Sample {
-    meta.artefact.as_ref().map_or(0, |a| a.end)
+/// Where analysis of a capture starts: after its start-up artefact, if any, and at the first sample
+/// kept of a ring capture (ADR 0018): the dropped part before it says nothing, so no decode may
+/// take it for a line at rest.
+pub fn analysis_start(store: &CaptureStore, meta: &CaptureMeta) -> Sample {
+    meta.artefact.as_ref().map_or(0, |a| a.end).max(store.first_sample())
 }
 
 /// Detects protocols on a capture (on its detection window).
@@ -196,8 +198,7 @@ pub fn analyse_capture(
     meta: &CaptureMeta,
     registry: &Registry,
 ) -> Result<CaptureAnalysis, String> {
-    let window = Window::from_store(store, meta, analysis_start(meta).max(store.first_sample()))
-        .map_err(|e| e.to_string())?;
+    let window = Window::from_store(store, meta, analysis_start(store, meta)).map_err(|e| e.to_string())?;
     Ok(analyse_window(&window, meta.sample_rate_hz, registry))
 }
 
@@ -378,42 +379,16 @@ pub fn decode_store_with(
     batching: Batching,
 ) -> Result<DecodeResult, String> {
     let bound = bind_role_specs(protocol.role_specs(), meta, roles)?;
-    let start = analysis_start(meta).min(store.sample_count());
     let count = store.sample_count();
+    let start = analysis_start(store, meta).min(count);
     let slots: Vec<usize> = bound.iter().map(|(_, s)| *s).collect();
-    let settings = SettingSpec::with_defaults(protocol.setting_specs(), settings);
-    if count == 0 || start >= count {
-        let levels = slots
-            .iter()
-            .map(|&s| store.initial_level(s))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        let setup = DecoderSetup {
-            sample_rate_hz: meta.sample_rate_hz,
-            start,
-            start_levels: levels,
-            channels: bound.into_iter().map(|(b, _)| b).collect(),
-            settings,
-        };
-        return run_decoder(protocol, &setup, |_| Ok(None), count, batching);
-    }
-    // levels just before `start`, edges from `start` on
-    let mut merger = store.merger(&slots, start.saturating_sub(1), count).map_err(|e| e.to_string())?;
-    let start_levels = if start == 0 {
-        slots
-            .iter()
-            .map(|&s| store.initial_level(s))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?
-    } else {
-        merger.start_levels().to_vec()
-    };
+    let mut merger = store.merger(&slots, start, count).map_err(|e| e.to_string())?;
     let setup = DecoderSetup {
         sample_rate_hz: meta.sample_rate_hz,
         start,
-        start_levels,
+        start_levels: merger.start_levels().to_vec(),
         channels: bound.into_iter().map(|(b, _)| b).collect(),
-        settings,
+        settings: SettingSpec::with_defaults(protocol.setting_specs(), settings),
     };
     run_decoder(
         protocol,
@@ -457,7 +432,7 @@ impl LiveDecode {
     ) -> Result<Self, String> {
         let bound = bind_role_specs(protocol.role_specs(), meta, roles)?;
         let slots: Vec<usize> = bound.iter().map(|(_, s)| *s).collect();
-        let start = analysis_start(meta).min(store.sample_count());
+        let start = analysis_start(store, meta).min(store.sample_count());
         let start_levels = slots
             .iter()
             .map(|&s| store.level_before(s, start))
@@ -480,9 +455,7 @@ impl LiveDecode {
         if count <= self.pos {
             return Ok(false);
         }
-        // the merger delivers edges after its start sample: from `pos` on
-        let mut merger =
-            store.merger(&self.slots, self.pos.saturating_sub(1), count).map_err(|e| e.to_string())?;
+        let mut merger = store.merger(&self.slots, self.pos, count).map_err(|e| e.to_string())?;
         let before = (into.frames.len(), into.packets.len(), into.notes.len(), into.points.len());
         while let Some(b) = merger.next_batch(1 << 16, Sample::MAX).map_err(|e| e.to_string())? {
             self.decoder.push(&b);
