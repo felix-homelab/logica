@@ -67,6 +67,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   that failed. An analyser that answers nothing at all still has to be reset or plugged in again.
   (#339)
 
+- **On Windows, the message about another installed driver no longer names FNIRSI,** so it also
+  fits another maker's analyser. (#334)
+
 - **Logica no longer takes another maker's analyser for a FNIRSI DLA.** Some have the same USB ID,
   for example the WeAct Studio Logic Analyzer V2; Logica opened whichever came first and sent it a
   request. It now reads the maker's name from the computer's list of USB devices and leaves such a
