@@ -198,8 +198,8 @@ clock, and the program holds both clocks low (PB3, P1 11; PB2, P2 29: leave them
   sits on a timer of its own (TIM8, TIM3, TIM4, TIM2) that measures period and high time without the
   processor.
 - **JTAG** keeps to port C, which the outputs do not use. 100 ohm in each wire is a precaution.
-- **The analogue level** is a share of the board's 3.3 V supply (3.32 V by its two resistors), so
-  about right. Measure it.
+- **The analogue level** with `DAC` is a share of the board's supply, taken for 3.3 V. On the maintainer's board that
+  supply is 3.364 V, so `DAC` gives 1.9 % too much. `LEVEL` [measures and corrects](#a-level-in-volts).
 
 ## Pin budget
 
@@ -370,6 +370,8 @@ has to be installed. That way was not tried.
 | `PLAY LOAD <steps>`, `PLAY <steps/s> [LOOP]`, `PLAY STOP`, `PLAY STATUS` | any signal, worked out by the computer: [below](#playing-a-signal) |
 | `EDGES [0 to 3]` | how sharp the outputs switch: the chip's four speeds, 0 the softest and as after a reset. Without a number it says which one is set. Leave it at 0 ([why](#four-grounds-and-soft-edges)) |
 | `DAC <mV> [<hex>]`, `DAC OFF` | the analogue level, 200 to 3,100 mV. The mask names the channels it is wired to, IN16 and IN24 for `DLA32` and IN0 and IN8 for the others; the board does not drive those meanwhile |
+| `PLAY TIMED LOAD <steps>`, `PLAY TIMED [LOOP]` | the same with a length for each step: [below](#steps-of-any-length) |
+| `LEVEL <mV> [IN23]`, `LEVEL`, `LEVEL OFF` | the same level, measured and corrected; with `IN23` on that input's own wire: [below](#a-level-in-volts) |
 | `JTAG ...` | ID, wiring test, pins, state and loading a design, as [with the Nucleo](../../devices/fnirsi-dla/bench/nucleo.md#the-program). The four lines are let go by `JTAG OFF` and after a minute without a JTAG command |
 | `PWM` | frequency and duty on the four PWM inputs, or no signal and its level |
 | `DISP ON`, `OFF`, `INVERT`, `TURN` | the display: on after a reset; colours the other way and the other way up, for other panels |
@@ -405,7 +407,7 @@ For the WeAct analyser the bar is amber and the bottom says `Never above 3.3 V` 
 3.3 V` in place of the PWM inputs; `OTHER` has a warning there too. The DLA's view has none: that this
 board's own pins take 3.3 V at most is in the [rules](#rules-before-connecting-anything) and the drawings.
 
-**It cannot stall a pattern.** The edges come from TIM1 and DMA1 alone. The display has no interrupt
+**It cannot stall a pattern.** The edges come from TIM1 and the DMA alone. The display has no interrupt
 and no DMA. A picture is drawn in memory about 30 times a second, and each turn of the main loop sends at
 most 48 changed dots of it, about 0.1 ms; the interrupt that computes the next steps goes before that at
 any moment. What is left is a few nanoseconds (assumed) when the display's command line and a pattern
@@ -432,7 +434,7 @@ display's command line.
 After a change, and after loading one:
 
 - `python3 bench/weact-h743/check_board.py /dev/cu.usbmodem...` sends every command but `BOOTLOADER` and the JTAG ones
-  that drive a line, and compares the answers: refusals, all pattern kinds, `loop` and `PLAY` up to 30,000,000 steps a
+  that drive a line, and compares the answers: refusals, all pattern kinds, `loop`, `PLAY` and `PLAY TIMED` up to 30,000,000 steps a
   second. It drives the outputs. About 40 s.
 - [`check_plain.cpp`](check_plain.cpp) tests the plain C++ on the computer; its first lines say how.
 
@@ -466,7 +468,7 @@ the analyser's trigger, for 5 to 12 s each and with every edge at most 45 ns fro
 Then `loop`, with the same wiring, at up to 30,000,000 steps a second for about 3 s each
 ([the runs](../../devices/fnirsi-dla/bench/acceptance.md#dense-signals)).
 
-On 2026-12-26, by the board alone: `check_board.py` with 315 right answers, `WIRES` with all 32 lines wired, and the
+On 2026-12-26, by the board alone: `check_board.py` with 786 right answers, `WIRES` with all 32 lines wired, and the
 counts of missed steps [below](#how-fast-the-pattern-runs).
 
 **Not run:** a long run (hours) on an analyser, `one<n>` with four grounds, the levels and edges on the pins
@@ -535,6 +537,63 @@ The steps are in the chip's SRAM1 and SRAM2, beside the DMA. From the larger AXI
 steps of a signal at 20 to 30 million a second. From the new place none was missed at 24 and 30 million, with
 the longest signal on 16, 26 and 32 channels, once and in a loop (2026-12-26).
 
+### Steps of any length
+
+`PLAY TIMED` sends steps that each have a length of their own, from 83 ns to 69.9 ms in ticks of 4.17 ns. So a UART
+takes one step for each change instead of one for each step of a fixed rate, two buses that share no clock fit into
+one signal, and one bit can be shorter than the others.
+
+```text
+PLAY TIMED LOAD 3000     then the blocks, as for PLAY LOAD
+OK PLAY TIMED LOAD 3000 steps in 3000 parts, 1250 us on 0000ffff
+PLAY TIMED LOOP
+OK PLAY TIMED 3000 parts, 1250 us on 0000ffff, again and again
+```
+
+- **A step is 8 bytes**, the low byte of each word first: 32 bits with the levels as for `PLAY LOAD`, then 32 bits with
+  the length. The length is the low 24 bits, 20 to 16,777,215 ticks of 1/240 µs. **The upper 8 bits must be 0**;
+  they are kept for what a step may need later.
+- **Wrong signals on purpose need nothing more from the board:** a flipped bit, a missing stop bit or a pulse of 100 ns
+  is a step like any other. The computer works out the signal with the fault in it.
+- **Length of a signal:** at most 43,626 parts with channels of one port driven, 26,150 with two ports and 18,660 with
+  three, and at least 16. A step is one part for each 65,536 ticks (273 µs) begun, so a pause of 10 ms takes 37.
+- `PLAY STOP` and `PLAY STATUS` are the same, and the status adds how many lengths came too late. It counts parts.
+  `PLAY` and `PLAY TIMED` use the same memory: the last upload counts.
+
+The timer takes each length from its own waiting register, and the DMA fills that a whole step before. The steps
+themselves come up to 13 ns late as in every pattern; the delays do not add up. 20 ticks is the limit because in
+trials with three ports all lengths were right at 20 and some wrong at 16.
+
+**What was measured** (2026-12-26): the board read its own pins every 33 ns while it sent. On each of the three ports,
+with all 32 channels driven, every step had the right levels and its right length to one or two readings: 3,000 steps
+of 20 ticks, 1,500 mixed ones up to 1,111 ticks, 20 long ones up to 0.55 ms, and about 100 rounds of a loop. The
+longest signals of 20 ticks ran in a loop for 20 s without a late step or length. The analyser has not seen them yet.
+
+### A level in volts
+
+`LEVEL 1500` puts 1,500 mV on PA5, 200 to 3,100 mV as with `DAC`. **`LEVEL 1500 IN23` puts it on IN23 with all wires
+as they are**: one of the chip's amplifiers has its output on that pin, PE7. PA5 is then let go.
+
+```text
+OK LEVEL 1500 asked, 1499 measured, supply 3364, on 00800000 by its own wire
+```
+
+- **How it measures:** first the board's supply, against the reference voltage inside the chip, whose reading ST
+  wrote into each chip. Then the level with the chip's ADC, and it corrects until the two agree within 1 mV or four
+  times. On IN23 the ADC sees what goes into the amplifier, not the pin; the amplifier's own error is at most
+  2.5 mV (documented). The pin's own input must read high or low to match.
+- **How right it is:** within 5 mV of what was asked at 200, 700, 1,500, 2,400 and 3,100 mV on both ways, **by the
+  chip's own measurement** (2026-12-26). Compare three of them with a meter once; that has not been done.
+- `LEVEL` alone measures again, also after a `DAC`. `LEVEL` and `DAC` end each other, and `STOP` and `DAC OFF` end both.
+  `OUT` refuses an input the level is on, and the other way round.
+- When the measured level is more than 20 mV off, or IN23 is held by something, the answer is `ERR` and it is off.
+- **The amplifier is weak**, 0.5 mA and made for up to 50 pF (documented): for a level that stands still, not for
+  edges. Whether it is quiet with the wire on it takes an analyser or an oscilloscope to see.
+
+For the [threshold](../../devices/fnirsi-dla/bench/threshold.md) it saves pulling wires as long as one input is
+enough: `dla_fw usb3 threshold <file> 23=<volts>`. The difference between the FPGA's banks still needs PA5 on IN16
+and IN24.
+
 ## What it cannot do that the Nucleo could
 
 - **No drag and drop and no debugger**: a program is loaded with `dfu-util`. A separate ST-LINK on the
@@ -555,7 +614,8 @@ Looked at on 2026-12-25.
 |---|---|
 | WeAct Studio, [MiniSTM32H7xx](https://github.com/WeActStudio/MiniSTM32H7xx) at `bac8d71`: `README.md`, `Hardware/README.md`, the schematic V1.2 of 2023-07-18, the board drawing and two photos | headers, what each pin also goes to, buttons, the loader, the supply |
 | `Datasheet/ST7735S_V1.5` in the same repository | the display |
-| ST, STM32H743 datasheet DS12110 revision 11 | pin functions and limits |
+| ST, STM32H743 datasheet DS12110 revision 11 | pin functions and limits, the reference voltage, the amplifier |
+| ST, reference manual RM0433 revision 9 | timers, DMA, and where the amplifier is connected (table 245) |
 | ST, AN2606 revision 71, "STM32H74xxx/75xxx devices" | the pins the built-in loader uses |
 | [Arduino core for STM32](https://github.com/stm32duino/Arduino_Core_STM32) 3.1.0 (BSD-3-Clause, Apache-2.0 for ST's headers): `boards.txt`, `platform.txt`, this board's variant | board names, clocks; its pin comments agree with the schematic |
 | WeAct Studio, [LogicAnalyzerV2](https://github.com/WeActStudio/WeActStudio.LogicAnalyzerV2) at `36a5053`: `README.md`, `Doc/usage.md`; issue #324 | the analyser's terminals and limits |
