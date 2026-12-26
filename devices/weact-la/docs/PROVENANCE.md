@@ -10,6 +10,7 @@ All looked at on 2026-12-25.
 | Source | Used for |
 |---|---|
 | `doc/protocol.md` of [WeActStudio.U3LogicAnalyzer](https://github.com/WeActStudio/WeActStudio.U3LogicAnalyzer) at `366c13e`, **without its appendix**, fetched by its own address. The appendix was cut off by a script before the file was read. It has no code blocks | the protocol |
+| `Firmware/README.md` of WeActStudio.LogicAnalyzerV2 at `36a5053` | how WinUSB is bound on Windows |
 | README of WeActStudio.U3LogicAnalyzer (GPL-3.0-or-later) | licence, origin, that a protocol description exists |
 | README of [WeActStudio.LogicAnalyzerV2](https://github.com/WeActStudio/WeActStudio.LogicAnalyzerV2) at `36a5053`, its user guide `Doc/usage.md`, and the file names in its top folder and `Firmware/` | specifications, pins, applications, limits |
 | README of CH32H417_LogicAnalyzer_Upgrade (GPL-3.0) | the other USB IDs, the application slots |

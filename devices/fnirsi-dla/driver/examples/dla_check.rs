@@ -18,12 +18,12 @@ use std::time::Instant;
 use logica_core::Sample;
 use logica_core::capture::{ChannelInfo, Note};
 use logica_core::store::Level;
-use logica_device::usb::NusbTransport;
 use logica_device::{
     Block, BlockSink, CaptureConfig, CaptureMode, Device, DeviceError, Output, StopSignal, Trigger,
     TriggerCondition, TriggerKind, TriggerLevel, UsbDriver,
 };
 use logica_fnirsi_dla::FnirsiDla;
+use logica_fnirsi_dla::find;
 
 /// The outputs as driven: frequency in Hz and duty in percent for PWM0-PWM3.
 const OUTPUTS: [(f64, f64); 4] = [(1_000.0, 50.0), (2_000.0, 25.0), (3_000.0, 50.0), (4_000.0, 75.0)];
@@ -252,8 +252,7 @@ fn judge(check: &Check, m: &Measure) -> Vec<String> {
 
 fn main() -> ExitCode {
     let run = || -> Result<bool, DeviceError> {
-        let transport = NusbTransport::open(0x1a86, 0x5537)?
-            .ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
+        let transport = find::open_only()?.ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
         let mut device: Box<dyn Device> = FnirsiDla.open(Box::new(transport))?;
         let info = device.info().clone();
         let trigger_levels = device.capabilities().trigger_levels;

@@ -28,6 +28,7 @@ same pull request as the change it allows.
 | [0020](0020-one-capture-design-settings-and-report.md) | The DLA has one capture design, and its report is the source of what is offered; settings are confirmed before a capture |
 | [0021](0021-blocks-of-changes.md) | **Proposed:** blocks of changes in the DLA's packed stream |
 | [0022](0022-firmware-has-its-own-version.md) | The DLA's firmware package has a version of its own |
+| [0023](0023-usb-names-of-our-own.md) | The DLA's firmware has USB names of its own, and later an ID |
 
 Records 0001 to 0011 were written in the first code base and keep their numbers, because code
 comments cite them; their references were brought up to date for this repository's layout. Other

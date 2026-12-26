@@ -22,9 +22,14 @@
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 leave
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 away
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 last
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 failure [now|forget]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 behaviour [usual|<name>...]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 relay [blocks] [packets] [rate] [counted]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 inputs <sweep|plain> [blocks] [rate] [duty] [sign]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 fast [blocks] [rate] [duty] [sign] [lanes <list>|channels <n>]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- recover [all]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- usb3 threshold <file> <input>=<volts>... [runs <n>]
+//! cargo run -p logica-fnirsi-dla --example dla_fw -- threshold fit <file>...
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi on [cfg] [aux]
 //! cargo run -p logica-fnirsi-dla --example dla_fw -- hspi frames [count] [words] [ms]
@@ -50,9 +55,14 @@
 //! with its reason. On Windows the device needs WinUSB, as for the other examples.
 
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
-use logica_device::usb::NusbTransport;
+mod threshold;
+
+use logica_device::{DeviceError, Transport};
 use logica_fnirsi_dla::boot::{Link, READS_WAITING, UsbLink};
+use logica_fnirsi_dla::failure::{self, FailureError, Which};
+use logica_fnirsi_dla::find;
 use logica_fnirsi_dla::gaps::Gaps;
 use logica_fnirsi_dla::ours::{DESIGN_ANSWERS_WITHIN_MS, Firmware, FirmwareError};
 use logica_fnirsi_dla::ours_wire::{
@@ -64,7 +74,8 @@ use logica_fnirsi_dla::ours_wire::{
     TRIAL_CONFIGURED, TRIAL_DESCRIPTOR_EVENT, TRIAL_HOST_PRESENT, TRIAL_LINK_DISABLED, TRIAL_LINK_READY,
     TRIAL_REQUEST_EVENT, TRIAL_SET_UP, TRIAL_STAYED_BUSY, TRIAL_USB_STATUS_EVENT, Usb3Trial, link_flag_name,
 };
-use logica_fnirsi_dla::{fpga_wire, sent, tell};
+use logica_fnirsi_dla::recover::{self, Asked};
+use logica_fnirsi_dla::{failure_wire, fpga_wire, sent, tell};
 use logica_fnirsi_dla_protocol::packed::{
     BLOCK_BYTES, Decoder, Run, StreamCheck, Width, block_from_bytes, holds_runs,
 };
@@ -96,6 +107,9 @@ usage: dla_fw <subcommand>
                                         on USB 3, with the inputs design loaded (gateware/inputs): start it at rate samples per second (5,000,000) with the threshold's duty (384, of 2,048) and sign (0) and the test signals on the PWM outputs 0 to 3 on, relay that many blocks (65,536) and say how each input behaved; sweep: for each threshold setting the design steps through, plain: for the whole run. Then stop it
   usb3 fast [blocks] [rate] [duty] [sign]
                                         on USB 3, with the fast design's inputs build loaded (gateware/fast, fast_top or fast_memory_top): start it with the threshold's duty (384, of 2,048) and sign (0) and the lane map, WITHOUT the test outputs: PWM0 to PWM3 stay off. Relay that many blocks (65,536) and say how each channel's input behaved. Channels: the first 8 inputs, or `... lanes 5,31,0,17,9,2,24,12` (1, 2, 4, 8 or 16 inputs, each once, lane 0 first) or `... channels 1|2|4|8|16|32` for the first that many. The build with the modes (fast_memory_top) takes the mode from the start: 1 and 2 channels at 1 GS/s (folded into blocks of 4 lanes), 4 at 500 MS/s, 8 at 250, 16 at 125, 32 at 62.5, and since its version 0.2.0 each width also slower (any rate 1 GS/s divided by a whole number, such as 200,000,000 or 1,000,000); rate (the mode's top unless given) may ask for more than USB carries, as 1,000,000,000 for 4 channels or 100,000,000 for 32, which drops whole blocks, said. The one-mode builds sample 8 at 250 MS/s whatever is asked. For the test pattern (fast_pattern_top, fast_pattern_memory_top) use usb3 relay with channels
+  usb3 threshold <file> <input>=<volts>... [runs <n>]
+                                        on USB 3, with an inputs build of the fast design loaded (gateware/fast) and a voltage you measured on each input named (16=1.650 for IN16): find the duty at which each input flips, at both signs of the threshold, with the duty rising and falling, n times each (3), and how long an input takes to follow a jump. Prints a table and writes the file for threshold fit. No output is switched on, and it does not begin while one is on. The procedure is in devices/fnirsi-dla/bench/threshold.md
+  threshold fit <file>...               needs no analyser: from the files of usb3 threshold, the volts of every duty and sign, how far each point is from its line, and the values for the design's report; refuses what is not good enough and says why
   ... channels <1|2|4|8|16|32>          after usb3 relay, usb3 inputs or usb3 fast: only the first 4, 8 or 16 inputs go in a sample, so a block holds 8, 4 or 2 times as many (all 32). 1 and 2 are the fast design's: its blocks of 4 lanes hold 4 or 2 sample times of them
   ... trigger <mask> <value> <edge> <before>
                                         after usb3 relay or usb3 inputs: wait for the first sample that has value on the lines of mask and, if edge has a line, changes on one of those; keep about before samples from before it (at most 4,088). Numbers may be 0x hexadecimal
@@ -107,6 +121,9 @@ usage: dla_fw <subcommand>
   usb3 leave                            go back to USB 2, and say what the link reported while on USB 3
   usb3 away [engine|chip]               leave USB 2 for a second and come back, without touching the USB 3 block: tells a failure of the way back from one of the block. engine resets the USB 2 block's engine meanwhile; chip comes back by a reset of the chip
   usb3 last                             what the last such try reported
+  usb3 failure [now|forget]             what the firmware kept of the first failure of its USB 3 link, in words (#300). It is read over endpoint 0, which can work when the analyser answers no command, and with a command where that fails. now says how the link stands at the moment; forget has the firmware drop the record, so that the next failure makes one. Read it after the stream, never beside one: that breaks it. If the analyser answers nothing at all, reset it over USB first, which the record outlasts. Read it before unplugging: losing the supply clears it
+  usb3 behaviour [usual|<name>...]      which behaviours of the firmware's USB 3 side are switched on for comparing them (#300), or switch exactly these on until it starts again: no-search, between-bursts, spaced-ready, held-looks-again, restarts-silent. usual switches all of them off, as after every start
+  recover [all]                         for an analyser that is on USB and answers no command (#300): ask it on endpoint 0 and with a command, clear the halts of the stream's endpoint and then of the command's and the reply's, then reset it over USB, asking again after each and stopping at the first that helps. Nothing is written to it. An FPGA image loaded over USB stays. With all, every step is taken even while it answers
   hspi                                  registers of the MCU's HSPI block, the link to the FPGA, as they read; nothing is changed
   hspi on [cfg] [aux]                   switch the block on to receive, with these values for R8_HSPI_CFG and R8_HSPI_AUX in hexadecimal (0b and 21 unless given: 32 bits, no acknowledge, one buffer). The MCU then drives its clock towards the FPGA
   hspi frames [count] [words] [ms]      with the send design loaded (gateware/send) and the block on: ask for that many frames (16), one credit each, and check them: what the block says of each, that their counts follow, and that many payload words (256; 0 looks at none). A frame is waited for that many milliseconds (20)
@@ -205,6 +222,41 @@ fn show(description: &Description) {
     }
 }
 
+/// Reads the firmware's record of a failure and says what it shows. Endpoint 0 is asked first and
+/// nothing else before it, as an analyser with a dead command endpoint answers nothing there.
+fn show_failure(which: Which) -> Result<(), String> {
+    let device =
+        find::only().map_err(|error| error.0)?.ok_or("No FNIRSI DLA (USB ID 1a86:5537) is connected.")?;
+    if find::is_fnirsis(device.manufacturer(), device.product()) {
+        return Err(
+            "The analyser runs FNIRSI's firmware, which keeps no such record. Nothing was sent to it.".into(),
+        );
+    }
+    let mut transport = device.open().map_err(|error| error.0)?;
+    let record = match (failure::over_endpoint0(&mut transport, which), which) {
+        (Ok(record), _) => record,
+        (Err(error @ FailureError::Unreadable(_)), _) => return Err(error.to_string()),
+        (Err(error), Which::Now) => {
+            return Err(format!(
+                "{error} The state of now is given over endpoint 0, on USB 3 and by a firmware that keeps a record only."
+            ));
+        }
+        (Err(error), Which::Held) => {
+            println!("Endpoint 0 gave no record: {error}");
+            println!(
+                "That is so on USB 2, and with a firmware from before the record. Asking with a command."
+            );
+            let mut firmware = Firmware::identify(UsbLink::new(transport)).map_err(failed)?;
+            firmware.failure().map_err(|error| error.to_string())?
+        }
+    };
+    match record {
+        Some(record) => print!("{}", failure::explain(&record)),
+        None => println!("The firmware has kept no failure since it started or was told to forget the last."),
+    }
+    Ok(())
+}
+
 fn show_ports(ports: &Ports) {
     for (index, port) in [Port::A, Port::B].into_iter().enumerate() {
         let letter = if port == Port::A { 'A' } else { 'B' };
@@ -212,6 +264,76 @@ fn show_ports(ports: &Ports) {
         println!("  high:   {}", names(port, ports.levels[index]));
         println!("  driven: {}", names(port, ports.driven[index]));
     }
+}
+
+fn show_asked(when: &str, asked: &Asked) {
+    let said = |result: &Result<(), DeviceError>| match result {
+        Ok(()) => "answers".to_string(),
+        Err(error) => format!("does not answer ({})", error.0),
+    };
+    let stream = match &asked.stream {
+        Ok(()) => "is not halted".to_string(),
+        Err(error) => format!("is halted or fails ({})", error.0),
+    };
+    println!(
+        "{when}: endpoint 0 {}; the commands: {}; the stream's endpoint {stream}",
+        said(&asked.control),
+        said(&asked.command)
+    );
+}
+
+/// Tries to bring back an analyser that answers no command, one step after another. It is not
+/// identified first, as that needs an answer.
+fn recover(all: bool) -> Result<(), String> {
+    const NONE: &str = "No analyser with USB ID 1a86:5537 that can be a DLA is connected.";
+    let mut usb = find::open_only().map_err(|error| error.0)?.ok_or(NONE)?;
+    println!("Open at {}, {}.", usb.location(), usb.link_speed().unwrap_or_default());
+    let asked = recover::ask(&mut usb);
+    show_asked("before", &asked);
+    if asked.answers() && !all {
+        println!("It answers: nothing was changed.");
+        return Ok(());
+    }
+    for step in recover::clear_halts(&mut usb, all) {
+        let names: Vec<String> = step.endpoints.iter().map(|endpoint| format!("{endpoint:#04x}")).collect();
+        let how =
+            step.cleared.as_ref().map_or_else(|error| format!("failed: {}", error.0), |()| "done".into());
+        let what = format!("halt of {} cleared ({how})", names.join(" and "));
+        show_asked(&what, &step.asked);
+        if step.asked.answers() && !all {
+            println!("That step helped.");
+            return Ok(());
+        }
+    }
+    let from = Instant::now();
+    usb.reset().map_err(|error| format!("{} What is left is to unplug it.", error.0))?;
+    println!("Reset over USB.");
+    // it leaves the computer's list and comes back
+    let mut last = NONE.to_string();
+    while from.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(500));
+        let mut usb = match find::open_only() {
+            Ok(Some(usb)) => usb,
+            Ok(None) => continue,
+            Err(error) => {
+                last = error.0;
+                continue;
+            }
+        };
+        let asked = recover::ask(&mut usb);
+        let when = format!(
+            "{:.1} s after the reset, {}",
+            from.elapsed().as_secs_f64(),
+            usb.link_speed().unwrap_or_default()
+        );
+        show_asked(&when, &asked);
+        if asked.answers() {
+            println!("It answers after the reset.");
+            return Ok(());
+        }
+        last = "It answers nothing after the reset either.".into();
+    }
+    Err(format!("{last} What is left is to unplug it."))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -383,6 +505,8 @@ fn show_trial(trial: &Usb3Trial) {
             println!(
                 "  {ms} events were lost behind another endpoint's and found by the packets that had gone"
             );
+        } else if kind == 0x7F {
+            println!("  {ms} of a thousand bursts of the relay were followed on the short path");
         } else if kind == 0x74 {
             println!("  burst {ms:>5}: nothing was taken for a while; the host was told again");
         } else if let 0x70..=0x73 = kind {
@@ -1629,6 +1753,16 @@ fn map_lines<L: Link>(
 fn run() -> Result<(), String> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["recover"] => return recover(false),
+        ["recover", "all"] => return recover(true),
+        _ => {}
+    }
+    if let ["threshold", "fit", paths @ ..] = &words[..]
+        && !paths.is_empty()
+    {
+        return threshold::fit::run(paths);
+    }
     // `... channels <1|2|4|8|16|32>` at the end of usb3 relay, inputs or fast (before a trigger);
     // 1 and 2 are the fast design's folded modes, in blocks of 4 lanes
     let channels_given = words.contains(&"channels");
@@ -1756,6 +1890,10 @@ fn run() -> Result<(), String> {
         /// Tenths of a second, the mode, and for a survey the starts, the tenths off and the link
         /// configuration.
         Usb3Try(u8, u8, Option<(u8, u8, u16)>),
+        Failure(Which),
+        FailureForget,
+        /// Switch exactly these on, or only say which are.
+        Behaviour(Option<u8>),
         Usb3Last,
         /// Megabytes and the packets in a burst.
         Stream(u32, u8),
@@ -1781,6 +1919,8 @@ fn run() -> Result<(), String> {
         HspiSend(u16),
         HspiLines,
         Bootloader,
+        /// The file to write, the inputs with their millivolts, and the runs each way.
+        Threshold(String, Vec<(u8, i32)>, u32),
     }
     let plan = match words.as_slice() {
         ["describe"] => Plan::Describe,
@@ -1934,6 +2074,23 @@ fn run() -> Result<(), String> {
             let byte = |value: u16| u8::try_from(value).unwrap_or(u8::MAX);
             Plan::Usb3Try(byte(on), 7, Some((byte(starts), byte(off), link_cfg)))
         }
+        ["usb3", "threshold", path, rest @ ..] => {
+            let (inputs, runs) = match rest {
+                [inputs @ .., "runs", runs] => {
+                    (inputs, runs.parse().ok().filter(|runs| (1..=20).contains(runs)))
+                }
+                inputs => (inputs, Some(3)),
+            };
+            let runs = runs.ok_or("runs takes how often to go over each flip in each direction, 1 to 20.")?;
+            if path.contains('=') {
+                return Err("usb3 threshold takes the file to write first, then the inputs.".into());
+            }
+            // before the analyser is opened: a session's file is not written over
+            if std::path::Path::new(path).exists() {
+                return Err(format!("{path} is there already; name another file."));
+            }
+            Plan::Threshold((*path).to_string(), threshold::named(inputs)?, runs)
+        }
         ["usb3", "leave"] => Plan::Usb3Try(1, 6, None),
         ["usb3", "away"] => Plan::Usb3Try(10, 1, None),
         ["usb3", "away", "engine"] => Plan::Usb3Try(10, 2, None),
@@ -1943,6 +2100,11 @@ fn run() -> Result<(), String> {
             _ => return Err("A try lasts 1 to 5 whole seconds.".into()),
         },
         ["usb3", "last"] => Plan::Usb3Last,
+        ["usb3", "failure"] => Plan::Failure(Which::Held),
+        ["usb3", "failure", "now"] => Plan::Failure(Which::Now),
+        ["usb3", "failure", "forget"] => Plan::FailureForget,
+        ["usb3", "behaviour"] => Plan::Behaviour(None),
+        ["usb3", "behaviour", names @ ..] => Plan::Behaviour(Some(failure::behaviours_named(names)?)),
         ["hspi"] => Plan::Hspi,
         ["hspi", "off"] => Plan::HspiOff,
         ["hspi", "on", bytes @ ..] if bytes.len() <= 2 => Plan::HspiOn(
@@ -2036,9 +2198,12 @@ fn run() -> Result<(), String> {
         Err(_) => READS_WAITING,
     };
 
-    let transport = NusbTransport::open(0x1a86, 0x5537)
+    if let Plan::Failure(which) = plan {
+        return show_failure(which);
+    }
+    let transport = find::open_only()
         .map_err(|error| error.0)?
-        .ok_or("No analyser with USB ID 1a86:5537 is connected.")?;
+        .ok_or("No FNIRSI DLA (USB ID 1a86:5537) is connected.")?;
     let link = UsbLink::new(transport).with_reads_waiting(reads_waiting);
     let mut firmware = Firmware::identify(link).map_err(failed)?;
     show(firmware.description());
@@ -2105,6 +2270,25 @@ fn run() -> Result<(), String> {
                 ("UEP_CFG", r.uep_cfg),
             ] {
                 println!("  {name:<14} {value:#010x}");
+            }
+        }
+        Plan::Failure(_) => unreachable!("shown before the firmware is asked anything"),
+        Plan::FailureForget => {
+            firmware.forget_failure().map_err(|error| error.to_string())?;
+            println!("The firmware holds no record now. The next failure makes one.");
+        }
+        Plan::Behaviour(change) => {
+            let on = match change {
+                Some(behaviours) => firmware.set_behaviours(behaviours),
+                None => firmware.behaviours(),
+            }
+            .map_err(|error| error.to_string())?;
+            println!(
+                "The firmware's USB 3 side behaves {}, until it starts again.",
+                failure::behaviour_names(on)
+            );
+            for (bit, name, does) in failure_wire::BEHAVIOURS {
+                println!("  {} {name:<16} {does}", if on & bit != 0 { "on " } else { "off" });
             }
         }
         Plan::Usb3Last => show_trial(&firmware.usb3_trial().map_err(failed)?),
@@ -2182,6 +2366,7 @@ fn run() -> Result<(), String> {
             let fold = (fpga_wire::width_of(word), fpga_wire::times_of(word));
             inputs(&mut firmware, setting, blocks, rate, fold, None, Some((&map, word)))?;
         }
+        Plan::Threshold(path, inputs, runs) => threshold::bench::run(&mut firmware, &inputs, runs, &path)?,
         Plan::Usb3Try(tenths, mode, survey) => {
             let away_only = mode != 0 && mode != 4;
             let mut away = u64::from(tenths) * 100;
@@ -2209,7 +2394,7 @@ fn run() -> Result<(), String> {
             let mut found = None;
             for _ in 0..80 {
                 std::thread::sleep(std::time::Duration::from_millis(250));
-                if let Ok(Some(transport)) = NusbTransport::open(0x1a86, 0x5537)
+                if let Ok(Some(transport)) = find::open_only()
                     && let Ok(firmware) = Firmware::identify(UsbLink::new(transport))
                 {
                     found = Some(firmware);

@@ -210,7 +210,9 @@ The numbers are those of #240.
 2. *2026-12-23:* the bitstream may be published and is not committed
    ([the release](#decision)).
 3. *2026-12-24:* a release keeps WCH's USB ID `1a86:5537`. Changing it later also means replacing
-   the bootloader, which is not safe against a power cut.
+   the bootloader, which is not safe against a power cut. *2026-12-25:* an ID of our own after all,
+   for the firmware first, once pid.codes has accepted it; names already now
+   ([ADR 0023](0023-usb-names-of-our-own.md)).
 4. *2026-12-24:* the first release is public and experimental, for DLA-32 Plus owners, with clear
    warnings: the case has to be opened, FNIRSI's bootloader is erased for good, and it was tested
    on one analyser only.

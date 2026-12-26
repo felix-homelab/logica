@@ -23,6 +23,7 @@
 //! | `0xDA` what the last try saw | | byte 4: how it ended; 5: events seen; 6: how the firmware came back; 7: which events are kept; 8: link status; 12: link configuration; from 16: 16 events, a kind and two bytes of time each ([`crate::usb3::Trial`]). Refused with byte 3: 5 while nothing was tried |
 //! | `0xDB` send on the stream endpoint ([`STREAM_TEST`]) | byte 2: packets in a burst (1 to 16); 3: 0 a test pattern, 1 relay the FPGA's frames; 4 to 7: bursts (0 for a relay without a count); 8, if sent: the relay's arming time in tenths of a microsecond | the reply comes at once. Refused with byte 3: 1 malformed, 6 on USB 2, 7 for a relay while the HSPI block is off or receives into one buffer only |
 //! | `0xDC` the link to the FPGA | byte 2: 0 read the HSPI block's registers; 1 switch the block on to receive, with `R8_HSPI_CFG` in byte 3 and `R8_HSPI_AUX` in byte 4; 2 switch it off; 3 take frames: byte 3 how many, 4 and 5 the payload words to check in each, 6 the milliseconds to wait for each; 4 read a receive buffer: byte 3 which, 4 and 5 from where; 5 write a register: byte 3 its offset, 4 to 7 the value; 6 take frames back to back: byte 3 how many credits to give at once, 4 the milliseconds without a frame after which to stop; 7 send a frame to the FPGA: byte 3 the payload words (1 to 14), 4 to 7 the free bits of its header, the words from byte 8; 8 put words into the send buffer: byte 3 how many (1 to 14), 4 and 5 the word they go to (the buffer has 256), the words from byte 8; 9 send what was put: 4 to 7 the free bits, 8 and 9 the words (1 to 256); 10 ask the design: byte 3 the milliseconds to wait for its answer (1 to 100). A frame that does not go within 10 ms switches the block off and on again | 0, 1, 2 and 5: the registers ([`crate::hspi::Registers`]); 3: the count of the frames ([`crate::hspi::Tally`]); 4: 56 bytes of the buffer from byte 8; 6: the count of the frames ([`crate::hspi::Burst`]); 7 and 9: what the block did ([`crate::hspi::Sent`]); 10: byte 4 0 answered, 1 no answer in time, 2 the describe frame did not go; 5 the buffer the answer went to; 6 and 7 the block's flags and status; 56 bytes of the answer from byte 8 ([`ask_design`]). Refused with byte 3: 1 malformed, 3 while the FPGA has no supply, 7 while the block is off |
+//! | `0xDD` the record of a failure on USB 3 ([`crate::failure`]) | byte 2: 0 read: 4 and 5 from where; 1 forget it; 2 switch behaviours on, byte 3: exactly these ([`crate::failure::BEHAVIOURS`]; 0 is as after a start) | byte 3: 1 while one is held; 4 and 5: from where; 6: the behaviours that are on; 56 bytes of the record from byte 8, zeros without one. Refused with byte 3: 1 malformed. On USB 3 endpoint 0 gives the whole record too, also while a relay runs and while the command endpoints are dead: vendor request `0x4C` to the host for the device, value 0; value 1 gives the head of one of that moment |
 //!
 //! While a relay runs, a command that shows that a new program has begun or that this one is
 //! leaving ends it ([`ENDS_A_RELAY`], and `0xD9` asking to leave USB 3), the design's stop is
@@ -147,6 +148,13 @@ pub const STREAM_RELAY: u8 = 1;
 /// The link to the FPGA: the HSPI block, receiving.
 pub const HSPI: u8 = 0xDC;
 
+/// The record of a failure of the USB 3 link, and the behaviours that are compared
+/// ([`crate::failure`]): byte 2 is one of the three below.
+pub const FAILURE: u8 = 0xDD;
+pub const FAILURE_READ: u8 = 0;
+pub const FAILURE_FORGET: u8 = 1;
+pub const FAILURE_BEHAVE: u8 = 2;
+
 /// `0xD5`, byte 2.
 pub const FLASH_ID: u8 = 0;
 pub const FLASH_SLEEP: u8 = 1;
@@ -192,6 +200,8 @@ pub const CAN_GUARD_OUTPUTS: u8 = 0x10;
 /// Describe, byte 12: bytes 13 and 14 say the design's state and why the firmware is on USB 2
 /// (`health.rs`).
 pub const CAN_SAY_STATE: u8 = 0x20;
+/// The same byte: the firmware keeps a record of a failure of the USB 3 link ([`FAILURE`]).
+pub const CAN_RECORD_FAILURE: u8 = 0x40;
 /// `0xDC`, byte 2.
 pub const HSPI_READ: u8 = 0;
 pub const HSPI_START: u8 = 1;
@@ -489,7 +499,8 @@ impl Commands {
                     | CAN_ASK_DESIGN
                     | CAN_RELAY_SHORT_PATH
                     | CAN_GUARD_OUTPUTS
-                    | CAN_SAY_STATE;
+                    | CAN_SAY_STATE
+                    | CAN_RECORD_FAILURE;
                 result[13] = self.health.design_byte(self.fpga.is_on());
                 result[14] = self.health.usb2_byte(self.link);
             }
@@ -663,6 +674,27 @@ impl Commands {
                 if refusal != 0 {
                     done = false;
                     result[3] = refusal;
+                }
+            }
+            FAILURE => {
+                let failures = hardware.failures();
+                let offset = command.get(4..6).map_or(0, |at| u16::from_le_bytes([at[0], at[1]]));
+                done = match (command.get(2), command.get(3)) {
+                    (Some(&FAILURE_READ), _) => usize::from(offset) < crate::failure::RECORD_BYTES,
+                    (Some(&FAILURE_FORGET), _) => {
+                        failures.forget();
+                        true
+                    }
+                    (Some(&FAILURE_BEHAVE), Some(&behaviour)) => failures.set_behaviour(behaviour),
+                    _ => false,
+                };
+                if done {
+                    result[3] = u8::from(failures.is_held());
+                    result[4..6].copy_from_slice(&offset.to_le_bytes());
+                    result[6] = failures.behaviour();
+                    failures.read(offset.into(), &mut result[8..]);
+                } else {
+                    result[3] = 1;
                 }
             }
             LISTEN => {
@@ -860,6 +892,7 @@ mod tests {
     mod ask;
     mod bench;
     mod edges;
+    mod failure;
     mod health;
     mod link;
     mod relay;
@@ -870,6 +903,7 @@ mod tests {
     /// the chip was restarted.
     #[derive(Default)]
     struct Chip {
+        failures: crate::failure::Recorder,
         reset_keep: u8,
         resets: u32,
         /// What was done to the FPGA's supply, in order.
@@ -896,6 +930,9 @@ mod tests {
     }
 
     impl Hardware for Chip {
+        fn failures(&mut self) -> &mut crate::failure::Recorder {
+            &mut self.failures
+        }
         #[cfg(feature = "bench-hang")]
         fn hang(&mut self) {
             self.hangs += 1;
@@ -1090,6 +1127,7 @@ mod tests {
                 | CAN_RELAY_SHORT_PATH
                 | CAN_GUARD_OUTPUTS
                 | CAN_SAY_STATE
+                | CAN_RECORD_FAILURE
         );
         assert!(reply[13..].iter().all(|&byte| byte == 0), "no supply, and no reason said");
 

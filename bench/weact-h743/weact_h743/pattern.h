@@ -1,7 +1,7 @@
 // The pattern on the analyser's inputs: the levels of all 32 at step k, from a start value.
 // Bit n is INn. The checker computes the same on the computer
-// (../../../driver/examples/dla_accept/pattern.rs); change both together. Plain C++, no
-// Arduino headers, so it can be compiled on a computer to compare the two.
+// (devices/fnirsi-dla/driver/examples/dla_accept/pattern.rs), whose tests compile this file and
+// compare the two; change both together. Plain C++, no Arduino headers, for that reason.
 
 #pragma once
 
@@ -15,8 +15,9 @@ constexpr uint32_t BURST_FRAME = 65536;
 constexpr uint32_t BURST_BUSY = 1024;
 constexpr uint32_t RARE_SECONDS = 5;
 constexpr uint32_t PULSE_STEPS = 4;
+constexpr uint32_t LOOP_STEPS = 1024;
 
-enum class Kind : uint8_t { Busy, Slow, Burst, One, Rare };
+enum class Kind : uint8_t { Busy, Slow, Burst, One, Rare, Loop, Play };
 
 struct Pattern {
   Kind kind;
@@ -39,11 +40,16 @@ inline uint32_t random_word(const Pattern& p, uint64_t k) {
 }
 
 inline uint32_t word(const Pattern& p, uint64_t k) {
+  // the loop is the same from its first step on, so step 0 comes again with every round
+  if (p.kind == Kind::Loop) k %= LOOP_STEPS;
+  if (p.kind == Kind::Play) return 0;  // its steps come from the computer, not from here
   if (k == 0) return 0xFFFFFFFFUL;
   const uint64_t preamble = static_cast<uint64_t>(PREAMBLE_SECONDS) * p.step_hz;
   if (k < preamble) return random_word(p, k);
   switch (p.kind) {
     case Kind::Busy:
+    case Kind::Loop:
+    case Kind::Play:
       return random_word(p, k);
     case Kind::Slow:
       return random_word(p, k - k % SLOW_STEPS);

@@ -1,7 +1,7 @@
-//! The acceptance test of issue #241 (Z1): a NUCLEO-H723ZG drives the pattern of
-//! `bench/nucleo/dla_bench` on the analyser's inputs, and this captures through Logica's driver
-//! and checks every wired input, for as long as asked. No output of the analyser is switched
-//! on. The wiring and the commands: `bench/nucleo.md`, "Acceptance run".
+//! The acceptance test of issue #241 (Z1): the test board (`bench/weact-h743` in the
+//! repository's root) drives a pattern on the analyser's inputs, and this captures through
+//! Logica's driver and checks every wired input, for as long as asked. No output of the analyser
+//! is switched on. The wiring and the commands: `devices/fnirsi-dla/bench/acceptance.md`.
 //!
 //! ```text
 //! cargo run --release -p logica-fnirsi-dla --example dla_accept -- <kind> <steps/s> <seed>
@@ -9,9 +9,10 @@
 //!     [--trigger]
 //! ```
 //!
-//! `kind`, `steps/s` and `seed` are those of the Nucleo's `PAT` command. Start this first and
+//! `kind`, `steps/s` and `seed` are those of the board's `PAT` command. Start this first and
 //! send `PAT` when it says so. `--trigger` (kind `rare`) waits for a rising edge on the first
-//! wired input of a pattern that already runs. It exits with 0 when everything was right, 1 on
+//! wired input of a pattern that already runs. An edge further than `--tolerance-ns` from its place is an error;
+//! for kind `loop` that is one sample and 14 ns unless given, and never half a step. It exits with 0 when everything was right, 1 on
 //! an error and 2 when the only fault is a drop the analyser reported.
 
 mod check;
@@ -28,6 +29,8 @@ use logica_device::{
     TriggerKind, TriggerLevel, VirtualDriver,
 };
 use logica_fnirsi_dla::FnirsiDlaEngineDriver;
+use logica_fnirsi_dla::capture::flow::Bench;
+use logica_fnirsi_dla::find;
 
 use check::{Checker, Config, Reported};
 use pattern::{Kind, Pattern};
@@ -47,7 +50,7 @@ impl BlockSink for Sink {
                 self.checker.starts_high(input as usize);
             }
         }
-        println!("Capturing. Send PAT to the Nucleo now.");
+        println!("Capturing. Send PAT to the test board now.");
         Ok(())
     }
 
@@ -97,13 +100,14 @@ struct Options {
 
 fn options(words: &[String]) -> Option<Options> {
     let [kind, step_hz, seed, rest @ ..] = words else { return None };
+    let kind = Kind::parse(kind)?;
     let pattern = Pattern {
-        kind: Kind::parse(kind)?,
-        step_hz: step_hz.parse().ok().filter(|hz| (10..=500_000).contains(hz))?,
+        kind,
+        step_hz: step_hz.parse().ok().filter(|&hz| kind.runs_at(hz))?,
         seed: seed.parse().ok()?,
     };
     let (mut rate_hz, mut channels, mut wired, mut seconds) = (50e6, 32u32, None, 60);
-    let (mut tolerance_ns, mut join) = (500.0, false);
+    let (mut tolerance_ns, mut join) = (None, false);
     let mut rest = rest.iter();
     while let Some(word) = rest.next() {
         if word == "--trigger" {
@@ -116,7 +120,7 @@ fn options(words: &[String]) -> Option<Options> {
             "--channels" => channels = value.parse().ok().filter(|n| (1..=32).contains(n))?,
             "--wired" => wired = Some(u32::from_str_radix(value, 16).ok()?),
             "--seconds" => seconds = value.parse().ok()?,
-            "--tolerance-ns" => tolerance_ns = value.parse().ok()?,
+            "--tolerance-ns" => tolerance_ns = Some(value.parse().ok()?),
             _ => return None,
         }
     }
@@ -134,11 +138,14 @@ fn main() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let Some(options) = options(&words) else {
         println!(
-            "usage: dla_accept <busy|slow|burst|one<n>|rare> <steps/s 10-500000> <seed> [--rate hz] [--channels n] [--wired hex] [--seconds n] [--tolerance-ns n] [--trigger]"
+            "usage: dla_accept <busy|slow|burst|one<n>|rare> <steps/s 10-500000> <seed>, or loop <steps/s 10000-30000000, a divisor of 240000000> <seed>, [--rate hz] [--channels n] [--wired hex] [--seconds n] [--tolerance-ns n] [--trigger]"
         );
         return ExitCode::FAILURE;
     };
-    match run(&options) {
+    // On a thread of its own, as the engine captures: on macOS a program's first thread has a
+    // higher quality of service than any it starts, so a capture on it would not be like the app's.
+    let ran = std::thread::scope(|scope| scope.spawn(|| run(&options)).join());
+    match ran.unwrap_or_else(|panic| std::panic::resume_unwind(panic)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             println!("{error}");
@@ -149,12 +156,17 @@ fn main() -> ExitCode {
 
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn run(options: &Options) -> Result<u8, String> {
+    if let Some(why) = options.config.refusal() {
+        return Err(why);
+    }
+    find::only().map_err(|error| error.0)?;
     let driver = FnirsiDlaEngineDriver;
     let listed = driver.enumerate();
     let Some(info) = listed.first() else { return Err("No FNIRSI DLA is connected.".into()) };
     println!("{} with {}", info.model, info.firmware.as_deref().unwrap_or("unknown firmware"));
     // the driver keeps the test outputs off
-    let mut device = driver.open(&info.id).map_err(|error| error.0)?;
+    let bench = Bench::default();
+    let mut device = driver.open_for_bench(&info.id, &bench).map_err(|error| error.0)?;
     let trigger = options.config.join.then(|| Trigger {
         levels: vec![TriggerLevel {
             conditions: vec![TriggerCondition {
@@ -183,6 +195,10 @@ fn run(options: &Options) -> Result<u8, String> {
     let verdict = sink.checker.finish(sink.reported);
     for line in &verdict.lines {
         println!("{line}");
+    }
+    // which stage set the pace: the feeding one holds this program's check
+    if let Some(flow) = bench.flow() {
+        println!("{flow}");
     }
     let outcome = outcome?;
     if outcome.samples < config.samples {

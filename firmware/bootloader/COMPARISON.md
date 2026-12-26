@@ -19,7 +19,7 @@ as its sources:
 |---|---|---|---|
 | How we know | black-box test, the open project's observations | its source, built locally | built and tested on the computer; runs on one DLA-32 Plus |
 | Proven on hardware | yes | in use by that project; not run by us | on one DLA-32 Plus since 2026-12-09: it starts FNIRSI's application, installed it and replaced itself. Not the cut-off cases, the watchdog or writing U38 |
-| Language and size | unknown; in the same 4 KiB | C, 3,724 of 4,096 bytes | Rust, 4,072 of 4,096 bytes |
+| Language and size | unknown; in the same 4 KiB | C, 3,724 of 4,096 bytes | Rust, 4,092 of 4,096 bytes |
 | Licence | proprietary, not redistributable | MIT | Apache-2.0 |
 | Tests | unknown | none in the repository | 42 on the computer, with the power cut at every single write |
 | USB | `1a86:5537`, 512-byte replies | `1a86:5537`, 64-byte replies, no strings | `1a86:5537` for now, 64-byte replies, a serial number string |

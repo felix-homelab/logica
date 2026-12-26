@@ -27,11 +27,11 @@ use std::time::{Duration, Instant};
 
 use logica_core::capture::{ChannelInfo, Note};
 use logica_core::store::Level;
-use logica_device::usb::NusbTransport;
 use logica_device::{
     Block, BlockSink, CaptureConfig, CaptureMode, DeviceError, Output, StopSignal, UsbDriver,
 };
 use logica_fnirsi_dla::FnirsiDla;
+use logica_fnirsi_dla::find;
 
 const SAMPLES: u64 = 100_000;
 const RATE_HZ: f64 = 1e6;
@@ -167,8 +167,8 @@ fn investigate(
         let mut device: Box<dyn logica_device::Device> = match kept.take() {
             Some(device) => device,
             None => {
-                let transport = NusbTransport::open(0x1a86, 0x5537)?
-                    .ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
+                let transport =
+                    find::open_only()?.ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
                 FnirsiDla.open(Box::new(transport))?
             }
         };

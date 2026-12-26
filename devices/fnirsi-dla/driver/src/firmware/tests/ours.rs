@@ -215,6 +215,49 @@ fn what_a_running_analyser_says_is_used_before_it_is_restarted() {
     }
 }
 
+/// Bytes with the length and the CRC-32 of the bootloader 0.1.0: the last four are chosen for it.
+fn bootloader_0_1_0() -> Vec<u8> {
+    let mut bytes = data(4068, 7);
+    let mut state = !0x7095_48A2_u32;
+    for _ in 0..32 {
+        state = if state >> 31 == 1 { ((state ^ 0xEDB8_8320) << 1) | 1 } else { state << 1 };
+    }
+    let last = state ^ !crc32(&bytes);
+    bytes.extend(last.to_le_bytes());
+    assert_eq!((bytes.len(), crc32(&bytes)), (4072, 0x7095_48A2));
+    bytes
+}
+
+#[test]
+fn a_bootloader_that_cannot_write_the_fpga_flash_gets_no_other_fpga_image() {
+    let (first, second) = (version([0, 1, 0], 1, &data(0x3000, 2)), version([0, 2, 0], 3, &data(0x3000, 4)));
+    let fnirsis = package(&data(0x2000, 5), &data(0x2800, 4));
+    for file in [&second, &fnirsis] {
+        let mut analyser = after(Analyser::new(), &first);
+        analyser.sim.put(0, &bootloader_0_1_0());
+        let mut analyser = refused(analyser, file, "Install version 0.1.1 or later of Logica's bootloader");
+        assert_eq!(decide(&mut analyser.sim), RUNS_WATCHED);
+
+        // sent here for the update, it goes back to its firmware
+        analyser.sim.put(SETTINGS.start + 4, &[1]);
+        let mut firmware = open(analyser);
+        let error = firmware.run_sent(file, &mut |_| {}).unwrap_err();
+        assert!(error.0.contains("version 0.1.0") && error.0.contains("restarted into"), "{}", error.0);
+        let analyser = close(firmware);
+        assert_eq!((changed(&analyser.sim.fpga_log), analyser.sim.resets), (0, 1));
+    }
+}
+
+#[test]
+fn a_bootloader_that_cannot_write_the_fpga_flash_still_updates_the_application() {
+    let first = version([0, 1, 0], 1, &data(0x3000, 2));
+    let mut analyser = after(Analyser::new(), &first);
+    analyser.sim.put(0, &bootloader_0_1_0());
+    let mut analyser = after(analyser, &version([0, 2, 0], 3, &data(0x3000, 2)));
+    assert_eq!(changed(&analyser.sim.fpga_log), 0);
+    assert_eq!(decide(&mut analyser.sim), RUNS_WATCHED);
+}
+
 #[test]
 fn a_flash_that_sleeps_is_not_written_and_the_old_pair_still_starts() {
     let (first, second) = (version([0, 1, 0], 1, &data(0x3000, 2)), version([0, 2, 0], 3, &data(0x3000, 4)));

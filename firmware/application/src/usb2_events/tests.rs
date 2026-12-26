@@ -6,7 +6,8 @@ use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT, control};
 
 use super::*;
 
-static SERIAL: Serial = Serial::new(Some([0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF]));
+static SERIAL: Serial =
+    Serial::new(Some([0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF]), crate::identity::MODEL_DLA32);
 
 const RESPONSE: u8 = 0x03;
 const ADDRESS: u8 = 7;

@@ -108,7 +108,8 @@ driver (`CH375_A64`, shown as "USB CH372/CH375") in its place; Logica then canno
 and says so. Switch the device to WinUSB:
 
 - with [Zadig](https://zadig.akeo.ie): Options → List All Devices, choose "USB CH372/CH375" or
-  "WCH USB3.0 DEVICE", choose WinUSB, Replace Driver; or
+  "WCH USB3.0 DEVICE" (an analyser with Logica's firmware: "Logica DLA-32 Plus"), choose WinUSB,
+  Replace Driver; or
 - in Device Manager: Update driver → Browse → Let me pick → "WinUSB Device".
 
 Switching back for DLA_Logic is the same with its driver. Both programs cannot use the device
@@ -181,6 +182,14 @@ macOS run.
   Logica's firmware with the inputs design loaded, on USB 3, and counts each channel's edges.
   `LOGICA_TEST_OUTPUTS=1` switches on the design's square waves on PWM0 to PWM3 (bench only,
   wired to IN0 to IN3).
+- `dla_flow` captures what is on the inputs into a sink that only counts, for a number of channels,
+  rate and a time, and prints a line a stage of the driver's intake: how full its queue got, and how
+  long it waited or was held back (#255). It also says how many reads of the link were finished before
+  the driver asked about them, and whether the link kept pace with the signal: the analyser's memory
+  hides a link that is too slow, for half a minute and more.
+- `dla_aside` sends commands while a capture's samples flow and says what broke first (#300); with
+  `quiet` it sends them only while the stream is not asked for, and with `back` it makes the driver
+  take its waiting reads back in the middle of a stream.
 - `dla_stale` repeats the stale-capture check (#44) with PWM0 to PWM3 wired to IN0 to IN3: each
   capture drives a different 4-bit code and the tool says whether the capture is that code, one
   process per capture or one open for all. `threshold` mode needs no wiring.

@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 use logica_core::Sample;
 use logica_core::capture::{ChannelInfo, Note};
 use logica_core::store::Level;
-use logica_device::usb::NusbTransport;
 use logica_device::{
     Block, BlockSink, CaptureConfig, CaptureMode, Device, DeviceError, Output, StopSignal, Trigger,
     TriggerCondition, TriggerKind, TriggerLevel, UsbDriver,
 };
 use logica_fnirsi_dla::FnirsiDla;
+use logica_fnirsi_dla::find;
 
 #[derive(Default)]
 struct Count {
@@ -33,7 +33,7 @@ impl BlockSink for Count {
 }
 
 fn main() {
-    let transport = NusbTransport::open(0x1a86, 0x5537).expect("usb").expect("no DLA");
+    let transport = find::open_only().expect("usb").expect("no DLA");
     let mut device: Box<dyn Device> = FnirsiDla.open(Box::new(transport)).expect("open");
     // 100 Hz, so a count of 100 is a second and 255 is 2.55 s: larger than the overhead.
     device

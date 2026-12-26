@@ -35,13 +35,27 @@ pub enum Step {
         endpoint: u8,
         len: usize,
     },
+    /// The reads that wait on this endpoint are taken back: those that finished give their data,
+    /// and `data` is what the first that never finishes had brought until then.
+    TakeBack {
+        endpoint: u8,
+        data: Vec<u8>,
+    },
+}
+
+/// A submitted transfer.
+struct Submitted {
+    id: u64,
+    endpoint: u8,
+    /// `None` never finishes.
+    data: Option<Vec<u8>>,
 }
 
 /// A transport that answers from a fixed script.
 pub struct ReplayTransport {
     steps: VecDeque<Step>,
-    /// Submitted transfers in order; `None` never finishes.
-    completed: VecDeque<Option<TransferDone>>,
+    /// In the order they were submitted.
+    submitted: VecDeque<Submitted>,
     next_id: u64,
     /// The endpoints that were started again, in order.
     cleared: Vec<u8>,
@@ -49,7 +63,7 @@ pub struct ReplayTransport {
 
 impl ReplayTransport {
     pub fn new(steps: Vec<Step>) -> Self {
-        Self { steps: steps.into(), completed: VecDeque::new(), next_id: 1, cleared: Vec::new() }
+        Self { steps: steps.into(), submitted: VecDeque::new(), next_id: 1, cleared: Vec::new() }
     }
 
     fn next(&mut self, what: &str) -> Result<Step, DeviceError> {
@@ -58,10 +72,10 @@ impl ReplayTransport {
             .ok_or_else(|| DeviceError::new(format!("The replay has no step left for {what}.")))
     }
 
-    fn submit(&mut self, data: Vec<u8>) -> u64 {
+    fn submit(&mut self, endpoint: u8, data: Option<Vec<u8>>) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        self.completed.push_back(Some(TransferDone { id, data }));
+        self.submitted.push_back(Submitted { id, endpoint, data });
         id
     }
 
@@ -118,15 +132,12 @@ impl Transport for ReplayTransport {
             Step::BulkIn { endpoint: expected_endpoint, len: expected_len, data }
                 if expected_endpoint == endpoint && expected_len == len =>
             {
-                Ok(self.submit(data))
+                Ok(self.submit(endpoint, Some(data)))
             }
             Step::BulkInPending { endpoint: expected_endpoint, len: expected_len }
                 if expected_endpoint == endpoint && expected_len == len =>
             {
-                let id = self.next_id;
-                self.next_id += 1;
-                self.completed.push_back(None);
-                Ok(id)
+                Ok(self.submit(endpoint, None))
             }
             other => Err(DeviceError::new(format!(
                 "The replay expected {other:?}, but the driver read {len} bytes from 0x{endpoint:02x}."
@@ -139,8 +150,7 @@ impl Transport for ReplayTransport {
             Step::BulkOut { endpoint: expected_endpoint, data: expected_data }
                 if expected_endpoint == endpoint && expected_data == data =>
             {
-                let id = self.submit(data.clone());
-                Ok(id)
+                Ok(self.submit(endpoint, Some(data)))
             }
             other => Err(DeviceError::new(format!(
                 "The replay expected {other:?}, but the driver wrote {} bytes to 0x{endpoint:02x}: {:02x?}.",
@@ -151,16 +161,38 @@ impl Transport for ReplayTransport {
     }
 
     fn reap(&mut self, _timeout: Duration) -> Result<Option<TransferDone>, DeviceError> {
-        match self.completed.front() {
+        match self.submitted.pop_front() {
             None => Err(DeviceError::new("The replay has no completion left.")),
+            Some(Submitted { id, data: Some(data), .. }) => Ok(Some(TransferDone { id, data })),
             // a transfer that never finishes times out and stays pending
-            Some(None) => Ok(None),
-            Some(Some(_)) => Ok(self.completed.pop_front().flatten()),
+            Some(waits) => {
+                self.submitted.push_front(waits);
+                Ok(None)
+            }
         }
     }
 
     fn cancel_all(&mut self) {
-        self.completed.clear();
+        self.submitted.clear();
+    }
+
+    fn take_back(&mut self, endpoint: u8) -> Result<Vec<TransferDone>, DeviceError> {
+        let mut part = match self.next("reads taken back")? {
+            Step::TakeBack { endpoint: expected, data } if expected == endpoint => Some(data),
+            other => {
+                return Err(DeviceError::new(format!(
+                    "The replay expected {other:?}, but the driver took back the reads from 0x{endpoint:02x}."
+                )));
+            }
+        };
+        let (back, others) = self.submitted.drain(..).partition(|one: &Submitted| one.endpoint == endpoint);
+        self.submitted = others;
+        let back: VecDeque<Submitted> = back;
+        let brought = back.into_iter().filter_map(|Submitted { id, data, .. }| {
+            let data = data.or_else(|| part.take())?;
+            Some(TransferDone { id, data })
+        });
+        Ok(brought.filter(|done| !done.data.is_empty()).collect())
     }
 
     fn clear_halt(&mut self, endpoint: u8) -> Result<(), DeviceError> {
@@ -202,6 +234,27 @@ mod tests {
         transport.cancel_all();
         assert!(transport.reap(Duration::from_millis(1)).is_err(), "nothing is pending after a cancel");
         assert!(transport.finished());
+    }
+
+    #[test]
+    fn reads_that_are_taken_back_give_what_they_brought_and_wait_no_more() {
+        let wait = Duration::from_millis(1);
+        let mut transport = ReplayTransport::new(vec![
+            Step::BulkIn { endpoint: 0x81, len: 1024, data: vec![1] },
+            Step::BulkInPending { endpoint: 0x81, len: 1024 },
+            Step::BulkInPending { endpoint: 0x81, len: 1024 },
+            Step::BulkIn { endpoint: 0x82, len: 1024, data: vec![3] },
+            Step::TakeBack { endpoint: 0x81, data: vec![2] },
+        ]);
+        let mut ids: Vec<u64> = (0..3).map(|_| transport.submit_bulk_in(0x81, 1024).unwrap()).collect();
+        ids.truncate(2);
+        transport.submit_bulk_in(0x82, 1024).unwrap();
+        let back = transport.take_back(0x81).unwrap();
+        assert_eq!(back.iter().map(|done| done.id).collect::<Vec<_>>(), ids);
+        assert_eq!(back.iter().map(|done| done.data[0]).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(transport.reap(wait).unwrap().unwrap().data, [3], "the other endpoint's still waits");
+        assert!(transport.reap(wait).is_err(), "nothing else is pending");
+        assert!(transport.take_back(0x81).is_err(), "and it is a step of its own");
     }
 
     #[test]

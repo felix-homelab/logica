@@ -18,6 +18,7 @@ members = [
     "devices/synthetic",
     "firmware/bootloader",
     "firmware/application",
+    "firmware/emulator",
 ]
 
 [workspace.package]

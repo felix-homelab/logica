@@ -25,7 +25,9 @@ wrong; the corrections are marked **(corrected)**.
 ## USB identity and transport
 
 - USB vendor/product `1a86:5537`, shared with other WCH devices, so the device is identified by a
-  request, not by the ID alone (written).
+  request, not by the ID alone (written). Because that request is a write, a device whose USB names
+  are another maker's, for example "WeAct Studio", is left out before it is opened; the names a DLA
+  has with each firmware are in `driver/src/find.rs`.
 - Enumerates as `WCH USB3.0 DEVICE`, USB 3 SuperSpeed, serial `0123456789` (a placeholder, not
   unique) (captured).
 - On macOS the device enumerates **unconfigured**; the host sends `SET_CONFIGURATION(1)` (captured).
