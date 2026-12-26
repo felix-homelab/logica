@@ -82,6 +82,10 @@ firmware, so the analyser then waits in the new bootloader. The image is in the 
 and [the bootloader's README](../../firmware/bootloader/README.md#on-a-device) says how it was
 installed on a device.
 
+**Version 0.1.0 of the bootloader cannot write the FPGA's flash.** Logica's firmware with its FPGA
+design needs version 0.1.1 or later, which is not released yet. With 0.1.0 the app refuses such an
+update before it writes anything. The app can replace one bootloader of Logica's with a newer one.
+
 On Windows the analyser needs the WinUSB driver, also in the bootloader
 ([set up](../../devices/fnirsi-dla/README.md#set-up)).
 
@@ -147,7 +151,7 @@ up the factory bootloader has been seen on a device. A power cut while the app r
 bootloader itself can lead here.
 
 A firmware that hangs is meant to end in the bootloader by the watchdog, a timer that restarts the
-chip. That has not been tried on a device.
+chip. That was tried once on a device, with a firmware made to hang for it, and worked.
 
 ## The status light
 
