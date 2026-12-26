@@ -17,7 +17,8 @@ Built with the pinned toolchain (Rust 1.100.0) for `riscv32imac-unknown-none-elf
 | 3 | the FPGA image flash (U38) as a second memory | 4,036 | 60 |
 | Size work | one routine for erase and program of the code flash, command arguments read once, a `memset` of our own | 3,744 | 352 |
 | 4 and 5 | Microsoft OS 2.0 descriptors; replacing the bootloader; the command code kept out of line | 4,044 | 52 |
-| Serial | a fixed serial number string, "1337", the same on every unit | **4,072** | **24** |
+| Serial | a fixed serial number string, "1337", the same on every unit | 4,072 | 24 |
+| Select gap | the flash U38 is given time between two commands (0.1.1) | **4,092** | **4** |
 
 **Everything the design lists fits, except a serial number of each unit's own**, which is not
 built: where the chip keeps its unique ID is a fact nobody has written down
@@ -85,6 +86,7 @@ release named "DLA bootloader X.Y.Z" with the image `logica-dla-bootloader-X.Y.Z
 | Version | Image | CRC-32 | SHA-256 |
 |---|---|---|---|
 | 0.1.0 | 4,072 bytes | `709548a2` | `d1e964348ae0f5e005296db140b5a2d21f7cb2f78f6a47c423ab78e2402d8012` |
+| 0.1.1, not released | 4,092 bytes | `a2777cf7` | `faa8d760424c35ee39a5194d4edd42217409db4b076c25bad7bcc91f579d40e7` |
 
 The image does not carry its version: there is no room for it. The CRC-32 is what the command
 `0xC3` answers over the image's length from address 0, so it says which release an analyser

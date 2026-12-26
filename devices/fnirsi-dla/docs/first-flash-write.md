@@ -144,6 +144,14 @@ back right, erased again and reads as erased". Then `dla_boot leave --write` and
 
 Stop at anything else. The sector is left as it is; nothing lives there.
 
+**Run on 2026-12-26 with bootloader 0.1.0, and stopped:** the dry run went through, the write ended
+with "The bootloader refused program (0xC2)". Nothing was changed: the FPGA image kept its CRC-32 and
+the last 64 KiB still read as erased. The cause, measured with a bench image of the firmware: 0.1.0
+raises the flash's select line too briefly between two commands. The flash is not write protected
+(status registers all zero) and took a command after a write enable 24 times of 24 with a long gap,
+0 times of 24 with that of 0.1.0. **This step and all after it need bootloader 0.1.1**, which has not
+run on a device.
+
 ## 6. FNIRSI's image over itself (writes U38, and the MCU's flash)
 
 The first full write uses the image that is known to work, and shows the way back before it is
