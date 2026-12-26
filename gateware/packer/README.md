@@ -140,6 +140,60 @@ moves a word by a clock:
 +1.239 ns in 175 and +1.300 ns in 176 (148 and 149 MHz reached). Its LUTs are in the
 [fast design's figures](../fast/README.md).
 
+## Blocks of changes, a trial
+
+`changes_packer` (`rtl/changes_packer.v`, 2026-12-23, #250 slice B4) is `word_packer` with blocks of
+changes in place of blocks of runs
+([packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md), "Blocks of changes";
+[ADR 0021](../../docs/adr/0021-blocks-of-changes.md), proposed). **No design uses it and none may send
+what it makes**: no reader takes such a block. It answers what the encoder costs on the chip, before
+anyone writes the host's side.
+
+It has `word_packer`'s ports, slots, drops, cut, flush and end of a capture, and one input more,
+`fold`: with 1 or 2 channels in 4 lanes the samples compared are 1 or 2 bits apart. Its reference is
+`packed::ChangesEncoder` in the protocol crate. What makes it fit in a clock of 8 ns:
+
+- **Whether a word fits is known before it comes.** The format takes a change while fewer than 1,984
+  of the payload's groups of 4 bits are used, whatever the change needs. So the test is a few bits of
+  a register, and the only sum in the loop is that of the groups used.
+- **The gap is counted in the form it is written in**, a class and the count within it, so nothing is
+  subtracted.
+- **A word writes at most 12 groups in a clock.** The most a change takes is 16 (a gap of 5, what
+  changed, a mask of 2 and 8 groups), but a gap of 12 words or more means that the word before had
+  nothing to write, so the gap goes a clock ahead.
+- **The groups go to their places by four levels of 2-to-1 switches**, moving 1, 2, 4 and 8 places,
+  the lowest bit first. In that order no two groups ever want the same way (every mask at every place
+  was tried).
+
+**Checked** with `bash gateware/packer/sim/check_changes.sh` (Icarus Verilog and cargo) for 4, 8, 16
+and 32 channels and the folds of 2 and 1. The words of `changes_vectors` (an example of the protocol
+crate, about 200,000 words a run, 31 captures, most words in consecutive clocks, with cuts) give the
+reference's blocks bit for bit, about 850 a run, at a flush of 2^12 clocks, and at the real 2^17 for 8
+and 2 channels. With a FIFO that has no room for stretches a quarter of the words are dropped; the
+reference is told which (`changes_check`), and again every block is the same bit for bit. **All 14
+runs pass and all 18 copies with one fault each fail** (2026-12-23, Icarus Verilog 13).
+
+**Built** for its size and speed, never as a bitstream (Pango Design Suite 2024.2-SP2; the word clock is
+125 MHz). In the release rows `changes_packer` takes the place of `word_packer` in a copy of the fast
+design, in the same archive but for that instance:
+
+| Build | LUTs, runs | LUTs, changes | Word clock, runs | Word clock, changes |
+|---|---|---|---|---|
+| alone between three pins (208, 209) | 1,466 | 1,498 (+32) | +1.432 ns | +1.350 ns |
+| `fast_release_top` (199, 200) | 6,597 | 6,599 (+2) | +1.239 ns | +1.533 ns |
+| the same with the cut driven, by a stand-in (205, 206) | 6,553 | 6,602 (+49) | +1.062 ns | +1.618 ns |
+| `fast_release_pattern_top` (201, 202) | 6,089 | 6,185 (+96) | +1.300 ns | +1.069 ns |
+
+**The trial's gate is met**: at most 300 LUTs over the runs and at least +0.5 ns. It takes about 440
+registers more, and at most one block RAM more (none in the release build, 199 and 200).
+In the pattern build the word clock's worst path is not in the packer but in the sample divider. The
+whole of each design met its timing.
+
+With four seeds each of `fast_release_top` the worst clock of the whole design has +0.54 to +1.01 ns
+with changes (207) and +0.82 to +1.14 ns with runs (210); the server gives each clock only for the
+best seed (word clock +1.413 and +1.239 ns), so at the lowest seed the word clock is known to have
++0.535 ns or more.
+
 ## Files
 
 | File | What it is |
@@ -148,11 +202,15 @@ moves a word by a clock:
 | [`rtl/word_packer.v`](rtl/word_packer.v) | the packer at a word of K samples a clock, for the fast design |
 | [`sim/word_packer_tb.v`](sim/word_packer_tb.v), [`sim/check_words.sh`](sim/check_words.sh) | its check against `packed::WordEncoder`, for every width |
 | [`sim/check_cut.sh`](sim/check_cut.sh), [`sim/word_encoder_model.v`](sim/word_encoder_model.v) | its check with words that begin a block, against a model in Verilog; needs no cargo |
+| [`rtl/changes_packer.v`](rtl/changes_packer.v) | the trial with blocks of changes; for no design |
+| [`sim/changes_packer_tb.v`](sim/changes_packer_tb.v), [`sim/check_changes.sh`](sim/check_changes.sh) | its check against `packed::ChangesEncoder`, and its faulty copies |
 | [`sim/packed_encoder_tb.v`](sim/packed_encoder_tb.v) | the check against the reference, in a simulator |
 | [`sim/check.sh`](sim/check.sh) | runs that check for 8, 16 and 32 channels, a word and two words in a cycle |
 | [`fit/packer_fit_top.v`](fit/packer_fit_top.v) | the encoder between three pins, for the suite to place and time |
 | [`fit/packer_fit.fdc`](fit/packer_fit.fdc) | the clock asked for and those three pins |
 | [`fit/build.tcl`](fit/build.tcl) | the run of the suite, up to the timing report |
+| [`fit/words_fit_top.v`](fit/words_fit_top.v), [`fit/words_fit.fdc`](fit/words_fit.fdc) | `word_packer` or `changes_packer` between three pins, at 125 MHz |
+| [`fit/build_words.tcl`](fit/build_words.tcl), [`fit/build_changes.tcl`](fit/build_changes.tcl) | the run of the suite for each of the two |
 | [`PROVENANCE.md`](PROVENANCE.md) | what was looked at to write this |
 
 ## Checking it in a simulator
@@ -243,6 +301,8 @@ corner; one run for each width, asked for 100 MHz):
   at once; the two are separate pieces, each with its reference.
 - `word_packer` begins a block at a trigger's word (`in_cut`). A block that begins in the middle of a
   word is not provided for, and there is no skip: the fast design moves the samples instead.
+- `changes_packer` is a trial: nothing reads its blocks, no design has it, and nothing of it has run on
+  a device.
 - A run of 8 channels longer than a token holds (2^24 samples) is not in the check: it would
   take the simulator too long. The same logic is checked with 16 channels.
 - No inputs and no memory. It runs on an FPGA inside the [stream design](../stream/README.md),

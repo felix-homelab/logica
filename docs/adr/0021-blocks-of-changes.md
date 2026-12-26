@@ -1,8 +1,8 @@
 # ADR 0021: Blocks of changes in the packed stream
 
-Status: proposed (2026-12-23, issue #250). The reference encoder exists and the trial encoder on the
-chip follows; no design sends such a block and no reader takes one. The record is accepted, changed or
-withdrawn once the trial says what the encoder costs.
+Status: proposed (2026-12-23, issue #250). The reference encoder exists, and a trial encoder
+for the chip that met its limits; no design sends such a block and no reader takes one. The record is
+accepted with the reader (#250, slice B5), changed or withdrawn.
 
 ## Context
 
@@ -70,5 +70,7 @@ search found are described in section 10 of #250; that question is the maintaine
 - The host has to be updated before the design, and has two codes to read for good. The decoder needs
   its own fuzz targets, and its speed on dense buses is a gate of its own (#250, slice B6).
 - The encoder on the chip takes the place of the runs. The trial stops if it needs more than 300 LUTs
-  over them or leaves less than 0.5 ns on the word clock (#250, slice B4).
+  over them or leaves less than 0.5 ns on the word clock (#250, slice B4). It needs up to 96 LUTs and
+  about 440 registers more in the release builds and leaves 1.0 to 1.6 ns there, no less than 0.5 ns
+  at any seed tried ([gateware/packer](../../gateware/packer/README.md), "Blocks of changes, a trial").
 - `.lacap`, the command API, MCP and the command line do not change.

@@ -362,7 +362,9 @@ Logica
     │   │   │   │       cut. On a device in that design
     │   │   │   │       (2026-12-23, build 228, test pattern, every sample compared; #241)
     │   │   │   ├── [~] Blocks of changes, a denser code than runs (#250, ADR 0021 proposed):
-    │   │   │   │       the reference encoder and its vectors; nothing sends or reads them
+    │   │   │   │       the reference encoder and its vectors, and a trial encoder for the FPGA,
+    │   │   │   │       bit for bit the same in simulation and within its limits when built;
+    │   │   │   │       nothing sends or reads them
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
