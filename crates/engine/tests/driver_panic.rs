@@ -156,11 +156,16 @@ fn a_panic_at_the_start_or_mid_capture_disconnects_the_device() {
         let mut e = engine();
         let rx = e.subscribe();
         ready(&mut e, device, 1_000_000);
-        let o = run(&mut e, "capture.start", json!({ "device": device }));
+        let o = try_run(&mut e, "capture.start", json!({ "device": device }));
         assert!(failure(&rx).contains("so the device was disconnected"), "{device}");
         match kept {
-            Some(n) => assert_eq!(o["capture"]["sampleCount"], n, "{device}"),
-            None => assert!(o["capture"].is_null(), "{device}: {o}"),
+            Some(n) => assert_eq!(o.expect("a capture began")["capture"]["sampleCount"], n, "{device}"),
+            // no capture was made, so a start that waits fails with the reason
+            None => {
+                let why = o.expect_err("no capture");
+                assert!(why.starts_with("The capture did not start on "), "{why}");
+                assert!(why.contains("so the device was disconnected"), "{why}");
+            }
         }
         is_lost_and_comes_back(&mut e, device);
     }

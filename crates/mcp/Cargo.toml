@@ -24,6 +24,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 tokio-util = "0.7"
 
 [dev-dependencies]
+# A test driver whose capture ends before its first data; both are already in the workspace.
+logica-device.workspace = true
+logica-synthetic.workspace = true
 rmcp = { version = "3.10", default-features = false, features = ["client", "transport-async-rw"] }
 
 [[bench]]

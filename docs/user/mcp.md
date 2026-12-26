@@ -146,6 +146,9 @@ read them for clarity.
 - `logica://commands`: every command with its input schema, safety class and whether it is
   undoable.
 
+A `capture` that is waited for and made no capture (the device could not start, or it was
+cancelled before its first data) is an error that says nothing was recorded, and why.
+
 A ring capture: give the capture tool's `start` a `keep` of `{ "seconds": 60 }` or
 `{ "megabytes": 2000 }` (or both; the smaller wins) and it keeps only the newest part while it
 runs, until stopped, without filling memory or disk. Its summary line says from which sample on

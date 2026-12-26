@@ -427,6 +427,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A capture that could not start says so.** `capture.start` with `wait` returned success with no
+  capture when the device failed before its first data, for example because it was busy with
+  another capture; a client had to notice the missing capture and got no reason. It now fails
+  with the device's reason ("The capture did not start on …"). `wait: false` is unchanged: the
+  window and the event stream report the failure as before. The MCP `capture` tool fails too,
+  and says that nothing was recorded, instead of reporting "Captured". (#281)
+
 - **The decoded table no longer shows frames twice or skips some** when a decoder decodes again
   while a next page is being read, and it stays as long as it was instead of going back to its
   first 200 frames (up to 1,000). (#292)
