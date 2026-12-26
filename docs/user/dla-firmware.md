@@ -78,9 +78,15 @@ It is written through the chip's factory bootloader (button SW4 inside the case)
 WCHISPStudio. Choose "RAMX 64KB + ROM 64KB" for the memory allocation and "Download Cfg Pin PA13"
 for the download pin; the tool's defaults are wrong for this board. That also erases FNIRSI's
 firmware, so the analyser then waits in the new bootloader. The image is in the release
-[DLA bootloader 0.1.0](https://github.com/felix-homelab/logica/releases/tag/dla-bootloader-v0.1.0),
+[DLA bootloader 0.1.1](https://github.com/felix-homelab/logica/releases/tag/dla-bootloader-v0.1.1),
 and [the bootloader's README](../../firmware/bootloader/README.md#on-a-device) says how it was
 installed on a device.
+
+**Version 0.1.0 of the bootloader cannot write the FPGA's flash.** Logica's firmware with its FPGA
+design needs version 0.1.1 or later. With 0.1.0 the app refuses such an update before it writes anything.
+To replace it, choose **Update firmware…** and the file of the newer bootloader, and keep the
+analyser plugged in until the app is done: a power cut in that moment can leave it without a
+bootloader, and the way back needs the case open.
 
 On Windows the analyser needs the WinUSB driver, also in the bootloader
 ([set up](../../devices/fnirsi-dla/README.md#set-up)).
@@ -147,7 +153,7 @@ up the factory bootloader has been seen on a device. A power cut while the app r
 bootloader itself can lead here.
 
 A firmware that hangs is meant to end in the bootloader by the watchdog, a timer that restarts the
-chip. That has not been tried on a device.
+chip. That was tried once on a device, with a firmware made to hang for it, and worked.
 
 ## The status light
 

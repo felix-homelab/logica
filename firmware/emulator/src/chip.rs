@@ -1,0 +1,492 @@
+//! What the firmware meets outside the core: the memories, the timer, the USB 3 block with a
+//! host behind it, and the HSPI block with a design behind it. Only what a stream and a relay
+//! need is modelled, from the registers' description in `firmware/usb3-research.md`; every other
+//! register keeps what was written to it.
+//!
+//! The times are the ones measured on the analyser (`firmware/usb3-research.md`): what a register
+//! access costs, how long after the "ready" a burst's end is told, how fast frames come.
+
+use std::collections::VecDeque;
+
+/// The core's clock.
+pub const CYCLES_PER_US: u64 = 120;
+pub const BURST_PACKETS: u32 = 4;
+const PACKET_BYTES: u32 = 1024;
+
+/// What a register access costs beyond the instruction itself.
+const USB_READ: u64 = 8;
+const USB_WRITE: u64 = 4;
+const OTHER_READ: u64 = 3;
+const OTHER_WRITE: u64 = 2;
+/// Code in the slower part of the memory takes one more cycle for four instructions.
+const SLOW_CODE: u64 = 4;
+
+/// The image starts here, as the bootloader would call it.
+pub const IMAGE: u32 = 0x1000;
+const CODE_BYTES: usize = 1 << 20;
+const RAM: u32 = 0x2000_0000;
+const RAM_BYTES: usize = 1 << 14;
+const RAMX: u32 = 0x2002_0000;
+const RAMX_BYTES: usize = 0x1_8000;
+const BLOCKS: u32 = 0x4000_0000;
+const BLOCKS_BYTES: usize = 0x1_0000;
+const TIMER: u32 = 0xE000_F000;
+const TIMER_COUNT: u32 = TIMER + 4;
+
+/// Where the firmware has its buffers in RAMX: the commands, the control endpoint and the relay's
+/// ring of one packet each.
+const COMMAND_BUFFER: usize = 0x400;
+const CONTROL_BUFFER: usize = 0x800;
+const RING: u32 = RAMX + 0x1000;
+const RING_SLOTS: u64 = 48;
+
+/// Registers, from the blocks' start.
+const CREDIT_PORT: u32 = 0x1068;
+const CREDIT_LINE: u32 = 1 << 23;
+const PIN_LEVELS: u32 = 0x4006;
+const HSPI: u32 = 0x6000;
+const HSPI_FLAGS: u32 = HSPI + 0x28;
+const HSPI_COUNTER: u32 = HSPI + 0x2B;
+const USB: u32 = 0x8000;
+const LINK_CTRL: u32 = USB + 0x04;
+const LINK_INT_CTRL: u32 = USB + 0x08;
+const LINK_FLAGS: u32 = USB + 0x0C;
+const LINK_STATUS: u32 = USB + 0x10;
+const USB_STATUS: u32 = USB + 0x24;
+const USB_READY: u32 = USB + 0x44;
+const CONTROL: u32 = USB + 0x78;
+const STREAM_ADDRESS: u32 = USB + 0x80;
+const STREAM: u32 = USB + 0x8C;
+const COMMANDS: u32 = USB + 0x98;
+const REPLIES: u32 = USB + 0x9C;
+
+const TRANSACTION: u32 = 1;
+const TO_HOST: u32 = 1 << 12;
+const STREAM_EVENT: u32 = TRANSACTION | 1 << 8 | TO_HOST;
+const COMMAND_EVENT: u32 = TRANSACTION | 2 << 8;
+const REPLY_EVENT: u32 = COMMAND_EVENT | TO_HOST;
+
+const LINK_READY: u32 = 1 << 0;
+const TERMINATION: u32 = 1 << 10;
+/// A flag that no source names and the analyser sets.
+const UNNAMED: u32 = 1 << 16;
+
+/// Bursts before anything is counted.
+const WARM_UP: u32 = 200;
+
+/// How a stream is asked for and what the host and the design do.
+#[derive(Clone, Copy)]
+pub struct Setup {
+    /// The FPGA's frames; else the firmware's test stream.
+    pub relay: bool,
+    /// From a "ready" to the event at the burst's end.
+    pub event_cycles: u64,
+    /// The time one frame of 1,024 bytes takes on the link from the FPGA.
+    pub frame_cycles: u64,
+    /// Of a thousand bursts, how many the host stops part-way.
+    pub stops: u32,
+    /// The link raises a flag that needs no answer this long after each "ready".
+    pub flag_after: Option<u64>,
+    /// Every how many bursts the host sends a command.
+    pub ask_every: Option<u32>,
+    /// How many bursts are counted.
+    pub bursts: u32,
+}
+
+/// What a run showed.
+#[derive(Default, Clone, Copy)]
+pub struct Seen {
+    pub bursts: u32,
+    pub cycles: u64,
+    /// Cycles from the end of a burst that went whole to the next "ready", one entry a class of
+    /// a quarter of a microsecond, the last one for everything above.
+    answers: [u32; 32],
+    /// Bursts armed with another packet than the next one.
+    pub wrong: u32,
+    pub asked: u32,
+    pub answered: u32,
+    /// The longest time in which nobody looked at the USB block.
+    pub longest: u64,
+}
+
+impl Seen {
+    /// The share of whole bursts whose end was answered within `quarters` of a microsecond.
+    pub fn within(&self, quarters: usize) -> f64 {
+        let all: u32 = self.answers.iter().sum();
+        f64::from(self.answers.iter().take(quarters).sum::<u32>()) / f64::from(all.max(1))
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    pub fn rate_mb(&self) -> f64 {
+        let bytes = f64::from(self.bursts) * f64::from(BURST_PACKETS * PACKET_BYTES);
+        bytes * CYCLES_PER_US as f64 / self.cycles.max(1) as f64
+    }
+}
+
+/// Something that happens at a cycle.
+#[derive(Clone, Copy, PartialEq)]
+enum Happens {
+    Link,
+    Request(usize),
+    ControlTaken(usize),
+    BurstTaken,
+    ReplyTaken,
+    Command,
+    Flag,
+}
+
+pub struct Chip {
+    pub cycles: u64,
+    setup: Setup,
+    code: Vec<u8>,
+    ram: Vec<u8>,
+    ramx: Vec<u8>,
+    blocks: Vec<u8>,
+    /// Instructions from the slower memory since the last extra cycle.
+    slow: u64,
+    planned: Vec<(u64, Happens)>,
+    /// The events the USB block holds; the first one stands in its status.
+    events: VecDeque<u32>,
+    link_flags: u32,
+    /// Commands the host still sends, in order.
+    commands: VecDeque<Vec<u8>>,
+    /// The next stage of the host's enumeration, as far as the firmware needs one.
+    stage: usize,
+    /// When each frame under way will have come.
+    frames: VecDeque<u64>,
+    last_frame: u64,
+    random: u32,
+    /// Packets of the running burst, and all that the host has taken.
+    burst: u32,
+    taken: u64,
+    /// When the last whole burst ended, until the next "ready".
+    ended: Option<u64>,
+    readies: u32,
+    looked: u64,
+    counted_from: u64,
+    pub seen: Seen,
+}
+
+impl Chip {
+    pub fn new(image: &[u8], setup: Setup) -> Result<Self, String> {
+        let start = IMAGE as usize;
+        let mut code = vec![0; CODE_BYTES];
+        code.get_mut(start..start + image.len()).ok_or("the image is too long")?.copy_from_slice(image);
+        let stream = [0x0A, 0xDB, 4, u8::from(setup.relay), 0, 0, 0x10, 0];
+        Ok(Self {
+            cycles: 0,
+            setup,
+            code,
+            ram: vec![0; RAM_BYTES],
+            ramx: vec![0; RAMX_BYTES],
+            blocks: vec![0; BLOCKS_BYTES],
+            slow: 0,
+            planned: Vec::new(),
+            events: VecDeque::new(),
+            link_flags: 0,
+            // the HSPI block is set up for the design first
+            commands: [vec![0x0A, 0xDC, 1, 0x4B, 0x21], stream.to_vec()].into(),
+            stage: 0,
+            frames: VecDeque::new(),
+            last_frame: 0,
+            random: 99,
+            burst: 0,
+            taken: 0,
+            ended: None,
+            readies: 0,
+            looked: 0,
+            counted_from: 0,
+            seen: Seen::default(),
+        })
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.seen.bursts >= self.setup.bursts
+    }
+
+    /// Lets cycles go by.
+    pub fn pass(&mut self, cycles: u64) {
+        self.cycles += cycles;
+        while let Some(place) =
+            self.planned.iter().position(|&(at, what)| at <= self.cycles && self.can(what))
+        {
+            let (_, what) = self.planned.swap_remove(place);
+            self.happen(what);
+        }
+        while self.frames.front().is_some_and(|&at| at <= self.cycles) {
+            self.frames.pop_front();
+            // the frame's number counts to 16, and each frame turns the register that takes it
+            let counter = self.blocks[HSPI_COUNTER as usize];
+            self.blocks[HSPI_COUNTER as usize] = (counter.wrapping_add(1) & 0x0F) | ((counter ^ 0x10) & 0x10);
+            self.blocks[HSPI_FLAGS as usize] |= 2;
+        }
+    }
+
+    fn can(&self, what: Happens) -> bool {
+        match what {
+            Happens::Request(_) | Happens::ControlTaken(_) => self.events.is_empty(),
+            // the endpoint is armed for a packet
+            Happens::Command => self.register(COMMANDS) & (1 << 26 | 0x1F << 16) == (1 << 26 | 1 << 16),
+            _ => true,
+        }
+    }
+
+    fn plan(&mut self, after: u64, what: Happens) {
+        self.planned.push((self.cycles + after, what));
+    }
+
+    fn happen(&mut self, what: Happens) {
+        match what {
+            Happens::Link if self.register(LINK_CTRL) & (1 << 12) != 0 => {
+                self.link_flags |= LINK_READY;
+                if self.stage == 0 {
+                    self.stage = 1;
+                    self.plan(240_000, Happens::Request(0));
+                }
+            }
+            Happens::Link => self.link_flags |= TERMINATION,
+            Happens::Request(which) => {
+                // SET_ADDRESS 5, then SET_CONFIGURATION 1
+                let request = [[0, 5, 5, 0, 0, 0, 0, 0], [0, 9, 1, 0, 0, 0, 0, 0]][which];
+                self.ramx[CONTROL_BUFFER..CONTROL_BUFFER + 8].copy_from_slice(&request);
+                self.set(CONTROL, 0x4000_0008);
+                self.stage = 2 + which;
+                self.events.push_back(TRANSACTION);
+            }
+            Happens::ControlTaken(which) => {
+                self.set(CONTROL, 0x2000_0000);
+                self.events.push_back(TRANSACTION);
+                let next = if which == 0 { Happens::Request(1) } else { Happens::Command };
+                self.plan(120_000, next);
+            }
+            Happens::BurstTaken => {
+                let mut taken = self.burst;
+                if self.burst > 1 && self.below(1000) < self.setup.stops {
+                    taken = 1 + self.below(self.burst - 1);
+                }
+                self.taken += u64::from(taken);
+                self.move_on(STREAM, taken, self.burst - taken);
+                self.events.push_back(STREAM_EVENT);
+                self.ended = (taken == self.burst).then_some(self.cycles);
+            }
+            Happens::ReplyTaken => {
+                self.move_on(REPLIES, 1, 0);
+                self.events.push_back(REPLY_EVENT);
+                self.seen.answered += u32::from(self.seen.asked != 0);
+                if !self.commands.is_empty() {
+                    self.plan(3000, Happens::Command);
+                }
+            }
+            Happens::Command => {
+                let Some(command) = self.commands.pop_front() else { return };
+                self.ramx[COMMAND_BUFFER..COMMAND_BUFFER + 16].fill(0);
+                self.ramx[COMMAND_BUFFER..COMMAND_BUFFER + command.len()].copy_from_slice(&command);
+                let old = self.register(COMMANDS);
+                let number = (old >> 21).wrapping_add(1) & 0x1F;
+                let length = u32::try_from(command.len()).unwrap_or(0);
+                self.set(COMMANDS, old & !0x03FF_FFFF | number << 21 | length);
+                self.events.push_back(COMMAND_EVENT);
+            }
+            Happens::Flag => self.link_flags |= UNNAMED,
+        }
+    }
+
+    /// The block counts packets that have gone on an endpoint, and how many are left.
+    fn move_on(&mut self, endpoint: u32, gone: u32, left: u32) {
+        let old = self.register(endpoint);
+        let number = (old >> 21).wrapping_add(gone) & 0x1F;
+        self.set(endpoint, old & !(0x3FF << 16) | number << 21 | left << 16);
+    }
+
+    /// The firmware told the host that packets wait on an endpoint.
+    fn told(&mut self, ready: u32) {
+        match ready & 0x3F {
+            0x0B => self.plan(600, Happens::ReplyTaken),
+            0x07 => {
+                self.burst = ready >> 6 & 0x1F;
+                let next = RING + u32::try_from(self.taken % RING_SLOTS).unwrap_or(0) * PACKET_BYTES;
+                let armed = self.register(STREAM);
+                if self.setup.relay && self.register(STREAM_ADDRESS) != next
+                    || armed & 1 << 26 == 0
+                    || armed >> 16 & 0x1F != self.burst
+                {
+                    self.seen.wrong += 1;
+                }
+                self.count();
+                // the measured events spread over two microseconds
+                let after = self.setup.event_cycles - 120 + u64::from(self.below(240));
+                self.plan(after, Happens::BurstTaken);
+                if let Some(after) = self.setup.flag_after {
+                    self.plan(after, Happens::Flag);
+                }
+                if self.setup.ask_every.is_some_and(|every| self.readies.is_multiple_of(every))
+                    && self.readies > WARM_UP
+                    && self.seen.asked == self.seen.answered
+                {
+                    // one that is answered beside the test stream, and refused beside a relay
+                    self.commands.push_back(vec![0x0A, if self.setup.relay { 0xD4 } else { 0xD0 }]);
+                    self.seen.asked += 1;
+                    let after = u64::from(self.below(2000));
+                    self.plan(after, Happens::Command);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn count(&mut self) {
+        self.readies += 1;
+        let ended = self.ended.take();
+        if self.readies == WARM_UP {
+            self.counted_from = self.cycles;
+        } else if self.readies > WARM_UP {
+            self.seen.bursts += 1;
+            self.seen.cycles = self.cycles - self.counted_from;
+            if let Some(ended) = ended {
+                let class = usize::try_from((self.cycles - ended) * 4 / CYCLES_PER_US).unwrap_or(usize::MAX);
+                self.seen.answers[class.min(self.seen.answers.len() - 1)] += 1;
+            }
+        }
+    }
+
+    /// A number below `limit`, the same ones in every run.
+    fn below(&mut self, limit: u32) -> u32 {
+        self.random = self.random.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (self.random >> 16 & 0x7FFF) % limit
+    }
+
+    fn register(&self, at: u32) -> u32 {
+        let at = at as usize;
+        u32::from_le_bytes([self.blocks[at], self.blocks[at + 1], self.blocks[at + 2], self.blocks[at + 3]])
+    }
+
+    fn set(&mut self, at: u32, value: u32) {
+        let at = at as usize;
+        self.blocks[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn memory(&mut self, at: u32, bytes: usize) -> Option<&mut [u8]> {
+        let (memory, from) = match at {
+            RAMX..BLOCKS => (&mut self.ramx, RAMX),
+            RAM..RAMX => (&mut self.ram, RAM),
+            _ => (&mut self.code, 0),
+        };
+        let from = (at - from) as usize;
+        memory.get_mut(from..from + bytes)
+    }
+
+    /// The instruction at `at`, with whatever follows a short one.
+    pub fn fetch(&mut self, at: u32) -> Result<u32, String> {
+        if at < RAM {
+            self.slow += 1;
+            if self.slow == SLOW_CODE {
+                self.slow = 0;
+                self.cycles += 1;
+            }
+        }
+        let word = if at < BLOCKS { self.memory(at, 4) } else { None };
+        word.map(|bytes| value_of(bytes)).ok_or_else(|| format!("no code at {at:#x}"))
+    }
+
+    pub fn load(&mut self, at: u32, bytes: u32) -> Result<u32, String> {
+        if at < BLOCKS {
+            let found = self.memory(at, bytes as usize).map(|bytes| value_of(bytes));
+            return found.ok_or_else(|| format!("nothing to read at {at:#x}"));
+        }
+        if at >= TIMER {
+            if self.readies == 0 {
+                // the waits while the link comes up are not what is looked at
+                self.cycles += 24_000;
+            }
+            self.pass(0);
+            // it counts down at an eighth of the clock
+            #[allow(clippy::cast_possible_truncation)]
+            return Ok(if at == TIMER_COUNT { ((self.cycles / 8) as u32).wrapping_neg() } else { 0 });
+        }
+        let at = at - BLOCKS;
+        if at as usize + 4 > BLOCKS_BYTES {
+            return Err(format!("no register at {at:#x}"));
+        }
+        if !(USB..USB + 0x1000).contains(&at) {
+            self.pass(OTHER_READ);
+            let from = at as usize;
+            return Ok(match at {
+                PIN_LEVELS => 0xFF,
+                _ => value_of(&self.blocks[from..from + bytes as usize]),
+            });
+        }
+        self.pass(USB_READ);
+        let word = match at & !3 {
+            USB_STATUS => {
+                if self.readies > WARM_UP {
+                    self.seen.longest = self.seen.longest.max(self.cycles - self.looked);
+                }
+                self.looked = self.cycles;
+                self.events.front().copied().unwrap_or(0)
+            }
+            LINK_FLAGS => self.link_flags,
+            // a partner is there
+            LINK_STATUS => 1,
+            other => self.register(other),
+        };
+        let kept = if bytes == 4 { u32::MAX } else { (1 << (8 * bytes)) - 1 };
+        Ok(word >> (8 * (at & 3)) & kept)
+    }
+
+    pub fn store(&mut self, at: u32, bytes: u32, value: u32) -> Result<(), String> {
+        let written = &value.to_le_bytes()[..bytes as usize];
+        if at < BLOCKS {
+            let place =
+                self.memory(at, bytes as usize).ok_or_else(|| format!("nothing to write at {at:#x}"))?;
+            place.copy_from_slice(written);
+            return Ok(());
+        }
+        if at >= TIMER {
+            return Ok(());
+        }
+        let at = at - BLOCKS;
+        if at as usize + 4 > BLOCKS_BYTES {
+            return Err(format!("no register at {at:#x}"));
+        }
+        self.pass(if (USB..USB + 0x1000).contains(&at) { USB_WRITE } else { OTHER_WRITE });
+        match at {
+            USB_STATUS => {
+                if value & TRANSACTION != 0 {
+                    self.events.pop_front();
+                }
+                return Ok(());
+            }
+            LINK_FLAGS => {
+                self.link_flags &= !value;
+                return Ok(());
+            }
+            HSPI_FLAGS => {
+                self.blocks[at as usize] &= !written[0];
+                return Ok(());
+            }
+            USB_READY => self.told(value),
+            LINK_CTRL if value & 1 << 12 != 0 => self.plan(100_000, Happens::Link),
+            LINK_INT_CTRL if value != 0 => self.plan(100_000, Happens::Link),
+            CONTROL if value == 0x0401_0000 && self.stage >= 2 => {
+                self.plan(600, Happens::ControlTaken(self.stage - 2));
+            }
+            CREDIT_PORT
+                if (self.register(at) ^ value) & CREDIT_LINE != 0 && self.blocks[HSPI as usize + 1] != 0 =>
+            {
+                // the design sends as soon as it has a credit, one frame after the other
+                let from = self.last_frame.max(self.cycles + 200);
+                self.last_frame = from + self.setup.frame_cycles;
+                self.frames.push_back(self.last_frame);
+            }
+            _ => {}
+        }
+        let from = at as usize;
+        self.blocks[from..from + bytes as usize].copy_from_slice(written);
+        Ok(())
+    }
+}
+
+/// Up to four bytes as a number, the lowest first.
+fn value_of(bytes: &[u8]) -> u32 {
+    bytes.iter().rev().fold(0, |sum, &byte| sum << 8 | u32::from(byte))
+}

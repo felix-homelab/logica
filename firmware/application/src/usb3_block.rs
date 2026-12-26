@@ -14,12 +14,17 @@
 //! has been pointed at the frame's place and that place is free.
 
 use core::ptr::{read_volatile, write_volatile};
-use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience, SILENT_MS, Silence};
 
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::{DuringRelay, REPLY_BYTES, during_relay, refuse_relaying};
 use logica_dla_firmware::events::{
-    Aside, Block, Burst, Event, LOOK_US, SEQUENCE, TICKS_PER_US, TRANSACTION, acknowledge,
+    Again, Aside, Block, Burst, Event, LOOK_US, Later, SEQUENCE, TICKS_PER_US, TRANSACTION, acknowledge,
+};
+use logica_dla_firmware::failure::{
+    self, Asked, BETWEEN_BURSTS, HEAD_WORDS, HELD_LOOKS_AGAIN, NO_SEARCH, READY_GAP_US, REPLY_LEFT_MS,
+    RESTARTS_SILENT, Reason, SPACED_READY, SideState, State, Step, StreamMet, StreamState, UNARMED_MS,
 };
 use logica_dla_firmware::hspi::{SC_NUMBER, SC_TOGGLE};
 use logica_dla_firmware::link::{Host, Seen};
@@ -30,12 +35,12 @@ use logica_dla_firmware::usb3::{
     LINK_READY, RECORD_LAST, RECORD_SURVEY, REQUEST_EVENT, SET_UP, STAGE_DATA_OUT, STAGE_IN_TAKEN,
     STAGE_STATUS, STAGE_UNEXPECTED, START_ADDRESSED, START_READY, START_RECOVERY, START_RESET, START_SET_UP,
     STAYED_BUSY, STREAM_AWAY_TICKS, STREAM_BUSY_TICKS, STREAM_ENDED, STREAM_GIVEN_UP, STREAM_MISCOUNTED,
-    STREAM_NUDGED, STREAM_RESET, STREAM_STARVED, STREAM_TROUBLE, STREAM_UNSETTLED, StreamTest, Survey, TRIED,
-    Trial, USB_STATUS_EVENT,
+    STREAM_NUDGED, STREAM_QUICK, STREAM_RESET, STREAM_STARVED, STREAM_TROUBLE, STREAM_UNSETTLED, StreamTest,
+    Survey, TRIED, Trial, USB_STATUS_EVENT,
 };
 use logica_dla_firmware::usb3_control::{BULK_BYTES, Control, EP0_BYTES, STREAM_ENDPOINT, control};
 
-use crate::ch569::{Reg, TICKS_PER_MS, feed_watchdog, now, relay, ticks_since, wait_ms};
+use crate::ch569::{Reg, TICKS_PER_MS, failures, feed_watchdog, now, relay, ticks_since, wait_ms};
 
 const fn register(offset: usize) -> Reg<u32> {
     Reg::at(0x4000_8000 + offset)
@@ -46,6 +51,7 @@ const LINK_CTRL: Reg<u32> = register(0x04);
 const LINK_INT_CTRL: Reg<u32> = register(0x08);
 const LINK_INT_FLAG: Reg<u32> = register(0x0C);
 const LINK_STATUS: Reg<u32> = register(0x10);
+const LINK_ERR_CNT: Reg<u32> = register(0x1C);
 const USB_CONTROL: Reg<u32> = register(0x20);
 const USB_STATUS: Reg<u32> = register(0x24);
 const USB_FC_CTRL: Reg<u32> = register(0x44);
@@ -87,6 +93,26 @@ const EP0_IS_STATUS: u32 = 1 << 29;
 const COMMAND_BUFFER: u32 = 0x2002_0400;
 const REPLY_BUFFER: u32 = 0x2002_0A00;
 const _: () = assert!(TICKS_PER_US * 1000 == TICKS_PER_MS, "events.rs counts in the timer's ticks");
+
+/// Whether two "ready"s are kept apart ([`SPACED_READY`]), and when the last one went.
+static SPACED: AtomicBool = AtomicBool::new(false);
+static TOLD: AtomicU32 = AtomicU32::new(0);
+
+/// Sends the host a "ready". The only place that does.
+#[inline(always)]
+fn tell_host(value: u32) {
+    if SPACED.load(Relaxed) {
+        wait_to_tell();
+    }
+    USB_FC_CTRL.write(value);
+}
+
+#[cold]
+#[inline(never)]
+fn wait_to_tell() {
+    while ticks_since(TOLD.load(Relaxed)) < READY_GAP_US * TICKS_PER_US {}
+    TOLD.store(now(), Relaxed);
+}
 
 /// The block's registers, as the handling of events reaches them (`events.rs`).
 struct Registers;
@@ -132,7 +158,7 @@ impl Block for Registers {
     }
     #[inline(always)]
     fn tell(&mut self, value: u32) {
-        USB_FC_CTRL.write(value);
+        tell_host(value);
     }
     #[inline(always)]
     fn now(&mut self) -> u32 {
@@ -158,9 +184,23 @@ fn take_command(tell: bool) -> u32 {
     let kept = UEP2_RX_CTRL.read() & SEQUENCE;
     UEP2_RX_CTRL.write(kept | BULK_TAKE_ONE);
     if tell {
-        USB_FC_CTRL.write(COMMAND_READY);
+        tell_host(COMMAND_READY);
     }
     kept >> 21
+}
+
+/// Lets the host take the reply in its buffer. Gives the sequence number it is armed with.
+fn send_reply() -> u32 {
+    UEP2_TX_DMA.write(REPLY_BUFFER);
+    let kept = UEP2_TX_CTRL.read() & SEQUENCE;
+    UEP2_TX_CTRL.write(kept | BULK_SEND_ONE | REPLY_PACKET);
+    tell_host(REPLY_READY);
+    kept >> 21
+}
+
+/// The sequence number in an endpoint's control register.
+fn sequence(control: u32) -> u8 {
+    ((control & SEQUENCE) >> 21).to_le_bytes()[0]
 }
 
 /// The packet that waits on the command endpoint.
@@ -183,6 +223,10 @@ struct Ep0 {
     /// The host started the command's endpoint again, and it was armed; and the reply's.
     commands_reset: bool,
     replies_reset: bool,
+    /// The host started this endpoint again with a request of its own.
+    halt_cleared: Option<u8>,
+    /// The request reads the record of a failure and leaves no trace in what is kept.
+    unnoted: bool,
     /// What the host has done to set the device up.
     host: Host,
 }
@@ -209,25 +253,43 @@ enum Stage {
 }
 
 /// Handles one event on endpoint 0 (`usb3-research.md`, section 4). Every answer is one
-/// packet: nothing this device says is longer than 512 bytes.
-fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms: u32) {
+/// packet: nothing this device says is longer than 512 bytes. `now` gives the state of the link.
+/// `kept` is the control register of an event that was acknowledged before and waited ([`Later`]).
+#[inline(never)]
+fn endpoint0(
+    state: &mut Ep0,
+    in_taken: bool,
+    kept: Option<u32>,
+    bulk: bool,
+    trial: &mut Trial,
+    ms: u32,
+    now: &dyn Fn() -> State,
+) {
+    // a second write would clear an event that has come since
+    let acknowledge = |event: Event| {
+        if kept.is_none() {
+            acknowledge(&mut Registers, event);
+        }
+    };
     if in_taken {
         if state.stage != Stage::DataIn {
-            acknowledge(&mut Registers, Event::CONTROL_IN);
+            acknowledge(Event::CONTROL_IN);
             trial.note_last(STAGE_UNEXPECTED, ms);
             return;
         }
         UEP0_TX_CTRL.write(0);
-        acknowledge(&mut Registers, Event::CONTROL_IN);
+        acknowledge(Event::CONTROL_IN);
         state.stage = Stage::Status;
-        trial.note_last(STAGE_IN_TAKEN, ms);
+        if !state.unnoted {
+            trial.note_last(STAGE_IN_TAKEN, ms);
+        }
         // the data has gone: take the host's status stage
-        USB_FC_CTRL.write(EP0_READY);
+        tell_host(EP0_READY);
         UEP0_RX_CTRL.write(EP0_TAKE_ONE);
         UEP0_TX_CTRL.write(EP0_SEND_ONE);
         return;
     }
-    let event = UEP0_RX_CTRL.read();
+    let event = kept.unwrap_or_else(|| UEP0_RX_CTRL.read());
     if event & EP0_IS_SETUP != 0 {
         let mut setup = [0u8; 8];
         for (index, byte) in setup.iter_mut().enumerate() {
@@ -235,8 +297,19 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
             *byte = unsafe { read_volatile((EP0_BUFFER as *const u8).add(index)) };
         }
         UEP0_RX_CTRL.write(0);
-        acknowledge(&mut Registers, Event::CONTROL_OUT);
+        acknowledge(Event::CONTROL_OUT);
         state.host.request(&setup);
+        let asked = failure::asked(&setup);
+        state.unnoted = asked.is_some();
+        if let Some(asked) = asked {
+            let length = usize::from(u16::from_le_bytes([setup[6], setup[7]]));
+            put_record(asked, now);
+            let bytes = if asked == Asked::Held { failure::RECORD_BYTES } else { 4 * HEAD_WORDS };
+            state.stage = Stage::DataIn;
+            tell_host(EP0_READY);
+            UEP0_TX_CTRL.write(EP0_SEND_ONE | u32::try_from(bytes.min(length)).unwrap_or(0));
+            return;
+        }
         let kind = if setup[0] & 0x60 == 0 && setup[1] == 6 {
             REQUEST_EVENT | DESCRIPTOR_EVENT | (setup[3] & 0x3F)
         } else {
@@ -257,13 +330,13 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
                     unsafe { write_volatile((EP0_BUFFER as *mut u8).add(index), byte) };
                 }
                 state.stage = Stage::DataIn;
-                USB_FC_CTRL.write(EP0_READY);
+                tell_host(EP0_READY);
                 UEP0_TX_CTRL.write(EP0_SEND_ONE | u32::try_from(data.len()).unwrap_or(0));
                 return;
             }
             Control::Stall => {
                 state.stage = Stage::Idle;
-                USB_FC_CTRL.write(EP0_READY);
+                tell_host(EP0_READY);
                 if setup[0] & 0x80 != 0 {
                     UEP0_TX_CTRL.write(EP0_STALL);
                 } else {
@@ -287,15 +360,18 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
                 }
             }
             Control::ClearHalt(COMMAND_ENDPOINT) if bulk => {
+                state.halt_cleared = Some(COMMAND_ENDPOINT);
                 state.commands_reset = true;
                 UEP2_RX_CTRL.write(0);
                 take_command(true);
             }
             Control::ClearHalt(REPLY_ENDPOINT) if bulk => {
+                state.halt_cleared = Some(REPLY_ENDPOINT);
                 state.replies_reset = true;
                 UEP2_TX_CTRL.write(0);
             }
             Control::ClearHalt(STREAM_ENDPOINT) if bulk => {
+                state.halt_cleared = Some(STREAM_ENDPOINT);
                 state.stream_reset = true;
                 UEP1_TX_CTRL.write(0);
             }
@@ -303,11 +379,13 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
             Control::ClearHalt(_) | Control::Acknowledge => {}
         }
         // no data, or data from the host: one arming takes whichever comes
-        USB_FC_CTRL.write(EP0_READY);
+        tell_host(EP0_READY);
         UEP0_RX_CTRL.write(EP0_TAKE_ONE);
     } else if event & EP0_IS_STATUS != 0 {
         state.stage = Stage::Idle;
-        trial.note_last(STAGE_STATUS, ms);
+        if !state.unnoted {
+            trial.note_last(STAGE_STATUS, ms);
+        }
         if let Some(address) = state.pending_address.take() {
             USB_CONTROL.write((USB_CONTROL.read() & 0x00FF_FFFF) | (u32::from(address) << 24));
             trial.ended |= ADDRESSED;
@@ -315,20 +393,42 @@ fn endpoint0(state: &mut Ep0, in_taken: bool, bulk: bool, trial: &mut Trial, ms:
         }
         UEP0_RX_CTRL.write(0);
         UEP0_TX_CTRL.write(0);
-        acknowledge(&mut Registers, Event::CONTROL_OUT);
+        acknowledge(Event::CONTROL_OUT);
     } else if state.stage != Stage::DataOut {
-        acknowledge(&mut Registers, Event::CONTROL_OUT);
+        acknowledge(Event::CONTROL_OUT);
         // an event without a setup packet, a status stage or awaited data in it: a second
         // report of one that has been handled
         trial.note_last(STAGE_UNEXPECTED, ms);
     } else {
         UEP0_RX_CTRL.write(0);
-        acknowledge(&mut Registers, Event::CONTROL_OUT);
+        acknowledge(Event::CONTROL_OUT);
         state.stage = Stage::Status;
         trial.note_last(STAGE_DATA_OUT, ms);
         // data from the host: now its status stage
-        USB_FC_CTRL.write(EP0_READY);
+        tell_host(EP0_READY);
         UEP0_RX_CTRL.write(EP0_TAKE_ONE);
+    }
+}
+
+/// Puts the record of a failure into endpoint 0's buffer, or the head of one of now. Zeros say
+/// that none is held.
+#[cold]
+#[inline(never)]
+fn put_record(asked: Asked, now: &dyn Fn() -> State) {
+    const _: () = assert!(failure::RECORD_BYTES <= EP0_BYTES);
+    let put = |at: usize, word: u32| {
+        // SAFETY: at most 512 bytes into the 512-byte buffer.
+        unsafe { write_volatile((EP0_BUFFER as *mut u32).add(at), word) };
+    };
+    match asked {
+        Asked::Now => {
+            let head = failures().head(Reason::Now, 0, &now());
+            head.iter().enumerate().for_each(|(at, &word)| put(at, word));
+        }
+        Asked::Held => match failures().held() {
+            Some(record) => record.iter().enumerate().for_each(|(at, &word)| put(at, word)),
+            None => (0..failure::WORDS).for_each(|at| put(at, 0)),
+        },
     }
 }
 
@@ -375,6 +475,7 @@ fn settled() -> bool {
 }
 
 /// Sets the PHY's power state, 0 to 3.
+#[inline(never)]
 fn power(state: u32, trial: &mut Trial) {
     if !settled() {
         trial.ended |= STAYED_BUSY;
@@ -382,6 +483,7 @@ fn power(state: u32, trial: &mut Trial) {
     LINK_CTRL.write((LINK_CTRL.read() & !3) | state);
 }
 
+#[inline(never)]
 fn start(trial: &mut Trial, serve: Serve, link_cfg: u32) {
     LINK_CFG.write(link_cfg);
     LINK_CTRL.write(0x12);
@@ -407,6 +509,7 @@ fn start(trial: &mut Trial, serve: Serve, link_cfg: u32) {
     LINK_CTRL.write(0x2);
 }
 
+#[inline(never)]
 fn stop(trial: &mut Trial) {
     power(2, trial);
     LINK_CFG.write(0x28);
@@ -451,6 +554,20 @@ pub struct Port {
     reply: Aside,
     /// When they were last looked at for an event that was lost.
     looked: u32,
+    /// Which behaviours the host has switched ([`failure`]), and the events that wait for the end
+    /// of a burst.
+    behaviour: u8,
+    later: Later,
+    /// How long nothing was heard, whether something was since the last look, and whether that has
+    /// lasted so long that the block is to be started again.
+    silence: Silence,
+    heard: bool,
+    silent: bool,
+    /// When the last reply was armed, for how long no command could come, and when the loop last
+    /// came by.
+    replied: u32,
+    unarmed_ms: u32,
+    turned: u32,
 }
 
 /// A stream on its way: the packets in a burst, the bursts still to send (`None` for a relay
@@ -474,6 +591,8 @@ struct Stream {
     away: u32,
     busy: u32,
     events: u32,
+    /// How many of those events the relay's short path answered.
+    quick: u32,
     /// The least ticks from noticing a burst's end to the relay's short-path arming.
     arm_ticks: u32,
     /// How often a command's or a reply's event met another, and how often one was lost.
@@ -491,6 +610,84 @@ impl Stream {
         self.events = self.events.wrapping_add(1);
         self.left = self.left.map(|left| left - 1);
         self.number = self.number.wrapping_add(1);
+    }
+}
+
+impl Stream {
+    /// The burst as a step meets it, at the timer's reading `at`.
+    fn met(&self, at: u32) -> StreamMet {
+        StreamMet {
+            number: self.number,
+            armed_for: if self.burst.waiting == 0 { u32::MAX } else { self.burst.armed.wrapping_sub(at) },
+            crossed: self.burst.crossed.to_le_bytes()[0],
+            lost: self.burst.lost.to_le_bytes()[0],
+        }
+    }
+
+    fn state(&self) -> StreamState {
+        let (sequence, repeats) = self.burst.stands();
+        let relay = self.relay.as_ref();
+        let (received, _, taken) = relay.map_or((0, 0, 0), |relay| relay.ring.counts());
+        let byte = |value: u32| value.to_le_bytes()[0];
+        StreamState {
+            number: self.number,
+            waiting: byte(self.burst.waiting),
+            sequence: byte(sequence),
+            packets: byte(self.packets),
+            relay: relay.is_some(),
+            repeats,
+            armed_for: ticks_since(self.burst.armed),
+            frames: u16::try_from(received.wrapping_sub(taken)).unwrap_or(u16::MAX),
+            starved: relay.map_or(0, |relay| relay.starved),
+            trouble: relay.map_or(0, |relay| relay.trouble),
+            stops: self.stops,
+            crossed: self.burst.crossed,
+            lost: self.burst.lost,
+            held: self.burst.holds,
+        }
+    }
+}
+
+/// The control registers of the stream's, the command's and the reply's endpoint.
+fn bulk_controls() -> [u32; 3] {
+    [UEP1_TX_CTRL.read(), UEP2_RX_CTRL.read(), UEP2_TX_CTRL.read()]
+}
+
+/// The state of the link, with the endpoints' control registers as they were read.
+#[inline(never)]
+fn state_of(
+    stream: Option<&Stream>,
+    sides: [&Aside; 2],
+    later: &Later,
+    [stream_ctrl, command_ctrl, reply_ctrl]: [u32; 3],
+) -> State {
+    let side = |side: &Aside, event: Event| {
+        let (armed, repeats, counts) = side.stands();
+        SideState {
+            armed: armed.map(|armed| armed.to_le_bytes()[0]),
+            repeats,
+            counts,
+            later: later.has(event),
+        }
+    };
+    State {
+        registers: failure::Registers {
+            usb_status: USB_STATUS.read(),
+            usb_control: USB_CONTROL.read(),
+            link_status: LINK_STATUS.read(),
+            link_ctrl: LINK_CTRL.read(),
+            link_flags: LINK_INT_FLAG.read(),
+            uep_cfg: UEP_CFG.read(),
+            link_err_count: LINK_ERR_CNT.read(),
+            stream_ctrl,
+            command_ctrl,
+            reply_ctrl,
+            control_rx: UEP0_RX_CTRL.read(),
+            control_tx: UEP0_TX_CTRL.read(),
+        },
+        stream: stream.map(Stream::state),
+        command: side(sides[0], Event::COMMAND),
+        reply: side(sides[1], Event::REPLY),
     }
 }
 
@@ -558,17 +755,21 @@ const STREAM_BUFFER: u32 = 0x2002_1000;
 
 impl Port {
     /// Switches the block on. The USB 2 device must be off.
+    #[inline(never)]
     pub fn start(serve: Serve) -> Self {
         Self::start_with(serve, LINK_CFG_USUAL)
     }
 
     /// The same, with another link configuration than the usual one.
+    #[inline(never)]
     pub fn start_with(serve: Serve, link_cfg: u32) -> Self {
         let mut trial = Trial::new();
         if serve != Serve::Link {
             trial.survey = RECORD_LAST;
         }
         start(&mut trial, serve, link_cfg);
+        let behaviour = failures().behaviour();
+        SPACED.store(behaviour & SPACED_READY != 0, Relaxed);
         Self {
             serve,
             link_cfg,
@@ -588,12 +789,91 @@ impl Port {
             command: Aside::default(),
             reply: Aside::default(),
             looked: now(),
+            behaviour,
+            later: Later::default(),
+            silence: Silence::default(),
+            heard: false,
+            silent: false,
+            replied: now(),
+            unarmed_ms: 0,
+            turned: now(),
+        }
+    }
+
+    /// Notes a step for the record of a failure.
+    #[cold]
+    #[inline(never)]
+    fn step(&self, step: Step, detail: u8, at: u32) {
+        let met = self.stream.as_ref().map(|stream| stream.met(at));
+        failures().step(step, detail, at, met.as_ref());
+    }
+
+    /// Something went wrong: has the record made, with the endpoints' control registers as they
+    /// were read, unless one is held already.
+    #[cold]
+    #[inline(never)]
+    fn trouble(&self, reason: Reason, detail: u32, controls: [u32; 3]) {
+        let state = state_of(self.stream.as_ref(), [&self.command, &self.reply], &self.later, controls);
+        failures().trouble(reason, detail, &state, now());
+    }
+
+    /// The link was reset or went down.
+    #[cold]
+    #[inline(never)]
+    fn link_trouble(&self, flags: u32) {
+        self.stream_moved();
+        if self.stream.is_some() {
+            self.trouble(Reason::LinkLost, flags, bulk_controls());
+        } else if self.ep0.configuration != 0 {
+            self.trouble(Reason::LinkReset, flags, bulk_controls());
+        }
+    }
+
+    /// Whether the burst that was told of again has been taken since, which lets its record go.
+    fn stream_moved(&self) {
+        if let Some(stream) = &self.stream {
+            failures().stream_at(stream.number, stream.burst.waiting);
+        }
+    }
+
+    /// Looks for what no event says: a reply the host does not take while a stream runs, and a
+    /// command endpoint that is not armed. Once in a millisecond or less often.
+    #[inline(never)]
+    pub fn watch(&mut self, passed_ms: u32) {
+        self.stream_moved();
+        if self.stream.is_some()
+            && self.reply.stands().0.is_some()
+            && !self.later.has(Event::REPLY)
+            && ticks_since(self.replied) > REPLY_LEFT_MS * TICKS_PER_MS
+        {
+            self.trouble(Reason::ReplyLeft, 0, bulk_controls());
+        }
+        let unarmed = self.ep0.configuration != 0 && self.command.stands().0.is_none();
+        let before = self.unarmed_ms;
+        self.unarmed_ms = if unarmed { before.saturating_add(passed_ms) } else { 0 };
+        if before < UNARMED_MS && self.unarmed_ms >= UNARMED_MS {
+            self.trouble(Reason::CommandUnarmed, 0, bulk_controls());
+        }
+        let burst = self.stream.as_ref().filter(|stream| stream.burst.waiting != 0);
+        let reply = self.reply.stands().0.map(|armed| (u32::MAX, armed));
+        let waits = burst.map(|stream| (stream.number, stream.burst.waiting)).or(reply);
+        let heard = core::mem::take(&mut self.heard);
+        if self.silence.lasts(passed_ms, waits, heard)
+            && self.behaviour & RESTARTS_SILENT != 0
+            && !self.silent
+        {
+            // the loop outside takes the link for lost and starts it afresh (`link.rs`)
+            self.silent = true;
+            let sides = [&self.command, &self.reply];
+            let state = state_of(self.stream.as_ref(), sides, &self.later, bulk_controls());
+            failures().silent(SILENT_MS, &state, now());
         }
     }
 
     /// Starts sending on the stream endpoint: a test pattern, or the frames that come from
     /// the FPGA. The link must be set up; for a relay the HSPI block must be on, with its two
     /// buffers in turn.
+    #[inline(never)]
     pub fn stream(&mut self, test: StreamTest) {
         let packets = u32::from(test.packets);
         let relay = if test.relay {
@@ -635,10 +915,12 @@ impl Port {
             away: 0,
             busy: 0,
             events: 0,
+            quick: 0,
             arm_ticks: test.arm_ticks(TICKS_PER_MS),
             crossed: 0,
             lost: 0,
         });
+        self.step(Step::StreamStarted, test.packets, now());
         self.send_burst();
     }
 
@@ -663,8 +945,15 @@ impl Port {
 
     /// Tells the host again that the stream waits, when nothing was taken for a while: a
     /// "ready" can be lost while the link is not in U0.
+    #[inline(never)]
     fn nudge_stream(&mut self) {
         let Some(stream) = &mut self.stream else { return };
+        if stream.away > u32::MAX / 2 {
+            // the sums are full after five minutes: the later bursts count for more from here on
+            for sum in [&mut stream.away, &mut stream.busy, &mut stream.events, &mut stream.quick] {
+                *sum /= 2;
+            }
+        }
         if ticks_since(stream.burst.armed) < NUDGE_MS * TICKS_PER_MS {
             return;
         }
@@ -678,15 +967,38 @@ impl Port {
             // A program that is still there, frozen for those two seconds, would wait for
             // ever: the endpoint is halted, so that its read fails. Starting the endpoint
             // again, or the next stream, clears it.
-            Look::GiveUp => self.halt_stream(STREAM_GIVEN_UP),
+            Look::GiveUp => {
+                failures().given_up();
+                self.halt_stream(STREAM_GIVEN_UP);
+            }
             Look::TellAgain => {
-                USB_FC_CTRL.write(0x7 | (waiting << 6));
                 // noted once for a burst, however long the host stays away
                 if stream.nudged != stream.number {
-                    stream.nudged = stream.number;
-                    self.trial.note_last(STREAM_NUDGED, stream.number);
+                    let number = stream.number;
+                    stream.nudged = number;
+                    self.trial.note_last(STREAM_NUDGED, number);
+                    self.step(Step::ToldAgain, waiting.to_le_bytes()[0], now());
+                    self.trouble(Reason::ToldAgain, 0, bulk_controls());
                 }
+                tell_host(0x7 | (waiting << 6));
             }
+        }
+    }
+
+    /// Notes what a stream's steps took on average and how its frames came.
+    #[inline(never)]
+    fn note_times(&mut self, stream: &Stream) {
+        let events = stream.events.max(1);
+        self.trial.note_last(STREAM_UNSETTLED, stream.burst.settled);
+        self.trial.note_last(STREAM_AWAY_TICKS, stream.away / events);
+        self.trial.note_last(STREAM_BUSY_TICKS, stream.busy / events);
+        if let Some(relay) = &stream.relay {
+            self.trial.note_last(STREAM_TROUBLE, relay.trouble);
+            self.trial.note_last(STREAM_STARVED, relay.starved);
+            // a share, since sixteen bits hold the count of one second only
+            let long = events.leading_zeros() < 12;
+            let (quick, of) = if long { (stream.quick >> 4, events >> 4) } else { (stream.quick, events) };
+            self.trial.note_last(STREAM_QUICK, quick * 1000 / of);
         }
     }
 
@@ -695,11 +1007,18 @@ impl Port {
         if let Some(stream) = self.end_stream() {
             UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
             self.trial.note_last(why, stream.number);
+            if stream.relay.is_some() {
+                // a relay without an end is always stopped
+                self.note_times(&stream);
+            }
+            failures().stream_ends();
+            failures().step(Step::StreamEnded, why, now(), Some(&stream.met(now())));
         }
     }
 
     /// Ends the stream, and a relay with it: the HSPI block's buffers are pointed back where
     /// the commands read them. Frames still on their way go there.
+    #[inline(never)]
     fn end_stream(&mut self) -> Option<Stream> {
         let stream = self.stream.take();
         if stream.as_ref().is_some_and(|stream| stream.relay.is_some()) {
@@ -717,26 +1036,39 @@ impl Port {
         stream
     }
 
-    /// While a stream runs, its endpoint is looked at many times for each look at everything
+    /// While a stream runs, its endpoint is looked at many times for each part of everything
     /// else: the time from a burst's end to the next one's arming is what limits the rate.
     /// The endpoint comes first, so that a burst's end is seen as soon as it can be; when it
     /// has none, a relay's HSPI block is looked at, and a burst whose frames have all come is
-    /// armed. Gives way as soon as anything else has happened.
+    /// armed. The loop calls this before each of its parts, and it gives way at the best moment
+    /// for one: right after an arming, when the burst's end is furthest away and a relay's block
+    /// has just been looked at. Another endpoint's event does not wait for that, and nothing
+    /// waits for more than [`STREAM_LOOKS`]. The link's flags and packets are no reason to give
+    /// way sooner: when they were, the whole loop ran once a burst, 13 µs in which nobody looked
+    /// here, and the relay lost a tenth of its rate (firmware/usb3-research.md).
     #[unsafe(link_section = ".data.stream")]
     #[inline(never)]
-    fn serve_stream(&mut self) {
+    pub fn serve_stream(&mut self) {
+        let search = self.behaviour & NO_SEARCH == 0;
+        let mut armed = false;
         for look in 0..STREAM_LOOKS {
             let Some(stream) = &mut self.stream else { return };
+            if stream.burst.waiting == 0 && self.later.any() {
+                // what waited for the burst's end comes before the next one
+                return;
+            }
             let status = USB_STATUS.read();
             if Event::STREAM.is_named_by(status) {
                 self.stream_event(false);
+                armed = true;
                 continue;
             }
             if (look % LOST_EVERY == 0 || stream.burst.is_unsure())
                 && status & TRANSACTION == 0
-                && stream.burst.look(&mut Registers)
+                && stream.burst.finds(&mut Registers, search)
             {
                 self.stream_event(true);
+                armed = true;
                 continue;
             }
             if let Some(stream) = &mut self.stream
@@ -745,9 +1077,10 @@ impl Port {
                 relay_look(relay);
                 if stream.burst.waiting == 0 && relay.ring.burst_ready() {
                     self.send_burst();
+                    armed = true;
                 }
             }
-            if status & (TRANSACTION | USB_LINK_PACKET) != 0 || LINK_INT_FLAG.read() != 0 {
+            if armed || status & TRANSACTION != 0 {
                 return;
             }
         }
@@ -769,8 +1102,10 @@ impl Port {
         let Some(mut event) = stream.burst.ended(block, late) else { return };
         let armed = stream.burst.armed;
         // The usual case first and with as little as can be before the host is told: the
-        // burst has gone whole and another follows.
-        if stream.burst.is_whole(event)
+        // burst has gone whole and another follows. Events that wait for this end come first.
+        let at_once = !self.later.any();
+        if at_once
+            && stream.burst.is_whole(event)
             && let Some(left) = stream.left
             && left > 1
             && stream.relay.is_none()
@@ -787,10 +1122,18 @@ impl Port {
         // address written in the first 0.3 µs is at times taken bursts later
         // (firmware/usb3-research.md): so the register is read until two readings agree and the
         // least time has passed, and only then is the next burst armed, before any bookkeeping.
-        if stream.burst.is_whole(event)
+        let whole = stream.burst.is_whole(event);
+        if at_once
+            && whole
             && stream.left.is_none_or(|left| left > 1)
             && let Some(relay) = &mut stream.relay
-            && let Some(slot) = relay.ring.burst_after_ready()
+            && let Some(slot) = {
+                // only a look moves the ring on: the frames may be there and not counted yet
+                if relay.ring.burst_after_ready().is_none() {
+                    relay_look(relay);
+                }
+                relay.ring.burst_after_ready()
+            }
         {
             let steady = stream.burst.steady(block, event, noticed, stream.arm_ticks);
             if let Some(control) = steady
@@ -798,6 +1141,7 @@ impl Port {
             {
                 stream.burst.follow(block, control, slot_address(slot), stream.packets);
                 relay.ring.burst_taken();
+                stream.quick = stream.quick.wrapping_add(1);
                 stream.followed(armed, noticed);
                 return;
             }
@@ -833,19 +1177,16 @@ impl Port {
             }
         }
         if stream.left == Some(0) {
-            let (stops, events, settled) = (stream.stops, stream.events.max(1), stream.burst.settled);
-            let (away, busy) = (stream.away / events, stream.busy / events);
-            let relayed = stream.relay.as_ref().map(|relay| (relay.trouble, relay.starved));
-            self.end_stream();
+            let stops = stream.stops;
+            let ended = self.end_stream();
+            // all of it was taken
+            failures().stream_at(u32::MAX, 0);
             self.trial.note_last(STREAM_ENDED, stops);
-            self.trial.note_last(STREAM_UNSETTLED, settled);
-            self.trial.note_last(STREAM_AWAY_TICKS, away);
-            self.trial.note_last(STREAM_BUSY_TICKS, busy);
-            if let Some((trouble, starved)) = relayed {
-                self.trial.note_last(STREAM_TROUBLE, trouble);
-                self.trial.note_last(STREAM_STARVED, starved);
+            failures().step(Step::StreamEnded, STREAM_ENDED, now(), None);
+            if let Some(stream) = &ended {
+                self.note_times(stream);
             }
-        } else {
+        } else if at_once {
             self.send_burst();
             if let Some(stream) = &mut self.stream
                 && stream.burst.waiting == 0
@@ -860,34 +1201,58 @@ impl Port {
     }
 
     /// Handles one event on the command or the reply endpoint (`usb3-research.md`, section 5);
-    /// `late` when it was lost. Returns whether a command arrived.
+    /// `late` when it was lost. Returns whether a command arrived. What is noted of it is noted
+    /// after the host has been told.
     fn bulk_event(
         &mut self,
         event: Event,
         late: bool,
+        put_off: bool,
         command: &mut dyn FnMut(&[u8], &mut [u8; REPLY_BYTES]) -> bool,
     ) -> bool {
         let block = &mut Registers;
+        let noticed = now();
+        self.heard = true;
         let reply_taken = event == Event::REPLY;
+        let which = if reply_taken { 3 } else { 2 };
         let side = if reply_taken { &mut self.reply } else { &mut self.command };
-        let Some(control) = side.ended(block, event, late) else { return false };
+        let ended = side.ended(block, event, late);
+        // one that was put off or held has been acknowledged already
+        let acknowledged = put_off || ended.is_none();
+        let Some(control) = ended.or_else(|| self.held(event, which, noticed)) else { return false };
         let packet = command_packet();
+        let code = packet.get(1).copied().unwrap_or(0);
         let relaying = self.stream.as_ref().is_some_and(|stream| stream.relay.is_some());
         let during = (relaying && !reply_taken).then(|| during_relay(packet));
         if during == Some(DuringRelay::EndsIt) {
+            self.stream_moved();
             self.drop_stream(STREAM_RESET);
+            if acknowledged {
+                // the next turn takes it from here again
+                self.later.put(event, noticed);
+            }
             // the design is stopped first; the next turn takes the command, whose event stays
             // unacknowledged until then, or which is found again without one
             self.orphaned = true;
             return false;
         }
-        let crossed = side.take(block, event, control);
+        let side = if reply_taken { &mut self.reply } else { &mut self.command };
+        // what is there after one that was acknowledged before has not crossed it
+        let crossed = side.take(block, event, control) && !acknowledged;
         if let Some(stream) = &mut self.stream {
             stream.crossed = stream.crossed.wrapping_add(u32::from(crossed));
             stream.lost = stream.lost.wrapping_add(u32::from(late));
         }
+        if crossed {
+            failures().crossed();
+        }
+        if late {
+            self.step(Step::Lost, which, noticed);
+        }
         if reply_taken {
             // the reply has gone: nothing more to send until the next one
+            self.step(Step::ReplyTaken, sequence(control), noticed);
+            failures().reply_taken();
             return false;
         }
         // SAFETY: RAMX set aside for the reply; the block reads it only while it is armed, which
@@ -897,15 +1262,65 @@ impl Port {
             Some(DuringRelay::Refused) => refuse_relaying(packet, reply),
             _ => command(packet, reply),
         };
+        // a command may have switched it; the packet itself is gone once the endpoint is armed
+        self.behaviour = failures().behaviour();
+        SPACED.store(self.behaviour & SPACED_READY != 0, Relaxed);
         if answered {
-            UEP2_TX_DMA.write(REPLY_BUFFER);
-            let kept = UEP2_TX_CTRL.read() & SEQUENCE;
-            self.reply.arm(kept >> 21);
-            UEP2_TX_CTRL.write(kept | BULK_SEND_ONE | REPLY_PACKET);
-            USB_FC_CTRL.write(REPLY_READY);
+            self.replied = now();
+            self.reply.arm(send_reply());
         }
         self.command.arm(take_command(true));
+        self.step(Step::Command, code, noticed);
+        if answered {
+            self.step(
+                Step::Answered,
+                self.reply.stands().0.map_or(0xFF, |armed| armed.to_le_bytes()[0]),
+                now(),
+            );
+        }
         true
+    }
+
+    /// An event of the command's or the reply's endpoint was held for a second report: with
+    /// [`HELD_LOOKS_AGAIN`], whether it was a real one after all.
+    #[cold]
+    #[inline(never)]
+    fn held(&mut self, event: Event, which: u8, noticed: u32) -> Option<u32> {
+        self.step(Step::Held, which, noticed);
+        if self.behaviour & HELD_LOOKS_AGAIN == 0 {
+            return None;
+        }
+        let reply = event == Event::REPLY;
+        let side = if reply { &self.reply } else { &self.command };
+        match side.look_again(&mut Registers, event) {
+            Again::Nothing => None,
+            Again::Tell => {
+                tell_host(if reply { REPLY_READY } else { COMMAND_READY });
+                None
+            }
+            Again::Real(control) => Some(control),
+        }
+    }
+
+    /// Handles the events that waited for the end of a burst, and then arms the next one.
+    #[cold]
+    #[inline(never)]
+    fn serve_later(&mut self, command: &mut dyn FnMut(&[u8], &mut [u8; REPLY_BYTES]) -> bool) -> bool {
+        let burst_out = self.stream.as_ref().is_some_and(|stream| stream.burst.waiting != 0);
+        if !self.later.is_due(&mut Registers, burst_out) {
+            return false;
+        }
+        let mut arrived = false;
+        if let Some((event, control)) = self.later.take_control() {
+            self.control_event(event, Some(control));
+        }
+        for event in self.later.take() {
+            arrived |= self.bulk_event(event, false, true, command);
+        }
+        if !burst_out {
+            self.send_burst();
+        }
+        arrived
     }
 
     /// Looks for a command or a reply taken whose event was lost (`events.rs`), with a stream or
@@ -916,10 +1331,14 @@ impl Port {
             return false;
         }
         self.looked = now();
-        if self.reply.look(&mut Registers, Event::REPLY) {
-            self.bulk_event(Event::REPLY, true, command);
+        let search = self.behaviour & NO_SEARCH == 0;
+        // one that waits for the end of a burst is not lost
+        if !self.later.has(Event::REPLY) && self.reply.finds(&mut Registers, Event::REPLY, search) {
+            self.bulk_event(Event::REPLY, true, false, command);
         }
-        self.command.look(&mut Registers, Event::COMMAND) && self.bulk_event(Event::COMMAND, true, command)
+        !self.later.has(Event::COMMAND)
+            && self.command.finds(&mut Registers, Event::COMMAND, search)
+            && self.bulk_event(Event::COMMAND, true, false, command)
     }
 
     /// The bursts the host has taken of the running stream, if one runs.
@@ -934,13 +1353,14 @@ impl Port {
     }
 
     /// Ends a running stream and has the host's next read fail.
+    #[inline(never)]
     fn halt_stream(&mut self, why: u8) {
         if self.stream.is_none() {
             return;
         }
         self.drop_stream(why);
         UEP1_TX_CTRL.write((UEP1_TX_CTRL.read() & SEQUENCE) | STREAM_STALL);
-        USB_FC_CTRL.write(0x7 | (1 << 6));
+        tell_host(0x7 | (1 << 6));
     }
 
     /// Whether a command has ended a relay since the last call.
@@ -965,9 +1385,9 @@ impl Port {
         ticks_since(self.started) / TICKS_PER_MS
     }
 
-    /// Whether training failed or the partner went away.
+    /// Whether training failed, the partner went away or the block went silent.
     pub fn lost(&self) -> bool {
-        self.trial.ended & LINK_DISABLED != 0 || self.partner_left
+        self.trial.ended & LINK_DISABLED != 0 || self.partner_left || self.silent
     }
 
     /// Does what the link and the endpoints ask for since the last call. `command` gets a
@@ -977,9 +1397,13 @@ impl Port {
     pub fn turn(&mut self, command: &mut dyn FnMut(&[u8], &mut [u8; REPLY_BYTES]) -> bool) -> bool {
         const LARGER: u32 = READY | INACTIVE | DISABLED | WARM_RESET | HOT_RESET;
         self.serve_stream();
+        let turned = now();
+        failures().turn();
+        failures().pass(self.turned.wrapping_sub(turned));
+        self.turned = turned;
+        let mut arrived = self.later.any() && self.serve_later(command);
         let enumerate = self.serve != Serve::Link;
         let ms = self.ms();
-        let mut arrived = false;
         let flags = LINK_INT_FLAG.read();
         if flags != 0 {
             // with an endpoint served: the larger events always, every other flag once, and
@@ -1026,6 +1450,7 @@ impl Port {
                 // none was there yet; in a try the block is switched off and on again.
                 if self.serve == Serve::Commands && self.trial.ended & HOST_PRESENT != 0 {
                     self.partner_left = true;
+                    self.link_trouble(flags);
                     return false;
                 }
                 LINK_INT_CTRL.write(0);
@@ -1073,7 +1498,18 @@ impl Port {
             power(0, &mut self.trial);
             LINK_INT_FLAG.write(LEAVE_LOW_POWER);
         }
+        // the link's larger events and its recoveries; the others come at every start or are the
+        // host's saving of power
+        for (flag, bit) in [(READY, 0), (RECOVERY, 1), (INACTIVE, 2), (WARM_RESET, 13), (HOT_RESET, 15)] {
+            if flags & flag != 0 {
+                failures().link_step(bit, now());
+            }
+        }
+        if flags & (INACTIVE | DISABLED | WARM_RESET | HOT_RESET) != 0 && self.serve == Serve::Commands {
+            self.link_trouble(flags);
+        }
         if flags & (WARM_RESET | HOT_RESET) != 0 {
+            self.later.clear();
             self.drop_stream(STREAM_RESET);
             // the sequence numbers start again, and nothing is armed until the host sets it up
             self.command.disarm();
@@ -1122,6 +1558,7 @@ impl Port {
             LINK_INT_FLAG.write(rest);
         }
 
+        self.serve_stream();
         let status = USB_STATUS.read();
         let new = status & 0xFF & !self.status_seen;
         if new != 0 && !enumerate {
@@ -1148,23 +1585,27 @@ impl Port {
         }
         if enumerate && let Some(event) = Event::of(status) {
             let commands = self.serve == Serve::Commands;
+            let burst_out = self.stream.as_ref().is_some_and(|stream| stream.burst.waiting != 0);
+            let waits = self.behaviour & BETWEEN_BURSTS != 0 && burst_out;
             match event {
-                Event::CONTROL_OUT | Event::CONTROL_IN => {
-                    endpoint0(&mut self.ep0, event == Event::CONTROL_IN, commands, &mut self.trial, ms);
-                    if core::mem::take(&mut self.ep0.stream_reset) {
-                        self.drop_stream(STREAM_RESET);
-                    }
-                    if core::mem::take(&mut self.ep0.commands_reset) {
-                        // both cases have just written it with the number 0
-                        self.command.arm(0);
-                    }
-                    if core::mem::take(&mut self.ep0.replies_reset) {
-                        self.reply.disarm();
-                    }
+                Event::CONTROL_OUT | Event::CONTROL_IN if waits => {
+                    self.heard = true;
+                    self.later.put_control(&mut Registers, event);
                 }
+                Event::CONTROL_OUT | Event::CONTROL_IN => self.control_event(event, None),
                 Event::STREAM if commands => self.stream_event(false),
                 Event::COMMAND | Event::REPLY if commands => {
-                    arrived = self.bulk_event(event, false, command);
+                    if waits {
+                        let reply = event == Event::REPLY;
+                        let side = if reply { &mut self.reply } else { &mut self.command };
+                        if side.put_off(&mut Registers, event) {
+                            failures().crossed();
+                        }
+                        self.later.put(event, now());
+                        self.step(Step::Later, if reply { 3 } else { 2 }, now());
+                    } else {
+                        arrived |= self.bulk_event(event, false, false, command);
+                    }
                 }
                 // an endpoint that is not served
                 event => {
@@ -1172,13 +1613,60 @@ impl Port {
                 }
             }
         } else if self.serve == Serve::Commands {
-            arrived = self.look_for_lost(command);
+            arrived |= self.look_for_lost(command);
         }
+        self.serve_stream();
         self.nudge_stream();
         arrived
     }
 
+    /// Handles one event of endpoint 0, and what it asks for of the other endpoints. `kept` as
+    /// [`endpoint0`] has it.
+    #[inline(never)]
+    fn control_event(&mut self, event: Event, kept: Option<u32>) {
+        self.heard = true;
+        let commands = self.serve == Serve::Commands;
+        let ms = self.ms();
+        // what the request is about to clear
+        let before = bulk_controls();
+        let now_state = || state_of(self.stream.as_ref(), [&self.command, &self.reply], &self.later, before);
+        let configured = self.ep0.configuration;
+        let taken = event == Event::CONTROL_IN;
+        endpoint0(&mut self.ep0, taken, kept, commands, &mut self.trial, ms, &now_state);
+        self.note_control(configured, before);
+        if core::mem::take(&mut self.ep0.stream_reset) {
+            self.drop_stream(STREAM_RESET);
+        }
+        if core::mem::take(&mut self.ep0.commands_reset) {
+            self.later.clear();
+            // both cases have just written it with the number 0
+            self.command.arm(0);
+        }
+        if core::mem::take(&mut self.ep0.replies_reset) {
+            self.reply.disarm();
+        }
+    }
+
+    /// Notes what a request on endpoint 0 did to the other endpoints, whose control registers read
+    /// `before` until then. A stop of a stream is a sign of trouble only if more follows.
+    #[cold]
+    #[inline(never)]
+    fn note_control(&mut self, configured: u8, before: [u32; 3]) {
+        if self.ep0.configuration != configured {
+            self.step(Step::Configured, self.ep0.configuration, now());
+        }
+        let Some(endpoint) = self.ep0.halt_cleared.take() else { return };
+        self.step(Step::HaltCleared, endpoint, now());
+        if endpoint != STREAM_ENDPOINT {
+            self.trouble(Reason::HaltCleared, endpoint.into(), before);
+        } else if self.stream.is_some() {
+            self.stream_moved();
+            self.trouble(Reason::HostStopped, 0, before);
+        }
+    }
+
     /// Switches the block off and gives what was seen.
+    #[inline(never)]
     pub fn stop(mut self) -> Trial {
         // a relay leaves the HSPI block's buffers pointed at its ring
         self.drop_stream(STREAM_RESET);
@@ -1192,6 +1680,7 @@ impl Port {
 
 /// Switches the block on, serves the link for `milliseconds` and switches the block off. The
 /// USB 2 device must be off meanwhile. With `enumerate` the control endpoint answers too.
+#[inline(never)]
 pub fn try_link(milliseconds: u32, enumerate: bool) -> Trial {
     let mut port = Port::start(if enumerate { Serve::Control } else { Serve::Link });
     while port.ms() < milliseconds && port.trial.ended & LINK_DISABLED == 0 {
@@ -1203,6 +1692,7 @@ pub fn try_link(milliseconds: u32, enumerate: bool) -> Trial {
 
 /// Brings the link up `survey.starts` times, the control endpoint answering, and notes how
 /// each start went. The USB 2 device must be off meanwhile.
+#[inline(never)]
 pub fn survey(survey: Survey) -> Trial {
     let link_cfg = if survey.link_cfg == 0 { LINK_CFG_USUAL } else { u32::from(survey.link_cfg) };
     let mut result = Trial::new();

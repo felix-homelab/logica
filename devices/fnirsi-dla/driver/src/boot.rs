@@ -22,9 +22,11 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
-use logica_device::{DeviceError, Transport};
+use logica_device::{DeviceError, TransferDone, Transport};
 
 use crate::boot_wire::{
     self as wire, BuildError, Command, Description, MEMORY_CODE, MEMORY_FPGA, Record, Refusal, ReplyError,
@@ -87,9 +89,17 @@ pub struct Stream {
     pub total: usize,
     pub chunk: usize,
     pub timeout: Duration,
-    /// A command sent each time `take` goes on after a wait that brought nothing; its reply is
-    /// read and dropped. For our firmware's relay, which refuses it and runs on.
-    pub when_quiet: Option<[u8; 2]>,
+    /// For our firmware's relay, which refuses the command and runs on.
+    pub when_quiet: Option<KeepAlive>,
+}
+
+/// A command sent into a stream each time nothing has come for `every`, counted in whole waits of
+/// the stream's `timeout`; its reply is read and dropped. While it is on its way the computer
+/// asks for nothing of the stream ([`UsbLink::speak`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeepAlive {
+    pub command: [u8; 2],
+    pub every: Duration,
 }
 
 /// What takes the reply to a command sent with a stream.
@@ -109,14 +119,76 @@ pub struct UsbLink<T: Transport> {
     transport: T,
     /// How many reads of a stream wait at once ([`Self::with_reads_waiting`]).
     reads_waiting: usize,
+    /// Told how each read of a stream was got, for a bench program.
+    reaps: Option<Arc<Reaps>>,
+}
+
+/// How the reads of a stream were got: a program that finds each one finished is what the stream
+/// waits for; one that waits for each is quicker than the analyser and the link.
+#[derive(Debug, Default)]
+pub struct Reaps {
+    /// Reads that were finished when they were asked about, as far as the time it took says.
+    ready: AtomicU64,
+    waited: AtomicU64,
+    /// Nanoseconds waited for the link.
+    waiting: AtomicU64,
+    /// Nanoseconds in which new reads were asked for.
+    asking: AtomicU64,
+}
+
+/// The sums of [`Reaps`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reaped {
+    pub ready: u64,
+    pub waited: u64,
+    pub waiting: Duration,
+    pub asking: Duration,
+}
+
+impl Reaps {
+    /// Getting a read that is there takes about a microsecond; one that is not is slept for, and
+    /// being woken alone takes longer than this.
+    const READY: Duration = Duration::from_micros(3);
+
+    fn got(&self, took: Duration) {
+        let counter = if took < Self::READY { &self.ready } else { &self.waited };
+        counter.fetch_add(1, Ordering::Relaxed);
+        if took >= Self::READY {
+            Self::add(&self.waiting, took);
+        }
+    }
+
+    fn asked(&self, took: Duration) {
+        Self::add(&self.asking, took);
+    }
+
+    fn add(sum: &AtomicU64, took: Duration) {
+        sum.fetch_add(u64::try_from(took.as_nanos()).unwrap_or(u64::MAX), Ordering::Relaxed);
+    }
+
+    /// What was counted since the last call.
+    pub fn take(&self) -> Reaped {
+        let sum = |counter: &AtomicU64| counter.swap(0, Ordering::Relaxed);
+        Reaped {
+            ready: sum(&self.ready),
+            waited: sum(&self.waited),
+            waiting: Duration::from_nanos(sum(&self.waiting)),
+            asking: Duration::from_nanos(sum(&self.asking)),
+        }
+    }
 }
 
 /// What `0x82` is read with. The bootloader answers with 64 bytes; FNIRSI's application answers
 /// `0x81` with a longer packet, and a read must be whole max packets (1024 on USB 3).
 const READ_BYTES: usize = 1024;
+const COMMAND_ENDPOINTS: [u8; 2] = [wire::COMMAND_ENDPOINT, wire::REPLY_ENDPOINT];
 const SEND_TIMEOUT: Duration = Duration::from_secs(2);
 /// The least a reply sent with a stream is waited for, however short the stream's waits are.
 const REPLY_WAIT: Duration = Duration::from_secs(3);
+/// How long nothing happens between taking a stream's reads back and a command: as long as the
+/// bench had it, where 21,501 commands went beside a stream that was not asked for and none
+/// failed (#300).
+const SETTLE: Duration = Duration::from_micros(300);
 
 /// Whether a read of a stream asks for one burst only, with more of them waiting.
 ///
@@ -141,7 +213,14 @@ pub const READS_WAITING: usize = if BURST_READS { 256 } else { 4 };
 
 impl<T: Transport> UsbLink<T> {
     pub fn new(transport: T) -> Self {
-        Self { transport, reads_waiting: READS_WAITING }
+        Self { transport, reads_waiting: READS_WAITING, reaps: None }
+    }
+
+    /// Counts in `reaps` how the reads of a stream are got.
+    #[must_use]
+    pub fn counting(mut self, reaps: Arc<Reaps>) -> Self {
+        self.reaps = Some(reaps);
+        self
     }
 
     /// Keeps `reads` reads of a stream waiting instead of [`READS_WAITING`], at least one. More
@@ -153,16 +232,34 @@ impl<T: Transport> UsbLink<T> {
         self
     }
 
-    /// Cancels what waits and starts `endpoint` again. A failure of that is not reported: the
-    /// caller is already reporting why the stream ended, and the next use says if it is stuck.
-    fn restart_endpoint(&mut self, endpoint: u8) {
+    /// Cancels what waits and starts these endpoints again, up to the first where that fails: the
+    /// analyser is then gone or answers nothing, and each more would only take its time. A failure
+    /// of that is not reported: the caller is already reporting what went wrong before, and the
+    /// next use says if it is stuck.
+    fn restart(&mut self, endpoints: &[u8]) {
         self.transport.cancel_all();
-        let _ = self.transport.clear_halt(endpoint);
+        for &endpoint in endpoints {
+            if self.transport.clear_halt(endpoint).is_err() {
+                break;
+            }
+        }
+    }
+
+    /// The next finished transfer of a command or a reply. After one that failed both endpoints
+    /// are started again: a failed one stays stopped on the computer, also for the next program,
+    /// and then every later command fails.
+    fn reap_command(&mut self, timeout: Duration) -> Result<Option<TransferDone>, DeviceError> {
+        let reaped = self.transport.reap(timeout);
+        if reaped.is_err() {
+            self.restart(&COMMAND_ENDPOINTS);
+        }
+        reaped
     }
 
     /// A stream read, with a command sent once its first reads wait when `first` has one.
     /// However the stream ends early, its endpoint is started again, on the computer and in
-    /// the analyser: without that the next stream fails at once.
+    /// the analyser: without that the next stream fails at once. After a failure the command
+    /// endpoints are too, as it may have been theirs.
     fn stream(
         &mut self,
         first: Option<(&[u8], &mut Answer<'_>)>,
@@ -170,10 +267,12 @@ impl<T: Transport> UsbLink<T> {
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
         let Stream { endpoint, total, chunk, timeout, when_quiet } = stream;
+        let all = [endpoint, wire::COMMAND_ENDPOINT, wire::REPLY_ENDPOINT];
         let (mut asked, mut got, mut waiting) = (0, 0, 0);
         let ask = |link: &mut Self, asked: &mut usize, waiting: &mut usize| -> Result<(), DeviceError> {
             while *asked < total && *waiting < link.reads_waiting {
-                let bytes = chunk.min(total - *asked);
+                // after a read that was cut off, the next only asks for the rest of its piece
+                let bytes = (chunk - *asked % chunk).min(total - *asked);
                 link.transport.submit_bulk_in(endpoint, bytes)?;
                 *asked += bytes;
                 *waiting += 1;
@@ -193,59 +292,74 @@ impl<T: Transport> UsbLink<T> {
                     Ok(Some(done)) if done.id == read => {
                         replied = true;
                         if let Err(error) = answer(&done.data) {
-                            self.restart_endpoint(endpoint);
+                            self.restart(&[endpoint]);
                             return Err(error);
                         }
                     }
                     Ok(Some(done)) => early.push_back(done),
                     Ok(None) => {
-                        self.restart_endpoint(endpoint);
+                        self.restart(&all);
                         return Err(no_answer());
                     }
                     Err(error) => {
-                        self.restart_endpoint(endpoint);
+                        self.restart(&all);
                         return Err(error);
                     }
                 }
             }
         }
-        // the transfers of a `when_quiet` command that have not finished
-        let mut aside = Vec::new();
+        let broke = |link: &Self, got: usize, error: DeviceError| {
+            let what = match link.transport.failed_endpoint() {
+                Some(failed) if failed != endpoint => "A command beside the stream failed",
+                _ => "The stream failed",
+            };
+            DeviceError::new(format!("{what} after {}. {error}", so_much(got, total)))
+        };
+        // for how long nothing has come and nothing was sent
+        let mut silent = Duration::ZERO;
         let ended = loop {
             if got >= total {
                 break Ok(true);
             }
+            let from = self.reaps.is_some().then(Instant::now);
             if let Err(error) = ask(self, &mut asked, &mut waiting) {
                 break Err(error);
             }
+            let ready = from.map(|from| {
+                let now = Instant::now();
+                self.reaps.iter().for_each(|reaps| reaps.asked(now - from));
+                now
+            });
             let done = match early.pop_front() {
                 Some(done) => done,
                 None => match self.transport.reap(timeout) {
-                    Ok(Some(done)) => done,
+                    Ok(Some(done)) => {
+                        if let (Some(reaps), Some(from)) = (&self.reaps, ready) {
+                            reaps.got(from.elapsed());
+                        }
+                        done
+                    }
                     Ok(None) => {
                         if !take(&[]) {
                             break Ok(false);
                         }
-                        if let (Some(command), true) = (when_quiet, aside.is_empty()) {
-                            match self.command_aside(&command) {
-                                Ok(sent) => aside.extend(sent),
-                                Err(error) => break Err(error),
+                        silent += timeout;
+                        if let Some(keep) = when_quiet.filter(|keep| silent >= keep.every) {
+                            silent = Duration::ZERO;
+                            match self.speak(endpoint, &keep.command) {
+                                Ok(came) => early = came,
+                                Err(error) => break Err(broke(self, got, error)),
                             }
+                            // none of the reads waits any more
+                            waiting = early.len();
+                            asked = got + early.iter().map(|done| done.data.len()).sum::<usize>();
                         }
                         continue;
                     }
-                    Err(error) => {
-                        break Err(DeviceError::new(format!(
-                            "The stream failed after {}. {error}",
-                            so_much(got, total)
-                        )));
-                    }
+                    Err(error) => break Err(broke(self, got, error)),
                 },
             };
-            if let Some(at) = aside.iter().position(|&id| id == done.id) {
-                aside.swap_remove(at);
-                continue;
-            }
+            silent = Duration::ZERO;
             waiting -= 1;
             if done.data.is_empty() {
                 break Err(DeviceError::new(format!("The stream ended after {}.", so_much(got, total))));
@@ -255,32 +369,45 @@ impl<T: Transport> UsbLink<T> {
                 break Ok(false);
             }
         };
-        // a reply still on its way would be taken for that of the next command
-        while !aside.is_empty() {
-            let Ok(Some(done)) = self.transport.reap(REPLY_WAIT) else { break };
-            aside.retain(|&id| id != done.id);
-        }
-        if !matches!(ended, Ok(true)) {
-            self.restart_endpoint(endpoint);
+        // Whoever stops a stream early speaks to the analyser next: the reads are cancelled first,
+        // so that the stream is no longer asked for when that command goes (#300).
+        match ended {
+            Ok(true) => {}
+            Ok(false) => self.restart(&[endpoint]),
+            Err(_) => self.restart(&all),
         }
         ended
     }
 
-    /// Sends a command while a stream's reads wait: the ids of its two transfers.
-    fn command_aside(&mut self, command: &[u8]) -> Result<[u64; 2], DeviceError> {
+    /// Sends a command into a stream that is quiet, takes its reply and drops it. A command that
+    /// meets a burst of the stream breaks both (#300), and a quiet stream may begin at any moment;
+    /// so the stream's reads are taken back first, and the caller asks again afterwards. They are
+    /// not left to finish, as a quiet stream finishes none. What they had brought is returned: then
+    /// the stream has begun, reading it keeps the analyser as a command would, and none is sent.
+    fn speak(&mut self, endpoint: u8, command: &[u8]) -> Result<VecDeque<TransferDone>, DeviceError> {
+        let came = self.transport.take_back(endpoint)?;
+        if !came.is_empty() {
+            return Ok(came.into());
+        }
+        std::thread::sleep(SETTLE);
         let sent = self.transport.submit_bulk_out(wire::COMMAND_ENDPOINT, command.to_vec())?;
         let reply = self.transport.submit_bulk_in(wire::REPLY_ENDPOINT, READ_BYTES)?;
-        Ok([sent, reply])
+        let mut out = vec![sent, reply];
+        while !out.is_empty() {
+            let done = self.transport.reap(REPLY_WAIT)?.ok_or_else(no_answer)?;
+            out.retain(|&id| id != done.id);
+        }
+        Ok(VecDeque::new())
     }
 }
 
 impl<T: Transport> Link for UsbLink<T> {
     fn send(&mut self, command: &[u8]) -> Result<(), DeviceError> {
         self.transport.submit_bulk_out(wire::COMMAND_ENDPOINT, command.to_vec())?;
-        match self.transport.reap(SEND_TIMEOUT)? {
+        match self.reap_command(SEND_TIMEOUT)? {
             Some(_) => Ok(()),
             None => {
-                self.transport.cancel_all();
+                self.restart(&COMMAND_ENDPOINTS);
                 Err(DeviceError::new("The analyser did not take the command within 2 seconds."))
             }
         }
@@ -304,12 +431,16 @@ impl<T: Transport> Link for UsbLink<T> {
         stream: Stream,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
+        // The firmware halts the stream's endpoint when nobody takes the stream for two seconds,
+        // and a program that was killed never read that: the halt would fail this stream's first
+        // read (#353). Once, before anything waits, so that a stall of this stream is still told.
+        self.transport.clear_halt(stream.endpoint)?;
         self.stream(Some((command, answer)), stream, take)
     }
 
     fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError> {
         self.transport.submit_bulk_in(wire::REPLY_ENDPOINT, READ_BYTES)?;
-        match self.transport.reap(timeout)? {
+        match self.reap_command(timeout)? {
             Some(done) => Ok(Some(done.data)),
             None => {
                 self.transport.cancel_all();

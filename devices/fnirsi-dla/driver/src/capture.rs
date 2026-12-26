@@ -21,7 +21,10 @@ use logica_device::{
     RateLimit, RunOutcome, StopSignal, Trigger, TriggerKind,
 };
 
+pub mod flow;
 pub mod stages;
+
+use flow::Bench;
 
 use super::boot::Link;
 use super::design::{Report, capabilities_from, plan};
@@ -29,6 +32,7 @@ use super::fpga_wire::{self, InputsSetting};
 use super::ours::{DESIGN_ANSWERS_WITHIN_MS, DESIGN_ASKS, Firmware, FirmwareError, HELD_UP};
 use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HOST_SILENT_MS, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
 use super::outputs::{KEEP_EVERY, Keeper, Outputs, lock, of_design};
+use super::threshold::{Threshold, volts_of};
 use logica_fnirsi_dla_protocol::design::status::{Status, TriggerState};
 use logica_fnirsi_dla_protocol::packed::{
     Gap, Item, PackedError, Reader, Run, Start, StartRule, Taken, Width,
@@ -1075,6 +1079,12 @@ pub struct OurAnalyser<L: Link + Send> {
     design_unknown: bool,
     /// The nonce of the last trigger table sent.
     nonce: u16,
+    /// The threshold's duty and sign of the last start the design took; not known after opening.
+    threshold_set: Option<(u16, bool)>,
+    /// Waits for a new threshold to settle; the tests count what it is asked for.
+    pause: fn(Duration),
+    /// Where a bench program reads how the stages did.
+    bench: Bench,
 }
 
 impl<L: Link + Send> OurAnalyser<L> {
@@ -1097,7 +1107,16 @@ impl<L: Link + Send> OurAnalyser<L> {
             // helped: the design may still hold its nonce
             #[allow(clippy::cast_possible_truncation)]
             nonce: RandomState::new().hash_one(0u8) as u16,
+            threshold_set: None,
+            pause: std::thread::sleep,
+            bench: Bench::default(),
         }
+    }
+
+    /// The same, saying to `bench` how the stages of each capture did.
+    #[must_use]
+    pub fn for_bench(self, bench: &Bench) -> Self {
+        Self { bench: bench.clone(), ..self }
     }
 
     /// An analyser as it is opened: firmware that can ask the design for its report
@@ -1193,7 +1212,8 @@ impl<L: Link + Send> OurAnalyser<L> {
     }
 
     /// The design's threshold and test outputs, for the bench (`examples/dla_capture.rs`): the
-    /// engine keeps the threshold for 3.3 V logic and the outputs off.
+    /// engine keeps the outputs off, and the threshold for 3.3 V logic with a design that does
+    /// not say its voltages ([`Threshold::of_design`]).
     #[must_use]
     pub fn with_setting(mut self, setting: InputsSetting) -> Self {
         self.setting = setting;
@@ -1274,6 +1294,13 @@ impl<L: Link + Send> OurAnalyser<L> {
             .table
             .filter(|_| table.is_some())
             .map_or(0, |caps| u64::from(caps.words_before) * u64::from(32 / width.bits()));
+        // a design that says its voltages gets the one asked for; else the threshold stays as it is
+        let threshold = self.report.as_ref().and_then(Threshold::of_design);
+        let level = threshold.map(|offered| offered.setting(config.threshold_volts)).transpose()?;
+        let mut setting = self.setting;
+        if let Some(level) = level {
+            (setting.duty, setting.sign) = (level.duty, level.sign);
+        }
         let kept = KEPT_BEFORE_TRIGGER.min(config.samples.saturating_sub(1));
         let skip = (before * u64::from(plan.times)).saturating_sub(kept);
         let infos: Vec<ChannelInfo> = config
@@ -1284,7 +1311,7 @@ impl<L: Link + Send> OurAnalyser<L> {
                 name: format!("CH{index}"),
                 colour: None,
                 enabled: true,
-                threshold_volts: None,
+                threshold_volts: level.map(volts_of),
             })
             .collect();
         let lines: Vec<u32> = config.channels.iter().filter_map(|&channel| plan.lane_of(channel)).collect();
@@ -1304,13 +1331,18 @@ impl<L: Link + Send> OurAnalyser<L> {
         } else {
             fpga_wire::rate_word(divide, width)
         };
-        let top = self.setting.word();
+        let top = setting.word();
         // words 10 and 11: the table to wait for, and the lanes in use for a design that takes them
         let settings = (nonce.is_some() || plan.in_use.is_some()).then(|| StartSettings {
             lanes: plan.in_use.unwrap_or(0),
             wait_for_table: nonce.is_some(),
             nonce: nonce.unwrap_or(0),
         });
+        // the settling time of a new threshold, when one is offered: a start that fails may have
+        // set it all the same
+        let set = Some((setting.duty, setting.sign));
+        let settle = threshold.filter(|_| self.threshold_set != set).map(|offered| offered.settle());
+        self.threshold_set = None;
         let started = match (settings, &plan.map, trigger) {
             (Some(settings), map, trigger) => {
                 let words = settings::start(word, top, trigger, map.as_ref(), 0, settings);
@@ -1333,6 +1365,12 @@ impl<L: Link + Send> OurAnalyser<L> {
                 Self::stop_the_design(firmware, true);
                 return Err(failed(error));
             }
+        }
+        self.threshold_set = set;
+        // The start sets the threshold at once, and sampling begins with the relay's first credit
+        // (gateware/stream): waiting between them, no sample is taken at a level on its way.
+        if let Some(settle) = settle {
+            (self.pause)(settle);
         }
 
         // A design sends a block at least every 1.3 ms, or one for each sample when they come
@@ -1381,6 +1419,7 @@ impl<L: Link + Send> OurAnalyser<L> {
                 feed.push(piece) && !feed.done() && !stop.is_stopped()
             })
         });
+        self.bench.ran(outcome.flow);
         let fired = outcome.fired;
         let feeder = outcome.feeder;
         if let Some(message) = self.unread_report.take() {

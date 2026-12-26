@@ -256,6 +256,8 @@ stated either: whether it names the newer one, keeps both and shows either first
 firmware is made for all of these and tested against a stand-in for each
 (`application/src/events.rs`, #300). It does assume that a register that names no event holds none,
 and that an endpoint's sequence number moves with each packet that has gone.
+What was seen on a device since is in
+[another transfer beside a stream](#another-transfer-beside-a-stream).
 
 ### 1.8 The link management packet registers
 
@@ -1179,14 +1181,45 @@ examples have them **[O]**:
     macOS since. More than 256 were not tried.
   - **A raised priority did nothing** beyond the spread of the repeats: the reading thread with
     the quality of service "user interactive", under ten `yes`, gave 181.6 MB/s with 32 reads
-    and 230.7 with 256. The code was taken out again. It did not reach nusb's own thread, on
-    which every completion arrives first and which nusb gives no way to change, so priority as
-    such is not ruled out.
+    and 230.7 with 256. The code was taken out again. The comparison says nothing, though: the
+    bench tool reads on its first thread, and on macOS that one has this class from the start,
+    while every thread a program starts has the default one (measured 2026-12-25). It did not
+    reach nusb's own thread either, on which every completion arrives first. Both have been tried
+    since, below, and changed nothing.
   - **There is a second cause.** Four `dd` slow the relay with 1 gap in 30 s, and with 256
     reads under the other loads the rate stays well below idle although the gaps add up to
     about 2 % of the time. What makes each burst slower is not established; that the host's
     controller answers later under load is a guess. **256 MB/s, what 2 to 16 channels need at
     their top rates with a busy signal, was not reached under any load.**
+- **Whether the driver keeps up on a busy computer** (2026-12-25, #255). The same MacBook with a DLA-32
+  Plus and firmware `6601aa2`: captures through the driver into a sink that only counts (`dla_flow`), a
+  dense signal from the test board on the inputs, 256 reads waiting, 12 s each at 4 channels and 10 s at
+  the others. None of the 9 dropped a sample, and no stage was held back by a full queue:
+
+  | Channels, rate | Load | MB/s | Longest between two reads | First queue, of 8 MB | Busiest stage |
+  | --- | --- | --- | --- | --- | --- |
+  | 4, 500 MS/s | ten busy loops | 229.4 | 3.65 ms | 1.4 | decoding, 27 % |
+  | 4, 500 MS/s | four processes copying 300 MB | 229.1 | 7.42 ms | 1.0 | feeding, 40 % |
+  | 4, 500 MS/s | two writers with `fsync` | 229.4 | 2.90 ms | 0.5 | feeding, 36 % |
+  | 32, 50 MS/s | ten busy loops | 180.0 | 1.27 ms | 0.3 | feeding, 31 % |
+  | 32, 50 MS/s | two writers with `fsync` | 180.0 | 1.39 ms | 0.2 | feeding, 29 % |
+  | 16, 125 MS/s | ten busy loops | 135.2 | 1.58 ms | 0.3 | feeding, 36 % |
+  | 16, 125 MS/s | two writers with `fsync` | 135.2 | 0.19 ms | 0.0 | feeding, 31 % |
+  | 8, 250 MS/s | ten busy loops | 229.4 | 2.18 ms | 0.4 | feeding, 21 % |
+  | 8, 250 MS/s | two writers with `fsync` | 229.4 | 0.16 ms | 0.0 | framing and decoding, 20 % |
+
+  - **No drop in such a short capture says little.** At 4 and 8 channels the signal needs 244 and
+    255 MB/s and the link gave 229, under every load. The analyser's 512 MiB of memory took the
+    difference for some 35 s; a capture of 120 s at 4 channels lost 4.5 % of its samples. So
+    `dla_flow` says how much longer the reading took than the signal lasted.
+  - **The computer was not what held it back, but the firmware (#356).** With `28fe325` on the same
+    computer minutes later, 8 channels came at 255.5 MB/s and 4 at 244.3, with no time lost, 8 also
+    beside the four copying processes.
+  - What was tried on the computer's side at 4 channels, with `6601aa2`, and is not in the code: 1,024
+    reads waiting instead of 256 gave 229.4 MB/s; the class for user-interactive work on every thread,
+    nusb's own included, 229.3; reads of 4, 16 and 64 bursts, so that fewer of them end, 200.2, 208.1
+    and 202.8. In 8 s with nothing else running, 381,970 reads were finished when the driver asked about
+    them and 95,278 were waited for, 6.6 s together.
 - Switching USB 2 off by writing 0 to its control register alone (section 7) was **not**
   enough on this board: the device did not come back when USB 2 was started again. With
   `0x06` written while it is off, it does.
@@ -1195,6 +1228,79 @@ So after reset the block is in the state the examples call switched off, and the
 places and the "off" values agree with what was collected. Whether `LINK_STATUS` bits 11:8
 follow the link once the block runs is still open (point 4 of the list above); this read-out
 is the tool for it.
+
+- **Who looks at the relay decides its rate** (#356, 2026-12-25, build 246, the test pattern at
+  100 MS/s, bursts of 4). The image of `6601aa2` passed 217 to 229 MB/s where the one of #227
+  had passed 258 on the same day. An image that counted its own steps showed why: of 68,385
+  bursts none took the short path, every time because the next burst's frames were "not there".
+  They were there: only a look at the HSPI block counts them, and the looks at the stream were
+  left once a burst, 7.4 µs after the ready on average, for the rest of the loop, 13.0 µs each
+  time (17.5 at most). The long path then took 4.1 µs from the event to the next arming, the
+  short one takes 1.3 (seen on the test stream).
+  - The order of the register accesses is not the reason: 13 orders were tried on the device,
+    and none was faster.
+  - Why the looks were left once a burst is inferred, not measured: they ended at any flag of
+    the link, and a model of the chip shows the device's numbers when one flag that needs no
+    answer is raised once a burst. Bit 16, which no source names, was seen standing in a
+    failure's record.
+  - Since `ec9a748` the looks end right after an arming, the rest of the loop is cut into four
+    parts with looks before each, and the relay is looked at once more before the short path is
+    given up. **The relay then passed 302 to 307 MB/s, the test stream 311.** From an arming to its
+    event 11.3 µs (the test stream 11.7), from an event to the arming 1.3 µs (0.7). 941 of a
+    thousand events were answered on the short path, and none waited for frames. The others are
+    the bursts the host stops: in a counted relay of 65,536 bursts (291.7 MB/s) it stopped one
+    7,130 times, and 901 of a thousand of the 72,666 events took the short path; about 60 of
+    the others were not such a stop.
+  - **So 268 MB/s was not the limit** of the relay or of the link from the FPGA (#256): the
+    firmware's own loop was.
+
+### Another transfer beside a stream
+
+Measured on 2026-12-25 and 2026-12-26 on a DLA-32 Plus (#300): 32 channels at 10 MS/s with 5
+million new values a second on the inputs, a command about every millisecond, one MacBook. The image
+was a tracing one (`2c06fab`, branch `tmp/300-trace`, never merged) that keeps the last 64 changes of
+what the block says and could treat the events in four ways. Each way ran 30 times, and all 120
+runs broke:
+
+| What the firmware did | Broke first: `0x02` / `0x81` | Commands until the break |
+|---|---|---|
+| as usual | 12 / 18 | 238, one break in 8 |
+| left the other endpoints' events standing for 200 µs | 6 / 24 | one in 8 or 9 |
+| wrote nothing for them until the burst had gone, 40 µs at most | 14 / 16 | 566, one in 19 |
+| left the stream's own event standing for 40 µs | 11 / 19 | about 360, one in 12 |
+
+The runs were not independent of each other (the test tool makes the same pauses in each), so a
+difference of two times says little. In the second row 10 streams were dead long before the tool
+noticed. Those runs sent 3,699 of its 3,914 commands, nearly all beside a stream that no longer ran,
+so the raw count looks like a cure and is none.
+
+There are two faults:
+
+- **`0x81`: the computer's acknowledgements are lost.** The endpoint stays armed, not halted, with no
+  event and no new link error, and its count of packets no longer moves. In 20 of the 30 breaks with
+  one packet left the computer had received all four.
+- **`0x02`: the command is lost.** The firmware never sees it, and the stream runs on.
+
+**Seen:** no write of the firmware's for the command causes the first fault. In the 26 traces that show
+the command, the last packet was counted 1.5 µs or more before the command's event was seen, and the
+first write for it came 2.7 to 54 µs after the event. Not every command that meets a burst breaks it:
+18 that were seen within 12 µs of an arming did no harm in the first row.
+
+**[I]** So the block itself loses what the computer sends when transfers of two endpoints meet.
+The computer's side is not excluded: only one was used, and nobody looked at the link itself.
+
+**The rule that follows: no transfer to the analyser while the stream is asked for,** on no endpoint,
+endpoint 0 included. 21,501 commands sent while it was not asked for broke nothing. How the driver
+keeps to it is in
+[packed-stream.md](../devices/fnirsi-dla/docs/packed-stream.md#no-transfer-while-the-stream-is-asked-for).
+
+**A repair in the firmware was considered and dropped.** It could set the sequence number of the stuck
+burst one packet further and try again. It cannot know which packets the computer has, so it could
+lose or repeat one without a word, which is worse than a break that is reported. It also does nothing
+for a lost command: at best one break in about 20 commands would be left.
+
+**To take this up again** it would need a recording of the link by a USB 3 protocol analyser, or a word
+of the chip's maker on transfers of two endpoints that meet, and the same runs on another computer.
 
 ## Provenance
 
