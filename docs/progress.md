@@ -95,7 +95,8 @@ Logica
     │           tested with a stop at every step on the simulated flash. On a device,
     │           with bootloader 0.1.1 (2026-12-26): FNIRSI's image was written
     │           over itself, and the watchdog brought a hung firmware back into
-    │           the bootloader. A power cut has not run (#240,
+    │           the bootloader; updates whose host died were finished by a
+    │           second try. A power cut has not run (#240,
     │           devices/fnirsi-dla/docs/first-flash-write.md)
     │
     ├── [~] One file with the MCU firmware and the FPGA design, for updates (#240)
