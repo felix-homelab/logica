@@ -431,7 +431,8 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   capture when the device failed before its first data, for example because it was busy with
   another capture; a client had to notice the missing capture and got no reason. It now fails
   with the device's reason ("The capture did not start on …"). `wait: false` is unchanged: the
-  window and the event stream report the failure as before. (#173)
+  window and the event stream report the failure as before. The MCP `capture` tool fails too,
+  and says that nothing was recorded, instead of reporting "Captured". (#281)
 
 - **The decoded table no longer shows frames twice or skips some** when a decoder decodes again
   while a next page is being read, and it stays as long as it was instead of going back to its
@@ -464,7 +465,6 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   capture the design still had a credit and answered early, and the firmware then read the other
   receive buffer: an old report, or old settings. A capture with a trigger was refused, or ran
   without waiting. Tested against a stand-in for the link; not tried on the analyser. (#276)
-
 - **A firmware update of the DLA that stops never starts new firmware with the old FPGA image.**
   The app wrote the MCU application and recorded it before it replaced the FPGA image, so a power
   cut at that moment could leave a pair that does not fit. It now writes the FPGA image first and

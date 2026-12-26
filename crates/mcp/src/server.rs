@@ -102,6 +102,17 @@ fn action_problem(tool: &str, given: Option<&Value>, actions: &str) -> String {
     }
 }
 
+/// Why a capture that was waited for is not in the session.
+fn nothing_recorded(devices: &str, failure: Option<&str>, cancelled: bool) -> String {
+    if cancelled {
+        format!("Nothing was recorded: the capture on {devices} was cancelled before its first data.")
+    } else if let Some(why) = failure {
+        format!("Nothing was recorded. The capture did not start on {devices}: {}", why.trim())
+    } else {
+        format!("Nothing was recorded: the capture on {devices} was closed while it ran.")
+    }
+}
+
 fn failed(message: impl Into<String>) -> CommandError {
     CommandError::new(ErrorCode::Failed, message)
 }
@@ -249,6 +260,9 @@ impl Logica {
         if let Some(config) = config {
             self.run(actor, "device.configure", json!({ "device": device, "config": config })).await?;
         }
+        let mut devices = vec![device.clone()];
+        let with = args.get("with").and_then(Value::as_array).into_iter().flatten();
+        devices.extend(with.filter_map(Value::as_str).map(String::from));
         let mut events = self.shared.events();
         args.insert("wait".into(), false.into());
         let started = self.run(actor, "capture.start", Value::Object(args)).await?;
@@ -265,14 +279,16 @@ impl Logica {
         let token = ctx.meta.get_progress_token();
         let began = Instant::now();
         let mut cancelled = false;
-        loop {
+        let failure = loop {
             tokio::select! {
                 () = ctx.ct.cancelled(), if !cancelled => {
                     cancelled = true;
                     let _ = self.run(actor, "capture.stop", json!({ "device": device })).await;
                 }
                 e = events.recv() => match e {
-                    Ok(Event::CaptureDone { capture, .. }) if capture == id => break,
+                    Ok(Event::CaptureDone { capture, failure: why, .. }) if capture == id => {
+                        break why;
+                    }
                     // the guard's warning reaches a client that waits, as a progress message
                     Ok(Event::CaptureLimit { capture, message, .. }) if capture == id => {
                         if let Some(token) = token.clone() {
@@ -297,11 +313,15 @@ impl Logica {
                     }
                 }
             }
-        }
+        };
         let session = self.run(actor, "session.get", json!({})).await?;
         let summary =
             session["captures"].as_array().and_then(|a| a.iter().find(|c| c["id"] == id.as_str())).cloned();
-        let line = summary.as_ref().map(text::capture_line).unwrap_or_else(|| id.clone());
+        // no capture in the session: nothing to summarize, and nothing to call a success
+        let Some(summary) = summary else {
+            return Err(failed(nothing_recorded(&devices.join(" and "), failure.as_deref(), cancelled)));
+        };
+        let line = text::capture_line(&summary);
         let text = if cancelled {
             format!("The capture was cancelled and stopped; what was recorded is kept: {line}.")
         } else {
@@ -606,5 +626,15 @@ mod tests {
         let mut other = json!({ "driver": "vla", "serial": "V1" });
         keep_serial_numbers(&mut other);
         assert_eq!(other["serial"], "V1");
+    }
+
+    /// A client that cancels gets no reply to read, so the wording is checked here.
+    #[test]
+    fn nothing_recorded_says_why() {
+        let cancelled = super::nothing_recorded("a", Some("The device delivered no data."), true);
+        assert_eq!(cancelled, "Nothing was recorded: the capture on a was cancelled before its first data.");
+        let failed = super::nothing_recorded("a and b", Some("No power.\n"), false);
+        assert_eq!(failed, "Nothing was recorded. The capture did not start on a and b: No power.");
+        assert!(super::nothing_recorded("a", None, false).contains("closed while it ran"));
     }
 }
