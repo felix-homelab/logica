@@ -122,6 +122,28 @@ def levels(b):
     b.ask("DAC OFF")
 
 
+def analogue(b):
+    b.ask("LEVEL", r"OK LEVEL off, supply 3[1-5]\d\d")
+    for wrong in ("LEVEL 100", "LEVEL 3101", "LEVEL 1.5", "LEVEL 1000 IN5", "LEVEL 1000 0"):
+        b.ask(wrong, "ERR LEVEL .*")
+    b.ask("OUT 00800000")
+    b.ask("LEVEL 1000 IN23", "ERR the board drives 00800000.*")
+    b.ask("STOP")
+    b.ask("ANALYSER WEACT", "OK ANALYSER WEACT 16: .*")
+    b.ask("LEVEL 1000 IN23", "ERR the analyser has 16 inputs.*")
+    b.ask("ANALYSER DLA32", "OK ANALYSER DLA32 32: .*")
+    for where, on, how in (("", "01010000", "through PA5"), (" IN23", "00800000", "by its own wire")):
+        for mv in (200, 700, 1500, 2400, 3100):
+            answer = b.ask(f"LEVEL {mv}{where}", rf"OK LEVEL {mv} asked, \d+ measured, supply \d+, on {on} {how}")
+            seen = int(re.search(r"(\d+) measured", answer)[1])
+            b.judge(f"LEVEL {mv}{where}, 5 mV", "near" if abs(seen - mv) <= 5 else f"{seen} mV", "near")
+        b.ask("LEVEL", rf"OK LEVEL 3100 asked, \d+ measured, supply \d+, on {on} {how}")
+        b.ask(f"OUT {on}", "ERR the analogue level is on.*")
+        b.ask("WIRES", "ERR WIRES needs the lines to itself.*")
+    b.ask("LEVEL OFF")
+    b.ask("LEVEL", r"OK LEVEL off, supply 3[1-5]\d\d")
+
+
 def patterns(b):
     b.ask(f"OUT {ALL}")
     for kind in ("busy", "slow", "burst", "one31", "rare"):
@@ -182,7 +204,7 @@ def main():
         raise SystemExit(__doc__)
     b = Board(sys.argv[1])
     try:
-        for part in (plain, levels, patterns, play, wires):
+        for part in (plain, levels, analogue, patterns, play, wires):
             part(b)
     finally:
         b.write(b"STOP\n")  # whatever went wrong, nothing stays driven
