@@ -13,6 +13,7 @@ device (an FX2) and is not covered.
 
 | Path | What |
 |---|---|
+| `protocol/` | the wire format (`logica-weact-la-protocol`): commands, replies, rates, samples; no I/O |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | the USB protocol, and what is still open |
 | [docs/hardware.md](docs/hardware.md) | the board, its limits and what it reports on USB |
 | [docs/PROVENANCE.md](docs/PROVENANCE.md) | where each fact comes from |
