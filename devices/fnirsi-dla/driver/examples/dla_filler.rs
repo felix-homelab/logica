@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use logica_fnirsi_dla::find::{may_be_dla, only};
+use logica_fnirsi_dla::find::{has_dla_id, may_be_dla, only};
 use logica_fnirsi_dla::setup::{self, Method, Mode, Setup};
 use logica_fnirsi_dla::wire::{Frame, cmd};
 use nusb::MaybeFuture;
@@ -22,8 +22,7 @@ impl Dla {
             .wait()
             .unwrap()
             .find(|d| {
-                d.vendor_id() == 0x1a86
-                    && d.product_id() == 0x5537
+                has_dla_id(d.vendor_id(), d.product_id())
                     && may_be_dla(d.manufacturer_string(), d.product_string())
             })
             .expect("no DLA");
