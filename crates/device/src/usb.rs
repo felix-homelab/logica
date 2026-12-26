@@ -90,6 +90,12 @@ impl UsbDevice {
         self.0.product_string()
     }
 
+    /// The serial number, where the computer knows it without asking the device. Some devices
+    /// have none, and two can share one, so [`Self::location`] tells them apart.
+    pub fn serial(&self) -> Option<&str> {
+        self.0.serial_number()
+    }
+
     /// Where it is: its bus and the hub ports, "1/2.3".
     pub fn location(&self) -> String {
         location(self.0.bus_id(), &port_of(&self.0))
@@ -100,6 +106,9 @@ impl UsbDevice {
         NusbTransport::claim(&self.0)
     }
 }
+
+/// Windows: a maker's installer can bind its own driver in place of WinUSB.
+const OTHER_DRIVER: &str = "Another driver is installed for the analyser; Logica needs WinUSB. The maker's app may have installed its own: switch the device back to WinUSB (for example with Zadig) to capture with Logica.";
 
 fn failed(context: &str, error: impl Display) -> DeviceError {
     DeviceError::new(format!("{context}: {error}."))
@@ -124,9 +133,7 @@ impl NusbTransport {
         let device = info.open().wait().map_err(|error| {
             if error.kind() == nusb::ErrorKind::Unsupported {
                 // Windows: the vendor app's installer binds its own (CH375) driver in place of WinUSB
-                DeviceError::new(
-                    "Another driver is installed for the analyser; Logica needs WinUSB. The FNIRSI app installs its own driver: switch the device back to WinUSB (for example with Zadig) to capture with Logica.",
-                )
+                DeviceError::new(OTHER_DRIVER)
             } else {
                 failed("The analyser could not be opened", error)
             }
@@ -468,6 +475,12 @@ impl Transport for NusbTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wrong_driver_message_is_for_every_analyser() {
+        assert!(OTHER_DRIVER.contains("WinUSB") && OTHER_DRIVER.contains("maker's app"));
+        assert!(!OTHER_DRIVER.contains("FNIRSI"), "other drivers use this transport too");
+    }
 
     #[test]
     fn a_failed_transfer_names_its_endpoint_and_its_direction() {
