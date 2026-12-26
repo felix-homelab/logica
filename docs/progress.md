@@ -95,19 +95,20 @@ Logica
     │           tested with a stop at every step on the simulated flash. On a device,
     │           with bootloader 0.1.1 (2026-12-26): FNIRSI's image was written
     │           over itself, and the watchdog brought a hung firmware back into
-    │           the bootloader. A package of ours, a power cut and a start after
-    │           unplugging have not run (#240,
+    │           the bootloader. A power cut has not run (#240,
     │           devices/fnirsi-dla/docs/first-flash-write.md)
     │
     ├── [~] One file with the MCU firmware and the FPGA design, for updates (#240)
     │   ├── [x] Its format, reader, writer and a tool (devices/fnirsi-dla/docs/package.md):
     │   │       tested and fuzzed with made-up images
     │   ├── [~] The driver updates from it, to ours, between ours and back to FNIRSI's: tested
-    │   │       with a stop at every step on the simulated flash; not run on a device
+    │   │       with a stop at every step on the simulated flash. On a device one ran,
+    │   │       from our firmware with FNIRSI's design to ours (2026-12-26): after
+    │   │       unplugging, our design started from the flash and captured right
     │   ├── [~] The app carries one and offers it, when a build has one (none does): tested
     │   │       with a pretend analyser; not run on a device
     │   ├── [~] An analyser with our firmware can be updated from the app, and says when it
-    │   │       needs it (#315): tested on the computer; not run on a device
+    │   │       needs it (#315): tested on the computer; the update ran on a device once
     │   ├── [x] A page for owners (docs/user/dla-firmware.md): in the repository
     │   └── [ ] A release carries it
     │

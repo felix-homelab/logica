@@ -2,9 +2,9 @@
 
 This page is the order in which to try writing U38, the flash with the FPGA image, and the watchdog
 on a DLA-32 Plus, smallest first (#240). **Steps 1, 3, 5 and 6 are done** (2026-12-26), 3 and 6
-without the unplugging they ask for: the analyser was restarted by command. Parts of steps 2 and 4
-ran, as each says; they have to be run again with the images meant. Every step is the maintainer's
-alone, or an assistant's after a yes to that one step.
+without the unplugging they ask for: the analyser was restarted by command. Step 7 ran once. Parts
+of steps 2 and 4 ran, as each says; they have to be run again with the images meant. Every step is
+the maintainer's alone, or an assistant's after a yes to that one step.
 
 **Stop at the first result that is not the one written here**, and note what was printed.
 Nothing below ever writes the bootloader's own part of the flash (`replace` does, and is no
@@ -202,6 +202,15 @@ can still be loaded from the bench (`dla_fw load`, with our firmware installed).
 
 From the app of the same draft release (not built yet, #240 slice 10; so is step 8). Then 50 cold starts,
 each with a capture.
+
+**Run once on 2026-12-26**, with a package that is not of a draft release: version 0.1.0, firmware
+`ec9a748` (52,720 bytes, CRC-32 `0x5ef420b6`, on the analyser already), design "fast release" of
+build 254 (763,724 bytes, CRC-32 `0xe9619bc0`), bootloader 0.1.1. The maintainer installed it from
+the app, unplugged the analyser and plugged it in. It came up on USB 3 with our design answering,
+nothing loaded. Captures of the test board's signal were right on 2, 4, 8, 16 and 32 channels (1
+GS/s to 50 MS/s), and three runs of 8 s at 500, 250 and 125 MS/s judged 154.8 million steps, none
+wrong, nothing dropped. The record says "ours, FPGA image whole, watchdog on"; both images and the
+bootloader have their CRC-32. That is one cold start, not 50.
 
 ## 8. Back to FNIRSI's from the app, and ours again (writes both)
 
