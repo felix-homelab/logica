@@ -19,11 +19,17 @@
 //! version up to the one that looks at names does. A build with #325 and without #326 takes the
 //! names for another maker's and does not list it.
 
-use logica_device::DeviceError;
 use logica_device::usb::{NusbTransport, UsbDevice};
+use logica_device::{DeviceError, UsbFilter};
 
-const VENDOR: u16 = 0x1a86;
-const PRODUCT: u16 = 0x5537;
+/// The USB IDs a DLA can have: the one list, for the driver, the search and the bench programs.
+pub const USB_IDS: [UsbFilter; 1] = [UsbFilter { vendor_id: 0x1a86, product_id: Some(0x5537) }];
+
+/// Whether a device with this USB ID can be a DLA. Its names say the rest ([`may_be_dla`]).
+#[must_use]
+pub fn has_dla_id(vendor_id: u16, product_id: u16) -> bool {
+    USB_IDS.iter().any(|id| id.vendor_id == vendor_id && id.product_id.is_none_or(|p| p == product_id))
+}
 
 /// Whose names a device with the DLA's USB ID has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +74,13 @@ pub fn is_fnirsis(manufacturer: Option<&str>, product: Option<&str>) -> bool {
 
 /// Every connected device that can be a DLA. Opens none.
 pub fn candidates() -> Result<Vec<UsbDevice>, DeviceError> {
-    let mut devices = UsbDevice::list(VENDOR, PRODUCT)?;
+    let mut devices = Vec::new();
+    for id in USB_IDS {
+        // Every entry names a product: the computer's list is asked for both.
+        if let Some(product_id) = id.product_id {
+            devices.extend(UsbDevice::list(id.vendor_id, product_id)?);
+        }
+    }
     devices.retain(|device| may_be_dla(device.manufacturer(), device.product()));
     Ok(devices)
 }
@@ -99,6 +111,14 @@ fn one_of<T>(mut found: Vec<T>, location: impl Fn(&T) -> String) -> Result<Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_listed_usb_ids_are_a_dlas() {
+        assert!(has_dla_id(0x1a86, 0x5537));
+        assert!(!has_dla_id(0x1a86, 0x5523), "another product of the same vendor");
+        assert!(!has_dla_id(0x0000, 0x5537), "the same product number of another vendor");
+        assert!(USB_IDS.iter().all(|id| id.product_id.is_some()), "the search leaves out an entry without");
+    }
 
     #[test]
     fn a_dla_is_found_whatever_it_runs() {
