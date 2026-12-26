@@ -37,6 +37,18 @@ rebuild a file, generate raw samples with the content below and convert them the
 Malformed and truncated files are made inside the tests from these and from small hand-made
 archives, so every error message is checked.
 
+## `formats/lacap/`
+
+A `.lacap` file written by a released build, so that a newer build is shown to still read it
+(`crates/core/tests/lacap.rs`). The signals are made up.
+
+| File | Content |
+|---|---|
+| `lacap/signals.vcd` | What `v0.2.0.lacap` was made from: 4 channels at 1 MHz, 5,000 samples. `TX`: UART 100,000 baud 8N1 "Logica v0.2.0" from sample 100, a byte every 120 samples. `CLK`: a change every 25 samples up to sample 3,975. `EN`: high from sample 91 to 1,660. `HIGH`: stays high |
+| `lacap/v0.2.0.lacap` | Format 1.0, written on 2026-12-26 by `logica mcp --headless` built from the tag `v0.2.0`: `open_file` on `signals.vcd` with the title "Made-up signals"; channel 1 renamed to "Clock"; a UART decoder `uart1` named "Greeting" on channel 0 at 100,000 baud; a marker at sample 100 and one over 1,000 to 1,500; `save_capture` |
+
+Never write it again with a newer build: what a test of it shows is that the old bytes still open.
+
 ## USB transcripts
 
 USB transcripts for driver replay tests are kept with their device, not here: the FNIRSI DLA's

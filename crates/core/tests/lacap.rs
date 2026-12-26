@@ -661,3 +661,65 @@ fn hostile_run_records_are_refused_with_a_reason() {
     assert_eq!(o.store.level_at(0, max - 1).unwrap(), Level::High);
     assert_eq!(o.store.transitions_in(0, 0, max).unwrap(), 0);
 }
+
+/// A file the released v0.2.0 wrote (format 1.0, `fixtures/README.md`): what it holds is stated here,
+/// not taken from the file.
+#[test]
+fn a_file_written_by_v0_2_0_opens_with_the_same_contents() {
+    let bytes = include_bytes!("../../../fixtures/formats/lacap/v0.2.0.lacap");
+    assert_eq!(minor(bytes), 0, "the fixture was not written again by a newer build");
+    let opened = reopen(bytes.to_vec()).unwrap();
+
+    let meta = &opened.meta;
+    assert_eq!((meta.id.as_str(), meta.title.as_str()), ("c1", "Made-up signals"));
+    assert_eq!(meta.source.kind, SourceKind::File);
+    assert_eq!(meta.source.detail, "value change dump (VCD)");
+    assert_eq!(meta.sample_rate_hz.to_bits(), 1e6_f64.to_bits());
+    assert_eq!((meta.trigger, &meta.limit, &meta.failure), (None, &None, &None));
+    assert_eq!(meta.state, CaptureState::Complete);
+    assert_eq!(meta.segments, std::slice::from_ref(&(0..5000)));
+    let channels: Vec<_> =
+        meta.channels.iter().map(|c| (c.index, c.name.as_str(), c.colour.as_deref())).collect();
+    let expected =
+        [(0, "TX", "#e54242"), (1, "Clock", "#ff7f00"), (2, "EN", "#007fff"), (3, "HIGH", "#26ad34")];
+    assert_eq!(channels, expected.map(|(i, name, colour)| (i, name, Some(colour))));
+
+    // The signals of `signals.vcd`.
+    let mut uart = Vec::new();
+    let mut level = 1;
+    for (i, byte) in b"Logica v0.2.0".iter().enumerate() {
+        let bits = std::iter::once(0).chain((0..8).map(|b| (byte >> b) & 1)).chain(std::iter::once(1));
+        for (n, bit) in bits.enumerate() {
+            if bit != level {
+                uart.push(100 + 120 * i as u64 + 10 * n as u64);
+                level = bit;
+            }
+        }
+    }
+    let clock: Vec<u64> = (1..160).map(|n| n * 25).collect();
+    let signals =
+        [(Level::High, uart), (Level::Low, clock), (Level::Low, vec![91, 1660]), (Level::High, vec![])];
+    assert_eq!(opened.store.sample_count(), 5000);
+    for (slot, (initial, edges)) in signals.into_iter().enumerate() {
+        assert_eq!(opened.store.initial_level(slot).unwrap(), initial, "channel {slot}");
+        assert_eq!(opened.store.edges_in(slot, 0, 5000).unwrap(), edges, "channel {slot}");
+    }
+
+    assert_eq!(
+        opened.session,
+        serde_json::json!({
+            "analog": {},
+            "decoders": {"uart1": {
+                "dataFormat": "ascii", "name": "Greeting", "packetLine": false, "protocol": "uart",
+                "roles": {"data": 0}, "settings": {"baud": 100_000.0}
+            }},
+            "groups": {},
+            "hidden": [],
+            "markers": [
+                {"at": 100, "by": "agent:fixture", "end": null, "id": "m2", "label": "first start bit",
+                 "note": "made for the fixture"},
+                {"at": 1000, "by": "agent:fixture", "end": 1500, "id": "m3", "label": "a range", "note": null}
+            ]
+        })
+    );
+}
