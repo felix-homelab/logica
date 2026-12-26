@@ -35,6 +35,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- **A firmware update of the DLA no longer starts if Logica's bootloader 0.1.0 cannot finish it.** That
+  version cannot write the FPGA's flash, and the analyser would have been left waiting in the
+  bootloader. The app now says so before anything is written, and that version 0.1.1 is needed. (#368)
+
 - **Our firmware for the DLA-32 Plus streams faster on USB 3.** It passes what the FPGA sends at 302 to
   307 MB/s instead of 217 to 268: the frames that had arrived were often not looked at when the
   computer had taken the ones before. (#359)
