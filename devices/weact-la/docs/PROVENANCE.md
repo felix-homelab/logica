@@ -30,3 +30,11 @@ vendor program.
 
 Everything in [PROTOCOL.md](PROTOCOL.md): no vendor command and no bulk transfer has been sent to
 a device.
+
+## Firmware of our own
+
+[programming.md](programming.md) (#331) has its own list of sources, with their licences, all looked
+at on 2026-12-25: the maker's READMEs, WCH's datasheet and manuals of the CH32H417, and the
+documentation of open tools. The maker's example application, WCH's SDK and its libraries were
+**not** opened; only their file names were listed. No firmware image was downloaded or read out, and
+nothing was sent to a device.
