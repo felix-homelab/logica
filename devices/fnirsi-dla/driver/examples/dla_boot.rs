@@ -3,7 +3,7 @@
 //! firmware update (ADR 0016) uses the same update logic, not this program. Its reading
 //! commands, `install` and `restart` have run against a DLA-32 Plus; its other writing
 //! commands were only run there through the app. `trial-sector`, `rewrite-u38` and `hang` are
-//! the steps of `devices/fnirsi-dla/docs/first-flash-write.md`; the first has run on a device.
+//! the steps of `devices/fnirsi-dla/docs/first-flash-write.md`; all three have run on a device.
 //!
 //! ```text
 //! cargo run -p logica-fnirsi-dla --example dla_boot -- describe
@@ -32,8 +32,8 @@
 //! at `0x1000`, and an image is filled with `0xFF` up to a multiple of 4 bytes.
 //!
 //! `--kind` says whose application it is (FNIRSI's without it) and with that what the record gets:
-//! the watchdog is started only for ours, and only when `--watchdog` asks for it, because that
-//! path has not run on a device yet. Nothing is taken over from the record before.
+//! the watchdog is started only for ours, and only when `--watchdog` asks for it. That path
+//! has run on one device. Nothing is taken over from the record before.
 //!
 //! The bootloader does not start an application that is not the committed one, so a stopped
 //! update ends in the bootloader and can be repeated. On Windows the device needs WinUSB, as for

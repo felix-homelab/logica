@@ -5,7 +5,7 @@
 //! firmware project's MIT source uses on this board (`PROVENANCE.md`); the flash commands are
 //! the usual ones of a serial flash. The code is written new. Reading has run on a DLA-32 Plus (the
 //! CRC-32 of the FPGA image it read matched the file); so have erasing and
-//! programming one sector. With 0.1.0 the flash missed both, see `release`.
+//! programming a whole image. With 0.1.0 the flash missed both, see `release`.
 
 use logica_dla_bootloader::FlashError;
 

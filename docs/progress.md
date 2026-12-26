@@ -92,14 +92,12 @@ Logica
     │   ├── [x] Runs on a device; FNIRSI's firmware was put back through it
     │   ├── [x] The app lists an analyser that waits in it and writes firmware to it
     │   └── [~] Both images in one safe order, the watchdog only for our own firmware:
-    │           tested with a stop at every step on the simulated flash; writing a whole
-    │           image into the FPGA's flash and a power cut have not run on a device
-    │           (#240), one sector has, with bootloader 0.1.1; the steps
-    │           and bench tools for the first write are ready
-    │           (devices/fnirsi-dla/docs/first-flash-write.md). Step 1 ran on
-    │           2026-12-26: the FPGA's flash holds FNIRSI's 1.1 image, by its
-    │           checksum, and is erased behind it. Step 5, one sector, ran on the
-    │           same day; of the others, parts of 2 and 4 ran
+    │           tested with a stop at every step on the simulated flash. On a device,
+    │           with bootloader 0.1.1 (2026-12-26): FNIRSI's image was written
+    │           over itself, and the watchdog brought a hung firmware back into
+    │           the bootloader. A package of ours, a power cut and a start after
+    │           unplugging have not run (#240,
+    │           devices/fnirsi-dla/docs/first-flash-write.md)
     │
     ├── [~] One file with the MCU firmware and the FPGA design, for updates (#240)
     │   ├── [x] Its format, reader, writer and a tool (devices/fnirsi-dla/docs/package.md):

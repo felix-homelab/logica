@@ -461,7 +461,8 @@ in the flash. The way back is the same with FNIRSI's firmware, from the app or t
 From our own firmware it is shorter: `dla_fw bootloader`, then `install` and `restart`.
 
 If the firmware does not answer, the analyser does not come back by itself: the flasher asks for
-the watchdog only with `--watchdog`, because its path has not run on a device. Then the
+the watchdog only with `--watchdog`. With it a hung firmware came back into the bootloader within
+2 s (2026-12-26); an update from a package switches it on. Without it the
 bootloader is reached with SW4 and the chip's factory bootloader, with the case open
 ([bootloader/README.md](../bootloader/README.md#on-a-device)).
 

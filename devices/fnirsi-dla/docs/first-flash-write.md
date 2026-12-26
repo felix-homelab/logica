@@ -1,10 +1,10 @@
 # The first write of the FPGA's flash, step by step
 
-Writing a whole image into U38, the flash with the FPGA image, has never run on a device, and
-neither has the watchdog path (#240). This page is the order in which to try them on a DLA-32 Plus,
-smallest first. **Steps 1 and 5 are done** (2026-12-26). Parts of steps 2 and 4 ran, as each says; they have
-to be run again with the images meant. Every step is the maintainer's alone, or
-an assistant's after a yes to that one step.
+This page is the order in which to try writing U38, the flash with the FPGA image, and the watchdog
+on a DLA-32 Plus, smallest first (#240). **Steps 1, 3, 5 and 6 are done** (2026-12-26), 3 and 6
+without the unplugging they ask for: the analyser was restarted by command. Parts of steps 2 and 4
+ran, as each says; they have to be run again with the images meant. Every step is the maintainer's
+alone, or an assistant's after a yes to that one step.
 
 **Stop at the first result that is not the one written here**, and note what was printed.
 Nothing below ever writes the bootloader's own part of the flash (`replace` does, and is no
@@ -117,6 +117,10 @@ bootloader appears: then the watchdog does not work, and unplugging starts the f
 
 Afterwards put the normal image back: the four commands of step 2.
 
+**Done on 2026-12-26** with bootloader 0.1.1 and a bench build of 52,864 bytes (CRC-32 `0xc85faba4`):
+it answered 32 times of 32 in 65 s, hung when told to, and the bootloader answered within 2 s with
+that reason. `restart` started the firmware again. Not unplugged.
+
 ## 4. The release candidate's own design, over USB (writes nothing)
 
 ```
@@ -184,6 +188,11 @@ U38 does not hold, unless a write of it stopped.
 
 To be seen: "U38 is written and reads back right, and the record is committed". Then unplug,
 plug in, and capture with Logica.
+
+**Done on 2026-12-26** with bootloader 0.1.1: 186 sectors in 18 s, the CRC-32 of the image
+(`0x628c4e07`) right and everything behind it still erased. After a restart, not an unplugging,
+FNIRSI's firmware 1.1 captured 8 channels at 100 MS/s through Logica, with every edge of the test
+board's signal within 20 ns of its place. Then our firmware was put back.
 
 If it stops in the middle, the bootloader waits and starts nothing; run the same command again.
 If it cannot be written at all, stop: the MCU and its bootloader are not affected, and a design
