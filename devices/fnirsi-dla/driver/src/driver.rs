@@ -18,13 +18,11 @@ use logica_device::{
     UsbFilter,
 };
 
+use super::find;
 use super::mcu;
 use super::setup::{self, Method, Mode, RATES_HZ, Setup};
 use super::trigger;
 use super::wire::{Frame, cmd};
-
-/// The DLA's USB identity.
-static FILTERS: [UsbFilter; 1] = [UsbFilter { vendor_id: 0x1a86, product_id: Some(0x5537) }];
 
 /// Commands go out here; the MCU answers on `MCU_IN` and the samples arrive on `DATA_IN`.
 const COMMAND_OUT: u8 = 0x02;
@@ -92,7 +90,7 @@ impl UsbDriver for FnirsiDla {
     }
 
     fn filters(&self) -> &[UsbFilter] {
-        &FILTERS
+        &find::USB_IDS
     }
 
     fn probe(&self, transport: &mut dyn Transport) -> Result<Option<DeviceInfo>, DeviceError> {
