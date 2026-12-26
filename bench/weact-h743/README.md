@@ -110,8 +110,9 @@ group of 16, and no other port has 16 pins free. So:
 nanoseconds (assumed). Between groups, the time the DMA takes from one port to the next: tens of
 nanoseconds (assumed; the Nucleo's was never measured either). The checker's summary gives each
 port's offset. With a DLA-32 Plus on 2026-12-25 port D was 3 ns before the common place, E 1 ns and B 5 ns
-behind it, so the ports are about 8 ns apart (through the analyser, not with an instrument). Use wires of
-equal length.
+behind it, so the ports are about 8 ns apart (through the analyser, not with an instrument). Since 2026-12-26
+ports D and E have a DMA each and switch closer together; that has not been measured with an analyser yet.
+Use wires of equal length.
 
 No resistors in the 32 wires: the outputs' own setting makes the edges soft enough.
 
@@ -151,6 +152,28 @@ answers `low 00080000 high 00000004` (2026-12-25), which is what the schematic l
   documented. If both are, PD4 is tied to ground, and driving it high is a short beyond the pin's
   20 mA. `OUT` therefore refuses IN4 while its pin reads low. Then open SB2 with a soldering iron (it
   is beside the card socket, marked) or do without IN4.
+
+### Are the wires in?
+
+`WIRES` says it without the analyser's help, once all is connected and the analyser has power. It pulls each
+line low, lets it go and times how long it stays low: the DLA-32 Plus pulls its inputs up a little. Then it
+drives each line alone and looks whether another one follows.
+
+```text
+OK WIRES connected fff7ffbb open 00000000 unsure 00080044 held 00000000 short 00000000
+```
+
+- **connected**: rose within 100 us. Measured on 2026-12-26 with all 32 wired: 23 to 31 us.
+- **open**: still low after 500 us. Five pins without a wire needed over 1,000 us.
+- **unsure**: in between, and always IN2, IN6 and IN19, which parts on the board pull up or down.
+- **held**: driven by something else, as `HELD` finds it. `WIRES` does not drive such a line.
+- **short**: the lines that follow each other.
+
+`WIRES TIMES` gives the time of each line in microseconds, `>` for over 1,000. For any analyser but the DLA-32
+Plus nothing is called open, only unsure, because the inputs of the others were not measured. **It cannot see
+two wires that are swapped**; a capture of `busy` or `rare` does. It drives each line for well under a
+millisecond, high at 3.3 V too, so it wants `STOP` first and the limits of `OUT` hold for it. Not tried: a wire pulled out
+on purpose, a short, an analyser without power.
 
 The two flash chips on the board share pins with the outputs. Neither can take a command without its
 clock, and the program holds both clocks low (PB3, P1 11; PB2, P2 29: leave them open).
@@ -340,6 +363,7 @@ has to be installed. That way was not tried.
 | `PING`, `ID` | says it is there |
 | `ANALYSER <name> [8, 16 or 32]` | which analyser is wired: `DLA32` (as after a reset), `DLA16`, `WEACT`, `OTHER`. Lets go of all outputs and the level; `OUT` then refuses channels it does not have. Without a name it says which one is set |
 | `HELD` | lines that something else holds low or high. Drives nothing |
+| `WIRES`, `WIRES TIMES` | which lines end at the analyser, and shorts: [above](#are-the-wires-in) |
 | `OUT <hex>` | which channels the board drives, bit n for INn; the others are let go |
 | `SET <n> <0 or 1>`, `SETM <hex>`, `ALL0` | steady levels on driven channels |
 | `PAT <kind> <steps/s> <start value>`, `PAT STOP`, `PAT STATUS` | a pattern on the driven channels; the kinds are in [acceptance.md](../../devices/fnirsi-dla/bench/acceptance.md#the-signals). `loop` goes [up to 30,000,000 steps a second](#how-fast-the-pattern-runs) |
@@ -403,6 +427,15 @@ unproven register code is added. That library refuses a port without a data-in p
 the first byte, which hung the first version on the board; so PE13 is named as that pin and taken back as the
 display's command line.
 
+### Checking a program
+
+After a change, and after loading one:
+
+- `python3 bench/weact-h743/check_board.py /dev/cu.usbmodem...` sends every command but `BOOTLOADER` and the JTAG ones
+  that drive a line, and compares the answers: refusals, all pattern kinds, `loop` and `PLAY` up to 30,000,000 steps a
+  second. It drives the outputs. About 40 s.
+- [`check_plain.cpp`](check_plain.cpp) tests the plain C++ on the computer; its first lines say how.
+
 ### What has been run
 
 On the maintainer's board on 2026-12-25. First with nothing wired:
@@ -432,6 +465,9 @@ the analyser's trigger, for 5 to 12 s each and with every edge at most 45 ns fro
 
 Then `loop`, with the same wiring, at up to 30,000,000 steps a second for about 3 s each
 ([the runs](../../devices/fnirsi-dla/bench/acceptance.md#dense-signals)).
+
+On 2026-12-26, by the board alone: `check_board.py` with 315 right answers, `WIRES` with all 32 lines wired, and the
+counts of missed steps [below](#how-fast-the-pattern-runs).
 
 **Not run:** a long run (hours) on an analyser, `one<n>` with four grounds, the levels and edges on the pins
 with an instrument, the voltage of the analogue level, the PWM inputs with a signal, JTAG, and the button.
@@ -466,14 +502,17 @@ compares each port's place with it; the display shows the most missed in red. Wh
 two missed steps can hide in the time a step is on its way; after `PAT STOP` the count is exact. It is known
 only within 1,024 steps, so where very many are missed it is too low.
 
-**Why 30,000,000 is the limit.** Measured on 2026-12-25:
+**Why 30,000,000 is the limit.** Single steps come up to 13 ns late at every rate (seen at 1 GS/s on three
+channels, 2026-12-25): about 1 % of the edges by more than 5 ns at 24 and 30 million, 8 to 9 % at 40 million. At 30
+million the shortest pulse is still 23 ns of the 33. At 40 million some are 1 to 4 ns, and the checker found wrong
+steps although `PAT STATUS` counted none.
 
-- No step was missed at up to 30,000,000 on all three ports, and at 40,000,000 on port D alone. At 40,000,000 on
-  all three, port B missed 419,832 in 1.3 s.
-- But single steps come up to 13 ns late at every rate (seen at 1 GS/s on three channels): about 1 % of the
-  edges by more than 5 ns at 24 and 30 million, 8 to 9 % at 40 million. At 30 million the shortest pulse is still
-  23 ns of the 33. At 40 million some are 1 to 4 ns, and the checker found wrong steps although `PAT STATUS`
-  counted none.
+**No step is missed up to there, on all 32 channels too** (2026-12-26, by the board's own count): none of
+1,800,125,453 in a minute at 30 million, and none in 24 more starts at 24 and 30 million. Before that day port B
+(IN26 to IN31) stayed one step behind in every run on 32 channels at those rates, contrary to what stood here. The
+likely cause, from trials with other settings: all three streams read four steps ahead at a time and ran empty at
+the same step, so the last one was too late for the next. Now each reads one step at a time, and ports E and B are on
+the second DMA.
 
 ### Playing a signal
 
@@ -493,7 +532,8 @@ and others over the wires ([the runs](../../devices/fnirsi-dla/bench/acceptance.
   when the signal was sent once, and the count is exact then.
 
 The steps are in the chip's SRAM1 and SRAM2, beside the DMA. From the larger AXI SRAM the DMA missed 3 to 131
-steps of a signal at 20 to 30 million a second. **Not run yet:** those rates from the new place.
+steps of a signal at 20 to 30 million a second. From the new place none was missed at 24 and 30 million, with
+the longest signal on 16, 26 and 32 channels, once and in a loop (2026-12-26).
 
 ## What it cannot do that the Nucleo could
 
