@@ -1,4 +1,4 @@
-//! Made-up captures: the Nucleo's pattern as an analyser with its own clock would see it, with
+//! Made-up captures: the test board's pattern as an analyser with its own clock would see it, with
 //! drift, jitter and port skew, and faults put in one at a time.
 
 use logica_core::Sample;
@@ -11,8 +11,11 @@ use super::check::{Checker, Config, Reported, Verdict, port_of};
 use super::pattern::{Kind, Pattern};
 use super::{Sink, options};
 
-/// Seconds by which the Nucleo's ports D, E, F and G switch after their step.
-const SKEW: [f64; 4] = [0.0, 100e-9, 200e-9, 300e-9];
+mod drops;
+mod rate;
+
+/// Seconds by which the board's ports D, E and B switch after their step.
+const SKEW: [f64; 3] = [0.0, 150e-9, 300e-9];
 const ALL: u32 = u32::MAX;
 
 #[derive(Clone, Copy)]
@@ -23,6 +26,11 @@ struct World {
     /// The clocks apart, and by how much that changes back and forth.
     drift: f64,
     wander: f64,
+    /// The share of `SKEW` there is, and the samples an edge comes early or late before rounding.
+    skew: f64,
+    jitter: f64,
+    /// Seconds by which one step in 16 comes late.
+    late: f64,
     /// The sample of step 0.
     start: f64,
 }
@@ -35,8 +43,20 @@ impl World {
             wired,
             drift: 300e-6,
             wander: 5e-7,
+            skew: 1.0,
+            jitter: 0.75,
+            late: 0.0,
             start: 12_345.0,
         }
+    }
+
+    /// A loop at `samples` samples a step, 20 ns each, the ports 8 ns apart.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn fast_loop(samples: f64, wired: u32) -> Self {
+        let mut world = Self::new(Kind::Loop, wired);
+        (world.rate_hz, world.pattern.step_hz) = (50e6, (50e6 / samples) as u64);
+        (world.drift, world.skew, world.jitter) = (-10e-6, 8.0 / 300.0, 0.4);
+        world
     }
 
     #[allow(clippy::cast_precision_loss)]
@@ -58,9 +78,16 @@ impl World {
         for k in from..to {
             let word = self.pattern.word(k);
             for (n, edges) in edges.iter_mut().enumerate() {
+                let late = if k % 16 == 5 { self.late * self.rate_hz } else { 0.0 };
                 if (word ^ before) & self.wired & (1 << n) != 0 {
-                    let jitter = f64::from((k as u32).wrapping_mul(2_654_435_761) >> 30) / 2.0 - 0.75;
-                    edges.push((self.time(k) + SKEW[port_of(n)] * self.rate_hz + jitter).round() as u64);
+                    let jitter = f64::from((k as u32).wrapping_mul(2_654_435_761) >> 30) / 1.5 - 1.0;
+                    edges.push(
+                        (self.time(k)
+                            + SKEW[port_of(n)] * self.skew * self.rate_hz
+                            + jitter * self.jitter
+                            + late)
+                            .round() as u64,
+                    );
                 }
             }
             before = word;
@@ -73,7 +100,7 @@ impl World {
             pattern: self.pattern,
             rate_hz: self.rate_hz,
             wired: self.wired,
-            tolerance_ns: 500.0,
+            tolerance_ns: None,
             join: false,
         })
     }
@@ -177,6 +204,142 @@ fn every_kind_passes_with_drift_jitter_and_skew() {
             assert!(checker.steps > 75_000);
         }
     }
+}
+
+/// Judges `steps` steps of a loop, too few for a verdict: the words but for that one line.
+fn judge_loop(world: &World, steps: u64, fault: impl FnOnce(&mut Vec<Vec<u64>>)) -> (Checker, String) {
+    let (checker, verdict) = judge(world, steps, Reported::default(), fault);
+    (checker, text(&verdict))
+}
+
+fn faults(checker: &Checker) -> (u64, u64, u64) {
+    let wrong = checker.inputs.iter().map(|input| input.wrong + input.misplaced).sum();
+    (wrong, checker.missing.places + checker.doubled.places + checker.unplaced, checker.held.places)
+}
+
+#[test]
+fn a_loop_passes_down_to_four_samples_a_step() {
+    for samples in [4.0, 5.0, 12.5, 500.0] {
+        for wired in [ALL, 0xffff, 1] {
+            let world = World::fast_loop(samples, wired);
+            let (checker, text) = judge_loop(&world, 200_000, |_| {});
+            assert_eq!(faults(&checker), (0, 0, 0), "{samples} {wired:x}:\n{text}");
+            assert!(checker.steps > 190_000);
+        }
+    }
+}
+
+/// The rates the board was run at, with steps as late as it sends them.
+#[test]
+fn a_loop_with_late_steps_passes_where_it_is_not_refused() {
+    for (rate_hz, step_hz) in
+        [(125e6, 24_000_000), (250e6, 30_000_000), (500e6, 30_000_000), (1e9, 30_000_000)]
+    {
+        let mut world = World::fast_loop(5.0, 0xff);
+        (world.rate_hz, world.pattern.step_hz) = (rate_hz, step_hz);
+        (world.skew, world.jitter, world.late) = (0.0, 0.0, 13e-9);
+        let (checker, text) = judge_loop(&world, 200_000, |_| {});
+        assert_eq!(faults(&checker), (0, 0, 0), "{rate_hz} {step_hz}:\n{text}");
+        // and one later than half a step is an error
+        world.late = 24e-9;
+        let (checker, _) = judge_loop(&world, 200_000, |_| {});
+        assert!(faults(&checker).0 > 0, "{rate_hz} {step_hz}");
+    }
+}
+
+#[test]
+fn a_second_of_a_fast_loop_passes() {
+    let world = World::fast_loop(5.0, 0x0401_0001);
+    let mut checker = world.checker();
+    let mut from = 0;
+    for first in (0..12_000_000).step_by(100_000) {
+        let edges = world.edges(first, first + 100_000);
+        let to = world.sample(first + 99_999) + 3;
+        feed(&mut checker, &edges, from, to, 1_000_000);
+        from = to;
+    }
+    let verdict = checker.finish(Reported::default());
+    assert!(!verdict.failed, "{}", text(&verdict));
+    assert!(text(&verdict).contains("the clocks -10."), "{}", text(&verdict));
+}
+
+#[test]
+fn faults_in_a_loop_are_found_but_for_whole_rounds() {
+    let world = World::fast_loop(5.0, ALL);
+    let at = world.sample(100_000);
+    // 300 steps out, 300 twice, a stretch held, and a step the board left out on port D
+    let (checker, text) = judge_loop(&world, 200_000, |edges| cut(edges, at, 1500));
+    assert_eq!((checker.missing.places, checker.doubled.places), (1, 0), "{text}");
+    assert!((1498..=1502).contains(&checker.missing.samples), "{text}");
+    let (checker, text) = judge_loop(&world, 200_000, |edges| repeat(edges, at, 1500));
+    assert_eq!((checker.missing.places, checker.doubled.places), (0, 1), "{text}");
+    let (checker, text) = judge_loop(&world, 200_000, |edges| hold(edges, at, at + 4096));
+    assert_eq!(checker.held.places, 1, "{text}");
+    let (checker, text) = judge_loop(&world, 200_000, |edges| cut(&mut edges[..16], at, 5));
+    assert!(faults(&checker).0 > 1000, "{text}");
+    // what cannot be seen: a whole round of 1,024 steps left out
+    let (checker, text) = judge_loop(&world, 200_000, |edges| cut(edges, at, 5120));
+    assert_eq!(checker.missing.places + checker.doubled.places, 0, "{text}");
+}
+
+#[test]
+fn too_few_samples_a_step_are_refused() {
+    let refusal = |rate_hz, step_hz| {
+        let pattern = Pattern { kind: Kind::Loop, step_hz, seed: 1 };
+        Config { pattern, rate_hz, wired: 1, tolerance_ns: None, join: false }.refusal()
+    };
+    assert_eq!(refusal(50e6, 12_000_000), None);
+    assert!(refusal(50e6, 15_000_000).unwrap().starts_with("3.3 samples a step are too few"));
+    assert_eq!(refusal(125e6, 24_000_000), None);
+    assert_eq!(refusal(250e6, 30_000_000), None);
+    assert!(
+        refusal(125e6, 30_000_000).unwrap().contains("18.0 ns from its place, and half a step is 16.7 ns")
+    );
+}
+
+/// How long the checker takes for a second of a loop on all inputs: it has to keep up with the stream.
+#[test]
+#[ignore = "a measurement, run by hand in a release build"]
+fn how_fast_the_checker_is() {
+    for (samples, wired) in [(5.0, ALL), (10.0, ALL), (5.0, 0xffff)] {
+        let world = World::fast_loop(samples, wired);
+        let steps = 2_000_000;
+        let edges = world.edges(0, steps);
+        let mut checker = world.checker();
+        let begun = std::time::Instant::now();
+        feed(&mut checker, &edges, 0, world.sample(steps - 1), 500_000);
+        let took = begun.elapsed().as_secs_f64();
+        println!("{samples} {wired:x}: {:.1} million steps a second", steps as f64 / took / 1e6);
+    }
+    // the levels held for 1,500 of every 2,000 steps
+    let world = World::fast_loop(5.0, ALL);
+    let steps = 2_000_000;
+    let mut edges = world.edges(0, steps);
+    for edges in &mut edges {
+        let mut level = (false, false);
+        let mut seen = Vec::new();
+        let mut hold = 0;
+        for &edge in edges.iter() {
+            if edge / 10_000 != hold {
+                hold = edge / 10_000;
+                if level.0 != level.1 {
+                    seen.push(hold * 10_000);
+                    level.1 = level.0;
+                }
+            }
+            level.0 ^= true;
+            if edge % 10_000 < 2_500 {
+                seen.push(edge);
+                level.1 = level.0;
+            }
+        }
+        *edges = seen;
+    }
+    let mut checker = world.checker();
+    let begun = std::time::Instant::now();
+    feed(&mut checker, &edges, 0, world.sample(steps - 1), 500_000);
+    let took = begun.elapsed().as_secs_f64();
+    println!("with {} drops: {:.1} million steps a second", checker.held.places, steps as f64 / took / 1e6);
 }
 
 #[test]
@@ -353,6 +516,47 @@ fn a_stray_edge_long_before_the_pattern_does_not_become_its_start() {
     assert!(!verdict.failed, "{}", text(&verdict));
 }
 
+/// The lines of the board change long before it starts, as when an earlier pattern's levels go: the
+/// quiet after that says nothing of the clocks.
+#[test]
+fn a_stray_edge_long_before_a_loop_does_not_spoil_the_clocks() {
+    for (phase, stray) in [(5.0, vec![1_000]), (20.0, vec![1_000, 1_003]), (55.5, vec![1_000])] {
+        let mut world = World::fast_loop(62.5, 0xf);
+        (world.rate_hz, world.pattern.step_hz, world.pattern.seed) = (500e6, 8_000_000, 77);
+        (world.drift, world.start) = (-9.6e-6, 25_000_000.0 + phase);
+        let steps = 1_000_000;
+        let mut edges = world.edges(0, steps);
+        edges[0].splice(0..0, stray.iter().copied());
+        let mut checker = world.checker();
+        if stray.len() % 2 == 1 {
+            checker.starts_high(0);
+        }
+        feed(&mut checker, &edges, 0, world.sample(steps - 1), 1_000_000);
+        let text = text(&checker.finish(Reported::default()));
+        assert_eq!(faults(&checker), (0, 0, 0), "{phase} {stray:?}:\n{text}");
+        assert!(text.contains("the clocks -9.6 ppm"), "{text}");
+    }
+}
+
+#[test]
+fn edges_out_of_place_say_by_how_much_and_when() {
+    let mut world = World::fast_loop(62.5, 0xf);
+    (world.rate_hz, world.pattern.step_hz, world.jitter) = (500e6, 8_000_000, 0.0);
+    let at = world.sample(100_000);
+    // from there on one of the four inputs is 12 samples late
+    let (_, text) = judge_loop(&world, 200_000, |edges| {
+        edges[2].iter_mut().filter(|edge| **edge > at).for_each(|edge| *edge += 12);
+    });
+    let line = text.lines().find(|line| line.starts_with("Out of place: ")).unwrap();
+    let number = |after: &str| -> f64 {
+        line.split(after).nth(1).unwrap().split_whitespace().next().unwrap().parse().unwrap()
+    };
+    assert!((23.0..25.0).contains(&number(" by ")), "{line}");
+    assert!((number(" from ") - at as f64 / 500e6).abs() < 1e-5, "{line}");
+    assert!((20.0..30.0).contains(&number("about ")), "{line}");
+    assert!(text.contains("IN2: 0 steps wrong") && text.contains("IN1: ok"), "{text}");
+}
+
 #[test]
 fn a_rare_pattern_is_joined_at_a_trigger() {
     for wired in [ALL, 1] {
@@ -369,7 +573,7 @@ fn a_rare_pattern_is_joined_at_a_trigger() {
             pattern: world.pattern,
             rate_hz: world.rate_hz,
             wired,
-            tolerance_ns: 500.0,
+            tolerance_ns: None,
             join: true,
         });
         feed(&mut checker, &edges, 0, end, 1_000_000);
@@ -426,14 +630,19 @@ fn the_words_on_the_command_line() {
     let words = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
     let got = options(&words("one3 100000 9 --channels 8 --seconds 5 --wired f0f")).unwrap();
     assert_eq!((got.config.pattern.kind, got.config.wired, got.seconds), (Kind::One(3), 0x0f, 5));
+    let got = options(&words("loop 12000000 1")).unwrap();
+    assert_eq!((got.config.pattern.kind, got.config.pattern.step_hz), (Kind::Loop, 12_000_000));
+    for wrong in ["loop 11000000 1", "loop 40000000 1", "loop 5000 1", "busy 600000 1"] {
+        assert!(options(&words(wrong)).is_none(), "{wrong}");
+    }
     for wrong in ["busy 5 1", "busy 1000", "often 1000 1", "busy 1000 1 --wired 0", "one32 1000 1"] {
         assert!(options(&words(wrong)).is_none(), "{wrong}");
     }
 }
 
-/// The same values as the Nucleo's `pattern.h` gives.
+/// The same values as the board's `pattern.h` gives.
 #[test]
-fn the_pattern_is_the_one_the_nucleo_computes() {
+fn the_pattern_gives_its_reference_values() {
     let at = |kind, k| Pattern { kind, step_hz: 1000, seed: 42 }.word(k);
     let got: Vec<u32> = [
         (Kind::Busy, 0),
@@ -443,8 +652,65 @@ fn the_pattern_is_the_one_the_nucleo_computes() {
         (Kind::Burst, 70_000),
         (Kind::One(3), 1001),
         (Kind::Rare, 1000 + 2500 + 17),
+        (Kind::Loop, 5120),
+        (Kind::Loop, 1025),
     ]
     .map(|(kind, k)| at(kind, k))
     .to_vec();
-    assert_eq!(got, [0xffff_ffff, 0xf5f0_1b2c, 0xb65b_18c3, 0x36dc_341c, 0xf603_149a, 0, 0x10]);
+    assert_eq!(
+        got,
+        [0xffff_ffff, 0xf5f0_1b2c, 0xb65b_18c3, 0x36dc_341c, 0xf603_149a, 0, 0x10, 0xffff_ffff, 0xf5f0_1b2c]
+    );
+}
+
+/// Compiles the sketch's `pattern.h` and compares it with ours, kind by kind. Needs a C++ compiler
+/// and says so where there is none.
+#[test]
+fn the_pattern_is_the_one_the_board_computes() {
+    const HEADER: &str =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bench/weact-h743/weact_h743/pattern.h");
+    const RATE: u64 = 1000;
+    let kinds = [Kind::Busy, Kind::Slow, Kind::Burst, Kind::One(17), Kind::Rare, Kind::Loop];
+    // the first second, two bursts and two rare events, and steps past 32 bits
+    let stretches = [(0, 140_000), ((1 << 32) - 500, 1000), (u64::from(u32::MAX) * 40, 1000)];
+    let folder = std::env::temp_dir().join(format!("logica-pattern-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = folder.join("main.cpp");
+    let program = folder.join(format!("pattern{}", std::env::consts::EXE_SUFFIX));
+    // FNV-1a over the words of each kind, so that little text goes back
+    let text = format!(
+        "#include \"{}\"\n#include <cstdio>\nint main() {{\n\
+         const pattern::Kind kinds[] = {{pattern::Kind::Busy, pattern::Kind::Slow, \
+         pattern::Kind::Burst, pattern::Kind::One, pattern::Kind::Rare, \
+         pattern::Kind::Loop}};\n\
+         const uint64_t stretches[][2] = {{{}}};\n\
+         for (auto kind : kinds) {{\n  uint64_t sum = 0xcbf29ce484222325ULL;\n\
+         for (auto& s : stretches) for (uint64_t k = s[0]; k < s[0] + s[1]; k++)\n\
+         sum = (sum ^ pattern::word({{kind, {RATE}, 42, 17}}, k)) * 0x100000001b3ULL;\n\
+         std::printf(\"%016llx\\n\", (unsigned long long)sum);\n}}\n}}\n",
+        HEADER.replace('\\', "/"),
+        stretches.map(|(from, count)| format!("{{{from}ULL, {count}ULL}}")).join(", "),
+    );
+    std::fs::write(&source, text).unwrap();
+    let compiled =
+        std::process::Command::new("c++").arg("-std=c++17").arg(&source).arg("-o").arg(&program).output();
+    let Ok(compiled) = compiled else {
+        eprintln!("No C++ compiler (c++) here: pattern.h was not compared.");
+        return;
+    };
+    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    let ran = std::process::Command::new(&program).output().unwrap();
+    let theirs = String::from_utf8(ran.stdout).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    let ours = kinds.map(|kind| {
+        let pattern = Pattern { kind, step_hz: RATE, seed: 42 };
+        let sum = stretches
+            .iter()
+            .flat_map(|&(from, count)| from..from + count)
+            .fold(0xcbf2_9ce4_8422_2325_u64, |sum, k| {
+                (sum ^ u64::from(pattern.word(k))).wrapping_mul(0x0100_0000_01b3)
+            });
+        format!("{sum:016x}")
+    });
+    assert_eq!(theirs.split_whitespace().collect::<Vec<_>>(), ours);
 }

@@ -9,6 +9,7 @@ use logica_fnirsi_dla_protocol::packed::{
     block_to_bytes, crc32,
 };
 
+mod aside;
 mod buffer;
 mod fast;
 mod faults;
@@ -18,6 +19,7 @@ mod opened;
 mod outputs;
 mod stages;
 mod table;
+mod threshold;
 mod words;
 
 #[test]
@@ -89,12 +91,14 @@ struct Recorder {
     end: Sample,
     trigger: Option<Sample>,
     rate: f64,
+    thresholds: Vec<Option<f64>>,
 }
 
 impl BlockSink for Recorder {
     fn begin(&mut self, channels: &[ChannelInfo], initial: &[Level], rate: f64) -> Result<(), DeviceError> {
         assert_eq!(channels.len(), initial.len());
         self.initial = initial.to_vec();
+        self.thresholds = channels.iter().map(|channel| channel.threshold_volts).collect();
         self.edges = vec![Vec::new(); channels.len()];
         self.rate = rate;
         Ok(())
@@ -292,11 +296,15 @@ struct Bench {
     waits_first: u32,
     /// The command the relay asked to be sent when quiet; each quiet read of a waiting design
     /// lets 250 ms pass in the firmware.
-    when_quiet: Option<[u8; 2]>,
+    when_quiet: Option<crate::boot::KeepAlive>,
+    /// For how long the relay has been quiet since.
+    silent: std::time::Duration,
     /// The codes of the commands sent.
     codes: Vec<u8>,
     /// No output was on at some time the design waited.
     cut: bool,
+    /// Every relay is played the blocks from the first on, as each start begins a capture.
+    from_the_start: bool,
 }
 
 impl Bench {
@@ -318,8 +326,10 @@ impl Bench {
             runs_out: false,
             waits_first: 0,
             when_quiet: None,
+            silent: std::time::Duration::ZERO,
             codes: Vec::new(),
             cut: false,
+            from_the_start: false,
         }
     }
 }
@@ -327,6 +337,7 @@ impl Bench {
 impl Link for &mut Bench {
     fn send(&mut self, command: &[u8]) -> Result<(), DeviceError> {
         self.codes.extend(command.get(1));
+        threshold::sent(command)?;
         (&mut self.fake).send(command)
     }
 
@@ -338,6 +349,9 @@ impl Link for &mut Bench {
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
         self.when_quiet = stream.when_quiet;
+        if self.from_the_start {
+            self.played = 0;
+        }
         self.send(command)?;
         answer(&self.receive(stream.timeout)?.unwrap())?;
         self.read_stream(stream.endpoint, stream.total, stream.chunk, stream.timeout, take)
@@ -352,7 +366,7 @@ impl Link for &mut Bench {
         _endpoint: u8,
         total: usize,
         _chunk: usize,
-        _timeout: std::time::Duration,
+        timeout: std::time::Duration,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
         let mut got = 0;
@@ -364,8 +378,10 @@ impl Link for &mut Bench {
                     return Ok(false);
                 }
                 self.fake.commands.tick(&mut self.fake.chip, 250);
-                if let Some(command) = self.when_quiet {
-                    assert_eq!(during_relay(&command), DuringRelay::Refused, "the relay runs on");
+                self.silent += timeout;
+                if let Some(keep) = self.when_quiet.filter(|keep| self.silent >= keep.every) {
+                    self.silent = std::time::Duration::ZERO;
+                    assert_eq!(during_relay(&keep.command), DuringRelay::Refused, "the relay runs on");
                     self.fake.commands.host_heard();
                 }
                 // the design's own word for it: the firmware's off goes as a frame of its own

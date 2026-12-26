@@ -36,6 +36,8 @@ pub const SETTINGS_LANES: u32 = 0x01;
 pub const SETTINGS_VERSION: u8 = 1;
 /// The most levels a trigger table has, and the most outputs a frame sets.
 pub const MOST_LEVELS: u8 = 16;
+/// The duties a start's word can say: its field has 11 bits (`fpga::fast_top_word`).
+pub const THRESHOLD_STEPS: u16 = 1 << 11;
 pub const OUTPUTS: u8 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +67,46 @@ pub struct ThresholdCaps {
     pub highest_uv: i32,
     /// For sign 0, then sign 1.
     pub signs: [ThresholdLine; 2],
+}
+
+/// A setting of the threshold's PWM and sign, and the voltage it gives by its line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThresholdSetting {
+    pub duty: u16,
+    pub sign: bool,
+    pub uv: i32,
+}
+
+impl ThresholdCaps {
+    /// The setting nearest to `uv`, or `None` when neither sign reaches it (its range is not
+    /// looked at). A voltage that both signs reach takes the sign with the finer steps, and sign 0
+    /// when they are alike: so going through the voltages changes the sign only where the finer
+    /// line ends, not from one voltage to the next.
+    pub fn setting(&self, uv: i32) -> Option<ThresholdSetting> {
+        if self.steps == 0 || self.steps > u32::from(THRESHOLD_STEPS) {
+            return None;
+        }
+        let [plain, signed] = self.signs;
+        let finer = signed.per_step_uv.unsigned_abs() < plain.per_step_uv.unsigned_abs();
+        [finer, !finer].into_iter().find_map(|sign| {
+            let line = self.signs[usize::from(sign)];
+            let (mut over, mut step) =
+                (i64::from(uv) - i64::from(line.at_zero_uv), i64::from(line.per_step_uv));
+            if step == 0 {
+                return None;
+            }
+            if step < 0 {
+                (over, step) = (-over, -step);
+            }
+            // to the nearest step, a tie to the larger duty
+            let duty = (2 * over + step).div_euclid(2 * step);
+            if !(0..i64::from(self.steps)).contains(&duty) {
+                return None;
+            }
+            let gives = i64::from(line.at_zero_uv) + duty * i64::from(line.per_step_uv);
+            Some(ThresholdSetting { duty: u16::try_from(duty).ok()?, sign, uv: i32::try_from(gives).ok()? })
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

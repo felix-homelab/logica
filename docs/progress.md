@@ -94,23 +94,24 @@ Logica
     │   ├── [x] Runs on a device; FNIRSI's firmware was put back through it
     │   ├── [x] The app lists an analyser that waits in it and writes firmware to it
     │   └── [~] Both images in one safe order, the watchdog only for our own firmware:
-    │           tested with a stop at every step on the simulated flash; writing the
-    │           FPGA's flash and a power cut have not run on a device (#240); the steps
-    │           and bench tools for the first write are ready, none completed
-    │           (devices/fnirsi-dla/docs/first-flash-write.md). On 2026-12-24 parts of
-    │           steps 1, 2 and 4 ran: the model word was read (00 fa 00 00); the
-    │           comparison of the FPGA's flash read all ones, so its content is not
-    │           confirmed; nothing wrote it
+    │           tested with a stop at every step on the simulated flash. On a device,
+    │           with bootloader 0.1.1 (2026-12-26): FNIRSI's image was written
+    │           over itself, and the watchdog brought a hung firmware back into
+    │           the bootloader; updates whose host died were finished by a
+    │           second try. A power cut has not run (#240,
+    │           devices/fnirsi-dla/docs/first-flash-write.md)
     │
     ├── [~] One file with the MCU firmware and the FPGA design, for updates (#240)
     │   ├── [x] Its format, reader, writer and a tool (devices/fnirsi-dla/docs/package.md):
     │   │       tested and fuzzed with made-up images
     │   ├── [~] The driver updates from it, to ours, between ours and back to FNIRSI's: tested
-    │   │       with a stop at every step on the simulated flash; not run on a device
+    │   │       with a stop at every step on the simulated flash. On a device one ran,
+    │   │       from our firmware with FNIRSI's design to ours (2026-12-26): after
+    │   │       unplugging, our design started from the flash and captured right
     │   ├── [~] The app carries one and offers it, when a build has one (none does): tested
     │   │       with a pretend analyser; not run on a device
     │   ├── [~] An analyser with our firmware can be updated from the app, and says when it
-    │   │       needs it (#315): tested on the computer; not run on a device
+    │   │       needs it (#315): tested on the computer; the update ran on a device once
     │   ├── [x] A page for owners (docs/user/dla-firmware.md): in the repository
     │   └── [ ] A release carries it
     │
@@ -119,20 +120,24 @@ Logica
     │   │       bootloader without a flash write; watchdog. Runs on a device; 0.1.0
     │   │       installed on 2026-12-24 (watchdog off), and it answered 15 to 20 s after
     │   │       the restart where the image before took under 5 s: likely a lost
-    │   │       answer on USB 2 (#313), fixed in code, not run on a device
+    │   │       answer on USB 2 (#313), fixed in code, not run on a device. The image of
+    │   │       2026-12-25 answered after 4.2 s, on USB 3
     │   ├── [x] The host lists an analyser that runs it; on USB 2 it says why it cannot
     │   │       capture
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
     │   ├── [~] USB 3 by itself from power-on, back to USB 2 when that fails, always with a
-    │   │       way to the bootloader, and back to USB 3 after a computer slept (#240): built
-    │   │       and tested on the computer, not run on a device. Before, it started on USB 2 and
-    │   │       moved only when asked
+    │   │       way to the bootloader, and back to USB 3 after a computer slept (#240): on
+    │   │       USB 3 by itself after a restart on a device (2026-12-25, once); a cold start,
+    │   │       the way back to USB 2 and sleep tested on the computer only
     │   ├── [~] Says what it knows of the FPGA's design (with one reload of a silent one) and why
-    │   │       it is on USB 2, and the device list says it in words (#240): tested on the
-    │   │       computer, not run on a device
+    │   │       it is on USB 2, and the device list says it in words (#240): on a device
+    │   │       (2026-12-25) for a silent design and for "asked"; the other reasons tested on
+    │   │       the computer only
     │   ├── [x] A serial number of its own from the chip's ID (#268): on a device
     │   │       (2026-12-24, firmware 0.1.0) there on USB 2 and USB 3, the same. Since then ten
-    │   │       decimal digits instead of 16 hex digits (#310): tested on the computer only
+    │   │       decimal digits instead of 16 hex digits (#310): on a device on 2026-12-25
+    │   ├── [~] USB names of its own (#326): tested on the computer, not run on a device; an ID
+    │   │       of its own waits for pid.codes
     │   ├── [~] Sets the design's light and switches outputs off when the host goes (#241, E1):
     │   │       built and tested on the computer; installed on 2026-12-24, the light seen
     │   │       by no one and no output switched on
@@ -159,12 +164,12 @@ Logica
     │   │   │       the host asks for it when the firmware says it can and falls back to
     │   │   │       the counted one. On a device 4.5 billion blocks in 5.1 h at 250 MB/s,
     │   │   │       every one right; a stop ends it within 1 ms
-    │   │   └── [~] The relay's short path: the next burst armed as soon as the host has
+    │   │   └── [x] The relay's short path: the next burst armed as soon as the host has
     │   │           taken one and its frames are there, as the test stream does, with an
-    │   │           arming time for a sweep. Installed on 2026-12-20; measured on 2026-12-23:
-    │   │           the relay passes 268 MB/s at most as before, at every arming time from
-    │   │           0.3 to 2.0 µs, not the 290 to 310 hoped for; the test stream passed
-    │   │           295.6 MB/s (#208)
+    │   │           arming time for a sweep. It gained nothing at first (268 MB/s at most,
+    │   │           #208), since the frames that had come were not looked at in time; with
+    │   │           that put right the relay passes 302 to 307 MB/s, measured on 2026-12-25
+    │   │           with the test pattern (#356)
     │   ├── [~] The link to the FPGA (HSPI)
     │   │   ├── [x] What the MCU's block needs is written down (firmware/hspi-research.md),
     │   │   │       with what the device showed of it
@@ -215,7 +220,8 @@ Logica
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [~] The outputs from the app: set between captures, confirmed by the design,
     │       │       off after errors and on close (against the fake firmware only)
-    │       ├── [ ] The threshold in volts from the app
+    │       ├── [~] The threshold in volts from the app: the driver can, once a design says its
+    │       │       voltages (tag 10); none does, as none is measured, so it stays fixed
     │       └── [ ] Buffer mode: the analyser's memory
     │
     ├── [~] Gateware for the FPGA (gateware/)
@@ -237,7 +243,8 @@ Logica
     │   │   │   │       both signs (swept, no voltage measured)
     │   │   │   ├── [x] Rate, threshold, sign, sweep and test outputs from the MCU's start, one
     │   │   │   │       build for all; on a device rates and sweep switched on one load
-    │   │   │   ├── [ ] The threshold in volts
+    │   │   │   ├── [~] The threshold in volts: the tool, the fit and the bench procedure are
+    │   │   │   │       ready (bench/threshold.md); nothing measured, no design reports it
     │   │   │   ├── [x] A sampling clock of 100 MHz from the FPGA's PLL: 50 MS/s of 32
     │   │   │   │       channels on a device, every sample right or reported dropped
     │   │   │   ├── [x] A sample in every clock: 100 MS/s of 32 channels; on a device the
@@ -262,7 +269,7 @@ Logica
     │   │   │           15 minutes once running, every drop said, all at the start. With the
     │   │   │           DDR3 in the path (builds 114, 115) and drops of whole blocks only,
     │   │   │           nothing is dropped from the first block: runs of 1 s to 60 minutes,
-    │   │   │           900 billion samples; the relay passes 268 MB/s at most, 4.6 % above
+    │   │   │           900 billion samples; the relay passed 268 MB/s at most then, 4.6 % above
     │   │   │           what the mode needs. The inputs' blocks arrive well formed; no signal
     │   │   │           on the inputs yet. Every stock stream mode in one build, the mode from
     │   │   │           the start (builds 122 to 127): 16 channels at 125 MS/s, 4 at
@@ -323,7 +330,19 @@ Logica
     │   │   │           the stop not proven gone. Open from that run: a command during a
     │   │   │           32-channel stream at 20 or 50 MS/s breaks it, and a program frozen
     │   │   │           for 6 s while it waits for a trigger loses the capture (#241). Both
-    │   │   │           are changed in the firmware since, not run on a device (#300).
+    │   │   │           are changed in the firmware since (#300). With that firmware
+    │   │   │           (2026-12-25) a program frozen for 6 s kept its capture (3 of 3), but
+    │   │   │           commands beside a stream from 5 MS/s on still break it, and at 10 MS/s
+    │   │   │           so does a status request on endpoint 0; with nothing sent, 39 of 39 were
+    │   │   │           right. After several such breaks the analyser can hang; a reset over USB
+    │   │   │           (`dla_fw recover`) ends that.
+    │   │   │           With a signal that hardly packs a few dozen commands break it; none
+    │   │   │           of the 21,501 sent while the stream was not asked for broke it. The
+    │   │   │           driver keeps to that; taking its reads back for it lost nothing in
+    │   │   │           3,322 times on the bench, up to 250 MS/s on 8 channels. Two repairs
+    │   │   │           in the firmware were tried and failed. None is planned: no write
+    │   │   │           of the firmware's causes it (2026-12-26, firmware/usb3-research.md).
+    │   │   │           The firmware keeps a record of such a failure for the host to read.
     │   │   │           The driver sends it the table of up to
     │   │   │           16 levels and keeps 32 samples from before the trigger (#241, D1),
     │   │   │           tested against the fake firmware.
@@ -396,9 +415,11 @@ Logica
     │   │           the test pattern right at 1 to 100 MS/s with none dropped, and with the
     │   │           memory never given the capture still works, dropping at 100 MS/s what
     │   │           the memory saves (gateware/memory, "The way past the memory")
-    │   ├── [~] The long acceptance run (#241, Z1): the Nucleo's pattern on the inputs and its
-    │   │       checker (bench/nucleo.md), tested on made-up captures; the sketch not compiled,
-    │   │       nothing run on a device
+    │   ├── [~] The long acceptance run (#241, Z1): the test board's pattern on the inputs and
+    │   │       its checker (bench/acceptance.md): short runs with all 32 inputs wired passed on
+    │   │       a device on 2026-12-25, up to 250 MS/s and with the trigger, once the wiring
+    │   │       had four grounds and the board soft edges; also dense signals, up to 30 million
+    │   │       steps a second on 8 inputs and fewer; the long run is still to do
     │   └── [~] The PWM outputs, the threshold and the light under the MCU's control
     │               The release's build has the outputs in and follows the outputs frame
     │               through starts, stops and triggers, in simulation (#241, G6; builds 236,

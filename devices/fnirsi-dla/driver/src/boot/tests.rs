@@ -742,6 +742,8 @@ fn a_stream_the_reader_ends_has_its_endpoint_started_again() {
     assert!(!whole);
     assert_eq!(got, [1, 2]);
     assert_eq!(link.transport.cleared(), [0x81], "the firmware ends its stream when the endpoint is cleared");
+    // nothing of the stream is asked for when the next command goes: it would meet a burst (#300)
+    assert!(link.transport.reap(Duration::ZERO).unwrap_err().0.contains("no completion left"));
 }
 
 #[test]
@@ -772,7 +774,7 @@ fn a_stream_that_stops_or_fails_has_its_endpoint_started_again() {
     }]));
     let error = link.read_stream(0x81, 1024, 1024, Duration::from_millis(10), &mut |_| true).unwrap_err();
     assert!(error.to_string().contains("ended after 0 of 1024 bytes"), "{error}");
-    assert_eq!(link.transport.cleared(), [0x81]);
+    assert_eq!(link.transport.cleared(), [0x81, 0x02, 0x82], "an error may have come from any of them");
 }
 
 #[test]
@@ -809,6 +811,7 @@ fn a_command_with_a_stream_goes_once_the_streams_reads_wait() {
         .unwrap();
     assert!(whole);
     assert_eq!(*order.borrow(), [101, 1, 2], "the reply first, then the stream in its order");
+    assert_eq!(link.transport.cleared(), [0x81], "once, for a halt an earlier program left");
     assert!(link.transport.finished());
 }
 
@@ -836,7 +839,56 @@ fn a_refused_command_ends_its_stream_before_it_began() {
         })
         .unwrap_err();
     assert_eq!((error.0.as_str(), taken), ("refused", 0));
-    assert_eq!(link.transport.cleared(), [0x81], "the waiting reads cancelled, the endpoint started again");
+    assert_eq!(
+        link.transport.cleared(),
+        [0x81, 0x81],
+        "before the stream, and again with the waiting reads cancelled"
+    );
+}
+
+/// A relay begun with a command that changes nothing, taking `pieces` pieces of it.
+fn relayed(usb: crate::recover::tests::Stuck, pieces: usize) -> (Result<bool, String>, usize, Vec<u8>) {
+    let mut link = UsbLink::new(usb).with_reads_waiting(4);
+    let stream = Stream {
+        endpoint: 0x81,
+        total: usize::MAX,
+        chunk: 1024,
+        timeout: Duration::from_millis(10),
+        when_quiet: None,
+    };
+    let mut taken = 0;
+    let ended = link.command_then_stream(&crate::ours_wire::describe(), &mut |_| Ok(()), stream, &mut |_| {
+        taken += 1;
+        taken < pieces
+    });
+    (ended.map_err(|error| error.0), taken, link.transport.cleared)
+}
+
+#[test]
+fn a_halt_that_an_earlier_program_left_does_not_fail_the_next_stream() {
+    use crate::recover::tests::Stuck;
+
+    let (ended, taken, cleared) = relayed(Stuck::new(&[0x81]), 3);
+    assert_eq!((ended, taken), (Ok(false), 3));
+    assert_eq!(cleared, [0x81, 0x81], "before the first read and at the stop");
+}
+
+#[test]
+fn a_stall_of_the_stream_itself_is_told_and_not_cleared_away() {
+    use crate::recover::tests::Stuck;
+
+    // the stream fails with its first read, and after some of it came
+    for after in [0, 5] {
+        let usb = Stuck { fails: vec![0x81], after, ..Stuck::new(&[]) };
+        let (ended, _, cleared) = relayed(usb, 100);
+        assert!(ended.unwrap_err().contains("0x81 stalled"), "after {after}");
+        // the endpoints are started again after the failure, for the next capture
+        assert_eq!(cleared, [0x81, 0x81, 0x02, 0x82], "after {after}");
+    }
+    // one that cannot be cleared is told before a command goes
+    let (ended, taken, cleared) = relayed(Stuck { deaf: true, ..Stuck::new(&[0x81]) }, 3);
+    assert!(ended.is_err());
+    assert_eq!((taken, cleared), (0, vec![0x81]));
 }
 
 /// A transport that answers every read of a stream at once and counts what waits.
@@ -959,16 +1011,128 @@ fn a_device_unplugged_with_reads_waiting_ends_the_stream_and_cancels_them() {
     assert!(link.transport.waiting.is_empty());
 }
 
-/// A stream that is quiet until a command has been answered: the reads of the stream stay
-/// waiting, and the command's two transfers finish.
+#[test]
+fn a_command_that_failed_does_not_keep_the_next_one_from_its_answer() {
+    use crate::recover::tests::Stuck;
+    let describe = crate::ours_wire::describe();
+    for fails in super::COMMAND_ENDPOINTS {
+        let mut link = UsbLink::new(Stuck { fails: vec![fails], ..Stuck::new(&[]) });
+        let failed = link.send(&describe).and_then(|()| link.receive(Duration::from_secs(1)));
+        assert!(failed.unwrap_err().0.contains(&format!("0x{fails:02x}")));
+        // both, as the computer and the analyser may no longer agree on either
+        assert_eq!(link.transport.cleared, super::COMMAND_ENDPOINTS);
+        assert!(link.transport.stopped.is_empty());
+        link.send(&describe).unwrap();
+        let reply = link.receive(Duration::from_secs(1)).unwrap().unwrap();
+        assert!(crate::ours_wire::parse_describe(&reply).is_ok(), "{reply:02x?}");
+    }
+}
+
+#[test]
+fn a_command_that_is_not_taken_starts_its_endpoint_again() {
+    let mut link =
+        UsbLink::new(ReplayTransport::new(vec![Step::BulkInPending { endpoint: 0x82, len: 1024 }]));
+    // a reply that does not come is no error: the caller may go on waiting
+    assert_eq!(link.receive(Duration::from_millis(1)).unwrap(), None);
+    assert!(link.transport.cleared().is_empty());
+    let mut link = UsbLink::new(Untaken::default());
+    assert!(link.send(&[0x0A, 0xD0]).unwrap_err().0.contains("did not take the command"));
+    assert_eq!((link.transport.0.as_slice(), link.transport.1), (&super::COMMAND_ENDPOINTS[..], 1));
+}
+
+/// Takes no command. The endpoints that were started again, and how often all was cancelled.
+#[derive(Default)]
+struct Untaken(Vec<u8>, u32);
+
+impl Transport for Untaken {
+    fn control_in(&mut self, _: ControlRequest, _: usize, _: Duration) -> Result<Vec<u8>, DeviceError> {
+        Err(DeviceError::new("No control requests."))
+    }
+    fn control_out(&mut self, _: ControlRequest, _: &[u8], _: Duration) -> Result<(), DeviceError> {
+        Err(DeviceError::new("No control requests."))
+    }
+    fn submit_bulk_in(&mut self, _: u8, _: usize) -> Result<u64, DeviceError> {
+        Ok(1)
+    }
+    fn submit_bulk_out(&mut self, _: u8, _: Vec<u8>) -> Result<u64, DeviceError> {
+        Ok(1)
+    }
+    fn reap(&mut self, _: Duration) -> Result<Option<TransferDone>, DeviceError> {
+        Ok(None)
+    }
+    fn cancel_all(&mut self) {
+        self.1 += 1;
+    }
+    fn clear_halt(&mut self, endpoint: u8) -> Result<(), DeviceError> {
+        assert_eq!(self.1, 1, "cancelled first");
+        self.0.push(endpoint);
+        Ok(())
+    }
+}
+
+#[test]
+fn a_stream_that_fails_leaves_every_endpoint_ready_and_says_whose_failure_it_was() {
+    use crate::recover::tests::Stuck;
+    let describe = crate::ours_wire::describe();
+    let stream = |when_quiet| Stream {
+        endpoint: 0x81,
+        total: usize::MAX,
+        chunk: 1024,
+        timeout: Duration::ZERO,
+        when_quiet,
+    };
+    for fails in [0x81, 0x02, 0x82] {
+        let after = u32::from(fails == 0x81) * 5;
+        let mut link = UsbLink::new(Stuck { fails: vec![fails], after, ..Stuck::new(&[]) });
+        let error = if fails == 0x81 {
+            link.read_stream(0x81, usize::MAX, 1024, Duration::ZERO, &mut |_| true).unwrap_err().0
+        } else {
+            // the command that starts it
+            link.command_then_stream(&describe, &mut |_| Ok(()), stream(None), &mut |_| true).unwrap_err().0
+        };
+        assert!(error.contains(&format!("0x{fails:02x}")), "{error}");
+        assert_eq!(error.contains("The stream failed after 5120 bytes"), fails == 0x81, "{error}");
+        // a stream that a command starts clears its endpoint before it, too
+        let before = usize::from(fails != 0x81);
+        assert_eq!(link.transport.cleared[before..], [0x81, 0x02, 0x82], "{fails:#x}");
+        link.send(&describe).unwrap();
+        assert!(link.receive(Duration::from_secs(1)).unwrap().is_some());
+    }
+    // a command sent beside a quiet stream: its transfer fails, or no reply comes
+    let spoken = stream(Some(KeepAlive { command: [0x0A, 0xD3], every: Duration::ZERO }));
+    for (reply, why) in [
+        (Reply::Fails, "A command beside the stream failed after 0 bytes. Stalled."),
+        (Reply::Never, "The analyser did not answer the command."),
+    ] {
+        let mut link = UsbLink::new(Quiet { reply, ..Quiet::default() });
+        let error = link.stream(None, spoken, &mut |_| true).unwrap_err().0;
+        assert!(error.contains(why), "{error}");
+        assert_eq!(link.transport.cleared, [0x81, 0x02, 0x82]);
+        assert!(link.transport.reads.is_empty(), "nothing is asked for any more");
+    }
+    // a transport that cannot take the reads back: no command goes, and the stream says why it ended
+    let mut link = UsbLink::new(Counting { silent_after: Some(3), ..Counting::default() });
+    let error = link.stream(None, spoken, &mut |_| true).unwrap_err().0;
+    assert!(error.contains("after 3072 bytes") && error.contains("cannot be taken back"), "{error}");
+}
+
+/// What comes of the reply to a command.
+#[derive(Default, PartialEq)]
+enum Reply {
+    #[default]
+    Comes,
+    Fails,
+    Never,
+}
+
+/// A stream that stays quiet: its reads wait, and a command's two transfers finish.
 #[derive(Default)]
 struct Quiet {
-    reads: std::collections::VecDeque<u64>,
+    reads: Vec<u64>,
     finished: std::collections::VecDeque<TransferDone>,
     commands: Vec<Vec<u8>>,
-    /// The reply is held back until the reader has given the stream up.
-    reply_late: bool,
-    waits: u32,
+    reply: Reply,
+    cleared: Vec<u8>,
     next: u64,
 }
 
@@ -982,57 +1146,122 @@ impl Transport for Quiet {
     fn submit_bulk_in(&mut self, endpoint: u8, _: usize) -> Result<u64, DeviceError> {
         self.next += 1;
         if endpoint == 0x81 {
-            self.reads.push_back(self.next);
-        } else {
+            self.reads.push(self.next);
+        } else if self.reply != Reply::Never {
             self.finished.push_back(TransferDone { id: self.next, data: vec![0x0A; 64] });
         }
         Ok(self.next)
     }
     fn submit_bulk_out(&mut self, _: u8, data: Vec<u8>) -> Result<u64, DeviceError> {
+        assert!(self.reads.is_empty(), "the stream is asked for while a command goes");
         self.next += 1;
         self.commands.push(data);
         self.finished.push_back(TransferDone { id: self.next, data: Vec::new() });
         Ok(self.next)
     }
     fn reap(&mut self, _: Duration) -> Result<Option<TransferDone>, DeviceError> {
-        self.waits += 1;
-        if self.reply_late && self.waits < 3 {
-            return Ok(None);
+        let done = self.finished.pop_front();
+        if self.reply == Reply::Fails && done.as_ref().is_some_and(|done| !done.data.is_empty()) {
+            return Err(DeviceError::new("Stalled."));
         }
-        Ok(self.finished.pop_front())
+        Ok(done)
+    }
+    fn failed_endpoint(&self) -> Option<u8> {
+        (self.reply == Reply::Fails).then_some(0x82)
     }
     fn cancel_all(&mut self) {
         self.reads.clear();
     }
-    fn clear_halt(&mut self, _: u8) -> Result<(), DeviceError> {
+    fn take_back(&mut self, endpoint: u8) -> Result<Vec<TransferDone>, DeviceError> {
+        assert_eq!(endpoint, 0x81);
+        self.reads.clear();
+        Ok(Vec::new())
+    }
+    fn clear_halt(&mut self, endpoint: u8) -> Result<(), DeviceError> {
+        self.cleared.push(endpoint);
         Ok(())
     }
 }
 
 #[test]
-fn a_quiet_stream_is_sent_its_command_and_the_reply_is_not_taken_for_data() {
-    for reply_late in [false, true] {
-        let mut link = UsbLink::new(Quiet { reply_late, ..Quiet::default() });
-        let stream = Stream {
-            endpoint: 0x81,
-            total: 1024,
-            chunk: 1024,
-            timeout: Duration::from_millis(10),
-            when_quiet: Some([0x0A, 0xD3]),
-        };
-        let (mut quiet, mut data) = (0, 0);
-        link.stream(None, stream, &mut |piece| {
-            data += piece.len();
-            quiet += 1;
-            // two quiet waits, and in the second case only one before the stream is given up
-            quiet < if reply_late { 2 } else { 4 }
-        })
-        .unwrap();
-        assert_eq!(data, 0, "the reply is not the stream's");
-        assert!(!link.transport.commands.is_empty());
-        assert!(link.transport.commands.iter().all(|command| command == &[0x0A, 0xD3]));
-        assert!(link.transport.finished.is_empty(), "no reply is left for the next command");
-    }
+fn a_quiet_stream_is_sent_its_command_as_rarely_as_asked_and_the_reply_is_not_data() {
+    let mut link = UsbLink::new(Quiet::default());
+    let every = Duration::from_millis(50);
+    let stream = Stream {
+        endpoint: 0x81,
+        total: usize::MAX,
+        chunk: 1024,
+        timeout: Duration::from_millis(10),
+        when_quiet: Some(KeepAlive { command: [0x0A, 0xD3], every }),
+    };
+    let (mut waits, mut data) = (0, 0);
+    let whole = link.stream(None, stream, &mut |piece| {
+        data += piece.len();
+        waits += 1;
+        waits < 13
+    });
+    assert_eq!((whole, data), (Ok(false), 0), "the reply is not the stream's");
+    // after the fifth and the tenth quiet wait of 10 ms
+    assert_eq!(link.transport.commands, [[0x0A, 0xD3], [0x0A, 0xD3]]);
+    assert!(link.transport.finished.is_empty(), "no reply is left for the next command");
+}
+
+/// A stream of three reads of 4 KiB, two waiting at once, that is spoken to after 20 ms of quiet:
+/// the numbers its pieces begin with and their lengths, over a replay of `steps`.
+fn spoken_to(steps: Vec<Step>) -> Vec<(u8, usize)> {
+    let mut link = UsbLink::new(ReplayTransport::new(steps)).with_reads_waiting(2);
+    let stream = Stream {
+        endpoint: 0x81,
+        total: 3 * 4096,
+        chunk: 4096,
+        timeout: Duration::from_millis(10),
+        when_quiet: Some(KeepAlive { command: [0x0A, 0xD3], every: Duration::from_millis(20) }),
+    };
+    let mut got = Vec::new();
+    let whole = link.stream(None, stream, &mut |piece| {
+        got.extend(piece.first().map(|&first| (first, piece.len())));
+        true
+    });
+    assert_eq!(whole, Ok(true));
+    assert!(link.transport.finished(), "every step of the replay, in its order");
+    assert!(link.transport.cleared().is_empty(), "the relay runs on");
+    got
+}
+
+fn stream_read(first: u8, len: usize) -> Step {
+    Step::BulkIn { endpoint: 0x81, len, data: vec![first; len] }
+}
+
+const STREAM_WAITS: Step = Step::BulkInPending { endpoint: 0x81, len: 4096 };
+
+#[test]
+fn no_command_leaves_while_a_read_waits_and_the_stream_goes_on_after_it() {
+    let got = spoken_to(vec![
+        stream_read(1, 4096),
+        STREAM_WAITS,
+        STREAM_WAITS,
+        // the replay refuses any other order
+        Step::TakeBack { endpoint: 0x81, data: Vec::new() },
+        Step::BulkOut { endpoint: 0x02, data: vec![0x0A, 0xD3] },
+        Step::BulkIn { endpoint: 0x82, len: 1024, data: vec![0x0A, 0xD3, 0, 8] },
+        stream_read(2, 4096),
+        stream_read(3, 4096),
+    ]);
+    assert_eq!(got, [(1, 4096), (2, 4096), (3, 4096)]);
+}
+
+#[test]
+fn a_stream_that_begins_while_its_reads_are_taken_back_loses_nothing_and_gets_no_command() {
+    // one packet had come: it is handed on, and the next read asks for the rest of the piece
+    let got = spoken_to(vec![
+        stream_read(1, 4096),
+        STREAM_WAITS,
+        STREAM_WAITS,
+        Step::TakeBack { endpoint: 0x81, data: vec![2; 1024] },
+        stream_read(3, 3072),
+        stream_read(4, 4096),
+    ]);
+    assert_eq!(got, [(1, 4096), (2, 1024), (3, 3072), (4, 4096)]);
 }
 
 #[test]
@@ -1074,4 +1303,22 @@ fn the_model_byte_is_chosen_as_the_firmware_chooses_it() {
             assert_eq!(wire::model_byte([first, second, 0, 0]), theirs, "{first:#x} {second:#x}");
         }
     }
+}
+
+#[test]
+fn reads_that_were_there_are_told_apart_from_reads_that_were_waited_for() {
+    let reaps = Arc::new(Reaps::default());
+    reaps.got(Duration::from_nanos(800));
+    reaps.got(Duration::from_micros(12));
+    reaps.got(Duration::from_micros(15));
+    reaps.asked(Duration::from_micros(5));
+    let sums =
+        Reaped { ready: 1, waited: 2, waiting: Duration::from_micros(27), asking: Duration::from_micros(5) };
+    assert_eq!(reaps.take(), sums);
+    assert_eq!(reaps.take(), Reaped::default(), "each capture counts for itself");
+    // a link that counts counts every read of a stream it took
+    let mut link = UsbLink::new(Counting::default()).counting(Arc::clone(&reaps));
+    assert!(link.read_stream(0x81, 32 * 1024, 1024, Duration::from_millis(10), &mut |_| true).unwrap());
+    let got = reaps.take();
+    assert_eq!(got.ready + got.waited, 32);
 }

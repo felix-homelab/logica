@@ -494,13 +494,14 @@ lanes in use since 0.6.0, in simulation ([gateware/fast](../../../gateware/fast/
 settings and the status"), and its release build tags 9 and 11; no design sends tag 10 yet. On a
 device the status words and tag 9 have been used with build 228 ("The driver's side of the table");
 tag 11 and the lanes in use have not. The driver uses tags 9, 11 and 12, for the trigger, the
-outputs ("The driver's side of the outputs") and the lanes in use, and does not use tag 10 yet. A
+outputs ("The driver's side of the outputs") and the lanes in use, and tag 10 for the threshold in
+volts once a design sends it ("The driver's side of the threshold"). A
 field that is absent means the design does not have the feature.
 
 | Tag | Content |
 |---|---|
 | 9 trigger | word 0: levels (1 to 16) in bits 7:0, the most count of a level in 15:8, flags in 23:16 (bit 0: sees inputs not captured; bit 1: works when folded). Word 1: words sent from before the trigger |
-| 10 threshold | 8 words: the duty's steps, the settling time in µs, the lowest and highest voltage, then for sign 0 and sign 1 the voltage at duty 0 and per step. Voltages are signed µV |
+| 10 threshold | 8 words: the duty's steps (at most 2,048), the settling time in µs, the lowest and highest voltage, then for sign 0 and sign 1 the voltage at duty 0 and per step. Voltages are signed µV |
 | 11 outputs | how many (1 to 4), the unit of period and high time in ps, the longest period in units |
 | 12 settings | the settings version (1), how many status words follow the report (6 or more), flags (bit 0: the start's word 10 names the lanes in use) |
 
@@ -545,7 +546,26 @@ command, or take a running stream, at least every 5 s (`ours::HOST_SILENT_MS`); 
 firmware switches the outputs off, and ends a relay that runs. A frame that switches all off, as
 at every opening, does not start that watch, so a program that is held up while its capture waits
 keeps it when no output is on (#300; not run on a device). While a capture waits for its trigger that command is one
-the relay refuses (`0xD3`). The firmware's frames carry the nonce 0.
+the relay refuses (`0xD3`), sent while the driver asks for nothing of the stream. The firmware's frames carry the nonce 0.
+
+### No transfer while the stream is asked for
+
+While a read of the stream (`0x81`) waits, nothing else may go to the analyser: no command, no read of
+a reply, no control request. A transfer that meets a burst can be lost, or stop the stream for good
+([measured](../../../firmware/usb3-research.md#another-transfer-beside-a-stream), #300). It is a
+property of the link, not of a command, so it holds for every command that may be added.
+
+- **The only exception is the command that starts the stream.** Its reads already wait then, but no
+  burst runs before the firmware has the command.
+- **A command into a quiet stream** goes through `UsbLink::speak`: the waiting reads are taken back,
+  300 µs pass, then the command and its reply go, and the stream is asked for again.
+- **When a capture ends,** at its length, by the person or by an error, the reads are cancelled before
+  anything is sent.
+- **One owner.** The stream borrows the `Firmware` for as long as it runs, and the outputs' thread
+  sends only when it can have it at once.
+
+`driver/src/capture/tests/aside.rs` runs whole captures against a transport that panics when anything
+breaks this. Another program that speaks to the analyser is not held off by it.
 
 ### The driver's side of the outputs
 
@@ -568,8 +588,15 @@ be changed once the capture has ended.
 - **Off** when the analyser is opened (which fails if that is not confirmed), closed or dropped,
   after a capture or a setting that fails, and by the firmware.
 - **Held on** by a thread of the analyser's that asks for the MCU's ports (`0xD3`) once a second
-  while an output is on and the analyser is idle. During a capture the stream does that, and each
-  quiet wait of 250 ms sends the same command, which the relay refuses.
+  while an output is on and the analyser is idle. During a capture the stream does that and nothing is
+  sent; a relay that has brought nothing for 2.5 s, as before a trigger, is sent the same command,
+  which it refuses. A command beside a stream that is asked for breaks both
+  ([measured](../../../firmware/application/README.md#the-input-decides-and-a-pause-makes-commands-safe-measured-later-on-2026-12-25),
+  #300), and a quiet stream may begin at any moment, so the driver first takes its waiting reads back
+  (`UsbLink::speak`). Leaving them to finish, as `dla_aside ... quiet` does, is no way there: a quiet
+  stream finishes none. What they had brought is handed on, and then no command is needed. On a DLA-32
+  Plus nothing was lost by it in 3,322 times in the middle of a stream, up to 8 channels at 250 MS/s;
+  500 MS/s and 1 GS/s, and the command before a trigger itself, were not run.
 - **Through a capture they stay on**: a start and a stop of the design leave them alone
   ([gateware/fast](../../../gateware/fast/README.md#the-outputs)), and the firmware switches them off
   only for the reasons above.
@@ -586,6 +613,29 @@ off and stays off. The design is asked for more than one answer and the last one
 does not answer is sent an off. The engine asks for this at every `device.list` and `session.get`
 (`Device::refresh_outputs`), and the window says that an output went off and why. Against the fake
 firmware and design; a sleeping computer has not been tried.
+
+### The driver's side of the threshold
+
+The driver (`driver/src/threshold.rs`, #241, slice D3, added 2026-12-24) sets the threshold in volts
+**only with a design that reports tag 10. No design does**: no voltage has been measured, so with
+every design there is, the driver says that the threshold is fixed, as before, and sends duty 384 and
+sign 0. What follows is tested with made-up voltages against the fake firmware, and nothing of it has
+run on a device.
+
+- **Offered**: the whole hundredths of a volt in the design's range, at most the stock analyser's
+  -5 V to +5 V. Nothing is offered when a voltage in the range is one neither sign gives, when 1.6 V is
+  not in it, when the duty has more than 2,048 steps, or when settling takes more than 1 s.
+- **Volts to a setting** (`ThresholdCaps::setting`): the nearest duty. Where both signs reach a
+  voltage, the one with the finer steps is taken, sign 0 when they are alike. So the sign changes at
+  one voltage only, where the finer line ends.
+- **When none is chosen**: 1.6 V, as the stock driver.
+- **What a capture says** of its threshold is the voltage the setting gives, to the hundredth: with
+  steps coarser than 0.01 V not always the one asked for.
+- **Settling**: a start sets the threshold at once, and sampling begins with the first credit
+  ([gateware/stream](../../../gateware/stream/README.md)). When duty or sign differ from the last
+  start's, or are not known (after opening, after a start that failed), the driver waits the
+  report's settling time between the two. The stock analyser takes the first 1,024 samples at
+  the old threshold ([PROTOCOL.md](PROTOCOL.md)).
 
 ## The trigger
 

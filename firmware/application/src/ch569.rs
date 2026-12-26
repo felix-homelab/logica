@@ -17,6 +17,7 @@ use logica_dla_bootloader::layout::FACTORY;
 use logica_dla_bootloader::usb::BULK_BYTES;
 use logica_dla_firmware::Hardware;
 use logica_dla_firmware::bus::{self, DEEP_POWER_DOWN, Heard, READ_ID, RELEASE};
+use logica_dla_firmware::failure::{self, PLACE_RESTART, Recorder};
 use logica_dla_firmware::fpga::OFF_MS;
 use logica_dla_firmware::hspi::{
     Burst, Config, FLAG_RECEIVED, FLAG_SENT, Frame, Register, Registers, SC_TOGGLE, SEND_WAIT_MS, Sent,
@@ -135,6 +136,7 @@ const MOST_POLLS_PER_MS: u32 = 120_000;
 /// Waits about this long and feeds the watchdog meanwhile. Needs [`start_timer`]. Whether
 /// the timer counts has not been measured on a device: should it not count, each millisecond ends after
 /// a fixed number of turns instead, so that the firmware waits too long and does not hang.
+#[inline(never)]
 pub fn wait_ms(milliseconds: u32) {
     for _ in 0..milliseconds {
         let start = STK_CNTL.read();
@@ -414,6 +416,7 @@ fn ring_follow(ring: &mut Ring) {
 /// Loads an FPGA image that the host sends: the flash is sent to sleep, the MCU answers on
 /// the flash's bus in its place, and the FPGA is started (`load.rs`). The flash stays asleep
 /// afterwards, until it is woken or loses its supply.
+#[inline(never)]
 pub fn load_fpga(usb: &mut Usb2, request: Request) -> Outcome {
     let mut outcome = Outcome::default();
     let mut ring = Ring::new(RING_BYTES);
@@ -908,6 +911,20 @@ pub mod relay {
     }
 }
 
+/// The record of a failure and what it is made of: RAMX between the try that is kept
+/// (`main.rs`) and the loader's ring, which neither the bootloader nor anything else here uses and
+/// no start-up code clears.
+const FAILURES: usize = 0x2002_0C40;
+const _: () = assert!(FAILURES + failure::BYTES <= 0x2002_1000, "it ends where RING begins");
+
+/// The record. Whoever calls this lets go of it before anyone else does.
+#[inline(always)]
+pub fn failures() -> &'static mut Recorder {
+    // SAFETY: aligned RAMX that nothing else uses, whole numbers for which every content is a
+    // value; there is one thread and no interrupt, and no reference is held across a call.
+    unsafe { &mut *(FAILURES as *mut Recorder) }
+}
+
 /// The chip, as the firmware's commands see it.
 pub struct Chip;
 
@@ -916,7 +933,12 @@ impl Hardware for Chip {
         GLOB_RESET_KEEP.write(value);
     }
 
+    fn failures(&mut self) -> &mut Recorder {
+        failures()
+    }
+
     fn reset(&mut self) {
+        failures().place(PLACE_RESTART);
         let control = RST_WDOG_CTRL.read() | 0x40 | 0x01; // the fixed bit and "software reset"
         safe_access();
         RST_WDOG_CTRL.write(control);
@@ -929,6 +951,7 @@ impl Hardware for Chip {
         if on { fpga_supply_on() } else { fpga_supply_off() }
     }
 
+    #[inline(never)]
     fn wait_ms(&mut self, milliseconds: u32) {
         wait_ms(milliseconds);
     }

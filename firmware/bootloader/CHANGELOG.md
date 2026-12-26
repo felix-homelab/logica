@@ -10,6 +10,18 @@ The bootloader is experimental, and installing it erases FNIRSI's bootloader for
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-26
+
+The image that runs on one DLA-32 Plus since 2026-12-26 (4,092 bytes, CRC-32 `a2777cf7`). There it
+wrote whole FPGA images into U38, and a hung firmware came back into it by the watchdog.
+
+### Fixed
+
+- Writes the flash with the FPGA image (U38). 0.1.0 cannot: it raised the flash's select line for
+  too short a time between two commands, so the flash missed the erase or program after the write
+  enable. A write of U38 with 0.1.0 is refused and changes nothing. Seen on a DLA-32 Plus on
+  2026-12-26 (#240).
+
 ## [0.1.0] - 2026-12-13
 
 The first release: the image that runs on one DLA-32 Plus since 2026-12-09 (4,072 bytes,
@@ -31,5 +43,6 @@ CRC-32 `709548a2`).
 - A fixed serial number, "1337", the same on every unit, so that Windows knows the analyser
   again on every USB port. (#40)
 
-[Unreleased]: https://github.com/felix-homelab/logica/compare/dla-bootloader-v0.1.0...HEAD
+[Unreleased]: https://github.com/felix-homelab/logica/compare/dla-bootloader-v0.1.1...HEAD
+[0.1.1]: https://github.com/felix-homelab/logica/releases/tag/dla-bootloader-v0.1.1
 [0.1.0]: https://github.com/felix-homelab/logica/releases/tag/dla-bootloader-v0.1.0

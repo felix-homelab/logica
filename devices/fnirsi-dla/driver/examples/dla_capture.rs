@@ -29,7 +29,6 @@ use std::time::{Duration, Instant};
 use logica_core::Sample;
 use logica_core::store::Level;
 use logica_device::Device;
-use logica_device::usb::NusbTransport;
 use logica_device::{
     CaptureConfig, CaptureMode, StopSignal, Trigger, TriggerCondition, TriggerKind, TriggerLevel,
     VirtualDriver,
@@ -37,6 +36,7 @@ use logica_device::{
 use logica_fnirsi_dla::FnirsiDlaEngineDriver;
 use logica_fnirsi_dla::boot::UsbLink;
 use logica_fnirsi_dla::capture::OurAnalyser;
+use logica_fnirsi_dla::find;
 use logica_fnirsi_dla::fpga_wire::InputsSetting;
 use logica_fnirsi_dla::ours::Firmware;
 
@@ -77,6 +77,7 @@ fn main() -> ExitCode {
 
 #[allow(clippy::cast_precision_loss)]
 fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Result<(), String> {
+    find::only().map_err(|error| error.0)?;
     let driver = FnirsiDlaEngineDriver;
     let listed = driver.enumerate();
     let Some(info) = listed.first() else {
@@ -91,7 +92,7 @@ fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Resul
         info.waiting.as_deref().map(|why| format!(": {why}")).unwrap_or_default()
     );
     // asked before the device is opened, and let go: what the list does not say: how the firmware relays (both firmwares say 0.2.0)
-    if let Ok(Some(transport)) = NusbTransport::open(0x1a86, 0x5537)
+    if let Ok(Some(transport)) = find::open_only()
         && let Ok(firmware) = Firmware::identify(UsbLink::new(transport))
     {
         println!(
@@ -102,8 +103,7 @@ fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Resul
     let mut device: Box<dyn Device> = if std::env::var("LOGICA_TEST_OUTPUTS").is_ok_and(|value| value == "1")
     {
         // the bench only: the analyser opened directly, with the design's test outputs on
-        let transport =
-            NusbTransport::open(0x1a86, 0x5537).map_err(|error| error.0)?.ok_or("The DLA went away.")?;
+        let transport = find::open_only().map_err(|error| error.0)?.ok_or("The DLA went away.")?;
         let firmware = Firmware::identify(UsbLink::new(transport)).map_err(|error| error.to_string())?;
         println!("The test outputs are on: PWM0 to PWM3 put out 1 MHz, 500, 250 and 125 kHz.");
         Box::new(
