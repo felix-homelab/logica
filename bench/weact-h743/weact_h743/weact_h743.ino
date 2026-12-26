@@ -12,6 +12,8 @@
 //
 //   PING            -> OK PONG <ms>
 //   ID              -> OK LOGICA-BENCH 2 WEACT-H743VI
+//   VERSION         -> OK VERSION <bytes> <crc32>   the program itself: as long as its file, and the CRC-32
+//                                         over it. Two different programs do not share it
 //   ANALYSER [<name> [<channels>]] -> OK ANALYSER ...  what is on the outputs: DLA32 (as after a
 //                                         reset), DLA16, WEACT or OTHER, with 8, 16 or 32
 //                                         channels. Lets go of the outputs and the level; OUT
@@ -92,6 +94,9 @@
 //   DISP ON|OFF     -> OK                 the board's display; on after a reset. OFF sends it
 //                                         nothing more
 //   DISP ROW <n>    -> OK <dots>          a row of the picture, 4 hexadecimal digits a dot
+//   DISP VERDICT <PASSED|FAILED> [<note>] -> OK   how the computer's last check ended. The display shows it
+//                                         instead of "Idle", with a note of up to 11 characters, until the
+//                                         next one, DISP VERDICT OFF or a reset
 //   DISP INVERT|TURN -> OK                other panels: colours the other way, the other way up
 //   STOP            -> OK                 lets go of everything, as after a reset
 //   BOOTLOADER      -> OK                 lets go of everything and restarts into the chip's USB loader
@@ -1037,6 +1042,9 @@ void watch_button() {
 }
 
 // Draws the board's state; screen::step sends it. `busy` is shown in place of the rest.
+int8_t verdict = 0;  // face::State's
+char verdict_note[12] = "";
+
 void describe(const char* busy = nullptr) {
   face::State state = {};
   state.title = analyser->title;
@@ -1073,6 +1081,8 @@ void describe(const char* busy = nullptr) {
     notice_until_ms = millis();
   }
   state.level_mv = dac_inputs ? dac_mv : 0;
+  state.verdict = verdict;
+  state.note = verdict_note;
   state.jtag = jtag == Jtag::Off ? 0 : jtag == Jtag::Reset ? 1 : 2;
   for (uint8_t n = 0; n < pwm_in::COUNT; n++) {
     const pwm_in::Reading& in = pwm_in::readings[n];
@@ -1096,6 +1106,19 @@ void command_display_row(const char* which) {
   Serial.println(text);
 }
 
+void command_display_verdict(const char* how, const char* note) {
+  const bool passed = how != nullptr && strcmp(how, "PASSED") == 0;
+  const bool failed = how != nullptr && strcmp(how, "FAILED") == 0;
+  if ((!passed && !failed && (how == nullptr || strcmp(how, "OFF") != 0)) ||
+      (note != nullptr && strlen(note) >= sizeof(verdict_note))) {
+    reply("ERR DISP VERDICT needs PASSED or FAILED and maybe a note of up to 11 characters, or OFF");
+    return;
+  }
+  verdict = passed ? 1 : failed ? -1 : 0;
+  snprintf(verdict_note, sizeof(verdict_note), "%s", note == nullptr ? "" : note);
+  reply("OK");
+}
+
 void command_display(const char* what) {
   if (what != nullptr && strcmp(what, "OFF") == 0) {
     screen::off();
@@ -1108,7 +1131,7 @@ void command_display(const char* what) {
     screen::turned = !screen::turned;
     screen::on();
   } else {
-    reply("ERR DISP needs ON, OFF, INVERT, TURN or ROW and a number");
+    reply("ERR DISP needs ON, OFF, INVERT, TURN, VERDICT and how it ended, or ROW and a number");
     return;
   }
   reply("OK");
@@ -1508,6 +1531,16 @@ uint32_t crc32_of(const uint8_t* data, size_t length) {
     for (uint8_t bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ (crc & 1 ? 0xEDB88320 : 0);
   }
   return ~crc;
+}
+
+// The linker puts the start values of the variables behind everything else in the flash: the file ends there.
+extern "C" const uint8_t _sidata, _sdata, _edata;
+
+void command_version() {
+  const uint8_t* const program = reinterpret_cast<const uint8_t*>(FLASH_BASE);
+  const size_t length = static_cast<size_t>(&_sidata - program) + static_cast<size_t>(&_edata - &_sdata);
+  reply("OK VERSION %lu %08lx", static_cast<unsigned long>(length),
+        static_cast<unsigned long>(crc32_of(program, length)));
 }
 
 bool read_bytes(uint8_t* into, size_t count) {
@@ -2020,6 +2053,8 @@ void handle(char* text) {
     reply("OK PONG %lu", static_cast<unsigned long>(millis()));
   } else if (strcmp(word, "ID") == 0) {
     reply("OK LOGICA-BENCH 2 WEACT-H743VI");
+  } else if (strcmp(word, "VERSION") == 0) {
+    command_version();
   } else if (strcmp(word, "ANALYSER") == 0) {
     const char* name = strtok_r(nullptr, " \t", &save);
     command_analyser(name, strtok_r(nullptr, " \t", &save));
@@ -2170,6 +2205,9 @@ void handle(char* text) {
     const char* what = strtok_r(nullptr, " \t", &save);
     if (what != nullptr && strcmp(what, "ROW") == 0) {
       command_display_row(strtok_r(nullptr, " \t", &save));
+    } else if (what != nullptr && strcmp(what, "VERDICT") == 0) {
+      const char* how = strtok_r(nullptr, " \t", &save);
+      command_display_verdict(how, strtok_r(nullptr, " \t", &save));
     } else {
       command_display(what);
     }

@@ -377,6 +377,8 @@ has to be installed. That way was not tried.
 | `JTAG ...` | ID, wiring test, pins, state and loading a design, as [with the Nucleo](../../devices/fnirsi-dla/bench/nucleo.md#the-program). The four lines are let go by `JTAG OFF` and after a minute without a JTAG command |
 | `PWM` | frequency and duty on the four PWM inputs, or no signal and its level |
 | `DISP ON`, `OFF`, `INVERT`, `TURN` | the display: on after a reset; colours the other way and the other way up, for other panels |
+| `DISP VERDICT <PASSED or FAILED> [<note>]`, `DISP VERDICT OFF` | how the computer's last check ended, in place of `Idle`, with a note of up to 11 characters such as the time. It stays until the next one or a reset |
+| `VERSION` | the program's length and CRC-32, the same as of its file `weact_h743.ino.bin`. The same source gives the same file, in whatever folder it is built (tried once) |
 | `DISP ROW <0 to 79>` | one row of the picture, four hexadecimal digits a dot: what was sent, not what the glass shows |
 | `STATUS`, `STOP` | what is driven; let go of everything |
 | `BOOTLOADER` | lets go of everything and restarts into the chip's loader, for [a new program](#putting-a-program-on-the-board) |
@@ -401,7 +403,7 @@ top to bottom:
 | Part | Shows |
 |---|---|
 | Bar | the analyser that is set and its channels. While a pattern runs, the analogue level or `JTAG` takes the place of the channels if it is in use |
-| Large | the pattern's rate in S/s, kS/s or MS/s, with its name and a small wave that moves (it is not the pattern itself). `Levels` or `Idle` without one, with the analogue level and JTAG beside it. Red with a count when a refill came late; `A line is in use` when the button refused |
+| Large | the pattern's rate in S/s, kS/s or MS/s, with its name and a small wave that moves (it is not the pattern itself). `Levels` or `Idle` without one (`Passed` or `Failed` after `DISP VERDICT`), with the analogue level and JTAG beside it. Red with a count when a refill came late; `A line is in use` when the button refused |
 | Blocks | one for each channel, lit when the board drives it, with a colour for each connector of four as in the [drawings](#finding-the-pins) |
 | Bottom | P0 to P3: the frequency with the duty as a bar, or `low` or `high` without a signal |
 
