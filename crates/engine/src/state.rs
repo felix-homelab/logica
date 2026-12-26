@@ -102,7 +102,7 @@ impl Decoder {
     /// failing live decode ends with a note and keeps what it decoded. `below` is the decode of
     /// the decoder a stacked decoder reads, already advanced.
     pub fn advance_live(&mut self, store: &CaptureStore, below: Option<&DecodeResult>) -> bool {
-        let from = self.result.frames.len();
+        let (from, packets) = (self.result.frames.len(), self.result.packets.len());
         let changed = match (self.live.as_mut(), below) {
             (None, _) => return false,
             (Some(Live::Wires(live)), _) => live.advance(store, &mut self.result),
@@ -111,6 +111,7 @@ impl Decoder {
         };
         match changed {
             Ok(changed) => {
+                self.forget_early(from, packets, store.first_sample());
                 self.absorb(from);
                 changed
             }
@@ -122,15 +123,26 @@ impl Decoder {
         }
     }
 
-    /// Forgets the frames and packets that end at or before `first` (a ring capture dropped the
-    /// samples they were decoded from). Returns how many of each it forgot.
+    /// Forgets the frames and packets that began before `first` (a ring capture dropped samples
+    /// they were decoded from, so the kept ones no longer support them). Returns how many of each
+    /// it forgot.
     pub fn drop_before(&mut self, first: Sample) -> (usize, usize) {
         let r = &mut self.result;
-        let frames = r.frames.iter().take_while(|f| f.end <= first).count();
-        let packets = r.packets.iter().take_while(|p| p.end <= first).count();
-        r.frames.drain(..frames);
-        r.packets.drain(..packets);
-        (frames, packets)
+        let had = (r.frames.len(), r.packets.len());
+        r.frames.retain(|f| f.start >= first);
+        r.packets.retain(|p| p.start >= first);
+        (had.0 - r.frames.len(), had.1 - r.packets.len())
+    }
+
+    /// [`Decoder::drop_before`] among the frames and packets from these indices on: what was just
+    /// decoded may have begun in a part dropped since.
+    fn forget_early(&mut self, frames: usize, packets: usize, first: Sample) {
+        if first > 0 {
+            let r = &mut self.result;
+            let (f, p) = (r.frames.split_off(frames), r.packets.split_off(packets));
+            r.frames.extend(f.into_iter().filter(|f| f.start >= first));
+            r.packets.extend(p.into_iter().filter(|p| p.start >= first));
+        }
     }
 
     /// The decoder this one reads forgot `frames` and `packets` from its front.

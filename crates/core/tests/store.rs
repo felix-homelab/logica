@@ -111,7 +111,7 @@ fn check(store: &CaptureStore, models: &[Model], count: u64, seed: u64) {
 fn reference_merge(models: &[Model], start: Sample, end: Sample) -> Vec<Edge> {
     let mut all: Vec<Edge> = Vec::new();
     for (i, m) in models.iter().enumerate() {
-        for e in m.edges_in(start + 1, end) {
+        for e in m.edges_in(start, end) {
             all.push(Edge { sample: e, slot: i as u8, level: m.level_at(e) });
         }
     }
@@ -244,10 +244,13 @@ fn batching_never_changes_the_merged_stream() {
         Model { initial: Level::Low, edges: vec![100, 150, 200, C] },
     ];
     let (s, _) = build(&models, count, Ingest::EdgesAtOnce, 1 << 30);
-    let start = 50;
-    let want = reference_merge(&models, start, count);
-    for max in [1, 3, 1000, usize::MAX] {
-        assert_eq!(merged(&s, &[0, 1, 2], start, count, max), want, "batches of {max}");
+    // from a quiet sample, from one with edges on two channels, and from a chunk's first
+    for start in [50, 100, C] {
+        let want = reference_merge(&models, start, count);
+        assert!(start == 50 || want.iter().any(|e| e.sample == start), "an edge at the start counts");
+        for max in [1, 3, 1000, usize::MAX] {
+            assert_eq!(merged(&s, &[0, 1, 2], start, count, max), want, "from {start}, batches of {max}");
+        }
     }
     // time-limited batches: `end` advances to `until` even without edges
     let mut m = s.merger(&[1, 2], 0, count).unwrap();
@@ -434,7 +437,9 @@ fn an_empty_capture_is_readable_as_empty() {
     assert_eq!(s.sample_count(), 0);
     assert_eq!(s.edges_in(0, 0, 10).unwrap(), Vec::<u64>::new());
     assert!(s.lod(0, 0, 10, 5).unwrap().is_empty());
-    assert!(s.merger(&[0], 0, 10).is_err());
+    let mut m = s.merger(&[0], 0, 10).unwrap();
+    assert_eq!(m.start_levels(), [Level::High]);
+    assert!(m.rest().unwrap().edges.is_empty());
 }
 
 /// Checks a long, sparse capture against its model without visiting every chunk: around every

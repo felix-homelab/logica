@@ -360,8 +360,11 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   below 10 GB free and end below 5 GB. `LOGICA_GUARD` overrides them.
 - **A ring capture** (`capture.start` with `keep: { seconds?, megabytes? }`, ADR 0018) keeps only
   its newest part: after the live decoders took in what arrived, the engine drops the oldest
-  chunks beyond it, the frames and packets decoded from them and the value-series pages no longer
-  needed. Sample numbers count from the capture's start; the summary's `firstSample` says where
+  chunks beyond it, the frames and packets that began in them and the value-series pages no longer
+  needed. When it ends, its decoders and analog channels are computed again from the kept part
+  alone, so they say what the saved file says when it is opened (#230): a decode begins at the
+  first sample kept, and a packet that lost its beginning is not shown as if it were whole. Sample
+  numbers count from the capture's start; the summary's `firstSample` says where
   the kept part begins. Every command that takes an optional range (detection and `summarize`,
   measurements, search, decoded frames, virtual analog values and their export, the picture)
   defaults to the kept part; a range that ends in the dropped part is refused with the reason, and
