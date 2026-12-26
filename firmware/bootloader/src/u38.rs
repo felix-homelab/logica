@@ -4,7 +4,8 @@
 //! The pins, the SPI0 registers and their values, and the poll limits are what the open
 //! firmware project's MIT source uses on this board (`PROVENANCE.md`); the flash commands are
 //! the usual ones of a serial flash. The code is written new. Reading has run on a DLA-32 Plus (the
-//! CRC-32 of the FPGA image it read matched the file); erasing and programming have not.
+//! CRC-32 of the FPGA image it read matched the file); so have erasing and
+//! programming one sector. With 0.1.0 the flash missed both, see `release`.
 
 use logica_dla_bootloader::FlashError;
 
@@ -23,6 +24,9 @@ const CHIP_SELECT: u32 = 1 << 12;
 const CLOCK: u32 = 1 << 13;
 const DATA_OUT: u32 = 1 << 14;
 const FLAG_FREE: u8 = 0x40;
+/// How often `release` sets the chip select. Each turn is a read and a write of a port register and
+/// takes at least four clocks of 8.3 ns, so this is more than 500 ns; the flash asks for tens.
+const HIGH_WRITES: u32 = 16;
 
 const PAGE_PROGRAM: u8 = 0x02;
 const READ: u8 = 0x03;
@@ -44,8 +48,14 @@ fn select() {
     PA_CLR.write(CHIP_SELECT);
 }
 
+/// Ends a command and leaves the chip select high for some hundred nanoseconds. High again and
+/// low in two stores is too short: the flash took the write enable but not the command after it,
+/// 0 times of 24 on a DLA-32 Plus, and 24 of 24 with a longer gap (#240).
+#[inline(never)]
 fn release() {
-    PA_OUT.write(PA_OUT.read() | CHIP_SELECT);
+    for _ in 0..HIGH_WRITES {
+        PA_OUT.write(PA_OUT.read() | CHIP_SELECT);
+    }
 }
 
 /// One operation on the flash: the command and its address, then `out` sent or `into` filled.

@@ -17,7 +17,8 @@ Built with the pinned toolchain (Rust 1.100.0) for `riscv32imac-unknown-none-elf
 | 3 | the FPGA image flash (U38) as a second memory | 4,036 | 60 |
 | Size work | one routine for erase and program of the code flash, command arguments read once, a `memset` of our own | 3,744 | 352 |
 | 4 and 5 | Microsoft OS 2.0 descriptors; replacing the bootloader; the command code kept out of line | 4,044 | 52 |
-| Serial | a fixed serial number string, "1337", the same on every unit | **4,072** | **24** |
+| Serial | a fixed serial number string, "1337", the same on every unit | 4,072 | 24 |
+| Select gap | the flash U38 is given time between two commands (0.1.1) | **4,092** | **4** |
 
 **Everything the design lists fits, except a serial number of each unit's own**, which is not
 built: where the chip keeps its unique ID is a fact nobody has written down
@@ -85,6 +86,7 @@ release named "DLA bootloader X.Y.Z" with the image `logica-dla-bootloader-X.Y.Z
 | Version | Image | CRC-32 | SHA-256 |
 |---|---|---|---|
 | 0.1.0 | 4,072 bytes | `709548a2` | `d1e964348ae0f5e005296db140b5a2d21f7cb2f78f6a47c423ab78e2402d8012` |
+| 0.1.1, not released | 4,092 bytes | `a2777cf7` | `faa8d760424c35ee39a5194d4edd42217409db4b076c25bad7bcc91f579d40e7` |
 
 The image does not carry its version: there is no room for it. The CRC-32 is what the command
 `0xC3` answers over the image's length from address 0, so it says which release an analyser
@@ -141,8 +143,8 @@ logic in `devices/fnirsi-dla/driver/src/boot.rs`. Its reading commands (`describ
 `verify`), `install` and `restart` have run against the DLA-32 Plus
 ([the firmware's installs](../application/README.md#on-a-device)). The same update logic runs in
 the app's firmware update (ADR 0016, `devices/fnirsi-dla/driver/src/firmware.rs`), which has
-also replaced the bootloader there ([On a device](#on-a-device)). `trial-sector` and `hang` have
-not run on a device, and `rewrite-u38` only without `--write`; they are the steps of
+also replaced the bootloader there ([On a device](#on-a-device)). `trial-sector` ran
+there on 2026-12-26, `rewrite-u38` only without `--write`, and `hang` not; they are the steps of
 [first-flash-write.md](../../devices/fnirsi-dla/docs/first-flash-write.md). Neither the tool nor
 the app's update is reachable through MCP.
 
@@ -205,8 +207,8 @@ show is how the real chip and WinUSB behave.
 
 - **It ran on one device only**, a DLA-32 Plus ([On a device](#on-a-device)). There it
   enumerates, reads and writes the code flash, reads U38, starts FNIRSI's application and has
-  replaced itself. The watchdog path, an update or a replacement that is cut off, and writing
-  U38 have not run on a device.
+  replaced itself. Of U38 it has written one sector, with 0.1.1. The watchdog path, an update or a
+  replacement that is cut off, and writing a whole image into U38 have not run on a device.
 - **U38 is driven blind.** The pins, the SPI0 registers and the poll limits are the open
   project's; the bootloader does not read the part's ID, so a different or absent part shows
   only as a failed read-back.
@@ -286,5 +288,11 @@ as all ones, as a sleeping flash does after a load over USB, so the content of U
 confirmed. U38 was not written. On 2026-12-26, with the flash woken by our firmware on its way into
 the bootloader, the same command reported that the image matches U38 (CRC-32 `0x628c4e07`).
 
+On the same day `trial-sector --write` was refused by 0.1.0 and changed nothing, for the reason in the
+[changelog](CHANGELOG.md). The maintainer then replaced the bootloader with 0.1.1 over USB
+(`dla_boot replace`); it reads back right, starts the application and is entered again. With it
+`trial-sector --write` went through: the sector at `0xfff000` was written, read back right and
+erased, and the FPGA image kept its CRC-32.
+
 Not run on a device yet: the watchdog path, an update or a replacement that is cut off, and
-writing U38.
+writing a whole image into U38.

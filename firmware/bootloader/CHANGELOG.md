@@ -10,6 +10,16 @@ The bootloader is experimental, and installing it erases FNIRSI's bootloader for
 
 ## [Unreleased]
 
+Version 0.1.1 (4,092 bytes, CRC-32 `a2777cf7`); it runs on one DLA-32 Plus since
+2026-12-26, where it wrote and erased one sector of U38; a whole image has not been written yet.
+
+### Fixed
+
+- Writes the flash with the FPGA image (U38). 0.1.0 cannot: it raised the flash's select line for
+  too short a time between two commands, so the flash missed the erase or program after the write
+  enable. A write of U38 with 0.1.0 is refused and changes nothing. Seen on a DLA-32 Plus on
+  2026-12-26 (#240).
+
 ## [0.1.0] - 2026-12-13
 
 The first release: the image that runs on one DLA-32 Plus since 2026-12-09 (4,072 bytes,
