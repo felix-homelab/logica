@@ -94,11 +94,11 @@ Logica
     │   └── [~] Both images in one safe order, the watchdog only for our own firmware:
     │           tested with a stop at every step on the simulated flash; writing the
     │           FPGA's flash and a power cut have not run on a device (#240); the steps
-    │           and bench tools for the first write are ready, none completed
-    │           (devices/fnirsi-dla/docs/first-flash-write.md). On 2026-12-24 parts of
-    │           steps 1, 2 and 4 ran: the model word was read (00 fa 00 00); the
-    │           comparison of the FPGA's flash read all ones, so its content is not
-    │           confirmed; nothing wrote it
+    │           and bench tools for the first write are ready
+    │           (devices/fnirsi-dla/docs/first-flash-write.md). Step 1 ran on
+    │           2026-12-26: the FPGA's flash holds FNIRSI's 1.1 image, by its
+    │           checksum, and is erased behind it. Of the others parts of 2 and 4
+    │           ran; nothing wrote that flash
     │
     ├── [~] One file with the MCU firmware and the FPGA design, for updates (#240)
     │   ├── [x] Its format, reader, writer and a tool (devices/fnirsi-dla/docs/package.md):
