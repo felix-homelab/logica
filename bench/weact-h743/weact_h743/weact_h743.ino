@@ -53,6 +53,10 @@
 //                                         while OUT names one of them; OUT refuses them while
 //                                         the level is on
 //   DAC OFF         -> OK                 lets go of PA5
+//   LEVEL <mV> [IN23|<hex32>] -> OK LEVEL <mV> asked, <mV> measured ...  the same level, measured and
+//                                         corrected. IN23: on that input's own wire instead of PA5
+//   LEVEL           -> OK LEVEL ...       what it measures now, or that it is off, and the supply
+//   LEVEL OFF       -> OK                 as DAC OFF
 //   PAT <kind> <steps/s> <seed>  -> OK PAT ...   drives the pattern of pattern.h on the
 //                                         inputs OUT named, one step after another until
 //                                         stopped. Kinds: busy, slow, burst, one<n>, rare.
@@ -124,6 +128,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "level.h"
 #include "loader.h"
 #include "pattern.h"
 #include "play.h"
@@ -146,8 +151,6 @@ constexpr uint32_t PIN_TCK = PC0;  // P2 pin 11
 constexpr uint32_t PIN_TDO = PC1;  // P2 pin 12
 constexpr uint32_t PIN_TMS = PC4;  // P2 pin 25
 constexpr uint32_t PIN_TDI = PC5;  // P2 pin 26, to the unlabelled pin of the analyser's P1
-
-constexpr uint32_t PIN_DAC = PA5;  // P2 pin 22, channel 2 of the DAC
 
 // PD4 also goes to the card socket's switch, through the solder bridge SB2.
 constexpr uint32_t PIN_CARD_SWITCH = PD4;
@@ -313,11 +316,13 @@ bool card_switch_closed() {
 
 uint32_t dac_inputs = 0;  // the inputs the level is on; 0 while it is off
 uint32_t dac_mv = 0;
+bool amplified = false;     // it is on IN23's own pin, not on PA5
 
 void dac_off() {
-  if (dac_inputs) DAC1->CR &= ~DAC_CR_EN2;
+  if (amplified) pinMode(level::AMP_PIN, INPUT);
+  if (dac_inputs) level::off();
   dac_inputs = 0;
-  pinMode(PIN_DAC, INPUT);
+  amplified = false;
 }
 
 // The DAC's own output buffer drives the pin. It is not expected to reach the last 0.2 V at
@@ -347,17 +352,83 @@ void command_dac(const char* text, const char* inputs_text) {
           static_cast<unsigned long>(driven & inputs));
     return;
   }
-  __HAL_RCC_DAC12_CLK_ENABLE();
-  pinMode(PIN_DAC, INPUT_ANALOG);
-  DAC1->DHR12R2 = (mv * 4095 + 1650) / 3300;
-  if (!dac_inputs) {
-    DAC1->MCR &= ~DAC_MCR_MODE2;  // to the pin, through the buffer; only while it is off
-    DAC1->CR = (DAC1->CR & ~DAC_CR_TEN2) | DAC_CR_EN2;  // no trigger: a level is taken at once
-  }
+  if (amplified) dac_off();
+  if (!dac_inputs) level::on(false);
+  DAC1->DHR12R2 = (mv * level::FULL + 1650) / 3300;
   dac_inputs = inputs;
   dac_mv = mv;
   delay(5);
   reply("OK DAC %lu: about that many millivolts; measure it", mv);
+}
+
+void find_held(uint32_t& held_low, uint32_t& held_high);
+
+void command_level(const char* text, const char* where) {
+  if (text == nullptr) {
+    const uint32_t supply = level::supply_mv();
+    if (!dac_inputs) {
+      reply("OK LEVEL off, supply %lu", static_cast<unsigned long>(supply));
+      return;
+    }
+    reply("OK LEVEL %lu asked, %lu measured, supply %lu, on %08lx%s", static_cast<unsigned long>(dac_mv),
+          static_cast<unsigned long>(level::read_mv(amplified, supply)), static_cast<unsigned long>(supply),
+          static_cast<unsigned long>(dac_inputs), amplified ? " by its own wire" : " through PA5");
+    return;
+  }
+  if (strcmp(text, "OFF") == 0) {
+    dac_off();
+    reply("OK");
+    return;
+  }
+  char* end = nullptr;
+  const unsigned long mv = strtoul(text, &end, 10);
+  if (*end != '\0' || mv < 200 || mv > 3100) {
+    reply("ERR LEVEL needs 200 to 3100 millivolts, OFF or nothing");
+    return;
+  }
+  const bool amplifier = where != nullptr && strcmp(where, "IN23") == 0;
+  uint32_t inputs = amplifier ? level::AMP_INPUT : analyser->dac_inputs & present();
+  if (where != nullptr && !amplifier && (!parse_hex32(where, &inputs) || inputs == 0)) {
+    reply("ERR LEVEL takes IN23, or the inputs PA5 is wired to as up to 8 hex digits; bit n = INn");
+    return;
+  }
+  if (inputs & ~present()) {
+    reply("ERR the analyser has %u inputs, and %08lx names others", channels,
+          static_cast<unsigned long>(inputs));
+    return;
+  }
+  if (driven & inputs) {
+    reply("ERR the board drives %08lx, which this level goes to; leave them out of OUT",
+          static_cast<unsigned long>(driven & inputs));
+    return;
+  }
+  if (!dac_inputs || amplifier != amplified) {
+    dac_off();
+    if (amplifier) {
+      uint32_t low = 0;
+      uint32_t high = 0;
+      find_held(low, high);
+      if ((low | high) & inputs) {
+        reply("ERR something else holds IN23 (HELD); nothing was switched on");
+        return;
+      }
+    }
+    level::on(amplifier);
+  }
+  dac_inputs = inputs;
+  amplified = amplifier;
+  dac_mv = mv;
+  const uint32_t supply = level::supply_mv();
+  const uint32_t seen = supply == 0 ? 0 : level::reach(mv, amplifier, supply);
+  if (seen + 20 < mv || seen > mv + 20 || (amplifier && !level::pin_agrees(mv, supply))) {
+    dac_off();
+    reply("ERR LEVEL %lu asked, but %lu measured: something holds the line, or the supply (%lu) is wrong. "
+          "It is off", mv, static_cast<unsigned long>(seen), static_cast<unsigned long>(supply));
+    return;
+  }
+  reply("OK LEVEL %lu asked, %lu measured, supply %lu, on %08lx%s", mv, static_cast<unsigned long>(seen),
+        static_cast<unsigned long>(supply), static_cast<unsigned long>(inputs),
+        amplifier ? " by its own wire" : " through PA5");
 }
 
 // ---- other drivers ---------------------------------------------------------------------
@@ -369,19 +440,20 @@ void command_dac(const char* text, const char* inputs_text) {
 void find_held(uint32_t& held_low, uint32_t& held_high) {
   held_low = 0;
   held_high = 0;
+  const uint32_t ours = driven | (amplified ? dac_inputs : 0);
   for (uint8_t n = 0; n < INPUT_COUNT; n++) {
-    if (driven & (1UL << n)) continue;
+    if (ours & (1UL << n)) continue;
     pinMode(INPUTS[n].pin, INPUT_PULLUP);
   }
   delay(5);
   for (uint8_t n = 0; n < INPUT_COUNT; n++) {
-    if (driven & (1UL << n)) continue;
+    if (ours & (1UL << n)) continue;
     if (digitalRead(INPUTS[n].pin) == LOW) held_low |= 1UL << n;
     pinMode(INPUTS[n].pin, INPUT_PULLDOWN);
   }
   delay(5);
   for (uint8_t n = 0; n < INPUT_COUNT; n++) {
-    if (driven & (1UL << n)) continue;
+    if (ours & (1UL << n)) continue;
     if (digitalRead(INPUTS[n].pin) == HIGH) held_high |= 1UL << n;
     pinMode(INPUTS[n].pin, INPUT);
   }
@@ -1764,6 +1836,9 @@ void handle(char* text) {
   } else if (strcmp(word, "DAC") == 0) {
     const char* level = strtok_r(nullptr, " \t", &save);
     command_dac(level, strtok_r(nullptr, " \t", &save));
+  } else if (strcmp(word, "LEVEL") == 0) {
+    const char* level = strtok_r(nullptr, " \t", &save);
+    command_level(level, strtok_r(nullptr, " \t", &save));
   } else if (strcmp(word, "PWM") == 0) {
     command_pwm();
   } else if (strcmp(word, "EDGES") == 0) {
