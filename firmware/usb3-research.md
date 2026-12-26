@@ -256,6 +256,8 @@ stated either: whether it names the newer one, keeps both and shows either first
 firmware is made for all of these and tested against a stand-in for each
 (`application/src/events.rs`, #300). It does assume that a register that names no event holds none,
 and that an endpoint's sequence number moves with each packet that has gone.
+What was seen on a device since is in
+[another transfer beside a stream](#another-transfer-beside-a-stream).
 
 ### 1.8 The link management packet registers
 
@@ -1251,6 +1253,54 @@ is the tool for it.
     the others were not such a stop.
   - **So 268 MB/s was not the limit** of the relay or of the link from the FPGA (#256): the
     firmware's own loop was.
+
+### Another transfer beside a stream
+
+Measured on 2026-12-25 and 2026-12-26 on a DLA-32 Plus (#300): 32 channels at 10 MS/s with 5
+million new values a second on the inputs, a command about every millisecond, one MacBook. The image
+was a tracing one (`2c06fab`, branch `tmp/300-trace`, never merged) that keeps the last 64 changes of
+what the block says and could treat the events in four ways. Each way ran 30 times, and all 120
+runs broke:
+
+| What the firmware did | Broke first: `0x02` / `0x81` | Commands until the break |
+|---|---|---|
+| as usual | 12 / 18 | 238, one break in 8 |
+| left the other endpoints' events standing for 200 µs | 6 / 24 | one in 8 or 9 |
+| wrote nothing for them until the burst had gone, 40 µs at most | 14 / 16 | 566, one in 19 |
+| left the stream's own event standing for 40 µs | 11 / 19 | about 360, one in 12 |
+
+The runs were not independent of each other (the test tool makes the same pauses in each), so a
+difference of two times says little. In the second row 10 streams were dead long before the tool
+noticed. Those runs sent 3,699 of its 3,914 commands, nearly all beside a stream that no longer ran,
+so the raw count looks like a cure and is none.
+
+There are two faults:
+
+- **`0x81`: the computer's acknowledgements are lost.** The endpoint stays armed, not halted, with no
+  event and no new link error, and its count of packets no longer moves. In 20 of the 30 breaks with
+  one packet left the computer had received all four.
+- **`0x02`: the command is lost.** The firmware never sees it, and the stream runs on.
+
+**Seen:** no write of the firmware's for the command causes the first fault. In the 26 traces that show
+the command, the last packet was counted 1.5 µs or more before the command's event was seen, and the
+first write for it came 2.7 to 54 µs after the event. Not every command that meets a burst breaks it:
+18 that were seen within 12 µs of an arming did no harm in the first row.
+
+**[I]** So the block itself loses what the computer sends when transfers of two endpoints meet.
+The computer's side is not excluded: only one was used, and nobody looked at the link itself.
+
+**The rule that follows: no transfer to the analyser while the stream is asked for,** on no endpoint,
+endpoint 0 included. 21,501 commands sent while it was not asked for broke nothing. How the driver
+keeps to it is in
+[packed-stream.md](../devices/fnirsi-dla/docs/packed-stream.md#no-transfer-while-the-stream-is-asked-for).
+
+**A repair in the firmware was considered and dropped.** It could set the sequence number of the stuck
+burst one packet further and try again. It cannot know which packets the computer has, so it could
+lose or repeat one without a word, which is worse than a break that is reported. It also does nothing
+for a lost command: at best one break in about 20 commands would be left.
+
+**To take this up again** it would need a recording of the link by a USB 3 protocol analyser, or a word
+of the chip's maker on transfers of two endpoints that meet, and the same runs on another computer.
 
 ## Provenance
 

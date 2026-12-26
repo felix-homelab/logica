@@ -1084,7 +1084,8 @@ of three captures read out no event had met another and none was lost, and a sta
 endpoint 0 breaks a stream just as well ([measured](#what-breaks-a-stream-measured-on-2026-12-25)).
 How fast it breaks depends on the signal, and a command while the stream is not asked for is safe
 ([measured](#the-input-decides-and-a-pause-makes-commands-safe-measured-later-on-2026-12-25)).
-The [record of a failure](#what-is-kept-of-a-failure-of-the-usb-3-link) is there to show what is.
+What is known of the cause, and why the firmware does not repair it, is in
+[usb3-research.md](../usb3-research.md#another-transfer-beside-a-stream).
 
 On 2026-12-24 a command during a stream of 32 channels at 20 or 50 MS/s broke the stream, 10 of 10
 (#300). The block says in one register (`USB_STATUS`) that a transaction has ended and on which
@@ -1510,7 +1511,9 @@ about 1 ms apart, the STM32H743 board as the signal on the inputs, the record cl
 - **Two repairs in the firmware were tried and failed** (#348, closed without merging): arming anew what
   rests for 5 ms, and counting a last packet that stands as taken. With commands 1 ms apart beside the
   stream at 10 MS/s all 16 runs broke, 4 each: 76 commands without them, 85 and 56 with either, 71
-  with both. What the records say of the cause is in #300.
+  with both. What was found of the cause since is in
+  [usb3-research.md](../usb3-research.md#another-transfer-beside-a-stream): no write of the firmware's
+  breaks the stream, so none is planned to repair it.
 - Stopping a capture early with this signal gave no warning in 36 of 36: the driver cancels its reads
   before it sends the stop.
 

@@ -548,6 +548,25 @@ at every opening, does not start that watch, so a program that is held up while 
 keeps it when no output is on (#300; not run on a device). While a capture waits for its trigger that command is one
 the relay refuses (`0xD3`), sent while the driver asks for nothing of the stream. The firmware's frames carry the nonce 0.
 
+### No transfer while the stream is asked for
+
+While a read of the stream (`0x81`) waits, nothing else may go to the analyser: no command, no read of
+a reply, no control request. A transfer that meets a burst can be lost, or stop the stream for good
+([measured](../../../firmware/usb3-research.md#another-transfer-beside-a-stream), #300). It is a
+property of the link, not of a command, so it holds for every command that may be added.
+
+- **The only exception is the command that starts the stream.** Its reads already wait then, but no
+  burst runs before the firmware has the command.
+- **A command into a quiet stream** goes through `UsbLink::speak`: the waiting reads are taken back,
+  300 µs pass, then the command and its reply go, and the stream is asked for again.
+- **When a capture ends,** at its length, by the person or by an error, the reads are cancelled before
+  anything is sent.
+- **One owner.** The stream borrows the `Firmware` for as long as it runs, and the outputs' thread
+  sends only when it can have it at once.
+
+`driver/src/capture/tests/aside.rs` runs whole captures against a transport that panics when anything
+breaks this. Another program that speaks to the analyser is not held off by it.
+
 ### The driver's side of the outputs
 
 The driver (`driver/src/outputs.rs`, #241, slice D2, added 2026-12-24; tested against the fake

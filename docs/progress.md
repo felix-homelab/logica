@@ -337,8 +337,8 @@ Logica
     │   │   │           of the 21,501 sent while the stream was not asked for broke it. The
     │   │   │           driver keeps to that; taking its reads back for it lost nothing in
     │   │   │           3,322 times on the bench, up to 250 MS/s on 8 channels. Two repairs
-    │   │   │           in the firmware were tried and failed.
-    │   │   │           The cause in the firmware is open.
+    │   │   │           in the firmware were tried and failed. None is planned: no write
+    │   │   │           of the firmware's causes it (2026-12-26, firmware/usb3-research.md).
     │   │   │           The firmware keeps a record of such a failure for the host to read.
     │   │   │           The driver sends it the table of up to
     │   │   │           16 levels and keeps 32 samples from before the trigger (#241, D1),
