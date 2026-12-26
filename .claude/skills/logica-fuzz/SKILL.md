@@ -20,6 +20,7 @@ Use `--release` for soaks and run a soak at low priority (`nice -n 10`).
 | packed stream codec | `-p logica-fnirsi-dla-protocol --test stream_fuzz` | `LOGICA_FUZZ_ITERS` (40), `LOGICA_FUZZ_SEED`, `LOGICA_FUZZ_SECONDS` |
 | firmware package | `-p logica-fnirsi-dla-protocol --test package_fuzz` | the same three (200 cases) |
 | stream feeder | `-p logica-fnirsi-dla --test stream_fuzz` | the same three |
+| WeAct replies and stream | `-p logica-weact-la-protocol --test robustness` | `LOGICA_FUZZ_ITERS` (2000), `LOGICA_FUZZ_SEED`, `LOGICA_FUZZ_SECONDS` |
 | undo history | `-p logica-engine --test undo_model` | `LOGICA_UNDO_CASES` (16), `LOGICA_UNDO_STEPS` (40), `LOGICA_UNDO_SECONDS`, `LOGICA_UNDO_SEED`, `LOGICA_UNDO_FIRST` |
 | MCP server | `-p logica-mcp --test hardening` | `LOGICA_MCP_SOAK_ITERATIONS` (300), `LOGICA_MCP_FUZZ_MESSAGES=1` |
 
