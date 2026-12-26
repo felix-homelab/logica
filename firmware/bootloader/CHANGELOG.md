@@ -10,7 +10,8 @@ The bootloader is experimental, and installing it erases FNIRSI's bootloader for
 
 ## [Unreleased]
 
-Version 0.1.1 (4,092 bytes, CRC-32 `a2777cf7`); it has not run on a device yet.
+Version 0.1.1 (4,092 bytes, CRC-32 `a2777cf7`); it runs on one DLA-32 Plus since
+2026-12-26, where it wrote and erased one sector of U38; a whole image has not been written yet.
 
 ### Fixed
 

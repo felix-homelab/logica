@@ -1,9 +1,9 @@
 # The first write of the FPGA's flash, step by step
 
-Writing U38, the flash with the FPGA image, has never run on a device, and neither has the
-watchdog path (#240). This page is the order in which to try them on a DLA-32 Plus, smallest
-first. **Step 1 is done** (2026-12-26). Parts of steps 2 and 4 ran, as each says; they have to be
-run again with the images meant. Nothing has written U38. Every step is the maintainer's alone, or
+Writing a whole image into U38, the flash with the FPGA image, has never run on a device, and
+neither has the watchdog path (#240). This page is the order in which to try them on a DLA-32 Plus,
+smallest first. **Steps 1 and 5 are done** (2026-12-26). Parts of steps 2 and 4 ran, as each says; they have
+to be run again with the images meant. Every step is the maintainer's alone, or
 an assistant's after a yes to that one step.
 
 **Stop at the first result that is not the one written here**, and note what was printed.
@@ -158,8 +158,11 @@ with "The bootloader refused program (0xC2)". Nothing was changed: the FPGA imag
 the last 64 KiB still read as erased. The cause, measured with a bench image of the firmware: 0.1.0
 raises the flash's select line too briefly between two commands. The flash is not write protected
 (status registers all zero) and took a command after a write enable 24 times of 24 with a long gap,
-0 times of 24 with that of 0.1.0. **This step and all after it need bootloader 0.1.1**, which has not
-run on a device.
+0 times of 24 with that of 0.1.0. **This step and all after it need bootloader 0.1.1.**
+
+**Done on 2026-12-26 with bootloader 0.1.1**, put in place with `dla_boot replace` just before: the
+sector was written, read back right, erased again and reads as erased. The FPGA image kept its
+CRC-32, everything behind it still reads as erased, and the firmware started again.
 
 ## 6. FNIRSI's image over itself (writes U38, and the MCU's flash)
 

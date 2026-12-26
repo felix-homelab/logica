@@ -3,7 +3,7 @@
 //! firmware update (ADR 0016) uses the same update logic, not this program. Its reading
 //! commands, `install` and `restart` have run against a DLA-32 Plus; its other writing
 //! commands were only run there through the app. `trial-sector`, `rewrite-u38` and `hang` are
-//! the steps of `devices/fnirsi-dla/docs/first-flash-write.md`; none has run on a device.
+//! the steps of `devices/fnirsi-dla/docs/first-flash-write.md`; the first has run on a device.
 //!
 //! ```text
 //! cargo run -p logica-fnirsi-dla --example dla_boot -- describe
