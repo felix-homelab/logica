@@ -86,12 +86,12 @@ release named "DLA bootloader X.Y.Z" with the image `logica-dla-bootloader-X.Y.Z
 | Version | Image | CRC-32 | SHA-256 |
 |---|---|---|---|
 | 0.1.0 | 4,072 bytes | `709548a2` | `d1e964348ae0f5e005296db140b5a2d21f7cb2f78f6a47c423ab78e2402d8012` |
-| 0.1.1, not released | 4,092 bytes | `a2777cf7` | `faa8d760424c35ee39a5194d4edd42217409db4b076c25bad7bcc91f579d40e7` |
+| 0.1.1 | 4,092 bytes | `a2777cf7` | `faa8d760424c35ee39a5194d4edd42217409db4b076c25bad7bcc91f579d40e7` |
 
 The image does not carry its version: there is no room for it. The CRC-32 is what the command
 `0xC3` answers over the image's length from address 0, so it says which release an analyser
-holds. 0.1.0 is, byte for byte, the image that was put on the DLA-32 Plus on 2026-12-09
-([On a device](#on-a-device)). CI builds the image on every pull request and fails when it is
+holds. Each is, byte for byte, the image that was put on the DLA-32 Plus: 0.1.0 on 2026-12-09,
+0.1.1 on 2026-12-26 ([On a device](#on-a-device)). 0.1.0 cannot write U38; use 0.1.1. CI builds the image on every pull request and fails when it is
 larger than 4,096 bytes.
 
 ## How it is built
@@ -208,7 +208,8 @@ show is how the real chip and WinUSB behave.
 - **It ran on one device only**, a DLA-32 Plus ([On a device](#on-a-device)). There it
   enumerates, reads and writes the code flash, reads U38, starts FNIRSI's application and has
   replaced itself. With 0.1.1 it has written a whole image into U38, and the watchdog has brought
-  a hung firmware back into it. An update or a replacement that is cut off has not run on a device.
+  a hung firmware back into it. Updates whose host died in the middle were finished by a second
+  try. An update or a replacement with the power cut has not run on a device.
 - **U38 is driven blind.** The pins, the SPI0 registers and the poll limits are the open
   project's; the bootloader does not read the part's ID, so a different or absent part shows
   only as a failed read-back.
@@ -300,5 +301,10 @@ right, and FNIRSI's firmware started and captured. Last the watchdog: a bench bu
 hang, and the bootloader answered at the second look, within 2 s, waiting because "the application
 ran and then the watchdog reset the chip". `restart` started the firmware again from there.
 
-Not run on a device yet: an update or a replacement that is cut off. The analyser was restarted by
-command in all of this, not unplugged.
+Updates that stop, on the same day: the program that wrote was killed at the first sector of U38,
+about halfway, near its end, and in the middle of the application, and the chip was then restarted by
+command. Each time the bootloader waited and said why ("the record says the FPGA image is not whole",
+or "the flash does not hold the application that was committed"), and the same update run again went
+through. Then both images were changed from ours to FNIRSI's and back, with right captures after each.
+
+Not run on a device yet: an update or a replacement with the power cut.

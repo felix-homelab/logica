@@ -217,11 +217,21 @@ bootloader have their CRC-32. That is one cold start, not 50.
 Choose `FNIRSI.bin` in the app's firmware update, capture, and install ours again. The record
 of FNIRSI's application has the watchdog off: check that with `dla_boot describe` in between.
 
+**Done with the bench tool on 2026-12-26**, not from the app: `install` and `fpga` with FNIRSI's 1.1
+file over our pair, a capture, then the same with ours. Both captured the test board's signal right,
+and FNIRSI's record has the watchdog off.
+
 ## 9. Power cuts (writes both)
 
 Cut the power four times: just after the update has taken "FPGA image whole" out of the record,
 in the middle of U38, in the middle of the application, and just before the commit. Each time
 the bootloader waits with the reason, and the update runs again to the end.
+
+**Tried without cutting the power on 2026-12-26:** the writing program was killed at the first sector
+of U38, about halfway, near its end and in the middle of the application, and the chip restarted by
+command. Each time the bootloader waited with the reason and the update ran again to the end. Not
+tried: the power itself, which can also end a program or an erase halfway, and the moment before the
+commit.
 
 ## If the model is not known
 
