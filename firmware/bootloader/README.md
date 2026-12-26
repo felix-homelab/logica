@@ -143,8 +143,8 @@ logic in `devices/fnirsi-dla/driver/src/boot.rs`. Its reading commands (`describ
 `verify`), `install` and `restart` have run against the DLA-32 Plus
 ([the firmware's installs](../application/README.md#on-a-device)). The same update logic runs in
 the app's firmware update (ADR 0016, `devices/fnirsi-dla/driver/src/firmware.rs`), which has
-also replaced the bootloader there ([On a device](#on-a-device)). `trial-sector` ran
-there on 2026-12-26, `rewrite-u38` only without `--write`, and `hang` not; they are the steps of
+also replaced the bootloader there ([On a device](#on-a-device)). `trial-sector`,
+`rewrite-u38` and `hang` ran there on 2026-12-26; they are steps of
 [first-flash-write.md](../../devices/fnirsi-dla/docs/first-flash-write.md). Neither the tool nor
 the app's update is reachable through MCP.
 
@@ -207,8 +207,8 @@ show is how the real chip and WinUSB behave.
 
 - **It ran on one device only**, a DLA-32 Plus ([On a device](#on-a-device)). There it
   enumerates, reads and writes the code flash, reads U38, starts FNIRSI's application and has
-  replaced itself. Of U38 it has written one sector, with 0.1.1. The watchdog path, an update or a
-  replacement that is cut off, and writing a whole image into U38 have not run on a device.
+  replaced itself. With 0.1.1 it has written a whole image into U38, and the watchdog has brought
+  a hung firmware back into it. An update or a replacement that is cut off has not run on a device.
 - **U38 is driven blind.** The pins, the SPI0 registers and the poll limits are the open
   project's; the bootloader does not read the part's ID, so a different or absent part shows
   only as a failed read-back.
@@ -294,5 +294,11 @@ On the same day `trial-sector --write` was refused by 0.1.0 and changed nothing,
 `trial-sector --write` went through: the sector at `0xfff000` was written, read back right and
 erased, and the FPGA image kept its CRC-32.
 
-Not run on a device yet: the watchdog path, an update or a replacement that is cut off, and
-writing a whole image into U38.
+Then `rewrite-u38 --write` wrote FNIRSI's 1.1 image over itself: all 186 sectors in 18 s, read back
+right, and FNIRSI's firmware started and captured. Last the watchdog: a bench build of our firmware
+(52,864 bytes, CRC-32 `0xc85faba4`), installed with `--watchdog`, answered for 65 s, was made to
+hang, and the bootloader answered at the second look, within 2 s, waiting because "the application
+ran and then the watchdog reset the chip". `restart` started the firmware again from there.
+
+Not run on a device yet: an update or a replacement that is cut off. The analyser was restarted by
+command in all of this, not unplugged.
