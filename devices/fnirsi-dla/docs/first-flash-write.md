@@ -2,8 +2,8 @@
 
 Writing U38, the flash with the FPGA image, has never run on a device, and neither has the
 watchdog path (#240). This page is the order in which to try them on a DLA-32 Plus, smallest
-first. **No step has been completed**; parts of steps 1, 2 and 4 ran on 2026-12-24 (#241), as each
-says, and they have to be run again with the images meant. Every step is the maintainer's alone, or
+first. **Step 1 is done** (2026-12-26). Parts of steps 2 and 4 ran, as each says; they have to be
+run again with the images meant. Nothing has written U38. Every step is the maintainer's alone, or
 an assistant's after a yes to that one step.
 
 **Stop at the first result that is not the one written here**, and note what was printed.
@@ -60,6 +60,15 @@ Run on 2026-12-24: `describe` and `check` gave what is written here. `rewrite-u3
 1.1 file said that it differs from U38, because the 757,828 bytes read as all ones. That is what a
 flash left asleep by a load over USB gives, so the content of U38 was not confirmed either way:
 unplug and plug in, and run the step again, before going on.
+
+**Done on 2026-12-26**, with our firmware `ec9a748`, after a night of designs loaded over USB and
+without unplugging: `dla_fw bootloader` wakes the flash before it restarts the chip, and writes
+nothing. `describe` and `check` gave what is written here, and `rewrite-u38` with FNIRSI's 1.1 file
+said that its FPGA image **matches U38**: 757,828 bytes, CRC-32 `0x628c4e07`, the same in five more
+reads. So that file is the backup of what U38 holds; the bootloader reads nothing out. By their
+checksums, all bytes from the image's end at `0xb9044` to the end of the 16 MiB are erased, so our
+image of 763,724 bytes, one sector longer, covers nothing else. `dla_boot restart --write` alone
+brought our firmware back in about a second, also without a write.
 
 ## 2. The new firmware, without the watchdog (writes the MCU's flash only)
 
@@ -166,7 +175,7 @@ dla_boot restart --write
 ```
 
 It first takes "FPGA image whole" out of the record, then erases and programs every sector of
-the image from address 0 (187 sectors for the image of firmware 1.1), compares the CRC-32,
+the image from address 0 (186 sectors for the image of firmware 1.1), compares the CRC-32,
 writes FNIRSI's application if the flash holds another, and commits. It refuses an image that
 U38 does not hold, unless a write of it stopped.
 

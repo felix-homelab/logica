@@ -285,7 +285,8 @@ application firmware 0.1.0 was installed with `install` and `verify`
 ([what ran](../application/README.md#installed-on-2026-12-24-what-ran)). `rewrite-u38` without
 `--write`, with FNIRSI's 1.1 file, reported that the file differs from U38: the 757,828 bytes read
 as all ones, as a sleeping flash does after a load over USB, so the content of U38 was not
-confirmed. U38 was not written.
+confirmed. U38 was not written. On 2026-12-26, with the flash woken by our firmware on its way into
+the bootloader, the same command reported that the image matches U38 (CRC-32 `0x628c4e07`).
 
 Not run on a device yet: the watchdog path, an update or a replacement that is cut off, and
 writing U38.
