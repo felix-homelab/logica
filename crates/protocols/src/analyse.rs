@@ -12,14 +12,14 @@ use logica_core::store::CaptureStore;
 use logica_core::store::edges::{Edge, EdgeBatch};
 use logica_core::{Level, Sample};
 
-use crate::buses::{Bus, group_buses};
+use crate::buses::{Bus, CHANCE_EVEN_LOOSE, bus_id, group_buses, quiet_while, select_of, tolerance};
 use crate::format;
 use crate::protocol::{DetectContext, Protocol, Registry};
 use crate::stream::{BoundChannel, Collected, DecoderSetup, StreamDecoder, collect_into};
 use crate::types::{
     DecodeResult, Detection, Rejection, RoleSpec, Roles, SettingSpec, SettingValue, Settings,
 };
-use crate::window::Window;
+use crate::window::{WinChannel, Window};
 
 /// Below this confidence a detection is listed as an alternative only.
 pub const MIN_CONFIDENCE: f64 = 0.4;
@@ -58,6 +58,49 @@ fn rank(d: &Detection) -> f64 {
     d.confidence + 0.08 * (d.channels.len() as f64 - 1.0)
 }
 
+/// Bus `i` with the lone line that frames its clock and the lone lines that change only inside the
+/// frames, if that makes it SPI with this chip select; and the channels taken in. `None` if the bus
+/// is explained without a chip select, or none fits.
+fn with_select(
+    results: &[BusAnalysis],
+    i: usize,
+    window: &Window,
+    m: &BTreeMap<u32, ChannelMeasurement>,
+    explain: &impl Fn(Bus) -> BusAnalysis,
+) -> Option<(BusAnalysis, Vec<u32>)> {
+    let bus = &results[i].bus;
+    let role = |d: &Detection, name: &str| d.roles.get(name).copied().flatten();
+    let clk = results[i].chosen.iter().find_map(|d| match d.protocol_id.as_str() {
+        "jtag" => role(d, "tck"),
+        "spi" if role(d, "cs").is_none() => role(d, "clk"),
+        _ => None,
+    });
+    // pulses in bursts on a line of their own: a clock whose other lines were not found
+    let lonely = bus.channels.len() == 1 && results[i].chosen.iter().all(|d| d.protocol_id == "pwm");
+    let clk = clk.or(lonely.then(|| bus.channels[0]))?;
+    let clk = window.channel(clk)?;
+    let p = m.get(&clk.index)?.periodic.as_ref().filter(|p| p.pulses_per_burst.len() > 1)?;
+    let alone = |c: &&WinChannel| results.iter().any(|r| r.bus.channels == [c.index]);
+    let lone: Vec<&WinChannel> = window
+        .channels
+        .iter()
+        .filter(|c| c.index != clk.index && !c.edges.is_empty())
+        .filter(alone)
+        .collect();
+    let (cs, rest) = select_of(clk, lone.iter().copied(), tolerance(p), CHANCE_EVEN_LOOSE)?;
+    let inside = |c: &&&WinChannel| c.index != cs.index && quiet_while(cs, rest, c, tolerance(p));
+    let mut taken = vec![cs.index];
+    taken.extend(lone.iter().filter(inside).map(|c| c.index));
+    let mut channels = [&bus.channels[..], &taken[..]].concat();
+    channels.sort_unstable();
+    let framed =
+        format!("channel {} frames the clock bursts on channel {} like a chip select", cs.index, clk.index);
+    let reason = if bus.channels.len() > 1 { format!("{framed}; {}", bus.reason) } else { framed };
+    let better = explain(Bus { id: bus_id(&channels), channels, reason });
+    let fits = better.chosen.iter().any(|d| d.protocol_id == "spi" && role(d, "cs") == Some(cs.index));
+    fits.then_some((better, taken))
+}
+
 /// Detects protocols on a window.
 pub fn analyse_window(window: &Window, sample_rate_hz: f64, registry: &Registry) -> CaptureAnalysis {
     let measurements: BTreeMap<u32, ChannelMeasurement> = window
@@ -65,19 +108,16 @@ pub fn analyse_window(window: &Window, sample_rate_hz: f64, registry: &Registry)
         .iter()
         .map(|c| (c.index, measure_channel(c.index, &c.edges, c.initial, window.start, window.end)))
         .collect();
-    let buses = group_buses(window, &measurements);
-    let mut results = Vec::with_capacity(buses.len());
-    for bus in buses {
+    let explain = |bus: Bus| -> BusAnalysis {
         let channels: Vec<_> = bus.channels.iter().filter_map(|&i| window.channel(i)).collect();
         if channels.iter().all(|c| c.edges.is_empty()) {
-            results.push(BusAnalysis {
+            return BusAnalysis {
                 unexplained: bus.channels.clone(),
                 bus,
                 chosen: vec![],
                 alternatives: vec![],
                 rejections: vec![],
-            });
-            continue;
+            };
         }
         let ctx = DetectContext::new(sample_rate_hz, window, &bus, channels, &measurements);
         let mut all: Vec<Detection> = Vec::new();
@@ -101,8 +141,20 @@ pub fn analyse_window(window: &Window, sample_rate_hz: f64, registry: &Registry)
             }
         }
         let unexplained = bus.channels.iter().copied().filter(|c| !used.contains(c)).collect();
-        results.push(BusAnalysis { bus, chosen, alternatives, rejections, unexplained });
+        BusAnalysis { bus, chosen, alternatives, rejections, unexplained }
+    };
+    let mut results: Vec<BusAnalysis> = group_buses(window, &measurements).into_iter().map(explain).collect();
+    // JTAG, and SPI without a chip select, rest on no line framing the clock. Before that is said,
+    // the lines left on their own are asked, with less certainty than grouping needs.
+    let clocks: Vec<String> = results.iter().map(|r| r.bus.id.clone()).collect();
+    for id in clocks {
+        let Some(i) = results.iter().position(|r| r.bus.id == id) else { continue };
+        if let Some((better, taken)) = with_select(&results, i, window, &measurements, &explain) {
+            results[i] = better;
+            results.retain(|r| r.bus.channels.len() > 1 || !taken.contains(&r.bus.channels[0]));
+        }
     }
+    results.sort_by_key(|r| r.bus.channels[0]);
 
     let mut notes: Vec<String> = window.note.iter().cloned().collect();
     // TX/RX pairs: two UART lines on separate buses with the same settings
@@ -133,9 +185,11 @@ pub fn analyse_window(window: &Window, sample_rate_hz: f64, registry: &Registry)
     }
 }
 
-/// Where analysis of a capture starts: after its start-up artefact, if any.
-pub fn analysis_start(meta: &CaptureMeta) -> Sample {
-    meta.artefact.as_ref().map_or(0, |a| a.end)
+/// Where analysis of a capture starts: after its start-up artefact, if any, and at the first sample
+/// kept of a ring capture (ADR 0018): the dropped part before it says nothing, so no decode may
+/// take it for a line at rest.
+pub fn analysis_start(store: &CaptureStore, meta: &CaptureMeta) -> Sample {
+    meta.artefact.as_ref().map_or(0, |a| a.end).max(store.first_sample())
 }
 
 /// Detects protocols on a capture (on its detection window).
@@ -144,8 +198,7 @@ pub fn analyse_capture(
     meta: &CaptureMeta,
     registry: &Registry,
 ) -> Result<CaptureAnalysis, String> {
-    let window = Window::from_store(store, meta, analysis_start(meta).max(store.first_sample()))
-        .map_err(|e| e.to_string())?;
+    let window = Window::from_store(store, meta, analysis_start(store, meta)).map_err(|e| e.to_string())?;
     Ok(analyse_window(&window, meta.sample_rate_hz, registry))
 }
 
@@ -326,42 +379,16 @@ pub fn decode_store_with(
     batching: Batching,
 ) -> Result<DecodeResult, String> {
     let bound = bind_role_specs(protocol.role_specs(), meta, roles)?;
-    let start = analysis_start(meta).min(store.sample_count());
     let count = store.sample_count();
+    let start = analysis_start(store, meta).min(count);
     let slots: Vec<usize> = bound.iter().map(|(_, s)| *s).collect();
-    let settings = SettingSpec::with_defaults(protocol.setting_specs(), settings);
-    if count == 0 || start >= count {
-        let levels = slots
-            .iter()
-            .map(|&s| store.initial_level(s))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        let setup = DecoderSetup {
-            sample_rate_hz: meta.sample_rate_hz,
-            start,
-            start_levels: levels,
-            channels: bound.into_iter().map(|(b, _)| b).collect(),
-            settings,
-        };
-        return run_decoder(protocol, &setup, |_| Ok(None), count, batching);
-    }
-    // levels just before `start`, edges from `start` on
-    let mut merger = store.merger(&slots, start.saturating_sub(1), count).map_err(|e| e.to_string())?;
-    let start_levels = if start == 0 {
-        slots
-            .iter()
-            .map(|&s| store.initial_level(s))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?
-    } else {
-        merger.start_levels().to_vec()
-    };
+    let mut merger = store.merger(&slots, start, count).map_err(|e| e.to_string())?;
     let setup = DecoderSetup {
         sample_rate_hz: meta.sample_rate_hz,
         start,
-        start_levels,
+        start_levels: merger.start_levels().to_vec(),
         channels: bound.into_iter().map(|(b, _)| b).collect(),
-        settings,
+        settings: SettingSpec::with_defaults(protocol.setting_specs(), settings),
     };
     run_decoder(
         protocol,
@@ -405,7 +432,7 @@ impl LiveDecode {
     ) -> Result<Self, String> {
         let bound = bind_role_specs(protocol.role_specs(), meta, roles)?;
         let slots: Vec<usize> = bound.iter().map(|(_, s)| *s).collect();
-        let start = analysis_start(meta).min(store.sample_count());
+        let start = analysis_start(store, meta).min(store.sample_count());
         let start_levels = slots
             .iter()
             .map(|&s| store.level_before(s, start))
@@ -428,9 +455,7 @@ impl LiveDecode {
         if count <= self.pos {
             return Ok(false);
         }
-        // the merger delivers edges after its start sample: from `pos` on
-        let mut merger =
-            store.merger(&self.slots, self.pos.saturating_sub(1), count).map_err(|e| e.to_string())?;
+        let mut merger = store.merger(&self.slots, self.pos, count).map_err(|e| e.to_string())?;
         let before = (into.frames.len(), into.packets.len(), into.notes.len(), into.points.len());
         while let Some(b) = merger.next_batch(1 << 16, Sample::MAX).map_err(|e| e.to_string())? {
             self.decoder.push(&b);

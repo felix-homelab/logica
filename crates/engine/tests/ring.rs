@@ -184,12 +184,13 @@ fn a_ring_keeps_the_newest_seconds_with_its_decoders_and_saves_its_sample_number
     assert!(notes.contains("keeps only its newest 0.5 seconds"), "{notes}");
     assert!(notes.contains(&format!("The first {first} samples")), "{notes}");
 
-    // every decoder holds frames of the kept part only, and as many as decoding that part gives
+    // every decoder holds frames that began in the kept part only, as decoding that part gives
     for d in [&uart, &spi, &flash] {
         let f = run(&mut e, "decoder.frames", json!({ "capture": id, "decoder": d, "limit": 1 }));
         assert!(f["total"].as_u64().unwrap() > 0, "{d}: {f}");
-        assert!(f["frames"][0]["end"].as_u64().unwrap() > first, "{d}: {f}");
+        assert!(f["frames"][0]["start"].as_u64().unwrap() >= first, "{d}: {f}");
     }
+    // (ring_reopen.rs compares them frame by frame, wherever the cut fell)
     let live =
         run(&mut e, "decoder.frames", json!({ "capture": id, "decoder": uart, "limit": 1 }))["total"].clone();
     let again =
@@ -199,8 +200,7 @@ fn a_ring_keeps_the_newest_seconds_with_its_decoders_and_saves_its_sample_number
         "decoder.frames",
         json!({ "capture": id, "decoder": again["decoder"]["id"], "limit": 1 }),
     );
-    let diff = live.as_u64().unwrap().abs_diff(again["total"].as_u64().unwrap());
-    assert!(diff <= 12, "a decoder added after decodes the kept part alike: {live} and {again}");
+    assert_eq!(live, again["total"], "a decoder added after decodes the kept part alike");
 
     // measuring defaults to the kept part; a marker in the dropped part says why it cannot be
     let stats = run(&mut e, "measure.stats", json!({ "capture": id, "channel": 0 }));

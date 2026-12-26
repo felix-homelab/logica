@@ -513,7 +513,11 @@ dependencies = [
 
 [[package]]
 name = "logica-dla-bootloader"
-version = "0.1.0"
+version = "0.1.1"
+
+[[package]]
+name = "logica-dla-emulator"
+version = "0.2.0"
 
 [[package]]
 name = "logica-dla-firmware"
@@ -548,11 +552,13 @@ dependencies = [
 name = "logica-fnirsi-dla"
 version = "0.2.0"
 dependencies = [
+ "crc32fast",
  "logica-core",
  "logica-device",
  "logica-dla-bootloader",
  "logica-dla-firmware",
  "logica-fnirsi-dla-protocol",
+ "logica-protocols",
  "nusb",
 ]
 
@@ -659,6 +665,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "logica-weact-la-protocol"
+version = "0.2.0"
 
 [[package]]
 name = "mach2"

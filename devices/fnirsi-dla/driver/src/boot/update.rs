@@ -23,6 +23,10 @@
 use super::{BootError, Bootloader, Image, Kind, Link, Memory, Progress, wire};
 use crate::boot_wire::{Record, Refusal, Wait};
 
+/// Version 0.1.0 of the bootloader, by its length and CRC-32: it cannot write U38 (#240), and it
+/// reports the same protocol version as the ones that can.
+const CANNOT_WRITE_U38: (u32, u32) = (4072, 0x7095_48A2);
+
 /// Both images of a firmware.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pair {
@@ -47,6 +51,8 @@ pub struct Held {
     pub fpga: bool,
     /// U38 reads as all ones or all zeros where the FPGA image goes: it is empty, or it sleeps.
     pub fpga_empty: bool,
+    /// The bootloader is version 0.1.0, which cannot write U38.
+    pub old_bootloader: bool,
     /// The record in force.
     pub record: Option<Record>,
     /// The code flash holds the application that record describes.
@@ -61,8 +67,14 @@ impl Held {
         self.application && self.fpga && self.record == Some(pair.record())
     }
 
-    /// Why nothing may be written now, if so: U38 seems to sleep.
+    /// Why nothing may be written now, if so: the bootloader cannot write U38, or U38 seems to
+    /// sleep.
     pub fn refusal(&self) -> Option<&'static str> {
+        if self.old_bootloader && !self.fpga {
+            return Some(
+                "The analyser's bootloader is version 0.1.0, which cannot write the flash with the FPGA image (U38). No image was written. Install version 0.1.1 or later of Logica's bootloader first, then run the update again.",
+            );
+        }
         let vouched = self.recorded && self.record.as_ref().is_some_and(Record::fpga_whole);
         (self.fpga_empty && vouched).then_some(
             "The flash with the FPGA image (U38) reads as empty, but the bootloader's record says that it holds a whole image. A flash that sleeps reads like that, and takes no write. No image was written. Unplug the analyser, plug it in again, and run the update again.",
@@ -92,10 +104,13 @@ impl<L: Link> Bootloader<L> {
             Some(record) => self.holds_recorded(record)?,
             None => false,
         };
+        let (length, crc) = CANNOT_WRITE_U38;
+        let old_bootloader = self.check(Memory::Code, 0, length)? == crc;
         Ok(Held {
             application: application.matches(),
             fpga: fpga.matches(),
             fpga_empty: !fpga.matches() && [all(0xFF), all(0x00)].contains(&fpga.flash),
+            old_bootloader,
             record: description.record,
             recorded,
             waiting: description.waiting,
@@ -123,8 +138,8 @@ impl<L: Link> Bootloader<L> {
     }
 
     /// Writes what `held` says is missing of `pair`, in the order this module describes, and
-    /// commits it. Writes nothing when the analyser holds all of it, or when U38 seems to sleep
-    /// ([`Held::refusal`]).
+    /// commits it. Writes nothing when the analyser holds all of it, or when
+    /// [`Held::refusal`] says why it cannot be written.
     pub fn update(
         &mut self,
         pair: &Pair,

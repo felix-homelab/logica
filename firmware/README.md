@@ -28,13 +28,14 @@ by the firmware and the host driver alike.
 - [`bootloader/`](bootloader/README.md) is a bootloader in Rust for the 4 KiB the board leaves
   for one, built after [bootloader/DESIGN.md](bootloader/DESIGN.md). It checks the application
   against a commit record at every start, takes plain flash commands over USB 2 for the code
-  flash and the FPGA image flash, and can replace itself, in 4,072 bytes. It runs on one
+  flash and the FPGA image flash, and can replace itself, in 4,092 bytes. It runs on one
   DLA-32 Plus since 2026-12-09, where the maintainer installed it and FNIRSI's firmware was
   put back through it. Installing it erases FNIRSI's bootloader for good, and Logica does not
   offer to. What has not run on a device is in its README.
 - The bootloader is released apart from Logica, with a version of its own (ADR 0017): the
-  first is **0.1.0**, the image that runs on that DLA-32 Plus, in the GitHub release "DLA
-  bootloader 0.1.0" ([its changelog](bootloader/CHANGELOG.md)). It stays experimental.
+  newest is **0.1.1**, the image that runs on that DLA-32 Plus since 2026-12-26, in the GitHub
+  release "DLA bootloader 0.1.1" ([its changelog](bootloader/CHANGELOG.md)). 0.1.0 cannot write the
+  FPGA's flash. It stays experimental.
 - [`application/`](application/README.md) is the MCU firmware: it starts under our bootloader,
   answers on USB 2 and USB 3, switches the FPGA's supply, loads an FPGA design over USB without
   a flash write, receives the design's blocks over the link and passes them on over USB 3, and

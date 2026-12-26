@@ -516,3 +516,69 @@ fn a_status_follows_the_report_and_a_wrong_or_stale_one_is_not_taken() {
     longer.extend(status);
     assert_eq!(Report::status(&longer), Ok(a_status()));
 }
+
+/// Made-up lines, not measured ones: sign 0 falls from 4 V by 4.5 mV a step to -5.2 V, sign 1 from
+/// 5.5 V by 2 mV a step to 1.4 V.
+fn made_up() -> ThresholdCaps {
+    let line = |at_zero_uv, per_step_uv| ThresholdLine { at_zero_uv, per_step_uv };
+    ThresholdCaps {
+        steps: 2_048,
+        settle_us: 500,
+        lowest_uv: -5_000_000,
+        highest_uv: 5_000_000,
+        signs: [line(4_000_000, -4_500), line(5_500_000, -2_000)],
+    }
+}
+
+#[test]
+fn every_voltage_gets_the_nearest_duty_and_the_sign_changes_once() {
+    let caps = made_up();
+    let settings: Vec<ThresholdSetting> =
+        (-500..=500).map(|hundredths| caps.setting(hundredths * 10_000).unwrap()).collect();
+    for (hundredths, got) in (-500..=500).zip(&settings) {
+        let line = caps.signs[usize::from(got.sign)];
+        assert!(got.duty < 2_048);
+        assert_eq!(got.uv, line.at_zero_uv + i32::from(got.duty) * line.per_step_uv);
+        let off = (got.uv - hundredths * 10_000).unsigned_abs();
+        assert!(2 * off <= line.per_step_uv.unsigned_abs(), "{hundredths}: {got:?}");
+    }
+    let changes: Vec<usize> =
+        (1..settings.len()).filter(|&at| settings[at].sign != settings[at - 1].sign).collect();
+    // sign 1, the finer one, ends at 5.5 V - 2047 * 2 mV = 1.406 V: 1.40 V is 3 duties past it
+    assert_eq!(changes, [141 + 500], "from 1.41 V on sign 1, below it sign 0");
+    // 1.6 V: 3.9 V below sign 1's start
+    assert_eq!(caps.setting(1_600_000), Some(ThresholdSetting { duty: 1_950, sign: true, uv: 1_600_000 }));
+}
+
+#[test]
+fn a_voltage_no_sign_reaches_has_no_setting_and_the_ends_have_one() {
+    let caps = made_up();
+    assert_eq!(caps.setting(5_500_000).map(|got| got.duty), Some(0));
+    assert_eq!(caps.setting(5_500_999).map(|got| got.duty), Some(0), "under half a step past the end");
+    assert_eq!(caps.setting(5_501_001), None);
+    let lowest = 4_000_000 - 2_047 * 4_500;
+    assert_eq!(caps.setting(lowest).map(|got| (got.duty, got.sign)), Some((2_047, false)));
+    assert_eq!(caps.setting(lowest - 2_251), None);
+    assert_eq!((caps.setting(i32::MAX), caps.setting(i32::MIN)), (None, None));
+    // more duties than a start can say, none, or a line that goes nowhere
+    assert_eq!(ThresholdCaps { steps: 2_049, ..caps }.setting(0), None);
+    assert_eq!(ThresholdCaps { steps: 0, ..caps }.setting(0), None);
+    let flat = ThresholdLine { at_zero_uv: 0, per_step_uv: 0 };
+    assert_eq!(ThresholdCaps { signs: [flat; 2], ..caps }.setting(0), None);
+}
+
+#[test]
+fn a_rising_line_works_as_a_falling_one_and_alike_steps_take_sign_0() {
+    let rising = ThresholdLine { at_zero_uv: -5_000_000, per_step_uv: 5_000 };
+    let caps = ThresholdCaps { signs: [rising; 2], ..made_up() };
+    assert_eq!(caps.setting(0), Some(ThresholdSetting { duty: 1_000, sign: false, uv: 0 }));
+    assert_eq!(caps.setting(2_500).map(|got| got.duty), Some(1_001), "a tie goes up");
+}
+
+#[test]
+fn no_design_reports_a_threshold_before_one_is_measured() {
+    for (pattern, calibrated) in [(false, false), (false, true), (true, false), (true, true)] {
+        assert_eq!(fast_release(pattern, calibrated).features.threshold, None);
+        assert_eq!(super::fast(pattern, calibrated).features.threshold, None);
+    }
+}

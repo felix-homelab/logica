@@ -17,12 +17,12 @@ use std::time::{Duration, Instant};
 use logica_core::Sample;
 use logica_core::capture::{ChannelInfo, Note};
 use logica_core::store::Level;
-use logica_device::usb::NusbTransport;
 use logica_device::{
     Block, BlockSink, CaptureConfig, CaptureMode, Device, DeviceError, Output, StopSignal, Trigger,
     TriggerCondition, TriggerKind, TriggerLevel, UsbDriver,
 };
 use logica_fnirsi_dla::FnirsiDla;
+use logica_fnirsi_dla::find;
 
 /// The four outputs as the analyser's own test signal: PWM0 1 kHz 50 %, PWM1 2 kHz 25 %,
 /// PWM2 3 kHz 50 %, PWM3 4 kHz 75 %.
@@ -143,8 +143,7 @@ struct Rig {
 
 impl Rig {
     fn open() -> Result<Rig, DeviceError> {
-        let transport = NusbTransport::open(0x1a86, 0x5537)?
-            .ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
+        let transport = find::open_only()?.ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
         let device: Box<dyn Device> = FnirsiDla.open(Box::new(transport))?;
         let info = device.info();
         println!(
@@ -915,8 +914,8 @@ fn usb_cycles() -> ExitCode {
     let mut failed = 0;
     for i in 0..cycles {
         let result = (|| -> Result<bool, DeviceError> {
-            let transport = NusbTransport::open(0x1a86, 0x5537)?
-                .ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
+            let transport =
+                find::open_only()?.ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
             let mut device: Box<dyn Device> = FnirsiDla.open(Box::new(transport))?;
             let ok = device.info().channels == 32;
             device.close();
@@ -935,8 +934,7 @@ fn usb_cycles() -> ExitCode {
 
 /// Opens the analyser with the real driver.
 fn open_device() -> Result<Box<dyn Device>, DeviceError> {
-    let transport = NusbTransport::open(0x1a86, 0x5537)?
-        .ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
+    let transport = find::open_only()?.ok_or_else(|| DeviceError::new("No FNIRSI DLA is connected."))?;
     FnirsiDla.open(Box::new(transport))
 }
 

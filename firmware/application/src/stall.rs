@@ -42,9 +42,54 @@ impl Patience {
     }
 }
 
+/// With [`crate::failure::RESTARTS_SILENT`]: after this long without a word from the host, while
+/// something waits for it, the USB 3 block is started again. Before a stream is given up, which
+/// would halt an endpoint of a block that may be stuck.
+pub const SILENT_MS: u32 = 1_000;
+const _: () = assert!(SILENT_MS < GIVE_UP_MS);
+
+/// How long nothing was heard while something waited for the host. A program that is frozen looks
+/// the same from here as a block that is stuck.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Silence {
+    waits: Option<(u32, u32)>,
+    ms: u32,
+}
+
+impl Silence {
+    /// So much time passed. `waits` names what is armed for the host, so that it changes with every
+    /// packet taken, or is `None`; `heard` says that an endpoint had an event since the last call.
+    /// Returns whether the silence has lasted long enough.
+    pub fn lasts(&mut self, passed_ms: u32, waits: Option<(u32, u32)>, heard: bool) -> bool {
+        let quiet = !heard && waits.is_some() && waits == self.waits;
+        self.ms = if quiet { self.ms.saturating_add(passed_ms) } else { 0 };
+        self.waits = waits;
+        self.ms >= SILENT_MS
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silence_counts_only_while_something_waits_and_nothing_is_heard() {
+        let mut silence = Silence::default();
+        for _ in 0..60_000 {
+            assert!(!silence.lasts(1, None, false), "an idle host is not silent");
+        }
+        let burst = Some((7, 4));
+        for _ in 0..SILENT_MS {
+            assert!(!silence.lasts(1, burst, false));
+        }
+        assert!(silence.lasts(1, burst, false));
+        // a packet taken, another burst, or an event of any endpoint starts it again
+        for (waits, heard) in [(Some((7, 3)), false), (Some((8, 3)), false), (Some((8, 3)), true)] {
+            assert!(!silence.lasts(SILENT_MS, waits, heard), "{waits:?}, {heard}");
+        }
+        assert!(!silence.lasts(SILENT_MS - 1, Some((8, 3)), false));
+        assert!(silence.lasts(1, Some((8, 3)), false));
+    }
 
     const TWO_SECONDS: u32 = GIVE_UP_MS / NUDGE_MS;
 

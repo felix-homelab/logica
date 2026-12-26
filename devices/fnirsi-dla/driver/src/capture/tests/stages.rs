@@ -286,6 +286,8 @@ fn a_sink_that_fails_ends_every_stage_and_reads_stop_with_its_reason() {
         });
     assert_eq!(outcome.error.unwrap().0, "The engine took no more.");
     assert!(pushed < 200 * 9, "the reads were held back and then stopped, not run to the end");
+    // a capture that failed says how far it was all the same
+    assert!(outcome.flow.link.reads > pushed as u64 && outcome.flow.queues[0].most > 0);
 }
 
 #[test]

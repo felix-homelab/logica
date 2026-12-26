@@ -108,6 +108,50 @@ fn follow_stack(e: &mut Engine, capture: &str, decoder_id: &str) {
     }
 }
 
+/// A ring capture ended and holds only its newest part (ADR 0018): its decoders and virtual analog
+/// channels are computed again from the samples kept, as they are when its file is opened. The
+/// live decode knew the samples before the cut, so it holds packets that began there, was in step
+/// where a decode that starts at the cut is not yet, and counted problems of the dropped part
+/// (issue #230). Returns the decoders and channels, for their events.
+pub(crate) fn decode_kept(e: &mut Engine, capture: &str) -> (Vec<String>, Vec<String>) {
+    let Ok(c) = e.capture(capture) else { return Default::default() };
+    let decoders = crate::stack::order(&c.decoders);
+    let analog: Vec<String> = c.analog.keys().cloned().collect();
+    for id in &decoders {
+        let Ok(c) = e.capture(capture) else { break };
+        let cfg = c.decoders[id].config.clone();
+        let made = decode_now(e, capture, &cfg).map(|(result, _)| decoder(e, capture, cfg, result));
+        let Some(d) = e.capture_mut(capture).ok().and_then(|c| c.decoders.get_mut(id)) else { break };
+        match made {
+            Ok(made) => *d = made,
+            // one that decoded keeps what it had; one that no longer fits its input said so before
+            Err(x) if d.live.take().is_some() => d.result.notes.push(kept_not_decoded(&x.message)),
+            Err(_) => {}
+        }
+    }
+    if let Ok(c) = e.capture_mut(capture) {
+        for id in &analog {
+            let made = super::analog::computed(c, c.analog[id].config.clone());
+            let Some(a) = c.analog.get_mut(id) else { break };
+            match made {
+                Ok(made) => *a = made,
+                Err(why) => {
+                    a.live = None;
+                    a.result.notes.push(kept_not_decoded(&why));
+                }
+            }
+        }
+        crate::math::refresh(c);
+    }
+    (decoders, analog)
+}
+
+fn kept_not_decoded(why: &str) -> String {
+    format!(
+        "The kept part could not be decoded on its own, so this may still show what came before it: {why}"
+    )
+}
+
 /// The start of the note of a stacked decoder that no longer fits the decoder it reads.
 fn nothing_since(name: &str) -> String {
     format!("Nothing is decoded since {name} changed: ")

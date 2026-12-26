@@ -206,6 +206,10 @@ impl Capabilities {
         if let Some(ch) = c.channels.iter().find(|ch| !self.channels.contains(ch)) {
             return Err(DeviceError::new(format!("This device has no channel {ch}.")));
         }
+        // a channel named twice would get two places in the capture, and its samples only one
+        if let Some((_, ch)) = c.channels.iter().enumerate().find(|&(i, ch)| c.channels[..i].contains(ch)) {
+            return Err(DeviceError::new(format!("Channel {ch} is listed twice; name each channel once.")));
+        }
         if c.samples == 0 {
             return Err(DeviceError::new("Choose how many samples to capture."));
         }
@@ -570,8 +574,20 @@ pub trait Transport: Send {
     /// pending). Each endpoint's transfers finish in submission order; across endpoints the first
     /// to finish comes first. A failed transfer is an error.
     fn reap(&mut self, timeout: Duration) -> Result<Option<TransferDone>, DeviceError>;
+    /// The endpoint of the transfer whose failure [`Self::reap`] returned last, when the transport
+    /// can name it: with several endpoints in use the error alone does not say which one failed.
+    fn failed_endpoint(&self) -> Option<u8> {
+        None
+    }
     /// Cancels every pending transfer and forgets it; afterwards nothing is pending.
     fn cancel_all(&mut self);
+    /// Cancels the reads that are pending on one bulk-in endpoint, so that the device is asked
+    /// for nothing there, and gives what they had already brought, in order; reads that brought
+    /// nothing are left out. The endpoint can be read again at once. Unlike [`Self::cancel_all`]
+    /// it loses no data and leaves the other endpoints alone.
+    fn take_back(&mut self, endpoint: u8) -> Result<Vec<TransferDone>, DeviceError> {
+        Err(DeviceError::new(format!("The reads from endpoint 0x{endpoint:02x} cannot be taken back.")))
+    }
     /// Makes a bulk endpoint usable again after a transfer on it failed: the host's side is
     /// reset and the device is told (a cleared halt). Nothing may be pending on it. A
     /// transport that has no such state does nothing.
@@ -768,6 +784,16 @@ mod tests {
         x = cfg(4, 1e9);
         x.threshold_volts = Some(7.0);
         assert!(c.check(&x).unwrap_err().0.contains("between -5 V and 5 V"));
+    }
+
+    #[test]
+    fn a_channel_named_twice_is_refused_in_any_place() {
+        let c = caps();
+        let with = |channels: &[u32]| c.check(&CaptureConfig { channels: channels.to_vec(), ..cfg(1, 1e8) });
+        for channels in [&[3, 3][..], &[3, 5, 3], &[5, 3, 3]] {
+            assert_eq!(with(channels).unwrap_err().0, "Channel 3 is listed twice; name each channel once.");
+        }
+        assert!(with(&[5, 2]).is_ok(), "the order of the channels is free");
     }
 
     #[test]

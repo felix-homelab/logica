@@ -1,0 +1,11 @@
+[package]
+name = "logica-dla-emulator"
+description = "Runs the DLA firmware's image on a model of the CH569, to check how it keeps up with a USB 3 stream"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

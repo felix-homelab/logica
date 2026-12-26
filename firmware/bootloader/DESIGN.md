@@ -244,6 +244,7 @@ Measured so far (2026-12-09), each step built and tested on the computer:
 | Size work: one routine for erase and program of the code flash, the command arguments read once, our own `memset` | 3,744 | 352 |
 | 4 and 5: Microsoft OS 2.0 descriptors, `0xC5`, the command code kept out of line | 4,044 | 52 |
 | A fixed serial number string, "1337" | 4,072 | 24 |
+| Time between two commands to U38 (0.1.1) | 4,092 | 4 |
 
 **It fits, without the serial number.** The estimates were 450 bytes for U38 (it cost 416), 150
 for the descriptors (about 200) and 250 for `0xC5` (about 350 as built, from the flash; about

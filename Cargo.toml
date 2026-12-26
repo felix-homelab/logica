@@ -14,9 +14,11 @@ members = [
     "devices/virtual/protocol",
     "devices/virtual/driver",
     "devices/virtual/analyser",
+    "devices/weact-la/protocol",
     "devices/synthetic",
     "firmware/bootloader",
     "firmware/application",
+    "firmware/emulator",
 ]
 
 [workspace.package]

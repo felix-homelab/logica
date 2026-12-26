@@ -20,6 +20,13 @@ the firmware and FPGA work, where the strict one would leave nothing to work fro
 | Datasheets | |
 | Facts written down in a device's `docs/` in this repository, with their source named | |
 
+**WeAct Studio Logic Analyzer V2.** The maker's description of the protocol, `doc/protocol.md`
+in its repository `WeActStudio.U3LogicAnalyzer`, is allowed, **that file only and without its
+appendix on the firmware's source**. Its neighbours are not: the rest of that repository,
+`doc/acquisition-sequence.md` included, is a GPL program or describes its inside. Fetch the file
+by its own address; do not clone, browse or search the repository
+(`devices/weact-la/docs/PROVENANCE.md`).
+
 This applies to people **and** to AI agents. Agents working in this repository must not open, fetch
 or search sigrok source files or vendor software, and must not write driver code "from memory" of
 such code; they work from the allowed sources and from the transcripts in a device's `fixtures/`.

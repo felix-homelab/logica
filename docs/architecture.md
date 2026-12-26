@@ -360,8 +360,11 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   below 10 GB free and end below 5 GB. `LOGICA_GUARD` overrides them.
 - **A ring capture** (`capture.start` with `keep: { seconds?, megabytes? }`, ADR 0018) keeps only
   its newest part: after the live decoders took in what arrived, the engine drops the oldest
-  chunks beyond it, the frames and packets decoded from them and the value-series pages no longer
-  needed. Sample numbers count from the capture's start; the summary's `firstSample` says where
+  chunks beyond it, the frames and packets that began in them and the value-series pages no longer
+  needed. When it ends, its decoders and analog channels are computed again from the kept part
+  alone, so they say what the saved file says when it is opened (#230): a decode begins at the
+  first sample kept, and a packet that lost its beginning is not shown as if it were whole. Sample
+  numbers count from the capture's start; the summary's `firstSample` says where
   the kept part begins. Every command that takes an optional range (detection and `summarize`,
   measurements, search, decoded frames, virtual analog values and their export, the picture)
   defaults to the kept part; a range that ends in the dropped part is refused with the reason, and
@@ -459,6 +462,13 @@ on an SPI decoder, the memory of an I2C EEPROM on an I2C decoder (both built in)
 
 - Pipeline: measure channels → group them into buses → run every detector → choose the best
   non-overlapping explanation. Detectors trial-decode with the streaming decoders.
+- Channels go into one bus when they are busy at the same moments, when their edges line up with a
+  clock, or when a line frames a clock's bursts like a chip select: the clock stands still while the
+  line rests and runs in every frame, clearly more often than chance would have it. The last needs no
+  long pauses. A line that repeats evenly must hold the bursts closely, because a PWM on the same
+  timer also meets them at the same place every time. A looser one is only taken as the chip select
+  when the clock's bus would otherwise be called JTAG, SPI without a chip select, or a PWM. SPI whose
+  chip select is not in the capture cannot be told from JTAG for certain; both are listed.
 - Runs on a window, so it stays fast on huge captures: from the end of a start-up artefact, at
   most 2^26 samples, ending earlier after 2^20 edges on any one channel; the analysis says so in a
   note when the window is shorter than the capture.
