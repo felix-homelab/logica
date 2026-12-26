@@ -70,8 +70,8 @@ class Board:
         for at in range(0, len(data), size):
             block = data[at:at + size]
             self.write(block + struct.pack("<I", zlib.crc32(block) ^ damage))
-            if damage:
-                break
+            if done.startswith("ERR"):
+                break  # the first block is refused
             self.judge("a block", self.line(), r"OK BLOCK \d+")
         self.judge("the upload", self.line(), done)
 
@@ -189,6 +189,46 @@ def play(b):
     b.ask("STOP")
 
 
+def timed(b):
+    none = "missed on port D 0, E 0, B 0, lengths 0"
+    steps = lambda lengths: b"".join(struct.pack("<II", pow(3, k, 1 << 32), t) for k, t in enumerate(lengths))
+    b.ask("PLAY TIMED LOAD 16", "ERR PLAY drives .*")
+    b.ask(f"OUT {ALL}")
+    for wrong in ("PLAY TIMED LOAD", "PLAY TIMED LOAD 0", "PLAY TIMED 5", "PLAY TIMED LOOP 5"):
+        b.ask(wrong, "ERR PLAY TIMED takes .*")
+    for mask, most in (("0000ffff", 43626), ("03ffffff", 26150), (ALL, 18660)):
+        b.ask(f"OUT {mask}")
+        b.ask(f"PLAY TIMED LOAD {most + 1}", "ERR .*")
+        for lengths in ([20] * most, [20 + 7 * (k % 300) for k in range(most)]):
+            took = sum(lengths) // 240
+            b.upload(f"PLAY TIMED LOAD {most}", steps(lengths),
+                     f"OK PLAY TIMED LOAD {most} steps in {most} parts, {took} us on {mask}")
+            b.ask("PLAY TIMED", f"OK PLAY TIMED {most} parts, {took} us on {mask}, once")
+            time.sleep(took / 1e6 + 0.2)
+            b.ask("PLAY STATUS", f"OK PLAY done {most} steps due, {none}")
+            last = pow(3, most - 1, 1 << 32) & int(mask, 16)
+            b.ask("STATUS", f"OK {mask} {last:08x} jtag-off")
+            b.ask("PLAY TIMED LOOP", f"OK PLAY TIMED {most} parts, {took} us on {mask}, again and again")
+            time.sleep(0.5)
+            b.ask("PLAY STOP")
+            b.ask("PLAY STATUS", rf"OK PLAY off \d+ steps due, {none}")
+        b.ask("PLAY 1000000", "ERR the steps loaded have their own lengths.*")
+    # 200 steps of 1 ms are four parts each
+    b.upload("PLAY TIMED LOAD 200", steps([240000] * 200),
+             f"OK PLAY TIMED LOAD 200 steps in 800 parts, 200000 us on {ALL}")
+    b.ask("PLAY TIMED", f"OK PLAY TIMED 800 parts, 200000 us on {ALL}, once")
+    b.ask("PLAY STATUS", rf"OK PLAY on \d+ steps due, {none}")
+    time.sleep(0.3)
+    b.ask("PLAY STATUS", f"OK PLAY done 800 steps due, {none}")
+    b.upload("PLAY TIMED LOAD 20", steps([100] * 19 + [19]), "ERR step 19 has the length 00000013.*")
+    b.upload("PLAY TIMED LOAD 20", steps([100] * 19 + [1 << 24 | 100]), "ERR step 19 has the length 01000064.*")
+    b.upload("PLAY TIMED LOAD 15", steps([100] * 15), "ERR PLAY TIMED needs 16 parts or more.*")
+    b.upload("PLAY TIMED LOAD 500", steps([1 << 23] * 500), "ERR no room from step 145 on.*")
+    b.upload("PLAY TIMED LOAD 500", steps([100] * 500), "ERR the block at step 0 .*", damage=True)
+    b.ask("PLAY TIMED", "ERR no steps with lengths are loaded.*")
+    b.ask("STOP")
+
+
 def wires(b):
     b.ask("OUT 1")
     b.ask("WIRES", "ERR WIRES needs the lines to itself.*")
@@ -204,7 +244,7 @@ def main():
         raise SystemExit(__doc__)
     b = Board(sys.argv[1])
     try:
-        for part in (plain, levels, analogue, patterns, play, wires):
+        for part in (plain, levels, analogue, patterns, play, timed, wires):
             part(b)
     finally:
         b.write(b"STOP\n")  # whatever went wrong, nothing stays driven
