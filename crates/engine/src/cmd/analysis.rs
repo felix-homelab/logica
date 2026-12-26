@@ -49,7 +49,7 @@ pub(crate) fn detect(e: &mut Engine, _: &Ctx, i: DetectIn) -> Result<Done, Comma
     let c = e.capture(&i.capture)?;
     // the kept part of a ring capture is the capture; after the start-up artefact in it
     let (from, to, cut) = kept_range(&c.store, i.from, i.to)?;
-    let from = if i.from.is_some() { from } else { from.max(analysis_start(&c.meta)) };
+    let from = if i.from.is_some() { from } else { from.max(analysis_start(&c.store, &c.meta)) };
     let mut w = Window::from_store_range(&c.store, &c.meta, from, to).map_err(store_err)?;
     if cut.is_some() {
         w.note = cut;
@@ -204,10 +204,9 @@ pub(crate) fn edges(e: &mut Engine, _: &Ctx, i: MeasureEdgesIn) -> Result<Done, 
     let limit = i.limit.unwrap_or(1000).clamp(64, 10_000);
     let mut o = MeasureEdgesOut { edges: Vec::new(), next_cursor: None };
     if start < to {
-        // edges from `start` on: the merger delivers edges after its own start sample
-        let mut m = c.store.merger(&slots, start.saturating_sub(1), to).map_err(store_err)?;
+        let mut m = c.store.merger(&slots, start, to).map_err(store_err)?;
         if let Some(b) = m.next_batch(limit + 1, to).map_err(store_err)? {
-            let mut list: Vec<_> = b.edges.into_iter().filter(|x| x.sample >= start).collect();
+            let mut list = b.edges;
             if list.len() > limit {
                 let cut = list[limit].sample;
                 list.retain(|x| x.sample < cut);

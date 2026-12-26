@@ -149,7 +149,9 @@ read them for clarity.
 A ring capture: give the capture tool's `start` a `keep` of `{ "seconds": 60 }` or
 `{ "megabytes": 2000 }` (or both; the smaller wins) and it keeps only the newest part while it
 runs, until stopped, without filling memory or disk. Its summary line says from which sample on
-it is kept; sample numbers still count from its start.
+it is kept; sample numbers still count from its start. When it ends, its decoders read the kept part
+again from its beginning, so they say the same as after saving and opening it: a packet cut at the
+start is not shown whole, and the first bytes after the cut can be misread until the line rests.
 
 Subscriptions: `capture.done`, `capture.limit` (the capture guard's warning before memory or disk
 run out, and its end of the capture) and `decoder.updated` notify subscribed clients. A capture the

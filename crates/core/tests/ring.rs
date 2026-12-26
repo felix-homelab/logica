@@ -79,9 +79,11 @@ fn meta(channels: usize) -> CaptureMeta {
 }
 
 fn models(count: u64) -> Vec<Model> {
+    let with_edges_at_chunk_starts =
+        [C / 2, 5 * C + 3, 6 * C, 7 * C].into_iter().filter(|&e| e < count).collect();
     vec![
         mixed_model(21, 0, count, Level::Low),
-        Model { initial: Level::High, edges: vec![C / 2, 5 * C + 3] },
+        Model { initial: Level::High, edges: with_edges_at_chunk_starts },
         Model { initial: Level::Low, edges: vec![] },
     ]
 }
@@ -89,6 +91,17 @@ fn models(count: u64) -> Vec<Model> {
 /// Checks that `s` reads like `models` from its first sample on, and refuses before it.
 fn check(s: &CaptureStore, models: &[Model]) {
     let (first, end) = (s.first_sample(), s.sample_count());
+    // what a decoder is given: the levels just before the first sample, and every edge from it on
+    let slots: Vec<usize> = (0..models.len()).collect();
+    let mut m = s.merger(&slots, 0, end).unwrap();
+    let before = |m: &Model| if first == 0 { m.initial } else { m.level_at(first - 1) };
+    assert_eq!(m.start_levels(), models.iter().map(before).collect::<Vec<_>>());
+    let merged = m.rest().unwrap().edges;
+    for (slot, m) in models.iter().enumerate() {
+        let own = merged.iter().filter(|e| usize::from(e.slot) == slot);
+        let want: Vec<_> = m.edges_in(first, end).into_iter().map(|e| (e, m.level_at(e))).collect();
+        assert_eq!(own.map(|e| (e.sample, e.level)).collect::<Vec<_>>(), want, "slot {slot} merged");
+    }
     for (slot, m) in models.iter().enumerate() {
         assert_eq!(s.edges_in(slot, 0, end).unwrap(), m.edges_in(first, end), "slot {slot} from 0");
         assert_eq!(s.edges_in(slot, first, end).unwrap(), m.edges_in(first, end), "slot {slot}");
