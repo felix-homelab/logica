@@ -12,6 +12,7 @@ use super::pattern::{Kind, Pattern};
 use super::{Sink, options};
 
 mod drops;
+mod rate;
 
 /// Seconds by which the board's ports D, E and B switch after their step.
 const SKEW: [f64; 3] = [0.0, 150e-9, 300e-9];

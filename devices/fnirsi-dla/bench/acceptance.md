@@ -95,12 +95,12 @@ then the held, missing and doubled stretches, then the verdict.
 |---|---|
 | steps *wrong* | the level at the middle of a step was not the pattern's, or an edge too many |
 | steps *wrong* on many inputs, nothing held or missing | short pulses on the wires, not the analyser's fault: too few ground wires, or `EDGES` above 0 |
-| edges *out of place* | the right edge, further from its step than the tolerance. A line of its own says by how much on average, from when to when and what share of the edges: nearly all of one input's by the same amount is a shift, about 1 % is steps the board sent late |
+| edges *out of place* | the right edge, further than the tolerance from where that input's rising or falling edges are (they differ by up to 17 ns). A line of its own says by how much on average, from when to when and what share of the edges: nearly all of one input's by the same amount is a shift, about 1 % is steps the board sent late |
 | *not connected* | not one edge on that input |
 | *carries the signal of INj* | two wires are swapped |
 | *held* | no edge where some were due: what a drop looks like. An error unless the analyser reports at least as many places and samples. The step a drop begins or ends in is judged too: only what held levels explain is forgiven |
 | *short drops* | errors that levels held for a few samples explain, with too few edges missing to be sure. They count as errors unless the analyser reports that many drops more than were held |
-| *missing*, *doubled* | the pattern goes on elsewhere: samples left out of the capture, or sent twice, with about how many |
+| *missing*, *doubled* | the pattern goes on elsewhere: samples left out of the capture, or sent twice, with about how many. In `loop` at 75 MS/s and less one sample is enough once the clocks' rate is known (0.1 s), by the mean of all edges |
 | *the pattern was found at step ...*, again and again, then `FAILED` | the analyser runs the design `fast release pattern`, which ignores the inputs: load `fast release` |
 | *not found* | the next edges are nowhere within 65,536 steps: check kind, rate and start value |
 

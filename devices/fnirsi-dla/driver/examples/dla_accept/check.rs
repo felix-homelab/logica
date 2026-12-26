@@ -49,6 +49,12 @@ const TOLERANCE_NS: f64 = 500.0;
 /// Until they are measured, the two clocks are taken to run this close to each other. A rate measured
 /// over a stretch in which that makes less than four samples would be worse than none.
 const CLOCKS_APART: f64 = 1e-4;
+/// A shift of the edges' mean from one window to the next that the clocks do not make: this share of a
+/// sample, and not less than this time, which the board's and the inputs' own changes stay far below.
+const JUMP_SAMPLES: f64 = 0.6;
+const JUMP_NS: f64 = 8.0;
+/// How far apart the bench's clocks are, about: the edges' rounding goes round once in 1 / this samples.
+const CLOCKS_BEAT: f64 = 1e-5;
 /// The steps of a loop judged at once while everything is right.
 const STRETCH: u64 = 256;
 
@@ -263,6 +269,9 @@ struct Offset {
     most: f64,
 }
 
+/// Where a line's falling and rising edges usually are from their step: their offsets added up, and how many.
+type Usual = [(f64, f64); 2];
+
 pub struct Checker {
     pattern: Pattern,
     rate_hz: f64,
@@ -284,15 +293,20 @@ pub struct Checker {
     p: f64,
     /// The steps the rate was last measured over.
     rate_over: f64,
-    anchors: VecDeque<(f64, f64)>,
+    anchors: VecDeque<(f64, f64, f64)>,
     window: u64,
     window_from: u64,
     sum_k: f64,
     sum_off: f64,
     summed: u64,
+    /// How far the last window's edges were from their places on average.
+    off_before: f64,
     /// The sample of the last step with an edge in place.
     placed_at: f64,
     settled_from: u64,
+    /// The place is a mean over some rounds of the edges' rounding from this step on, and has been taken so.
+    sure_from: u64,
+    sure: bool,
     pub inputs: [Input; 32],
     pending: Pending,
     /// The errors that stand.
@@ -313,6 +327,9 @@ pub struct Checker {
     /// The search did not find the pattern at all.
     pub unplaced: u64,
     offsets: [Offset; PORTS.len()],
+    usual: [Usual; 32],
+    /// What was learned of it: 0 until then.
+    own: [(f64, f64); 32],
     suspects: u32,
     mirrors: Box<[[u64; 32]; 32]>,
     compared: [u64; 32],
@@ -368,8 +385,11 @@ impl Checker {
             sum_k: 0.0,
             sum_off: 0.0,
             summed: 0,
+            off_before: 0.0,
             placed_at: 0.0,
             settled_from: 0,
+            sure_from: 0,
+            sure: false,
             inputs: [Input::default(); 32],
             pending: Pending::default(),
             errors: Errors::default(),
@@ -385,6 +405,8 @@ impl Checker {
             doubled: Reported::default(),
             unplaced: 0,
             offsets: [Offset::default(); PORTS.len()],
+            usual: [Usual::default(); 32],
+            own: [(0.0, 0.0); 32],
             suspects: 0,
             mirrors: Box::new([[0; 32]; 32]),
             compared: [0; 32],
@@ -460,6 +482,19 @@ impl Checker {
         }
     }
 
+    /// Learns where each line's edges are from their step, once that is known over some rounds of the edges'
+    /// rounding: as the middle of its rising and falling edges, and how far those are from it.
+    fn learn(&mut self) {
+        if self.round.is_empty() || self.k < self.sure_from {
+            return;
+        }
+        self.sure = true;
+        for (own, usual) in self.own.iter_mut().zip(&self.usual) {
+            let [falls, rises] = usual.map(|(sum, count)| if count < 64.0 { 0.0 } else { sum / count });
+            *own = (f64::midpoint(rises, falls), (rises - falls) / 2.0);
+        }
+    }
+
     /// Finds step 0: the first edge after the quiet the board begins with. To join a rare
     /// pattern, the first input's pulse and the next one.
     fn begin(&mut self) -> bool {
@@ -519,11 +554,14 @@ impl Checker {
     fn anchor(&mut self, k: u64, at: f64) {
         (self.k0, self.t0) = (k as f64, at);
         self.anchors.clear();
-        self.anchors.push_back((self.k0, self.t0));
+        self.anchors.push_back((self.k0, self.t0, 1.0));
         (self.window, self.window_from) = (8, k);
         (self.sum_k, self.sum_off, self.summed) = (0.0, 0.0, 0);
+        self.off_before = 0.0;
         self.placed_at = at;
         self.settled_from = k + SETTLING;
+        self.sure = false;
+        self.sure_from = k + (2.0 / CLOCKS_BEAT / self.nominal) as u64;
     }
 
     /// Moves the anchor to the middle of the window's edges, and measures the rate against an
@@ -533,8 +571,27 @@ impl Checker {
             return;
         }
         let k = self.sum_k / self.summed as f64;
+        // a shift smaller than the tolerance: every edge is still in place, but not their mean. A window it
+        // falls into shows a part of it, and the next one the rest. Both the place and the window must be
+        // means over the rounding's rounds
+        let off = self.sum_off / self.summed as f64;
+        let enough = self.pattern.step_hz as f64 / 10.0;
+        let known = self.confirmed
+            && self.rate_over >= enough
+            && self.summed * 4 >= self.window
+            && self.window_from >= self.sure_from
+            && self.window as f64 * self.nominal * CLOCKS_BEAT >= 2.0;
+        if !self.round.is_empty() && known {
+            let shift = off + std::mem::replace(&mut self.off_before, off);
+            if shift.abs() > (JUMP_NS * 1e-9 * self.rate_hz).max(JUMP_SAMPLES) {
+                let at = self.time(self.k) + off;
+                self.shifted(at, shift);
+                self.anchor(self.k, at);
+                return;
+            }
+        }
         let t = self.time(0) + k * self.p + self.sum_off / self.summed as f64;
-        if let Some(&(old_k, old_t)) = self.anchors.front()
+        if let Some(&(old_k, old_t, _)) = self.anchors.front()
             // a short stretch does not undo what a long one said
             && k - old_k > (self.pattern.step_hz as f64 / 10.0).min(self.rate_over).max(4.0)
             && (k - old_k) * self.nominal * CLOCKS_APART > 4.0
@@ -543,11 +600,22 @@ impl Checker {
             self.p = (t - old_t) / (k - old_k);
         }
         (self.k0, self.t0) = (k, t);
-        self.anchors.push_back((k, t));
+        self.anchors.push_back((k, t, self.summed as f64));
         // a loop's rate is measured first over all there was, in windows too short for the clocks to show
         let unmeasured = self.pattern.kind == Kind::Loop && self.rate_over == 0.0;
-        if self.anchors.len() > 8 && !unmeasured {
+        while self.anchors.len() > 8
+            && !unmeasured
+            && (self.round.is_empty() || k - self.anchors[1].0 > enough)
+        {
             self.anchors.pop_front();
+        }
+        // with few samples a step all edges are rounded alike for as long as the clocks take to shift by a
+        // sample: only over more than that is their mean the place
+        if !self.round.is_empty() && !unmeasured {
+            let (sum, count) = self.anchors.iter().fold((0.0, 0.0), |(sum, count), &(at_k, at_t, edges)| {
+                (sum + (at_t - t - (at_k - k) * self.p) * edges, count + edges)
+            });
+            self.t0 += sum / count;
         }
         // a fifth of a second at most: the clocks' rates change with warmth
         // and long enough that eight windows are the tenth of a second above
@@ -556,7 +624,15 @@ impl Checker {
         } else {
             (self.pattern.step_hz / 5).clamp(8, (self.pattern.step_hz / 50).max(4096))
         };
-        self.window = (self.window * 2).min(most);
+        // a rate measured over few steps is off by up to a sample in them: the place may not be taken from
+        // it for longer than that makes a quarter of a sample, or right edges seem to drift away
+        let known = if self.pattern.kind == Kind::Loop && !unmeasured {
+            (self.rate_over / 6.0).max(8.0) as u64
+        } else {
+            most
+        };
+        self.learn();
+        self.window = (self.window * 2).min(most).min(known);
         self.window_from = self.k;
         (self.sum_k, self.sum_off, self.summed) = (0.0, 0.0, 0);
     }
@@ -597,24 +673,29 @@ impl Checker {
         }
         let round_at = self.time(from - from % LOOP_STEPS);
         let (first, last) = (from % LOOP_STEPS, from % LOOP_STEPS + STRETCH);
-        let mut found = [(0usize, 0.0f64, 0.0f64); 32];
+        let mut found = [(0usize, 0.0f64, 0.0f64, 0.0f64); 32];
         let mut sum_k = 0;
         for n in bits(self.wired) {
             let due = &self.round[n];
             let due = &due[due.partition_point(|&k| k < first)..due.partition_point(|&k| k < last)];
             let mut edges = self.queues[n].iter();
-            let (mut sum, mut most) = (0.0, 0.0f64);
+            let (middle, apart) = self.own[n];
+            // 1 at a rising edge and -1 at a falling one: they take turns
+            let mut way = if self.level >> n & 1 == 0 { 1.0 } else { -1.0 };
+            let (mut sum, mut turns, mut most) = (0.0, 0.0, 0.0f64);
             for &k in due {
                 let Some(&edge) = edges.next() else { return false };
                 let off = edge as f64 - (round_at + k as f64 * self.p);
                 sum += off;
-                most = most.max(off.abs());
+                turns += way * off;
+                most = most.max((off - middle - way * apart).abs());
+                way = -way;
                 sum_k += k;
             }
             if most > self.tolerance || edges.next().is_some_and(|&edge| (edge as f64) < ends) {
                 return false;
             }
-            found[n] = (due.len(), sum, most);
+            found[n] = (due.len(), sum, turns, most);
         }
         // the levels before were right, or the last steps would not have been
         if (self.level ^ self.word(from - 1)) & self.wired != 0 {
@@ -622,7 +703,12 @@ impl Checker {
         }
         let mut count = 0;
         for n in bits(self.wired) {
-            let (edges, sum, most) = found[n];
+            let (edges, sum, turns, most) = found[n];
+            let first = usize::from(self.level >> n & 1 == 0);
+            for (rises, sum) in [(sum - turns) / 2.0, f64::midpoint(sum, turns)].into_iter().enumerate() {
+                self.usual[n][rises].0 += sum;
+                self.usual[n][rises].1 += ((edges + usize::from(rises == first)) / 2) as f64;
+            }
             self.queues[n].drain(..edges);
             self.level ^= (edges as u32 & 1) << n;
             self.inputs[n].edges += edges as u64;
@@ -683,7 +769,11 @@ impl Checker {
         let changes = self.changes(k);
         let half = self.p / 2.0;
         let settling = if k < self.settled_from { self.p / 4.0 } else { 0.0 };
-        let tolerance = self.tolerance.max(settling) + RATE_DOUBT * (at - self.placed_at).abs();
+        let mut tolerance = self.tolerance.max(settling) + RATE_DOUBT * (at - self.placed_at).abs();
+        // until the mean says where the place is between two samples, it may be off by half a one
+        if !self.round.is_empty() && !self.sure {
+            tolerance = (tolerance + 0.5).min(self.p * SHARE_OF_A_STEP).max(tolerance);
+        }
         // at the end of a silence the edges say nothing of the clocks
         let resumes = self.silence.is_some();
         let before = self.level;
@@ -713,7 +803,10 @@ impl Checker {
             let dead = input.edges == 0 && input.due > 32;
             let off = first as f64 - at;
             let wrong = (self.level ^ word) >> n & 1 == 1 || count != change;
-            let misplaced = !wrong && change == 1 && off.abs() > tolerance;
+            let rises = (word >> n & 1) as usize;
+            let (middle, apart) = self.own[n];
+            let own = if rises == 1 { middle + apart } else { middle - apart };
+            let misplaced = !wrong && change == 1 && (off - own).abs() > tolerance;
             bad.wrong |= u32::from(wrong) << n;
             bad.misplaced |= u32::from(misplaced) << n;
             if !wrong && !misplaced && change == 1 && !resumes {
@@ -723,7 +816,11 @@ impl Checker {
                 let port = &mut self.offsets[port_of(n)];
                 port.sum += off;
                 port.count += 1;
-                port.most = port.most.max(off.abs());
+                port.most = port.most.max((off - own).abs());
+                if k + SETTLING / 2 >= self.settled_from {
+                    self.usual[n][rises].0 += off;
+                    self.usual[n][rises].1 += 1.0;
+                }
             }
             if !dead {
                 live |= 1 << n;
@@ -985,18 +1082,23 @@ impl Checker {
                 (self.p, self.rate_over) = (self.nominal, 0.0);
             }
         } else {
-            let samples = off.abs().round() as u64;
-            let (kind, what) = if off < 0.0 {
-                (&mut self.missing, "missing from the capture")
-            } else {
-                (&mut self.doubled, "doubled in the capture")
-            };
-            kind.places += 1;
-            kind.samples += samples;
-            self.event(from, &format!("about {samples} samples are {what}"));
+            self.shifted(from, off);
         }
         self.k = step;
         self.anchor(step, at);
+    }
+
+    /// The pattern goes on `off` samples from where it was due.
+    fn shifted(&mut self, at: f64, off: f64) {
+        let samples = off.abs().round().max(1.0) as u64;
+        let (kind, what) = if off < 0.0 {
+            (&mut self.missing, "missing from the capture")
+        } else {
+            (&mut self.doubled, "doubled in the capture")
+        };
+        kind.places += 1;
+        kind.samples += samples;
+        self.event(at, &format!("about {samples} samples are {what}"));
     }
 
     /// Whether the edges fit the pattern when the first of them is at `step`; one in ten may not.
