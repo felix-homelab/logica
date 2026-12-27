@@ -14,6 +14,9 @@
 # way against the bootloader's own files: the version in firmware/bootloader/Cargo.toml and the
 # dated section in firmware/bootloader/CHANGELOG.md. It has no pre-releases.
 #
+# A firmware tag (dla-firmware-vX.Y.Z; "DLA firmware releases") is checked like a bootloader tag,
+# against firmware/application/.
+#
 # On success it prints that section's text, the release notes, and nothing else on stdout.
 #
 # Usage: check-release-tag.sh <tag> [<branch> [<repository root>]]
@@ -25,12 +28,17 @@ tag=${1?tag required}
 branch=${2:-origin/main}
 root=${3:-$(repo_root)}
 
-bootloader=0
+# the folder of a part with a version of its own; empty for Logica
+part=
 changelog=CHANGELOG.md
 if [[ $tag =~ $BOOTLOADER_TAG_RE ]]; then
-  bootloader=1
+  part=firmware/bootloader
+  rules='Bootloader releases'
   version=${tag#dla-bootloader-v}
-  changelog=firmware/bootloader/CHANGELOG.md
+elif [[ $tag =~ $DLA_FIRMWARE_TAG_RE ]]; then
+  part=firmware/application
+  rules='DLA firmware releases'
+  version=${tag#dla-firmware-v}
 elif [[ $tag =~ $RELEASE_TAG_RE ]]; then
   version=${tag#v}
 else
@@ -48,11 +56,12 @@ fi
 if ! git -C "$root" merge-base --is-ancestor "refs/tags/$tag^{commit}" "$branch" 2>/dev/null; then
   fail "the tag $tag does not point at a commit of $branch (RELEASING.md, \"Tags\")"
 fi
-if ((bootloader)); then
-  manifest=firmware/bootloader/Cargo.toml
+if [[ -n $part ]]; then
+  changelog=$part/CHANGELOG.md
+  manifest=$part/Cargo.toml
   held=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/$manifest" 2>/dev/null | head -n 1)
   if [[ $held != "$version" ]]; then
-    fail "$manifest holds version '${held}', not $version (RELEASING.md, \"Bootloader releases\")"
+    fail "$manifest holds version '${held}', not $version (RELEASING.md, \"$rules\")"
   fi
 elif ! out=$(node "$root/scripts/set-version.mjs" --root "$root" --check "$version" 2>&1); then
   fail "the files do not hold version $version: ${out//$'\n'/; }"

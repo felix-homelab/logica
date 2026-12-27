@@ -233,6 +233,11 @@ fn stopped(d: &Value) -> bool {
 
 /// Bytes of one byte's frame in this decode, at least.
 const FRAME: u64 = 150;
+/// Most edges a decoder takes in at once (`BATCH` in `crates/protocols/src/analyse.rs`).
+const BATCH: u64 = 1 << 16;
+/// Edges that one frame takes at least: a byte has 16 of the clock and gives two frames, one of
+/// MOSI and one of MISO.
+const EDGES: u64 = 8;
 
 #[test]
 fn a_long_decode_never_asks_for_much_memory_at_once() {
@@ -292,9 +297,10 @@ fn at_the_limit_a_decoder_stops_with_its_reason_and_the_capture_goes_on() {
     let d = decoder(&mut e, 0);
     let kept = count(&d);
     assert!(stopped(&d) && kept > 64_000 && kept <= limit / FRAME, "{d}");
-    // one added now has nothing left, says so, and is a decoder like any other
+    // One added now stops in its first batch, says so, and is a decoder like any other. How much of
+    // that batch it keeps depends on the memory the first one gave back when it stopped (#424).
     let late = spi(&mut e, &id);
-    assert!(stopped(&late) && count(&late) < 100, "{late}");
+    assert!(stopped(&late) && count(&late) <= BATCH / EDGES, "{late}");
     // the capture did not notice
     record(&mut e, &bus, 12_000);
     let c = end(&mut e, &bus);

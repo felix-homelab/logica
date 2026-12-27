@@ -2,17 +2,17 @@
 
 For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware.
 
-## Where it stands (2026-12-24)
+## Where it stands (2026-12-27)
 
 **Experimental. Until the points below change, this page is preparation, not an invitation.**
 
-- **No released build carries the firmware.** Logica 0.2.0, the latest release, has no package to
-  install, and it does not list an analyser that runs the firmware. There is no package to
-  download either.
+- **No release carries or offers the firmware yet.** The package gets releases of its own, named
+  "DLA firmware" (RELEASING.md, "DLA firmware releases"); none is published. Logica installs a
+  downloaded package with "Update firmware…", then "Choose a file…".
 - **It has run on one analyser only.**
-- **Writing the FPGA's flash has never been tried on a device.** Installing the firmware needs it.
-- **Much of what follows has not run on a device.** The test images there were older than today's
-  code, installed with a bench tool, with the FPGA design loaded from the computer. "On a device"
+- **Writing the FPGA's flash has run on that one analyser only,** and a power cut during an update
+  has not been tried. Installing the firmware needs that write.
+- **Much of what follows has not run on a device in the form to be released.** "On a device"
   below means that one analyser. "Not run on a device" means tested on a computer only, against a
   simulation or a stand-in.
 
@@ -25,8 +25,8 @@ Three parts:
 - **The firmware** for that microcontroller.
 - **A design for the FPGA**, the chip that samples the inputs.
 
-The firmware and the FPGA design belong together in one file. A build of the app that carries it
-writes both after you confirm.
+The firmware and the FPGA design belong together in one file. Logica writes both after you
+confirm.
 
 ## What it does, and what is different
 
