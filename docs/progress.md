@@ -114,7 +114,10 @@ Logica
     │   ├── [~] The driver updates from it, to ours, between ours and back to FNIRSI's: tested
     │   │       with a stop at every step on the simulated flash. On a device one ran,
     │   │       from our firmware with FNIRSI's design to ours (2026-12-26): after
-    │   │       unplugging, our design started from the flash and captured right
+    │   │       unplugging, our design started from the flash and captured right. Back to
+    │   │       FNIRSI's pair and to ours again ran with the bench tool (2026-12-26), both
+    │   │       captured right; not from the app (devices/fnirsi-dla/docs/first-flash-write.md,
+    │   │       section 8)
     │   ├── [~] The app carries one and offers it, when a build has one (none does): tested
     │   │       with a pretend analyser; not run on a device
     │   ├── [~] An analyser with our firmware can be updated from the app, and says when it

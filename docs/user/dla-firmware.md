@@ -11,7 +11,7 @@ For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware
   download either.
 - **It has run on one analyser only.**
 - **Writing the FPGA's flash has run on a device, but little.** Installing the firmware needs it.
-  On 2026-12-26, with bootloader 0.1.1, one update wrote our design there, and after unplugging
+  On 2026-12-26, with bootloader 0.1.1, an update wrote our design there, and after unplugging
   the analyser started it from the flash and captured right. A power cut during an update has not
   been tried.
 - **Much of what follows has not run on a device.** Most runs there used test images older than
@@ -129,10 +129,10 @@ Choose **Update firmware…**, then **Choose a file…**, and pick FNIRSI's `.bi
 FNIRSI's FPGA image goes back with it. The file does not say which model it is for, so check that
 it is the DLA-32 Plus one.
 
-- FNIRSI's firmware has been put back through Logica's bootloader on a device. The FPGA image was
-  untouched then.
-- **Putting back FNIRSI's FPGA image after ours was written has not been tried**: it is the same
-  write of the FPGA's flash.
+- **Putting back FNIRSI's firmware and FPGA image over ours has run on a device, with a bench
+  tool** (2026-12-26): both were written from FNIRSI's 1.1 file and the analyser captured right,
+  then ours was written back and captured right too.
+- **It has not been done from the app.**
 - **FNIRSI's bootloader cannot be put back**, ever.
 
 ## When something goes wrong
