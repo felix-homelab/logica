@@ -670,7 +670,23 @@ run on a device.
   ([gateware/stream](../../../gateware/stream/README.md)). When duty or sign differ from the last
   start's, or are not known (after opening, after a start that failed), the driver waits the
   report's settling time between the two. The stock analyser takes the first 1,024 samples at
-  the old threshold ([PROTOCOL.md](PROTOCOL.md)).
+  the old threshold ([PROTOCOL.md](PROTOCOL.md)). With a design that reports no settling time the
+  driver waits 100 ms.
+
+#### Inputs that stay HIGH after plugging in
+
+Measured on a DLA-32 Plus on 2026-12-27 with our design (#449): when the analyser is plugged in with
+its inputs at rest and a signal begins afterwards, 23 to 25 of the 32 inputs read a constant HIGH, 12
+of 12 times. Connecting again and new captures did not help. One capture with sign 1 and duty 0 freed
+all of them, 4 of 4, and they stayed free. **The cause is not known**, nor whether it helps before any
+signal has come.
+
+So the first capture after opening the analyser begins with one that nobody sees: every channel at
+50 MS/s for 100 ms with sign 1 and duty 0, its data dropped. The normal start follows, with the
+100 ms of settling. That makes the first capture of a connection start about 0.2 s later, and later
+ones not. When it fails, the capture asked for goes on without it; when it was stopped, the next
+capture does it again. In a capture of several analysers the DLA's first samples come that much later
+than the others'. Tested against the fake firmware only.
 
 ## The trigger
 

@@ -43,7 +43,7 @@ impl Shared {
 
     fn open_with(&self, report: Report) -> Result<OurAnalyser<Shared>, DeviceError> {
         let firmware = Firmware::identify(self.clone()).unwrap();
-        let analyser = OurAnalyser::new(firmware, dla_info()).with_report(report);
+        let analyser = OurAnalyser::new(firmware, dla_info()).freed().with_report(report);
         analyser.with_outputs_kept_every(Duration::from_millis(20))
     }
 

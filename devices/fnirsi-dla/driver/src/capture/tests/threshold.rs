@@ -108,7 +108,7 @@ fn words(bench: &Bench) -> Vec<u32> {
 }
 
 #[test]
-fn a_design_without_voltages_keeps_the_fixed_threshold_offers_none_and_waits_for_nothing() {
+fn a_design_without_voltages_keeps_the_fixed_threshold_and_offers_none() {
     let mut bench = Bench::new(MODEL_DLA32, &blocks());
     let mut device = device(&mut bench, fast_release(false, true));
     assert_eq!(device.capabilities().threshold, None);
@@ -116,7 +116,7 @@ fn a_design_without_voltages_keeps_the_fixed_threshold_offers_none_and_waits_for
     let mut asked = stream_config(vec![0], 1e6, 100);
     asked.threshold_volts = Some(1.6);
     assert_eq!(device.configure(&asked).unwrap_err().0, "This device has no adjustable threshold.");
-    assert_eq!(waits(), []);
+    assert_eq!(waits(), [super::super::SETTLE], "what the design had before is not known");
     drop(device);
     assert_eq!(words(&bench), [InputsSetting::LOGIC_3V3.word()]);
 }
@@ -165,4 +165,88 @@ fn after_a_start_that_failed_the_threshold_counts_as_not_known() {
     assert_eq!(waits(), [], "nothing is captured, so nothing is waited for");
     capture(&mut device, None);
     assert_eq!(waits(), [SETTLE], "the start may have set another one");
+}
+
+/// Word 1 of the start that frees the inputs: sign 1, duty 0, the outputs off.
+const FREEING: u32 = 1 << 11;
+/// That of a normal start: sign 0, duty 384.
+const NORMAL: u32 = 384;
+
+/// Duty, sign and outputs of the starts sent, without the levels of the link.
+fn thresholds(bench: &Bench) -> Vec<u32> {
+    words(bench).iter().map(|word| word & 0x3FFF).collect()
+}
+
+/// An analyser as after plugging in, whose design sends one long run at 32 channels.
+fn plugged_in(bench: &mut Bench) -> OurAnalyser<&mut Bench> {
+    let mut device = device(bench, fast_release(false, true));
+    device.may_be_stuck = true;
+    device
+}
+
+fn long_run() -> Bench {
+    Bench::new(MODEL_DLA32, &[quiet_block(0, 0, 1, 6_000_000, false)])
+}
+
+/// A capture of 1,000 samples on every channel.
+fn capture_all(device: &mut OurAnalyser<&mut Bench>, stop: &StopSignal) -> Recorder {
+    device.configure(&stream_config((0..32).collect(), 50e6, 1_000)).unwrap();
+    let mut sink = Recorder::default();
+    device.run(&mut sink, stop).unwrap();
+    sink
+}
+
+#[test]
+fn the_first_capture_after_plugging_in_frees_the_inputs_first() {
+    let mut bench = long_run();
+    let mut analyser = plugged_in(&mut bench);
+    analyser.unread_report = Some("made up: no report".into());
+    let sink = capture_all(&mut analyser, &StopSignal::new());
+    assert_eq!(sink.end, 1_000, "only the capture asked for is handed on");
+    assert!(sink.notes[0].contains("no report"), "said with the capture the person sees");
+    assert_eq!(sink.notes.len(), 2, "and the count: {:?}", sink.notes);
+    assert_eq!(waits(), [super::super::SETTLE], "for the normal threshold, not for the other");
+    capture_all(&mut analyser, &StopSignal::new());
+    assert_eq!(waits(), [], "the same threshold again");
+    drop(analyser);
+    assert_eq!(thresholds(&bench), [FREEING, NORMAL, NORMAL], "once per connection");
+
+    // plugged in again: opened anew
+    bench.fake.chip.sent.clear();
+    let mut analyser = plugged_in(&mut bench);
+    capture_all(&mut analyser, &StopSignal::new());
+    drop(analyser);
+    assert_eq!(thresholds(&bench), [FREEING, NORMAL]);
+}
+
+#[test]
+fn a_new_analyser_frees_its_inputs() {
+    let mut bench = long_run();
+    let analyser = OurAnalyser::new(Firmware::identify(&mut bench).unwrap(), dla_info());
+    assert!(analyser.may_be_stuck);
+}
+
+#[test]
+fn a_capture_goes_on_when_freeing_the_inputs_fails() {
+    let mut bench = long_run();
+    let mut device = plugged_in(&mut bench);
+    FAILS.set(true);
+    assert_eq!(capture_all(&mut device, &StopSignal::new()).end, 1_000);
+    assert!(!FAILS.get(), "the start that frees them failed");
+    assert_eq!(waits(), [super::super::SETTLE], "it may have set the threshold all the same");
+    capture_all(&mut device, &StopSignal::new());
+    drop(device);
+    assert_eq!(thresholds(&bench), [NORMAL, NORMAL], "and it is not tried again");
+}
+
+#[test]
+fn a_stop_while_the_inputs_are_freed_leaves_it_to_the_next_capture() {
+    let mut bench = long_run();
+    let mut device = plugged_in(&mut bench);
+    let stop = StopSignal::new();
+    stop.stop();
+    capture_all(&mut device, &stop);
+    capture_all(&mut device, &StopSignal::new());
+    drop(device);
+    assert_eq!(thresholds(&bench), [FREEING, NORMAL, FREEING, NORMAL]);
 }

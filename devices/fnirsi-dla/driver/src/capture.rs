@@ -79,6 +79,16 @@ const LOOK: Duration = Duration::from_millis(250);
 /// and the capture has failed. Before a trigger fires nothing comes, for as long as it takes.
 const SILENCE: Duration = Duration::from_secs(3);
 
+/// The threshold that frees inputs that stay HIGH (#449): sign 1, duty 0, the outputs off.
+const FREES: InputsSetting = InputsSetting { duty: 0, sign: true, test_outputs: false, sweep: false };
+/// The rate of the capture at [`FREES`], as on the bench, there also with every channel.
+const FREES_RATE_HZ: f64 = 50e6;
+/// Its samples: 100 ms.
+const FREES_SAMPLES: Sample = 5_000_000;
+/// How long the inputs take to follow the threshold back from [`FREES`], with a design that does
+/// not say it.
+const SETTLE: Duration = Duration::from_millis(100);
+
 /// Whether the firmware described can capture with a design: on USB 3, relaying, and sending
 /// the design its start.
 pub fn can_capture(link: u8, capabilities: u8, more_capabilities: u8) -> bool {
@@ -1398,6 +1408,21 @@ fn take(
     Ok(())
 }
 
+/// Takes a capture that nobody sees.
+struct Dropped;
+
+impl BlockSink for Dropped {
+    fn begin(&mut self, _: &[ChannelInfo], _: &[Level], _: f64) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
+    fn block(&mut self, _: Block<'_>) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
+    fn note(&mut self, _: Note) {}
+}
+
 /// An analyser that runs our firmware, on USB 3, with a capture design in its FPGA.
 pub struct OurAnalyser<L: Link + Send> {
     /// Shared with the outputs' [`Keeper`].
@@ -1420,6 +1445,8 @@ pub struct OurAnalyser<L: Link + Send> {
     nonce: u16,
     /// The threshold's duty and sign of the last start the design took; not known after opening.
     threshold_set: Option<(u16, bool)>,
+    /// The inputs may stay HIGH: no capture at [`FREES`] ran since the analyser was opened.
+    may_be_stuck: bool,
     /// Waits for a new threshold to settle; the tests count what it is asked for.
     pause: fn(Duration),
     /// Where a bench program reads how the stages did.
@@ -1464,6 +1491,7 @@ impl<L: Link + Send> OurAnalyser<L> {
             #[allow(clippy::cast_possible_truncation)]
             nonce: RandomState::new().hash_one(0u8) as u16,
             threshold_set: None,
+            may_be_stuck: true,
             pause: std::thread::sleep,
             bench: Bench::default(),
         }
@@ -1647,9 +1675,31 @@ impl<L: Link + Send> OurAnalyser<L> {
         Ok(nonce)
     }
 
+    /// Frees inputs that stay HIGH when a signal begins after plugging in (#449, cause unknown):
+    /// a short capture at [`FREES`], whose data is dropped. Once per connection, also when it
+    /// fails: the capture asked for goes on without it, and says itself what is wrong. One that
+    /// was stopped may have been too short, so the next capture does it again.
+    fn free_inputs(&mut self, stop: &StopSignal) {
+        let config = CaptureConfig {
+            channels: (0..self.info.channels).collect(),
+            sample_rate_hz: FREES_RATE_HZ,
+            samples: FREES_SAMPLES,
+            mode: CaptureMode::Stream,
+            threshold_volts: None,
+            trigger: None,
+        };
+        // kept for the capture the person sees
+        let unread_report = self.unread_report.take();
+        let _ = self.capture(&config, Some(FREES), &mut Dropped, stop);
+        self.unread_report = unread_report;
+        self.may_be_stuck = stop.is_stopped();
+    }
+
+    /// Captures, at the threshold `forced` when there is one, else at the one `config` asks for.
     fn capture(
         &mut self,
         config: &CaptureConfig,
+        forced: Option<InputsSetting>,
         sink: &mut dyn BlockSink,
         stop: &StopSignal,
     ) -> Result<RunOutcome, DeviceError> {
@@ -1678,6 +1728,7 @@ impl<L: Link + Send> OurAnalyser<L> {
         if let Some(level) = level {
             (setting.duty, setting.sign) = (level.duty, level.sign);
         }
+        let setting = forced.unwrap_or(setting);
         let kept = KEPT_BEFORE_TRIGGER.min(config.samples.saturating_sub(1));
         let skip = (before * u64::from(plan.times)).saturating_sub(kept);
         let infos: Vec<ChannelInfo> = config
@@ -1715,10 +1766,11 @@ impl<L: Link + Send> OurAnalyser<L> {
             wait_for_table: nonce.is_some(),
             nonce: nonce.unwrap_or(0),
         });
-        // the settling time of a new threshold, when one is offered: a start that fails may have
-        // set it all the same
+        // the settling time of a new threshold: a start that fails may have set it all the same.
+        // The samples of a forced one are dropped, so nothing waits for it.
         let set = Some((setting.duty, setting.sign));
-        let settle = threshold.filter(|_| self.threshold_set != set).map(|offered| offered.settle());
+        let settle = (forced.is_none() && self.threshold_set != set)
+            .then(|| threshold.map_or(SETTLE, |offered| offered.settle()));
         self.threshold_set = None;
         let started = match (settings, &plan.map, trigger) {
             (Some(settings), map, trigger) => {
@@ -2008,7 +2060,10 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
     fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
         let config =
             self.config.clone().ok_or_else(|| DeviceError::new("Configure the DLA before capturing."))?;
-        let result = self.capture(&config, sink, stop);
+        if self.may_be_stuck {
+            self.free_inputs(stop);
+        }
+        let result = self.capture(&config, None, sink, stop);
         // after an error nothing is left driving; one that is gone has no power and takes no command
         let gone = result.is_err() && self.gone();
         match result {

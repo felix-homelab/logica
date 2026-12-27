@@ -421,7 +421,16 @@ fn analyser(bench: &mut Bench) -> OurAnalyser<&mut Bench> {
     let firmware = Firmware::identify(bench).unwrap();
     let description = firmware.description();
     assert!(can_capture(description.link, description.capabilities, description.more_capabilities));
-    OurAnalyser::new(firmware, dla_info())
+    OurAnalyser::new(firmware, dla_info()).freed()
+}
+
+impl<L: Link + Send> OurAnalyser<L> {
+    /// As after its first capture: the inputs are freed (`threshold.rs` tests that), and no test
+    /// waits for a threshold.
+    fn freed(mut self) -> Self {
+        (self.may_be_stuck, self.pause) = (false, |_| {});
+        self
+    }
 }
 
 fn dla_info() -> DeviceInfo {

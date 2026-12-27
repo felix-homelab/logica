@@ -14,6 +14,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   else in Logica waited for up to a second again and again. A second analyser now also appears
   while the first is connected. (#437)
 
+- **FNIRSI DLA with Logica's firmware: inputs no longer stay HIGH after plugging in.** When the
+  analyser was plugged in with nothing happening on its inputs, most of them could read a constant
+  HIGH once a signal began. The first capture after connecting now frees them before it begins,
+  which takes about 0.2 s. (#450)
+
 - **App: macOS no longer calls a downloaded Logica damaged.** The app was not signed as a whole; now
   it is, though without an Apple certificate, so macOS still asks once whether you trust it. For
   0.3.0 and earlier, the [install guide](docs/user/install.md#macos-says-that-logica-is-damaged) has
