@@ -229,8 +229,8 @@ Logica
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [~] The outputs from the app: set between captures, confirmed by the design,
     │       │       off after errors and on close (against the fake firmware only)
-    │       ├── [~] The threshold in volts from the app: the driver can, once a design says its
-    │       │       voltages (tag 10); none does, as none is measured, so it stays fixed
+    │       ├── [~] The threshold in volts from the app, on the DLA-32 Plus from 0.35 V to 2.58 V,
+    │       │       as measured on one input; negative and higher ones, and other models, are open
     │       └── [ ] Buffer mode: the analyser's memory
     │
     ├── [~] Gateware for the FPGA (gateware/)
@@ -253,7 +253,7 @@ Logica
     │   │   │   ├── [x] Rate, threshold, sign, sweep and test outputs from the MCU's start, one
     │   │   │   │       build for all; on a device rates and sweep switched on one load
     │   │   │   ├── [~] The threshold in volts: the tool, the fit and the bench procedure are
-    │   │   │   │       ready (bench/threshold.md); nothing measured, no design reports it
+    │   │   │   │       ready (bench/threshold.md); sign 0 measured on one input, sign 1 not
     │   │   │   ├── [x] A sampling clock of 100 MHz from the FPGA's PLL: 50 MS/s of 32
     │   │   │   │       channels on a device, every sample right or reported dropped
     │   │   │   ├── [x] A sample in every clock: 100 MS/s of 32 channels; on a device the

@@ -90,7 +90,7 @@ export function beforeOurs(target: Target, plan: Plan): string[] {
     'It is experimental and has run on one analyser only.',
     'It has no Buffer mode: a capture is sent to the computer while it runs.',
     'It captures on USB 3 only. On a USB 2 port the analyser cannot capture.',
-    'The threshold cannot be chosen yet. It is set for 3.3 V logic.',
+    'The threshold can be chosen on a DLA-32 Plus only, from 0.35 V to 2.58 V.',
     "FNIRSI's own software does not work with it.",
     "The way back is FNIRSI's firmware file for your model. Download it from FNIRSI's site before you start.",
   ];

@@ -1,8 +1,9 @@
 //! The threshold in volts, against the fake firmware and a report with **made-up** voltages, as
-//! no design reports any.
+//! no design reports any, and with those measured on the board of the DLA-32 Plus.
 
 use std::cell::{Cell, RefCell};
 
+use logica_dla_firmware::identity::MODEL_DLA16;
 use logica_fnirsi_dla_protocol::design::{Report, Status, ThresholdCaps, ThresholdLine, fast_release};
 use logica_fnirsi_dla_protocol::ours::{HSPI, STREAM_TEST};
 
@@ -109,8 +110,8 @@ fn words(bench: &Bench) -> Vec<u32> {
 }
 
 #[test]
-fn a_design_without_voltages_gets_1_6_volts_offers_none_and_the_first_capture_waits() {
-    let mut bench = Bench::new(MODEL_DLA32, &blocks());
+fn a_model_that_was_not_measured_gets_the_preset_and_offers_no_threshold() {
+    let mut bench = Bench::new(MODEL_DLA16, &blocks());
     let mut device = device(&mut bench, fast_release(false, true));
     assert_eq!(device.capabilities().threshold, None);
     assert_eq!(capture(&mut device, None), [None, None], "the capture claims no voltage");
@@ -119,10 +120,40 @@ fn a_design_without_voltages_gets_1_6_volts_offers_none_and_the_first_capture_wa
     assert_eq!(device.configure(&asked).unwrap_err().0, "This device has no adjustable threshold.");
     // what the design had before is not known
     assert_eq!(waits(), [board_settles()]);
-    capture(&mut device, None);
-    assert_eq!(waits(), [], "the same again");
     drop(device);
-    assert_eq!(words(&bench), [InputsSetting::AT_1V6.word(); 2]);
+    assert_eq!(words(&bench), [InputsSetting::AT_1V6.word()]);
+}
+
+#[test]
+fn the_dla_32_plus_takes_a_voltage_with_a_design_that_says_none() {
+    let mut bench = Bench::new(MODEL_DLA32, &blocks());
+    let mut device = device(&mut bench, fast_release(false, true));
+    assert_eq!(device.capabilities().threshold, Some((0.35, 2.58, 0.01)), "what was measured");
+    assert_eq!(capture(&mut device, None), [Some(1.6), Some(1.6)], "1.6 V when none is chosen");
+    assert_eq!(waits(), [board_settles()]);
+    assert_eq!(capture(&mut device, Some(0.9)), [Some(0.9), Some(0.9)], "for 1.8 V logic");
+    assert_eq!(waits(), [board_settles()], "a new one");
+    let mut asked = stream_config(vec![0], 1e6, 100);
+    asked.threshold_volts = Some(3.0);
+    assert!(device.configure(&asked).unwrap_err().0.contains("between 0.35 V and 2.58 V"));
+    drop(device);
+    assert_eq!(words(&bench), [InputsSetting::AT_1V6.word(), 386]);
+}
+
+#[test]
+fn it_says_beforehand_how_long_it_waits_so_that_other_devices_start_with_it() {
+    let mut bench = Bench::new(MODEL_DLA32, &blocks());
+    let mut device = device(&mut bench, report());
+    assert_eq!(device.starts_after(), Duration::ZERO, "nothing is configured");
+    let mut config = stream_config(vec![0], 1e6, 100);
+    device.configure(&config).unwrap();
+    assert_eq!(device.starts_after(), SETTLE);
+    capture(&mut device, None);
+    assert_eq!(waits(), [SETTLE], "as it said");
+    assert_eq!(device.starts_after(), Duration::ZERO, "the same threshold again");
+    config.threshold_volts = Some(-2.5);
+    device.configure(&config).unwrap();
+    assert_eq!(device.starts_after(), SETTLE, "another one");
 }
 
 #[test]

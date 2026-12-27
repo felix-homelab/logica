@@ -7,6 +7,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Added
+
+- **The threshold can be chosen with Logica's firmware on the FNIRSI DLA-32 Plus,** from 0.35 V to
+  2.58 V. For 1.8 V logic choose about 0.9 V. When none is chosen it is now 1.6 V, as with FNIRSI's
+  firmware; before it was fixed at about 0.9 V. The voltages were measured on one analyser and are
+  right to about 0.05 V there. (#444)
+
 ### Fixed
 
 - **A connected FNIRSI DLA is in the device list once.** It was there twice, the second time as one
@@ -18,11 +25,6 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   it is, though without an Apple certificate, so macOS still asks once whether you trust it. For
   0.3.0 and earlier, the [install guide](docs/user/install.md#macos-says-that-logica-is-damaged) has
   a command that opens the app. (#435)
-
-- **With Logica's firmware on the FNIRSI DLA, an input now switches at about 1.6 V,** as with
-  FNIRSI's firmware when no threshold is chosen. It was about 0.9 V, so noise on a low level was
-  read as high more easily. The first capture after connecting waits a moment until the threshold
-  is there. (#444)
 
 ## [0.3.0] - 2026-12-27
 

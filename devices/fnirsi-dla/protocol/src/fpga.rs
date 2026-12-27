@@ -417,7 +417,7 @@ pub struct InputsSetting {
 impl InputsSetting {
     /// A threshold of about 1.6 V, as FNIRSI's firmware has when none is chosen, and the outputs
     /// off. The setting that [`BOARD_THRESHOLD`](crate::design::BOARD_THRESHOLD) gives for it.
-    pub const AT_1V6: Self = Self { duty: 218, sign: false, test_outputs: false, sweep: false };
+    pub const AT_1V6: Self = Self { duty: 226, sign: false, test_outputs: false, sweep: false };
 
     /// The word: duty in bits 10 to 0, the sign in 11, the outputs in 12, sweep in 13.
     pub fn word(&self) -> u32 {
@@ -464,9 +464,13 @@ mod tests {
         let nearest = crate::design::BOARD_THRESHOLD.setting(1_600_000).unwrap();
         assert_eq!((preset.duty, preset.sign), (nearest.duty, nearest.sign));
         assert!((nearest.uv - 1_600_000).abs() < 5_000, "{nearest:?}");
-        // the setting before this one, whose threshold was measured
-        let before = crate::design::BOARD_THRESHOLD.setting(920_000).unwrap();
-        assert_eq!((before.duty, before.sign), (384, false));
+        // what was measured: the mean of rising and falling, in microvolts
+        for (duty, uv) in [(0, 2_586_000), (128, 2_029_500), (226, 1_600_750), (384, 905_500), (512, 346_000)]
+        {
+            let line = crate::design::BOARD_THRESHOLD.signs[0];
+            let says = line.at_zero_uv + duty * line.per_step_uv;
+            assert!((says - uv).abs() < 3_000, "duty {duty}: {says} for {uv}");
+        }
     }
 
     #[test]

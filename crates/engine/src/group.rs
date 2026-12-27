@@ -650,6 +650,9 @@ pub fn run(members: Vec<Member>, sink: &mut dyn BlockSink, stop: &StopSignal) ->
     let mut parts = Vec::new();
     let mut handles = Vec::new();
     let mut index_base = 0;
+    // a device that waits before its first sample is given that much of a start, so that the first
+    // samples of all are taken together
+    let longest = members.iter().map(|m| m.device.starts_after()).max().unwrap_or_default();
     for (k, m) in members.into_iter().enumerate() {
         let next = m.device.capabilities().channels.iter().max().map_or(0, |c| c + 1);
         parts.push(Part {
@@ -674,8 +677,10 @@ pub fn run(members: Vec<Member>, sink: &mut dyn BlockSink, stop: &StopSignal) ->
         let guard = SaysPanic { k, tx: tx.clone(), outputs: dev.capabilities().outputs as usize };
         let stop = stop.clone();
         let id = m.id;
+        let later = longest.saturating_sub(dev.starts_after());
         handles.push(std::thread::spawn(move || {
             let _guard = guard;
+            std::thread::sleep(later);
             let r = dev.run(&mut tagged, &stop).map_err(|e| e.0);
             let _ = tagged.send(Msg::Done(r));
             (id, dev)
@@ -727,6 +732,9 @@ pub fn run(members: Vec<Member>, sink: &mut dyn BlockSink, stop: &StopSignal) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
     use logica_device::{Capabilities, CaptureConfig, CaptureMode, DeviceInfo};
 
     /// A scripted device with two channels: CH0 sees a clock shared by every fake (its edges at
@@ -952,6 +960,65 @@ mod tests {
         let drift = rec.notes.iter().find_map(|n| n.strip_prefix("B's clock ran ")).unwrap();
         let ppm: f64 = drift.split(' ').next().unwrap().parse().unwrap();
         assert!((ppm - 300.0).abs() < 2.0, "{drift}");
+    }
+
+    /// A fake that waits before its first sample, and notes when it was started.
+    struct Waits {
+        fake: Fake,
+        wait: Duration,
+        started: Arc<Mutex<Vec<(String, Instant)>>>,
+    }
+
+    impl Device for Waits {
+        fn info(&self) -> &DeviceInfo {
+            self.fake.info()
+        }
+        fn capabilities(&self) -> &Capabilities {
+            self.fake.capabilities()
+        }
+        fn configure(&mut self, config: &CaptureConfig) -> Result<(), DeviceError> {
+            self.fake.configure(config)
+        }
+        fn starts_after(&self) -> Duration {
+            self.wait
+        }
+        fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
+            self.started.lock().unwrap().push((self.fake.info.id.clone(), Instant::now()));
+            std::thread::sleep(self.wait);
+            self.fake.run(sink, stop)
+        }
+        fn gone(&mut self) -> bool {
+            false
+        }
+        fn close(&mut self) {}
+    }
+
+    #[test]
+    fn a_device_that_waits_before_its_first_sample_is_started_earlier() {
+        let started = Arc::default();
+        let device = |name: &str, wait: u64| -> Box<dyn Device> {
+            let wait = Duration::from_millis(wait);
+            Box::new(Waits { fake: fake(name, 1000.0, 0.0), wait, started: Arc::clone(&started) })
+        };
+        // in either order
+        for (first, second) in [(("A", 0), ("B", 300)), (("A", 300), ("B", 0))] {
+            started.lock().unwrap().clear();
+            let members = [first, second].map(|(name, wait)| Member {
+                id: name.into(),
+                label: name.into(),
+                device: device(name, wait),
+                align: None,
+            });
+            run(members.into(), &mut Rec::default(), &StopSignal::new()).1.unwrap();
+            let at = |name: &str| {
+                let id = format!("fake/{name}");
+                started.lock().unwrap().iter().find(|(started, _)| *started == id).unwrap().1
+            };
+            let (waits, other) = if first.1 > 0 { (at("A"), at("B")) } else { (at("B"), at("A")) };
+            // 300 ms, less what a busy computer takes to start a thread
+            let earlier = other.saturating_duration_since(waits);
+            assert!(earlier > Duration::from_millis(150), "{earlier:?}");
+        }
     }
 
     #[test]

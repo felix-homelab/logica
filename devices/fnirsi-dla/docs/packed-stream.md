@@ -652,12 +652,13 @@ firmware and design; a sleeping computer has not been tried.
 ### The driver's side of the threshold
 
 The driver (`driver/src/threshold.rs`, #241, slice D3, added 2026-12-24) sets the threshold in volts
-**only with a design that reports tag 10. No design does.** With every design there is, the driver
-says that the threshold is fixed and sends the setting for **1.6 V** (`InputsSetting::AT_1V6`, #443),
-as FNIRSI's firmware has when none is chosen. The voltages that duty and sign give on the board are in
-one place, `design::BOARD_THRESHOLD`, with how they were measured. Up to Logica 0.3.0 the driver sent
-duty 384 and sign 0, which is about 0.92 V (measured 2026-12-27). The choice of a voltage below is
-tested with made-up voltages against the fake firmware, and has not run on a device.
+by the voltages a design reports (tag 10), **which no design does**, or else by those measured on the
+analyser's board (`design::BOARD_THRESHOLD`, #431). They were measured on one DLA-32 Plus, one input,
+on 2026-12-27: 2.5871 V less 4.375 mV for each step of the duty with sign 0, from duty 0 to 512. So
+that model offers 0.35 V to 2.58 V. Sign 1, negative voltages and other models were not measured.
+On another model the driver says that the threshold is fixed and sends the setting that is 1.6 V on
+the DLA-32 Plus (`InputsSetting::AT_1V6`). Up to Logica 0.3 the driver sent duty 384 and sign 0,
+about 0.91 V. The driver's part is tested against the fake firmware and has not run on a device.
 
 - **Offered**: the whole hundredths of a volt in the design's range, at most the stock analyser's
   -5 V to +5 V. Nothing is offered when a voltage in the range is one neither sign gives, when 1.6 V is
@@ -671,7 +672,9 @@ tested with made-up voltages against the fake firmware, and has not run on a dev
 - **Settling**: a start sets the threshold at once, and sampling begins with the first credit
   ([gateware/stream](../../../gateware/stream/README.md)). When duty or sign differ from the last
   start's, or are not known (after opening, after a start that failed), the driver waits the
-  settling time between the two: the report's, or the board's for a design that reports none. The stock analyser takes the first 1,024 samples at
+  settling time between the two: the report's, or 100 ms for a design that reports none. In a capture
+  of several devices the others are started that much later (`Device::starts_after`), so the wait does
+  not shift the DLA against them. The stock analyser takes the first 1,024 samples at
   the old threshold ([PROTOCOL.md](PROTOCOL.md)).
 
 ## The trigger
