@@ -111,14 +111,12 @@ Where the trigger's edge lies in a streamed capture.
 |---|---|---|
 | By design | The stream starts at the trigger; a chosen position works only in Buffer mode | Logica keeps 32 samples from before the trigger's sample |
 | Levels | Up to 16 | Up to 16, also with 1 or 2 channels at 1 GS/s |
-| At 1 GS/s with 1 channel | See below | Edge at sample 32 in 10 of 10 captures |
-| At 1 GS/s with 2 channels | See below | Edge at sample 32 in 10 of 10 captures |
+| At 1 GS/s | Edge at sample 1 to 31 in 19 of 20 captures; one did not have it at the start | Edge at sample 32 in 10 of 10 captures with 1 channel and 10 of 10 with 2 |
 | At other rates | TO MEASURE | TO MEASURE |
 
 Measured on 2026-12-27 with a random signal that changes in steps of 10 us. Ours was the design
 `4e2f4f03`, started from the flash, with Logica at commit `d619046`; sample 32 is where Logica
-marks the trigger. With FNIRSI's 1.1 at 1 GS/s, in 19 of 20 captures the edge lay at sample 1 to
-31, and one capture did not have it at the start. Ours is not released: a fault after plugging in
+marks the trigger. FNIRSI's was its firmware 1.1. Ours is not released: a fault after plugging in
 (inputs that stay silent) is open and may change the build.
 
 ## Threshold
