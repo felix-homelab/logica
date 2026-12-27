@@ -7,6 +7,8 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+## [0.3.1] - YYYY-MM-DD
+
 ### Fixed
 
 - **App: macOS no longer calls a downloaded Logica damaged.** The app was not signed as a whole; now
@@ -384,7 +386,8 @@ structure, with a fresh history.
   too, so the next capture no longer starts with its tail, and reopening the analyser right after
   closing it retries the interface claim. (#8)
 
-[Unreleased]: https://github.com/felix-homelab/logica/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/felix-homelab/logica/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/felix-homelab/logica/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/felix-homelab/logica/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/felix-homelab/logica/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/felix-homelab/logica/releases/tag/v0.1.0
