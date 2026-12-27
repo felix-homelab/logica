@@ -162,7 +162,7 @@ one evening.
 | Loss with real signals, 2 to 32 channels | none | none |
 | Stream, highest rate offered | 1 GS/s on 2 channels to 50 MS/s on 32 | the same |
 | Loss reported | no | yes |
-| Trigger edge in a stream | 1 to 31 samples in, or not at the start | always at sample 32 |
+| Trigger edge in a stream | samples 1 to 31 in 37 of 40 captures, 3 without it at the start | sample 32 in 30 of 30 |
 | Stop | 0.5 s | 0.04 s at most |
 | Threshold | -5 to +5 V | fixed, cannot be chosen yet |
 | Buffer mode, DLA-16 Plus | yes (the DLA-16 Plus not run with Logica) | no |
