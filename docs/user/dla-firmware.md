@@ -2,13 +2,12 @@
 
 For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware.
 
-## Where it stands (2026-12-26)
+## Where it stands (2026-12-27)
 
 **Experimental. Until the points below change, this page is preparation, not an invitation.**
 
-- **No released build carries the firmware.** Logica 0.2.0, the latest release, has no package to
-  install, and it does not list an analyser that runs the firmware. There is no package to
-  download either.
+- **No released build carries the firmware.** Logica 0.3.0 works with an analyser that runs a
+  test build of it, but has no package to install. There is no package to download either.
 - **It has run on one analyser only.**
 - **Writing the FPGA's flash has run on a device, but little.** Installing the firmware needs it.
   On 2026-12-26, with bootloader 0.1.1, an update wrote our design there, and after unplugging
