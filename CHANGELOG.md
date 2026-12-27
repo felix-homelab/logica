@@ -7,6 +7,15 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Added
+
+- **The app carries Logica's own firmware for the FNIRSI DLA-32 Plus, version 0.1.0** (the MCU
+  firmware and the FPGA design), and installs it on an analyser that runs Logica's bootloader 0.1.1,
+  after you confirm. It is experimental and tried on one analyser only. Installing the bootloader
+  means opening the case once and erases FNIRSI's bootloader for good. It captures on USB 3 only,
+  has no Buffer mode, and its threshold is set for 3.3 V logic. Read
+  [the firmware's page](docs/user/dla-firmware.md) first. (#432)
+
 ## [0.3.0] - 2026-12-27
 
 ### Added
