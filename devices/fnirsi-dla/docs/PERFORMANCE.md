@@ -5,8 +5,8 @@ firmware and FPGA design the analyser came with, driven by Logica. **Ours** mean
 which is experimental, is in no release and has run on one analyser only
 ([the page for owners](../../../docs/user/dla-firmware.md)).
 
-**The comparison has not been run yet.** Every cell that says `TO MEASURE` waits for it. What
-stands in the other cells is how the code and the design are built, not a result of this run.
+**The comparison is not complete.** Every cell that says `TO MEASURE` waits for its figures. The
+cells on how something is built say what the code and the design do, not what was measured.
 
 ## What was compared
 
@@ -110,8 +110,16 @@ Where the trigger's edge lies in a streamed capture.
 | | FNIRSI's | Ours |
 |---|---|---|
 | By design | The stream starts at the trigger; a chosen position works only in Buffer mode | Logica keeps 32 samples from before the trigger's sample |
-| Levels | Up to 16 | Up to 16; with 1 or 2 channels at 1 GS/s in the design, tested with the test pattern only |
-| Measured in this run | TO MEASURE | TO MEASURE |
+| Levels | Up to 16 | Up to 16, also with 1 or 2 channels at 1 GS/s |
+| At 1 GS/s with 1 channel | See below | Edge at sample 32 in 10 of 10 captures |
+| At 1 GS/s with 2 channels | See below | Edge at sample 32 in 10 of 10 captures |
+| At other rates | TO MEASURE | TO MEASURE |
+
+Measured on 2026-12-27 with a random signal that changes in steps of 10 us. Ours was the design
+`4e2f4f03`, started from the flash, with Logica at commit `d619046`; sample 32 is where Logica
+marks the trigger. With FNIRSI's 1.1 at 1 GS/s, in 19 of 20 captures the edge lay at sample 1 to
+31, and one capture did not have it at the start. Ours is not released: a fault after plugging in
+(inputs that stay silent) is open and may change the build.
 
 ## Threshold
 
