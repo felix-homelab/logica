@@ -33,7 +33,7 @@ use super::ours::{DESIGN_ANSWERS_WITHIN_MS, DESIGN_ASKS, Firmware, FirmwareError
 use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HOST_SILENT_MS, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
 use super::outputs::{KEEP_EVERY, Keeper, Outputs, lock, of_design};
 use super::sent;
-use super::threshold::{Threshold, volts_of};
+use super::threshold::{Threshold, board_settles, volts_of};
 use logica_fnirsi_dla_protocol::design::status::{Status, TriggerState};
 use logica_fnirsi_dla_protocol::packed::{
     Gap, Item, PackedError, Reader, Run, Sequencer, Start, StartRule, Taken, Width, runs_of_words,
@@ -1455,7 +1455,7 @@ impl<L: Link + Send> OurAnalyser<L> {
             info,
             capabilities,
             config: None,
-            setting: InputsSetting::LOGIC_3V3,
+            setting: InputsSetting::AT_1V6,
             report: None,
             unread_report: None,
             design_unknown: false,
@@ -1589,8 +1589,8 @@ impl<L: Link + Send> OurAnalyser<L> {
     }
 
     /// The design's threshold and test outputs, for the bench (`examples/dla_capture.rs`): the
-    /// engine keeps the outputs off, and the threshold for 3.3 V logic with a design that does
-    /// not say its voltages ([`Threshold::of_design`]).
+    /// engine keeps the outputs off, and the threshold at 1.6 V with a design that does not say
+    /// its voltages ([`Threshold::of_design`]).
     #[must_use]
     pub fn with_setting(mut self, setting: InputsSetting) -> Self {
         self.setting = setting;
@@ -1715,10 +1715,11 @@ impl<L: Link + Send> OurAnalyser<L> {
             wait_for_table: nonce.is_some(),
             nonce: nonce.unwrap_or(0),
         });
-        // the settling time of a new threshold, when one is offered: a start that fails may have
-        // set it all the same
+        // the settling time of a new threshold, the board's where the design does not say it: a
+        // start that fails may have set it all the same
         let set = Some((setting.duty, setting.sign));
-        let settle = threshold.filter(|_| self.threshold_set != set).map(|offered| offered.settle());
+        let settle = (self.threshold_set != set)
+            .then(|| threshold.map_or_else(board_settles, |offered| offered.settle()));
         self.threshold_set = None;
         let started = match (settings, &plan.map, trigger) {
             (Some(settings), map, trigger) => {

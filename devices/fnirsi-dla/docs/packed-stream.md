@@ -652,10 +652,12 @@ firmware and design; a sleeping computer has not been tried.
 ### The driver's side of the threshold
 
 The driver (`driver/src/threshold.rs`, #241, slice D3, added 2026-12-24) sets the threshold in volts
-**only with a design that reports tag 10. No design does**: no voltage has been measured, so with
-every design there is, the driver says that the threshold is fixed, as before, and sends duty 384 and
-sign 0. What follows is tested with made-up voltages against the fake firmware, and nothing of it has
-run on a device.
+**only with a design that reports tag 10. No design does.** With every design there is, the driver
+says that the threshold is fixed and sends the setting for **1.6 V** (`InputsSetting::AT_1V6`, #443),
+as FNIRSI's firmware has when none is chosen. The voltages that duty and sign give on the board are in
+one place, `design::BOARD_THRESHOLD`, with how they were measured. Up to Logica 0.3.0 the driver sent
+duty 384 and sign 0, which is about 0.92 V (measured 2026-12-27). The choice of a voltage below is
+tested with made-up voltages against the fake firmware, and has not run on a device.
 
 - **Offered**: the whole hundredths of a volt in the design's range, at most the stock analyser's
   -5 V to +5 V. Nothing is offered when a voltage in the range is one neither sign gives, when 1.6 V is
@@ -669,7 +671,7 @@ run on a device.
 - **Settling**: a start sets the threshold at once, and sampling begins with the first credit
   ([gateware/stream](../../../gateware/stream/README.md)). When duty or sign differ from the last
   start's, or are not known (after opening, after a start that failed), the driver waits the
-  report's settling time between the two. The stock analyser takes the first 1,024 samples at
+  settling time between the two: the report's, or the board's for a design that reports none. The stock analyser takes the first 1,024 samples at
   the old threshold ([PROTOCOL.md](PROTOCOL.md)).
 
 ## The trigger

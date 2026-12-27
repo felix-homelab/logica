@@ -87,6 +87,24 @@ pub struct ThresholdSetting {
     pub uv: i32,
 }
 
+/// What duty and sign give on the analyser's board. The voltage comes from the board's filter
+/// behind the PWM and not from the design, so it holds for a design that does not say its own.
+///
+/// PROVISIONAL, until the bench has measured duty against volts: sign 0 through 0.92 V at duty 384
+/// (measured 2026-12-27) and 0 V at duty 608, the middle of the two settings between which the
+/// sweep of 2026-12-15 passed the low level (gateware/inputs/README.md). The settling time is a
+/// guess. Sign 1 has no measured voltage: a step of 0 gives no setting.
+pub const BOARD_THRESHOLD: ThresholdCaps = ThresholdCaps {
+    steps: 2_048,
+    settle_us: 100_000,
+    lowest_uv: 0,
+    highest_uv: 2_497_000,
+    signs: [
+        ThresholdLine { at_zero_uv: 2_497_000, per_step_uv: -4_107 },
+        ThresholdLine { at_zero_uv: 0, per_step_uv: 0 },
+    ],
+};
+
 impl ThresholdCaps {
     /// The setting nearest to `uv`, or `None` when neither sign reaches it (its range is not
     /// looked at). A voltage that both signs reach takes the sign with the finer steps, and sign 0

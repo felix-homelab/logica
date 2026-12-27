@@ -67,7 +67,7 @@ pattern twin have a trigger ("The trigger in the design").
   capture's last.
 - **Takes the start** through the core (`stream_core.v`, `WORDS = 1`): word 1 sets the
   threshold (bits 10:0 the duty of 2,048, bit 11 the sign, as in [gateware/inputs](../inputs/README.md);
-  until a start duty 384, sign 0, right for 3.3 V logic). Its other bits are not read: **the four
+  until a start duty 384, sign 0, about 0.92 V). Its other bits are not read: **the four
   PWM outputs are held low** and no start switches them on; in the first release's build an outputs
   frame does ("The outputs"). Word 0 (rate and channels) and the
   trigger words (2 to 5) are not read: the build fixes the rate and the lanes. A stop works as in the

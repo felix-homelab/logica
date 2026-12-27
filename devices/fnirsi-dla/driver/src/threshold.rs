@@ -1,11 +1,13 @@
 //! The input threshold in volts, for a design whose report says which voltage a setting of its
-//! PWM and sign gives (tag 10, #241 slice D3). A design without that field has a threshold too,
-//! but nobody can say which: it stays as set for 3.3 V logic and none is offered. **No design
-//! sends the field yet**, as no voltage has been measured.
+//! PWM and sign gives (tag 10, #241 slice D3). **No design sends the field yet.** With one that
+//! does not, the threshold stays at the 1.6 V of `InputsSetting::AT_1V6` and none is offered
+//! (#431).
+
+use std::time::Duration;
 
 use logica_device::DeviceError;
-use logica_fnirsi_dla_protocol::design::Report;
 use logica_fnirsi_dla_protocol::design::features::{ThresholdCaps, ThresholdSetting};
+use logica_fnirsi_dla_protocol::design::{BOARD_THRESHOLD, Report};
 
 use crate::driver::DEFAULT_THRESHOLD_VOLTS;
 
@@ -17,6 +19,11 @@ pub const STEP_VOLTS: f64 = 0.01;
 const UV_PER_HUNDREDTH: i32 = 10_000;
 /// The longest a threshold may take to settle: a report that asks for more is not believed.
 const MOST_SETTLE_US: u32 = 1_000_000;
+
+/// How long the inputs take to follow a new threshold with a design that does not say it.
+pub fn board_settles() -> Duration {
+    Duration::from_micros(BOARD_THRESHOLD.settle_us.into())
+}
 
 /// The threshold a design offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,8 +75,8 @@ impl Threshold {
     }
 
     /// How long the inputs take to follow a new threshold.
-    pub fn settle(&self) -> std::time::Duration {
-        std::time::Duration::from_micros(self.caps.settle_us.into())
+    pub fn settle(&self) -> Duration {
+        Duration::from_micros(self.caps.settle_us.into())
     }
 }
 

@@ -5,7 +5,9 @@ use super::*;
 
 /// The analyser as the adapter opens it: firmware that can asks the design for its report.
 fn opened(bench: &mut Bench) -> OurAnalyser<&mut Bench> {
-    OurAnalyser::opened(Firmware::identify(bench).unwrap(), dla_info())
+    let mut device = OurAnalyser::opened(Firmware::identify(bench).unwrap(), dla_info());
+    device.pause = |_| {};
+    device
 }
 
 #[test]

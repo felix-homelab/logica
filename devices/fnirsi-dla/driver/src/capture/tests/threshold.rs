@@ -1,5 +1,5 @@
-//! The threshold in volts, against the fake firmware and a report with **made-up** voltages: no
-//! design reports any, as none has been measured.
+//! The threshold in volts, against the fake firmware and a report with **made-up** voltages, as
+//! no design reports any.
 
 use std::cell::{Cell, RefCell};
 
@@ -7,6 +7,7 @@ use logica_fnirsi_dla_protocol::design::{Report, Status, ThresholdCaps, Threshol
 use logica_fnirsi_dla_protocol::ours::{HSPI, STREAM_TEST};
 
 use super::*;
+use crate::threshold::board_settles;
 
 thread_local! {
     /// The commands sent and the waits, in order, on this test's thread.
@@ -108,7 +109,7 @@ fn words(bench: &Bench) -> Vec<u32> {
 }
 
 #[test]
-fn a_design_without_voltages_keeps_the_fixed_threshold_offers_none_and_waits_for_nothing() {
+fn a_design_without_voltages_gets_1_6_volts_offers_none_and_the_first_capture_waits() {
     let mut bench = Bench::new(MODEL_DLA32, &blocks());
     let mut device = device(&mut bench, fast_release(false, true));
     assert_eq!(device.capabilities().threshold, None);
@@ -116,9 +117,12 @@ fn a_design_without_voltages_keeps_the_fixed_threshold_offers_none_and_waits_for
     let mut asked = stream_config(vec![0], 1e6, 100);
     asked.threshold_volts = Some(1.6);
     assert_eq!(device.configure(&asked).unwrap_err().0, "This device has no adjustable threshold.");
-    assert_eq!(waits(), []);
+    // what the design had before is not known
+    assert_eq!(waits(), [board_settles()]);
+    capture(&mut device, None);
+    assert_eq!(waits(), [], "the same again");
     drop(device);
-    assert_eq!(words(&bench), [InputsSetting::LOGIC_3V3.word()]);
+    assert_eq!(words(&bench), [InputsSetting::AT_1V6.word(); 2]);
 }
 
 #[test]

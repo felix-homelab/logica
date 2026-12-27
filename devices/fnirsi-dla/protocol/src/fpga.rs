@@ -415,8 +415,9 @@ pub struct InputsSetting {
 }
 
 impl InputsSetting {
-    /// For 3.3 V logic, as measured on a DLA-32 Plus: sign 0, duty 384, the outputs off.
-    pub const LOGIC_3V3: Self = Self { duty: 384, sign: false, test_outputs: false, sweep: false };
+    /// A threshold of about 1.6 V, as FNIRSI's firmware has when none is chosen, and the outputs
+    /// off. The setting that [`BOARD_THRESHOLD`](crate::design::BOARD_THRESHOLD) gives for it.
+    pub const AT_1V6: Self = Self { duty: 218, sign: false, test_outputs: false, sweep: false };
 
     /// The word: duty in bits 10 to 0, the sign in 11, the outputs in 12, sweep in 13.
     pub fn word(&self) -> u32 {
@@ -458,8 +459,19 @@ mod tests {
     }
 
     #[test]
+    fn the_preset_is_the_boards_setting_for_1_6_volts() {
+        let preset = InputsSetting::AT_1V6;
+        let nearest = crate::design::BOARD_THRESHOLD.setting(1_600_000).unwrap();
+        assert_eq!((preset.duty, preset.sign), (nearest.duty, nearest.sign));
+        assert!((nearest.uv - 1_600_000).abs() < 5_000, "{nearest:?}");
+        // the setting before this one, whose threshold was measured
+        let before = crate::design::BOARD_THRESHOLD.setting(920_000).unwrap();
+        assert_eq!((before.duty, before.sign), (384, false));
+    }
+
+    #[test]
     fn the_inputs_word_has_its_bits_where_the_design_reads_them() {
-        assert_eq!(InputsSetting::LOGIC_3V3.word(), 384);
+        assert_eq!(InputsSetting::AT_1V6.word(), u32::from(InputsSetting::AT_1V6.duty), "sign 0, all off");
         let all = InputsSetting { duty: 0xFFFF, sign: true, test_outputs: true, sweep: true };
         assert_eq!(all.word(), 0x3FFF, "the duty is 11 bits");
         assert_eq!(InputsSetting { duty: 1500, sign: true, test_outputs: true, sweep: false }.word(), 0x1DDC);
@@ -603,7 +615,7 @@ mod tests {
                 assert_eq!(start_fast(duty, sign, &map)[1] >> 12, 0);
             }
         }
-        assert_eq!(fast_top_word(384, false), InputsSetting::LOGIC_3V3.word());
+        assert_eq!(fast_top_word(InputsSetting::AT_1V6.duty, false), InputsSetting::AT_1V6.word());
         assert_eq!(fast_top_word(2047, true), 0xFFF);
     }
 

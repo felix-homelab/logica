@@ -14,6 +14,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   0.3.0 and earlier, the [install guide](docs/user/install.md#macos-says-that-logica-is-damaged) has
   a command that opens the app. (#435)
 
+- **With Logica's firmware on the FNIRSI DLA, an input now switches at about 1.6 V,** as with
+  FNIRSI's firmware when no threshold is chosen. It was about 0.9 V, so noise on a low level was
+  read as high more easily. The first capture after connecting waits a moment until the threshold
+  is there. (#444)
+
 ## [0.3.0] - 2026-12-27
 
 ### Added

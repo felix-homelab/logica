@@ -108,7 +108,7 @@ fn run(rate: u64, samples: u64, highest: u32, trigger: Option<Trigger>) -> Resul
         println!("The test outputs are on: PWM0 to PWM3 put out 1 MHz, 500, 250 and 125 kHz.");
         Box::new(
             OurAnalyser::new(firmware, info.clone())
-                .with_setting(InputsSetting { test_outputs: true, ..InputsSetting::LOGIC_3V3 }),
+                .with_setting(InputsSetting { test_outputs: true, ..InputsSetting::AT_1V6 }),
         )
     } else {
         driver.open(&info.id).map_err(|error| error.0)?
