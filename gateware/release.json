@@ -1,5 +1,5 @@
 {
-  "project": "felix-homelab/logica",
+  "project": "felix-homelab/logica-ci",
   "git_url": "https://github.com/felix-homelab/logica.git",
   "script": "gateware/fast/build_needed.tcl",
   "top": "fast_needed_top",

@@ -6,6 +6,6 @@ DLA-32 Plus runs other firmware ([the package](../../../devices/fnirsi-dla/docs/
 the version from the file's name. With no file here, or more than one, the app carries none and
 says so.
 
-**No package is committed; git ignores `*.fw` here.** The release workflow is to put the file here
-before `npm run package` (#240, slice 9b); it does not exist yet. An app built from the source
-looks here too.
+**No package is committed; git ignores `*.fw` here.** The release workflow puts the file here
+before it makes the installers ([RELEASING.md](../../../RELEASING.md#the-dlas-firmware-package)).
+An app built from the source looks here too.

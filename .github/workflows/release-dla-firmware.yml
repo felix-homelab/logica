@@ -1,0 +1,156 @@
+name: Release the DLA firmware
+
+# A firmware tag (dla-firmware-vX.Y.Z; RELEASING.md, "DLA firmware releases") builds the package of
+# the MCU firmware and the FPGA design and makes a draft GitHub Release with it, its images and its
+# description. The draft is never the repository's latest release, which Logica's own update
+# follows. The maintainer tests the files of the draft, signs the description and publishes it. A
+# run by hand on main makes a package as an artifact of the run and publishes nothing.
+on:
+  push:
+    tags: ['dla-firmware-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.ref_name }}
+
+# One run per tag; a second push of the same tag cannot happen (tags are immutable), a re-run waits.
+concurrency:
+  group: release-dla-firmware-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the tag, the version and the changelog
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # the checkout may have made the tag lightweight; fetch it as it is on the remote
+      - name: Fetch the tag as pushed
+        run: git fetch --force origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+      - name: Check the tag, the version and the changelog
+        run: .github/scripts/check-release-tag.sh "$TAG" origin/main
+      - name: Check that GitHub verifies the tag's signature
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/check-tag-verified.sh "$TAG"
+
+  # The build server is asked by this job alone, after the maintainer approved it for the
+  # environment dla-build, which holds the server's address and token. It cannot write releases.
+  package:
+    name: Make the DLA firmware package
+    needs: check
+    if: >-
+      !cancelled() && !failure() && (needs.check.result == 'success' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    # four placements of at most 30 minutes, and the queue
+    timeout-minutes: 150
+    environment: dla-build
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Have the build server build the FPGA design
+        run: node scripts/gateware-build.mjs --commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/design"
+        env:
+          LOGICA_BUILD_SERVER_URL: ${{ secrets.LOGICA_BUILD_SERVER_URL }}
+          LOGICA_BUILD_SERVER_TOKEN: ${{ secrets.LOGICA_BUILD_SERVER_TOKEN }}
+      - name: Make the package and its description
+        run: |
+          design="$RUNNER_TEMP/design/design.json"
+          out="$RUNNER_TEMP/package"
+          .github/scripts/make-dla-package.sh "$RUNNER_TEMP/design/$(jq -r .bitstream.name "$design")" \
+            "$(jq -r .interface "$design")" "$(jq -r .commit "$design")" "$out"
+          name=$(basename "$out"/*.fw .fw)
+          version=${name#logica-dla32-}
+          cp "$design" "$out/$name-design.json"
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            git fetch --force origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+            .github/scripts/check-release-tag.sh "$TAG" origin/main >"$RUNNER_TEMP/news.md"
+          else
+            echo "A run by hand: nothing is published." >"$RUNNER_TEMP/news.md"
+          fi
+          node scripts/dla-release.mjs --version "$version" --commit "$(git rev-parse HEAD)" \
+            --package "$out/$name.fw" --firmware "$out/$name-firmware.bin" --fpga "$out/$name-fpga.bin" \
+            --news "$RUNNER_TEMP/news.md" --out "$out/$name.json"
+          # tests count for an image by its SHA-256
+          (cd "$out" && sha256sum -- * | tee "$RUNNER_TEMP/SHA256SUMS")
+          cp "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/package/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dla-package
+          path: ${{ runner.temp }}/package/
+          if-no-files-found: error
+          overwrite: true
+
+  draft:
+    name: Draft the release
+    needs: package
+    if: ${{ !cancelled() && !failure() && github.event_name == 'push' && needs.package.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dla-package
+          path: ${{ runner.temp }}/package
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=${TAG#dla-firmware-v}
+          out="$RUNNER_TEMP/package"
+          git fetch --force origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+          {
+            cat firmware/application/RELEASE-NOTICE.md
+            echo
+            .github/scripts/check-release-tag.sh "$TAG" origin/main
+            echo
+            echo "### The images"
+            echo
+            echo "| Image | Bytes | SHA-256 |"
+            echo "|---|---|---|"
+            jq -r '.images | to_entries[] | "| \(.value.name) | \(.value.bytes) | `\(.value.sha256)` |"' \
+              "$out/logica-dla32-$version.json"
+          } >"$RUNNER_TEMP/body.md"
+          if state=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets 2>/dev/null); then
+            if [[ $(jq -r .isDraft <<<"$state") != true ]]; then
+              echo "::error::the release $TAG is already published; a published release is never rebuilt (RELEASING.md, \"Tags\")"
+              exit 1
+            fi
+            if [[ $(jq -r '[.assets[].name | select(endswith(".sig"))] | length' <<<"$state") != 0 ]]; then
+              echo "::error::the draft $TAG is signed; its files are not replaced (RELEASING.md, \"DLA firmware releases\")"
+              exit 1
+            fi
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest=false --notes-file "$RUNNER_TEMP/body.md"
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --latest=false --verify-tag \
+              --title "DLA firmware ${version}" --notes-file "$RUNNER_TEMP/body.md"
+          fi
+          gh release upload "$TAG" "$out"/* --repo "$GITHUB_REPOSITORY" --clobber

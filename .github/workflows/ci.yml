@@ -85,6 +85,15 @@ jobs:
           node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/logica-dla-firmware \
             --limit 61440 --bin "$RUNNER_TEMP/firmware.bin"
           sha256sum "$RUNNER_TEMP/firmware.bin"
+      - name: The release's script makes a package of it, twice the same
+        run: |
+          # not a design: this checks the script, and no analyser gets this package
+          head -c 763724 /dev/zero >"$RUNNER_TEMP/fpga.bin"
+          for n in 1 2; do
+            .github/scripts/make-dla-package.sh "$RUNNER_TEMP/fpga.bin" "$(jq -r .interface gateware/release.json)" "$(git rev-parse HEAD)" "$RUNNER_TEMP/package$n"
+          done
+          diff -r "$RUNNER_TEMP/package1" "$RUNNER_TEMP/package2"
+          cmp "$RUNNER_TEMP/firmware.bin" "$RUNNER_TEMP"/package1/logica-dla32-*-firmware.bin
       - name: The image keeps up with a stream on a model of the chip
         run: cargo run --release -p logica-dla-emulator -- "$RUNNER_TEMP/firmware.bin"
       - name: No hang command in the release image, one in a bench build
@@ -170,3 +179,26 @@ jobs:
         with:
           name: e2e-traces-${{ matrix.os }}
           path: apps/desktop/test-results/
+
+  macos-app:
+    name: macOS app - packaged, signature and smoke test
+    runs-on: macos-latest
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # electron-builder signs nothing in a pull request otherwise; the ad hoc signature uses no secret
+      CSC_FOR_PULL_REQUEST: 'true'
+      # whether the signed app starts is the question here, not how fast a shared runner is
+      LOGICA_COLD_START_LIMIT_MS: 10000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+      - run: npm run package -w apps/desktop -- --publish never
+      # before the smoke test, which puts a file into the app for a moment
+      - run: npm run check:mac -w apps/desktop
+      - run: npm run smoke -w apps/desktop

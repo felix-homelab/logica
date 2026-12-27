@@ -51,3 +51,8 @@ win:
   icon: build/icon.ico
 mac:
   target: dmg
+  # "-" is an ad hoc signature over the finished app: without one macOS calls a downloaded app
+  # damaged (issue 434). It says the app is whole, not who made it; that needs a Developer ID.
+  identity: "-"
+  # the hardened runtime is for notarisation, and would refuse libraries signed ad hoc
+  hardenedRuntime: false

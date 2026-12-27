@@ -77,9 +77,11 @@ Logica 0.3.0 is the latest release. Get it from the
 | **macOS** (Apple silicon) | `Logica-0.3.0-arm64.dmg` | `logica-0.3.0-macos-arm64` |
 | **Linux** (x64) | `Logica-0.3.0.AppImage` | `logica-0.3.0-linux-x64` |
 
-`SHA256SUMS` is there to check a download. The installers are not code-signed, so your system
-asks once whether you trust them; [install](docs/user/install.md) says what to click, and how to
-set up the analyser (nothing on macOS, the WinUSB driver on Windows, a udev rule on Linux).
+`SHA256SUMS` is there to check a download. The installers carry no certificate that says who made
+them, so your system asks once whether you trust them; [install](docs/user/install.md) says what to
+click, and how to set up the analyser (nothing on macOS, the WinUSB driver on Windows, a udev rule
+on Linux). macOS may say that Logica 0.3.0 is damaged. It is not: [one command](docs/user/install.md#macos-says-that-logica-is-damaged)
+opens it.
 
 ## Try it in two minutes, without hardware
 

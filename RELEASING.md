@@ -17,6 +17,7 @@ The first release is v0.1.0.
 - [The DLA's FPGA design](#the-dlas-fpga-design)
 - [Carrying an approved package](#carrying-an-approved-package)
 - [Bootloader releases](#bootloader-releases)
+- [DLA firmware releases](#dla-firmware-releases)
 - [Maintenance branches](#maintenance-branches)
 - [Supported versions](#supported-versions)
 - [Security releases](#security-releases)
@@ -86,6 +87,8 @@ interfaces; a change to them is noted in the changelog but is not a MAJOR change
 - **Bootloader tags** are `dla-bootloader-v` plus the bootloader's version
   (`dla-bootloader-v0.1.0`), signed and immutable in the same way
   ([Bootloader releases](#bootloader-releases)).
+- **DLA firmware tags** are `dla-firmware-v` plus the package's version (`dla-firmware-v0.1.0`),
+  signed and immutable in the same way ([DLA firmware releases](#dla-firmware-releases)).
 - The release workflow builds only from tags that match the release pattern:
 
   ```
@@ -179,8 +182,9 @@ branch described in [Patch releases](#patch-releases).
    - Breaking changes have upgrade notes.
 3. **Release candidate.**
    - A PR from `improvement/release-vX.Y.0-rc.1`, titled `chore(release): vX.Y.0-rc.1`, runs
-     `node scripts/set-version.mjs X.Y.0-rc.1` and nothing else; it carries `no-changelog`. Merge
-     it on green CI.
+     `node scripts/set-version.mjs X.Y.0-rc.1` and nothing else, except when it asks for a new
+     [DLA firmware package](#the-dlas-firmware-package); it carries `no-changelog`. Merge it on
+     green CI.
    - Tag the merge commit and push the tag:
      `git tag -s vX.Y.0-rc.1 -m "Logica X.Y.0-rc.1"`, then `git push origin vX.Y.0-rc.1`. The
      release workflow builds the draft (step 6); publish it as it is, a pre-release.
@@ -212,14 +216,18 @@ branch described in [Patch releases](#patch-releases).
      `## [Unreleased]`, which must not be empty;
    - a **draft** GitHub release `Logica X.Y.Z` with those notes, marked as a pre-release for an rc
      tag;
-   - the unsigned installers and update feeds from electron-builder: NSIS on Windows, AppImage on
-     Linux, dmg on macOS;
+   - the installers and update feeds from electron-builder: NSIS on Windows, AppImage on Linux, dmg
+     on macOS. None has a certificate. The macOS app has an ad hoc signature, which says that it is
+     whole but not who made it; the run fails when that signature is not valid
+     (`npm run check:mac -w apps/desktop`), because macOS then calls the app damaged;
    - the standalone command-line tool `logica-<version>-<os>-<arch>` (`.exe` on Windows) for
      Linux x64, Windows x64 and macOS arm64;
    - `SHA256SUMS` over every file of the release.
 7. **Publish.** Check the draft: every file is there, the notes read well. Add a short note that
-   the installers are unsigned (how to open them on Windows and macOS) and what was not tried
-   (for example macOS). Publish it. From then on installed copies on Windows and Linux are
+   the installers have no certificate, how to open them on Windows and macOS (the words of
+   [docs/user/install.md](docs/user/install.md)), and what was not tried (for example macOS). On a
+   Mac, download the disk image with a browser and open the app from it: only a browser's download
+   gets the mark that makes macOS check the signature. Publish it. From then on installed copies on Windows and Linux are
    offered the update.
 8. **Close.**
    - On a Windows and a Linux machine with the release candidate installed, the app offers the
@@ -240,24 +248,33 @@ carry one version of their own (ADR 0022), 0.1.0 at the first release.
 
 - **Version:** SemVer, in `firmware/application/Cargo.toml`; `scripts/set-version.mjs` leaves it
   alone. It changes in the pull request that makes a release of the package.
-- **Tag:** `dla-firmware-vX.Y.Z` is the proposal. There is no release workflow for it yet, so
-  nothing is tagged.
+- **Tag:** `dla-firmware-vX.Y.Z`, with releases of its own
+  ([below](#dla-firmware-releases)). Until the package is taken out of Logica's release workflow,
+  that can still carry one too ([below](#the-dlas-firmware-package)).
 - **Updates:** an analyser is compared with the package by what it holds, never by which number
   is higher: analysers from the bench say 0.2.0.
 
 ## The DLA's FPGA design
 
 The bitstream in the firmware package is built from source by the maintainer's build server and
-ships as a release file; it is never committed (ADR 0019). **No workflow does this yet, and the real
-server has not been asked by the script** (#240): what is here is run by hand.
+ships as a release file; it is never committed (ADR 0019). The release workflow runs this script
+([below](#the-dlas-firmware-package)); by hand it is:
 
 ```sh
 node scripts/gateware-build.mjs --commit <40 hex digits> --out target/dla-release
 ```
 
-- **Before the first run** the server needs an account for this, with the role builder in a team
-  that holds only this project, and a token of that account with an expiry date and without
-  administrator rights.
+- **Before the first run** the server needs a project for the release build alone,
+  `felix-homelab/logica-ci` (`project` in `gateware/release.json`), an account with the role builder
+  in a team that holds only that project, and a token of that account with an expiry date and
+  without administrator rights. The script passes the repository's address, the build script, the
+  suite's version and the seeds with every build, so no setting of the project is relied on.
+- **For the workflow** the maintainer makes the GitHub environment `dla-build` before its first run
+  (GitHub makes a missing one by itself, without protection): required reviewer the maintainer,
+  deployments only from the branch `main` and tags `v*-rc.*` and `dla-firmware-v*`, and the two
+  values below as its secrets. Before the first `dla-firmware-v*` tag the maintainer also applies
+  the tag ruleset (`node .github/repo-settings.mjs --apply`), so that only they can make such a
+  tag and nobody can move it.
 - `LOGICA_BUILD_SERVER_URL` and `LOGICA_BUILD_SERVER_TOKEN` in the environment hold the server's
   address (`https://`) and the token. They are taken from nowhere else and never printed or written;
   a person sets them, not an assistant.
@@ -269,17 +286,39 @@ node scripts/gateware-build.mjs --commit <40 hex digits> --out target/dla-releas
   tries (`seeds`), is cancelled. A run that is
   itself stopped, with Ctrl+C for example, leaves its build running on the server.
 
+## The DLA's firmware package
+
+`firmware/release/dla32.json` says which package a release of Logica carries. The release workflow
+puts it into the installers and adds it, with both images and `design.json`, to the draft.
+
+| The file | A release candidate | A final release |
+|---|---|---|
+| does not exist | carries none | carries none |
+| `{ "state": "candidate" }` | has a new package made, after the maintainer approves the job | fails |
+| the record of an approved package | carries that one, when nothing in it changed | the same |
+
+1. The release candidate's pull request also sets the file to `{ "state": "candidate" }`. The tag
+   then builds the firmware from its commit and asks the build server for the design of the same
+   commit. The draft also gets `logica-dla32-X.Y.Z-record.json`.
+2. The bench tests the package **from that draft** on an analyser, before the draft is published.
+3. A pull request replaces `firmware/release/dla32.json` with the record. Merging it is the
+   maintainer's approval. The candidate has to be published by then, as the release downloads the
+   package from it and checks its build attestation.
+
+The attestation shows that this workflow published these bytes from that commit, not that the
+build server built the design honestly; the release notes say so. A run started by hand on `main`
+makes a package as an artifact of the run and publishes nothing, to try the server. The workflow has
+not run with a package yet. A package made on somebody's computer has no attestation, so it can be
+tested but not approved.
+
 ## Carrying an approved package
 
 A release may carry a DLA package that was approved before, under its old version, **only when it is
 unchanged** (decided 2026-12-26). Any change needs a release candidate with a new package, tested on
 a device and approved by the maintainer.
 
-After the test, `node scripts/dla-package.mjs record` makes the record of the package from
-`design.json`, the candidate's tag and the three files. The maintainer approves it by merging it as
-`firmware/release/dla32.json`, which does not exist yet.
-
-`node scripts/dla-package.mjs unchanged` then compares it with the commit to be released:
+`node scripts/dla-package.mjs record` makes the record of the package from `design.json`, the
+candidate's tag and the three files. `node scripts/dla-package.mjs unchanged` compares it with the commit to be released:
 
 | Compared | With what the record says |
 |---|---|
@@ -328,6 +367,56 @@ and its version should name what an analyser holds, not which release of the app
   ([Withdrawing a release](#withdrawing-a-release)): marked, followed by a fixed version, never
   deleted.
 
+## DLA firmware releases
+
+The firmware package for the DLA-32 Plus is released apart from Logica (ADR 0025), so that a new
+firmware or FPGA design needs no new Logica. The workflow `release-dla-firmware`
+(`.github/workflows/release-dla-firmware.yml`) builds it.
+
+- **Version:** [above](#the-dlas-firmware-version). `firmware/application/CHANGELOG.md` is the
+  package's changelog, and `firmware/application/needs.json` names the oldest Logica and
+  bootloader the package works with; change it when that changes.
+- **Release PR,** titled `chore(release): dla-firmware X.Y.Z`, with the `no-changelog` label: it
+  sets the version in `firmware/application/Cargo.toml` and renames `## [Unreleased]` in the
+  package's changelog to `## [X.Y.Z] - YYYY-MM-DD`, with a new empty `## [Unreleased]` above it.
+  The first release was prepared together with these rules.
+- **Tag** the merge commit, signed, with the changelog section as the message:
+  `git tag -s dla-firmware-vX.Y.Z --cleanup=verbatim -F <file>`, then
+  `git push origin dla-firmware-vX.Y.Z`.
+- **Build.** The workflow first checks the tag (annotated, its signature verified by GitHub, on
+  `main`), the version and the changelog. Approve the job "Make the DLA firmware package" for the
+  environment `dla-build`. It
+  has the [FPGA design](#the-dlas-fpga-design) built, makes the package, attests the files and
+  prints their SHA-256. The result is a **draft** release `DLA firmware X.Y.Z`, never the latest
+  one, with `logica-dla32-X.Y.Z.fw`, both images, `-design.json`, the description
+  `logica-dla32-X.Y.Z.json` and `SHA256SUMS`.
+- **Test the draft's files.** They are what gets published. Note in the test record the SHA-256
+  of the `.fw` and of both images that you tested (`shasum -a 256` on the files you installed).
+  Tests count for an image by its SHA-256: when both images equal tested ones and the bootloader
+  is the same, install the draft's `.fw` with the app, compare what the analyser holds, unplug it
+  and plug it in once, and make one capture per channel group. Otherwise all tests run again.
+- **A draft that fails** its tests is not published, and its number is not used again. Delete the
+  draft (`gh release delete dla-firmware-vX.Y.Z`, without `--cleanup-tag`: the tag stays), do not
+  run its workflow again, and release the fix as the next version with a release PR.
+- **Sign the description,** which approves the release, with one command from an up to date
+  checkout of `main`, with `gh` logged in. The three SHA-256s are the ones in the test record:
+
+  ```sh
+  node scripts/dla-sign.mjs --version 0.1.0 --package <.fw> --firmware <-firmware.bin> --fpga <-fpga.bin>
+  ```
+
+  It downloads the draft, checks every file against `SHA256SUMS`, verifies the build attestation of
+  `SHA256SUMS` and of the description, and compares the draft with what you tested. A draft can be
+  built again until it is signed: if it was, and holds other files, nothing is signed and the
+  command says which file differs. Then it signs with the key that signs the tags
+  (`git config user.signingkey`, namespace `logica-dla-firmware`) and adds
+  `logica-dla32-X.Y.Z.json.sig` to the draft. A run of the workflow stops at a signed draft.
+- **Publish:** `gh release edit dla-firmware-vX.Y.Z --draft=false --latest=false`. Then check that
+  [the latest release](https://github.com/felix-homelab/logica/releases/latest) is still Logica's.
+- **A trial without a tag:** run the workflow by hand on `main`
+  (`gh workflow run release-dla-firmware.yml`). It makes the package as an artifact of the run and
+  publishes nothing.
+
 ## Maintenance branches
 
 - `release/<major>.<minor>` is created from the latest tag of that minor when its first patch
@@ -373,7 +462,8 @@ When a release turns out to be broken:
 
 Logica has one maintainer, who holds every role:
 
-- **Release manager:** merges the release PRs, creates and signs every `v*` and `dla-bootloader-v*` tag, publishes the
+- **Release manager:** merges the release PRs, creates and signs every `v*`, `dla-bootloader-v*` and
+  `dla-firmware-v*` tag, publishes the
   drafts, runs the checklist and owns the release issue.
 - **Tester:** runs the manual tests and the benchmarks on the release candidate, on Windows and
   Linux, and records the results in the release issue.

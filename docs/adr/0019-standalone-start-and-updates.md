@@ -4,6 +4,11 @@ Status: accepted 2026-12-24, with [the maintainer's answers](#the-maintainers-an
 it are built and others are not; [what is built](#what-is-built) says which. The design and the
 slices it is built in are in [#240](https://github.com/felix-homelab/logica/issues/240).
 
+**[ADR 0025](0025-dla-firmware-has-releases-of-its-own.md) replaces parts of this record** (2026-12-27): the package does
+not come with the app, Logica downloads it when the person asks and checks a signature, and a tested
+draft is published as it is, without a record of an approved candidate. What is built still follows
+the text below.
+
 ## Context
 
 The goal of the first firmware release is every feature of the stock firmware (Buffer mode and
@@ -200,7 +205,7 @@ As of 2026-12-24. "On a device" means the maintainer's DLA-32 Plus.
 | The app carrying and offering the package | Built; tested with a pretend analyser. No build carries a package, so nothing is offered yet; that waits for the first write of U38 on a device |
 | An analyser with our firmware can be updated, and says when it needs it | Built; tested on the computer, not run on a device |
 | The script that asks the build server, its gate, and the check that an approved package is unchanged | Built (`scripts/gateware-build.mjs`, `scripts/dla-package.mjs`); tested against a made-up server, not run against the real one |
-| The release workflow that runs them | Not built |
+| The release workflow that runs them | Built (2026-12-27, `.github/workflows/release.yml`); has not run with a package, and needs the GitHub environment `dla-build` first |
 
 ## The maintainer's answers
 

@@ -17,6 +17,7 @@
     "test": "node --test \"test/*.test.mjs\"",
     "package": "electron-builder",
     "package:dir": "electron-builder --dir",
+    "check:mac": "node scripts/check-mac-signature.mjs",
     "smoke": "node scripts/smoke.mjs",
     "test:e2e": "playwright test"
   },

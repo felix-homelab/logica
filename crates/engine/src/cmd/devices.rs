@@ -50,9 +50,9 @@ pub struct DeviceRef {
 
 /// Fills the catalogue on first use. With `rescan`, drivers whose devices come and go (the
 /// virtual analyser) are asked again; devices that are open stay listed. Not while a capture runs:
-/// a driver may take a second to answer (the DLA's opens the analyser, and tries for that long when
-/// it is in use), nothing takes in what the capture's device brings meanwhile, and samples are lost
-/// (issue #396).
+/// a driver may take a while to answer (the DLA's opens an analyser that is not open here and asks
+/// it what it is), nothing takes in what the capture's device brings meanwhile, and samples are
+/// lost (issue #396).
 fn catalogue(e: &mut Engine, rescan: bool) {
     let first = e.catalogue.is_empty();
     if !first && (!rescan || e.is_capturing()) {

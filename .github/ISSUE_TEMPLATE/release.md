@@ -16,6 +16,6 @@ Process: `RELEASING.md`, section "Release process".
 - [ ] Benchmarks (`cargo bench`, the cold start from `npm run smoke -w apps/desktop`) recorded in `docs/development/benchmarks.md`, the other window budgets looked at by hand; any regression above 10 % against the last release explained
 - [ ] Release PR `chore(release): vX.Y.Z` merged on green CI (version set, changelog section dated, links updated)
 - [ ] Signed tag `vX.Y.Z` pushed; the release workflow green; draft has installers, `logica` binaries, `SHA256SUMS`
-- [ ] Draft published; notes say "unsigned" and what was not tried
+- [ ] Draft published; notes say how to open the installers (no certificate) and what was not tried; the macOS app opened from a browser's download
 - [ ] Patch from a maintenance branch: changelog section merged back into `main`
 - [ ] Milestone and this issue closed

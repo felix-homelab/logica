@@ -5,6 +5,7 @@
 //! [`Transport`] calls. The replay transport answers driver tests from a fixed script; the
 //! record transport follows.
 
+mod held;
 pub mod replay;
 
 use std::collections::{HashMap, VecDeque};
@@ -15,6 +16,14 @@ use std::time::{Duration, Instant};
 use crate::{ControlRequest, DeviceError, TransferDone, Transport};
 use nusb::MaybeFuture;
 use nusb::transfer::{Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, Recipient, TransferError};
+
+use held::{Held, Hold};
+
+/// The devices this process has open, by any transport.
+static HELD: Held<nusb::DeviceId> = Held::new();
+
+/// How often claiming the interface is tried again, 100 ms apart.
+const CLAIM_AGAIN: u32 = 10;
 
 /// A bulk transfer that has been submitted and is waiting for its completion.
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +63,8 @@ pub struct NusbTransport {
     speed: Option<&'static str>,
     /// The endpoint of the last transfer that failed.
     failed: Option<u8>,
+    /// Last, so that the device counts as closed only when the fields above have let go of it.
+    _hold: Hold<'static, nusb::DeviceId>,
 }
 
 /// Where a device is: its bus and the hub ports, "1/2.3". The port path alone is the same on
@@ -107,9 +118,21 @@ impl UsbDevice {
         location(self.0.bus_id(), &port_of(&self.0))
     }
 
-    /// Opens it and claims its interface.
+    /// Whether this process has it open. Opening it again would be refused, so a driver leaves it
+    /// out when it lists its devices.
+    pub fn is_open_here(&self) -> bool {
+        HELD.has(self.0.id())
+    }
+
+    /// Opens it and claims its interface, trying for about a second while it is in use.
     pub fn open(&self) -> Result<NusbTransport, DeviceError> {
-        NusbTransport::claim(&self.0)
+        NusbTransport::claim(&self.0, CLAIM_AGAIN)
+    }
+
+    /// [`Self::open`] for a list, which others wait for: what another program holds is refused at
+    /// once. Only what this process closed a moment ago is tried for longer.
+    pub fn open_to_list(&self) -> Result<NusbTransport, DeviceError> {
+        NusbTransport::claim(&self.0, if HELD.settles(self.0.id()) { CLAIM_AGAIN } else { 0 })
     }
 }
 
@@ -126,7 +149,7 @@ impl NusbTransport {
         &self.location
     }
 
-    fn claim(info: &nusb::DeviceInfo) -> Result<Self, DeviceError> {
+    fn claim(info: &nusb::DeviceInfo, again: u32) -> Result<Self, DeviceError> {
         let port = port_of(info);
         let location = location(info.bus_id(), &port);
         let speed = info.speed().map(|s| match s {
@@ -151,10 +174,10 @@ impl NusbTransport {
                 .map_err(|error| failed("The analyser could not be configured", error))?;
         }
         // macOS keeps the interface claimed for a moment after the previous owner closes it:
-        // a program that reopens the DLA straight away is refused. Retry for about a second.
+        // a program that reopens the DLA straight away is refused. So it can be tried `again`.
         let mut last = None;
         let mut claimed = None;
-        for attempt in 0..=10 {
+        for attempt in 0..=again {
             match device.claim_interface(0).wait() {
                 Ok(interface) => {
                     claimed = Some(interface);
@@ -162,7 +185,7 @@ impl NusbTransport {
                 }
                 Err(error) => {
                     last = Some(error);
-                    if attempt < 10 {
+                    if attempt < again {
                         std::thread::sleep(Duration::from_millis(100));
                     }
                 }
@@ -185,6 +208,7 @@ impl NusbTransport {
             location,
             speed,
             failed: None,
+            _hold: HELD.hold(info.id()),
         })
     }
 

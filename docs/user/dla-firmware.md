@@ -6,17 +6,21 @@ For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware
 
 **Experimental. Until the points below change, this page is preparation, not an invitation.**
 
-- **No released build carries the firmware.** Logica 0.3.0 works with an analyser that runs a
-  test build of it, but has no package to install. There is no package to download either.
+- **No release carries or offers the firmware yet.** The package gets releases of its own, named
+  "DLA firmware" (RELEASING.md, "DLA firmware releases"); none is published. Logica installs a
+  downloaded package with "Update firmware…", then "Choose a file…".
 - **It has run on one analyser only.**
-- **Writing the FPGA's flash has run on a device, but little.** Installing the firmware needs it.
-  On 2026-12-26, with bootloader 0.1.1, an update wrote our design there, and after unplugging
-  the analyser started it from the flash and captured right. A power cut during an update has not
-  been tried.
-- **Much of what follows has not run on a device.** Most runs there used test images older than
-  today's code, installed with a bench tool, with the FPGA design loaded from the computer. "On a
-  device" below means that one analyser. "Not run on a device" means tested on a computer only,
-  against a simulation or a stand-in.
+- **A fault after plugging in is open.** When the signal on the inputs begins only after the
+  analyser was plugged in, 23 to 25 of the 32 inputs stayed HIGH, in 12 of 12 such starts
+  (2026-12-27). With the signal already running, 4 of 4 starts read right. FNIRSI's firmware was
+  not tried this way.
+- **Writing the FPGA's flash has run on that one analyser only,** and a power cut during an update
+  has not been tried. Installing the firmware needs that write. On 2026-12-26, with bootloader
+  0.1.1, an update wrote our design there, and after unplugging the analyser started it from the
+  flash and captured right.
+- **Much of what follows has not run on a device in the form to be released.** "On a device"
+  below means that one analyser. "Not run on a device" means tested on a computer only, against a
+  simulation or a stand-in.
 
 ## What it is
 
@@ -27,8 +31,8 @@ Three parts:
 - **The firmware** for that microcontroller.
 - **A design for the FPGA**, the chip that samples the inputs.
 
-The firmware and the FPGA design belong together in one file. A build of the app that carries it
-writes both after you confirm.
+The firmware and the FPGA design belong together in one file. Logica writes both after you
+confirm.
 
 ## What it does, and what is different
 

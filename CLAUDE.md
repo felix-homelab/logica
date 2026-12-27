@@ -94,8 +94,7 @@ summary, changed in the same PR as they are.
   bootloader's version is in `firmware/bootloader/Cargo.toml`, its changelog beside it, its
   tags are `dla-bootloader-vX.Y.Z` (ADR 0017); a change to its image changes both. Its firmware
   package's version is in `firmware/application/Cargo.toml` and changes in the PR that releases
-  the package, its changes stay in `CHANGELOG.md`, and its proposed tag is
-  `dla-firmware-vX.Y.Z`, with no release workflow yet (ADR 0022).
+  the package, its changelog is beside it, and its tags are `dla-firmware-vX.Y.Z` (ADR 0025).
 - A PR that adds or renames a CI job updates the required checks in `.github/repo-settings.mjs`.
 
 ## Definition of done

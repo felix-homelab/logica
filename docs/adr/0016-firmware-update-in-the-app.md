@@ -2,6 +2,10 @@
 
 Status: accepted (December 2026)
 
+[ADR 0025](0025-dla-firmware-has-releases-of-its-own.md), accepted 2026-12-27, decides more than this record, and is not built yet:
+Logica may download our firmware package, and replacing the bootloader gets a warning screen of its
+own and needs a signed image.
+
 [ADR 0019](0019-standalone-start-and-updates.md), accepted 2026-12-24, is in force and
 changes two things this record first said. An analyser in the bootloader can be asked its model:
 that is built, and the text below is amended. The file is no longer only FNIRSI's: the driver
