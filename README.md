@@ -42,8 +42,8 @@
   It works in your session, every action is recorded under its name, and you can undo it.
 - **Open software for the FNIRSI DLA-16 Plus and DLA-32 Plus.** Buffer and Stream capture up to
   1 GS/s, the hardware trigger and the PWM outputs, without the vendor program. An open
-  bootloader, firmware and FPGA design are being built in this repository; they run on the bench
-  and are not for installing.
+  bootloader, firmware and FPGA design are being built in this repository. The bootloader is out
+  as an experimental release; no release carries the firmware or the design yet.
 - **Long captures stay small and quick.** Captures are stored as changes, not samples: in our
   [benchmarks](docs/development/benchmarks.md) five billion samples on eight channels are a
   14.5 MB file.
@@ -149,6 +149,18 @@ firmware is and takes: [the DLA-32 Plus page](docs/user/dla-firmware.md). What i
 with 512 MB of DDR3), the official update package and the ways to dump the device is written
 down: [firmware](devices/fnirsi-dla/docs/FIRMWARE.md) ·
 [dumping](devices/fnirsi-dla/docs/DUMPING.md) · [USB protocol](devices/fnirsi-dla/docs/PROTOCOL.md).
+
+Logica's own firmware and FPGA design against FNIRSI's on the DLA-32 Plus, in short. The full
+comparison, with what was and was not measured, is in
+[PERFORMANCE.md](devices/fnirsi-dla/docs/PERFORMANCE.md).
+
+| | FNIRSI's (as delivered) | Logica's own (experimental) |
+|---|---|---|
+| Stream, highest rate offered | 1 GS/s on 2 channels to 50 MS/s on 32 | the same |
+| Loss with real signals | TO MEASURE | TO MEASURE |
+| Loss reported | no | yes |
+| Threshold | -5 to +5 V | fixed, for 3.3 V logic |
+| Buffer mode, DLA-16 Plus | yes (the DLA-16 Plus not run with Logica) | no |
 
 Want another analyser supported? [Writing a driver](docs/development/drivers.md) says how; a
 driver is one crate under `devices/`.

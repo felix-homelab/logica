@@ -88,7 +88,12 @@ Logica
     │   Goal: compression, more stable than the stock device, and better than it
     │   (gateware/README.md). Samples go from the inputs through our FPGA design and
     │   our firmware to the computer on the bench: 100 MS/s of 32 channels. The app
-    │   does not load the design, and nothing of it is for installing yet.
+    │   does not load the design. The bootloader is out as an experimental release
+    │   (0.1.1); no release carries the firmware or the design.
+    │
+    ├── [~] Compared with FNIRSI's firmware and design on a device
+    │       (devices/fnirsi-dla/docs/PERFORMANCE.md): the document is prepared, nothing
+    │       measured yet
     │
     ├── [x] Bootloader for the MCU (firmware/bootloader)
     │   ├── [x] Checks the application at every start; flash commands over USB 2;
