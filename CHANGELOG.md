@@ -14,7 +14,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   after you confirm. It is experimental and tried on one analyser only. Installing the bootloader
   means opening the case once and erases FNIRSI's bootloader for good. It captures on USB 3 only,
   has no Buffer mode, and its threshold is set for 3.3 V logic. Read
-  [the firmware's page](docs/user/dla-firmware.md) first. (#PR)
+  [the firmware's page](docs/user/dla-firmware.md) first. (#432)
 
 ## [0.3.0] - 2026-12-27
 
