@@ -110,7 +110,7 @@ Where the trigger's edge lies in a streamed capture.
 | | FNIRSI's | Ours |
 |---|---|---|
 | By design | The stream starts at the trigger; a chosen position works only in Buffer mode | Logica keeps 32 samples from before the trigger's sample |
-| Levels | Up to 16 | Up to 16; none with 1 or 2 channels at 1 GS/s |
+| Levels | Up to 16 | Up to 16, also with 1 or 2 channels at 1 GS/s |
 | Measured in this run | TO MEASURE | TO MEASURE |
 
 ## Threshold

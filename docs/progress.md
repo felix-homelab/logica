@@ -292,8 +292,9 @@ Logica
     │   │   │           report (its modes, the fold) answers a describe frame in simulation,
     │   │   │           read by the driver's reader, and on a device (2026-12-23). The driver asks
     │   │   │           for the folded modes (1 and 2 channels at 1 GS/s, unfolded in time order,
-    │   │   │           2.4 and 4.1 GS/s through the host's intake; no trigger when folded);
-    │   │   │           tested against the fake firmware; folded captures ran through the driver on
+    │   │   │           2.4 and 4.1 GS/s through the host's intake; a trigger when folded needs
+    │   │   │           a design that says it can, as the release's does); tested against the
+    │   │   │           fake firmware; folded captures ran through the driver on
     │   │   │           a device on 2026-12-23 (build 228, below). Since builds 131,
     │   │   │           132 every width also samples at any rate of 1 GS/s divided by a whole
     │   │   │           number down to 1 MS/s (1-2-5 steps, the powers of two and the stock's
