@@ -687,10 +687,9 @@ So the first capture after opening the analyser begins with one that nobody sees
 ones not. When it fails, the capture asked for goes on without it; when it was stopped, the next
 capture does it again. Tested against the fake firmware only.
 
-In a capture of several analysers the DLA's first sample is taken that much later than the others'. A
-shared signal with a pattern still lines them up. Without one they are lined up at their starts, so the
-DLA is about 0.2 s off; with a steady clock the nearest edge is taken, which can be the wrong one. A
-second capture on the same connection has neither.
+In a capture of several devices the hidden capture runs before any of them starts (`Device::prepare`),
+and the others are started later by the time the threshold takes to settle (`Device::starts_after`).
+So the first samples of all are taken together, as close as in any other capture.
 
 ## The trigger
 

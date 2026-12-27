@@ -34,6 +34,7 @@ use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HOST_SILENT_MS, HSPI_AUX_PLA
 use super::outputs::{KEEP_EVERY, Keeper, Outputs, lock, of_design};
 use super::sent;
 use super::threshold::{Threshold, volts_of};
+use logica_fnirsi_dla_protocol::design::features::ThresholdSetting;
 use logica_fnirsi_dla_protocol::design::status::{Status, TriggerState};
 use logica_fnirsi_dla_protocol::packed::{
     Gap, Item, PackedError, Reader, Run, Sequencer, Start, StartRule, Taken, Width, runs_of_words,
@@ -1695,6 +1696,31 @@ impl<L: Link + Send> OurAnalyser<L> {
         self.may_be_stuck = stop.is_stopped();
     }
 
+    /// The threshold in volts, when the design says its voltages.
+    fn threshold(&self) -> Option<Threshold> {
+        self.report.as_ref().and_then(Threshold::of_design)
+    }
+
+    /// What a start for `config` sets, and the threshold's voltage where it is known.
+    fn setting_for(
+        &self,
+        config: &CaptureConfig,
+    ) -> Result<(InputsSetting, Option<ThresholdSetting>), DeviceError> {
+        let level = self.threshold().map(|offered| offered.setting(config.threshold_volts)).transpose()?;
+        let mut setting = self.setting;
+        if let Some(level) = level {
+            (setting.duty, setting.sign) = (level.duty, level.sign);
+        }
+        Ok((setting, level))
+    }
+
+    /// How long the inputs take to follow a start with `setting`; `None` when the design has that
+    /// threshold already.
+    fn settling(&self, setting: InputsSetting) -> Option<Duration> {
+        (self.threshold_set != Some((setting.duty, setting.sign)))
+            .then(|| self.threshold().map_or(SETTLE, |offered| offered.settle()))
+    }
+
     /// Captures, at the threshold `forced` when there is one, else at the one `config` asks for.
     fn capture(
         &mut self,
@@ -1722,12 +1748,7 @@ impl<L: Link + Send> OurAnalyser<L> {
             .filter(|_| table.is_some())
             .map_or(0, |caps| u64::from(caps.words_before) * u64::from(32 / width.bits()));
         // a design that says its voltages gets the one asked for; else the threshold stays as it is
-        let threshold = self.report.as_ref().and_then(Threshold::of_design);
-        let level = threshold.map(|offered| offered.setting(config.threshold_volts)).transpose()?;
-        let mut setting = self.setting;
-        if let Some(level) = level {
-            (setting.duty, setting.sign) = (level.duty, level.sign);
-        }
+        let (setting, level) = self.setting_for(config)?;
         let setting = forced.unwrap_or(setting);
         let kept = KEPT_BEFORE_TRIGGER.min(config.samples.saturating_sub(1));
         let skip = (before * u64::from(plan.times)).saturating_sub(kept);
@@ -1769,8 +1790,7 @@ impl<L: Link + Send> OurAnalyser<L> {
         // the settling time of a new threshold: a start that fails may have set it all the same.
         // The samples of a forced one are dropped, so nothing waits for it.
         let set = Some((setting.duty, setting.sign));
-        let settle = (forced.is_none() && self.threshold_set != set)
-            .then(|| threshold.map_or(SETTLE, |offered| offered.settle()));
+        let settle = self.settling(setting).filter(|_| forced.is_none());
         self.threshold_set = None;
         let started = match (settings, &plan.map, trigger) {
             (Some(settings), map, trigger) => {
@@ -2033,6 +2053,17 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
         &self.capabilities
     }
 
+    fn prepare(&mut self, stop: &StopSignal) {
+        if self.may_be_stuck {
+            self.free_inputs(stop);
+        }
+    }
+
+    fn starts_after(&self) -> Duration {
+        let setting = self.config.as_ref().and_then(|config| self.setting_for(config).ok());
+        setting.and_then(|(setting, _)| self.settling(setting)).unwrap_or_default()
+    }
+
     fn configure(&mut self, config: &CaptureConfig) -> Result<(), DeviceError> {
         // firmware that says what it finds has the list refuse it already
         if let Some(why) = self.report.as_ref().and_then(Report::too_new) {
@@ -2060,9 +2091,7 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
     fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
         let config =
             self.config.clone().ok_or_else(|| DeviceError::new("Configure the DLA before capturing."))?;
-        if self.may_be_stuck {
-            self.free_inputs(stop);
-        }
+        self.prepare(stop);
         let result = self.capture(&config, None, sink, stop);
         // after an error nothing is left driving; one that is gone has no power and takes no command
         let gone = result.is_err() && self.gone();

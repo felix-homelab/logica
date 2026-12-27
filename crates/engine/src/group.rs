@@ -645,7 +645,17 @@ impl Drop for SaysPanic {
 
 /// Runs every member at once into `sink` as one capture and returns the devices with the result:
 /// the samples the capture reached, whether it was stopped, or why it failed.
-pub fn run(members: Vec<Member>, sink: &mut dyn BlockSink, stop: &StopSignal) -> RunResult {
+pub fn run(mut members: Vec<Member>, sink: &mut dyn BlockSink, stop: &StopSignal) -> RunResult {
+    // first what takes a time nobody can say, for every device; then a device that waits before its
+    // first sample is given that much of a start: so the first samples of all are taken together
+    std::thread::scope(|scope| {
+        let all: Vec<_> = members.iter_mut().map(|m| scope.spawn(move || m.device.prepare(stop))).collect();
+        for one in all {
+            // one that panicked fails, if it does, when it runs
+            let _ = one.join();
+        }
+    });
+    let longest = members.iter().map(|m| m.device.starts_after()).max().unwrap_or_default();
     let (tx, rx) = sync_channel::<(usize, Msg)>(QUEUE);
     let mut parts = Vec::new();
     let mut handles = Vec::new();
@@ -674,8 +684,10 @@ pub fn run(members: Vec<Member>, sink: &mut dyn BlockSink, stop: &StopSignal) ->
         let guard = SaysPanic { k, tx: tx.clone(), outputs: dev.capabilities().outputs as usize };
         let stop = stop.clone();
         let id = m.id;
+        let later = longest.saturating_sub(dev.starts_after());
         handles.push(std::thread::spawn(move || {
             let _guard = guard;
+            std::thread::sleep(later);
             let r = dev.run(&mut tagged, &stop).map_err(|e| e.0);
             let _ = tagged.send(Msg::Done(r));
             (id, dev)
@@ -727,6 +739,9 @@ pub fn run(members: Vec<Member>, sink: &mut dyn BlockSink, stop: &StopSignal) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
     use logica_device::{Capabilities, CaptureConfig, CaptureMode, DeviceInfo};
 
     /// A scripted device with two channels: CH0 sees a clock shared by every fake (its edges at
@@ -952,6 +967,76 @@ mod tests {
         let drift = rec.notes.iter().find_map(|n| n.strip_prefix("B's clock ran ")).unwrap();
         let ppm: f64 = drift.split(' ').next().unwrap().parse().unwrap();
         assert!((ppm - 300.0).abs() < 2.0, "{drift}");
+    }
+
+    /// A fake that takes `prepares` before it can start and waits `settles` before its first
+    /// sample, and notes when it did what.
+    struct Waits {
+        fake: Fake,
+        prepares: Duration,
+        settles: Duration,
+        log: Arc<Mutex<Vec<(&'static str, Instant)>>>,
+    }
+
+    impl Waits {
+        fn note(&self, what: &'static str) {
+            self.log.lock().unwrap().push((what, Instant::now()));
+        }
+    }
+
+    impl Device for Waits {
+        fn info(&self) -> &DeviceInfo {
+            self.fake.info()
+        }
+        fn capabilities(&self) -> &Capabilities {
+            self.fake.capabilities()
+        }
+        fn configure(&mut self, config: &CaptureConfig) -> Result<(), DeviceError> {
+            self.fake.configure(config)
+        }
+        fn prepare(&mut self, _: &StopSignal) {
+            std::thread::sleep(self.prepares);
+            self.note("prepared");
+        }
+        fn starts_after(&self) -> Duration {
+            self.settles
+        }
+        fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
+            let settles = !self.settles.is_zero();
+            self.note(if settles { "started, settles" } else { "started" });
+            std::thread::sleep(self.settles);
+            self.fake.run(sink, stop)
+        }
+        fn gone(&mut self) -> bool {
+            false
+        }
+        fn close(&mut self) {}
+    }
+
+    #[test]
+    fn a_device_that_prepares_and_settles_takes_its_first_sample_with_the_other() {
+        // in either order
+        for slow_first in [true, false] {
+            let log = Arc::default();
+            let device = |name: &str, slow: bool| {
+                let time = |ms| if slow { Duration::from_millis(ms) } else { Duration::ZERO };
+                let (fake, log) = (fake(name, 1000.0, 0.0), Arc::clone(&log));
+                Member {
+                    id: name.into(),
+                    label: name.into(),
+                    device: Box::new(Waits { fake, prepares: time(200), settles: time(300), log }),
+                    align: None,
+                }
+            };
+            let members = vec![device("A", slow_first), device("B", !slow_first)];
+            run(members, &mut Rec::default(), &StopSignal::new()).1.unwrap();
+            let log = log.lock().unwrap();
+            let order: Vec<_> = log.iter().map(|(what, _)| *what).collect();
+            assert_eq!(order, ["prepared", "prepared", "started, settles", "started"]);
+            // 300 ms, less what a busy computer takes to start a thread
+            let earlier = log[3].1 - log[2].1;
+            assert!(earlier > Duration::from_millis(150), "{earlier:?}");
+        }
     }
 
     #[test]

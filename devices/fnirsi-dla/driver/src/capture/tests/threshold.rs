@@ -220,6 +220,30 @@ fn the_first_capture_after_plugging_in_frees_the_inputs_first() {
 }
 
 #[test]
+fn beside_other_devices_the_inputs_are_freed_before_the_common_start() {
+    // what a capture on its own sends
+    let mut alone = long_run();
+    capture_all(&mut plugged_in(&mut alone), &StopSignal::new());
+    waits();
+
+    let mut bench = long_run();
+    let mut device = plugged_in(&mut bench);
+    device.configure(&stream_config((0..32).collect(), 50e6, 1_000)).unwrap();
+    device.prepare(&StopSignal::new());
+    assert_eq!(waits(), [], "that is for the start");
+    assert_eq!(device.starts_after(), super::super::SETTLE, "the others start that much later");
+    capture_all(&mut device, &StopSignal::new());
+    assert_eq!(waits(), [super::super::SETTLE]);
+    // the next capture of the connection
+    device.prepare(&StopSignal::new());
+    assert_eq!(device.starts_after(), Duration::ZERO);
+    drop(device);
+    assert_eq!(thresholds(&bench), [FREEING, NORMAL], "once");
+    assert_eq!(bench.codes, alone.codes, "the analyser is told the same as by a capture on its own");
+    assert_eq!(bench.fake.chip.sent, alone.fake.chip.sent);
+}
+
+#[test]
 fn a_new_analyser_frees_its_inputs() {
     let mut bench = long_run();
     let analyser = OurAnalyser::new(Firmware::identify(&mut bench).unwrap(), dla_info());

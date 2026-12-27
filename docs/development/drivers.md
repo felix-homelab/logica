@@ -77,8 +77,12 @@ are the first device's, then the next one's, numbered on and named by device ("B
 first of them ended; one device stopping or failing stops the others, keeping what all delivered.
 
 Devices do not share a clock. Without help they are lined up at their starts, which is close but
-not exact, and they drift apart by their clocks' difference. With `align` (the channel on each
-device that sees one shared signal) the merger lines them up by that signal's rising edges:
+not exact, and they drift apart by their clocks' difference. What a device has to do before it can
+start, as the DLA with Logica's firmware frees its inputs, it does in `prepare`, before any of them
+starts. A device that then waits before its first sample, as the DLA does for a new threshold to
+settle, says for how long (`starts_after`), and the others are started that much later. With `align`
+(the channel on each device that sees one shared signal) the merger lines them up by that signal's
+rising edges:
 
 - It waits for 0.2 s of signal on every device, then finds the shift that puts most of a device's
   first rising edges within a twentieth of the usual spacing of the first device's. Between

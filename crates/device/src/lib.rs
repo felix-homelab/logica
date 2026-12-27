@@ -441,6 +441,16 @@ pub trait Device: Send {
     fn capabilities(&self) -> &Capabilities;
     /// Accepts a configuration or explains why it is impossible.
     fn configure(&mut self, config: &CaptureConfig) -> Result<(), DeviceError>;
+    /// Does what the next [`Self::run`] would do before its start and that takes a time nobody can
+    /// say beforehand. Called only in a capture of several devices, before any of them starts, as
+    /// they are lined up at their starts; a device on its own does it in `run`. It ends soon after
+    /// `stop`. What goes wrong here is for `run` to say.
+    fn prepare(&mut self, _stop: &StopSignal) {}
+    /// How long the next [`Self::run`] waits between its start and its first sample, for something
+    /// that has to settle. In a capture of several devices the others are started that much later.
+    fn starts_after(&self) -> Duration {
+        Duration::ZERO
+    }
     /// Captures with the last configuration until done or stopped.
     fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError>;
     /// Sets one hardware output. Only the app calls this after the person confirms; the
