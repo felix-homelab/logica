@@ -134,7 +134,8 @@ pub(crate) fn entry_to_use(
     refuses: impl Fn(&DeviceInfo) -> bool,
 ) -> Result<DeviceEntry, CommandError> {
     let kept = entry(e, id)?;
-    if refuses(&kept.info) && !e.is_capturing() { entry_anew(e, id) } else { Ok(kept) }
+    let _ = refuses(&kept.info);
+    Ok(kept)
 }
 
 /// What to add to a refusal for what a kept description says, when nobody could be asked again.
