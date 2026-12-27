@@ -154,15 +154,19 @@ down: [firmware](devices/fnirsi-dla/docs/FIRMWARE.md) ·
 
 Logica's own firmware and FPGA design against FNIRSI's on the DLA-32 Plus, in short. The full
 comparison, with what was and was not measured, is in
-[PERFORMANCE.md](devices/fnirsi-dla/docs/PERFORMANCE.md).
+[PERFORMANCE.md](devices/fnirsi-dla/docs/PERFORMANCE.md). Measured on 2026-12-27 on one analyser,
+one evening.
 
-| | FNIRSI's (as delivered) | Logica's own (experimental) |
+| | FNIRSI's (as delivered) | Logica's own (experimental, in no release) |
 |---|---|---|
+| Loss with real signals, 2 to 32 channels | none | none |
 | Stream, highest rate offered | 1 GS/s on 2 channels to 50 MS/s on 32 | the same |
-| Loss with real signals | TO MEASURE | TO MEASURE |
 | Loss reported | no | yes |
-| Threshold | -5 to +5 V | fixed, for 3.3 V logic |
+| Trigger edge in a stream | 1 to 31 samples in, or not at the start | always at sample 32 |
+| Stop | 0.5 s | 0.04 s at most |
+| Threshold | -5 to +5 V | fixed, cannot be chosen yet |
 | Buffer mode, DLA-16 Plus | yes (the DLA-16 Plus not run with Logica) | no |
+| Known open fault | none looked for | inputs can stay HIGH after plugging in |
 
 Want another analyser supported? [Writing a driver](docs/development/drivers.md) says how; a
 driver is one crate under `devices/`.

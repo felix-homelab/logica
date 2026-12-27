@@ -91,9 +91,14 @@ Logica
     │   does not load the design. The bootloader is out as an experimental release
     │   (0.1.1); no release carries the firmware or the design.
     │
-    ├── [~] Compared with FNIRSI's firmware and design on a device
-    │       (devices/fnirsi-dla/docs/PERFORMANCE.md): the document is prepared, nothing
-    │       measured yet
+    ├── [x] Compared with FNIRSI's firmware and design on a device, one evening
+    │       (2026-12-27, devices/fnirsi-dla/docs/PERFORMANCE.md): with real signals no loss
+    │       on either at the top rates of 2 to 32 channels, the trigger's edge at sample 32
+    │       every time with ours
+    │
+    ├── [ ] Open fault of ours: after plugging in, when a signal begins only then, 23 to 25
+    │       of 32 inputs stayed HIGH in 12 of 12 starts (2026-12-27, on a device); FNIRSI's
+    │       not tried
     │
     ├── [x] Bootloader for the MCU (firmware/bootloader)
     │   ├── [x] Checks the application at every start; flash commands over USB 2;
@@ -238,7 +243,7 @@ Logica
     │       ├── [~] The outputs from the app: set between captures, confirmed by the design,
     │       │       off after errors and on close (against the fake firmware only)
     │       ├── [~] The threshold in volts from the app: the driver can, once a design says its
-    │       │       voltages (tag 10); none does, as none is measured, so it stays fixed
+    │       │       voltages (tag 10); none does, so it stays fixed
     │       └── [ ] Buffer mode: the analyser's memory
     │
     ├── [~] Gateware for the FPGA (gateware/)
@@ -261,7 +266,9 @@ Logica
     │   │   │   ├── [x] Rate, threshold, sign, sweep and test outputs from the MCU's start, one
     │   │   │   │       build for all; on a device rates and sweep switched on one load
     │   │   │   ├── [~] The threshold in volts: the tool, the fit and the bench procedure are
-    │   │   │   │       ready (bench/threshold.md); nothing measured, no design reports it
+    │   │   │   │       ready (bench/threshold.md); that session has not run and no design reports
+    │   │   │   │       volts. One input measured on a device (2026-12-27): with sign 0,
+    │   │   │   │       duty 0 to 512 switches from 2.59 to 0.35 V
     │   │   │   ├── [x] A sampling clock of 100 MHz from the FPGA's PLL: 50 MS/s of 32
     │   │   │   │       channels on a device, every sample right or reported dropped
     │   │   │   ├── [x] A sample in every clock: 100 MS/s of 32 channels; on a device the

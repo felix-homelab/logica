@@ -1,10 +1,16 @@
 # Which voltage a threshold setting is
 
 The analyser's threshold is set by a duty (0 to 2047) and a sign. Which voltage each of them gives
-has **never been measured**, so with our own firmware the threshold stays fixed at duty 384, sign 0
+is **measured on one input only** (below), so with our own firmware the threshold stays fixed at duty 384, sign 0
 (#241, slice B2). This is the bench session that measures it: known voltages on two inputs, a tool
 that finds where the inputs flip, and a fit. **It has not been run.** The tool and the fit are
 tested on made-up levels, and the sketch's `DAC` command has never been compiled.
+
+On 2026-12-27 one input (IN23) of the DLA-32 Plus was measured with our design, not by this
+procedure: with sign 0 it switched at 2,587 mV less 4.37 mV for each step of duty, within 3 mV,
+for duties 0 to 512. That puts the fixed duty 384 at about 0.91 V and 1.6 V at about duty 226. With
+sign 1 at duties 100 and 300 it switched above 3.1 V, the most that was applied. Other inputs,
+negative voltages and the whole reach are not measured.
 
 What the sweep of 2026-12-15 showed ([gateware/inputs](../../../gateware/inputs/README.md)): a larger
 duty **lowers** the threshold, at both signs.

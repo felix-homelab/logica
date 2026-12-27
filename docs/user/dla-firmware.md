@@ -48,16 +48,17 @@ rates:
 | 17 to 32 | 50 MS/s |
 
 The lower rates are the same as with FNIRSI's firmware, down to 1 MS/s. On a device these rates
-ran with a test pattern made inside the FPGA, or with nothing wired. **With real signals on the inputs,
-only what the table below names has been checked.**
+ran with a test pattern made inside the FPGA, or with nothing wired. With real signals on the inputs,
+the top rates of 2, 4, 8, 16 and 32 channels ran for 30 s each with nothing lost (2026-12-27,
+[compared with FNIRSI's](../../devices/fnirsi-dla/docs/PERFORMANCE.md)).
 
 What is different:
 
 | | State |
 |---|---|
 | Capture on USB 3 only. On a USB 2 port the analyser cannot capture, and the app says why | The reason it gives has not run on a device |
-| **The threshold cannot be chosen yet.** It is set for 3.3 V logic; FNIRSI's firmware takes -5 V to +5 V | Not measured in volts |
-| Trigger: up to 16 levels, with 32 samples kept from before it | With 1 or 2 channels at 1 GS/s on a device with real signals: the edge at sample 32 in 10 of 10 captures with each (2026-12-27). Otherwise with the test pattern only |
+| **The threshold cannot be chosen yet.** It is set for 3.3 V logic; FNIRSI's firmware takes -5 V to +5 V | On a device, one input switched at about 0.9 V (2026-12-27) |
+| Trigger: up to 16 levels, with 32 samples kept from before it | On a device with real signals, one level: the edge at sample 32 every time, also with 1 or 2 channels at 1 GS/s (2026-12-27). Several levels with the test pattern only |
 | PWM outputs: set between captures, not during one. They go off when the computer is silent for 5 s, as when it sleeps | Not run on a device |
 | Dropped samples are counted and shown in the capture | On a device with the test pattern |
 

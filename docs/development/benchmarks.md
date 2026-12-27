@@ -549,7 +549,7 @@ and chunk with an edge; a ring capture (`keep`) holds steady.
 ## USB: the DLA-32 Plus (December 2026)
 
 How Logica's own firmware and FPGA design compare with FNIRSI's on the analyser is in
-[PERFORMANCE.md](../../devices/fnirsi-dla/docs/PERFORMANCE.md); its figures are not measured yet.
+[PERFORMANCE.md](../../devices/fnirsi-dla/docs/PERFORMANCE.md); last measured on 2026-12-27.
 
 Measured on Windows 11 with WinUSB and nusb, sixteen 1 MiB reads queued
 ([protocol facts](../../devices/fnirsi-dla/docs/PROTOCOL.md)): Stream sustained at 250 MB/s; a
