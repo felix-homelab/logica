@@ -1460,7 +1460,7 @@ impl<L: Link + Send> OurAnalyser<L> {
             info,
             capabilities,
             config: None,
-            setting: InputsSetting::AT_1V6,
+            setting: if board.is_some() { InputsSetting::AT_1V6 } else { InputsSetting::UNMEASURED },
             report: None,
             unread_report: None,
             design_unknown: false,

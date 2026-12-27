@@ -1,7 +1,7 @@
 //! The input threshold in volts, for a design whose report says which voltage a setting of its
 //! PWM and sign gives (tag 10, #241 slice D3), or else for a board on which that was measured
 //! ([`board`], #431). **No design sends the field yet.** Where neither says it, the threshold stays
-//! at the setting that is 1.6 V on a DLA-32 Plus (`InputsSetting::AT_1V6`) and none is offered.
+//! at the setting used before that measurement (`InputsSetting::UNMEASURED`) and none is offered.
 
 use std::time::Duration;
 

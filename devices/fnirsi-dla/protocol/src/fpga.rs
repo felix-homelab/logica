@@ -418,6 +418,9 @@ impl InputsSetting {
     /// A threshold of about 1.6 V, as FNIRSI's firmware has when none is chosen, and the outputs
     /// off. The setting that [`BOARD_THRESHOLD`](crate::design::BOARD_THRESHOLD) gives for it.
     pub const AT_1V6: Self = Self { duty: 226, sign: false, test_outputs: false, sweep: false };
+    /// What Logica set on every model up to 0.3, and still does where no voltage was measured. On
+    /// a DLA-32 Plus it is about 0.91 V.
+    pub const UNMEASURED: Self = Self { duty: 384, ..Self::AT_1V6 };
 
     /// The word: duty in bits 10 to 0, the sign in 11, the outputs in 12, sweep in 13.
     pub fn word(&self) -> u32 {

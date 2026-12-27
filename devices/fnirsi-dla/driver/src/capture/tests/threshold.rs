@@ -110,7 +110,7 @@ fn words(bench: &Bench) -> Vec<u32> {
 }
 
 #[test]
-fn a_model_that_was_not_measured_gets_the_preset_and_offers_no_threshold() {
+fn a_model_that_was_not_measured_keeps_the_setting_it_had_and_offers_no_threshold() {
     let mut bench = Bench::new(MODEL_DLA16, &blocks());
     let mut device = device(&mut bench, fast_release(false, true));
     assert_eq!(device.capabilities().threshold, None);
@@ -121,7 +121,7 @@ fn a_model_that_was_not_measured_gets_the_preset_and_offers_no_threshold() {
     // what the design had before is not known
     assert_eq!(waits(), [board_settles()]);
     drop(device);
-    assert_eq!(words(&bench), [InputsSetting::AT_1V6.word()]);
+    assert_eq!(words(&bench), [384], "not the DLA-32 Plus's 226");
 }
 
 #[test]
