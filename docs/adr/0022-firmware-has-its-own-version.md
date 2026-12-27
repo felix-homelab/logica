@@ -1,6 +1,8 @@
 # ADR 0022: The DLA's firmware package has a version of its own
 
-Status: accepted (December 2026). The tag's name is a proposal until the first release of it.
+Status: accepted (December 2026). [ADR 0025](0025-dla-firmware-has-releases-of-its-own.md)
+settles the tag's name, gives the package a changelog of its own, and lets the app's notice compare
+version numbers.
 
 ## Context
 

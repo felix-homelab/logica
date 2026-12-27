@@ -479,6 +479,8 @@ pub trait VirtualDriver: Send + Sync {
     fn hotplug(&self) -> bool {
         false
     }
+    /// The devices there are, asked while every other command waits. One that this process has open
+    /// is left out when it cannot be asked at once: the engine keeps its open devices listed.
     fn enumerate(&self) -> Vec<DeviceInfo>;
     fn open(&self, id: &str) -> Result<Box<dyn Device>, DeviceError>;
     /// Opens a device to write its firmware, where the driver can do that. The device is one

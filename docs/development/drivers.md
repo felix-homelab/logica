@@ -16,7 +16,10 @@ The interface lives in `crates/device` (`logica-device`), so a driver depends on
 - A **virtual driver** has no transport (the virtual analyser, the synthetic device): it
   enumerates its devices and opens them by id. A driver whose devices come and go says so
   (`hotplug`), and `device.list` asks it again each time, but not while a capture runs, which would
-  wait for the answer (#396); devices that are open stay listed.
+  wait for the answer (#396); devices that are open stay listed. A driver never opens such a device
+  again for the list, which would be refused after a second, but leaves it out
+  (`UsbDevice::is_open_here`), and it opens the others with `open_to_list`, which does not wait for
+  one that another program holds (#397).
 - A **device** has its info (id, model, serial, firmware, channel count) and **capabilities**
   (rates per channel count and mode, depth, modes, trigger levels, threshold range, outputs,
   channel names). It can be configured (rejected with an explanation when impossible), started

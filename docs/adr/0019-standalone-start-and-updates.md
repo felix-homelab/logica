@@ -4,6 +4,11 @@ Status: accepted 2026-12-24, with [the maintainer's answers](#the-maintainers-an
 it are built and others are not; [what is built](#what-is-built) says which. The design and the
 slices it is built in are in [#240](https://github.com/felix-homelab/logica/issues/240).
 
+**[ADR 0025](0025-dla-firmware-has-releases-of-its-own.md) replaces parts of this record** (2026-12-27): the package does
+not come with the app, Logica downloads it when the person asks and checks a signature, and a tested
+draft is published as it is, without a record of an approved candidate. What is built still follows
+the text below.
+
 ## Context
 
 The goal of the first firmware release is every feature of the stock firmware (Buffer mode and

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Applies the GitHub settings of CONTRIBUTING.md, "Repository settings", to
 // github.com/felix-homelab/logica: merge settings, security settings, the rulesets for main,
-// release/* and the release tags (v* and dla-bootloader-v*), labels and milestones. It can be run again; it updates what exists.
+// release/* and the release tags (v*, dla-bootloader-v* and dla-firmware-v*), labels and milestones. It can be run again; it updates what exists.
 //
 // Without --apply it only reads the repository and prints what it would change. The maintainer
 // runs it with a gh login that has admin rights on the repository.
@@ -130,7 +130,7 @@ const rulesets = [
     target: 'tag',
     enforcement: 'active',
     bypass_actors: [{ actor_id: REPOSITORY_ADMIN_ROLE, actor_type: 'RepositoryRole', bypass_mode: 'always' }],
-    conditions: { ref_name: { include: ['refs/tags/v*', 'refs/tags/dla-bootloader-v*'], exclude: [] } },
+    conditions: { ref_name: { include: ['refs/tags/v*', 'refs/tags/dla-bootloader-v*', 'refs/tags/dla-firmware-v*'], exclude: [] } },
     rules: [{ type: 'creation' }, { type: 'update' }, { type: 'deletion' }],
   },
 ];

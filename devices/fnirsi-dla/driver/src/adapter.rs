@@ -250,6 +250,27 @@ fn unopened(error: &DeviceError) -> DeviceInfo {
     }
 }
 
+/// The first of the connected analysers that this process does not have open.
+fn first_free<D>(connected: &[D], open_here: impl Fn(&D) -> bool) -> Option<&D> {
+    connected.iter().find(|device| !open_here(device))
+}
+
+/// What the list says of the analysers besides the ones this process has open. Those the engine
+/// keeps in its list itself, and to `ask` one would be refused after a second in which nothing else
+/// is answered (issue #397).
+fn listed<D>(
+    connected: Result<Vec<D>, DeviceError>,
+    open_here: impl Fn(&D) -> bool,
+    ask: impl FnOnce(&D) -> Result<Option<DeviceInfo>, DeviceError>,
+) -> Vec<DeviceInfo> {
+    let info = connected.and_then(|connected| match first_free(&connected, open_here) {
+        Some(device) => ask(device),
+        None => Ok(None),
+    });
+    // it is there but cannot be opened: say so instead of showing nothing
+    info.unwrap_or_else(|error| Some(unopened(&error))).into_iter().collect()
+}
+
 impl FnirsiDlaEngineDriver {
     /// Opens the analyser as [`VirtualDriver::open`] does, for a program that measures its
     /// captures: `bench` then says how their stages did.
@@ -282,8 +303,9 @@ impl FnirsiDlaEngineDriver {
         Ok(device)
     }
 
+    /// The first analyser that this process does not have open already.
     fn open_transport() -> Result<Option<NusbTransport>, DeviceError> {
-        find::candidates()?.first().map(UsbDevice::open).transpose()
+        first_free(&find::candidates()?, UsbDevice::is_open_here).map(UsbDevice::open).transpose()
     }
 
     /// Where every connected analyser is on USB.
@@ -314,18 +336,14 @@ impl VirtualDriver for FnirsiDlaEngineDriver {
     }
 
     fn enumerate(&self) -> Vec<DeviceInfo> {
-        let mut transport = match Self::open_transport() {
-            Ok(Some(transport)) => transport,
-            Ok(None) => return Vec::new(),
-            // it is there but cannot be opened: say so instead of showing nothing
-            Err(error) => return vec![unopened(&error)],
-        };
-        let info = match what_runs(&mut transport) {
-            Runs::OurBootloader => waiting_info(transport),
-            Runs::OurFirmware => our_firmware_info(transport),
-            Runs::Other => FnirsiDla.probe(&mut transport).ok().flatten(),
-        };
-        info.into_iter().collect()
+        listed(find::candidates(), UsbDevice::is_open_here, |device| {
+            let mut transport = device.open_to_list()?;
+            Ok(match what_runs(&mut transport) {
+                Runs::OurBootloader => waiting_info(transport),
+                Runs::OurFirmware => our_firmware_info(transport),
+                Runs::Other => FnirsiDla.probe(&mut transport).ok().flatten(),
+            })
+        })
     }
 
     fn open(&self, id: &str) -> Result<Box<dyn Device>, DeviceError> {
@@ -673,6 +691,50 @@ mod tests {
             let info = listed(placeholder, "1-2");
             assert_eq!((info.serial, info.id.as_str()), (None, "usb/1-2"), "{placeholder:?}");
         }
+    }
+
+    /// What the list says with these analysers connected, `open` of them open here, and which of
+    /// them it asked. "taken" is one that another program has open.
+    fn list_of(connected: &[&'static str], open: &[&str]) -> (Vec<DeviceInfo>, Option<&'static str>) {
+        let mut asked = None;
+        let infos = listed(
+            Ok(connected.to_vec()),
+            |device| open.contains(device),
+            |device| {
+                asked = Some(*device);
+                if *device == "taken" {
+                    return Err(DeviceError::new("The analyser interface could not be claimed: in use."));
+                }
+                Ok(Some(our_firmware_listing(&described(3), Some((*device).into()), None, None)))
+            },
+        );
+        (infos, asked)
+    }
+
+    #[test]
+    fn an_analyser_that_is_open_here_is_not_opened_again_for_the_list() {
+        let (infos, asked) = list_of(&["SERIAL-A"], &["SERIAL-A"]);
+        assert_eq!((infos.len(), asked), (0, None), "the engine lists it itself");
+        // once it is closed it is asked again
+        let (infos, asked) = list_of(&["SERIAL-A"], &[]);
+        assert_eq!((infos.len(), asked), (1, Some("SERIAL-A")));
+        assert_eq!(list_of(&[], &[]).0.len(), 0);
+    }
+
+    #[test]
+    fn a_second_analyser_is_listed_while_the_first_is_open() {
+        for connected in [["SERIAL-A", "SERIAL-B"], ["SERIAL-B", "SERIAL-A"]] {
+            let (infos, asked) = list_of(&connected, &["SERIAL-A"]);
+            assert_eq!(asked, Some("SERIAL-B"));
+            assert_eq!(infos[0].serial.as_deref(), Some("SERIAL-B"));
+        }
+    }
+
+    #[test]
+    fn an_analyser_that_another_program_holds_is_listed_with_the_reason() {
+        let (infos, _) = list_of(&["taken"], &[]);
+        let why = infos[0].problem.as_deref().unwrap();
+        assert!(why.contains("could not be claimed") && why.contains("other program"), "{why}");
     }
 
     #[test]

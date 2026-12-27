@@ -47,3 +47,5 @@ RELEASE_TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta
 
 # The pattern of a bootloader tag (RELEASING.md, "Bootloader releases"): no pre-releases.
 BOOTLOADER_TAG_RE='^dla-bootloader-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+# the DLA's firmware package (RELEASING.md, "DLA firmware releases")
+DLA_FIRMWARE_TAG_RE='^dla-firmware-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'

@@ -1,6 +1,7 @@
 # ADR 0017: The DLA's bootloader has a version and a release of its own
 
-Status: accepted (December 2026)
+Status: accepted (December 2026). Since [ADR 0025](0025-dla-firmware-has-releases-of-its-own.md)
+the DLA's firmware package has releases of its own as well, not released with Logica as said below.
 
 ## Context
 
