@@ -685,8 +685,12 @@ So the first capture after opening the analyser begins with one that nobody sees
 50 MS/s for 100 ms with sign 1 and duty 0, its data dropped. The normal start follows, with the
 100 ms of settling. That makes the first capture of a connection start about 0.2 s later, and later
 ones not. When it fails, the capture asked for goes on without it; when it was stopped, the next
-capture does it again. In a capture of several analysers the DLA's first samples come that much later
-than the others'. Tested against the fake firmware only.
+capture does it again. Tested against the fake firmware only.
+
+In a capture of several analysers the DLA's first sample is taken that much later than the others'. A
+shared signal with a pattern still lines them up. Without one they are lined up at their starts, so the
+DLA is about 0.2 s off; with a steady clock the nearest edge is taken, which can be the wrong one. A
+second capture on the same connection has neither.
 
 ## The trigger
 
