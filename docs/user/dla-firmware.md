@@ -2,7 +2,7 @@
 
 For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware.
 
-## Where it stands (2026-12-24)
+## Where it stands (2026-12-26)
 
 **Experimental. Until the points below change, this page is preparation, not an invitation.**
 
@@ -10,11 +10,14 @@ For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware
   install, and it does not list an analyser that runs the firmware. There is no package to
   download either.
 - **It has run on one analyser only.**
-- **Writing the FPGA's flash has never been tried on a device.** Installing the firmware needs it.
-- **Much of what follows has not run on a device.** The test images there were older than today's
-  code, installed with a bench tool, with the FPGA design loaded from the computer. "On a device"
-  below means that one analyser. "Not run on a device" means tested on a computer only, against a
-  simulation or a stand-in.
+- **Writing the FPGA's flash has run on a device, but little.** Installing the firmware needs it.
+  On 2026-12-26, with bootloader 0.1.1, one update wrote our design there, and after unplugging
+  the analyser started it from the flash and captured right. A power cut during an update has not
+  been tried.
+- **Much of what follows has not run on a device.** Most runs there used test images older than
+  today's code, installed with a bench tool, with the FPGA design loaded from the computer. "On a
+  device" below means that one analyser. "Not run on a device" means tested on a computer only,
+  against a simulation or a stand-in.
 
 ## What it is
 
