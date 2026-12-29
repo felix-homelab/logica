@@ -1888,7 +1888,8 @@ the hour was still running when this was written, so no full hour without a drop
 
 ## Not done
 
-- The build for the DLA-16 Plus on a device, and its timing: no bitstream of it has been built yet.
+- The build for the DLA-16 Plus on a device. One trial bitstream (build 384, 2026-12-29, four seeds)
+  meets its timing with 0.988 ns to spare and uses 43.8 % of the LUTs; it was loaded nowhere.
 - The release build on a device with signals on the inputs, its outputs, light and lanes in use,
   and long runs of it ("The release build on a device").
 - A signal on the inputs (the test board, `bench/weact-h743`, or the loopback of PWM0 to PWM3, with the maintainer), the
