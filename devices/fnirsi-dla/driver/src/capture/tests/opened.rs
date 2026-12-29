@@ -26,6 +26,25 @@ fn an_analyser_opened_offers_what_its_design_reports() {
 }
 
 #[test]
+fn an_analyser_opened_with_the_other_models_design_says_so() {
+    use logica_dla_firmware::identity::MODEL_DLA16;
+    for (analyser, made_for, right) in [
+        (MODEL_DLA32, None, true),
+        (MODEL_DLA32, Some(MODEL_DLA32), true),
+        (MODEL_DLA32, Some(MODEL_DLA16), false),
+        (MODEL_DLA16, Some(MODEL_DLA16), true),
+        (MODEL_DLA16, None, false),
+    ] {
+        let mut report = crate::ours::tests::design::fast_report();
+        report.features.model = made_for;
+        let mut bench = Bench::new(analyser, &[]);
+        bench.fake.chip.report = Some(report.encode().unwrap());
+        let why = opened(&mut bench).design_is_for_another_model();
+        assert_eq!(why.is_none(), right, "{analyser:#x} {made_for:x?}: {why:?}");
+    }
+}
+
+#[test]
 fn an_analyser_opened_keeps_the_fixed_capabilities_without_a_report_it_can_read() {
     // firmware from before it could ask (#227): not asked at all
     let mut bench = Bench::new(MODEL_DLA32, &[]);

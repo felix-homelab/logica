@@ -409,6 +409,7 @@ a driver from before ignores them.
 | 4 | its report names another interface (tag 14, [packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)) |
 | 5 | answered with something that is not a report |
 | 6 | the analyser's model is not known, so the FPGA has no supply |
+| 7 | its report names another model than the analyser's, so the firmware took its supply away |
 
 | Byte 14 | On USB 2 because |
 |---|---|
@@ -427,8 +428,15 @@ silent. There is no such reload after a command that takes the supply or the FPG
 `0xD4`, `0xD5`, `0xD6`, `0xD7`), so a design loaded from the bench stays. A command that needs the
 supply while the reload is under way waits for its end.
 
+A design for the other model (tag 16; without the tag it is a DLA-32 Plus's) has its inputs on other
+pins. As soon as its report says so, a relay is refused with 10, and the supply goes once the host
+does not have the HSPI block. It stays off until a command or a load starts a design, which is then
+looked at anew. The FPGA loads its design by itself, so it does run for the moment until it answers;
+both models' designs drive the same pins and start with the outputs off (#454). Tested on the
+computer only.
+
 The driver turns these into the sentence in the device list and at opening (`driver/src/why.rs`);
-an analyser whose design is starting, silent, of another interface or not reporting is listed as
+an analyser whose design is starting, silent, of another interface, for another model or not reporting is listed as
 one that cannot capture.
 
 ### Two images that both say 0.1.0

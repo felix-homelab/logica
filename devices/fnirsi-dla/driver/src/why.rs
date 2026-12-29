@@ -19,6 +19,9 @@ pub fn why_not(description: &Description) -> Option<String> {
         Some(DesignState::NotAReport) => Some(
             "Its FPGA design answers with something that is not a report, so Logica cannot tell what it can capture. Unplug the analyser and plug it in again. If that does not help, the design has to be written again.",
         ),
+        Some(DesignState::OtherModel) => Some(
+            "Its FPGA design is made for the other model of the DLA, so the firmware switched it off: its channels would show the wrong inputs. Update the firmware, which writes the right design too.",
+        ),
         // no firmware helps here, so nothing is offered: the model is what the analyser says it is
         Some(DesignState::UnknownModel) => Some(
             "Its firmware does not know this model, so it leaves the FPGA switched off and cannot capture. Logica's own firmware is made for the DLA-32 Plus and the DLA-16 Plus. If it is one of these, unplug the analyser and plug it in again: the firmware may not have been able to read the model.",
@@ -48,7 +51,12 @@ pub fn why_not(description: &Description) -> Option<String> {
 pub fn design_is_wrong(description: &Description) -> bool {
     matches!(
         description.design,
-        Some(DesignState::Silent | DesignState::OtherInterface | DesignState::NotAReport)
+        Some(
+            DesignState::Silent
+                | DesignState::OtherInterface
+                | DesignState::NotAReport
+                | DesignState::OtherModel
+        )
     )
 }
 
@@ -80,6 +88,7 @@ mod tests {
             (4, "does not fit"),
             (5, "not a report"),
             (6, "does not know this model"),
+            (7, "the other model"),
         ] {
             assert!(says(3, design, 0).contains(words), "{design}");
             assert!(says(2, design, 1).contains(words), "also on USB 2: {design}");
@@ -94,7 +103,7 @@ mod tests {
 
     #[test]
     fn writing_the_firmware_again_is_offered_for_a_wrong_design_and_not_for_an_unknown_model() {
-        for (design, offered) in [(2, false), (3, true), (4, true), (5, true), (6, false)] {
+        for (design, offered) in [(2, false), (3, true), (4, true), (5, true), (6, false), (7, true)] {
             assert_eq!(design_is_wrong(&described(3, true, design, 0)), offered, "{design}");
         }
     }

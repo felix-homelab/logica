@@ -1,6 +1,9 @@
-//! An analyser whose model is not known: nothing on its board is driven, and it says why.
+//! An analyser whose model is not known: nothing on its board is driven, and it says why. And one
+//! whose design is made for the other model: the design loses its supply.
 
+use super::watch::report;
 use super::*;
+use crate::hspi::tests::Design;
 use crate::identity::{MODEL_DLA16, model};
 use crate::link::{Link as UsbLink, Seen};
 
@@ -115,4 +118,119 @@ fn a_known_model_is_refused_nothing_for_its_model() {
         let reply = send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, SUPPLY_OFF_AND_ON]).unwrap();
         assert_eq!((reply[2], reply[3]), (1, 1), "{known:#04x}");
     }
+}
+
+const ANSWERED: u8 = 2;
+const SILENT: u8 = 3;
+const OTHER_MODEL: u8 = 7;
+
+/// An analyser of this model on USB 3 with a computer there, and a design that says it is made for
+/// `made_for`, or does not say.
+fn with_a_design_for(model: u8, made_for: Option<u8>) -> (Commands, Chip) {
+    let (mut commands, mut chip) = started([0x00, model]);
+    chip.link.words = 0;
+    let report = report(|report| report.features.model = made_for);
+    chip.link.design = Some(Design { report, ..Design::default() });
+    commands.set_link(LINK_USB3);
+    commands.host_set_up();
+    (commands, chip)
+}
+
+fn pass(commands: &mut Commands, chip: &mut Chip, milliseconds: u32) {
+    for _ in 0..milliseconds / 10 {
+        commands.tick(chip, 10);
+    }
+}
+
+fn describe(commands: &mut Commands, chip: &mut Chip) -> (u8, u8) {
+    let reply = send(commands, chip, &[MARK, DESCRIBE]).unwrap();
+    (reply[11], reply[13])
+}
+
+#[test]
+fn the_hosts_tag_is_the_firmwares() {
+    let words = report(|report| report.features.model = Some(MODEL_DLA16));
+    let mut frame = [0; crate::design::MOST_WORDS];
+    frame[..words.len()].copy_from_slice(&words);
+    assert_eq!(crate::design::read(&frame).unwrap().model, u32::from(MODEL_DLA16));
+}
+
+#[test]
+fn a_design_for_this_model_runs_and_one_without_a_model_is_a_dla_32_plus_one() {
+    for (model, made_for) in
+        [(MODEL_DLA32, Some(MODEL_DLA32)), (MODEL_DLA32, None), (MODEL_DLA16, Some(MODEL_DLA16))]
+    {
+        let (mut commands, mut chip) = with_a_design_for(model, made_for);
+        pass(&mut commands, &mut chip, 10_000);
+        assert_eq!(describe(&mut commands, &mut chip), (1, ANSWERED), "{model:#x} {made_for:x?}");
+        assert!(!chip.supply.contains(&Supply::Off));
+    }
+}
+
+#[test]
+fn a_design_for_the_other_model_loses_its_supply_and_is_not_started_again() {
+    for (model, made_for) in
+        [(MODEL_DLA16, Some(MODEL_DLA32)), (MODEL_DLA16, None), (MODEL_DLA32, Some(MODEL_DLA16))]
+    {
+        let (mut commands, mut chip) = with_a_design_for(model, made_for);
+        pass(&mut commands, &mut chip, 60_000);
+        assert_eq!(describe(&mut commands, &mut chip), (0, OTHER_MODEL), "{model:#x} {made_for:x?}");
+        let switched: Vec<Supply> =
+            chip.supply.iter().filter(|step| !matches!(step, Supply::Wait(_))).copied().collect();
+        assert_eq!(switched, [Supply::On, Supply::Off]);
+        assert!(chip.link.on.is_none(), "the block drives nothing into it");
+        // no link to it, so no capture
+        let start = [MARK, HSPI, HSPI_START, hspi::CFG_RX_TOGGLE | 0x0B, 0x21];
+        let reply = send(&mut commands, &mut chip, &start).unwrap();
+        assert_eq!((reply[2], reply[3]), (0, REFUSED_SUPPLY_OFF));
+        // told to switch it on again, it finds the same
+        send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, SUPPLY_ON]).unwrap();
+        assert_eq!(describe(&mut commands, &mut chip), (1, STARTING));
+        pass(&mut commands, &mut chip, 10_000);
+        assert_eq!(describe(&mut commands, &mut chip), (0, OTHER_MODEL));
+    }
+}
+
+#[test]
+fn a_host_that_reads_the_report_first_gets_it_whole_and_no_relay() {
+    let (mut commands, mut chip) = with_a_design_for(MODEL_DLA16, Some(MODEL_DLA32));
+    let start = [MARK, HSPI, HSPI_START, 0x4B, 0x21];
+    assert_eq!(send(&mut commands, &mut chip, &start).unwrap()[2], 1);
+    for _ in 0..2 {
+        // it asks until two reports agree
+        let reply = send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_ASK, 30]).unwrap();
+        assert_eq!((reply[2], reply[4]), (1, ASKED_ANSWERED));
+        pass(&mut commands, &mut chip, 50);
+    }
+    let relay = send(&mut commands, &mut chip, &[MARK, STREAM_TEST, 4, STREAM_RELAY, 0, 0, 0, 0]).unwrap();
+    assert_eq!((relay[2], relay[3]), (0, REFUSED_DESIGN));
+    assert!(commands.take_stream().is_none());
+    // when the host lets go of the block the supply goes
+    assert_eq!(describe(&mut commands, &mut chip), (1, OTHER_MODEL));
+    send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_STOP]).unwrap();
+    pass(&mut commands, &mut chip, 10);
+    assert_eq!(describe(&mut commands, &mut chip), (0, OTHER_MODEL));
+}
+
+#[test]
+fn a_design_that_was_loaded_after_it_is_judged_anew() {
+    let (mut commands, mut chip) = with_a_design_for(MODEL_DLA16, Some(MODEL_DLA32));
+    pass(&mut commands, &mut chip, 1_000);
+    assert_eq!(describe(&mut commands, &mut chip), (0, OTHER_MODEL));
+    // the chip loads one for this model over USB
+    let right = report(|report| report.features.model = Some(MODEL_DLA16));
+    chip.link.design = Some(Design { report: right, ..Design::default() });
+    commands.load_done(&Outcome::default(), &mut [0; REPLY_BYTES]);
+    chip.supply.push(Supply::On);
+    pass(&mut commands, &mut chip, 1_000);
+    assert_eq!(describe(&mut commands, &mut chip), (1, ANSWERED));
+}
+
+#[test]
+fn a_silent_design_is_not_taken_for_the_other_models() {
+    let (mut commands, mut chip) = with_a_design_for(MODEL_DLA16, None);
+    chip.link.silent_at = Some(chip.link.count);
+    chip.link.design = None;
+    pass(&mut commands, &mut chip, 60_000);
+    assert_eq!(describe(&mut commands, &mut chip), (1, SILENT));
 }

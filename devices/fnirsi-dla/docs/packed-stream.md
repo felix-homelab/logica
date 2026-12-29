@@ -356,6 +356,7 @@ with words that say what is wrong.
 | 13 | rates offered: one word, a bit for each entry of the stock's rate table (`PROTOCOL.md`, "Rate index"), bit 0 1 MS/s to bit 14 1 GS/s | |
 
 | 15 | (#250) the blocks it sends besides plain ones and runs, a word of flags: bit 0 blocks of changes, bit 1 only when needed, by levels a start can name | |
+| 16 | (#454) the analyser the design is made for: one word, the model byte in bits 7:0, `0xFA` DLA-32 Plus, `0xFC` DLA-16 Plus | |
 
 - A width's top rate is the base rate over its least divide: for the fast design 4 lanes at
   divide 1 (1 GS/s), 8 at 2 (500 MS/s), 16 at 4 (250 MS/s), 32 at 8 (125 MS/s). Every rate
@@ -387,6 +388,12 @@ with words that say what is wrong.
   says that it does not fit, so a version of Logica from before refuses it when the analyser is
   opened. One that reads the blocks asks the design for its report itself then, and refuses only
   what is above 2, with the advice to update.
+- **Tag 16 (model)**, one word, added 2026-12-29 (#454): the two models have their inputs on other
+  pins, so a design for the other one would show the wrong channels without a word. A report without
+  the field is a DLA-32 Plus's, as every design from before it. The firmware compares it with the
+  model of the analyser, takes the supply away from a design for the other one and says so in its
+  description; Logica compares the two as well, for firmware from before. A reader that does not know
+  the tag skips it, so the interface number stays. On the computer only; no build has it yet.
 - **Tag 15 (blocks)**, added 2026-12-24 (#250): with bit 0 set the host reads blocks of changes
   ("Blocks of changes"). Without the field, or with other bits only, it refuses them. It is a field
   of its own and not a new settings version (tag 12), because the settings frames are the same: our

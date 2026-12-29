@@ -12,6 +12,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **Logica says when its firmware on a FNIRSI DLA does not know the analyser's model.** The firmware
   then leaves the FPGA switched off, so the analyser cannot capture. (#455)
 
+- **Logica does not capture with an FPGA design made for the other DLA model** and offers to update
+  the firmware. Until now it would have shown the wrong inputs without a word. (#456)
+
 ### Fixed
 
 - **A connected FNIRSI DLA is in the device list once.** It was there twice, the second time as one

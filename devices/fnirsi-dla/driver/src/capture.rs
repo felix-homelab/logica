@@ -1529,6 +1529,13 @@ impl<L: Link + Send> OurAnalyser<L> {
         analyser
     }
 
+    /// Why this analyser must not capture with its design: that is made for another model
+    /// ([`Report::wrong_for`]).
+    pub fn design_is_for_another_model(&self) -> Option<String> {
+        let model = lock(&self.firmware).description().model;
+        self.report.as_ref().and_then(|report| report.wrong_for(model))
+    }
+
     /// An analyser whose design reported itself: what it offers comes from the report, nothing
     /// is remembered from before ([`capabilities_from`]). A report that offers nothing usable
     /// leaves the fixed capabilities.

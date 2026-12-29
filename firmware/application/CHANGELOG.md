@@ -13,6 +13,8 @@ The firmware is experimental and has run on one analyser only.
 
 - On an analyser that is neither a DLA-32 Plus nor a DLA-16 Plus the firmware switches nothing on.
   It still answers over USB, and Logica says why it cannot capture. (#455)
+- The FPGA design says which model it is made for. The firmware switches a design for the other model
+  off instead of sending samples from the wrong inputs. (#456)
 
 ## [0.1.0] - 2026-12-28
 
