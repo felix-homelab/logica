@@ -63,9 +63,16 @@ export function offerFor(info: Target, pack: Package | null): Offer | null {
   };
 }
 
-/** Whether to show the offer by itself: not again for a version the person dismissed, unless it is urgent. */
+/**
+ * The models whose owners Logica tells about new firmware by itself. The DLA-16 Plus is not here
+ * until one owner has reported that the firmware works on it; adding 'FNIRSI DLA-16 Plus' is all it
+ * takes then. Every notice about firmware asks this list. A file can be chosen for either model.
+ */
+export const TOLD_BY_ITSELF: readonly string[] = ['FNIRSI DLA-32 Plus'];
+
+/** Whether to show the offer by itself: only for a model in `TOLD_BY_ITSELF`, and not again for a version the person dismissed, unless it is urgent. */
 export const shown = (offer: Offer, pack: Package | null, dismissed: string | null): boolean =>
-  offer.is === 'offered' && (offer.urgent || dismissed !== pack?.version);
+  offer.is === 'offered' && TOLD_BY_ITSELF.includes(pack?.model ?? '') && (offer.urgent || dismissed !== pack?.version);
 
 /**
  * What Logica's bootloader costs, for an analyser on FNIRSI's firmware. Logica does not install it
@@ -87,7 +94,8 @@ const writesDesign = (plan: Plan): boolean => plan.parts.some((p) => p.name === 
 export function beforeOurs(target: Target, plan: Plan): string[] {
   if (!installsOurs(plan) || ownFirmware(target) || !plan.parts.some((p) => !p.installed)) return [];
   return [
-    'It is experimental and has run on one analyser only.',
+    // where the plan asks for a tick, its warning says more than this
+    ...(plan.confirm ? [] : ['It is experimental and has run on one analyser only.']),
     'It has no Buffer mode: a capture is sent to the computer while it runs.',
     'It captures on USB 3 only. On a USB 2 port the analyser cannot capture.',
     'The threshold can be chosen on a DLA-32 Plus only, from -5.1 V to +5.1 V.',

@@ -1,10 +1,11 @@
 //! Which of the three kinds of file an update was given, and what it holds. Reading it needs no
 //! analyser: a file that is damaged, too new or something else is refused before one is touched.
 
-use logica_device::DeviceError;
+use logica_device::{DeviceError, FirmwareConfirm};
 
 use super::{Package, Part, bootloader_image};
 use crate::boot::{Image, Kind, Pair};
+use crate::ours_wire::{MODEL_DLA16, MODEL_DLA32};
 use crate::package_wire::{Package as Ours, PackageError, is_package};
 
 /// A file an update takes.
@@ -78,6 +79,23 @@ impl Firmware<'_> {
     /// this protocol. FNIRSI's file does not say what it is for.
     pub fn check_for(&self, model: u8, bootloader_protocol: u8) -> Result<(), DeviceError> {
         self.ours.as_ref().map_or(Ok(()), |ours| ours.check_for(model, bootloader_protocol).map_err(refused))
+    }
+
+    /// What the person has to say they understood: that our firmware has never run on the model
+    /// the package is for. FNIRSI's file is FNIRSI's to answer for.
+    pub fn confirm(&self) -> Option<FirmwareConfirm> {
+        let ours = self.ours.as_ref().filter(|ours| ours.never_ran())?;
+        let mut warning = match ours.model {
+            MODEL_DLA16 => "Experimental: this firmware has never run on a DLA-16 Plus.".to_string(),
+            _ => "Experimental: this firmware has never run on this model.".to_string(),
+        };
+        if ours.model != MODEL_DLA32 {
+            warning.push_str(" It was built from the same sources as the DLA-32 Plus one and tested only on a DLA-32 Plus.");
+        }
+        Some(FirmwareConfirm {
+            warning,
+            tick: "I understand that this has never run on this model.".to_string(),
+        })
     }
 
     /// From which firmware to which the update goes. The versions are told, never used to

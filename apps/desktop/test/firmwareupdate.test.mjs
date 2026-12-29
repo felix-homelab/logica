@@ -1,7 +1,7 @@
 // The firmware update dialog's wording and progress.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { doneText, fate, fileName, fraction, goLabel, size, writes } from '../src/renderer/src/firmwareupdate.ts';
+import { doneText, fate, fileName, fraction, goLabel, mayGo, size, writes } from '../src/renderer/src/firmwareupdate.ts';
 
 const app = { name: 'MCU application', label: 'APP_DLA32_V1.1_260520.bin', bytes: 48792, installed: false };
 const fpga = { name: 'FPGA image', label: 'FPGA_DLA32_V1.0.4_260519.bin', bytes: 757828, installed: true };
@@ -22,6 +22,15 @@ test('the table and the button say what happens to each image', () => {
   const nothing = { state: '', parts: [{ ...app, installed: true }, fpga], notes: [] };
   assert.equal(writes(nothing), false);
   assert.equal(goLabel(nothing), 'Start the firmware');
+});
+
+test('firmware that never ran on the model waits for the tick, any other does not', () => {
+  const plan = { state: '', parts: [app, fpga], notes: [] };
+  assert.equal(mayGo(plan, false), true);
+  assert.equal(mayGo({ ...plan, confirm: null }, false), true);
+  const asks = { ...plan, confirm: { warning: 'It has never run on this model.', tick: 'I understand.' } };
+  assert.equal(mayGo(asks, false), false);
+  assert.equal(mayGo(asks, true), true);
 });
 
 test('progress is a fraction that stays between nothing and all', () => {

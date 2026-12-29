@@ -11,6 +11,12 @@ changes two things this record first said. An analyser in the bootloader can be 
 that is built, and the text below is amended. The file is no longer only FNIRSI's: the driver
 takes our package with both images, and the app offers the one a build carries (none does yet).
 
+Added on 2026-12-29 (#454): a package for a model our firmware has never run on, today the
+DLA-16 Plus, is written only after the person has ticked in the dialog that they know. The engine
+refuses it without (`confirmed` of `firmware.update`), and an agent cannot give it. The app tells
+nobody with a DLA-16 Plus about new firmware by itself until one owner has reported that it works
+there (`TOLD_BY_ITSELF` in the app's `firmwareoffer.ts`).
+
 ## Context
 `firmware/bootloader/` is our own bootloader for the DLA's CH569. It starts only an application
 that matches a commit record, and waits on USB for an update otherwise

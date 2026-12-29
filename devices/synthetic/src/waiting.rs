@@ -8,14 +8,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use logica_device::{
-    Device, DeviceError, DeviceInfo, FirmwarePart, FirmwarePlan, FirmwareProgress, FirmwareUpdate,
-    VirtualDriver,
+    Device, DeviceError, DeviceInfo, FirmwareConfirm, FirmwarePart, FirmwarePlan, FirmwareProgress,
+    FirmwareUpdate, VirtualDriver,
 };
 
 /// What a file must start with to count as firmware for the pretend device.
 pub const FIRMWARE_MARK: &[u8] = b"LOGICA-TEST-FIRMWARE";
 /// A file with this after the mark fails halfway, as when the cable is pulled.
 pub const FAILS: &[u8] = b" FAILS";
+/// A file with this after the mark is for a model it has never run on: the person has to confirm it.
+pub const NEVER_RAN: &[u8] = b" NEVER-RAN";
 pub const WAITING_ID: &str = "synthetic/waiting";
 
 /// Offers one device that waits for firmware until it has been updated.
@@ -87,7 +89,18 @@ fn body(file: &[u8]) -> Result<&[u8], DeviceError> {
     })
 }
 
+fn never_ran(file: &[u8]) -> Result<Option<FirmwareConfirm>, DeviceError> {
+    Ok(body(file)?.starts_with(NEVER_RAN).then(|| FirmwareConfirm {
+        warning: "Experimental: this firmware has never run on a Pretend analyser.".into(),
+        tick: "I understand that this has never run on this model.".into(),
+    }))
+}
+
 impl FirmwareUpdate for Waiting {
+    fn confirm(&self, file: &[u8]) -> Result<Option<FirmwareConfirm>, DeviceError> {
+        never_ran(file)
+    }
+
     fn plan(&mut self, file: &[u8]) -> Result<FirmwarePlan, DeviceError> {
         body(file)?;
         Ok(FirmwarePlan {
@@ -110,6 +123,7 @@ impl FirmwareUpdate for Waiting {
                 "If the update stops, the analyser waits in its bootloader and the update can be run again."
                     .into(),
             ],
+            confirm: never_ran(file)?,
         })
     }
 
@@ -141,18 +155,25 @@ pub const PRETEND_DLA_ID: &str = "synthetic/dla";
 /// `LOGICA-TEST-FIRMWARE ours 0.1.0`; without that it counts as FNIRSI's.
 const OURS: &[u8] = b" ours ";
 
-/// Offers one pretend DLA-32 Plus as the list shows a real one
+/// Offers one pretend DLA as the list shows a real one
 /// (`devices/fnirsi-dla/driver/src/adapter.rs`), for the window's tests of what it says about an
 /// analyser's firmware and of the firmware it offers. An update changes what it runs.
 pub struct PretendDla {
     /// `runs <firmware>` (it could capture), `usb2 <firmware>`, `no-design <firmware>`, or
     /// `waits` (in its bootloader).
     state: Arc<Mutex<String>>,
+    model: &'static str,
 }
 
 impl PretendDla {
+    /// `state` as above; with `dla16 ` before it the pretend one is a DLA-16 Plus.
     pub fn new(state: &str) -> Self {
-        Self { state: Arc::new(Mutex::new(state.trim().to_string())) }
+        let state = state.trim();
+        let (model, state) = match state.strip_prefix("dla16 ") {
+            Some(state) => ("FNIRSI DLA-16 Plus", state),
+            None => ("FNIRSI DLA-32 Plus", state),
+        };
+        Self { state: Arc::new(Mutex::new(state.to_string())), model }
     }
 
     fn info(&self) -> DeviceInfo {
@@ -174,7 +195,7 @@ impl PretendDla {
             // like a real one, it can have another id while it is in its bootloader
             id: if is == "waits" { "synthetic/dla-waiting" } else { PRETEND_DLA_ID }.into(),
             driver: "fnirsi-dla".into(),
-            model: "FNIRSI DLA-32 Plus".into(),
+            model: self.model.into(),
             serial: None,
             firmware: (!firmware.is_empty()).then(|| firmware.to_string()),
             port: Some("1-2.3".into()),
@@ -230,6 +251,7 @@ impl FirmwareUpdate for DlaUpdate {
             state: "The analyser runs its firmware. To update it, Logica restarts it into its bootloader first, compares the file with what it holds, and writes only what differs.".into(),
             parts: vec![part("MCU application", 40_000), part("FPGA image", 763_724)],
             notes: vec![format!("The update installs {firmware}.")],
+            confirm: None,
         })
     }
 
