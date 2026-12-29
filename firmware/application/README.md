@@ -485,6 +485,9 @@ an edge from a 20 M steps/s signal, and the rounds; sign 0 with duty 0 was tried
   held. With sign 0, going down to 0.2 V did not free an input that had rested at 1.2 to 3.1 V, so how
   2.5 V logic behaves is open. Freeing the inputs in the running design is an idea for later
   ([#457](https://github.com/felix-homelab/logica/issues/457)).
+- **From outside** a held input is freed by a wire that is driven HIGH, for a millisecond or a second, and
+  then switches without being let go: 0 silent in 20 of 20 rounds. A HIGH that is let go, or a LOW
+  alone, did not free them.
 - After the restart all 32 inputs read 0 V and 3.3 V right, 15 of 15 with sign 1 and 40 of 40 with
   sign 0. In the first capture that is possible, about 2.07 s after the supply returned, 1.5 V read
   HIGH and 0 V LOW, as at the normal threshold: 5 of 5 after sign 0 and 3 of 3 after sign 1.
