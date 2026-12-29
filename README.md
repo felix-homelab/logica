@@ -68,14 +68,15 @@
 
 ## Download
 
-Logica 0.3.1 is the latest release. Get it from the
-[Releases page](https://github.com/felix-homelab/logica/releases/latest):
+Get the latest release from the
+[Releases page](https://github.com/felix-homelab/logica/releases/latest). Its version stands in the
+file names where this table has `X.Y.Z`:
 
 | System | Desktop app | Command line only |
 |---|---|---|
-| **Windows** (x64) | `Logica-Setup-0.3.1.exe` | `logica-0.3.1-windows-x64.exe` |
-| **macOS** (Apple silicon) | `Logica-0.3.1-arm64.dmg` | `logica-0.3.1-macos-arm64` |
-| **Linux** (x64) | `Logica-0.3.1.AppImage` | `logica-0.3.1-linux-x64` |
+| **Windows** (x64) | `Logica-Setup-X.Y.Z.exe` | `logica-X.Y.Z-windows-x64.exe` |
+| **macOS** (Apple silicon) | `Logica-X.Y.Z-arm64.dmg` | `logica-X.Y.Z-macos-arm64` |
+| **Linux** (x64) | `Logica-X.Y.Z.AppImage` | `logica-X.Y.Z-linux-x64` |
 
 `SHA256SUMS` is there to check a download. The installers carry no certificate that says who made
 them, so your system asks once whether you trust them; [install](docs/user/install.md) says what to

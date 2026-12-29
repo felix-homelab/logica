@@ -127,18 +127,19 @@ damaged.
 
 ## Installing and updating from the app
 
-This needs a build of Logica that carries the firmware, which no release does. Writing from such a
-build has not run on a device.
+You need the package for your model from a "DLA firmware" release; none is published yet. No release
+of Logica carries a package. Writing from a build that does has not run on a device.
 
 1. Download FNIRSI's firmware file for your model from FNIRSI's site and keep it. It is the way
    back.
 2. Plug the analyser into a USB 3 port. Close FNIRSI's software.
 3. In the analyser's panel, choose **Update firmware…**. An analyser that waits in the bootloader
    has the same button on the start screen.
-4. Choose **Install Logica X.Y.Z…**. Nothing is written yet.
+4. Choose **Choose a file…** and the package. In a build of Logica that carries one, choose
+   **Install Logica X.Y.Z…**. Nothing is written yet.
 5. Read what the dialog shows: what would be written, and before Logica's firmware replaces
    FNIRSI's, these points:
-   - It is experimental and has run on one analyser only.
+   - It is experimental and has run on one DLA-32 Plus only.
    - It has no Buffer mode: a capture is sent to the computer while it runs.
    - It captures on USB 3 only. On a USB 2 port the analyser cannot capture.
    - The threshold can be chosen on a DLA-32 Plus only, from -5.1 V to +5.1 V.

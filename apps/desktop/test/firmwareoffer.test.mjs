@@ -75,7 +75,7 @@ test("before ours replaces FNIRSI's the dialog says what is missing and the way 
   assert.equal(installsOurs(ours), true);
   assert.equal(installsOurs(vendor), false);
   const said = beforeOurs(dla, ours).join(' ');
-  for (const words of ['experimental', 'one analyser only', 'no Buffer mode', 'USB 3 only', 'The threshold can be chosen on a DLA-32 Plus only, from -5.1 V to +5.1 V.', "FNIRSI's firmware file for your model"]) assert.ok(said.includes(words), words);
+  for (const words of ['experimental', 'one DLA-32 Plus only', 'no Buffer mode', 'USB 3 only', 'The threshold can be chosen on a DLA-32 Plus only, from -5.1 V to +5.1 V.', "FNIRSI's firmware file for your model"]) assert.ok(said.includes(words), words);
   assert.equal(replaces(dla, ours), "This replaces FNIRSI's firmware 1.3 with Logica 0.1.0.");
   // in the bootloader it is not known what was there
   assert.equal(beforeOurs(waits, ours).length, 6);
@@ -124,7 +124,7 @@ test("the window's word for the package becomes its path, for firmware commands 
   assert.equal(main.withBundled('firmware.inspect', undefined, '/app/x.fw'), undefined);
 });
 
-test('nobody with a DLA-16 Plus is told about new firmware until it has run on one', () => {
+test('nobody with a DLA-16 Plus is told about new firmware until an owner has said that it works', () => {
   assert.deepEqual(TOLD_BY_ITSELF, ['FNIRSI DLA-32 Plus']);
   const pack16 = { model: 'FNIRSI DLA-16 Plus', version: '0.1.0' };
   for (const info of [dla, waits]) {

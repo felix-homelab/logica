@@ -232,7 +232,7 @@ fn unmarked(file: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn firmware_for_the_dla_16_plus_says_it_never_ran_there_and_asks_for_it() {
+fn firmware_for_the_dla_16_plus_says_how_little_it_ran_there_and_asks_for_it() {
     let (app, fpga) = (application([0, 1, 0], 1), data(0x3000, 2));
     let usual = Ours { design: None, ..ours(&app, &fpga) };
     let marked = Ours { model: 0xFC, marked_never_ran: true, ..usual.clone() }.encode().unwrap();
@@ -244,9 +244,9 @@ fn firmware_for_the_dla_16_plus_says_it_never_ran_there_and_asks_for_it() {
         let asked = firmware.confirm(file).unwrap().expect("asked");
         assert_eq!(
             asked.warning,
-            "Experimental: this firmware has never run on a DLA-16 Plus. It was built from the same sources as the DLA-32 Plus one and tested only on a DLA-32 Plus."
+            "Experimental: this firmware has been tried on only one DLA-16 Plus so far, as a trial build that Logica did not install. It is built from the same sources as the one for the DLA-32 Plus, and its tests run on that model."
         );
-        assert_eq!(asked.tick, "I understand that this has never run on this model.");
+        assert_eq!(asked.tick, "I understand that this is experimental on my model.");
         assert_eq!(firmware.plan(file).unwrap().confirm.as_ref(), Some(&asked));
         assert_eq!(plan_unseen(file, None).unwrap().confirm, Some(asked));
     }

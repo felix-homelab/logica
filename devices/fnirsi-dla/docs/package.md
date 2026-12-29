@@ -47,7 +47,7 @@ order of their tags, each tag once**, so a package can be written in one way onl
 | 5 MCU firmware | yes | the CRC-32 of the image, then the image: 1 to 61,440 bytes, linked at `0x1000` of the code flash |
 | 6 FPGA image | yes | the CRC-32 of the image, then the image: 1 to 16,777,216 bytes (the flash U38), for address 0 of U38. Our builds give 763,724 bytes |
 | 7 test | no | empty. The package was made to try Logica and is not for an analyser |
-| 8 never ran | no | empty. Our firmware has never run on the model in tag 1. Every package for a model outside `RAN_ON` (`protocol/src/package.rs`), today the DLA-16 Plus, has it |
+| 8 never ran | no | empty. No owner has reported yet that our firmware works on the model in tag 1, or it has never run there. Every package for a model outside `RAN_ON` (`protocol/src/package.rs`), today the DLA-16 Plus, has it |
 | `0x80000001` design's name | no | 1 to 32 bytes of UTF-8 without control characters: the name in the design's report |
 | `0x80000002` commit | no | 20 bytes: the Git commit both images were built from |
 
@@ -92,7 +92,7 @@ the same way ([DESIGN.md](../../../firmware/bootloader/DESIGN.md#an-update-as-th
    reads the whole package as above.
 2. The analyser is asked for its model byte, and its bootloader for its protocol;
    `Package::check_for` decides. An analyser of no known model gets nothing.
-   Before that, the engine refuses a package our firmware never ran with on its model unless the
+   Before that, the engine refuses a package with tag 8, or for a model outside `RAN_ON`, unless the
    person has ticked that they know (`confirm` of `firmware.inspect`, `confirmed` of
    `firmware.update`).
 3. Both images are compared with what the analyser holds, by CRC-32.
