@@ -1,7 +1,7 @@
 //! Freeing the inputs once after the start (issue #449).
 
 use super::health::{plugged_in, reloads, silence, state};
-use super::watch::{design_of, frames, report};
+use super::watch::{design_of, frames, host_switches_an_output_on, report};
 use super::*;
 use crate::fpga::OFF_MS;
 use crate::hspi::START_FRAME;
@@ -109,20 +109,109 @@ fn a_command_for_the_link_waits_until_the_inputs_are_free() {
     assert_eq!(reloads(&chip), 1, "nothing is switched under the host");
 }
 
+/// The supply's steps from the last time it went off.
+fn last_restart(chip: &Chip) -> &[Supply] {
+    let off = chip.supply.iter().rposition(|&step| step == Supply::Off).unwrap();
+    &chip.supply[off - 1..]
+}
+
 #[test]
-fn a_host_that_takes_the_fpga_first_keeps_it() {
-    for command in [&HSPI_ON[..], &[MARK, FPGA_SUPPLY, SUPPLY_ON]] {
-        for before in [100, FIRST_ASK_MS + HIGH_MS / 2] {
-            let link = command[1] == HSPI;
-            if link && before > FIRST_ASK_MS {
-                continue; // the test above
-            }
-            let (mut commands, mut chip) = started();
-            pass(&mut commands, &mut chip, before);
-            let sent = starts(&chip).len();
-            send(&mut commands, &mut chip, command).unwrap();
-            pass(&mut commands, &mut chip, 30_000);
-            assert_eq!((reloads(&chip), starts(&chip).len()), (0, sent), "{command:?} after {before} ms");
-        }
+fn a_host_that_has_the_link_first_keeps_it_and_the_inputs_are_freed_afterwards() {
+    let (mut commands, mut chip) = started();
+    pass(&mut commands, &mut chip, 100);
+    send(&mut commands, &mut chip, &HSPI_ON).unwrap();
+    pass(&mut commands, &mut chip, 60_000);
+    assert_eq!((reloads(&chip), starts(&chip).len()), (0, 0), "a capture may run");
+    send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_STOP]).unwrap();
+    assert_eq!(state(&mut commands, &mut chip), STARTING);
+    pass(&mut commands, &mut chip, LINK_LEFT_MS - 10);
+    assert!(starts(&chip).is_empty(), "the host may go on");
+    send(&mut commands, &mut chip, &HSPI_ON).unwrap();
+    pass(&mut commands, &mut chip, 10);
+    send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_STOP]).unwrap();
+    pass(&mut commands, &mut chip, LINK_LEFT_MS - 10);
+    assert!(starts(&chip).is_empty(), "each time anew");
+    pass(&mut commands, &mut chip, 60_000);
+    assert_eq!((reloads(&chip), starts(&chip).len()), (1, 1));
+    assert_eq!(state(&mut commands, &mut chip), ANSWERED);
+}
+
+#[test]
+fn an_output_the_host_switched_on_is_not_cut_off() {
+    let (mut commands, mut chip) = started();
+    host_switches_an_output_on(&mut commands, &mut chip);
+    for _ in 0..20 {
+        pass(&mut commands, &mut chip, 1_000);
+        send(&mut commands, &mut chip, &[MARK, DESCRIBE]).unwrap();
     }
+    assert_eq!((reloads(&chip), design_of(&mut chip).outputs_on), (0, 1));
+}
+
+#[test]
+fn a_host_that_takes_the_fpga_in_hand_first_finds_no_restart_of_the_firmwares() {
+    for command in [&[MARK, FPGA_SUPPLY, SUPPLY_ON][..], &[MARK, FPGA_SUPPLY, SUPPLY_OFF_AND_ON]] {
+        let (mut commands, mut chip) = started();
+        silence(&mut chip);
+        pass(&mut commands, &mut chip, 100);
+        send(&mut commands, &mut chip, command).unwrap();
+        let before = chip.supply.len();
+        pass(&mut commands, &mut chip, 30_000);
+        assert_eq!(chip.supply.len(), before, "{command:?}: what it loads next stays");
+    }
+}
+
+#[test]
+fn a_supply_on_during_the_high_threshold_gets_the_whole_restart() {
+    let (mut commands, mut chip) = started();
+    pass(&mut commands, &mut chip, FIRST_ASK_MS + HIGH_MS / 2);
+    send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, SUPPLY_ON]).unwrap();
+    assert_eq!(
+        last_restart(&chip),
+        [Supply::Wait(HIGH_MS / 2), Supply::Off, Supply::Wait(OFF_MS), Supply::On],
+        "the design does not run on with the highest threshold"
+    );
+}
+
+#[test]
+fn a_supply_off_by_the_host_comes_at_the_highest_threshold() {
+    for how in
+        [&[MARK, FPGA_SUPPLY, SUPPLY_OFF][..], &[MARK, FPGA_SUPPLY, SUPPLY_OFF_AND_ON], &[MARK, LISTEN]]
+    {
+        let (mut commands, mut chip) = started();
+        pass(&mut commands, &mut chip, 60_000);
+        // also with the host's own link still on
+        send(&mut commands, &mut chip, &HSPI_ON).unwrap();
+        send(&mut commands, &mut chip, how).unwrap();
+        assert_eq!((starts(&chip).len(), reloads(&chip)), (2, 2), "{how:?}");
+        assert_eq!(last_restart(&chip)[..2], [Supply::Wait(HIGH_MS), Supply::Off], "{how:?}");
+        assert!(chip.link.on.is_none());
+        pass(&mut commands, &mut chip, 30_000);
+        assert_eq!((starts(&chip).len(), reloads(&chip)), (2, 2), "{how:?}: no restart besides");
+    }
+}
+
+#[test]
+fn a_supply_off_while_the_inputs_are_being_freed_is_the_one_restart() {
+    // during the high threshold, and while the firmware has the supply off
+    for into in [HIGH_MS / 2, HIGH_MS + OFF_MS / 2] {
+        let (mut commands, mut chip) = started();
+        pass(&mut commands, &mut chip, FIRST_ASK_MS + into);
+        send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, SUPPLY_OFF_AND_ON]).unwrap();
+        assert_eq!((starts(&chip).len(), reloads(&chip)), (1, 1), "{into}");
+        assert_eq!(chip.supply[chip.supply.len() - 2..], [Supply::Wait(OFF_MS), Supply::On]);
+    }
+}
+
+#[test]
+fn a_silent_or_strange_design_is_switched_off_without_a_start() {
+    let off = [MARK, FPGA_SUPPLY, SUPPLY_OFF];
+    let (mut commands, mut chip) = plugged_in(super::health::of_interface(crate::design::INTERFACE + 1));
+    commands.free_the_inputs();
+    send(&mut commands, &mut chip, &off).unwrap();
+    assert_eq!((starts(&chip).len(), reloads(&chip)), (0, 1));
+
+    let (mut commands, mut chip) = started();
+    silence(&mut chip);
+    send(&mut commands, &mut chip, &off).unwrap();
+    assert_eq!((starts(&chip).len(), reloads(&chip)), (0, 1));
 }
