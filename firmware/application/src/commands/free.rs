@@ -66,7 +66,7 @@ impl Free {
 /// What came of asking the design to set its highest threshold.
 enum Raised {
     Yes,
-    /// It is not a design of this interface: what its start frame does is not known.
+    /// A design of an interface this firmware does not know: nor what its start frame does.
     NotOurs,
     NoAnswer,
 }
@@ -74,7 +74,7 @@ enum Raised {
 fn raise_the_threshold<H: Hardware>(hardware: &mut H) -> Raised {
     hardware.hspi_start(CFG);
     let raised = match ask(hardware, CFG) {
-        Answer::Report(design) if !design.fits => Raised::NotOurs,
+        Answer::Report(design) if !design.start_known => Raised::NotOurs,
         Answer::Report(_) if send(hardware, CFG, START_FRAME, &HIGHEST_THRESHOLD) => Raised::Yes,
         _ => Raised::NoAnswer,
     };

@@ -1,5 +1,7 @@
 //! Freeing the inputs once after the start (issue #449).
 
+use logica_fnirsi_dla_protocol::design::fast_needed;
+
 use super::health::{plugged_in, reloads, silence, state};
 use super::watch::{design_of, frames, host_switches_an_output_on, report};
 use super::*;
@@ -8,6 +10,8 @@ use crate::hspi::START_FRAME;
 
 const STARTING: u8 = 1;
 const ANSWERED: u8 = 2;
+/// What describe says of the release design: the host then asks it itself.
+const OF_INTERFACE_2: u8 = 4;
 const SILENT: u8 = 3;
 const HSPI_ON: [u8; 5] = [MARK, HSPI, HSPI_START, 0x4B, 0x21];
 
@@ -19,7 +23,16 @@ fn pass(commands: &mut Commands, chip: &mut Chip, milliseconds: u32) {
 
 /// As the chip starts: the inputs are to be freed, and a computer has set it up.
 fn started() -> (Commands, Chip) {
-    let (mut commands, chip) = plugged_in(report(|_| {}));
+    started_with(release_design())
+}
+
+/// The report of the design that is in the release, of interface 2 (`gateware/release.json`).
+fn release_design() -> Vec<u32> {
+    fast_needed(false, true).encode().unwrap()
+}
+
+fn started_with(report: Vec<u32>) -> (Commands, Chip) {
+    let (mut commands, chip) = plugged_in(report);
     commands.free_the_inputs();
     (commands, chip)
 }
@@ -44,14 +57,26 @@ fn the_highest_threshold_is_set_and_then_the_supply_goes_off_and_on_once() {
     pass(&mut commands, &mut chip, OFF_MS);
     assert_eq!(chip.supply.last(), Some(&Supply::On));
     pass(&mut commands, &mut chip, 60_000);
-    assert_eq!((reloads(&chip), state(&mut commands, &mut chip)), (1, ANSWERED), "and never again");
+    assert_eq!((reloads(&chip), state(&mut commands, &mut chip)), (1, OF_INTERFACE_2), "and never again");
     assert_eq!(starts(&chip).len(), 1);
     assert_eq!(design_of(&mut chip).lights, [1], "the second start gets its light");
 }
 
 #[test]
+fn the_release_design_and_one_of_interface_1_are_both_freed() {
+    assert_eq!(crate::design::NEWEST_INTERFACE, logica_fnirsi_dla_protocol::design::INTERFACE_CHANGES);
+    assert_eq!(fast_needed(false, true).features.interface, Some(crate::design::NEWEST_INTERFACE));
+    for (words, afterwards) in [(release_design(), OF_INTERFACE_2), (report(|_| {}), ANSWERED)] {
+        let (mut commands, mut chip) = started_with(words);
+        pass(&mut commands, &mut chip, 60_000);
+        assert_eq!((starts(&chip).len(), reloads(&chip)), (1, 1));
+        assert_eq!(state(&mut commands, &mut chip), afterwards);
+    }
+}
+
+#[test]
 fn without_a_computer_it_waits() {
-    let (mut commands, mut chip) = super::watch::with_design(report(|_| {}));
+    let (mut commands, mut chip) = super::watch::with_design(release_design());
     commands.free_the_inputs();
     pass(&mut commands, &mut chip, 20_000);
     assert!(chip.link.sent.is_empty());
@@ -82,13 +107,14 @@ fn a_design_that_answers_only_after_its_reload_is_freed_then() {
     chip.link.design = Some(design);
     chip.link.silent_at = None;
     pass(&mut commands, &mut chip, 60_000);
-    assert_eq!((reloads(&chip), state(&mut commands, &mut chip)), (2, ANSWERED));
+    assert_eq!((reloads(&chip), state(&mut commands, &mut chip)), (2, OF_INTERFACE_2));
     assert_eq!(starts(&chip).len(), 1);
 }
 
 #[test]
 fn a_design_of_another_interface_is_sent_no_start() {
-    let (mut commands, mut chip) = plugged_in(super::health::of_interface(crate::design::INTERFACE + 1));
+    let (mut commands, mut chip) =
+        plugged_in(super::health::of_interface(crate::design::NEWEST_INTERFACE + 1));
     commands.free_the_inputs();
     pass(&mut commands, &mut chip, 60_000);
     assert!(starts(&chip).is_empty());
@@ -133,7 +159,7 @@ fn a_host_that_has_the_link_first_keeps_it_and_the_inputs_are_freed_afterwards()
     assert!(starts(&chip).is_empty(), "each time anew");
     pass(&mut commands, &mut chip, 60_000);
     assert_eq!((reloads(&chip), starts(&chip).len()), (1, 1));
-    assert_eq!(state(&mut commands, &mut chip), ANSWERED);
+    assert_eq!(state(&mut commands, &mut chip), OF_INTERFACE_2);
 }
 
 #[test]
@@ -205,7 +231,8 @@ fn a_supply_off_while_the_inputs_are_being_freed_is_the_one_restart() {
 #[test]
 fn a_silent_or_strange_design_is_switched_off_without_a_start() {
     let off = [MARK, FPGA_SUPPLY, SUPPLY_OFF];
-    let (mut commands, mut chip) = plugged_in(super::health::of_interface(crate::design::INTERFACE + 1));
+    let (mut commands, mut chip) =
+        plugged_in(super::health::of_interface(crate::design::NEWEST_INTERFACE + 1));
     commands.free_the_inputs();
     send(&mut commands, &mut chip, &off).unwrap();
     assert_eq!((starts(&chip).len(), reloads(&chip)), (0, 1));

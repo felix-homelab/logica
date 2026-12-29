@@ -449,7 +449,9 @@ restarts the FPGA once, at the highest threshold, which pulls the pins low (`src
 Describe says "starting" until the second start has answered, by calculation a bit over 4 s after
 plugging in instead of about 2 s. It happens once for each start of the firmware, and once more after
 the reload of a silent design. It is never done over and over: a design that stays silent is asked 16
-times and then left to the check above. A design of another interface is sent nothing.
+times and then left to the check above. A design of an interface above 2 is sent nothing. The release
+design has interface 2, so after the restart describe says 4 and the host asks the design itself, as
+before.
 
 Beside commands of the host:
 
@@ -473,18 +475,19 @@ an edge from a 20 M steps/s signal, and the rounds; sign 0 with duty 0 was tried
 | HIGH, then open before the supply returns | 0, 5 of 5 | 0, 12 of 12 | 24, 2 of 2 |
 | HIGH until the signal begins, as an idle UART (10 k to 20 M steps/s) | not run | 0, 12 of 12 | 0, 2 of 2 |
 | on a weak pull-up until the first LOW, as I2C (100 k and 400 k steps/s) | not run | 0, 6 of 6 | 0, 2 of 2 |
-| **HIGH throughout, then open, then the signal** | not run; 24 inputs held | **24, 2 of 2** | 24, 1 of 1 |
+| **HIGH throughout, then open, then the signal** | **24, 3 of 3** | **24, 2 of 2** | 24, 1 of 1 |
 
-- **Sign 1 frees more:** one input (IN23) whose wire rested at 1.2 or 1.8 V through the restart came out
-  free with sign 1 and held with sign 0. At 2.2 V and more it was held with both.
+- **Sign 1 frees more:** one input (IN23) whose wire rested at 1.0, 1.2 or 1.8 V through the restart came
+  out free with sign 1 and held with sign 0. At 2.2 V and more it was held with both. A real signal of
+  1.8 or 2.5 V was not tested, as the test board cannot switch such levels fast.
 - **Known gap:** wires that are HIGH during the whole restart leave their inputs held. Driven to 0 V by
   the first edge of a 3.3 V signal they are free again; when they come off without going LOW they stay
   held. With sign 0, going down to 0.2 V did not free an input that had rested at 1.2 to 3.1 V, so how
   2.5 V logic behaves is open. Freeing the inputs in the running design is an idea for later
   ([#457](https://github.com/felix-homelab/logica/issues/457)).
 - After the restart all 32 inputs read 0 V and 3.3 V right, 15 of 15 with sign 1 and 40 of 40 with
-  sign 0. In the first capture that is possible, about 2.05 s after the supply returned, 1.5 V read
-  HIGH and 0 V LOW, as at the normal threshold (after sign 0; the design loads anew either way).
+  sign 0. In the first capture that is possible, about 2.07 s after the supply returned, 1.5 V read
+  HIGH and 0 V LOW, as at the normal threshold: 5 of 5 after sign 0 and 3 of 3 after sign 1.
 - The shortest times that worked were 20 ms at the high threshold and 50 ms without the supply; the
   shortest cut two commands can make, about 10 ms, did not work. Duty 200 did not work either.
 - Cutting the first load short does not help: the design has to run with the high threshold.
