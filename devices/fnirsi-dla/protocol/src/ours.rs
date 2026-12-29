@@ -167,7 +167,7 @@ pub struct Heard {
 pub fn parse_listen(raw: &[u8]) -> Result<Heard, Error> {
     let reply = body(LISTEN, raw)?;
     if reply[2] != 1 {
-        return Err(Error::Refused(Refused::Other(reply[3])));
+        return Err(Error::Refused(Refused::of_command(reply[3])));
     }
     let word = |at: usize| u32::from_le_bytes([reply[at], reply[at + 1], reply[at + 2], reply[at + 3]]);
     let mut heard = Heard {
@@ -324,23 +324,29 @@ pub enum Refused {
     WrongLink,
     /// A stream from the FPGA runs, which the command does not end.
     Relaying,
+    /// The analyser's model is not known to the firmware, so it drives nothing on the board.
+    UnknownModel,
     /// A reason this version does not know, or none.
     Other(u8),
 }
 
+/// The firmware's code for [`Refused::UnknownModel`].
+const REFUSED_MODEL: u8 = 9;
+
 impl Refused {
-    /// For `0xD4`. `0xD2` gives no reason: it is refused only for an argument it does not know.
+    /// For `0xD4`.
     fn of_line(reason: u8) -> Self {
         match reason {
             1 => Self::Malformed,
             2 => Self::NotALine,
             3 => Self::SupplyOff,
+            REFUSED_MODEL => Self::UnknownModel,
             other => Self::Other(other),
         }
     }
 
     /// For the commands whose reasons are the same for all of them: the codes `1`, `4`, `5`, `6`,
-    /// `7` and `8` of the firmware. `2` and `3` mean different things by command and are not here.
+    /// `7`, `8` and `9` of the firmware. `2` and `3` mean different things by command and are not here.
     fn of_command(reason: u8) -> Self {
         match reason {
             1 => Self::Malformed,
@@ -349,6 +355,7 @@ impl Refused {
             6 => Self::WrongLink,
             7 => Self::HspiOff,
             8 => Self::Relaying,
+            REFUSED_MODEL => Self::UnknownModel,
             other => Self::Other(other),
         }
     }
@@ -364,6 +371,9 @@ impl Refused {
             Self::FpgaSupplyOff => "the link is switched on only while the FPGA has its supply",
             Self::HspiOff => "the HSPI block is off; switch it on first",
             Self::Relaying => "a stream from the FPGA is running; stop it first",
+            Self::UnknownModel => {
+                "the firmware does not know this analyser's model, so it switches nothing on and drives no line"
+            }
             Self::NotTried => "nothing was tried since the firmware started, so there is nothing to read",
             Self::WrongLink => {
                 "loading a design, and trying USB 3, work on USB 2 only, and a stream test on USB 3 only: \
@@ -448,6 +458,8 @@ pub enum DesignState {
     OtherInterface,
     /// It answered with something that is not a report.
     NotAReport,
+    /// The firmware does not know the analyser's model, so the FPGA gets no supply.
+    UnknownModel,
 }
 
 /// Why the firmware is on USB 2.
@@ -482,6 +494,7 @@ pub fn parse_describe(raw: &[u8]) -> Result<Description, Error> {
             Some(3) => Some(DesignState::Silent),
             Some(4) => Some(DesignState::OtherInterface),
             Some(5) => Some(DesignState::NotAReport),
+            Some(6) => Some(DesignState::UnknownModel),
             // no supply, or a state this version does not know
             _ => None,
         },
@@ -498,7 +511,9 @@ pub fn parse_describe(raw: &[u8]) -> Result<Description, Error> {
 pub fn parse_fpga_supply(raw: &[u8]) -> Result<bool, Error> {
     let reply = body(FPGA_SUPPLY, raw)?;
     if reply[2] != 1 {
-        return Err(Error::Refused(Refused::Other(0)));
+        // for an argument it does not know, byte 3 is still the supply's state
+        let model = reply[3] == REFUSED_MODEL;
+        return Err(Error::Refused(if model { Refused::UnknownModel } else { Refused::Other(0) }));
     }
     Ok(reply[3] != 0)
 }
@@ -1223,7 +1238,8 @@ mod tests {
             (6, Refused::WrongLink),
             (7, Refused::HspiOff),
             (8, Refused::Relaying),
-            (9, Refused::Other(9)),
+            (9, Refused::UnknownModel),
+            (10, Refused::Other(10)),
         ];
         for (code, refused) in shared {
             let error = Error::Refused(refused);
@@ -1290,7 +1306,8 @@ mod tests {
             (1, Refused::Malformed),
             (3, Refused::FpgaSupplyOff),
             (7, Refused::HspiOff),
-            (9, Refused::Other(9)),
+            (9, Refused::UnknownModel),
+            (10, Refused::Other(10)),
         ] {
             let raw = reply(HSPI, 0, &[reason]);
             assert_eq!(parse_hspi_registers(&raw), Err(Error::Refused(refused)));
@@ -1431,6 +1448,23 @@ mod tests {
     }
 
     #[test]
+    fn a_firmware_that_does_not_know_the_model_says_so() {
+        let mut raw = reply(DESCRIBE, 1, &[0; 12]);
+        (raw[8], raw[12], raw[13]) = (0x34, CAN_SAY_STATE, 6);
+        let said = parse_describe(&raw).unwrap();
+        assert_eq!((said.model_name(), said.design), (None, Some(DesignState::UnknownModel)));
+        let refused = Some(Error::Refused(Refused::UnknownModel));
+        assert_eq!(parse_fpga_supply(&reply(FPGA_SUPPLY, 0, &[9])).err(), refused);
+        assert_eq!(parse_set_line(&reply(SET_LINE, 0, &[9])).err(), refused);
+        assert_eq!(parse_flash(&reply(FLASH, 0, &[9])).err(), refused);
+        assert_eq!(parse_listen(&reply(LISTEN, 0, &[9])).err(), refused);
+        assert_eq!(parse_load(&reply(LOAD, 0, &[9])).err(), refused);
+        // the supply's own refusal has its state there
+        let malformed = Some(Error::Refused(Refused::Other(0)));
+        assert_eq!(parse_fpga_supply(&reply(FPGA_SUPPLY, 0, &[1])).err(), malformed);
+    }
+
+    #[test]
     fn a_description_is_read() {
         let raw = reply(DESCRIBE, 1, &[0, 1, 0, 2, 0, 0xFA, 2, 3, 1, 1]);
         let description = parse_describe(&raw).unwrap();
@@ -1482,9 +1516,12 @@ mod tests {
     #[test]
     fn a_refused_line_says_why() {
         assert_eq!(parse_set_line(&reply(SET_LINE, 1, &[0])), Ok(()));
-        for (reason, refused) in
-            [(1, Refused::Malformed), (2, Refused::NotALine), (3, Refused::SupplyOff), (9, Refused::Other(9))]
-        {
+        for (reason, refused) in [
+            (1, Refused::Malformed),
+            (2, Refused::NotALine),
+            (3, Refused::SupplyOff),
+            (10, Refused::Other(10)),
+        ] {
             assert_eq!(parse_set_line(&reply(SET_LINE, 0, &[reason])), Err(Error::Refused(refused)));
         }
     }

@@ -71,6 +71,13 @@ const TERMINATION: u32 = 1 << 10;
 /// A flag that no source names and the analyser sets.
 const UNNAMED: u32 = 1 << 16;
 
+/// The flash controller's word that was read last: here always the factory block's.
+const FLASH_WORD: usize = 0x1014;
+/// Which pins of a port the MCU drives.
+const DIRECTIONS: [u32; 2] = [0x1040, 0x1060];
+/// What a run without bursts asks: describe, the supply on, the link to the FPGA on.
+const ASKS: [&[u8]; 3] = [&[0x0A, 0xD0], &[0x0A, 0xD2, 1], &[0x0A, 0xDC, 1, 0x4B, 0x21]];
+
 /// Bursts before anything is counted.
 const WARM_UP: u32 = 200;
 
@@ -89,8 +96,10 @@ pub struct Setup {
     pub flag_after: Option<u64>,
     /// Every how many bursts the host sends a command.
     pub ask_every: Option<u32>,
-    /// How many bursts are counted.
+    /// How many bursts are counted. With none the run ends when [`ASKS`] are answered.
     pub bursts: u32,
+    /// What the factory block holds for the model, as the firmware reads it.
+    pub model: [u8; 2],
 }
 
 /// What a run showed.
@@ -105,6 +114,9 @@ pub struct Seen {
     pub wrong: u32,
     pub asked: u32,
     pub answered: u32,
+    /// Every reply the host took, and whether the MCU ever drove a pin of its two ports.
+    pub replies: usize,
+    pub drove: bool,
     /// The longest time in which nobody looked at the USB block.
     pub longest: u64,
 }
@@ -172,6 +184,8 @@ impl Chip {
         let start = IMAGE as usize;
         let mut code = vec![0; CODE_BYTES];
         code.get_mut(start..start + image.len()).ok_or("the image is too long")?.copy_from_slice(image);
+        let mut blocks = vec![0; BLOCKS_BYTES];
+        blocks[FLASH_WORD..FLASH_WORD + 2].copy_from_slice(&setup.model);
         let stream = [0x0A, 0xDB, 4, u8::from(setup.relay), 0, 0, 0x10, 0];
         Ok(Self {
             cycles: 0,
@@ -179,13 +193,17 @@ impl Chip {
             code,
             ram: vec![0; RAM_BYTES],
             ramx: vec![0; RAMX_BYTES],
-            blocks: vec![0; BLOCKS_BYTES],
+            blocks,
             slow: 0,
             planned: Vec::new(),
             events: VecDeque::new(),
             link_flags: 0,
             // the HSPI block is set up for the design first
-            commands: [vec![0x0A, 0xDC, 1, 0x4B, 0x21], stream.to_vec()].into(),
+            commands: if setup.bursts == 0 {
+                ASKS.map(<[u8]>::to_vec).into()
+            } else {
+                [vec![0x0A, 0xDC, 1, 0x4B, 0x21], stream.to_vec()].into()
+            },
             stage: 0,
             frames: VecDeque::new(),
             last_frame: 0,
@@ -201,7 +219,7 @@ impl Chip {
     }
 
     pub fn is_done(&self) -> bool {
-        self.seen.bursts >= self.setup.bursts
+        self.seen.bursts >= self.setup.bursts && (self.setup.bursts != 0 || self.seen.replies >= ASKS.len())
     }
 
     /// Lets cycles go by.
@@ -273,6 +291,7 @@ impl Chip {
                 self.move_on(REPLIES, 1, 0);
                 self.events.push_back(REPLY_EVENT);
                 self.seen.answered += u32::from(self.seen.asked != 0);
+                self.seen.replies += 1;
                 if !self.commands.is_empty() {
                     self.plan(3000, Happens::Command);
                 }
@@ -465,6 +484,7 @@ impl Chip {
                 return Ok(());
             }
             USB_READY => self.told(value),
+            _ if DIRECTIONS.contains(&at) => self.seen.drove |= value != 0,
             LINK_CTRL if value & 1 << 12 != 0 => self.plan(100_000, Happens::Link),
             LINK_INT_CTRL if value != 0 => self.plan(100_000, Happens::Link),
             CONTROL if value == 0x0401_0000 && self.stage >= 2 => {

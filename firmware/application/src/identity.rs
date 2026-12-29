@@ -17,6 +17,12 @@ pub fn model(factory: [u8; 2]) -> u8 {
     if second == 0x00 || second == 0xFF { first } else { second }
 }
 
+/// Whether this firmware knows the board of an analyser with this model byte. On any other it
+/// drives no line and switches no supply on ([`crate::fpga::Fpga`]).
+pub const fn is_known(model: u8) -> bool {
+    matches!(model, MODEL_DLA32 | MODEL_DLA16)
+}
+
 /// The firmware's version: the DLA firmware package's own, in this crate's manifest (ADR 0022).
 /// Analysers from the bench say 0.2.0, from before it: nothing may take a higher number for
 /// a newer image.
@@ -72,6 +78,12 @@ mod tests {
         assert_eq!(model([0xFF, 0xFF]), 0xFF, "an erased factory block");
         assert_eq!(model([0x00, 0x00]), 0x00);
         assert_eq!(model([0x12, 0x34]), 0x34);
+    }
+
+    #[test]
+    fn two_models_are_known_and_no_other_byte() {
+        let known: Vec<u8> = (0..=0xFF).filter(|&model| is_known(model)).collect();
+        assert_eq!(known, [MODEL_DLA32, MODEL_DLA16]);
     }
 
     #[test]
