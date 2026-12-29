@@ -5,7 +5,11 @@
 //! The design is asked by the light's exchanges (`watch.rs`), so only while a computer is there
 //! and never while the host has the block or a link trains.
 
-use super::{Commands, FLASH, FPGA_SUPPLY, HSPI, LINK_USB3, LISTEN, LOAD, Reply, SET_LINE};
+use super::free::Free;
+use super::{
+    Commands, FLASH, FPGA_SUPPLY, HSPI, LINK_USB3, LISTEN, LOAD, Reply, SET_LINE, SUPPLY_OFF,
+    SUPPLY_OFF_AND_ON,
+};
 use crate::Hardware;
 use crate::design::Design;
 use crate::fpga::{Fpga, OFF_MS};
@@ -53,11 +57,15 @@ pub(super) struct Health {
     /// `None` while it is not known what the design is.
     verdict: Option<Verdict>,
     /// How long the FPGA has had its design started.
-    on_ms: u32,
+    pub(super) on_ms: u32,
     in_vain: u8,
     /// The supply is to go off and on; how long it is still off.
     silent: bool,
-    off_ms: Option<u32>,
+    pub(super) off_ms: Option<u32>,
+    /// Whether the inputs are freed after a start by the firmware itself, and how far that is
+    /// (`free.rs`).
+    pub(super) frees: bool,
+    pub(super) free: Free,
     /// The one time is used up, or the host took the supply or the FPGA in hand.
     hands_off: bool,
     why: Option<Why>,
@@ -65,7 +73,17 @@ pub(super) struct Health {
 
 impl Health {
     pub(super) const fn new() -> Self {
-        Self { verdict: None, on_ms: 0, in_vain: 0, silent: false, off_ms: None, hands_off: false, why: None }
+        Self {
+            verdict: None,
+            on_ms: 0,
+            in_vain: 0,
+            silent: false,
+            off_ms: None,
+            frees: false,
+            free: Free::Done,
+            hands_off: false,
+            why: None,
+        }
     }
 
     pub(super) fn starting(&self) -> bool {
@@ -77,13 +95,15 @@ impl Health {
         self.why = why;
     }
 
-    pub(super) fn design_byte(&self, fpga: &Fpga) -> u8 {
+    pub(super) fn design_byte(&self, fpga: &Fpga, host_works: bool) -> u8 {
         match self.verdict {
             _ if !fpga.is_known() => UNKNOWN_MODEL,
             _ if self.off_ms.is_some() => STARTING,
             // its supply was taken away for it
             Some(Verdict::OtherModel) => Verdict::OtherModel as u8,
             _ if !fpga.is_on() => 0,
+            // the inputs are not free yet; a host that works with the design already keeps it
+            _ if self.free != Free::Done && !host_works => STARTING,
             None => STARTING,
             Some(verdict) => verdict as u8,
         }
@@ -168,17 +188,23 @@ impl Commands {
             }
             return true;
         }
-        self.health.on_ms = self.health.on_ms.saturating_add(passed_ms);
         // not while the host has the block: it is reading the report that says so
         if self.has_another_models_design() && self.hspi.is_none() && self.fpga.is_on() {
             self.watch.supply_goes();
             self.fpga.switch(hardware, false);
             return true;
         }
+        if self.inputs_pass(hardware, passed_ms) {
+            return true;
+        }
+        self.health.on_ms = self.health.on_ms.saturating_add(passed_ms);
         // the block drives lines into the FPGA: it is the host's, or off
         if self.health.silent && self.hspi.is_none() && !self.watch.setting_up() {
             (self.health.silent, self.health.hands_off) = (false, true);
             self.health.off_ms = Some(OFF_MS);
+            if self.health.frees {
+                self.health.free = Free::DUE;
+            }
             self.watch.supply_goes();
             self.fpga.switch(hardware, false);
             return true;
@@ -199,17 +225,31 @@ impl Commands {
 
     /// A command that wants the FPGA as it is: a reload that is under way is finished first.
     /// One that takes the supply or the FPGA in hand also ends the firmware's own reload.
-    pub(super) fn host_takes_the_fpga<H: Hardware>(&mut self, hardware: &mut H, code: u8) {
+    pub(super) fn host_takes_the_fpga<H: Hardware>(&mut self, hardware: &mut H, command: &[u8]) {
+        let Some(&code) = command.get(1) else {
+            return;
+        };
         let takes = matches!(code, FPGA_SUPPLY | SET_LINE | FLASH | LISTEN | LOAD);
         if !takes && code != HSPI {
             return;
         }
+        let switches_off = code == LISTEN
+            || (code == FPGA_SUPPLY && matches!(command.get(2), Some(&(SUPPLY_OFF | SUPPLY_OFF_AND_ON))));
+        if switches_off {
+            self.raise_before_off(hardware);
+            // off already, by the firmware: the command goes on from there
+            if let Some(left) = self.health.off_ms.take() {
+                hardware.wait_ms(left);
+            }
+        }
+        self.finish_freeing(hardware);
         if let Some(left) = self.health.off_ms.take() {
             hardware.wait_ms(left);
             self.fpga.switch(hardware, true);
         }
         if takes {
             (self.health.silent, self.health.hands_off) = (false, true);
+            self.health.free = Free::Done;
         }
     }
 }

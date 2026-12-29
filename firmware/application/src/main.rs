@@ -63,6 +63,7 @@ mod image {
         let mut chip = Chip;
         let mut commands = Commands::new(model, LINK_USB3);
         commands.start(&mut chip);
+        commands.free_the_inputs();
         // a try that ended in a reset of the chip stays on USB 2, where the host waits for it
         let kept = kept();
         let (link, first) = Link::start(kept.is_some());
