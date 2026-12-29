@@ -446,8 +446,8 @@ restarts the FPGA once, at the highest threshold, which pulls the pins low (`src
 3. After 0.2 s it switches the supply off, and after 0.2 s on again. The design loads anew and has its
    normal threshold from then on.
 
-Describe says "starting" until the second start has answered, by calculation a bit over 4 s after
-plugging in instead of about 2 s. It happens once for each start of the firmware, and once more after
+Describe says "starting" until the second start has answered, 4.15 s after plugging in instead of
+about 2 s. It happens once for each start of the firmware, and once more after
 the reload of a silent design. It is never done over and over: a design that stays silent is asked 16
 times and then left to the check above. A design of an interface above 2 is sent nothing. The release
 design has interface 2, so after the restart describe says 4 and the host asks the design itself, as
@@ -458,9 +458,9 @@ Beside commands of the host:
 - A host that has the link to the FPGA, or an output on, keeps the design as it is. The restart comes
   when it has left the design alone for 1 s.
 - `supply off`, `supply reload` and `0xD6` have the highest threshold set first, so their own restart
-  frees the inputs too. They take 0.2 s longer. Only a supply that is off for 0.2 s was measured: after a
-  `supply off` whose `supply on` comes much later, the threshold may have fallen back and the inputs may
-  be held again.
+  frees the inputs too. They take 0.2 s longer. With 10 s between
+  `supply off` and `supply on` no input was silent or held either, one round each with the wires open
+  and LOW.
 - A command that takes the supply or the FPGA in hand ends the firmware's own restart, as what the
   host loads next would be lost. If it comes before the design has answered, in the first 2 s, the
   inputs stay held until the next `supply reload`. Logica sends no such command.
@@ -499,8 +499,24 @@ an edge from a 20 M steps/s signal, and the rounds; sign 0 with duty 0 was tried
 - The shortest times that worked were 20 ms at the high threshold and 50 ms without the supply; the
   shortest cut two commands can make, about 10 ms, did not work. Duty 200 did not work either.
 - Cutting the first load short does not help: the design has to run with the high threshold.
-- **Not yet run on a device:** the firmware doing this by itself. Unit tests cover it with a made-up
-  chip; the emulator only checks the stream.
+
+**By itself, in real pulls** (2026-12-29, one DLA-32 Plus): a trial image of this firmware, 0.0.202 with
+the design `4e2f4f03`, was plugged in cold 14 times. No input was silent in the first signal, and all 32
+read 0 V and 3.3 V right every time:
+
+| The wires while plugging in | Pulls | First signal, steps/s | Silent inputs |
+|---|---|---|---|
+| open | 6 | 20 M (4), 8 M, 10 k | 0 |
+| LOW | 4 | 20 M (3), 8 M | 0 |
+| HIGH, open 0.5 s and 2 s after USB came up | 2 | 20 M | 0 |
+| HIGH until the first edge, as an idle UART | 2 | 20 M, 8 M | 0 |
+
+- With the wires open, IN2 (once IN6 too) still read HIGH at rest at a raised threshold, as a held input
+  does. It saw the first signal all the same.
+- The known gap, HIGH throughout and then open, was not among the pulls and is still there.
+- Logica 0.3.1, asked right after plugging in, said that the design is still starting; the next connect
+  went through (2 pulls).
+- Unit tests cover the steps with a made-up chip; the emulator only checks the stream.
 
 ### Two images that both say 0.1.0
 
