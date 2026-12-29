@@ -7,7 +7,7 @@
 # A design is the folder that scripts/gateware-build.mjs made: the bitstream and design.json. The
 # folder gets for each model the package, its FPGA image and design.json, then the one firmware of
 # both, the description and SHA256SUMS. The DLA-16 Plus's files are named "experimental", because
-# our firmware has never run on one. It works on files only and never talks to an analyser.
+# our package has never run on one. It works on files only and never talks to an analyser.
 set -euo pipefail
 
 if (($# != 4)); then
