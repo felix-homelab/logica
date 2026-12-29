@@ -659,8 +659,8 @@ input, on 2026-12-27 and 2026-12-29: 2.5871 V less 4.375 mV for each step of the
 sign 1 from 2.59 V, where both are measured. **Below 0.2 V and above 3.1 V the voltage is calculated
 from the lines and not checked against a wire**
 ([bench/threshold.md](../bench/threshold.md#still-to-measure)). On another model the driver says that
-the threshold is fixed and sends duty 384 and sign 0 (`InputsSetting::UNMEASURED`), as up to Logica 0.3
-on every model. On the DLA-32 Plus that is about 0.91 V. The driver's part ran on that DLA-32 Plus on
+the threshold is fixed and sends duty 384 and sign 0 (`InputsSetting::UNMEASURED`), as up to Logica
+0.3.0 on every model. On the DLA-32 Plus that is about 0.91 V. The driver's part ran on that DLA-32 Plus on
 2026-12-29: 0.3 V to 3.0 V on one input, both ends, the first capture after a change and the signals
 at the top rates were right ([bench/threshold.md](../bench/threshold.md)).
 
