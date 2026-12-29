@@ -262,6 +262,8 @@ pub const SUPPLY_OFF_AND_ON: u8 = 2;
 
 type Reply = [u8; REPLY_BYTES];
 
+mod free;
+pub use free::{FIRST_ASK_MS, GIVE_UP_MS, HIGH_MS, HIGHEST_THRESHOLD};
 mod health;
 pub use health::{LOAD_MS, SILENT_TRIES, UNKNOWN_MODEL};
 mod watch;
@@ -920,6 +922,7 @@ mod tests {
     mod bench;
     mod edges;
     mod failure;
+    mod free;
     mod health;
     mod link;
     mod model;

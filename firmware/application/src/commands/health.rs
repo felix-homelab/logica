@@ -5,6 +5,7 @@
 //! The design is asked by the light's exchanges (`watch.rs`), so only while a computer is there
 //! and never while the host has the block or a link trains.
 
+use super::free::{FIRST_ASK_MS, Free};
 use super::{Commands, FLASH, FPGA_SUPPLY, HSPI, LINK_USB3, LISTEN, LOAD, Reply, SET_LINE};
 use crate::Hardware;
 use crate::design::Design;
@@ -52,11 +53,15 @@ pub(super) struct Health {
     /// `None` while it is not known what the design is.
     verdict: Option<Verdict>,
     /// How long the FPGA has had its design started.
-    on_ms: u32,
+    pub(super) on_ms: u32,
     in_vain: u8,
     /// The supply is to go off and on; how long it is still off.
     silent: bool,
-    off_ms: Option<u32>,
+    pub(super) off_ms: Option<u32>,
+    /// Whether the inputs are freed after a start by the firmware itself, and how far that is
+    /// (`free.rs`).
+    pub(super) frees: bool,
+    pub(super) free: Free,
     /// The one time is used up, or the host took the supply or the FPGA in hand.
     hands_off: bool,
     why: Option<Why>,
@@ -64,7 +69,17 @@ pub(super) struct Health {
 
 impl Health {
     pub(super) const fn new() -> Self {
-        Self { verdict: None, on_ms: 0, in_vain: 0, silent: false, off_ms: None, hands_off: false, why: None }
+        Self {
+            verdict: None,
+            on_ms: 0,
+            in_vain: 0,
+            silent: false,
+            off_ms: None,
+            frees: false,
+            free: Free::Done,
+            hands_off: false,
+            why: None,
+        }
     }
 
     pub(super) fn starting(&self) -> bool {
@@ -158,11 +173,17 @@ impl Commands {
             }
             return true;
         }
+        if self.inputs_pass(hardware, passed_ms) {
+            return true;
+        }
         self.health.on_ms = self.health.on_ms.saturating_add(passed_ms);
         // the block drives lines into the FPGA: it is the host's, or off
         if self.health.silent && self.hspi.is_none() && !self.watch.setting_up() {
             (self.health.silent, self.health.hands_off) = (false, true);
             self.health.off_ms = Some(OFF_MS);
+            if self.health.frees {
+                self.health.free = Free::Waits(FIRST_ASK_MS);
+            }
             self.watch.supply_goes();
             self.fpga.switch(hardware, false);
             return true;
@@ -182,6 +203,7 @@ impl Commands {
         if !takes && code != HSPI {
             return;
         }
+        self.inputs_give_way(hardware, code);
         if let Some(left) = self.health.off_ms.take() {
             hardware.wait_ms(left);
             self.fpga.switch(hardware, true);
