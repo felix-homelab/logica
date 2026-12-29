@@ -54,8 +54,7 @@ was done, with the date and what the voltage was measured with.
 
 ### With the driver
 
-#444, 2026-12-29, the same analyser, the threshold chosen in volts. The driver offered 0.35 V to 2.58 V
-then; the wider range has not run on a device.
+2026-12-29, the same analyser, the threshold chosen in volts. First with 0.35 V to 2.58 V offered (#444):
 
 - 0.35 V and 2.58 V are taken; 0.2 V and 2.7 V are refused.
 - 3.3 V reads HIGH and 0 V LOW on all 32 inputs, with no threshold chosen and at 0.5, 0.9, 1.6, 2.0 and
@@ -65,6 +64,18 @@ then; the wider range has not run on a device.
 - The first capture after a change is right from its first sample, 20 of 20.
 - A start takes 114 to 124 ms with a changed threshold and 13 to 14 ms with the same one.
 - 3.3 V signals at every top rate, at 1.6 V and with none chosen: 0 wrong of about 1.5 million edges.
+
+Then with -5.1 V to +5.1 V (#453):
+
+- -5.1 V and 5.1 V are taken; -5.11 V and 5.11 V are refused.
+- IN23 reads right 50 mV and 100 mV to either side of 0.3, 0.35, 2.50, 2.58, 2.59, 2.70, 2.8 and 3.0 V,
+  32 of 32. So the change of sign between 2.58 V and 2.59 V does not show.
+- At -5.1 V all 32 inputs read HIGH and at 5.1 V all read LOW, each with 0 V and with 3.3 V on the wires.
+  With 3.3 V on them they read right at 3.6 V and 4.5 V, with 0 V at -0.3 V and -1.5 V. That shows on
+  which side the threshold lies, not where.
+- The first capture after a change is right from its first sample, also from -5.1 V to 5.1 V and back
+  (20 times) and between 2.58 V and 2.59 V.
+- Signals at 1 GS/s on 2 channels and 50 MS/s on 32: 0 wrong of about 819,000 edges.
 
 Still open:
 

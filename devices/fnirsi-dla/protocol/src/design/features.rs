@@ -95,7 +95,7 @@ pub struct ThresholdSetting {
 /// within 2.6 mV, rising and falling alike, in a band of noise of about 20 mV to each side. The
 /// level came from the test board, which knows it to about 7.5 mV; no meter was used. FNIRSI's
 /// firmware on the same input agrees within 20 mV. Sign 1 was measured on 2026-12-29 on the same input,
-/// from 0.35 V to 3.1 V, within 6 mV of 9.316 V - 4.382 mV * duty.
+/// from 0.5 V to 3.1 V, within 6 mV of 9.316 V - 4.382 mV * duty.
 ///
 /// **Below 0.2 V and above 3.1 V the voltage is calculated from these lines, not measured**
 /// (`bench/threshold.md`). Sign 0 has the finer steps, so [`ThresholdCaps::setting`] takes it as far
