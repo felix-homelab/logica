@@ -531,7 +531,10 @@ this one changed:
   250 and 16 at 125 MS/s.
 
 All 16 pin pairs are inputs of the DLA-32 Plus too (IN6 to IN13 and IN22 to IN29), so the sampling can be
-tried on that model from the bench. That says nothing about the DLA-16 Plus's board.
+tried on that model from the bench. On 2026-12-29 build 391 ran there, loaded and not installed: each
+channel follows its own input and none of the other 16, and 10 s at each top rate and at 16 channels
+and 50 MS/s dropped nothing and had no wrong edge in the parts that were compared. That says nothing
+about the DLA-16 Plus's board.
 
 ### On the bench: changes, and changes when needed
 
