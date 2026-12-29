@@ -95,7 +95,7 @@ export function beforeOurs(target: Target, plan: Plan): string[] {
   if (!installsOurs(plan) || ownFirmware(target) || !plan.parts.some((p) => !p.installed)) return [];
   return [
     // where the plan asks for a tick, its warning says more than this
-    ...(plan.confirm ? [] : ['It is experimental and has run on one analyser only.']),
+    ...(plan.confirm ? [] : ['It is experimental and has run on one DLA-32 Plus only.']),
     'It has no Buffer mode: a capture is sent to the computer while it runs.',
     'It captures on USB 3 only. On a USB 2 port the analyser cannot capture.',
     'The threshold can be chosen on a DLA-32 Plus only, from -5.1 V to +5.1 V.',

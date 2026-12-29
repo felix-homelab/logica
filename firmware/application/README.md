@@ -676,7 +676,7 @@ named analyser out.
 
 On Windows the tool needs the WinUSB driver for the device. Windows chooses by the ID, not by the
 name, and binds WCH's CH375 driver to the firmware and the bootloader where that driver is installed
-(seen 2026-12-14); Zadig gives the device WinUSB.
+(seen 2026-12-14 on a DLA-32 Plus and 2026-12-29 on a DLA-16 Plus); Zadig gives the device WinUSB.
 
 ## The relay's short path and asking the design
 
@@ -775,6 +775,15 @@ On Windows the device first came up with WCH's CH375 driver, as expected; with t
 driver (Zadig) `dla_fw` and the driver's list work. The installation itself was done through
 WCH's driver library with a tool outside the repository, which ran this repository's update
 logic unchanged.
+
+### On a DLA-16 Plus, a trial build (2026-12-29)
+
+One DLA-16 Plus, tested by its owner: image 0.0.204 (CRC-32 `315371d7`) with the design of build 391,
+under **another bootloader, not ours**. The image is this firmware with an addition for that
+bootloader, which is not in the repository. It took the model from the factory block, gave the FPGA its
+supply, passed on every sample at the top rates, and switched the outputs. What was measured is in
+[gateware/fast](../../gateware/fast/README.md#on-a-dla-16-plus-2026-12-29). **Not shown there: our
+bootloader and the release's package on this model.**
 
 ### The relay's short path, installed (2026-12-20)
 

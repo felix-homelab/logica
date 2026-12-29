@@ -81,20 +81,22 @@ impl Firmware<'_> {
         self.ours.as_ref().map_or(Ok(()), |ours| ours.check_for(model, bootloader_protocol).map_err(refused))
     }
 
-    /// What the person has to say they understood: that our firmware has never run on the model
-    /// the package is for. FNIRSI's file is FNIRSI's to answer for.
+    /// What the person has to say they understood before our firmware goes on a model it is not
+    /// proven on. The package's mark still says "never ran"; it means that no owner has reported yet
+    /// that it works there. What was tried by now is said here. FNIRSI's file is FNIRSI's to answer for.
     pub fn confirm(&self) -> Option<FirmwareConfirm> {
         let ours = self.ours.as_ref().filter(|ours| ours.never_ran())?;
         let mut warning = match ours.model {
-            MODEL_DLA16 => "Experimental: this firmware has never run on a DLA-16 Plus.".to_string(),
+            // on 2026-12-29, started by another bootloader than ours
+            MODEL_DLA16 => "Experimental: this firmware has been tried on only one DLA-16 Plus so far, as a trial build that Logica did not install.".to_string(),
             _ => "Experimental: this firmware has never run on this model.".to_string(),
         };
         if ours.model != MODEL_DLA32 {
-            warning.push_str(" It was built from the same sources as the DLA-32 Plus one and tested only on a DLA-32 Plus.");
+            warning.push_str(" It is built from the same sources as the one for the DLA-32 Plus, and its tests run on that model.");
         }
         Some(FirmwareConfirm {
             warning,
-            tick: "I understand that this has never run on this model.".to_string(),
+            tick: "I understand that this is experimental on my model.".to_string(),
         })
     }
 
