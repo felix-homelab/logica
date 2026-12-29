@@ -77,6 +77,8 @@ run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name 
         how=${times[$2]}
         [ "$period" = 0 ] || how="period $period"
         for hex in "$folder"/blocks.hex*; do
+            # a switch run writes each capture to a file of its own, and nothing before the first
+            [ $switch = 1 ] && [ "$hex" = "$folder/blocks.hex" ] && [ ! -s "$hex" ] && continue
             from=""
             case "$hex" in *.hex.*) from="from $((${hex##*.} - 250 * in_word[$2]))" ;; esac
             # shellcheck disable=SC2086 # words of the command
