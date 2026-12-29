@@ -7,13 +7,6 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
-### Added
-
-- **The threshold can be chosen with Logica's firmware on the FNIRSI DLA-32 Plus,** from 0.35 V to
-  2.58 V. For 1.8 V logic choose about 0.9 V. When none is chosen it is now 1.6 V, as with FNIRSI's
-  firmware; before it was fixed at about 0.9 V. The voltages were measured on one analyser and are
-  right to about 0.05 V there. (#444)
-
 ### Fixed
 
 - **A connected FNIRSI DLA is in the device list once.** It was there twice, the second time as one
@@ -28,6 +21,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 - **MCP: `device.connect` works as soon as an analyser has started.** A program that connected while
   the analyser was still starting kept getting that answer until it called `device.list`. (#446)
+
+- **FNIRSI DLA-32 Plus with Logica's firmware: the threshold is no longer stuck at about 0.9 V.** It is
+  now 1.6 V when none is chosen, as with FNIRSI's firmware, and can be chosen from 0.35 V to 2.58 V.
+  For 1.8 V logic choose about 0.9 V. The voltages were measured on one analyser and are right to about
+  0.05 V there. (#444)
 
 ## [0.3.0] - 2026-12-27
 
