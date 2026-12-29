@@ -9,19 +9,6 @@ The firmware is experimental and has run on one analyser only.
 
 ## [Unreleased]
 
-### Added
-
-- On an analyser that is neither a DLA-32 Plus nor a DLA-16 Plus the firmware switches nothing on.
-  It still answers over USB, and Logica says why it cannot capture. (#455)
-
-### Fixed
-
-- Inputs no longer stay HIGH when a signal begins after the analyser was plugged in. To free them, the
-  firmware restarts the FPGA once after plugging in, so the analyser is ready about 2 seconds later
-  than before. Known gap: an input whose wire is HIGH during this restart and is then taken off
-  without going LOW can still stay HIGH; plugging the analyser in again with the wire LOW or open
-  frees it. (#458)
-
 ## [0.1.0] - 2026-12-28
 
 ### Added
@@ -31,6 +18,12 @@ The firmware is experimental and has run on one analyser only.
   125 MS/s and 32 at 50 MS/s, and lower rates. It starts by itself when the analyser is plugged
   in. It captures on USB 3 only, has no Buffer mode, and its threshold is set for 3.3 V logic.
   (#436)
+- On an analyser that is neither a DLA-32 Plus nor a DLA-16 Plus the firmware switches nothing on.
+  It still answers over USB, and Logica says why it cannot capture. (#455)
+- After plugging in, the firmware restarts the FPGA once, so that the inputs see a signal that begins
+  later. The analyser is ready about 4 seconds after plugging in. Known gap: an input whose wire is
+  HIGH during this restart and is then taken off without going LOW can stay HIGH; plugging the
+  analyser in again with the wire LOW or open frees it. (#458)
 
 [Unreleased]: https://github.com/felix-homelab/logica/commits/main/firmware/application
 [0.1.0]: https://github.com/felix-homelab/logica/releases/tag/dla-firmware-v0.1.0
