@@ -14,9 +14,9 @@
 //! Describe says "starting" until then.
 //!
 //! A host that works with the design before that keeps it: the supply goes only when its link has
-//! been off for [`LINK_LEFT_MS`] and no output is on. When a command of the host switches the supply off, the
-//! threshold is raised first, so that this one restart frees the inputs too. The firmware adds no
-//! restart of its own there, as what the host loads next would be lost.
+//! been off for [`LINK_LEFT_MS`] and no output is on. When a command of the host switches the
+//! supply off, the threshold is raised first, so that this one restart frees the inputs too. The
+//! firmware adds no restart of its own there, as what the host loads next would be lost.
 
 use super::Commands;
 use super::health::Answer;
