@@ -27,6 +27,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - **MCP: `device.connect` works as soon as an analyser has started.** A program that connected while
   the analyser was still starting kept getting that answer until it called `device.list`. (#446)
 
+- **FNIRSI DLA-32 Plus with Logica's firmware: the threshold is no longer stuck at about 0.9 V.** It is
+  now 1.6 V when none is chosen, as with FNIRSI's firmware, and can be chosen from -5.1 V to +5.1 V.
+  For 1.8 V logic choose about 0.9 V, for 5 V logic about 2.5 V. From 0.2 V to 3.1 V it is right
+  to about 0.05 V on the one analyser that was measured; below and above that it is calculated and not
+  yet checked. (#444, #453)
+
 ## [0.3.0] - 2026-12-27
 
 ### Added
