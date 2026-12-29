@@ -25,6 +25,7 @@ fn package() -> Package<'static> {
         design: None,
         commit: None,
         test: false,
+        marked_never_ran: false,
     }
 }
 
@@ -91,7 +92,9 @@ fn what_is_written_is_read_back() {
     for package in [
         package(),
         full,
-        Package { model: MODEL_DLA16, version: [255, 0, 9], ..package() },
+        Package { version: [255, 0, 9], ..package() },
+        Package { marked_never_ran: true, ..package() },
+        Package { model: MODEL_DLA16, marked_never_ran: true, test: true, ..package() },
         Package { application: &largest, fpga: &usual, ..package() },
     ] {
         let file = package.encode().unwrap();
@@ -108,6 +111,35 @@ fn the_writer_gives_the_file_the_layout_describes() {
     all.extend([(7, vec![]), (0x8000_0001, b"demo".to_vec()), (0x8000_0002, vec![9; 20])]);
     let full = Package { design: Some("demo"), commit: Some([9; 20]), test: true, ..package() };
     assert_eq!(full.encode().unwrap(), file(&all));
+}
+
+#[test]
+fn a_package_for_a_model_our_firmware_never_ran_on_says_so() {
+    let usual = package().encode().unwrap();
+    assert!(!Package::decode(&usual).unwrap().never_ran(), "the DLA-32 Plus needs no mark");
+
+    let unmarked = Package { model: MODEL_DLA16, ..package() };
+    let error = unmarked.encode().unwrap_err();
+    assert_eq!(error, PackageError::NotMarked { model: MODEL_DLA16 });
+    assert!(error.to_string().contains("never run on a FNIRSI DLA-16 Plus"), "{error}");
+
+    let mut marked = fields();
+    marked[0].1 = vec![1, 0xFC];
+    // one from before there was a mark is held to the same
+    let old = file(&marked);
+    assert!(!Package::decode(&old).unwrap().marked_never_ran);
+    assert!(Package::decode(&old).unwrap().never_ran());
+    // a reader that does not know the field refuses the file: its tag has no bit 31
+    marked.push((8, vec![]));
+    let marked = file(&marked);
+    assert_eq!(Package { marked_never_ran: true, ..unmarked }.encode().unwrap(), marked);
+    assert!(Package::decode(&marked).unwrap().never_ran());
+    // whoever marks a package for the DLA-32 Plus is believed
+    let mut other = fields();
+    other.push((8, vec![]));
+    assert!(Package::decode(&file(&other)).unwrap().never_ran());
+    other[6].1 = vec![1];
+    malformed(&file(&other), "tag's length");
 }
 
 #[test]
@@ -285,7 +317,7 @@ fn an_optional_field_that_is_not_known_is_skipped_and_a_required_one_refused() {
         let known = file(&[&fields()[..], &[(0x8000_0003, body.clone()), (u32::MAX, body)]].concat());
         assert_eq!(Package::decode(&known).unwrap(), plain);
     }
-    for tag in [8, 0x7FFF_FFFF] {
+    for tag in [9, 0x7FFF_FFFF] {
         let error = refused(&file(&[&fields()[..], &[(tag, vec![1])]].concat()));
         assert_eq!(error, PackageError::NewerField { tag });
         assert!(error.to_string().ends_with("Update Logica."));

@@ -11,6 +11,8 @@ export interface Plan {
   state: string;
   parts: Part[];
   notes: string[];
+  /** What the person has to tick before the engine writes the file. */
+  confirm?: { warning: string; tick: string } | null;
 }
 
 export interface Progress {
@@ -23,7 +25,7 @@ export interface Progress {
 export type Stage =
   | { at: 'choose'; problem?: string }
   | { at: 'reading'; path: string }
-  | { at: 'plan'; path: string; plan: Plan }
+  | { at: 'plan'; path: string; plan: Plan; confirmed: boolean }
   | { at: 'running'; path: string; plan: Plan; progress: Progress | null }
   | { at: 'done'; summary: string }
   | { at: 'failed'; path: string; plan: Plan; reason: string };
@@ -43,6 +45,9 @@ export const writes = (plan: Plan): boolean => plan.parts.some((p) => !p.install
 
 /** What happens to one image, said in the table. */
 export const fate = (part: Part): string => (part.installed ? 'Already in the analyser, not written again' : 'Will be written');
+
+/** Whether the button that goes ahead works: the engine refuses the file without the tick too. */
+export const mayGo = (plan: Plan, confirmed: boolean): boolean => !plan.confirm || confirmed;
 
 /** The button that goes ahead says what it does. */
 export const goLabel = (plan: Plan): string => (writes(plan) ? 'Update the firmware' : 'Start the firmware');

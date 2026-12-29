@@ -135,6 +135,7 @@ fn ours<'a>(application: &'a [u8], fpga: &'a [u8]) -> Ours<'a> {
         design: Some("made up"),
         commit: None,
         test: false,
+        marked_never_ran: false,
     }
 }
 

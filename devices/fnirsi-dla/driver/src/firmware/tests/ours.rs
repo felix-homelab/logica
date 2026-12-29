@@ -174,7 +174,10 @@ fn a_package_that_does_not_fit_is_refused_before_anything_is_written() {
     let mut longer = whole.clone();
     longer.push(0);
     let cases = [
-        (Ours { model: 0xFC, ..good.clone() }.encode().unwrap(), "is for a FNIRSI DLA-16 Plus"),
+        (
+            Ours { model: 0xFC, marked_never_ran: true, ..good.clone() }.encode().unwrap(),
+            "is for a FNIRSI DLA-16 Plus",
+        ),
         (Ours { test: true, ..good.clone() }.encode().unwrap(), "marked as a test"),
         (Ours { bootloader_protocol: 2, ..good }.encode().unwrap(), "Update the bootloader first"),
         (with_interface(&whole, INTERFACE_CHANGES + 1), "Update Logica"),
@@ -214,6 +217,50 @@ fn what_a_running_analyser_says_is_used_before_it_is_restarted() {
         let error = plan_unseen(file, runs).unwrap_err();
         assert!(error.0.contains(why), "{} does not say: {why}", error.0);
     }
+}
+
+/// A package without the mark at its end (tag 8), as a tool from before there was one wrote it.
+fn unmarked(file: &[u8]) -> Vec<u8> {
+    let end = file.len() - 4;
+    assert_eq!(file[end - 8..end], [8, 0, 0, 0, 0, 0, 0, 0], "the mark's field");
+    let mut file = file[..end - 8].to_vec();
+    let length = u32::try_from(file.len() + 4).unwrap();
+    file[12..16].copy_from_slice(&length.to_le_bytes());
+    let crc = crc32(&file);
+    file.extend(crc.to_le_bytes());
+    file
+}
+
+#[test]
+fn firmware_for_the_dla_16_plus_says_it_never_ran_there_and_asks_for_it() {
+    let (app, fpga) = (application([0, 1, 0], 1), data(0x3000, 2));
+    let usual = Ours { design: None, ..ours(&app, &fpga) };
+    let marked = Ours { model: 0xFC, marked_never_ran: true, ..usual.clone() }.encode().unwrap();
+    let mut analyser = Analyser::new();
+    analyser.sim.put(MODEL_WORD_AT, &[0xFF, 0xFC, 0xFF, 0xFF]);
+    let mut firmware = open(analyser);
+    // the one without the mark too: Logica knows by itself where its firmware ran
+    for file in [&marked, &unmarked(&marked)] {
+        let asked = firmware.confirm(file).unwrap().expect("asked");
+        assert_eq!(
+            asked.warning,
+            "Experimental: this firmware has never run on a DLA-16 Plus. It was built from the same sources as the DLA-32 Plus one and tested only on a DLA-32 Plus."
+        );
+        assert_eq!(asked.tick, "I understand that this has never run on this model.");
+        assert_eq!(firmware.plan(file).unwrap().confirm.as_ref(), Some(&asked));
+        assert_eq!(plan_unseen(file, None).unwrap().confirm, Some(asked));
+    }
+    // the DLA-32 Plus's package is refused there, whatever the person confirms
+    let analyser = refused(close(firmware), &usual.encode().unwrap(), "this is a FNIRSI DLA-16 Plus");
+
+    // everything else is as before
+    let firmware = open(analyser);
+    let fnirsis = package(&data(0x2000, 5), &data(0x2800, 4));
+    for file in [usual.encode().unwrap(), fnirsis, bootloader_file(0xFCC, 3)] {
+        assert_eq!(firmware.confirm(&file).unwrap(), None);
+        assert_eq!(plan_unseen(&file, None).unwrap().confirm, None);
+    }
+    assert!(firmware.confirm(b"something else").is_err());
 }
 
 /// Bytes with the length and the CRC-32 of the bootloader 0.1.0: the last four are chosen for it.

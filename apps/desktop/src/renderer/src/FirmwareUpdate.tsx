@@ -4,11 +4,11 @@
 // written the dialog cannot be closed.
 import { useEffect, useState } from 'react';
 import { CommandError } from '@logica/api';
-import { Button, Progress, TaskDialog } from '@logica/ui';
+import { Button, Checkbox, Progress, TaskDialog } from '@logica/ui';
 import { bridge, client } from './bridge.ts';
 import { ownFirmware } from './deviceabout.ts';
 import { BUNDLED, beforeOurs, offerFor, replaces, UNSIGNED, whileWriting } from './firmwareoffer.ts';
-import { doneText, fate, fileName, fraction, goLabel, size, writes, type Stage } from './firmwareupdate.ts';
+import { doneText, fate, fileName, fraction, goLabel, mayGo, size, writes, type Stage } from './firmwareupdate.ts';
 import { onEngineEvent, refresh, run, useStore } from './store.ts';
 
 const reasonOf = (e: unknown): string => (e instanceof CommandError ? e.message : String(e));
@@ -56,7 +56,7 @@ export function FirmwareUpdate() {
       const listed = useStore.getState().session?.devices.find((d) => d.info.id === target.id);
       if (listed?.connected) await run('device.disconnect', { device: target.id });
       const plan = await client.run('firmware.inspect', { device: target.id, path });
-      setStage({ at: 'plan', path, plan });
+      setStage({ at: 'plan', path, plan, confirmed: false });
     } catch (e) {
       setStage({ at: 'choose', problem: reasonOf(e) });
     }
@@ -65,7 +65,7 @@ export function FirmwareUpdate() {
   const update = async (path: string, plan: Extract<Stage, { at: 'plan' }>['plan']) => {
     setStage({ at: 'running', path, plan, progress: null });
     try {
-      const r = await client.run('firmware.update', { device: target.id, path });
+      const r = await client.run('firmware.update', { device: target.id, path, ...(plan.confirm ? { confirmed: true } : {}) });
       setStage({ at: 'done', summary: r.summary });
     } catch (e) {
       bridge().log('error', `firmware.update failed: ${reasonOf(e)}`);
@@ -74,8 +74,14 @@ export function FirmwareUpdate() {
     refresh();
   };
 
-  const planView = (path: string, plan: Extract<Stage, { at: 'plan' }>['plan']) => (
+  const planView = ({ path, plan, confirmed }: Extract<Stage, { at: 'plan' }>) => (
     <>
+      {plan.confirm && (
+        <section aria-label="Before you install this" className="firmware__confirm">
+          <p>{plan.confirm.warning}</p>
+          <Checkbox label={plan.confirm.tick} value={confirmed} onChange={(on) => setStage((s) => (s.at === 'plan' ? { ...s, confirmed: on } : s))} />
+        </section>
+      )}
       <p>{plan.state}</p>
       {replaces(target, plan) && <p>{replaces(target, plan)}</p>}
       <table className="firmware__parts">
@@ -155,12 +161,12 @@ export function FirmwareUpdate() {
       );
       break;
     case 'plan':
-      body = planView(stage.path, stage.plan);
+      body = planView(stage);
       actions = (
         <>
           <Button onPress={close}>Not now</Button>
           <Button onPress={() => void choose()}>Choose another file…</Button>
-          <Button variant="primary" onPress={() => void update(stage.path, stage.plan)}>
+          <Button variant="primary" isDisabled={!mayGo(stage.plan, stage.confirmed)} onPress={() => void update(stage.path, stage.plan)}>
             {goLabel(stage.plan)}
           </Button>
         </>
@@ -204,7 +210,8 @@ export function FirmwareUpdate() {
       actions = (
         <>
           <Button onPress={close}>Close</Button>
-          <Button variant="primary" isDisabled={!still} onPress={() => void update(stage.path, stage.plan)}>
+          {/* a tick counts for one try: the plan is shown again, with the tick off */}
+          <Button variant="primary" isDisabled={!still} onPress={() => void (stage.plan.confirm ? inspect(stage.path) : update(stage.path, stage.plan))}>
             Try again
           </Button>
         </>

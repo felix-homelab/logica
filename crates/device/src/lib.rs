@@ -523,6 +523,20 @@ pub struct FirmwarePlan {
     pub parts: Vec<FirmwarePart>,
     /// What the person should know before they start, each a sentence.
     pub notes: Vec<String>,
+    /// What the person has to say they understood before anything is written; absent for most
+    /// files.
+    pub confirm: Option<FirmwareConfirm>,
+}
+
+/// What the person has to say they understood before a firmware file is written. Without it the
+/// engine refuses the update.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FirmwareConfirm {
+    /// What is unusual about the file, as sentences.
+    pub warning: String,
+    /// What the person agrees to, in their words: the text beside the tick.
+    pub tick: String,
 }
 
 /// How far an update is. `done` and `total` count the bytes of all parts that are written.
@@ -538,6 +552,11 @@ pub struct FirmwareProgress {
 pub trait FirmwareUpdate: Send {
     /// Reads `file` and compares it with the device. Changes nothing.
     fn plan(&mut self, file: &[u8]) -> Result<FirmwarePlan, DeviceError>;
+    /// What the person has to confirm before `run` may be called with `file`, from the file alone
+    /// ([`FirmwarePlan::confirm`]).
+    fn confirm(&self, _file: &[u8]) -> Result<Option<FirmwareConfirm>, DeviceError> {
+        Ok(None)
+    }
     /// Writes what the device does not hold yet, checks it, and starts the new firmware.
     /// Returns what was done, as a sentence without its subject ("wrote the FPGA image ...").
     fn run(&mut self, file: &[u8], progress: &mut dyn FnMut(FirmwareProgress))
