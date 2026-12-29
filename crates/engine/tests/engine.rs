@@ -1171,7 +1171,7 @@ mod firmware {
     use std::time::Duration;
 
     use logica_device::VirtualDriver as _;
-    use logica_engine::waiting_device::{FAILS, FIRMWARE_MARK, WAITING_ID, WaitingDriver};
+    use logica_engine::waiting_device::{FAILS, FIRMWARE_MARK, NEVER_RAN, WAITING_ID, WaitingDriver};
 
     use super::*;
 
@@ -1273,6 +1273,43 @@ mod firmware {
             last["summary"].as_str().unwrap().starts_with("updated the firmware of Pretend analyser"),
             "{last}"
         );
+    }
+
+    #[test]
+    fn firmware_that_never_ran_on_the_model_is_written_only_when_the_person_confirmed_it() {
+        let dir = folder("8");
+        let (path, usual) = (file(&dir, "fw.bin", NEVER_RAN), file(&dir, "usual.bin", b" 1"));
+        let mut e = engine();
+        let input = |path: &str| json!({ "device": WAITING_ID, "path": path });
+        let plan = run(&mut e, &Actor::User, "firmware.inspect", input(&usual));
+        assert!(plan["confirm"].is_null(), "{plan}");
+        let plan = run(&mut e, &Actor::User, "firmware.inspect", input(&path));
+        assert!(plan["confirm"]["warning"].as_str().unwrap().contains("has never run on"), "{plan}");
+        assert!(plan["confirm"]["tick"].as_str().unwrap().starts_with("I understand"), "{plan}");
+
+        let events = e.subscribe();
+        let mut confirmed = input(&path);
+        for said in [None, Some(false)] {
+            if let Some(said) = said {
+                confirmed["confirmed"] = json!(said);
+            }
+            let (code, message) = fail(&mut e, &Actor::User, "firmware.update", confirmed.clone());
+            assert_eq!(code, ErrorCode::NotAllowed);
+            assert!(
+                message.contains("has never run on") && message.contains("Nothing was written"),
+                "{message}"
+            );
+        }
+        confirmed["confirmed"] = json!(true);
+        // an agent cannot confirm it for the person
+        let (code, message) = fail(&mut e, &agent(), "firmware.update", confirmed.clone());
+        assert_eq!(code, ErrorCode::NotAllowed);
+        assert!(message.contains("Only the person in the app"), "{message}");
+        assert!(events.try_iter().all(|event| !matches!(event, Event::FirmwareProgress { .. })));
+        assert!(listed(&mut e).is_some(), "nothing was written");
+
+        run(&mut e, &Actor::User, "firmware.update", confirmed);
+        assert!(listed(&mut e).is_none(), "it restarts with its firmware");
     }
 
     #[test]

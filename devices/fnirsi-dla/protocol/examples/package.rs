@@ -8,7 +8,7 @@
 //! the design's report gives (1 when it gives none); another one than the firmware's is refused.
 //! Options: `design=<name>` (the name in the design's report), `commit=<40 hex digits>` (what both
 //! images were built from), `model=dla16` (dla32 when not said), `test` (a package no analyser is
-//! to get).
+//! to get). A package for a model our firmware has never run on is marked so by itself.
 //!
 //! `package show <file>`: checks a package and lists what is in it.
 
@@ -17,7 +17,7 @@ use std::process::ExitCode;
 
 use logica_fnirsi_dla_protocol::boot::{PROTOCOL_VERSION, crc32};
 use logica_fnirsi_dla_protocol::ours::{MODEL_DLA16, MODEL_DLA32, model_name};
-use logica_fnirsi_dla_protocol::package::{MOST_BYTES, Package};
+use logica_fnirsi_dla_protocol::package::{MOST_BYTES, Package, RAN_ON};
 
 const USAGE: &str = "usage: package write <folder> <application.bin> <design.bin> version=X.Y.Z interface=N \
                      [design=<name>] [commit=<40 hex digits>] [model=dla16|dla32] [test]\n       \
@@ -61,6 +61,9 @@ fn show(package: &Package<'_>) {
     if package.test {
         println!("  A TEST package: not for an analyser");
     }
+    if package.never_ran() {
+        println!("  EXPERIMENTAL: Logica's firmware has never run on this model");
+    }
     for (what, bytes) in [("MCU firmware", package.application), ("FPGA image", package.fpga)] {
         println!("  {what}: {} bytes, CRC-32 {:#010x}", bytes.len(), crc32(bytes));
     }
@@ -88,6 +91,7 @@ fn write(folder: &str, application: &str, fpga: &str, options: &[String]) -> Res
         design: None,
         commit: None,
         test: false,
+        marked_never_ran: false,
     };
     for option in options {
         match option.split_once('=').unwrap_or((option, "")) {
@@ -105,6 +109,7 @@ fn write(folder: &str, application: &str, fpga: &str, options: &[String]) -> Res
     }
     package.version = said_version.ok_or("Say the package's version: version=X.Y.Z.")?;
     package.interface = interface.ok_or("Say the design's interface number: interface=N.")?;
+    package.marked_never_ran = !RAN_ON.contains(&package.model);
     let file = package.encode().map_err(|error| error.to_string())?;
     let path = Path::new(folder).join(package.file_name());
     std::fs::write(&path, &file).map_err(|error| format!("{}: {error}", path.display()))?;

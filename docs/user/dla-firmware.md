@@ -59,7 +59,10 @@ What is missing:
 
 - Buffer mode (capture into the analyser's own memory, then download).
 - Capture on USB 2.
-- The DLA-16 Plus. The firmware package is for the DLA-32 Plus only.
+- The DLA-16 Plus. The firmware has never run on that model, and there is no package for it yet.
+  Logica refuses a package made for the other model. For one made for the DLA-16 Plus the dialog
+  says that it is experimental, and you have to tick that you understand before you can install it.
+  Logica does not tell owners of a DLA-16 Plus about new firmware by itself.
 - FNIRSI's software, which does not work with this firmware.
 
 ## What it takes

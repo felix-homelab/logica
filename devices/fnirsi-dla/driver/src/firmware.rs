@@ -15,7 +15,9 @@
 //! It only ever talks to our own bootloader: [`crate::boot::Bootloader::identify`] is the only way
 //! to get one. An analyser with FNIRSI's bootloader is not touched.
 
-use logica_device::{DeviceError, FirmwarePart, FirmwarePlan, FirmwareProgress, FirmwareUpdate};
+use logica_device::{
+    DeviceError, FirmwareConfirm, FirmwarePart, FirmwarePlan, FirmwareProgress, FirmwareUpdate,
+};
 
 use crate::boot::{BootError, Bootloader, Held, Image, Link, Memory, Pair, Progress, Stage};
 use crate::boot_wire::{APPLICATION_START, BOOTLOADER_BYTES, BOOTLOADER_MARK, KIND_VENDOR};
@@ -60,6 +62,7 @@ pub fn plan_unseen(file: &[u8], runs: Option<RunsOurs>) -> Result<FirmwarePlan, 
                 state,
                 parts: vec![bootloader_part(file, false)],
                 notes: bootloader_notes(false),
+                confirm: None,
             });
         }
         File::Firmware(firmware) => firmware,
@@ -81,7 +84,16 @@ pub fn plan_unseen(file: &[u8], runs: Option<RunsOurs>) -> Result<FirmwarePlan, 
         model,
         STOPS_AND_RESTARTS.to_string(),
     ]);
-    Ok(FirmwarePlan { state, parts: firmware_parts(&firmware.images, false, false), notes })
+    let parts = firmware_parts(&firmware.images, false, false);
+    Ok(FirmwarePlan { state, parts, notes, confirm: firmware.confirm() })
+}
+
+/// What the person has to confirm before `file` is written, whatever the analyser's state.
+pub fn confirm(file: &[u8]) -> Result<Option<FirmwareConfirm>, DeviceError> {
+    Ok(match File::read(file)? {
+        File::Bootloader => None,
+        File::Firmware(firmware) => firmware.confirm(),
+    })
 }
 
 const STOPS_AND_RESTARTS: &str = "When the update is done, the analyser restarts with this firmware. If the update stops, for example because the cable is pulled, the analyser waits in its bootloader and the update can be run again.";
@@ -412,6 +424,7 @@ impl<L: Link + Send> FirmwareUpdate for DlaFirmware<L> {
                     state: format!("The analyser waits in its bootloader: {waiting}."),
                     parts: vec![bootloader_part(file, installed)],
                     notes: bootloader_notes(installed),
+                    confirm: None,
                 });
             }
             File::Firmware(firmware) => firmware,
@@ -459,7 +472,12 @@ impl<L: Link + Send> FirmwareUpdate for DlaFirmware<L> {
             state: format!("The analyser waits in its bootloader: {}.", held.waiting.reason()),
             parts: firmware_parts(&firmware.images, held.application, held.fpga),
             notes,
+            confirm: firmware.confirm(),
         })
+    }
+
+    fn confirm(&self, file: &[u8]) -> Result<Option<FirmwareConfirm>, DeviceError> {
+        confirm(file)
     }
 
     fn run(

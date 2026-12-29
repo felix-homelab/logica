@@ -241,7 +241,7 @@ inputs: {
 "file.open": FileOpenIn
 "file.save": FileSaveIn
 "firmware.inspect": FirmwareIn
-"firmware.update": FirmwareIn
+"firmware.update": FirmwareUpdateIn
 "history.list": HistoryListIn
 "history.redo": HistoryPick
 "history.undo": HistoryPick
@@ -777,6 +777,21 @@ capture: string
 path?: (string | null)
 }
 export interface FirmwareIn {
+/**
+ * A device id from device.list.
+ */
+device: string
+/**
+ * The firmware file: a path on the machine running the engine.
+ */
+path: string
+}
+export interface FirmwareUpdateIn {
+/**
+ * The person ticked what firmware.inspect gave as `confirm`. A file that needs it is refused
+ * without.
+ */
+confirmed?: boolean
 /**
  * A device id from device.list.
  */
@@ -2090,6 +2105,11 @@ path: string
  */
 export interface FirmwarePlan {
 /**
+ * What the person has to say they understood before anything is written; absent for most
+ * files.
+ */
+confirm?: (FirmwareConfirm | null)
+/**
  * What the person should know before they start, each a sentence.
  */
 notes: string[]
@@ -2098,6 +2118,20 @@ parts: FirmwarePart[]
  * How the device is now, as a sentence.
  */
 state: string
+}
+/**
+ * What the person has to say they understood before a firmware file is written. Without it the
+ * engine refuses the update.
+ */
+export interface FirmwareConfirm {
+/**
+ * What the person agrees to, in their words: the text beside the tick.
+ */
+tick: string
+/**
+ * What is unusual about the file, as sentences.
+ */
+warning: string
 }
 /**
  * One image in a firmware file, compared with what the device holds.

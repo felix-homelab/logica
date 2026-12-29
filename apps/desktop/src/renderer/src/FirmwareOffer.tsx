@@ -31,7 +31,8 @@ export function FirmwareOffer({ info, busy }: { info: Target; busy: boolean }) {
         {stock && "This needs Logica's bootloader in the analyser. Logica cannot see from here whether it is there; without it, nothing is written. "}
         You see what would be written before anything is.
       </span>
-      {offered && stock && (
+      {/* whatever is offered: a file can be chosen for either model, and needs the bootloader too */}
+      {stock && (
         <details className="find__more">
           <summary>What installing Logica&apos;s bootloader means</summary>
           <ul className="firmware__points">
