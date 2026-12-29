@@ -2,14 +2,14 @@
 
 For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware.
 
-## Where it stands (2026-12-27)
+## Where it stands (2026-12-29)
 
 **Experimental. Until the points below change, this page is preparation, not an invitation.**
 
 - **No release carries or offers the firmware yet.** The package gets releases of its own, named
   "DLA firmware" (RELEASING.md, "DLA firmware releases"); none is published. Logica installs a
   downloaded package with "Update firmware…", then "Choose a file…".
-- **It has run on one analyser only.**
+- **It has run on one analyser only,** a DLA-32 Plus.
 - **Writing the FPGA's flash has run on that one analyser only,** and a power cut during an update
   has not been tried. Installing the firmware needs that write.
 - **Much of what follows has not run on a device in the form to be released.** "On a device"
@@ -42,8 +42,10 @@ rates:
 | 17 to 32 | 50 MS/s |
 
 The lower rates are the same as with FNIRSI's firmware, down to 1 MS/s. On a device these rates
-ran with a test pattern made inside the FPGA, or with nothing wired. **Real signals on the inputs
-have not been checked.**
+ran with a test pattern made inside the FPGA. **Real signals were checked on 2026-12-29,** with a
+trial build and changing signals on all 32 inputs: 10 seconds at each rate of the table, and at 200
+and 100 MS/s. No sample was dropped, and no edge was wrong in the parts that were compared. The
+other lower rates and longer captures were not part of that check.
 
 What is different:
 
@@ -51,7 +53,7 @@ What is different:
 |---|---|
 | Capture on USB 3 only. On a USB 2 port the analyser cannot capture, and the app says why | The reason it gives has not run on a device |
 | **The threshold can be chosen from -5.1 V to +5.1 V, and on the DLA-32 Plus only.** It is 1.6 V when none is chosen. For 1.8 V logic choose about 0.9 V, for 5 V logic about 2.5 V. FNIRSI's firmware takes -5 V to +5 V | The voltages were measured on one input of one analyser. From 0.2 V to 3.1 V take a chosen threshold as right to about 0.05 V. Below and above that it is calculated and not yet checked against a wire, so how far it is off is not known. The other inputs of that analyser were tested with 0 V and 3.3 V only; other analysers have not been measured |
-| Trigger: up to 16 levels, with 32 samples kept from before it. None when 1 or 2 channels are captured at 1 GS/s | On a device with the test pattern, not on the inputs |
+| Trigger: up to 16 levels, with 32 samples kept from before it, at every rate, also with 1 or 2 channels at 1 GS/s | On a device with real signals, waiting for an edge: 2 channels at 1 GS/s, 8 at 250 MS/s and 32 at once, 10 captures each, all right. With 1 channel at 1 GS/s on a device with the test pattern only |
 | PWM outputs: set between captures, not during one. They go off when the computer is silent for 5 s, as when it sleeps | Not run on a device |
 | Dropped samples are counted and shown in the capture | On a device with the test pattern |
 
@@ -59,7 +61,9 @@ What is missing:
 
 - Buffer mode (capture into the analyser's own memory, then download).
 - Capture on USB 2.
-- The DLA-16 Plus. The firmware has never run on that model, and there is no package for it yet.
+- Any test on a DLA-16 Plus. Its package is experimental: this firmware has never run on a DLA-16
+  Plus. It was built from the same sources as the DLA-32 Plus one and tested only on a DLA-32 Plus.
+  A firmware release holds it as the file named `experimental`, and it needs Logica 0.4.0 or later.
   Logica refuses a package made for the other model. For one made for the DLA-16 Plus the dialog
   says that it is experimental, and you have to tick that you understand before you can install it.
   Logica does not tell owners of a DLA-16 Plus about new firmware by itself.
@@ -75,7 +79,8 @@ says the same where it offers the firmware:
 - The case has to be opened, and two settings of the chip have to be right (64 KB + 64 KB of
   memory, download pin PA13). If they are not, the firmware does not start, or starts late.
 - It has been tried on one analyser only, and there is no warranty.
-- It is for the DLA-32 Plus only.
+- It has never run on a DLA-16 Plus. Whoever installs it there does so without anyone having tried
+  it before.
 
 It is written through the chip's factory bootloader (button SW4 inside the case) with WCH's tool,
 WCHISPStudio. Choose "RAMX 64KB + ROM 64KB" for the memory allocation and "Download Cfg Pin PA13"

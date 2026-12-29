@@ -1,0 +1,35 @@
+{
+  "project": "felix-homelab/logica-ci",
+  "git_url": "https://github.com/felix-homelab/logica.git",
+  "script": "gateware/fast/build_dla16.tcl",
+  "top": "fast_dla16_top",
+  "interface": 2,
+  "suite": "PDS_2024.2-SP2",
+  "seeds": 4,
+  "bitstream": { "name": "fast_dla16_top.bin", "bytes": 763724 },
+  "clocks": { "clk_50m": 20, "logic_clk": 10, "word_clk": 8, "mcu_clk": 8.333 },
+  "usage_percent": { "LUT": 70 },
+  "criticals": [
+    {
+      "code": "Place-2028",
+      "count": 2,
+      "texts": [
+        "GLOBAL_CLOCK: driver from_mcu_ibuf[0]/opit_1 fixed at IOL_151_357 is unreasonable. Sub-optimal placement for a clock source and a clock buffer."
+      ]
+    },
+    {
+      "code": "Route-2036",
+      "count": 2,
+      "texts": [
+        "The clock path from clk_50m_ibuf/opit_1:OUT to fast/io_clocks/pll/goppll:CLKIN1 is routed by SRB."
+      ]
+    },
+    {
+      "code": "ConstraintEditor-2022",
+      "count": 1,
+      "texts": [
+        "There are some ports' attributes are set to default value, please read to confirm."
+      ]
+    }
+  ]
+}
