@@ -48,8 +48,8 @@ client information, and the earlier session-based versions (through the official
 - Safety classes: `read` (analysis), `capture` (hardware inputs), `output` (drives pins, such as
   PWM).
 - **Firmware is the person's alone** (safety class `firmware`): `firmware.inspect` and
-  `firmware.update` are refused for every agent, with the reason, and no option lifts that. An
-  analyser that waits for firmware is in `device.list` with `waiting`, a sentence that says why
+  `firmware.update` are refused for every agent, with the reason, and no option lifts that. An agent
+  cannot tick the confirmation of experimental firmware for the person either. An analyser that waits for firmware is in `device.list` with `waiting`, a sentence that says why
   it cannot capture; tell the person to update it in the app.
 - **Outputs are the person's alone.** The engine refuses an agent that tries to switch a hardware
   output, with the reason; only the person in the app can, after a confirmation there. MCP

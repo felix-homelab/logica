@@ -114,6 +114,9 @@ Logica
     │   │       with a pretend analyser; not run on a device
     │   ├── [~] An analyser with our firmware can be updated from the app, and says when it
     │   │       needs it (#315): tested on the computer; the update ran on a device once
+    │   ├── [~] A package for the DLA-16 Plus is marked "never ran on this model", and is installed
+    │   │       only after the person ticked that they know (#454): tested on the computer; there
+    │   │       is no such package yet
     │   ├── [x] A page for owners (docs/user/dla-firmware.md): in the repository
     │   ├── [~] Releases of its own (dla-firmware-v*, signed description): the workflow is
     │   │       written; no tag has run it

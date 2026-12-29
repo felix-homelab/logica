@@ -11,6 +11,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 - **Logica says when its firmware on a FNIRSI DLA does not know the analyser's model.** The firmware
   then leaves the FPGA switched off, so the analyser cannot capture. (#455)
+- **App: firmware that has never run on your analyser's model asks first.** That is any package of
+  Logica's firmware for the FNIRSI DLA-16 Plus. The update dialog says so, and installs it only after
+  you have ticked that you understand. Packages for the DLA-32 Plus install as before. In the API,
+  `firmware.inspect` gives this as `confirm` and `firmware.update` takes `confirmed`; agents can
+  use neither command. The analyser panel says what installing Logica's bootloader means for either
+  model, also when no firmware is offered. (#459)
 
 ## [0.3.1] - 2026-12-29
 
