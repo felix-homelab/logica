@@ -540,7 +540,8 @@ about the DLA-16 Plus's board; the next section does.
 
 **One DLA-16 Plus, tested by its owner**, on Windows 11 and USB 3. It ran build 391 of this design
 (CRC-32 `1fa6ccd7`), from its own flash, with firmware 0.0.204, a trial build, under **another
-bootloader. Not the release's package, and not our bootloader.** The numbers are from the tester's output
+bootloader. Not the release's package, and not our bootloader.** The design itself is the release's:
+build 395, made from `main` at 0720818f, has the SHA-256 of build 391 (`12303163...e1925`). The numbers are from the tester's output
 files; what only the tester saw is marked so.
 
 | What | Result |
@@ -1924,7 +1925,8 @@ the hour was still running when this was written, so no full hour without a drop
 
 ## Not done
 
-- The release's build for the DLA-16 Plus on that model. A trial build ran on one
+- The release's package for the DLA-16 Plus on that model. This design ran on one, byte for byte the
+  release's, but with a trial firmware and another bootloader
   ([above](#on-a-dla-16-plus-2026-12-29)).
 - The release build on a device with signals on the inputs, its outputs, light and lanes in use,
   and long runs of it ("The release build on a device").
