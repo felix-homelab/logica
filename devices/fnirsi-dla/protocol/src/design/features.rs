@@ -97,8 +97,8 @@ pub struct ThresholdSetting {
 /// firmware on the same input agrees within 20 mV. A change is within 100 mV of its new level after
 /// 13 ms (from duty 384 to 226) and 37 ms (from 2047), so 100 ms are taken.
 ///
-/// The range is what was measured. Sign 1 was not, but for duty 100 lying above 3.1 V: a step of 0
-/// gives no setting for it.
+/// The range is what was measured then. Sign 1 was measured later (`bench/threshold.md`) and is not
+/// offered yet: a step of 0 gives no setting for it.
 pub const BOARD_THRESHOLD: ThresholdCaps = ThresholdCaps {
     steps: 2_048,
     settle_us: 100_000,

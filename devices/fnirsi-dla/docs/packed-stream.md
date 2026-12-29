@@ -655,10 +655,12 @@ The driver (`driver/src/threshold.rs`, #241, slice D3, added 2026-12-24) sets th
 by the voltages a design reports (tag 10), **which no design does**, or else by those measured on the
 analyser's board (`design::BOARD_THRESHOLD`, #431). They were measured on one DLA-32 Plus, one input,
 on 2026-12-27: 2.5871 V less 4.375 mV for each step of the duty with sign 0, from duty 0 to 512. So
-that model offers 0.35 V to 2.58 V. Sign 1, negative voltages and other models were not measured.
-On another model the driver says that the threshold is fixed and sends duty 384 and sign 0
-(`InputsSetting::UNMEASURED`), as up to Logica 0.3 on every model. On the DLA-32 Plus that is about
-0.91 V. The driver's part is tested against the fake firmware and has not run on a device.
+that model offers 0.35 V to 2.58 V. Sign 1 is measured but not offered yet; negative voltages and other
+models are not measured. On another model the driver says that the threshold is fixed and sends duty
+384 and sign 0 (`InputsSetting::UNMEASURED`), as up to Logica 0.3 on every model. On the DLA-32 Plus
+that is about 0.91 V. The driver's part ran on that DLA-32 Plus on 2026-12-29: the voltages, the first
+capture after a change and the signals at the top rates were right
+([bench/threshold.md](../bench/threshold.md)).
 
 - **Offered**: the whole hundredths of a volt in the design's range, at most the stock analyser's
   -5 V to +5 V. Nothing is offered when a voltage in the range is one neither sign gives, when 1.6 V is

@@ -50,7 +50,7 @@ What is different:
 | | State |
 |---|---|
 | Capture on USB 3 only. On a USB 2 port the analyser cannot capture, and the app says why | The reason it gives has not run on a device |
-| **The threshold can be chosen from 0.35 V to 2.58 V, and on the DLA-32 Plus only.** It is 1.6 V when none is chosen. FNIRSI's firmware takes -5 V to +5 V | The voltages were measured on one input of one analyser. Take a chosen threshold as right to about 0.05 V; other inputs and analysers have not been measured |
+| **The threshold can be chosen from 0.35 V to 2.58 V, and on the DLA-32 Plus only.** It is 1.6 V when none is chosen. FNIRSI's firmware takes -5 V to +5 V | The voltages were measured on one input of one analyser. Take a chosen threshold as right to about 0.05 V. The other inputs of that analyser were tested with 0 V and 3.3 V only; other analysers have not been measured |
 | Trigger: up to 16 levels, with 32 samples kept from before it. None when 1 or 2 channels are captured at 1 GS/s | On a device with the test pattern, not on the inputs |
 | PWM outputs: set between captures, not during one. They go off when the computer is silent for 5 s, as when it sleeps | Not run on a device |
 | Dropped samples are counted and shown in the capture | On a device with the test pattern |
