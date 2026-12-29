@@ -13,7 +13,7 @@ use logica_device::FirmwareUpdate;
 use crate::contract::{Actor, CommandError, ErrorCode, Event};
 use crate::engine::{Ctx, Done, Engine, err};
 
-use super::devices::{entry, need_free, use_lease, who};
+use super::devices::{asked_later, entry_to_use, need_free, use_lease, who};
 use super::out;
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -49,9 +49,10 @@ fn open(e: &mut Engine, ctx: &Ctx, i: &FirmwareIn) -> Result<Opened, CommandErro
             ),
         ));
     }
-    let found = entry(e, &i.device)?;
+    let found = entry_to_use(e, &i.device, |info| info.problem.is_some())?;
     if let Some(why) = found.info.problem {
-        return Err(err(ErrorCode::InvalidInput, format!("{} cannot be updated. {why}", found.info.model)));
+        let (model, later) = (&found.info.model, asked_later(e));
+        return Err(err(ErrorCode::InvalidInput, format!("{model} cannot be updated. {why}{later}")));
     }
     let model = found.info.model;
     use_lease(e, &i.device, &ctx.actor)?;
