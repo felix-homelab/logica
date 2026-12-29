@@ -255,6 +255,9 @@ Logica
     │   │   │       the lines
     │   │   └── [x] tell: reports the lines' levels to the MCU; with it every line between
     │   │           the MCU and the FPGA was found over USB
+    │   ├── [~] The release design for the DLA-16 Plus (gateware/fast/dla16): its source,
+    │   │       its check and a trial build that captures on a DLA-32 Plus from the bench;
+    │   │       never run on a DLA-16 Plus (#454)
     │   ├── [~] The capture path
     │   │   ├── [~] Sampling the inputs
     │   │   │   ├── [x] inputs: the 32 inputs at up to 100 MS/s, one sample in a clock; on a

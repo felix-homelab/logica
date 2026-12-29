@@ -108,3 +108,9 @@ word 10 in `gateware/stream/rtl/stream_core.v`, #241) from the plan in #241 and 
 nothing else. Archive SHA-256
 `5b35b4e656072ef4e205547f86392f81d42f28e71ec0444d8e4dcd90c0167213`: builds 240, 241 and 242, whose
 bitstreams stay out of the repository.
+
+On 2026-12-29 an AI agent (Claude) wrote the build for the DLA-16 Plus (`dla16/`, `build_dla16.tcl`,
+`sim/check_dla16.sh`, #454) from our own sources and `devices/fnirsi-dla/docs/pinout.md`. The input pins
+and which pin of a pair is sampled are facts from the open firmware project credited there (MIT); no
+line of its code or constraints was opened for this or copied. Which bank a pin is in comes from our own
+readout of a DLA-32 Plus, in the same document.

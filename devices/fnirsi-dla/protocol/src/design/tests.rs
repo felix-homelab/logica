@@ -382,6 +382,24 @@ fn the_builds_with_changes_report_the_release_under_other_names_and_that_they_se
 }
 
 #[test]
+fn the_design_for_the_dla_16_has_16_inputs_and_says_so() {
+    for (pattern, calibrated) in [(false, false), (false, true), (true, false), (true, true)] {
+        let report = super::fast_dla16(pattern, calibrated);
+        let words = report.encode().unwrap();
+        assert_eq!(Report::decode(&words), Ok(report.clone()));
+        assert!(words.len() + 6 <= 64, "{} words", words.len());
+        assert_eq!((report.inputs, report.features.model), (16, Some(MODEL_DLA16)));
+        assert_eq!(report.modes.iter().map(|mode| mode.lanes).collect::<Vec<_>>(), [4, 8, 16]);
+        // the rest is the DLA-32 Plus's release design
+        let other = super::fast_needed(pattern, calibrated);
+        assert_eq!(report.modes[..], other.modes[..3]);
+        let features = Features { model: other.features.model, ..report.features };
+        let (name, modes) = (other.name.clone(), other.modes.clone());
+        assert_eq!(Report { name, modes, inputs: 32, features, ..report }, other);
+    }
+}
+
+#[test]
 fn a_design_of_a_later_interface_is_told_apart_in_words() {
     let of = |interface| {
         let features = Features { interface, ..features() };

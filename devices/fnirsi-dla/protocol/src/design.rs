@@ -26,7 +26,7 @@
 
 use core::fmt;
 
-use crate::ours::{MODEL_DLA32, model_name};
+use crate::ours::{MODEL_DLA16, MODEL_DLA32, model_name};
 use crate::packed::crc32;
 
 pub mod features;
@@ -356,6 +356,17 @@ pub fn fast_needed(pattern: bool, calibrated: bool) -> Report {
     let mut report = fast_changes(pattern, calibrated);
     report.name = if pattern { "fast needed pattern" } else { "fast needed" }.to_string();
     report.features.takes_levels = true;
+    report
+}
+
+/// The same design for the DLA-16 Plus (gateware/fast, "The DLA-16 Plus"; issue #454): [`fast_needed`]
+/// with 16 inputs, so without 32 lanes, and made for that model.
+pub fn fast_dla16(pattern: bool, calibrated: bool) -> Report {
+    let mut report = fast_needed(pattern, calibrated);
+    report.name = if pattern { "fast dla16 pattern" } else { "fast dla16" }.to_string();
+    report.modes.retain(|mode| mode.lanes <= 16);
+    report.inputs = 16;
+    report.features.model = Some(MODEL_DLA16);
     report
 }
 
