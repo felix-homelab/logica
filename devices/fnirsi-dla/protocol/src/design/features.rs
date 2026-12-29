@@ -4,7 +4,7 @@
 //! "The design reports itself"): the trigger, the threshold in volts, the outputs and the
 //! settings protocol. A design without a field does not have the feature; a reader that does not
 //! know the tag skips it. Added 2026-12-23 (#241). And tag 15, the blocks it sends, with
-//! tag 14, the interface number (#250).
+//! tag 14, the interface number (#250), and tag 16, the model it is made for (#454).
 
 // the fields are bit fields of a word, cut to their width on purpose
 #![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
@@ -29,6 +29,11 @@ pub const TAG_SETTINGS: u16 = 12;
 /// Tag 15: the blocks the design sends, besides plain ones and runs. One word of flags
 /// ([`BLOCKS_CHANGES`], [`BLOCKS_LEVELS`]). A design that has the field is of interface [`super::INTERFACE_CHANGES`].
 pub const TAG_BLOCKS: u16 = 15;
+
+/// Tag 16: the analyser the design is made for, one word, the model byte in bits 7:0
+/// ([`crate::ours::MODEL_DLA32`], [`crate::ours::MODEL_DLA16`]). The two boards have their inputs on
+/// other pins. Added 2026-12-29 (#454); every design from before it is a DLA-32 Plus's.
+pub const TAG_MODEL: u16 = 16;
 
 /// In tag 15's flags: the design sends blocks of changes (`packed::FLAG_CHANGES`, ADR 0021).
 pub const BLOCKS_CHANGES: u32 = 0x01;
@@ -177,6 +182,9 @@ pub struct Features {
     pub takes_levels: bool,
     /// Its interface number ([`super::TAG_INTERFACE`]); `None` when it does not say, which is 1.
     pub interface: Option<u32>,
+    /// The model byte it is made for ([`TAG_MODEL`]); `None` when it does not say, which is a
+    /// DLA-32 Plus.
+    pub model: Option<u8>,
 }
 
 impl Features {
@@ -218,6 +226,9 @@ impl Features {
         }
         if let Some(interface) = self.interface {
             fields.extend(field(super::TAG_INTERFACE, &[interface]));
+        }
+        if let Some(model) = self.model {
+            fields.extend(field(TAG_MODEL, &[u32::from(model)]));
         }
     }
 
@@ -272,6 +283,10 @@ impl Features {
             super::TAG_INTERFACE => {
                 let [interface, ..] = *body else { return Err(short) };
                 self.interface = Some(interface);
+            }
+            TAG_MODEL => {
+                let [model, ..] = *body else { return Err(short) };
+                self.model = Some(u8::try_from(model).unwrap_or(u8::MAX));
             }
             _ => return Ok(false),
         }

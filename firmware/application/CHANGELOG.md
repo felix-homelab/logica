@@ -20,6 +20,8 @@ The firmware is experimental and has run on one analyser only.
   (#436)
 - On an analyser that is neither a DLA-32 Plus nor a DLA-16 Plus the firmware switches nothing on.
   It still answers over USB, and Logica says why it cannot capture. (#455)
+- The FPGA design says which model it is made for. The firmware switches a design for the other model
+  off instead of sending samples from the wrong inputs. (#456)
 - After plugging in, the firmware restarts the FPGA once, so that the inputs see a signal that begins
   later. The analyser is ready about 4 seconds after plugging in. Known gap: an input whose wire is
   HIGH during this restart and is then taken off without going LOW can stay HIGH; plugging the

@@ -46,6 +46,7 @@ enum Verdict {
     Silent = 3,
     OtherInterface = 4,
     NotAReport = 5,
+    OtherModel = 7,
 }
 const STARTING: u8 = 1;
 /// The same byte: the analyser's model is not known, so the FPGA gets no supply.
@@ -98,6 +99,8 @@ impl Health {
         match self.verdict {
             _ if !fpga.is_known() => UNKNOWN_MODEL,
             _ if self.off_ms.is_some() => STARTING,
+            // its supply was taken away for it
+            Some(Verdict::OtherModel) => Verdict::OtherModel as u8,
             _ if !fpga.is_on() => 0,
             // the inputs are not free yet; a host that works with the design already keeps it
             _ if self.free != Free::Done && !host_works => STARTING,
@@ -146,12 +149,19 @@ impl Commands {
     pub(super) fn design_answered(&mut self, answer: Answer) {
         let health = &mut self.health;
         if let Answer::Report(design) = answer {
-            health.verdict = Some(if design.fits { Verdict::Answered } else { Verdict::OtherInterface });
+            health.verdict = Some(match design.fits {
+                _ if design.model != u32::from(self.model) => Verdict::OtherModel,
+                true => Verdict::Answered,
+                false => Verdict::OtherInterface,
+            });
             (health.in_vain, health.silent) = (0, false);
             return;
         }
         if health.on_ms < LOAD_MS
-            || matches!(health.verdict, Some(Verdict::Answered | Verdict::OtherInterface))
+            || matches!(
+                health.verdict,
+                Some(Verdict::Answered | Verdict::OtherInterface | Verdict::OtherModel)
+            )
         {
             return;
         }
@@ -178,6 +188,12 @@ impl Commands {
             }
             return true;
         }
+        // not while the host has the block: it is reading the report that says so
+        if self.has_another_models_design() && self.hspi.is_none() && self.fpga.is_on() {
+            self.watch.supply_goes();
+            self.fpga.switch(hardware, false);
+            return true;
+        }
         if self.inputs_pass(hardware, passed_ms) {
             return true;
         }
@@ -199,6 +215,12 @@ impl Commands {
             self.watch.light_due();
         }
         false
+    }
+
+    /// The design that runs, or ran last, is made for another model: its inputs are on other pins,
+    /// so nothing it samples is passed on, and it loses its supply.
+    pub(super) fn has_another_models_design(&self) -> bool {
+        self.health.verdict == Some(Verdict::OtherModel)
     }
 
     /// A command that wants the FPGA as it is: a reload that is under way is finished first.

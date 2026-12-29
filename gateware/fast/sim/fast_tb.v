@@ -391,12 +391,14 @@ module fast_tb;
                     // which a Logica from before the changes does not take
                     14: if (CHANGES == 0 || length != 1 || words[body] !== 32'd2)
                             fail("the report does not say, or should not say, interface 2");
+                    16: if (length != 1 || words[body] !== 32'h0000_00FA)
+                            fail("the release report does not say that it is for the DLA-32 Plus");
                     default: fail("the release report has a field the release does not have");
                 endcase
                 at = body + length;
             end
             if (at != words[2] + 3) fail("a field runs past the end of the release report");
-            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 9 | 1 << 11 | 1 << 12 | 1 << 13 | (CHANGES != 0 ? 1 << 14 | 1 << 15 : 0)))
+            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 9 | 1 << 11 | 1 << 12 | 1 << 13 | 1 << 16 | (CHANGES != 0 ? 1 << 14 | 1 << 15 : 0)))
                 fail("the release report leaves a field out");
             crc = 32'hFFFF_FFFF;
             for (at = 1; at < words[2] + 3; at = at + 1) crc_word(words[at]);
@@ -1195,9 +1197,12 @@ module fast_tb;
     end
     localparam BLOCK_CLOCKS = BLOCK_NS / 20;    // of the 50 MHz
     integer capture, clocks_left, gap;
+    // 48 captures, and up to 144 until the word has turned at every place that has to be seen: how
+    // the dice meet the blocks depends on every clock before them, the report's length too
+    reg     turned_everywhere = 1'b0;
     task switching;
         begin
-            for (capture = 0; capture < 48; capture = capture + 1) begin
+            for (capture = 0; capture < 48 || !turned_everywhere && capture < 144; capture = capture + 1) begin
                 // every third one by the memory: one block, one and two, or the build's levels
                 if (capture % 3 == 0) begin
                     turning = 1'b0;
@@ -1237,6 +1242,10 @@ module fast_tb;
                 stopping = 1'b0;
                 if (samples_said_dropped != K * fifo_lost)
                     fail("the samples the blocks say were dropped are not the words the FIFO dropped");
+                turned_everywhere = and_back != 0;
+                for (gap = 0; gap < 2; gap = gap + 1)
+                    if (at_the_second[gap] == 0 || at_the_last[gap] == 0 || at_the_stop[gap] == 0 || kinds_turned[gap] == 0)
+                        turned_everywhere = 1'b0;
             end
             $display("the link's word turned to keeping up %0d times at a block, %0d at the second, %0d at the last, %0d after the stop",
                      at_a_block[1], at_the_second[1], at_the_last[1], at_the_stop[1]);

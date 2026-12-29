@@ -326,12 +326,16 @@ pub enum Refused {
     Relaying,
     /// The analyser's model is not known to the firmware, so it drives nothing on the board.
     UnknownModel,
+    /// The design is made for another model, so its samples are not passed on.
+    OtherModel,
     /// A reason this version does not know, or none.
     Other(u8),
 }
 
 /// The firmware's code for [`Refused::UnknownModel`].
 const REFUSED_MODEL: u8 = 9;
+/// The firmware's code for [`Refused::OtherModel`].
+const REFUSED_DESIGN: u8 = 10;
 
 impl Refused {
     /// For `0xD4`.
@@ -346,7 +350,7 @@ impl Refused {
     }
 
     /// For the commands whose reasons are the same for all of them: the codes `1`, `4`, `5`, `6`,
-    /// `7`, `8` and `9` of the firmware. `2` and `3` mean different things by command and are not here.
+    /// `7` to `10` of the firmware. `2` and `3` mean different things by command and are not here.
     fn of_command(reason: u8) -> Self {
         match reason {
             1 => Self::Malformed,
@@ -356,6 +360,7 @@ impl Refused {
             7 => Self::HspiOff,
             8 => Self::Relaying,
             REFUSED_MODEL => Self::UnknownModel,
+            REFUSED_DESIGN => Self::OtherModel,
             other => Self::Other(other),
         }
     }
@@ -374,6 +379,7 @@ impl Refused {
             Self::UnknownModel => {
                 "the firmware does not know this analyser's model, so it switches nothing on and drives no line"
             }
+            Self::OtherModel => "the FPGA's design is made for another model than this analyser",
             Self::NotTried => "nothing was tried since the firmware started, so there is nothing to read",
             Self::WrongLink => {
                 "loading a design, and trying USB 3, work on USB 2 only, and a stream test on USB 3 only: \
@@ -460,6 +466,8 @@ pub enum DesignState {
     NotAReport,
     /// The firmware does not know the analyser's model, so the FPGA gets no supply.
     UnknownModel,
+    /// Its report names another model than the analyser's, so the firmware switched it off.
+    OtherModel,
 }
 
 /// Why the firmware is on USB 2.
@@ -495,6 +503,7 @@ pub fn parse_describe(raw: &[u8]) -> Result<Description, Error> {
             Some(4) => Some(DesignState::OtherInterface),
             Some(5) => Some(DesignState::NotAReport),
             Some(6) => Some(DesignState::UnknownModel),
+            Some(7) => Some(DesignState::OtherModel),
             // no supply, or a state this version does not know
             _ => None,
         },
@@ -1239,7 +1248,8 @@ mod tests {
             (7, Refused::HspiOff),
             (8, Refused::Relaying),
             (9, Refused::UnknownModel),
-            (10, Refused::Other(10)),
+            (10, Refused::OtherModel),
+            (11, Refused::Other(11)),
         ];
         for (code, refused) in shared {
             let error = Error::Refused(refused);
@@ -1307,7 +1317,8 @@ mod tests {
             (3, Refused::FpgaSupplyOff),
             (7, Refused::HspiOff),
             (9, Refused::UnknownModel),
-            (10, Refused::Other(10)),
+            (10, Refused::OtherModel),
+            (11, Refused::Other(11)),
         ] {
             let raw = reply(HSPI, 0, &[reason]);
             assert_eq!(parse_hspi_registers(&raw), Err(Error::Refused(refused)));

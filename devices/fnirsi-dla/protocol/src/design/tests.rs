@@ -330,10 +330,10 @@ fn the_release_report_is_the_words_its_builds_send() {
     // the length and checksum in gateware/fast/rtl/fast_release_report.v; check.sh compares the
     // whole file
     for (pattern, calibrated, count, crc) in [
-        (false, false, 35, 0x3b40_c734),
-        (false, true, 35, 0x7596_dc6b),
-        (true, false, 37, 0xdd74_28be),
-        (true, true, 37, 0x93a2_33e1),
+        (false, false, 37, 0xbaab_0e6c),
+        (false, true, 37, 0x70d0_3e28),
+        (true, false, 39, 0x9beb_62eb),
+        (true, true, 39, 0x5190_52af),
     ] {
         let words = super::fast_release(pattern, calibrated).encode().unwrap();
         assert_eq!((words.len(), words[words.len() - 1]), (count, crc), "{pattern} {calibrated}");
@@ -403,6 +403,63 @@ fn a_design_of_a_later_interface_is_told_apart_in_words() {
 }
 
 #[test]
+fn a_design_for_the_other_model_is_told_apart_in_words() {
+    use crate::ours::{MODEL_DLA16, MODEL_DLA32};
+    let of = |model| {
+        let features = Features { model, ..features() };
+        let words = Report { features, ..with_features() }.encode().unwrap();
+        Report::decode(&words).unwrap()
+    };
+    // a design from before the field is a DLA-32 Plus's
+    for (says, made_for, other) in [
+        (None, MODEL_DLA32, MODEL_DLA16),
+        (Some(MODEL_DLA32), MODEL_DLA32, MODEL_DLA16),
+        (Some(MODEL_DLA16), MODEL_DLA16, MODEL_DLA32),
+    ] {
+        let report = of(says);
+        assert_eq!((report.features.model, report.made_for()), (says, made_for));
+        assert_eq!(report.wrong_for(made_for), None);
+        let why = report.wrong_for(other).unwrap();
+        assert!(why.contains("DLA-32 Plus") && why.contains("DLA-16 Plus"), "{why}");
+    }
+    assert!(of(Some(0x12)).wrong_for(MODEL_DLA32).unwrap().contains("not known"));
+    let base = plain(&fast());
+    let tag = u32::from(TAG_MODEL) << 16;
+    let with = |extra: &[u32]| Report::decode(&seal(&[&base[2..base.len() - 1], extra].concat()));
+    // a word that is no byte does not pass for the byte it ends in
+    assert_eq!(with(&[tag | 1, 0x1FA]).unwrap().made_for(), 0xFF);
+    for extra in [vec![tag], vec![tag | 1, 0xFA, tag | 1, 0xFA]] {
+        assert!(matches!(with(&extra), Err(ReportError::Malformed(_))), "{extra:x?}");
+    }
+}
+
+/// A design's Verilog and the report it holds, by whether it sends the pattern and is calibrated.
+type Generated = (&'static str, fn(bool, bool) -> Report);
+
+/// The words are generated (`examples/design_report.rs`), so a field added here has to be there too.
+#[test]
+fn the_designs_send_the_reports_that_are_defined_here() {
+    let release = include_str!("../../../../../gateware/fast/rtl/fast_release_report.v");
+    let changes = include_str!("../../../../../gateware/fast/rtl/fast_changes_report.v");
+    let needed = include_str!("../../../../../gateware/fast/rtl/fast_needed_report.v");
+    let designs: [Generated; 3] =
+        [(release, super::fast_release), (changes, super::fast_changes), (needed, super::fast_needed)];
+    for (verilog, report) in designs {
+        let code = verilog.split_whitespace().collect::<String>();
+        for (build, pattern) in [("INPUTS", false), ("PATTERN", true)] {
+            for (state, calibrated) in [("UNCAL", false), ("CAL", true)] {
+                let words = report(pattern, calibrated).encode().unwrap();
+                let body: Vec<String> = words.iter().rev().map(|word| format!("32'h{word:08x}")).collect();
+                let count = words.len();
+                assert!(code.contains(&format!("localparam{build}_WORDS={count};")), "{build}");
+                let want = format!("[32*{count}-1:0]{build}_{state}={{{}}};", body.join(","));
+                assert!(code.contains(&want), "{} {state}", report(pattern, calibrated).name);
+            }
+        }
+    }
+}
+
+#[test]
 fn the_rates_offered_are_read_or_refused_in_words() {
     let release = super::fast_release(false, true);
     let words = release.encode().unwrap();
@@ -449,6 +506,7 @@ fn features() -> Features {
         sends_changes: false,
         takes_levels: false,
         interface: None,
+        model: None,
     }
 }
 

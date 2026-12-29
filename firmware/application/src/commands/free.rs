@@ -11,7 +11,8 @@
 //! Such a frame alone captures nothing: sampling begins with the first credit, and none is given.
 //! After [`HIGH_MS`] the supply goes off and on, and the design starts as it always did, with its
 //! own threshold. It happens once, and once more if the firmware itself reloads a silent design.
-//! Describe says "starting" until then.
+//! Describe says "starting" until then. A design made for the other model gets no such frame and no
+//! restart: its supply goes as soon as its answer says so (`health.rs`).
 //!
 //! A host that works with the design before that keeps it: the supply goes only when its link has
 //! been off for [`LINK_LEFT_MS`] and no output is on. When a command of the host switches the
@@ -22,6 +23,7 @@ use super::Commands;
 use super::health::Answer;
 use super::watch::{CFG, ask, send};
 use crate::Hardware;
+use crate::design::Design;
 use crate::fpga::OFF_MS;
 use crate::hspi::START_FRAME;
 
@@ -66,14 +68,17 @@ impl Free {
 /// What came of asking the design to set its highest threshold.
 enum Raised {
     Yes,
+    /// The design is made for the other model: it is sent nothing.
+    OtherModel(Design),
     /// A design of an interface this firmware does not know: nor what its start frame does.
     NotOurs,
     NoAnswer,
 }
 
-fn raise_the_threshold<H: Hardware>(hardware: &mut H) -> Raised {
+fn raise_the_threshold<H: Hardware>(hardware: &mut H, model: u8) -> Raised {
     hardware.hspi_start(CFG);
     let raised = match ask(hardware, CFG) {
+        Answer::Report(design) if design.model != u32::from(model) => Raised::OtherModel(design),
         Answer::Report(design) if !design.start_known => Raised::NotOurs,
         Answer::Report(_) if send(hardware, CFG, START_FRAME, &HIGHEST_THRESHOLD) => Raised::Yes,
         _ => Raised::NoAnswer,
@@ -108,10 +113,16 @@ impl Commands {
                 }
                 self.health.on_ms = self.health.on_ms.saturating_add(passed_ms);
                 if left == 0 && !self.watch.setting_up() {
-                    self.health.free = match raise_the_threshold(hardware) {
+                    self.health.free = match raise_the_threshold(hardware, self.model) {
                         Raised::Yes => Free::High(HIGH_MS),
                         Raised::NoAnswer if asks > 1 => Free::Waits(ASK_AGAIN_MS, asks - 1),
                         Raised::NoAnswer | Raised::NotOurs => Free::Done,
+                        Raised::OtherModel(design) => {
+                            // the next pass takes its supply away (`design_passes`)
+                            self.health.free = Free::Done;
+                            self.design_answered(Answer::Report(design));
+                            return true;
+                        }
                     };
                 }
                 self.health.free != Free::Done
@@ -156,9 +167,9 @@ impl Commands {
         }
         self.stop_hspi(hardware);
         for _ in 0..ASKS_BEFORE_OFF {
-            match raise_the_threshold(hardware) {
+            match raise_the_threshold(hardware, self.model) {
                 Raised::Yes => return hardware.wait_ms(HIGH_MS),
-                Raised::NotOurs => return,
+                Raised::OtherModel(_) | Raised::NotOurs => return,
                 Raised::NoAnswer => {}
             }
         }
