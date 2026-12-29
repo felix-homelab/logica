@@ -467,15 +467,21 @@ an edge from a 20 M steps/s signal:
 
 | The wires during the restart | Silent at the highest threshold | Silent at the normal one |
 |---|---|---|
-| open | 0 | 24 |
-| LOW | 0 | 24 |
-| HIGH, then open before the supply returns | 0 | 24 |
-| HIGH until the signal begins, as an idle UART | 0 | 0 |
-| **HIGH throughout, then open, then the signal** | **24** | 24 |
+| open | 0, 12 of 12 | 24, 3 of 3 |
+| LOW | 0, 12 of 12 | 24, 2 of 2 |
+| HIGH, then open before the supply returns | 0, 12 of 12 | 24, 2 of 2 |
+| HIGH until the signal begins, as an idle UART (10 k to 20 M steps/s) | 0, 12 of 12 | 0, 2 of 2 |
+| on a weak pull-up until the first LOW, as I2C (100 k and 400 k steps/s) | 0, 6 of 6 | 0, 2 of 2 |
+| **HIGH throughout, then open, then the signal** | **24, 2 of 2** | 24, 1 of 1 |
 
 - **The last row is a known gap:** wires that are HIGH during the whole restart and then come off
   without going LOW leave their inputs held. Freeing them in the running design is an idea for later
   ([#457](https://github.com/felix-homelab/logica/issues/457)).
+- One input (IN23) held at 1.2 V to 3.1 V through the restart, then at 0.2 V, then given a 20 M signal
+  was silent, 8 of 8. Why is not known yet; the other inputs were free.
+- After the restart all 32 inputs read 0 V and 3.3 V right, 40 of 40. In the first capture that is
+  possible, about 2.05 s after the supply returned, 1.5 V read HIGH and 0 V LOW, as at the normal
+  threshold.
 - The shortest times that worked were 20 ms at the high threshold and 50 ms without the supply; the
   shortest cut two commands can make, about 10 ms, did not work. Duty 200 did not work either.
 - Cutting the first load short does not help: the design has to run with the high threshold.

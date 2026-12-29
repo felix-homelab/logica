@@ -219,6 +219,8 @@ holds); since the packer takes a flush together with a sample
 
 - **Faster than one sample in a clock**: the 1 GS/s of the analyser needs the input
   deserialisers and a faster clock.
-- **The threshold in volts**: nothing of it is measured (above), and it cannot be set from the app.
+- **The threshold in volts, tried with this design**: the voltages are measured on a DLA-32 Plus by now
+  ([bench/threshold.md](../../devices/fnirsi-dla/bench/threshold.md)), where the app can set them. The
+  DLA-16 Plus is not measured.
 - **Which pin of a pair is the one to sample**, if it matters; and the inputs of the
   DLA-16 Plus.

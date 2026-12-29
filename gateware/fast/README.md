@@ -237,10 +237,11 @@ pack, 32 inputs of which any may be chosen, the memory present with 512 MiB and 
 pattern build's report followed the same day ("The release build on a device"). The inputs builds'
 reports have not been read on a device.
 
-**The threshold in volts (tag 10) is not in any report yet**, as no voltage has been measured (#241,
-slices B2 and D3). `dla_fw usb3 threshold` measures it and `dla_fw threshold fit` gives the values
-([bench/threshold.md](../../devices/fnirsi-dla/bench/threshold.md)). What it takes once the numbers
-are there:
+**The threshold in volts (tag 10) is not in any report yet** (#241, slices B2 and D3). Until it is, the
+driver takes what was measured on the DLA-32 Plus (`BOARD_THRESHOLD`), and Logica offers a threshold on
+that model only. `dla_fw usb3 threshold` measures it and `dla_fw threshold fit` gives the values
+([bench/threshold.md](../../devices/fnirsi-dla/bench/threshold.md)). What it takes to
+put it into the report:
 
 - `design::fast_release` gets them as `features.threshold` and the next version number;
   `design_report verilog release` then writes `rtl/fast_release_report.v` anew. No other source
