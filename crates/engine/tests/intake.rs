@@ -317,6 +317,7 @@ fn two_captures_stay_whole_beside_decoders_and_reads() {
 fn a_decoder_slower_than_the_capture_costs_no_samples_and_catches_up() {
     let e = &mut Engine::new(EngineConfig { intake_thread: true, ..EngineConfig::default() });
     let (c, seen) = start(e, "slow", 30);
+    seen.hold.store(15, Ordering::Release);
     let ready = until(SOON, || {
         e.poll();
         let s = run(e, "session.get", json!({}));
@@ -329,16 +330,23 @@ fn a_decoder_slower_than_the_capture_costs_no_samples_and_catches_up() {
         let last = json!({ "capture": c, "decoder": d, "limit": 1000, "from": (30 - 1) * BLOCK });
         run(e, "decoder.frames", last)
     };
-    let mut behind = false;
+    let half = until(SOON, || {
+        e.poll();
+        seen.blocks.load(Ordering::Acquire) >= 15
+    });
+    assert!(half, "the device waits for the decoder that reads beside it");
+    // The test makes the decoder slow, not the computer: a decoder reads only while the engine is
+    // polled, and nothing polls it, no command either, until the device is done.
+    seen.hold.store(0, Ordering::Release);
+    assert!(until(SOON, || seen.done.load(Ordering::Acquire)), "the device waits for the decoder");
+    // this command polls once, which is far too short for the 15 blocks
+    let read = state(e, &c)["decoders"][0]["decodedTo"].as_u64().unwrap_or(0);
+    assert!(read < 30 * BLOCK, "the decoder was not slower, so this shows nothing");
     let ended = until(5 * SOON, || {
         e.poll();
-        if seen.done.load(Ordering::Acquire) && e.is_busy() {
-            behind |= frames(e, &live)["total"] == 0;
-        }
         !e.is_busy()
     });
     assert!(ended, "the capture does not end");
-    assert!(behind, "the decoder was not slower, so this shows nothing");
     assert_eq!(state(e, &c)["state"], "complete");
     let was = frames(e, &live);
     // both together can be more than a small computer gives to decoded data
