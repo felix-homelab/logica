@@ -441,8 +441,8 @@ high. So the firmware
 restarts the FPGA once, at the highest threshold, which pulls the pins low (`src/commands/free.rs`):
 
 1. Once a computer is there, it asks the design for its report, from 1.8 s after the supply came on.
-2. It sends a start frame with duty 0 and sign 0, the highest threshold of that sign. Nothing is
-   captured, as sampling begins with the first credit and none is given.
+2. It sends a start frame with duty 0 and sign 1, the highest threshold there is, about 9.3 V. Nothing
+   is captured, as sampling begins with the first credit and none is given.
 3. After 0.2 s it switches the supply off, and after 0.2 s on again. The design loads anew and has its
    normal threshold from then on.
 
@@ -462,7 +462,7 @@ Beside commands of the host:
   inputs stay held until the next `supply reload`. Logica sends no such command.
 
 Measured on 2026-12-29 with the design `4e2f4f03` on one DLA-32 Plus, by commands from the computer
-with the same two times. All 32 inputs were held before each round, and "silent" is an input without
+with the same two times, but **with sign 0 and duty 0, about 2.6 V**. All 32 inputs were held before each round, and "silent" is an input without
 an edge from a 20 M steps/s signal:
 
 | The wires during the restart | Silent at the highest threshold | Silent at the normal one |
@@ -477,8 +477,9 @@ an edge from a 20 M steps/s signal:
 - **The last row is a known gap:** wires that are HIGH during the whole restart and then come off
   without going LOW leave their inputs held. Freeing them in the running design is an idea for later
   ([#457](https://github.com/felix-homelab/logica/issues/457)).
-- One input (IN23) held at 1.2 V to 3.1 V through the restart, then at 0.2 V, then given a 20 M signal
-  was silent, 8 of 8. Why is not known yet; the other inputs were free.
+- That is why the firmware uses sign 1: one input (IN23) whose wire rested at 1.0 V to 3.1 V through the
+  restart stayed held with sign 0, and was free at 0.3 and 0.8 V. With sign 1 it was free at 1.2 and
+  1.8 V, one or two rounds each.
 - After the restart all 32 inputs read 0 V and 3.3 V right, 40 of 40. In the first capture that is
   possible, about 2.05 s after the supply returned, 1.5 V read HIGH and 0 V LOW, as at the normal
   threshold.

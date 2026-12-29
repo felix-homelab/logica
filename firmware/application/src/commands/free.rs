@@ -42,8 +42,10 @@ pub const LINK_LEFT_MS: u32 = 1_000;
 /// How often the design is asked before a command switches its supply off. It runs by then, but
 /// a block of a capture that just ended can come in place of its answer.
 pub const ASKS_BEFORE_OFF: u8 = 3;
-/// The start frame: no divide and no channels of its own, and the threshold at duty 0, sign 0.
-pub const HIGHEST_THRESHOLD: [u32; 2] = [0, 0];
+/// The start frame: no divide and no channels of its own, and the threshold at duty 0 (bits 10:0)
+/// with sign 1 (bit 11). That is about 9.3 V. The highest of sign 0, about 2.6 V, left an input
+/// held whose wire rested at 1.0 V or more.
+pub const HIGHEST_THRESHOLD: [u32; 2] = [0, 1 << 11];
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Free {
