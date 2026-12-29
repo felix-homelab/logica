@@ -229,8 +229,8 @@ Logica
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [~] The outputs from the app: set between captures, confirmed by the design,
     │       │       off after errors and on close (against the fake firmware only)
-    │       ├── [~] The threshold in volts from the app, on the DLA-32 Plus from 0.35 V to 2.58 V,
-    │       │       right on a device; negative and higher ones, and other models, are open
+    │       ├── [~] The threshold in volts from the app, on the DLA-32 Plus from -5.1 V to +5.1 V;
+    │       │       0.3 V to 3.0 V right on a device; voltages beyond that and other models are open
     │       └── [ ] Buffer mode: the analyser's memory
     │
     ├── [~] Gateware for the FPGA (gateware/)

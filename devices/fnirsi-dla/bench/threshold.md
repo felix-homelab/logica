@@ -30,10 +30,31 @@ lines):
 | 0 | 2.584 V - 4.369 mV x duty | from 2.58 V down, below 0 V from about duty 591 |
 | 1 | 9.316 V - 4.382 mV x duty | 9.3 V to 0.35 V |
 
-What lies outside 0.2 to 3.1 V is calculated, not measured. Logica offers sign 0 from 0.35 V to
-2.58 V so far (#431).
+The inputs settle within 39 ms after the largest jumps, a change of sign among them. A change of sign
+alone, at the same voltage, disturbs them for up to 22 ms. The driver waits 100 ms after every change of
+duty or sign.
 
-**With the driver** (#444, 2026-12-29, the same analyser, the threshold chosen in volts):
+Logica offers -5.1 V to +5.1 V (#431): sign 0 up to 2.58 V, sign 1 from 2.59 V. **Below 0.2 V and above
+3.1 V the voltage is calculated from the lines, not measured.** For sign 0 the driver keeps the line of
+2026-12-27; at -5.1 V the two lines are 8 mV apart.
+
+### Still to measure
+
+A known voltage on a wire, and the threshold at which the input switches. Rows are filled in when it
+was done, with the date and what the voltage was measured with.
+
+| Voltage on the wire | Sign | Duty by the driver | Duty at which it switched | Off by |
+|---|---|---|---|---|
+| about -5 V | 0 | | | |
+| about -4.5 V | 0 | | | |
+| about -3 V | 0 | | | |
+| about -1.5 V | 0 | | | |
+| about 4.5 V | 1 | | | |
+| about 5 V | 1 | | | |
+
+### With the driver
+
+2026-12-29, the same analyser, the threshold chosen in volts. First with 0.35 V to 2.58 V offered (#444):
 
 - 0.35 V and 2.58 V are taken; 0.2 V and 2.7 V are refused.
 - 3.3 V reads HIGH and 0 V LOW on all 32 inputs, with no threshold chosen and at 0.5, 0.9, 1.6, 2.0 and
@@ -43,6 +64,18 @@ What lies outside 0.2 to 3.1 V is calculated, not measured. Logica offers sign 0
 - The first capture after a change is right from its first sample, 20 of 20.
 - A start takes 114 to 124 ms with a changed threshold and 13 to 14 ms with the same one.
 - 3.3 V signals at every top rate, at 1.6 V and with none chosen: 0 wrong of about 1.5 million edges.
+
+Then with -5.1 V to +5.1 V (#453):
+
+- -5.1 V and 5.1 V are taken; -5.11 V and 5.11 V are refused.
+- IN23 reads right 50 mV and 100 mV to either side of 0.3, 0.35, 2.50, 2.58, 2.59, 2.70, 2.8 and 3.0 V,
+  32 of 32. So the change of sign between 2.58 V and 2.59 V does not show.
+- At -5.1 V all 32 inputs read HIGH and at 5.1 V all read LOW, each with 0 V and with 3.3 V on the wires.
+  With 3.3 V on them they read right at 3.6 V and 4.5 V, with 0 V at -0.3 V and -1.5 V. That shows on
+  which side the threshold lies, not where.
+- The first capture after a change is right from its first sample, also from -5.1 V to 5.1 V and back
+  (20 times) and between 2.58 V and 2.59 V.
+- Signals at 1 GS/s on 2 channels and 50 MS/s on 32: 0 wrong of about 819,000 edges.
 
 Still open:
 

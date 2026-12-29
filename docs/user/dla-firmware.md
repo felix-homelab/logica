@@ -50,7 +50,7 @@ What is different:
 | | State |
 |---|---|
 | Capture on USB 3 only. On a USB 2 port the analyser cannot capture, and the app says why | The reason it gives has not run on a device |
-| **The threshold can be chosen from 0.35 V to 2.58 V, and on the DLA-32 Plus only.** It is 1.6 V when none is chosen. FNIRSI's firmware takes -5 V to +5 V | The voltages were measured on one input of one analyser. Take a chosen threshold as right to about 0.05 V. The other inputs of that analyser were tested with 0 V and 3.3 V only; other analysers have not been measured |
+| **The threshold can be chosen from -5.1 V to +5.1 V, and on the DLA-32 Plus only.** It is 1.6 V when none is chosen. For 1.8 V logic choose about 0.9 V, for 5 V logic about 2.5 V. FNIRSI's firmware takes -5 V to +5 V | The voltages were measured on one input of one analyser. From 0.2 V to 3.1 V take a chosen threshold as right to about 0.05 V. Below and above that it is calculated and not yet checked against a wire, so how far it is off is not known. The other inputs of that analyser were tested with 0 V and 3.3 V only; other analysers have not been measured |
 | Trigger: up to 16 levels, with 32 samples kept from before it. None when 1 or 2 channels are captured at 1 GS/s | On a device with the test pattern, not on the inputs |
 | PWM outputs: set between captures, not during one. They go off when the computer is silent for 5 s, as when it sleeps | Not run on a device |
 | Dropped samples are counted and shown in the capture | On a device with the test pattern |
@@ -107,7 +107,7 @@ build has not run on a device.
    - It is experimental and has run on one analyser only.
    - It has no Buffer mode: a capture is sent to the computer while it runs.
    - It captures on USB 3 only. On a USB 2 port the analyser cannot capture.
-   - The threshold can be chosen on a DLA-32 Plus only, from 0.35 V to 2.58 V.
+   - The threshold can be chosen on a DLA-32 Plus only, from -5.1 V to +5.1 V.
    - FNIRSI's own software does not work with it.
    - The way back is FNIRSI's firmware file for your model. Download it from FNIRSI's site before
      you start.

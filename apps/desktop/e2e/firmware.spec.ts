@@ -236,7 +236,7 @@ test('an analyser that is left in its bootloader is updated from there, not unde
   await dialog.getByRole('button', { name: 'Install Logica 0.1.0…' }).click();
   // what it had before is not known here, so everything is said
   await expect(dialog).toContainText("Before you install Logica's firmware");
-  await expect(dialog).toContainText('The threshold can be chosen on a DLA-32 Plus only, from 0.35 V to 2.58 V.');
+  await expect(dialog).toContainText('The threshold can be chosen on a DLA-32 Plus only, from -5.1 V to +5.1 V.');
   await dialog.getByRole('button', { name: 'Update the firmware' }).click();
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(row.locator('.fwtag')).toHaveText('Firmware: Logica 0.1.0');

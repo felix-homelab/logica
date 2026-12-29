@@ -128,16 +128,43 @@ fn a_model_that_was_not_measured_keeps_the_setting_it_had_and_offers_no_threshol
 fn the_dla_32_plus_takes_a_voltage_with_a_design_that_says_none() {
     let mut bench = Bench::new(MODEL_DLA32, &blocks());
     let mut device = device(&mut bench, fast_release(false, true));
-    assert_eq!(device.capabilities().threshold, Some((0.35, 2.58, 0.01)), "what was measured");
+    assert_eq!(device.capabilities().threshold, Some((-5.1, 5.1, 0.01)), "by the measured lines");
     assert_eq!(capture(&mut device, None), [Some(1.6), Some(1.6)], "1.6 V when none is chosen");
     assert_eq!(waits(), [board_settles()]);
     assert_eq!(capture(&mut device, Some(0.9)), [Some(0.9), Some(0.9)], "for 1.8 V logic");
     assert_eq!(waits(), [board_settles()], "a new one");
     let mut asked = stream_config(vec![0], 1e6, 100);
-    asked.threshold_volts = Some(3.0);
-    assert!(device.configure(&asked).unwrap_err().0.contains("between 0.35 V and 2.58 V"));
+    for volts in [-5.11, 5.11] {
+        asked.threshold_volts = Some(volts);
+        assert!(device.configure(&asked).unwrap_err().0.contains("between -5.1 V and 5.1 V"));
+    }
     drop(device);
     assert_eq!(words(&bench), [InputsSetting::AT_1V6.word(), 386]);
+}
+
+#[test]
+fn the_dla_32_plus_goes_from_end_to_end_and_waits_after_each_change() {
+    let mut bench = Bench::new(MODEL_DLA32, &blocks());
+    let mut device = device(&mut bench, fast_release(false, true));
+    for volts in [-5.1, 5.1, 2.58, 2.59] {
+        assert_eq!(capture(&mut device, Some(volts)), [Some(volts), Some(volts)]);
+        assert_eq!(waits(), [board_settles()], "{volts} V");
+    }
+    drop(device);
+    let sign_1 = 1 << 11;
+    assert_eq!(words(&bench), [1_757, 962 | sign_1, 2, 1_535 | sign_1]);
+}
+
+#[test]
+fn a_change_of_the_sign_alone_is_waited_for() {
+    let mut bench = Bench::new(MODEL_DLA32, &blocks());
+    let mut device = device(&mut bench, fast_release(false, true));
+    let at_1v6 = InputsSetting::AT_1V6;
+    device.threshold_set = Some((at_1v6.duty, !at_1v6.sign));
+    capture(&mut device, None);
+    assert_eq!(waits(), [board_settles()]);
+    capture(&mut device, None);
+    assert_eq!(waits(), [], "the same duty and sign");
 }
 
 #[test]

@@ -12,9 +12,9 @@ use logica_fnirsi_dla_protocol::ours::MODEL_DLA32;
 
 use crate::driver::DEFAULT_THRESHOLD_VOLTS;
 
-/// The range the stock analyser takes, in hundredths of a volt: no more is offered, whatever a
-/// design says.
-const MOST_HUNDREDTHS: i32 = 500;
+/// The most offered to each side, in hundredths of a volt, whatever a design says: a little more than
+/// the 5 V that FNIRSI's firmware takes (#431).
+const MOST_HUNDREDTHS: i32 = 510;
 /// The steps offered, as the stock analyser's.
 pub const STEP_VOLTS: f64 = 0.01;
 const UV_PER_HUNDREDTH: i32 = 10_000;
@@ -41,8 +41,8 @@ pub struct Threshold {
 }
 
 impl Threshold {
-    /// What the design's report offers: the whole hundredths of a volt within its range and the
-    /// stock analyser's. `None` without tag 10, and when what it says cannot be used: a voltage
+    /// What the design's report offers: the whole hundredths of a volt within its range, at
+    /// most 5.1 V to each side. `None` without tag 10, and when what it says cannot be used: a voltage
     /// in its range that neither sign gives, a range without the voltage taken when none is
     /// chosen, or more than a second to settle.
     pub fn of_design(report: &Report) -> Option<Self> {
@@ -139,15 +139,33 @@ mod tests {
     }
 
     #[test]
-    fn the_board_of_the_dla_32_plus_is_offered_as_far_as_it_was_measured() {
+    fn the_board_of_the_dla_32_plus_offers_minus_5_1_to_5_1_volts() {
         let report = fast_release(false, true);
         let threshold = Threshold::of(&report, board(MODEL_DLA32)).unwrap();
-        assert_eq!(threshold.range(), (0.35, 2.58, 0.01));
-        for (volts, duty) in [(0.35, 511), (0.9, 386), (1.6, 226), (2.58, 2)] {
+        assert_eq!(threshold.range(), (-5.1, 5.1, 0.01));
+        for (volts, duty, sign) in [
+            (-5.1, 1_757, false),
+            (-5.0, 1_734, false),
+            (0.0, 591, false),
+            // as before sign 1 was offered
+            (0.35, 511, false),
+            (0.9, 386, false),
+            (1.6, 226, false),
+            (2.5, 20, false),
+            // the changeover, where both lines are measured
+            (2.58, 2, false),
+            (2.59, 1_535, true),
+            (3.1, 1_419, true),
+            (5.0, 985, true),
+            (5.1, 962, true),
+        ] {
             let setting = threshold.setting(Some(volts)).unwrap();
-            assert_eq!((setting.duty, setting.sign, volts_of(setting)), (duty, false, volts));
+            assert_eq!((setting.duty, setting.sign, volts_of(setting)), (duty, sign, volts));
         }
-        assert!(threshold.setting(Some(0.34)).is_err() && threshold.setting(Some(2.59)).is_err());
+        for volts in [-5.11, 5.11] {
+            let refused = threshold.setting(Some(volts)).unwrap_err();
+            assert_eq!(refused.0, "The threshold must be between -5.1 V and 5.1 V.");
+        }
         assert_eq!(Threshold::of(&report, board(MODEL_DLA16)), None, "not measured");
         // a design that says its own goes first
         let mut says = report;
@@ -156,12 +174,25 @@ mod tests {
     }
 
     #[test]
-    fn the_range_is_the_designs_in_whole_hundredths_and_never_more_than_stocks() {
+    fn going_through_the_voltages_of_the_board_changes_the_sign_once() {
+        let threshold = Threshold::of(&fast_release(false, true), board(MODEL_DLA32)).unwrap();
+        let mut before = i32::MIN;
+        for hundredths in -510..=510 {
+            let setting = threshold.setting(Some(f64::from(hundredths) / 100.0)).unwrap();
+            assert_eq!(setting.sign, hundredths > 258, "{hundredths}");
+            assert!((setting.uv - hundredths * UV_PER_HUNDREDTH).abs() <= 2_191, "half a step: {setting:?}");
+            assert!(setting.uv > before, "a higher one gives more, over the changeover too: {setting:?}");
+            before = setting.uv;
+        }
+    }
+
+    #[test]
+    fn the_range_is_the_designs_in_whole_hundredths_and_never_more_than_5_1_volts() {
         assert_eq!(of(made_up()).unwrap().range(), (-5.0, 5.0, 0.01));
         let narrow = ThresholdCaps { lowest_uv: -1_504_999, highest_uv: 3_299_999, ..made_up() };
         assert_eq!(of(narrow).unwrap().range(), (-1.5, 3.29, 0.01), "inwards");
         let wide = ThresholdCaps { lowest_uv: -5_200_000, highest_uv: 5_400_000, ..made_up() };
-        assert_eq!(of(wide).unwrap().range(), (-5.0, 5.0, 0.01));
+        assert_eq!(of(wide).unwrap().range(), (-5.1, 5.1, 0.01));
     }
 
     #[test]

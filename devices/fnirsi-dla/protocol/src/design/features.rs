@@ -94,19 +94,24 @@ pub struct ThresholdSetting {
 /// input switches, at 10 duties from 0 to 512 with sign 0. They lie on 2.5871 V - 4.3747 mV * duty
 /// within 2.6 mV, rising and falling alike, in a band of noise of about 20 mV to each side. The
 /// level came from the test board, which knows it to about 7.5 mV; no meter was used. FNIRSI's
-/// firmware on the same input agrees within 20 mV. A change is within 100 mV of its new level after
-/// 13 ms (from duty 384 to 226) and 37 ms (from 2047), so 100 ms are taken.
+/// firmware on the same input agrees within 20 mV. Sign 1 was measured on 2026-12-29 on the same input,
+/// from 0.5 V to 3.1 V, within 6 mV of 9.316 V - 4.382 mV * duty.
 ///
-/// The range is what was measured then. Sign 1 was measured later (`bench/threshold.md`) and is not
-/// offered yet: a step of 0 gives no setting for it.
+/// **Below 0.2 V and above 3.1 V the voltage is calculated from these lines, not measured**
+/// (`bench/threshold.md`). Sign 0 has the finer steps, so [`ThresholdCaps::setting`] takes it as far
+/// as it reaches, to 2.58 V, and sign 1 from 2.59 V: both are measured there.
+///
+/// The inputs settle within 39 ms after the largest jumps, a change of sign among them. A change of
+/// sign alone, at the same voltage, disturbs them for up to 22 ms. So every change waits; 100 ms are
+/// taken.
 pub const BOARD_THRESHOLD: ThresholdCaps = ThresholdCaps {
     steps: 2_048,
     settle_us: 100_000,
-    lowest_uv: 350_000,
-    highest_uv: 2_580_000,
+    lowest_uv: -5_100_000,
+    highest_uv: 5_100_000,
     signs: [
         ThresholdLine { at_zero_uv: 2_587_100, per_step_uv: -4_375 },
-        ThresholdLine { at_zero_uv: 0, per_step_uv: 0 },
+        ThresholdLine { at_zero_uv: 9_316_000, per_step_uv: -4_382 },
     ],
 };
 
