@@ -38,6 +38,24 @@ Logica offers -5.1 V to +5.1 V (#431): sign 0 up to 2.58 V, sign 1 from 2.59 V. 
 3.1 V the voltage is calculated from the lines, not measured.** For sign 0 the driver keeps the line of
 2026-12-27; at -5.1 V the two lines are 8 mV apart.
 
+### One DLA-16 Plus
+
+Measured by its owner on 2026-12-29 on input IN0, with our firmware and design (sign 0). The voltage came
+from the DAC of a small board and was measured by that board's own ADC, not with a multimeter.
+
+| Voltage | Flips at duty | The DLA-32 Plus's line at that duty |
+|---|---|---|
+| 0.990 V | 356.5 | 1.026 V |
+| 1.655 V | 204 | 1.693 V |
+| 2.014 V | 121 | 2.055 V |
+
+The line through the three points is **2.541 V - 4.35 mV x duty**, against 2.584 V - 4.369 mV x duty
+above: the same slope within 0.5 %, and about 40 mV lower. Whether that is the board, the input or the two
+ways to measure is not known. It holds from 0.99 to 2.01 V, for one input of one analyser. A second search
+gave the same duties within 1.
+
+Logica offers no threshold on this model and keeps the duty at 384, which is 0.87 V by this line.
+
 ### Still to measure
 
 A known voltage on a wire, and the threshold at which the input switches. Rows are filled in when it
@@ -83,7 +101,7 @@ Still open:
   agree within 35 mV.
 - **1.8 V logic was tested as a steady level,** not as a fast signal.
 - What the session below is for: a second input in another bank, voltages below 0.2 V and above 3.1 V, a
-  multimeter, and another analyser.
+  multimeter, and another DLA-32 Plus.
 
 What the sweep of 2026-12-15 showed ([gateware/inputs](../../../gateware/inputs/README.md)): a larger
 duty **lowers** the threshold, at both signs.

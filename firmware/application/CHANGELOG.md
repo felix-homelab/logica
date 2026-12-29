@@ -5,7 +5,7 @@ and the FPGA design, for the people who put them on an analyser. It has a versio
 released apart from Logica; how is in [RELEASING.md](../../RELEASING.md#dla-firmware-releases). The
 format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
-The firmware is experimental and has run on one analyser only, a DLA-32 Plus.
+The firmware is experimental. It has run on one DLA-32 Plus and, as a trial build, on one DLA-16 Plus.
 
 ## [Unreleased]
 
@@ -16,11 +16,12 @@ The firmware is experimental and has run on one analyser only, a DLA-32 Plus.
 - The first release: Logica's own firmware and FPGA design for the DLA-32 Plus. A capture is sent
   to the computer while it runs: 1 and 2 channels at 1 GS/s, 4 at 500 MS/s, 8 at 250 MS/s, 16 at
   125 MS/s and 32 at 50 MS/s, and lower rates. It starts by itself when the analyser is plugged
-  in. It captures on USB 3 only and has no Buffer mode. The threshold is 1.6 V, right for 3.3 V logic;
-  on a DLA-32 Plus Logica 0.3.1 and later can set another from -5.1 V to +5.1 V. (#436)
-- The same release holds a package for the DLA-16 Plus. Experimental: this firmware has never run on a
-  DLA-16 Plus. It was built from the same sources as the DLA-32 Plus one and tested only on a DLA-32
-  Plus. It needs Logica 0.4.0 or later. (#454)
+  in. It captures on USB 3 only and has no Buffer mode. The threshold is 1.6 V on a
+  DLA-32 Plus, right for 3.3 V logic, and Logica 0.3.1 and later can set another from -5.1 V to
+  +5.1 V. On a DLA-16 Plus it is fixed at about 0.9 V. (#436)
+- The same release holds a package for the DLA-16 Plus. Experimental: this package has never run on a
+  DLA-16 Plus. A trial build from the same sources ran on one, with another bootloader, tested by
+  its owner on 2026-12-29. It needs Logica 0.4.0 or later. (#454)
 - On an analyser that is neither a DLA-32 Plus nor a DLA-16 Plus the firmware switches nothing on.
   It still answers over USB, and Logica says why it cannot capture. (#455)
 - The FPGA design says which model it is made for. The firmware switches a design for the other model
