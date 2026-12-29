@@ -478,4 +478,4 @@ Buffer mode waits. Open, in no fixed order:
   rates (#208).
 - A signal on the inputs at the fast design's rates, and its trigger on them (#208).
 - The faults found on 2026-12-24, and proof that a stop always ends the capture (#241).
-- The design loaded by the driver, the threshold from the app, and the outputs on a device.
+- The design loaded by the driver, and the outputs on a device.
