@@ -16,8 +16,8 @@ The firmware is experimental and has run on one analyser only, a DLA-32 Plus.
 - The first release: Logica's own firmware and FPGA design for the DLA-32 Plus. A capture is sent
   to the computer while it runs: 1 and 2 channels at 1 GS/s, 4 at 500 MS/s, 8 at 250 MS/s, 16 at
   125 MS/s and 32 at 50 MS/s, and lower rates. It starts by itself when the analyser is plugged
-  in. It captures on USB 3 only, has no Buffer mode, and its threshold is set for 3.3 V logic.
-  (#436)
+  in. It captures on USB 3 only and has no Buffer mode. The threshold is 1.6 V, right for 3.3 V logic;
+  on a DLA-32 Plus Logica 0.3.1 and later can set another from -5.1 V to +5.1 V. (#436)
 - The same release holds a package for the DLA-16 Plus. Experimental: this firmware has never run on a
   DLA-16 Plus. It was built from the same sources as the DLA-32 Plus one and tested only on a DLA-32
   Plus. It needs Logica 0.4.0 or later. (#454)
