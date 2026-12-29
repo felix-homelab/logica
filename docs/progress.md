@@ -115,11 +115,11 @@ Logica
     │   ├── [~] An analyser with our firmware can be updated from the app, and says when it
     │   │       needs it (#315): tested on the computer; the update ran on a device once
     │   ├── [~] A package for the DLA-16 Plus is marked "never ran on this model", and is installed
-    │   │       only after the person ticked that they know (#454): tested on the computer; there
-    │   │       is no such package yet
+    │   │       only after the person ticked that they know (#454): tested on the computer; the
+    │   │       release workflow makes such a package, and none is published yet
     │   ├── [x] A page for owners (docs/user/dla-firmware.md): in the repository
     │   ├── [~] Releases of its own (dla-firmware-v*, signed description): the workflow is
-    │   │       written; no tag has run it
+    │   │       written, for the packages of both models in one release (#454); no tag has run it
     │   └── [~] A release carries it: the script that has the FPGA design built for it and
     │           checks the result, and the one that says whether an approved package is
     │           unchanged, are tested against a made-up build server. The release workflow

@@ -1,6 +1,6 @@
 # The firmware package
 
-One file, `logica-dla32-X.Y.Z.fw`, holds our MCU firmware (`firmware/application`) and our FPGA
+One file, `logica-dla32-X.Y.Z.fw` or `logica-dla16-X.Y.Z.fw`, holds our MCU firmware (`firmware/application`) and our FPGA
 design (`gateware/`), because the two only work as a pair (ADR 0019,
 [#240](https://github.com/felix-homelab/logica/issues/240)). This page is its format. The reader and
 the writer are `protocol/src/package.rs` (`Package::decode`, `Package::encode`); there is no other.
@@ -150,5 +150,6 @@ cargo run -p logica-fnirsi-dla-protocol --example package -- write <folder> appl
 cargo run -p logica-fnirsi-dla-protocol --example package -- show logica-dla32-0.1.0.fw
 ```
 
-`write` names the file itself; `test` marks a test package, whose name ends in `-test.fw`. The
+`write` names the file itself; `test` marks a test package, whose name ends in `-test.fw`. A
+firmware release adds `-experimental` to the name of the DLA-16 Plus's file. The
 FPGA image is the `.bin` of the build, not the `.sbit`. The tool talks to no device.

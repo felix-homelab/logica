@@ -1,10 +1,11 @@
 name: Release the DLA firmware
 
-# A firmware tag (dla-firmware-vX.Y.Z; RELEASING.md, "DLA firmware releases") builds the package of
-# the MCU firmware and the FPGA design and makes a draft GitHub Release with it, its images and its
-# description. The draft is never the repository's latest release, which Logica's own update
-# follows. The maintainer tests the files of the draft, signs the description and publishes it. A
-# run by hand on main makes a package as an artifact of the run and publishes nothing.
+# A firmware tag (dla-firmware-vX.Y.Z; RELEASING.md, "DLA firmware releases") builds a package of the
+# MCU firmware and the FPGA design for each model, the DLA-32 Plus and the DLA-16 Plus, and makes one
+# draft GitHub Release with them, their images and one description. The draft is never the
+# repository's latest release, which Logica's own update follows. The maintainer tests the files of
+# the draft, signs the description and publishes it. A run by hand on main makes the files as an
+# artifact of the run and publishes nothing.
 on:
   push:
     tags: ['dla-firmware-v*']
@@ -45,14 +46,14 @@ jobs:
   # The build server is asked by this job alone, after the maintainer approved it for the
   # environment dla-build, which holds the server's address and token. It cannot write releases.
   package:
-    name: Make the DLA firmware package
+    name: Make the DLA firmware packages
     needs: check
     if: >-
       !cancelled() && !failure() && (needs.check.result == 'success' ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
-    # four placements of at most 30 minutes, and the queue
-    timeout-minutes: 150
+    # for each design four placements of at most 30 minutes, and the queue
+    timeout-minutes: 280
     environment: dla-build
     permissions:
       contents: read
@@ -67,32 +68,24 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Have the build server build the FPGA design
-        run: node scripts/gateware-build.mjs --commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/design"
+      - name: Have the build server build both FPGA designs
+        run: |
+          commit=$(git rev-parse HEAD)
+          node scripts/gateware-build.mjs --commit "$commit" --out "$RUNNER_TEMP/dla32"
+          node scripts/gateware-build.mjs --commit "$commit" --out "$RUNNER_TEMP/dla16" --pins gateware/release-dla16.json
         env:
           LOGICA_BUILD_SERVER_URL: ${{ secrets.LOGICA_BUILD_SERVER_URL }}
           LOGICA_BUILD_SERVER_TOKEN: ${{ secrets.LOGICA_BUILD_SERVER_TOKEN }}
-      - name: Make the package and its description
+      - name: Make the packages and their description
         run: |
-          design="$RUNNER_TEMP/design/design.json"
-          out="$RUNNER_TEMP/package"
-          .github/scripts/make-dla-package.sh "$RUNNER_TEMP/design/$(jq -r .bitstream.name "$design")" \
-            "$(jq -r .interface "$design")" "$(jq -r .commit "$design")" "$out"
-          name=$(basename "$out"/*.fw .fw)
-          version=${name#logica-dla32-}
-          cp "$design" "$out/$name-design.json"
           if [[ $GITHUB_EVENT_NAME == push ]]; then
             git fetch --force origin "+refs/tags/${TAG}:refs/tags/${TAG}"
             .github/scripts/check-release-tag.sh "$TAG" origin/main >"$RUNNER_TEMP/news.md"
           else
             echo "A run by hand: nothing is published." >"$RUNNER_TEMP/news.md"
           fi
-          node scripts/dla-release.mjs --version "$version" --commit "$(git rev-parse HEAD)" \
-            --package "$out/$name.fw" --firmware "$out/$name-firmware.bin" --fpga "$out/$name-fpga.bin" \
-            --news "$RUNNER_TEMP/news.md" --out "$out/$name.json"
-          # tests count for an image by its SHA-256
-          (cd "$out" && sha256sum -- * | tee "$RUNNER_TEMP/SHA256SUMS")
-          cp "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
+          .github/scripts/make-dla-release.sh "$RUNNER_TEMP/dla32" "$RUNNER_TEMP/dla16" \
+            "$RUNNER_TEMP/news.md" "$RUNNER_TEMP/package"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/package/*
@@ -136,8 +129,7 @@ jobs:
             echo
             echo "| Image | Bytes | SHA-256 |"
             echo "|---|---|---|"
-            jq -r '.images | to_entries[] | "| \(.value.name) | \(.value.bytes) | `\(.value.sha256)` |"' \
-              "$out/logica-dla32-$version.json"
+            jq -r '.firmware, .models[].fpga | "| \(.name) | \(.bytes) | `\(.sha256)` |"' "$out/logica-dla-$version.json"
           } >"$RUNNER_TEMP/body.md"
           if state=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets 2>/dev/null); then
             if [[ $(jq -r .isDraft <<<"$state") != true ]]; then

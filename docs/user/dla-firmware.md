@@ -59,7 +59,9 @@ What is missing:
 
 - Buffer mode (capture into the analyser's own memory, then download).
 - Capture on USB 2.
-- The DLA-16 Plus. The firmware has never run on that model, and there is no package for it yet.
+- Any test on a DLA-16 Plus. Its package is experimental: this firmware has never run on a DLA-16
+  Plus. It was built from the same sources as the DLA-32 Plus one and tested only on a DLA-32 Plus.
+  A firmware release holds it as the file named `experimental`, and it needs Logica 0.4.0 or later.
   Logica refuses a package made for the other model. For one made for the DLA-16 Plus the dialog
   says that it is experimental, and you have to tick that you understand before you can install it.
   Logica does not tell owners of a DLA-16 Plus about new firmware by itself.

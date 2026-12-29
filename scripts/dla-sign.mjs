@@ -4,17 +4,23 @@
 // SHA-256s of what was tested, and nothing is signed unless the draft holds those very files.
 //
 //   node scripts/dla-sign.mjs --version X.Y.Z --package <sha256> --firmware <sha256> --fpga <sha256>
+//        --dla16-package-not-run <sha256> --dla16-fpga-not-run <sha256>
+//
+// The first three are the DLA-32 Plus's package, the firmware for both models and the DLA-32 Plus's
+// FPGA image. The last two are the DLA-16 Plus's files, which were checked without such an analyser:
+// their names say it, so that nobody signs them as tested on one.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { MODELS } from './dla-release.mjs';
 import { sha256, stop } from './gateware-build.mjs';
 
 const REPO = 'felix-homelab/logica';
 const WORKFLOW = `${REPO}/.github/workflows/release-dla-firmware.yml`;
-const OPTIONS = ['version', 'package', 'firmware', 'fpga'];
+const OPTIONS = ['version', 'package', 'firmware', 'fpga', 'dla16-package-not-run', 'dla16-fpga-not-run'];
 
 // run(command, args): its output; the key's passphrase is asked on the terminal
 const shell = (command, args) => execFileSync(command, args, { encoding: 'utf8', stdio: ['inherit', 'pipe', 'inherit'] });
@@ -44,11 +50,14 @@ export function main(argv, run = shell) {
     }
   };
 
-  const description = `logica-dla32-${version}.json`;
+  const description = `logica-dla-${version}.json`;
+  const [dla32, dla16] = [MODELS.dla32.files(version), MODELS.dla16.files(version)];
   const files = {
-    package: `logica-dla32-${version}.fw`,
-    firmware: `logica-dla32-${version}-firmware.bin`,
-    fpga: `logica-dla32-${version}-fpga.bin`,
+    package: `${dla32}.fw`,
+    firmware: `logica-dla-${version}-firmware.bin`,
+    fpga: `${dla32}-fpga.bin`,
+    'dla16-package-not-run': `${dla16}.fw`,
+    'dla16-fpga-not-run': `${dla16}-fpga.bin`,
   };
   const listed = new Map();
   for (const line of read('SHA256SUMS').toString('utf8').trim().split('\n')) {
@@ -72,11 +81,17 @@ export function main(argv, run = shell) {
     }
   }
   const said = JSON.parse(read(description));
+  const entry = ({ name, ran }, pack, fpga) => {
+    const found = Array.isArray(said.models) ? said.models.filter((m) => m?.model === name) : [];
+    const [m] = found;
+    return found.length === 1 && m.ran_on_this_model === ran && m.experimental === !ran && m.package?.sha256 === tested[pack] && m.fpga?.sha256 === tested[fpga];
+  };
   const agrees =
     said.tag === tag &&
-    said.package?.sha256 === tested.package &&
-    said.images?.firmware?.sha256 === tested.firmware &&
-    said.images?.fpga?.sha256 === tested.fpga;
+    said.firmware?.sha256 === tested.firmware &&
+    said.models?.length === Object.keys(MODELS).length &&
+    entry(MODELS.dla32, 'package', 'fpga') &&
+    entry(MODELS.dla16, 'dla16-package-not-run', 'dla16-fpga-not-run');
   if (!agrees) stop(`${description} does not describe the tested files. Nothing was signed.`);
 
   const key = run('git', ['config', 'user.signingkey']).trim();

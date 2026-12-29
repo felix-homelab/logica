@@ -7,8 +7,10 @@ import { sha256 } from '../gateware-build.mjs';
 
 const names = {
   package: 'logica-dla32-0.1.0.fw',
-  firmware: 'logica-dla32-0.1.0-firmware.bin',
+  firmware: 'logica-dla-0.1.0-firmware.bin',
   fpga: 'logica-dla32-0.1.0-fpga.bin',
+  'dla16-package-not-run': 'logica-dla16-0.1.0-experimental.fw',
+  'dla16-fpga-not-run': 'logica-dla16-0.1.0-experimental-fpga.bin',
 };
 const tested = Object.fromEntries(Object.keys(names).map((kind) => [kind, sha256(Buffer.from(kind))]));
 const args = (over = {}) => Object.entries({ version: '0.1.0', ...tested, ...over }).flatMap(([k, v]) => [`--${k}`, v]);
@@ -23,11 +25,16 @@ function fake(draft = {}) {
       const dir = list.at(-1);
       const files = Object.fromEntries(Object.entries(names).map(([kind, name]) => [name, draft[kind] ?? kind]));
       const hash = (name) => sha256(Buffer.from(files[name]));
-      files['logica-dla32-0.1.0.json'] = JSON.stringify({
-        tag: draft.tag ?? 'dla-firmware-v0.1.0',
-        package: { sha256: hash(names.package) },
-        images: { firmware: { sha256: hash(names.firmware) }, fpga: { sha256: hash(names.fpga) } },
+      const model = (name, ran, pack, fpga) => ({
+        model: `FNIRSI ${name} Plus`, experimental: !ran, ran_on_this_model: ran, package: { sha256: hash(names[pack]) }, fpga: { sha256: hash(names[fpga]) },
       });
+      const said = {
+        tag: draft.tag ?? 'dla-firmware-v0.1.0',
+        firmware: { sha256: hash(names.firmware) },
+        models: [model('DLA-32', true, 'package', 'fpga'), model('DLA-16', false, 'dla16-package-not-run', 'dla16-fpga-not-run')],
+      };
+      draft.said?.(said);
+      files['logica-dla-0.1.0.json'] = JSON.stringify(said);
       files.SHA256SUMS = Object.keys(files).map((name) => `${hash(name)}  ${name}\n`).join('');
       Object.assign(files, draft.after);
       for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
@@ -59,6 +66,14 @@ test('anything else is not signed, and it says why', () => {
   refused({ after: { [names.fpga]: 'swapped' } }, /does not have the SHA-256 that SHA256SUMS names/);
   refused({ after: { SHA256SUMS: `${tested.package}  ${names.package}\n` } }, /does not name/);
   refused({ tag: 'dla-firmware-v0.0.9' }, /does not describe the tested files/);
+  refused({ 'dla16-fpga-not-run': 'built again' }, /experimental-fpga\.bin in the draft is not the file/);
+  refused({ said: (s) => s.models.pop() }, /does not describe the tested files/);
+  refused({ said: (s) => s.models.push(s.models[0]) }, /does not describe the tested files/);
+  refused({ said: (s) => delete s.models }, /does not describe the tested files/);
+  // nobody signs that it ran on a DLA-16 Plus
+  refused({ said: (s) => (s.models[1].ran_on_this_model = true) }, /does not describe the tested files/);
+  refused({ said: (s) => (s.models[1].experimental = false) }, /does not describe the tested files/);
+  refused({ said: (s) => (s.models[1].package = s.models[0].package) }, /does not describe the tested files/);
   refused({ unattested: true }, /no attestation/);
   refused({ isDraft: false }, /published already/);
   refused({ assets: [{ name: 'x.json.sig' }] }, /signed already/);

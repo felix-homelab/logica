@@ -1,11 +1,11 @@
 # Changelog of the DLA firmware package
 
-What changes in the firmware package for the FNIRSI DLA-32 Plus, the MCU firmware and the FPGA
-design, for the people who put it on an analyser. It has a version of its own (ADR 0022) and is
+What changes in the firmware packages for the FNIRSI DLA-32 Plus and DLA-16 Plus, the MCU firmware
+and the FPGA design, for the people who put them on an analyser. It has a version of its own (ADR 0022) and is
 released apart from Logica; how is in [RELEASING.md](../../RELEASING.md#dla-firmware-releases). The
 format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
-The firmware is experimental and has run on one analyser only.
+The firmware is experimental and has run on one analyser only, a DLA-32 Plus.
 
 ## [Unreleased]
 
@@ -18,6 +18,9 @@ The firmware is experimental and has run on one analyser only.
   125 MS/s and 32 at 50 MS/s, and lower rates. It starts by itself when the analyser is plugged
   in. It captures on USB 3 only, has no Buffer mode, and its threshold is set for 3.3 V logic.
   (#436)
+- The same release holds a package for the DLA-16 Plus. Experimental: this firmware has never run on a
+  DLA-16 Plus. It was built from the same sources as the DLA-32 Plus one and tested only on a DLA-32
+  Plus. It needs Logica 0.4.0 or later. (#454)
 - On an analyser that is neither a DLA-32 Plus nor a DLA-16 Plus the firmware switches nothing on.
   It still answers over USB, and Logica says why it cannot capture. (#455)
 - The FPGA design says which model it is made for. The firmware switches a design for the other model
