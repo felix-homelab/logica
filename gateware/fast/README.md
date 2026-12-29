@@ -1060,7 +1060,8 @@ capture is stopped at a random moment, two after the link took nothing until sam
 Every sample is checked against the pattern, every block's number and first sample
 against the block before, the dropped samples against what the blocks say, and every block against the
 reference. A run counts only when the word turned both ways at a capture's second block, at its last,
-within a block and back, and between the stop and the end. Nothing is lost, repeated or moved in the
+within a block and back, and between the stop and the end; since #456 it goes on past the 48
+captures, to 144 at most, until it has. Nothing is lost, repeated or moved in the
 240 captures and their 1,489 blocks (sim 331).
 
 Twelve copies with a fault in this rule are found, among them one level in place of two, a memory that
