@@ -98,12 +98,12 @@ fn a_design_of_another_interface_is_sent_no_start() {
 #[test]
 fn a_command_for_the_link_waits_until_the_inputs_are_free() {
     let (mut commands, mut chip) = started();
-    pass(&mut commands, &mut chip, FIRST_ASK_MS + 100);
+    pass(&mut commands, &mut chip, FIRST_ASK_MS + HIGH_MS / 2);
     send(&mut commands, &mut chip, &HSPI_ON).unwrap();
     assert!(chip.link.on.is_some());
     assert_eq!(
         chip.supply[chip.supply.len() - 4..],
-        [Supply::Wait(HIGH_MS - 100), Supply::Off, Supply::Wait(OFF_MS), Supply::On]
+        [Supply::Wait(HIGH_MS / 2), Supply::Off, Supply::Wait(OFF_MS), Supply::On]
     );
     pass(&mut commands, &mut chip, 30_000);
     assert_eq!(reloads(&chip), 1, "nothing is switched under the host");
@@ -112,7 +112,7 @@ fn a_command_for_the_link_waits_until_the_inputs_are_free() {
 #[test]
 fn a_host_that_takes_the_fpga_first_keeps_it() {
     for command in [&HSPI_ON[..], &[MARK, FPGA_SUPPLY, SUPPLY_ON]] {
-        for before in [100, FIRST_ASK_MS + 100] {
+        for before in [100, FIRST_ASK_MS + HIGH_MS / 2] {
             let link = command[1] == HSPI;
             if link && before > FIRST_ASK_MS {
                 continue; // the test above
