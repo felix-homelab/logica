@@ -19,6 +19,8 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   it is, though without an Apple certificate, so macOS still asks once whether you trust it. For
   0.3.0 and earlier, the [install guide](docs/user/install.md#macos-says-that-logica-is-damaged) has
   a command that opens the app. (#435)
+- **MCP: `device.connect` works as soon as an analyser has started.** A program that connected while
+  the analyser was still starting kept getting that answer until it called `device.list`. (#446)
 
 ## [0.3.0] - 2026-12-27
 
