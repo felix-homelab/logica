@@ -116,7 +116,8 @@ sign duty  IN0a      IN1a      IN2a      IN3a      | IN0b      IN1b      IN2b   
   close to duty 32. **No voltage was measured**: the levels at the inputs were not measured, and
   the level an open input floats at is not known, so its two points name no voltage. How many
   millivolts a step makes, whether the two signs' steps are the same size, and how far above 3.3 V
-  and below 0 V the threshold reaches are open. The measurement for it is slice B2 of #241.
+  and below 0 V the threshold reaches were open. Measured for sign 0 on 2026-12-27, 4.375 mV a step, in
+  [bench/threshold.md](../../devices/fnirsi-dla/bench/threshold.md); the rest is still open.
   (Corrected 2026-12-24: this note said before that with sign 0 a larger duty raises the
   threshold, that sign 1 goes the other way, and that 0 V and 3.3 V lie at about 256 and 600 with
   10 mV a step. The table contradicts the first two, and the third rested on them.)

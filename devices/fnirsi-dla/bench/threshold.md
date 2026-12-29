@@ -1,10 +1,56 @@
 # Which voltage a threshold setting is
 
-The analyser's threshold is set by a duty (0 to 2047) and a sign. Which voltage each of them gives
-has **never been measured**, so with our own firmware the threshold stays fixed at duty 384, sign 0
-(#241, slice B2). This is the bench session that measures it: known voltages on two inputs, a tool
-that finds where the inputs flip, and a fit. **It has not been run.** The tool and the fit are
-tested on made-up levels, and the sketch's `DAC` command has never been compiled.
+The analyser's threshold is set by a duty (0 to 2047) and a sign. This is the bench session that
+measures which voltage each of them gives (#241, slice B2): known voltages on two inputs, a tool
+that finds where the inputs flip, and a fit. **It has not been run as written here.** The tool and
+the fit are tested on made-up levels.
+
+**What was measured, in a smaller way** (2026-12-27, one DLA-32 Plus, input IN23, one evening): the
+[test board](../../../bench/weact-h743/README.md) moved its analogue level until the input switched,
+at 10 duties with sign 0. The board knows its level to about 7.5 mV; no multimeter was used.
+
+| Duty | 0 | 64 | 128 | 192 | 224 | 256 | 320 | 384 | 448 | 512 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Rising, mV | 2584.5 | 2304.5 | 2024.0 | 1743.5 | 1610.5 | 1466.5 | 1182.5 | 905.5 | 627.5 | 344.5 |
+| Falling, mV | 2587.5 | 2307.0 | 2035.0 | 1746.5 | 1607.5 | 1469.0 | 1197.0 | 905.5 | 627.5 | 347.5 |
+
+- The line through them is **2587.1 mV - 4.3747 mV x duty**, at most 2.6 mV from their means. Duty 226
+  is the nearest to 1.6 V; it switched at 1605 mV rising and 1597 mV falling.
+- There is no hysteresis, but a band of noise of about 20 mV to each side.
+- FNIRSI's firmware on the same input agrees with this scale within 20 mV.
+- After a change the threshold is within 100 mV of its new level after 13 ms (from duty 384 to 226)
+  and after 37 ms (from 2047).
+- With sign 1 the input switched above 3.1 V at duty 100.
+
+**Both signs** (2026-12-29, the same analyser and input, 0.2 to 3.1 V on the wire, at most 6 mV from the
+lines):
+
+| Sign | Line | Reach over the whole duty, by the line |
+|---|---|---|
+| 0 | 2.584 V - 4.369 mV x duty | from 2.58 V down, below 0 V from about duty 591 |
+| 1 | 9.316 V - 4.382 mV x duty | 9.3 V to 0.35 V |
+
+What lies outside 0.2 to 3.1 V is calculated, not measured. Logica offers sign 0 from 0.35 V to
+2.58 V so far (#431).
+
+**With the driver** (#444, 2026-12-29, the same analyser, the threshold chosen in volts):
+
+- 0.35 V and 2.58 V are taken; 0.2 V and 2.7 V are refused.
+- 3.3 V reads HIGH and 0 V LOW on all 32 inputs, with no threshold chosen and at 0.5, 0.9, 1.6, 2.0 and
+  2.5 V.
+- IN23 reads right 50 mV and 100 mV to either side of five thresholds, 20 of 20. At 0.9 V it reads
+  1.8 V as HIGH and 0.2 V as LOW.
+- The first capture after a change is right from its first sample, 20 of 20.
+- A start takes 114 to 124 ms with a changed threshold and 13 to 14 ms with the same one.
+- 3.3 V signals at every top rate, at 1.6 V and with none chosen: 0 wrong of about 1.5 million edges.
+
+Still open:
+
+- **Voltages in between are measured on IN23 only.** With the wire at 0 V and at 3.3 V all 32 inputs
+  agree within 35 mV.
+- **1.8 V logic was tested as a steady level,** not as a fast signal.
+- What the session below is for: a second input in another bank, voltages below 0.2 V and above 3.1 V, a
+  multimeter, and another analyser.
 
 What the sweep of 2026-12-15 showed ([gateware/inputs](../../../gateware/inputs/README.md)): a larger
 duty **lowers** the threshold, at both signs.

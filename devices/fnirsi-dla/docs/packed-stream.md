@@ -652,10 +652,15 @@ firmware and design; a sleeping computer has not been tried.
 ### The driver's side of the threshold
 
 The driver (`driver/src/threshold.rs`, #241, slice D3, added 2026-12-24) sets the threshold in volts
-**only with a design that reports tag 10. No design does**: no voltage has been measured, so with
-every design there is, the driver says that the threshold is fixed, as before, and sends duty 384 and
-sign 0. What follows is tested with made-up voltages against the fake firmware, and nothing of it has
-run on a device.
+by the voltages a design reports (tag 10), **which no design does**, or else by those measured on the
+analyser's board (`design::BOARD_THRESHOLD`, #431). They were measured on one DLA-32 Plus, one input,
+on 2026-12-27: 2.5871 V less 4.375 mV for each step of the duty with sign 0, from duty 0 to 512. So
+that model offers 0.35 V to 2.58 V. Sign 1 is measured but not offered yet; negative voltages and other
+models are not measured. On another model the driver says that the threshold is fixed and sends duty
+384 and sign 0 (`InputsSetting::UNMEASURED`), as up to Logica 0.3 on every model. On the DLA-32 Plus
+that is about 0.91 V. The driver's part ran on that DLA-32 Plus on 2026-12-29: the voltages, the first
+capture after a change and the signals at the top rates were right
+([bench/threshold.md](../bench/threshold.md)).
 
 - **Offered**: the whole hundredths of a volt in the design's range, at most the stock analyser's
   -5 V to +5 V. Nothing is offered when a voltage in the range is one neither sign gives, when 1.6 V is
@@ -669,7 +674,9 @@ run on a device.
 - **Settling**: a start sets the threshold at once, and sampling begins with the first credit
   ([gateware/stream](../../../gateware/stream/README.md)). When duty or sign differ from the last
   start's, or are not known (after opening, after a start that failed), the driver waits the
-  report's settling time between the two. The stock analyser takes the first 1,024 samples at
+  settling time between the two: the report's, or 100 ms for a design that reports none. In a capture
+  of several devices the others are started that much later (`Device::starts_after`), so the wait does
+  not shift the DLA against them. The stock analyser takes the first 1,024 samples at
   the old threshold ([PROTOCOL.md](PROTOCOL.md)).
 
 ## The trigger

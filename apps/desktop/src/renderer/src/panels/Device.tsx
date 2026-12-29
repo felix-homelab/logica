@@ -13,6 +13,7 @@ import {
   captureToReplace,
   channelLabel,
   configFor,
+  DEFAULT_THRESHOLD_VOLTS,
   defaultChoice,
   problems,
   samplesFor,
@@ -443,10 +444,10 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
                 min={low}
                 max={high}
                 step={step}
-                value={plan.thresholdVolts ?? 1.65}
+                value={plan.thresholdVolts ?? DEFAULT_THRESHOLD_VOLTS}
                 onChange={(thresholdVolts) => setPlan({ ...plan, thresholdVolts })}
               />
-              <p className="note">A signal above this voltage reads as 1. About half the logic level: 1.65 V for 3.3 V logic, 2.5 V for 5 V.</p>
+              <p className="note">A signal above this voltage reads as 1. About half the logic level: 0.9 V for 1.8 V logic, 1.6 V for 3.3 V, 2.5 V for 5 V.</p>
             </>
           )}
           <div className="form__head">

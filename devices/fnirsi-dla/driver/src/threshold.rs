@@ -1,11 +1,14 @@
 //! The input threshold in volts, for a design whose report says which voltage a setting of its
-//! PWM and sign gives (tag 10, #241 slice D3). A design without that field has a threshold too,
-//! but nobody can say which: it stays as set for 3.3 V logic and none is offered. **No design
-//! sends the field yet**, as no voltage has been measured.
+//! PWM and sign gives (tag 10, #241 slice D3), or else for a board on which that was measured
+//! ([`board`], #431). **No design sends the field yet.** Where neither says it, the threshold stays
+//! at the setting used before that measurement (`InputsSetting::UNMEASURED`) and none is offered.
+
+use std::time::Duration;
 
 use logica_device::DeviceError;
-use logica_fnirsi_dla_protocol::design::Report;
 use logica_fnirsi_dla_protocol::design::features::{ThresholdCaps, ThresholdSetting};
+use logica_fnirsi_dla_protocol::design::{BOARD_THRESHOLD, Report};
+use logica_fnirsi_dla_protocol::ours::MODEL_DLA32;
 
 use crate::driver::DEFAULT_THRESHOLD_VOLTS;
 
@@ -18,7 +21,17 @@ const UV_PER_HUNDREDTH: i32 = 10_000;
 /// The longest a threshold may take to settle: a report that asks for more is not believed.
 const MOST_SETTLE_US: u32 = 1_000_000;
 
-/// The threshold a design offers.
+/// How long the inputs take to follow a new threshold with a design that does not say it.
+pub fn board_settles() -> Duration {
+    Duration::from_micros(BOARD_THRESHOLD.settle_us.into())
+}
+
+/// What the settings give on the board of a model, where it was measured: on the DLA-32 Plus.
+pub fn board(model: u8) -> Option<ThresholdCaps> {
+    (model == MODEL_DLA32).then_some(BOARD_THRESHOLD)
+}
+
+/// The threshold an analyser offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Threshold {
     caps: ThresholdCaps,
@@ -33,7 +46,12 @@ impl Threshold {
     /// in its range that neither sign gives, a range without the voltage taken when none is
     /// chosen, or more than a second to settle.
     pub fn of_design(report: &Report) -> Option<Self> {
-        let caps = report.features.threshold?;
+        Self::of(report, None)
+    }
+
+    /// [`Self::of_design`], or by what was measured on the `board` when the design does not say it.
+    pub fn of(report: &Report, board: Option<ThresholdCaps>) -> Option<Self> {
+        let caps = report.features.threshold.or(board)?;
         let lowest = caps.lowest_uv.div_euclid(UV_PER_HUNDREDTH)
             + i32::from(caps.lowest_uv.rem_euclid(UV_PER_HUNDREDTH) != 0);
         let highest = caps.highest_uv.div_euclid(UV_PER_HUNDREDTH);
@@ -68,8 +86,8 @@ impl Threshold {
     }
 
     /// How long the inputs take to follow a new threshold.
-    pub fn settle(&self) -> std::time::Duration {
-        std::time::Duration::from_micros(self.caps.settle_us.into())
+    pub fn settle(&self) -> Duration {
+        Duration::from_micros(self.caps.settle_us.into())
     }
 }
 
@@ -90,6 +108,7 @@ mod tests {
     use super::*;
     use logica_fnirsi_dla_protocol::design::fast_release;
     use logica_fnirsi_dla_protocol::design::features::ThresholdLine;
+    use logica_fnirsi_dla_protocol::ours::MODEL_DLA16;
 
     /// **Made-up values, not measured ones**: sign 0 falls from 4 V to -5.2 V, sign 1 from 5.5 V
     /// to 1.4 V.
@@ -117,6 +136,23 @@ mod tests {
         for pattern in [false, true] {
             assert_eq!(Threshold::of_design(&fast_release(pattern, true)), None);
         }
+    }
+
+    #[test]
+    fn the_board_of_the_dla_32_plus_is_offered_as_far_as_it_was_measured() {
+        let report = fast_release(false, true);
+        let threshold = Threshold::of(&report, board(MODEL_DLA32)).unwrap();
+        assert_eq!(threshold.range(), (0.35, 2.58, 0.01));
+        for (volts, duty) in [(0.35, 511), (0.9, 386), (1.6, 226), (2.58, 2)] {
+            let setting = threshold.setting(Some(volts)).unwrap();
+            assert_eq!((setting.duty, setting.sign, volts_of(setting)), (duty, false, volts));
+        }
+        assert!(threshold.setting(Some(0.34)).is_err() && threshold.setting(Some(2.59)).is_err());
+        assert_eq!(Threshold::of(&report, board(MODEL_DLA16)), None, "not measured");
+        // a design that says its own goes first
+        let mut says = report;
+        says.features.threshold = Some(made_up());
+        assert_eq!(Threshold::of(&says, board(MODEL_DLA32)), of(made_up()));
     }
 
     #[test]
