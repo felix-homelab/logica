@@ -132,8 +132,10 @@ are the open project's choices, not FNIRSI's.
   mark at `0x1004`. A hung application of theirs therefore ends in the bootloader. FNIRSI's
   application has no mark and gets no watchdog.
 - **MCU image:** `0x82` (size) then `0x83` chunks of up to 508 bytes; each 4 KiB sector is
-  erased as it is reached; the first word is written last. Chunks are **not read back** and no
-  checksum of the application is kept or checked.
+  erased as it is reached; the first word is written last. In the version read for this page
+  chunks were not read back. **Version 0.91 (commit `f6f0607`, read on 2026-12-29) reads back
+  every chunk** and the first word, and refuses the update when they differ. No checksum of the
+  application is kept or checked.
 - **FPGA image:** `0x85`, `0x86` in 256-byte pages into U38, each page read back; the first
   4 KiB are held in RAM and written last, so a half-written image is not loaded. `0xB2` returns
   a CRC-32 of a range, which the host uses to verify and to skip an image that is already there.
@@ -158,7 +160,7 @@ has run since power-up; and it cannot read the FPGA image back.
 | Area | Open project | Possible for ours |
 |---|---|---|
 | Image check at start | first word not erased | a commit record (length, CRC-32, kind) written last in a sector of the bootloader's own, and the CRC checked at every start. It also covers FNIRSI's application, which has no header: the record is made when it is installed |
-| What was written | MCU chunks are not read back | read back every chunk, and answer a CRC of the whole image before the commit record is written |
+| What was written | MCU chunks were not read back; since 0.91 at the latest they are | read back every chunk, and answer a CRC of the whole image before the commit record is written |
 | Own update | erase, then write from the start | write the first 256-byte page **last**. Until then the first 16 bytes are empty, so after a power cut the factory bootloader should start by itself at the next plug-in, with the case closed. Needs a hardware check, and a host that speaks the factory bootloader's protocol |
 | Request to stay in the bootloader | erases and rewrites the vendor's settings sector every time | for our own firmware a mark in `R8_GLOB_RESET_KEEP`, with no flash write. The vendor's byte is still honoured. The vendor application writes the model (`0xFA`, `0xFC`) into that register, so the mark has to be a value it cannot be mistaken for |
 | Flash bounds | checked by the protocol code | hard limits inside the flash routine: never sector 0 through the update commands, never the factory block at `0x6F000`, never above the code flash |
