@@ -121,6 +121,29 @@ pub(crate) fn entry(e: &mut Engine, id: &str) -> Result<DeviceEntry, CommandErro
         return Ok(d);
     }
     // perhaps a virtual analyser started since the last list
+    entry_anew(e, id)
+}
+
+/// [`entry`] for a command that `refuses` a device for what its description says. A kept
+/// description may be from when the device was still starting, or in use by another program, so the
+/// drivers are asked once more before it counts (issue #445). Not while a capture runs, as for
+/// every list ([`catalogue`]): then the kept one counts.
+pub(crate) fn entry_to_use(
+    e: &mut Engine,
+    id: &str,
+    refuses: impl Fn(&DeviceInfo) -> bool,
+) -> Result<DeviceEntry, CommandError> {
+    let kept = entry(e, id)?;
+    if refuses(&kept.info) && !e.is_capturing() { entry_anew(e, id) } else { Ok(kept) }
+}
+
+/// What to add to a refusal for what a kept description says, when nobody could be asked again.
+pub(crate) fn asked_later(e: &Engine) -> &'static str {
+    if e.is_capturing() { " Logica asks it again when the running capture has ended." } else { "" }
+}
+
+/// The device, with the hotplug drivers asked again.
+fn entry_anew(e: &mut Engine, id: &str) -> Result<DeviceEntry, CommandError> {
     entries(e).into_iter().find(|d| d.info.id == id).ok_or_else(|| {
         let looked = if e.is_capturing() {
             "Logica looks for new devices again when the running capture has ended."
@@ -167,9 +190,10 @@ pub(crate) fn list(e: &mut Engine, _: &Ctx, _: Nothing) -> Result<Done, CommandE
 }
 
 pub(crate) fn connect(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done, CommandError> {
-    let found = entry(e, &i.device)?;
+    let found = entry_to_use(e, &i.device, |info| info.problem.is_some() || info.waiting.is_some())?;
     if let Some(why) = found.info.problem.as_ref().or(found.info.waiting.as_ref()) {
-        return Err(err(ErrorCode::InvalidInput, format!("{} cannot be connected. {why}", found.info.model)));
+        let (model, later) = (&found.info.model, asked_later(e));
+        return Err(err(ErrorCode::InvalidInput, format!("{model} cannot be connected. {why}{later}")));
     }
     drop_gone(e, &i.device);
     use_lease(e, &i.device, &ctx.actor)?;
