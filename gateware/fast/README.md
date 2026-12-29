@@ -510,6 +510,29 @@ the model's figures). This is the design to be released. Three parameters of the
   `dla_flow` and `dla_accept` print both. A turn of the link's word that no block shows, because
   the signal needs less than `PLAIN_FROM` anyway, is not counted.
 
+### The DLA-16 Plus
+
+`fast_dla16_top` (`build_dla16.tcl`, #454) is the design of the section before for the other model,
+which has 16 inputs, on other pins. **It has never run on a DLA-16 Plus, and nobody on the project
+has one.** What differs is in [`dla16/`](dla16/), so that the release's build takes no file that
+this one changed:
+
+- **The inputs.** `dla16/dla16_inputs.v` has 16 deserialisers and is built in the place of
+  `rtl/fast_inputs.v`, under its module name. The design's inputs 16 to 31 read 0. The pins are facts from
+  the open firmware project for the DLA-16 Plus
+  ([pinout.md](../../devices/fnirsi-dla/docs/pinout.md#credit)); the design samples the first pin of
+  each pair, as that project does.
+- **Every other pin** is the release's: the build script takes the release's constraints without their
+  inputs and adds `dla16/constraints.fdc`. `sim/check_dla16.sh` compares them all with the DLA-16
+  Plus's list, and CI runs that part of it.
+- **The report** is `fast dla16`, from `design::fast_dla16`: 16 inputs, no mode with 32 channels, and
+  the DLA-16 Plus as the model it was made for, so that Logica refuses it on a DLA-32 Plus and the
+  release's on a DLA-16 Plus. The rates are the release's: 1 and 2 channels at 1 GS/s, 4 at 500, 8 at
+  250 and 16 at 125 MS/s.
+
+All 16 pin pairs are inputs of the DLA-32 Plus too (IN6 to IN13 and IN22 to IN29), so the sampling can be
+tried on that model from the bench. That says nothing about the DLA-16 Plus's board.
+
 ### On the bench: changes, and changes when needed
 
 On 2026-12-27 the bench ran `fast_needed_top`, `fast_needed_pattern_top` and `fast_changes_top` (builds
@@ -746,6 +769,7 @@ has to be made on purpose.
 | [`rtl/fast_release_report.v`](rtl/fast_release_report.v) | the release's report: the stock's stream rates |
 | [`rtl/fast_changes_top.v`](rtl/fast_changes_top.v), [`rtl/fast_changes_pattern_top.v`](rtl/fast_changes_pattern_top.v), [`rtl/fast_changes_report.v`](rtl/fast_changes_report.v) | the build with blocks of changes, the same with the test pattern, and their report |
 | [`rtl/fast_needed_top.v`](rtl/fast_needed_top.v), [`rtl/fast_needed_pattern_top.v`](rtl/fast_needed_pattern_top.v), [`rtl/fast_needed_report.v`](rtl/fast_needed_report.v) | the same with changes when needed |
+| [`dla16/fast_dla16_top.v`](dla16/fast_dla16_top.v), [`dla16/dla16_inputs.v`](dla16/dla16_inputs.v), [`dla16/dla16_report.v`](dla16/dla16_report.v), [`dla16/constraints.fdc`](dla16/constraints.fdc) | the build for the DLA-16 Plus: its top, its 16 inputs, its report and its input pins |
 | [`rtl/fast_design.v`](rtl/fast_design.v) | the design: clocks, inputs, lanes, FIFO, blocks, the stream core, the threshold |
 | [`rtl/fast_clocks.v`](rtl/fast_clocks.v) | the 500 MHz I/O clocks and the 125 MHz word clock, and their start |
 | [`rtl/fast_inputs.v`](rtl/fast_inputs.v) | the 32 deserialisers |
@@ -772,6 +796,7 @@ has to be made on purpose.
 | [`sim/settings_tb.v`](sim/settings_tb.v), [`sim/check_settings.sh`](sim/check_settings.sh) | the check of the settings frames on their own, and of copies with a fault |
 | [`sim/check_release.sh`](sim/check_release.sh) | the check of the release's build, and of copies with a fault |
 | [`sim/check_changes.sh`](sim/check_changes.sh), [`sim/changes_spy.v`](sim/changes_spy.v) | the check of the builds with blocks of changes, always and when needed, against the protocol crate's reference, and of copies with a fault |
+| [`sim/check_dla16.sh`](sim/check_dla16.sh) | the check of the build for the DLA-16 Plus: its pins, its runs, and copies with a fault |
 | [`sim/memory_stand_in.v`](sim/memory_stand_in.v) | the memory for the simulator: the controller on our model of the DDR3, without the PHY |
 | [`constraints/fast.fdc`](constraints/fast.fdc), [`constraints/fast_memory.fdc`](constraints/fast_memory.fdc) | the inputs design's pins without the second pins, and the clocks; the same with the memory's pins and clocks |
 | [`build.tcl`](build.tcl), [`build_pattern.tcl`](build_pattern.tcl), [`build_memory.tcl`](build_memory.tcl), [`build_pattern_memory.tcl`](build_pattern_memory.tcl), [`build_release.tcl`](build_release.tcl), [`build_release_pattern.tcl`](build_release_pattern.tcl) | the six builds in Pango Design Suite |
@@ -1863,6 +1888,7 @@ the hour was still running when this was written, so no full hour without a drop
 
 ## Not done
 
+- The build for the DLA-16 Plus on a device, and its timing: no bitstream of it has been built yet.
 - The release build on a device with signals on the inputs, its outputs, light and lanes in use,
   and long runs of it ("The release build on a device").
 - A signal on the inputs (the test board, `bench/weact-h743`, or the loopback of PWM0 to PWM3, with the maintainer), the

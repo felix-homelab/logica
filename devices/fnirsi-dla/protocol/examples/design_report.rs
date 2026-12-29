@@ -10,6 +10,8 @@
 //! builds with blocks of changes (`design::fast_changes`; issue #250).
 //! `design_report verilog needed`: gateware/fast/rtl/fast_needed_report.v, the same of the builds
 //! that send them only when needed (`design::fast_needed`).
+//! `design_report verilog dla16`: gateware/fast/dla16/dla16_report.v, the same of that design for the
+//! DLA-16 Plus (`design::fast_dla16`; issue #454), under the module name of the one before.
 //! `design_report check <file> <pattern 0|1> <calibrated 0|1>`: reads the words a simulation
 //! wrote (one hexadecimal word a line, the frame's words in order) with the reader the driver
 //! uses, says what it found and whether it is the report expected.
@@ -68,6 +70,18 @@ const NEEDED: Module = Module {
         "// design::fast_needed; issue #250), written by",
         "// `cargo run -p logica-fnirsi-dla-protocol --example design_report verilog needed`: do not",
         "// edit. As fast_changes_report.v but for the name.",
+    ],
+};
+
+const DLA16: Module = Module {
+    name: "fast_needed_report",
+    report: design::fast_dla16,
+    about: &[
+        "// The report of the release design for the DLA-16 Plus (devices/fnirsi-dla/protocol,",
+        "// design::fast_dla16; issue #454), written by",
+        "// `cargo run -p logica-fnirsi-dla-protocol --example design_report verilog dla16`: do not",
+        "// edit. As rtl/fast_needed_report.v but for the name, 16 inputs, no 32 lanes and the model. It has",
+        "// that module's name, so that rtl/fast_design.v stays the same: a build takes one of the two.",
     ],
 };
 
@@ -186,6 +200,7 @@ fn main() -> ExitCode {
                 Some("release") => &RELEASE,
                 Some("changes") => &CHANGES,
                 Some("needed") => &NEEDED,
+                Some("dla16") => &DLA16,
                 _ => &FAST,
             });
             ExitCode::SUCCESS

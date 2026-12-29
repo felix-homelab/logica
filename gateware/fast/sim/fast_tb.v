@@ -144,6 +144,9 @@ module fast_tb;
     // inputs, and on 3, the trigger's; the others are low, or with SPARE = 1 noise
     parameter [31:0] LANES_USED = 32'd0;
     parameter SPARE = 0;
+    // 16: the design for the DLA-16 Plus (dla16/), whose lane map names inputs 0 to 15 only. The
+    // pins 16 to 31 still move, and nothing of them may be seen.
+    parameter INPUTS = 32;
     localparam [31:0] USED = LANES_USED == 32'd0 ? 32'hFFFF_FFFF : LANES_USED;
     // the signal does not pack: with too few credits the memory fills, and then blocks drop
     localparam BUSY = PACKED == 0 || PERIOD == 1 && CHANGES == 0 || NOISE != 0;
@@ -306,6 +309,12 @@ module fast_tb;
         map[4] = 5'd9;  map[5] = 5'd2;  map[6] = 5'd24; map[7] = 5'd12;
         map[8] = 5'd1;  map[9] = 5'd30; map[10] = 5'd16; map[11] = 5'd8;
         map[12] = 5'd23; map[13] = 5'd7; map[14] = 5'd15; map[15] = 5'd22;
+        if (INPUTS == 16) begin
+            map[0] = 5'd5;  map[1] = 5'd15; map[2] = 5'd0;  map[3] = 5'd1;
+            map[4] = 5'd9;  map[5] = 5'd2;  map[6] = 5'd8;  map[7] = 5'd12;
+            map[8] = 5'd3;  map[9] = 5'd14; map[10] = 5'd10; map[11] = 5'd11;
+            map[12] = 5'd7; map[13] = 5'd13; map[14] = 5'd4; map[15] = 5'd6;
+        end
         // 32 lanes take every input as it is, whatever the map says
         for (lane_at = 0; lane_at < 32; lane_at = lane_at + 1) input_of[lane_at] = CH == 32 ? lane_at : map[lane_at];
     end
@@ -339,7 +348,12 @@ module fast_tb;
                 if (tag > 31 || seen[tag]) fail("the release report has a field twice, or one nobody knows");
                 seen[tag] = 1'b1;
                 case (tag)
-                    1: if (NEEDED) begin
+                    1: if (INPUTS == 16) begin
+                        if (words[body] !== "tsaf" || words[body + 1] !== "ald " || length != (PATTERN != 0 ? 5 : 3)
+                            || words[body + 2] !== (PATTERN != 0 ? "p 61" : {16'd0, "61"})
+                            || PATTERN != 0 && (words[body + 3] !== "etta" || words[body + 4] !== {16'd0, "nr"}))
+                            fail("the report does not have the name of the build for the DLA-16 Plus");
+                    end else if (NEEDED) begin
                         if (words[body] !== "tsaf" || words[body + 1] !== "een " || length != (PATTERN != 0 ? 6 : 4) - 1
                             || words[body + 2] !== (PATTERN != 0 ? " ded" : {8'd0, "ded"})
                             || PATTERN != 0 && (words[body + 3] !== "ttap" || words[body + 4] !== {8'd0, "nre"}))
@@ -359,8 +373,9 @@ module fast_tb;
                         fail("the release report does not count in ns down to 1 MS/s");
                     4: begin
                         // 4 lanes to 500 MS/s, with the folds of 2 and 1; 8 to 250; 16 to 125; 32 to 50
-                        if (length != 4) fail("the release report does not have the four widths");
-                        for (width = 0; width < 4; width = width + 1) begin
+                        // a DLA-16 Plus has no 32 lanes
+                        if (length != (INPUTS == 16 ? 3 : 4)) fail("the release report does not have the four widths");
+                        for (width = 0; width < length; width = width + 1) begin
                             top = width == 0 ? 500 : width == 1 ? 250 : width == 2 ? 125 : 50;
                             if (words[body + width][7:0] !== (8'd4 << width)
                                 || words[body + width][15:8] !== (width == 0 ? 8'h04 : 8'h00)
@@ -368,8 +383,8 @@ module fast_tb;
                                 fail("a width's top in the release report is not the stock's");
                         end
                     end
-                    5: if (length != 1 || words[body] !== 32'h0000_0120)
-                        fail("the release report does not offer any of 32 inputs");
+                    5: if (length != 1 || words[body] !== (INPUTS == 16 ? 32'h0000_0110 : 32'h0000_0120))
+                        fail("the release report does not offer any of its inputs");
                     7: if (length != 2 || words[body] !== {30'd0, calibrated, 1'b1} || words[body + 1] !== 32'd512)
                         fail("the release report does not say how the memory is");
                     8: fail("the release report offers rates that pack");
@@ -391,8 +406,8 @@ module fast_tb;
                     // which a Logica from before the changes does not take
                     14: if (CHANGES == 0 || length != 1 || words[body] !== 32'd2)
                             fail("the report does not say, or should not say, interface 2");
-                    16: if (length != 1 || words[body] !== 32'h0000_00FA)
-                            fail("the release report does not say that it is for the DLA-32 Plus");
+                    16: if (length != 1 || words[body] !== (INPUTS == 16 ? 32'h0000_00FC : 32'h0000_00FA))
+                            fail("the release report does not name the model it was built for");
                     default: fail("the release report has a field the release does not have");
                 endcase
                 at = body + length;
@@ -1404,7 +1419,7 @@ module fast_tb;
         payload[6] = 32'd0; payload[7] = 32'd0; payload[8] = 32'd0; payload[9] = PERIOD;
         for (lane_at = 0; lane_at < 16; lane_at = lane_at + 1)
             payload[6 + lane_at / 6] = payload[6 + lane_at / 6] | {27'd0, map[lane_at]} << (5 * (lane_at % 6));
-        if (PATTERN == 0 && CH != 32 && (payload[6] !== 32'h0498_83E5 || payload[7][9:0] !== 10'h198))
+        if (PATTERN == 0 && CH != 32 && INPUTS == 32 && (payload[6] !== 32'h0498_83E5 || payload[7][9:0] !== 10'h198))
             fail("the testbench's lane map is not what the protocol crate packs");
         // the test pattern takes no map; a start with its period in word 9 carries words 6 to 8 as 0
         if (PATTERN != 0) begin
@@ -1414,7 +1429,7 @@ module fast_tb;
         payload[11] = 32'hBEEF_0000;
         mcu_send(26'd1, RELEASE != 0 ? 12 : PATTERN != 0 ? (PERIOD != 0 ? 10 : 2) : 9);
         repeat (200) @(negedge clk);
-        if (PATTERN == 0 && (!dut.core.lanes_given || dut.map_here[39:0] !== {5'd12, 5'd24, 5'd2, 5'd9, 5'd17, 5'd0, 5'd31, 5'd5}))
+        if (PATTERN == 0 && (!dut.core.lanes_given || dut.map_here[39:0] !== {map[7], map[6], map[5], map[4], map[3], map[2], map[1], map[0]}))
             fail("the start's lane map did not arrive");
         if (MODES != 0 && dut.core.start_word !== START_WORD) fail("the start's word 0 did not arrive");
         if (PATTERN != 0 && dut.core.lanes_given) fail("a lane map from a start without one");
