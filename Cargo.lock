@@ -477,7 +477,7 @@ version = "0.3.0"
 
 [[package]]
 name = "logica-dla-firmware"
-version = "0.1.0"
+version = "0.0.200"
 dependencies = [
  "logica-dla-bootloader",
  "logica-fnirsi-dla-protocol",
