@@ -133,6 +133,8 @@ Logica
     │   ├── [x] The host lists an analyser that runs it; on USB 2 it says why it cannot
     │   │       capture
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
+    │   ├── [~] On a model it does not know it drives nothing and says why (#454): tested on the
+    │   │       computer, not run on a device
     │   ├── [~] USB 3 by itself from power-on, back to USB 2 when that fails, always with a
     │   │       way to the bootloader, and back to USB 3 after a computer slept (#240): on
     │   │       USB 3 by itself after a restart on a device (2026-12-25, once); a cold start,

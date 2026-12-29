@@ -9,6 +9,11 @@ The firmware is experimental and has run on one analyser only.
 
 ## [Unreleased]
 
+### Added
+
+- On an analyser that is neither a DLA-32 Plus nor a DLA-16 Plus the firmware switches nothing on.
+  It still answers over USB, and Logica says why it cannot capture. (#455)
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

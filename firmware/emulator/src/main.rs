@@ -4,6 +4,7 @@
 //! it up on USB 3, has it send a stream or a relay and fails when a burst's end is not answered
 //! at once, or a relay is slower than its frames come. It is here because the relay once lost a
 //! tenth of its rate with every unit test green (#356): what was slow was the loop as a whole.
+//! It also starts the image on a model it does not know, where it must answer and drive no pin.
 //! It says nothing of the real link; the acceptance run on the analyser does.
 
 mod chip;
@@ -23,6 +24,10 @@ const SLOW_FRAMES: u64 = 480;
 const LEAST_SHARE: f64 = 0.95;
 const SHORT_QUARTERS: usize = 11;
 
+/// The factory block's two bytes for the model.
+const DLA32: [u8; 2] = [0x00, 0xFA];
+const DLA16: [u8; 2] = [0x00, 0xFC];
+
 /// The firmware is stuck when it has not got through a run in this many cycles.
 const PATIENCE: u64 = 4_000_000_000;
 
@@ -33,6 +38,8 @@ enum Holds {
     Rate(f64),
     /// Nothing but that it ends, with the right packets and every command answered.
     Ends,
+    /// It answers, and has driven no pin of the board.
+    Dark,
 }
 
 fn runs() -> Vec<(&'static str, Setup, Holds)> {
@@ -45,6 +52,7 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         flag_after: Some(1200),
         ask_every: None,
         bursts: 4000,
+        model: DLA32,
     };
     let stream = Setup { relay: false, event_cycles: 1330, ..relay };
     vec![
@@ -56,6 +64,9 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         ("relay beside commands", Setup { ask_every: Some(7), ..relay }, Holds::Ends),
         ("test stream", stream, Holds::ShortPath),
         ("test stream beside commands", Setup { ask_every: Some(7), ..stream }, Holds::Ends),
+        ("relay on a DLA-16 Plus", Setup { model: DLA16, ..relay }, Holds::ShortPath),
+        ("an unknown model", Setup { model: [0x12, 0x34], bursts: 0, ..relay }, Holds::Dark),
+        ("a factory block never written", Setup { model: [0xFF, 0xFF], bursts: 0, ..relay }, Holds::Dark),
     ]
 }
 
@@ -83,6 +94,11 @@ fn fault(seen: &Seen, holds: &Holds) -> Option<String> {
         Holds::ShortPath if seen.within(SHORT_QUARTERS) < LEAST_SHARE => {
             Some(format!("fewer than {:.0} % of the bursts took the short path", LEAST_SHARE * 100.0))
         }
+        Holds::Dark if seen.drove => Some("it drove a pin of a board it does not know".to_string()),
+        // the check above means something only if a known model shows the opposite
+        Holds::ShortPath | Holds::Rate(_) | Holds::Ends if !seen.drove => {
+            Some("it drove no pin, so it did not switch the FPGA on".to_string())
+        }
         Holds::Rate(least) if seen.rate_mb() < least => Some(format!("slower than {least:.0} MB/s")),
         _ => None,
     }
@@ -106,11 +122,15 @@ fn main() -> ExitCode {
             Ok(seen) => {
                 #[allow(clippy::cast_precision_loss)]
                 let longest = seen.longest as f64 / CYCLES_PER_US as f64;
-                println!(
-                    "{name}: {:.0} MB/s, {:.1} % on the short path, {longest:.1} µs without a look at most",
-                    seen.rate_mb(),
-                    seen.within(SHORT_QUARTERS) * 100.0,
-                );
+                if matches!(holds, Holds::Dark) {
+                    println!("{name}: {} commands answered", seen.replies);
+                } else {
+                    println!(
+                        "{name}: {:.0} MB/s, {:.1} % on the short path, {longest:.1} µs without a look at most",
+                        seen.rate_mb(),
+                        seen.within(SHORT_QUARTERS) * 100.0,
+                    );
+                }
                 fault(&seen, &holds)
             }
             Err(why) => Some(why),

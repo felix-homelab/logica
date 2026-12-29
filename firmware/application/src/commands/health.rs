@@ -8,7 +8,7 @@
 use super::{Commands, FLASH, FPGA_SUPPLY, HSPI, LINK_USB3, LISTEN, LOAD, Reply, SET_LINE};
 use crate::Hardware;
 use crate::design::Design;
-use crate::fpga::OFF_MS;
+use crate::fpga::{Fpga, OFF_MS};
 use crate::link::Why;
 
 /// How long after its supply comes on a design may take to answer: the FPGA loads its image
@@ -44,6 +44,8 @@ enum Verdict {
     NotAReport = 5,
 }
 const STARTING: u8 = 1;
+/// The same byte: the analyser's model is not known, so the FPGA gets no supply.
+pub const UNKNOWN_MODEL: u8 = 6;
 
 #[derive(Debug, Default)]
 pub(super) struct Health {
@@ -74,10 +76,11 @@ impl Health {
         self.why = why;
     }
 
-    pub(super) fn design_byte(&self, supply_on: bool) -> u8 {
+    pub(super) fn design_byte(&self, fpga: &Fpga) -> u8 {
         match self.verdict {
+            _ if !fpga.is_known() => UNKNOWN_MODEL,
             _ if self.off_ms.is_some() => STARTING,
-            _ if !supply_on => 0,
+            _ if !fpga.is_on() => 0,
             None => STARTING,
             Some(verdict) => verdict as u8,
         }
