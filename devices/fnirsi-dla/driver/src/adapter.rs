@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use logica_device::{
-    Device, DeviceError, DeviceInfo, FirmwarePlan, FirmwareProgress, FirmwareUpdate, Transport, UsbDriver,
-    VirtualDriver,
+    Device, DeviceError, DeviceInfo, FirmwareConfirm, FirmwarePlan, FirmwareProgress, FirmwareUpdate,
+    Transport, UsbDriver, VirtualDriver,
 };
 
 use super::boot::{Bootloader, Link, UsbLink};
@@ -499,6 +499,10 @@ impl FirmwareUpdate for DlaUpdate {
             Self::Waiting(firmware) => firmware.plan(file),
             Self::Running { ours, .. } => plan_unseen(file, *ours),
         }
+    }
+
+    fn confirm(&self, file: &[u8]) -> Result<Option<FirmwareConfirm>, DeviceError> {
+        crate::firmware::confirm(file)
     }
 
     fn run(

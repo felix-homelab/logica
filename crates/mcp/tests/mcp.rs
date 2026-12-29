@@ -469,13 +469,13 @@ async fn an_agent_cannot_switch_an_output_through_run_command() {
 #[tokio::test]
 async fn an_agent_cannot_read_or_write_firmware_through_run_command() {
     let (client, _, _) = connect(legacy()).await;
-    for command in ["firmware.inspect", "firmware.update"] {
-        let m = err(
-            &client,
-            "run_command",
-            json!({ "command": command, "input": { "device": "synthetic/mix", "path": "firmware.bin" } }),
-        )
-        .await;
+    // nor confirm for the person that a file has never run on this model
+    for (command, input) in [
+        ("firmware.inspect", json!({ "device": "synthetic/mix", "path": "firmware.bin" })),
+        ("firmware.update", json!({ "device": "synthetic/mix", "path": "firmware.bin" })),
+        ("firmware.update", json!({ "device": "synthetic/mix", "path": "firmware.bin", "confirmed": true })),
+    ] {
+        let m = err(&client, "run_command", json!({ "command": command, "input": input })).await;
         assert!(m.contains("is the person's alone") && m.contains("firmware"), "{m}");
     }
 }

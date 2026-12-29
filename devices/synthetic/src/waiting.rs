@@ -8,14 +8,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use logica_device::{
-    Device, DeviceError, DeviceInfo, FirmwarePart, FirmwarePlan, FirmwareProgress, FirmwareUpdate,
-    VirtualDriver,
+    Device, DeviceError, DeviceInfo, FirmwareConfirm, FirmwarePart, FirmwarePlan, FirmwareProgress,
+    FirmwareUpdate, VirtualDriver,
 };
 
 /// What a file must start with to count as firmware for the pretend device.
 pub const FIRMWARE_MARK: &[u8] = b"LOGICA-TEST-FIRMWARE";
 /// A file with this after the mark fails halfway, as when the cable is pulled.
 pub const FAILS: &[u8] = b" FAILS";
+/// A file with this after the mark is for a model it has never run on: the person has to confirm it.
+pub const NEVER_RAN: &[u8] = b" NEVER-RAN";
 pub const WAITING_ID: &str = "synthetic/waiting";
 
 /// Offers one device that waits for firmware until it has been updated.
@@ -87,7 +89,18 @@ fn body(file: &[u8]) -> Result<&[u8], DeviceError> {
     })
 }
 
+fn never_ran(file: &[u8]) -> Result<Option<FirmwareConfirm>, DeviceError> {
+    Ok(body(file)?.starts_with(NEVER_RAN).then(|| FirmwareConfirm {
+        warning: "Experimental: this firmware has never run on a Pretend analyser.".into(),
+        tick: "I understand that this has never run on this model.".into(),
+    }))
+}
+
 impl FirmwareUpdate for Waiting {
+    fn confirm(&self, file: &[u8]) -> Result<Option<FirmwareConfirm>, DeviceError> {
+        never_ran(file)
+    }
+
     fn plan(&mut self, file: &[u8]) -> Result<FirmwarePlan, DeviceError> {
         body(file)?;
         Ok(FirmwarePlan {
@@ -110,6 +123,7 @@ impl FirmwareUpdate for Waiting {
                 "If the update stops, the analyser waits in its bootloader and the update can be run again."
                     .into(),
             ],
+            confirm: never_ran(file)?,
         })
     }
 
@@ -230,6 +244,7 @@ impl FirmwareUpdate for DlaUpdate {
             state: "The analyser runs its firmware. To update it, Logica restarts it into its bootloader first, compares the file with what it holds, and writes only what differs.".into(),
             parts: vec![part("MCU application", 40_000), part("FPGA image", 763_724)],
             notes: vec![format!("The update installs {firmware}.")],
+            confirm: None,
         })
     }
 

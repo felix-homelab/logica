@@ -3715,6 +3715,24 @@
       ],
       "type": "string"
     },
+    "FirmwareConfirm": {
+      "description": "What the person has to say they understood before a firmware file is written. Without it the\nengine refuses the update.",
+      "properties": {
+        "tick": {
+          "description": "What the person agrees to, in their words: the text beside the tick.",
+          "type": "string"
+        },
+        "warning": {
+          "description": "What is unusual about the file, as sentences.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "warning",
+        "tick"
+      ],
+      "type": "object"
+    },
     "FirmwareIn": {
       "additionalProperties": false,
       "properties": {
@@ -3767,6 +3785,17 @@
     "FirmwarePlan": {
       "description": "What a firmware file holds and what an update with it would do to a device.",
       "properties": {
+        "confirm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FirmwareConfirm"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the person has to say they understood before anything is written; absent for most\nfiles."
+        },
         "notes": {
           "description": "What the person should know before they start, each a sentence.",
           "items": {
@@ -3789,6 +3818,29 @@
         "state",
         "parts",
         "notes"
+      ],
+      "type": "object"
+    },
+    "FirmwareUpdateIn": {
+      "additionalProperties": false,
+      "properties": {
+        "confirmed": {
+          "default": false,
+          "description": "The person ticked what firmware.inspect gave as `confirm`. A file that needs it is refused\nwithout.",
+          "type": "boolean"
+        },
+        "device": {
+          "description": "A device id from device.list.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The firmware file: a path on the machine running the engine.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "path"
       ],
       "type": "object"
     },
@@ -7131,7 +7183,7 @@
     },
     "firmware.update": {
       "input": {
-        "$ref": "#/$defs/FirmwareIn"
+        "$ref": "#/$defs/FirmwareUpdateIn"
       },
       "lease": true,
       "longRunning": false,

@@ -108,13 +108,64 @@ test('an update that stops says why and can be run again; the analyser panel off
   await app.close();
 });
 
+test('firmware that never ran on this model is installed only after the person has ticked that they know', async () => {
+  const { app, page } = await start([], { env });
+  const row = page.locator('.device', { hasText: 'Pretend analyser' });
+  await row.getByRole('button', { name: 'Update firmware…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Update the firmware of the Pretend analyser' });
+  const tick = dialog.getByRole('checkbox', { name: 'I understand that this has never run on this model.' });
+  const go = dialog.getByRole('button', { name: 'Update the firmware' });
+
+  // the usual file asks for nothing
+  await chooses(app, file('firmware.bin', 'LOGICA-TEST-FIRMWARE 1'));
+  await dialog.getByRole('button', { name: 'Choose a file…' }).click();
+  await expect(go).toBeEnabled();
+  await expect(tick).toHaveCount(0);
+
+  await chooses(app, file('unproven.bin', 'LOGICA-TEST-FIRMWARE NEVER-RAN'));
+  await dialog.getByRole('button', { name: 'Choose another file…' }).click();
+  await expect(dialog).toContainText('Experimental: this firmware has never run on a Pretend analyser.');
+  await expect(tick).not.toBeChecked();
+  await expect(go).toBeDisabled();
+  await themes(page, 'the firmware dialog that asks for a tick', 'firmware-never-ran');
+
+  // with the keyboard, and taken back
+  await tick.focus();
+  await page.keyboard.press('Space');
+  await expect(tick).toBeChecked();
+  await expect(go).toBeEnabled();
+  await page.keyboard.press('Space');
+  await expect(go).toBeDisabled();
+
+  // a file that is read again asks again
+  await page.keyboard.press('Space');
+  await expect(go).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Choose another file…' }).click();
+  await expect(tick).not.toBeChecked();
+  await expect(go).toBeDisabled();
+
+  await tick.focus();
+  await page.keyboard.press('Space');
+  await go.click();
+  await expect(dialog.getByRole('status')).toContainText('started the firmware.');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(row).toHaveCount(0);
+  await app.close();
+});
+
 test('an agent cannot read or write firmware', async () => {
   const { app, page, dataDir } = await start([], { env });
   await expect(page.locator('.device', { hasText: 'Pretend analyser' })).toBeVisible();
   const agent = await Agent.connect(dataDir, 'Tester');
   const path = file('firmware.bin', 'LOGICA-TEST-FIRMWARE 1');
-  for (const command of ['firmware.inspect', 'firmware.update']) {
-    await expect(agent.tool('run_command', { command, input: { device: 'synthetic/waiting', path } }), command).rejects.toThrow("is the person's alone");
+  // nor tick for the person that a file has never run on this model
+  const unproven = file('unproven.bin', 'LOGICA-TEST-FIRMWARE NEVER-RAN');
+  for (const [command, input] of [
+    ['firmware.inspect', { path }],
+    ['firmware.update', { path }],
+    ['firmware.update', { path: unproven, confirmed: true }],
+  ] as const) {
+    await expect(agent.tool('run_command', { command, input: { device: 'synthetic/waiting', ...input } }), command).rejects.toThrow("is the person's alone");
   }
   // nothing was written: it still waits
   await expect(page.locator('.device', { hasText: 'Pretend analyser' })).toBeVisible();

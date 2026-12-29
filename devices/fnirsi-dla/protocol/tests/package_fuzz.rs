@@ -125,8 +125,9 @@ impl Parts {
     }
 
     fn package(&self, rng: &mut Rng) -> Package<'_> {
+        let model = if rng.chance(50) { MODEL_DLA32 } else { MODEL_DLA16 };
         Package {
-            model: if rng.chance(50) { MODEL_DLA32 } else { MODEL_DLA16 },
+            model,
             version: std::array::from_fn(|_| rng.next() as u8),
             bootloader_protocol: rng.range(1, 255) as u8,
             interface: INTERFACE,
@@ -135,6 +136,7 @@ impl Parts {
             design: rng.chance(50).then_some(self.name.as_str()),
             commit: rng.chance(50).then_some(self.commit),
             test: rng.chance(30),
+            marked_never_ran: model == MODEL_DLA16 || rng.chance(30),
         }
     }
 }
