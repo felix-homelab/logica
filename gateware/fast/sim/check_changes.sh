@@ -149,10 +149,10 @@ fault() {
     case "$said" in *FAIL*"$6"*) ;; *) echo "FAIL: the check did not find it"; exit 1 ;; esac
 }
 packer=gateware/packer/rtl/changes_packer.v
-fault "a report that does not say it sends changes" $rtl/fast_changes_report.v "32'h00000001, 32'h000f0001" \
-    "32'h00000000, 32'h000f0001" "walk 2 20" "that blocks of changes come"
-fault "a report an older Logica takes" $rtl/fast_changes_report.v $'32\'h00000002,\n        32\'h000e0001' \
-    $'32\'h00000001,\n        32\'h000e0001' "walk 2 20" "interface 2"
+fault "a report that does not say it sends changes" $rtl/fast_changes_report.v $'32\'h00000001,\n        32\'h000f0001' \
+    $'32\'h00000000,\n        32\'h000f0001' "walk 2 20" "that blocks of changes come"
+fault "a report an older Logica takes" $rtl/fast_changes_report.v "32'h00000002, 32'h000e0001" \
+    "32'h00000001, 32'h000e0001" "walk 2 20" "interface 2"
 fault "a block that does not begin with the trigger" $rtl/fast_design.v ".in_cut(gate_cut)" ".in_cut(1'b0)" \
     "trigger_stream 0 4" "the trigger's flag is not on the block after the first"
 fault "a fold that the packer is not told" $rtl/fast_design.v ".fold(fold)" ".fold(2'd0)" "stream 4 0" \

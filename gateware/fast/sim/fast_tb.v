@@ -391,12 +391,14 @@ module fast_tb;
                     // which a Logica from before the changes does not take
                     14: if (CHANGES == 0 || length != 1 || words[body] !== 32'd2)
                             fail("the report does not say, or should not say, interface 2");
+                    16: if (length != 1 || words[body] !== 32'h0000_00FA)
+                            fail("the release report does not say that it is for the DLA-32 Plus");
                     default: fail("the release report has a field the release does not have");
                 endcase
                 at = body + length;
             end
             if (at != words[2] + 3) fail("a field runs past the end of the release report");
-            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 9 | 1 << 11 | 1 << 12 | 1 << 13 | (CHANGES != 0 ? 1 << 14 | 1 << 15 : 0)))
+            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 9 | 1 << 11 | 1 << 12 | 1 << 13 | 1 << 16 | (CHANGES != 0 ? 1 << 14 | 1 << 15 : 0)))
                 fail("the release report leaves a field out");
             crc = 32'hFFFF_FFFF;
             for (at = 1; at < words[2] + 3; at = at + 1) crc_word(words[at]);
