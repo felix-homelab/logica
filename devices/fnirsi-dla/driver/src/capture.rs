@@ -33,8 +33,9 @@ use super::ours::{DESIGN_ANSWERS_WITHIN_MS, DESIGN_ASKS, Firmware, FirmwareError
 use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HOST_SILENT_MS, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
 use super::outputs::{KEEP_EVERY, Keeper, Outputs, lock, of_design};
 use super::sent;
-use super::threshold::{Threshold, volts_of};
+use super::threshold::{self, Threshold, volts_of};
 use logica_fnirsi_dla_protocol::design::status::{Status, TriggerState};
+use logica_fnirsi_dla_protocol::design::{ThresholdCaps, ThresholdSetting};
 use logica_fnirsi_dla_protocol::packed::{
     Gap, Item, PackedError, Reader, Run, Sequencer, Start, StartRule, Taken, Width, runs_of_words,
 };
@@ -1418,6 +1419,8 @@ pub struct OurAnalyser<L: Link + Send> {
     design_unknown: bool,
     /// The nonce of the last trigger table sent.
     nonce: u16,
+    /// What the threshold's settings give on this model's board, where that was measured.
+    board: Option<ThresholdCaps>,
     /// The threshold's duty and sign of the last start the design took; not known after opening.
     threshold_set: Option<(u16, bool)>,
     /// Waits for a new threshold to settle; the tests count what it is asked for.
@@ -1448,14 +1451,16 @@ impl<L: Link + Send> OurAnalyser<L> {
     /// from before the report ([`capabilities`]).
     pub fn new(firmware: Firmware<L>, info: DeviceInfo) -> Self {
         let capabilities = capabilities(info.channels);
+        let board = threshold::board(firmware.description().model);
         Self {
+            board,
             firmware: Arc::new(Mutex::new(firmware)),
             outputs: None,
             keeper: None,
             info,
             capabilities,
             config: None,
-            setting: InputsSetting::LOGIC_3V3,
+            setting: if board.is_some() { InputsSetting::AT_1V6 } else { InputsSetting::UNMEASURED },
             report: None,
             unread_report: None,
             design_unknown: false,
@@ -1544,8 +1549,34 @@ impl<L: Link + Send> OurAnalyser<L> {
         if let Some(capabilities) = capabilities_from(&report, self.info.channels) {
             self.capabilities = capabilities;
             self.report = Some(report);
+            self.capabilities.threshold = self.threshold().map(|threshold| threshold.range());
         }
         self
+    }
+
+    /// The threshold it offers, `None` where nobody knows the voltages.
+    fn threshold(&self) -> Option<Threshold> {
+        self.report.as_ref().and_then(|report| Threshold::of(report, self.board))
+    }
+
+    /// What a start for `config` sets, and the threshold's voltage where it is known.
+    fn setting_for(
+        &self,
+        config: &CaptureConfig,
+    ) -> Result<(InputsSetting, Option<ThresholdSetting>), DeviceError> {
+        let level = self.threshold().map(|offered| offered.setting(config.threshold_volts)).transpose()?;
+        let mut setting = self.setting;
+        if let Some(level) = level {
+            (setting.duty, setting.sign) = (level.duty, level.sign);
+        }
+        Ok((setting, level))
+    }
+
+    /// How long the inputs take to follow a start with `setting`: the board's time where the design
+    /// does not say it, and none when the design has that threshold already.
+    fn settling(&self, setting: InputsSetting) -> Option<Duration> {
+        (self.threshold_set != Some((setting.duty, setting.sign)))
+            .then(|| self.threshold().map_or_else(threshold::board_settles, |offered| offered.settle()))
     }
 
     /// The design's PWM outputs, when it has them: every one is switched off first, and it is an
@@ -1596,8 +1627,8 @@ impl<L: Link + Send> OurAnalyser<L> {
     }
 
     /// The design's threshold and test outputs, for the bench (`examples/dla_capture.rs`): the
-    /// engine keeps the outputs off, and the threshold for 3.3 V logic with a design that does
-    /// not say its voltages ([`Threshold::of_design`]).
+    /// engine keeps the outputs off, and the threshold of this setting counts only where none is
+    /// offered ([`Threshold::of`]).
     #[must_use]
     pub fn with_setting(mut self, setting: InputsSetting) -> Self {
         self.setting = setting;
@@ -1678,13 +1709,7 @@ impl<L: Link + Send> OurAnalyser<L> {
             .table
             .filter(|_| table.is_some())
             .map_or(0, |caps| u64::from(caps.words_before) * u64::from(32 / width.bits()));
-        // a design that says its voltages gets the one asked for; else the threshold stays as it is
-        let threshold = self.report.as_ref().and_then(Threshold::of_design);
-        let level = threshold.map(|offered| offered.setting(config.threshold_volts)).transpose()?;
-        let mut setting = self.setting;
-        if let Some(level) = level {
-            (setting.duty, setting.sign) = (level.duty, level.sign);
-        }
+        let (setting, level) = self.setting_for(config)?;
         let kept = KEPT_BEFORE_TRIGGER.min(config.samples.saturating_sub(1));
         let skip = (before * u64::from(plan.times)).saturating_sub(kept);
         let infos: Vec<ChannelInfo> = config
@@ -1722,10 +1747,9 @@ impl<L: Link + Send> OurAnalyser<L> {
             wait_for_table: nonce.is_some(),
             nonce: nonce.unwrap_or(0),
         });
-        // the settling time of a new threshold, when one is offered: a start that fails may have
-        // set it all the same
+        // a start that fails may have set the new threshold all the same
         let set = Some((setting.duty, setting.sign));
-        let settle = threshold.filter(|_| self.threshold_set != set).map(|offered| offered.settle());
+        let settle = self.settling(setting);
         self.threshold_set = None;
         let started = match (settings, &plan.map, trigger) {
             (Some(settings), map, trigger) => {
@@ -1986,6 +2010,11 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
 
     fn capabilities(&self) -> &Capabilities {
         &self.capabilities
+    }
+
+    fn starts_after(&self) -> Duration {
+        let setting = self.config.as_ref().and_then(|config| self.setting_for(config).ok());
+        setting.and_then(|(setting, _)| self.settling(setting)).unwrap_or_default()
     }
 
     fn configure(&mut self, config: &CaptureConfig) -> Result<(), DeviceError> {

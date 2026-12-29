@@ -255,7 +255,9 @@ fn device(faulty: &mut Faulty) -> OurAnalyser<&mut Faulty> {
         waiting: None,
         needs_firmware: false,
     };
-    OurAnalyser::new(firmware, info)
+    let mut device = OurAnalyser::new(firmware, info);
+    device.pause = |_| {};
+    device
 }
 
 /// The sends of a capture, by index: 0 and 1 are the identification, then the HSPI block on,

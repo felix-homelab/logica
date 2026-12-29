@@ -41,6 +41,9 @@ export interface TriggerChoice {
   positionPercent?: number;
 }
 
+/** The threshold the DLA's driver takes when none is chosen; no other device has one yet. */
+export const DEFAULT_THRESHOLD_VOLTS = 1.6;
+
 /** What the person chose for one device. */
 export interface Choice {
   channels: number[];
