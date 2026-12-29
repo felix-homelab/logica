@@ -458,10 +458,15 @@ Beside commands of the host:
 - A host that has the link to the FPGA, or an output on, keeps the design as it is. The restart comes
   when it has left the design alone for 1 s.
 - `supply off`, `supply reload` and `0xD6` have the highest threshold set first, so their own restart
-  frees the inputs too. They take 0.2 s longer.
+  frees the inputs too. They take 0.2 s longer. Only a supply that is off for 0.2 s was measured: after a
+  `supply off` whose `supply on` comes much later, the threshold may have fallen back and the inputs may
+  be held again.
 - A command that takes the supply or the FPGA in hand ends the firmware's own restart, as what the
   host loads next would be lost. If it comes before the design has answered, in the first 2 s, the
   inputs stay held until the next `supply reload`. Logica sends no such command.
+- A command for the link during the restart waits until the supply is back, not until the design has
+  loaded, about 1.9 s later. A capture sent in that time finds no design. Only a host that had the link in
+  the first seconds and then left it for 1 s can meet this.
 
 Measured on 2026-12-29 with the design `4e2f4f03` on one DLA-32 Plus, by commands from the computer
 with the same two times. All 32 inputs were held before each round. The numbers are the inputs without
