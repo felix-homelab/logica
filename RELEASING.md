@@ -389,9 +389,13 @@ the release of both; leaving a model out takes a pull request.
 
 - **Version:** [above](#the-dlas-firmware-version). `firmware/application/CHANGELOG.md` is the
   package's changelog, and `firmware/application/needs.json` names for each model the
-  oldest Logica and bootloader the package works with; change it when that changes. The DLA-16 Plus
-  needs Logica 0.4.0, the first that can install a package marked as never run on its model. That
-  Logica is released first; when it gets another number, correct it here.
+  oldest Logica and bootloader the package works with; change it when that changes. The DLA-32 Plus
+  needs Logica 0.3.1, the oldest that was tried with a firmware that is ready about 4 seconds after
+  plugging in (#458). The DLA-16 Plus needs Logica 0.4.0, the first that knows a package marked as
+  never run on its model and warns before it installs one (#454).
+- **Logica first.** Logica 0.4.0 is released before the first firmware release that holds a package
+  for the DLA-16 Plus. If it gets another number, correct `needs.json`, this section, the release
+  notice, the firmware's changelog and `docs/user/dla-firmware.md`.
 - **Release PR,** titled `chore(release): dla-firmware X.Y.Z`, with the `no-changelog` label: it
   sets the version in `firmware/application/Cargo.toml` and renames `## [Unreleased]` in the
   package's changelog to `## [X.Y.Z] - YYYY-MM-DD`, with a new empty `## [Unreleased]` above it.

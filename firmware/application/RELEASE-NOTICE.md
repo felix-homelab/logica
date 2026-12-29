@@ -9,5 +9,5 @@
 > Logica 0.4.0 or later.
 
 This is the firmware and the FPGA design for the analyser, not the Logica app. The app is in the
-releases named "Logica". Install the `.fw` file with Logica 0.3.0 or later: "Update firmware…",
+releases named "Logica". Install the `.fw` file with Logica 0.3.1 or later: "Update firmware…",
 then "Choose a file…".
