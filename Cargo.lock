@@ -435,7 +435,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "logica-cli"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "logica-core",
  "logica-engine",
@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "logica-core"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "crc32fast",
  "miniz_oxide",
@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "logica-device"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "logica-core",
  "nusb",
@@ -473,7 +473,7 @@ version = "0.1.1"
 
 [[package]]
 name = "logica-dla-emulator"
-version = "0.3.1"
+version = "0.4.0"
 
 [[package]]
 name = "logica-dla-firmware"
@@ -485,7 +485,7 @@ dependencies = [
 
 [[package]]
 name = "logica-engine"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "crc32fast",
  "logica-core",
@@ -506,7 +506,7 @@ dependencies = [
 
 [[package]]
 name = "logica-fnirsi-dla"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "crc32fast",
  "logica-core",
@@ -521,14 +521,14 @@ dependencies = [
 
 [[package]]
 name = "logica-fnirsi-dla-protocol"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "logica-formats"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "crc32fast",
  "logica-core",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "logica-mcp"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "bytes",
  "getrandom",
@@ -561,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "logica-node"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "logica-engine",
  "logica-mcp",
@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "logica-protocols"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "logica-core",
  "logica-formats",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "logica-synthetic"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "logica-core",
  "logica-device",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "logica-vla"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "logica-core",
  "logica-device",
@@ -609,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "logica-vla-driver"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "logica-core",
  "logica-device",
@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "logica-vla-protocol"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "logica-weact-la-protocol"
-version = "0.3.1"
+version = "0.4.0"
 
 [[package]]
 name = "mach2"
