@@ -7,6 +7,8 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
 ### Added
 
 - **Logica says when its firmware on a FNIRSI DLA does not know the analyser's model.** The firmware
@@ -15,10 +17,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   the firmware. Until now it would have shown the wrong inputs without a word. (#456)
 - **App: firmware that is not proven on your analyser's model asks first.** That is any package of
   Logica's firmware for the FNIRSI DLA-16 Plus: it has been tried on only one so far, as a trial build.
-  The update dialog says so, and installs it only after you have ticked that you understand. Packages for the DLA-32 Plus install as before. In the API,
-  `firmware.inspect` gives this as `confirm` and `firmware.update` takes `confirmed`; agents can
-  use neither command. The analyser panel says what installing Logica's bootloader means for either
-  model, also when no firmware is offered. (#459, #466)
+  The update dialog says so, and installs it only after you have ticked that you understand. These
+  packages need Logica 0.4.0 or later; packages for the DLA-32 Plus install as before. In the API,
+  `firmware.inspect` gives this as `confirm` and `firmware.update` takes `confirmed`; agents can use
+  neither command. The analyser panel says what installing Logica's bootloader means for either model,
+  also when no firmware is offered. (#459, #466)
 
 ## [0.3.1] - 2026-12-29
 
@@ -411,7 +414,8 @@ structure, with a fresh history.
   too, so the next capture no longer starts with its tail, and reopening the analyser right after
   closing it retries the interface claim. (#8)
 
-[Unreleased]: https://github.com/felix-homelab/logica/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/felix-homelab/logica/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/felix-homelab/logica/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/felix-homelab/logica/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/felix-homelab/logica/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/felix-homelab/logica/compare/v0.1.0...v0.2.0
