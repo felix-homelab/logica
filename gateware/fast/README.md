@@ -997,9 +997,9 @@ stall, 20 ns: the link stalled for 120.0 us, the memory held 23 of 32 blocks and
 ```
 
 Eight copies with one fault each must fail, and do: 62.5 MS/s offered at 32 channels, a rate left
-out, a report for the other
-model, a wrong checksum, a sample every 21 ns instead of 20, two inputs swapped, a lost bit, a drop
-the block does not say, and a memory that is written on when it is full.
+out, a wrong checksum, a sample every 21 ns instead of 20, two inputs swapped, a lost bit, a drop
+the block does not say, and a memory that is written on when it is full. A ninth came with the model
+in the report (#456): a report for the other model.
 
 All of it ran on the build server: the eight faults and 8 of the runs in sim 167, the other 36 in
 168 to 170. Then 12 of the bench builds' runs, packed and plain, with the testbench as it is now
