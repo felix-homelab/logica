@@ -1,24 +1,37 @@
 //! The input threshold in volts, for a design whose report says which voltage a setting of its
-//! PWM and sign gives (tag 10, #241 slice D3). A design without that field has a threshold too,
-//! but nobody can say which: it stays as set for 3.3 V logic and none is offered. **No design
-//! sends the field yet**, as no voltage has been measured.
+//! PWM and sign gives (tag 10, #241 slice D3), or else for a board on which that was measured
+//! ([`board`], #431). **No design sends the field yet.** Where neither says it, the threshold stays
+//! at the setting used before that measurement (`InputsSetting::UNMEASURED`) and none is offered.
+
+use std::time::Duration;
 
 use logica_device::DeviceError;
-use logica_fnirsi_dla_protocol::design::Report;
 use logica_fnirsi_dla_protocol::design::features::{ThresholdCaps, ThresholdSetting};
+use logica_fnirsi_dla_protocol::design::{BOARD_THRESHOLD, Report};
+use logica_fnirsi_dla_protocol::ours::MODEL_DLA32;
 
 use crate::driver::DEFAULT_THRESHOLD_VOLTS;
 
-/// The range the stock analyser takes, in hundredths of a volt: no more is offered, whatever a
-/// design says.
-const MOST_HUNDREDTHS: i32 = 500;
+/// The most offered to each side, in hundredths of a volt, whatever a design says: a little more than
+/// the 5 V that FNIRSI's firmware takes (#431).
+const MOST_HUNDREDTHS: i32 = 510;
 /// The steps offered, as the stock analyser's.
 pub const STEP_VOLTS: f64 = 0.01;
 const UV_PER_HUNDREDTH: i32 = 10_000;
 /// The longest a threshold may take to settle: a report that asks for more is not believed.
 const MOST_SETTLE_US: u32 = 1_000_000;
 
-/// The threshold a design offers.
+/// How long the inputs take to follow a new threshold with a design that does not say it.
+pub fn board_settles() -> Duration {
+    Duration::from_micros(BOARD_THRESHOLD.settle_us.into())
+}
+
+/// What the settings give on the board of a model, where it was measured: on the DLA-32 Plus.
+pub fn board(model: u8) -> Option<ThresholdCaps> {
+    (model == MODEL_DLA32).then_some(BOARD_THRESHOLD)
+}
+
+/// The threshold an analyser offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Threshold {
     caps: ThresholdCaps,
@@ -28,12 +41,17 @@ pub struct Threshold {
 }
 
 impl Threshold {
-    /// What the design's report offers: the whole hundredths of a volt within its range and the
-    /// stock analyser's. `None` without tag 10, and when what it says cannot be used: a voltage
+    /// What the design's report offers: the whole hundredths of a volt within its range, at
+    /// most 5.1 V to each side. `None` without tag 10, and when what it says cannot be used: a voltage
     /// in its range that neither sign gives, a range without the voltage taken when none is
     /// chosen, or more than a second to settle.
     pub fn of_design(report: &Report) -> Option<Self> {
-        let caps = report.features.threshold?;
+        Self::of(report, None)
+    }
+
+    /// [`Self::of_design`], or by what was measured on the `board` when the design does not say it.
+    pub fn of(report: &Report, board: Option<ThresholdCaps>) -> Option<Self> {
+        let caps = report.features.threshold.or(board)?;
         let lowest = caps.lowest_uv.div_euclid(UV_PER_HUNDREDTH)
             + i32::from(caps.lowest_uv.rem_euclid(UV_PER_HUNDREDTH) != 0);
         let highest = caps.highest_uv.div_euclid(UV_PER_HUNDREDTH);
@@ -68,8 +86,8 @@ impl Threshold {
     }
 
     /// How long the inputs take to follow a new threshold.
-    pub fn settle(&self) -> std::time::Duration {
-        std::time::Duration::from_micros(self.caps.settle_us.into())
+    pub fn settle(&self) -> Duration {
+        Duration::from_micros(self.caps.settle_us.into())
     }
 }
 
@@ -90,6 +108,7 @@ mod tests {
     use super::*;
     use logica_fnirsi_dla_protocol::design::fast_release;
     use logica_fnirsi_dla_protocol::design::features::ThresholdLine;
+    use logica_fnirsi_dla_protocol::ours::MODEL_DLA16;
 
     /// **Made-up values, not measured ones**: sign 0 falls from 4 V to -5.2 V, sign 1 from 5.5 V
     /// to 1.4 V.
@@ -120,12 +139,60 @@ mod tests {
     }
 
     #[test]
-    fn the_range_is_the_designs_in_whole_hundredths_and_never_more_than_stocks() {
+    fn the_board_of_the_dla_32_plus_offers_minus_5_1_to_5_1_volts() {
+        let report = fast_release(false, true);
+        let threshold = Threshold::of(&report, board(MODEL_DLA32)).unwrap();
+        assert_eq!(threshold.range(), (-5.1, 5.1, 0.01));
+        for (volts, duty, sign) in [
+            (-5.1, 1_757, false),
+            (-5.0, 1_734, false),
+            (0.0, 591, false),
+            // as before sign 1 was offered
+            (0.35, 511, false),
+            (0.9, 386, false),
+            (1.6, 226, false),
+            (2.5, 20, false),
+            // the changeover, where both lines are measured
+            (2.58, 2, false),
+            (2.59, 1_535, true),
+            (3.1, 1_419, true),
+            (5.0, 985, true),
+            (5.1, 962, true),
+        ] {
+            let setting = threshold.setting(Some(volts)).unwrap();
+            assert_eq!((setting.duty, setting.sign, volts_of(setting)), (duty, sign, volts));
+        }
+        for volts in [-5.11, 5.11] {
+            let refused = threshold.setting(Some(volts)).unwrap_err();
+            assert_eq!(refused.0, "The threshold must be between -5.1 V and 5.1 V.");
+        }
+        assert_eq!(Threshold::of(&report, board(MODEL_DLA16)), None, "not measured");
+        // a design that says its own goes first
+        let mut says = report;
+        says.features.threshold = Some(made_up());
+        assert_eq!(Threshold::of(&says, board(MODEL_DLA32)), of(made_up()));
+    }
+
+    #[test]
+    fn going_through_the_voltages_of_the_board_changes_the_sign_once() {
+        let threshold = Threshold::of(&fast_release(false, true), board(MODEL_DLA32)).unwrap();
+        let mut before = i32::MIN;
+        for hundredths in -510..=510 {
+            let setting = threshold.setting(Some(f64::from(hundredths) / 100.0)).unwrap();
+            assert_eq!(setting.sign, hundredths > 258, "{hundredths}");
+            assert!((setting.uv - hundredths * UV_PER_HUNDREDTH).abs() <= 2_191, "half a step: {setting:?}");
+            assert!(setting.uv > before, "a higher one gives more, over the changeover too: {setting:?}");
+            before = setting.uv;
+        }
+    }
+
+    #[test]
+    fn the_range_is_the_designs_in_whole_hundredths_and_never_more_than_5_1_volts() {
         assert_eq!(of(made_up()).unwrap().range(), (-5.0, 5.0, 0.01));
         let narrow = ThresholdCaps { lowest_uv: -1_504_999, highest_uv: 3_299_999, ..made_up() };
         assert_eq!(of(narrow).unwrap().range(), (-1.5, 3.29, 0.01), "inwards");
         let wide = ThresholdCaps { lowest_uv: -5_200_000, highest_uv: 5_400_000, ..made_up() };
-        assert_eq!(of(wide).unwrap().range(), (-5.0, 5.0, 0.01));
+        assert_eq!(of(wide).unwrap().range(), (-5.1, 5.1, 0.01));
     }
 
     #[test]
