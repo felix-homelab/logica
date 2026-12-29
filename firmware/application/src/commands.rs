@@ -10,7 +10,7 @@
 //! | `0x81` version | | byte 3: `0x62` when the bootloader was asked for at the next restart, else `0x61`; bytes 4 and 5: the firmware's version, major and minor; byte 6: 1; byte 9: 3, this firmware |
 //! | `0x89` boot selection | byte 2: 1 asks for the bootloader at the next restart, 0 takes that back | |
 //! | `0x90` restart | | no reply |
-//! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply, bit 1: set single lines, bit 2: the flash's bus, bit 3: load an FPGA image, bit 4: read the USB 3 block, bit 5: try the USB 3 link, bit 6: receive frames from the FPGA, bit 7: relay them; 11: 1 while the FPGA's supply is on; 12: more it can do, bit 0: send frames to the FPGA, bit 1: relay until stopped, bit 2: ask the design for its report, bit 3: the relay's short path and its arming time, bit 4: set the light and switch outputs off when the host goes, bit 5: bytes 13 and 14 mean something; 13: what is known of the design, 0 no supply, 1 starting, 2 a report of interface 1, 3 silent, 4 another interface, 5 not a report; 14: why it is on USB 2, 0 it is not, 1 nothing answered on USB 3, 2 the link did not hold, 3 told to |
+//! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply, bit 1: set single lines, bit 2: the flash's bus, bit 3: load an FPGA image, bit 4: read the USB 3 block, bit 5: try the USB 3 link, bit 6: receive frames from the FPGA, bit 7: relay them; 11: 1 while the FPGA's supply is on; 12: more it can do, bit 0: send frames to the FPGA, bit 1: relay until stopped, bit 2: ask the design for its report, bit 3: the relay's short path and its arming time, bit 4: set the light and switch outputs off when the host goes, bit 5: bytes 13 and 14 mean something; 13: what is known of the design, 0 no supply, 1 starting, 2 a report of interface 1, 3 silent, 4 another interface, 5 not a report, 6 no supply because the model is not known; 14: why it is on USB 2, 0 it is not, 1 nothing answered on USB 3, 2 the link did not hold, 3 told to |
 //! | `0xD1` restart into the bootloader | | no reply |
 //! | `0xD2` FPGA supply | byte 2: 0 off, 1 on, 2 off and on again | byte 3: 1 while the supply is on |
 //! | `0xD3` read the ports | | byte 4: the levels at port A's pins; 8: at port B's; 12: which pins of port A the MCU drives; 16: of port B |
@@ -40,6 +40,11 @@
 //! purpose: a host that got `DL32` back would take this for a working analyser and start a
 //! capture. The model is in the describe reply.
 //!
+//! On an analyser whose model byte is neither the DLA-32 Plus's nor the DLA-16 Plus's the FPGA
+//! gets no supply and no line of the board is driven. `0xD2` other than off, `0xD4`, `0xD5`, `0xD6`
+//! and `0xD7` are then refused with 9 in byte 3 ([`REFUSED_MODEL`]); the rest is answered, the way
+//! into the bootloader too.
+//!
 //! The FPGA's supply is switched on when the firmware starts, as FNIRSI's firmware does, so the
 //! FPGA loads the image in its flash and its JTAG port answers. `0xD2` with 2 makes it load
 //! that image anew, for example after the bootloader has written another one ([`crate::fpga`]).
@@ -50,7 +55,7 @@ use crate::Hardware;
 use crate::bus::{self, Heard};
 use crate::fpga::Fpga;
 use crate::hspi::{self, Ask, Config, Register};
-use crate::identity::VERSION as FIRMWARE_VERSION;
+use crate::identity::{VERSION as FIRMWARE_VERSION, is_known};
 use crate::lines::{Refusal, Setting};
 use crate::load::{self, Outcome, Request};
 use crate::usb3::{MODE_LEAVE, MODE_SURVEY, StreamTest, Survey, Trial};
@@ -58,6 +63,10 @@ use crate::usb3_control::STREAM_BURST;
 
 /// A command is refused with this while a relay runs, which goes on.
 pub const REFUSED_RELAYING: u8 = 8;
+
+/// A command that would drive a line on the board is refused with this while the analyser's model
+/// is not known.
+pub const REFUSED_MODEL: u8 = 9;
 
 /// The commands that show that a new program has begun, or that this one is leaving: they end a
 /// relay. Identifying the analyser (its version, its description), a new stream, loading a
@@ -97,11 +106,25 @@ pub fn during_relay(command: &[u8]) -> DuringRelay {
 
 /// The reply to a command that is refused because a relay runs.
 pub fn refuse_relaying(command: &[u8], reply: &mut Reply) -> bool {
+    refuse(command, reply, REFUSED_RELAYING)
+}
+
+fn refuse(command: &[u8], reply: &mut Reply, why: u8) -> bool {
     *reply = [0; REPLY_BYTES];
     reply[0] = MARK;
     reply[1] = command.get(1).copied().unwrap_or(0);
-    reply[3] = REFUSED_RELAYING;
+    reply[3] = why;
     true
+}
+
+/// Whether a command would switch the FPGA's supply on, load a design, or drive a line to the FPGA
+/// or its flash. The link to the FPGA (`0xDC`) needs the supply and is refused without it.
+fn drives_the_board(command: &[u8]) -> bool {
+    match command.get(1) {
+        Some(&FPGA_SUPPLY) => command.get(2) != Some(&SUPPLY_OFF),
+        Some(&(SET_LINE | FLASH | LISTEN | LOAD)) => true,
+        _ => false,
+    }
 }
 
 /// Every reply is this long.
@@ -240,7 +263,7 @@ pub const SUPPLY_OFF_AND_ON: u8 = 2;
 type Reply = [u8; REPLY_BYTES];
 
 mod health;
-pub use health::{LOAD_MS, SILENT_TRIES};
+pub use health::{LOAD_MS, SILENT_TRIES, UNKNOWN_MODEL};
 mod watch;
 pub use watch::{HOST_SILENT_MS, LIGHT_AGAIN_MS, OFF_AGAIN_MS, TRIES};
 
@@ -345,7 +368,7 @@ impl Commands {
             model,
             link,
             stay: false,
-            fpga: Fpga::new(),
+            fpga: Fpga::new(is_known(model)),
             load: None,
             usb3_trial: None,
             usb3_tried: None,
@@ -446,7 +469,8 @@ impl Commands {
         reply[2] = 1;
     }
 
-    /// What the firmware does once when it starts: it switches the FPGA's supply on.
+    /// What the firmware does once when it starts: it switches the FPGA's supply on, on a model it
+    /// knows. Before this it has driven nothing on the board.
     pub fn start<H: Hardware>(&mut self, hardware: &mut H) {
         // A restart of the chip alone leaves the flash as it was, and after a load over USB
         // it is asleep: the FPGA would ask it for an image without end.
@@ -461,6 +485,9 @@ impl Commands {
         };
         self.watch.heard();
         self.note_start();
+        if !self.fpga.is_known() && drives_the_board(command) {
+            return refuse(command, reply, REFUSED_MODEL);
+        }
         self.host_takes_the_fpga(hardware, code);
         let [major, minor, patch] = FIRMWARE_VERSION;
         let mut result = [0; REPLY_BYTES];
@@ -501,7 +528,7 @@ impl Commands {
                     | CAN_GUARD_OUTPUTS
                     | CAN_SAY_STATE
                     | CAN_RECORD_FAILURE;
-                result[13] = self.health.design_byte(self.fpga.is_on());
+                result[13] = self.health.design_byte(&self.fpga);
                 result[14] = self.health.usb2_byte(self.link);
             }
             ENTER_BOOTLOADER => {
@@ -895,6 +922,7 @@ mod tests {
     mod failure;
     mod health;
     mod link;
+    mod model;
     mod relay;
     mod send;
     mod watch;

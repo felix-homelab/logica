@@ -3,6 +3,9 @@
 //! FNIRSI's firmware, `devices/fnirsi-dla/bench/nucleo.md`, "Who loads the FPGA"). So switching
 //! the supply off and on is how the firmware makes the FPGA load its image anew, and without
 //! supply the FPGA's JTAG port does not answer.
+//!
+//! On an analyser whose model is not known nothing is switched on and nothing is said to the
+//! flash: what the pins reach on its board is not known either.
 
 use crate::Hardware;
 
@@ -13,6 +16,8 @@ pub const OFF_MS: u32 = 200;
 /// The supply as the firmware left it. After a reset of the chip it is off.
 #[derive(Debug, Default)]
 pub struct Fpga {
+    /// The analyser's model is one this firmware knows.
+    known: bool,
     on: bool,
     /// An image was loaded over USB, for which the flash was sent to sleep: it is woken
     /// before the FPGA gets its supply the next time, so that the FPGA finds its image there.
@@ -25,8 +30,14 @@ pub struct Fpga {
 pub const WAKE_MS: u32 = 1;
 
 impl Fpga {
-    pub const fn new() -> Self {
-        Self { on: false, flash_asleep: false, started: false }
+    /// `known` says whether the analyser's model is ([`crate::identity::is_known`]).
+    pub const fn new(known: bool) -> Self {
+        Self { known, on: false, flash_asleep: false, started: false }
+    }
+
+    /// Whether the analyser's model is known. If not, everything here does nothing.
+    pub fn is_known(&self) -> bool {
+        self.known
     }
 
     /// Whether the firmware has the supply switched on.
@@ -37,7 +48,7 @@ impl Fpga {
     /// Switches the supply. Switching it to what it is already does nothing, so an FPGA that
     /// runs keeps its design.
     pub fn switch<H: Hardware>(&mut self, hardware: &mut H, on: bool) {
-        if self.on != on {
+        if self.known && self.on != on {
             if on && self.flash_asleep {
                 self.wake_flash(hardware);
             }
@@ -50,6 +61,9 @@ impl Fpga {
     /// Switches the supply off, waits, and switches it on while the chip listens on the bus
     /// between the FPGA and its flash.
     pub fn restart_and_listen<H: Hardware>(&mut self, hardware: &mut H, heard: &mut crate::bus::Heard) {
+        if !self.known {
+            return;
+        }
         self.switch(hardware, false);
         hardware.wait_ms(OFF_MS);
         hardware.listen_while_fpga_starts(heard);
@@ -65,6 +79,9 @@ impl Fpga {
     /// Wakes the flash from deep power-down; a flash that is awake ignores it. Only while
     /// the FPGA has no supply: with supply the bus is the FPGA's.
     pub fn wake_flash<H: Hardware>(&mut self, hardware: &mut H) {
+        if !self.known {
+            return;
+        }
         hardware.flash_exchange(&[crate::bus::RELEASE], &mut []);
         hardware.wait_ms(WAKE_MS);
         self.flash_asleep = false;

@@ -71,8 +71,13 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   With bit 5 of byte 12 it also says in byte 13 what it knows of the design and in byte 14 why
   it is on USB 2 ([below](#what-describe-says-of-the-design-and-of-usb-2)).
 - **Reads the model** from the factory block of the code flash, the way FNIRSI's firmware does
-  ([mcu-firmware.md](../../devices/fnirsi-dla/docs/mcu-firmware.md), "Model selection"). A
-  model it does not know is passed on as it is.
+  ([mcu-firmware.md](../../devices/fnirsi-dla/docs/mcu-firmware.md), "Model selection"). On
+  any other model than the DLA-32 Plus and the DLA-16 Plus, and when the block cannot be read, it
+  drives no line of the board and gives the FPGA no supply, as it does not know what the pins
+  reach there. The byte is passed on as it is, USB answers, and describe says why (6 in byte 13).
+  The commands that would switch the supply on, load a design or drive a line (`0xD2`, `0xD4` to
+  `0xD7`) are refused with 9; the way into the bootloader stays open. Tested on the computer and
+  in the emulator, not on a device (#454).
 - **Goes back to the bootloader when asked**, without a flash write: `0xD1`, or the pair a
   host uses for FNIRSI's firmware, boot selection `0x89 01` and restart `0x90`. It leaves the
   bootloader's stay mark in the byte that survives a reset; the bootloader then waits and says
@@ -339,10 +344,12 @@ cargo run --release -p logica-dla-emulator -- fw.bin
 a host behind it and the HSPI block with a design behind it. It brings the image up on USB 3,
 starts a relay and the test stream, and fails when fewer than 95 % of the whole bursts are
 followed on the short path, when a relay is slower than frames that come at 256 MB/s, when a
-burst is armed with the wrong packet, or when a command beside a stream gets no reply. CI runs it
-on every image. It is there because the relay once lost a tenth of its rate while every unit test
-passed ([#356](https://github.com/felix-homelab/logica/issues/356)): each function was right, and
-the loop around them was too slow.
+burst is armed with the wrong packet, or when a command beside a stream gets no reply. It also
+starts the image with a model byte it does not know and with an empty factory block: it must
+answer and drive none of the MCU's port pins. CI runs it on every image. It is there because the
+relay once lost a tenth of its rate while every unit test passed
+([#356](https://github.com/felix-homelab/logica/issues/356)): each function was right, and the
+loop around them was too slow.
 
 Its times are the measured ones: 13.3 µs from a "ready" to the event at the burst's end, and
 register accesses that cost 8 cycles more than an instruction to read from the USB block. A link
@@ -401,6 +408,7 @@ a driver from before ignores them.
 | 3 | silent, also after one reload |
 | 4 | its report names another interface (tag 14, [packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)) |
 | 5 | answered with something that is not a report |
+| 6 | the analyser's model is not known, so the FPGA has no supply |
 
 | Byte 14 | On USB 2 because |
 |---|---|
