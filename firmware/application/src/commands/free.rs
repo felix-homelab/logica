@@ -19,8 +19,9 @@ use crate::Hardware;
 use crate::fpga::OFF_MS;
 use crate::hspi::START_FRAME;
 
-/// How long the highest threshold is held before the supply goes off.
-pub const HIGH_MS: u32 = 500;
+/// How long the highest threshold is held before the supply goes off. On the bench 20 ms were
+/// enough, and 0.1 s without the supply, of which there are [`OFF_MS`].
+pub const HIGH_MS: u32 = 100;
 /// The design is not asked before this: the FPGA loads its image for about 1.9 s.
 pub const FIRST_ASK_MS: u32 = 1_800;
 /// How long after an answer that did not come the design is asked again. Each such question
