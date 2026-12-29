@@ -33,7 +33,7 @@ pub mod features;
 pub mod status;
 
 pub use features::{
-    Features, OutputCaps, SETTINGS_VERSION, SettingsCaps, TAG_BLOCKS, TAG_OUTPUTS, TAG_SETTINGS,
+    Features, OutputCaps, SETTINGS_VERSION, SettingsCaps, TAG_BLOCKS, TAG_MODEL, TAG_OUTPUTS, TAG_SETTINGS,
     TAG_THRESHOLD, TAG_TRIGGER, THRESHOLD_STEPS, ThresholdCaps, ThresholdLine, ThresholdSetting, TriggerCaps,
 };
 pub use status::{Status, StatusError, TriggerState};
@@ -565,7 +565,7 @@ impl Report {
             }
             let body = &words[at + 1..at + 1 + length];
             at += 1 + length;
-            if (1..=TAG_BLOCKS).contains(&tag) {
+            if (1..=TAG_MODEL).contains(&tag) {
                 // a tag that is known twice is a design that is wrong, not one that is newer
                 if seen & (1 << tag) != 0 {
                     return Err(ReportError::Malformed("a field is there twice"));

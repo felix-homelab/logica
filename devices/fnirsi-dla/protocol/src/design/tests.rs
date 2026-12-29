@@ -503,6 +503,7 @@ fn features() -> Features {
         sends_changes: false,
         takes_levels: false,
         interface: None,
+        model: None,
     }
 }
 
