@@ -9,13 +9,6 @@ The firmware is experimental and has run on one analyser only.
 
 ## [Unreleased]
 
-### Added
-
-- On an analyser that is neither a DLA-32 Plus nor a DLA-16 Plus the firmware switches nothing on.
-  It still answers over USB, and Logica says why it cannot capture. (#455)
-- The FPGA design says which model it is made for. The firmware switches a design for the other model
-  off instead of sending samples from the wrong inputs. (#456)
-
 ## [0.1.0] - 2026-12-28
 
 ### Added
@@ -25,6 +18,10 @@ The firmware is experimental and has run on one analyser only.
   125 MS/s and 32 at 50 MS/s, and lower rates. It starts by itself when the analyser is plugged
   in. It captures on USB 3 only, has no Buffer mode, and its threshold is set for 3.3 V logic.
   (#436)
+- On an analyser that is neither a DLA-32 Plus nor a DLA-16 Plus the firmware switches nothing on.
+  It still answers over USB, and Logica says why it cannot capture. (#455)
+- The FPGA design says which model it is made for. The firmware switches a design for the other model
+  off instead of sending samples from the wrong inputs. (#456)
 
 [Unreleased]: https://github.com/felix-homelab/logica/commits/main/firmware/application
 [0.1.0]: https://github.com/felix-homelab/logica/releases/tag/dla-firmware-v0.1.0
