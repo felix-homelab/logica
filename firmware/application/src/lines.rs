@@ -99,7 +99,8 @@ impl Setting {
         if allowed & self.bit() == 0 {
             return Err(Refusal::NotALine);
         }
-        if drives && !supply_on {
+        // Trial build: a line may be driven low while the FPGA has no supply, never high.
+        if self.mode == Mode::DriveHigh && !supply_on {
             return Err(Refusal::SupplyOff);
         }
         Ok(())
@@ -169,7 +170,8 @@ mod tests {
     #[test]
     fn nothing_is_driven_into_an_fpga_without_supply() {
         assert_eq!(setting(Port::A, 9, Mode::DriveHigh).check(false), Err(Refusal::SupplyOff));
-        assert_eq!(setting(Port::B, 23, Mode::DriveLow).check(false), Err(Refusal::SupplyOff));
+        assert_eq!(setting(Port::B, 23, Mode::DriveHigh).check(false), Err(Refusal::SupplyOff));
+        assert_eq!(setting(Port::B, 23, Mode::DriveLow).check(false), Ok(()), "trial build");
         assert_eq!(setting(Port::A, 9, Mode::PullUp).check(false), Ok(()), "a pull is too weak to matter");
     }
 }

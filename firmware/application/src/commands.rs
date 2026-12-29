@@ -454,6 +454,13 @@ impl Commands {
         self.fpga.switch(hardware, true);
     }
 
+    /// Trial build, in place of [`Self::start`]: the FPGA stays without its supply until
+    /// `0xD2` switches it on, so that the time and the lines before it can be chosen.
+    pub fn start_without_supply<H: Hardware>(&mut self, hardware: &mut H) {
+        self.fpga.wake_flash(hardware);
+        hardware.hold_fpga_supply();
+    }
+
     /// Handles one command. Returns whether `reply` is to be sent.
     pub fn handle<H: Hardware>(&mut self, hardware: &mut H, command: &[u8], reply: &mut Reply) -> bool {
         let Some(&[MARK, code]) = command.first_chunk::<2>() else {

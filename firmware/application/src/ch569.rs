@@ -164,13 +164,22 @@ fn fpga_supply_raise() {
     PA_DIR.write(PA_DIR.read() & !PA_FROM_FPGA);
     PA_PU.write(PA_PU.read() & !PA_FROM_FPGA);
     PA_PD.write(PA_PD.read() | PA_FROM_FPGA);
-    // The three lines are plain strong outputs, PB22 and PB23 low.
-    PB_SMT.write(PB_SMT.read() & !PB_TO_FPGA);
-    PB_DRV.write(PB_DRV.read() | PB_TO_FPGA);
-    PB_PD.write(PB_PD.read() & !PB_TO_FPGA);
-    PB_CLR.write(PB_TO_FPGA & !PB_SUPPLY);
-    PB_DIR.write(PB_DIR.read() | PB_TO_FPGA);
+    // The three lines are plain strong outputs, PB22 and PB23 low. Trial build: they are outputs
+    // since the start (`fpga_supply_hold`), and one that 0xD4 made an input since stays one.
+    let driven = PB_TO_FPGA & (PB_DIR.read() | PB_SUPPLY);
+    PB_SMT.write(PB_SMT.read() & !driven);
+    PB_DRV.write(PB_DRV.read() | driven);
+    PB_PD.write(PB_PD.read() & !driven);
+    PB_CLR.write(driven & !PB_SUPPLY);
+    PB_DIR.write(PB_DIR.read() | driven);
     PB_OUT.write(PB_OUT.read() | PB_SUPPLY);
+}
+
+/// Trial build: the state after `supply off`, taken at the start before the first `supply on`.
+fn fpga_supply_hold() {
+    PB_CLR.write(PB_TO_FPGA);
+    PB_DIR.write(PB_DIR.read() | PB_TO_FPGA);
+    fpga_supply_off();
 }
 
 fn fpga_supply_on() {
@@ -181,8 +190,10 @@ fn fpga_supply_on() {
 
 fn fpga_lines_drive() {
     // Only now the lines towards the FPGA are driven, low: nothing is sent on them yet.
-    PA_CLR.write(PA_TO_FPGA);
-    PA_DIR.write(PA_DIR.read() | PA_TO_FPGA);
+    // Trial build: a line that 0xD4 gave a resistor stays an input.
+    let driven = PA_TO_FPGA & !(PA_PU.read() | PA_PD.read());
+    PA_CLR.write(driven);
+    PA_DIR.write(PA_DIR.read() | driven);
 }
 
 fn fpga_supply_off() {
@@ -1006,6 +1017,10 @@ impl Hardware for Chip {
 
     fn hspi_buffer(&mut self, buffer: u8, offset: u16, into: &mut [u8]) {
         hspi_buffer(buffer, offset, into);
+    }
+
+    fn hold_fpga_supply(&mut self) {
+        fpga_supply_hold();
     }
 
     fn set_line(&mut self, setting: Setting) {

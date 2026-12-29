@@ -52,6 +52,8 @@ pub trait Hardware {
     fn read_usb3(&mut self) -> [u32; 8];
     /// Sets one line to the FPGA. The caller has checked that it may ([`lines::Setting::check`]).
     fn set_line(&mut self, setting: lines::Setting);
+    /// Trial build: the FPGA without its supply, its lines as after `supply off`.
+    fn hold_fpga_supply(&mut self) {}
     /// One exchange with the flash U38 as its master: selects it, sends `out`, fills `into`,
     /// releases it and lets go of the bus. Only while the FPGA has no supply.
     fn flash_exchange(&mut self, out: &[u8], into: &mut [u8]);
