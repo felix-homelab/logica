@@ -9,8 +9,8 @@ How to read it:
 - `[x]` done: it works, and the line says how that is known.
 - `[~]` in progress: part of it works; the lines below it say which part.
 - `[ ]` not started.
-- "on a device" means one FNIRSI DLA-32 Plus, the maintainer's. Nothing here has run on a
-  DLA-16 Plus.
+- "on a device" means one FNIRSI DLA-32 Plus, the maintainer's. What has run on a
+  DLA-16 Plus says so: one, tested by its owner with a trial build of our firmware.
 
 Details are in the document each branch names.
 
@@ -77,7 +77,7 @@ Logica
 │   │   ├── [x] Tested for capture on Windows and macOS
 │   │   └── [ ] Linux: not run with this driver
 │   ├── [~] FNIRSI DLA-16 Plus: model check and limits, tested against recorded USB traffic;
-│   │       never run on hardware
+│   │       with FNIRSI's firmware never run on hardware
 │   ├── [ ] WeAct Studio Logic Analyzer V2 (devices/weact-la): the protocol written down from
 │   │       the maker's description, with its wire format in a crate; no driver yet; nothing tried
 │   │       on a device (#324)
@@ -256,8 +256,10 @@ Logica
     │   │   └── [x] tell: reports the lines' levels to the MCU; with it every line between
     │   │           the MCU and the FPGA was found over USB
     │   ├── [~] The release design for the DLA-16 Plus (gateware/fast/dla16): its source,
-    │   │       its check and a trial build that captures on a DLA-32 Plus from the bench;
-    │   │       never run on a DLA-16 Plus (#454)
+    │   │       its check, and a trial build that captures on a DLA-32 Plus from the bench and
+    │   │       ran on one DLA-16 Plus, tested by its owner on 2026-12-29 under another
+    │   │       bootloader: 16 inputs, top rates, trigger, ten cold starts. Open: the release's
+    │   │       package, our bootloader, blocks through the memory on that model (#454)
     │   ├── [~] The capture path
     │   │   ├── [~] Sampling the inputs
     │   │   │   ├── [x] inputs: the 32 inputs at up to 100 MS/s, one sample in a clock; on a
@@ -267,7 +269,8 @@ Logica
     │   │   │   ├── [x] Rate, threshold, sign, sweep and test outputs from the MCU's start, one
     │   │   │   │       build for all; on a device rates and sweep switched on one load
     │   │   │   ├── [~] The threshold in volts: the tool, the fit and the bench procedure are
-    │   │   │   │       ready (bench/threshold.md); both signs measured on one input, 0.2 to 3.1 V
+    │   │   │   │       ready (bench/threshold.md); both signs measured on one input, 0.2 to 3.1 V;
+    │   │   │   │       three voltages on one input of a DLA-16 Plus
     │   │   │   ├── [x] A sampling clock of 100 MHz from the FPGA's PLL: 50 MS/s of 32
     │   │   │   │       channels on a device, every sample right or reported dropped
     │   │   │   ├── [x] A sample in every clock: 100 MS/s of 32 channels; on a device the

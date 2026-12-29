@@ -375,7 +375,8 @@ needs no new Logica. One release holds the packages of both models, with one ver
 description and signature (#454). The workflow `release-dla-firmware`
 (`.github/workflows/release-dla-firmware.yml`) builds it.
 
-**The DLA-16 Plus's files are experimental:** our firmware has never run on that model. Their names,
+**The DLA-16 Plus's files are experimental:** only a trial build has run on that model, on one
+analyser with another bootloader (2026-12-29); a release's files have not. Their names,
 the package, the description and the release page say so. A fault in the files of either model blocks
 the release of both; leaving a model out takes a pull request.
 

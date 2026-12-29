@@ -513,9 +513,9 @@ the model's figures). This is the design to be released. Three parameters of the
 ### The DLA-16 Plus
 
 `fast_dla16_top` (`build_dla16.tcl`, #454) is the design of the section before for the other model,
-which has 16 inputs, on other pins. **It has never run on a DLA-16 Plus, and nobody on the project
-has one.** What differs is in [`dla16/`](dla16/), so that the release's build takes no file that
-this one changed:
+which has 16 inputs, on other pins. **It has run on one DLA-16 Plus, its owner's
+([below](#on-a-dla-16-plus-2026-12-29)); nobody on the project has one.** What
+differs is in [`dla16/`](dla16/), so that the release's build takes no file that this one changed:
 
 - **The inputs.** `dla16/dla16_inputs.v` has 16 deserialisers and is built in the place of
   `rtl/fast_inputs.v`, under its module name. The design's inputs 16 to 31 read 0. The pins are facts from
@@ -534,7 +534,39 @@ All 16 pin pairs are inputs of the DLA-32 Plus too (IN6 to IN13 and IN22 to IN29
 tried on that model from the bench. On 2026-12-29 build 391 ran there, loaded and not installed: each
 channel follows its own input and none of the other 16, and 10 s at each top rate and at 16 channels
 and 50 MS/s dropped nothing and had no wrong edge in the parts that were compared. That says nothing
-about the DLA-16 Plus's board.
+about the DLA-16 Plus's board; the next section does.
+
+#### On a DLA-16 Plus (2026-12-29)
+
+**One DLA-16 Plus, tested by its owner**, on Windows 11 and USB 3. It ran build 391 of this design
+(CRC-32 `1fa6ccd7`), from its own flash, with firmware 0.0.204, a trial build, under **another
+bootloader. Not the release's package, and not our bootloader.** The numbers are from the tester's output
+files; what only the tester saw is marked so.
+
+| What | Result |
+|---|---|
+| The report | `fast dla16` 0.9.0, 16 inputs, memory present and calibrated, 512 MiB; asked for in two starts |
+| The inputs | 16 of 16 in the right order: 1, 2, 3 and 5 kHz on four inputs at a time, only those four channels moved, each with its exact number of edges in 1 s |
+| Top rates, 10 s each: 1 and 2 channels at 1 GS/s, 4 at 500, 8 at 250 and 16 at 125 MS/s | every sample, no drop, 20,000,000 of 20,000,000 edges of 1 MHz on IN0; the other wired inputs exact too |
+| 16 channels at 125 MS/s for 600 s | every sample, no drop. The edges stop after 442 s, when the wires were taken off (the tester's word), and fit up to there |
+| Trigger | 40 of 40: 16 channels rising and falling, 4 at 500 MS/s and 2 at 1 GS/s rising. One more waited 10 s for its edge |
+| Cold starts | 10 of 10, five of them with 1 kHz on an input while plugging in |
+| The four outputs | each alone and all together right on a second analyser, off when switched off, and off after unplugging while one was on |
+| The light | orange, then white, purple while capturing (seen by the tester; not noted for each start) |
+| The threshold, IN0 | flips at duty 356.5, 204 and 121 with 0.990, 1.655 and 2.014 V ([the line](../../devices/fnirsi-dla/bench/threshold.md#one-dla-16-plus)) |
+
+**One input stayed HIGH** after an earlier start with a wire on it, until the next one
+([#449](https://github.com/felix-homelab/logica/issues/449)).
+
+What it does not show:
+
+- **A capture's blocks through the memory.** Blocks go past it while the link keeps up, and also when it is
+  not calibrated. "Calibrated" means that the memory gave back a written pattern with the write
+  timing found on a DLA-32 Plus.
+- **That the sampling clock is right:** the signals of the first four rows came from the design's own
+  outputs, on its own clock.
+- **Signals on IN4 to IN15 at the top rates.** They had theirs at 1 MS/s.
+- The outputs in volts, USB 2, or a second DLA-16 Plus.
 
 ### On the bench: changes, and changes when needed
 
@@ -751,9 +783,9 @@ alone with six registers in front, archive SHA-256 `cdb40bec...`, whose top is n
 In the release's build it takes the place of the core's, and the LUTs do not change (238 against 236).
 
 **Our firmware sends the light frame** (slice E1,
-[firmware/application](../../firmware/application/README.md#what-it-does-today)); nobody has seen
-the light on a device. The design shows "waiting" only while the capture runs: a capture
-stopped before its trigger goes back to the MCU's state. The report has no field for the light;
+[firmware/application](../../firmware/application/README.md#what-it-does-today)); the owner of a
+DLA-16 Plus saw orange, white and purple (2026-12-29). The design shows
+"waiting" only while the capture runs: a capture stopped before its trigger goes back to the MCU's state. The report has no field for the light;
 version 0.8.0 is the first with it.
 
 **Only waiting for the trigger blinks**, 0.34 s on and 0.34 s off. The light has only on and off per
@@ -1892,8 +1924,8 @@ the hour was still running when this was written, so no full hour without a drop
 
 ## Not done
 
-- The build for the DLA-16 Plus on a device. One trial bitstream (build 384, 2026-12-29, four seeds)
-  meets its timing with 0.988 ns to spare and uses 43.8 % of the LUTs; it was loaded nowhere.
+- The release's build for the DLA-16 Plus on that model. A trial build ran on one
+  ([above](#on-a-dla-16-plus-2026-12-29)).
 - The release build on a device with signals on the inputs, its outputs, light and lanes in use,
   and long runs of it ("The release build on a device").
 - A signal on the inputs (the test board, `bench/weact-h743`, or the loopback of PWM0 to PWM3, with the maintainer), the
