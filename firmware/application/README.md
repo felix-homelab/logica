@@ -79,12 +79,12 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   that the firmware asked. Before every restart the firmware takes the FPGA's supply away and
   wakes the flash U38: a load over USB leaves it asleep, the bootloader does not wake it, and a
   flash that sleeps ignores every write (#240, fault 3).
-- **Switches the FPGA's supply.** It is on from the start, as with FNIRSI's firmware, so the
-  FPGA loads the image in its flash and its JTAG port answers: a design can be loaded from
-  the bench while this firmware runs, which it cannot while the bootloader waits. `0xD2`
-  switches the supply off, on, or off and on again; the last makes the FPGA load its image
-  anew, for example after the bootloader has written another one, with no unplugging.
-  Describe says whether the supply is on.
+- **Switches the FPGA's supply.** It comes on 3 seconds after the start, so that the input
+  lines settle first (#449), or when a command needs the FPGA; the FPGA loads the image in its
+  flash and its JTAG port answers: a design can be loaded from the bench while this firmware
+  runs, which it cannot while the bootloader waits. `0xD2` switches the supply off, on, or off
+  and on again; the last makes the FPGA load its image anew, for example after the bootloader
+  has written another one, with no unplugging. Describe says whether the supply is on.
 - **Reads its ports and sets single lines to the FPGA**, for finding out on the bench which
   MCU pin reaches which FPGA pin: `0xD3` gives the levels at ports A and B and which pins the
   MCU drives; `0xD4` makes one line an input, pulls it up or down, or drives it. Any line to

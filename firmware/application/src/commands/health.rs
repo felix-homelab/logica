@@ -172,6 +172,12 @@ impl Commands {
         false
     }
 
+    /// The first supply comes after this long. It is no reload of a silent design: that one is
+    /// still to be had.
+    pub(super) fn first_supply_in(&mut self, milliseconds: u32) {
+        self.health.off_ms = Some(milliseconds);
+    }
+
     /// A command that wants the FPGA as it is: a reload that is under way is finished first.
     /// One that takes the supply or the FPGA in hand also ends the firmware's own reload.
     pub(super) fn host_takes_the_fpga<H: Hardware>(&mut self, hardware: &mut H, code: u8) {

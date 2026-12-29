@@ -48,7 +48,7 @@ use logica_dla_bootloader::boot::STAY_MARK;
 
 use crate::Hardware;
 use crate::bus::{self, Heard};
-use crate::fpga::Fpga;
+use crate::fpga::{FIRST_OFF_MS, Fpga};
 use crate::hspi::{self, Ask, Config, Register};
 use crate::identity::VERSION as FIRMWARE_VERSION;
 use crate::lines::{Refusal, Setting};
@@ -446,7 +446,15 @@ impl Commands {
         reply[2] = 1;
     }
 
-    /// What the firmware does once when it starts: it switches the FPGA's supply on.
+    /// What the firmware does once when it starts: the FPGA gets its supply when the lines have
+    /// settled ([`FIRST_OFF_MS`]), or sooner after the wait a command asks for that needs it
+    /// (`host_takes_the_fpga`). Describe says "starting" until then.
+    pub fn start_settled<H: Hardware>(&mut self, hardware: &mut H) {
+        self.fpga.wake_flash(hardware);
+        self.first_supply_in(FIRST_OFF_MS);
+    }
+
+    /// Switches the FPGA's supply on at once.
     pub fn start<H: Hardware>(&mut self, hardware: &mut H) {
         // A restart of the chip alone leaves the flash as it was, and after a load over USB
         // it is asleep: the FPGA would ask it for an image without end.

@@ -10,6 +10,11 @@ use crate::Hardware;
 /// we take it, for the supply to fall so far that the FPGA forgets its design.
 pub const OFF_MS: u32 = 200;
 
+/// How long the FPGA waits for its first supply after the chip starts. After plugging in, 25 of
+/// the 32 inputs can stay high (#449), and what decides it is the state the lines are in when the
+/// supply comes; this lets them settle first. A draft's value, to be set by the measurement.
+pub const FIRST_OFF_MS: u32 = 3_000;
+
 /// The supply as the firmware left it. After a reset of the chip it is off.
 #[derive(Debug, Default)]
 pub struct Fpga {

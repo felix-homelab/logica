@@ -6,7 +6,7 @@ use logica_fnirsi_dla_protocol::packed::crc32;
 use super::watch::{design_of, host_switches_an_output_on, report, with_design};
 use super::*;
 use crate::design::INTERFACE;
-use crate::fpga::OFF_MS;
+use crate::fpga::{FIRST_OFF_MS, OFF_MS};
 use crate::link::{Go, Link, Seen, USB2_MS};
 
 const STARTING: u8 = 1;
@@ -124,6 +124,32 @@ fn a_design_that_answers_after_the_reload_is_fine() {
     pass(&mut commands, &mut chip, 3_000);
     assert_eq!(state(&mut commands, &mut chip), ANSWERED);
     assert_eq!(design_of(&mut chip).lights, [1], "the new start gets its light");
+}
+
+#[test]
+fn the_first_supply_waits_for_the_lines() {
+    let (mut commands, mut chip) = firmware();
+    commands.start_settled(&mut chip);
+    commands.host_set_up();
+    assert_eq!(chip.flash, [vec![0xAB]], "the flash is awake before the FPGA asks it");
+    pass(&mut commands, &mut chip, FIRST_OFF_MS - 10);
+    assert!(!chip.supply.contains(&Supply::On));
+    assert_eq!(state(&mut commands, &mut chip), STARTING);
+    pass(&mut commands, &mut chip, 10);
+    assert_eq!(chip.supply.last(), Some(&Supply::On));
+    pass(&mut commands, &mut chip, FIRST_OFF_MS);
+    assert_eq!(chip.supply.iter().filter(|&&step| step == Supply::On).count(), 1, "once");
+}
+
+#[test]
+fn a_command_before_the_first_supply_waits_out_the_rest() {
+    for command in [&[MARK, HSPI, HSPI_START, 0x4B, 0x21][..], &[MARK, FPGA_SUPPLY, SUPPLY_ON]] {
+        let (mut commands, mut chip) = firmware();
+        commands.start_settled(&mut chip);
+        pass(&mut commands, &mut chip, 1_000);
+        send(&mut commands, &mut chip, command).unwrap();
+        assert_eq!(chip.supply[chip.supply.len() - 2..], [Supply::Wait(FIRST_OFF_MS - 1_000), Supply::On]);
+    }
 }
 
 #[test]
