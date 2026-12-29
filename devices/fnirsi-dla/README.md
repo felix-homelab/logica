@@ -29,7 +29,9 @@ Logica is not affiliated with FNIRSI.
   USB 3 at 5 Gbit/s and the shared serial `0123456789`; `dla_probe` gives it the id `usb/2`.
   Captures run: the bench suite in [bench/](bench/) passes 88 of 88 checks (2026-12-06).
 - The **DLA-16 Plus** path is supported and replay-tested (16 channels, one trigger level, the
-  16-channel limits and a full 16-channel Buffer capture), but **no DLA-16 has been run**.
+  16-channel limits and a full 16-channel Buffer capture), but **none has been run with FNIRSI's
+  firmware**. With a trial build of Logica's own firmware one has, tested by its owner on 2026-12-29
+  ([gateware/fast](../../gateware/fast/README.md#on-a-dla-16-plus-2026-12-29)).
 - The official update package is analysed: the MCU application is identical for 16 and 32
   channels, only the FPGA images differ. The FPGA is a **Pango PGL22G MBG324**, the sample buffer
   **512 MB DDR3 at 100 MHz**, and the FPGA-to-MCU link **HSPI**. The connected DLA-32 Plus
@@ -79,8 +81,8 @@ Logica is not affiliated with FNIRSI.
 ## What does not, or is not known
 
 - **DLA-16 Plus**: the driver accepts `DL16` and reports 16 channels with one trigger level, but
-  this has **not been run on hardware**: the `DL16` reply is expected from the firmware's model
-  table, not measured. If a DLA-16 answers `DL32` because its factory setting is wrong, it is
+  this has **not been run on hardware** with FNIRSI's firmware: the `DL16` reply
+  is expected from the firmware's model table, not measured. If a DLA-16 answers `DL32` because its factory setting is wrong, it is
   treated as a 32-channel device; channels 16-31 and the advanced trigger do not work on it.
 - **Firmware updates**: Logica does not use FNIRSI's update protocol and does not install a
   bootloader. An analyser that already has Logica's own bootloader is updated from FNIRSI's
@@ -108,9 +110,16 @@ driver (`CH375_A64`, shown as "USB CH372/CH375") in its place; Logica then canno
 and says so. Switch the device to WinUSB:
 
 - with [Zadig](https://zadig.akeo.ie): Options → List All Devices, choose "USB CH372/CH375" or
-  "WCH USB3.0 DEVICE" (an analyser with Logica's firmware: "Logica DLA-32 Plus"), choose WinUSB,
+  "WCH USB3.0 DEVICE" (an analyser with Logica's firmware: "Logica DLA-32 Plus" or "Logica DLA-16
+  Plus"), choose WinUSB,
   Replace Driver; or
 - in Device Manager: Update driver → Browse → Let me pick → "WinUSB Device".
+
+Windows may bind WCH's driver again when the analyser first starts with other firmware or in the
+bootloader, as it then looks like a new device. Seen with Logica's firmware on a DLA-32 Plus
+(2026-12-14) and on a DLA-16 Plus (2026-12-29, where it kept WinUSB after the second installation). The
+descriptors that ask for WinUSB do not help there: WCH's driver matches the USB ID, and that goes
+first ([#326](https://github.com/felix-homelab/logica/issues/326)).
 
 Switching back for DLA_Logic is the same with its driver. Both programs cannot use the device
 with the same driver.
@@ -152,7 +161,7 @@ Set `LOGICA_USB=0` to stop Logica from looking for USB analysers.
 | Stream over USB 2 | not run |
 | Trigger counts | measured (2026-12-06): at 100 Hz, counts 50/100/200 delayed the trigger by 0.5/1.0/2.0 s |
 | The trigger's continuous flag | measured (2026-12-06): setting it on level 0 did not keep the trigger there |
-| DLA-16 Plus identification, 16-channel capture and one-level trigger | not run: no device; the `DL16` reply is expected, not measured |
+| DLA-16 Plus with FNIRSI's firmware: identification, 16-channel capture and one-level trigger | not run: no device here; the `DL16` reply is expected, not measured |
 | The placeholder serial and the port-based id | hardware on a DLA-32 Plus (2026-12-06: id `usb/2`, serial `0123456789`); replay test for two units |
 | The firmware package's layout, model table and FPGA image | local study of the official package ([FIRMWARE.md](docs/FIRMWARE.md)); no device was flashed |
 | FPGA PGL22G MBG324, 512 MB DDR3 and HSPI | the open firmware project's documentation and the vendor bitstream's IDCODE; not checked on the board by us |

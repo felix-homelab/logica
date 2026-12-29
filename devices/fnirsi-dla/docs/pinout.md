@@ -12,7 +12,9 @@ design of our own needs this before anything else ([gateware/README.md](../../..
 
 How each fact was found is in the section it stands in. Our small designs
 ([gateware](../../../gateware/README.md)) are built on these tables: the oscillator, the light
-and the lines of the MCU link have worked in them on a DLA-32 Plus.
+and the lines of the MCU link have worked in them on a DLA-32 Plus. The DLA-16 Plus's inputs, link,
+memory, outputs and light have worked in our design on one DLA-16 Plus, tested by its owner
+([2026-12-29](../../../gateware/fast/README.md#on-a-dla-16-plus-2026-12-29)).
 
 ## Credit
 
