@@ -11,10 +11,15 @@
 //! After [`HIGH_MS`] the supply goes off and on, and the design starts as it always did, with its
 //! own threshold. It happens once, and once more if the firmware itself reloads a silent design.
 //! Describe says "starting" until then.
+//!
+//! A host that works with the design before that keeps it: the supply goes only when its link has
+//! been off for [`LINK_LEFT_MS`] and no output is on. When a command of the host switches the supply off, the
+//! threshold is raised first, so that this one restart frees the inputs too. The firmware adds no
+//! restart of its own there, as what the host loads next would be lost.
 
+use super::Commands;
 use super::health::Answer;
 use super::watch::{CFG, ask, send};
-use super::{Commands, HSPI};
 use crate::Hardware;
 use crate::fpga::OFF_MS;
 use crate::hspi::START_FRAME;
@@ -28,8 +33,14 @@ pub const FIRST_ASK_MS: u32 = 1_800;
 /// How long after an answer that did not come the design is asked again. Each such question
 /// keeps the loop for about 12 ms.
 pub const ASK_AGAIN_MS: u32 = 100;
-/// A design that has not answered by now is left to the check for a silent one (`health.rs`).
-pub const GIVE_UP_MS: u32 = 3_500;
+/// A design that has not answered so many questions is left to the check for a silent one
+/// (`health.rs`).
+pub const ASKS: u8 = 16;
+/// How long the host has to have left the design alone before it is asked.
+pub const LINK_LEFT_MS: u32 = 1_000;
+/// How often the design is asked before a command switches its supply off. It runs by then, but
+/// a block of a capture that just ended can come in place of its answer.
+pub const ASKS_BEFORE_OFF: u8 = 3;
 /// The start frame: no divide and no channels of its own, and the threshold at duty 0, sign 0.
 pub const HIGHEST_THRESHOLD: [u32; 2] = [0, 0];
 
@@ -38,34 +49,67 @@ pub(super) enum Free {
     /// Nothing to do, or done.
     #[default]
     Done,
-    /// Waits for the design; asks it when this many milliseconds have passed.
-    Waits(u32),
+    /// Waits for the design: asks it in so many milliseconds, and so many times yet.
+    Waits(u32, u8),
     /// The highest threshold is set, for this long yet.
     High(u32),
+}
+
+impl Free {
+    /// The design has just been given its supply, or is about to get it.
+    pub(super) const DUE: Self = Self::Waits(FIRST_ASK_MS, ASKS);
+}
+
+/// What came of asking the design to set its highest threshold.
+enum Raised {
+    Yes,
+    /// It is not a design of this interface: what its start frame does is not known.
+    NotOurs,
+    NoAnswer,
+}
+
+fn raise_the_threshold<H: Hardware>(hardware: &mut H) -> Raised {
+    hardware.hspi_start(CFG);
+    let raised = match ask(hardware, CFG) {
+        Answer::Report(design) if !design.fits => Raised::NotOurs,
+        Answer::Report(_) if send(hardware, CFG, START_FRAME, &HIGHEST_THRESHOLD) => Raised::Yes,
+        _ => Raised::NoAnswer,
+    };
+    hardware.hspi_stop();
+    raised
 }
 
 impl Commands {
     /// The inputs are to be freed when the design has started. For the chip's start.
     pub fn free_the_inputs(&mut self) {
         self.health.frees = true;
-        self.health.free = Free::Waits(FIRST_ASK_MS);
+        self.health.free = Free::DUE;
+    }
+
+    /// Whether the host has the link to the FPGA, or has switched an output on.
+    pub(super) fn host_works(&self) -> bool {
+        self.hspi.is_some() || self.watch.outputs
     }
 
     /// Lets time pass for it. Returns whether nothing else is to be sent to the design now.
     pub(super) fn inputs_pass<H: Hardware>(&mut self, hardware: &mut H, passed_ms: u32) -> bool {
         match self.health.free {
             Free::Done => false,
-            Free::Waits(_) if self.hspi.is_some() || !self.fpga.is_on() => false,
-            Free::Waits(left) => {
+            Free::Waits(left, asks) => {
                 let left = left.saturating_sub(passed_ms);
-                self.health.free = Free::Waits(left);
+                let left = if self.host_works() { left.max(LINK_LEFT_MS) } else { left };
+                self.health.free = Free::Waits(left, asks);
                 // the design is asked only while a computer is there, as everywhere
-                if !self.watch.has_host() {
+                if self.host_works() || !self.watch.has_host() || !self.fpga.is_on() {
                     return false;
                 }
                 self.health.on_ms = self.health.on_ms.saturating_add(passed_ms);
                 if left == 0 && !self.watch.setting_up() {
-                    self.health.free = self.raise_the_threshold(hardware);
+                    self.health.free = match raise_the_threshold(hardware) {
+                        Raised::Yes => Free::High(HIGH_MS),
+                        Raised::NoAnswer if asks > 1 => Free::Waits(ASK_AGAIN_MS, asks - 1),
+                        Raised::NoAnswer | Raised::NotOurs => Free::Done,
+                    };
                 }
                 self.health.free != Free::Done
             }
@@ -80,21 +124,6 @@ impl Commands {
         }
     }
 
-    fn raise_the_threshold<H: Hardware>(&mut self, hardware: &mut H) -> Free {
-        hardware.hspi_start(CFG);
-        let answer = ask(hardware, CFG);
-        let sent = answer.design().is_some_and(|design| design.fits)
-            && send(hardware, CFG, START_FRAME, &HIGHEST_THRESHOLD);
-        hardware.hspi_stop();
-        match answer {
-            _ if sent => Free::High(HIGH_MS),
-            // another interface: what its start frame does is not known
-            Answer::Report(design) if !design.fits => Free::Done,
-            _ if self.health.on_ms >= GIVE_UP_MS => Free::Done,
-            _ => Free::Waits(ASK_AGAIN_MS),
-        }
-    }
-
     /// The supply goes off, and [`Commands::design_passes`] switches it on again.
     fn cut_the_supply<H: Hardware>(&mut self, hardware: &mut H) {
         self.health.free = Free::Done;
@@ -103,16 +132,32 @@ impl Commands {
         self.fpga.switch(hardware, false);
     }
 
-    /// A command wants the FPGA. One for the link to it waits until the inputs are free, less than
-    /// a second; if the design has not answered yet, they stay as they are, as they do for a
-    /// command that takes the supply or the FPGA in hand.
-    pub(super) fn inputs_give_way<H: Hardware>(&mut self, hardware: &mut H, code: u8) {
-        if let Free::High(left) = self.health.free
-            && code == HSPI
-        {
+    /// A command wants the FPGA as it is: a restart that has begun is brought to its end first,
+    /// which takes less than half a second.
+    pub(super) fn finish_freeing<H: Hardware>(&mut self, hardware: &mut H) {
+        if let Free::High(left) = self.health.free {
             hardware.wait_ms(left);
             self.cut_the_supply(hardware);
         }
-        self.health.free = Free::Done;
+    }
+
+    /// A command is about to switch the supply off: the threshold is at its highest when it goes.
+    /// A design that does not answer, or is not one of ours, is left as it is.
+    pub(super) fn raise_before_off<H: Hardware>(&mut self, hardware: &mut H) {
+        if let Free::High(left) = core::mem::take(&mut self.health.free) {
+            hardware.wait_ms(left);
+            return;
+        }
+        if !self.health.frees || !self.fpga.is_on() || self.watch.setting_up() {
+            return;
+        }
+        self.stop_hspi(hardware);
+        for _ in 0..ASKS_BEFORE_OFF {
+            match raise_the_threshold(hardware) {
+                Raised::Yes => return hardware.wait_ms(HIGH_MS),
+                Raised::NotOurs => return,
+                Raised::NoAnswer => {}
+            }
+        }
     }
 }
