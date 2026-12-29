@@ -653,18 +653,21 @@ firmware and design; a sleeping computer has not been tried.
 
 The driver (`driver/src/threshold.rs`, #241, slice D3, added 2026-12-24) sets the threshold in volts
 by the voltages a design reports (tag 10), **which no design does**, or else by those measured on the
-analyser's board (`design::BOARD_THRESHOLD`, #431). They were measured on one DLA-32 Plus, one input,
-on 2026-12-27: 2.5871 V less 4.375 mV for each step of the duty with sign 0, from duty 0 to 512. So
-that model offers 0.35 V to 2.58 V. Sign 1 is measured but not offered yet; negative voltages and other
-models are not measured. On another model the driver says that the threshold is fixed and sends duty
-384 and sign 0 (`InputsSetting::UNMEASURED`), as up to Logica 0.3 on every model. On the DLA-32 Plus
-that is about 0.91 V. The driver's part ran on that DLA-32 Plus on 2026-12-29: the voltages, the first
-capture after a change and the signals at the top rates were right
-([bench/threshold.md](../bench/threshold.md)).
+analyser's board (`design::BOARD_THRESHOLD`, #431). They were measured on one DLA-32 Plus and one
+input, on 2026-12-27 and 2026-12-29: 2.5871 V less 4.375 mV for each step of the duty with sign 0, and
+9.316 V less 4.382 mV with sign 1. That model offers -5.1 V to +5.1 V, with sign 0 up to 2.58 V and
+sign 1 from 2.59 V, where both are measured. **Below 0.2 V and above 3.1 V the voltage is calculated
+from the lines and not checked against a wire**
+([bench/threshold.md](../bench/threshold.md#still-to-measure)). On another model the driver says that
+the threshold is fixed and sends duty 384 and sign 0 (`InputsSetting::UNMEASURED`), as up to Logica 0.3
+on every model. On the DLA-32 Plus that is about 0.91 V. The driver's part ran on that DLA-32 Plus on
+2026-12-29: 0.35 V to 2.58 V, the first capture after a change and the signals at the top rates were
+right ([bench/threshold.md](../bench/threshold.md)).
 
-- **Offered**: the whole hundredths of a volt in the design's range, at most the stock analyser's
-  -5 V to +5 V. Nothing is offered when a voltage in the range is one neither sign gives, when 1.6 V is
-  not in it, when the duty has more than 2,048 steps, or when settling takes more than 1 s.
+- **Offered**: the whole hundredths of a volt in the design's range, at most -5.1 V to
+  +5.1 V, a little more than the stock analyser's -5 V to +5 V. Nothing is offered when a voltage in
+  the range is one neither sign gives, when 1.6 V is not in it, when the duty has more than 2,048
+  steps, or when settling takes more than 1 s.
 - **Volts to a setting** (`ThresholdCaps::setting`): the nearest duty. Where both signs reach a
   voltage, the one with the finer steps is taken, sign 0 when they are alike. So the sign changes at
   one voltage only, where the finer line ends.

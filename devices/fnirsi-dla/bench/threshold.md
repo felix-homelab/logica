@@ -30,10 +30,32 @@ lines):
 | 0 | 2.584 V - 4.369 mV x duty | from 2.58 V down, below 0 V from about duty 591 |
 | 1 | 9.316 V - 4.382 mV x duty | 9.3 V to 0.35 V |
 
-What lies outside 0.2 to 3.1 V is calculated, not measured. Logica offers sign 0 from 0.35 V to
-2.58 V so far (#431).
+The inputs settle within 39 ms after the largest jumps, a change of sign among them. A change of sign
+alone, at the same voltage, disturbs them for up to 22 ms. The driver waits 100 ms after every change of
+duty or sign.
 
-**With the driver** (#444, 2026-12-29, the same analyser, the threshold chosen in volts):
+Logica offers -5.1 V to +5.1 V (#431): sign 0 up to 2.58 V, sign 1 from 2.59 V. **Below 0.2 V and above
+3.1 V the voltage is calculated from the lines, not measured.** For sign 0 the driver keeps the line of
+2026-12-27; at -5.1 V the two lines are 8 mV apart.
+
+### Still to measure
+
+A known voltage on a wire, and the threshold at which the input switches. Rows are filled in when it
+was done, with the date and what the voltage was measured with.
+
+| Voltage on the wire | Sign | Duty by the driver | Duty at which it switched | Off by |
+|---|---|---|---|---|
+| about -5 V | 0 | | | |
+| about -4.5 V | 0 | | | |
+| about -3 V | 0 | | | |
+| about -1.5 V | 0 | | | |
+| about 4.5 V | 1 | | | |
+| about 5 V | 1 | | | |
+
+### With the driver
+
+#444, 2026-12-29, the same analyser, the threshold chosen in volts. The driver offered 0.35 V to 2.58 V
+then; the wider range has not run on a device.
 
 - 0.35 V and 2.58 V are taken; 0.2 V and 2.7 V are refused.
 - 3.3 V reads HIGH and 0 V LOW on all 32 inputs, with no threshold chosen and at 0.5, 0.9, 1.6, 2.0 and

@@ -9,10 +9,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
-- **The threshold can be chosen with Logica's firmware on the FNIRSI DLA-32 Plus,** from 0.35 V to
-  2.58 V. For 1.8 V logic choose about 0.9 V. When none is chosen it is now 1.6 V, as with FNIRSI's
-  firmware; before it was fixed at about 0.9 V. The voltages were measured on one analyser and are
-  right to about 0.05 V there. (#444)
+- **The threshold can be chosen with Logica's firmware on the FNIRSI DLA-32 Plus,** from -5.1 V to
+  +5.1 V. For 1.8 V logic choose about 0.9 V, for 5 V logic about 2.5 V. When none is chosen it is now
+  1.6 V, as with FNIRSI's firmware; before it was fixed at about 0.9 V. The voltages were measured on
+  one analyser and are right to about 0.05 V there; below 0.2 V and above 3.1 V they are calculated and
+  not yet checked. (#444, #453)
 
 ### Fixed
 
