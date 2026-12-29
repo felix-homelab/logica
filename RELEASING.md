@@ -423,8 +423,9 @@ the release of both; leaving a model out takes a pull request.
   draft (`gh release delete dla-firmware-vX.Y.Z`, without `--cleanup-tag`: the tag stays), do not
   run its workflow again, and release the fix as the next version with a release PR.
 - **Sign the description,** which approves the release, with one command from an up to date
-  checkout of `main`, with `gh` logged in. The five SHA-256s are the ones in the test record; the
-  last two options say in their names what was not tested:
+  checkout of `main`, with `gh` logged in. The five SHA-256s are the ones in the test record. In
+  the last two options "not run" means that we did not try the release's package on a DLA-16 Plus;
+  its FPGA design ran on one on 2026-12-29, with a trial firmware:
 
   ```sh
   node scripts/dla-sign.mjs --version 0.1.0 --package <.fw> --firmware <-firmware.bin> --fpga <-fpga.bin> \
