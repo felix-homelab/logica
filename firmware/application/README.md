@@ -431,7 +431,8 @@ supply while the reload is under way waits for its end.
 A design for the other model (tag 16; without the tag it is a DLA-32 Plus's) has its inputs on other
 pins. As soon as its report says so, a relay is refused with 10, and the supply goes once the host
 does not have the HSPI block. It stays off until a command or a load starts a design, which is then
-looked at anew. The FPGA loads its design by itself, so it does run for the moment until it answers;
+looked at anew. Such a design is not sent the frame that frees the inputs (below), nor restarted for
+it. The FPGA loads its design by itself, so it does run for the moment until it answers;
 both models' designs drive the same pins and start with the outputs off (#454). Tested on the
 computer only.
 

@@ -188,16 +188,16 @@ impl Commands {
             }
             return true;
         }
-        if self.inputs_pass(hardware, passed_ms) {
-            return true;
-        }
-        self.health.on_ms = self.health.on_ms.saturating_add(passed_ms);
         // not while the host has the block: it is reading the report that says so
         if self.has_another_models_design() && self.hspi.is_none() && self.fpga.is_on() {
             self.watch.supply_goes();
             self.fpga.switch(hardware, false);
             return true;
         }
+        if self.inputs_pass(hardware, passed_ms) {
+            return true;
+        }
+        self.health.on_ms = self.health.on_ms.saturating_add(passed_ms);
         // the block drives lines into the FPGA: it is the host's, or off
         if self.health.silent && self.hspi.is_none() && !self.watch.setting_up() {
             (self.health.silent, self.health.hands_off) = (false, true);
