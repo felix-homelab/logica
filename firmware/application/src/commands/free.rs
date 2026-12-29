@@ -1,10 +1,11 @@
 //! Frees the inputs once after the FPGA's first start (issue #449).
 //!
-//! An input pin that is high when the FPGA's supply comes on stays high afterwards, whatever its
-//! wire does, and a fast signal on it is not seen. While no design drives the threshold, all
-//! input pins rest high, so that is their state after plugging in. What frees them, found on the
-//! bench: the highest threshold the design can set, which pulls the pins low, and the FPGA's
-//! supply off and on while it holds.
+//! An input pin that is high when the FPGA's supply comes on is held high afterwards: at rest it
+//! ignores its wire and the threshold, and a fast signal on it may not be seen. After plugging in
+//! all inputs are in that state, presumably because no design drives the threshold yet and open
+//! pins then rest high. What frees them, found on the bench: the highest threshold the design can
+//! set, which pulls the pins low, and the FPGA's supply off and on while it holds. Wires that are
+//! high all that time and then come off without going low stay the known gap (`README.md`).
 //!
 //! So the first design that answers after plugging in gets a start frame with that threshold.
 //! Such a frame alone captures nothing: sampling begins with the first credit, and none is given.

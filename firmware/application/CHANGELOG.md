@@ -14,6 +14,14 @@ The firmware is experimental and has run on one analyser only.
 - On an analyser that is neither a DLA-32 Plus nor a DLA-16 Plus the firmware switches nothing on.
   It still answers over USB, and Logica says why it cannot capture. (#455)
 
+### Fixed
+
+- Inputs no longer stay HIGH when a signal begins after the analyser was plugged in. To free them, the
+  firmware restarts the FPGA once after plugging in, so the analyser is ready about 2 seconds later
+  than before. Known gap: an input whose wire is HIGH during this restart and is then taken off
+  without going LOW can still stay HIGH; plugging the analyser in again with
+  the wire LOW or open frees it. (#458)
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

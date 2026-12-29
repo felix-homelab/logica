@@ -403,7 +403,7 @@ a driver from before ignores them.
 | Byte 13 | The design |
 |---|---|
 | 0 | the FPGA has no supply |
-| 1 | starting: it loads its image, or has not been asked yet |
+| 1 | starting: it loads its image, has not been asked yet, or the [inputs are being freed](#freeing-the-inputs-at-the-start) |
 | 2 | answered with a report of interface 1 |
 | 3 | silent, also after one reload |
 | 4 | its report names another interface (tag 14, [packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)) |
@@ -430,6 +430,57 @@ supply while the reload is under way waits for its end.
 The driver turns these into the sentence in the device list and at opening (`driver/src/why.rs`);
 an analyser whose design is starting, silent, of another interface or not reporting is listed as
 one that cannot capture.
+
+### Freeing the inputs at the start
+
+An input pin that is high when the FPGA's supply comes on is held high afterwards: at rest it ignores
+its wire and the threshold, and a fast signal on it may not be seen at all
+([#449](https://github.com/felix-homelab/logica/issues/449)). After plugging in that is the state of
+all 32 inputs, presumably because no design drives the threshold yet and the open inputs then rest
+high. So the firmware
+restarts the FPGA once, at the highest threshold, which pulls the pins low (`src/commands/free.rs`):
+
+1. Once a computer is there, it asks the design for its report, from 1.8 s after the supply came on.
+2. It sends a start frame with duty 0 and sign 0, the highest threshold of that sign. Nothing is
+   captured, as sampling begins with the first credit and none is given.
+3. After 0.2 s it switches the supply off, and after 0.2 s on again. The design loads anew and has its
+   normal threshold from then on.
+
+Describe says "starting" until the second start has answered, by calculation a bit over 4 s after
+plugging in instead of about 2 s. It happens once for each start of the firmware, and once more after
+the reload of a silent design. It is never done over and over: a design that stays silent is asked 16
+times and then left to the check above. A design of another interface is sent nothing.
+
+Beside commands of the host:
+
+- A host that has the link to the FPGA, or an output on, keeps the design as it is. The restart comes
+  when it has left the design alone for 1 s.
+- `supply off`, `supply reload` and `0xD6` have the highest threshold set first, so their own restart
+  frees the inputs too. They take 0.2 s longer.
+- A command that takes the supply or the FPGA in hand ends the firmware's own restart, as what the
+  host loads next would be lost. If it comes before the design has answered, in the first 2 s, the
+  inputs stay held until the next `supply reload`. Logica sends no such command.
+
+Measured on 2026-12-29 with the design `4e2f4f03` on one DLA-32 Plus, by commands from the computer
+with the same two times. All 32 inputs were held before each round, and "silent" is an input without
+an edge from a 20 M steps/s signal:
+
+| The wires during the restart | Silent at the highest threshold | Silent at the normal one |
+|---|---|---|
+| open | 0 | 24 |
+| LOW | 0 | 24 |
+| HIGH, then open before the supply returns | 0 | 24 |
+| HIGH until the signal begins, as an idle UART | 0 | 0 |
+| **HIGH throughout, then open, then the signal** | **24** | 24 |
+
+- **The last row is a known gap:** wires that are HIGH during the whole restart and then come off
+  without going LOW leave their inputs held. Freeing them in the running design is an idea for later
+  ([#457](https://github.com/felix-homelab/logica/issues/457)).
+- The shortest times that worked were 20 ms at the high threshold and 50 ms without the supply; the
+  shortest cut two commands can make, about 10 ms, did not work. Duty 200 did not work either.
+- Cutting the first load short does not help: the design has to run with the high threshold.
+- **Not yet run on a device:** the firmware doing this by itself. Unit tests cover it with a made-up
+  chip; the emulator only checks the stream.
 
 ### Two images that both say 0.1.0
 
