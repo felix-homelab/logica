@@ -3,7 +3,7 @@
 // result only if it passes the gate in gateware/release.json (gateware/README.md, "The build for a
 // release"; issue #240, section 7).
 //
-//   node scripts/gateware-build.mjs --commit <40 hex digits> --out <folder>
+//   node scripts/gateware-build.mjs --commit <40 hex digits> --out <folder> [--pins <file>]
 //
 // Which design that is, with its build script, seeds and interface number, stands in
 // gateware/release.json at that commit and nowhere else.
@@ -25,7 +25,7 @@ import { crc32 } from 'node:zlib';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PINS = 'gateware/release.json';
-const USAGE = 'usage: gateware-build.mjs --commit <40 hex digits> --out <folder>';
+const USAGE = 'usage: gateware-build.mjs --commit <40 hex digits> --out <folder> [--pins gateware/release-dla16.json]';
 /** Milliseconds, but for `tries`; `build` is for each placement tried. A build of one takes about five
  * minutes (issue #240), one of four took 35. */
 const LIMITS = { request: 30_000, download: 300_000, queue: 600_000, build: 1_800_000, poll: 5_000, pause: 5_000, tries: 4 };
@@ -63,13 +63,13 @@ function fileAt(root, commit, path) {
   }
 }
 
-/** What gateware/release.json asks for. An entry that is missing would weaken the gate, so it stops. */
-export function readPins(bytes) {
+/** What gateware/release.json, or `from`, asks for. An entry that is missing would weaken the gate, so it stops. */
+export function readPins(bytes, from = PINS) {
   let pins;
   try {
     pins = JSON.parse(bytes);
   } catch {
-    stop(`${PINS} is not valid JSON. Correct it.`);
+    stop(`${from} is not valid JSON. Correct it.`);
   }
   const right = {
     project: isText,
@@ -87,44 +87,55 @@ export function readPins(bytes) {
     criticals: (v) => Array.isArray(v) && v.every((c) => isText(c?.code) && isId(c.count) && Array.isArray(c.texts) && c.texts.every(isText)),
   };
   for (const [name, check] of Object.entries(right)) {
-    if (!isObject(pins) || !check(pins[name])) stop(`${PINS} has no valid "${name}". The gate needs every entry; correct the file.`);
+    if (!isObject(pins) || !check(pins[name])) stop(`${from} has no valid "${name}". The gate needs every entry; correct the file.`);
   }
   const strange = Object.keys(pins).find((name) => !(name in right));
-  if (strange !== undefined) stop(`${PINS} has "${strange}", which this script does not know, so it would not be checked.`);
+  if (strange !== undefined) stop(`${from} has "${strange}", which this script does not know, so it would not be checked.`);
   return pins;
 }
 
 /**
  * What the bitstream is made from at a commit: the pins and the SHA-256 of each file that goes in,
- * which are gateware/release.json, the build script and every source and constraint it names.
+ * which are gateware/release.json (or `from`), the build script and every source and constraint it names.
  */
-export function designAt(root, commit) {
+export function designAt(root, commit, from = PINS) {
   const files = {};
   const take = (path) => {
     const bytes = fileAt(root, commit, path);
     files[path] = sha256(bytes);
     return bytes.toString('utf8');
   };
-  const pins = readPins(take(PINS));
+  const pins = readPins(take(from), from);
   let top;
   let sources = 0;
+  let merged = false;
+  let constraints = 0;
   for (const line of take(pins.script).split('\n').map((l) => l.trim())) {
     top = /^compile -top_module (\w+)$/.exec(line)?.[1] ?? top;
     // Anywhere in the line: a loop could name files too.
-    if (line.startsWith('#') || !/\badd_|\bsource\b/.test(line)) continue;
-    const named = /^add_(?:design|constraint) "\$here\/([\w./-]+)"$/.exec(line)?.[1];
+    const adds = /\badd_|\bsource\b/.test(line);
+    if (line.startsWith('#') || (!adds && !line.includes('$here/'))) continue;
+    // Constraints that the script puts together from files, each named in a line of its own.
+    if (line === 'add_constraint $merged') {
+      merged = true;
+      continue;
+    }
+    const one = line.split('$here/').length === 2;
+    const named = one && (adds ? /^add_(?:design|constraint) "\$here\/([\w./-]+)"$/ : /"\$here\/([\w./-]+)"/).exec(line)?.[1];
     const path = named && posix.join(posix.dirname(pins.script), named);
     if (!path || path.startsWith('..')) stop(`${pins.script} has a line that this script cannot follow to a file: ${quoted(line)}. Teach designAt() to read it.`);
     if (/^\s*`include|\$readmem/m.test(take(path))) stop(`${path} reads a further file, which would go unnoticed when it changes. Teach designAt() to follow it.`);
     sources += 1;
+    if (!adds) constraints += 1;
   }
-  if (sources === 0) stop(`${pins.script} names no sources. Check "script" in ${PINS}.`);
-  if (top !== pins.top) stop(`${pins.script} builds ${top}, and ${PINS} asks for ${pins.top}. Make them agree.`);
+  if (sources === 0) stop(`${pins.script} names no sources. Check "script" in ${from}.`);
+  if (merged !== (constraints > 0)) stop(`${pins.script} puts constraints together in a way that this script cannot follow to files. Teach designAt() to read it.`);
+  if (top !== pins.top) stop(`${pins.script} builds ${top}, and ${from} asks for ${pins.top}. Make them agree.`);
   return { pins, files };
 }
 
 /** Everything that speaks against a finished build. What the answer does not say speaks against it. */
-export function judge(build, pins, commit) {
+export function judge(build, pins, commit, from = PINS) {
   const against = [];
   const need = (right, text) => {
     if (!right) against.push(text);
@@ -157,7 +168,7 @@ export function judge(build, pins, commit) {
     need(c.period_ns === period, `The clock ${name} was checked for a period of ${c.period_ns} ns instead of ${period} ns.`);
     need(isCount(c.setup_ps) && isCount(c.hold_ps) && c.failing === 0, `The clock ${name} misses timing or does not say: setup ${c.setup_ps} ps, hold ${c.hold_ps} ps, ${c.failing} failing.`);
   }
-  for (const c of clocks) need(Object.hasOwn(pins.clocks, c?.name), `The timing report has a clock that ${PINS} does not know: ${quoted(c?.name)}.`);
+  for (const c of clocks) need(Object.hasOwn(pins.clocks, c?.name), `The timing report has a clock that ${from} does not know: ${quoted(c?.name)}.`);
   // One of the two may be null between clocks: no path of that kind.
   const fine = (ps) => ps === null || isCount(ps);
   need(
@@ -181,12 +192,12 @@ export function judge(build, pins, commit) {
     const known = pins.criticals.find((c) => c.code === g?.code);
     const texts = Array.isArray(g?.examples) ? g.examples.map((e) => e?.text) : [];
     if (g?.severity !== 'critical' || !known) {
-      against.push(`A critical message that ${PINS} does not know: ${quoted(g?.code)}, ${quoted(texts[0])}.`);
+      against.push(`A critical message that ${from} does not know: ${quoted(g?.code)}, ${quoted(texts[0])}.`);
       continue;
     }
     need(isId(g.count) && g.count <= known.count, `${g.count} critical messages ${known.code} instead of at most ${known.count}.`);
     need(texts.length === g.count, `The answer shows ${texts.length} of ${g.count} critical messages ${known.code}, so not all could be checked.`);
-    for (const text of new Set(texts)) need(known.texts.includes(text), `A critical message ${known.code} with a text that ${PINS} does not know: ${quoted(text)}.`);
+    for (const text of new Set(texts)) need(known.texts.includes(text), `A critical message ${known.code} with a text that ${from} does not know: ${quoted(text)}.`);
   }
 
   const files = Array.isArray(build.artifacts) ? build.artifacts.filter((a) => posix.basename(String(a?.name)) === pins.bitstream.name) : [];
@@ -334,7 +345,8 @@ async function run(options, { env, root, limits, say }) {
   const commit = options.commit;
   if (!isCommit(commit) || !options.out) stop(USAGE);
   const at = { ...access(env), limits };
-  const { pins, files } = designAt(root, commit);
+  const from = options.pins ?? PINS;
+  const { pins, files } = designAt(root, commit, from);
   const before = earlier(options.out, pins, commit);
 
   const { runners_online: runners } = await persistently(at, () => json(at, 'GET', '/api/status'));
@@ -354,8 +366,8 @@ async function run(options, { env, root, limits, say }) {
     const { step, code, text } = build.stats?.failure ?? {};
     stop(`Build ${id} ended as ${build.state}${isText(step) ? ` in the step ${quoted(step)}` : ''}: ${isText(code) ? `${quoted(code)}, ` : ''}${quoted(text || build.error)}. Its log is on the server. Correct the cause, then build again.`);
   }
-  const against = judge(build, pins, commit);
-  if (against.length > 0) stop(`Build ${id} does not pass the gate, and nothing was kept:\n${against.map((a) => `  - ${a}`).join('\n')}\nCorrect the design. Change ${PINS} only when the difference is meant, in a reviewed pull request.`);
+  const against = judge(build, pins, commit, from);
+  if (against.length > 0) stop(`Build ${id} does not pass the gate, and nothing was kept:\n${against.map((a) => `  - ${a}`).join('\n')}\nCorrect the design. Change ${from} only when the difference is meant, in a reviewed pull request.`);
 
   const file = build.artifacts.find((a) => posix.basename(a.name) === pins.bitstream.name);
   const bytes = await download(at, id, file);
@@ -396,7 +408,7 @@ export async function main(args, { env = process.env, root = ROOT, limits = {}, 
   try {
     let options;
     try {
-      options = parseArgs({ args, options: { commit: { type: 'string' }, out: { type: 'string' } } }).values;
+      options = parseArgs({ args, options: { commit: { type: 'string' }, out: { type: 'string' }, pins: { type: 'string' } } }).values;
     } catch {
       stop(USAGE);
     }

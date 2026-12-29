@@ -309,6 +309,38 @@ test('the design is read from the commit, and only when all of it is understood'
   ]) assert.throws(() => designAt(root, commit(files)), message);
 });
 
+test('constraints put together from files are followed to each of them', async (t) => {
+  const { root, commit, script } = repository(t);
+  const line = 'add_constraint "$here/constraints/top.fdc"\n';
+  assert.ok(script.includes(line));
+  const parts = 'foreach l [lines_of "$here/constraints/top.fdc"] { lappend all $l }\nputs $f [lines_of "$here/other/pins.fdc"]\n';
+  const merged = `${parts}add_constraint $merged\n`;
+  const pins = { 'gateware/made/other/pins.fdc': 'define_attribute\n' };
+  const at = (text) => designAt(root, commit({ ...pins, [PINS.script]: text }));
+  assert.ok('gateware/made/other/pins.fdc' in at(script.replace(line, merged)).files);
+  assert.equal(Object.keys(at(script.replace(line, merged)).files).length, 6);
+  for (const wrong of [
+    'add_constraint $merged\n',
+    parts,
+    merged.replace('top.fdc', '*.fdc'),
+    merged.replace('"$here/other/pins.fdc"', '"$here/other/pins.fdc" "$here/rtl/top.v"'),
+    merged.replace('$merged', '$other'),
+  ]) assert.throws(() => at(script.replace(line, wrong)), /cannot follow to (a file|files)/, wrong);
+});
+
+test('another design is built from pins of its own', async (t) => {
+  const repo = repository(t);
+  const from = 'gateware/release-other.json';
+  const commit = repo.commit({ [from]: JSON.stringify({ ...PINS, interface: 7 }), 'gateware/release.json': 'broken' });
+  const out = join(repo.root, 'out');
+  const { code, text } = await run(t, { build: goodBuild(commit) }, { repo, args: ['--commit', commit, '--out', out, '--pins', from] });
+  assert.equal(code, 0, text);
+  const design = JSON.parse(readFileSync(join(out, 'design.json')));
+  assert.equal(design.interface, 7);
+  assert.ok(from in design.files && !('gateware/release.json' in design.files));
+  assert.throws(() => designAt(repo.root, commit), /release\.json is not valid JSON/);
+});
+
 test('the pins must be whole', () => {
   assert.throws(() => readPins('{'), /not valid JSON/);
   for (const name of Object.keys(PINS)) assert.throws(() => readPins(JSON.stringify({ ...PINS, [name]: undefined })), new RegExp(`no valid "${name}"`));
@@ -316,14 +348,14 @@ test('the pins must be whole', () => {
   assert.throws(() => readPins(JSON.stringify({ ...PINS, hold: 1 })), /has "hold"/);
 });
 
-test("the repository's own pins and release design can be read", (t) => {
+for (const own of ['gateware/release.json', 'gateware/release-dla16.json']) test(`the repository's own ${own} and its design can be read`, (t) => {
   // From the working copy, so that it holds in a change that is not committed yet.
   const { root, commit } = repository(t);
-  const { script } = readPins(readFileSync(join(ROOT, 'gateware/release.json')));
-  const files = Object.fromEntries(['gateware/release.json', script].map((path) => [path, readFileSync(join(ROOT, path))]));
-  for (const [, path] of files[script].toString().matchAll(/^add_\w+ "\$here\/(.+)"/gm)) {
+  const { script } = readPins(readFileSync(join(ROOT, own)));
+  const files = Object.fromEntries([own, script].map((path) => [path, readFileSync(join(ROOT, path))]));
+  for (const [, path] of files[script].toString().matchAll(/"\$here\/([\w./-]+)"/g)) {
     const full = join(dirname(script), path);
     files[full] = readFileSync(join(ROOT, full));
   }
-  assert.equal(Object.keys(designAt(root, commit(files)).files).length, Object.keys(files).length);
+  assert.equal(Object.keys(designAt(root, commit(files), own).files).length, Object.keys(files).length);
 });
