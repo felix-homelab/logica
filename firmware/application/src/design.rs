@@ -22,6 +22,10 @@ const TAG_INTERFACE: u32 = 14;
 /// The design interface this firmware is made for (`design::INTERFACE` of the protocol crate).
 /// A report that does not say is of the first one.
 pub const INTERFACE: u32 = 1;
+/// The newest interface whose start frame this firmware knows (`design::INTERFACE_CHANGES`). The
+/// release design has it. The host works with such a design by itself; what the firmware sends to
+/// it is the same as for interface 1.
+pub const NEWEST_INTERFACE: u32 = 2;
 const STATUS_WORDS: u32 = 6;
 const MEMORY_PRESENT: u32 = 0x01;
 const MEMORY_CALIBRATED: u32 = 0x02;
@@ -62,6 +66,8 @@ pub struct Design {
     pub outputs_nonce: u16,
     /// Its interface number is [`INTERFACE`].
     pub fits: bool,
+    /// Its start frame has the threshold where this firmware puts it: interfaces 1 and 2.
+    pub start_known: bool,
 }
 
 fn crc(words: &[u32]) -> u32 {
@@ -102,6 +108,7 @@ pub fn read(words: &[u32; MOST_WORDS]) -> Option<Design> {
         outputs_on: outputs.map(|(on, _)| on),
         outputs_nonce: outputs.map_or(0, |(_, nonce)| nonce),
         fits: interface == INTERFACE,
+        start_known: (INTERFACE..=NEWEST_INTERFACE).contains(&interface),
     })
 }
 

@@ -22,27 +22,27 @@ fn pass(commands: &mut Commands, chip: &mut Chip, milliseconds: u32) {
     }
 }
 
-fn state(commands: &mut Commands, chip: &mut Chip) -> u8 {
+pub(super) fn state(commands: &mut Commands, chip: &mut Chip) -> u8 {
     let reply = send(commands, chip, &[MARK, DESCRIBE]).unwrap();
     assert_ne!(reply[12] & CAN_SAY_STATE, 0);
     reply[13]
 }
 
 /// Started, and a computer has set it up.
-fn plugged_in(words: Vec<u32>) -> (Commands, Chip) {
+pub(super) fn plugged_in(words: Vec<u32>) -> (Commands, Chip) {
     let (mut commands, chip) = with_design(words);
     commands.set_link(LINK_USB3);
     commands.host_set_up();
     (commands, chip)
 }
 
-fn reloads(chip: &Chip) -> usize {
+pub(super) fn reloads(chip: &Chip) -> usize {
     // the first "on" is the start's
     chip.supply.iter().filter(|&&step| step == Supply::Off).count()
 }
 
 /// Nothing comes back from the FPGA any more; gives the design that did.
-fn silence(chip: &mut Chip) -> crate::hspi::tests::Design {
+pub(super) fn silence(chip: &mut Chip) -> crate::hspi::tests::Design {
     chip.link.silent_at = Some(chip.link.count);
     chip.link.design.take().unwrap()
 }
@@ -58,7 +58,7 @@ fn until_the_reload(commands: &mut Commands, chip: &mut Chip) {
 }
 
 /// A report that also names this interface.
-fn of_interface(number: u32) -> Vec<u32> {
+pub(super) fn of_interface(number: u32) -> Vec<u32> {
     let mut words = report(|_| {});
     words.pop();
     words.extend([u32::from(TAG_INTERFACE) << 16 | 1, number]);
