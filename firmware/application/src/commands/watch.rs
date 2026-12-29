@@ -32,7 +32,7 @@ pub const LIGHT_AGAIN_MS: u32 = 1_000;
 /// How often the light is tried, and "off" for a design that may never have had an output on.
 pub const TRIES: u8 = 10;
 /// The host's configuration of the block (`HSPI_CFG_TOGGLE`, `HSPI_AUX_PLAIN`).
-const CFG: Config = Config { cfg: 0x4B, aux: 0x21 };
+pub(super) const CFG: Config = Config { cfg: 0x4B, aux: 0x21 };
 /// How long the design is given to answer.
 const ANSWER_MS: u8 = 5;
 
@@ -283,13 +283,13 @@ impl Commands {
     }
 }
 
-fn send<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: &[u32]) -> bool {
+pub(super) fn send<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: &[u32]) -> bool {
     hardware.hspi_put(0, words);
     #[allow(clippy::cast_possible_truncation)]
     send_frame(hardware, config, user, words.len() as u16).done
 }
 
-fn ask<H: Hardware>(hardware: &mut H, config: Config) -> Answer {
+pub(super) fn ask<H: Hardware>(hardware: &mut H, config: Config) -> Answer {
     let mut reply = [0; super::REPLY_BYTES];
     ask_design(hardware, config, ANSWER_MS, &mut reply);
     if reply[4] != super::ASKED_ANSWERED {

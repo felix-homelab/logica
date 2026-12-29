@@ -22,6 +22,10 @@ The firmware is experimental and has run on one analyser only.
   It still answers over USB, and Logica says why it cannot capture. (#455)
 - The FPGA design says which model it is made for. The firmware switches a design for the other model
   off instead of sending samples from the wrong inputs. (#456)
+- After plugging in, the firmware restarts the FPGA once, so that the inputs see a signal that begins
+  later. The analyser is ready about 4 seconds after plugging in. Known gap: an input whose wire is
+  HIGH during this restart and is then taken off without going LOW can stay HIGH; plugging the
+  analyser in again with the wire LOW or open frees it. (#458)
 
 [Unreleased]: https://github.com/felix-homelab/logica/commits/main/firmware/application
 [0.1.0]: https://github.com/felix-homelab/logica/releases/tag/dla-firmware-v0.1.0

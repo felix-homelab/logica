@@ -265,6 +265,8 @@ pub const SUPPLY_OFF_AND_ON: u8 = 2;
 
 type Reply = [u8; REPLY_BYTES];
 
+mod free;
+pub use free::{ASKS, FIRST_ASK_MS, HIGH_MS, HIGHEST_THRESHOLD, LINK_LEFT_MS};
 mod health;
 pub use health::{LOAD_MS, SILENT_TRIES, UNKNOWN_MODEL};
 mod watch;
@@ -491,7 +493,7 @@ impl Commands {
         if !self.fpga.is_known() && drives_the_board(command) {
             return refuse(command, reply, REFUSED_MODEL);
         }
-        self.host_takes_the_fpga(hardware, code);
+        self.host_takes_the_fpga(hardware, command);
         let [major, minor, patch] = FIRMWARE_VERSION;
         let mut result = [0; REPLY_BYTES];
         let mut done = true;
@@ -531,7 +533,7 @@ impl Commands {
                     | CAN_GUARD_OUTPUTS
                     | CAN_SAY_STATE
                     | CAN_RECORD_FAILURE;
-                result[13] = self.health.design_byte(&self.fpga);
+                result[13] = self.health.design_byte(&self.fpga, self.host_works());
                 result[14] = self.health.usb2_byte(self.link);
             }
             ENTER_BOOTLOADER => {
@@ -926,6 +928,7 @@ mod tests {
     mod bench;
     mod edges;
     mod failure;
+    mod free;
     mod health;
     mod link;
     mod model;
