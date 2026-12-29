@@ -185,7 +185,8 @@ impl Chip {
             events: VecDeque::new(),
             link_flags: 0,
             // the HSPI block is set up for the design first
-            commands: [vec![0x0A, 0xDC, 1, 0x4B, 0x21], stream.to_vec()].into(),
+            // trial build: it starts without the FPGA's supply, so that comes first
+            commands: [vec![0x0A, 0xD2, 1], vec![0x0A, 0xDC, 1, 0x4B, 0x21], stream.to_vec()].into(),
             stage: 0,
             frames: VecDeque::new(),
             last_frame: 0,
