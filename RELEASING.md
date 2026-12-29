@@ -281,7 +281,8 @@ node scripts/gateware-build.mjs --commit <40 hex digits> --out target/dla-releas
 - The commit has to be pushed, and on `main` or a release branch. The script does not check the
   second: GitHub also serves commits of forks under this repository's address.
 - [What the result must be like](gateware/README.md#the-build-for-a-release) is in
-  `gateware/release.json`. A run that fails keeps nothing and says what to do.
+  `gateware/release.json`. A run that fails keeps nothing and says what to do. The DLA-16 Plus's
+  design has `gateware/release-dla16.json`, named with `--pins`.
 - **Limits:** a build that waits for 10 minutes, or is not done after 30 for each placement it
   tries (`seeds`), is cancelled. A run that is
   itself stopped, with Ctrl+C for example, leaves its build running on the server.
@@ -369,13 +370,32 @@ and its version should name what an analyser holds, not which release of the app
 
 ## DLA firmware releases
 
-The firmware package for the DLA-32 Plus is released apart from Logica (ADR 0025), so that a new
-firmware or FPGA design needs no new Logica. The workflow `release-dla-firmware`
+The firmware package is released apart from Logica (ADR 0025), so that a new firmware or FPGA design
+needs no new Logica. One release holds the packages of both models, with one version, changelog,
+description and signature (#454). The workflow `release-dla-firmware`
 (`.github/workflows/release-dla-firmware.yml`) builds it.
 
+**The DLA-16 Plus's files are experimental:** our firmware has never run on that model. Their names,
+the package, the description and the release page say so. A fault in the files of either model blocks
+the release of both; leaving a model out takes a pull request.
+
+| File | What it is |
+|---|---|
+| `logica-dla32-X.Y.Z.fw`, `logica-dla16-X.Y.Z-experimental.fw` | the package for each model, which Logica installs |
+| the same names with `-fpga.bin` and `-design.json` | its FPGA image, and how that was built |
+| `logica-dla-X.Y.Z-firmware.bin` | the MCU firmware, the same in both packages |
+| `logica-dla-X.Y.Z.json`, later with `.sig` | the description of all of them, and the signature |
+| `SHA256SUMS` | the SHA-256 of every file |
+
 - **Version:** [above](#the-dlas-firmware-version). `firmware/application/CHANGELOG.md` is the
-  package's changelog, and `firmware/application/needs.json` names the oldest Logica and
-  bootloader the package works with; change it when that changes.
+  package's changelog, and `firmware/application/needs.json` names for each model the
+  oldest Logica and bootloader the package works with; change it when that changes. The DLA-32 Plus
+  needs Logica 0.3.1, the oldest that was tried with a firmware that is ready about 4 seconds after
+  plugging in (#458). The DLA-16 Plus needs Logica 0.4.0, the first that knows a package marked as
+  never run on its model and warns before it installs one (#454).
+- **Logica first.** Logica 0.4.0 is released before the first firmware release that holds a package
+  for the DLA-16 Plus. If it gets another number, correct `needs.json`, this section, the release
+  notice, the firmware's changelog and `docs/user/dla-firmware.md`.
 - **Release PR,** titled `chore(release): dla-firmware X.Y.Z`, with the `no-changelog` label: it
   sets the version in `firmware/application/Cargo.toml` and renames `## [Unreleased]` in the
   package's changelog to `## [X.Y.Z] - YYYY-MM-DD`, with a new empty `## [Unreleased]` above it.
@@ -384,25 +404,30 @@ firmware or FPGA design needs no new Logica. The workflow `release-dla-firmware`
   `git tag -s dla-firmware-vX.Y.Z --cleanup=verbatim -F <file>`, then
   `git push origin dla-firmware-vX.Y.Z`.
 - **Build.** The workflow first checks the tag (annotated, its signature verified by GitHub, on
-  `main`), the version and the changelog. Approve the job "Make the DLA firmware package" for the
+  `main`), the version and the changelog. Approve the job "Make the DLA firmware packages" for the
   environment `dla-build`. It
-  has the [FPGA design](#the-dlas-fpga-design) built, makes the package, attests the files and
+  has both [FPGA designs](#the-dlas-fpga-design) built, makes the packages, attests the files and
   prints their SHA-256. The result is a **draft** release `DLA firmware X.Y.Z`, never the latest
-  one, with `logica-dla32-X.Y.Z.fw`, both images, `-design.json`, the description
-  `logica-dla32-X.Y.Z.json` and `SHA256SUMS`.
+  one, with the files above.
 - **Test the draft's files.** They are what gets published. Note in the test record the SHA-256
   of the `.fw` and of both images that you tested (`shasum -a 256` on the files you installed).
   Tests count for an image by its SHA-256: when both images equal tested ones and the bootloader
   is the same, install the draft's `.fw` with the app, compare what the analyser holds, unplug it
   and plug it in once, and make one capture per channel group. Otherwise all tests run again.
+- **"Tested" means less for the DLA-16 Plus.** Its FPGA image is loaded on a DLA-32 Plus from the
+  bench, without writing the flash, and captures there with its 16 inputs, which are IN6 to IN13 and
+  IN22 to IN29. Its package is checked on the computer. Note the SHA-256 of its `.fw` and its
+  `-fpga.bin` too, with the words "not run on this model".
 - **A draft that fails** its tests is not published, and its number is not used again. Delete the
   draft (`gh release delete dla-firmware-vX.Y.Z`, without `--cleanup-tag`: the tag stays), do not
   run its workflow again, and release the fix as the next version with a release PR.
 - **Sign the description,** which approves the release, with one command from an up to date
-  checkout of `main`, with `gh` logged in. The three SHA-256s are the ones in the test record:
+  checkout of `main`, with `gh` logged in. The five SHA-256s are the ones in the test record; the
+  last two options say in their names what was not tested:
 
   ```sh
-  node scripts/dla-sign.mjs --version 0.1.0 --package <.fw> --firmware <-firmware.bin> --fpga <-fpga.bin>
+  node scripts/dla-sign.mjs --version 0.1.0 --package <.fw> --firmware <-firmware.bin> --fpga <-fpga.bin> \
+    --dla16-package-not-run <-experimental.fw> --dla16-fpga-not-run <-experimental-fpga.bin>
   ```
 
   It downloads the draft, checks every file against `SHA256SUMS`, verifies the build attestation of
@@ -410,11 +435,12 @@ firmware or FPGA design needs no new Logica. The workflow `release-dla-firmware`
   built again until it is signed: if it was, and holds other files, nothing is signed and the
   command says which file differs. Then it signs with the key that signs the tags
   (`git config user.signingkey`, namespace `logica-dla-firmware`) and adds
-  `logica-dla32-X.Y.Z.json.sig` to the draft. A run of the workflow stops at a signed draft.
+  `logica-dla-X.Y.Z.json.sig` to the draft. It refuses a description that says our firmware has run
+  on a DLA-16 Plus. A run of the workflow stops at a signed draft.
 - **Publish:** `gh release edit dla-firmware-vX.Y.Z --draft=false --latest=false`. Then check that
   [the latest release](https://github.com/felix-homelab/logica/releases/latest) is still Logica's.
 - **A trial without a tag:** run the workflow by hand on `main`
-  (`gh workflow run release-dla-firmware.yml`). It makes the package as an artifact of the run and
+  (`gh workflow run release-dla-firmware.yml`). It makes the files as an artifact of the run and
   publishes nothing.
 
 ## Maintenance branches

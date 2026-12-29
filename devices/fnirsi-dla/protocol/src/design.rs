@@ -26,14 +26,15 @@
 
 use core::fmt;
 
+use crate::ours::{MODEL_DLA16, MODEL_DLA32, model_name};
 use crate::packed::crc32;
 
 pub mod features;
 pub mod status;
 
 pub use features::{
-    BOARD_THRESHOLD, Features, OutputCaps, SETTINGS_VERSION, SettingsCaps, TAG_BLOCKS, TAG_OUTPUTS,
-    TAG_SETTINGS, TAG_THRESHOLD, TAG_TRIGGER, THRESHOLD_STEPS, ThresholdCaps, ThresholdLine,
+    BOARD_THRESHOLD, Features, OutputCaps, SETTINGS_VERSION, SettingsCaps, TAG_BLOCKS, TAG_MODEL,
+    TAG_OUTPUTS, TAG_SETTINGS, TAG_THRESHOLD, TAG_TRIGGER, THRESHOLD_STEPS, ThresholdCaps, ThresholdLine,
     ThresholdSetting, TriggerCaps,
 };
 pub use status::{Status, StatusError, TriggerState};
@@ -324,6 +325,8 @@ pub fn fast_release(pattern: bool, calibrated: bool) -> Report {
     // gateware/fast/rtl/fast_trigger.v looks at the divider's samples, so at every input and
     // folded too; rtl/trigger_gate.v keeps the block before
     report.version = [0, 9, 0];
+    // gateware/fast/constraints: the inputs are on the DLA-32 Plus's pins
+    report.features.model = Some(MODEL_DLA32);
     report.features.trigger = Some(TriggerCaps {
         levels: 16,
         most_count: 255,
@@ -356,6 +359,17 @@ pub fn fast_needed(pattern: bool, calibrated: bool) -> Report {
     report
 }
 
+/// The same design for the DLA-16 Plus (gateware/fast, "The DLA-16 Plus"; issue #454): [`fast_needed`]
+/// with 16 inputs, so without 32 lanes, and made for that model.
+pub fn fast_dla16(pattern: bool, calibrated: bool) -> Report {
+    let mut report = fast_needed(pattern, calibrated);
+    report.name = if pattern { "fast dla16 pattern" } else { "fast dla16" }.to_string();
+    report.modes.retain(|mode| mode.lanes <= 16);
+    report.inputs = 16;
+    report.features.model = Some(MODEL_DLA16);
+    report
+}
+
 /// A report from the checksummed words of its fields: for tests, and for the design's simulation
 /// to be compared with. `fields` are whole fields (a header word and its body, one after the
 /// other).
@@ -380,6 +394,26 @@ impl Report {
         (interface > INTERFACE_CHANGES).then(|| {
             format!(
                 "The analyser's FPGA design has interface {interface}, and this version of Logica knows them up to {INTERFACE_CHANGES}, so it cannot capture with it. Update Logica."
+            )
+        })
+    }
+
+    /// The model byte of the analyser the design is made for. A design that does not say is from
+    /// before there was one for the DLA-16 Plus.
+    pub fn made_for(&self) -> u8 {
+        self.features.model.unwrap_or(MODEL_DLA32)
+    }
+
+    /// Why the design is the wrong one for an analyser with this model byte, in words for the
+    /// person: the channels would be read from other pins than the ones with the signals. `None` when
+    /// it is the right one.
+    pub fn wrong_for(&self, model: u8) -> Option<String> {
+        let name = |byte| model_name(byte).map_or("not known", |(name, _)| name);
+        (self.made_for() != model).then(|| {
+            format!(
+                "Its FPGA design is made for another model ({}) than this one ({}), so its channels would show the wrong inputs and it cannot capture. Update its firmware, which writes the right design too.",
+                name(self.made_for()),
+                name(model),
             )
         })
     }
@@ -543,7 +577,7 @@ impl Report {
             }
             let body = &words[at + 1..at + 1 + length];
             at += 1 + length;
-            if (1..=TAG_BLOCKS).contains(&tag) {
+            if (1..=TAG_MODEL).contains(&tag) {
                 // a tag that is known twice is a design that is wrong, not one that is newer
                 if seen & (1 << tag) != 0 {
                     return Err(ReportError::Malformed("a field is there twice"));

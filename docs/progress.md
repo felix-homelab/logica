@@ -115,11 +115,11 @@ Logica
     │   ├── [~] An analyser with our firmware can be updated from the app, and says when it
     │   │       needs it (#315): tested on the computer; the update ran on a device once
     │   ├── [~] A package for the DLA-16 Plus is marked "never ran on this model", and is installed
-    │   │       only after the person ticked that they know (#454): tested on the computer; there
-    │   │       is no such package yet
+    │   │       only after the person ticked that they know (#454): tested on the computer; the
+    │   │       release workflow makes such a package, and none is published yet
     │   ├── [x] A page for owners (docs/user/dla-firmware.md): in the repository
     │   ├── [~] Releases of its own (dla-firmware-v*, signed description): the workflow is
-    │   │       written; no tag has run it
+    │   │       written, for the packages of both models in one release (#454); no tag has run it
     │   └── [~] A release carries it: the script that has the FPGA design built for it and
     │           checks the result, and the one that says whether an approved package is
     │           unchanged, are tested against a made-up build server. The release workflow
@@ -136,8 +136,9 @@ Logica
     │   ├── [x] The host lists an analyser that runs it; on USB 2 it says why it cannot
     │   │       capture
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
-    │   ├── [~] On a model it does not know it drives nothing and says why (#454): tested on the
-    │   │       computer, not run on a device
+    │   ├── [~] On a model it does not know it drives nothing, and a design made for the other
+    │   │       model it switches off; it says why (#454): tested on the computer, not run on a
+    │   │       device, and no FPGA build says its model yet
     │   ├── [~] USB 3 by itself from power-on, back to USB 2 when that fails, always with a
     │   │       way to the bootloader, and back to USB 3 after a computer slept (#240): on
     │   │       USB 3 by itself on a device after a restart (2026-12-25, once) and after cold
@@ -254,6 +255,9 @@ Logica
     │   │   │       the lines
     │   │   └── [x] tell: reports the lines' levels to the MCU; with it every line between
     │   │           the MCU and the FPGA was found over USB
+    │   ├── [~] The release design for the DLA-16 Plus (gateware/fast/dla16): its source,
+    │   │       its check and a trial build that captures on a DLA-32 Plus from the bench;
+    │   │       never run on a DLA-16 Plus (#454)
     │   ├── [~] The capture path
     │   │   ├── [~] Sampling the inputs
     │   │   │   ├── [x] inputs: the 32 inputs at up to 100 MS/s, one sample in a clock; on a

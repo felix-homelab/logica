@@ -354,5 +354,13 @@ else
   sed 's/^/    /' <<<"$tests"
 fi
 
+# --- the pins of the FPGA design for the DLA-16 Plus, against the documented ones ---
+if pins=$(cd "$repo" && bash gateware/fast/sim/check_dla16.sh pins 2>&1); then
+  passed=$((passed + 1))
+else
+  failed=$((failed + 1))
+  echo "FAIL: the DLA-16 Plus's pins: $pins"
+fi
+
 echo "$passed passed, $failed failed"
 ((failed == 0))

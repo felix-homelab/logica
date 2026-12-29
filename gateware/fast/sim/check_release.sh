@@ -137,7 +137,10 @@ fault "a trigger of 15 levels" $rtl/fast_release_report.v "32'h0003ff10" "32'h00
     "the release report does not say its trigger"
 fault "outputs in units of 10 ns" $rtl/fast_release_report.v "32'h00001388" "32'h00002710" "walk 2 20" \
     "the release report does not say its four outputs"
-fault "a report with a wrong checksum" $rtl/fast_release_report.v "32'h7596dc6b" "32'h7596dc6c" "walk 2 20" \
+fault "a report for the other model" $rtl/fast_release_report.v $'32\'h000000fa,\n        32\'h00100001' \
+    $'32\'h000000fc,\n        32\'h00100001' "walk 2 20" \
+    "the release report does not name the model it was built for"
+fault "a report with a wrong checksum" $rtl/fast_release_report.v "32'h70d03e28" "32'h70d03e29" "walk 2 20" \
     "the release report's checksum is wrong"
 fault "the status a word early" gateware/stream/rtl/stream_core.v "report_last - 6'd1" "report_last - 6'd0" "walk 2 20" \
     "a word with a line not driven"

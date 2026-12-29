@@ -16,10 +16,12 @@
 #
 # CHANGES_RUNS="noise 2 20;stall 2 20" runs only those, CHANGES_JOBS how many at a time (4). What it
 # writes goes under target/fast-changes, which git does not keep. check_release.sh is the release's
-# check and does not know of these builds.
+# check and does not know of these builds. CHANGES_MODEL=dla16 is for check_dla16.sh.
 set -e
 what=${1:-both}
+model=${CHANGES_MODEL:-dla32}
 work=target/fast-changes
+[ "$model" = dla16 ] && work=target/fast-dla16
 rm -rf "$work"
 mkdir -p "$work"
 rtl=gateware/fast/rtl
@@ -35,6 +37,19 @@ files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v gateware/fast
 cargo build -q -j 4 -p logica-fnirsi-dla-protocol --example changes_check --example stream_check \
     --example design_report
 tools=$PWD/target/debug/examples
+inputs=32
+if [ "$model" = dla16 ]; then
+    # the two files of the DLA-16 Plus in the place of the release's (gateware/fast/build_dla16.tcl)
+    inputs=16
+    for at in "${!files[@]}"; do
+        case "${files[$at]}" in
+            "$rtl/fast_inputs.v") files[$at]=gateware/fast/dla16/dla16_inputs.v ;;
+            "$rtl/fast_needed_report.v") files[$at]=gateware/fast/dla16/dla16_report.v ;;
+        esac
+    done
+    "$tools/design_report" verilog dla16 | cmp - gateware/fast/dla16/dla16_report.v \
+        || { echo "FAIL: dla16/dla16_report.v is not what design_report verilog dla16 writes"; exit 1; }
+fi
 for report in changes needed; do
     "$tools/design_report" verilog $report | cmp - $rtl/fast_${report}_report.v \
         || { echo "FAIL: rtl/fast_${report}_report.v is not what design_report verilog $report writes"; exit 1; }
@@ -68,7 +83,7 @@ run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name 
         -P fast_tb.RECOVER=$recover -P fast_tb.MODE="$2" -P fast_tb.DIV="$3" \
         -P fast_tb.MEMORY=1 -P fast_tb.MODES=1 -P fast_tb.PACKED=1 -P fast_tb.RELEASE=1 -P fast_tb.CHANGES=1 \
         -P fast_tb.PLAIN_FROM="$plain" -P fast_tb.SET_LEVELS=$set -P fast_tb.SWITCH=$switch \
-        -P fast_tb.TAKES=7 -P fast_tb.TRIGGER=$trigger -P fast_tb.LANES_USED="32'h$used" \
+        -P fast_tb.TAKES=7 -P fast_tb.TRIGGER=$trigger -P fast_tb.INPUTS=$inputs -P fast_tb.LANES_USED="32'h$used" \
         -o "$folder/tb.vvp" "${files[@]}" || { echo "FAIL: it does not compile"; return; }
     (cd "$folder" && vvp -n tb.vvp) | grep -E "^(part|the |PASS|FAIL)" || echo "FAIL: it said neither PASS nor FAIL"
     said=$("$tools/changes_check" "${channels[$2]}" 12 "$folder/went.hex" "$folder/came.hex" "$plain" || true)
@@ -77,6 +92,8 @@ run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name 
         how=${times[$2]}
         [ "$period" = 0 ] || how="period $period"
         for hex in "$folder"/blocks.hex*; do
+            # a switch run writes each capture to a file of its own, and nothing before the first
+            [ $switch = 1 ] && [ "$hex" = "$folder/blocks.hex" ] && [ ! -s "$hex" ] && continue
             from=""
             case "$hex" in *.hex.*) from="from $((${hex##*.} - 250 * in_word[$2]))" ;; esac
             # shellcheck disable=SC2086 # words of the command
@@ -148,11 +165,22 @@ fault() {
     echo "with a fault, $1: $(echo "$said" | grep FAIL | head -1)"
     case "$said" in *FAIL*"$6"*) ;; *) echo "FAIL: the check did not find it"; exit 1 ;; esac
 }
+if [ "$model" = dla16 ]; then
+    in=gateware/fast/dla16/dla16_inputs.v
+    fault "two inputs swapped" $in ".DI(pins[i])" ".DI(pins[i ^ 1])" "needed1024_walk 0 4" \
+        "a channel is not the input the map names for it"
+    fault "a pin this model does not have, on input 3" $in ".DI(pins[i])" ".DI(pins[i == 3 ? 19 : i])" \
+        "needed1024_walk 1 8" "a channel is not the input the map names for it"
+    fault "the DLA-32 Plus's model" gateware/fast/dla16/dla16_report.v "32'h000000fc" "32'h000000fa" \
+        "needed1024_walk 0 4" "the model it was built for"
+    echo "PASS: every fault is found"
+    exit 0
+fi
 packer=gateware/packer/rtl/changes_packer.v
-fault "a report that does not say it sends changes" $rtl/fast_changes_report.v "32'h00000001, 32'h000f0001" \
-    "32'h00000000, 32'h000f0001" "walk 2 20" "that blocks of changes come"
-fault "a report an older Logica takes" $rtl/fast_changes_report.v $'32\'h00000002,\n        32\'h000e0001' \
-    $'32\'h00000001,\n        32\'h000e0001' "walk 2 20" "interface 2"
+fault "a report that does not say it sends changes" $rtl/fast_changes_report.v $'32\'h00000001,\n        32\'h000f0001' \
+    $'32\'h00000000,\n        32\'h000f0001' "walk 2 20" "that blocks of changes come"
+fault "a report an older Logica takes" $rtl/fast_changes_report.v "32'h00000002, 32'h000e0001" \
+    "32'h00000001, 32'h000e0001" "walk 2 20" "interface 2"
 fault "a block that does not begin with the trigger" $rtl/fast_design.v ".in_cut(gate_cut)" ".in_cut(1'b0)" \
     "trigger_stream 0 4" "the trigger's flag is not on the block after the first"
 fault "a fold that the packer is not told" $rtl/fast_design.v ".fold(fold)" ".fold(2'd0)" "stream 4 0" \
