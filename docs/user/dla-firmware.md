@@ -10,10 +10,10 @@ For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware
   "DLA firmware" (RELEASING.md, "DLA firmware releases"); none is published. Logica installs a
   downloaded package with "Update firmware…", then "Choose a file…".
 - **It has run on one analyser only.**
-- **A fault after plugging in is open.** When the signal on the inputs begins only after the
-  analyser was plugged in, 23 to 25 of the 32 inputs stayed HIGH, in 12 of 12 such starts
-  (2026-12-27). With the signal already running, 4 of 4 starts read right. FNIRSI's firmware was
-  not tried this way.
+- **A fault after plugging in is open (#449).** Inputs can stay HIGH and not follow the signal:
+  seen when a fast signal (20 million changes a second) began only after the analyser was plugged
+  in, on 25 to all 32 inputs (2026-12-29). With the signal already running, all read right.
+  FNIRSI's firmware had no silent input in 8 of 8 plug-ins.
 - **Writing the FPGA's flash has run on that one analyser only,** and a power cut during an update
   has not been tried. Installing the firmware needs that write. On 2026-12-26, with bootloader
   0.1.1, an update wrote our design there, and after unplugging the analyser started it from the
@@ -57,7 +57,7 @@ What is different:
 | | State |
 |---|---|
 | Capture on USB 3 only. On a USB 2 port the analyser cannot capture, and the app says why | The reason it gives has not run on a device |
-| **The threshold cannot be chosen yet.** It is set for 3.3 V logic; FNIRSI's firmware takes -5 V to +5 V | On a device, one input switched at about 0.9 V (2026-12-27) |
+| **The threshold cannot be chosen yet.** It is set for 3.3 V logic; FNIRSI's firmware takes -5 V to +5 V. Choosing it is planned and needs no new firmware | On a device, one input switched at about 0.9 V (2026-12-27) |
 | Trigger: up to 16 levels, with 32 samples kept from before it | On a device with real signals, one level: the edge at sample 32 every time, also with 1 or 2 channels at 1 GS/s (2026-12-27). Several levels with the test pattern only |
 | PWM outputs: set between captures, not during one. They go off when the computer is silent for 5 s, as when it sleeps | Not run on a device |
 | Dropped samples are counted and shown in the capture | On a device with the test pattern |

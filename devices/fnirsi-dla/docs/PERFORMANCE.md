@@ -5,8 +5,9 @@ firmware 1.1 and FPGA design, driven by Logica. **Ours** means Logica's own firm
 design, which are experimental and in no release
 ([the page for owners](../../../docs/user/dla-firmware.md)).
 
-Measured on 2026-12-27: one DLA-32 Plus with each kind of firmware on it in turn, one evening,
-short wires. Read the figures with those limits.
+Measured on one DLA-32 Plus with each kind of firmware on it in turn, with short wires: the
+comparison on the evening of 2026-12-27, the plug-ins again on 2026-12-29. Read the figures with
+those limits.
 
 ## In short
 
@@ -14,9 +15,10 @@ short wires. Read the figures with those limits.
 - **FNIRSI's is ahead** with its adjustable threshold, -5 to +5 V, and with Buffer mode.
 - **Ours is ahead** in three things: a dropped sample is reported, the trigger's edge lies on the
   same sample every time, and stopping and the end of a capture are quicker.
-- **Ours has an open fault** that matters in use: after plugging in, when the signal begins only
-  then, most inputs can stay HIGH ([below](#a-fault-of-ours-after-plugging-in)).
-- **The threshold cannot be chosen on ours yet.**
+- **Plugging in is a clear advantage of FNIRSI's.** No input stayed silent with it. With ours,
+  most inputs can stay HIGH after plugging in ([below](#inputs-that-stay-high-after-plugging-in));
+  the fault is open (#449).
+- **The threshold cannot be chosen on ours yet.** It is planned ([Threshold](#threshold)).
 
 ## What was compared
 
@@ -62,6 +64,12 @@ reported no drop. 1 and 3 channels, a quiet bus and lower rates were not run.
 | 240 s, the signal's place checked every second | No jump (largest 0.08 steps; a lost USB packet would be 16) | No jump (largest 0.06 steps) |
 | The long run | 13 minutes, nothing lost. 39 spots were flagged as moved, which was put down to a fault in the judging; the 240 s run was made for that | Meant to be 15 minutes; Logica ended it after 851 s because the computer's disk was nearly full. Nothing lost until then |
 
+## Ours alone: 12 hours
+
+Our installed 0.1.0 package ran for 12 hours, 27 to 28 December 2026: 9.63 trillion samples in 8
+hours at the top rates, none dropped, then 502 random captures in 4 hours without a fault.
+FNIRSI's firmware had no such run, so this is not a comparison.
+
 ## Whether loss is reported
 
 | FNIRSI's | Ours |
@@ -100,16 +108,23 @@ A known level on one input (IN23), rising and falling.
 FNIRSI's takes -5 to +5 V; negative voltages and those above the settings here were not measured.
 **This is where FNIRSI's is clearly better.**
 
+Ours is fixed with Logica 0.3.x. A threshold that can be chosen is planned: 0.35 to 2.58 V (#444,
+passed on the analyser) and -5.1 to +5.1 V (#453) are open pull requests, neither merged. Neither
+needs new DLA firmware.
+
 ## Stop, start and the end of a capture
 
 Stop and start again, 10 times.
 
 | | FNIRSI's | Ours |
 |---|---|---|
-| Stop | 0.50 to 0.53 s. Logica waits for the analyser to be quiet for 500 ms | 0.01 to 0.04 s |
+| Stop | 0.50 to 0.53 s | 0.01 to 0.04 s |
 | Start to the first data | 0.02 to 0.03 s | 0.05 to 0.06 s |
 | A capture right after a stop | Right, 10 of 10 | Right, 10 of 10 |
 | A capture of a set length ends after the signal's length by | 1.2 s | 0.2 to 0.3 s |
+
+The half second with FNIRSI's firmware is Logica's own wait: with that firmware it waits for the
+analyser to be quiet for 500 ms. It is not shown to be a limit of the firmware.
 
 ## Data on the cable
 
@@ -117,12 +132,29 @@ With the busy bus at 8 million steps a second, ours sent 11.8 MB/s with 2 channe
 32.2 with 8, 48.5 with 16 and 42.5 with 32 (measured without the engine). It packs the stream, so
 the figure follows the signal. FNIRSI's was not measured; it sends every sample as it is.
 
-## A fault of ours after plugging in
+## Inputs that stay HIGH after plugging in
 
-With ours installed, the analyser was unplugged and plugged in 16 times. In the 12 starts where
-the signal on the inputs began only after that, 23 to 25 of the 32 inputs stayed HIGH until they
-were freed from the computer. In the 4 starts with the signal already running, all 32 read right.
-FNIRSI's firmware was not tried this way, so this says nothing about it. The fault is open.
+The analyser is unplugged and plugged in, and then the signal is read. "Silent" is an input that
+does not follow it. Rates are changes of the bus a second.
+
+FNIRSI's 1.1, 2026-12-29: no silent input in 8 of 8 plug-ins (the first signal at 8 million and at
+20 million twice each, at 100 thousand, a driven HIGH before 20 million, and twice with the wires
+held LOW). In the 4 of them where it was checked, no input was held while at rest.
+
+Ours, 2026-12-29, the same wires and way of plugging in, one plug-in each:
+
+| At plugging in, then the signal | Silent inputs |
+|---|---|
+| Wires open, then 20 million | 25 |
+| Wires held LOW, then 20 million | 32 |
+| First signal at 10 thousand | 0 |
+| First signal at 1 million | 0 |
+| A driven HIGH, then 20 million | 0 |
+| 20 million running throughout | 0 |
+
+On 2026-12-27, in 16 plug-ins with ours, 23 to 25 inputs stayed HIGH in the 12 where the signal
+began only after plugging in, and none in the 4 with it already running. The cause is being looked
+for (#449).
 
 ## What only one of them has
 
@@ -146,8 +178,8 @@ Only ours:
 
 - The PWM outputs of the DLA: they stayed off.
 - Buffer mode, which ours does not have.
-- Plugging in and cold starts of FNIRSI's.
-- Long runs beyond those above, and after the computer slept.
+- Cold starts, beyond the plug-ins above.
+- Long runs of FNIRSI's beyond those above, and either after the computer slept.
 - The DLA-16 Plus, USB 2, Windows and Linux.
 
 ## Earlier figures for FNIRSI's, not from these runs

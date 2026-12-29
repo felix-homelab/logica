@@ -96,9 +96,9 @@ Logica
     │       on either at the top rates of 2 to 32 channels, the trigger's edge at sample 32
     │       every time with ours
     │
-    ├── [ ] Open fault of ours: after plugging in, when a signal begins only then, 23 to 25
-    │       of 32 inputs stayed HIGH in 12 of 12 starts (2026-12-27, on a device); FNIRSI's
-    │       not tried
+    ├── [ ] Open fault of ours (#449): inputs stay HIGH when a fast signal begins after
+    │       plugging in (on a device, 2026-12-27 and 2026-12-29: 25 to 32 inputs at 20 million
+    │       changes a second); FNIRSI's firmware had none silent in 8 of 8 plug-ins
     │
     ├── [x] Bootloader for the MCU (firmware/bootloader)
     │   ├── [x] Checks the application at every start; flash commands over USB 2;
