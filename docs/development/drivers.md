@@ -19,7 +19,8 @@ The interface lives in `crates/device` (`logica-device`), so a driver depends on
   wait for the answer (#396); devices that are open stay listed. A driver never opens such a device
   again for the list, which would be refused after a second, but leaves it out
   (`UsbDevice::is_open_here`), and it opens the others with `open_to_list`, which does not wait for
-  one that another program holds (#397).
+  one that another program holds (#397). A command that would refuse a device for what its kept
+  description says, such as that it is still starting, asks the driver again first (#445).
 - A **device** has its info (id, model, serial, firmware, channel count) and **capabilities**
   (rates per channel count and mode, depth, modes, trigger levels, threshold range, outputs,
   channel names). It can be configured (rejected with an explanation when impossible), started
