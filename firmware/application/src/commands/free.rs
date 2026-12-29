@@ -53,12 +53,15 @@ impl Commands {
     pub(super) fn inputs_pass<H: Hardware>(&mut self, hardware: &mut H, passed_ms: u32) -> bool {
         match self.health.free {
             Free::Done => false,
-            // the design is asked only while a computer is there, as everywhere
-            Free::Waits(_) if !self.watch.has_host() || self.hspi.is_some() || !self.fpga.is_on() => false,
+            Free::Waits(_) if self.hspi.is_some() || !self.fpga.is_on() => false,
             Free::Waits(left) => {
-                self.health.on_ms = self.health.on_ms.saturating_add(passed_ms);
                 let left = left.saturating_sub(passed_ms);
                 self.health.free = Free::Waits(left);
+                // the design is asked only while a computer is there, as everywhere
+                if !self.watch.has_host() {
+                    return false;
+                }
+                self.health.on_ms = self.health.on_ms.saturating_add(passed_ms);
                 if left == 0 && !self.watch.setting_up() {
                     self.health.free = self.raise_the_threshold(hardware);
                 }
