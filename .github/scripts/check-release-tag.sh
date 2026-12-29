@@ -81,8 +81,9 @@ if [[ -z $heading ]]; then
   finish
 fi
 # The section runs to the next "## " heading or to the link definitions at the end, without the
-# blank lines before it (the command substitution drops those after it).
-notes=$(tail -n +"$((${heading%%:*} + 1))" "$root/$changelog" | awk '/^## |^\[[^]]+\]: /{ exit } { print }' |
+# blank lines before it (the command substitution drops those after it). awk reads on to the end of the
+# file: if it stopped at the section's end, tail could hit a closed pipe and end the script (pipefail).
+notes=$(tail -n +"$((${heading%%:*} + 1))" "$root/$changelog" | awk '/^## |^\[[^]]+\]: /{ over = 1 } !over' |
   sed -e '/./,$!d')
 if [[ -z $notes ]]; then
   fail "the section $section of $changelog is empty"
