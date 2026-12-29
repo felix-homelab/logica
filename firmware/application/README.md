@@ -459,8 +459,8 @@ Beside commands of the host:
   when it has left the design alone for 1 s.
 - `supply off`, `supply reload` and `0xD6` have the highest threshold set first, so their own restart
   frees the inputs too. They take 0.2 s longer. With 10 s between
-  `supply off` and `supply on` no input was silent or held either, one round each with the wires open
-  and LOW.
+  `supply off` and `supply on` it still works: wires that were HIGH and came off 1 s before `supply on`
+  left no input silent (one round; 25 with the firmware from before).
 - A command that takes the supply or the FPGA in hand ends the firmware's own restart, as what the
   host loads next would be lost. If it comes before the design has answered, in the first 2 s, the
   inputs stay held until the next `supply reload`. Logica sends no such command.
@@ -513,7 +513,9 @@ read 0 V and 3.3 V right every time:
 
 - With the wires open, IN2 (once IN6 too) still read HIGH at rest at a raised threshold, as a held input
   does. It saw the first signal all the same.
-- The known gap, HIGH throughout and then open, was not among the pulls and is still there.
+- The known gap, HIGH throughout and then open, was not among the pulls. By `supply off` and
+  `supply on` with the same image it left 25 inputs silent, 2 of 2 rounds, and none when the wires
+  stayed HIGH until the first edge.
 - Logica 0.3.1, asked right after plugging in, said that the design is still starting; the next connect
   went through (2 pulls).
 - Unit tests cover the steps with a made-up chip; the emulator only checks the stream.
