@@ -172,10 +172,16 @@ fn sound(file: &[u8]) {
             assert!(package.bootloader_protocol > 0 && package.interface > 0);
             let _ = package.check_for(MODEL_DLA32, 1);
             let _ = package.file_name();
-            // written again it is the same package; only fields that were skipped may be gone
-            let again = Package { interface: INTERFACE, ..package.clone() }.encode().unwrap();
+            // written again it is the same package; only fields that were skipped may be gone, and
+            // the mark that a model needs (tag 8), which a reader does without, is there
+            let marked_never_ran = package.never_ran();
+            assert!(marked_never_ran || package.model == MODEL_DLA32);
+            let again =
+                Package { interface: INTERFACE, marked_never_ran, ..package.clone() }.encode().unwrap();
             let read = Package::decode(&again).unwrap();
-            assert_eq!(Package { interface: package.interface, ..read }, package);
+            assert_eq!(read.marked_never_ran, marked_never_ran);
+            let (interface, marked_never_ran) = (package.interface, package.marked_never_ran);
+            assert_eq!(Package { interface, marked_never_ran, ..read }, package);
         }
         Err(error) => assert!(error.to_string().ends_with('.'), "{error}"),
     }
