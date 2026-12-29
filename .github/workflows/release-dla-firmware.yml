@@ -125,11 +125,11 @@ jobs:
             echo
             .github/scripts/check-release-tag.sh "$TAG" origin/main
             echo
-            echo "### The images"
+            echo "### The files"
             echo
-            echo "| Image | Bytes | SHA-256 |"
+            echo "| File | Bytes | SHA-256 |"
             echo "|---|---|---|"
-            jq -r '.firmware, .models[].fpga | "| \(.name) | \(.bytes) | `\(.sha256)` |"' "$out/logica-dla-$version.json"
+            jq -r '(.models[].package, .firmware, .models[].fpga) | "| \(.name) | \(.bytes) | `\(.sha256)` |"' "$out/logica-dla-$version.json"
           } >"$RUNNER_TEMP/body.md"
           if state=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets 2>/dev/null); then
             if [[ $(jq -r .isDraft <<<"$state") != true ]]; then

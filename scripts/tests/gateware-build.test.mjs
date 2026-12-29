@@ -325,6 +325,8 @@ test('constraints put together from files are followed to each of them', async (
     merged.replace('top.fdc', '*.fdc'),
     merged.replace('"$here/other/pins.fdc"', '"$here/other/pins.fdc" "$here/rtl/top.v"'),
     merged.replace('$merged', '$other'),
+    `puts $f [lines_of "\${here}/other/pins.fdc"]\n${merged}`,
+    `puts $f [lines_of [file join $here other pins.fdc]]\n${merged}`,
   ]) assert.throws(() => at(script.replace(line, wrong)), /cannot follow to (a file|files)/, wrong);
 });
 

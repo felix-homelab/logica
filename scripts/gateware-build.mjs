@@ -114,7 +114,7 @@ export function designAt(root, commit, from = PINS) {
     top = /^compile -top_module (\w+)$/.exec(line)?.[1] ?? top;
     // Anywhere in the line: a loop could name files too.
     const adds = /\badd_|\bsource\b/.test(line);
-    if (line.startsWith('#') || (!adds && !line.includes('$here/'))) continue;
+    if (line.startsWith('#') || (!adds && !/\$\{?here\b/.test(line))) continue;
     // Constraints that the script puts together from files, each named in a line of its own.
     if (line === 'add_constraint $merged') {
       merged = true;

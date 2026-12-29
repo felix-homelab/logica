@@ -102,8 +102,10 @@ jobs:
             { echo "not a design for $model"; cat "$RUNNER_TEMP/fpga.bin"; } >"$RUNNER_TEMP/$model/made-up.bin"
           done
           for of in dla32:release dla16:release-dla16; do
-            jq --arg commit "$(git rev-parse HEAD)" '{commit: $commit, interface, bitstream: {name: "made-up.bin"}}' \
-              "gateware/${of#*:}.json" >"$RUNNER_TEMP/${of%%:*}/design.json"
+            pins="gateware/${of#*:}.json"
+            jq --arg commit "$(git rev-parse HEAD)" --arg pins "$pins" \
+              '{commit: $commit, interface, bitstream: {name: "made-up.bin"}, files: {($pins): "made up"}}' \
+              "$pins" >"$RUNNER_TEMP/${of%%:*}/design.json"
           done
           echo "- Made up." >"$RUNNER_TEMP/news.md"
           out="$RUNNER_TEMP/release"
@@ -112,10 +114,17 @@ jobs:
           diff <(ls "$out") <(printf '%s\n' SHA256SUMS "logica-dla-$version-firmware.bin" "logica-dla-$version.json" \
             "logica-dla16-$version-experimental"{-design.json,-fpga.bin,.fw} "logica-dla32-$version"{-design.json,-fpga.bin,.fw} | sort)
           cmp "$RUNNER_TEMP/firmware.bin" "$out/logica-dla-$version-firmware.bin"
-          if .github/scripts/make-dla-release.sh "$RUNNER_TEMP/dla32" "$RUNNER_TEMP/dla32" "$RUNNER_TEMP/news.md" "$RUNNER_TEMP/wrong"; then
-            echo "A release with the same design for both models was made." >&2
-            exit 1
-          fi
+          refused() { # <what it has to say> <DLA-32 Plus design> <DLA-16 Plus design>
+            if said=$(.github/scripts/make-dla-release.sh "$2" "$3" "$RUNNER_TEMP/news.md" "$(mktemp -d)" 2>&1) || [[ $said != *"$1"* ]]; then
+              echo "It did not refuse with \"$1\": $said" >&2
+              exit 1
+            fi
+          }
+          refused "swapped" "$RUNNER_TEMP/dla16" "$RUNNER_TEMP/dla32"
+          refused "swapped" "$RUNNER_TEMP/dla32" "$RUNNER_TEMP/dla32"
+          cp -R "$RUNNER_TEMP/dla16" "$RUNNER_TEMP/same"
+          cp "$RUNNER_TEMP/dla32/made-up.bin" "$RUNNER_TEMP/same/"
+          refused "the same FPGA image" "$RUNNER_TEMP/dla32" "$RUNNER_TEMP/same"
       - name: The image keeps up with a stream on a model of the chip
         run: cargo run --release -p logica-dla-emulator -- "$RUNNER_TEMP/firmware.bin"
       - name: No hang command in the release image, one in a bench build

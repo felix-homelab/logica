@@ -81,14 +81,17 @@ export function main(argv, run = shell) {
     }
   }
   const said = JSON.parse(read(description));
+  // name and SHA-256: the name is what a later download is found by
+  const is = (file, kind) => file?.name === files[kind] && file.sha256 === tested[kind];
   const entry = ({ name, ran }, pack, fpga) => {
     const found = Array.isArray(said.models) ? said.models.filter((m) => m?.model === name) : [];
     const [m] = found;
-    return found.length === 1 && m.ran_on_this_model === ran && m.experimental === !ran && m.package?.sha256 === tested[pack] && m.fpga?.sha256 === tested[fpga];
+    return found.length === 1 && m.ran_on_this_model === ran && m.experimental === !ran && is(m.package, pack) && is(m.fpga, fpga);
   };
   const agrees =
     said.tag === tag &&
-    said.firmware?.sha256 === tested.firmware &&
+    said.version === version &&
+    is(said.firmware, 'firmware') &&
     said.models?.length === Object.keys(MODELS).length &&
     entry(MODELS.dla32, 'package', 'fpga') &&
     entry(MODELS.dla16, 'dla16-package-not-run', 'dla16-fpga-not-run');

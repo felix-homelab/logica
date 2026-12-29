@@ -30,11 +30,21 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 commit=$(git rev-parse HEAD)
 version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' firmware/application/Cargo.toml | head -n 1)
 for model in dla32 dla16; do
-  design="$work/$model-design/design.json" made="$work/$model" name="logica-$model-$version"
+  design="$work/$model-design/design.json"
   if [[ $(jq -r .commit "$design") != "$commit" ]]; then
     echo "error: the design for $model is not from the commit that is checked out, $commit." >&2
     exit 1
   fi
+  # a design belongs to a model by the pinned file it was built from, which is listed in it
+  pins=gateware/release.json
+  if [[ $model == dla16 ]]; then pins=gateware/release-dla16.json; fi
+  if ! jq -e --arg pins "$pins" '[.files | keys[] | select(test("^gateware/release[^/]*[.]json$"))] == [$pins]' "$design" >/dev/null; then
+    echo "error: the design for $model was not built from $pins. Are the two folders swapped?" >&2
+    exit 1
+  fi
+done
+for model in dla32 dla16; do
+  design="$work/$model-design/design.json" made="$work/$model" name="logica-$model-$version"
   .github/scripts/make-dla-package.sh "$work/$model-design/$(jq -r .bitstream.name "$design")" \
     "$(jq -r .interface "$design")" "$commit" "$made" "$model"
   # the package itself says that our firmware has never run on its model, or that it has
