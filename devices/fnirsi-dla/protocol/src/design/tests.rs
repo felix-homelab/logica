@@ -433,13 +433,16 @@ fn a_design_for_the_other_model_is_told_apart_in_words() {
     }
 }
 
+/// A design's Verilog and the report it holds, by whether it sends the pattern and is calibrated.
+type Generated = (&'static str, fn(bool, bool) -> Report);
+
 /// The words are generated (`examples/design_report.rs`), so a field added here has to be there too.
 #[test]
 fn the_designs_send_the_reports_that_are_defined_here() {
     let release = include_str!("../../../../../gateware/fast/rtl/fast_release_report.v");
     let changes = include_str!("../../../../../gateware/fast/rtl/fast_changes_report.v");
     let needed = include_str!("../../../../../gateware/fast/rtl/fast_needed_report.v");
-    let designs: [(&str, fn(bool, bool) -> Report); 3] =
+    let designs: [Generated; 3] =
         [(release, super::fast_release), (changes, super::fast_changes), (needed, super::fast_needed)];
     for (verilog, report) in designs {
         let code = verilog.split_whitespace().collect::<String>();
