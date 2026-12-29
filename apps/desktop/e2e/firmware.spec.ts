@@ -229,6 +229,21 @@ test("the app offers its own firmware over FNIRSI's, says what is missing, and i
   await app.close();
 });
 
+test('the owner of a DLA-16 Plus is offered nothing, and can read what the bootloader means', async () => {
+  const { app, page } = await start([], { env: { ...carries('0.1.0'), LOGICA_TEST_DLA: 'dla16 runs 1.3' } });
+  const firmware = (await panelOf(page)).getByRole('group', { name: 'Firmware of this analyser' });
+  await expect(firmware).toContainText('is for the DLA-32 Plus only, and this is a DLA-16 Plus. So it is not offered here.');
+  await expect(firmware.getByRole('button', { name: /^Do not offer/ })).toHaveCount(0);
+  await firmware.getByText("What installing Logica's bootloader means").click();
+  await expect(firmware).toContainText("erases FNIRSI's bootloader for good");
+  // a file can still be chosen
+  await firmware.getByRole('button', { name: 'Update firmware…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Update the firmware of the FNIRSI DLA-16 Plus' });
+  await expect(dialog.getByRole('button', { name: 'Choose a file…' })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: /^Install Logica/ })).toHaveCount(0);
+  await app.close();
+});
+
 test('an offer that was dismissed stays quiet after a restart, and the dialog still has it', async () => {
   const env = { ...carries('0.1.0'), LOGICA_TEST_DLA: 'runs Logica 0.2.0' };
   const first = await start([], { env });

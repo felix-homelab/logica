@@ -155,18 +155,25 @@ pub const PRETEND_DLA_ID: &str = "synthetic/dla";
 /// `LOGICA-TEST-FIRMWARE ours 0.1.0`; without that it counts as FNIRSI's.
 const OURS: &[u8] = b" ours ";
 
-/// Offers one pretend DLA-32 Plus as the list shows a real one
+/// Offers one pretend DLA as the list shows a real one
 /// (`devices/fnirsi-dla/driver/src/adapter.rs`), for the window's tests of what it says about an
 /// analyser's firmware and of the firmware it offers. An update changes what it runs.
 pub struct PretendDla {
     /// `runs <firmware>` (it could capture), `usb2 <firmware>`, `no-design <firmware>`, or
     /// `waits` (in its bootloader).
     state: Arc<Mutex<String>>,
+    model: &'static str,
 }
 
 impl PretendDla {
+    /// `state` as above; with `dla16 ` before it the pretend one is a DLA-16 Plus.
     pub fn new(state: &str) -> Self {
-        Self { state: Arc::new(Mutex::new(state.trim().to_string())) }
+        let state = state.trim();
+        let (model, state) = match state.strip_prefix("dla16 ") {
+            Some(state) => ("FNIRSI DLA-16 Plus", state),
+            None => ("FNIRSI DLA-32 Plus", state),
+        };
+        Self { state: Arc::new(Mutex::new(state.to_string())), model }
     }
 
     fn info(&self) -> DeviceInfo {
@@ -188,7 +195,7 @@ impl PretendDla {
             // like a real one, it can have another id while it is in its bootloader
             id: if is == "waits" { "synthetic/dla-waiting" } else { PRETEND_DLA_ID }.into(),
             driver: "fnirsi-dla".into(),
-            model: "FNIRSI DLA-32 Plus".into(),
+            model: self.model.into(),
             serial: None,
             firmware: (!firmware.is_empty()).then(|| firmware.to_string()),
             port: Some("1-2.3".into()),
