@@ -27,9 +27,10 @@ The firmware is experimental. It has run on one DLA-32 Plus and, as a trial buil
 - The FPGA design says which model it is made for. The firmware switches a design for the other model
   off instead of sending samples from the wrong inputs. (#456)
 - After plugging in, the firmware restarts the FPGA once, so that the inputs see a signal that begins
-  later. The analyser is ready about 4 seconds after plugging in. Known limit (#449): an input whose
-  wire is above about 2 V while you plug the analyser in can stay HIGH, also with the wire connected
-  and LOW. Plug the analyser in again with that wire off or at 0 V. (#458)
+  later. The analyser is ready about 4 seconds after plugging in. Known limit (#449): a wire
+  above about 2 V while the analyser starts can leave its input stuck HIGH, also with 2.5 V logic. Do
+  not count on it to clear by itself or with the first signal. Plug the analyser in again with that
+  wire off or at 0 V. (#458)
 
 [Unreleased]: https://github.com/felix-homelab/logica/commits/main/firmware/application
 [0.1.0]: https://github.com/felix-homelab/logica/releases/tag/dla-firmware-v0.1.0

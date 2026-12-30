@@ -494,14 +494,15 @@ an edge from a 20 M steps/s signal, and the rounds; sign 0 with duty 0 was tried
 - **Sign 1 frees more:** one input (IN23) whose wire rested at 1.0, 1.2 or 1.8 V through the restart came
   out free with sign 1 and held with sign 0. At 2.2 V and more it was held with both. A real signal of
   1.8 or 2.5 V was not tested, as the test board cannot switch such levels fast.
-- **Known gap:** wires that are HIGH during the whole restart leave their inputs held. Driven to 0 V by
-  the first edge of a 3.3 V signal they are free again; when they come off without going LOW they stay
-  held. With sign 0, going down to 0.2 V did not free an input that had rested at 1.2 to 3.1 V, so how
-  2.5 V logic behaves is open. Freeing the inputs in the running design is an idea for later
+- **Known gap:** a wire above about 2 V during the restart can leave its input held, also with 2.5 V
+  logic ([at a level](#an-input-at-a-level-while-plugging-in)). In these rounds the first edge of a
+  3.3 V signal that drove the wires to 0 V freed them. When they came off without going LOW they stayed
+  held. With sign 0, going down to 0.2 V did not free an input that had rested at 1.2 to 3.1 V. So the
+  remedy is to plug in again with that wire off or at 0 V, and not to wait for a signal. Freeing the inputs in the running design is an idea for later
   ([#457](https://github.com/felix-homelab/logica/issues/457)).
 - **From outside** a held input is freed by a wire that is driven HIGH, for a millisecond or a second, and
   then switches without being let go: 0 silent in 20 of 20 rounds. A HIGH that is let go, or a LOW
-  alone, did not free them.
+  alone, did not free them. A fast signal alone is not reliable (2026-12-30, below).
 - After the restart all 32 inputs read 0 V and 3.3 V right, 15 of 15 with sign 1 and 40 of 40 with
   sign 0. In the first capture that is possible, about 2.07 s after the supply returned, 1.5 V read
   HIGH and 0 V LOW, as at the normal threshold: 5 of 5 after sign 0 and 3 of 3 after sign 1.
@@ -521,13 +522,35 @@ read 0 V and 3.3 V right every time:
 | HIGH until the first edge, as an idle UART | 2 | 20 M, 8 M | 0 |
 
 - With the wires open, IN2 (once IN6 too) still read HIGH at rest at a raised threshold, as a held input
-  does. It saw the first signal all the same.
+  does. It saw the first signal all the same. The test board pulls IN2 up with 47 kOhm, so its wire
+  rests at 2.6 to 2.8 V when the board lets it go.
 - The known gap, HIGH throughout and then open, was not among the pulls. By `supply off` and
   `supply on` with the same image it left 25 inputs silent, 2 of 2 rounds, and none when the wires
   stayed HIGH until the first edge.
 - Logica 0.3.1, asked right after plugging in, said that the design is still starting; the next connect
   went through (2 pulls).
 - Unit tests cover the steps with a made-up chip; the emulator only checks the stream.
+
+#### An input at a level while plugging in
+
+Measured on 2026-12-30 on one DLA-32 Plus with firmware 0.0.203, a trial image with this restart, and the
+release's design (CRC-32 `c3d1d354`). IN23 was at the level, the other wires were let go. "Held" means that
+the input reads HIGH at the highest threshold and stays HIGH when its wire goes to 0 V.
+
+| Level on IN23 | Plugged in | Restarted by command (`supply off`, 1 s, `supply on`) |
+|---|---|---|
+| 0 V | free, 2 of 2 | free, 3 of 3 |
+| 1.2 V | free, 3 of 3 | free, 3 of 3 |
+| 2.5 V | **held, 1 of 1** | free, 3 of 3 |
+| 3.1 V | not run | held, 3 of 3 |
+| 3.3 V | not run | held, 3 of 3 |
+
+- **A restart by command is milder than plugging in,** so a level that is free there can still be held after
+  plugging in. `supply reload` held nothing at any level, one round each.
+- **IN2 was held after plugging in too,** at the 2.6 to 2.8 V of its pull-up.
+- **A fast signal does not free a held input reliably.** About 0.3 s into 20 M steps/s IN23 still had no edges, 6
+  of 6. After the signal it was free in 4 of 6 and held in 2; one slow pulse of 3.3 V and back to 0 V then
+  freed those two. A wire driven from 3.3 V straight to 0 V freed it at once, the one time it was tried.
 
 ### Two images that both say 0.1.0
 

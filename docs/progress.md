@@ -147,8 +147,8 @@ Logica
     │   │       sleep tested on the computer only
     │   ├── [~] Restarts the FPGA once after plugging in, so that the inputs see a signal that
     │   │       begins later (#449): on one device with a trial image, no silent input in 14
-    │   │       of 14 cold plug-ins; the release build with it has not run yet. Wires that are
-    │   │       HIGH throughout and then come off still leave inputs held (#457)
+    │   │       of 14 cold plug-ins; the release build with it has not run yet. A wire above
+    │   │       about 2 V while plugging in can still leave its input stuck HIGH (#457)
     │   ├── [~] Says what it knows of the FPGA's design (with one reload of a silent one) and why
     │   │       it is on USB 2, and the device list says it in words (#240): on a device
     │   │       (2026-12-25) for a silent design and for "asked"; the other reasons tested on

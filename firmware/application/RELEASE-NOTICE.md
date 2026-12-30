@@ -12,6 +12,6 @@ This is the firmware and the FPGA design for the analyser, not the Logica app. T
 releases named "Logica". Install the `.fw` file with Logica 0.3.1 or later: "Update firmware…",
 then "Choose a file…".
 
-**Known limit:** an input whose wire is above about 2 V while you plug the analyser in can stay HIGH,
-also with the wire connected and LOW. Plug the analyser in again with that wire off or at 0 V
-([#449](https://github.com/felix-homelab/logica/issues/449)).
+**Known limit:** a wire above about 2 V while the analyser starts can leave its input stuck HIGH, also
+with 2.5 V logic. Do not count on it to clear by itself or with the first signal. Plug the analyser in
+again with that wire off or at 0 V ([#449](https://github.com/felix-homelab/logica/issues/449)).
