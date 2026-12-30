@@ -1,14 +1,11 @@
 # The firmware
 
-**A skeleton. It runs on one DLA-32 Plus since 2026-12-14, where it does what is listed
-below. With a capture design of ours loaded from the bench it captures on USB 3, and nothing
-here is for installing.** This is the start of Logica's own firmware for the CH569 of the FNIRSI DLA-16/32
+**Experimental. It has run on one DLA-32 Plus and, as a trial build, on one DLA-16 Plus.** With the FPGA
+design of its package it captures on USB 3; [the page for owners](../../docs/user/dla-firmware.md) says
+what was tried. This is Logica's own firmware for the CH569 of the FNIRSI DLA-16/32
 Plus: the application that [our bootloader](../bootloader/README.md) starts. Where it is going,
 and in which order, is in [the firmware note](../README.md).
 
-An analyser that runs it captures only on the bench: the capture design is loaded with the
-bench tool, there is no threshold in volts, and only the inputs and fast designs take a
-capture's start.
 FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's file, with
 "Update firmware…" in the app (ADR 0016).
 
@@ -551,6 +548,25 @@ the input reads HIGH at the highest threshold and stays HIGH when its wire goes 
 - **A fast signal does not free a held input reliably.** About 0.3 s into 20 M steps/s IN23 still had no edges, 6
   of 6. After the signal it was free in 4 of 6 and held in 2; one slow pulse of 3.3 V and back to 0 V then
   freed those two. A wire driven from 3.3 V straight to 0 V freed it at once, the one time it was tried.
+
+### The package of 0.1.0 on a device
+
+On 2026-12-30 on one DLA-32 Plus, with the images of the release workflow's trial run (firmware CRC-32
+`4fd0ac6c`, design `c3d1d354`). At 32 channels 31 inputs were compared.
+
+| What | Result |
+|---|---|
+| 2 channels at 1 GS/s, 4 at 500 MS/s, 8 at 250, 16 at 125, 32 at 50, 8 s each; ten lower rates, 3 s each | no drop, no wrong edge |
+| Triggers on an edge, 4 to 32 channels, up to 500 MS/s | 39 of 39 |
+| Threshold on IN23 | 0.8, 1.5, 2.2 and 2.9 V met within 9 mV |
+| All wires switching between 0 and 3.3 V | every edge right at 0.9 to 2.0 V. At 0.5, 2.5 and 2.9 V extra short pulses, no edge missing |
+| Cold starts | 10 of 10, ready after 4.2 to 4.3 s, no silent input |
+| The cable pulled while Logica 0.4.0 wrote the FPGA image, at its start and at about half | the bootloader waited ("the FPGA image is not whole"); the same update then went through, 2 of 2 |
+
+- **The extra pulses** come with the other wires' edges and grow with the number of wires that switch: none with
+  4 at once. Whether the wires, the test board or the analyser's input circuit cause them is open.
+- **Not run:** a power cut while the MCU firmware or the record is written, or during a start; cold starts on
+  another port or after 10 minutes without power.
 
 ### Two images that both say 0.1.0
 

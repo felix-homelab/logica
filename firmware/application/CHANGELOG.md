@@ -31,6 +31,12 @@ The firmware is experimental. It has run on one DLA-32 Plus and, as a trial buil
   above about 2 V while the analyser starts can leave its input stuck HIGH, also with 2.5 V logic. Do
   not count on it to clear by itself or with the first signal. Plug the analyser in again with that
   wire off or at 0 V. (#458)
+- With many inputs switching at once and the threshold set close to the signal's low or high level,
+  short extra pulses can appear. Set the threshold near the middle of the signal. (#465)
+- An update that stops can be run again. With the cable pulled at the start and at about half of
+  writing the FPGA image, the analyser waited in the bootloader and the same update went through. A
+  power cut while the MCU firmware or the bootloader's record of it is written, or during a start, has
+  not been tried. (#465)
 
 [Unreleased]: https://github.com/felix-homelab/logica/commits/main/firmware/application
 [0.1.0]: https://github.com/felix-homelab/logica/releases/tag/dla-firmware-v0.1.0

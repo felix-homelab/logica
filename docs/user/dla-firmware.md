@@ -2,7 +2,7 @@
 
 For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware.
 
-## Where it stands (2026-12-29)
+## Where it stands (2026-12-30)
 
 **Experimental. Read the points below before you decide.**
 
@@ -12,10 +12,13 @@ For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware
   "Update firmware…", then "Choose a file…".
 - **It has run on two analysers only.** One is a DLA-32 Plus. The other is one DLA-16 Plus, which its
   owner tested on 2026-12-29 with a trial build ([what that showed](#on-a-dla-16-plus)).
-- **Writing the FPGA's flash through Logica's bootloader has run on that DLA-32 Plus only,**
-  and a power cut during an update
-  has not been tried. Installing the firmware needs that write.
-- **Much of what follows has not run on a device in the form to be released.** "On a device"
+- **Writing the FPGA's flash through Logica's bootloader has run on that DLA-32 Plus only.**
+  Installing the firmware needs that write.
+- **A power cut during an update was tried twice,** on that DLA-32 Plus with Logica 0.4.0: the cable was
+  pulled when the FPGA image began to be written, and at about half of it. Both times the analyser waited
+  in the bootloader, and the same update then went through. Not tried: a power cut while the
+  microcontroller's firmware or the bootloader's record of it is written, and during a start.
+- **Parts of what follows have not run on a device.** "On a device"
   below means that DLA-32 Plus. "Not run on a device" means tested on a computer only, against a
   simulation or a stand-in.
 
@@ -47,16 +50,20 @@ rates:
 The lower rates are the same as with FNIRSI's firmware, down to 1 MS/s. On a device these rates
 ran with a test pattern made inside the FPGA. **Real signals were checked on 2026-12-29,** with a
 trial build and changing signals on all 32 inputs: 10 seconds at each rate of the table, and at 200
-and 100 MS/s. No sample was dropped, and no edge was wrong in the parts that were compared. The
-other lower rates and longer captures were not part of that check.
+and 100 MS/s. No sample was dropped, and no edge was wrong in the parts that were compared.
+
+**The package of 0.1.0 ran on 2026-12-30** on the DLA-32 Plus: 8 seconds at each rate of the table and 3
+seconds at ten lower ones, with changing signals. No sample was dropped, and no edge was wrong on the
+inputs that were compared, 31 at 32 channels. It started right in 10 of 10 cold starts and was ready
+after 4.2 to 4.3 seconds.
 
 What is different:
 
 | | State |
 |---|---|
 | Capture on USB 3 only. On a USB 2 port the analyser cannot capture, and the app says why | The reason it gives has not run on a device |
-| **The threshold can be chosen from -5.1 V to +5.1 V, and on the DLA-32 Plus only.** It is 1.6 V there when none is chosen. For 1.8 V logic choose about 0.9 V, for 5 V logic about 2.5 V. FNIRSI's firmware takes -5 V to +5 V. On a DLA-16 Plus it stays at one setting, about 0.9 V | The voltages were measured on one input of one analyser. From 0.2 V to 3.1 V take a chosen threshold as right to about 0.05 V. Below and above that it is calculated and not yet checked against a wire, so how far it is off is not known. The other inputs of that analyser were tested with 0 V and 3.3 V only; other analysers have not been measured |
-| Trigger: up to 16 levels, with 32 samples kept from before it, at every rate, also with 1 or 2 channels at 1 GS/s | On a device with real signals, waiting for an edge: 2 channels at 1 GS/s, 8 at 250 MS/s and 32 at once, 10 captures each, all right. With 1 channel at 1 GS/s on a device with the test pattern only |
+| **The threshold can be chosen from -5.1 V to +5.1 V, and on the DLA-32 Plus only.** It is 1.6 V there when none is chosen. For 1.8 V logic choose about 0.9 V, for 5 V logic about 2.5 V. FNIRSI's firmware takes -5 V to +5 V. On a DLA-16 Plus it stays at one setting, about 0.9 V. **Set it near the middle of the signal:** with many inputs switching at once and the threshold set close to the signal's low or high level, short extra pulses can appear | With a 3.3 V signal on all inputs, thresholds from 0.9 to 2.0 V gave every edge right; 0.5, 2.5 and 2.9 V gave extra short pulses, and no edge was missing. The voltages were measured on one input of one analyser. From 0.2 V to 3.1 V take a chosen threshold as right to about 0.05 V. Below and above that it is calculated and not yet checked against a wire, so how far it is off is not known. The other inputs of that analyser were tested with 0 V and 3.3 V only; other analysers have not been measured |
+| Trigger: up to 16 levels, with 32 samples kept from before it, at every rate, also with 1 or 2 channels at 1 GS/s | With the package of 0.1.0, waiting for an edge with 4 to 32 channels at up to 500 MS/s: 39 of 39 right. With a trial build and real signals: 2 channels at 1 GS/s, 8 at 250 MS/s and 32 at once, 10 captures each, all right. With 1 channel at 1 GS/s on a device with the test pattern only |
 | PWM outputs: set between captures, not during one. They go off when the computer is silent for 5 s, as when it sleeps | Not run on that DLA-32 Plus. On one DLA-16 Plus the outputs switched on and off as asked and were off after unplugging; the 5 s were not tried |
 | **A wire above about 2 V while the analyser starts can leave its input stuck HIGH,** also with 2.5 V logic. The start takes about 4 seconds from plugging in. Do not count on it to clear by itself or with the first signal: plug the analyser in again with that wire off or at 0 V ([#449](https://github.com/felix-homelab/logica/issues/449)) | Plugged in with one input of one DLA-32 Plus at a level: at 0 V free 2 of 2 times, at 1.2 V free 3 of 3, at 2.5 V stuck the one time it was tried. 3.3 V was tried by restarting only the FPGA: stuck 3 of 3. A fast signal freed a stuck input within about half a second in 4 of 6 tries. One input of the DLA-16 Plus was stuck once after plugging in and free after the next time, with its wire at 0.03 V |
 | Dropped samples are counted and shown in the capture | On a device with the test pattern |

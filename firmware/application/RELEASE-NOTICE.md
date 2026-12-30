@@ -15,3 +15,10 @@ then "Choose a file…".
 **Known limit:** a wire above about 2 V while the analyser starts can leave its input stuck HIGH, also
 with 2.5 V logic. Do not count on it to clear by itself or with the first signal. Plug the analyser in
 again with that wire off or at 0 V ([#449](https://github.com/felix-homelab/logica/issues/449)).
+
+**Threshold:** set it near the middle of the signal. With many inputs switching at once and the threshold
+set close to the signal's low or high level, short extra pulses can appear.
+
+**Power cuts during an update:** tried twice, at the start and at about half of writing the FPGA image.
+Both times the same update then went through. Not tried: while the MCU firmware or the bootloader's record
+of it is written, and during a start.
