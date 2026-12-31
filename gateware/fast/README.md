@@ -742,6 +742,8 @@ against the fake design only.
   stay the same goes on without a step. One that is new or changed is low for a moment, then begins
   with its high time, at most 300 ns after the frame's last word. With the align bit all that are
   on begin again in the same 5 ns.
+- **A frame is taken while a capture runs** too, or waits for its trigger, unlike a trigger table
+  (#470; in simulation, not on a device).
 - **The design does not notice when the host goes away.** An output that is on then keeps running
   until a frame switches it off, another design is loaded or the power goes. Switching them off is
   the firmware's work (#241, slice E1), in the image installed on 2026-12-24 but not tried with an
@@ -1130,8 +1132,10 @@ without its status, and finds both.
 
 The outputs run through every run of the release's build: outputs 0 and 2 are switched on before the
 first start (1 MHz), and every 5 ns their pins must be where the first rise puts them, through the
-describes, starts, stops, triggers and drops of the run, with 1 and 3 low, until a last frame
-switches all off. The builds without them must hold all four low. Five faults for it are found: the
+describes, starts, stops, triggers and drops of the run, with 3 low, until a last frame switches all
+off. While a capture runs or waits for its trigger, frames switch 2 off and 1 on and back (#470): 0
+must go on without a step, every block must be right as before, and the status after the capture
+must hold the last frame's nonce. The builds without them must hold all four low. Five faults for it are found: the
 pins held low, a start or a capture's end that switches them off, one high from load to the first
 start, and a report with another unit.
 
