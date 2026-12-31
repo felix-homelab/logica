@@ -11,7 +11,8 @@ channels at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at 125), gap-free while the sig
 about 64 million changes a second on the bench ("Packed"). The first release's build is these
 builds with a report that offers the stock analyser's stream rates and no more ("The release
 build"); its test pattern build has run on a device, stock's rates and the trigger ("The release
-build on a device"). For the bench; nothing here is for installing.**
+build on a device"). The release build ships in the DLA firmware releases; the other builds here are
+for the bench.**
 
 The first gateware step of issue #208 (modes up to 1 GS/s). The 32 inputs are deserialised in
 the I/O at 1 GS/s, the lanes the start's lane map names are kept at the build's rate, packed into
