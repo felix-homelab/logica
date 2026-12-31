@@ -4,7 +4,9 @@
 use std::cell::{Cell, RefCell};
 
 use logica_dla_firmware::identity::MODEL_DLA16;
-use logica_fnirsi_dla_protocol::design::{Report, Status, ThresholdCaps, ThresholdLine, fast_release};
+use logica_fnirsi_dla_protocol::design::{
+    Report, Status, ThresholdCaps, ThresholdLine, fast_dla16, fast_release,
+};
 use logica_fnirsi_dla_protocol::ours::{HSPI, STREAM_TEST};
 
 use super::*;
@@ -110,18 +112,14 @@ fn words(bench: &Bench) -> Vec<u32> {
 }
 
 #[test]
-fn a_model_that_was_not_measured_keeps_the_setting_it_had_and_offers_no_threshold() {
-    let mut bench = Bench::new(MODEL_DLA16, &blocks());
+fn a_model_that_was_not_measured_offers_no_threshold() {
+    let mut bench = Bench::new(0x12, &[]);
     let mut device = device(&mut bench, fast_release(false, true));
     assert_eq!(device.capabilities().threshold, None);
-    assert_eq!(capture(&mut device, None), [None, None], "the capture claims no voltage");
     let mut asked = stream_config(vec![0], 1e6, 100);
     asked.threshold_volts = Some(1.6);
     assert_eq!(device.configure(&asked).unwrap_err().0, "This device has no adjustable threshold.");
-    // what the design had before is not known
-    assert_eq!(waits(), [board_settles()]);
-    drop(device);
-    assert_eq!(words(&bench), [384], "not the DLA-32 Plus's 226");
+    assert_eq!(device.setting, InputsSetting::UNMEASURED, "not a measured board's 1.6 V");
 }
 
 #[test]
@@ -140,6 +138,25 @@ fn the_dla_32_plus_takes_a_voltage_with_a_design_that_says_none() {
     }
     drop(device);
     assert_eq!(words(&bench), [InputsSetting::AT_1V6.word(), 386]);
+}
+
+#[test]
+fn the_dla_16_plus_takes_a_voltage_with_a_design_that_says_none() {
+    let mut bench = Bench::new(MODEL_DLA16, &blocks());
+    let mut device = device(&mut bench, fast_dla16(false, true));
+    assert_eq!(device.capabilities().threshold, Some((-5.1, 5.1, 0.01)));
+    assert_eq!(capture(&mut device, None), [Some(1.6), Some(1.6)], "1.6 V when none is chosen");
+    assert_eq!(waits(), [board_settles()]);
+    for volts in [-5.1, 0.9, 5.1] {
+        assert_eq!(capture(&mut device, Some(volts)), [Some(volts), Some(volts)]);
+        assert_eq!(waits(), [board_settles()], "{volts} V");
+    }
+    let mut asked = stream_config(vec![0], 1e6, 100);
+    asked.threshold_volts = Some(5.11);
+    assert!(device.configure(&asked).unwrap_err().0.contains("between -5.1 V and 5.1 V"));
+    drop(device);
+    let sign_1 = 1 << 11;
+    assert_eq!(words(&bench), [216, 1_757, 377, 953 | sign_1]);
 }
 
 #[test]

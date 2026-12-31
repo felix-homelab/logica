@@ -120,6 +120,24 @@ pub const BOARD_THRESHOLD: ThresholdCaps = ThresholdCaps {
     ],
 };
 
+/// The same on the board of a DLA-16 Plus, whose range and settling time are taken from
+/// [`BOARD_THRESHOLD`].
+///
+/// **Measured** on 2026-12-29 by the owner of one DLA-16 Plus, on input IN0 with sign 0: flips at duty
+/// 356.5, 204 and 121 with 0.990, 1.655 and 2.014 V, which is this line of sign 0 within 2 mV. The
+/// voltages came from a test board's DAC and were read by its own ADC, not with a multimeter.
+///
+/// **Everything else is calculated, not measured**: sign 0 below 0.99 V and above 2.01 V, the whole of
+/// sign 1, which is the DLA-32 Plus's line 40 mV lower, as sign 0 was found to be, and the time the
+/// inputs take to settle (`bench/threshold.md`).
+pub const BOARD_THRESHOLD_DLA16: ThresholdCaps = ThresholdCaps {
+    signs: [
+        ThresholdLine { at_zero_uv: 2_541_000, per_step_uv: -4_350 },
+        ThresholdLine { at_zero_uv: 9_276_000, per_step_uv: -4_382 },
+    ],
+    ..BOARD_THRESHOLD
+};
+
 impl ThresholdCaps {
     /// The setting nearest to `uv`, or `None` when neither sign reaches it (its range is not
     /// looked at). A voltage that both signs reach takes the sign with the finer steps, and sign 0

@@ -7,6 +7,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Added
+
+- With Logica's firmware on a DLA-16 Plus the threshold can be chosen from -5.1 V to +5.1 V, and is
+  1.6 V when none is chosen. Before, it stayed at about 0.9 V. It rests on a measurement from 0.99 to
+  2.01 V on one analyser; other voltages are calculated. (#469)
+
 ## [0.4.0] - 2026-12-30
 
 ### Added
