@@ -18,7 +18,7 @@ export interface Settings {
   expert: boolean;
   /** The engine's chunk cache, in MB (docs/architecture.md). Takes effect at the next start. */
   memoryMb: number;
-  /** Check GitHub Releases for updates (Windows and Linux). */
+  /** Check GitHub Releases for new versions of Logica (Windows and Linux) and of the DLA's firmware. */
   updates: boolean;
   /** Recently opened files, newest first. */
   recent: string[];

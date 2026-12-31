@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "tag": "dla-firmware-v0.1.0",
+  "version": "0.1.0",
+  "commit": "3181ecc27b12ebc47733d9671ecccf6d12626d75",
+  "firmware": {
+    "name": "logica-dla-0.1.0-firmware.bin",
+    "bytes": 52864,
+    "sha256": "9976dedee8489272f269f41039b5d9bba6de1b31f13e91516e40a8983dcfa2f4"
+  },
+  "models": [
+    {
+      "model": "FNIRSI DLA-32 Plus",
+      "experimental": false,
+      "ran_on_this_model": true,
+      "needs": {
+        "logica": "0.3.1",
+        "bootloader": "0.1.1"
+      },
+      "package": {
+        "name": "logica-dla32-0.1.0.fw",
+        "bytes": 816702,
+        "sha256": "c4e405a959daba1f234114114c5562f23dccc5e8db318016fbf661c03e59ada6"
+      },
+      "fpga": {
+        "name": "logica-dla32-0.1.0-fpga.bin",
+        "bytes": 763724,
+        "sha256": "3db2679cde53174f15d7a9d91fe9c25935af0be0056d76a9873ca3c2e9f21cc2"
+      }
+    },
+    {
+      "model": "FNIRSI DLA-16 Plus",
+      "experimental": true,
+      "ran_on_this_model": false,
+      "needs": {
+        "logica": "0.4.0",
+        "bootloader": "0.1.1"
+      },
+      "package": {
+        "name": "logica-dla16-0.1.0-experimental.fw",
+        "bytes": 816710,
+        "sha256": "84a96abb0f7cace8f536f2d1e99613a46b5a06d09c8efe2ed8fad5c7509d6a36"
+      },
+      "fpga": {
+        "name": "logica-dla16-0.1.0-experimental-fpga.bin",
+        "bytes": 763724,
+        "sha256": "12303163902a103e237dc038faab843bace4737bd3f16d1b2cb89a61d55e1925"
+      }
+    }
+  ],
+  "news": "### Added\n\n- The first release: Logica's own firmware and FPGA design for the DLA-32 Plus. A capture is sent\n  to the computer while it runs: 1 and 2 channels at 1 GS/s, 4 at 500 MS/s, 8 at 250 MS/s, 16 at\n  125 MS/s and 32 at 50 MS/s, and lower rates. It starts by itself when the analyser is plugged\n  in. It captures on USB 3 only and has no Buffer mode. The threshold is 1.6 V on a\n  DLA-32 Plus, right for 3.3 V logic, and Logica 0.3.1 and later can set another from -5.1 V to\n  +5.1 V. On a DLA-16 Plus it is fixed at about 0.9 V. (#436)\n- The same release holds a package for the DLA-16 Plus. Experimental: this package has never run on a\n  DLA-16 Plus. A trial build from the same sources ran on one, with another bootloader, tested by\n  its owner on 2026-12-29. It needs Logica 0.4.0 or later. (#454)\n- On an analyser that is neither a DLA-32 Plus nor a DLA-16 Plus the firmware switches nothing on.\n  It still answers over USB, and Logica says why it cannot capture. (#455)\n- The FPGA design says which model it is made for. The firmware switches a design for the other model\n  off instead of sending samples from the wrong inputs. (#456)\n- After plugging in, the firmware restarts the FPGA once, so that the inputs see a signal that begins\n  later. The analyser is ready about 4 seconds after plugging in. Known limit (#449): a wire\n  above about 2 V while the analyser starts can leave its input stuck HIGH, also with 2.5 V logic. Do\n  not count on it to clear by itself or with the first signal. Plug the analyser in again with that\n  wire off or at 0 V. (#458)\n- With many inputs switching at once and the threshold set close to the signal's low or high level,\n  short extra pulses can appear. Set the threshold near the middle of the signal. (#465)\n- An update that stops can be run again. With the cable pulled at the start and at about half of\n  writing the FPGA image, the analyser waited in the bootloader and the same update went through. A\n  power cut while the MCU firmware or the bootloader's record of it is written, or during a start, has\n  not been tried. (#465)"
+}

@@ -37,6 +37,16 @@ impl Installed {
             Self::Ours([major, minor, patch]) => format!("Logica {major}.{minor}.{patch}"),
         }
     }
+
+    /// The same in a sentence of the plan, where "Logica 0.1.0" alone would read as the app.
+    fn said(self) -> String {
+        match self {
+            Self::Vendor => self.name(),
+            Self::Ours([major, minor, patch]) => {
+                format!("Logica's firmware {major}.{minor}.{patch}")
+            }
+        }
+    }
 }
 
 fn refused(error: PackageError) -> DeviceError {
@@ -96,7 +106,7 @@ impl Firmware<'_> {
     /// decide anything (ADR 0022).
     pub fn change(&self, from: Option<Installed>) -> Option<String> {
         let to = self.ours.as_ref().map_or(Installed::Vendor, |ours| Installed::Ours(ours.version));
-        let name = to.name();
+        let name = to.said();
         match (from, to) {
             (Some(Installed::Vendor), Installed::Vendor) => None,
             (None, _) => Some(format!("The update installs {name}.")),
@@ -105,9 +115,9 @@ impl Firmware<'_> {
             }
             (Some(from @ Installed::Ours(old)), Installed::Ours(new)) if new < old => Some(format!(
                 "The analyser goes back from {} to {name}, a lower version number. That is allowed; an older firmware may lack what the installed one can do.",
-                from.name()
+                from.said()
             )),
-            (Some(from), _) => Some(format!("The analyser goes from {} to {name}.", from.name())),
+            (Some(from), _) => Some(format!("The analyser goes from {} to {name}.", from.said())),
         }
     }
 }

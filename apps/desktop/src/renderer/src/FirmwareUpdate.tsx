@@ -7,7 +7,8 @@ import { CommandError } from '@logica/api';
 import { Button, Checkbox, Progress, TaskDialog } from '@logica/ui';
 import { bridge, client } from './bridge.ts';
 import { ownFirmware } from './deviceabout.ts';
-import { BUNDLED, beforeOurs, offerFor, replaces, UNSIGNED, whileWriting } from './firmwareoffer.ts';
+import { DOWNLOADED } from '../../main/released.ts';
+import { beforeOurs, downloadable, offerFor, replaces, UNSIGNED, whileWriting } from './firmwareoffer.ts';
 import { doneText, fate, fileName, fraction, goLabel, mayGo, size, writes, type Stage } from './firmwareupdate.ts';
 import { onEngineEvent, refresh, run, useStore } from './store.ts';
 
@@ -15,14 +16,20 @@ const reasonOf = (e: unknown): string => (e instanceof CommandError ? e.message 
 
 export function FirmwareUpdate() {
   const target = useStore((s) => s.firmware);
-  const pack = useStore((s) => s.pack);
+  const releases = useStore((s) => s.releases);
   // an update that stops can leave the analyser in its bootloader, where it can have another id
   const still = useStore((s) => s.session?.devices.some((d) => d.info.id === target?.id) ?? false);
   const [stage, setStage] = useState<Stage>({ at: 'choose' });
   const device = target?.id;
 
-  // every analyser starts from the beginning
-  useEffect(() => setStage({ at: 'choose' }), [device]);
+  // every analyser starts from the beginning, or with the download the person asked for
+  useEffect(() => {
+    setStage({ at: 'choose' });
+    if (useStore.getState().fetchFirmware) {
+      useStore.setState({ fetchFirmware: false });
+      void fetchRelease();
+    }
+  }, [device]);
 
   // the engine says how far it is while firmware.update runs
   useEffect(() => {
@@ -40,22 +47,39 @@ export function FirmwareUpdate() {
     refresh();
   };
 
-  const offer = offerFor(target, pack);
+  const offer = offerFor(target, releases);
   const own = ownFirmware(target);
-  const nameOf = (path: string) => (path === BUNDLED ? `Logica ${pack?.version}, which comes with this app,` : fileName(path));
+  
+  const nameOf = (path: string) =>
+    path.startsWith(DOWNLOADED) ? `${path.slice(DOWNLOADED.length)}, downloaded from GitHub and signed by the maintainer,` : fileName(path);
+  const version = downloadable(target, releases);
 
   const choose = async () => {
     const path = await bridge().chooseFirmware();
     if (path) await inspect(path);
   };
 
+  // GitHub is asked for the file only here, after the person's press
+  const fetchRelease = async () => {
+    const info = useStore.getState().firmware;
+    const version = info && downloadable(info, useStore.getState().releases);
+    if (!info || !version) return;
+    setStage({ at: 'downloading', version });
+    const got = await bridge().downloadFirmware(info.model);
+    // the dialog may have been closed, or opened for another analyser, while it downloaded
+    if (useStore.getState().firmware !== info) return;
+    if ('problem' in got) setStage({ at: 'choose', problem: got.problem });
+    else await inspect(got.path);
+  };
+
   const inspect = async (path: string) => {
     setStage({ at: 'reading', path });
     try {
       // nothing else may use the analyser while its firmware is written
-      const listed = useStore.getState().session?.devices.find((d) => d.info.id === target.id);
-      if (listed?.connected) await run('device.disconnect', { device: target.id });
-      const plan = await client.run('firmware.inspect', { device: target.id, path });
+      const id = useStore.getState().firmware!.id;
+      const listed = useStore.getState().session?.devices.find((d) => d.info.id === id);
+      if (listed?.connected) await run('device.disconnect', { device: id });
+      const plan = await client.run('firmware.inspect', { device: id, path });
       setStage({ at: 'plan', path, plan, confirmed: false });
     } catch (e) {
       setStage({ at: 'choose', problem: reasonOf(e) });
@@ -117,7 +141,7 @@ export function FirmwareUpdate() {
       {whileWriting(plan).map((p) => (
         <p key={p}>{p}</p>
       ))}
-      {path !== BUNDLED && writes(plan) && <p className="note">{UNSIGNED}</p>}
+      {!path.startsWith(DOWNLOADED) && writes(plan) && <p className="note">{UNSIGNED}</p>}
     </>
   );
 
@@ -125,10 +149,11 @@ export function FirmwareUpdate() {
   let actions;
   switch (stage.at) {
     case 'choose':
+    case 'downloading':
     case 'reading':
       body = (
         <>
-          <p>{target.waiting || `The ${target.model} runs ${own ? `Logica ${own.version}` : target.driver === 'fnirsi-dla' && target.firmware ? `FNIRSI's firmware ${target.firmware}` : 'its firmware'}. Logica can write other firmware through its bootloader, if that is Logica's own.`}</p>
+          <p>{target.waiting || `The ${target.model} runs ${own ? `Logica's firmware ${own.version}` : target.driver === 'fnirsi-dla' && target.firmware ? `FNIRSI's firmware ${target.firmware}` : 'its firmware'}. Logica can write other firmware through its bootloader, if that is Logica's own.`}</p>
           {offer && <p>{offer.text}</p>}
           <p className="note">
             A file for this analyser can be the .bin file from FNIRSI&apos;s firmware download for your model, a firmware package of Logica&apos;s (.fw), or a bootloader image of Logica&apos;s to
@@ -139,9 +164,14 @@ export function FirmwareUpdate() {
               {stage.problem}
             </p>
           )}
+          {stage.at === 'downloading' && (
+            <p className="note" role="status">
+              Downloading firmware {stage.version} from GitHub and checking its signature…
+            </p>
+          )}
           {stage.at === 'reading' && (
             <p className="note" role="status">
-              Reading {stage.path === BUNDLED ? `Logica ${pack?.version}` : fileName(stage.path)} and comparing it with the analyser…
+              Reading {stage.path.startsWith(DOWNLOADED) ? stage.path.slice(DOWNLOADED.length) : fileName(stage.path)} and comparing it with the analyser…
             </p>
           )}
         </>
@@ -149,12 +179,12 @@ export function FirmwareUpdate() {
       actions = (
         <>
           <Button onPress={close}>Not now</Button>
-          <Button variant={offer?.is === 'offered' ? 'default' : 'primary'} isDisabled={stage.at === 'reading'} onPress={() => void choose()}>
+          <Button variant={version ? 'default' : 'primary'} isDisabled={stage.at !== 'choose'} onPress={() => void choose()}>
             Choose a file…
           </Button>
-          {offer?.is === 'offered' && (
-            <Button variant="primary" isDisabled={stage.at === 'reading'} onPress={() => void inspect(BUNDLED)}>
-              Install Logica {pack?.version}…
+          {version && (
+            <Button variant="primary" isDisabled={stage.at !== 'choose'} onPress={() => void fetchRelease()}>
+              Download firmware {version}
             </Button>
           )}
         </>
