@@ -96,6 +96,13 @@ impl Ring {
         Some(point)
     }
 
+    /// Asks for no more frames, as after one that came damaged: no later one counts, as each has
+    /// another number than the block expects. What came whole before it can still go.
+    #[cold]
+    pub fn ask_no_more(&mut self) {
+        self.left = Some(0);
+    }
+
     /// Whether every frame of the next burst has come.
     #[inline(always)]
     pub fn burst_ready(&self) -> bool {
@@ -206,6 +213,27 @@ mod tests {
             ring.received(1);
         }
         assert_eq!(ring.point(), None, "the relay's frames are all asked for");
+    }
+
+    #[test]
+    fn a_relay_that_asks_no_more_still_passes_on_the_whole_bursts_it_has() {
+        for left in [None, Some(100)] {
+            let mut ring = Ring::new(4, left);
+            // ten frames came, two are on their way, and the first of those is damaged
+            for _ in 0..10 {
+                assert!(ring.point().is_some());
+                ring.received(1);
+            }
+            while ring.point().is_some() {}
+            ring.ask_no_more();
+            let mut bursts = 0;
+            while ring.burst_ready() {
+                ring.burst_taken();
+                assert_eq!(ring.point(), None, "nothing more is asked for");
+                bursts += 1;
+            }
+            assert_eq!(bursts, 2, "frames 8 and 9 are no whole burst");
+        }
     }
 
     #[test]

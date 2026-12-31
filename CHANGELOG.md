@@ -31,6 +31,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   the firmware or the bootloader experimental. They still say what installing the bootloader erases
   for good and what was tried on which model. (#475)
 
+### Fixed
+
+- When a block of samples arrives damaged inside a DLA that runs Logica's firmware 0.1.1 or later, the
+  error says so, instead of "the capture design stopped sending". A capture whose USB stream fails also
+  keeps the last samples that had already arrived. (#487)
+
 ## [0.4.0] - 2026-12-30
 
 ### Added

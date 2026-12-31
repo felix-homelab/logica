@@ -40,7 +40,8 @@ use logica_dla_firmware::usb3::{
 };
 use logica_dla_firmware::usb3_control::{BULK_BYTES, Control, EP0_BYTES, STREAM_ENDPOINT, control};
 
-use crate::ch569::{Reg, TICKS_PER_MS, failures, feed_watchdog, now, relay, ticks_since, wait_ms};
+use crate::ch569::relay::{self, Trouble};
+use crate::ch569::{Reg, TICKS_PER_MS, failures, feed_watchdog, now, ticks_since, wait_ms};
 
 const fn register(offset: usize) -> Reg<u32> {
     Reg::at(0x4000_8000 + offset)
@@ -549,6 +550,8 @@ pub struct Port {
     stream: Option<Stream>,
     /// A command ended a relay and the design has not been told to stop yet.
     orphaned: bool,
+    /// A relay ended because a frame from the FPGA came damaged, and that was not passed on yet.
+    damaged: bool,
     /// The command endpoint and the reply's, and what was armed there.
     command: Aside,
     reply: Aside,
@@ -704,6 +707,8 @@ struct Relay {
     /// How often the block reported trouble, and how often a burst waited for frames.
     trouble: u32,
     starved: u32,
+    /// A frame came damaged: the relay ends when the whole bursts from before it have gone.
+    damaged: bool,
 }
 
 /// The ring the FPGA's frames pass through: up to 48 slots of 1,024 bytes in RAMX, where the
@@ -729,8 +734,13 @@ fn relay_look(relay: &mut Relay) {
     let number = relay::sequence() & SC_NUMBER;
     relay.ring.received(u32::from(number.wrapping_sub(relay.number) & SC_NUMBER));
     relay.number = number;
-    if relay::trouble() {
+    let trouble = relay::trouble();
+    if trouble != Trouble::None {
         relay.trouble = relay.trouble.wrapping_add(1);
+        if trouble == Trouble::Damaged {
+            relay.damaged = true;
+            relay.ring.ask_no_more();
+        }
     }
     // Frame j's register is free once frame j - 2 has come; its slot, and the next one that
     // the 16 bytes behind its payload reach, once the host has taken what was there.
@@ -786,6 +796,7 @@ impl Port {
             partner_left: false,
             stream: None,
             orphaned: false,
+            damaged: false,
             command: Aside::default(),
             reply: Aside::default(),
             looked: now(),
@@ -886,8 +897,10 @@ impl Port {
                 number: sequence & SC_NUMBER,
                 trouble: 0,
                 starved: 0,
+                damaged: false,
             };
-            let _ = relay::trouble();
+            // what is reported of before does not count
+            while relay::trouble() != Trouble::None {}
             relay_look(&mut relay);
             Some(relay)
         } else {
@@ -1075,9 +1088,16 @@ impl Port {
                 && let Some(relay) = &mut stream.relay
             {
                 relay_look(relay);
-                if stream.burst.waiting == 0 && relay.ring.burst_ready() {
-                    self.send_burst();
-                    armed = true;
+                if stream.burst.waiting == 0 {
+                    if relay.ring.burst_ready() {
+                        self.send_burst();
+                        armed = true;
+                    } else if relay.damaged {
+                        // nothing more would come, and the host would wait for it
+                        self.damaged = true;
+                        self.halt_stream(STREAM_GIVEN_UP);
+                        return;
+                    }
                 }
             }
             if armed || status & TRANSACTION != 0 {
@@ -1366,6 +1386,11 @@ impl Port {
     /// Whether a command has ended a relay since the last call.
     pub fn take_orphaned(&mut self) -> bool {
         core::mem::take(&mut self.orphaned)
+    }
+
+    /// Whether a damaged frame has ended a relay since the last call.
+    pub fn take_damaged(&mut self) -> bool {
+        core::mem::take(&mut self.damaged)
     }
 
     /// What was seen since the last call; `spoken` when a command came. The link is lost when

@@ -12,7 +12,7 @@ mod cpu;
 
 use std::process::ExitCode;
 
-use chip::{CYCLES_PER_US, Chip, IMAGE, Seen, Setup};
+use chip::{BURST_PACKETS, CYCLES_PER_US, Chip, IMAGE, Seen, Setup};
 use cpu::Cpu;
 
 /// Frames at 400 MB/s, as fast as the link from the FPGA gives them, and at 256 MB/s.
@@ -38,6 +38,9 @@ enum Holds {
     Rate(f64),
     /// Nothing but that it ends, with the right packets and every command answered.
     Ends,
+    /// The relay ends with a halted endpoint after the whole bursts from before the damaged frame,
+    /// and describe says why.
+    Damaged,
     /// It answers, and has driven no pin of the board.
     Dark,
 }
@@ -51,19 +54,25 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         stops: 40,
         flag_after: Some(1200),
         ask_every: None,
+        damaged: None,
         bursts: 4000,
         model: DLA32,
     };
+    let slow = Setup { frame_cycles: SLOW_FRAMES, ..relay };
     let stream = Setup { relay: false, event_cycles: 1330, ..relay };
     vec![
         ("relay", relay, Holds::ShortPath),
         ("relay, no link flags", Setup { flag_after: None, ..relay }, Holds::ShortPath),
         ("relay, early link flags", Setup { flag_after: Some(300), ..relay }, Holds::ShortPath),
         // its frames limit it: the short path is for bursts whose frames have come
-        ("relay, frames at 256 MB/s", Setup { frame_cycles: SLOW_FRAMES, ..relay }, Holds::Rate(250.0)),
+        ("relay, frames at 256 MB/s", slow, Holds::Rate(250.0)),
         ("relay beside commands", Setup { ask_every: Some(7), ..relay }, Holds::Ends),
         ("test stream", stream, Holds::ShortPath),
         ("test stream beside commands", Setup { ask_every: Some(7), ..stream }, Holds::Ends),
+        // one that comes damaged as the first, the last and in the middle of a burst
+        ("relay, its first frame damaged", Setup { damaged: Some(0), ..relay }, Holds::Damaged),
+        ("relay, frame 4,003 damaged", Setup { damaged: Some(4003), ..relay }, Holds::Damaged),
+        ("relay, frame 4,005 damaged", Setup { damaged: Some(4005), ..slow }, Holds::Damaged),
         ("relay on a DLA-16 Plus", Setup { model: DLA16, ..relay }, Holds::ShortPath),
         ("an unknown model", Setup { model: [0x12, 0x34], bursts: 0, ..relay }, Holds::Dark),
         ("a factory block never written", Setup { model: [0xFF, 0xFF], bursts: 0, ..relay }, Holds::Dark),
@@ -83,16 +92,23 @@ fn run(image: &[u8], setup: Setup) -> Result<Seen, String> {
 }
 
 /// Why a run is not good enough.
-fn fault(seen: &Seen, holds: &Holds) -> Option<String> {
+fn fault(seen: &Seen, setup: &Setup, holds: &Holds) -> Option<String> {
     if seen.wrong != 0 {
         return Some(format!("{} bursts were armed wrongly", seen.wrong));
     }
     if seen.answered + 1 < seen.asked {
         return Some(format!("{} commands got {} replies", seen.asked, seen.answered));
     }
+    let whole = setup.damaged.map(|frame| frame - frame % u64::from(BURST_PACKETS));
+    if seen.halted_after != whole {
+        return Some(format!("the endpoint was halted after {:?} packets, not {whole:?}", seen.halted_after));
+    }
     match *holds {
         Holds::ShortPath if seen.within(SHORT_QUARTERS) < LEAST_SHARE => {
             Some(format!("fewer than {:.0} % of the bursts took the short path", LEAST_SHARE * 100.0))
+        }
+        Holds::Damaged if seen.why != 1 => {
+            Some("describe does not say that a frame came damaged".to_string())
         }
         Holds::Dark if seen.drove => Some("it drove a pin of a board it does not know".to_string()),
         // the check above means something only if a known model shows the opposite
@@ -124,6 +140,8 @@ fn main() -> ExitCode {
                 let longest = seen.longest as f64 / CYCLES_PER_US as f64;
                 if matches!(holds, Holds::Dark) {
                     println!("{name}: {} commands answered", seen.replies);
+                } else if let Some(taken) = seen.halted_after {
+                    println!("{name}: ended after {taken} packets");
                 } else {
                     println!(
                         "{name}: {:.0} MB/s, {:.1} % on the short path, {longest:.1} µs without a look at most",
@@ -131,7 +149,7 @@ fn main() -> ExitCode {
                         seen.within(SHORT_QUARTERS) * 100.0,
                     );
                 }
-                fault(&seen, &holds)
+                fault(&seen, &setup, &holds)
             }
             Err(why) => Some(why),
         };

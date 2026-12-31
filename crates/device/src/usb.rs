@@ -63,6 +63,8 @@ pub struct NusbTransport {
     speed: Option<&'static str>,
     /// The endpoint of the last transfer that failed.
     failed: Option<u8>,
+    /// What that transfer had brought, when it was a read.
+    brought: Vec<u8>,
     /// Last, so that the device counts as closed only when the fields above have let go of it.
     _hold: Hold<'static, nusb::DeviceId>,
 }
@@ -208,6 +210,7 @@ impl NusbTransport {
             location,
             speed,
             failed: None,
+            brought: Vec::new(),
             _hold: HELD.hold(info.id()),
         })
     }
@@ -304,12 +307,13 @@ impl NusbTransport {
         p: Pending,
         completion: nusb::transfer::Completion,
     ) -> Result<Option<TransferDone>, DeviceError> {
-        let data = completion.into_result().map_err(|error| {
+        if let Err(error) = completion.status {
             self.failed = Some(p.endpoint);
+            self.brought = brought(p, completion);
             self.doubted(&error);
-            transfer_failed(p, error)
-        })?;
-        Ok(Some(TransferDone { id: p.id, data: data.into_vec() }))
+            return Err(transfer_failed(p, error));
+        }
+        Ok(Some(TransferDone { id: p.id, data: completion.buffer.into_vec() }))
     }
 }
 
@@ -337,6 +341,14 @@ fn transfer_failed(p: Pending, error: impl Display) -> DeviceError {
     failed(&format!("The USB {what} endpoint 0x{:02x} failed", p.endpoint), error)
 }
 
+/// What a read that did not end well has brought; nothing for a write.
+fn brought(p: Pending, completion: nusb::transfer::Completion) -> Vec<u8> {
+    let read = matches!(p.kind, Kind::In);
+    let mut data = completion.buffer.into_vec();
+    data.truncate(if read { completion.actual_len } else { 0 });
+    data
+}
+
 /// What a cancelled read had brought, `None` when that is nothing. One that finished before the
 /// cancel reached it brought all it asked for, and one that was cut off a part of it.
 fn taken_back(
@@ -345,8 +357,7 @@ fn taken_back(
 ) -> Result<Option<TransferDone>, DeviceError> {
     match completion.status {
         Ok(()) | Err(TransferError::Cancelled) => {
-            let mut data = completion.buffer.into_vec();
-            data.truncate(completion.actual_len);
+            let data = brought(p, completion);
             Ok((!data.is_empty()).then_some(TransferDone { id: p.id, data }))
         }
         Err(error) => Err(transfer_failed(p, error)),
@@ -515,6 +526,10 @@ impl Transport for NusbTransport {
         self.failed
     }
 
+    fn take_failed(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.brought)
+    }
+
     fn cancel_all(&mut self) {
         for endpoint in self.ins.values_mut() {
             endpoint.cancel_all();
@@ -618,6 +633,18 @@ mod tests {
         assert_eq!(back(Vec::new(), Err(TransferError::Cancelled)), Ok(None));
         let failed = back(vec![3; 1024], Err(TransferError::Stall)).unwrap_err();
         assert!(failed.0.starts_with("The USB read from endpoint 0x81 failed"), "{failed}");
+    }
+
+    #[test]
+    fn a_read_that_failed_had_brought_what_came_before() {
+        for (kind, kept) in [(Kind::In, vec![4; 2048]), (Kind::Out, Vec::new())] {
+            let completion = nusb::transfer::Completion {
+                actual_len: 2048,
+                buffer: vec![4; 4096].into(),
+                status: Err(TransferError::Stall),
+            };
+            assert_eq!(brought(Pending { id: 1, kind, endpoint: 0x81 }, completion), kept);
+        }
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! The times are the ones measured on the analyser (`firmware/usb3-research.md`): what a register
 //! access costs, how long after the "ready" a burst's end is told, how fast frames come.
 
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 
 /// The core's clock.
@@ -36,6 +37,7 @@ const TIMER_COUNT: u32 = TIMER + 4;
 /// Where the firmware has its buffers in RAMX: the commands, the control endpoint and the relay's
 /// ring of one packet each.
 const COMMAND_BUFFER: usize = 0x400;
+const REPLY_BUFFER: usize = 0xA00;
 const CONTROL_BUFFER: usize = 0x800;
 const RING: u32 = RAMX + 0x1000;
 const RING_SLOTS: u64 = 48;
@@ -46,6 +48,7 @@ const CREDIT_LINE: u32 = 1 << 23;
 const PIN_LEVELS: u32 = 0x4006;
 const HSPI: u32 = 0x6000;
 const HSPI_FLAGS: u32 = HSPI + 0x28;
+const HSPI_STATUS: u32 = HSPI + 0x29;
 const HSPI_COUNTER: u32 = HSPI + 0x2B;
 const USB: u32 = 0x8000;
 const LINK_CTRL: u32 = USB + 0x04;
@@ -78,6 +81,12 @@ const DIRECTIONS: [u32; 2] = [0x1040, 0x1060];
 /// What a run without bursts asks: describe, the supply on, the link to the FPGA on.
 const ASKS: [&[u8]; 3] = [&[0x0A, 0xD0], &[0x0A, 0xD2, 1], &[0x0A, 0xDC, 1, 0x4B, 0x21]];
 
+/// The HSPI block's status of the last frame.
+const WRONG_CRC: u8 = 2;
+const WRONG_NUMBER: u8 = 4;
+/// What the stream's endpoint answers with when it is halted.
+const STALLED: u32 = 2;
+
 /// Bursts before anything is counted.
 const WARM_UP: u32 = 200;
 
@@ -96,6 +105,9 @@ pub struct Setup {
     pub flag_after: Option<u64>,
     /// Every how many bursts the host sends a command.
     pub ask_every: Option<u32>,
+    /// Which frame of the relay, from 0, comes with a wrong CRC. The run then ends when the host has
+    /// found the stream's endpoint halted and asked why.
+    pub damaged: Option<u64>,
     /// How many bursts are counted. With none the run ends when [`ASKS`] are answered.
     pub bursts: u32,
     /// What the factory block holds for the model, as the firmware reads it.
@@ -114,6 +126,10 @@ pub struct Seen {
     pub wrong: u32,
     pub asked: u32,
     pub answered: u32,
+    /// The packets the host had taken when it found the stream's endpoint halted.
+    pub halted_after: Option<u64>,
+    /// Byte 15 of the last reply: why describe says the relay ended.
+    pub why: u8,
     /// Every reply the host took, and whether the MCU ever drove a pin of its two ports.
     pub replies: usize,
     pub drove: bool,
@@ -167,6 +183,8 @@ pub struct Chip {
     /// When each frame under way will have come.
     frames: VecDeque<u64>,
     last_frame: u64,
+    /// The frames that have come.
+    came: u64,
     random: u32,
     /// Packets of the running burst, and all that the host has taken.
     burst: u32,
@@ -207,6 +225,7 @@ impl Chip {
             stage: 0,
             frames: VecDeque::new(),
             last_frame: 0,
+            came: 0,
             random: 99,
             burst: 0,
             taken: 0,
@@ -219,6 +238,9 @@ impl Chip {
     }
 
     pub fn is_done(&self) -> bool {
+        if self.setup.damaged.is_some() {
+            return self.seen.halted_after.is_some() && self.seen.asked == self.seen.answered;
+        }
         self.seen.bursts >= self.setup.bursts && (self.setup.bursts != 0 || self.seen.replies >= ASKS.len())
     }
 
@@ -235,7 +257,16 @@ impl Chip {
             self.frames.pop_front();
             // the frame's number counts to 16, and each frame turns the register that takes it
             let counter = self.blocks[HSPI_COUNTER as usize];
-            self.blocks[HSPI_COUNTER as usize] = (counter.wrapping_add(1) & 0x0F) | ((counter ^ 0x10) & 0x10);
+            // from a damaged frame on the number stands, and each later frame has a wrong one
+            let status = self.setup.damaged.map_or(0, |bad| match self.came.cmp(&bad) {
+                Ordering::Less => 0,
+                Ordering::Equal => WRONG_CRC,
+                Ordering::Greater => WRONG_NUMBER,
+            });
+            let number = if status == 0 { counter.wrapping_add(1) } else { counter };
+            self.came += 1;
+            self.blocks[HSPI_STATUS as usize] = status;
+            self.blocks[HSPI_COUNTER as usize] = (number & 0x0F) | ((counter ^ 0x10) & 0x10);
             self.blocks[HSPI_FLAGS as usize] |= 2;
         }
     }
@@ -292,6 +323,7 @@ impl Chip {
                 self.events.push_back(REPLY_EVENT);
                 self.seen.answered += u32::from(self.seen.asked != 0);
                 self.seen.replies += 1;
+                self.seen.why = self.ramx[REPLY_BUFFER + 15];
                 if !self.commands.is_empty() {
                     self.plan(3000, Happens::Command);
                 }
@@ -325,6 +357,14 @@ impl Chip {
                 self.burst = ready >> 6 & 0x1F;
                 let next = RING + u32::try_from(self.taken % RING_SLOTS).unwrap_or(0) * PACKET_BYTES;
                 let armed = self.register(STREAM);
+                if armed >> 26 & 3 == STALLED {
+                    // the host's read fails, and it asks why
+                    self.seen.halted_after = Some(self.taken);
+                    self.seen.asked += 1;
+                    self.commands.push_back(vec![0x0A, 0xD0]);
+                    self.plan(20_000, Happens::Command);
+                    return;
+                }
                 if self.setup.relay && self.register(STREAM_ADDRESS) != next
                     || armed & 1 << 26 == 0
                     || armed >> 16 & 0x1F != self.burst

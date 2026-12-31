@@ -15,6 +15,12 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
   is no longer called experimental. What was tried
   on that model has not changed: a trial build ran on one, the release's own package has not. (#475)
 
+### Fixed
+
+- When a block of samples arrives damaged on the way from the FPGA to the MCU, the capture ends at once
+  and the analyser says why. Before, it stood still, and Logica said after 3 seconds that the capture
+  design had stopped sending. What came before is kept. No analyser has shown this yet. (#487)
+
 ## [0.1.0] - 2026-12-31
 
 ### Added

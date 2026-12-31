@@ -205,6 +205,9 @@ mod image {
                     break go;
                 }
                 port.serve_stream();
+                if port.take_damaged() {
+                    commands.relay_damaged();
+                }
                 if commands.outputs_off_due() {
                     // the relay has the block: it ends before "off" is sent
                     port.stop_stream();

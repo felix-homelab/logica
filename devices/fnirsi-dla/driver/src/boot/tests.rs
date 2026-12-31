@@ -910,6 +910,8 @@ struct Counting {
     /// The pieces after which the device is gone: the waiting reads fail, as does every call.
     unplugged_after: Option<u64>,
     reaped: u64,
+    /// What the read that fails then has brought.
+    brought: Vec<u8>,
 }
 
 impl Transport for Counting {
@@ -942,6 +944,9 @@ impl Transport for Counting {
         }
         self.reaped += 1;
         Ok(self.waiting.pop_front().map(|(id, len)| TransferDone { id, data: vec![0; len] }))
+    }
+    fn take_failed(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.brought)
     }
     fn cancel_all(&mut self) {
         self.cancels += 1;
@@ -978,6 +983,25 @@ fn a_stream_keeps_as_many_reads_waiting_as_asked_and_cancels_them_when_it_stops(
     let mut link = UsbLink::new(Counting::default()).with_reads_waiting(256);
     assert!(link.read_stream(0x81, 3072, 1024, Duration::from_millis(10), &mut |_| true).unwrap());
     assert_eq!((link.transport.most, link.transport.cancelled, link.transport.cleared), (3, 0, 0));
+}
+
+#[test]
+fn what_a_failed_read_had_brought_is_the_streams_last_part() {
+    let failing = || Counting { unplugged_after: Some(2), brought: vec![7; 3072], ..Counting::default() };
+    let mut link = UsbLink::new(failing());
+    let mut pieces = Vec::new();
+    let error = link
+        .read_stream(0x81, usize::MAX, 4096, Duration::ZERO, &mut |piece| {
+            pieces.push(piece.len());
+            true
+        })
+        .unwrap_err();
+    assert_eq!(pieces, [4096, 4096, 3072]);
+    assert!(error.0.contains("failed after 11264 bytes"), "{error}");
+    // the reader had enough with it: that is no failure
+    let mut link = UsbLink::new(failing());
+    let ended = link.read_stream(0x81, usize::MAX, 4096, Duration::ZERO, &mut |piece| piece.len() != 3072);
+    assert_eq!(ended, Ok(false));
 }
 
 #[test]

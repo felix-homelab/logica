@@ -546,6 +546,10 @@ impl<T: Transport> Transport for Aside<T> {
         self.first_failed
     }
 
+    fn take_failed(&mut self) -> Vec<u8> {
+        self.usb.take_failed()
+    }
+
     fn cancel_all(&mut self) {
         // the stream is over, and with it the commands beside it
         (self.streamed, self.out, self.reply, self.sent_at) = (0, None, None, None);
