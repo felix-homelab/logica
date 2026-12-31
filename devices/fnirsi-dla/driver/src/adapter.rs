@@ -694,6 +694,7 @@ mod tests {
             fpga_supply_on: true,
             design: None,
             usb2_why: None,
+            damaged_frame: false,
         }
     }
 

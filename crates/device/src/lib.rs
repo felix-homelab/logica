@@ -611,6 +611,12 @@ pub trait Transport: Send {
     fn failed_endpoint(&self) -> Option<u8> {
         None
     }
+    /// What the read whose failure [`Self::reap`] returned last had brought before it failed, given
+    /// once. A device that ends a stream with an error has sent everything before that, and one
+    /// read can hold a lot of it.
+    fn take_failed(&mut self) -> Vec<u8> {
+        Vec::new()
+    }
     /// Cancels every pending transfer and forgets it; afterwards nothing is pending.
     fn cancel_all(&mut self);
     /// Cancels the reads that are pending on one bulk-in endpoint, so that the device is asked

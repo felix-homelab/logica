@@ -28,6 +28,8 @@ enum Fault {
 enum StreamFault {
     Unplugged,
     Stalled,
+    /// A block came damaged from the FPGA: the firmware halts the endpoint and says why.
+    Damaged,
     /// One piece that is not whole blocks.
     Short,
     /// Nothing more comes, and the reads wait on.
@@ -171,8 +173,11 @@ impl Link for &mut Faulty {
                             "The stream failed after {got} of {total} bytes. The analyser is not connected any more."
                         )));
                     }
-                    StreamFault::Stalled => {
+                    StreamFault::Stalled | StreamFault::Damaged => {
                         self.stream_fault = None;
+                        if matches!(fault, StreamFault::Damaged) {
+                            self.bench.fake.commands.relay_damaged();
+                        }
                         return Err(DeviceError::new(format!(
                             "The stream failed after {got} of {total} bytes. The endpoint stalled."
                         )));
@@ -418,6 +423,25 @@ fn a_stalled_stream_endpoint_ends_the_capture_keeps_the_samples_and_a_new_captur
     device.configure(&stream_config(vec![9], 10e6, 20_000)).unwrap();
     let outcome = device.run(&mut sink, &StopSignal::new()).unwrap();
     assert_eq!(outcome, RunOutcome { samples: 20_000, stopped: false });
+}
+
+#[test]
+fn a_block_damaged_inside_the_analyser_is_the_reason_said_for_that_capture_only() {
+    let mut faulty = Faulty::new(&blocks_of(200_000)).with_stream(12 * BLOCK_BYTES, StreamFault::Damaged);
+    let mut sink = Recorder::default();
+    let mut device = device(&mut faulty);
+    let error = run(&mut device, &mut sink, &StopSignal::new()).unwrap_err();
+    assert!(error.0.contains("arrived damaged inside the analyser"), "{error}");
+    assert!(!error.0.contains("stalled"), "{error}");
+    assert!(sink.end > 0, "the samples before it were kept");
+    // the next one fails for another reason, and says that one
+    drop(device);
+    assert_quiet(&faulty);
+    faulty.bench.played = 0;
+    let mut faulty = faulty.with_stream(12 * BLOCK_BYTES, StreamFault::Stalled);
+    let mut device = self::device(&mut faulty);
+    let error = run(&mut device, &mut Recorder::default(), &StopSignal::new()).unwrap_err();
+    assert!(error.0.contains("stalled"), "{error}");
 }
 
 #[test]

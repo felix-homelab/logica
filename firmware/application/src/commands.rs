@@ -10,7 +10,7 @@
 //! | `0x81` version | | byte 3: `0x62` when the bootloader was asked for at the next restart, else `0x61`; bytes 4 and 5: the firmware's version, major and minor; byte 6: 1; byte 9: 3, this firmware |
 //! | `0x89` boot selection | byte 2: 1 asks for the bootloader at the next restart, 0 takes that back | |
 //! | `0x90` restart | | no reply |
-//! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply, bit 1: set single lines, bit 2: the flash's bus, bit 3: load an FPGA image, bit 4: read the USB 3 block, bit 5: try the USB 3 link, bit 6: receive frames from the FPGA, bit 7: relay them; 11: 1 while the FPGA's supply is on; 12: more it can do, bit 0: send frames to the FPGA, bit 1: relay until stopped, bit 2: ask the design for its report, bit 3: the relay's short path and its arming time, bit 4: set the light and switch outputs off when the host goes, bit 5: bytes 13 and 14 mean something; 13: what is known of the design, 0 no supply, 1 starting, 2 a report of interface 1, 3 silent, 4 another interface, 5 not a report, 6 no supply because the model is not known, 7 no supply because the design is made for another model; 14: why it is on USB 2, 0 it is not, 1 nothing answered on USB 3, 2 the link did not hold, 3 told to |
+//! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply, bit 1: set single lines, bit 2: the flash's bus, bit 3: load an FPGA image, bit 4: read the USB 3 block, bit 5: try the USB 3 link, bit 6: receive frames from the FPGA, bit 7: relay them; 11: 1 while the FPGA's supply is on; 12: more it can do, bit 0: send frames to the FPGA, bit 1: relay until stopped, bit 2: ask the design for its report, bit 3: the relay's short path and its arming time, bit 4: set the light and switch outputs off when the host goes, bit 5: bytes 13 and 14 mean something; 13: what is known of the design, 0 no supply, 1 starting, 2 a report of interface 1, 3 silent, 4 another interface, 5 not a report, 6 no supply because the model is not known, 7 no supply because the design is made for another model; 14: why it is on USB 2, 0 it is not, 1 nothing answered on USB 3, 2 the link did not hold, 3 told to; 15: 1 when the last relay ended because a frame from the FPGA came damaged, until the next stream starts |
 //! | `0xD1` restart into the bootloader | | no reply |
 //! | `0xD2` FPGA supply | byte 2: 0 off, 1 on, 2 off and on again | byte 3: 1 while the supply is on |
 //! | `0xD3` read the ports | | byte 4: the levels at port A's pins; 8: at port B's; 12: which pins of port A the MCU drives; 16: of port B |
@@ -300,6 +300,8 @@ pub struct Commands {
     usb3_survey: Survey,
     /// A test of the stream endpoint that was asked for and not started yet.
     stream: Option<StreamTest>,
+    /// Whether the last relay ended because a frame from the FPGA came damaged.
+    damaged: bool,
     /// What the HSPI block was switched on with, while it is on.
     hspi: Option<Config>,
     /// What the design is still to be told (`watch.rs`).
@@ -391,6 +393,7 @@ impl Commands {
             usb3_tried: None,
             usb3_survey: Survey { starts: 0, on_ms: 0, off_ms: 0, link_cfg: 0 },
             stream: None,
+            damaged: false,
             hspi: None,
             watch: watch::Watch::new(),
             health: health::Health::new(),
@@ -425,6 +428,12 @@ impl Commands {
         if self.hspi.take().is_some() {
             hardware.hspi_stop();
         }
+    }
+
+    /// A frame from the FPGA came with a wrong CRC or number, which ended the relay: describe says
+    /// so until the next stream starts.
+    pub fn relay_damaged(&mut self) {
+        self.damaged = true;
     }
 
     /// A command came while a relay was on: the program that started it is gone, or has given
@@ -548,6 +557,7 @@ impl Commands {
                     | CAN_SET_OUTPUTS_RELAYING;
                 result[13] = self.health.design_byte(&self.fpga, self.host_works());
                 result[14] = self.health.usb2_byte(self.link);
+                result[15] = u8::from(self.damaged);
             }
             ENTER_BOOTLOADER => {
                 self.enter_bootloader(hardware);
@@ -643,6 +653,7 @@ impl Commands {
                         } else {
                             let arm_tenths = command.get(8).copied().unwrap_or(0);
                             self.stream = Some(StreamTest { packets, bursts, relay, arm_tenths });
+                            self.damaged = false;
                         }
                     }
                     _ => {
@@ -1138,6 +1149,21 @@ mod tests {
         send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
         commands.relay_left(&mut chip);
         assert_eq!(chip.link.sent, [(hspi::STOP_FRAME, vec![0])]);
+    }
+
+    #[test]
+    fn describe_says_that_a_damaged_frame_ended_the_relay_until_the_next_stream() {
+        let (mut commands, mut chip) = firmware();
+        commands.set_link(LINK_USB3);
+        commands.relay_damaged();
+        for _ in 0..2 {
+            assert_eq!(send(&mut commands, &mut chip, &[MARK, DESCRIBE]).unwrap()[15], 1);
+        }
+        // one that is refused is no stream
+        for (packets, after) in [(0, 1), (4, 0)] {
+            send(&mut commands, &mut chip, &[MARK, STREAM_TEST, packets, 0, 1, 0, 0, 0]);
+            assert_eq!(send(&mut commands, &mut chip, &[MARK, DESCRIBE]).unwrap()[15], after);
+        }
     }
 
     #[test]

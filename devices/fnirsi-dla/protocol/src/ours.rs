@@ -431,6 +431,9 @@ pub struct Description {
     /// that does not say ([`CAN_SAY_STATE`]).
     pub design: Option<DesignState>,
     pub usb2_why: Option<Usb2Why>,
+    /// The last relay ended because a frame from the FPGA reached the MCU damaged. Older firmware
+    /// never says so, and its relay stands still instead.
+    pub damaged_frame: bool,
 }
 
 impl Description {
@@ -513,6 +516,7 @@ pub fn parse_describe(raw: &[u8]) -> Result<Description, Error> {
             Some(3) => Some(Usb2Why::Asked),
             _ => None,
         },
+        damaged_frame: reply[15] == 1,
     })
 }
 
@@ -1492,9 +1496,12 @@ mod tests {
                 more_capabilities: CAN_SEND_TO_FPGA,
                 fpga_supply_on: true,
                 design: None,
-                usb2_why: None
+                usb2_why: None,
+                damaged_frame: false,
             }
         );
+        let damaged = reply(DESCRIBE, 1, &[0, 1, 0, 2, 0, 0xFA, 2, 3, 1, 1, 0, 0, 1]);
+        assert!(parse_describe(&damaged).unwrap().damaged_frame);
         assert_eq!(description.model_name(), Some(("FNIRSI DLA-32 Plus", 32)));
         assert_eq!(Description { model: 0xFC, ..description }.model_name(), Some(("FNIRSI DLA-16 Plus", 16)));
         assert_eq!(Description { model: 0x00, ..description }.model_name(), None);

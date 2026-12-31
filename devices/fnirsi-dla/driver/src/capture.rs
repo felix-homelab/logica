@@ -1876,7 +1876,10 @@ impl<L: Link + Send> OurAnalyser<L> {
             Some(outputs) if read.is_ok() => outputs.confirm(firmware),
             _ => Ok(()),
         };
-        let _ = firmware.hspi_stop();
+        let block_off = firmware.hspi_stop();
+        // the firmware ends the stream itself then, and says why when asked
+        let damaged =
+            read.is_err() && block_off.is_ok() && firmware.describe().is_ok_and(|now| now.damaged_frame);
         if let (Err(why), Some(outputs)) = (changed, &mut self.outputs) {
             let off = match outputs.off(firmware) {
                 Ok(()) => "Every output was switched off.".to_string(),
@@ -1917,6 +1920,7 @@ impl<L: Link + Send> OurAnalyser<L> {
         }
         let relay_ran_out = read.map_err(|error| match held_up {
             Some(held) => lost_while_held_up(held, Some(&error)),
+            None if damaged => DeviceError::new(DAMAGED),
             None => failed(error),
         })?;
         if let Err(error) = stopped_design
@@ -1979,6 +1983,9 @@ pub(crate) fn design_status<L: Link>(
     }
     Ok(found)
 }
+
+/// What is said when a frame from the FPGA reached the MCU with a wrong checksum or number.
+const DAMAGED: &str = "The capture ended because a block of samples arrived damaged inside the analyser, on the way from its FPGA to its USB controller. What came before that block is kept. Start the capture again; if this happens again, please report it.";
 
 /// Why a capture is lost that this program took nothing of for `held`, with what the link said.
 fn lost_while_held_up(held: Duration, link: Option<&FirmwareError>) -> DeviceError {
