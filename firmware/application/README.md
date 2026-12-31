@@ -581,7 +581,7 @@ with 2 channels.
 
 ### Two images that both say 0.1.0
 
-The version stays 0.1.0 until the first release, so an analyser with an image from before this
+The version stayed 0.1.0 up to the first release, so an analyser with an image from before this
 change and one with it say the same. Tell them apart by the image, not by the version:
 
 | Image | Bytes | CRC-32 | After power-on at a USB 3 port |

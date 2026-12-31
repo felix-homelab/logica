@@ -85,8 +85,8 @@ What is missing:
   and with another bootloader ([below](#on-a-dla-16-plus)). The package needs Logica 0.4.0 or later.
   Logica refuses a package made for the other model, and for one made for the DLA-16 Plus the dialog
   says what was tried. Logica 0.4.0 also asks you there to tick that you
-  understand; later versions do not. Logica does not tell owners of a DLA-16 Plus about new firmware
-  by itself.
+  understand; later versions do not. Logica does not yet tell you about a new firmware release
+  by itself, on either model: look in the list of releases.
 - FNIRSI's software, which does not work with this firmware.
 
 ### On a DLA-16 Plus
