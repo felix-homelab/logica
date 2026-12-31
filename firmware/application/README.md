@@ -1218,8 +1218,8 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   overflow alone is only counted.
 
   The block's report alone ends nothing (`src/doubt.rs`). On one DLA-32 Plus on 2026-12-31 a trial image
-  (0.0.206) that ended the relay at the first report ended captures while outputs were changed. In the
-  five whose replies were recorded the last change had taken two copies, and with the second the block
+  (0.0.206) that ended the relay at the first report ended captures while outputs were changed. In all
+  ten whose replies were recorded the last change had taken two copies, and with the second the block
   reported a frame that had come since, with a right CRC and the number that was due: nothing was lost.
   On the image before it the same runs went through, 29.3 billion edges and none wrong. The likely
   cause: the design asks to send in the same moment as the MCU, takes its request back and sends the
