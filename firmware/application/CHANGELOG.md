@@ -15,6 +15,12 @@ The firmware is experimental. It has run on one DLA-32 Plus and, as a trial buil
   refused that and the change had to wait for the capture's end. If a change does not reach the
   FPGA, the capture ends and every output goes off. Not tried on an analyser yet. (#473)
 
+### Fixed
+
+- During a capture the PWM outputs go off 5 seconds after the computer falls silent, as they do
+  without one. With 0.1.0 it took about 7 seconds, for example after Logica had been killed.
+  Not tried on an analyser yet. (#473)
+
 ## [0.1.0] - 2026-12-31
 
 ### Added

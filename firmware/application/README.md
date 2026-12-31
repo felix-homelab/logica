@@ -61,7 +61,11 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
     say that nothing is on; otherwise the frame is sent again every 100 ms, for as long as the
     host may have had one on. A program that reads its relay or speaks while it is quiet is
     heard, so the 5 s never end its capture; one that does neither for 5 s with an output on
-    loses the relay and the outputs.
+    loses the relay and the outputs. In firmware 0.1.0 it took longer during a capture: 7.2 s with
+    the program frozen and 7.1 s with it killed (on a DLA-32 Plus, 2026-12-31, one try each), since
+    giving up a stream that nobody took for 2 s counted as a word of the computer. And while a relay
+    had nothing to send, each millisecond was counted a little late: 5.6 s in the emulator, not
+    measured on a device. Both are changed since (#470), 5.0 s in the emulator, not run on a device.
 - **Says what it is.** The version request `0x81`, which FNIRSI's firmware and both
   bootloaders answer too, is answered with 3 in byte 9, where our bootloader has 2. The
   describe command `0xD0` gives the firmware's version, the analyser's model and the USB link.
@@ -344,11 +348,12 @@ followed on the short path, when a relay is slower than frames that come at 256 
 burst is armed with the wrong packet, or when a command beside a stream gets no reply. Outputs
 frames that are sent beside a relay must reach the design whole and as outputs frames, and a design
 that takes none must end the relay. It also starts the image with a model byte it does not know and
-with an empty factory block: it must answer and drive none of the MCU's port pins. CI runs it on
-every image. It is there because the
-relay once lost a tenth of its rate while every unit test passed
-([#356](https://github.com/felix-homelab/logica/issues/356)): each function was right, and the
-loop around them was too slow.
+with an empty factory block: it must answer and drive none of the MCU's port pins. With an output
+on, the outputs must begin to go off 5 s after the computer's last word, whether the relay runs or
+waits for a trigger, and stay on for a computer that takes each burst 1.9 s late. CI runs it on
+every image. It is there because the relay once lost a tenth of its rate while every unit test
+passed ([#356](https://github.com/felix-homelab/logica/issues/356)): each function was right, and
+the loop around them was too slow.
 
 Its times are the measured ones: 13.3 µs from a "ready" to the event at the burst's end, and
 register accesses that cost 8 cycles more than an instruction to read from the USB block. A link
@@ -1729,6 +1734,8 @@ one.
   complains about a device that leaves 200 ms after it was enumerated (Windows above all).
 - With an output on and a capture waiting for its trigger for a minute, the capture goes on; with
   the program stopped in a debugger, the relay ends and the outputs go off after 5 s.
+- With an output on and samples coming, at 1 GS/s: the program frozen, and killed, 3 times each:
+  off 5 s after its last read (7 s with 0.1.0).
 
 - Triggers that come after 3 and after 10 s give their captures, and a stop after such a wait
   ends the capture. Seen on 2026-12-24.

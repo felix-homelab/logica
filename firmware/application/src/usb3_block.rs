@@ -551,6 +551,8 @@ pub struct Port {
     stream: Option<Stream>,
     /// A command ended a relay and the design has not been told to stop yet.
     orphaned: bool,
+    /// The last stream was ended because nobody took it, or for "all outputs off".
+    given_up: bool,
     /// The command endpoint and the reply's, and what was armed there.
     command: Aside,
     reply: Aside,
@@ -788,6 +790,7 @@ impl Port {
             partner_left: false,
             stream: None,
             orphaned: false,
+            given_up: false,
             command: Aside::default(),
             reply: Aside::default(),
             looked: now(),
@@ -905,6 +908,7 @@ impl Port {
             None
         };
         UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
+        self.given_up = false;
         self.stream = Some(Stream {
             packets,
             left: (test.bursts != 0 || !test.relay).then_some(test.bursts),
@@ -1354,6 +1358,11 @@ impl Port {
         self.stream.as_ref().map(|stream| stream.number)
     }
 
+    /// Whether the firmware ended the last stream by itself.
+    pub fn gave_up(&self) -> bool {
+        self.given_up
+    }
+
     /// Ends a running stream because the HSPI block is wanted for something else, and halts
     /// the endpoint: a host that is still reading learns that nothing more comes.
     pub fn stop_stream(&mut self) {
@@ -1367,6 +1376,7 @@ impl Port {
             return;
         }
         self.drop_stream(why);
+        self.given_up = true;
         UEP1_TX_CTRL.write((UEP1_TX_CTRL.read() & SEQUENCE) | STREAM_STALL);
         tell_host(0x7 | (1 << 6));
     }

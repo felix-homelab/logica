@@ -68,8 +68,9 @@ const REPLIES: u32 = USB + 0x9C;
 const SEND: u8 = 0x04;
 const SENT: u8 = 0x01;
 const RECEIVED: u8 = 0x02;
-/// The kinds of two frames to the design.
+/// The kinds of three frames to the design.
 const STOP_FRAME: u32 = 2;
+const DESCRIBE_FRAME: u32 = 3;
 const OUTPUTS_FRAME: u32 = 5;
 const OUTPUTS_WORDS: u32 = 9;
 /// Around a frame's words: the request, the header, the CRC (`gateware/fast` in simulation).
@@ -92,6 +93,25 @@ const FLASH_WORD: usize = 0x1014;
 const DIRECTIONS: [u32; 2] = [0x1040, 0x1060];
 /// What a run without bursts asks: describe, the supply on, the link to the FPGA on.
 const ASKS: [&[u8]; 3] = [&[0x0A, 0xD0], &[0x0A, 0xD2, 1], &[0x0A, 0xDC, 1, 0x4B, 0x21]];
+
+/// How the computer falls silent with an output on: its program is frozen or killed, or only slow.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Silent {
+    /// In the middle of a stream: the burst that is armed is not taken.
+    Streaming,
+    /// While the design sends nothing, as before a trigger.
+    Waiting,
+    /// It still takes every burst, but [`SLOW`] cycles late.
+    Slow,
+}
+
+/// Just within the 2 s after which the firmware gives a stream up, and so many bursts of it take
+/// longer than the outputs stay on without a word.
+const SLOW: u64 = 1_900_000 * CYCLES_PER_US;
+const SLOW_BURSTS: u32 = 4;
+
+/// How many bursts go before the silence, from the reply to the command that set the outputs.
+const BEFORE_SILENCE: u32 = 20;
 
 /// Bursts before anything is counted.
 const WARM_UP: u32 = 200;
@@ -116,6 +136,8 @@ pub struct Setup {
     pub outputs_in: Option<u64>,
     /// The design takes no frame.
     pub deaf: bool,
+    /// The computer falls silent after the first command that set the outputs.
+    pub silent: Option<Silent>,
     /// How many bursts are counted. With none the run ends when [`ASKS`] are answered.
     pub bursts: u32,
     /// What the factory block holds for the model, as the firmware reads it.
@@ -139,6 +161,10 @@ pub struct Seen {
     pub set: u32,
     pub misread: u32,
     pub stops: u32,
+    /// How long after the computer's last word the firmware began to switch the outputs off.
+    pub off_after: Option<u64>,
+    /// Bursts that a slow computer took.
+    pub late: u32,
     /// Every reply the host took, and whether the MCU ever drove a pin of its two ports.
     pub replies: usize,
     pub drove: bool,
@@ -199,6 +225,9 @@ pub struct Chip {
     block: u32,
     /// When the design that takes no frame was sent one.
     unheard: Option<u64>,
+    /// Bursts left until the computer is silent, and when it last took anything.
+    until_silent: Option<u32>,
+    heard: u64,
     /// Packets of the running burst, and all that the host has taken.
     burst: u32,
     taken: u64,
@@ -241,6 +270,8 @@ impl Chip {
             random: 99,
             block: 0,
             unheard: None,
+            until_silent: None,
+            heard: 0,
             burst: 0,
             taken: 0,
             ended: None,
@@ -251,7 +282,14 @@ impl Chip {
         })
     }
 
+    fn is_silent(&self) -> bool {
+        self.until_silent == Some(0)
+    }
+
     pub fn is_done(&self) -> bool {
+        if self.setup.silent.is_some() {
+            return self.seen.off_after.is_some() || self.seen.late == SLOW_BURSTS;
+        }
         if self.setup.deaf {
             // long enough to see that the stream does not go on
             return self.unheard.is_some_and(|at| self.cycles > at + 40_000 * CYCLES_PER_US);
@@ -305,11 +343,17 @@ impl Chip {
             }
             Happens::Link => self.link_flags |= TERMINATION,
             Happens::Request(which) => {
-                // SET_ADDRESS 5, then SET_CONFIGURATION 1
-                let request = [[0, 5, 5, 0, 0, 0, 0, 0], [0, 9, 1, 0, 0, 0, 0, 0]][which];
+                // SET_ADDRESS 5, the configuration descriptor, SET_CONFIGURATION 1
+                let request =
+                    [[0, 5, 5, 0, 0, 0, 0, 0], [0x80, 6, 0, 2, 0, 0, 9, 0], [0, 9, 1, 0, 0, 0, 0, 0]][which];
                 self.ramx[CONTROL_BUFFER..CONTROL_BUFFER + 8].copy_from_slice(&request);
                 self.set(CONTROL, 0x4000_0008);
                 self.stage = 2 + which;
+                if which == 1 {
+                    // the host leaves the answer and goes on, which a new request may do
+                    self.stage = 1;
+                    self.plan(120_000, Happens::Request(2));
+                }
                 self.events.push_back(TRANSACTION);
             }
             Happens::ControlTaken(which) => {
@@ -319,6 +363,9 @@ impl Chip {
                 self.plan(120_000, next);
             }
             Happens::BurstTaken => {
+                self.heard = self.cycles;
+                self.seen.late += u32::from(self.is_silent() && self.setup.silent == Some(Silent::Slow));
+                self.until_silent = self.until_silent.map(|left| left.saturating_sub(1));
                 let mut taken = self.burst;
                 if self.burst > 1 && self.below(1000) < self.setup.stops {
                     taken = 1 + self.below(self.burst - 1);
@@ -333,6 +380,11 @@ impl Chip {
                 self.events.push_back(REPLY_EVENT);
                 self.seen.answered += u32::from(self.seen.asked != 0);
                 self.seen.replies += 1;
+                if self.setup.silent.is_some() && self.seen.answered == 1 {
+                    // before a trigger the design has nothing to send from here on
+                    let left = if self.setup.silent == Some(Silent::Waiting) { 0 } else { BEFORE_SILENCE };
+                    self.until_silent.get_or_insert(left);
+                }
                 if !self.commands.is_empty() {
                     self.plan(3000, Happens::Command);
                 }
@@ -357,6 +409,10 @@ impl Chip {
     fn send(&mut self) {
         if self.register(HSPI_USER) == STOP_FRAME {
             self.seen.stops += 1;
+        }
+        if self.is_silent() && self.register(HSPI_USER) == DESCRIBE_FRAME {
+            // it asks the design first, and then sends the frame that switches all off
+            self.seen.off_after.get_or_insert(self.cycles - self.heard);
         }
         if self.setup.deaf {
             self.unheard.get_or_insert(self.cycles);
@@ -385,7 +441,7 @@ impl Chip {
         let right = self.register(HSPI_LENGTH) & 0xFFFF == OUTPUTS_WORDS * 4 - 1
             && (0..OUTPUTS_WORDS).all(|at| {
                 let word = self.memory(from + 4 * at, 4).map(|bytes| value_of(bytes));
-                word == Some(self.seen.set + 1 + (at << 24))
+                word == Some(outputs_word(self.seen.set + 1, at))
             });
         // a second copy of the one before is right too, and is not counted
         self.seen.set += u32::from(right);
@@ -395,7 +451,7 @@ impl Chip {
     fn outputs_command(&self) -> Vec<u8> {
         let mut command = vec![0x0A, 0xDC, 7, 9, 5, 0, 0, 0];
         for at in 0..OUTPUTS_WORDS {
-            command.extend((self.seen.asked + 1 + (at << 24)).to_le_bytes());
+            command.extend(outputs_word(self.seen.asked + 1, at).to_le_bytes());
         }
         command
     }
@@ -411,6 +467,12 @@ impl Chip {
     fn told(&mut self, ready: u32) {
         match ready & 0x3F {
             0x0B => self.plan(600, Happens::ReplyTaken),
+            // the firmware has given the stream up: a read of it fails
+            0x07 if self.register(STREAM) >> 26 & 3 == 2 => {}
+            // told again, and nobody takes it
+            0x07 if self.is_silent()
+                && (self.setup.silent == Some(Silent::Streaming)
+                    || self.planned.iter().any(|&(_, what)| what == Happens::BurstTaken)) => {}
             0x07 => {
                 self.burst = ready >> 6 & 0x1F;
                 let next = RING + u32::try_from(self.taken % RING_SLOTS).unwrap_or(0) * PACKET_BYTES;
@@ -426,11 +488,13 @@ impl Chip {
                 self.count();
                 let asks = self.setup.ask_every.is_some_and(|every| self.readies.is_multiple_of(every))
                     && self.readies > WARM_UP
-                    && self.seen.asked == self.seen.answered;
+                    && self.seen.asked == self.seen.answered
+                    && self.until_silent.is_none();
                 let away = self.setup.outputs_in.filter(|_| asks).unwrap_or(0);
                 // the measured events spread over two microseconds
                 let after = self.setup.event_cycles - 120 + u64::from(self.below(240));
-                self.plan(away + after, Happens::BurstTaken);
+                let slow = self.is_silent() && self.setup.silent == Some(Silent::Slow);
+                self.plan(away + after + if slow { SLOW } else { 0 }, Happens::BurstTaken);
                 if let Some(after) = self.setup.flag_after {
                     self.plan(after, Happens::Flag);
                 }
@@ -586,7 +650,9 @@ impl Chip {
                 self.plan(600, Happens::ControlTaken(self.stage - 2));
             }
             CREDIT_PORT
-                if (self.register(at) ^ value) & CREDIT_LINE != 0 && self.blocks[HSPI as usize + 1] != 0 =>
+                if (self.register(at) ^ value) & CREDIT_LINE != 0
+                    && self.blocks[HSPI as usize + 1] != 0
+                    && !(self.setup.silent == Some(Silent::Waiting) && self.until_silent.is_some()) =>
             {
                 // the design sends as soon as it has a credit, one frame after the other
                 let from = self.last_frame.max(self.cycles + 200);
@@ -602,6 +668,11 @@ impl Chip {
         }
         Ok(())
     }
+}
+
+/// Word `at` of the outputs frame with this number: a frame of version 1 that has outputs on.
+fn outputs_word(number: u32, at: u32) -> u32 {
+    number << 16 | (at + 1) << 8 | 1
 }
 
 /// Up to four bytes as a number, the lowest first.

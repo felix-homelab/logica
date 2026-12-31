@@ -12,7 +12,7 @@ mod cpu;
 
 use std::process::ExitCode;
 
-use chip::{CYCLES_PER_US, Chip, IMAGE, Seen, Setup};
+use chip::{CYCLES_PER_US, Chip, IMAGE, Seen, Setup, Silent};
 use cpu::Cpu;
 
 /// Frames at 400 MB/s, as fast as the link from the FPGA gives them, and at 256 MB/s.
@@ -27,6 +27,10 @@ const SHORT_QUARTERS: usize = 11;
 /// How long the host has its reads back when it sets an output: 300 µs before the command, and
 /// what its reply takes.
 const READS_BACK: u64 = 400 * CYCLES_PER_US;
+
+/// When the outputs are to go off after the computer's last word, in milliseconds: the 5 s of
+/// `HOST_SILENT_MS`, and what the loop takes.
+const OFF_AFTER_MS: std::ops::RangeInclusive<u64> = 4_990..=5_050;
 
 /// The factory block's two bytes for the model.
 const DLA32: [u8; 2] = [0x00, 0xFA];
@@ -46,6 +50,10 @@ enum Holds {
     Sets,
     /// The relay ends, the frame is answered and the design is told to stop.
     GivesUp,
+    /// The outputs go off in time after the computer has fallen silent.
+    GoesOff,
+    /// They stay on, and the relay goes on.
+    StaysOn,
     /// It answers, and has driven no pin of the board.
     Dark,
 }
@@ -61,6 +69,7 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         ask_every: None,
         outputs_in: None,
         deaf: false,
+        silent: None,
         bursts: 4000,
         model: DLA32,
     };
@@ -87,6 +96,21 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
             "relay, a design that takes no frame",
             Setup { ask_every: Some(7), outputs_in: Some(0), deaf: true, ..relay },
             Holds::GivesUp,
+        ),
+        (
+            "relay, the program frozen or killed with an output on",
+            Setup { ask_every: Some(7), outputs_in: Some(0), silent: Some(Silent::Streaming), ..relay },
+            Holds::GoesOff,
+        ),
+        (
+            "the same while the capture waits for its trigger",
+            Setup { ask_every: Some(7), outputs_in: Some(0), silent: Some(Silent::Waiting), ..relay },
+            Holds::GoesOff,
+        ),
+        (
+            "relay, a computer that takes each burst 1.9 s late with an output on",
+            Setup { ask_every: Some(7), outputs_in: Some(0), silent: Some(Silent::Slow), ..relay },
+            Holds::StaysOn,
         ),
         ("test stream", stream, Holds::ShortPath),
         ("test stream beside commands", Setup { ask_every: Some(7), ..stream }, Holds::Ends),
@@ -122,11 +146,27 @@ fn fault(seen: &Seen, holds: &Holds) -> Option<String> {
         }
         Holds::Dark if seen.drove => Some("it drove a pin of a board it does not know".to_string()),
         // the check above means something only if a known model shows the opposite
-        Holds::ShortPath | Holds::Rate(_) | Holds::Ends | Holds::Sets | Holds::GivesUp if !seen.drove => {
+        Holds::ShortPath
+        | Holds::Rate(_)
+        | Holds::Ends
+        | Holds::Sets
+        | Holds::GivesUp
+        | Holds::GoesOff
+        | Holds::StaysOn
+            if !seen.drove =>
+        {
             Some("it drove no pin, so it did not switch the FPGA on".to_string())
         }
         Holds::Sets if seen.set + 1 < seen.asked || seen.set == 0 => {
             Some(format!("the design took {} of {} outputs frames", seen.set, seen.asked))
+        }
+        Holds::StaysOn if seen.off_after.is_some() || seen.late == 0 => {
+            Some("a computer that is only slow lost its outputs or its relay".to_string())
+        }
+        Holds::GoesOff
+            if seen.off_after.is_none_or(|at| !OFF_AFTER_MS.contains(&(at / CYCLES_PER_US / 1000))) =>
+        {
+            Some("the outputs did not go off 5 s after the computer's last word".to_string())
         }
         Holds::GivesUp if seen.answered != 1 => Some("the frame that did not go got no reply".to_string()),
         Holds::GivesUp if seen.stops == 0 => Some("the design was not told to stop".to_string()),
@@ -164,6 +204,9 @@ fn main() -> ExitCode {
                 }
                 if matches!(holds, Holds::Sets) {
                     println!("  {} outputs frames right, {} sent again for a block", seen.set, seen.misread);
+                }
+                if let Some(at) = seen.off_after {
+                    println!("  outputs off {} ms after the computer's last word", at / CYCLES_PER_US / 1000);
                 }
                 fault(&seen, &holds)
             }
