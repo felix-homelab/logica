@@ -1,6 +1,6 @@
-> **Experimental. Installing this bootloader erases FNIRSI's bootloader for good.**
-> Logica does not install it and does not offer to. It ran on one DLA-32 Plus only, and an
-> analyser that holds FNIRSI's bootloader cannot get that back.
+> Installing this bootloader erases FNIRSI's bootloader for good: an analyser cannot get it back.
+> Logica does not install it and does not offer to. One file for the DLA-16 Plus and the DLA-32 Plus.
+> So far it has been installed on a DLA-32 Plus.
 > [What it does, what is not verified and how it was installed](https://github.com/felix-homelab/logica/blob/main/firmware/bootloader/README.md)
 > are in its README; read them before you use this file.
 

@@ -62,3 +62,8 @@ analyser that already waits in ours.
   the image's SHA-256, so a pull request shows whether the bytes changed.
 - The tag ruleset and the required checks grow by one entry each (`.github/repo-settings.mjs`);
   the maintainer applies them.
+
+## Note, 2026-12-31: no longer called experimental
+
+By the maintainer's decision the release is no longer called experimental: it has run on one DLA-32 Plus without a failure so far.
+What installing it erases, and what has not been verified, are still said first.

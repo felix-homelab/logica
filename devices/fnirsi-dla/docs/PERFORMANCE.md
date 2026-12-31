@@ -3,7 +3,7 @@
 For a person who wants to know what each does on the same analyser. **FNIRSI's** below means its
 firmware 1.1 and FPGA design, driven by Logica. **Ours** means Logica's own DLA firmware 0.1.0, the
 MCU firmware and the FPGA design, [released on 2026-12-31](https://github.com/felix-homelab/logica/releases/tag/dla-firmware-v0.1.0)
-and still experimental ([the page for owners](../../../docs/user/dla-firmware.md)).
+([the page for owners](../../../docs/user/dla-firmware.md)).
 
 Measured on one DLA-32 Plus with each kind of firmware on it in turn, with short wires. Read the
 figures with these limits:
@@ -224,7 +224,7 @@ Only FNIRSI's:
 - FNIRSI's own software, and its updater.
 - It is what the analyser comes with: nothing to install, no case to open.
 
-On the DLA-16 Plus FNIRSI's own firmware is the delivered one. Our release holds an experimental package for it,
+On the DLA-16 Plus FNIRSI's own firmware is the delivered one. Our release holds a package for it,
 which has not run on that model. A trial build ran on one DLA-16 Plus, tested by its owner
 ([what that showed](../../../docs/user/dla-firmware.md#on-a-dla-16-plus)).
 

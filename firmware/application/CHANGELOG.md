@@ -5,13 +5,14 @@ and the FPGA design, for the people who put them on an analyser. It has a versio
 released apart from Logica; how is in [RELEASING.md](../../RELEASING.md#dla-firmware-releases). The
 format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
-The firmware is experimental. It has run on one DLA-32 Plus and, as a trial build, on one DLA-16 Plus.
+The firmware supports both models. It has run on one DLA-32 Plus and, as a trial build, on one DLA-16 Plus.
 
 ## [Unreleased]
 
 ### Changed
 
-- The DLA-16 Plus's files are named like the DLA-32 Plus's, without `experimental`. What was tried
+- The DLA-16 Plus's files are named like the DLA-32 Plus's, without `experimental`, and the firmware
+  is no longer called experimental. What was tried
   on that model has not changed: a trial build ran on one, the release's own package has not. (#475)
 
 ## [0.1.0] - 2026-12-31

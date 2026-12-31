@@ -88,8 +88,7 @@ Logica
     │   Goal: compression, more stable than the stock device, and better than it
     │   (gateware/README.md). Samples go from the inputs through our FPGA design and
     │   our firmware to the computer on the bench: 100 MS/s of 32 channels. DLA
-    │   firmware 0.1.0 is out as an experimental release (2026-12-31), with the MCU
-    │   firmware and the design.
+    │   firmware 0.1.0 is out (2026-12-31), with the MCU firmware and the design.
     │
     ├── [x] Compared with FNIRSI's firmware and design on a device (2026-12-27 and 29 with an
     │       older image of ours, the released 0.1.0 alone on 2026-12-30 and 31;

@@ -1,8 +1,8 @@
 # Firmware
 
-**Nothing here is for installing without knowing the risk. There is an experimental bootloader,
-released as an image of its own, and a firmware that runs on one analyser, where it captures
-on USB 3 with a capture design of ours loaded from the bench.**
+**Installing what is here cannot be fully undone: the bootloader erases FNIRSI's for good. The
+bootloader and the firmware package have releases of their own, for the DLA-16 Plus and the
+DLA-32 Plus; [the page for owners](../docs/user/dla-firmware.md) says what was tried on which.**
 
 This folder is the planned home of Logica's own bootloader and MCU firmware for the FNIRSI
 DLA-16/32 Plus; the FPGA design goes in [`gateware/`](../gateware/README.md). Both live in the same
@@ -35,7 +35,7 @@ by the firmware and the host driver alike.
 - The bootloader is released apart from Logica, with a version of its own (ADR 0017): the
   newest is **0.1.1**, the image that runs on that DLA-32 Plus since 2026-12-26, in the GitHub
   release "DLA bootloader 0.1.1" ([its changelog](bootloader/CHANGELOG.md)). 0.1.0 cannot write the
-  FPGA's flash. It stays experimental.
+  FPGA's flash.
 - [`application/`](application/README.md) is the MCU firmware: it starts under our bootloader,
   answers on USB 2 and USB 3, switches the FPGA's supply, loads an FPGA design over USB without
   a flash write, receives the design's blocks over the link and passes them on over USB 3, and

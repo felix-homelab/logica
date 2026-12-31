@@ -43,7 +43,7 @@
 - **Open software for the FNIRSI DLA-16 Plus and DLA-32 Plus.** Buffer and Stream capture up to
   1 GS/s, the hardware trigger and the PWM outputs, without the vendor program. An open
   bootloader, firmware and FPGA design are being built in this repository. All three are out as
-  [experimental releases](docs/user/dla-firmware.md).
+  [releases](docs/user/dla-firmware.md), and support both models.
 - **Long captures stay small and quick.** Captures are stored as changes, not samples: in our
   [benchmarks](docs/development/benchmarks.md) five billion samples on eight channels are a
   14.5 MB file.
@@ -141,7 +141,7 @@ Details: [MCP](docs/user/mcp.md).
 
 | | Supported |
 |---|---|
-| **Logic analysers** | **FNIRSI DLA-32 Plus**: tested for capture on Windows 11 and macOS (Apple silicon); Linux not yet run with this driver.<br>**FNIRSI DLA-16 Plus**: supported and tested against recorded USB traffic, but not yet run on hardware.<br>**Virtual analyser** `logica-vla`: every system |
+| **Logic analysers** | **FNIRSI DLA-32 Plus**: tested for capture on Windows 11 and macOS (Apple silicon); Linux not yet run with this driver.<br>**FNIRSI DLA-16 Plus**: supported; with FNIRSI's firmware tested against recorded USB traffic, not yet on hardware; with Logica's, a trial build ran on one.<br>**Virtual analyser** `logica-vla`: every system |
 | **Open** | `.lacap`, FNIRSI `.demo`, sigrok `.sr`, VCD |
 | **Save and export** | `.lacap`; virtual analog values as CSV |
 
@@ -158,7 +158,7 @@ comparison, with what was and was not measured, is in
 2026-12-27 and 29 with an older image of ours, and the released DLA firmware 0.1.0 alone on
 2026-12-30 and 31.
 
-| | FNIRSI's (as delivered) | Logica's own (0.1.0, experimental) |
+| | FNIRSI's (as delivered) | Logica's own (0.1.0) |
 |---|---|---|
 | Loss with real signals, 2 to 32 channels | none | none |
 | Stream, highest rate offered | 1 GS/s on 2 channels to 50 MS/s on 32 | the same |
@@ -167,7 +167,7 @@ comparison, with what was and was not measured, is in
 | Stop | 0.5 s (Logica's own wait) | 0.04 s at most (older image) |
 | Threshold | -5 to +5 V | -5.1 to +5.1 V on the DLA-32 Plus |
 | Buffer mode, USB 2, PWM change during a capture | yes | no |
-| DLA-16 Plus | yes (not run with Logica) | an experimental package, not run on that model |
+| DLA-16 Plus | yes (not run with Logica) | supported; the release's own package has not run on that model |
 | Inputs stuck after plugging in | none in 8 of 8 | none in 10 of 10; a wire above about 2 V can still do it ([#449](https://github.com/felix-homelab/logica/issues/449)) |
 
 Want another analyser supported? [Writing a driver](docs/development/drivers.md) says how; a
@@ -250,7 +250,7 @@ crates/      the engine: core, protocols, formats, device, engine, mcp, cli, nod
 devices/     one folder per device: fnirsi-dla, virtual, synthetic
 apps/        the desktop app (Electron, React, TypeScript)
 packages/    the generated TypeScript API and the UI components
-firmware/    a bootloader and MCU firmware for the DLA, experimental
+firmware/    a bootloader and MCU firmware for the DLA
 gateware/    FPGA designs for the DLA, for the bench
 fixtures/    capture files for the tests
 docs/        user guide, architecture, file formats, development, decisions
@@ -260,7 +260,7 @@ docs/        user guide, architecture, file formats, development, decisions
 
 - For users: [install](docs/user/install.md), [capture](docs/user/capture.md),
   [decode](docs/user/decode.md), [MCP](docs/user/mcp.md), [command line](docs/user/cli.md),
-  [Logica's own firmware for the DLA-32 Plus](docs/user/dla-firmware.md) (experimental).
+  [Logica's own firmware for the DLA-16 Plus and DLA-32 Plus](docs/user/dla-firmware.md).
 - The devices: [FNIRSI DLA-16/32 Plus](devices/fnirsi-dla/README.md), its
   [firmware package](devices/fnirsi-dla/docs/FIRMWARE.md) and
   [dumping guide](devices/fnirsi-dla/docs/DUMPING.md).

@@ -5,8 +5,7 @@ put it on an analyser. It has a version of its own (ADR 0017) and is released ap
 Logica; how is in [RELEASING.md](../../RELEASING.md#bootloader-releases). The format follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
-The bootloader is experimental, and installing it erases FNIRSI's bootloader for good
-([README](README.md)).
+Installing the bootloader erases FNIRSI's bootloader for good ([README](README.md)).
 
 ## [Unreleased]
 
