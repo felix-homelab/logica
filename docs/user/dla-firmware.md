@@ -78,12 +78,12 @@ What is missing:
 
 - Buffer mode (capture into the analyser's own memory, then download).
 - Capture on USB 2.
-- A test of the DLA-16 Plus's package. It is experimental: only a trial build has run on that model,
-  on one analyser and with another bootloader ([below](#on-a-dla-16-plus)).
-  A firmware release holds it as the file named `experimental`, and it needs Logica 0.4.0 or later.
-  Logica refuses a package made for the other model. For one made for the DLA-16 Plus the dialog
-  says that it is experimental, and you have to tick that you understand before you can install it.
-  Logica does not tell owners of a DLA-16 Plus about new firmware by itself.
+- A test of the DLA-16 Plus's package: only a trial build has run on that model, on one analyser
+  and with another bootloader ([below](#on-a-dla-16-plus)). The package needs Logica 0.4.0 or later.
+  Logica refuses a package made for the other model, and for one made for the DLA-16 Plus the dialog
+  says what was tried. Logica 0.4.0 also calls it experimental there and asks you to tick that you
+  understand; later versions do not. Logica does not tell owners of a DLA-16 Plus about new firmware
+  by itself.
 - FNIRSI's software, which does not work with this firmware.
 
 ### On a DLA-16 Plus
@@ -142,7 +142,8 @@ damaged.
 
 You need the package for your model from the
 [list of DLA firmware releases](https://github.com/felix-homelab/logica/releases?q=dla-firmware): the
-`.fw` file, `logica-dla32-X.Y.Z.fw` or `logica-dla16-X.Y.Z-experimental.fw`. No release of Logica
+`.fw` file, `logica-dla32-X.Y.Z.fw` or `logica-dla16-X.Y.Z.fw` (in 0.1.0 the second is named
+`logica-dla16-0.1.0-experimental.fw`). No release of Logica
 carries a package. Writing from a build that does has not run on a device.
 
 1. Download FNIRSI's firmware file for your model from FNIRSI's site and keep it. It is the way
@@ -154,7 +155,8 @@ carries a package. Writing from a build that does has not run on a device.
    **Install Logica X.Y.Z…**. Nothing is written yet.
 5. Read what the dialog shows: what would be written, and before Logica's firmware replaces
    FNIRSI's, these points:
-   - It is experimental and has run on one DLA-32 Plus only.
+   - It is experimental and has run on one DLA-32 Plus only. With a package for the DLA-16 Plus: it
+     is experimental, and only a trial build has run on that model.
    - It has no Buffer mode: a capture is sent to the computer while it runs.
    - It captures on USB 3 only. On a USB 2 port the analyser cannot capture.
    - The threshold can be chosen on a DLA-32 Plus only, from -5.1 V to +5.1 V.

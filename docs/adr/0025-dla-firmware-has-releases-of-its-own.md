@@ -115,6 +115,21 @@ A firmware release holds the files for the DLA-32 Plus and the DLA-16 Plus, as t
   DLA-16 Plus. The files' names and the package say it too.
 - Logica does not tell owners of a DLA-16 Plus about new firmware by itself while that is so.
 
+## Note, 2026-12-31: no extra hurdle for the DLA-16 Plus
+
+The maintainer decided that the DLA-16 Plus's package is installed like the DLA-32 Plus's (#454).
+
+- From 0.1.1 the files' names, the description and the release notice do not call the DLA-16
+  Plus's files experimental beyond what holds for both models. `experimental` stays in the
+  description and is `false` for every model, so the `schema` does not change.
+- What was tried is still said: `ran_on_this_model: false`, the release notice and Logica's install
+  dialog.
+- Logica no longer asks for a tick of its own, also for the published 0.1.0.
+- The package keeps its "never ran" mark. Logica 0.3.0 and 0.3.1 refuse a package that has it
+  and would install one without it without saying anything. 0.4.0 asks for its tick with or
+  without it.
+- Logica still does not tell owners of a DLA-16 Plus about new firmware by itself.
+
 ## The maintainer's answers
 
 All of 2026-12-27.

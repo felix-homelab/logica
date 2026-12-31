@@ -1,11 +1,11 @@
 //! Which of the three kinds of file an update was given, and what it holds. Reading it needs no
 //! analyser: a file that is damaged, too new or something else is refused before one is touched.
 
-use logica_device::{DeviceError, FirmwareConfirm};
+use logica_device::DeviceError;
 
 use super::{Package, Part, bootloader_image};
 use crate::boot::{Image, Kind, Pair};
-use crate::ours_wire::{MODEL_DLA16, MODEL_DLA32};
+use crate::ours_wire::MODEL_DLA16;
 use crate::package_wire::{Package as Ours, PackageError, is_package};
 
 /// A file an update takes.
@@ -81,22 +81,14 @@ impl Firmware<'_> {
         self.ours.as_ref().map_or(Ok(()), |ours| ours.check_for(model, bootloader_protocol).map_err(refused))
     }
 
-    /// What the person has to say they understood before our firmware goes on a model it is not
-    /// proven on. The package's mark still says "never ran"; it means that no owner has reported yet
-    /// that it works there. What was tried by now is said here. FNIRSI's file is FNIRSI's to answer for.
-    pub fn confirm(&self) -> Option<FirmwareConfirm> {
-        let ours = self.ours.as_ref().filter(|ours| ours.never_ran())?;
-        let mut warning = match ours.model {
+    /// What was tried of our firmware on the model a package of ours is for, where that is less
+    /// than on the DLA-32 Plus. Said in the plan, with nothing to tick: the maintainer decided on
+    /// 2026-12-31 that the DLA-16 Plus's package is installed like the other (#454). The package's
+    /// own "never ran" mark stays, for the versions of Logica that go by it.
+    pub fn tried(&self) -> Option<String> {
+        self.ours.as_ref().filter(|ours| ours.model == MODEL_DLA16).map(|_| {
             // on 2026-12-29, started by another bootloader than ours
-            MODEL_DLA16 => "Experimental: this firmware has been tried on only one DLA-16 Plus so far, as a trial build that Logica did not install.".to_string(),
-            _ => "Experimental: this firmware has never run on this model.".to_string(),
-        };
-        if ours.model != MODEL_DLA32 {
-            warning.push_str(" It is built from the same sources as the one for the DLA-32 Plus, and its tests run on that model.");
-        }
-        Some(FirmwareConfirm {
-            warning,
-            tick: "I understand that this is experimental on my model.".to_string(),
+            "On a DLA-16 Plus, a trial build of Logica's firmware ran on one analyser, with another bootloader than Logica's. The package of a release has not run on that model.".to_string()
         })
     }
 

@@ -9,6 +9,11 @@ The firmware is experimental. It has run on one DLA-32 Plus and, as a trial buil
 
 ## [Unreleased]
 
+### Changed
+
+- The DLA-16 Plus's files are named like the DLA-32 Plus's, without `experimental`. What was tried
+  on that model has not changed: a trial build ran on one, the release's own package has not. (#PRNUM)
+
 ## [0.1.0] - 2026-12-31
 
 ### Added
