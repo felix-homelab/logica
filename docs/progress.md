@@ -126,8 +126,6 @@ Logica
     │   │       FNIRSI's pair and to ours again ran with the bench tool (2026-12-26), both
     │   │       captured right; not from the app (devices/fnirsi-dla/docs/first-flash-write.md,
     │   │       section 8)
-    │   ├── [~] The app carries one and offers it, when a build has one (none does): tested
-    │   │       with a pretend analyser; not run on a device
     │   ├── [~] An analyser with our firmware can be updated from the app, and says when it
     │   │       needs it (#315): tested on the computer; the update ran on a device, also again
     │   │       after the cable was pulled (2026-12-30, twice)
@@ -139,8 +137,12 @@ Logica
     │   │       of both models in one (#454): 0.1.0 published from its signed tag on
     │   │       2026-12-31. Files from a trial run of the workflow passed the bench tests
     │   │       and 12 hours on a DLA-32 Plus first (2026-12-30 and 31)
-    │   ├── [ ] Logica says when there is a newer firmware or bootloader and downloads it
-    │   │       (ADR 0025, #436): not built
+    │   ├── [~] Logica says when GitHub has newer DLA firmware, on both models, after checking
+    │   │       the maintainer's signature (ADR 0025, #436): tested against a made-up GitHub
+    │   │       and once against the published 0.1.0; on main, not released
+    │   ├── [~] Logica downloads that firmware when asked, checks it and offers to install it
+    │   │       (#436): tested with a pretend analyser; not run on a device; on main, not released
+    │   ├── [ ] The same for a newer bootloader (#439): not built
     │   └── [x] No release of Logica carries it: that part of the release workflow and its
     │           scripts are gone (ADR 0025)
     │

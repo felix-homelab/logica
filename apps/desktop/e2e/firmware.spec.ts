@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { github } from './github';
 import { Agent, start } from './helpers';
 
 // the value is how many milliseconds a hundredth of the pretend update takes
@@ -172,12 +173,19 @@ test('an agent cannot read or write firmware', async () => {
   await app.close();
 });
 
-/** A folder with a made-up firmware package for the app to carry; `content` is what the pretend DLA reads. */
-function carries(version: string, content = `LOGICA-TEST-FIRMWARE ours ${version}`): Record<string, string> {
-  return { LOGICA_FIRMWARE_DIR: dirname(file(`logica-dla32-${version}.fw`, content)) };
+/** A made-up GitHub with these firmware releases, closed when the test ends. */
+let hub: Awaited<ReturnType<typeof github>> | null = null;
+test.afterEach(() => {
+  hub?.close();
+  hub = null;
+});
+async function published(...versions: string[]): Promise<Record<string, string>> {
+  hub = await github();
+  for (const version of versions) hub.publish(version);
+  return hub.env;
 }
-const noPackage = { LOGICA_FIRMWARE_DIR: join(tmpdir(), 'logica-e2e-no-firmware') };
-
+/** A made-up firmware of ours for the dialog's file chooser; the pretend DLA reads it. */
+const ours = (version: string) => file(`logica-dla32-${version}.fw`, `LOGICA-TEST-FIRMWARE ours ${version}`);
 const panelOf = async (page: Page) => {
   await page.getByRole('button', { name: /^Analyser/ }).click();
   return page.getByRole('complementary', { name: 'Analyser' });
@@ -190,27 +198,91 @@ const themes = async (page: Page, what: string, name: string) => {
   }
 };
 
-test("the app offers its own firmware over FNIRSI's, says what is missing, and installs it only when told to", async () => {
-  const { app, page } = await start([], { env: { ...carries('0.1.0'), LOGICA_TEST_DLA: 'runs 1.3' } });
-  const panel = await panelOf(page);
-  const firmware = panel.getByRole('group', { name: 'Firmware of this analyser' });
-  await expect(firmware).toContainText("Logica 0.1.0, firmware for this analyser that can replace FNIRSI's.");
+test('a newer firmware release is told for an older one of ours, and can be read and dismissed', async () => {
+  const releases = await published('0.1.0', '0.1.1');
+  const first = await start([], { env: { ...releases, LOGICA_TEST_DLA: 'runs Logica 0.1.0' } });
+  const notice = first.page.getByRole('status', { name: 'New firmware' });
+  await expect(notice).toContainText('Firmware 0.1.1 is available for this DLA-32 Plus. It has 0.1.0.');
+  await themes(first.page, 'the notice', 'firmware-notice');
+  await notice.getByRole('button', { name: 'What is new' }).click();
+  const news = first.page.getByRole('dialog', { name: 'DLA firmware 0.1.1' });
+  await expect(news).toContainText('What is new in 0.1.1.');
+  await expect(news.getByRole('link', { name: 'Open the release page' })).toHaveAttribute('href', /dla-firmware-v0\.1\.1$/);
+  await themes(first.page, 'what is new', 'firmware-news');
+  await news.getByRole('button', { name: 'Close' }).click();
+  // asked once, as `Logica`, with nothing about the computer or the analyser
+  expect(hub!.asked.map((r) => r.path)).toEqual(['releases', 'dla-firmware-v0.1.1/logica-dla-0.1.1.json', 'dla-firmware-v0.1.1/logica-dla-0.1.1.json.sig']);
+  for (const { headers } of hub!.asked) {
+    expect(headers['user-agent']).toBe('Logica');
+    expect(headers['accept-language']).toBe('*');
+    expect(headers.cookie).toBeUndefined();
+  }
+  await notice.getByRole('button', { name: 'Not this version' }).click();
+  await expect(notice).toHaveCount(0);
+  await first.app.close();
+
+  const { app, page } = await start([], { env: { ...releases, LOGICA_TEST_DLA: 'runs Logica 0.1.0' }, dataDir: first.dataDir });
+  const firmware = (await panelOf(page)).getByRole('group', { name: 'Firmware of this analyser' });
+  await expect(firmware.getByRole('button', { name: 'Update firmware…' })).toBeVisible();
+  await expect(firmware.getByRole('button', { name: 'Not this version' })).toHaveCount(0);
+  await expect(page.getByRole('status', { name: 'New firmware' })).toHaveCount(0);
+  // the same day it is not asked again
+  expect(hub!.asked).toHaveLength(3);
+  await app.close();
+});
+
+test('both models are told; the same or a newer firmware and FNIRSI\'s are not', async () => {
+  const releases = await published('0.1.0');
+  for (const [dla, told] of [['dla16 runs Logica 0.0.9', true], ['runs Logica 0.1.0', false], ['runs Logica 0.2.0', false], ['runs 1.3', false]] as const) {
+    const { app, page } = await start([], { env: { ...releases, LOGICA_TEST_DLA: dla } });
+    const firmware = (await panelOf(page)).getByRole('group', { name: 'Firmware of this analyser' });
+    const said = {
+      'dla16 runs Logica 0.0.9': 'Firmware 0.1.0 is available for this DLA-16 Plus. It has 0.0.9.',
+      'runs Logica 0.1.0': 'This analyser runs Logica 0.1.0, the newest firmware release.',
+      'runs Logica 0.2.0': 'This analyser has firmware 0.2.0, newer than the newest release, 0.1.0.',
+      'runs 1.3': "Logica's firmware 0.1.0 can replace FNIRSI's on this analyser.",
+    }[dla];
+    await expect(firmware).toContainText(said);
+    await expect(page.getByRole('status', { name: 'New firmware' })).toHaveCount(told ? 1 : 0);
+    await app.close();
+  }
+});
+
+test('switched off, GitHub is not asked; "Check now" says what came of it', async () => {
+  const releases = await published('0.1.1');
+  const { app, page } = await start([], { env: { ...releases, LOGICA_TEST_DLA: 'runs Logica 0.1.0' } });
+  await expect(page.getByRole('status', { name: 'New firmware' })).toBeVisible();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.send('logica:menu', 'settings'));
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await expect(settings).toContainText('The newest DLA firmware is 0.1.1.');
+  await themes(page, 'the settings', 'firmware-settings');
+  await settings.getByText('Check for updates').click();
+  await expect(settings.getByRole('button', { name: 'Check now' })).toBeDisabled();
+  await expect(page.getByRole('status', { name: 'New firmware' })).toHaveCount(0);
+  expect(hub!.asked).toHaveLength(3);
+  await settings.getByText('Check for updates').click();
+  hub!.publish('0.1.2', (d) => ({ ...d, tag: 'dla-firmware-v9.9.9' }));
+  await settings.getByRole('button', { name: 'Check now' }).click();
+  await expect(settings).toContainText('not for the release dla-firmware-v0.1.2');
+  await app.close();
+});
+
+test('a file of the person\'s own installs over FNIRSI\'s and says what is missing', async () => {
+  const { app, page } = await start([], { env: { LOGICA_TEST_DLA: 'runs 1.3' } });
+  const firmware = (await panelOf(page)).getByRole('group', { name: 'Firmware of this analyser' });
+  await expect(firmware).toContainText('Logica knows of no firmware release to offer.');
   await expect(firmware).toContainText('Logica cannot see from here whether it is there');
   await firmware.getByText("What installing Logica's bootloader means").click();
   await expect(firmware).toContainText("erases FNIRSI's bootloader for good");
-  await firmware.scrollIntoViewIfNeeded();
-  await themes(page, 'the offer in the panel', 'firmware-offer');
-
   await firmware.getByRole('button', { name: 'Update firmware…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Update the firmware of the FNIRSI DLA-32 Plus' });
-  await themes(page, 'the dialog with the offer', 'firmware-offer-dialog');
-  await dialog.getByRole('button', { name: 'Install Logica 0.1.0…' }).click();
-  await expect(dialog).toContainText('Logica 0.1.0, which comes with this app, holds:');
+  await chooses(app, ours('0.1.0'));
+  await dialog.getByRole('button', { name: 'Choose a file…' }).click();
+  await expect(dialog).toContainText('logica-dla32-0.1.0.fw holds:');
   await expect(dialog).toContainText("This replaces FNIRSI's firmware 1.3 with Logica 0.1.0.");
-  for (const words of ['one DLA-32 Plus only', 'no Buffer mode', 'USB 3 only', 'The way back', 'Keep the analyser plugged in', 'has not been tried on any analyser yet']) {
+  for (const words of ['one DLA-32 Plus only', 'no Buffer mode', 'USB 3 only', 'The way back', 'Keep the analyser plugged in', 'has not been tried on any analyser yet', 'cannot tell who made']) {
     await expect(dialog).toContainText(words);
   }
-  await expect(dialog, 'it is the app\'s own file').not.toContainText('cannot tell who made');
   await themes(page, "the plan from FNIRSI's to ours", 'firmware-to-ours');
   // in the smallest window the text scrolls and the buttons stay in reach
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(960, 600));
@@ -218,75 +290,37 @@ test("the app offers its own firmware over FNIRSI's, says what is missing, and i
   await expect(dialog.getByRole('heading', { name: /^Update the firmware/ })).toBeInViewport({ ratio: 1 });
   await shot(page, 'firmware-to-ours-small');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900));
-  // the window does not know where the package is
-  expect(await page.content()).not.toContain('logica-e2e-fw-');
-
   await dialog.getByRole('button', { name: 'Update the firmware' }).click();
   await expect(dialog.getByRole('status')).toContainText('Logica wrote the MCU application (Logica 0.1.0), started the firmware.');
   await dialog.getByRole('button', { name: 'Close' }).click();
-  await expect(firmware).toContainText('This analyser runs Logica 0.1.0, the version that comes with this app.');
-  await expect(firmware.getByRole('button', { name: /again/ })).toHaveCount(0);
   await app.close();
 });
 
-test('the owner of a DLA-16 Plus is offered nothing, and can read what the bootloader means', async () => {
-  const { app, page } = await start([], { env: { ...carries('0.1.0'), LOGICA_TEST_DLA: 'dla16 runs 1.3' } });
-  const firmware = (await panelOf(page)).getByRole('group', { name: 'Firmware of this analyser' });
-  await expect(firmware).toContainText('is for the DLA-32 Plus only, and this is a DLA-16 Plus. So it is not offered here.');
-  await expect(firmware.getByRole('button', { name: /^Do not offer/ })).toHaveCount(0);
-  await firmware.getByText("What installing Logica's bootloader means").click();
-  await expect(firmware).toContainText("erases FNIRSI's bootloader for good");
-  // a file can still be chosen
-  await firmware.getByRole('button', { name: 'Update firmware…' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Update the firmware of the FNIRSI DLA-16 Plus' });
-  await expect(dialog.getByRole('button', { name: 'Choose a file…' })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: /^Install Logica/ })).toHaveCount(0);
-  await app.close();
-});
-
-test('an offer that was dismissed stays quiet after a restart, and the dialog still has it', async () => {
-  const env = { ...carries('0.1.0'), LOGICA_TEST_DLA: 'runs Logica 0.2.0' };
-  const first = await start([], { env });
-  let firmware = (await panelOf(first.page)).getByRole('group', { name: 'Firmware of this analyser' });
-  await expect(firmware).toContainText('This app comes with Logica 0.1.0 for this analyser, which runs Logica 0.2.0.');
-  await firmware.getByRole('button', { name: 'Do not offer 0.1.0 again' }).click();
-  await expect(firmware).not.toContainText('This app comes with');
-  await first.app.close();
-
-  const { app, page } = await start([], { env, dataDir: first.dataDir });
-  firmware = (await panelOf(page)).getByRole('group', { name: 'Firmware of this analyser' });
-  await expect(firmware.getByRole('button', { name: 'Update firmware…' })).toBeVisible();
-  await expect(firmware).not.toContainText('This app comes with');
-  await firmware.getByRole('button', { name: 'Update firmware…' }).click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Install Logica 0.1.0…' }).click();
-  await expect(dialog).toContainText("To go back to FNIRSI's firmware later");
-  await expect(dialog, 'ours to ours').not.toContainText('Before you install');
-  await themes(page, 'the plan from ours to ours', 'firmware-ours-to-ours');
-  await app.close();
-});
-
-test('an analyser that needs firmware is offered it at once; a package the driver refuses writes nothing', async () => {
-  const { app, page } = await start([], { env: { ...carries('0.1.0', 'made up'), LOGICA_TEST_DLA: 'no-design Logica 0.1.0' } });
+test('an analyser that needs firmware is told at once; a file the driver refuses writes nothing', async () => {
+  const releases = await published('0.1.0');
+  const { app, page } = await start([], { env: { ...releases, LOGICA_TEST_DLA: 'no-design Logica 0.1.0' } });
+  const notice = page.getByRole('status', { name: 'New firmware' });
+  await expect(notice).toContainText('This analyser cannot capture without firmware.');
+  await expect(notice.getByRole('button', { name: 'Not this version' })).toHaveCount(0);
   const row = page.locator('.device', { hasText: 'FNIRSI DLA-32 Plus' });
   await expect(row).toContainText('have to be updated together');
   await row.getByRole('button', { name: 'Update firmware…' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Install Logica 0.1.0…' }).click();
+  await chooses(app, file('bad.fw', 'made up'));
+  await dialog.getByRole('button', { name: 'Choose a file…' }).click();
   await expect(dialog.getByRole('alert')).toContainText('This is not a firmware file');
   await expect(dialog.getByRole('button', { name: 'Update the firmware' })).toHaveCount(0);
   // a file of the person's own goes the same way, and nobody vouches for it
-  await chooses(app, file('mine.fw', 'LOGICA-TEST-FIRMWARE ours 0.3.0'));
+  await chooses(app, ours('0.3.0'));
   await dialog.getByRole('button', { name: 'Choose a file…' }).click();
-  await expect(dialog).toContainText('mine.fw holds:');
+  await expect(dialog).toContainText('logica-dla32-0.3.0.fw holds:');
   await expect(dialog).toContainText('Logica cannot tell who made a file you choose yourself');
   await dialog.getByRole('button', { name: 'Not now' }).click();
-  await expect(row).toContainText('Logica 0.1.0');
   await app.close();
 });
 
 test('an analyser that is left in its bootloader is updated from there, not under the id it had', async () => {
-  const { app, page } = await start([], { env: { ...carries('0.1.0'), LOGICA_TEST_DLA: 'no-design Logica 0.2.0' } });
+  const { app, page } = await start([], { env: { LOGICA_TEST_DLA: 'no-design Logica 0.2.0' } });
   const row = page.locator('.device', { hasText: 'FNIRSI DLA-32 Plus' });
   await row.getByRole('button', { name: 'Update firmware…' }).click();
   const dialog = page.getByRole('dialog');
@@ -299,7 +333,8 @@ test('an analyser that is left in its bootloader is updated from there, not unde
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(row).toContainText('It waits in its bootloader');
   await row.getByRole('button', { name: 'Update firmware…' }).click();
-  await dialog.getByRole('button', { name: 'Install Logica 0.1.0…' }).click();
+  await chooses(app, ours('0.1.0'));
+  await dialog.getByRole('button', { name: 'Choose a file…' }).click();
   // what it had before is not known here, so everything is said
   await expect(dialog).toContainText("Before you install Logica's firmware");
   await expect(dialog).toContainText('The threshold can be chosen, from -5.1 V to +5.1 V.');
@@ -309,17 +344,14 @@ test('an analyser that is left in its bootloader is updated from there, not unde
   await app.close();
 });
 
-test('a build without a package offers nothing and says so', async () => {
-  const { app, page } = await start([], { env: { ...noPackage, LOGICA_TEST_DLA: 'waits' } });
+test('without a release the panel and the dialog say so', async () => {
+  const { app, page } = await start([], { env: { LOGICA_TEST_DLA: 'waits' } });
   const panel = await panelOf(page);
   await expect(panel.getByRole('status')).toContainText('Waits for firmware');
-  await expect(panel).toContainText('This build of Logica comes without firmware of its own');
-  await themes(page, 'the panel without a package', 'firmware-no-package');
+  await expect(panel).toContainText('Logica knows of no firmware release to offer.');
+  await themes(page, 'the panel without a release', 'firmware-no-release');
   await panel.getByRole('button', { name: 'Update firmware…' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('This build of Logica comes without firmware of its own');
-  await expect(dialog.getByRole('button', { name: /^Install/ })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Choose a file…' })).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Choose a file…' })).toBeVisible();
   await app.close();
 });
 
@@ -364,4 +396,62 @@ test('an analyser that runs Logica\'s firmware carries a badge that says so, and
     await axe(page, `the analyser panel with the badge (${theme})`);
     await shot(page, `firmware-badge-panel-${theme}`);
   }
+});
+
+test('"Download…" fetches the signed package and installs it only when told to', async () => {
+  const releases = await published('0.1.1');
+  const { app, page } = await start([], { env: { ...releases, LOGICA_TEST_DLA: 'runs Logica 0.1.0' } });
+  const notice = page.getByRole('status', { name: 'New firmware' });
+  await expect(notice).toBeVisible();
+  // nothing of the package is asked for before the person asks
+  expect(hub!.asked.map((r) => r.path)).not.toContain('dla-firmware-v0.1.1/logica-dla32-0.1.1.fw');
+  await notice.getByRole('button', { name: 'Download…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Update the firmware of the FNIRSI DLA-32 Plus' });
+  await expect(dialog).toContainText('logica-dla32-0.1.1.fw, downloaded from GitHub and signed by the maintainer, holds:');
+  await expect(dialog, 'the file is signed').not.toContainText('cannot tell who made');
+  await themes(page, 'the plan of a downloaded release', 'firmware-downloaded');
+  // the window does not know where the file is
+  expect(await page.content()).not.toContain('logica-e2e-');
+  // nothing was written yet
+  await dialog.getByRole('button', { name: 'Not now' }).click();
+  await expect(page.locator('.device', { hasText: 'FNIRSI DLA-32 Plus' }).locator('.fwtag')).toHaveText('Firmware: Logica 0.1.0');
+  await (await panelOf(page)).getByRole('button', { name: 'Update firmware…' }).click();
+  await themes(page, 'the dialog with a release', 'firmware-download-offer');
+  await dialog.getByRole('button', { name: 'Download Logica 0.1.1' }).click();
+  await dialog.getByRole('button', { name: 'Update the firmware' }).click();
+  await expect(dialog.getByRole('status')).toContainText('Logica wrote');
+  await app.close();
+});
+
+test('a download that does not fit is refused with the reason, and nothing is offered to write', async () => {
+  const releases = await published('0.1.1');
+  const { app, page } = await start([], { env: { ...releases, LOGICA_TEST_DLA: 'runs Logica 0.1.0' } });
+  const notice = page.getByRole('status', { name: 'New firmware' });
+  await expect(notice).toBeVisible();
+  const files = hub!.files('0.1.1');
+  const bytes = files.get('logica-dla32-0.1.1.fw')!;
+  files.set('logica-dla32-0.1.1.fw', Buffer.alloc(bytes.length));
+  await notice.getByRole('button', { name: 'Download…' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toContainText('its SHA-256 differs');
+  await expect(dialog.getByRole('button', { name: 'Update the firmware' })).toHaveCount(0);
+  files.set('logica-dla32-0.1.1.fw', bytes.subarray(0, 4));
+  await dialog.getByRole('button', { name: 'Download Logica 0.1.1' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('not complete');
+  await expect(dialog.getByRole('button', { name: 'Choose a file…' })).toBeEnabled();
+  await app.close();
+});
+
+test('where Logica does not update itself, a newer one is told with the way to the download page', async () => {
+  test.skip(process.platform === 'win32', 'Windows updates itself');
+  const releases = await published();
+  hub!.publishLogica('99.0.0');
+  const { app, page } = await start([], { env: releases });
+  const notice = page.getByRole('status', { name: 'New Logica' });
+  await expect(notice).toContainText('Logica 99.0.0 is available. This is ');
+  await expect(notice.getByRole('link', { name: 'Open the download page' })).toHaveAttribute('href', 'https://github.com/x/v99.0.0');
+  await themes(page, 'the notice of a newer Logica', 'logica-notice');
+  await notice.getByRole('button', { name: 'Not this version' }).click();
+  await expect(notice).toHaveCount(0);
+  await app.close();
 });

@@ -80,6 +80,14 @@ capture.
 
 [MCP](mcp.md) says how to add Logica to Claude Code or another agent.
 
+## What Logica asks over the network
+
+With **Check for updates** switched on (Settings), Logica asks GitHub Releases for a newer version
+of itself (Windows and the Linux AppImage, at start, where it then updates itself) and, on the
+current main, for newer DLA firmware and, on macOS and other Linux builds, a newer Logica to tell
+you about (at start and once a day). The requests carry nothing about you or your analyser; GitHub
+sees what any web request shows, such as your internet address. Switched off, nothing is asked.
+
 ## Where Logica keeps its data
 
 Working captures, the lock file that lets `logica mcp` find a running engine, and logs are in the
