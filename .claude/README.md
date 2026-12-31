@@ -34,8 +34,9 @@ change the skill in the same pull request.
 
 ## Limits that apply everywhere
 
-Never push to `main`, force-push or delete a remote branch. Never touch the bootloader, install
-firmware without the maintainer's yes for that one installation, or switch a PWM output on. No
-Buffer mode work unless asked. At most three agents at once, each in its own worktree, with
-`-j 4`, deleting its `target` folder at the end. The soak harnesses live outside the repository (a sibling folder `../logica-local/` that may not
+Never push to `main`, force-push or delete a remote branch. Never install, replace or erase a
+bootloader image, and never install firmware without the maintainer's yes for that one
+installation. Only `logica-bench` may switch the DLA's PWM outputs, for development and tests, and
+leaves them off. No Buffer mode work unless asked. At most three agents at once, each in its own
+worktree, with `-j 4`, deleting its `target` folder at the end. The soak harnesses live outside the repository (a sibling folder `../logica-local/` that may not
 exist on your machine).
