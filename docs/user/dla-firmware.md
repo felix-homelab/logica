@@ -6,9 +6,10 @@ For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware
 
 **Experimental. Read the points below before you decide.**
 
-- **The first release is DLA firmware 0.1.0.** The firmware has releases of its own, apart from
-  Logica's, in the [list of DLA firmware releases](https://github.com/felix-homelab/logica/releases?q=dla-firmware).
-  If 0.1.0 is not in that list, it is not published yet. Logica installs a downloaded package with
+- **The first release, DLA firmware 0.1.0, is out since 2026-12-31.** The firmware has releases of its
+  own, apart from Logica's, in the [list of DLA firmware releases](https://github.com/felix-homelab/logica/releases?q=dla-firmware).
+  How it compares with FNIRSI's is in
+  [PERFORMANCE.md](../../devices/fnirsi-dla/docs/PERFORMANCE.md). Logica installs a downloaded package with
   "Update firmware…", then "Choose a file…".
 - **It has run on two analysers only.** One is a DLA-32 Plus. The other is one DLA-16 Plus, which its
   owner tested on 2026-12-29 with a trial build ([what that showed](#on-a-dla-16-plus)).
@@ -182,10 +183,10 @@ Choose **Update firmware…**, then **Choose a file…**, and pick FNIRSI's `.bi
 FNIRSI's FPGA image goes back with it. The file does not say which model it is for, so check that
 it is the DLA-32 Plus one.
 
-- FNIRSI's firmware has been put back through Logica's bootloader on a device. The FPGA image was
-  untouched then.
-- **Putting back FNIRSI's FPGA image after ours was written has not been tried**: it is the same
-  write of the FPGA's flash.
+- **Putting back FNIRSI's firmware and FPGA image over ours has run on a device, with a bench
+  tool** (2026-12-26): both were written from FNIRSI's 1.1 file and the analyser captured right,
+  then ours was written back and captured right too.
+- **It has not been done from the app.**
 - **FNIRSI's bootloader cannot be put back**, ever.
 
 ## When something goes wrong
