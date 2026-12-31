@@ -744,7 +744,7 @@ against the fake design only.
   with its high time, at most 300 ns after the frame's last word. With the align bit all that are
   on begin again in the same 5 ns.
 - **A frame is taken while a capture runs** too, or waits for its trigger, unlike a trigger table
-  (#470; in simulation, not on a device).
+  (#470; in simulation, and on a DLA-32 Plus with the published design, 2026-12-31).
 - **The design does not notice when the host goes away.** An output that is on then keeps running
   until a frame switches it off, another design is loaded or the power goes. Switching them off is
   the firmware's work (#241, slice E1), in the image installed on 2026-12-24 but not tried with an

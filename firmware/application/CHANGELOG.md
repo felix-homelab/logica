@@ -13,7 +13,8 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
 
 - The PWM outputs can be changed while a capture runs, once Logica offers it. Until now such a change
   was refused and had to be made again after the capture. If a change does not reach the FPGA, the
-  capture ends and every output goes off. A trial image did it on one DLA-32 Plus. (#473)
+  capture ends and every output goes off. Tested with a trial image on one DLA-32 Plus, not on a
+  DLA-16 Plus. (#473)
 
 ### Changed
 

@@ -458,8 +458,8 @@ impl Chip {
     /// The design asked for its next block in the moment in which the MCU asked. It takes its request
     /// back and sends the same block right after the MCU's frame, which goes from `from` on.
     ///
-    /// That the MCU's block reports the request that went away as a damaged frame is assumed: it
-    /// explains what a DLA-32 Plus showed (#484). The request itself was not measured.
+    /// That the MCU's block reports the request that went away as a damaged frame is assumed. A DLA-32
+    /// Plus does report frames of which none is lost (#484), but why was not measured.
     fn give_way(&mut self, from: u64) {
         let Some(block) = self.frames.front_mut() else { return };
         *block = from + self.setup.frame_cycles;

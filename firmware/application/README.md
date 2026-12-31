@@ -1284,13 +1284,16 @@ block can still begin right after the last look, so sending again stays. When al
 block, the reply no longer says that the frame went: nobody knows. The HSPI block and the relay go on.
 In the emulator, with blocks at 80 MB/s (32 channels at 20 MS/s), 11 copies of 1,333 frames met a block
 instead of 181, and with blocks at 256 MB/s none of 571 instead of 67. On one DLA-32 Plus (trial
-0.0.206, 2026-12-31) the count of refused frames then rose by 0 to 2 for 585 changes, instead of 4 to 29.
+0.0.208, 2026-12-31) the count of refused frames then rose by 0 or 1 for 585 changes in each of six
+modes, instead of by up to 29. In 10,015 changes at 32 channels and 20 MS/s it rose by 29, about 1
+in 345.
 
 The design can still ask to send its next block in the very moment in which the MCU asks. It then takes
 its request back and sends the same block after our frame (`gateware/send/rtl/hspi_sender.v`). The
 emulator has a run in which that happens at every tenth frame, with the request that went away
-reported by the MCU's block as a damaged frame. That is the emulator's assumption; it fits what trial
-0.0.206 showed (#484).
+reported by the MCU's block as a damaged frame. That is the emulator's assumption. On the device the
+block does report frames of which none is lost, seldom and only seen beside changes (#484); why it does
+was not measured.
 
 ### The outputs while a relay runs
 
@@ -1314,6 +1317,16 @@ a change every 100 ms for 60 s in each of six modes, 3,510 changes and 29.3 bill
 its place; 740 of 740 switchings seen on the pin; 100 of 100 captures changed while they waited for
 their trigger. The design's count of refused frames rose by 4, 10 and 29 for 585 changes at 32
 channels and 50, 10 and 20 MS/s, not at 8, 4 and 2 channels, and not without changes or without a relay.
+
+On the same analyser with trial 0.0.208 (2026-12-31 to 2027-01-01), which has the wait and the rest of
+what is meant for 0.1.1: 14 captures of 60 s with a change every 100 ms, 8,190 changes in six modes, 7 of
+the captures at 32 channels and 20 MS/s. All were whole, with 80.0 billion edges and none wrong, and
+each change was seen on the pin, after 7 ms as a rule (median) and 17 ms at most. 5,920 more changes at
+20 MS/s ended no capture either. Changed before a trigger: 100 of 100. The outputs went off 5.0 s after a
+program was frozen or killed in a capture, and 3.0 s before a trigger, which was about 5 s after the
+driver's last word; one try each.
+
+**Not tested:** the relay's highest rate with this image, a DLA-16 Plus, captures over 60 s.
 
 ### A command while a stream runs (changed on 2026-12-24, still breaks the stream)
 
