@@ -7,7 +7,7 @@ import { CommandError } from '@logica/api';
 import { Button, Checkbox, Progress, TaskDialog } from '@logica/ui';
 import { bridge, client } from './bridge.ts';
 import { ownFirmware } from './deviceabout.ts';
-import { BUNDLED, beforeOurs, offerFor, replaces, UNSIGNED, whileWriting } from './firmwareoffer.ts';
+import { beforeOurs, offerFor, replaces, UNSIGNED, whileWriting } from './firmwareoffer.ts';
 import { doneText, fate, fileName, fraction, goLabel, mayGo, size, writes, type Stage } from './firmwareupdate.ts';
 import { onEngineEvent, refresh, run, useStore } from './store.ts';
 
@@ -15,7 +15,7 @@ const reasonOf = (e: unknown): string => (e instanceof CommandError ? e.message 
 
 export function FirmwareUpdate() {
   const target = useStore((s) => s.firmware);
-  const pack = useStore((s) => s.pack);
+  const releases = useStore((s) => s.releases);
   // an update that stops can leave the analyser in its bootloader, where it can have another id
   const still = useStore((s) => s.session?.devices.some((d) => d.info.id === target?.id) ?? false);
   const [stage, setStage] = useState<Stage>({ at: 'choose' });
@@ -40,10 +40,9 @@ export function FirmwareUpdate() {
     refresh();
   };
 
-  const offer = offerFor(target, pack);
+  const offer = offerFor(target, releases);
   const own = ownFirmware(target);
-  const nameOf = (path: string) => (path === BUNDLED ? `Logica ${pack?.version}, which comes with this app,` : fileName(path));
-
+  
   const choose = async () => {
     const path = await bridge().chooseFirmware();
     if (path) await inspect(path);
@@ -85,7 +84,7 @@ export function FirmwareUpdate() {
       <p>{plan.state}</p>
       {replaces(target, plan) && <p>{replaces(target, plan)}</p>}
       <table className="firmware__parts">
-        <caption>{nameOf(path)} holds:</caption>
+        <caption>{fileName(path)} holds:</caption>
         <tbody>
           {plan.parts.map((p) => (
             <tr key={p.name} data-installed={p.installed || undefined}>
@@ -117,7 +116,7 @@ export function FirmwareUpdate() {
       {whileWriting(plan).map((p) => (
         <p key={p}>{p}</p>
       ))}
-      {path !== BUNDLED && writes(plan) && <p className="note">{UNSIGNED}</p>}
+      {writes(plan) && <p className="note">{UNSIGNED}</p>}
     </>
   );
 
@@ -141,7 +140,7 @@ export function FirmwareUpdate() {
           )}
           {stage.at === 'reading' && (
             <p className="note" role="status">
-              Reading {stage.path === BUNDLED ? `Logica ${pack?.version}` : fileName(stage.path)} and comparing it with the analyser…
+              Reading {fileName(stage.path)} and comparing it with the analyser…
             </p>
           )}
         </>
@@ -149,14 +148,9 @@ export function FirmwareUpdate() {
       actions = (
         <>
           <Button onPress={close}>Not now</Button>
-          <Button variant={offer?.is === 'offered' ? 'default' : 'primary'} isDisabled={stage.at === 'reading'} onPress={() => void choose()}>
+          <Button variant="primary" isDisabled={stage.at === 'reading'} onPress={() => void choose()}>
             Choose a file…
           </Button>
-          {offer?.is === 'offered' && (
-            <Button variant="primary" isDisabled={stage.at === 'reading'} onPress={() => void inspect(BUNDLED)}>
-              Install Logica {pack?.version}…
-            </Button>
-          )}
         </>
       );
       break;

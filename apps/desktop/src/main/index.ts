@@ -21,6 +21,8 @@ import {
   type UtilityProcess,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import { getter, RELEASES, SIGNER } from './releases';
+import { createChecker } from './updatecheck';
 import { findBundled } from './bundled';
 import * as log from './log';
 import { afterExit, restorable, type EngineState, type WindowState } from './policy';
@@ -126,6 +128,11 @@ function setSettings(next: Settings): void {
     engine?.postMessage({ type: settings.mcp ? 'mcp-start' : 'mcp-stop', dataDir: dataDir() });
   }
   broadcast('logica:settings', settings);
+  if (before.updates !== settings.updates && releases) {
+    // switched off, what was found is no longer said; switched on, the check may be due
+    broadcast('logica:releases', releases.news());
+    checkFirmware();
+  }
 }
 
 function openFiles(files: string[]): void {
@@ -247,7 +254,8 @@ function onLoaded(win: BrowserWindow, extra: () => void): void {
     loaded.add(win);
     win.webContents.send('logica:settings', settings);
     win.webContents.send('logica:mcp', { port: mcpPort, error: mcpError });
-    win.webContents.send('logica:env', { packaged: app.isPackaged, logFile: log.file(), firmware: 'path' in bundled ? bundled.firmware : null });
+    win.webContents.send('logica:env', { packaged: app.isPackaged, logFile: log.file() });
+    if (releases) win.webContents.send('logica:releases', releases.news());
     win.webContents.send('logica:engine', engineState);
     if (engineState.state === 'running') connect(win);
     extra();
@@ -536,6 +544,32 @@ function checkUpdates(): void {
   void autoUpdater.checkForUpdatesAndNotify().catch(() => {});
 }
 
+/** A made-up GitHub on this computer, for the end-to-end tests; a packaged app has none. */
+const testReleases = app.isPackaged ? undefined : process.env.LOGICA_TEST_RELEASES;
+
+/** New DLA firmware on GitHub (ADR 0025): asked for by main, told to the window. */
+function firmwareChecker(): ReturnType<typeof createChecker> {
+  return createChecker({
+    file: join(dataDir(), 'firmware', 'releases.json'),
+    get: getter((url, init) => net.fetch(url, init), testReleases ? [testReleases] : undefined),
+    signer: testReleases ? (process.env.LOGICA_TEST_SIGNER ?? SIGNER) : SIGNER,
+    url: testReleases ? `${testReleases}releases` : RELEASES,
+    version: app.getVersion(),
+    enabled: () => settings.updates && !smoke,
+    publish: (news) => broadcast('logica:releases', news),
+    log: (level, message) => log.write(level, 'main', message),
+  });
+}
+
+let releases: ReturnType<typeof createChecker> | null = null;
+
+/** By itself only in a release build: a development run asks when "Check now" is pressed. */
+function checkFirmware(): void {
+  if (app.isPackaged || testReleases) void releases?.due();
+}
+
+ipcMain.handle('logica:check-releases', () => releases?.checkNow());
+
 void app.whenReady().then(() => {
   log.init(join(dataDir(), 'logs'));
   log.write('info', 'main', `Logica ${app.getVersion()} starts (${process.platform} ${process.arch}, Electron ${process.versions.electron}).`);
@@ -546,6 +580,9 @@ void app.whenReady().then(() => {
   recordInstall();
   buildMenu();
   startEngine();
+  releases = firmwareChecker();
   createMain();
   checkUpdates();
+  checkFirmware();
+  setInterval(checkFirmware, 60 * 60 * 1000).unref();
 });

@@ -77,7 +77,7 @@ ipcRenderer.on('logica:before-close', () => {
 const latest = new Map<string, unknown>();
 const fileQueue: string[][] = [];
 const subscribers = new Map<string, Set<(v: unknown) => void>>();
-for (const channel of ['logica:engine', 'logica:update', 'logica:env', 'logica:settings', 'logica:mcp', 'logica:open-files', 'logica:menu', 'logica:started-by-agent']) {
+for (const channel of ['logica:engine', 'logica:update', 'logica:env', 'logica:settings', 'logica:mcp', 'logica:open-files', 'logica:menu', 'logica:started-by-agent', 'logica:releases']) {
   ipcRenderer.on(channel, (_e, value: unknown) => {
     const subs = subscribers.get(channel);
     if (channel === 'logica:open-files' && !subs?.size) {
@@ -140,7 +140,7 @@ contextBridge.exposeInMainWorld('logica', {
   onOpenFiles: (l: (files: string[]) => void) => on('logica:open-files', l),
   onMenu: (l: (id: string) => void) => on('logica:menu', l),
   onStartedByAgent: (l: () => void) => on('logica:started-by-agent', l),
-  onEnv: (l: (e: { packaged: boolean; logFile: string | null; firmware: { model: string; version: string } | null }) => void) => on('logica:env', l),
+  onEnv: (l: (e: { packaged: boolean; logFile: string | null }) => void) => on('logica:env', l),
   /** The engine's state: starting, running, restarting (with the reason) or failed. */
   onEngine: (l: (s: { state: string; reason?: string; restarts?: number }) => void) => on('logica:engine', l),
   restartEngine: (): void => ipcRenderer.send('logica:engine-restart'),
@@ -151,5 +151,8 @@ contextBridge.exposeInMainWorld('logica', {
     unsavedProvider = f;
   },
   onUpdate: (l: (u: { version: string }) => void) => on('logica:update', l),
+  /** New DLA firmware on GitHub; main asks for it (src/main/updatecheck.ts). */
+  onReleases: (l: (news: unknown) => void) => on('logica:releases', l),
+  checkReleases: (): Promise<unknown> => ipcRenderer.invoke('logica:check-releases'),
   platform: process.platform,
 });

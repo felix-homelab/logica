@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { check, checkSignature, compare, download, getter, newest, receive, Refused, SIGNER } from '../src/main/releases.ts';
+import { check, checkSignature, download, getter, newest, receive, Refused, SIGNER } from '../src/main/releases.ts';
+import { compare } from '../src/main/released.ts';
 import { release, signingKey } from './support/releases.mjs';
 
 const key = signingKey();

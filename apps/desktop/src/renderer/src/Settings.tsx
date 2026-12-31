@@ -1,6 +1,7 @@
 // The settings, a dialog over the window: theme, MCP for agents, memory, updates. Every change is
 // saved at once, so the dialog is only closed, never confirmed.
-import { Choice, NumberField, Sheet, Switch } from '@logica/ui';
+import { useState } from 'react';
+import { Button, Choice, NumberField, Sheet, Switch } from '@logica/ui';
 import { bridge, type Settings as S } from './bridge.ts';
 import { isAgent, useStore, who } from './store.ts';
 
@@ -85,12 +86,45 @@ export function Settings({ isOpen, onClose }: { isOpen: boolean; onClose: () => 
         <h2>Updates</h2>
         <Switch
           label="Check for updates"
-          note="Looks for a new version on GitHub Releases at start (Windows and Linux)."
+          note="Asks GitHub for new versions of Logica (Windows and Linux) and of the DLA's firmware, at start and once a day. Nothing about you or your analyser is sent."
           value={settings.updates}
           onChange={(updates) => save({ ...settings, updates })}
         />
+        <CheckNow off={!settings.updates} />
       </section>
       </div>
     </Sheet>
+  );
+}
+
+/** Asks GitHub for new DLA firmware now, and says what came of it. */
+function CheckNow({ off }: { off: boolean }) {
+  const releases = useStore((s) => s.releases);
+  const [asking, setAsking] = useState(false);
+  const check = async () => {
+    setAsking(true);
+    try {
+      useStore.setState({ releases: await bridge().checkReleases() });
+    } finally {
+      setAsking(false);
+    }
+  };
+  const said = off
+    ? 'Switched off, Logica asks GitHub nothing.'
+    : asking
+      ? 'Asking GitHub…'
+      : (releases?.problem ??
+        (releases?.checkedAt
+          ? `${releases.firmware ? `The newest DLA firmware is ${releases.firmware.version}.` : 'There is no DLA firmware release.'} Asked ${new Date(releases.checkedAt).toLocaleString()}.`
+          : 'The DLA firmware has not been asked for yet.'));
+  return (
+    <div className="form__row">
+      <Button size="sm" isDisabled={off || asking} onPress={() => void check()}>
+        Check now
+      </Button>
+      <span className="note note--wrap" role="status">
+        {said}
+      </span>
+    </div>
   );
 }

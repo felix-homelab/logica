@@ -1,5 +1,8 @@
 // What the preload exposes (src/preload/index.ts), typed, and the command API client over it.
 import { Client } from '@logica/api';
+import type { FirmwareNews } from '../../main/released.ts';
+
+export type { FirmwareNews };
 
 export interface Settings {
   theme: 'system' | 'light' | 'dark';
@@ -26,8 +29,6 @@ export interface McpStatus {
 export interface Env {
   packaged: boolean;
   logFile: string | null;
-  /** The firmware that comes with this build of the app: the analyser it is for and its version. */
-  firmware: { model: string; version: string } | null;
 }
 
 export interface LogicaBridge {
@@ -56,6 +57,9 @@ export interface LogicaBridge {
   log(level: 'info' | 'warn' | 'error', message: string): void;
   provideUnsaved(f: () => string[]): void;
   onUpdate(l: (u: { version: string }) => void): () => void;
+  onReleases(l: (news: FirmwareNews) => void): () => void;
+  /** Asks GitHub now; says what is known afterwards. */
+  checkReleases(): Promise<FirmwareNews>;
   platform: string;
 }
 

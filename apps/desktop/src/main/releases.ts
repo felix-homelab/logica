@@ -5,6 +5,7 @@
 // Nothing in a request says anything about the person or the analyser: it asks GitHub for the list
 // of releases and for their files, as `Logica`, and nothing else.
 import { createHash, createPublicKey, verify } from 'node:crypto';
+import { compare, isVersion } from './released.ts';
 
 /** The maintainer's public key, the one that signs the release tags. It is never fetched. */
 export const SIGNER = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICZoxJYegIIZmXcNTW1ueX+j1vgcJnm7D3UYyLiSYvYl';
@@ -68,17 +69,7 @@ export function checkSignature(message: Buffer, signature: string, signer: strin
   if (!verify(null, data, publicKey, value)) refuse('The signature does not fit the description of the firmware release: it was changed after it was signed.');
 }
 
-// ---- versions and releases ----
-
-const VERSION = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
-
-export const isVersion = (v: unknown): v is string => typeof v === 'string' && VERSION.test(v);
-
-/** Below zero when `a` is the lower version. Both are `X.Y.Z`. */
-export function compare(a: string, b: string): number {
-  const [x, y] = [a, b].map((v) => v.split('.').map(Number)) as [number[], number[]];
-  return x[0]! - y[0]! || x[1]! - y[1]! || x[2]! - y[2]!;
-}
+// ---- releases ----
 
 export interface Asset {
   name: string;

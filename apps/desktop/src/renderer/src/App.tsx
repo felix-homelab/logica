@@ -29,6 +29,7 @@ import { inspect,
 import { zoomAt } from './viewmath.ts';
 import { Boundary } from './Boundary.tsx';
 import { Start } from './Start.tsx';
+import { FirmwareNotice } from './FirmwareNotice.tsx';
 import { FirmwareUpdate } from './FirmwareUpdate.tsx';
 import { Settings } from './Settings.tsx';
 import { Activity } from './panels/Activity.tsx';
@@ -275,6 +276,7 @@ function Main() {
           </Boundary>
         )}
         <main className="centre">
+          <FirmwareNotice />
           {lost && (
             <div className="banner" role="alert">
               <span>
