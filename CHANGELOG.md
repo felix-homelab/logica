@@ -10,7 +10,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 ### Added
 
 - On macOS, and on Linux when Logica does not run as an AppImage, Logica says when there is a newer
-  version and links to the download page. (#PRNUM3)
+  version and links to the download page. (#482)
 - Logica says when GitHub has newer firmware for your DLA-32 Plus or DLA-16 Plus that runs Logica's
   firmware, shows what is new, and on "Download…" fetches it and shows what it would write; nothing
   is written until you confirm. It takes only a release signed with the maintainer's key, sends
