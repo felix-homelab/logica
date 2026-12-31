@@ -68,7 +68,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
     [2026-12-31](#the-pwm-outputs-on-a-device-2026-12-31)), since
     giving up a stream that nobody took for 2 s counted as a word of the computer. And while a relay
     had nothing to send, each millisecond was counted a little late: 5.6 s in the emulator, not
-    measured on a device. Both are changed since (#470), 5.0 s in the emulator, not run on a device.
+    measured on a device. Both are changed since (#470): 5.0 s in the emulator, and on the device with
+    a trial image in 6 of 6 tries, 3 frozen and 3 killed.
 - **Says what it is.** The version request `0x81`, which FNIRSI's firmware and both
   bootloaders answer too, is answered with 3 in byte 9, where our bootloader has 2. The
   describe command `0xD0` gives the firmware's version, the analyser's model and the USB link.
@@ -604,7 +605,7 @@ bench tool, not through Logica's window, P0 to P3 measured by the test board.
 
 - **Off took longer during a capture** than the 5 s meant: the 2 s after which the firmware gives a stalled
   stream up, plus the 5 s. The code says so and the emulator shows it. It is changed in the firmware after
-  0.1.0 (#470), which has not run on a device.
+  0.1.0 (#470), and took 5.0 s with a trial image there, 6 of 6.
 - **A change during a capture** was not run: with 0.1.0 the driver offers no way to take one, and by the
   code the engine refuses it with the reason. It is not made after the capture. The firmware after 0.1.0
   passes one on (#470).
@@ -1274,6 +1275,16 @@ which the last is read; an outputs frame sets the same outputs, and with "align"
 their phases once more, microseconds after the first. Frames of other kinds, for bench
 designs that answer them, go once.
 
+**Since 2026-12-31 the firmware also waits for a quiet link first.** With outputs changed during a
+relay, the count of refused frames rose on the device (below): sending again made up for the lost
+copies, but each was one the design refused. Before it writes the user field the firmware now waits
+until the FPGA's request and valid lines (PA18, PA6) have been low for half a microsecond, at most 1 ms;
+nothing is asked of the FPGA meanwhile, so it takes no longer than the two blocks that are owed. A
+block can still begin right after the last look, so sending again stays. When all 8 copies met a
+block, the reply no longer says that the frame went: nobody knows. The HSPI block and the relay go on.
+In the emulator, with blocks at 80 MB/s (32 channels at 20 MS/s), 11 copies of 1,333 frames met a block
+instead of 181, and with blocks at 256 MB/s none of 571 instead of 67. Not run on a device.
+
 ### The outputs while a relay runs
 
 An outputs frame (`0xDC` 7 with free bits 5) goes to the design while a relay runs (#470); bit 7 of
@@ -1287,10 +1298,15 @@ go on after that, as the block's numbers and buffers begin anew, so it ends: the
 that says so, the stream's endpoint is halted, the design is told to stop and the outputs go off.
 The same now holds for a stop frame that does not go.
 
-On the computer only: unit tests, the emulator (outputs set with the reads taken back, 99 of 99
-frames right; beside bursts with frames at 256 MB/s, 571 right, 67 copies sent again because a
-block ended meanwhile; a design that takes no frame, where the relay ends), and the design in
-simulation ([gateware/fast](../../gateware/fast/README.md#the-outputs)). **Not run on a device.**
+On the computer: unit tests, the emulator (outputs set with the reads taken back, 99 of 99
+frames right; beside bursts with frames at 256 MB/s, 571 of 571; a design that takes no frame, where
+the relay ends), and the design in simulation ([gateware/fast](../../gateware/fast/README.md#the-outputs)).
+
+On one DLA-32 Plus on 2026-12-31, with a trial image (0.0.205) from before the wait for a quiet link:
+a change every 100 ms for 60 s in each of six modes, 3,510 changes and 29.3 billion edges, each edge at
+its place; 740 of 740 switchings seen on the pin; 100 of 100 captures changed while they waited for
+their trigger. The design's count of refused frames rose by 4, 10 and 29 for 585 changes at 32
+channels and 50, 10 and 20 MS/s, not at 8, 4 and 2 channels, and not without changes or without a relay.
 
 ### A command while a stream runs (changed on 2026-12-24, still breaks the stream)
 

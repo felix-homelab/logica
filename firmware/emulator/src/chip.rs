@@ -44,6 +44,9 @@ const RING_SLOTS: u64 = 48;
 const CREDIT_PORT: u32 = 0x1068;
 const CREDIT_LINE: u32 = 1 << 23;
 const PIN_LEVELS: u32 = 0x4006;
+/// Port A's levels, and there the two lines that are high while the design sends.
+const PORT_A: u32 = 0x1044;
+const INCOMING: u32 = 1 << 6 | 1 << 18;
 const HSPI: u32 = 0x6000;
 const HSPI_CTRL: u32 = HSPI + 0x01;
 const HSPI_FROM: u32 = HSPI + 0x04;
@@ -125,6 +128,8 @@ pub struct Setup {
     pub event_cycles: u64,
     /// The time one frame of 1,024 bytes takes on the link from the FPGA.
     pub frame_cycles: u64,
+    /// How long the design has nothing to send after each frame, as at a lower sample rate.
+    pub gap_cycles: u64,
     /// Of a thousand bursts, how many the host stops part-way.
     pub stops: u32,
     /// The link raises a flag that needs no answer this long after each "ready".
@@ -404,6 +409,11 @@ impl Chip {
         }
     }
 
+    /// Whether a block is on its way.
+    fn comes_in(&self) -> bool {
+        self.frames.front().is_some_and(|&at| at < self.cycles + self.setup.frame_cycles)
+    }
+
     /// The block was told to send. The design lets it when no block is on its way, and its own
     /// next one waits.
     fn send(&mut self) {
@@ -590,6 +600,7 @@ impl Chip {
             let from = at as usize;
             return Ok(match at {
                 PIN_LEVELS => 0xFF,
+                PORT_A if self.comes_in() => INCOMING,
                 _ => value_of(&self.blocks[from..from + bytes as usize]),
             });
         }
@@ -655,7 +666,7 @@ impl Chip {
                     && !(self.setup.silent == Some(Silent::Waiting) && self.until_silent.is_some()) =>
             {
                 // the design sends as soon as it has a credit, one frame after the other
-                let from = self.last_frame.max(self.cycles + 200);
+                let from = (self.last_frame + self.setup.gap_cycles).max(self.cycles + 200);
                 self.last_frame = from + self.setup.frame_cycles;
                 self.frames.push_back(self.last_frame);
             }

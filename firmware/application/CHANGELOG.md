@@ -13,7 +13,7 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
 
 - The PWM outputs can be changed while a capture runs, once Logica offers it. Until now such a change
   was refused and had to be made again after the capture. If a change does not reach the FPGA, the
-  capture ends and every output goes off. Not tried on an analyser yet. (#473)
+  capture ends and every output goes off. A trial image did it on one DLA-32 Plus. (#473)
 
 ### Changed
 
@@ -25,7 +25,7 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
 
 - During a capture the PWM outputs go off 5 seconds after the computer falls silent, as they do
   without one. With 0.1.0 it took about 7 seconds, for example after Logica had been killed.
-  Not tried on an analyser yet. (#473)
+  With a trial image on one DLA-32 Plus it took 5 seconds. (#473)
 
 ## [0.1.0] - 2026-12-31
 

@@ -17,6 +17,8 @@ use cpu::Cpu;
 
 /// Frames at 400 MB/s, as fast as the link from the FPGA gives them, and at 256 MB/s.
 const FAST_FRAMES: u64 = 307;
+/// With them 80 MB/s, 32 channels at 20 MS/s.
+const GAPS: u64 = 1536 - FAST_FRAMES;
 const SLOW_FRAMES: u64 = 480;
 
 /// The least share of whole bursts whose end is to be answered on the short path, which takes
@@ -64,6 +66,7 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         relay: true,
         event_cycles: 1600,
         frame_cycles: FAST_FRAMES,
+        gap_cycles: 0,
         stops: 40,
         flag_after: Some(1200),
         ask_every: None,
@@ -90,6 +93,11 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         (
             "relay beside outputs, frames at 256 MB/s",
             Setup { ask_every: Some(7), outputs_in: Some(0), frame_cycles: SLOW_FRAMES, ..relay },
+            Holds::Sets,
+        ),
+        (
+            "relay beside outputs, frames at 80 MB/s with gaps",
+            Setup { ask_every: Some(3), outputs_in: Some(0), gap_cycles: GAPS, ..relay },
             Holds::Sets,
         ),
         (
@@ -159,6 +167,10 @@ fn fault(seen: &Seen, holds: &Holds) -> Option<String> {
         }
         Holds::Sets if seen.set + 1 < seen.asked || seen.set == 0 => {
             Some(format!("the design took {} of {} outputs frames", seen.set, seen.asked))
+        }
+        // the firmware waits for a quiet link; a few can still meet a block that begins right then
+        Holds::Sets if seen.misread * 50 > seen.set => {
+            Some("more than one outputs frame in fifty met a block".to_string())
         }
         Holds::StaysOn if seen.off_after.is_some() || seen.late == 0 => {
             Some("a computer that is only slow lost its outputs or its relay".to_string())

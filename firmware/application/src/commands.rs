@@ -319,27 +319,28 @@ const SENDS: u32 = 8;
 ///
 /// The user field, which says what kind of frame it is, shares its registers with that of a
 /// frame that comes in: a block that ends meanwhile can send ours out as another kind, which the
-/// design refuses without a word. So a capture design's frame is sent again when a frame came
-/// in meanwhile, [`SENDS`] times at most; a second copy of one that arrived does no harm.
+/// design refuses without a word. So the chip waits for the link to be quiet first
+/// ([`Hardware::hspi_send`]), and a capture design's frame is sent again when a frame came in all
+/// the same, [`SENDS`] times at most; a second copy of one that arrived does no harm. When each
+/// of them was crossed nobody knows whether one arrived, so it is not said to have gone. The
+/// block is left alone then, and with it a relay.
 fn send_frame<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: u16) -> hspi::Sent {
     let kinds = hspi::START_FRAME..=hspi::LAST_DESIGN_FRAME;
-    let mut sends = 1;
-    let mut sent;
-    loop {
+    let mut sent = hspi::Sent::default();
+    for _ in 0..SENDS {
         hardware.hspi_write(Register::IntFlag, u32::from(hspi::FLAG_RECEIVED));
-        let before = hardware.hspi_registers().rx_sc;
         sent = hardware.hspi_send(user, words);
-        let came = sent.flags & hspi::FLAG_RECEIVED != 0 || hardware.hspi_registers().rx_sc != before;
-        if !(sent.done && came && kinds.contains(&(user & hspi::USER_BITS))) || sends == SENDS {
-            break;
+        if !sent.done {
+            hardware.hspi_stop();
+            hardware.hspi_start(config);
+            sent.reset = true;
+            return sent;
         }
-        sends += 1;
+        if !sent.crossed || !kinds.contains(&(user & hspi::USER_BITS)) {
+            return sent;
+        }
     }
-    if !sent.done {
-        hardware.hspi_stop();
-        hardware.hspi_start(config);
-        sent.reset = true;
-    }
+    sent.done = false;
     sent
 }
 
