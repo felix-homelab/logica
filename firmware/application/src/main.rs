@@ -328,6 +328,16 @@ mod image {
 
     /// A panic stops the firmware. When the bootloader started the watchdog, the watchdog then
     /// restarts the chip and the bootloader waits for the host, saying why.
+    /// The processor stopped on an exception (`start.rs`): keeps why and where. The watchdog
+    /// restarts the chip, and the start after it makes the record.
+    #[unsafe(no_mangle)]
+    extern "C" fn trapped(cause: u32, at: u32) -> ! {
+        failures().trapped(cause, at, now());
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+
     #[panic_handler]
     fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
         failures().panicked(info.location().map_or(0, core::panic::Location::line));

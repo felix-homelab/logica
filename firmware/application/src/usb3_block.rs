@@ -255,7 +255,8 @@ enum Stage {
 }
 
 /// Handles one event on endpoint 0 (`usb3-research.md`, section 4). Every answer is one
-/// packet: nothing this device says is longer than 512 bytes. `now` gives the state of the link.
+/// packet: nothing this device says is longer than 512 bytes. The endpoint is armed before the host
+/// is told that it is ready, or a host that asks at once finds nothing. `now` gives the state of the link.
 /// `kept` is the control register of an event that was acknowledged before and waited ([`Later`]).
 #[inline(never)]
 fn endpoint0(
@@ -286,9 +287,9 @@ fn endpoint0(
             trial.note_last(STAGE_IN_TAKEN, ms);
         }
         // the data has gone: take the host's status stage
-        tell_host(EP0_READY);
         UEP0_RX_CTRL.write(EP0_TAKE_ONE);
         UEP0_TX_CTRL.write(EP0_SEND_ONE);
+        tell_host(EP0_READY);
         return;
     }
     let event = kept.unwrap_or_else(|| UEP0_RX_CTRL.read());
@@ -308,8 +309,8 @@ fn endpoint0(
             put_record(asked, now);
             let bytes = if asked == Asked::Held { failure::RECORD_BYTES } else { 4 * HEAD_WORDS };
             state.stage = Stage::DataIn;
-            tell_host(EP0_READY);
             UEP0_TX_CTRL.write(EP0_SEND_ONE | u32::try_from(bytes.min(length)).unwrap_or(0));
+            tell_host(EP0_READY);
             return;
         }
         let kind = if setup[0] & 0x60 == 0 && setup[1] == 6 {
@@ -332,18 +333,18 @@ fn endpoint0(
                     unsafe { write_volatile((EP0_BUFFER as *mut u8).add(index), byte) };
                 }
                 state.stage = Stage::DataIn;
-                tell_host(EP0_READY);
                 UEP0_TX_CTRL.write(EP0_SEND_ONE | u32::try_from(data.len()).unwrap_or(0));
+                tell_host(EP0_READY);
                 return;
             }
             Control::Stall => {
                 state.stage = Stage::Idle;
-                tell_host(EP0_READY);
                 if setup[0] & 0x80 != 0 {
                     UEP0_TX_CTRL.write(EP0_STALL);
                 } else {
                     UEP0_RX_CTRL.write(EP0_STALL);
                 }
+                tell_host(EP0_READY);
                 return;
             }
             Control::SetAddress(address) => state.pending_address = Some(address),
@@ -381,8 +382,8 @@ fn endpoint0(
             Control::ClearHalt(_) | Control::Acknowledge => {}
         }
         // no data, or data from the host: one arming takes whichever comes
-        tell_host(EP0_READY);
         UEP0_RX_CTRL.write(EP0_TAKE_ONE);
+        tell_host(EP0_READY);
     } else if event & EP0_IS_STATUS != 0 {
         state.stage = Stage::Idle;
         if !state.unnoted {
@@ -407,8 +408,8 @@ fn endpoint0(
         state.stage = Stage::Status;
         trial.note_last(STAGE_DATA_OUT, ms);
         // data from the host: now its status stage
-        tell_host(EP0_READY);
         UEP0_RX_CTRL.write(EP0_TAKE_ONE);
+        tell_host(EP0_READY);
     }
 }
 

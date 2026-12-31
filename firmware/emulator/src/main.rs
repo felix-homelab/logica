@@ -140,10 +140,41 @@ fn run(image: &[u8], setup: Setup) -> Result<Seen, String> {
     Ok(chip.seen)
 }
 
+/// An exception in the middle of a relay: the firmware has to keep its cause and address, and stop.
+fn crash(image: &[u8], setup: Setup) -> Result<Option<String>, String> {
+    const ILLEGAL_INSTRUCTION: u32 = 2;
+    // the step's kind, as `failure.rs` has it, and the cause
+    const NOTED: u32 = 14 | ILLEGAL_INSTRUCTION << 8;
+    let mut chip = Chip::new(image, setup)?;
+    let mut cpu = Cpu::new(IMAGE);
+    while !chip.is_done() {
+        cpu.step(&mut chip)?;
+    }
+    let at = cpu.pc;
+    cpu.trap(ILLEGAL_INSTRUCTION);
+    for _ in 0..1_000 {
+        cpu.step(&mut chip)?;
+    }
+    let stands = cpu.pc;
+    for _ in 0..10 {
+        cpu.step(&mut chip)?;
+    }
+    Ok(if !chip.notes([at, NOTED]) {
+        Some("the exception left no note of its cause and address".to_string())
+    } else if cpu.pc.abs_diff(stands) > 8 {
+        Some("the firmware went on after an exception".to_string())
+    } else {
+        None
+    })
+}
+
 /// Why a run is not good enough.
 fn fault(seen: &Seen, holds: &Holds) -> Option<String> {
     if seen.wrong != 0 {
         return Some(format!("{} bursts were armed wrongly", seen.wrong));
+    }
+    if seen.unready != 0 {
+        return Some(format!("the host was told {} times of an answer that was not armed", seen.unready));
     }
     if seen.answered + 1 < seen.asked {
         return Some(format!("{} commands got {} replies", seen.asked, seen.answered));
@@ -228,6 +259,12 @@ fn main() -> ExitCode {
             println!("  FAILED: {why}");
             good = false;
         }
+    }
+    println!("an exception in the middle of a relay");
+    let relay = runs()[0].1;
+    if let Some(why) = crash(&image, Setup { bursts: 10, ..relay }).unwrap_or_else(Some) {
+        println!("  FAILED: {why}");
+        good = false;
     }
     if good { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }

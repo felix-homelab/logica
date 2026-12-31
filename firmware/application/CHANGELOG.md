@@ -26,6 +26,11 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
 - During a capture the PWM outputs go off 5 seconds after the computer falls silent, as they do
   without one. With 0.1.0 it took about 7 seconds, for example after Logica had been killed.
   With a trial image on one DLA-32 Plus it took 5 seconds. (#473)
+- A request that opens or sets up the analyser on USB 3 no longer can meet an answer that is not
+  ready yet. Found in a review of the code; not seen on an analyser. (#486)
+- Loading an FPGA design over USB for a trial ends with an error after 8 seconds when the FPGA does not
+  read it, instead of never. (#486)
+- When the firmware crashes, the reason and the place are kept for `dla_fw usb3 failure`. (#486)
 
 ## [0.1.0] - 2026-12-31
 
