@@ -141,11 +141,8 @@ Logica
     │   │       and 12 hours on a DLA-32 Plus first (2026-12-30 and 31)
     │   ├── [ ] Logica says when there is a newer firmware or bootloader and downloads it
     │   │       (ADR 0025, #436): not built
-    │   └── [~] A release carries it: the script that has the FPGA design built for it and
-    │           checks the result, and the one that says whether an approved package is
-    │           unchanged, are tested against a made-up build server. The release workflow
-    │           runs them; it has not run with a package, and the real server has not
-    │           built for it
+    │   └── [x] No release of Logica carries it: that part of the release workflow and its
+    │           scripts are gone (ADR 0025)
     │
     ├── [~] MCU firmware (firmware/application)
     │   ├── [x] Starts under the bootloader; clock; USB 2; identity; the way back to the

@@ -15,7 +15,6 @@ The first release is v0.1.0.
 - [Patch releases](#patch-releases)
 - [The DLA's firmware version](#the-dlas-firmware-version)
 - [The DLA's FPGA design](#the-dlas-fpga-design)
-- [Carrying an approved package](#carrying-an-approved-package)
 - [Bootloader releases](#bootloader-releases)
 - [DLA firmware releases](#dla-firmware-releases)
 - [Maintenance branches](#maintenance-branches)
@@ -182,9 +181,8 @@ branch described in [Patch releases](#patch-releases).
    - Breaking changes have upgrade notes.
 3. **Release candidate.**
    - A PR from `improvement/release-vX.Y.0-rc.1`, titled `chore(release): vX.Y.0-rc.1`, runs
-     `node scripts/set-version.mjs X.Y.0-rc.1` and nothing else, except when it asks for a new
-     [DLA firmware package](#the-dlas-firmware-package); it carries `no-changelog`. Merge it on
-     green CI.
+     `node scripts/set-version.mjs X.Y.0-rc.1` and nothing else; it carries `no-changelog`.
+     Merge it on green CI.
    - Tag the merge commit and push the tag:
      `git tag -s vX.Y.0-rc.1 -m "Logica X.Y.0-rc.1"`, then `git push origin vX.Y.0-rc.1`. The
      release workflow builds the draft (step 6); publish it as it is, a pre-release.
@@ -249,16 +247,15 @@ carry one version of their own (ADR 0022), 0.1.0 at the first release.
 - **Version:** SemVer, in `firmware/application/Cargo.toml`; `scripts/set-version.mjs` leaves it
   alone. It changes in the pull request that makes a release of the package.
 - **Tag:** `dla-firmware-vX.Y.Z`, with releases of its own
-  ([below](#dla-firmware-releases)). Until the package is taken out of Logica's release workflow,
-  that can still carry one too ([below](#the-dlas-firmware-package)).
+  ([below](#dla-firmware-releases)). No release of Logica carries a package.
 - **Updates:** an analyser is compared with the package by what it holds, never by which number
   is higher: analysers from the bench say 0.2.0.
 
 ## The DLA's FPGA design
 
 The bitstream in the firmware package is built from source by the maintainer's build server and
-ships as a release file; it is never committed (ADR 0019). The release workflow runs this script
-([below](#the-dlas-firmware-package)); by hand it is:
+ships as a release file; it is never committed (ADR 0019). The DLA firmware release workflow runs
+this script ([below](#dla-firmware-releases)); by hand it is:
 
 ```sh
 node scripts/gateware-build.mjs --commit <40 hex digits> --out target/dla-release
@@ -286,51 +283,6 @@ node scripts/gateware-build.mjs --commit <40 hex digits> --out target/dla-releas
 - **Limits:** a build that waits for 10 minutes, or is not done after 30 for each placement it
   tries (`seeds`), is cancelled. A run that is
   itself stopped, with Ctrl+C for example, leaves its build running on the server.
-
-## The DLA's firmware package
-
-`firmware/release/dla32.json` says which package a release of Logica carries. The release workflow
-puts it into the installers and adds it, with both images and `design.json`, to the draft.
-
-| The file | A release candidate | A final release |
-|---|---|---|
-| does not exist | carries none | carries none |
-| `{ "state": "candidate" }` | has a new package made, after the maintainer approves the job | fails |
-| the record of an approved package | carries that one, when nothing in it changed | the same |
-
-1. The release candidate's pull request also sets the file to `{ "state": "candidate" }`. The tag
-   then builds the firmware from its commit and asks the build server for the design of the same
-   commit. The draft also gets `logica-dla32-X.Y.Z-record.json`.
-2. The bench tests the package **from that draft** on an analyser, before the draft is published.
-3. A pull request replaces `firmware/release/dla32.json` with the record. Merging it is the
-   maintainer's approval. The candidate has to be published by then, as the release downloads the
-   package from it and checks its build attestation.
-
-The attestation shows that this workflow published these bytes from that commit, not that the
-build server built the design honestly; the release notes say so. A run started by hand on `main`
-makes a package as an artifact of the run and publishes nothing, to try the server. The workflow has
-not run with a package yet. A package made on somebody's computer has no attestation, so it can be
-tested but not approved.
-
-## Carrying an approved package
-
-A release may carry a DLA package that was approved before, under its old version, **only when it is
-unchanged** (decided 2026-12-26). Any change needs a release candidate with a new package, tested on
-a device and approved by the maintainer.
-
-`node scripts/dla-package.mjs record` makes the record of the package from `design.json`, the
-candidate's tag and the three files. `node scripts/dla-package.mjs unchanged` compares it with the commit to be released:
-
-| Compared | With what the record says |
-|---|---|
-| `gateware/release.json`, the build script, every source and constraint it names, as the commit has them | The same files, each with the same SHA-256. A changed comment counts too |
-| Design, interface number, suite version, seeds | The same |
-| The MCU image, built from the commit | The same SHA-256 |
-| The bitstream and the package to be carried | The same SHA-256, and the package holds both images |
-| A package made now by the commit's own tool from those images and the record's commit | The same SHA-256, so that a new format, version or field does not go unnoticed |
-
-It fails when any of them differs or is missing. A new version of Logica alone changes none of them
-(checked for the MCU image on 2026-12-26, with one computer and one folder).
 
 ## Bootloader releases
 
