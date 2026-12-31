@@ -630,6 +630,12 @@ window is told the version, the changelog section and which models have a packag
 with `Logica` as user agent; nothing about the person or the analyser. The last answer is kept in
 the data folder (`firmware/releases.json`) and its signature is checked again at every start.
 
+A package is downloaded only when the person asks, into the same folder, and only when its size and
+SHA-256 are the signed ones. The window asks the engine to read it by name
+(`logica:downloaded-firmware/<name>`); the engine process hashes the file again and replaces the
+name with the path (`src/main/downloaded.ts`). Installing is `firmware.update` as for a chosen
+file, confirmed by the person (ADR 0016).
+
 ## Electron security baseline
 
 For the window (`apps/desktop/src/main`):

@@ -140,7 +140,8 @@ Logica
     │   ├── [~] Logica says when GitHub has newer DLA firmware, on both models, after checking
     │   │       the maintainer's signature (ADR 0025, #436): tested against a made-up GitHub
     │   │       and once against the published 0.1.0; on main, not released
-    │   ├── [ ] Logica downloads that firmware and offers to install it (#436): not built
+    │   ├── [~] Logica downloads that firmware when asked, checks it and offers to install it
+    │   │       (#436): tested with a pretend analyser; not run on a device; on main, not released
     │   ├── [ ] The same for a newer bootloader (#439): not built
     │   └── [~] A release carries it: the script that has the FPGA design built for it and
     │           checks the result, and the one that says whether an approved package is

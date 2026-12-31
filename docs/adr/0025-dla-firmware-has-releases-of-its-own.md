@@ -142,8 +142,9 @@ what ADR 0016 said of it.
 
 The releases are built, with their workflow and signed description; DLA firmware 0.1.0 is the
 first. Logica's check for newer firmware is built: it takes only a signed release and says when
-there is one ([#436](https://github.com/felix-homelab/logica/issues/436)). Not built: downloading
-it, the notice for a newer Logica on macOS, and everything about a newer bootloader
+there is one, and downloads it and offers to install it when the person asks
+([#436](https://github.com/felix-homelab/logica/issues/436)). The app carries no package any more.
+Not built: the notice for a newer Logica on macOS, and everything about a newer bootloader
 ([#439](https://github.com/felix-homelab/logica/issues/439)).
 
 ## The maintainer's answers

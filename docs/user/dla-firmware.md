@@ -148,7 +148,7 @@ damaged.
 
 ## Installing and updating from the app
 
-You need the package for your model from the
+With a released Logica you need the package for your model from the
 [list of DLA firmware releases](https://github.com/felix-homelab/logica/releases?q=dla-firmware): the
 `.fw` file, `logica-dla32-X.Y.Z.fw` or `logica-dla16-X.Y.Z.fw` (in 0.1.0 the second is named
 `logica-dla16-0.1.0-experimental.fw`). No release of Logica
@@ -159,7 +159,8 @@ carries a package.
 2. Plug the analyser into a USB 3 port. Close FNIRSI's software.
 3. In the analyser's panel, choose **Update firmware…**. An analyser that waits in the bootloader
    has the same button on the start screen.
-4. Choose **Choose a file…** and the package. Nothing is written yet.
+4. Choose **Choose a file…** and the package, or, on the current main, **Download Logica X.Y.Z**.
+   Nothing is written yet.
 5. Read what the dialog shows: what would be written, and before Logica's firmware replaces
    FNIRSI's, these points:
    - It has run on one DLA-32 Plus only. With a package for the DLA-16 Plus, the dialog says instead
@@ -184,7 +185,12 @@ a file you choose yourself.
 On the current main, not yet in a released Logica, the app asks GitHub for new DLA firmware: at
 start and once a day, and when you press **Check now** in the settings. When your DLA-32 Plus or
 DLA-16 Plus runs an older version of Logica's firmware, a line at the top says so, with **What is
-new** and **Not this version**. An analyser with FNIRSI's firmware gets no such line.
+new**, **Download…** and **Not this version**. An analyser with FNIRSI's firmware gets no such line.
+
+**Download…** fetches the package for your model, checks that it is the signed file and shows what
+it would write; nothing is written until you choose **Update the firmware**. The same download is
+in the dialog of **Update firmware…**. A package that needs a newer Logica is not downloaded: update
+Logica first. A download that is cut short or does not fit is thrown away, and the dialog says why.
 
 Logica uses only a published release whose description is signed with the maintainer's key, which
 is part of the app. Anything else is refused, and **Check now** says why. The request carries

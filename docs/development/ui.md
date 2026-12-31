@@ -112,6 +112,12 @@ command exists for agents and the command line too (ADR 0001).
   analyser that cannot capture without firmware). The same version or a newer one gets no line, and
   an analyser with FNIRSI's firmware never does; its panel only says that Logica's firmware can
   replace FNIRSI's. An automatic check that fails writes a log line; **Check now** says why.
+  **Download…** on the line, or **Download Logica X.Y.Z** in the firmware dialog (there for every
+  model with a package this Logica reads), fetches the package, keeps it only with the signed size
+  and SHA-256, and shows its plan. Nothing is fetched without that press, and nothing is written
+  without **Update the firmware**. The window names the file by a fixed word; the engine process
+  hashes it again and puts the path in (`src/main/downloaded.ts`). A package that needs a newer
+  Logica is not downloaded, and the line says to update Logica first.
 - Captures as tabs, with the Start tab always there to return to the start screen; save, save as
   (a title that was the file's name takes the new file's name) and close (also with the middle
   mouse button on the tab), with a question before unsaved work is lost. A tab's tooltip is the

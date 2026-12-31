@@ -6,9 +6,8 @@ design (`gateware/`), because the two only work as a pair (ADR 0019,
 the writer are `protocol/src/package.rs` (`Package::decode`, `Package::encode`); there is no other.
 
 Each [DLA firmware release](https://github.com/felix-homelab/logica/releases?q=dla-firmware) holds
-one for each model; **no release of Logica carries one**, and the app offers the one its build
-carries ([where it goes](../../../apps/desktop/firmware/README.md)) or takes a file the person
-chooses. The driver updates an analyser from one ([below](#an-update-from-it)). On a device that
+one for each model; **no release of Logica carries one**. The app downloads one when the person
+asks, after checking the release's signature (ADR 0025), or takes a file the person chooses. The driver updates an analyser from one ([below](#an-update-from-it)). On a device that
 has run on one DLA-32 Plus ([first flash write](first-flash-write.md),
 [the firmware](../../../firmware/application/README.md#the-package-of-010-on-a-device)), and on no
 DLA-16 Plus. FNIRSI's own file has another format
