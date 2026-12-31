@@ -46,6 +46,9 @@ const RING_SLOTS: u64 = 48;
 const CREDIT_PORT: u32 = 0x1068;
 const CREDIT_LINE: u32 = 1 << 23;
 const PIN_LEVELS: u32 = 0x4006;
+/// Port A's pins, and the design's request and valid lines there.
+const PORT_A: u32 = 0x1044;
+const INCOMING: u32 = 1 << 6 | 1 << 18;
 const HSPI: u32 = 0x6000;
 const HSPI_FLAGS: u32 = HSPI + 0x28;
 const HSPI_STATUS: u32 = HSPI + 0x29;
@@ -90,6 +93,16 @@ const STALLED: u32 = 2;
 /// Bursts before anything is counted.
 const WARM_UP: u32 = 200;
 
+/// Which part of the receive sequence register moves first when a good frame comes in, and how many
+/// cycles before the other and the flag.
+///
+/// Assumed, not measured: a DLA-32 Plus showed only that the two do not seem to move together (#484).
+#[derive(Clone, Copy)]
+pub enum MovesFirst {
+    Buffer(u64),
+    Number(u64),
+}
+
 /// How a stream is asked for and what the host and the design do.
 #[derive(Clone, Copy)]
 pub struct Setup {
@@ -113,7 +126,10 @@ pub struct Setup {
     pub again: Option<u64>,
     /// A frame that is reported as damaged turns the buffer that takes the next one, as a good one
     /// does. The CH569 did that for a wrong number; for a wrong CRC it is not known.
+    /// With [`Setup::again`] the first such frame is also the design's last for now.
     pub turns: bool,
+    /// Else the number and the buffer move together, with the flag.
+    pub moves_first: Option<MovesFirst>,
     /// How many bursts are counted. With none the run ends when [`ASKS`] are answered.
     pub bursts: u32,
     /// What the factory block holds for the model, as the firmware reads it.
@@ -288,7 +304,34 @@ impl Chip {
             let turn = u8::from(status == 0 || self.setup.turns) << 4;
             self.blocks[HSPI_COUNTER as usize] = (number & 0x0F) | ((counter ^ turn) & 0x10);
             self.blocks[HSPI_FLAGS as usize] |= 2;
+            if self.has_no_more() {
+                self.frames.clear();
+            }
         }
+    }
+
+    /// Whether the design's last frame for now has come.
+    fn has_no_more(&self) -> bool {
+        self.setup.turns && self.setup.again.is_some_and(|last| self.came >= last)
+    }
+
+    /// The receive sequence register, also while a good frame comes in.
+    fn counter(&self) -> u8 {
+        let rest = self.blocks[HSPI_COUNTER as usize];
+        let good = self.setup.damaged.is_none_or(|bad| self.came < bad);
+        let Some(&at) = self.frames.front().filter(|_| good) else { return rest };
+        match self.setup.moves_first {
+            Some(MovesFirst::Buffer(ahead)) if at <= self.cycles + ahead => rest ^ 0x10,
+            Some(MovesFirst::Number(ahead)) if at <= self.cycles + ahead => {
+                rest & 0x10 | rest.wrapping_add(1) & 0x0F
+            }
+            _ => rest,
+        }
+    }
+
+    /// Whether the design's lines say that a block is on its way.
+    fn comes_in(&self) -> bool {
+        self.frames.front().is_some_and(|&at| at < self.cycles + self.setup.frame_cycles)
     }
 
     fn can(&self, what: Happens) -> bool {
@@ -491,6 +534,8 @@ impl Chip {
             let from = at as usize;
             return Ok(match at {
                 PIN_LEVELS => 0xFF,
+                PORT_A if self.comes_in() => INCOMING,
+                HSPI_COUNTER => self.counter().into(),
                 _ => value_of(&self.blocks[from..from + bytes as usize]),
             });
         }
@@ -551,7 +596,9 @@ impl Chip {
                 self.plan(600, Happens::ControlTaken(self.stage - 2));
             }
             CREDIT_PORT
-                if (self.register(at) ^ value) & CREDIT_LINE != 0 && self.blocks[HSPI as usize + 1] != 0 =>
+                if (self.register(at) ^ value) & CREDIT_LINE != 0
+                    && self.blocks[HSPI as usize + 1] != 0
+                    && !self.has_no_more() =>
             {
                 // the design sends as soon as it has a credit, one frame after the other
                 let from = self.last_frame.max(self.cycles + 200);
