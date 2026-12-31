@@ -1,7 +1,7 @@
 # FNIRSI DLA-16/32 Plus: what is known about the hardware
 
 This note is about the device itself: what it is made of and how it behaves at its connectors.
-The bytes on the wire are in [PROTOCOL.md](PROTOCOL.md). It is the starting point for the planned
+The bytes on the wire are in [PROTOCOL.md](PROTOCOL.md). It is the starting point for Logica's own
 bootloader, firmware and FPGA design ([`firmware/`](../../../firmware/README.md),
 [`gateware/`](../../../gateware/README.md)), and it says plainly what is **not yet known**: nothing
 here is guessed.

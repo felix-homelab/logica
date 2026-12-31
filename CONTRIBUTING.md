@@ -44,8 +44,8 @@ flowchart LR
   says what is wrong or missing and why it matters; the PR says how it was solved.
 - Small changes without behaviour change (typos, wording, tooling, refactoring) may use an
   `improvement/` branch without an issue.
-- **Milestones** are the releases (`v0.1.0`, `v0.2.0`, …). An issue belongs to the release it is
-  planned for. Issues are written when the work starts, not all up front.
+- **Milestones** are the releases (`v0.1.0`, `v0.2.0`, …, and `DLA firmware 0.1.1` and the like
+  for the DLA's firmware). An issue belongs to the release it is planned for. Issues are written when the work starts, not all up front.
 - Labels:
 
   | Label group | Values |
