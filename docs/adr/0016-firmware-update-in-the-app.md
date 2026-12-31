@@ -17,6 +17,9 @@ refuses it without (`confirmed` of `firmware.update`), and an agent cannot give 
 nobody with a DLA-16 Plus about new firmware by itself until one owner has reported that it works
 there (`TOLD_BY_ITSELF` in the app's `firmwareoffer.ts`).
 
+Changed on 2026-12-31: owners of a DLA-16 Plus are told like those of a DLA-32 Plus, and the app
+carries no package any more (ADR 0025).
+
 ## Context
 `firmware/bootloader/` is our own bootloader for the DLA's CH569. It starts only an application
 that matches a commit record, and waits on USB for an update otherwise

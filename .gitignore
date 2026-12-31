@@ -38,5 +38,3 @@ design/mockups/shots/
 .claude/worktrees/
 .claude/settings.local.json
 
-# the firmware package the release workflow puts into the app (apps/desktop/firmware/README.md)
-apps/desktop/firmware/*.fw

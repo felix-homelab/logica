@@ -1,70 +1,80 @@
 // When the app's own firmware is offered for an analyser, and the words of the offer and the dialog.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { BOOTLOADER_FACTS, BUNDLED, beforeOurs, installsOurs, offerFor, replaces, shown, TOLD_BY_ITSELF, whileWriting } from '../src/renderer/src/firmwareoffer.ts';
-import * as main from '../src/main/bundled.ts';
+import { BOOTLOADER_FACTS, beforeOurs, downloadable, installsOurs, offerFor, replaces, shown, whileWriting } from '../src/renderer/src/firmwareoffer.ts';
 
-const pack = { model: 'FNIRSI DLA-32 Plus', version: '0.1.0' };
+const release = (version, more = {}) => ({
+  firmware: {
+    version,
+    page: 'https://github.com/x/y',
+    news: '',
+    models: ['FNIRSI DLA-32 Plus', 'FNIRSI DLA-16 Plus'].map((model) => ({ model, needsLogica: '0.3.1', tooOld: false, ...more })),
+  },
+  logica: '0.4.0',
+  newer: null,
+  problem: null,
+  checkedAt: 1,
+});
+const news = release('0.1.1');
 const dla = { id: 'usb/1-2', driver: 'fnirsi-dla', model: 'FNIRSI DLA-32 Plus', firmware: '1.3', waiting: null, updatable: true, needsFirmware: false };
 const on = (firmware, more = {}) => ({ ...dla, firmware, ...more });
 const waits = on(null, { waiting: 'It waits.', updatable: false, needsFirmware: true });
 
-test('another version is offered, higher or lower; the same one is not', () => {
-  for (const other of ['0.0.9', '0.2.0', '1.0.0']) {
-    const offer = offerFor(on(`Logica ${other}`), pack);
-    assert.equal(offer.is, 'offered', other);
-    assert.equal(offer.urgent, false);
-    assert.equal(offer.text, `This app comes with Logica 0.1.0 for this analyser, which runs Logica ${other}.`);
+test('an analyser with an older firmware of ours is told, on both models', () => {
+  for (const model of ['FNIRSI DLA-32 Plus', 'FNIRSI DLA-16 Plus']) {
+    const offer = offerFor(on('Logica 0.1.0', { model }), news);
+    assert.deepEqual(offer, { is: 'offered', urgent: false, text: `Firmware 0.1.1 is available for this ${model.slice(7)}. It has 0.1.0.` });
+    assert.ok(shown(offer, news, null));
   }
-  const same = offerFor(on('Logica 0.1.0'), pack);
+});
+
+test('the same version gets no offer, and a newer one is not offered an older', () => {
+  const same = offerFor(on('Logica 0.1.1'), news);
   assert.equal(same.is, 'same');
-  assert.match(same.text, /runs Logica 0\.1\.0, the version that comes with this app/);
-  assert.equal(shown(same, pack, null), false);
-});
-
-test("FNIRSI's firmware is offered ours, with no label of its own", () => {
-  const offer = offerFor(dla, pack);
-  assert.equal(offer.is, 'offered');
-  assert.equal(offer.urgent, false);
-  assert.match(offer.text, /comes with Logica 0\.1\.0, firmware for this analyser that can replace FNIRSI's\.$/);
-});
-
-test('it is urgent only when the analyser cannot capture without firmware', () => {
-  assert.equal(offerFor(waits, pack).urgent, true);
-  // its design does not fit: also the same version is written again
-  const broken = offerFor(on('Logica 0.1.0', { waiting: 'Its design does not answer.', needsFirmware: true }), pack);
-  assert.deepEqual([broken.is, broken.urgent], ['offered', true]);
-  // on USB 2 another port helps, not firmware
-  assert.equal(offerFor(on('Logica 0.2.0', { waiting: 'It is on USB 2.' }), pack).urgent, false);
-  assert.equal(offerFor(on('Logica 0.1.0', { waiting: 'It is on USB 2.' }), pack).is, 'same');
-});
-
-test('a dismissed version stays quiet; another version, and what is urgent, do not', () => {
-  const offer = offerFor(dla, pack);
-  assert.equal(shown(offer, pack, null), true);
-  assert.equal(shown(offer, pack, '0.1.0'), false);
-  assert.equal(shown(offer, pack, '0.2.0'), true);
-  assert.equal(shown(offerFor(waits, pack), pack, '0.1.0'), true);
-});
-
-test('another or an unknown model, and a build without a package, are offered nothing and told why', () => {
-  const other = offerFor({ ...dla, model: 'FNIRSI DLA-16 Plus' }, pack);
-  assert.equal(other.is, 'none');
-  assert.match(other.text, /for the DLA-32 Plus only, and this is a DLA-16 Plus/);
-  const unknown = offerFor({ ...waits, model: 'FNIRSI DLA-16/32 Plus' }, pack);
-  assert.equal(unknown.is, 'none');
-  assert.match(unknown.text, /does not know which model this is/);
-  for (const info of [dla, waits, on('Logica 0.1.0')]) {
-    const none = offerFor(info, null);
-    assert.equal(none.is, 'none');
-    assert.match(none.text, /^This build of Logica comes without firmware of its own/);
-    assert.equal(shown(none, null, null), false);
+  assert.equal(shown(same, news, null), false);
+  for (const own of ['0.1.2', '0.2.0', '1.0.0']) {
+    const offer = offerFor(on(`Logica ${own}`), news);
+    assert.equal(offer.is, 'none', own);
+    assert.match(offer.text, /newer than the newest release/);
   }
-  assert.equal(offerFor({ ...dla, driver: 'vla' }, pack), null, 'not a DLA');
-  assert.equal(offerFor({ ...dla, updatable: false }, pack), null, 'its firmware cannot be written');
+  assert.equal(offerFor(on('Logica 0.1.0'), release('0.10.0')).is, 'offered');
+});
+
+test("FNIRSI's firmware is never told by itself", () => {
+  const offer = offerFor(dla, news);
+  assert.equal(offer.is, 'none');
+  assert.equal(offer.text, "Logica's firmware 0.1.1 can replace FNIRSI's on this analyser.");
+  assert.equal(shown(offer, news, null), false);
+});
+
+test('an analyser that cannot capture without firmware is told even after a dismissal', () => {
+  for (const info of [waits, on('Logica 0.1.1', { needsFirmware: true, updatable: false })]) {
+    const offer = offerFor(info, news);
+    assert.equal(offer.is, 'offered');
+    assert.ok(offer.urgent);
+    assert.match(offer.text, /cannot capture without firmware\. Firmware 0\.1\.1 is available for this DLA-32 Plus\./);
+    assert.ok(shown(offer, news, '0.1.1'));
+  }
+});
+
+test('a dismissed version stays quiet; another one does not', () => {
+  const offer = offerFor(on('Logica 0.1.0'), news);
+  assert.equal(shown(offer, news, '0.1.1'), false);
+  assert.equal(shown(offer, release('0.1.2'), '0.1.1'), true);
+});
+
+test('a release that needs a newer Logica says so', () => {
+  const offer = offerFor(on('Logica 0.1.0'), release('0.2.0', { needsLogica: '0.5.0', tooOld: true }));
+  assert.equal(offer.text, 'Firmware 0.2.0 is available for this DLA-32 Plus. It has 0.1.0. It needs Logica 0.5.0 or later; this is 0.4.0. Update Logica first.');
+});
+
+test('without a release, a package or a known model nothing is offered, and it says why', () => {
+  for (const nothing of [null, { ...news, firmware: null }]) assert.match(offerFor(dla, nothing).text, /knows of no firmware release/);
+  const only32 = { ...news, firmware: { ...news.firmware, models: news.firmware.models.slice(0, 1) } };
+  assert.match(offerFor(on('Logica 0.1.0', { model: 'FNIRSI DLA-16 Plus' }), only32).text, /no package for this DLA-16 Plus/);
+  assert.match(offerFor(on('Logica 0.1.0', { model: 'FNIRSI DLA' }), news).text, /model Logica does not know/);
+  assert.equal(offerFor({ ...dla, driver: 'synthetic' }, news), null);
+  assert.equal(offerFor({ ...dla, updatable: false }, news), null);
 });
 
 const image = (name, label, installed = false) => ({ name, label, bytes: 1000, installed });
@@ -76,7 +86,7 @@ test("before ours replaces FNIRSI's the dialog says what is missing and the way 
   assert.equal(installsOurs(vendor), false);
   const said = beforeOurs(dla, ours).join(' ');
   for (const words of ['one DLA-32 Plus only', 'no Buffer mode', 'USB 3 only', 'The threshold can be chosen, from -5.1 V to +5.1 V.', "FNIRSI's firmware file for your model"]) assert.ok(said.includes(words), words);
-  assert.equal(replaces(dla, ours), "This replaces FNIRSI's firmware 1.3 with Logica 0.1.0.");
+  assert.equal(replaces(dla, ours), "This replaces FNIRSI's firmware 1.3 with Logica's firmware 0.1.0.");
   // a DLA-16 Plus's package: the driver's note says what ran there, and nothing says it of the other model
   const other = beforeOurs(dla, { ...ours, notes: ["On a DLA-16 Plus, a trial build of Logica's firmware ran on one analyser."] });
   assert.deepEqual(other, beforeOurs(dla, ours).slice(1));
@@ -92,7 +102,7 @@ test("before ours replaces FNIRSI's the dialog says what is missing and the way 
 
 test('while writing: how long, the cable, and what was never tried', () => {
   const said = whileWriting(ours).join(' ');
-  assert.match(said, /has not been tried on any analyser yet/);
+  assert.match(said, /the longest part of the update.*18 seconds/);
   assert.match(said, /Keep the analyser plugged in/);
   assert.match(said, /go back to FNIRSI's firmware/);
   const quick = whileWriting(vendor).join(' ');
@@ -101,41 +111,12 @@ test('while writing: how long, the cable, and what was never tried', () => {
   assert.deepEqual(whileWriting({ ...vendor, parts: [image('MCU application', 'x', true)] }), []);
 });
 
-test('the package is found by its name, and never guessed', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'logica-fw-'));
-  assert.match(main.findBundled(join(dir, 'missing')).none, /carries no/);
-  writeFileSync(join(dir, 'README.md'), '');
-  assert.match(main.findBundled(dir).none, /carries no/);
-  writeFileSync(join(dir, 'logica-dla32-0.1.0.fw'), 'made up');
-  assert.deepEqual(main.findBundled(dir), { path: join(dir, 'logica-dla32-0.1.0.fw'), firmware: pack });
-  writeFileSync(join(dir, 'logica-dla32-0.2.0.fw'), 'made up');
-  assert.match(main.findBundled(dir).none, /more than one/);
-  for (const name of ['logica-dla32-0.1.0-test.fw', 'logica-dla16-0.1.0.fw', 'firmware.fw']) {
-    const odd = mkdtempSync(join(tmpdir(), 'logica-fw-'));
-    writeFileSync(join(odd, name), 'made up');
-    assert.match(main.findBundled(odd).none, /not named like/, name);
-  }
-});
-
-test("the window's word for the package becomes its path, for firmware commands only", () => {
-  assert.equal(main.BUNDLED, BUNDLED);
-  const input = { device: 'd', path: BUNDLED };
-  assert.deepEqual(main.withBundled('firmware.inspect', input, '/app/x.fw'), { device: 'd', path: '/app/x.fw' });
-  assert.throws(() => main.withBundled('firmware.update', input, ''), /comes without firmware of its own/);
-  assert.equal(main.withBundled('file.open', input, '/app/x.fw'), input);
-  const chosen = { device: 'd', path: '/home/me/x.fw' };
-  assert.equal(main.withBundled('firmware.update', chosen, '/app/x.fw'), chosen);
-  assert.equal(main.withBundled('firmware.inspect', undefined, '/app/x.fw'), undefined);
-});
-
-test('nobody with a DLA-16 Plus is told about new firmware until an owner has said that it works', () => {
-  assert.deepEqual(TOLD_BY_ITSELF, ['FNIRSI DLA-32 Plus']);
-  const pack16 = { model: 'FNIRSI DLA-16 Plus', version: '0.1.0' };
-  for (const info of [dla, waits]) {
-    const offer = offerFor({ ...info, model: 'FNIRSI DLA-16 Plus' }, pack16);
-    assert.equal(offer.is, 'offered', 'the person who asks for it can have it');
-    assert.equal(shown(offer, pack16, null), false);
-  }
+test('a download is offered for a model with a package this Logica reads, whatever the analyser runs', () => {
+  for (const info of [dla, on('Logica 0.1.1'), on('Logica 0.2.0'), waits]) assert.equal(downloadable(info, news), '0.1.1');
+  assert.equal(downloadable(dla, release('0.2.0', { tooOld: true })), null);
+  assert.equal(downloadable(on('Logica 0.1.0', { model: 'FNIRSI DLA' }), news), null);
+  assert.equal(downloadable(dla, null), null);
+  assert.equal(downloadable({ ...dla, driver: 'synthetic' }, news), null);
 });
 
 test('where the plan asks for a tick, the points do not say that it has run on an analyser', () => {

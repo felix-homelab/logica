@@ -24,6 +24,7 @@ export interface Progress {
 /** Where the dialog is. */
 export type Stage =
   | { at: 'choose'; problem?: string }
+  | { at: 'downloading'; version: string }
   | { at: 'reading'; path: string }
   | { at: 'plan'; path: string; plan: Plan; confirmed: boolean }
   | { at: 'running'; path: string; plan: Plan; progress: Progress | null }

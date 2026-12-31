@@ -61,9 +61,17 @@ fn from_fnirsis_to_ours_to_ours_and_back() {
     let (first, second, vendor) = (data(0x3210, 2), data(0x3000, 3), data(0x2800, 4));
     let fnirsis = package(&data(0x2000, 5), &vendor);
     let steps = [
-        (version([0, 1, 0], 1, &first), "goes from FNIRSI's firmware to Logica 0.1.0.", RUNS_WATCHED),
-        (version([0, 2, 0], 6, &second), "goes from Logica 0.1.0 to Logica 0.2.0.", RUNS_WATCHED),
-        (fnirsis.clone(), "goes from Logica 0.2.0 to FNIRSI's firmware.", RUNS),
+        (
+            version([0, 1, 0], 1, &first),
+            "goes from FNIRSI's firmware to Logica's firmware 0.1.0.",
+            RUNS_WATCHED,
+        ),
+        (
+            version([0, 2, 0], 6, &second),
+            "goes from Logica's firmware 0.1.0 to Logica's firmware 0.2.0.",
+            RUNS_WATCHED,
+        ),
+        (fnirsis.clone(), "goes from Logica's firmware 0.2.0 to FNIRSI's firmware.", RUNS),
     ];
     let mut analyser = after(Analyser::new(), &fnirsis);
     for (file, change, starts) in steps {
@@ -85,7 +93,7 @@ fn a_package_is_named_and_recorded_as_ours() {
     let plan = firmware.plan(&file).unwrap();
     let labels: Vec<_> = plan.parts.iter().map(|part| part.label.as_deref()).collect();
     assert_eq!(labels, [Some("Logica 0.1.0"), Some("Logica 0.1.0, made up")]);
-    assert!(says(&plan, "The update installs Logica 0.1.0."), "{:?}", plan.notes);
+    assert!(says(&plan, "The update installs Logica's firmware 0.1.0."), "{:?}", plan.notes);
     assert!(says(&plan, "U38) reads as empty"), "{:?}", plan.notes);
     assert!(!says(&plan, "The file does not say which model"), "{:?}", plan.notes);
     assert_eq!(
@@ -106,7 +114,10 @@ fn a_package_with_a_lower_version_is_said_and_installed() {
     let mut firmware = open(analyser);
     let plan = firmware.plan(&file).unwrap();
     assert!(
-        says(&plan, "goes back from Logica 0.2.0 to Logica 0.1.0, a lower version number. That is allowed"),
+        says(
+            &plan,
+            "goes back from Logica's firmware 0.2.0 to Logica's firmware 0.1.0, a lower version number. That is allowed"
+        ),
         "{:?}",
         plan.notes
     );
@@ -147,7 +158,7 @@ fn both_images_under_another_record_get_only_the_record() {
     let file = ours(&app, &fpga).encode().unwrap();
     let plan = firmware.plan(&file).unwrap();
     assert!(says(&plan, "record is not the one this firmware gets"), "{:?}", plan.notes);
-    assert!(says(&plan, "The version stays Logica 0.1.0."), "{:?}", plan.notes);
+    assert!(says(&plan, "The version stays Logica's firmware 0.1.0."), "{:?}", plan.notes);
     let summary = firmware.run(&file, &mut |_| {}).unwrap();
     assert_eq!(summary, "recorded the firmware as installed, started the firmware");
     assert_eq!(decide(&mut close(firmware).sim), RUNS_WATCHED);
@@ -203,10 +214,14 @@ fn what_a_running_analyser_says_is_used_before_it_is_restarted() {
     let runs = |version, model| Some(RunsOurs { version, model });
 
     let plan = plan_unseen(&file, runs([0, 2, 0], 0xFA)).unwrap();
-    assert!(says(&plan, "goes back from Logica 0.2.0 to Logica 0.1.0"), "{:?}", plan.notes);
+    assert!(
+        says(&plan, "goes back from Logica's firmware 0.2.0 to Logica's firmware 0.1.0"),
+        "{:?}",
+        plan.notes
+    );
     assert!(says(&plan, "The package is for the FNIRSI DLA-32 Plus."), "{:?}", plan.notes);
     let plan = plan_unseen(&file, None).unwrap();
-    assert!(says(&plan, "The update installs Logica 0.1.0."), "{:?}", plan.notes);
+    assert!(says(&plan, "The update installs Logica's firmware 0.1.0."), "{:?}", plan.notes);
 
     for (file, runs, why) in [
         (&file, runs([0, 1, 0], 0xFC), "this is a FNIRSI DLA-16 Plus"),

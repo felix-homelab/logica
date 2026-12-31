@@ -148,19 +148,19 @@ damaged.
 
 ## Installing and updating from the app
 
-You need the package for your model from the
+With a released Logica you need the package for your model from the
 [list of DLA firmware releases](https://github.com/felix-homelab/logica/releases?q=dla-firmware): the
 `.fw` file, `logica-dla32-X.Y.Z.fw` or `logica-dla16-X.Y.Z.fw` (in 0.1.0 the second is named
 `logica-dla16-0.1.0-experimental.fw`). No release of Logica
-carries a package. Writing from a build that does has not run on a device.
+carries a package.
 
 1. Download FNIRSI's firmware file for your model from FNIRSI's site and keep it. It is the way
    back.
 2. Plug the analyser into a USB 3 port. Close FNIRSI's software.
 3. In the analyser's panel, choose **Update firmware…**. An analyser that waits in the bootloader
    has the same button on the start screen.
-4. Choose **Choose a file…** and the package. In a build of Logica that carries one, choose
-   **Install Logica X.Y.Z…**. Nothing is written yet.
+4. Choose **Choose a file…** and the package, or, on the current main, **Download firmware X.Y.Z**.
+   Nothing is written yet.
 5. Read what the dialog shows: what would be written, and before Logica's firmware replaces
    FNIRSI's, these points:
    - It has run on one DLA-32 Plus only. With a package for the DLA-16 Plus, the dialog says instead
@@ -172,13 +172,30 @@ carries a package. Writing from a build that does has not run on a device.
    - The way back is FNIRSI's firmware file for your model. Download it from FNIRSI's site before
      you start.
 6. Choose **Update the firmware**. **Keep the analyser plugged in until the update has finished.**
-   Writing the FPGA image may take a few minutes; that is an estimate.
+   Writing the FPGA image is the longest part; in a test on a DLA-32 Plus the bootloader wrote one in 18 seconds.
 7. When the dialog says it is done, choose **Close**. The analyser restarts and is listed again.
 
 If the analyser does not have Logica's bootloader, nothing is written, and the app says so.
 
-Updating later is the same. The app offers the version it carries when the analyser runs another
-one; it never starts an update by itself. It checks no signature on a file you choose yourself.
+Updating later is the same. Logica never starts an update by itself, and it checks no signature on
+a file you choose yourself.
+
+### When there is newer firmware
+
+On the current main, not yet in a released Logica, the app asks GitHub for new DLA firmware: at
+start and once a day, and when you press **Check now** in the settings. When your DLA-32 Plus or
+DLA-16 Plus runs an older version of Logica's firmware, a line at the top says so, with **What is
+new**, **Download…** and **Not this version**. An analyser with FNIRSI's firmware gets no such line.
+
+**Download…** fetches the package for your model, checks that it is the signed file and shows what
+it would write; nothing is written until you choose **Update the firmware**. The same download is
+in the dialog of **Update firmware…**. A package that needs a newer Logica is not downloaded: update
+Logica first. A download that is cut short or does not fit is thrown away, and the dialog says why.
+
+Logica uses only a published release whose description is signed with the maintainer's key, which
+is part of the app. Anything else is refused, and **Check now** says why. The request carries
+nothing about you, your analyser or its serial number; GitHub sees what any web request shows,
+such as your internet address. The switch **Check for updates** in the settings turns it off.
 
 ## Going back to FNIRSI's firmware
 

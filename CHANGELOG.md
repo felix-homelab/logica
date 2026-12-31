@@ -14,12 +14,21 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   a capture is refused, as before, and the message now says that nothing was changed and what to do.
   If the analyser does not confirm a change, every output is switched off and the capture says so.
   (#474)
+- On macOS, and on Linux when Logica does not run as an AppImage, Logica says when there is a newer
+  version and links to the download page. (#482)
+- Logica says when GitHub has newer firmware for your DLA-32 Plus or DLA-16 Plus that runs Logica's
+  firmware, shows what is new, and on "Download…" fetches it and shows what it would write; nothing
+  is written until you confirm. It takes only a release signed with the maintainer's key, sends
+  nothing about you or your analyser, and the setting "Check for updates" switches it off. (#479, #480)
 - With Logica's firmware on a DLA-16 Plus the threshold can be chosen from -5.1 V to +5.1 V, and is
   1.6 V when none is chosen. Before, it stayed at about 0.9 V. It rests on a measurement from 0.99 to
   2.01 V on one analyser; other voltages are calculated. (#469)
 
 ### Changed
 
+- The firmware dialog says "Logica's firmware 0.1.1", not "Logica 0.1.1", where the number could be
+  taken for the app's, and says how long writing the FPGA image took in a test instead of that it
+  had never been tried. (#483)
 - Installing Logica's firmware on a DLA-16 Plus no longer asks for a tick of its own and does not
   call that model's package experimental beyond what holds for both. The dialog says what was tried
   there: a trial build ran on one analyser; a release's own package has not. (#475)
