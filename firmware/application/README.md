@@ -47,8 +47,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
     stays.
   - All outputs off when the stay on USB 3 ends (told to leave, link lost), when the computer
     sets the device up on either link, before a restart or the way into the bootloader,
-    and when the host is silent for 5 s after it sent an outputs frame that switched one on
-    (during a capture about 7 s passed on a device, [2026-12-31](#the-pwm-outputs-on-a-device-2026-12-31)). A
+    and when the host is silent for 5 s after it sent an outputs frame that switched one on.
+    A
     frame that switches all off, as the driver sends at every opening, does not count, and after
     an output was on it counts as off once the host has read a status that says so of the very
     frame that switched it off. So a program that is held up for longer while its capture waits
@@ -63,7 +63,13 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
     say that nothing is on; otherwise the frame is sent again every 100 ms, for as long as the
     host may have had one on. A program that reads its relay or speaks while it is quiet is
     heard, so the 5 s never end its capture; one that does neither for 5 s with an output on
-    loses the relay and the outputs.
+    loses the relay and the outputs. In firmware 0.1.0 it took longer during a capture: 7.2 s with
+    the program frozen and 7.1 s with it killed (on a DLA-32 Plus, one try each,
+    [2026-12-31](#the-pwm-outputs-on-a-device-2026-12-31)), since
+    giving up a stream that nobody took for 2 s counted as a word of the computer. And while a relay
+    had nothing to send, each millisecond was counted a little late: 5.6 s in the emulator, not
+    measured on a device. Both are changed since (#470): 5.0 s in the emulator, and on the device with
+    a trial image in 6 of 6 tries, 3 frozen and 3 killed.
 - **Says what it is.** The version request `0x81`, which FNIRSI's firmware and both
   bootloaders answer too, is answered with 3 in byte 9, where our bootloader has 2. The
   describe command `0xD0` gives the firmware's version, the analyser's model and the USB link.
@@ -343,12 +349,15 @@ cargo run --release -p logica-dla-emulator -- fw.bin
 a host behind it and the HSPI block with a design behind it. It brings the image up on USB 3,
 starts a relay and the test stream, and fails when fewer than 95 % of the whole bursts are
 followed on the short path, when a relay is slower than frames that come at 256 MB/s, when a
-burst is armed with the wrong packet, or when a command beside a stream gets no reply. It also
-starts the image with a model byte it does not know and with an empty factory block: it must
-answer and drive none of the MCU's port pins. CI runs it on every image. It is there because the
-relay once lost a tenth of its rate while every unit test passed
-([#356](https://github.com/felix-homelab/logica/issues/356)): each function was right, and the
-loop around them was too slow.
+burst is armed with the wrong packet, or when a command beside a stream gets no reply. Outputs
+frames that are sent beside a relay must reach the design whole and as outputs frames, and a design
+that takes none must end the relay. It also starts the image with a model byte it does not know and
+with an empty factory block: it must answer and drive none of the MCU's port pins. With an output
+on, the outputs must begin to go off 5 s after the computer's last word, whether the relay runs or
+waits for a trigger, and stay on for a computer that takes each burst 1.9 s late. CI runs it on
+every image. It is there because the relay once lost a tenth of its rate while every unit test
+passed ([#356](https://github.com/felix-homelab/logica/issues/356)): each function was right, and
+the loop around them was too slow.
 
 Its times are the measured ones: 13.3 µs from a "ready" to the event at the burst's end, and
 register accesses that cost 8 cycles more than an instruction to read from the USB block. A link
@@ -594,11 +603,12 @@ bench tool, not through Logica's window, P0 to P3 measured by the test board.
 | Program frozen, and killed, during a 1 GS/s capture (once each) | off after 7.2 and 7.1 s |
 | Beside captures: 32 channels at 50 MS/s and 2 at 1 GS/s, 8 s each | frequency and duty stayed; the inputs' edge counts as without PWM |
 
-- **Off takes longer during a capture** than the 5 s meant. It fits the 2 s after which the firmware gives
-  a stalled stream up, plus the 5 s; that is read from the code, not measured apart. A fix is planned for
-  0.1.1.
-- **A change during a capture** was not run: the driver offers no way to take one, and by the code the
-  engine refuses it with the reason. It is not made after the capture.
+- **Off took longer during a capture** than the 5 s meant: the 2 s after which the firmware gives a stalled
+  stream up, plus the 5 s. The code says so and the emulator shows it. It is changed in the firmware after
+  0.1.0 (#470), and took 5.0 s with a trial image there, 6 of 6.
+- **A change during a capture** was not run: with 0.1.0 the driver offers no way to take one, and by the
+  code the engine refuses it with the reason. It is not made after the capture. The firmware after 0.1.0
+  passes one on (#470).
 - **Not tested:** the cable pulled with an output on, a computer that really sleeps, the outputs from
   Logica's window, aligned outputs, the state right after power-on and after loading the design, pulses
   under 25 ns, the outputs' voltage.
@@ -1202,9 +1212,9 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   link is lost, after its bursts, and at a command that shows that a new program has begun or
   this one is leaving: the version or the description (identifying), a new stream, loading a
   design, a restart, and leaving USB 3 (`ENDS_A_RELAY` in `src/commands.rs`). The design's
-  stop frame is sent on as before. Every other command, the other frames to the design among
-  them, is refused with reason 8 and the relay runs on. After giving a stream up the firmware
-  halts the stream endpoint, so that a program that was only frozen gets a failed read and does
+  stop frame is sent on as before, and since #470 its outputs frame too (below). Every other
+  command, the other frames to the design among them, is refused with reason 8 and the relay runs
+  on. After giving a stream up the firmware halts the stream endpoint, so that a program that was only frozen gets a failed read and does
   not wait for ever. A program that dies while nothing is armed may end nothing: the relay then
   stays until the next program identifies the analyser, at which the firmware also tells the
   design to stop, or until the trigger fires and nobody takes the burst. Tested on the computer
@@ -1264,6 +1274,59 @@ again, or refused if a capture runs, and stays in force; a describe brings a sec
 which the last is read; an outputs frame sets the same outputs, and with "align" restarts
 their phases once more, microseconds after the first. Frames of other kinds, for bench
 designs that answer them, go once.
+
+**Since 2026-12-31 the firmware also waits for a quiet link first.** With outputs changed during a
+relay, the count of refused frames rose on the device (below): sending again made up for the lost
+copies, but each was one the design refused. Before it writes the user field the firmware now waits
+until the FPGA's request and valid lines (PA18, PA6) have been low for half a microsecond, at most 1 ms;
+nothing is asked of the FPGA meanwhile, so it takes no longer than the two blocks that are owed. A
+block can still begin right after the last look, so sending again stays. When all 8 copies met a
+block, the reply no longer says that the frame went: nobody knows. The HSPI block and the relay go on.
+In the emulator, with blocks at 80 MB/s (32 channels at 20 MS/s), 11 copies of 1,333 frames met a block
+instead of 181, and with blocks at 256 MB/s none of 571 instead of 67. On one DLA-32 Plus (trial
+0.0.208, 2026-12-31) the count of refused frames then rose by 0 or 1 for 585 changes in each of six
+modes, instead of by up to 29. In 10,015 changes at 32 channels and 20 MS/s it rose by 29, about 1
+in 345.
+
+The design can still ask to send its next block in the very moment in which the MCU asks. It then takes
+its request back and sends the same block after our frame (`gateware/send/rtl/hspi_sender.v`). The
+emulator has a run in which that happens at every tenth frame, with the request that went away
+reported by the MCU's block as a damaged frame. That is the emulator's assumption. On the device the
+block does report frames of which none is lost, seldom and only seen beside changes (#484); why it does
+was not measured.
+
+### The outputs while a relay runs
+
+An outputs frame (`0xDC` 7 with free bits 5) goes to the design while a relay runs (#470); bit 7 of
+byte 12 of the describe reply says that the firmware does this. The relay's loop does no more work
+for it: the frame is sent where the command is handled, and the block's receive side is left alone.
+At most two blocks are owed then, so it is sent three times at most. The host has to take its reads
+back first, as for any command beside a stream (below).
+
+A frame that does not go within 10 ms has the HSPI block switched off and on again. A relay cannot
+go on after that, as the block's numbers and buffers begin anew, so it ends: the host gets the reply
+that says so, the stream's endpoint is halted, the design is told to stop and the outputs go off.
+The same now holds for a stop frame that does not go.
+
+On the computer: unit tests, the emulator (outputs set with the reads taken back, 99 of 99
+frames right; beside bursts with frames at 256 MB/s, 571 of 571; a design that takes no frame, where
+the relay ends), and the design in simulation ([gateware/fast](../../gateware/fast/README.md#the-outputs)).
+
+On one DLA-32 Plus on 2026-12-31, with a trial image (0.0.205) from before the wait for a quiet link:
+a change every 100 ms for 60 s in each of six modes, 3,510 changes and 29.3 billion edges, each edge at
+its place; 740 of 740 switchings seen on the pin; 100 of 100 captures changed while they waited for
+their trigger. The design's count of refused frames rose by 4, 10 and 29 for 585 changes at 32
+channels and 50, 10 and 20 MS/s, not at 8, 4 and 2 channels, and not without changes or without a relay.
+
+On the same analyser with trial 0.0.208 (2026-12-31 to 2027-01-01), which has the wait and the rest of
+what is meant for 0.1.1: 14 captures of 60 s with a change every 100 ms, 8,190 changes in six modes, 7 of
+the captures at 32 channels and 20 MS/s. All were whole, with 80.0 billion edges and none wrong, and
+each change was seen on the pin, after 7 ms as a rule (median) and 17 ms at most. 5,920 more changes at
+20 MS/s ended no capture either. Changed before a trigger: 100 of 100. The outputs went off 5.0 s after a
+program was frozen or killed in a capture, and 3.0 s before a trigger, which was about 5 s after the
+driver's last word; one try each.
+
+**Not tested:** the relay's highest rate with this image, a DLA-16 Plus, captures over 60 s.
 
 ### A command while a stream runs (changed on 2026-12-24, still breaks the stream)
 
@@ -1733,8 +1796,10 @@ one.
   On a USB 2 port and cable: no switching at plug-in, once after a sleep. Whether the computer
   complains about a device that leaves 200 ms after it was enumerated (Windows above all).
 - With an output on and a capture waiting for its trigger for a minute, the capture goes on; with
-  the program stopped in a debugger, the relay ends and the outputs go off after 5 s, about 7 s
-  in all on a device (2026-12-31).
+  the program stopped in a debugger, the relay ends and the outputs go off after 5 s (with 0.1.0
+  about 7 s in all on a device, 2026-12-31).
+- With an output on and samples coming, at 1 GS/s: the program frozen, and killed, 3 times each:
+  off 5 s after its last read (7 s with 0.1.0).
 
 - Triggers that come after 3 and after 10 s give their captures, and a stop after such a wait
   ends the capture. Seen on 2026-12-24.

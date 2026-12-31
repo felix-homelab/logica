@@ -42,6 +42,25 @@ impl Patience {
     }
 }
 
+/// Whether the computer took something of a stream. That counts as its word, for which the outputs
+/// stay on (`commands/watch.rs`); a stream that the firmware ended because nobody took it does not.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Taking {
+    last: Option<u32>,
+}
+
+impl Taking {
+    /// One look. `bursts` are those taken of the stream that runs, `None` without one; `given_up`
+    /// says that the firmware ended the last stream by itself.
+    #[inline(always)]
+    pub fn took(&mut self, bursts: Option<u32>, given_up: bool) -> bool {
+        let moved = bursts != self.last;
+        self.last = bursts;
+        // one that ended otherwise was taken to its end, or the computer ended it
+        moved && (bursts.is_some() || !given_up)
+    }
+}
+
 /// With [`crate::failure::RESTARTS_SILENT`]: after this long without a word from the host, while
 /// something waits for it, the USB 3 block is started again. Before a stream is given up, which
 /// would halt an endpoint of a block that may be stuck.
@@ -89,6 +108,25 @@ mod tests {
         }
         assert!(!silence.lasts(SILENT_MS - 1, Some((8, 3)), false));
         assert!(silence.lasts(1, Some((8, 3)), false));
+    }
+
+    #[test]
+    fn a_stream_that_is_given_up_is_no_word_of_the_computer() {
+        let mut taking = Taking::default();
+        assert!(!taking.took(None, false));
+        // it begins, and bursts are taken, however slowly
+        for bursts in [0, 1, 2] {
+            assert!(taking.took(Some(bursts), false), "{bursts}");
+            assert!(!taking.took(Some(bursts), false), "{bursts}, nothing since");
+        }
+        assert!(!taking.took(None, true), "given up");
+        assert!(!taking.took(None, true));
+        // the next one, which the firmware has not given up, and which the computer ends
+        assert!(taking.took(Some(0), false));
+        assert!(taking.took(None, false));
+        // the last burst of a stream and its end come at one look
+        taking.took(Some(9), false);
+        assert!(taking.took(None, false));
     }
 
     const TWO_SECONDS: u32 = GIVE_UP_MS / NUDGE_MS;
