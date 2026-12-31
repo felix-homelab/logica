@@ -805,6 +805,11 @@ bytes and 3,000 of 1,024 bytes, none flagged. All of it **[M]**; the runs are in
   the toggle as it is, as section 5.6 says.
 - **With the block enabled, it drives the ready** on `HTACK` (PA10) for each request; the
   pins were set up as section 1.4 says, so question 13 is open for pins that are not.
+- **At rest the receive number and the buffer fit** (2026-12-31, a DLA-32 Plus): `RX_SC` read `0x11`
+  after one good frame and `0x02` after two. While a frame comes in they most likely do not: a
+  firmware that took two reads in a row that did not fit for a fault stopped at the first frame, 48 of
+  48 times, with no error in the status. Which of the two moves first, and how much earlier, was
+  not seen. The status of a frame with a wrong number was still there after the flags were cleared.
 - **Polling works but can miss a flag**: firmware that reads the flag in a loop saw a frame
   11 µs after its credit and 42 µs for 4,096 bytes at 25 MHz, and with frames 11 µs apart it
   missed about one flag in 255; with frames of 1,024 bytes at 60 MHz, about three.

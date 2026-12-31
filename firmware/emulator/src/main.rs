@@ -12,7 +12,7 @@ mod cpu;
 
 use std::process::ExitCode;
 
-use chip::{BURST_PACKETS, CYCLES_PER_US, Chip, IMAGE, Seen, Setup, Silent};
+use chip::{BURST_PACKETS, CYCLES_PER_US, Chip, IMAGE, MovesFirst, Seen, Setup, Silent};
 use cpu::Cpu;
 
 /// Frames at 400 MB/s, as fast as the link from the FPGA gives them, and at 256 MB/s.
@@ -80,6 +80,7 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         damaged: None,
         again: None,
         turns: false,
+        moves_first: None,
         bursts: 4000,
         model: DLA32,
     };
@@ -142,9 +143,26 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         // one that is reported as damaged and then comes ends nothing
         ("relay, every 50th frame reported and sent again", Setup { again: Some(50), ..slow }, Holds::Ends),
         (
-            "relay, one sent again to the wrong buffer",
+            "relay, one sent again to the wrong buffer, and then none",
             Setup { again: Some(4007), turns: true, ..relay },
             Holds::Damaged,
+        ),
+        // a value of the receive sequence register that is there for a moment only ends nothing: through
+        // most of each frame, and for longer than two reads of it
+        (
+            "relay, the buffer moves 2.3 µs before the number",
+            Setup { moves_first: Some(MovesFirst::Buffer(280)), ..relay },
+            Holds::Ends,
+        ),
+        (
+            "relay, the buffer moves 1.3 µs before the number",
+            Setup { moves_first: Some(MovesFirst::Buffer(150)), ..slow },
+            Holds::Rate(250.0),
+        ),
+        (
+            "relay, the number moves 1.3 µs before the buffer",
+            Setup { moves_first: Some(MovesFirst::Number(150)), ..slow },
+            Holds::Rate(250.0),
         ),
         ("relay on a DLA-16 Plus", Setup { model: DLA16, ..relay }, Holds::ShortPath),
         ("an unknown model", Setup { model: [0x12, 0x34], bursts: 0, ..relay }, Holds::Dark),
@@ -293,7 +311,10 @@ fn main() -> ExitCode {
                 }
                 fault(&seen, &setup, &holds)
             }
-            Err(why) => Some(why),
+            Err(why) => {
+                println!("{name}:");
+                Some(why)
+            }
         };
         if let Some(why) = fault {
             println!("  FAILED: {why}");

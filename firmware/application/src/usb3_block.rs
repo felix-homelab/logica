@@ -21,7 +21,7 @@ use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::{
     DuringRelay, REPLY_BYTES, during_relay, lost_the_relay, refuse_relaying,
 };
-use logica_dla_firmware::doubt::{Doubt, Verdict};
+use logica_dla_firmware::doubt::{Buffers, Doubt, Verdict};
 use logica_dla_firmware::events::{
     Again, Aside, Block, Burst, Event, LOOK_US, Later, SEQUENCE, TICKS_PER_US, TRANSACTION, acknowledge,
 };
@@ -34,12 +34,12 @@ use logica_dla_firmware::link::{Host, Seen};
 use logica_dla_firmware::ring::Ring;
 use logica_dla_firmware::serial::Answer;
 use logica_dla_firmware::usb3::{
-    ADDRESSED, CONFIGURED, DESCRIPTOR_EVENT, EVENTS_CROSSED, EVENTS_LATE, HOST_PRESENT, LINK_DISABLED,
-    LINK_READY, RECORD_LAST, RECORD_SURVEY, REQUEST_EVENT, SET_UP, STAGE_DATA_OUT, STAGE_IN_TAKEN,
-    STAGE_STATUS, STAGE_UNEXPECTED, START_ADDRESSED, START_READY, START_RECOVERY, START_RESET, START_SET_UP,
-    STAYED_BUSY, STREAM_AWAY_TICKS, STREAM_BUSY_TICKS, STREAM_ENDED, STREAM_GIVEN_UP, STREAM_MISCOUNTED,
-    STREAM_NUDGED, STREAM_QUICK, STREAM_RESET, STREAM_STARVED, STREAM_TROUBLE, STREAM_UNSETTLED, StreamTest,
-    Survey, TRIED, Trial, USB_STATUS_EVENT,
+    ADDRESSED, BUFFERS_FIRST, BUFFERS_GONE, BUFFERS_LOOKS, CONFIGURED, DESCRIPTOR_EVENT, EVENTS_CROSSED,
+    EVENTS_LATE, HOST_PRESENT, LINK_DISABLED, LINK_READY, RECORD_LAST, RECORD_SURVEY, REQUEST_EVENT, SET_UP,
+    STAGE_DATA_OUT, STAGE_IN_TAKEN, STAGE_STATUS, STAGE_UNEXPECTED, START_ADDRESSED, START_READY,
+    START_RECOVERY, START_RESET, START_SET_UP, STAYED_BUSY, STREAM_AWAY_TICKS, STREAM_BUSY_TICKS,
+    STREAM_ENDED, STREAM_GIVEN_UP, STREAM_MISCOUNTED, STREAM_NUDGED, STREAM_QUICK, STREAM_RESET,
+    STREAM_STARVED, STREAM_TROUBLE, STREAM_UNSETTLED, StreamTest, Survey, TRIED, Trial, USB_STATUS_EVENT,
 };
 use logica_dla_firmware::usb3_control::{BULK_BYTES, Control, EP0_BYTES, STREAM_ENDPOINT, control};
 
@@ -715,6 +715,8 @@ struct Relay {
     starved: u32,
     /// A frame was reported as damaged, and whether it is lost is not known yet.
     doubt: Option<Doubt>,
+    /// What was seen of a buffer that did not fit the number.
+    buffers: Buffers,
     /// One is lost: the relay ends when the whole bursts from before it have gone.
     damaged: bool,
 }
@@ -733,35 +735,56 @@ fn slot_address(slot: u32) -> u32 {
     RING + slot * SLOT
 }
 
-/// Whether the block is at the other buffer than the good frames say. The next frame would then go to
-/// a slot that is not its own.
-#[inline(always)]
+/// Whether the block is at the other buffer than the good frames say. When that stands, the next frame
+/// goes to a slot that is not its own.
 fn is_turned(relay: &Relay, sequence: u8) -> bool {
     let since = u32::from(sequence.wrapping_sub(relay.number) & SC_NUMBER);
     let good = relay.ring.counts().0.wrapping_add(since).wrapping_add(relay.first);
     (sequence & SC_TOGGLE != 0) != (good % 2 != 0)
 }
 
-/// Looks what became of a frame that was reported as damaged, and at the buffers, before anything that
-/// came after it is counted. Returns the receive sequence to go on with, or `None` when a frame is
-/// lost: then nothing more is asked for.
+/// Looks what became of a frame that was reported as damaged, before anything that came after it is
+/// counted. Returns whether the relay goes on. When the frame is lost, nothing more is asked for.
 #[cold]
 #[inline(never)]
-fn settle(relay: &mut Relay) -> Option<u8> {
-    if relay.damaged {
-        return None;
+fn settle(relay: &mut Relay, sequence: u8) -> bool {
+    let verdict = relay.doubt.map(|doubt| doubt.look(sequence, relay::rest(), now(), TICKS_PER_MS));
+    match verdict {
+        Some(Verdict::Lost) => lose(relay),
+        Some(Verdict::Arrived) => relay.doubt = None,
+        _ => {}
     }
-    // read again: the number and the buffer may not change in the same moment
-    let sequence = relay::sequence();
-    let verdict = relay.doubt.map(|doubt| doubt.look(sequence, now(), TICKS_PER_MS));
-    if is_turned(relay, sequence) || verdict == Some(Verdict::Lost) {
-        relay.damaged = true;
-        relay.ring.ask_no_more();
-    } else if verdict == Some(Verdict::Arrived) {
-        relay.doubt = None;
-    }
-    (!relay.damaged).then_some(sequence)
+    !relay.damaged
 }
+
+/// Nothing that comes from here on can be passed on.
+fn lose(relay: &mut Relay) {
+    relay.damaged = true;
+    relay.ring.ask_no_more();
+}
+
+/// Looks whether the block is at the buffer that the good frames say, once in a millisecond or less
+/// often. A look can fall between the number and the buffer, so only what stands ends the relay.
+#[inline(never)]
+fn relay_buffers(relay: &mut Relay) {
+    // so that every good frame that has come is counted
+    relay_look(relay);
+    let sequence = relay::sequence();
+    let turned = is_turned(relay, sequence);
+    let received = relay.ring.counts().0;
+    let at = now();
+    let next = || {
+        // longer than one frame takes; once a relay
+        while relay::sequence() == sequence && ticks_since(at) < NEXT_US * TICKS_PER_US {}
+        relay::sequence()
+    };
+    if relay.buffers.look(sequence, turned, received, at, TICKS_PER_MS, next) && relay::rest().quiet {
+        lose(relay);
+    }
+}
+
+/// How long the value after the first one that did not fit is waited for.
+const NEXT_US: u32 = 10;
 
 /// Looks at the HSPI block: counts the frames that came, points the block's free buffer
 /// register at the next place that is free, and gives a credit for every frame it was
@@ -772,14 +795,13 @@ fn relay_look(relay: &mut Relay) {
     let trouble = relay::trouble();
     if trouble != Trouble::None {
         relay.trouble = relay.trouble.wrapping_add(1);
-        if let Trouble::Damaged(report) = trouble {
-            relay.doubt = Some(Doubt::new(report, now(), relay.doubt));
+        if let Trouble::Damaged(sequence) = trouble {
+            relay.doubt = Some(Doubt::new(sequence, now(), relay.doubt));
         }
     }
-    let mut sequence = relay::sequence();
-    if relay.doubt.is_some() || is_turned(relay, sequence) {
-        let Some(settled) = settle(relay) else { return };
-        sequence = settled;
+    let sequence = relay::sequence();
+    if (relay.doubt.is_some() || relay.damaged) && !settle(relay, sequence) {
+        return;
     }
     let number = sequence & SC_NUMBER;
     relay.ring.received(u32::from(number.wrapping_sub(relay.number) & SC_NUMBER));
@@ -890,11 +912,14 @@ impl Port {
         }
     }
 
-    /// Looks for what no event says: a reply the host does not take while a stream runs, and a
-    /// command endpoint that is not armed. Once in a millisecond or less often.
+    /// Looks for what no event says: a frame that went to a wrong buffer, a reply the host does not take
+    /// while a stream runs, and a command endpoint that is not armed. Once in a millisecond or less often.
     #[inline(never)]
     pub fn watch(&mut self, passed_ms: u32) {
         self.stream_moved();
+        if let Some(relay) = self.stream.as_mut().and_then(|stream| stream.relay.as_mut()) {
+            relay_buffers(relay);
+        }
         if self.stream.is_some()
             && self.reply.stands().0.is_some()
             && !self.later.has(Event::REPLY)
@@ -941,6 +966,7 @@ impl Port {
                 trouble: 0,
                 starved: 0,
                 doubt: None,
+                buffers: Buffers::default(),
                 damaged: false,
             };
             // what is reported of before does not count
@@ -1053,6 +1079,11 @@ impl Port {
         if let Some(relay) = &stream.relay {
             self.trial.note_last(STREAM_TROUBLE, relay.trouble);
             self.trial.note_last(STREAM_STARVED, relay.starved);
+            self.trial.note_last(BUFFERS_GONE, relay.buffers.gone);
+            self.trial.note_last(BUFFERS_LOOKS, relay.buffers.looks);
+            if let Some(first) = relay.buffers.first {
+                self.trial.note_last(BUFFERS_FIRST, first.into());
+            }
             // a share, since sixteen bits hold the count of one second only
             let long = events.leading_zeros() < 12;
             let (quick, of) = if long { (stream.quick >> 4, events >> 4) } else { (stream.quick, events) };

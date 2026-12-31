@@ -286,7 +286,7 @@ src/names.rs     the names on USB, and the device descriptor for USB 2
 src/load.rs      an FPGA image loaded over USB: the request and how it ended
 src/hspi.rs      the HSPI block: its registers, the frames and their counts
 src/ring.rs      the relay's ring: which slot the next frame goes to and when it is free
-src/doubt.rs     whether a frame that is reported as damaged is lost or comes again
+src/doubt.rs     what of the link's reports and values ends a relay: only what stands
 src/stall.rs     when a stream that is not taken is given up
 src/events.rs    the order in which the USB 3 block's events are handled, and how a lost one is found
 src/failure.rs   what is kept of a failure of the USB 3 link, and the behaviours the bench compares
@@ -356,7 +356,9 @@ frames that are sent beside a relay must reach the design whole and as outputs f
 that takes none must end the relay. In three runs the design sends one frame with a wrong CRC: the
 whole bursts before it have to come, then the endpoint has to be halted and the description has to
 say why. A frame that is reported as damaged and then comes must end nothing, unless it comes to the
-wrong buffer. It also starts the image with a model byte it does not know and
+wrong buffer and stays there. Nor may a value of the receive sequence register that is there for a
+moment only: in three runs its number and its buffer move one after the other, in both orders. It
+also starts the image with a model byte it does not know and
 with an empty factory block: it must answer and drive none of the MCU's port pins. With an output
 on, the outputs must begin to go off 5 s after the computer's last word, whether the relay runs or
 waits for a trigger, and stay on for a computer that takes each burst 1.9 s late. CI runs it on
@@ -1226,12 +1228,22 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   block again under the same number (`gateware/send/rtl/hspi_sender.v`; only then does it use a number
   twice). The request itself was not measured.
 
-  So a frame counts as lost when a later one came with a wrong number and the receive number then
-  stands for 1 ms. When the number moves on, the frame that was due has come. When nothing follows,
-  the relay waits; if it is ended then, the description says 1 as well. At each look the firmware also
-  compares the buffer the block is at with the good frames that came, and ends the relay when they
-  differ: the next frame would go to a wrong place. Tested on the computer and, with the built image,
-  in the emulator; not run on a device.
+  So a frame counts as lost when the last one that came had a wrong number, the receive number then
+  stands for 1 ms and the FPGA neither sends nor asks to. When the number moves on, the frame that
+  was due has come. When nothing follows, or the block's status is gone, the relay waits; if it is
+  ended then, as the driver does after 3 s, the description says 1 as well.
+
+  **A buffer that does not fit the number** is judged the same way. The next trial image (0.0.207)
+  compared the two at each look and ended the relay when a second read did not fit either. On the
+  same analyser each of 48 captures then ended before its first block, with two good frames in the
+  link and no error. Most likely the block moves the two parts of `RX_SC` at different times while a
+  frame comes in; that value was not caught. Now the firmware compares them once a millisecond and
+  ends the relay only when the same value stands for 1 ms, no good frame came meanwhile and the link
+  is quiet. While frames come, a block in a wrong place is the driver's to find, by its number and
+  checksum. `dla_fw usb3 leave` says after a relay how many looks met a value that did not fit and
+  was gone at the next, out of how many, and the first one with the value after it. The relay's fast
+  path does nothing for this. Tested on the computer and, with the built image, in the emulator; not
+  run on a device.
 - **What ends a relay.** The two seconds count only while a burst is armed and the computer
   does not take it. While there is nothing to send, as while a capture waits for its trigger,
   the relay waits as long as the host does. Until 2026-12-23 that time counted too, and a
