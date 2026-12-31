@@ -62,7 +62,7 @@ fn show(package: &Package<'_>) {
         println!("  A TEST package: not for an analyser");
     }
     if package.never_ran() {
-        println!("  EXPERIMENTAL: Logica's firmware has never run on this model");
+        println!("  Marked: Logica's firmware has never run on this model");
     }
     for (what, bytes) in [("MCU firmware", package.application), ("FPGA image", package.fpga)] {
         println!("  {what}: {} bytes, CRC-32 {:#010x}", bytes.len(), crc32(bytes));

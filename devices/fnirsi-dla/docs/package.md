@@ -5,10 +5,13 @@ design (`gateware/`), because the two only work as a pair (ADR 0019,
 [#240](https://github.com/felix-homelab/logica/issues/240)). This page is its format. The reader and
 the writer are `protocol/src/package.rs` (`Package::decode`, `Package::encode`); there is no other.
 
-**No release carries a package**; the app offers the one its build carries
-([where it goes](../../../apps/desktop/firmware/README.md)). The driver updates an analyser
-from one ([below](#an-update-from-it)); that is tested against the bootloader's simulator only, and
-**none has been written to a device**. FNIRSI's own file has another format
+Each [DLA firmware release](https://github.com/felix-homelab/logica/releases?q=dla-firmware) holds
+one for each model; **no release of Logica carries one**, and the app offers the one its build
+carries ([where it goes](../../../apps/desktop/firmware/README.md)) or takes a file the person
+chooses. The driver updates an analyser from one ([below](#an-update-from-it)). On a device that
+has run on one DLA-32 Plus ([first flash write](first-flash-write.md),
+[the firmware](../../../firmware/application/README.md#the-package-of-010-on-a-device)), and on no
+DLA-16 Plus. FNIRSI's own file has another format
 ([FIRMWARE.md](FIRMWARE.md), "The container").
 
 The package holds no bootloader (ADR 0017), no time and no signature. Its checksums find damage,
@@ -92,9 +95,9 @@ the same way ([DESIGN.md](../../../firmware/bootloader/DESIGN.md#an-update-as-th
    reads the whole package as above.
 2. The analyser is asked for its model byte, and its bootloader for its protocol;
    `Package::check_for` decides. An analyser of no known model gets nothing.
-   Before that, the engine refuses a package with tag 8, or for a model outside `RAN_ON`, unless the
-   person has ticked that they know (`confirm` of `firmware.inspect`, `confirmed` of
-   `firmware.update`).
+   A driver can have the person tick that they know before anything is written (`confirm` of
+   `firmware.inspect`, `confirmed` of `firmware.update`); this driver asks for none. For a package
+   for the DLA-16 Plus the plan says what was tried on that model.
 3. Both images are compared with what the analyser holds, by CRC-32.
 4. If U38 differs: the record in force loses "FPGA image whole", then U38 is written and compared.
    If the application differs, it is written and compared. One commit then records it as ours,
@@ -109,10 +112,11 @@ bootloader for the update is then restarted into its firmware.
   when the flash holds the application of the record in force. A lower number is said and
   allowed: nothing is decided by comparing versions (ADR 0022).
 - **A package without tag 8 is held to the same.** Every package says its model (tag 1), so one from
-  before 2026-12-29 is refused on the other model like any other. For the DLA-16 Plus Logica asks
-  for the tick also without the tag, because it knows itself where its firmware has run
-  (`RAN_ON`, `Package::never_ran`). No package for that model was ever published. When an owner has
-  reported that it works, the model is added to `RAN_ON`: new packages then come without the tag.
+  before 2026-12-29 is refused on the other model like any other. Since the maintainer's
+  decision of 2026-12-31 Logica asks for no tick on the DLA-16 Plus, with the tag or without it, and
+  says in the plan what was tried there (ADR 0025). The package of 0.1.0 is published with the tag.
+  Packages for that model keep it: Logica 0.3.x refuses a tag it does not know, and would install a
+  package without it without saying anything.
 - **A U38 that sleeps is not written.** A load of a design over USB can leave it so: it reads as
   all ones and takes no write (seen on a device on 2026-12-24). When the whole range of the image
   reads as all ones or all zeros although a record that matches the application says "whole", the
@@ -150,6 +154,6 @@ cargo run -p logica-fnirsi-dla-protocol --example package -- write <folder> appl
 cargo run -p logica-fnirsi-dla-protocol --example package -- show logica-dla32-0.1.0.fw
 ```
 
-`write` names the file itself; `test` marks a test package, whose name ends in `-test.fw`. A
-firmware release adds `-experimental` to the name of the DLA-16 Plus's file. The
+`write` names the file itself; `test` marks a test package, whose name ends in `-test.fw`. The
+DLA-16 Plus's file of release 0.1.0 has `-experimental` in its name; later ones do not. The
 FPGA image is the `.bin` of the build, not the `.sbit`. The tool talks to no device.

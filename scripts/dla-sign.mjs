@@ -86,7 +86,7 @@ export function main(argv, run = shell) {
   const entry = ({ name, ran }, pack, fpga) => {
     const found = Array.isArray(said.models) ? said.models.filter((m) => m?.model === name) : [];
     const [m] = found;
-    return found.length === 1 && m.ran_on_this_model === ran && m.experimental === !ran && is(m.package, pack) && is(m.fpga, fpga);
+    return found.length === 1 && m.ran_on_this_model === ran && m.experimental === false && is(m.package, pack) && is(m.fpga, fpga);
   };
   const agrees =
     said.tag === tag &&

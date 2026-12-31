@@ -3,7 +3,7 @@
 For a person who wants to know what each does on the same analyser. **FNIRSI's** below means its
 firmware 1.1 and FPGA design, driven by Logica. **Ours** means Logica's own DLA firmware 0.1.0, the
 MCU firmware and the FPGA design, [released on 2026-12-31](https://github.com/felix-homelab/logica/releases/tag/dla-firmware-v0.1.0)
-and still experimental ([the page for owners](../../../docs/user/dla-firmware.md)).
+([the page for owners](../../../docs/user/dla-firmware.md)).
 
 Measured on one DLA-32 Plus with each kind of firmware on it in turn, with short wires. Read the
 figures with these limits:
@@ -155,7 +155,8 @@ ours from -5.1 to +5.1 V.
 - **Close to the signal's levels** ours showed extra short pulses with many inputs switching at once: with a
   3.3 V signal at 0.5, 2.5 and 2.9 V, but not at 0.9 to 2.0 V. No edge was missing. FNIRSI's was not
   tried for this.
-- On a DLA-16 Plus the threshold of ours cannot be chosen; it stays at about 0.9 V.
+- On a DLA-16 Plus the threshold of ours can be chosen with a Logica newer than 0.4.0, measured only
+  from 0.99 to 2.01 V; with 0.4.0 it stays at about 0.9 V.
 
 ## Stop, start and the end of a capture
 
@@ -220,11 +221,12 @@ Only FNIRSI's:
 - Buffer mode: capture into the analyser's own memory, then download. With it, 32 channels at up
   to 250 MS/s, 16 at 500 MS/s and 8 at 1 GS/s, and a chosen trigger position.
 - Capture on USB 2.
-- A change of the PWM outputs reaches a running capture; ours takes it between captures only.
+- A change of the PWM outputs reaches a running capture; ours takes it between captures only, and Logica
+  refuses one asked for during a capture.
 - FNIRSI's own software, and its updater.
 - It is what the analyser comes with: nothing to install, no case to open.
 
-On the DLA-16 Plus FNIRSI's own firmware is the delivered one. Our release holds an experimental package for it,
+On the DLA-16 Plus FNIRSI's own firmware is the delivered one. Our release holds a package for it,
 which has not run on that model. A trial build ran on one DLA-16 Plus, tested by its owner
 ([what that showed](../../../docs/user/dla-firmware.md#on-a-dla-16-plus)).
 
@@ -236,7 +238,8 @@ Only ours:
 
 ## What was not compared
 
-- The PWM outputs of the DLA: they stayed off. With ours they have not run on a DLA-32 Plus.
+- The PWM outputs, side by side: FNIRSI's stayed off in these runs. Ours, released 0.1.0, were tested alone on
+  2026-12-31 ([what ran](../../../firmware/application/README.md#the-pwm-outputs-on-a-device-2026-12-31)).
 - Buffer mode, which ours does not have.
 - Cold starts, beyond the plug-ins above.
 - A wire driven HIGH while plugging in, with FNIRSI's; extra pulses at a threshold close to the signal's levels, with

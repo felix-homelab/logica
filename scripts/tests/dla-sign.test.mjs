@@ -9,8 +9,8 @@ const names = {
   package: 'logica-dla32-0.1.0.fw',
   firmware: 'logica-dla-0.1.0-firmware.bin',
   fpga: 'logica-dla32-0.1.0-fpga.bin',
-  'dla16-package-not-run': 'logica-dla16-0.1.0-experimental.fw',
-  'dla16-fpga-not-run': 'logica-dla16-0.1.0-experimental-fpga.bin',
+  'dla16-package-not-run': 'logica-dla16-0.1.0.fw',
+  'dla16-fpga-not-run': 'logica-dla16-0.1.0-fpga.bin',
 };
 const tested = Object.fromEntries(Object.keys(names).map((kind) => [kind, sha256(Buffer.from(kind))]));
 const args = (over = {}) => Object.entries({ version: '0.1.0', ...tested, ...over }).flatMap(([k, v]) => [`--${k}`, v]);
@@ -27,7 +27,7 @@ function fake(draft = {}) {
       const hash = (name) => sha256(Buffer.from(files[name]));
       const file = (kind) => ({ name: names[kind], sha256: hash(names[kind]) });
       const model = (name, ran, pack, fpga) => ({
-        model: `FNIRSI ${name} Plus`, experimental: !ran, ran_on_this_model: ran, package: file(pack), fpga: file(fpga),
+        model: `FNIRSI ${name} Plus`, experimental: false, ran_on_this_model: ran, package: file(pack), fpga: file(fpga),
       });
       const said = {
         tag: draft.tag ?? 'dla-firmware-v0.1.0',
@@ -68,7 +68,7 @@ test('anything else is not signed, and it says why', () => {
   refused({ after: { [names.fpga]: 'swapped' } }, /does not have the SHA-256 that SHA256SUMS names/);
   refused({ after: { SHA256SUMS: `${tested.package}  ${names.package}\n` } }, /does not name/);
   refused({ tag: 'dla-firmware-v0.0.9' }, /does not describe the tested files/);
-  refused({ 'dla16-fpga-not-run': 'built again' }, /experimental-fpga\.bin in the draft is not the file/);
+  refused({ 'dla16-fpga-not-run': 'built again' }, /dla16-0\.1\.0-fpga\.bin in the draft is not the file/);
   refused({ said: (s) => s.models.pop() }, /does not describe the tested files/);
   refused({ said: (s) => s.models.push(s.models[0]) }, /does not describe the tested files/);
   refused({ said: (s) => delete s.models }, /does not describe the tested files/);
@@ -78,7 +78,7 @@ test('anything else is not signed, and it says why', () => {
   refused({ said: (s) => (s.models[1].fpga.name = names.fpga) }, /does not describe the tested files/);
   // nobody signs that it ran on a DLA-16 Plus
   refused({ said: (s) => (s.models[1].ran_on_this_model = true) }, /does not describe the tested files/);
-  refused({ said: (s) => (s.models[1].experimental = false) }, /does not describe the tested files/);
+  refused({ said: (s) => (s.models[1].experimental = true) }, /does not describe the tested files/);
   refused({ said: (s) => (s.models[1].package = s.models[0].package) }, /does not describe the tested files/);
   refused({ unattested: true }, /no attestation/);
   refused({ isDraft: false }, /published already/);

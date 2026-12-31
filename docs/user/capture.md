@@ -126,9 +126,10 @@ You can change an output while a capture runs. With Logica's own firmware that t
 the capture, or set the output again once it has ended. If the analyser does not confirm a change,
 Logica switches every output off and says so.
 
-With Logica's own firmware the analyser switches its outputs off when nothing reaches it for 5
-seconds, as while the computer sleeps. Logica then shows them as off and says so; it does not
-switch them on again, you do.
+With Logica's own firmware the analyser switches its outputs off by itself when nothing reaches
+it for 5 seconds, as while the computer sleeps. With DLA firmware 0.1.0 it was about 4 seconds while
+idle and about 7 seconds during a capture (measured on a DLA-32 Plus). Logica then shows them as off
+and says so; it does not switch them on again, you do.
 
 ## Sharing a device with an agent
 
