@@ -22,6 +22,8 @@ export interface FirmwareNews {
   } | null;
   /** This Logica's version. */
   logica: string;
+  /** A newer Logica that does not install itself here (macOS, Linux without an AppImage), or null. */
+  newer: { version: string; page: string } | null;
   /** Why the last check the person asked for, or the last release found, could not be used. */
   problem: string | null;
   /** When GitHub was last asked, in milliseconds since 1970; null when never or switched off. */

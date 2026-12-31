@@ -86,7 +86,7 @@ export function Settings({ isOpen, onClose }: { isOpen: boolean; onClose: () => 
         <h2>Updates</h2>
         <Switch
           label="Check for updates"
-          note="Asks GitHub for new versions of Logica (Windows and Linux) and of the DLA's firmware, at start and once a day. Nothing about you or your analyser is sent."
+          note="Asks GitHub for new versions of Logica and of the DLA's firmware, at start and once a day. Nothing about you or your analyser is sent."
           value={settings.updates}
           onChange={(updates) => save({ ...settings, updates })}
         />

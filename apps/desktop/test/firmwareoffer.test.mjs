@@ -11,6 +11,7 @@ const release = (version, more = {}) => ({
     models: ['FNIRSI DLA-32 Plus', 'FNIRSI DLA-16 Plus'].map((model) => ({ model, needsLogica: '0.3.1', tooOld: false, ...more })),
   },
   logica: '0.4.0',
+  newer: null,
   problem: null,
   checkedAt: 1,
 });

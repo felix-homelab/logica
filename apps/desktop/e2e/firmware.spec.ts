@@ -441,3 +441,17 @@ test('a download that does not fit is refused with the reason, and nothing is of
   await expect(dialog.getByRole('button', { name: 'Choose a file…' })).toBeEnabled();
   await app.close();
 });
+
+test('where Logica does not update itself, a newer one is told with the way to the download page', async () => {
+  test.skip(process.platform === 'win32', 'Windows updates itself');
+  const releases = await published();
+  hub!.publishLogica('99.0.0');
+  const { app, page } = await start([], { env: releases });
+  const notice = page.getByRole('status', { name: 'New Logica' });
+  await expect(notice).toContainText('Logica 99.0.0 is available. This is ');
+  await expect(notice.getByRole('link', { name: 'Open the download page' })).toHaveAttribute('href', 'https://github.com/x/v99.0.0');
+  await themes(page, 'the notice of a newer Logica', 'logica-notice');
+  await notice.getByRole('button', { name: 'Not this version' }).click();
+  await expect(notice).toHaveCount(0);
+  await app.close();
+});

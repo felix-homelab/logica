@@ -213,7 +213,7 @@ export interface Received {
 }
 
 /** The description and signature of the newest firmware release in GitHub's list, unchecked; null without one. */
-export async function receive(get: Get, url = RELEASES): Promise<Received | null> {
+export async function receive(get: Get, url = RELEASES, seen: (list: unknown) => void = () => {}): Promise<Received | null> {
   let list: unknown;
   const body = await get(url, LIMIT.list);
   try {
@@ -222,6 +222,7 @@ export async function receive(get: Get, url = RELEASES): Promise<Received | null
     refuse("GitHub's list of releases cannot be read.");
   }
   const found = newest(list, 'dla-firmware-v');
+  seen(list);
   if (!found) return null;
   const { release, version } = found;
   const file = async (name: string, limit: number): Promise<string> => {

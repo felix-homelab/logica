@@ -527,11 +527,15 @@ app.on('will-quit', () => {
   engine?.kill();
 });
 
+/** Windows, and Linux as an AppImage, the only Linux format that can replace itself. */
+function updatesItself(): boolean {
+  return process.platform === 'win32' || (process.platform === 'linux' && !!process.env.APPIMAGE);
+}
+
 /** Updates from GitHub Releases (the roadmap): Windows, and Linux as an AppImage (the only Linux
  * format that can replace itself). Never in development, smoke runs, or when switched off. */
 function checkUpdates(): void {
-  const supported = process.platform === 'win32' || (process.platform === 'linux' && !!process.env.APPIMAGE);
-  if (!app.isPackaged || smoke || !settings.updates || !supported) return;
+  if (!app.isPackaged || smoke || !settings.updates || !updatesItself()) return;
   autoUpdater.on('update-downloaded', (info) => broadcast('logica:update', { version: info.version }));
   autoUpdater.on('error', (e) => log.write('warn', 'main', `The update check failed: ${e.message}`));
   void autoUpdater.checkForUpdatesAndNotify().catch(() => {});
@@ -548,6 +552,7 @@ function firmwareChecker(): ReturnType<typeof createChecker> {
     signer: testReleases ? (process.env.LOGICA_TEST_SIGNER ?? SIGNER) : SIGNER,
     url: testReleases ? `${testReleases}releases` : RELEASES,
     version: app.getVersion(),
+    tellNewer: !updatesItself(),
     enabled: () => settings.updates && !smoke,
     publish: (news) => broadcast('logica:releases', news),
     log: (level, message) => log.write(level, 'main', message),

@@ -118,6 +118,10 @@ command exists for agents and the command line too (ADR 0001).
   without **Update the firmware**. The window names the file by a fixed word; the engine process
   hashes it again and puts the path in (`src/main/downloaded.ts`). A package that needs a newer
   Logica is not downloaded, and the line says to update Logica first.
+- A newer Logica where the app does not update itself (macOS, Linux without an AppImage;
+  `LogicaNotice.tsx`): from the same request, "Logica 0.5.0 is available. This is 0.4.0.", with
+  **Open the download page** and **Not this version**. Windows and the AppImage keep their
+  automatic update and get no second notice.
 - Captures as tabs, with the Start tab always there to return to the start screen; save, save as
   (a title that was the file's name takes the new file's name) and close (also with the middle
   mouse button on the tab), with a question before unsaved work is lost. A tab's tooltip is the

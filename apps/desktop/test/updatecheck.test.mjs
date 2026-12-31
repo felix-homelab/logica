@@ -24,7 +24,7 @@ function setup(file = join(mkdtempSync(join(tmpdir(), 'logica-check-')), 'firmwa
     const [tag, name] = url.slice('https://github.com/x/'.length).split('/');
     return new Response(world.releases.find((r) => r.api.tag_name === tag).files.get(name));
   };
-  const make = () =>
+  const make = (options = {}) =>
     createChecker({
       file,
       get: getter(fetch),
@@ -35,6 +35,7 @@ function setup(file = join(mkdtempSync(join(tmpdir(), 'logica-check-')), 'firmwa
       enabled: () => world.on,
       publish: (news) => world.told.push(news),
       log: (level, message) => world.log.push(`${level} ${message}`),
+      ...options,
     });
   return { world, make, file };
 }
@@ -168,4 +169,28 @@ test('the engine gets the path of a downloaded file only while it is still the s
   assert.throws(() => withDownloaded('firmware.update', input, files), /was changed on this computer/);
   assert.equal(existsSync(path), false);
   assert.throws(() => withDownloaded('firmware.update', input, files), /not there any more/);
+});
+
+test('a newer Logica is said only where the app does not update itself', async () => {
+  const app = (tag_name, more = {}) => ({ tag_name, draft: false, prerelease: false, html_url: `https://github.com/x/${tag_name}`, assets: [], ...more });
+  const list = [{ api: app('v0.4.0') }, { api: app('v0.5.0') }, { api: app('v0.6.0-rc.1') }, { api: app('v0.7.0', { prerelease: true }) }];
+  const told = async (options) => {
+    const { world, make } = setup();
+    world.releases = list;
+    return (await make(options).checkNow()).newer;
+  };
+  assert.deepEqual(await told({ tellNewer: true }), { version: '0.5.0', page: 'https://github.com/x/v0.5.0' });
+  assert.equal(await told({ tellNewer: false }), null);
+  assert.equal(await told({ tellNewer: true, version: '0.5.0' }), null);
+  assert.equal(await told({ tellNewer: true, version: '0.5.1' }), null);
+  assert.equal((await told({ tellNewer: true, version: '0.5.0-rc.1' })).version, '0.5.0');
+});
+
+test('the newer Logica is remembered over a restart, and switched off it is not said', async () => {
+  const { world, make } = setup();
+  world.releases = [{ api: { tag_name: 'v0.5.0', draft: false, prerelease: false, html_url: 'https://github.com/x/v0.5.0', assets: [] } }];
+  await make({ tellNewer: true }).due();
+  assert.equal(make({ tellNewer: true }).news().newer.version, '0.5.0');
+  world.on = false;
+  assert.equal(make({ tellNewer: true }).news().newer, null);
 });

@@ -5,8 +5,8 @@
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { DownloadedFile } from './downloaded.ts';
-import { check, download, receive, Refused, type FirmwareRelease, type Get, type Received } from './releases.ts';
-import { compare, type FirmwareNews } from './released.ts';
+import { check, download, newest, receive, Refused, type FirmwareRelease, type Get, type Received } from './releases.ts';
+import { compare, isVersion, type FirmwareNews } from './released.ts';
 
 export type { FirmwareNews };
 
@@ -21,6 +21,8 @@ export interface CheckerOptions {
   url?: string;
   /** This Logica's version. */
   version: string;
+  /** Logica does not update itself here, so a newer one is told (ADR 0025). */
+  tellNewer?: boolean;
   now?: () => number;
   /** The setting "Check for updates". */
   enabled: () => boolean;
@@ -29,17 +31,20 @@ export interface CheckerOptions {
 }
 
 export function createChecker(options: CheckerOptions) {
-  const { file, get, signer, url, version, enabled, publish, log, now = Date.now } = options;
+  const { file, get, signer, url, version, tellNewer, enabled, publish, log, now = Date.now } = options;
   let checkedAt: number | null = null;
   /** The signed description as received, checked again at every start. */
   let kept: Received | null = null;
   let found: FirmwareRelease | null = null;
+  /** The newest release of Logica itself, as the same list names it. */
+  let logica: FirmwareNews['newer'] = null;
   let problem: string | null = null;
   let running: Promise<void> | null = null;
 
   try {
-    const saved = JSON.parse(readFileSync(file, 'utf8')) as { checkedAt?: unknown; received?: Received | null };
+    const saved = JSON.parse(readFileSync(file, 'utf8')) as { checkedAt?: unknown; received?: Received | null; logica?: FirmwareNews['newer'] };
     if (typeof saved.checkedAt === 'number' && saved.checkedAt <= now()) checkedAt = saved.checkedAt;
+    if (isVersion(saved.logica?.version) && typeof saved.logica.page === 'string') logica = saved.logica;
     if (saved.received) {
       found = check(saved.received, signer);
       kept = saved.received;
@@ -62,6 +67,8 @@ export function createChecker(options: CheckerOptions) {
             }
           : null,
       logica: version,
+      // a release candidate is older than the release of the same number
+      newer: on && tellNewer && logica && (compare(logica.version, version) > 0 || (version.includes('-') && compare(logica.version, version) === 0)) ? logica : null,
       problem: on ? problem : null,
       checkedAt: on ? checkedAt : null,
     };
@@ -72,7 +79,10 @@ export function createChecker(options: CheckerOptions) {
     problem = null;
     let answered = false;
     try {
-      const got = await receive(get, url);
+      const got = await receive(get, url, (list) => {
+        const app = newest(list, 'v');
+        logica = app && { version: app.version, page: app.release.html_url };
+      });
       answered = true;
       found = got && check(got, signer);
       kept = got;
@@ -86,7 +96,7 @@ export function createChecker(options: CheckerOptions) {
     }
     try {
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, JSON.stringify({ checkedAt, received: kept }));
+      writeFileSync(file, JSON.stringify({ checkedAt, received: kept, logica }));
     } catch (e) {
       log('warn', `The answer of the update check could not be saved: ${String(e)}`);
     }

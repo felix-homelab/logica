@@ -88,6 +88,8 @@ interface State {
   releases: FirmwareNews | null;
   /** The firmware version whose offer the person dismissed (firmwareoffer.ts). */
   dismissed: string | null;
+  /** The Logica version whose notice the person dismissed. */
+  dismissedLogica: string | null;
   /** The capture whose waveform has the measuring tool on (measuretool.ts). */
   measuring: string | null;
   /** The digital channel the tool last measured a stretch on, for the Measurements panel. */
@@ -98,6 +100,7 @@ interface State {
 const SIZES_KEY = 'logica.sizes';
 /** Where the dismissed firmware version is kept between runs. */
 const DISMISSED_KEY = 'logica.firmwareDismissed';
+const DISMISSED_LOGICA_KEY = 'logica.versionDismissed';
 
 function readStored(key: string): string | null {
   try {
@@ -128,6 +131,7 @@ export const useStore = create<State>(() => ({
   fetchFirmware: false,
   releases: null,
   dismissed: readStored(DISMISSED_KEY),
+  dismissedLogica: readStored(DISMISSED_LOGICA_KEY),
   measuring: null,
   measured: null,
 }));
@@ -522,6 +526,16 @@ export function jumpTo(capture: CaptureInfo, from: number, to: number): void {
 
 /** Opens the firmware update dialog for an analyser. */
 export const openFirmware = (info: Target, fetchFirmware = false): void => set({ firmware: info, fetchFirmware });
+
+/** Does not say this Logica version again. */
+export function dismissLogica(version: string): void {
+  set({ dismissedLogica: version });
+  try {
+    window.localStorage.setItem(DISMISSED_LOGICA_KEY, version);
+  } catch {
+    // a full or closed store only means the notice comes back at the next start
+  }
+}
 
 /** Does not offer this firmware version by itself again. */
 export function dismissFirmware(version: string): void {

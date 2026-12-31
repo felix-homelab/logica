@@ -31,6 +31,11 @@ export async function github() {
     publish(version: string, change?: (description: any) => unknown): void {
       state.releases.push(release(key, version, { base, ...(change ? { change } : {}) }));
     },
+    /** Publishes Logica `version`. */
+    publishLogica(version: string): void {
+      const tag_name = `v${version}`;
+      state.releases.push({ api: { tag_name, draft: false, prerelease: false, html_url: `https://github.com/x/${tag_name}`, assets: [] } as Release['api'], files: new Map() });
+    },
     /** The files of a published release, for a test to damage. */
     files: (version: string) => state.releases.find((r) => r.api.tag_name === `dla-firmware-v${version}`)!.files,
     close: () => server.close(),
