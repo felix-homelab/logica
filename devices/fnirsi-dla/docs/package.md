@@ -5,10 +5,13 @@ design (`gateware/`), because the two only work as a pair (ADR 0019,
 [#240](https://github.com/felix-homelab/logica/issues/240)). This page is its format. The reader and
 the writer are `protocol/src/package.rs` (`Package::decode`, `Package::encode`); there is no other.
 
-**No release carries a package**; the app offers the one its build carries
-([where it goes](../../../apps/desktop/firmware/README.md)). The driver updates an analyser
-from one ([below](#an-update-from-it)); that is tested against the bootloader's simulator only, and
-**none has been written to a device**. FNIRSI's own file has another format
+Each [DLA firmware release](https://github.com/felix-homelab/logica/releases?q=dla-firmware) holds
+one for each model; **no release of Logica carries one**, and the app offers the one its build
+carries ([where it goes](../../../apps/desktop/firmware/README.md)) or takes a file the person
+chooses. The driver updates an analyser from one ([below](#an-update-from-it)). On a device that
+has run on one DLA-32 Plus ([first flash write](first-flash-write.md),
+[the firmware](../../../firmware/application/README.md#the-package-of-010-on-a-device)), and on no
+DLA-16 Plus. FNIRSI's own file has another format
 ([FIRMWARE.md](FIRMWARE.md), "The container").
 
 The package holds no bootloader (ADR 0017), no time and no signature. Its checksums find damage,
