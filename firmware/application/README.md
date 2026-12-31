@@ -1261,7 +1261,7 @@ that says so, the stream's endpoint is halted, the design is told to stop and th
 The same now holds for a stop frame that does not go.
 
 On the computer only: unit tests, the emulator (outputs set with the reads taken back, 99 of 99
-frames right; beside bursts with frames at 256 MB/s, 571 right, 64 copies sent again because a
+frames right; beside bursts with frames at 256 MB/s, 571 right, 67 copies sent again because a
 block ended meanwhile; a design that takes no frame, where the relay ends), and the design in
 simulation ([gateware/fast](../../gateware/fast/README.md#the-outputs)). **Not run on a device.**
 
