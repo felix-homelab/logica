@@ -15,6 +15,14 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
   is no longer called experimental. What was tried
   on that model has not changed: a trial build ran on one, the release's own package has not. (#475)
 
+### Fixed
+
+- A request that opens or sets up the analyser on USB 3 no longer can meet an answer that is not
+  ready yet. Found in a review of the code; not seen on an analyser. (#PRN)
+- Loading an FPGA design over USB for a trial ends with an error after 8 seconds when the FPGA does not
+  read it, instead of never. (#PRN)
+- When the firmware crashes, the reason and the place are kept for `dla_fw usb3 failure`. (#PRN)
+
 ## [0.1.0] - 2026-12-31
 
 ### Added

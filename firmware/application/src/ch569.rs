@@ -504,6 +504,11 @@ pub fn load_fpga(usb: &mut Usb2, request: Request) -> Outcome {
                     if ring.read() > HOLD_BYTES {
                         break;
                     }
+                    // an FPGA that selects and then gives no clock
+                    if ticks_since(started) > LOAD_MS * TICKS_PER_MS {
+                        outcome.ended = load::ENDED_TIMED_OUT;
+                        break;
+                    }
                 }
             }
         } else {

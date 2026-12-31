@@ -38,6 +38,8 @@ const TIMER_COUNT: u32 = TIMER + 4;
 const COMMAND_BUFFER: usize = 0x400;
 const CONTROL_BUFFER: usize = 0x800;
 const RING: u32 = RAMX + 0x1000;
+/// The record of a failure and the last steps.
+const FAILURES: u32 = RAMX + 0x0C40;
 const RING_SLOTS: u64 = 48;
 
 /// Registers, from the blocks' start.
@@ -55,6 +57,7 @@ const LINK_STATUS: u32 = USB + 0x10;
 const USB_STATUS: u32 = USB + 0x24;
 const USB_READY: u32 = USB + 0x44;
 const CONTROL: u32 = USB + 0x78;
+const CONTROL_IN: u32 = USB + 0x7C;
 const STREAM_ADDRESS: u32 = USB + 0x80;
 const STREAM: u32 = USB + 0x8C;
 const COMMANDS: u32 = USB + 0x98;
@@ -112,6 +115,8 @@ pub struct Seen {
     answers: [u32; 32],
     /// Bursts armed with another packet than the next one.
     pub wrong: u32,
+    /// How often the host was told of the control endpoint before that was armed.
+    pub unready: u32,
     pub asked: u32,
     pub answered: u32,
     /// Every reply the host took, and whether the MCU ever drove a pin of its two ports.
@@ -222,6 +227,13 @@ impl Chip {
         self.seen.bursts >= self.setup.bursts && (self.setup.bursts != 0 || self.seen.replies >= ASKS.len())
     }
 
+    /// Whether the firmware's record of a failure has these two words one after the other.
+    pub fn notes(&mut self, words: [u32; 2]) -> bool {
+        (FAILURES..RING).step_by(4).any(|at| {
+            [at, at + 4].map(|at| self.memory(at, 4).map(|bytes| value_of(bytes))) == words.map(Some)
+        })
+    }
+
     /// Lets cycles go by.
     pub fn pass(&mut self, cycles: u64) {
         self.cycles += cycles;
@@ -321,6 +333,11 @@ impl Chip {
     fn told(&mut self, ready: u32) {
         match ready & 0x3F {
             0x0B => self.plan(600, Happens::ReplyTaken),
+            // the control endpoint: a host that asks at once must find it armed
+            0x01 => {
+                let armed = (self.register(CONTROL) | self.register(CONTROL_IN)) & 3 << 26 != 0;
+                self.seen.unready += u32::from(!armed);
+            }
             0x07 => {
                 self.burst = ready >> 6 & 0x1F;
                 let next = RING + u32::try_from(self.taken % RING_SLOTS).unwrap_or(0) * PACKET_BYTES;
