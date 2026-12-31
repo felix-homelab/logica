@@ -33,9 +33,9 @@ pub mod features;
 pub mod status;
 
 pub use features::{
-    BOARD_THRESHOLD, Features, OutputCaps, SETTINGS_VERSION, SettingsCaps, TAG_BLOCKS, TAG_MODEL,
-    TAG_OUTPUTS, TAG_SETTINGS, TAG_THRESHOLD, TAG_TRIGGER, THRESHOLD_STEPS, ThresholdCaps, ThresholdLine,
-    ThresholdSetting, TriggerCaps,
+    BOARD_THRESHOLD, BOARD_THRESHOLD_DLA16, Features, OutputCaps, SETTINGS_VERSION, SettingsCaps, TAG_BLOCKS,
+    TAG_MODEL, TAG_OUTPUTS, TAG_SETTINGS, TAG_THRESHOLD, TAG_TRIGGER, THRESHOLD_STEPS, ThresholdCaps,
+    ThresholdLine, ThresholdSetting, TriggerCaps,
 };
 pub use status::{Status, StatusError, TriggerState};
 

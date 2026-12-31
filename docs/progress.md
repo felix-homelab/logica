@@ -275,7 +275,8 @@ Logica
     │   │   │   │       build for all; on a device rates and sweep switched on one load
     │   │   │   ├── [~] The threshold in volts: the tool, the fit and the bench procedure are
     │   │   │   │       ready (bench/threshold.md); both signs measured on one input, 0.2 to 3.1 V;
-    │   │   │   │       three voltages on one input of a DLA-16 Plus
+    │   │   │   │       three voltages on one input of a DLA-16 Plus, from which
+    │   │   │   │       the driver offers it there too (#431), not yet run on that model
     │   │   │   ├── [x] A sampling clock of 100 MHz from the FPGA's PLL: 50 MS/s of 32
     │   │   │   │       channels on a device, every sample right or reported dropped
     │   │   │   ├── [x] A sample in every clock: 100 MS/s of 32 channels; on a device the
