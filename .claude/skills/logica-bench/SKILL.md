@@ -12,12 +12,17 @@ analyser at a time. First check no soak holds it: `pgrep -fl soak.py` must print
 
 ## Hard limits
 
-- **Never touch the bootloader**: no `dla_boot`, no `dla_fw bootloader`. Only the maintainer.
+- **Never install, replace or erase a bootloader image.** Only the maintainer. `dla_boot` and
+  `dla_fw bootloader` are for an approved installation of firmware or a design (next point).
 - **Firmware install only after the maintainer's yes for that one installation**, in that
   conversation, naming the image (size, CRC-32) and what changed. Earlier yeses do not carry over.
-- **Never switch a PWM output on.** Do not run `dla_check`, `dla_stale`, `dla_rig`, `dla_fw usb3
-  inputs` (it always switches the inputs design's test signals on PWM0 to PWM3 on) or anything else
-  that drives outputs. Outputs are safety class `output`, switched only by the person in the app.
+  A subagent gets the yes from the main session's brief, with the maintainer's words.
+- **PWM outputs may be switched for development and tests** (decided by the maintainer on
+  2026-12-31), also with `dla_check`, `dla_stale`, `dla_rig` and `dla_fw usb3 inputs` (it always
+  switches the inputs design's test signals on PWM0 to PWM3 on). First know what P0 to P3 are wired
+  to: never onto a pin that something else drives. Switch all off at the end, also after an error,
+  and read back that they are off. In the product nothing changes: there outputs are safety class
+  `output`, switched only by the person in the app.
 - **No Buffer mode work** unless the maintainer asks; the focus is the live stream.
 - No `dla_fw line ...`, `supply off`, or other pin and supply commands unless the task is about them.
 - Facts only; no vendor firmware or bitstream study (`docs/development/clean-room.md`).

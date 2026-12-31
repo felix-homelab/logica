@@ -54,7 +54,20 @@ above: the same slope within 0.5 %, and about 40 mV lower. Whether that is the b
 ways to measure is not known. It holds from 0.99 to 2.01 V, for one input of one analyser. A second search
 gave the same duties within 1.
 
-Logica offers no threshold on this model and keeps the duty at 384, which is 0.87 V by this line.
+**Since 2026-12-31 Logica offers -5.1 V to +5.1 V on this model too** (#431), and 1.6 V, duty 216,
+when none is chosen (`BOARD_THRESHOLD_DLA16`). Up to 0.4.0 it kept the duty at 384, which is 0.87 V
+by this line.
+
+| Part | What it is |
+|---|---|
+| Sign 0, 0.99 to 2.01 V | the line above, measured |
+| Sign 0, -5.1 to 0.99 V and 2.01 to 2.54 V | the same line, calculated |
+| Sign 1, 2.55 to 5.1 V | the DLA-32 Plus's line 40 mV lower (9.276 V - 4.382 mV x duty), calculated: sign 1 was not measured on this model, and that the offset holds for it is assumed |
+| Time to settle | the DLA-32 Plus's 100 ms, not measured |
+
+The DLA-16 design takes the same setting word, with the duty and the sign, on the same two pins (E1
+and E2): it instantiates the release's module, and its build keeps every constraint but the inputs'.
+The threshold chosen in volts has not run on a DLA-16 Plus.
 
 ### Still to measure
 

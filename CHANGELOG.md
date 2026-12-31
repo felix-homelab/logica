@@ -13,6 +13,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   with FNIRSI's firmware. It takes a version of the firmware after 0.1.0; with 0.1.0 a change still
   waits until the capture has ended. If the analyser does not confirm a change, every output is
   switched off and the capture says so. (#474)
+- With Logica's firmware on a DLA-16 Plus the threshold can be chosen from -5.1 V to +5.1 V, and is
+  1.6 V when none is chosen. Before, it stayed at about 0.9 V. It rests on a measurement from 0.99 to
+  2.01 V on one analyser; other voltages are calculated. (#469)
 
 ## [0.4.0] - 2026-12-30
 

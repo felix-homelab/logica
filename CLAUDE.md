@@ -49,6 +49,9 @@ packages/api       generated TypeScript contract    packages/ui   tokens and com
 - Hardware outputs (PWM and similar) are safety class `output`: off by default, confirmed by the
   person in the app (never through MCP elicitation). Writing firmware is safety class `firmware`:
   only the person in the app, only to a device that waits in our own bootloader (ADR 0016).
+  That is the product. On the development bench an AI agent may switch the DLA's PWM outputs with
+  the bench programs, and may install application firmware and FPGA designs after the maintainer
+  approved that installation; the bootloader stays the maintainer's (`.claude/skills/logica-bench`).
 - Licence is Apache-2.0 (ADR 0009). Never copy, translate or port code from GPL projects
   (libsigrok, sigrok decoders, PulseView, DSView) or vendor software (DLA_Logic). Do not
   open or fetch their source files. Drivers and format importers follow the "facts only" rule in
