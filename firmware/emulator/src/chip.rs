@@ -96,7 +96,8 @@ const WARM_UP: u32 = 200;
 /// Which part of the receive sequence register moves first when a good frame comes in, and how many
 /// cycles before the other and the flag.
 ///
-/// Assumed, not measured: a DLA-32 Plus showed only that the two do not seem to move together (#484).
+/// On a DLA-32 Plus the buffer moves first (#484). How much earlier was not measured, and the number
+/// first is there for the firmware not to depend on the order.
 #[derive(Clone, Copy)]
 pub enum MovesFirst {
     Buffer(u64),

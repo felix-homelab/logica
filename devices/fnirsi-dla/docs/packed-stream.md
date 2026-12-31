@@ -487,8 +487,8 @@ Tested against the fake firmware; not run on a device.
 **A capture that ends because a block came damaged from the FPGA to the MCU says so** (#484). The
 firmware halts the stream's endpoint then and says it in byte 15 of the description, which the driver
 asks for when a stream has failed or fallen silent. What the failed read had brought by then is kept, with any failure
-of the stream. Tested against the fake firmware; whether the computer hands over those bytes, up to
-1 MB, only a device can show.
+of the stream. Tested against the fake firmware. No device has lost a block, so this has not run on
+one, and whether the computer hands over those bytes, up to 1 MB, is not known.
 
 **Folded captures (1 and 2 channels).** A report with the folds flag makes the driver offer 1 GS/s
 for up to 2 channels. When 1 or 2 channels are asked for at the base rate and no width takes

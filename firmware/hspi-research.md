@@ -806,10 +806,17 @@ bytes and 3,000 of 1,024 bytes, none flagged. All of it **[M]**; the runs are in
 - **With the block enabled, it drives the ready** on `HTACK` (PA10) for each request; the
   pins were set up as section 1.4 says, so question 13 is open for pins that are not.
 - **At rest the receive number and the buffer fit** (2026-12-31, a DLA-32 Plus): `RX_SC` read `0x11`
-  after one good frame and `0x02` after two. While a frame comes in they most likely do not: a
-  firmware that took two reads in a row that did not fit for a fault stopped at the first frame, 48 of
-  48 times, with no error in the status. Which of the two moves first, and how much earlier, was
-  not seen. The status of a frame with a wrong number was still there after the flags were cleared.
+  after one good frame and `0x02` after two.
+- **While a frame comes in, the buffer bit moves before the number** (the same analyser, a look once a
+  millisecond in captures of 8 s). Looks that met a value in which the two did not fit: 11 of 8,005 at 32
+  channels and 10 MS/s, 47 of 8,005 at 20 MS/s, 2,149 of 8,417 at 50 MS/s, 78 of 8,005 with 8 channels at
+  250 MS/s, 137 of 8,005 with 4 at 500 MS/s and 77 of 8,008 with 2 at 1 GS/s. In the first such value of
+  each run the buffer had moved first. How much earlier was not measured. Firmware must not
+  take one read of the register, or two in a row, for a fault.
+- **The status of a frame with a wrong number is still there after the flags were cleared** (`0x04`).
+- **The block can report a bad frame when none is lost**: 17 reports, overflows among them if there were
+  any, while the outputs were changed 10,015 times beside a stream, and every block of those streams
+  arrived. Why was not measured. The receive number tells: it moves on when the frame that was due comes.
 - **Polling works but can miss a flag**: firmware that reads the flag in a loop saw a frame
   11 µs after its credit and 42 µs for 4,096 bytes at 25 MHz, and with frames 11 µs apart it
   missed about one flag in 255; with frames of 1,024 bytes at 60 MHz, about three.

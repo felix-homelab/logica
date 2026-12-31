@@ -5,12 +5,13 @@
 //! A frame that is really damaged is lost: the design does not send it again and the block does not
 //! count it, so the receive number stands and every later frame has a wrong one. But the block also
 //! reports one, seldom, when a frame to the design goes out beside the relay, and the block that was
-//! due then comes with the right number (seen on a DLA-32 Plus, #484). Most likely both ends asked at
-//! once: the design takes its request back then and sends the block again under the same number.
+//! due then comes with the right number (measured on a DLA-32 Plus, #484). Why was not measured. One
+//! way: both ends ask at once, and the design takes its request back and sends the block again under
+//! the same number.
 //!
-//! The number and the buffer bit of the receive sequence register most likely do not change together
-//! while a frame comes in either. A trial image that ended a relay when they did not fit in two reads
-//! ended every capture at its first frame.
+//! While a frame comes in, the buffer bit of the receive sequence register moves before the number
+//! (measured there too). A trial image that ended a relay when they did not fit in two reads ended
+//! every capture at its first frame.
 //!
 //! So only what stands ends a relay: the same value for [`STANDS_MS`], with no good frame meanwhile
 //! and nothing on its way from the design ([`Rest`]). While frames come, the driver finds a block

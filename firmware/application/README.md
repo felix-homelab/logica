@@ -1213,10 +1213,12 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   (0.0.206) that ended the relay at the first report ended captures while outputs were changed. In all
   ten whose replies were recorded the last change had taken two copies, and with the second the block
   reported a frame that had come since, with a right CRC and the number that was due: nothing was lost.
-  On the image before it the same runs went through, 29.3 billion edges and none wrong. The likely
-  cause: the design asks to send in the same moment as the MCU, takes its request back and sends the
-  block again under the same number (`gateware/send/rtl/hspi_sender.v`; only then does it use a number
-  twice). The request itself was not measured.
+  A later image (0.0.208), which only counts the reports, had 17 of them in 10,015 changes at 32
+  channels and 20 MS/s, and every one of those captures was whole with no edge wrong. (The count has
+  overflows in it too; it does not tell them apart.) So reports without a loss are measured; why
+  they come is not. One way would be that the design asks to send in the same moment as the MCU, takes
+  its request back and sends the block again under the same number
+  (`gateware/send/rtl/hspi_sender.v`; only then does it use a number twice).
 
   So a frame counts as lost when the last one that came had a wrong number, the receive number then
   stands for 1 ms and the FPGA neither sends nor asks to. When the number moves on, the frame that
@@ -1226,14 +1228,19 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   **A buffer that does not fit the number** is judged the same way. The next trial image (0.0.207)
   compared the two at each look and ended the relay when a second read did not fit either. On the
   same analyser each of 48 captures then ended before its first block, with two good frames in the
-  link and no error. Most likely the block moves the two parts of `RX_SC` at different times while a
-  frame comes in; that value was not caught. Now the firmware compares them once a millisecond and
-  ends the relay only when the same value stands for 1 ms, no good frame came meanwhile and the link
-  is quiet. While frames come, a block in a wrong place is the driver's to find, by its number and
-  checksum. `dla_fw usb3 leave` says after a relay how many looks met a value that did not fit and
-  was gone at the next, out of how many, and the first one with the value after it. The relay's fast
-  path does nothing for this. Tested on the computer and, with the built image, in the emulator; not
-  run on a device.
+  link and no error. The cause is measured since: while a frame comes in, the block moves the buffer
+  bit of `RX_SC` before the number (0.0.208, `firmware/hspi-research.md`, section 9). Now the firmware
+  compares them once a millisecond and ends the relay only when the same value stands for 1 ms, no
+  good frame came meanwhile and the link is quiet. While frames come, a block in a wrong place is the
+  driver's to find, by its number and checksum. `dla_fw usb3 leave` says after a relay how many looks
+  met a value that did not fit and was gone at the next, out of how many, and the first one with the
+  value after it. The relay's fast path does nothing for this.
+
+  With these rules the same analyser ran 48 of 48 short captures whole in six modes, with the driver of
+  this change and with that of Logica 0.4.0, and 14 captures of 60 s with outputs changed every 100 ms,
+  with none of 80.0 billion edges wrong (2026-12-31 to 2027-01-01). **Not tested on a device:** a frame
+  that is really lost, and with it the halt and its reason, as that needs a design that damages one on
+  purpose; the relay's highest rate with that image; a DLA-16 Plus; captures over 60 s.
 - **What ends a relay.** The two seconds count only while a burst is armed and the computer
   does not take it. While there is nothing to send, as while a capture waits for its trigger,
   the relay waits as long as the host does. Until 2026-12-23 that time counted too, and a
