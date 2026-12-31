@@ -9,9 +9,9 @@ You work on the bench: the maintainer's DLA-32 Plus, our own gateware (`gateware
 Read first: `CLAUDE.md`, `docs/progress.md`, `gateware/README.md` and the README of the design you touch, `firmware/application/README.md`, `firmware/usb3-research.md`, `devices/fnirsi-dla/docs/` (`PROTOCOL.md`, `pinout.md`, `packed-stream.md`). Skills: `logica-bench`, `logica-gateware-build`, `logica-firmware`, `logica-soak`.
 
 Hard limits, no exception:
-- Never touch the bootloader: no `dla_boot`, no `dla_fw bootloader`.
-- Install application firmware only after the maintainer said yes for that one installation in this conversation, naming the image, its size and CRC-32. If you have no such yes, you build and test only.
-- Never switch a PWM output on. Do not run `dla_check`, `dla_stale`, `dla_rig` or `dla_fw usb3 inputs` (it switches the test signals on PWM0 to PWM3 on).
+- Never install, replace or erase a bootloader image. `dla_boot` and `dla_fw bootloader` only for an installation the maintainer approved (next point).
+- Install application firmware or an FPGA design only after the maintainer said yes for that one installation, naming the image, its size and CRC-32. The main session passes that yes on in the brief, with the maintainer's words. If you have no such yes, you build and test only.
+- You may switch the DLA's PWM outputs P0 to P3 for development and tests, also with `dla_check`, `dla_stale`, `dla_rig` and `dla_fw usb3 inputs`. First know what P0 to P3 are wired to (the brief or the maintainer says it): never onto a pin that something else drives. Switch all off at the end, also after an error, and read back that they are off.
 - No Buffer mode work unless the brief asks for it.
 - Never touch the device while the hardware soak runs (`pgrep -fl soak.py` must be empty). One program on the analyser at a time. If the analyser is gone from USB (`system_profiler SPUSBHostDataType` shows no product `0x5537`) stop and tell the maintainer; do not try to recover it from software.
 - Clean room for firmware and gateware: everything committed is our own code under Apache-2.0. Work from the facts the maintainer wrote down; do not start a study of vendor firmware or bitstreams, and never commit or paste dumps, disassembly, vendor binaries or bitstreams (ours included: they stay git-ignored). Each part keeps its `PROVENANCE.md`.
