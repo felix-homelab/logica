@@ -33,8 +33,8 @@ figures with these limits:
 | FPGA design, CRC-32 | `628c4e07` | `4e2f4f03` | `c3d1d354` |
 | Logica, commit | `d619046` | `d619046` | installed through Logica 0.4.0 |
 
-The released images differ from the older ones among other things in that the firmware restarts the FPGA once after plugging in, and
-the design says which model it is for.
+Among other things, the released firmware restarts the FPGA once after plugging in, which the older image did not,
+and the released design says which model it is for.
 
 - Computer: Apple M5, macOS 27.4.
 - FNIRSI's CRC-32 values are those of the image files that were installed.

@@ -117,7 +117,10 @@ Logica
     │   ├── [~] The driver updates from it, to ours, between ours and back to FNIRSI's: tested
     │   │       with a stop at every step on the simulated flash. On a device one ran,
     │   │       from our firmware with FNIRSI's design to ours (2026-12-26): after
-    │   │       unplugging, our design started from the flash and captured right
+    │   │       unplugging, our design started from the flash and captured right. Back to
+    │   │       FNIRSI's pair and to ours again ran with the bench tool (2026-12-26), both
+    │   │       captured right; not from the app (devices/fnirsi-dla/docs/first-flash-write.md,
+    │   │       section 8)
     │   ├── [~] The app carries one and offers it, when a build has one (none does): tested
     │   │       with a pretend analyser; not run on a device
     │   ├── [~] An analyser with our firmware can be updated from the app, and says when it
@@ -318,8 +321,9 @@ Logica
     │   │   │           report (its modes, the fold) answers a describe frame in simulation,
     │   │   │           read by the driver's reader, and on a device (2026-12-23). The driver asks
     │   │   │           for the folded modes (1 and 2 channels at 1 GS/s, unfolded in time order,
-    │   │   │           2.4 and 4.1 GS/s through the host's intake; no trigger when folded);
-    │   │   │           tested against the fake firmware; folded captures ran through the driver on
+    │   │   │           2.4 and 4.1 GS/s through the host's intake; a trigger when folded needs
+    │   │   │           a design that says it can, as the release's does); tested against the
+    │   │   │           fake firmware; folded captures ran through the driver on
     │   │   │           a device on 2026-12-23 (build 228, below). Since builds 131,
     │   │   │           132 every width also samples at any rate of 1 GS/s divided by a whole
     │   │   │           number down to 1 MS/s (1-2-5 steps, the powers of two and the stock's
