@@ -12,12 +12,13 @@
 //! device").
 
 use core::ptr::{read_volatile, write_volatile};
-use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use logica_dla_bootloader::layout::FACTORY;
 use logica_dla_bootloader::usb::BULK_BYTES;
 use logica_dla_firmware::Hardware;
 use logica_dla_firmware::bus::{self, DEEP_POWER_DOWN, Heard, READ_ID, RELEASE};
+use logica_dla_firmware::doubt::Report;
 use logica_dla_firmware::failure::{self, PLACE_RESTART, Recorder};
 use logica_dla_firmware::fpga::OFF_MS;
 use logica_dla_firmware::hspi::{
@@ -648,8 +649,9 @@ const HSPI_BURST_CFG: Reg<u16> = Reg::at(HSPI + 0x1C);
 const HSPI_UDF: [Reg<u32>; 2] = [Reg::at(HSPI + 0x20), Reg::at(HSPI + 0x24)];
 const HSPI_INT_FLAG: Reg<u8> = Reg::at(HSPI + 0x28);
 const HSPI_RTX_STATUS: Reg<u8> = Reg::at(HSPI + 0x29);
-/// A damaged frame whose flag was cleared before the relay looked ([`relay::trouble`]).
-static DAMAGED_UNSEEN: AtomicBool = AtomicBool::new(false);
+/// The report of a damaged frame whose flag was cleared before the relay looked
+/// ([`relay::trouble`]), as [`Report::to_word`]; 0 for none.
+static DAMAGED_UNSEEN: AtomicU32 = AtomicU32::new(0);
 const HSPI_TX_SC: Reg<u8> = Reg::at(HSPI + 0x2A);
 const HSPI_RX_SC: Reg<u8> = Reg::at(HSPI + 0x2B);
 /// `R8_HSPI_CTRL`: the block on, and its DMA.
@@ -728,8 +730,11 @@ fn hspi_registers() -> Registers {
 #[allow(clippy::cast_possible_truncation)]
 fn hspi_write(register: Register, value: u32) {
     // a frame to the FPGA clears the flags beside a relay, which has to hear of a damaged frame
-    if register == Register::IntFlag && relay::is_damaged(HSPI_INT_FLAG.read() & value as u8) {
-        DAMAGED_UNSEEN.store(true, Relaxed);
+    if register == Register::IntFlag
+        && let Some(report) = relay::damaged(HSPI_INT_FLAG.read() & value as u8)
+    {
+        let before = Report::from_word(DAMAGED_UNSEEN.load(Relaxed));
+        DAMAGED_UNSEEN.store(report.after(before).to_word(), Relaxed);
     }
     let at = HSPI + usize::from(register.offset());
     match register {
@@ -865,6 +870,7 @@ fn hspi_buffer(buffer: u8, offset: u16, into: &mut [u8]) {
 /// What the stream endpoint's relay (`usb3_block`) does with the HSPI block. The block has
 /// been switched on by a command, with the two buffers in turn.
 pub mod relay {
+    use logica_dla_firmware::doubt::Report;
     use logica_dla_firmware::hspi::{FLAG_OVERFLOW, FLAG_RECEIVED, STATUS_CRC, STATUS_NUMBER};
 
     use super::{
@@ -878,9 +884,9 @@ pub mod relay {
         None,
         /// A FIFO overflowed. A frame that suffered from it is damaged as well.
         Overflow,
-        /// A frame came with a wrong CRC or number. The block does not count it, and every frame
-        /// after it has a wrong number.
-        Damaged,
+        /// The block reported a frame with a wrong CRC or number, which it does not count. Whether
+        /// the frame is lost is still to be seen ([`logica_dla_firmware::doubt`]).
+        Damaged(Report),
     }
 
     /// The receive sequence register: the number of the next good frame (low 4 bits) and the
@@ -901,19 +907,19 @@ pub mod relay {
     /// can miss a bad frame; the one after it has a wrong number then.
     #[inline(always)]
     pub fn trouble() -> Trouble {
-        if DAMAGED_UNSEEN.load(Relaxed) {
-            DAMAGED_UNSEEN.store(false, Relaxed);
-            return Trouble::Damaged;
+        if let Some(report) = Report::from_word(DAMAGED_UNSEEN.load(Relaxed)) {
+            DAMAGED_UNSEEN.store(0, Relaxed);
+            return Trouble::Damaged(report);
         }
         let flags = HSPI_INT_FLAG.read();
         if flags == 0 {
             return Trouble::None;
         }
-        let damaged = is_damaged(flags);
+        let damaged = damaged(flags);
         // a flag is cleared by writing 1 to it
         HSPI_INT_FLAG.write(flags & 0x0F);
-        if damaged {
-            Trouble::Damaged
+        if let Some(report) = damaged {
+            Trouble::Damaged(report)
         } else if flags & FLAG_OVERFLOW != 0 {
             Trouble::Overflow
         } else {
@@ -921,10 +927,15 @@ pub mod relay {
         }
     }
 
-    /// Whether these flags stand for a frame with a wrong CRC or number.
+    /// What is reported when these flags stand for a frame with a wrong CRC or number. The receive
+    /// number is read last, so that every good frame it counts later came after this one.
     #[inline(always)]
-    pub fn is_damaged(flags: u8) -> bool {
-        flags & FLAG_RECEIVED != 0 && HSPI_RTX_STATUS.read() & (STATUS_CRC | STATUS_NUMBER) != 0
+    pub fn damaged(flags: u8) -> Option<Report> {
+        if flags & FLAG_RECEIVED == 0 {
+            return None;
+        }
+        let status = HSPI_RTX_STATUS.read();
+        (status & (STATUS_CRC | STATUS_NUMBER) != 0).then(|| Report { status, sequence: sequence() })
     }
 
     /// One credit: the FPGA may send one more frame.

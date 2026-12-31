@@ -108,6 +108,12 @@ pub struct Setup {
     /// Which frame of the relay, from 0, comes with a wrong CRC. The run then ends when the host has
     /// found the stream's endpoint halted and asked why.
     pub damaged: Option<u64>,
+    /// Every so many frames of the relay one is reported as damaged first and then comes, as after
+    /// both ends asked to send at once.
+    pub again: Option<u64>,
+    /// A frame that is reported as damaged turns the buffer that takes the next one, as a good one
+    /// does. The CH569 did that for a wrong number; for a wrong CRC it is not known.
+    pub turns: bool,
     /// How many bursts are counted. With none the run ends when [`ASKS`] are answered.
     pub bursts: u32,
     /// What the factory block holds for the model, as the firmware reads it.
@@ -185,6 +191,8 @@ pub struct Chip {
     last_frame: u64,
     /// The frames that have come.
     came: u64,
+    /// The next one was reported as damaged and comes again.
+    reported: bool,
     random: u32,
     /// Packets of the running burst, and all that the host has taken.
     burst: u32,
@@ -226,6 +234,7 @@ impl Chip {
             frames: VecDeque::new(),
             last_frame: 0,
             came: 0,
+            reported: false,
             random: 99,
             burst: 0,
             taken: 0,
@@ -238,7 +247,7 @@ impl Chip {
     }
 
     pub fn is_done(&self) -> bool {
-        if self.setup.damaged.is_some() {
+        if self.setup.damaged.is_some() || self.setup.turns {
             return self.seen.halted_after.is_some() && self.seen.asked == self.seen.answered;
         }
         self.seen.bursts >= self.setup.bursts && (self.setup.bursts != 0 || self.seen.replies >= ASKS.len())
@@ -254,6 +263,16 @@ impl Chip {
             self.happen(what);
         }
         while self.frames.front().is_some_and(|&at| at <= self.cycles) {
+            if self.setup.again.is_some_and(|every| self.came % every == every - 1) && !self.reported {
+                self.reported = true;
+                self.frames.iter_mut().for_each(|at| *at += self.setup.frame_cycles);
+                self.last_frame += self.setup.frame_cycles;
+                self.blocks[HSPI_STATUS as usize] = WRONG_CRC;
+                self.blocks[HSPI_FLAGS as usize] |= 2;
+                self.blocks[HSPI_COUNTER as usize] ^= u8::from(self.setup.turns) << 4;
+                continue;
+            }
+            self.reported = false;
             self.frames.pop_front();
             // the frame's number counts to 16, and each frame turns the register that takes it
             let counter = self.blocks[HSPI_COUNTER as usize];
@@ -266,7 +285,8 @@ impl Chip {
             let number = if status == 0 { counter.wrapping_add(1) } else { counter };
             self.came += 1;
             self.blocks[HSPI_STATUS as usize] = status;
-            self.blocks[HSPI_COUNTER as usize] = (number & 0x0F) | ((counter ^ 0x10) & 0x10);
+            let turn = u8::from(status == 0 || self.setup.turns) << 4;
+            self.blocks[HSPI_COUNTER as usize] = (number & 0x0F) | ((counter ^ turn) & 0x10);
             self.blocks[HSPI_FLAGS as usize] |= 2;
         }
     }

@@ -55,6 +55,8 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         flag_after: Some(1200),
         ask_every: None,
         damaged: None,
+        again: None,
+        turns: false,
         bursts: 4000,
         model: DLA32,
     };
@@ -72,7 +74,14 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         // one that comes damaged as the first, the last and in the middle of a burst
         ("relay, its first frame damaged", Setup { damaged: Some(0), ..relay }, Holds::Damaged),
         ("relay, frame 4,003 damaged", Setup { damaged: Some(4003), ..relay }, Holds::Damaged),
-        ("relay, frame 4,005 damaged", Setup { damaged: Some(4005), ..slow }, Holds::Damaged),
+        ("relay, frame 4,005 damaged", Setup { damaged: Some(4005), turns: true, ..slow }, Holds::Damaged),
+        // one that is reported as damaged and then comes ends nothing
+        ("relay, every 50th frame reported and sent again", Setup { again: Some(50), ..slow }, Holds::Ends),
+        (
+            "relay, one sent again to the wrong buffer",
+            Setup { again: Some(4007), turns: true, ..relay },
+            Holds::Damaged,
+        ),
         ("relay on a DLA-16 Plus", Setup { model: DLA16, ..relay }, Holds::ShortPath),
         ("an unknown model", Setup { model: [0x12, 0x34], bursts: 0, ..relay }, Holds::Dark),
         ("a factory block never written", Setup { model: [0xFF, 0xFF], bursts: 0, ..relay }, Holds::Dark),
@@ -99,7 +108,8 @@ fn fault(seen: &Seen, setup: &Setup, holds: &Holds) -> Option<String> {
     if seen.answered + 1 < seen.asked {
         return Some(format!("{} commands got {} replies", seen.asked, seen.answered));
     }
-    let whole = setup.damaged.map(|frame| frame - frame % u64::from(BURST_PACKETS));
+    let lost = setup.damaged.or(setup.again.filter(|_| setup.turns).map(|every| every - 1));
+    let whole = lost.map(|frame| frame - frame % u64::from(BURST_PACKETS));
     if seen.halted_after != whole {
         return Some(format!("the endpoint was halted after {:?} packets, not {whole:?}", seen.halted_after));
     }

@@ -19,6 +19,7 @@ use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience, SILENT_MS, Silence};
 
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::{DuringRelay, REPLY_BYTES, during_relay, refuse_relaying};
+use logica_dla_firmware::doubt::{Doubt, Verdict};
 use logica_dla_firmware::events::{
     Again, Aside, Block, Burst, Event, LOOK_US, Later, SEQUENCE, TICKS_PER_US, TRANSACTION, acknowledge,
 };
@@ -707,7 +708,9 @@ struct Relay {
     /// How often the block reported trouble, and how often a burst waited for frames.
     trouble: u32,
     starved: u32,
-    /// A frame came damaged: the relay ends when the whole bursts from before it have gone.
+    /// A frame was reported as damaged, and whether it is lost is not known yet.
+    doubt: Option<Doubt>,
+    /// One is lost: the relay ends when the whole bursts from before it have gone.
     damaged: bool,
 }
 
@@ -725,23 +728,57 @@ fn slot_address(slot: u32) -> u32 {
     RING + slot * SLOT
 }
 
+/// Whether the block is at the other buffer than the good frames say. The next frame would then go to
+/// a slot that is not its own.
+#[inline(always)]
+fn is_turned(relay: &Relay, sequence: u8) -> bool {
+    let since = u32::from(sequence.wrapping_sub(relay.number) & SC_NUMBER);
+    let good = relay.ring.counts().0.wrapping_add(since).wrapping_add(relay.first);
+    (sequence & SC_TOGGLE != 0) != (good % 2 != 0)
+}
+
+/// Looks what became of a frame that was reported as damaged, and at the buffers, before anything that
+/// came after it is counted. Returns the receive sequence to go on with, or `None` when a frame is
+/// lost: then nothing more is asked for.
+#[cold]
+#[inline(never)]
+fn settle(relay: &mut Relay) -> Option<u8> {
+    if relay.damaged {
+        return None;
+    }
+    // read again: the number and the buffer may not change in the same moment
+    let sequence = relay::sequence();
+    let verdict = relay.doubt.map(|doubt| doubt.look(sequence, now(), TICKS_PER_MS));
+    if is_turned(relay, sequence) || verdict == Some(Verdict::Lost) {
+        relay.damaged = true;
+        relay.ring.ask_no_more();
+    } else if verdict == Some(Verdict::Arrived) {
+        relay.doubt = None;
+    }
+    (!relay.damaged).then_some(sequence)
+}
+
 /// Looks at the HSPI block: counts the frames that came, points the block's free buffer
 /// register at the next place that is free, and gives a credit for every frame it was
 /// pointed for. At most two frames are on their way, one for each register.
 #[unsafe(link_section = ".data.stream")]
 #[inline(never)]
 fn relay_look(relay: &mut Relay) {
-    let number = relay::sequence() & SC_NUMBER;
-    relay.ring.received(u32::from(number.wrapping_sub(relay.number) & SC_NUMBER));
-    relay.number = number;
     let trouble = relay::trouble();
     if trouble != Trouble::None {
         relay.trouble = relay.trouble.wrapping_add(1);
-        if trouble == Trouble::Damaged {
-            relay.damaged = true;
-            relay.ring.ask_no_more();
+        if let Trouble::Damaged(report) = trouble {
+            relay.doubt = Some(Doubt::new(report, now(), relay.doubt));
         }
     }
+    let mut sequence = relay::sequence();
+    if relay.doubt.is_some() || is_turned(relay, sequence) {
+        let Some(settled) = settle(relay) else { return };
+        sequence = settled;
+    }
+    let number = sequence & SC_NUMBER;
+    relay.ring.received(u32::from(number.wrapping_sub(relay.number) & SC_NUMBER));
+    relay.number = number;
     // Frame j's register is free once frame j - 2 has come; its slot, and the next one that
     // the 16 bytes behind its payload reach, once the host has taken what was there.
     while let Some((frame, slot)) = relay.ring.point() {
@@ -897,6 +934,7 @@ impl Port {
                 number: sequence & SC_NUMBER,
                 trouble: 0,
                 starved: 0,
+                doubt: None,
                 damaged: false,
             };
             // what is reported of before does not count
@@ -1018,6 +1056,8 @@ impl Port {
     /// Ends a stream the host is not going to finish, leaves its endpoint quiet and notes why.
     fn drop_stream(&mut self, why: u8) {
         if let Some(stream) = self.end_stream() {
+            // also when the stream was silent after the frame, and nobody could tell
+            self.damaged |= stream.relay.as_ref().is_some_and(|relay| relay.damaged || relay.doubt.is_some());
             UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
             self.trial.note_last(why, stream.number);
             if stream.relay.is_some() {
@@ -1094,7 +1134,6 @@ impl Port {
                         armed = true;
                     } else if relay.damaged {
                         // nothing more would come, and the host would wait for it
-                        self.damaged = true;
                         self.halt_stream(STREAM_GIVEN_UP);
                         return;
                     }

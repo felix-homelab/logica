@@ -34,6 +34,8 @@ enum StreamFault {
     Short,
     /// Nothing more comes, and the reads wait on.
     Silent,
+    /// The same, after a frame that the firmware saw damaged and nothing followed.
+    DamagedThenSilent,
 }
 
 struct Faulty {
@@ -196,7 +198,10 @@ impl Link for &mut Faulty {
                         continue;
                     }
                     StreamFault::Short => {}
-                    StreamFault::Silent => {
+                    StreamFault::Silent | StreamFault::DamagedThenSilent => {
+                        if matches!(fault, StreamFault::DamagedThenSilent) {
+                            self.bench.fake.commands.relay_damaged();
+                        }
                         quiet += 1;
                         assert!(quiet < 1_000, "the capture does not end although nothing comes");
                         if !take(&[]) {
@@ -434,6 +439,13 @@ fn a_block_damaged_inside_the_analyser_is_the_reason_said_for_that_capture_only(
     assert!(error.0.contains("arrived damaged inside the analyser"), "{error}");
     assert!(!error.0.contains("stalled"), "{error}");
     assert!(sink.end > 0, "the samples before it were kept");
+    // also when nothing came after that block, so that the stream only fell silent
+    drop(device);
+    faulty.bench.played = 0;
+    let mut faulty = faulty.with_stream(12 * BLOCK_BYTES, StreamFault::DamagedThenSilent);
+    let mut device = self::device(&mut faulty);
+    let error = run(&mut device, &mut Recorder::default(), &StopSignal::new()).unwrap_err();
+    assert!(error.0.contains("arrived damaged inside the analyser"), "{error}");
     // the next one fails for another reason, and says that one
     drop(device);
     assert_quiet(&faulty);
