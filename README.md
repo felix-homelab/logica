@@ -251,7 +251,8 @@ devices/     one folder per device: fnirsi-dla, virtual, synthetic
 apps/        the desktop app (Electron, React, TypeScript)
 packages/    the generated TypeScript API and the UI components
 firmware/    a bootloader and MCU firmware for the DLA
-gateware/    FPGA designs for the DLA, for the bench
+gateware/    FPGA designs for the DLA: the released capture design, and designs for the bench
+bench/       a test board that gives an analyser known signals
 fixtures/    capture files for the tests
 docs/        user guide, architecture, file formats, development, decisions
 ```

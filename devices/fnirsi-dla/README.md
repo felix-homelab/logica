@@ -14,7 +14,8 @@ up to 1 GS/s, USB 3.
 | [`docs/FIRMWARE.md`](docs/FIRMWARE.md) | The official update package: what it contains, how the two models differ, and when Logica writes it to an analyser |
 | [`docs/DUMPING.md`](docs/DUMPING.md) | What can and cannot be read out of the device, and how to dump the SPI flash and (where possible) the MCU |
 | [`docs/packed-stream.md`](docs/packed-stream.md) | The sample stream our own gateware sends: compressed, in counted and checked blocks |
-| [`docs/package.md`](docs/package.md) | The file that holds our own MCU firmware and FPGA design for an update, and how the driver updates from it. No release carries one yet, and none was written to a device |
+| [`docs/package.md`](docs/package.md) | The file that holds our own MCU firmware and FPGA design for an update, and how the driver updates from it. Each DLA firmware release holds one for each model; no release of Logica carries one |
+| [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) | Logica's firmware and FPGA design against FNIRSI's on a DLA-32 Plus: what was measured and what was not |
 | [`docs/usb-spike.md`](docs/usb-spike.md) | The record of the first feasibility work (December 2026), kept for its evidence |
 | [`fixtures/`](fixtures/README.md) | USB transcripts for the tests |
 
@@ -41,8 +42,8 @@ Logica is not affiliated with FNIRSI.
   U38 SPI flash or the CH569 debug interface. [DUMPING.md](docs/DUMPING.md) has the routes and
   warnings.
 - The MIT-licensed [open firmware project](https://github.com/megabyte1024/fnirsi-dla-firmware) is
-  documented in [FIRMWARE.md](docs/FIRMWARE.md); Logica drives the vendor firmware, not that
-  project.
+  documented in [FIRMWARE.md](docs/FIRMWARE.md); Logica drives the vendor firmware and its own, not
+  that project.
 
 ## What works
 
@@ -209,9 +210,10 @@ The SPI flash can be read with a clip; the MCU user code cannot be read through 
 the FNIRSI bootloader is not readable over USB. [DUMPING.md](docs/DUMPING.md) explains what each
 route yields and the risks. Dumps stay local and are never committed.
 
-An own bootloader, MCU firmware and FPGA design for this analyser are under way, in
-[`firmware/`](../../firmware/README.md) and [`gateware/`](../../gateware/README.md); they run on
-the maintainer's bench, and the driver captures with them there (`driver/src/capture.rs`).
-Logica does not change what is on your device. The official package and its
+Logica's own bootloader, MCU firmware and FPGA design for this analyser are in
+[`firmware/`](../../firmware/README.md) and [`gateware/`](../../gateware/README.md). They have
+releases of their own, and the driver captures with them (`driver/src/capture.rs`). Logica changes
+what is on your analyser only when you confirm an update, and only on one that has Logica's
+bootloader ([the page for owners](../../docs/user/dla-firmware.md)). The official package and its
 update risks are in [FIRMWARE.md](docs/FIRMWARE.md); the MIT-licensed DLA-16 open firmware
 project is described there too, but Logica does not drive it.

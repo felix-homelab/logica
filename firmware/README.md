@@ -4,8 +4,8 @@
 bootloader and the firmware package have releases of their own, for the DLA-16 Plus and the
 DLA-32 Plus; [the page for owners](../docs/user/dla-firmware.md) says what was tried on which.**
 
-This folder is the planned home of Logica's own bootloader and MCU firmware for the FNIRSI
-DLA-16/32 Plus; the FPGA design goes in [`gateware/`](../gateware/README.md). Both live in the same
+This folder holds Logica's own bootloader and MCU firmware for the FNIRSI
+DLA-16/32 Plus; the FPGA design is in [`gateware/`](../gateware/README.md). Both live in the same
 repository as the host software so that the two ends of the USB protocol are changed
 together (ADR 0012; the firmware and the bootloader have versions of their own, ADR 0017
 and 0022): the wire format is one crate, `devices/fnirsi-dla/protocol`, meant to be used
@@ -41,7 +41,9 @@ by the firmware and the host driver alike.
   a flash write, receives the design's blocks over the link and passes them on over USB 3, and
   goes back to the bootloader when asked. Its logic is tested on the computer, and **it runs on
   one DLA-32 Plus since 2026-12-14** ([what that showed](application/README.md#on-a-device)). It
-  captures there with a capture design of ours loaded from the bench.
+  captures there with our capture design, which it starts from the analyser's flash; the two are
+  released together as DLA firmware 0.1.0
+  ([what ran](application/README.md#the-package-of-010-on-a-device)).
 - **USB 3 is written by us, in Rust** (the maintainer's decision, 2026-12-13). The open
   project gets it from the HydraUSB3 library (`wch-ch56x-lib`); ours does not use that
   library. It runs on a device since 2026-12-14
