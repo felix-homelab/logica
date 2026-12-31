@@ -2085,8 +2085,8 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
     fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
         let config =
             self.config.clone().ok_or_else(|| DeviceError::new("Configure the DLA before capturing."))?;
-        // nothing from before this capture may switch an output on in it
-        self.left_over();
+        // What is queued already is for this capture: a change can come as soon as the engine has
+        // handed the analyser over. Nothing is left from the last one, whose end took it all.
         let result = self.capture(&config, sink, stop);
         self.tell_keeper();
         // after an error nothing is left driving; one that is gone has no power and takes no command
@@ -2098,10 +2098,12 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
                     Err(off) => DeviceError::new(format!("{error} {off}")),
                 })
             }
+            Err(error) => {
+                self.left_over();
+                Err(error)
+            }
             result => {
-                if result.is_ok() {
-                    self.set_left_over(sink);
-                }
+                self.set_left_over(sink);
                 result
             }
         }

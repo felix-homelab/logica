@@ -433,7 +433,7 @@ fn a_change_that_does_not_go_out_ends_the_capture_and_switches_all_off() {
 }
 
 #[test]
-fn a_change_too_late_for_the_capture_is_made_after_it_and_none_lasts_into_the_next() {
+fn a_change_too_late_for_the_capture_is_made_after_it() {
     // the second comes sooner after the first than the analyser's memory has time to empty
     let (wire, mut device) =
         changed_in_a_capture(&[(BLOCK_BYTES, output(1, true)), (12 * BLOCK_BYTES, output(1, false))]);
@@ -445,15 +445,33 @@ fn a_change_too_late_for_the_capture_is_made_after_it_and_none_lasts_into_the_ne
     queue.push(output(2, true)).unwrap();
     device.refresh_outputs();
     assert_eq!(on(&device), [true, false, true, false]);
-    // one that is still there when a capture begins is not made
-    queue.push(output(3, true)).unwrap();
-    wire.bus().bench.played = 0;
-    device.run(&mut Recorder::default(), &StopSignal::new()).unwrap();
-    assert_eq!(on(&device), [true, false, true, false]);
-    // nor one that is there when all are switched off
+    // one that is there when all are switched off is not made
     queue.push(output(3, true)).unwrap();
     device.close();
     device.refresh_outputs();
+    assert_eq!(on(&device), [false; 4]);
+}
+
+#[test]
+fn a_change_from_right_after_the_start_is_made_and_one_of_a_failed_capture_does_not_last() {
+    // the engine has handed the analyser over, and `run` has not begun yet
+    let (wire, mut device) = changed_in_a_capture(&[]);
+    let queue = device.output_queue().unwrap();
+    queue.push(output(1, true)).unwrap();
+    device.run(&mut Recorder::default(), &StopSignal::new()).unwrap();
+    assert_eq!((on(&device), wire.bus().beside), (vec![true, true, false, false], 1));
+    // with no output on there is nothing to switch off after a failure, and the change goes too
+    for index in [0, 1] {
+        device.set_output(output(index, false)).unwrap();
+    }
+    queue.push(output(2, true)).unwrap();
+    wire.bus().bench.played = 0;
+    wire.bus().fails_after = 0;
+    device.run(&mut Recorder::default(), &StopSignal::new()).unwrap_err();
+    wire.bus().fails_after = usize::MAX;
+    device.refresh_outputs();
+    wire.bus().bench.played = 0;
+    device.run(&mut Recorder::default(), &StopSignal::new()).unwrap();
     assert_eq!(on(&device), [false; 4]);
 }
 
