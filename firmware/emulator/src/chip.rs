@@ -45,6 +45,10 @@ const CREDIT_PORT: u32 = 0x1068;
 const CREDIT_LINE: u32 = 1 << 23;
 const PIN_LEVELS: u32 = 0x4006;
 const HSPI: u32 = 0x6000;
+const HSPI_CTRL: u32 = HSPI + 0x01;
+const HSPI_FROM: u32 = HSPI + 0x04;
+const HSPI_LENGTH: u32 = HSPI + 0x14;
+const HSPI_USER: u32 = HSPI + 0x20;
 const HSPI_FLAGS: u32 = HSPI + 0x28;
 const HSPI_COUNTER: u32 = HSPI + 0x2B;
 const USB: u32 = 0x8000;
@@ -59,6 +63,17 @@ const STREAM_ADDRESS: u32 = USB + 0x80;
 const STREAM: u32 = USB + 0x8C;
 const COMMANDS: u32 = USB + 0x98;
 const REPLIES: u32 = USB + 0x9C;
+
+/// The block's control bit "send a frame", and its flags.
+const SEND: u8 = 0x04;
+const SENT: u8 = 0x01;
+const RECEIVED: u8 = 0x02;
+/// The kinds of two frames to the design.
+const STOP_FRAME: u32 = 2;
+const OUTPUTS_FRAME: u32 = 5;
+const OUTPUTS_WORDS: u32 = 9;
+/// Around a frame's words: the request, the header, the CRC (`gateware/fast` in simulation).
+const AROUND_A_FRAME: u64 = 30;
 
 const TRANSACTION: u32 = 1;
 const TO_HOST: u32 = 1 << 12;
@@ -96,6 +111,11 @@ pub struct Setup {
     pub flag_after: Option<u64>,
     /// Every how many bursts the host sends a command.
     pub ask_every: Option<u32>,
+    /// That command sets the design's outputs, and the host has taken its reads back for so
+    /// many cycles; else it is one that is refused beside a relay.
+    pub outputs_in: Option<u64>,
+    /// The design takes no frame.
+    pub deaf: bool,
     /// How many bursts are counted. With none the run ends when [`ASKS`] are answered.
     pub bursts: u32,
     /// What the factory block holds for the model, as the firmware reads it.
@@ -114,6 +134,11 @@ pub struct Seen {
     pub wrong: u32,
     pub asked: u32,
     pub answered: u32,
+    /// Outputs frames the design took right, each number once; frames that went out as another
+    /// kind, as a block ended meanwhile; and the stops the firmware tried to send.
+    pub set: u32,
+    pub misread: u32,
+    pub stops: u32,
     /// Every reply the host took, and whether the MCU ever drove a pin of its two ports.
     pub replies: usize,
     pub drove: bool,
@@ -145,6 +170,8 @@ enum Happens {
     ReplyTaken,
     Command,
     Flag,
+    /// A frame to the design has gone.
+    Sent,
 }
 
 pub struct Chip {
@@ -168,6 +195,10 @@ pub struct Chip {
     frames: VecDeque<u64>,
     last_frame: u64,
     random: u32,
+    /// The number of the last block that came: it takes the place of a user field.
+    block: u32,
+    /// When the design that takes no frame was sent one.
+    unheard: Option<u64>,
     /// Packets of the running burst, and all that the host has taken.
     burst: u32,
     taken: u64,
@@ -208,6 +239,8 @@ impl Chip {
             frames: VecDeque::new(),
             last_frame: 0,
             random: 99,
+            block: 0,
+            unheard: None,
             burst: 0,
             taken: 0,
             ended: None,
@@ -219,6 +252,10 @@ impl Chip {
     }
 
     pub fn is_done(&self) -> bool {
+        if self.setup.deaf {
+            // long enough to see that the stream does not go on
+            return self.unheard.is_some_and(|at| self.cycles > at + 40_000 * CYCLES_PER_US);
+        }
         self.seen.bursts >= self.setup.bursts && (self.setup.bursts != 0 || self.seen.replies >= ASKS.len())
     }
 
@@ -236,7 +273,11 @@ impl Chip {
             // the frame's number counts to 16, and each frame turns the register that takes it
             let counter = self.blocks[HSPI_COUNTER as usize];
             self.blocks[HSPI_COUNTER as usize] = (counter.wrapping_add(1) & 0x0F) | ((counter ^ 0x10) & 0x10);
-            self.blocks[HSPI_FLAGS as usize] |= 2;
+            self.blocks[HSPI_FLAGS as usize] |= RECEIVED;
+            self.block = self.block.wrapping_add(1);
+            // far from every kind of frame to the design
+            self.set(HSPI_USER, 0x1000 + self.block);
+            self.set(HSPI_USER + 4, 0x1000 + self.block);
         }
     }
 
@@ -307,7 +348,56 @@ impl Chip {
                 self.events.push_back(COMMAND_EVENT);
             }
             Happens::Flag => self.link_flags |= UNNAMED,
+            Happens::Sent => self.sent(),
         }
+    }
+
+    /// The block was told to send. The design lets it when no block is on its way, and its own
+    /// next one waits.
+    fn send(&mut self) {
+        if self.register(HSPI_USER) == STOP_FRAME {
+            self.seen.stops += 1;
+        }
+        if self.setup.deaf {
+            self.unheard.get_or_insert(self.cycles);
+            return;
+        }
+        let words = u64::from((self.register(HSPI_LENGTH) & 0xFFFF).div_ceil(4));
+        let own = words + AROUND_A_FRAME;
+        let under_way = self.frames.front().filter(|&&at| at < self.cycles + self.setup.frame_cycles);
+        let from = under_way.map_or(self.cycles, |&at| at.max(self.cycles));
+        for at in self.frames.iter_mut().filter(|at| **at > from) {
+            *at += own;
+        }
+        self.last_frame = self.last_frame.max(from) + own;
+        self.plan(from + own - self.cycles, Happens::Sent);
+    }
+
+    /// The frame has gone, as the kind that its user field said at the end of the block before.
+    fn sent(&mut self) {
+        self.blocks[HSPI_CTRL as usize] &= !SEND;
+        self.blocks[HSPI_FLAGS as usize] |= SENT;
+        if self.register(HSPI_USER) != OUTPUTS_FRAME {
+            self.seen.misread += 1;
+            return;
+        }
+        let from = self.register(HSPI_FROM);
+        let right = self.register(HSPI_LENGTH) & 0xFFFF == OUTPUTS_WORDS * 4 - 1
+            && (0..OUTPUTS_WORDS).all(|at| {
+                let word = self.memory(from + 4 * at, 4).map(|bytes| value_of(bytes));
+                word == Some(self.seen.set + 1 + (at << 24))
+            });
+        // a second copy of the one before is right too, and is not counted
+        self.seen.set += u32::from(right);
+    }
+
+    /// The command that sets the design's outputs, numbered in every word.
+    fn outputs_command(&self) -> Vec<u8> {
+        let mut command = vec![0x0A, 0xDC, 7, 9, 5, 0, 0, 0];
+        for at in 0..OUTPUTS_WORDS {
+            command.extend((self.seen.asked + 1 + (at << 24)).to_le_bytes());
+        }
+        command
     }
 
     /// The block counts packets that have gone on an endpoint, and how many are left.
@@ -328,25 +418,30 @@ impl Chip {
                 if self.setup.relay && self.register(STREAM_ADDRESS) != next
                     || armed & 1 << 26 == 0
                     || armed >> 16 & 0x1F != self.burst
+                    // a relay that lost its place must not go on
+                    || self.unheard.is_some()
                 {
                     self.seen.wrong += 1;
                 }
                 self.count();
+                let asks = self.setup.ask_every.is_some_and(|every| self.readies.is_multiple_of(every))
+                    && self.readies > WARM_UP
+                    && self.seen.asked == self.seen.answered;
+                let away = self.setup.outputs_in.filter(|_| asks).unwrap_or(0);
                 // the measured events spread over two microseconds
                 let after = self.setup.event_cycles - 120 + u64::from(self.below(240));
-                self.plan(after, Happens::BurstTaken);
+                self.plan(away + after, Happens::BurstTaken);
                 if let Some(after) = self.setup.flag_after {
                     self.plan(after, Happens::Flag);
                 }
-                if self.setup.ask_every.is_some_and(|every| self.readies.is_multiple_of(every))
-                    && self.readies > WARM_UP
-                    && self.seen.asked == self.seen.answered
-                {
+                if asks {
                     // one that is answered beside the test stream, and refused beside a relay
-                    self.commands.push_back(vec![0x0A, if self.setup.relay { 0xD4 } else { 0xD0 }]);
+                    let other = vec![0x0A, if self.setup.relay { 0xD4 } else { 0xD0 }];
+                    let command = self.setup.outputs_in.map_or(other, |_| self.outputs_command());
+                    self.commands.push_back(command);
                     self.seen.asked += 1;
                     let after = u64::from(self.below(2000));
-                    self.plan(after, Happens::Command);
+                    self.plan(away * 3 / 4 + after, Happens::Command);
                 }
             }
             _ => {}
@@ -502,6 +597,9 @@ impl Chip {
         }
         let from = at as usize;
         self.blocks[from..from + bytes as usize].copy_from_slice(written);
+        if at == HSPI_CTRL && written[0] & SEND != 0 {
+            self.send();
+        }
         Ok(())
     }
 }

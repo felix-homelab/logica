@@ -24,6 +24,10 @@ const SLOW_FRAMES: u64 = 480;
 const LEAST_SHARE: f64 = 0.95;
 const SHORT_QUARTERS: usize = 11;
 
+/// How long the host has its reads back when it sets an output: 300 µs before the command, and
+/// what its reply takes.
+const READS_BACK: u64 = 400 * CYCLES_PER_US;
+
 /// The factory block's two bytes for the model.
 const DLA32: [u8; 2] = [0x00, 0xFA];
 const DLA16: [u8; 2] = [0x00, 0xFC];
@@ -38,6 +42,10 @@ enum Holds {
     Rate(f64),
     /// Nothing but that it ends, with the right packets and every command answered.
     Ends,
+    /// The same, and the design took every outputs frame right.
+    Sets,
+    /// The relay ends, the frame is answered and the design is told to stop.
+    GivesUp,
     /// It answers, and has driven no pin of the board.
     Dark,
 }
@@ -51,6 +59,8 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         stops: 40,
         flag_after: Some(1200),
         ask_every: None,
+        outputs_in: None,
+        deaf: false,
         bursts: 4000,
         model: DLA32,
     };
@@ -62,6 +72,22 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         // its frames limit it: the short path is for bursts whose frames have come
         ("relay, frames at 256 MB/s", Setup { frame_cycles: SLOW_FRAMES, ..relay }, Holds::Rate(250.0)),
         ("relay beside commands", Setup { ask_every: Some(7), ..relay }, Holds::Ends),
+        // as the driver sets them, and with blocks that come in while the frame goes out
+        (
+            "relay, outputs set with the reads taken back",
+            Setup { ask_every: Some(40), outputs_in: Some(READS_BACK), ..relay },
+            Holds::Sets,
+        ),
+        (
+            "relay beside outputs, frames at 256 MB/s",
+            Setup { ask_every: Some(7), outputs_in: Some(0), frame_cycles: SLOW_FRAMES, ..relay },
+            Holds::Sets,
+        ),
+        (
+            "relay, a design that takes no frame",
+            Setup { ask_every: Some(7), outputs_in: Some(0), deaf: true, ..relay },
+            Holds::GivesUp,
+        ),
         ("test stream", stream, Holds::ShortPath),
         ("test stream beside commands", Setup { ask_every: Some(7), ..stream }, Holds::Ends),
         ("relay on a DLA-16 Plus", Setup { model: DLA16, ..relay }, Holds::ShortPath),
@@ -96,9 +122,14 @@ fn fault(seen: &Seen, holds: &Holds) -> Option<String> {
         }
         Holds::Dark if seen.drove => Some("it drove a pin of a board it does not know".to_string()),
         // the check above means something only if a known model shows the opposite
-        Holds::ShortPath | Holds::Rate(_) | Holds::Ends if !seen.drove => {
+        Holds::ShortPath | Holds::Rate(_) | Holds::Ends | Holds::Sets | Holds::GivesUp if !seen.drove => {
             Some("it drove no pin, so it did not switch the FPGA on".to_string())
         }
+        Holds::Sets if seen.set + 1 < seen.asked || seen.set == 0 => {
+            Some(format!("the design took {} of {} outputs frames", seen.set, seen.asked))
+        }
+        Holds::GivesUp if seen.answered != 1 => Some("the frame that did not go got no reply".to_string()),
+        Holds::GivesUp if seen.stops == 0 => Some("the design was not told to stop".to_string()),
         Holds::Rate(least) if seen.rate_mb() < least => Some(format!("slower than {least:.0} MB/s")),
         _ => None,
     }
@@ -130,6 +161,9 @@ fn main() -> ExitCode {
                         seen.rate_mb(),
                         seen.within(SHORT_QUARTERS) * 100.0,
                     );
+                }
+                if matches!(holds, Holds::Sets) {
+                    println!("  {} outputs frames right, {} sent again for a block", seen.set, seen.misread);
                 }
                 fault(&seen, &holds)
             }

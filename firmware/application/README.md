@@ -341,9 +341,11 @@ cargo run --release -p logica-dla-emulator -- fw.bin
 a host behind it and the HSPI block with a design behind it. It brings the image up on USB 3,
 starts a relay and the test stream, and fails when fewer than 95 % of the whole bursts are
 followed on the short path, when a relay is slower than frames that come at 256 MB/s, when a
-burst is armed with the wrong packet, or when a command beside a stream gets no reply. It also
-starts the image with a model byte it does not know and with an empty factory block: it must
-answer and drive none of the MCU's port pins. CI runs it on every image. It is there because the
+burst is armed with the wrong packet, or when a command beside a stream gets no reply. Outputs
+frames that are sent beside a relay must reach the design whole and as outputs frames, and a design
+that takes none must end the relay. It also starts the image with a model byte it does not know and
+with an empty factory block: it must answer and drive none of the MCU's port pins. CI runs it on
+every image. It is there because the
 relay once lost a tenth of its rate while every unit test passed
 ([#356](https://github.com/felix-homelab/logica/issues/356)): each function was right, and the
 loop around them was too slow.
@@ -1177,9 +1179,9 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   link is lost, after its bursts, and at a command that shows that a new program has begun or
   this one is leaving: the version or the description (identifying), a new stream, loading a
   design, a restart, and leaving USB 3 (`ENDS_A_RELAY` in `src/commands.rs`). The design's
-  stop frame is sent on as before. Every other command, the other frames to the design among
-  them, is refused with reason 8 and the relay runs on. After giving a stream up the firmware
-  halts the stream endpoint, so that a program that was only frozen gets a failed read and does
+  stop frame is sent on as before, and since #470 its outputs frame too (below). Every other
+  command, the other frames to the design among them, is refused with reason 8 and the relay runs
+  on. After giving a stream up the firmware halts the stream endpoint, so that a program that was only frozen gets a failed read and does
   not wait for ever. A program that dies while nothing is armed may end nothing: the relay then
   stays until the next program identifies the analyser, at which the firmware also tells the
   design to stop, or until the trigger fires and nobody takes the burst. Tested on the computer
@@ -1239,6 +1241,24 @@ again, or refused if a capture runs, and stays in force; a describe brings a sec
 which the last is read; an outputs frame sets the same outputs, and with "align" restarts
 their phases once more, microseconds after the first. Frames of other kinds, for bench
 designs that answer them, go once.
+
+### The outputs while a relay runs
+
+An outputs frame (`0xDC` 7 with free bits 5) goes to the design while a relay runs (#470); bit 7 of
+byte 12 of the describe reply says that the firmware does this. The relay's loop does no more work
+for it: the frame is sent where the command is handled, and the block's receive side is left alone.
+At most two blocks are owed then, so it is sent three times at most. The host has to take its reads
+back first, as for any command beside a stream (below).
+
+A frame that does not go within 10 ms has the HSPI block switched off and on again. A relay cannot
+go on after that, as the block's numbers and buffers begin anew, so it ends: the host gets the reply
+that says so, the stream's endpoint is halted, the design is told to stop and the outputs go off.
+The same now holds for a stop frame that does not go.
+
+On the computer only: unit tests, the emulator (outputs set with the reads taken back, 99 of 99
+frames right; beside bursts with frames at 256 MB/s, 571 right, 64 copies sent again because a
+block ended meanwhile; a design that takes no frame, where the relay ends), and the design in
+simulation ([gateware/fast](../../gateware/fast/README.md#the-outputs)). **Not run on a device.**
 
 ### A command while a stream runs (changed on 2026-12-24, still breaks the stream)
 

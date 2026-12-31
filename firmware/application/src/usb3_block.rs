@@ -18,7 +18,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience, SILENT_MS, Silence};
 
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
-use logica_dla_firmware::commands::{DuringRelay, REPLY_BYTES, during_relay, refuse_relaying};
+use logica_dla_firmware::commands::{
+    DuringRelay, REPLY_BYTES, during_relay, lost_the_relay, refuse_relaying,
+};
 use logica_dla_firmware::events::{
     Again, Aside, Block, Burst, Event, LOOK_US, Later, SEQUENCE, TICKS_PER_US, TRANSACTION, acknowledge,
 };
@@ -1270,6 +1272,12 @@ impl Port {
             self.reply.arm(send_reply());
         }
         self.command.arm(take_command(true));
+        if during == Some(DuringRelay::Passes) && answered && lost_the_relay(reply) {
+            // what the relay passed on from here would not be the design's
+            self.stream_moved();
+            self.drop_stream(STREAM_RESET);
+            self.orphaned = true;
+        }
         self.step(Step::Command, code, noticed);
         if answered {
             self.step(
