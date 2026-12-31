@@ -551,13 +551,21 @@ the input reads HIGH at the highest threshold and stays HIGH when its wire goes 
 
 ### The package of 0.1.0 on a device
 
-On 2026-12-30 on one DLA-32 Plus, with the images of the release workflow's trial run (firmware CRC-32
-`4fd0ac6c`, design `c3d1d354`). At 32 channels 31 inputs were compared.
+On 2026-12-30 and 31 on one DLA-32 Plus, with the images of the release workflow's trial run (firmware
+CRC-32 `4fd0ac6c`, design `c3d1d354`), installed through Logica 0.4.0's window. One input of the test analyser
+was recorded but not judged, so 31 inputs were compared at 32 channels, and one in the 12-hour run's part
+with 2 channels.
 
 | What | Result |
 |---|---|
 | 2 channels at 1 GS/s, 4 at 500 MS/s, 8 at 250, 16 at 125, 32 at 50, 8 s each; ten lower rates, 3 s each | no drop, no wrong edge |
+| **12 hours in a row,** streams at 24 M steps/s: 32 channels at 50 MS/s for 4.5 h, 8 at 250 for 2 h, 16 at 125 for 1 h, 4 at 500 and 2 at 1 GS/s for 45 min each; then 363 captures with random settings in 3 h | no finding, no drop reported; every input's edges compared every 10 s |
 | Triggers on an edge, 4 to 32 channels, up to 500 MS/s | 39 of 39 |
+| Triggers at 1 GS/s, 1 and 2 channels: edges, levels, an input that is not captured, a wait for a single edge | 208 of 208 captures right. With the input that is not captured (20), the moment of the trigger cannot be seen in the data |
+| Triggers at 1, 2 and 5 MS/s, 1 to 32 channels | 72 of 72 |
+| 2 to 16 trigger levels in turn, the signal stepped by the program | 24 of 24, at the last step and not before |
+| Short captures with changing settings, some stopped early or while waiting for the trigger | 240 of 240 |
+| The FPGA restarted by command with signals running | 20 of 20, all 32 inputs right in the first capture |
 | Threshold on IN23 | 0.8, 1.5, 2.2 and 2.9 V met within 9 mV |
 | All wires switching between 0 and 3.3 V | every edge right at 0.9 to 2.0 V. At 0.5, 2.5 and 2.9 V extra short pulses, no edge missing |
 | Cold starts | 10 of 10, ready after 4.2 to 4.3 s, no silent input |
@@ -565,8 +573,10 @@ On 2026-12-30 on one DLA-32 Plus, with the images of the release workflow's tria
 
 - **The extra pulses** come with the other wires' edges and grow with the number of wires that switch: none with
   4 at once. Whether the wires, the test board or the analyser's input circuit cause them is open.
+- **On a busy signal the trigger is not always the first match:** an earlier one can lie in the 32 samples
+  before it (seen in 8 captures). Why was not looked into.
 - **Not run:** a power cut while the MCU firmware or the record is written, or during a start; cold starts on
-  another port or after 10 minutes without power.
+  another port or after 10 minutes without power; the PWM outputs on a DLA-32 Plus; another computer.
 
 ### Two images that both say 0.1.0
 

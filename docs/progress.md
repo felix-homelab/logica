@@ -123,7 +123,8 @@ Logica
     │   ├── [x] A page for owners (docs/user/dla-firmware.md): in the repository
     │   ├── [~] Releases of its own (dla-firmware-v*, signed description): the workflow is
     │   │       written, for the packages of both models in one release (#454); the first, 0.1.0,
-    │   │       is prepared, and no tag has run it
+    │   │       is prepared, its files from a run by hand passed the bench tests and 12 hours on a
+    │   │       DLA-32 Plus (2026-12-31), and no tag has run it
     │   └── [~] A release carries it: the script that has the FPGA design built for it and
     │           checks the result, and the one that says whether an approved package is
     │           unchanged, are tested against a made-up build server. The release workflow

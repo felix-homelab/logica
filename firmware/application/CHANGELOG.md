@@ -9,7 +9,7 @@ The firmware is experimental. It has run on one DLA-32 Plus and, as a trial buil
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-30
+## [0.1.0] - 2026-12-31
 
 ### Added
 
