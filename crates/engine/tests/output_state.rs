@@ -20,6 +20,8 @@ struct Rounding {
     stuck: bool,
     /// The device switched it off without a command, and says so once asked again.
     slept: bool,
+    /// Its capture runs until it is stopped, and leaves the output alone.
+    captures: bool,
 }
 
 impl Device for Rounding {
@@ -36,7 +38,13 @@ impl Device for Rounding {
     fn configure(&mut self, _: &CaptureConfig) -> Result<(), DeviceError> {
         Ok(())
     }
-    fn run(&mut self, _: &mut dyn BlockSink, _: &StopSignal) -> Result<RunOutcome, DeviceError> {
+    fn run(&mut self, _: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
+        if self.captures {
+            while !stop.is_stopped() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            return Err(DeviceError::new("Stopped before the first sample."));
+        }
         self.output.enabled = false;
         Err(DeviceError::new("The cable came loose."))
     }
@@ -60,9 +68,11 @@ impl Device for Rounding {
     }
 }
 
+#[derive(Default)]
 struct Driver {
     stuck: bool,
     slept: bool,
+    captures: bool,
 }
 
 impl VirtualDriver for Driver {
@@ -83,7 +93,14 @@ impl VirtualDriver for Driver {
         let capabilities = Capabilities { outputs: 1, ..inner.capabilities().clone() };
         let info = self.enumerate().remove(0);
         let output = Output { index: 0, enabled: false, frequency_hz: 1e3, duty_percent: 50.0 };
-        Ok(Box::new(Rounding { info, capabilities, output, stuck: self.stuck, slept: self.slept }))
+        Ok(Box::new(Rounding {
+            info,
+            capabilities,
+            output,
+            stuck: self.stuck,
+            slept: self.slept,
+            captures: self.captures,
+        }))
     }
 }
 
@@ -92,7 +109,7 @@ fn try_run(e: &mut Engine, command: &str, input: Value) -> Result<Value, String>
 }
 
 fn connected(stuck: bool) -> Engine {
-    engine_with(Driver { stuck, slept: false })
+    engine_with(Driver { stuck, ..Driver::default() })
 }
 
 fn engine_with(driver: Driver) -> Engine {
@@ -128,7 +145,7 @@ fn the_list_has_the_devices_own_values() {
 #[test]
 fn the_list_and_the_session_ask_the_device_again() {
     for command in ["device.list", "session.get"] {
-        let mut e = engine_with(Driver { stuck: false, slept: true });
+        let mut e = engine_with(Driver { slept: true, ..Driver::default() });
         set(&mut e, 1_000.0).unwrap();
         let out = try_run(&mut e, command, json!({})).unwrap();
         let devices = out["devices"].as_array().unwrap();
@@ -145,6 +162,25 @@ fn an_output_a_failed_capture_switched_off_is_listed_off() {
     try_run(&mut e, "device.configure", json!({ "device": DEVICE, "config": config })).unwrap();
     let _ = try_run(&mut e, "capture.start", json!({ "device": DEVICE }));
     assert_eq!(listed(&mut e)["enabled"], false);
+}
+
+#[test]
+fn a_change_a_running_capture_cannot_take_is_refused_and_not_made_later() {
+    let mut e = engine_with(Driver { captures: true, ..Driver::default() });
+    set(&mut e, 1_000.0).unwrap();
+    let config = json!({ "channels": [0], "sampleRateHz": 1e8, "samples": 100, "mode": "stream" });
+    try_run(&mut e, "device.configure", json!({ "device": DEVICE, "config": config })).unwrap();
+    try_run(&mut e, "capture.start", json!({ "device": DEVICE, "wait": false })).unwrap();
+    let error = set(&mut e, 5_000.0).unwrap_err();
+    assert!(error.contains("The output was not changed"), "{error}");
+    assert!(error.contains("once the capture has ended, or stop the capture first"), "{error}");
+    assert_eq!(listed(&mut e)["frequencyHz"], 1_000.0, "the list says what the output does");
+    // stopped, as the message says: what was refused is not made up for, and a new change goes
+    let _ = try_run(&mut e, "capture.stop", json!({ "device": DEVICE }));
+    assert!(!e.is_capturing());
+    assert_eq!(listed(&mut e)["frequencyHz"], 1_000.0);
+    set(&mut e, 7_000.0).unwrap();
+    assert_eq!(listed(&mut e)["frequencyHz"], 7_000.0);
 }
 
 #[test]

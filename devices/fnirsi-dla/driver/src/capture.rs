@@ -18,7 +18,7 @@ use logica_core::capture::{ChannelInfo, Note, NoteLevel};
 use logica_core::store::Level;
 use logica_device::{
     Block, BlockSink, Capabilities, CaptureConfig, CaptureMode, Device, DeviceError, DeviceInfo, Output,
-    RateLimit, RunOutcome, StopSignal, Trigger, TriggerKind,
+    OutputQueue, RateLimit, RunOutcome, StopSignal, Trigger, TriggerKind,
 };
 
 pub mod flow;
@@ -31,7 +31,7 @@ use super::design::{Plan, Report, capabilities_from, plan};
 use super::fpga_wire::{self, InputsSetting, LinkLevels};
 use super::ours::{DESIGN_ANSWERS_WITHIN_MS, DESIGN_ASKS, Firmware, FirmwareError, HELD_UP};
 use super::ours_wire::{CAN_RELAY, CAN_SEND_TO_FPGA, HOST_SILENT_MS, HSPI_AUX_PLAIN, HSPI_CFG_TOGGLE};
-use super::outputs::{KEEP_EVERY, Keeper, Outputs, lock, of_design};
+use super::outputs::{self, KEEP_EVERY, Keeper, Live, Outputs, lock, of_design};
 use super::sent;
 use super::threshold::{self, Threshold, volts_of};
 use logica_fnirsi_dla_protocol::design::status::{Status, TriggerState};
@@ -1405,6 +1405,8 @@ pub struct OurAnalyser<L: Link + Send> {
     firmware: Arc<Mutex<Firmware<L>>>,
     /// The design's outputs, once [`Self::with_outputs`] has switched them off.
     outputs: Option<Outputs>,
+    /// Changes of them for a capture that runs, with firmware that takes some then.
+    queue: Option<OutputQueue>,
     keeper: Option<Keeper>,
     info: DeviceInfo,
     capabilities: Capabilities,
@@ -1456,6 +1458,7 @@ impl<L: Link + Send> OurAnalyser<L> {
             board,
             firmware: Arc::new(Mutex::new(firmware)),
             outputs: None,
+            queue: None,
             keeper: None,
             info,
             capabilities,
@@ -1597,12 +1600,13 @@ impl<L: Link + Send> OurAnalyser<L> {
             return Ok(self);
         };
         let mut outputs = Outputs::new(caps);
-        let guards = {
+        let (guards, relaying) = {
             let mut firmware = lock(&self.firmware);
             outputs.off(&mut firmware)?;
-            firmware.guards_outputs()
+            (firmware.guards_outputs(), firmware.sets_outputs_relaying())
         };
         if guards {
+            self.queue = relaying.then(|| outputs::queue(caps));
             self.keeper = Some(Keeper::start(Arc::clone(&self.firmware), caps, every)?);
             self.capabilities.outputs = outputs.count();
         }
@@ -1610,8 +1614,15 @@ impl<L: Link + Send> OurAnalyser<L> {
         Ok(self)
     }
 
-    /// Switches every output off, when the design has any.
+    /// Takes what is queued for a running capture and was not sent.
+    fn left_over(&self) -> Vec<Output> {
+        self.queue.as_ref().map(OutputQueue::take).unwrap_or_default()
+    }
+
+    /// Switches every output off, when the design has any. What was still to be changed is
+    /// forgotten.
     fn outputs_off(&mut self) -> Result<(), DeviceError> {
+        self.left_over();
         let Some(outputs) = &mut self.outputs else {
             return Ok(());
         };
@@ -1633,6 +1644,18 @@ impl<L: Link + Send> OurAnalyser<L> {
     pub fn with_setting(mut self, setting: InputsSetting) -> Self {
         self.setting = setting;
         self
+    }
+
+    /// Sets what the person changed too late for the capture that has just ended.
+    fn set_left_over(&mut self, sink: &mut dyn BlockSink) {
+        for output in self.left_over() {
+            if let Err(error) = self.set_output(output) {
+                sink.note(Note {
+                    level: NoteLevel::Warning,
+                    message: format!("Output {} was not set after the capture: {error}", output.index),
+                });
+            }
+        }
     }
 
     /// Tells the design to stop (when `design`) and switches the HSPI block off, each as far as
@@ -1805,8 +1828,9 @@ impl<L: Link + Send> OurAnalyser<L> {
         // The stream goes through the intake's stages on threads of their own (`stages`); this
         // thread only reads the link and hands the pieces on.
         let sequencer = Sequencer::with_start(width, rule).reading_changes(changes);
+        let mut live = Live::new(self.outputs.as_mut(), self.queue.as_ref());
         let (read, outcome) = stages::run_with(sequencer, feeder, sink, |feed| {
-            firmware.relay_until(PACKETS, bursts, per_second, LOOK, &mut |piece| {
+            firmware.relay_beside(PACKETS, bursts, per_second, LOOK, &mut live, &mut |piece| {
                 if feed.aborted() {
                     return false;
                 }
@@ -1847,7 +1871,24 @@ impl<L: Link + Send> OurAnalyser<L> {
                 .ok()
                 .flatten()
         });
+        // after a failure every output is switched off anyway
+        let changed = match &mut self.outputs {
+            Some(outputs) if read.is_ok() => outputs.confirm(firmware),
+            _ => Ok(()),
+        };
         let _ = firmware.hspi_stop();
+        if let (Err(why), Some(outputs)) = (changed, &mut self.outputs) {
+            let off = match outputs.off(firmware) {
+                Ok(()) => "Every output was switched off.".to_string(),
+                Err(off) => off.0,
+            };
+            sink.note(Note {
+                level: NoteLevel::Warning,
+                message: format!(
+                    "Whether the outputs did what was last set during this capture is not known: {why} {off} The samples are not affected."
+                ),
+            });
+        }
         flow.held = self.bench.watches.then(|| most_held(firmware)).flatten();
         self.bench.ran(flow);
         let held_up = firmware.held_up();
@@ -2044,7 +2085,10 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
     fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
         let config =
             self.config.clone().ok_or_else(|| DeviceError::new("Configure the DLA before capturing."))?;
+        // What is queued already is for this capture: a change can come as soon as the engine has
+        // handed the analyser over. Nothing is left from the last one, whose end took it all.
         let result = self.capture(&config, sink, stop);
+        self.tell_keeper();
         // after an error nothing is left driving; one that is gone has no power and takes no command
         let gone = result.is_err() && self.gone();
         match result {
@@ -2054,12 +2098,22 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
                     Err(off) => DeviceError::new(format!("{error} {off}")),
                 })
             }
-            result => result,
+            Err(error) => {
+                self.left_over();
+                Err(error)
+            }
+            result => {
+                self.set_left_over(sink);
+                result
+            }
         }
     }
 
-    /// Between captures only: the engine has no queue for a running capture, as the firmware
-    /// refuses an outputs frame then.
+    /// For a capture that runs, with firmware that passes an outputs frame on then.
+    fn output_queue(&self) -> Option<OutputQueue> {
+        self.queue.clone()
+    }
+
     fn set_output(&mut self, output: Output) -> Result<(), DeviceError> {
         let Some(outputs) = self.outputs.as_mut().filter(|_| self.capabilities.outputs > 0) else {
             return Err(DeviceError::new(
@@ -2081,6 +2135,10 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
     }
 
     fn refresh_outputs(&mut self) {
+        // one that came as a capture ended; the engine asks as soon as it has the analyser back
+        for output in self.left_over() {
+            let _ = self.set_output(output);
+        }
         if let Some(outputs) = &mut self.outputs {
             outputs.look(&mut lock(&self.firmware));
         }

@@ -9,6 +9,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- **The PWM outputs of a FNIRSI DLA with Logica's firmware can be changed while a capture runs**, as
+  with FNIRSI's firmware. It takes a version of the firmware after 0.1.0. With 0.1.0 a change during
+  a capture is refused, as before, and the message now says that nothing was changed and what to do.
+  If the analyser does not confirm a change, every output is switched off and the capture says so.
+  (#474)
 - On macOS, and on Linux when Logica does not run as an AppImage, Logica says when there is a newer
   version and links to the download page. (#482)
 - Logica says when GitHub has newer firmware for your DLA-32 Plus or DLA-16 Plus that runs Logica's
