@@ -817,6 +817,8 @@ pub const HOST_SILENT_MS: u32 = 5_000;
 pub const CAN_SAY_STATE: u8 = 0x20;
 /// The same byte: the firmware keeps a record of a failure of the USB 3 link ([`crate::failure`]).
 pub const CAN_RECORD_FAILURE: u8 = 0x40;
+/// The same byte: an outputs frame goes to the design while a relay runs (#470).
+pub const CAN_SET_OUTPUTS_RELAYING: u8 = 0x80;
 
 pub const HSPI_CFG_PLAIN: u8 = 0x0B;
 /// The same, filling the two buffers in turn.

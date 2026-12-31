@@ -121,6 +121,10 @@ person in the app after a confirmation. An agent cannot switch them on, whatever
 with. In the window, open the analyser panel, choose "Set up" under Outputs, set the frequency
 and duty and switch the output on; Logica asks once more before it drives the pin.
 
+You can change an output while a capture runs. With Logica's own firmware that takes a version after
+0.1.0; with 0.1.0 the change has to wait until the capture has ended. If the analyser does not
+confirm a change, Logica switches every output off and says so.
+
 With Logica's own firmware the analyser switches its outputs off when nothing reaches it for 5
 seconds, as while the computer sleeps. Logica then shows them as off and says so; it does not
 switch them on again, you do.

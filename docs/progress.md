@@ -244,7 +244,8 @@ Logica
     │       │       gone). The lanes in use and the outputs have not been checked
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [~] The outputs from the app: set between captures, confirmed by the design,
-    │       │       off after errors and on close (against the fake firmware only)
+    │       │       off after errors and on close (against the fake firmware only); while a
+    │       │       capture runs with firmware that passes the change on (#470, likewise)
     │       ├── [~] The threshold in volts from the app, on the DLA-32 Plus from -5.1 V to +5.1 V;
     │       │       0.3 V to 3.0 V right on a device; voltages beyond that and other models are open
     │       └── [ ] Buffer mode: the analyser's memory
@@ -463,7 +464,8 @@ Logica
     │               237); its light shows orange, white, purple, blue and red as they are due
     │               in simulation (G7; builds 238, 239). The build ran on a device on
     │               2026-12-24, its outputs and light not tried. The driver sets the
-    │               outputs between captures (D2, against the fake firmware)
+    │               outputs between captures (D2, against the fake firmware), and during one
+    │               (#470, likewise)
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
     │   ├── [x] The parts: MCU, FPGA, memory, flash

@@ -6,10 +6,11 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use logica_device::{ControlRequest, TransferDone, Transport};
+use logica_device::{ControlRequest, OutputQueue, TransferDone, Transport};
 use logica_dla_firmware::commands::{HSPI, READ_PORTS};
 use logica_fnirsi_dla_protocol::design::{Status, fast_release};
 use logica_fnirsi_dla_protocol::ours::{STREAM_ENDPOINT, STREAM_TEST};
+use logica_fnirsi_dla_protocol::settings::{OUTPUTS_FRAME, Outputs as Frame};
 
 use super::*;
 use crate::boot::UsbLink;
@@ -33,6 +34,13 @@ struct Bus {
     /// Commands to an analyser that was gone, without those that keep its outputs on: they come from
     /// a thread of their own, at any time.
     in_vain: usize,
+    /// The most one read of the stream brings.
+    most_a_read: usize,
+    /// What the person changes once so many bytes of the stream were read, and where to.
+    changes: VecDeque<(usize, Output)>,
+    queue: Option<OutputQueue>,
+    /// Outputs frames that came while the relay ran.
+    beside: usize,
 }
 
 /// With how often the analyser had been plugged in when this was opened.
@@ -55,6 +63,10 @@ impl Wire {
             pulled_after: usize::MAX,
             plugged: 0,
             in_vain: 0,
+            most_a_read: usize::MAX,
+            changes: VecDeque::new(),
+            queue: None,
+            beside: 0,
         };
         Self(Arc::new(Mutex::new(bus)), 0)
     }
@@ -145,6 +157,8 @@ impl Transport for Wire {
         } else {
             bus.unasked(&format!("the command {:02x?}", &data[..data.len().min(8)]));
             bus.streams &= during_relay(&data) != DuringRelay::EndsIt;
+            let outputs = data.get(..8) == Some(&[0x0A, HSPI, 7, 9, 5, 0, 0, 0]);
+            bus.beside += usize::from(bus.streams && outputs);
         }
         (&mut bus.bench).send(&data)?;
         let id = bus.id();
@@ -158,6 +172,9 @@ impl Transport for Wire {
             return Ok(Some(done));
         }
         let (played, all) = (bus.bench.played, bus.bench.stream.len());
+        while let Some((_, output)) = bus.changes.pop_front_if(|(at, _)| *at <= played) {
+            bus.queue.as_ref().unwrap().push(output).unwrap();
+        }
         if bus.bench.waits_first > 0 {
             bus.bench.waits_first -= 1;
         } else if played >= bus.pulled_after {
@@ -169,7 +186,7 @@ impl Transport for Wire {
         } else if played < all
             && let Some((id, len)) = bus.reads.pop_front()
         {
-            let end = all.min(played + len);
+            let end = all.min(played + len.min(bus.most_a_read));
             bus.bench.played = end;
             return Ok(Some(TransferDone { id, data: bus.bench.stream[played..end].to_vec() }));
         }
@@ -304,4 +321,145 @@ fn an_analyser_that_was_pulled_says_so_is_left_alone_and_captures_once_opened_ag
         assert!(!device.gone());
         wire.bus().bench.played = 0;
     }
+}
+
+fn output(index: u32, enabled: bool) -> Output {
+    Output { index, enabled, ..switched_on() }
+}
+
+/// An analyser whose firmware passes outputs frames on, and output 0 on. Its capture is changed as
+/// `changes` say, each once so many bytes of the stream were read.
+fn changed_in_a_capture(changes: &[(usize, Output)]) -> (Wire, OurAnalyser<UsbLink<Wire>>) {
+    let wire = Wire::new(&blocks());
+    wire.bus().bench.fake.sets_relaying = true;
+    let mut device = wire.open();
+    device.set_output(switched_on()).unwrap();
+    device.configure(&stream_config(vec![0], 1e6, 30_000)).unwrap();
+    let mut bus = wire.bus();
+    bus.queue = device.output_queue();
+    bus.changes = changes.iter().copied().collect();
+    bus.most_a_read = 4 * BLOCK_BYTES;
+    drop(bus);
+    (wire, device)
+}
+
+fn last_frame(wire: &Wire) -> Frame {
+    let bus = wire.bus();
+    let sent = &bus.bench.fake.chip.sent;
+    Frame::from_words(&sent.iter().rfind(|sent| sent.0 == OUTPUTS_FRAME).unwrap().1).unwrap()
+}
+
+fn on(device: &OurAnalyser<UsbLink<Wire>>) -> Vec<bool> {
+    (0..4).map(|index| device.output_state(index).unwrap().enabled).collect()
+}
+
+/// What the capture said of the outputs.
+fn said_of_outputs(sink: &Recorder) -> String {
+    sink.notes.iter().filter(|note| note.contains("output")).cloned().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn outputs_changed_in_a_capture_reach_the_design_and_cost_no_sample() {
+    let (_, mut device) = changed_in_a_capture(&[]);
+    let mut plain = Recorder::default();
+    device.run(&mut plain, &StopSignal::new()).unwrap();
+
+    let at = 8 * BLOCK_BYTES;
+    // two at once go as one frame, the later word on an output stands, and what cannot be is refused
+    let changes =
+        [(at, output(1, true)), (at, output(0, false)), (at, output(2, true)), (at, output(2, false))];
+    let (wire, mut device) = changed_in_a_capture(&changes);
+    let queue = device.output_queue().unwrap();
+    assert!(queue.push(output(4, true)).unwrap_err().0.contains("no output 4"));
+    assert!(queue.push(Output { frequency_hz: 1e9, ..output(1, true) }).is_err());
+    let mut sink = Recorder::default();
+    device.run(&mut sink, &StopSignal::new()).unwrap();
+    assert_eq!((sink.end, &sink.initial, &sink.edges), (plain.end, &plain.initial, &plain.edges));
+    assert_eq!(wire.bus().beside, 1);
+    assert_eq!(last_frame(&wire).outputs.map(|output| output.on), [false, true, false, false]);
+    assert!(!last_frame(&wire).align, "the others keep their phase");
+    assert_eq!(on(&device), [false, true, false, false]);
+    assert_eq!(said_of_outputs(&sink), "");
+    // what is set next leaves it as it is
+    device.set_output(output(3, true)).unwrap();
+    assert_eq!(on(&device), [false, true, false, true]);
+}
+
+#[test]
+fn an_output_is_changed_while_the_capture_waits_for_its_trigger() {
+    let (wire, mut device) = changed_in_a_capture(&[(0, output(3, true))]);
+    device.configure(&waits_for_a_trigger()).unwrap();
+    wire.bus().bench.waits_first = 3;
+    let mut sink = Recorder::default();
+    device.run(&mut sink, &StopSignal::new()).unwrap();
+    assert_eq!((sink.end, wire.bus().beside), (1_000, 1));
+    assert_eq!(on(&device), [true, false, false, true]);
+}
+
+#[test]
+fn a_change_the_design_does_not_confirm_switches_all_off_and_keeps_the_capture() {
+    for (refuses, off) in [(1, true), (2, false)] {
+        let (wire, mut device) = changed_in_a_capture(&[(1, output(1, true))]);
+        wire.bus().bench.fake.chip.refuses_outputs = refuses;
+        let mut sink = Recorder::default();
+        device.run(&mut sink, &StopSignal::new()).unwrap();
+        assert_eq!(sink.end, 30_000);
+        let said = said_of_outputs(&sink);
+        assert!(said.contains("not known") && said.contains("did not confirm"), "{said}");
+        if off {
+            assert!(said.contains("Every output was switched off."), "{said}");
+            assert_eq!(on(&device), [false; 4]);
+        } else {
+            // both may be on, so neither is said to be off
+            assert!(said.contains("could not confirm that the outputs are off"), "{said}");
+            assert_eq!(on(&device), [true, true, false, false]);
+        }
+    }
+}
+
+#[test]
+fn a_change_that_does_not_go_out_ends_the_capture_and_switches_all_off() {
+    let (wire, mut device) = changed_in_a_capture(&[(8 * BLOCK_BYTES, output(1, true))]);
+    wire.bus().bench.fake.chip.keeps_outputs = true;
+    let mut sink = Recorder::default();
+    let error = device.run(&mut sink, &StopSignal::new()).unwrap_err();
+    assert!(error.0.contains("did not reach the capture design"), "{error}");
+    assert!(error.0.contains("could not confirm that the outputs are off"), "{error}");
+    assert!(sink.end > 0, "what came before is kept");
+    assert_eq!(on(&device), [true, true, false, false], "not confirmed off");
+    wire.bus().bench.fake.chip.keeps_outputs = false;
+    device.set_output(output(1, false)).unwrap();
+    assert_eq!(on(&device), [false; 4]);
+}
+
+#[test]
+fn a_change_too_late_for_the_capture_is_made_after_it_and_none_lasts_into_the_next() {
+    // the second comes sooner after the first than the analyser's memory has time to empty
+    let (wire, mut device) =
+        changed_in_a_capture(&[(BLOCK_BYTES, output(1, true)), (12 * BLOCK_BYTES, output(1, false))]);
+    device.run(&mut Recorder::default(), &StopSignal::new()).unwrap();
+    assert_eq!(on(&device), [true, false, false, false]);
+    assert!(wire.bus().beside >= 1);
+    // the engine takes a change until it has the analyser back, and then asks for the outputs
+    let queue = device.output_queue().unwrap();
+    queue.push(output(2, true)).unwrap();
+    device.refresh_outputs();
+    assert_eq!(on(&device), [true, false, true, false]);
+    // one that is still there when a capture begins is not made
+    queue.push(output(3, true)).unwrap();
+    wire.bus().bench.played = 0;
+    device.run(&mut Recorder::default(), &StopSignal::new()).unwrap();
+    assert_eq!(on(&device), [true, false, true, false]);
+    // nor one that is there when all are switched off
+    queue.push(output(3, true)).unwrap();
+    device.close();
+    device.refresh_outputs();
+    assert_eq!(on(&device), [false; 4]);
+}
+
+#[test]
+fn firmware_that_does_not_pass_the_frame_on_gets_no_change_during_a_capture() {
+    let device = Wire::new(&blocks()).open();
+    assert_eq!(device.capabilities().outputs, 4);
+    assert!(device.output_queue().is_none());
 }

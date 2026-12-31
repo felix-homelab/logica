@@ -351,6 +351,7 @@ impl Link for &mut Bench {
         command: &[u8],
         answer: &mut dyn FnMut(&[u8]) -> Result<(), DeviceError>,
         stream: crate::boot::Stream,
+        _beside: &mut dyn crate::boot::Beside,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
         self.when_quiet = stream.when_quiet;
