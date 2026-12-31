@@ -125,8 +125,9 @@ impl Parts {
     }
 
     fn package(&self, rng: &mut Rng) -> Package<'_> {
+        let model = if rng.chance(50) { MODEL_DLA32 } else { MODEL_DLA16 };
         Package {
-            model: if rng.chance(50) { MODEL_DLA32 } else { MODEL_DLA16 },
+            model,
             version: std::array::from_fn(|_| rng.next() as u8),
             bootloader_protocol: rng.range(1, 255) as u8,
             interface: INTERFACE,
@@ -135,6 +136,7 @@ impl Parts {
             design: rng.chance(50).then_some(self.name.as_str()),
             commit: rng.chance(50).then_some(self.commit),
             test: rng.chance(30),
+            marked_never_ran: model == MODEL_DLA16 || rng.chance(30),
         }
     }
 }
@@ -170,10 +172,16 @@ fn sound(file: &[u8]) {
             assert!(package.bootloader_protocol > 0 && package.interface > 0);
             let _ = package.check_for(MODEL_DLA32, 1);
             let _ = package.file_name();
-            // written again it is the same package; only fields that were skipped may be gone
-            let again = Package { interface: INTERFACE, ..package.clone() }.encode().unwrap();
+            // written again it is the same package; only fields that were skipped may be gone, and
+            // the mark that a model needs (tag 8), which a reader does without, is there
+            let marked_never_ran = package.never_ran();
+            assert!(marked_never_ran || package.model == MODEL_DLA32);
+            let again =
+                Package { interface: INTERFACE, marked_never_ran, ..package.clone() }.encode().unwrap();
             let read = Package::decode(&again).unwrap();
-            assert_eq!(Package { interface: package.interface, ..read }, package);
+            assert_eq!(read.marked_never_ran, marked_never_ran);
+            let (interface, marked_never_ran) = (package.interface, package.marked_never_ran);
+            assert_eq!(Package { interface, marked_never_ran, ..read }, package);
         }
         Err(error) => assert!(error.to_string().ends_with('.'), "{error}"),
     }

@@ -54,7 +54,8 @@ mod image {
         feed_watchdog();
         start_timer();
         failures().start();
-        // before USB and before anything could interrupt: the flash is read once
+        // before USB and before anything could interrupt: the flash is read once. The model decides
+        // whether anything on the board is driven at all, which `commands.start` is the first to do
         let model = model(factory_model_bytes());
         let id = Serial::new(unique_id(), model);
         // SAFETY: nothing reads it yet (`serial`).
@@ -62,6 +63,7 @@ mod image {
         let mut chip = Chip;
         let mut commands = Commands::new(model, LINK_USB3);
         commands.start(&mut chip);
+        commands.free_the_inputs();
         // a try that ended in a reset of the chip stays on USB 2, where the host waits for it
         let kept = kept();
         let (link, first) = Link::start(kept.is_some());

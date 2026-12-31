@@ -421,7 +421,10 @@ fn analyser(bench: &mut Bench) -> OurAnalyser<&mut Bench> {
     let firmware = Firmware::identify(bench).unwrap();
     let description = firmware.description();
     assert!(can_capture(description.link, description.capabilities, description.more_capabilities));
-    OurAnalyser::new(firmware, dla_info())
+    let mut device = OurAnalyser::new(firmware, dla_info());
+    // the fake's threshold is there at once; tests/threshold.rs looks at the waits
+    device.pause = |_| {};
+    device
 }
 
 fn dla_info() -> DeviceInfo {
@@ -470,9 +473,9 @@ fn a_capture_starts_the_design_reads_its_blocks_and_stops_it() {
         assert_eq!(outcome, RunOutcome { samples: 20_000, stopped: false });
     }
     assert!(bench.ended_early, "the relay is ended once every sample asked for came");
-    // the start: 10 clocks a sample, 16 channels; the inputs design's word for 3.3 V logic
+    // the start: 10 clocks a sample, 16 channels; the inputs design's word for 1.6 V
     let word = fpga_wire::rate_word(10, Width::W16);
-    assert_eq!(bench.fake.chip.sent[0], (1, vec![word, InputsSetting::LOGIC_3V3.word()]));
+    assert_eq!(bench.fake.chip.sent[0], (1, vec![word, InputsSetting::AT_1V6.word()]));
     assert_eq!(bench.fake.chip.sent[1], (2, vec![0]), "the stop");
     assert_eq!(sink.initial, [Level::High, Level::Low]);
     assert!(sink.edges[0].is_empty());
@@ -1063,7 +1066,7 @@ fn a_design_that_did_not_report_takes_4_and_not_40_megasamples() {
         assert!(device.run(&mut Recorder::default(), &StopSignal::new()).is_err());
     }
     let word = fpga_wire::rate_word(25, Width::W8);
-    assert_eq!(bench.fake.chip.sent[0], (1, vec![word, InputsSetting::LOGIC_3V3.word()]));
+    assert_eq!(bench.fake.chip.sent[0], (1, vec![word, InputsSetting::AT_1V6.word()]));
 }
 
 #[test]

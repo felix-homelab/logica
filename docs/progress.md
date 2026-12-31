@@ -9,8 +9,8 @@ How to read it:
 - `[x]` done: it works, and the line says how that is known.
 - `[~]` in progress: part of it works; the lines below it say which part.
 - `[ ]` not started.
-- "on a device" means one FNIRSI DLA-32 Plus, the maintainer's. Nothing here has run on a
-  DLA-16 Plus.
+- "on a device" means one FNIRSI DLA-32 Plus, the maintainer's. What has run on a
+  DLA-16 Plus says so: one, tested by its owner with a trial build of our firmware.
 
 Details are in the document each branch names.
 
@@ -77,7 +77,7 @@ Logica
 │   │   ├── [x] Tested for capture on Windows and macOS
 │   │   └── [ ] Linux: not run with this driver
 │   ├── [~] FNIRSI DLA-16 Plus: model check and limits, tested against recorded USB traffic;
-│   │       never run on hardware
+│   │       with FNIRSI's firmware never run on hardware
 │   ├── [ ] WeAct Studio Logic Analyzer V2 (devices/weact-la): the protocol written down from
 │   │       the maker's description, with its wire format in a crate; no driver yet; nothing tried
 │   │       on a device (#324)
@@ -87,18 +87,14 @@ Logica
 └── [~] The DLA with firmware and gateware of our own
     │   Goal: compression, more stable than the stock device, and better than it
     │   (gateware/README.md). Samples go from the inputs through our FPGA design and
-    │   our firmware to the computer on the bench: 100 MS/s of 32 channels. The app
-    │   does not load the design. The bootloader is out as an experimental release
-    │   (0.1.1); no release carries the firmware or the design.
+    │   our firmware to the computer on the bench: 100 MS/s of 32 channels. DLA
+    │   firmware 0.1.0 is out as an experimental release (2026-12-31), with the MCU
+    │   firmware and the design.
     │
-    ├── [x] Compared with FNIRSI's firmware and design on a device, one evening
-    │       (2026-12-27, devices/fnirsi-dla/docs/PERFORMANCE.md): with real signals no loss
-    │       on either at the top rates of 2 to 32 channels, the trigger's edge at sample 32
-    │       every time with ours
-    │
-    ├── [ ] Open fault of ours (#449): inputs stay HIGH when a fast signal begins after
-    │       plugging in (on a device, 2026-12-27 and 2026-12-29: 25 to 32 inputs at 20 million
-    │       changes a second); FNIRSI's firmware had none silent in 8 of 8 plug-ins
+    ├── [x] Compared with FNIRSI's firmware and design on a device (2026-12-27 and 29 with an
+    │       older image of ours, the released 0.1.0 alone on 2026-12-30 and 31;
+    │       devices/fnirsi-dla/docs/PERFORMANCE.md): with real signals no loss on either at
+    │       the top rates of 2 to 32 channels, the trigger's edge at sample 32 with ours
     │
     ├── [x] Bootloader for the MCU (firmware/bootloader)
     │   ├── [x] Checks the application at every start; flash commands over USB 2;
@@ -110,7 +106,9 @@ Logica
     │           with bootloader 0.1.1 (2026-12-26): FNIRSI's image was written
     │           over itself, and the watchdog brought a hung firmware back into
     │           the bootloader; updates whose host died were finished by a
-    │           second try. A power cut has not run (#240,
+    │           second try. The cable was pulled twice while the FPGA image was
+    │           written, and the update then went through (2026-12-30); a power cut
+    │           at the other moments has not run (#240,
     │           devices/fnirsi-dla/docs/first-flash-write.md)
     │
     ├── [~] One file with the MCU firmware and the FPGA design, for updates (#240)
@@ -119,17 +117,20 @@ Logica
     │   ├── [~] The driver updates from it, to ours, between ours and back to FNIRSI's: tested
     │   │       with a stop at every step on the simulated flash. On a device one ran,
     │   │       from our firmware with FNIRSI's design to ours (2026-12-26): after
-    │   │       unplugging, our design started from the flash and captured right. Back to
-    │   │       FNIRSI's pair and to ours again ran with the bench tool (2026-12-26), both
-    │   │       captured right; not from the app (devices/fnirsi-dla/docs/first-flash-write.md,
-    │   │       section 8)
+    │   │       unplugging, our design started from the flash and captured right
     │   ├── [~] The app carries one and offers it, when a build has one (none does): tested
     │   │       with a pretend analyser; not run on a device
     │   ├── [~] An analyser with our firmware can be updated from the app, and says when it
-    │   │       needs it (#315): tested on the computer; the update ran on a device once
+    │   │       needs it (#315): tested on the computer; the update ran on a device, also again
+    │   │       after the cable was pulled (2026-12-30, twice)
+    │   ├── [~] A package for the DLA-16 Plus is marked as experimental, and is installed
+    │   │       only after the person ticked that they know (#454): tested on the computer; the
+    │   │       release workflow makes such a package; the one of 0.1.0 is published (2026-12-31)
     │   ├── [x] A page for owners (docs/user/dla-firmware.md): in the repository
     │   ├── [~] Releases of its own (dla-firmware-v*, signed description): the workflow is
-    │   │       written; no tag has run it
+    │   │       written, for the packages of both models in one release (#454); the first, 0.1.0,
+    │   │       is published (2026-12-31); its images passed the bench tests and 12 hours on a
+    │   │       DLA-32 Plus. Logica does not look for them by itself yet
     │   └── [~] A release carries it: the script that has the FPGA design built for it and
     │           checks the result, and the one that says whether an approved package is
     │           unchanged, are tested against a made-up build server. The release workflow
@@ -146,10 +147,18 @@ Logica
     │   ├── [x] The host lists an analyser that runs it; on USB 2 it says why it cannot
     │   │       capture
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
+    │   ├── [~] On a model it does not know it drives nothing, and a design made for the other
+    │   │       model it switches off; it says why (#454): tested on the computer, not run on a
+    │   │       device, and no FPGA build says its model yet
     │   ├── [~] USB 3 by itself from power-on, back to USB 2 when that fails, always with a
     │   │       way to the bootloader, and back to USB 3 after a computer slept (#240): on
-    │   │       USB 3 by itself after a restart on a device (2026-12-25, once); a cold start,
-    │   │       the way back to USB 2 and sleep tested on the computer only
+    │   │       USB 3 by itself on a device after a restart (2026-12-25, once) and after cold
+    │   │       plug-ins (2026-12-29, 14 of 14, a trial image); the way back to USB 2 and
+    │   │       sleep tested on the computer only
+    │   ├── [~] Restarts the FPGA once after plugging in, so that the inputs see a signal that
+    │   │       begins later (#449): on one device with a trial image, no silent input in 14
+    │   │       of 14 cold plug-ins; the package of 0.1.0 in 10 of 10 (2026-12-30). A wire above
+    │   │       about 2 V while plugging in can still leave its input stuck HIGH (#457)
     │   ├── [~] Says what it knows of the FPGA's design (with one reload of a silent one) and why
     │   │       it is on USB 2, and the device list says it in words (#240): on a device
     │   │       (2026-12-25) for a silent design and for "asked"; the other reasons tested on
@@ -242,8 +251,8 @@ Logica
     │       ├── [ ] The design loaded by the driver, not from the bench
     │       ├── [~] The outputs from the app: set between captures, confirmed by the design,
     │       │       off after errors and on close (against the fake firmware only)
-    │       ├── [~] The threshold in volts from the app: the driver can, once a design says its
-    │       │       voltages (tag 10); none does, so it stays fixed
+    │       ├── [~] The threshold in volts from the app, on the DLA-32 Plus from -5.1 V to +5.1 V;
+    │       │       0.3 V to 3.0 V right on a device; voltages beyond that and other models are open
     │       └── [ ] Buffer mode: the analyser's memory
     │
     ├── [~] Gateware for the FPGA (gateware/)
@@ -257,6 +266,11 @@ Logica
     │   │   │       the lines
     │   │   └── [x] tell: reports the lines' levels to the MCU; with it every line between
     │   │           the MCU and the FPGA was found over USB
+    │   ├── [~] The release design for the DLA-16 Plus (gateware/fast/dla16): its source,
+    │   │       its check, and a trial build that captures on a DLA-32 Plus from the bench and
+    │   │       ran on one DLA-16 Plus, tested by its owner on 2026-12-29 under another
+    │   │       bootloader: 16 inputs, top rates, trigger, ten cold starts. Open: the release's
+    │   │       package, our bootloader, blocks through the memory on that model (#454)
     │   ├── [~] The capture path
     │   │   ├── [~] Sampling the inputs
     │   │   │   ├── [x] inputs: the 32 inputs at up to 100 MS/s, one sample in a clock; on a
@@ -266,9 +280,8 @@ Logica
     │   │   │   ├── [x] Rate, threshold, sign, sweep and test outputs from the MCU's start, one
     │   │   │   │       build for all; on a device rates and sweep switched on one load
     │   │   │   ├── [~] The threshold in volts: the tool, the fit and the bench procedure are
-    │   │   │   │       ready (bench/threshold.md); that session has not run and no design reports
-    │   │   │   │       volts. One input measured on a device (2026-12-27): with sign 0,
-    │   │   │   │       duty 0 to 512 switches from 2.59 to 0.35 V
+    │   │   │   │       ready (bench/threshold.md); both signs measured on one input, 0.2 to 3.1 V;
+    │   │   │   │       three voltages on one input of a DLA-16 Plus
     │   │   │   ├── [x] A sampling clock of 100 MHz from the FPGA's PLL: 50 MS/s of 32
     │   │   │   │       channels on a device, every sample right or reported dropped
     │   │   │   ├── [x] A sample in every clock: 100 MS/s of 32 channels; on a device the
@@ -305,9 +318,8 @@ Logica
     │   │   │           report (its modes, the fold) answers a describe frame in simulation,
     │   │   │           read by the driver's reader, and on a device (2026-12-23). The driver asks
     │   │   │           for the folded modes (1 and 2 channels at 1 GS/s, unfolded in time order,
-    │   │   │           2.4 and 4.1 GS/s through the host's intake; a trigger when folded needs
-    │   │   │           a design that says it can, as the release's does); tested against the
-    │   │   │           fake firmware; folded captures ran through the driver on
+    │   │   │           2.4 and 4.1 GS/s through the host's intake; no trigger when folded);
+    │   │   │           tested against the fake firmware; folded captures ran through the driver on
     │   │   │           a device on 2026-12-23 (build 228, below). Since builds 131,
     │   │   │           132 every width also samples at any rate of 1 GS/s divided by a whole
     │   │   │           number down to 1 MS/s (1-2-5 steps, the powers of two and the stock's
@@ -492,4 +504,4 @@ Buffer mode waits. Open, in no fixed order:
   rates (#208).
 - A signal on the inputs at the fast design's rates, and its trigger on them (#208).
 - The faults found on 2026-12-24, and proof that a stop always ends the capture (#241).
-- The design loaded by the driver, the threshold from the app, and the outputs on a device.
+- The design loaded by the driver, and the outputs on a device.

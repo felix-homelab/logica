@@ -12,7 +12,9 @@ design of our own needs this before anything else ([gateware/README.md](../../..
 
 How each fact was found is in the section it stands in. Our small designs
 ([gateware](../../../gateware/README.md)) are built on these tables: the oscillator, the light
-and the lines of the MCU link have worked in them on a DLA-32 Plus.
+and the lines of the MCU link have worked in them on a DLA-32 Plus. The DLA-16 Plus's inputs, link,
+memory, outputs and light have worked in our design on one DLA-16 Plus, tested by its owner
+([2026-12-29](../../../gateware/fast/README.md#on-a-dla-16-plus-2026-12-29)).
 
 ## Credit
 
@@ -186,7 +188,7 @@ Sampled by our own design (gateware/inputs, 2026-12-15), read as 3.3 V CMOS: squ
 from the PWM outputs on IN0 to IN3 arrived on those inputs and no other, and both pins of each
 of IN0 to IN3 read the same at every threshold that was tried. The threshold (E1 as an 11-bit
 PWM, E2 its sign) moves where the inputs switch: a larger duty lowers it, with either sign. Which
-voltage a setting gives is not measured
+voltage a setting gives is in [bench/threshold.md](../bench/threshold.md)
 ([gateware/inputs](../../../gateware/inputs/README.md#on-a-device-2026-12-15)).
 
 Inputs 0 to 6, 8 and 16 to 23 are in bank R1, the others in bank R2. All sixteen input pairs

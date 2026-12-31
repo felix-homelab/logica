@@ -10,7 +10,7 @@
 //! | `0x81` version | | byte 3: `0x62` when the bootloader was asked for at the next restart, else `0x61`; bytes 4 and 5: the firmware's version, major and minor; byte 6: 1; byte 9: 3, this firmware |
 //! | `0x89` boot selection | byte 2: 1 asks for the bootloader at the next restart, 0 takes that back | |
 //! | `0x90` restart | | no reply |
-//! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply, bit 1: set single lines, bit 2: the flash's bus, bit 3: load an FPGA image, bit 4: read the USB 3 block, bit 5: try the USB 3 link, bit 6: receive frames from the FPGA, bit 7: relay them; 11: 1 while the FPGA's supply is on; 12: more it can do, bit 0: send frames to the FPGA, bit 1: relay until stopped, bit 2: ask the design for its report, bit 3: the relay's short path and its arming time, bit 4: set the light and switch outputs off when the host goes, bit 5: bytes 13 and 14 mean something; 13: what is known of the design, 0 no supply, 1 starting, 2 a report of interface 1, 3 silent, 4 another interface, 5 not a report; 14: why it is on USB 2, 0 it is not, 1 nothing answered on USB 3, 2 the link did not hold, 3 told to |
+//! | `0xD0` describe | | byte 4: protocol version; 5 to 7: the firmware's version; 8: the model byte; 9: the USB link (2 or 3); 10: what it can do, bit 0: switch the FPGA's supply, bit 1: set single lines, bit 2: the flash's bus, bit 3: load an FPGA image, bit 4: read the USB 3 block, bit 5: try the USB 3 link, bit 6: receive frames from the FPGA, bit 7: relay them; 11: 1 while the FPGA's supply is on; 12: more it can do, bit 0: send frames to the FPGA, bit 1: relay until stopped, bit 2: ask the design for its report, bit 3: the relay's short path and its arming time, bit 4: set the light and switch outputs off when the host goes, bit 5: bytes 13 and 14 mean something; 13: what is known of the design, 0 no supply, 1 starting, 2 a report of interface 1, 3 silent, 4 another interface, 5 not a report, 6 no supply because the model is not known, 7 no supply because the design is made for another model; 14: why it is on USB 2, 0 it is not, 1 nothing answered on USB 3, 2 the link did not hold, 3 told to |
 //! | `0xD1` restart into the bootloader | | no reply |
 //! | `0xD2` FPGA supply | byte 2: 0 off, 1 on, 2 off and on again | byte 3: 1 while the supply is on |
 //! | `0xD3` read the ports | | byte 4: the levels at port A's pins; 8: at port B's; 12: which pins of port A the MCU drives; 16: of port B |
@@ -21,7 +21,7 @@
 //! | `0xD8` read the USB 3 block | | from byte 4, four bytes each: link configuration, link control, link interrupt enables, link interrupt flags, link status, USB control, USB status, the endpoint enables |
 //! | `0xD9` try the USB 3 link | byte 2: how long, in tenths of a second (1 to 50); 3: what to do ([`crate::usb3::MODE_LINK`] and the others; 0 if not sent); for a survey 4: how many starts, 5: the time off between them in tenths, 6, 7: the link configuration | the reply goes out before the device leaves the link. Refused with byte 3: 1 malformed, 6 for leaving USB 3 while on USB 2, or anything else while on USB 3 |
 //! | `0xDA` what the last try saw | | byte 4: how it ended; 5: events seen; 6: how the firmware came back; 7: which events are kept; 8: link status; 12: link configuration; from 16: 16 events, a kind and two bytes of time each ([`crate::usb3::Trial`]). Refused with byte 3: 5 while nothing was tried |
-//! | `0xDB` send on the stream endpoint ([`STREAM_TEST`]) | byte 2: packets in a burst (1 to 16); 3: 0 a test pattern, 1 relay the FPGA's frames; 4 to 7: bursts (0 for a relay without a count); 8, if sent: the relay's arming time in tenths of a microsecond | the reply comes at once. Refused with byte 3: 1 malformed, 6 on USB 2, 7 for a relay while the HSPI block is off or receives into one buffer only |
+//! | `0xDB` send on the stream endpoint ([`STREAM_TEST`]) | byte 2: packets in a burst (1 to 16); 3: 0 a test pattern, 1 relay the FPGA's frames; 4 to 7: bursts (0 for a relay without a count); 8, if sent: the relay's arming time in tenths of a microsecond | the reply comes at once. Refused with byte 3: 1 malformed, 6 on USB 2, 7 for a relay while the HSPI block is off or receives into one buffer only, 10 for a relay of a design made for another model |
 //! | `0xDC` the link to the FPGA | byte 2: 0 read the HSPI block's registers; 1 switch the block on to receive, with `R8_HSPI_CFG` in byte 3 and `R8_HSPI_AUX` in byte 4; 2 switch it off; 3 take frames: byte 3 how many, 4 and 5 the payload words to check in each, 6 the milliseconds to wait for each; 4 read a receive buffer: byte 3 which, 4 and 5 from where; 5 write a register: byte 3 its offset, 4 to 7 the value; 6 take frames back to back: byte 3 how many credits to give at once, 4 the milliseconds without a frame after which to stop; 7 send a frame to the FPGA: byte 3 the payload words (1 to 14), 4 to 7 the free bits of its header, the words from byte 8; 8 put words into the send buffer: byte 3 how many (1 to 14), 4 and 5 the word they go to (the buffer has 256), the words from byte 8; 9 send what was put: 4 to 7 the free bits, 8 and 9 the words (1 to 256); 10 ask the design: byte 3 the milliseconds to wait for its answer (1 to 100). A frame that does not go within 10 ms switches the block off and on again | 0, 1, 2 and 5: the registers ([`crate::hspi::Registers`]); 3: the count of the frames ([`crate::hspi::Tally`]); 4: 56 bytes of the buffer from byte 8; 6: the count of the frames ([`crate::hspi::Burst`]); 7 and 9: what the block did ([`crate::hspi::Sent`]); 10: byte 4 0 answered, 1 no answer in time, 2 the describe frame did not go; 5 the buffer the answer went to; 6 and 7 the block's flags and status; 56 bytes of the answer from byte 8 ([`ask_design`]). Refused with byte 3: 1 malformed, 3 while the FPGA has no supply, 7 while the block is off |
 //! | `0xDD` the record of a failure on USB 3 ([`crate::failure`]) | byte 2: 0 read: 4 and 5 from where; 1 forget it; 2 switch behaviours on, byte 3: exactly these ([`crate::failure::BEHAVIOURS`]; 0 is as after a start) | byte 3: 1 while one is held; 4 and 5: from where; 6: the behaviours that are on; 56 bytes of the record from byte 8, zeros without one. Refused with byte 3: 1 malformed. On USB 3 endpoint 0 gives the whole record too, also while a relay runs and while the command endpoints are dead: vendor request `0x4C` to the host for the device, value 0; value 1 gives the head of one of that moment |
 //!
@@ -40,6 +40,11 @@
 //! purpose: a host that got `DL32` back would take this for a working analyser and start a
 //! capture. The model is in the describe reply.
 //!
+//! On an analyser whose model byte is neither the DLA-32 Plus's nor the DLA-16 Plus's the FPGA
+//! gets no supply and no line of the board is driven. `0xD2` other than off, `0xD4`, `0xD5`, `0xD6`
+//! and `0xD7` are then refused with 9 in byte 3 ([`REFUSED_MODEL`]); the rest is answered, the way
+//! into the bootloader too.
+//!
 //! The FPGA's supply is switched on when the firmware starts, as FNIRSI's firmware does, so the
 //! FPGA loads the image in its flash and its JTAG port answers. `0xD2` with 2 makes it load
 //! that image anew, for example after the bootloader has written another one ([`crate::fpga`]).
@@ -50,7 +55,7 @@ use crate::Hardware;
 use crate::bus::{self, Heard};
 use crate::fpga::Fpga;
 use crate::hspi::{self, Ask, Config, Register};
-use crate::identity::VERSION as FIRMWARE_VERSION;
+use crate::identity::{VERSION as FIRMWARE_VERSION, is_known};
 use crate::lines::{Refusal, Setting};
 use crate::load::{self, Outcome, Request};
 use crate::usb3::{MODE_LEAVE, MODE_SURVEY, StreamTest, Survey, Trial};
@@ -58,6 +63,13 @@ use crate::usb3_control::STREAM_BURST;
 
 /// A command is refused with this while a relay runs, which goes on.
 pub const REFUSED_RELAYING: u8 = 8;
+
+/// A command that would drive a line on the board is refused with this while the analyser's model
+/// is not known.
+pub const REFUSED_MODEL: u8 = 9;
+
+/// A relay is refused with this: the design is made for another model than the analyser's.
+pub const REFUSED_DESIGN: u8 = 10;
 
 /// The commands that show that a new program has begun, or that this one is leaving: they end a
 /// relay. Identifying the analyser (its version, its description), a new stream, loading a
@@ -97,11 +109,25 @@ pub fn during_relay(command: &[u8]) -> DuringRelay {
 
 /// The reply to a command that is refused because a relay runs.
 pub fn refuse_relaying(command: &[u8], reply: &mut Reply) -> bool {
+    refuse(command, reply, REFUSED_RELAYING)
+}
+
+fn refuse(command: &[u8], reply: &mut Reply, why: u8) -> bool {
     *reply = [0; REPLY_BYTES];
     reply[0] = MARK;
     reply[1] = command.get(1).copied().unwrap_or(0);
-    reply[3] = REFUSED_RELAYING;
+    reply[3] = why;
     true
+}
+
+/// Whether a command would switch the FPGA's supply on, load a design, or drive a line to the FPGA
+/// or its flash. The link to the FPGA (`0xDC`) needs the supply and is refused without it.
+fn drives_the_board(command: &[u8]) -> bool {
+    match command.get(1) {
+        Some(&FPGA_SUPPLY) => command.get(2) != Some(&SUPPLY_OFF),
+        Some(&(SET_LINE | FLASH | LISTEN | LOAD)) => true,
+        _ => false,
+    }
 }
 
 /// Every reply is this long.
@@ -239,8 +265,10 @@ pub const SUPPLY_OFF_AND_ON: u8 = 2;
 
 type Reply = [u8; REPLY_BYTES];
 
+mod free;
+pub use free::{ASKS, FIRST_ASK_MS, HIGH_MS, HIGHEST_THRESHOLD, LINK_LEFT_MS};
 mod health;
-pub use health::{LOAD_MS, SILENT_TRIES};
+pub use health::{LOAD_MS, SILENT_TRIES, UNKNOWN_MODEL};
 mod watch;
 pub use watch::{HOST_SILENT_MS, LIGHT_AGAIN_MS, OFF_AGAIN_MS, TRIES};
 
@@ -345,7 +373,7 @@ impl Commands {
             model,
             link,
             stay: false,
-            fpga: Fpga::new(),
+            fpga: Fpga::new(is_known(model)),
             load: None,
             usb3_trial: None,
             usb3_tried: None,
@@ -446,7 +474,8 @@ impl Commands {
         reply[2] = 1;
     }
 
-    /// What the firmware does once when it starts: it switches the FPGA's supply on.
+    /// What the firmware does once when it starts: it switches the FPGA's supply on, on a model it
+    /// knows. Before this it has driven nothing on the board.
     pub fn start<H: Hardware>(&mut self, hardware: &mut H) {
         // A restart of the chip alone leaves the flash as it was, and after a load over USB
         // it is asleep: the FPGA would ask it for an image without end.
@@ -461,7 +490,10 @@ impl Commands {
         };
         self.watch.heard();
         self.note_start();
-        self.host_takes_the_fpga(hardware, code);
+        if !self.fpga.is_known() && drives_the_board(command) {
+            return refuse(command, reply, REFUSED_MODEL);
+        }
+        self.host_takes_the_fpga(hardware, command);
         let [major, minor, patch] = FIRMWARE_VERSION;
         let mut result = [0; REPLY_BYTES];
         let mut done = true;
@@ -501,7 +533,7 @@ impl Commands {
                     | CAN_GUARD_OUTPUTS
                     | CAN_SAY_STATE
                     | CAN_RECORD_FAILURE;
-                result[13] = self.health.design_byte(self.fpga.is_on());
+                result[13] = self.health.design_byte(&self.fpga, self.host_works());
                 result[14] = self.health.usb2_byte(self.link);
             }
             ENTER_BOOTLOADER => {
@@ -589,6 +621,9 @@ impl Commands {
                         if self.link != LINK_USB3 {
                             done = false;
                             result[3] = REFUSED_WRONG_LINK;
+                        } else if relay && self.has_another_models_design() {
+                            done = false;
+                            result[3] = REFUSED_DESIGN;
                         } else if relay && !toggled {
                             done = false;
                             result[3] = REFUSED_HSPI_OFF;
@@ -893,8 +928,10 @@ mod tests {
     mod bench;
     mod edges;
     mod failure;
+    mod free;
     mod health;
     mod link;
+    mod model;
     mod relay;
     mod send;
     mod watch;

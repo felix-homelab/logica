@@ -42,8 +42,8 @@
   It works in your session, every action is recorded under its name, and you can undo it.
 - **Open software for the FNIRSI DLA-16 Plus and DLA-32 Plus.** Buffer and Stream capture up to
   1 GS/s, the hardware trigger and the PWM outputs, without the vendor program. An open
-  bootloader, firmware and FPGA design are being built in this repository. The bootloader is out
-  as an experimental release; no release carries the firmware or the design yet.
+  bootloader, firmware and FPGA design are being built in this repository. All three are out as
+  [experimental releases](docs/user/dla-firmware.md).
 - **Long captures stay small and quick.** Captures are stored as changes, not samples: in our
   [benchmarks](docs/development/benchmarks.md) five billion samples on eight channels are a
   14.5 MB file.
@@ -68,20 +68,20 @@
 
 ## Download
 
-Logica 0.3.0 is the latest release. Get it from the
-[Releases page](https://github.com/felix-homelab/logica/releases/latest):
+Get the latest release from the
+[Releases page](https://github.com/felix-homelab/logica/releases/latest). Its version stands in the
+file names where this table has `X.Y.Z`:
 
 | System | Desktop app | Command line only |
 |---|---|---|
-| **Windows** (x64) | `Logica-Setup-0.3.0.exe` | `logica-0.3.0-windows-x64.exe` |
-| **macOS** (Apple silicon) | `Logica-0.3.0-arm64.dmg` | `logica-0.3.0-macos-arm64` |
-| **Linux** (x64) | `Logica-0.3.0.AppImage` | `logica-0.3.0-linux-x64` |
+| **Windows** (x64) | `Logica-Setup-X.Y.Z.exe` | `logica-X.Y.Z-windows-x64.exe` |
+| **macOS** (Apple silicon) | `Logica-X.Y.Z-arm64.dmg` | `logica-X.Y.Z-macos-arm64` |
+| **Linux** (x64) | `Logica-X.Y.Z.AppImage` | `logica-X.Y.Z-linux-x64` |
 
 `SHA256SUMS` is there to check a download. The installers carry no certificate that says who made
 them, so your system asks once whether you trust them; [install](docs/user/install.md) says what to
 click, and how to set up the analyser (nothing on macOS, the WinUSB driver on Windows, a udev rule
-on Linux). macOS may say that Logica 0.3.0 is damaged. It is not: [one command](docs/user/install.md#macos-says-that-logica-is-damaged)
-opens it.
+on Linux).
 
 ## Try it in two minutes, without hardware
 
@@ -154,19 +154,21 @@ down: [firmware](devices/fnirsi-dla/docs/FIRMWARE.md) ·
 
 Logica's own firmware and FPGA design against FNIRSI's on the DLA-32 Plus, in short. The full
 comparison, with what was and was not measured, is in
-[PERFORMANCE.md](devices/fnirsi-dla/docs/PERFORMANCE.md). Measured on one analyser on 2026-12-27, the
-plug-ins again on 2026-12-29.
+[PERFORMANCE.md](devices/fnirsi-dla/docs/PERFORMANCE.md). Measured on one analyser: side by side on
+2026-12-27 and 29 with an older image of ours, and the released DLA firmware 0.1.0 alone on
+2026-12-30 and 31.
 
-| | FNIRSI's (as delivered) | Logica's own (experimental, in no release) |
+| | FNIRSI's (as delivered) | Logica's own (0.1.0, experimental) |
 |---|---|---|
 | Loss with real signals, 2 to 32 channels | none | none |
 | Stream, highest rate offered | 1 GS/s on 2 channels to 50 MS/s on 32 | the same |
 | Loss reported | no | yes |
-| Trigger edge in a stream | samples 1 to 31 in 37 of 40 captures, 3 without it at the start | sample 32 in 30 of 30 |
-| Stop | 0.5 s (Logica's own wait) | 0.04 s at most |
-| Threshold | -5 to +5 V | fixed; choosing it is planned |
-| Buffer mode, DLA-16 Plus | yes (the DLA-16 Plus not run with Logica) | no |
-| Inputs silent after plugging in | none in 8 of 8 | up to all 32 (open fault) |
+| Trigger edge in a stream | samples 1 to 31 in 37 of 40 captures, 3 without it at the start | sample 32 every time |
+| Stop | 0.5 s (Logica's own wait) | 0.04 s at most (older image) |
+| Threshold | -5 to +5 V | -5.1 to +5.1 V on the DLA-32 Plus |
+| Buffer mode, USB 2, PWM change during a capture | yes | no |
+| DLA-16 Plus | yes (not run with Logica) | an experimental package, not run on that model |
+| Inputs stuck after plugging in | none in 8 of 8 | none in 10 of 10; a wire above about 2 V can still do it ([#449](https://github.com/felix-homelab/logica/issues/449)) |
 
 Want another analyser supported? [Writing a driver](docs/development/drivers.md) says how; a
 driver is one crate under `devices/`.

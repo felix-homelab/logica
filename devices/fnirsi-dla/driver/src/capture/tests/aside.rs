@@ -66,7 +66,8 @@ impl Wire {
     fn open(&self) -> OurAnalyser<UsbLink<Wire>> {
         let wire = Self(Arc::clone(&self.0), self.bus().plugged);
         let firmware = Firmware::identify(UsbLink::new(wire)).unwrap();
-        let analyser = OurAnalyser::new(firmware, dla_info()).with_report(fast_release(false, true));
+        let mut analyser = OurAnalyser::new(firmware, dla_info()).with_report(fast_release(false, true));
+        analyser.pause = |_| {};
         analyser.with_outputs_kept_every(Duration::from_millis(20)).unwrap()
     }
 

@@ -26,6 +26,19 @@ pub struct FirmwareIn {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FirmwareUpdateIn {
+    /// A device id from device.list.
+    pub device: String,
+    /// The firmware file: a path on the machine running the engine.
+    pub path: String,
+    /// The person ticked what firmware.inspect gave as `confirm`. A file that needs it is refused
+    /// without.
+    #[serde(default)]
+    pub confirmed: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FirmwareUpdateOut {
     /// What was done, as a sentence.
@@ -39,7 +52,7 @@ struct Opened {
     model: String,
 }
 
-fn open(e: &mut Engine, ctx: &Ctx, i: &FirmwareIn) -> Result<Opened, CommandError> {
+fn open(e: &mut Engine, ctx: &Ctx, device: &str, path: &str) -> Result<Opened, CommandError> {
     if ctx.actor != Actor::User {
         return Err(err(
             ErrorCode::NotAllowed,
@@ -49,15 +62,15 @@ fn open(e: &mut Engine, ctx: &Ctx, i: &FirmwareIn) -> Result<Opened, CommandErro
             ),
         ));
     }
-    let found = entry_to_use(e, &i.device, |info| info.problem.is_some())?;
+    let found = entry_to_use(e, device, |info| info.problem.is_some())?;
     if let Some(why) = found.info.problem {
         let (model, later) = (&found.info.model, asked_later(e));
         return Err(err(ErrorCode::InvalidInput, format!("{model} cannot be updated. {why}{later}")));
     }
     let model = found.info.model;
-    use_lease(e, &i.device, &ctx.actor)?;
-    need_free(e, &i.device)?;
-    if e.devices.contains_key(&i.device) {
+    use_lease(e, device, &ctx.actor)?;
+    need_free(e, device)?;
+    if e.devices.contains_key(device) {
         return Err(err(
             ErrorCode::InvalidInput,
             format!(
@@ -65,32 +78,41 @@ fn open(e: &mut Engine, ctx: &Ctx, i: &FirmwareIn) -> Result<Opened, CommandErro
             ),
         ));
     }
-    let unreadable =
-        |x: std::io::Error| err(ErrorCode::Failed, format!("{} could not be read: {x}.", i.path));
-    let driver = e.catalogue.iter().find(|c| c.1.id == i.device).map_or(0, |c| c.0);
-    let size = std::fs::metadata(&i.path).map_err(unreadable)?.len();
+    let unreadable = |x: std::io::Error| err(ErrorCode::Failed, format!("{path} could not be read: {x}."));
+    let driver = e.catalogue.iter().find(|c| c.1.id == device).map_or(0, |c| c.0);
+    let size = std::fs::metadata(path).map_err(unreadable)?.len();
     if size > e.drivers[driver].most_firmware_bytes() {
         return Err(err(
             ErrorCode::InvalidInput,
             format!(
-                "{} is {size} bytes, more than any firmware file for the {model}; choose the firmware file.",
-                i.path
+                "{path} is {size} bytes, more than any firmware file for the {model}; choose the firmware file."
             ),
         ));
     }
-    let file = std::fs::read(&i.path).map_err(unreadable)?;
-    let target = e.drivers[driver].firmware(&i.device).map_err(|x| err(ErrorCode::Failed, x.0))?;
+    let file = std::fs::read(path).map_err(unreadable)?;
+    let target = e.drivers[driver].firmware(device).map_err(|x| err(ErrorCode::Failed, x.0))?;
     Ok(Opened { target, file, model })
 }
 
 pub(crate) fn inspect(e: &mut Engine, ctx: &Ctx, i: FirmwareIn) -> Result<Done, CommandError> {
-    let Opened { mut target, file, .. } = open(e, ctx, &i)?;
+    let Opened { mut target, file, .. } = open(e, ctx, &i.device, &i.path)?;
     let plan = target.plan(&file).map_err(|x| err(ErrorCode::Failed, x.0))?;
     Ok(Done::query(out(&plan)))
 }
 
-pub(crate) fn update(e: &mut Engine, ctx: &Ctx, i: FirmwareIn) -> Result<Done, CommandError> {
-    let Opened { mut target, file, model } = open(e, ctx, &i)?;
+pub(crate) fn update(e: &mut Engine, ctx: &Ctx, i: FirmwareUpdateIn) -> Result<Done, CommandError> {
+    let Opened { mut target, file, model } = open(e, ctx, &i.device, &i.path)?;
+    // asked about the bytes that are written, not about what was inspected before
+    let needs = target.confirm(&file).map_err(|x| err(ErrorCode::Failed, x.0))?;
+    if let Some(confirm) = needs.filter(|_| !i.confirmed) {
+        return Err(err(
+            ErrorCode::NotAllowed,
+            format!(
+                "{} Nothing was written: the person has to confirm this in the update dialog first.",
+                confirm.warning
+            ),
+        ));
+    }
     // one event per step and per hundredth of the way, not one per page written
     let mut last = (String::new(), u64::MAX);
     let result = target.run(&file, &mut |p| {

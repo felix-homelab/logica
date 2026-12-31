@@ -5,7 +5,9 @@ use super::*;
 
 /// The analyser as the adapter opens it: firmware that can asks the design for its report.
 fn opened(bench: &mut Bench) -> OurAnalyser<&mut Bench> {
-    OurAnalyser::opened(Firmware::identify(bench).unwrap(), dla_info())
+    let mut device = OurAnalyser::opened(Firmware::identify(bench).unwrap(), dla_info());
+    device.pause = |_| {};
+    device
 }
 
 #[test]
@@ -23,6 +25,25 @@ fn an_analyser_opened_offers_what_its_design_reports() {
         "asked until two agree"
     );
     assert_eq!(bench.fake.chip.link, None, "the block is off until a capture");
+}
+
+#[test]
+fn an_analyser_opened_with_the_other_models_design_says_so() {
+    use logica_dla_firmware::identity::MODEL_DLA16;
+    for (analyser, made_for, right) in [
+        (MODEL_DLA32, None, true),
+        (MODEL_DLA32, Some(MODEL_DLA32), true),
+        (MODEL_DLA32, Some(MODEL_DLA16), false),
+        (MODEL_DLA16, Some(MODEL_DLA16), true),
+        (MODEL_DLA16, None, false),
+    ] {
+        let mut report = crate::ours::tests::design::fast_report();
+        report.features.model = made_for;
+        let mut bench = Bench::new(analyser, &[]);
+        bench.fake.chip.report = Some(report.encode().unwrap());
+        let why = opened(&mut bench).design_is_for_another_model();
+        assert_eq!(why.is_none(), right, "{analyser:#x} {made_for:x?}: {why:?}");
+    }
 }
 
 #[test]

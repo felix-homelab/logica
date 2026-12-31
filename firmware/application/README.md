@@ -1,14 +1,11 @@
 # The firmware
 
-**A skeleton. It runs on one DLA-32 Plus since 2026-12-14, where it does what is listed
-below. With a capture design of ours loaded from the bench it captures on USB 3, and nothing
-here is for installing.** This is the start of Logica's own firmware for the CH569 of the FNIRSI DLA-16/32
+**Experimental. It has run on one DLA-32 Plus and, as a trial build, on one DLA-16 Plus.** With the FPGA
+design of its package it captures on USB 3; [the page for owners](../../docs/user/dla-firmware.md) says
+what was tried. This is Logica's own firmware for the CH569 of the FNIRSI DLA-16/32
 Plus: the application that [our bootloader](../bootloader/README.md) starts. Where it is going,
 and in which order, is in [the firmware note](../README.md).
 
-An analyser that runs it captures only on the bench: the capture design is loaded with the
-bench tool, there is no threshold in volts, and only the inputs and fast designs take a
-capture's start.
 FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's file, with
 "Update firmware…" in the app (ADR 0016).
 
@@ -71,8 +68,13 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   With bit 5 of byte 12 it also says in byte 13 what it knows of the design and in byte 14 why
   it is on USB 2 ([below](#what-describe-says-of-the-design-and-of-usb-2)).
 - **Reads the model** from the factory block of the code flash, the way FNIRSI's firmware does
-  ([mcu-firmware.md](../../devices/fnirsi-dla/docs/mcu-firmware.md), "Model selection"). A
-  model it does not know is passed on as it is.
+  ([mcu-firmware.md](../../devices/fnirsi-dla/docs/mcu-firmware.md), "Model selection"). On
+  any other model than the DLA-32 Plus and the DLA-16 Plus, and when the block cannot be read, it
+  drives no line of the board and gives the FPGA no supply, as it does not know what the pins
+  reach there. The byte is passed on as it is, USB answers, and describe says why (6 in byte 13).
+  The commands that would switch the supply on, load a design or drive a line (`0xD2`, `0xD4` to
+  `0xD7`) are refused with 9; the way into the bootloader stays open. Tested on the computer and
+  in the emulator, not on a device (#454).
 - **Goes back to the bootloader when asked**, without a flash write: `0xD1`, or the pair a
   host uses for FNIRSI's firmware, boot selection `0x89 01` and restart `0x90`. It leaves the
   bootloader's stay mark in the byte that survives a reset; the bootloader then waits and says
@@ -339,10 +341,12 @@ cargo run --release -p logica-dla-emulator -- fw.bin
 a host behind it and the HSPI block with a design behind it. It brings the image up on USB 3,
 starts a relay and the test stream, and fails when fewer than 95 % of the whole bursts are
 followed on the short path, when a relay is slower than frames that come at 256 MB/s, when a
-burst is armed with the wrong packet, or when a command beside a stream gets no reply. CI runs it
-on every image. It is there because the relay once lost a tenth of its rate while every unit test
-passed ([#356](https://github.com/felix-homelab/logica/issues/356)): each function was right, and
-the loop around them was too slow.
+burst is armed with the wrong packet, or when a command beside a stream gets no reply. It also
+starts the image with a model byte it does not know and with an empty factory block: it must
+answer and drive none of the MCU's port pins. CI runs it on every image. It is there because the
+relay once lost a tenth of its rate while every unit test passed
+([#356](https://github.com/felix-homelab/logica/issues/356)): each function was right, and the
+loop around them was too slow.
 
 Its times are the measured ones: 13.3 µs from a "ready" to the event at the burst's end, and
 register accesses that cost 8 cycles more than an instruction to read from the USB block. A link
@@ -396,11 +400,13 @@ a driver from before ignores them.
 | Byte 13 | The design |
 |---|---|
 | 0 | the FPGA has no supply |
-| 1 | starting: it loads its image, or has not been asked yet |
+| 1 | starting: it loads its image, has not been asked yet, or the [inputs are being freed](#freeing-the-inputs-at-the-start) |
 | 2 | answered with a report of interface 1 |
 | 3 | silent, also after one reload |
 | 4 | its report names another interface (tag 14, [packed-stream.md](../../devices/fnirsi-dla/docs/packed-stream.md)) |
 | 5 | answered with something that is not a report |
+| 6 | the analyser's model is not known, so the FPGA has no supply |
+| 7 | its report names another model than the analyser's, so the firmware took its supply away |
 
 | Byte 14 | On USB 2 because |
 |---|---|
@@ -419,9 +425,158 @@ silent. There is no such reload after a command that takes the supply or the FPG
 `0xD4`, `0xD5`, `0xD6`, `0xD7`), so a design loaded from the bench stays. A command that needs the
 supply while the reload is under way waits for its end.
 
+A design for the other model (tag 16; without the tag it is a DLA-32 Plus's) has its inputs on other
+pins. As soon as its report says so, a relay is refused with 10, and the supply goes once the host
+does not have the HSPI block. It stays off until a command or a load starts a design, which is then
+looked at anew. Such a design is not sent the frame that frees the inputs (below), nor restarted for
+it. The FPGA loads its design by itself, so it does run for the moment until it answers;
+both models' designs drive the same pins and start with the outputs off (#454). Tested on the
+computer only.
+
 The driver turns these into the sentence in the device list and at opening (`driver/src/why.rs`);
-an analyser whose design is starting, silent, of another interface or not reporting is listed as
+an analyser whose design is starting, silent, of another interface, for another model or not reporting is listed as
 one that cannot capture.
+
+### Freeing the inputs at the start
+
+An input pin that is high when the FPGA's supply comes on is held high afterwards: at rest it ignores
+its wire and the threshold, and a fast signal on it may not be seen at all
+([#449](https://github.com/felix-homelab/logica/issues/449)). After plugging in that is the state of
+all 32 inputs, presumably because no design drives the threshold yet and the open inputs then rest
+high. So the firmware
+restarts the FPGA once, at the highest threshold, which pulls the pins low (`src/commands/free.rs`):
+
+1. Once a computer is there, it asks the design for its report, from 1.8 s after the supply came on.
+2. It sends a start frame with duty 0 and sign 1, the highest threshold there is, about 9.3 V. Nothing
+   is captured, as sampling begins with the first credit and none is given.
+3. After 0.2 s it switches the supply off, and after 0.2 s on again. The design loads anew and has its
+   normal threshold from then on.
+
+Describe says "starting" until the second start has answered, 4.15 s after plugging in instead of
+about 2 s. It happens once for each start of the firmware, and once more after
+the reload of a silent design. It is never done over and over: a design that stays silent is asked 16
+times and then left to the check above. A design of an interface above 2 is sent nothing. The release
+design has interface 2, so after the restart describe says 4 and the host asks the design itself, as
+before.
+
+Beside commands of the host:
+
+- A host that has the link to the FPGA, or an output on, keeps the design as it is. The restart comes
+  when it has left the design alone for 1 s.
+- `supply off`, `supply reload` and `0xD6` have the highest threshold set first, so their own restart
+  frees the inputs too. They take 0.2 s longer. With 10 s between
+  `supply off` and `supply on` it still works: wires that were HIGH and came off 1 s before `supply on`
+  left no input silent (one round; 25 with the firmware from before).
+- A command that takes the supply or the FPGA in hand ends the firmware's own restart, as what the
+  host loads next would be lost. If it comes before the design has answered, in the first 2 s, the
+  inputs stay held until the next `supply reload`. Logica sends no such command.
+- A command for the link during the restart waits until the supply is back, not until the design has
+  loaded, about 1.9 s later. A capture sent in that time finds no design. Only a host that had the link in
+  the first seconds and then left it for 1 s can meet this.
+
+Measured on 2026-12-29 with the design `4e2f4f03` on one DLA-32 Plus, by commands from the computer
+with the same two times. All 32 inputs were held before each round. The numbers are the inputs without
+an edge from a 20 M steps/s signal, and the rounds; sign 0 with duty 0 was tried first and is about
+2.6 V:
+
+| The wires during the restart | Sign 1, duty 0 | Sign 0, duty 0 | Normal threshold |
+|---|---|---|---|
+| open | 0, 5 of 5 | 0, 12 of 12 | 24, 4 of 4 |
+| LOW | 0, 5 of 5 | 0, 12 of 12 | 24, 3 of 3 |
+| HIGH, then open before the supply returns | 0, 5 of 5 | 0, 12 of 12 | 24, 2 of 2 |
+| HIGH until the signal begins, as an idle UART (10 k to 20 M steps/s) | not run | 0, 12 of 12 | 0, 2 of 2 |
+| on a weak pull-up until the first LOW, as I2C (100 k and 400 k steps/s) | not run | 0, 6 of 6 | 0, 2 of 2 |
+| **HIGH throughout, then open, then the signal** | **24, 3 of 3** | **24, 2 of 2** | 24, 1 of 1 |
+
+- **Sign 1 frees more:** one input (IN23) whose wire rested at 1.0, 1.2 or 1.8 V through the restart came
+  out free with sign 1 and held with sign 0. At 2.2 V and more it was held with both. A real signal of
+  1.8 or 2.5 V was not tested, as the test board cannot switch such levels fast.
+- **Known gap:** a wire above about 2 V during the restart can leave its input held, also with 2.5 V
+  logic ([at a level](#an-input-at-a-level-while-plugging-in)). In these rounds the first edge of a
+  3.3 V signal that drove the wires to 0 V freed them. When they came off without going LOW they stayed
+  held. With sign 0, going down to 0.2 V did not free an input that had rested at 1.2 to 3.1 V. So the
+  remedy is to plug in again with that wire off or at 0 V, and not to wait for a signal. Freeing the inputs in the running design is an idea for later
+  ([#457](https://github.com/felix-homelab/logica/issues/457)).
+- **From outside** a held input is freed by a wire that is driven HIGH, for a millisecond or a second, and
+  then switches without being let go: 0 silent in 20 of 20 rounds. A HIGH that is let go, or a LOW
+  alone, did not free them. A fast signal alone is not reliable (2026-12-30, below).
+- After the restart all 32 inputs read 0 V and 3.3 V right, 15 of 15 with sign 1 and 40 of 40 with
+  sign 0. In the first capture that is possible, about 2.07 s after the supply returned, 1.5 V read
+  HIGH and 0 V LOW, as at the normal threshold: 5 of 5 after sign 0 and 3 of 3 after sign 1.
+- The shortest times that worked were 20 ms at the high threshold and 50 ms without the supply; the
+  shortest cut two commands can make, about 10 ms, did not work. Duty 200 did not work either.
+- Cutting the first load short does not help: the design has to run with the high threshold.
+
+**By itself, in real pulls** (2026-12-29, one DLA-32 Plus): a trial image of this firmware, 0.0.202 with
+the design `4e2f4f03`, was plugged in cold 14 times. No input was silent in the first signal, and all 32
+read 0 V and 3.3 V right every time:
+
+| The wires while plugging in | Pulls | First signal, steps/s | Silent inputs |
+|---|---|---|---|
+| open | 6 | 20 M (4), 8 M, 10 k | 0 |
+| LOW | 4 | 20 M (3), 8 M | 0 |
+| HIGH, open 0.5 s and 2 s after USB came up | 2 | 20 M | 0 |
+| HIGH until the first edge, as an idle UART | 2 | 20 M, 8 M | 0 |
+
+- With the wires open, IN2 (once IN6 too) still read HIGH at rest at a raised threshold, as a held input
+  does. It saw the first signal all the same. The test board pulls IN2 up with 47 kOhm, so its wire
+  rests at 2.6 to 2.8 V when the board lets it go.
+- The known gap, HIGH throughout and then open, was not among the pulls. By `supply off` and
+  `supply on` with the same image it left 25 inputs silent, 2 of 2 rounds, and none when the wires
+  stayed HIGH until the first edge.
+- Logica 0.3.1, asked right after plugging in, said that the design is still starting; the next connect
+  went through (2 pulls).
+- Unit tests cover the steps with a made-up chip; the emulator only checks the stream.
+
+#### An input at a level while plugging in
+
+Measured on 2026-12-30 on one DLA-32 Plus with firmware 0.0.203, a trial image with this restart, and the
+release's design (CRC-32 `c3d1d354`). IN23 was at the level, the other wires were let go. "Held" means that
+the input reads HIGH at the highest threshold and stays HIGH when its wire goes to 0 V.
+
+| Level on IN23 | Plugged in | Restarted by command (`supply off`, 1 s, `supply on`) |
+|---|---|---|
+| 0 V | free, 2 of 2 | free, 3 of 3 |
+| 1.2 V | free, 3 of 3 | free, 3 of 3 |
+| 2.5 V | **held, 1 of 1** | free, 3 of 3 |
+| 3.1 V | not run | held, 3 of 3 |
+| 3.3 V | not run | held, 3 of 3 |
+
+- **A restart by command is milder than plugging in,** so a level that is free there can still be held after
+  plugging in. `supply reload` held nothing at any level, one round each.
+- **IN2 was held after plugging in too,** at the 2.6 to 2.8 V of its pull-up.
+- **A fast signal does not free a held input reliably.** About 0.3 s into 20 M steps/s IN23 still had no edges, 6
+  of 6. After the signal it was free in 4 of 6 and held in 2; one slow pulse of 3.3 V and back to 0 V then
+  freed those two. A wire driven from 3.3 V straight to 0 V freed it at once, the one time it was tried.
+
+### The package of 0.1.0 on a device
+
+On 2026-12-30 and 31 on one DLA-32 Plus, with the images of the release workflow's trial run (firmware
+CRC-32 `4fd0ac6c`, design `c3d1d354`), installed through Logica 0.4.0's window. One input of the test analyser
+was recorded but not judged, so 31 inputs were compared at 32 channels, and one in the 12-hour run's part
+with 2 channels.
+
+| What | Result |
+|---|---|
+| 2 channels at 1 GS/s, 4 at 500 MS/s, 8 at 250, 16 at 125, 32 at 50, 8 s each; ten lower rates, 3 s each | no drop, no wrong edge |
+| **12 hours in a row,** streams at 24 M steps/s: 32 channels at 50 MS/s for 4.5 h, 8 at 250 for 2 h, 16 at 125 for 1 h, 4 at 500 and 2 at 1 GS/s for 45 min each; then 363 captures with random settings in 3 h | no finding, no drop reported; every input's edges compared every 10 s |
+| Triggers on an edge, 4 to 32 channels, up to 500 MS/s | 39 of 39 |
+| Triggers at 1 GS/s, 1 and 2 channels: edges, levels, an input that is not captured, a wait for a single edge | 208 of 208 captures right. With the input that is not captured (20), the moment of the trigger cannot be seen in the data |
+| Triggers at 1, 2 and 5 MS/s, 1 to 32 channels | 72 of 72 |
+| 2 to 16 trigger levels in turn, the signal stepped by the program | 24 of 24, at the last step and not before |
+| Short captures with changing settings, some stopped early or while waiting for the trigger | 240 of 240 |
+| The FPGA restarted by command with signals running | 20 of 20, all 32 inputs right in the first capture |
+| Threshold on IN23 | 0.8, 1.5, 2.2 and 2.9 V met within 9 mV |
+| All wires switching between 0 and 3.3 V | every edge right at 0.9 to 2.0 V. At 0.5, 2.5 and 2.9 V extra short pulses, no edge missing |
+| Cold starts | 10 of 10, ready after 4.2 to 4.3 s, no silent input |
+| The cable pulled while Logica 0.4.0 wrote the FPGA image, at its start and at about half | the bootloader waited ("the FPGA image is not whole"); the same update then went through, 2 of 2 |
+
+- **The extra pulses** come with the other wires' edges and grow with the number of wires that switch: none with
+  4 at once. Whether the wires, the test board or the analyser's input circuit cause them is open.
+- **On a busy signal the trigger is not always the first match:** an earlier one can lie in the 32 samples
+  before it (seen in 8 captures). Why was not looked into.
+- **Not run:** a power cut while the MCU firmware or the record is written, or during a start; cold starts on
+  another port or after 10 minutes without power; the PWM outputs on a DLA-32 Plus; another computer.
 
 ### Two images that both say 0.1.0
 
@@ -570,7 +725,7 @@ named analyser out.
 
 On Windows the tool needs the WinUSB driver for the device. Windows chooses by the ID, not by the
 name, and binds WCH's CH375 driver to the firmware and the bootloader where that driver is installed
-(seen 2026-12-14); Zadig gives the device WinUSB.
+(seen 2026-12-14 on a DLA-32 Plus and 2026-12-29 on a DLA-16 Plus); Zadig gives the device WinUSB.
 
 ## The relay's short path and asking the design
 
@@ -669,6 +824,15 @@ On Windows the device first came up with WCH's CH375 driver, as expected; with t
 driver (Zadig) `dla_fw` and the driver's list work. The installation itself was done through
 WCH's driver library with a tool outside the repository, which ran this repository's update
 logic unchanged.
+
+### On a DLA-16 Plus, a trial build (2026-12-29)
+
+One DLA-16 Plus, tested by its owner: image 0.0.204 (CRC-32 `315371d7`) with the design of build 391,
+under **another bootloader, not ours**. The image is this firmware with an addition for that
+bootloader, which is not in the repository. It took the model from the factory block, gave the FPGA its
+supply, passed on every sample at the top rates, and switched the outputs. What was measured is in
+[gateware/fast](../../gateware/fast/README.md#on-a-dla-16-plus-2026-12-29). **Not shown there: our
+bootloader and the release's package on this model.**
 
 ### The relay's short path, installed (2026-12-20)
 

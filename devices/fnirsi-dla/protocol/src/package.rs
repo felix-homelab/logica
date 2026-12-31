@@ -43,10 +43,18 @@ pub const TAG_FPGA: u32 = 6;
 /// Tag 7: a package for tests, not for an analyser. No body. It is not optional, so that a
 /// reader that does not know it refuses the package.
 pub const TAG_TEST: u32 = 7;
+/// Tag 8: our firmware has never run on the model the package is for ([`RAN_ON`]). No body. It is
+/// not optional: a Logica that cannot ask the person about it refuses the package.
+pub const TAG_NEVER_RAN: u32 = 8;
 /// Tag 1 with bit 31: the design's name, as its report has it: 1 to [`MOST_NAME_BYTES`] bytes.
 pub const TAG_NAME: u32 = OPTIONAL | 1;
 /// Tag 2 with bit 31: the Git commit both images were built from, 20 bytes.
 pub const TAG_COMMIT: u32 = OPTIONAL | 2;
+
+/// The models our firmware has run on. A model gets in here once an owner has reported that it
+/// works there. A package for any other one carries [`TAG_NEVER_RAN`], and the person has to say
+/// that they know before it is installed.
+pub const RAN_ON: &[u8] = &[MODEL_DLA32];
 
 /// The family in tag 1: the FNIRSI DLA-16/32 Plus.
 pub const FAMILY_DLA: u8 = 1;
@@ -103,6 +111,8 @@ pub enum PackageError {
     /// Writing only: the design has an interface number that the firmware beside this code does not
     /// work with.
     OtherInterface { design: u32 },
+    /// Writing only: for a model our firmware has never run on, without saying so.
+    NotMarked { model: u8 },
 }
 
 impl fmt::Display for PackageError {
@@ -175,6 +185,11 @@ impl fmt::Display for PackageError {
                 f,
                 "The FPGA design has interface {design}, and the MCU firmware works with {INTERFACE} to {INTERFACE_CHANGES}. They cannot be a pair."
             ),
+            Self::NotMarked { model } => write!(
+                f,
+                "Logica's firmware has never run on a {}, and the package has to say so.",
+                name(model)
+            ),
         }
     }
 }
@@ -199,6 +214,8 @@ pub struct Package<'a> {
     pub commit: Option<[u8; 20]>,
     /// For tests only: [`Package::check_for`] refuses it.
     pub test: bool,
+    /// Marked: our firmware has never run on this model. [`Package::never_ran`] is what decides.
+    pub marked_never_ran: bool,
 }
 
 /// Whether `file` starts like a package. It may still be damaged or too new to read.
@@ -240,6 +257,13 @@ fn put(file: &mut Vec<u8>, tag: u32, body: &[&[u8]]) {
 }
 
 impl<'a> Package<'a> {
+    /// Whether our firmware has never run on the model the package is for, as far as the package
+    /// or this version of Logica knows. A package without the mark, from before there was one, is
+    /// so held to the same.
+    pub fn never_ran(&self) -> bool {
+        self.marked_never_ran || !RAN_ON.contains(&self.model)
+    }
+
     /// What the reader and the writer both hold a package to.
     fn check(&self) -> Result<(), PackageError> {
         if model_name(self.model).is_none() {
@@ -261,10 +285,14 @@ impl<'a> Package<'a> {
     /// it. Refused when a reader would refuse it, or when the firmware that is built beside this code
     /// does not work with the design: it does with its own interface, [`INTERFACE`], and with
     /// [`INTERFACE_CHANGES`], in which only the stream differs, which the firmware passes on unread.
+    /// Refused too without the mark a model outside [`RAN_ON`] needs.
     pub fn encode(&self) -> Result<Vec<u8>, PackageError> {
         self.check()?;
         if !(INTERFACE..=INTERFACE_CHANGES).contains(&self.interface) {
             return Err(PackageError::OtherInterface { design: self.interface });
+        }
+        if self.never_ran() && !self.marked_never_ran {
+            return Err(PackageError::NotMarked { model: self.model });
         }
         let mut file = Vec::with_capacity(self.application.len() + self.fpga.len() + 256);
         file.extend_from_slice(&MARK);
@@ -279,6 +307,9 @@ impl<'a> Package<'a> {
         }
         if self.test {
             put(&mut file, TAG_TEST, &[]);
+        }
+        if self.marked_never_ran {
+            put(&mut file, TAG_NEVER_RAN, &[]);
         }
         if let Some(name) = self.design {
             put(&mut file, TAG_NAME, &[name.as_bytes()]);
@@ -328,7 +359,8 @@ impl<'a> Package<'a> {
 
     fn fields(mut rest: &'a [u8]) -> Result<Self, PackageError> {
         let (mut model, mut version, mut bootloader, mut interface) = (None, None, None, None);
-        let (mut application, mut fpga, mut design, mut commit, mut test) = (None, None, None, None, false);
+        let (mut application, mut fpga, mut design, mut commit) = (None, None, None, None);
+        let (mut test, mut marked_never_ran) = (false, false);
         let mut last = 0;
         while !rest.is_empty() {
             let past = PackageError::Malformed("a field runs past the end");
@@ -356,6 +388,10 @@ impl<'a> Package<'a> {
                     exactly::<0>(body)?;
                     test = true;
                 }
+                TAG_NEVER_RAN => {
+                    exactly::<0>(body)?;
+                    marked_never_ran = true;
+                }
                 TAG_NAME => {
                     let name = core::str::from_utf8(body)
                         .map_err(|_| PackageError::Malformed("the design's name is not text"))?;
@@ -376,6 +412,7 @@ impl<'a> Package<'a> {
             design,
             commit,
             test,
+            marked_never_ran,
         };
         package.check()?;
         Ok(package)

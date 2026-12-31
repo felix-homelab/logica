@@ -103,6 +103,18 @@ An installed Logica therefore has to judge releases that did not exist when it w
 - Marking a release as a pre-release withdraws it from every app at its next check.
 - The list holds the newest 100 releases. A firmware release older than that is no longer found.
 
+## Note, 2026-12-29: one release for both models
+
+A firmware release holds the files for the DLA-32 Plus and the DLA-16 Plus, as the maintainer asked
+(#454). Nothing had been published before, so the first description has this form:
+
+- One tag, version, changelog, description and signature. The description is `logica-dla-X.Y.Z.json`
+  instead of `logica-dla32-X.Y.Z.json`. It has the firmware, which is the same for both, and a list
+  `models` with the package, the FPGA image and the needed versions of each.
+- `experimental` and `ran_on_this_model` say in the description that our firmware has never run on a
+  DLA-16 Plus. The files' names and the package say it too.
+- Logica does not tell owners of a DLA-16 Plus about new firmware by itself while that is so.
+
 ## The maintainer's answers
 
 All of 2026-12-27.

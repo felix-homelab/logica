@@ -1,7 +1,7 @@
-// Form controls, on React Aria: a switch with its explanation, a choice of a few options, and a
+// Form controls, on React Aria: a switch with its explanation, a tick box, a choice of a few options, and a
 // number field. Each takes a value and reports a change; none keeps state of its own.
 import { useId } from 'react';
-import { Input, Label, NumberField as AriaNumberField, Radio, RadioGroup, Switch as AriaSwitch, Text } from 'react-aria-components';
+import { Checkbox as AriaCheckbox, Input, Label, NumberField as AriaNumberField, Radio, RadioGroup, Switch as AriaSwitch, Text } from 'react-aria-components';
 
 export interface SwitchProps {
   label: string;
@@ -33,6 +33,23 @@ export function Switch({ label, note, value, onChange }: SwitchProps) {
         </span>
       )}
     </div>
+  );
+}
+
+export interface CheckboxProps {
+  /** What the person says by ticking it, as a sentence. */
+  label: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+}
+
+/** A tick for something the person agrees to before a button works; a setting is a `Switch`. */
+export function Checkbox({ label, value, onChange }: CheckboxProps) {
+  return (
+    <AriaCheckbox className="lg-check" isSelected={value} onChange={onChange}>
+      <span className="lg-check__box" aria-hidden="true" />
+      <span>{label}</span>
+    </AriaCheckbox>
   );
 }
 

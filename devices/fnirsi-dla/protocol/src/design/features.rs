@@ -4,7 +4,7 @@
 //! "The design reports itself"): the trigger, the threshold in volts, the outputs and the
 //! settings protocol. A design without a field does not have the feature; a reader that does not
 //! know the tag skips it. Added 2026-12-23 (#241). And tag 15, the blocks it sends, with
-//! tag 14, the interface number (#250).
+//! tag 14, the interface number (#250), and tag 16, the model it is made for (#454).
 
 // the fields are bit fields of a word, cut to their width on purpose
 #![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
@@ -29,6 +29,11 @@ pub const TAG_SETTINGS: u16 = 12;
 /// Tag 15: the blocks the design sends, besides plain ones and runs. One word of flags
 /// ([`BLOCKS_CHANGES`], [`BLOCKS_LEVELS`]). A design that has the field is of interface [`super::INTERFACE_CHANGES`].
 pub const TAG_BLOCKS: u16 = 15;
+
+/// Tag 16: the analyser the design is made for, one word, the model byte in bits 7:0
+/// ([`crate::ours::MODEL_DLA32`], [`crate::ours::MODEL_DLA16`]). The two boards have their inputs on
+/// other pins. Added 2026-12-29 (#454); every design from before it is a DLA-32 Plus's.
+pub const TAG_MODEL: u16 = 16;
 
 /// In tag 15's flags: the design sends blocks of changes (`packed::FLAG_CHANGES`, ADR 0021).
 pub const BLOCKS_CHANGES: u32 = 0x01;
@@ -86,6 +91,34 @@ pub struct ThresholdSetting {
     pub sign: bool,
     pub uv: i32,
 }
+
+/// What duty and sign give on the board of the **DLA-32 Plus**. The voltage comes from the board's
+/// filter behind the PWM and not from the design, so it holds for a design that does not say its own.
+///
+/// Measured on 2026-12-27 on one device, one input (IN23) and one evening: the level at which the
+/// input switches, at 10 duties from 0 to 512 with sign 0. They lie on 2.5871 V - 4.3747 mV * duty
+/// within 2.6 mV, rising and falling alike, in a band of noise of about 20 mV to each side. The
+/// level came from the test board, which knows it to about 7.5 mV; no meter was used. FNIRSI's
+/// firmware on the same input agrees within 20 mV. Sign 1 was measured on 2026-12-29 on the same input,
+/// from 0.5 V to 3.1 V, within 6 mV of 9.316 V - 4.382 mV * duty.
+///
+/// **Below 0.2 V and above 3.1 V the voltage is calculated from these lines, not measured**
+/// (`bench/threshold.md`). Sign 0 has the finer steps, so [`ThresholdCaps::setting`] takes it as far
+/// as it reaches, to 2.58 V, and sign 1 from 2.59 V: both are measured there.
+///
+/// The inputs settle within 39 ms after the largest jumps, a change of sign among them. A change of
+/// sign alone, at the same voltage, disturbs them for up to 22 ms. So every change waits; 100 ms are
+/// taken.
+pub const BOARD_THRESHOLD: ThresholdCaps = ThresholdCaps {
+    steps: 2_048,
+    settle_us: 100_000,
+    lowest_uv: -5_100_000,
+    highest_uv: 5_100_000,
+    signs: [
+        ThresholdLine { at_zero_uv: 2_587_100, per_step_uv: -4_375 },
+        ThresholdLine { at_zero_uv: 9_316_000, per_step_uv: -4_382 },
+    ],
+};
 
 impl ThresholdCaps {
     /// The setting nearest to `uv`, or `None` when neither sign reaches it (its range is not
@@ -149,6 +182,9 @@ pub struct Features {
     pub takes_levels: bool,
     /// Its interface number ([`super::TAG_INTERFACE`]); `None` when it does not say, which is 1.
     pub interface: Option<u32>,
+    /// The model byte it is made for ([`TAG_MODEL`]); `None` when it does not say, which is a
+    /// DLA-32 Plus.
+    pub model: Option<u8>,
 }
 
 impl Features {
@@ -190,6 +226,9 @@ impl Features {
         }
         if let Some(interface) = self.interface {
             fields.extend(field(super::TAG_INTERFACE, &[interface]));
+        }
+        if let Some(model) = self.model {
+            fields.extend(field(TAG_MODEL, &[u32::from(model)]));
         }
     }
 
@@ -244,6 +283,10 @@ impl Features {
             super::TAG_INTERFACE => {
                 let [interface, ..] = *body else { return Err(short) };
                 self.interface = Some(interface);
+            }
+            TAG_MODEL => {
+                let [model, ..] = *body else { return Err(short) };
+                self.model = Some(u8::try_from(model).unwrap_or(u8::MAX));
             }
             _ => return Ok(false),
         }

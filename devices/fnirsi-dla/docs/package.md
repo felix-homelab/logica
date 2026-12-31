@@ -1,6 +1,6 @@
 # The firmware package
 
-One file, `logica-dla32-X.Y.Z.fw`, holds our MCU firmware (`firmware/application`) and our FPGA
+One file, `logica-dla32-X.Y.Z.fw` or `logica-dla16-X.Y.Z.fw`, holds our MCU firmware (`firmware/application`) and our FPGA
 design (`gateware/`), because the two only work as a pair (ADR 0019,
 [#240](https://github.com/felix-homelab/logica/issues/240)). This page is its format. The reader and
 the writer are `protocol/src/package.rs` (`Package::decode`, `Package::encode`); there is no other.
@@ -47,12 +47,15 @@ order of their tags, each tag once**, so a package can be written in one way onl
 | 5 MCU firmware | yes | the CRC-32 of the image, then the image: 1 to 61,440 bytes, linked at `0x1000` of the code flash |
 | 6 FPGA image | yes | the CRC-32 of the image, then the image: 1 to 16,777,216 bytes (the flash U38), for address 0 of U38. Our builds give 763,724 bytes |
 | 7 test | no | empty. The package was made to try Logica and is not for an analyser |
+| 8 never ran | no | empty. No owner has reported yet that our firmware works on the model in tag 1, or it has never run there. Every package for a model outside `RAN_ON` (`protocol/src/package.rs`), today the DLA-16 Plus, has it |
 | `0x80000001` design's name | no | 1 to 32 bytes of UTF-8 without control characters: the name in the design's report |
 | `0x80000002` commit | no | 20 bytes: the Git commit both images were built from |
 
 - **Bit 31 of a tag says that a reader may skip it.** A reader skips an unknown tag with the bit
   set, whatever its body, and refuses the file for an unknown tag without it. So tag 7 has no
-  bit 31: a reader that did not know it would refuse the package.
+  bit 31: a reader that did not know it would refuse the package. Nor has tag 8: Logica 0.3.x
+  cannot ask the person about it, so it refuses the package with "Update Logica". A package for the
+  DLA-32 Plus does not have it and installs there as before.
 - **A known body has exactly the length given here.** Something new gets a tag of its own; a body
   is never made longer.
 - An image's CRC-32 is over the image as it lies in the file. The driver fills an image up to a
@@ -76,7 +79,7 @@ anything is written: not a test package, the analyser's model byte, a bootloader
 as high as tag 3, and an interface this version of Logica knows.
 
 The writer refuses what a reader would, and a design whose interface number the firmware beside it
-does not work with. It works with its own (`design::INTERFACE`, 1) and with 2
+does not work with, and a package without tag 8 for a model that needs it. It works with its own (`design::INTERFACE`, 1) and with 2
 (`design::INTERFACE_CHANGES`, 2026-12-27), where only the stream differs, which the firmware passes on
 unread. The number is given to the writer: it cannot be read out of an image.
 
@@ -89,6 +92,9 @@ the same way ([DESIGN.md](../../../firmware/bootloader/DESIGN.md#an-update-as-th
    reads the whole package as above.
 2. The analyser is asked for its model byte, and its bootloader for its protocol;
    `Package::check_for` decides. An analyser of no known model gets nothing.
+   Before that, the engine refuses a package with tag 8, or for a model outside `RAN_ON`, unless the
+   person has ticked that they know (`confirm` of `firmware.inspect`, `confirmed` of
+   `firmware.update`).
 3. Both images are compared with what the analyser holds, by CRC-32.
 4. If U38 differs: the record in force loses "FPGA image whole", then U38 is written and compared.
    If the application differs, it is written and compared. One commit then records it as ours,
@@ -102,6 +108,11 @@ bootloader for the update is then restarted into its firmware.
   bytes 4 to 11 of the application (`LGFW` and the version), one word at a time from its CRC-32,
   when the flash holds the application of the record in force. A lower number is said and
   allowed: nothing is decided by comparing versions (ADR 0022).
+- **A package without tag 8 is held to the same.** Every package says its model (tag 1), so one from
+  before 2026-12-29 is refused on the other model like any other. For the DLA-16 Plus Logica asks
+  for the tick also without the tag, because it knows itself where its firmware has run
+  (`RAN_ON`, `Package::never_ran`). No package for that model was ever published. When an owner has
+  reported that it works, the model is added to `RAN_ON`: new packages then come without the tag.
 - **A U38 that sleeps is not written.** A load of a design over USB can leave it so: it reads as
   all ones and takes no write (seen on a device on 2026-12-24). When the whole range of the image
   reads as all ones or all zeros although a record that matches the application says "whole", the
@@ -139,5 +150,6 @@ cargo run -p logica-fnirsi-dla-protocol --example package -- write <folder> appl
 cargo run -p logica-fnirsi-dla-protocol --example package -- show logica-dla32-0.1.0.fw
 ```
 
-`write` names the file itself; `test` marks a test package, whose name ends in `-test.fw`. The
+`write` names the file itself; `test` marks a test package, whose name ends in `-test.fw`. A
+firmware release adds `-experimental` to the name of the DLA-16 Plus's file. The
 FPGA image is the `.bin` of the build, not the `.sbit`. The tool talks to no device.

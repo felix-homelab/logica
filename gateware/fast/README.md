@@ -67,7 +67,7 @@ pattern twin have a trigger ("The trigger in the design").
   capture's last.
 - **Takes the start** through the core (`stream_core.v`, `WORDS = 1`): word 1 sets the
   threshold (bits 10:0 the duty of 2,048, bit 11 the sign, as in [gateware/inputs](../inputs/README.md);
-  until a start duty 384, sign 0, right for 3.3 V logic). Its other bits are not read: **the four
+  until a start duty 384, sign 0, about 0.91 V). Its other bits are not read: **the four
   PWM outputs are held low** and no start switches them on; in the first release's build an outputs
   frame does ("The outputs"). Word 0 (rate and channels) and the
   trigger words (2 to 5) are not read: the build fixes the rate and the lanes. A stop works as in the
@@ -237,10 +237,11 @@ pack, 32 inputs of which any may be chosen, the memory present with 512 MiB and 
 pattern build's report followed the same day ("The release build on a device"). The inputs builds'
 reports have not been read on a device.
 
-**The threshold in volts (tag 10) is not in any report yet**, as no voltage has been measured (#241,
-slices B2 and D3). `dla_fw usb3 threshold` measures it and `dla_fw threshold fit` gives the values
-([bench/threshold.md](../../devices/fnirsi-dla/bench/threshold.md)). What it takes once the numbers
-are there:
+**The threshold in volts (tag 10) is not in any report yet** (#241, slices B2 and D3). Until it is, the
+driver takes what was measured on the DLA-32 Plus (`BOARD_THRESHOLD`), and Logica offers a threshold on
+that model only. `dla_fw usb3 threshold` measures it and `dla_fw threshold fit` gives the values
+([bench/threshold.md](../../devices/fnirsi-dla/bench/threshold.md)). What it takes to
+put it into the report:
 
 - `design::fast_release` gets them as `features.threshold` and the next version number;
   `design_report verilog release` then writes `rtl/fast_release_report.v` anew. No other source
@@ -509,6 +510,65 @@ the model's figures). This is the design to be released. Three parameters of the
   `dla_flow` and `dla_accept` print both. A turn of the link's word that no block shows, because
   the signal needs less than `PLAIN_FROM` anyway, is not counted.
 
+### The DLA-16 Plus
+
+`fast_dla16_top` (`build_dla16.tcl`, #454) is the design of the section before for the other model,
+which has 16 inputs, on other pins. **It has run on one DLA-16 Plus, its owner's
+([below](#on-a-dla-16-plus-2026-12-29)); nobody on the project has one.** What
+differs is in [`dla16/`](dla16/), so that the release's build takes no file that this one changed:
+
+- **The inputs.** `dla16/dla16_inputs.v` has 16 deserialisers and is built in the place of
+  `rtl/fast_inputs.v`, under its module name. The design's inputs 16 to 31 read 0. The pins are facts from
+  the open firmware project for the DLA-16 Plus
+  ([pinout.md](../../devices/fnirsi-dla/docs/pinout.md#credit)); the design samples the first pin of
+  each pair, as that project does.
+- **Every other pin** is the release's: the build script takes the release's constraints without their
+  inputs and adds `dla16/constraints.fdc`. `sim/check_dla16.sh` compares them all with the DLA-16
+  Plus's list, and CI runs that part of it.
+- **The report** is `fast dla16`, from `design::fast_dla16`: 16 inputs, no mode with 32 channels, and
+  the DLA-16 Plus as the model it was made for, so that Logica refuses it on a DLA-32 Plus and the
+  release's on a DLA-16 Plus. The rates are the release's: 1 and 2 channels at 1 GS/s, 4 at 500, 8 at
+  250 and 16 at 125 MS/s.
+
+All 16 pin pairs are inputs of the DLA-32 Plus too (IN6 to IN13 and IN22 to IN29), so the sampling can be
+tried on that model from the bench. On 2026-12-29 build 391 ran there, loaded and not installed: each
+channel follows its own input and none of the other 16, and 10 s at each top rate and at 16 channels
+and 50 MS/s dropped nothing and had no wrong edge in the parts that were compared. That says nothing
+about the DLA-16 Plus's board; the next section does.
+
+#### On a DLA-16 Plus (2026-12-29)
+
+**One DLA-16 Plus, tested by its owner**, on Windows 11 and USB 3. It ran build 391 of this design
+(CRC-32 `1fa6ccd7`), from its own flash, with firmware 0.0.204, a trial build, under **another
+bootloader. Not the release's package, and not our bootloader.** The design itself is the release's:
+build 395, made from `main` at 0720818f, has the SHA-256 of build 391 (`12303163...e1925`). The numbers are from the tester's output
+files; what only the tester saw is marked so.
+
+| What | Result |
+|---|---|
+| The report | `fast dla16` 0.9.0, 16 inputs, memory present and calibrated, 512 MiB; asked for in two starts |
+| The inputs | 16 of 16 in the right order: 1, 2, 3 and 5 kHz on four inputs at a time, only those four channels moved, each with its exact number of edges in 1 s |
+| Top rates, 10 s each: 1 and 2 channels at 1 GS/s, 4 at 500, 8 at 250 and 16 at 125 MS/s | every sample, no drop, 20,000,000 of 20,000,000 edges of 1 MHz on IN0; the other wired inputs exact too |
+| 16 channels at 125 MS/s for 600 s | every sample, no drop. The edges stop after 442 s, when the wires were taken off (the tester's word), and fit up to there |
+| Trigger | 40 of 40: 16 channels rising and falling, 4 at 500 MS/s and 2 at 1 GS/s rising. One more waited 10 s for its edge |
+| Cold starts | 10 of 10, five of them with 1 kHz on an input while plugging in |
+| The four outputs | each alone and all together right on a second analyser, off when switched off, and off after unplugging while one was on |
+| The light | orange, then white, purple while capturing (seen by the tester; not noted for each start) |
+| The threshold, IN0 | flips at duty 356.5, 204 and 121 with 0.990, 1.655 and 2.014 V ([the line](../../devices/fnirsi-dla/bench/threshold.md#one-dla-16-plus)) |
+
+**One input stayed HIGH** after an earlier start with a wire on it, until the next one
+([#449](https://github.com/felix-homelab/logica/issues/449)).
+
+What it does not show:
+
+- **A capture's blocks through the memory.** Blocks go past it while the link keeps up, and also when it is
+  not calibrated. "Calibrated" means that the memory gave back a written pattern with the write
+  timing found on a DLA-32 Plus.
+- **That the sampling clock is right:** the signals of the first four rows came from the design's own
+  outputs, on its own clock.
+- **Signals on IN4 to IN15 at the top rates.** They had theirs at 1 MS/s.
+- The outputs in volts, USB 2, or a second DLA-16 Plus.
+
 ### On the bench: changes, and changes when needed
 
 On 2026-12-27 the bench ran `fast_needed_top`, `fast_needed_pattern_top` and `fast_changes_top` (builds
@@ -724,9 +784,9 @@ alone with six registers in front, archive SHA-256 `cdb40bec...`, whose top is n
 In the release's build it takes the place of the core's, and the LUTs do not change (238 against 236).
 
 **Our firmware sends the light frame** (slice E1,
-[firmware/application](../../firmware/application/README.md#what-it-does-today)); nobody has seen
-the light on a device. The design shows "waiting" only while the capture runs: a capture
-stopped before its trigger goes back to the MCU's state. The report has no field for the light;
+[firmware/application](../../firmware/application/README.md#what-it-does-today)); the owner of a
+DLA-16 Plus saw orange, white and purple (2026-12-29). The design shows
+"waiting" only while the capture runs: a capture stopped before its trigger goes back to the MCU's state. The report has no field for the light;
 version 0.8.0 is the first with it.
 
 **Only waiting for the trigger blinks**, 0.34 s on and 0.34 s off. The light has only on and off per
@@ -745,6 +805,7 @@ has to be made on purpose.
 | [`rtl/fast_release_report.v`](rtl/fast_release_report.v) | the release's report: the stock's stream rates |
 | [`rtl/fast_changes_top.v`](rtl/fast_changes_top.v), [`rtl/fast_changes_pattern_top.v`](rtl/fast_changes_pattern_top.v), [`rtl/fast_changes_report.v`](rtl/fast_changes_report.v) | the build with blocks of changes, the same with the test pattern, and their report |
 | [`rtl/fast_needed_top.v`](rtl/fast_needed_top.v), [`rtl/fast_needed_pattern_top.v`](rtl/fast_needed_pattern_top.v), [`rtl/fast_needed_report.v`](rtl/fast_needed_report.v) | the same with changes when needed |
+| [`dla16/fast_dla16_top.v`](dla16/fast_dla16_top.v), [`dla16/dla16_inputs.v`](dla16/dla16_inputs.v), [`dla16/dla16_report.v`](dla16/dla16_report.v), [`dla16/constraints.fdc`](dla16/constraints.fdc) | the build for the DLA-16 Plus: its top, its 16 inputs, its report and its input pins |
 | [`rtl/fast_design.v`](rtl/fast_design.v) | the design: clocks, inputs, lanes, FIFO, blocks, the stream core, the threshold |
 | [`rtl/fast_clocks.v`](rtl/fast_clocks.v) | the 500 MHz I/O clocks and the 125 MHz word clock, and their start |
 | [`rtl/fast_inputs.v`](rtl/fast_inputs.v) | the 32 deserialisers |
@@ -771,6 +832,7 @@ has to be made on purpose.
 | [`sim/settings_tb.v`](sim/settings_tb.v), [`sim/check_settings.sh`](sim/check_settings.sh) | the check of the settings frames on their own, and of copies with a fault |
 | [`sim/check_release.sh`](sim/check_release.sh) | the check of the release's build, and of copies with a fault |
 | [`sim/check_changes.sh`](sim/check_changes.sh), [`sim/changes_spy.v`](sim/changes_spy.v) | the check of the builds with blocks of changes, always and when needed, against the protocol crate's reference, and of copies with a fault |
+| [`sim/check_dla16.sh`](sim/check_dla16.sh) | the check of the build for the DLA-16 Plus: its pins, its runs, and copies with a fault |
 | [`sim/memory_stand_in.v`](sim/memory_stand_in.v) | the memory for the simulator: the controller on our model of the DDR3, without the PHY |
 | [`constraints/fast.fdc`](constraints/fast.fdc), [`constraints/fast_memory.fdc`](constraints/fast_memory.fdc) | the inputs design's pins without the second pins, and the clocks; the same with the memory's pins and clocks |
 | [`build.tcl`](build.tcl), [`build_pattern.tcl`](build_pattern.tcl), [`build_memory.tcl`](build_memory.tcl), [`build_pattern_memory.tcl`](build_pattern_memory.tcl), [`build_release.tcl`](build_release.tcl), [`build_release_pattern.tcl`](build_release_pattern.tcl) | the six builds in Pango Design Suite |
@@ -997,7 +1059,8 @@ stall, 20 ns: the link stalled for 120.0 us, the memory held 23 of 32 blocks and
 
 Eight copies with one fault each must fail, and do: 62.5 MS/s offered at 32 channels, a rate left
 out, a wrong checksum, a sample every 21 ns instead of 20, two inputs swapped, a lost bit, a drop
-the block does not say, and a memory that is written on when it is full.
+the block does not say, and a memory that is written on when it is full. A ninth came with the model
+in the report (#456): a report for the other model.
 
 All of it ran on the build server: the eight faults and 8 of the runs in sim 167, the other 36 in
 168 to 170. Then 12 of the bench builds' runs, packed and plain, with the testbench as it is now
@@ -1033,7 +1096,8 @@ capture is stopped at a random moment, two after the link took nothing until sam
 Every sample is checked against the pattern, every block's number and first sample
 against the block before, the dropped samples against what the blocks say, and every block against the
 reference. A run counts only when the word turned both ways at a capture's second block, at its last,
-within a block and back, and between the stop and the end. Nothing is lost, repeated or moved in the
+within a block and back, and between the stop and the end; since #456 it goes on past the 48
+captures, to 144 at most, until it has. Nothing is lost, repeated or moved in the
 240 captures and their 1,489 blocks (sim 331).
 
 Twelve copies with a fault in this rule are found, among them one level in place of two, a memory that
@@ -1861,6 +1925,9 @@ the hour was still running when this was written, so no full hour without a drop
 
 ## Not done
 
+- The release's package for the DLA-16 Plus on that model. This design ran on one, byte for byte the
+  release's, but with a trial firmware and another bootloader
+  ([above](#on-a-dla-16-plus-2026-12-29)).
 - The release build on a device with signals on the inputs, its outputs, light and lanes in use,
   and long runs of it ("The release build on a device").
 - A signal on the inputs (the test board, `bench/weact-h743`, or the loopback of PWM0 to PWM3, with the maintainer), the

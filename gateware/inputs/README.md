@@ -116,7 +116,8 @@ sign duty  IN0a      IN1a      IN2a      IN3a      | IN0b      IN1b      IN2b   
   close to duty 32. **No voltage was measured**: the levels at the inputs were not measured, and
   the level an open input floats at is not known, so its two points name no voltage. How many
   millivolts a step makes, whether the two signs' steps are the same size, and how far above 3.3 V
-  and below 0 V the threshold reaches are open. The measurement for it is slice B2 of #241.
+  and below 0 V the threshold reaches were open. Measured for sign 0 on 2026-12-27, 4.375 mV a step, in
+  [bench/threshold.md](../../devices/fnirsi-dla/bench/threshold.md); the rest is still open.
   (Corrected 2026-12-24: this note said before that with sign 0 a larger duty raises the
   threshold, that sign 1 goes the other way, and that 0 V and 3.3 V lie at about 256 and 600 with
   10 mV a step. The table contradicts the first two, and the third rested on them.)
@@ -218,8 +219,8 @@ holds); since the packer takes a flush together with a sample
 
 - **Faster than one sample in a clock**: the 1 GS/s of the analyser needs the input
   deserialisers and a faster clock.
-- **The threshold in volts**: measured on one input only, on 2026-12-27
-  ([bench/threshold.md](../../devices/fnirsi-dla/bench/threshold.md)), and it cannot be set from
-  the app.
+- **The threshold in volts, tried with this design**: the voltages are measured on a DLA-32 Plus by now
+  ([bench/threshold.md](../../devices/fnirsi-dla/bench/threshold.md)), where the app can set them. The
+  DLA-16 Plus is not measured.
 - **Which pin of a pair is the one to sample**, if it matters; and the inputs of the
   DLA-16 Plus.

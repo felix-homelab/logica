@@ -1,10 +1,11 @@
 //! Which of the three kinds of file an update was given, and what it holds. Reading it needs no
 //! analyser: a file that is damaged, too new or something else is refused before one is touched.
 
-use logica_device::DeviceError;
+use logica_device::{DeviceError, FirmwareConfirm};
 
 use super::{Package, Part, bootloader_image};
 use crate::boot::{Image, Kind, Pair};
+use crate::ours_wire::{MODEL_DLA16, MODEL_DLA32};
 use crate::package_wire::{Package as Ours, PackageError, is_package};
 
 /// A file an update takes.
@@ -78,6 +79,25 @@ impl Firmware<'_> {
     /// this protocol. FNIRSI's file does not say what it is for.
     pub fn check_for(&self, model: u8, bootloader_protocol: u8) -> Result<(), DeviceError> {
         self.ours.as_ref().map_or(Ok(()), |ours| ours.check_for(model, bootloader_protocol).map_err(refused))
+    }
+
+    /// What the person has to say they understood before our firmware goes on a model it is not
+    /// proven on. The package's mark still says "never ran"; it means that no owner has reported yet
+    /// that it works there. What was tried by now is said here. FNIRSI's file is FNIRSI's to answer for.
+    pub fn confirm(&self) -> Option<FirmwareConfirm> {
+        let ours = self.ours.as_ref().filter(|ours| ours.never_ran())?;
+        let mut warning = match ours.model {
+            // on 2026-12-29, started by another bootloader than ours
+            MODEL_DLA16 => "Experimental: this firmware has been tried on only one DLA-16 Plus so far, as a trial build that Logica did not install.".to_string(),
+            _ => "Experimental: this firmware has never run on this model.".to_string(),
+        };
+        if ours.model != MODEL_DLA32 {
+            warning.push_str(" It is built from the same sources as the one for the DLA-32 Plus, and its tests run on that model.");
+        }
+        Some(FirmwareConfirm {
+            warning,
+            tick: "I understand that this is experimental on my model.".to_string(),
+        })
     }
 
     /// From which firmware to which the update goes. The versions are told, never used to

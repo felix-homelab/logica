@@ -1,1 +1,4 @@
-{ "logica": "0.3.0", "bootloader": "0.1.1" }
+{
+  "dla32": { "logica": "0.3.1", "bootloader": "0.1.1" },
+  "dla16": { "logica": "0.4.0", "bootloader": "0.1.1" }
+}

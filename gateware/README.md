@@ -123,7 +123,9 @@ not the app's (ADR 0022); no release of that package exists yet.
 `release.json` says which design a release carries and what its build must be like. Nothing else
 names it: another design, build script, seed or interface number is a change to this file, in a
 reviewed pull request. `node scripts/gateware-build.mjs --commit <commit> --out <folder>` has the
-maintainer's build server build that commit, and keeps the bitstream only when all of this holds:
+maintainer's build server build that commit, and keeps the bitstream only when all of this holds.
+`release-dla16.json` says the same for the DLA-16 Plus's design, and
+`--pins gateware/release-dla16.json` takes it instead:
 
 | Entry | What the script checks |
 |---|---|
@@ -152,7 +154,8 @@ The folder gets the bitstream, which is never committed, and `design.json`: the 
 settings, the build's number, slack and usage, and the SHA-256 of the bitstream and of every file
 that went into it. A bitstream that is already there is never replaced: a repeated run of the same
 commit compares the two and fails when they differ. The sources are read from the build script, so
-the script has to name each one in a line of its own; anything it cannot follow stops it.
+the script has to name each one in a line of its own; anything it cannot follow stops it. That holds
+too for constraints that a script puts together from files, as the DLA-16 Plus's does.
 
 How a release uses it, and what has to be set up, is in
 [RELEASING.md](../RELEASING.md#the-dlas-fpga-design).

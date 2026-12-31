@@ -5,6 +5,8 @@
 
 use logica_dla_bootloader::flash::crc32_step;
 
+use crate::identity::MODEL_DLA32;
+
 /// The most words of a report with its status: one frame.
 pub const MOST_WORDS: usize = 64;
 /// The free bits of an outputs frame and of a light frame.
@@ -19,9 +21,14 @@ const TAG_WIDTHS: u32 = 4;
 const TAG_MEMORY: u32 = 7;
 const TAG_SETTINGS: u32 = 12;
 const TAG_INTERFACE: u32 = 14;
+const TAG_MODEL: u32 = 16;
 /// The design interface this firmware is made for (`design::INTERFACE` of the protocol crate).
 /// A report that does not say is of the first one.
 pub const INTERFACE: u32 = 1;
+/// The newest interface whose start frame this firmware knows (`design::INTERFACE_CHANGES`). The
+/// release design has it. The host works with such a design by itself; what the firmware sends to
+/// it is the same as for interface 1.
+pub const NEWEST_INTERFACE: u32 = 2;
 const STATUS_WORDS: u32 = 6;
 const MEMORY_PRESENT: u32 = 0x01;
 const MEMORY_CALIBRATED: u32 = 0x02;
@@ -62,6 +69,11 @@ pub struct Design {
     pub outputs_nonce: u16,
     /// Its interface number is [`INTERFACE`].
     pub fits: bool,
+    /// The model byte it is made for; that of a DLA-32 Plus when it does not say, as every design
+    /// from before the field is.
+    pub model: u32,
+    /// Its start frame has the threshold where this firmware puts it: interfaces 1 and 2.
+    pub start_known: bool,
 }
 
 fn crc(words: &[u32]) -> u32 {
@@ -77,7 +89,7 @@ pub fn read(words: &[u32; MOST_WORDS]) -> Option<Design> {
         return None;
     }
     let (mut settings, mut memory, mut widths) = (None, 0, &words[..0]);
-    let mut interface = INTERFACE;
+    let (mut interface, mut model) = (INTERFACE, u32::from(MODEL_DLA32));
     let mut at = 2;
     while at < end {
         let (tag, length) = (words[at] >> 16, (words[at] & 0xFFFF) as usize);
@@ -87,6 +99,7 @@ pub fn read(words: &[u32; MOST_WORDS]) -> Option<Design> {
             (TAG_MEMORY, [flags, ..]) => memory = *flags,
             (TAG_SETTINGS, &[version, status_words, _, ..]) => settings = Some((version, status_words)),
             (TAG_INTERFACE, [number, ..]) => interface = *number,
+            (TAG_MODEL, [byte, ..]) => model = *byte,
             _ => {}
         }
         at += 1 + length;
@@ -102,6 +115,8 @@ pub fn read(words: &[u32; MOST_WORDS]) -> Option<Design> {
         outputs_on: outputs.map(|(on, _)| on),
         outputs_nonce: outputs.map_or(0, |(_, nonce)| nonce),
         fits: interface == INTERFACE,
+        model,
+        start_known: (INTERFACE..=NEWEST_INTERFACE).contains(&interface),
     })
 }
 

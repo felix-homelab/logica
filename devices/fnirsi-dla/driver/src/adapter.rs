@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use logica_device::{
-    Device, DeviceError, DeviceInfo, FirmwarePlan, FirmwareProgress, FirmwareUpdate, Transport, UsbDriver,
-    VirtualDriver,
+    Device, DeviceError, DeviceInfo, FirmwareConfirm, FirmwarePlan, FirmwareProgress, FirmwareUpdate,
+    Transport, UsbDriver, VirtualDriver,
 };
 
 use super::boot::{Bootloader, Link, UsbLink};
@@ -110,10 +110,13 @@ fn listed_with_its_design<L: Link>(
 ) -> DeviceInfo {
     let mut description = *firmware.description();
     let mut why = None;
+    let mut wrong_model = false;
     if description.design == Some(ours_wire::DesignState::OtherInterface) {
         match design_answers(firmware) {
             Some(Ok(report)) => {
-                why = report.too_new();
+                let for_another = report.wrong_for(description.model);
+                wrong_model = for_another.is_some();
+                why = for_another.or_else(|| report.too_new());
                 // a number from before the firmware's is the firmware's word: the two go together
                 if report.features.interface.is_none_or(|interface| interface >= INTERFACE) {
                     description.design = Some(ours_wire::DesignState::Answered);
@@ -126,8 +129,8 @@ fn listed_with_its_design<L: Link>(
     }
     let mut info = our_firmware_listing(&description, serial, port, link_speed);
     if why.is_some() {
-        // writing the firmware again would not help
-        (info.waiting, info.channels, info.needs_firmware) = (why, 0, false);
+        // writing the firmware again helps only against a design for another model
+        (info.waiting, info.channels, info.needs_firmware) = (why, 0, wrong_model);
     }
     info
 }
@@ -292,7 +295,12 @@ impl FnirsiDlaEngineDriver {
                     "The connected DLA is a different device; reconnect it or refresh the device list.",
                 ));
             }
-            return Ok(Box::new(OurAnalyser::opened(firmware, info).for_bench(bench).with_outputs()?));
+            let analyser = OurAnalyser::opened(firmware, info);
+            // firmware from before it compared the two says nothing of it
+            if let Some(why) = analyser.design_is_for_another_model() {
+                return Err(DeviceError::new(why));
+            }
+            return Ok(Box::new(analyser.for_bench(bench).with_outputs()?));
         }
         let device = FnirsiDla.open(Box::new(transport))?;
         if device.info().id != id {
@@ -501,6 +509,10 @@ impl FirmwareUpdate for DlaUpdate {
         }
     }
 
+    fn confirm(&self, file: &[u8]) -> Result<Option<FirmwareConfirm>, DeviceError> {
+        crate::firmware::confirm(file)
+    }
+
     fn run(
         &mut self,
         file: &[u8],
@@ -590,6 +602,38 @@ mod tests {
         let description = firmware.describe().unwrap();
         let before = our_firmware_listing(&description, None, Some("1-2".into()), None);
         (before, listed_with_its_design(&mut firmware, None, Some("1-2".into()), None))
+    }
+
+    #[test]
+    fn a_design_for_the_other_model_is_not_captured_with() {
+        use crate::ours::tests::Fake;
+        use logica_fnirsi_dla_protocol::design::fast_needed;
+        let (dla32, dla16) = (ours_wire::MODEL_DLA32, ours_wire::MODEL_DLA16);
+        for (analyser, made_for, right) in [
+            (dla32, Some(dla32), true),
+            (dla32, None, true),
+            (dla32, Some(dla16), false),
+            (dla16, Some(dla16), true),
+            (dla16, Some(dla32), false),
+            (dla16, None, false),
+        ] {
+            let case = format!("{analyser:#x} {made_for:x?}");
+            let mut report = fast_needed(false, true);
+            report.features.model = made_for;
+            let mut fake = Fake::new(analyser);
+            fake.commands.set_link(logica_dla_firmware::commands::LINK_USB3);
+            fake.chip.report = Some(report.encode().unwrap());
+            // what the firmware makes of it once it has asked by itself
+            let mut firmware = Firmware::identify(&mut fake).unwrap();
+            firmware.design_report().unwrap();
+            let info = our_firmware_listing(&firmware.describe().unwrap(), None, Some("1-2".into()), None);
+            let said = info.waiting.unwrap_or_default();
+            assert_eq!(said.contains("the other model"), !right, "{case}: {said}");
+            // the list that asks the design itself: the right one captures, though of interface 2
+            let now = listed_with_its_design(&mut firmware, None, Some("1-2".into()), None);
+            assert_eq!((now.waiting.is_none(), now.channels != 0), (right, right), "{case}");
+            assert_eq!(now.needs_firmware, !right, "{case}: writing the right design helps");
+        }
     }
 
     #[test]

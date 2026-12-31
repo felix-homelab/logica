@@ -356,6 +356,7 @@ with words that say what is wrong.
 | 13 | rates offered: one word, a bit for each entry of the stock's rate table (`PROTOCOL.md`, "Rate index"), bit 0 1 MS/s to bit 14 1 GS/s | |
 
 | 15 | (#250) the blocks it sends besides plain ones and runs, a word of flags: bit 0 blocks of changes, bit 1 only when needed, by levels a start can name | |
+| 16 | (#454) the analyser the design is made for: one word, the model byte in bits 7:0, `0xFA` DLA-32 Plus, `0xFC` DLA-16 Plus | |
 
 - A width's top rate is the base rate over its least divide: for the fast design 4 lanes at
   divide 1 (1 GS/s), 8 at 2 (500 MS/s), 16 at 4 (250 MS/s), 32 at 8 (125 MS/s). Every rate
@@ -387,6 +388,12 @@ with words that say what is wrong.
   says that it does not fit, so a version of Logica from before refuses it when the analyser is
   opened. One that reads the blocks asks the design for its report itself then, and refuses only
   what is above 2, with the advice to update.
+- **Tag 16 (model)**, one word, added 2026-12-29 (#454): the two models have their inputs on other
+  pins, so a design for the other one would show the wrong channels without a word. A report without
+  the field is a DLA-32 Plus's, as every design from before it. The firmware compares it with the
+  model of the analyser, takes the supply away from a design for the other one and says so in its
+  description; Logica compares the two as well, for firmware from before. A reader that does not know
+  the tag skips it, so the interface number stays. On the computer only; no build has it yet.
 - **Tag 15 (blocks)**, added 2026-12-24 (#250): with bit 0 set the host reads blocks of changes
   ("Blocks of changes"). Without the field, or with other bits only, it refuses them. It is a field
   of its own and not a new settings version (tag 12), because the settings frames are the same: our
@@ -652,14 +659,22 @@ firmware and design; a sleeping computer has not been tried.
 ### The driver's side of the threshold
 
 The driver (`driver/src/threshold.rs`, #241, slice D3, added 2026-12-24) sets the threshold in volts
-**only with a design that reports tag 10. No design does**: no voltage has been measured, so with
-every design there is, the driver says that the threshold is fixed, as before, and sends duty 384 and
-sign 0. What follows is tested with made-up voltages against the fake firmware, and nothing of it has
-run on a device.
+by the voltages a design reports (tag 10), **which no design does**, or else by those measured on the
+analyser's board (`design::BOARD_THRESHOLD`, #431). They were measured on one DLA-32 Plus and one
+input, on 2026-12-27 and 2026-12-29: 2.5871 V less 4.375 mV for each step of the duty with sign 0, and
+9.316 V less 4.382 mV with sign 1. That model offers -5.1 V to +5.1 V, with sign 0 up to 2.58 V and
+sign 1 from 2.59 V, where both are measured. **Below 0.2 V and above 3.1 V the voltage is calculated
+from the lines and not checked against a wire**
+([bench/threshold.md](../bench/threshold.md#still-to-measure)). On another model the driver says that
+the threshold is fixed and sends duty 384 and sign 0 (`InputsSetting::UNMEASURED`), as up to Logica
+0.3.0 on every model. On the DLA-32 Plus that is about 0.91 V. The driver's part ran on that DLA-32 Plus on
+2026-12-29: 0.3 V to 3.0 V on one input, both ends, the first capture after a change and the signals
+at the top rates were right ([bench/threshold.md](../bench/threshold.md)).
 
-- **Offered**: the whole hundredths of a volt in the design's range, at most the stock analyser's
-  -5 V to +5 V. Nothing is offered when a voltage in the range is one neither sign gives, when 1.6 V is
-  not in it, when the duty has more than 2,048 steps, or when settling takes more than 1 s.
+- **Offered**: the whole hundredths of a volt in the design's range, at most -5.1 V to
+  +5.1 V, a little more than the stock analyser's -5 V to +5 V. Nothing is offered when a voltage in
+  the range is one neither sign gives, when 1.6 V is not in it, when the duty has more than 2,048
+  steps, or when settling takes more than 1 s.
 - **Volts to a setting** (`ThresholdCaps::setting`): the nearest duty. Where both signs reach a
   voltage, the one with the finer steps is taken, sign 0 when they are alike. So the sign changes at
   one voltage only, where the finer line ends.
@@ -669,7 +684,9 @@ run on a device.
 - **Settling**: a start sets the threshold at once, and sampling begins with the first credit
   ([gateware/stream](../../../gateware/stream/README.md)). When duty or sign differ from the last
   start's, or are not known (after opening, after a start that failed), the driver waits the
-  report's settling time between the two. The stock analyser takes the first 1,024 samples at
+  settling time between the two: the report's, or 100 ms for a design that reports none. In a capture
+  of several devices the others are started that much later (`Device::starts_after`), so the wait does
+  not shift the DLA against them. The stock analyser takes the first 1,024 samples at
   the old threshold ([PROTOCOL.md](PROTOCOL.md)).
 
 ## The trigger

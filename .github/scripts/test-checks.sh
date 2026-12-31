@@ -230,6 +230,10 @@ if [[ $notes == $'### Fixed\n\n- A fix. (#8)' ]]; then passed=$((passed + 1)); e
   echo "FAIL: release notes are exactly the section, got:"
   sed 's/^/    /' <<<"$notes"
 fi
+# more than a pipe holds after the section: whoever stops reading there ends the check without a word
+yes '- An older change, in a history that has become long. (#1)' | head -n 5000 >>"$r/CHANGELOG.md" || true
+expect_output 'a short section above a long history' '^- A fix\. \(#8\)$' "$release" v1.4.0 origin/main "$r"
+git -C "$r" checkout -q -- CHANGELOG.md
 expect fail 'not a release tag' "$release" v1.4 origin/main "$r"
 expect_output 'a missing tag says so' 'no tag v9\.9\.9' bash -c "'$release' v9.9.9 origin/main '$r' || true"
 expect fail 'unknown pre-release name' "$release" v1.4.0-pre.1 origin/main "$r"
@@ -348,6 +352,14 @@ else
   failed=$((failed + 1))
   echo 'FAIL: the tests in scripts/tests'
   sed 's/^/    /' <<<"$tests"
+fi
+
+# --- the pins of the FPGA design for the DLA-16 Plus, against the documented ones ---
+if pins=$(cd "$repo" && bash gateware/fast/sim/check_dla16.sh pins 2>&1); then
+  passed=$((passed + 1))
+else
+  failed=$((failed + 1))
+  echo "FAIL: the DLA-16 Plus's pins: $pins"
 fi
 
 echo "$passed passed, $failed failed"

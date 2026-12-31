@@ -7,20 +7,42 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
+### Added
+
+- **Logica says when its firmware on a FNIRSI DLA does not know the analyser's model.** The firmware
+  then leaves the FPGA switched off, so the analyser cannot capture. (#455)
+- **Logica does not capture with an FPGA design made for the other DLA model** and offers to update
+  the firmware. Until now it would have shown the wrong inputs without a word. (#456)
+- **App: firmware that is not proven on your analyser's model asks first.** That is any package of
+  Logica's firmware for the FNIRSI DLA-16 Plus: it has been tried on only one so far, as a trial build.
+  The update dialog says so, and installs it only after you have ticked that you understand. These
+  packages need Logica 0.4.0 or later; packages for the DLA-32 Plus install as before. In the API,
+  `firmware.inspect` gives this as `confirm` and `firmware.update` takes `confirmed`; agents can use
+  neither command. The analyser panel says what installing Logica's bootloader means for either model,
+  also when no firmware is offered. (#459, #466)
+
+## [0.3.1] - 2026-12-29
+
 ### Fixed
 
 - **A connected FNIRSI DLA is in the device list once.** It was there twice, the second time as one
   that cannot be opened, and while the start screen or the analyser's panel was open everything
   else in Logica waited for up to a second again and again. A second analyser now also appears
   while the first is connected. (#437)
-
 - **App: macOS no longer calls a downloaded Logica damaged.** The app was not signed as a whole; now
   it is, though without an Apple certificate, so macOS still asks once whether you trust it. For
-  0.3.0 and earlier, the [install guide](docs/user/install.md#macos-says-that-logica-is-damaged) has
-  a command that opens the app. (#435)
-
+  0.3.0 and earlier, the
+  [install guide](https://github.com/felix-homelab/logica/blob/v0.3.1/docs/user/install.md#macos-says-that-logica-is-damaged)
+  has a command that opens the app. (#435)
 - **MCP: `device.connect` works as soon as an analyser has started.** A program that connected while
   the analyser was still starting kept getting that answer until it called `device.list`. (#446)
+- **FNIRSI DLA-32 Plus with Logica's firmware: the threshold is no longer stuck at about 0.9 V.** It is
+  now 1.6 V when none is chosen, as with FNIRSI's firmware, and can be chosen from -5.1 V to +5.1 V.
+  For 1.8 V logic choose about 0.9 V, for 5 V logic about 2.5 V. From 0.2 V to 3.1 V it is right
+  to about 0.05 V on the one analyser that was measured; below and above that it is calculated and not
+  yet checked. (#444, #453)
 
 ## [0.3.0] - 2026-12-27
 
@@ -392,7 +414,9 @@ structure, with a fresh history.
   too, so the next capture no longer starts with its tail, and reopening the analyser right after
   closing it retries the interface claim. (#8)
 
-[Unreleased]: https://github.com/felix-homelab/logica/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/felix-homelab/logica/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/felix-homelab/logica/compare/v0.3.1...v0.4.0
+[0.3.1]: https://github.com/felix-homelab/logica/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/felix-homelab/logica/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/felix-homelab/logica/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/felix-homelab/logica/releases/tag/v0.1.0
