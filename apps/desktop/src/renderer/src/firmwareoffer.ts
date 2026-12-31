@@ -59,7 +59,7 @@ export function offerFor(info: Target, pack: Package | null): Offer | null {
     urgent: false,
     text: own
       ? `This app comes with ${name} for this analyser, which runs Logica ${own.version}.`
-      : `This app comes with ${name}, firmware for this analyser that can replace FNIRSI's. It is experimental.`,
+      : `This app comes with ${name}, firmware for this analyser that can replace FNIRSI's.`,
   };
 }
 
@@ -81,8 +81,7 @@ export const shown = (offer: Offer, pack: Package | null, dismissed: string | nu
 export const BOOTLOADER_FACTS = [
   "Installing it erases FNIRSI's bootloader for good. FNIRSI's own updater does not work on this analyser again; FNIRSI's firmware is put back with Logica, from FNIRSI's file.",
   'The case has to be opened, and two settings of the chip have to be right (64 KB + 64 KB of memory, download pin PA13). If they are not, the firmware does not start, or starts late.',
-  'It has been tried on one analyser only, and there is no warranty.',
-  'It is for the DLA-32 Plus only.',
+  'One file for the DLA-16 Plus and the DLA-32 Plus. So far it has been installed on a DLA-32 Plus.',
 ];
 
 /** Whether the plan writes firmware of Logica's: the driver names both images after it. */
@@ -90,15 +89,19 @@ export const installsOurs = (plan: Plan): boolean => plan.parts.some((p) => /^Lo
 
 const writesDesign = (plan: Plan): boolean => plan.parts.some((p) => p.name === 'FPGA image' && !p.installed);
 
+/** How far the firmware was tried. For a DLA-16 Plus the driver's note in the plan says it. */
+const tried = (plan: Plan): string[] =>
+  plan.notes.some((note) => note.startsWith('On a DLA-16 Plus')) ? [] : ['It has run on one DLA-32 Plus only.'];
+
 /** What is missing and what to know before Logica's firmware replaces FNIRSI's; empty when it does not. */
 export function beforeOurs(target: Target, plan: Plan): string[] {
   if (!installsOurs(plan) || ownFirmware(target) || !plan.parts.some((p) => !p.installed)) return [];
   return [
     // where the plan asks for a tick, its warning says more than this
-    ...(plan.confirm ? [] : ['It is experimental and has run on one DLA-32 Plus only.']),
+    ...(plan.confirm ? [] : tried(plan)),
     'It has no Buffer mode: a capture is sent to the computer while it runs.',
     'It captures on USB 3 only. On a USB 2 port the analyser cannot capture.',
-    'The threshold can be chosen on a DLA-32 Plus only, from -5.1 V to +5.1 V.',
+    'The threshold can be chosen, from -5.1 V to +5.1 V.',
     "FNIRSI's own software does not work with it.",
     "The way back is FNIRSI's firmware file for your model. Download it from FNIRSI's site before you start.",
   ];

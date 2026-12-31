@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use logica_device::DeviceError;
 use logica_fnirsi_dla_protocol::design::features::{ThresholdCaps, ThresholdSetting};
-use logica_fnirsi_dla_protocol::design::{BOARD_THRESHOLD, Report};
-use logica_fnirsi_dla_protocol::ours::MODEL_DLA32;
+use logica_fnirsi_dla_protocol::design::{BOARD_THRESHOLD, BOARD_THRESHOLD_DLA16, Report};
+use logica_fnirsi_dla_protocol::ours::{MODEL_DLA16, MODEL_DLA32};
 
 use crate::driver::DEFAULT_THRESHOLD_VOLTS;
 
@@ -26,9 +26,14 @@ pub fn board_settles() -> Duration {
     Duration::from_micros(BOARD_THRESHOLD.settle_us.into())
 }
 
-/// What the settings give on the board of a model, where it was measured: on the DLA-32 Plus.
+/// What the settings give on the board of a model, where it was measured: on the two FNIRSI
+/// analysers, the DLA-16 Plus over less of the range ([`BOARD_THRESHOLD_DLA16`]).
 pub fn board(model: u8) -> Option<ThresholdCaps> {
-    (model == MODEL_DLA32).then_some(BOARD_THRESHOLD)
+    match model {
+        MODEL_DLA32 => Some(BOARD_THRESHOLD),
+        MODEL_DLA16 => Some(BOARD_THRESHOLD_DLA16),
+        _ => None,
+    }
 }
 
 /// The threshold an analyser offers.
@@ -106,9 +111,8 @@ fn hundredths(volts: f64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use logica_fnirsi_dla_protocol::design::fast_release;
     use logica_fnirsi_dla_protocol::design::features::ThresholdLine;
-    use logica_fnirsi_dla_protocol::ours::MODEL_DLA16;
+    use logica_fnirsi_dla_protocol::design::{fast_dla16, fast_release};
 
     /// **Made-up values, not measured ones**: sign 0 falls from 4 V to -5.2 V, sign 1 from 5.5 V
     /// to 1.4 V.
@@ -166,7 +170,7 @@ mod tests {
             let refused = threshold.setting(Some(volts)).unwrap_err();
             assert_eq!(refused.0, "The threshold must be between -5.1 V and 5.1 V.");
         }
-        assert_eq!(Threshold::of(&report, board(MODEL_DLA16)), None, "not measured");
+        assert_eq!(Threshold::of(&report, board(0x12)), None, "a board nobody measured");
         // a design that says its own goes first
         let mut says = report;
         says.features.threshold = Some(made_up());
@@ -174,15 +178,55 @@ mod tests {
     }
 
     #[test]
-    fn going_through_the_voltages_of_the_board_changes_the_sign_once() {
-        let threshold = Threshold::of(&fast_release(false, true), board(MODEL_DLA32)).unwrap();
-        let mut before = i32::MIN;
-        for hundredths in -510..=510 {
-            let setting = threshold.setting(Some(f64::from(hundredths) / 100.0)).unwrap();
-            assert_eq!(setting.sign, hundredths > 258, "{hundredths}");
-            assert!((setting.uv - hundredths * UV_PER_HUNDREDTH).abs() <= 2_191, "half a step: {setting:?}");
-            assert!(setting.uv > before, "a higher one gives more, over the changeover too: {setting:?}");
-            before = setting.uv;
+    fn the_board_of_the_dla_16_plus_offers_the_same_range_by_lines_of_its_own() {
+        let report = fast_dla16(false, true);
+        let threshold = Threshold::of(&report, board(MODEL_DLA16)).unwrap();
+        assert_eq!(threshold.range(), (-5.1, 5.1, 0.01));
+        for (volts, duty, sign) in [
+            (-5.1, 1_757, false),
+            (0.0, 584, false),
+            (0.99, 357, false),
+            (2.01, 122, false),
+            (2.54, 0, false),
+            (2.55, 1_535, true),
+            (5.1, 953, true),
+        ] {
+            let setting = threshold.setting(Some(volts)).unwrap();
+            assert_eq!((setting.duty, setting.sign, volts_of(setting)), (duty, sign, volts));
+        }
+        let none = threshold.setting(None).unwrap();
+        assert_eq!((none.duty, none.sign, volts_of(none)), (216, false, 1.6));
+        for volts in [-5.11, 5.11, f64::NAN] {
+            let refused = threshold.setting(Some(volts)).unwrap_err();
+            assert_eq!(refused.0, "The threshold must be between -5.1 V and 5.1 V.", "{volts}");
+        }
+        // what was measured on it: volts and the duty at which the input flipped, in halves
+        let line = board(MODEL_DLA16).unwrap().signs[0];
+        for (uv, half_duties) in [(990_000, 713), (1_655_000, 408), (2_014_000, 242)] {
+            let says = line.at_zero_uv + half_duties * line.per_step_uv / 2;
+            assert!((says - uv).abs() < 2_000, "{says} for {uv}");
+        }
+        // a design that says its own goes first
+        let mut says = report;
+        says.features.threshold = Some(made_up());
+        assert_eq!(Threshold::of(&says, board(MODEL_DLA16)), of(made_up()));
+    }
+
+    #[test]
+    fn going_through_the_voltages_of_a_board_changes_the_sign_once() {
+        for (model, last_of_sign_0) in [(MODEL_DLA32, 258), (MODEL_DLA16, 254)] {
+            let threshold = Threshold::of(&fast_release(false, true), board(model)).unwrap();
+            let mut before = i32::MIN;
+            for hundredths in -510..=510 {
+                let setting = threshold.setting(Some(f64::from(hundredths) / 100.0)).unwrap();
+                assert_eq!(setting.sign, hundredths > last_of_sign_0, "{hundredths}");
+                assert!(
+                    (setting.uv - hundredths * UV_PER_HUNDREDTH).abs() <= 2_191,
+                    "half a step: {setting:?}"
+                );
+                assert!(setting.uv > before, "a higher one gives more: {setting:?}");
+                before = setting.uv;
+            }
         }
     }
 

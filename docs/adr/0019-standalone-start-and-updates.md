@@ -230,3 +230,8 @@ still needs a yes of its own.
 *2026-12-26:* a release may carry an already approved package, under its old version, when it is
 unchanged, and the release checks that it is. Any change to it needs a new approval
 ([RELEASING.md](../../RELEASING.md#carrying-an-approved-package) says what is compared).
+
+## Note, 2026-12-31: no longer called experimental
+
+By the maintainer's decision the releases are no longer called experimental, and the DLA-16 Plus is supported too. What was tried on
+which model is still said.

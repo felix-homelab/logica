@@ -1,6 +1,7 @@
 # The firmware
 
-**Experimental. It has run on one DLA-32 Plus and, as a trial build, on one DLA-16 Plus.** With the FPGA
+It supports the DLA-16 Plus and the DLA-32 Plus. It has run on one DLA-32 Plus and, as a trial build,
+on one DLA-16 Plus. With the FPGA
 design of its package it captures on USB 3; [the page for owners](../../docs/user/dla-firmware.md) says
 what was tried. This is Logica's own firmware for the CH569 of the FNIRSI DLA-16/32
 Plus: the application that [our bootloader](../bootloader/README.md) starts. Where it is going,

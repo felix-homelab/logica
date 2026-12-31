@@ -5,15 +5,21 @@ and the FPGA design, for the people who put them on an analyser. It has a versio
 released apart from Logica; how is in [RELEASING.md](../../RELEASING.md#dla-firmware-releases). The
 format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
-The firmware is experimental. It has run on one DLA-32 Plus and, as a trial build, on one DLA-16 Plus.
+The firmware supports both models. It has run on one DLA-32 Plus and, as a trial build, on one DLA-16 Plus.
 
 ## [Unreleased]
 
 ### Added
 
-- The PWM outputs can be changed while a capture runs, once Logica offers it. Until now the firmware
-  refused that and the change had to wait for the capture's end. If a change does not reach the
-  FPGA, the capture ends and every output goes off. Not tried on an analyser yet. (#473)
+- The PWM outputs can be changed while a capture runs, once Logica offers it. Until now such a change
+  was refused and had to be made again after the capture. If a change does not reach the FPGA, the
+  capture ends and every output goes off. Not tried on an analyser yet. (#473)
+
+### Changed
+
+- The DLA-16 Plus's files are named like the DLA-32 Plus's, without `experimental`, and the firmware
+  is no longer called experimental. What was tried
+  on that model has not changed: a trial build ran on one, the release's own package has not. (#475)
 
 ### Fixed
 

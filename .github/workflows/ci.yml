@@ -112,7 +112,7 @@ jobs:
           .github/scripts/make-dla-release.sh "$RUNNER_TEMP/dla32" "$RUNNER_TEMP/dla16" "$RUNNER_TEMP/news.md" "$out"
           version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' firmware/application/Cargo.toml | head -n 1)
           diff <(ls "$out") <(printf '%s\n' SHA256SUMS "logica-dla-$version-firmware.bin" "logica-dla-$version.json" \
-            "logica-dla16-$version-experimental"{-design.json,-fpga.bin,.fw} "logica-dla32-$version"{-design.json,-fpga.bin,.fw} | sort)
+            "logica-dla16-$version"{-design.json,-fpga.bin,.fw} "logica-dla32-$version"{-design.json,-fpga.bin,.fw} | sort)
           cmp "$RUNNER_TEMP/firmware.bin" "$out/logica-dla-$version-firmware.bin"
           refused() { # <what it has to say> <DLA-32 Plus design> <DLA-16 Plus design>
             if said=$(.github/scripts/make-dla-release.sh "$2" "$3" "$RUNNER_TEMP/news.md" "$(mktemp -d)" 2>&1) || [[ $said != *"$1"* ]]; then

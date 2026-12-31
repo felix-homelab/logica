@@ -34,7 +34,7 @@ test('the description names the tag, and for each model what it needs and its fi
   const [dla32, dla16] = got.models;
   assert.equal(got.models.length, 2);
   assert.deepEqual([dla32.model, dla32.experimental, dla32.ran_on_this_model], ['FNIRSI DLA-32 Plus', false, true]);
-  assert.deepEqual([dla16.model, dla16.experimental, dla16.ran_on_this_model], ['FNIRSI DLA-16 Plus', true, false]);
+  assert.deepEqual([dla16.model, dla16.experimental, dla16.ran_on_this_model], ['FNIRSI DLA-16 Plus', false, false]);
   assert.deepEqual([dla32.needs, dla16.needs], [NEEDS.dla32, NEEDS.dla16]);
   assert.deepEqual(dla32.package, { name: 'p.fw', bytes: 7, sha256: sha256(Buffer.from('package')) });
   assert.equal(dla32.fpga.sha256, sha256(Buffer.from('design')));
