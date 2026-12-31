@@ -13,10 +13,11 @@ import { Failure, ROOT, isCommit, sha256, stop } from './gateware-build.mjs';
 
 const NEEDS = 'firmware/application/needs.json';
 /** The models of a release. `ran`: our firmware has run on one (RAN_ON in the protocol crate's
- * package.rs). The files of a model it has not run on say so in their names. */
+ * package.rs); the description says so, the files' names do not. `experimental` stays in the
+ * description, false for every model since 0.1.1. */
 export const MODELS = {
   dla32: { name: 'FNIRSI DLA-32 Plus', ran: true, files: (version) => `logica-dla32-${version}` },
-  dla16: { name: 'FNIRSI DLA-16 Plus', ran: false, files: (version) => `logica-dla16-${version}-experimental` },
+  dla16: { name: 'FNIRSI DLA-16 Plus', ran: false, files: (version) => `logica-dla16-${version}` },
 };
 const OPTIONS = ['version', 'commit', 'firmware', 'dla32', 'dla32-fpga', 'dla16', 'dla16-fpga', 'news', 'out'];
 const isVersion = (v) => typeof v === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(v);
@@ -56,7 +57,7 @@ export function describe(values, root = ROOT) {
     firmware: file(values.firmware),
     models: Object.entries(MODELS).map(([model, { name, ran }]) => ({
       model: name,
-      experimental: !ran,
+      experimental: false,
       ran_on_this_model: ran,
       needs: { logica: needs[model].logica, bootloader: needs[model].bootloader },
       package: file(values[model]),

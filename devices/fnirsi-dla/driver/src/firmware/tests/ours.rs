@@ -232,35 +232,37 @@ fn unmarked(file: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn firmware_for_the_dla_16_plus_says_how_little_it_ran_there_and_asks_for_it() {
+fn firmware_for_the_dla_16_plus_says_what_ran_there_and_asks_for_nothing() {
     let (app, fpga) = (application([0, 1, 0], 1), data(0x3000, 2));
     let usual = Ours { design: None, ..ours(&app, &fpga) };
     let marked = Ours { model: 0xFC, marked_never_ran: true, ..usual.clone() }.encode().unwrap();
+    let said = |notes: &[String]| {
+        notes.iter().any(|note| {
+            note == "On a DLA-16 Plus, a trial build of Logica's firmware ran on one analyser, with another bootloader than Logica's. The package of a release has not run on that model."
+        })
+    };
     let mut analyser = Analyser::new();
     analyser.sim.put(MODEL_WORD_AT, &[0xFF, 0xFC, 0xFF, 0xFF]);
     let mut firmware = open(analyser);
-    // the one without the mark too: Logica knows by itself where its firmware ran
+    // with the mark, as 0.1.0 has it, and without one
     for file in [&marked, &unmarked(&marked)] {
-        let asked = firmware.confirm(file).unwrap().expect("asked");
-        assert_eq!(
-            asked.warning,
-            "Experimental: this firmware has been tried on only one DLA-16 Plus so far, as a trial build that Logica did not install. It is built from the same sources as the one for the DLA-32 Plus, and its tests run on that model."
-        );
-        assert_eq!(asked.tick, "I understand that this is experimental on my model.");
-        assert_eq!(firmware.plan(file).unwrap().confirm.as_ref(), Some(&asked));
-        assert_eq!(plan_unseen(file, None).unwrap().confirm, Some(asked));
+        for plan in [firmware.plan(file).unwrap(), plan_unseen(file, None).unwrap()] {
+            assert_eq!(plan.confirm, None);
+            assert!(said(&plan.notes), "{:?}", plan.notes);
+        }
+        assert_eq!(firmware.confirm(file).unwrap(), None);
     }
     // the DLA-32 Plus's package is refused there, whatever the person confirms
-    let analyser = refused(close(firmware), &usual.encode().unwrap(), "this is a FNIRSI DLA-16 Plus");
+    refused(close(firmware), &usual.encode().unwrap(), "this is a FNIRSI DLA-16 Plus");
 
-    // everything else is as before
-    let firmware = open(analyser);
+    // nothing about the other model for any other file
     let fnirsis = package(&data(0x2000, 5), &data(0x2800, 4));
     for file in [usual.encode().unwrap(), fnirsis, bootloader_file(0xFCC, 3)] {
-        assert_eq!(firmware.confirm(&file).unwrap(), None);
-        assert_eq!(plan_unseen(&file, None).unwrap().confirm, None);
+        let plan = plan_unseen(&file, None).unwrap();
+        assert_eq!(plan.confirm, None);
+        assert!(!said(&plan.notes), "nothing about the other model: {:?}", plan.notes);
     }
-    assert!(firmware.confirm(b"something else").is_err());
+    assert!(plan_unseen(b"something else", None).is_err());
 }
 
 /// Bytes with the length and the CRC-32 of the bootloader 0.1.0: the last four are chosen for it.

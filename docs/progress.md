@@ -88,8 +88,7 @@ Logica
     │   Goal: compression, more stable than the stock device, and better than it
     │   (gateware/README.md). Samples go from the inputs through our FPGA design and
     │   our firmware to the computer on the bench: 100 MS/s of 32 channels. DLA
-    │   firmware 0.1.0 is out as an experimental release (2026-12-31), with the MCU
-    │   firmware and the design.
+    │   firmware 0.1.0 is out (2026-12-31), with the MCU firmware and the design.
     │
     ├── [x] Compared with FNIRSI's firmware and design on a device (2026-12-27 and 29 with an
     │       older image of ours, the released 0.1.0 alone on 2026-12-30 and 31;
@@ -126,9 +125,9 @@ Logica
     │   ├── [~] An analyser with our firmware can be updated from the app, and says when it
     │   │       needs it (#315): tested on the computer; the update ran on a device, also again
     │   │       after the cable was pulled (2026-12-30, twice)
-    │   ├── [~] A package for the DLA-16 Plus is marked as experimental, and is installed
-    │   │       only after the person ticked that they know (#454): tested on the computer; the
-    │   │       release workflow makes such a package; the one of 0.1.0 is published (2026-12-31)
+    │   ├── [~] A package for the DLA-16 Plus is installed like the other one, and the
+    │   │       dialog says what was tried on that model (#454): tested on the computer; the one
+    │   │       of 0.1.0 is published (2026-12-31) and has not run on a DLA-16 Plus
     │   ├── [x] A page for owners (docs/user/dla-firmware.md): in the repository
     │   ├── [~] Releases of its own (dla-firmware-v*, signed description): the workflow is
     │   │       written, for the packages of both models in one release (#454); the first, 0.1.0,

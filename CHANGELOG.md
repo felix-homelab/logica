@@ -13,6 +13,15 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   1.6 V when none is chosen. Before, it stayed at about 0.9 V. It rests on a measurement from 0.99 to
   2.01 V on one analyser; other voltages are calculated. (#469)
 
+### Changed
+
+- Installing Logica's firmware on a DLA-16 Plus no longer asks for a tick of its own and does not
+  call that model's package experimental beyond what holds for both. The dialog says what was tried
+  there: a trial build ran on one analyser; a release's own package has not. (#475)
+- The DLA-16 Plus is supported with Logica's firmware, and the app and the documents no longer call
+  the firmware or the bootloader experimental. They still say what installing the bootloader erases
+  for good and what was tried on which model. (#475)
+
 ## [0.4.0] - 2026-12-30
 
 ### Added

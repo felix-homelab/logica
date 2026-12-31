@@ -375,14 +375,16 @@ needs no new Logica. One release holds the packages of both models, with one ver
 description and signature (#454). The workflow `release-dla-firmware`
 (`.github/workflows/release-dla-firmware.yml`) builds it.
 
-**The DLA-16 Plus's files are experimental:** only a trial build has run on that model, on one
-analyser with another bootloader (2026-12-29); a release's files have not. Their names,
-the package, the description and the release page say so. A fault in the files of either model blocks
+**Less has run on the DLA-16 Plus:** only a trial build, on one analyser with another bootloader
+(2026-12-29); a release's files have not. The description (`ran_on_this_model`), the release page
+and Logica's install dialog say so. Since 0.1.1 the files are named like the DLA-32 Plus's and are
+not marked as experimental beyond what both models have (ADR 0025, note of 2026-12-31). The package
+keeps its "never ran" mark, so that Logica 0.3.x refuses it. A fault in the files of either model blocks
 the release of both; leaving a model out takes a pull request.
 
 | File | What it is |
 |---|---|
-| `logica-dla32-X.Y.Z.fw`, `logica-dla16-X.Y.Z-experimental.fw` | the package for each model, which Logica installs |
+| `logica-dla32-X.Y.Z.fw`, `logica-dla16-X.Y.Z.fw` | the package for each model, which Logica installs |
 | the same names with `-fpga.bin` and `-design.json` | its FPGA image, and how that was built |
 | `logica-dla-X.Y.Z-firmware.bin` | the MCU firmware, the same in both packages |
 | `logica-dla-X.Y.Z.json`, later with `.sig` | the description of all of them, and the signature |
@@ -393,7 +395,8 @@ the release of both; leaving a model out takes a pull request.
   oldest Logica and bootloader the package works with; change it when that changes. The DLA-32 Plus
   needs Logica 0.3.1, the oldest that was tried with a firmware that is ready about 4 seconds after
   plugging in (#458). The DLA-16 Plus needs Logica 0.4.0, the first that knows a package marked as
-  never run on its model and warns before it installs one (#454).
+  never run on its model (#454); it asks the person to tick that they understand before it installs
+  one, which later versions do not.
 - **Logica first.** Logica 0.4.0 is released before the first firmware release that holds a package
   for the DLA-16 Plus. If it gets another number, correct `needs.json`, this section, the release
   notice, the firmware's changelog and `docs/user/dla-firmware.md`.
@@ -429,7 +432,7 @@ the release of both; leaving a model out takes a pull request.
 
   ```sh
   node scripts/dla-sign.mjs --version 0.1.0 --package <.fw> --firmware <-firmware.bin> --fpga <-fpga.bin> \
-    --dla16-package-not-run <-experimental.fw> --dla16-fpga-not-run <-experimental-fpga.bin>
+    --dla16-package-not-run <dla16 .fw> --dla16-fpga-not-run <dla16 -fpga.bin>
   ```
 
   It downloads the draft, checks every file against `SHA256SUMS`, verifies the build attestation of

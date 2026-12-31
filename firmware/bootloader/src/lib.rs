@@ -1,5 +1,5 @@
 //! The bootloader for the WCH CH569 in the FNIRSI DLA-16/32 Plus (`firmware/bootloader/DESIGN.md`).
-//! **Experimental.** It runs on one DLA-32 Plus since 2026-12-09 (`README.md`, "On a device").
+//! It runs on one DLA-32 Plus since 2026-12-09 (`README.md`, "On a device").
 //!
 //! This library is everything that does not touch a register: the commit records ([`record`]),
 //! when the application is started ([`boot`]), the commands ([`commands`]) and what is answered

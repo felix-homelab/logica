@@ -124,7 +124,7 @@ test('firmware that never ran on this model is installed only after the person h
 
   await chooses(app, file('unproven.bin', 'LOGICA-TEST-FIRMWARE NEVER-RAN'));
   await dialog.getByRole('button', { name: 'Choose another file…' }).click();
-  await expect(dialog).toContainText('Experimental: this firmware has never run on a Pretend analyser.');
+  await expect(dialog).toContainText('This firmware has never run on a Pretend analyser.');
   await expect(tick).not.toBeChecked();
   await expect(go).toBeDisabled();
   await themes(page, 'the firmware dialog that asks for a tick', 'firmware-never-ran');
@@ -194,7 +194,7 @@ test("the app offers its own firmware over FNIRSI's, says what is missing, and i
   const { app, page } = await start([], { env: { ...carries('0.1.0'), LOGICA_TEST_DLA: 'runs 1.3' } });
   const panel = await panelOf(page);
   const firmware = panel.getByRole('group', { name: 'Firmware of this analyser' });
-  await expect(firmware).toContainText("Logica 0.1.0, firmware for this analyser that can replace FNIRSI's. It is experimental.");
+  await expect(firmware).toContainText("Logica 0.1.0, firmware for this analyser that can replace FNIRSI's.");
   await expect(firmware).toContainText('Logica cannot see from here whether it is there');
   await firmware.getByText("What installing Logica's bootloader means").click();
   await expect(firmware).toContainText("erases FNIRSI's bootloader for good");
@@ -207,7 +207,7 @@ test("the app offers its own firmware over FNIRSI's, says what is missing, and i
   await dialog.getByRole('button', { name: 'Install Logica 0.1.0…' }).click();
   await expect(dialog).toContainText('Logica 0.1.0, which comes with this app, holds:');
   await expect(dialog).toContainText("This replaces FNIRSI's firmware 1.3 with Logica 0.1.0.");
-  for (const words of ['experimental', 'no Buffer mode', 'USB 3 only', 'The way back', 'Keep the analyser plugged in', 'has not been tried on any analyser yet']) {
+  for (const words of ['one DLA-32 Plus only', 'no Buffer mode', 'USB 3 only', 'The way back', 'Keep the analyser plugged in', 'has not been tried on any analyser yet']) {
     await expect(dialog).toContainText(words);
   }
   await expect(dialog, 'it is the app\'s own file').not.toContainText('cannot tell who made');

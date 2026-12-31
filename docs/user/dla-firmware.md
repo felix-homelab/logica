@@ -1,10 +1,12 @@
-# Logica's own firmware for the DLA-32 Plus
+# Logica's own firmware for the DLA-16 Plus and DLA-32 Plus
 
-For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware.
+For a person with a FNIRSI DLA-16 Plus or DLA-32 Plus who considers replacing FNIRSI's firmware.
 
 ## Where it stands (2026-12-31)
 
-**Experimental. Read the points below before you decide.**
+Both models are supported. Read the points below before you decide: they say what was tried on which.
+The MCU firmware is one image for both; only the FPGA design differs, so there are two packages. The
+release's own package has not run on a DLA-16 Plus; a trial build ran on one, tested by its owner.
 
 - **The first release, DLA firmware 0.1.0, is out since 2026-12-31.** The firmware has releases of its
   own, apart from Logica's, in the [list of DLA firmware releases](https://github.com/felix-homelab/logica/releases?q=dla-firmware).
@@ -79,12 +81,12 @@ What is missing:
 
 - Buffer mode (capture into the analyser's own memory, then download).
 - Capture on USB 2.
-- A test of the DLA-16 Plus's package. It is experimental: only a trial build has run on that model,
-  on one analyser and with another bootloader ([below](#on-a-dla-16-plus)).
-  A firmware release holds it as the file named `experimental`, and it needs Logica 0.4.0 or later.
-  Logica refuses a package made for the other model. For one made for the DLA-16 Plus the dialog
-  says that it is experimental, and you have to tick that you understand before you can install it.
-  Logica does not tell owners of a DLA-16 Plus about new firmware by itself.
+- A test of the DLA-16 Plus's package: only a trial build has run on that model, on one analyser
+  and with another bootloader ([below](#on-a-dla-16-plus)). The package needs Logica 0.4.0 or later.
+  Logica refuses a package made for the other model, and for one made for the DLA-16 Plus the dialog
+  says what was tried. Logica 0.4.0 also asks you there to tick that you
+  understand; later versions do not. Logica does not tell owners of a DLA-16 Plus about new firmware
+  by itself.
 - FNIRSI's software, which does not work with this firmware.
 
 ### On a DLA-16 Plus
@@ -120,9 +122,8 @@ says the same where it offers the firmware:
   analyser again; FNIRSI's firmware is put back with Logica, from FNIRSI's file.
 - The case has to be opened, and two settings of the chip have to be right (64 KB + 64 KB of
   memory, download pin PA13). If they are not, the firmware does not start, or starts late.
-- It has been tried on one analyser only, and there is no warranty.
-- It has never run on a DLA-16 Plus. Whoever installs it there does so without anyone having tried
-  it before.
+- One file for the DLA-16 Plus and the DLA-32 Plus. So far it has been installed on a DLA-32 Plus. As
+  with all of Logica, there is no warranty.
 
 It is written through the chip's factory bootloader (button SW4 inside the case) with WCH's tool,
 WCHISPStudio. Choose "RAMX 64KB + ROM 64KB" for the memory allocation and "Download Cfg Pin PA13"
@@ -149,7 +150,8 @@ damaged.
 
 You need the package for your model from the
 [list of DLA firmware releases](https://github.com/felix-homelab/logica/releases?q=dla-firmware): the
-`.fw` file, `logica-dla32-X.Y.Z.fw` or `logica-dla16-X.Y.Z-experimental.fw`. No release of Logica
+`.fw` file, `logica-dla32-X.Y.Z.fw` or `logica-dla16-X.Y.Z.fw` (in 0.1.0 the second is named
+`logica-dla16-0.1.0-experimental.fw`). No release of Logica
 carries a package. Writing from a build that does has not run on a device.
 
 1. Download FNIRSI's firmware file for your model from FNIRSI's site and keep it. It is the way
@@ -161,7 +163,8 @@ carries a package. Writing from a build that does has not run on a device.
    **Install Logica X.Y.Z…**. Nothing is written yet.
 5. Read what the dialog shows: what would be written, and before Logica's firmware replaces
    FNIRSI's, these points:
-   - It is experimental and has run on one DLA-32 Plus only.
+   - It has run on one DLA-32 Plus only. With a package for the DLA-16 Plus, the dialog says instead
+     what was tried on that model.
    - It has no Buffer mode: a capture is sent to the computer while it runs.
    - It captures on USB 3 only. On a USB 2 port the analyser cannot capture.
    - The threshold can be chosen, from -5.1 V to +5.1 V.
