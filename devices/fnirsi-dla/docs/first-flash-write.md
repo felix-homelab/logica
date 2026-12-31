@@ -230,8 +230,13 @@ the bootloader waits with the reason, and the update runs again to the end.
 **Tried without cutting the power on 2026-12-26:** the writing program was killed at the first sector
 of U38, about halfway, near its end and in the middle of the application, and the chip restarted by
 command. Each time the bootloader waited with the reason and the update ran again to the end. Not
-tried: the power itself, which can also end a program or an erase halfway, and the moment before the
+tried then: the power itself, which can also end a program or an erase halfway, and the moment before the
 commit.
+
+**With the power, on 2026-12-30:** the cable was pulled while Logica 0.4.0 wrote U38, at its start and at
+about half. Both times the bootloader waited because the FPGA image was not whole, and the same update then
+ran to the end. Not tried with the power: in the middle of the application, just before the commit, and
+during a start.
 
 ## If the model is not known
 

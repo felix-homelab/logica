@@ -100,7 +100,9 @@ Logica
     │           with bootloader 0.1.1 (2026-12-26): FNIRSI's image was written
     │           over itself, and the watchdog brought a hung firmware back into
     │           the bootloader; updates whose host died were finished by a
-    │           second try. A power cut has not run (#240,
+    │           second try. The cable was pulled twice while the FPGA image was
+    │           written, and the update then went through (2026-12-30); a power cut
+    │           at the other moments has not run (#240,
     │           devices/fnirsi-dla/docs/first-flash-write.md)
     │
     ├── [~] One file with the MCU firmware and the FPGA design, for updates (#240)
@@ -113,13 +115,16 @@ Logica
     │   ├── [~] The app carries one and offers it, when a build has one (none does): tested
     │   │       with a pretend analyser; not run on a device
     │   ├── [~] An analyser with our firmware can be updated from the app, and says when it
-    │   │       needs it (#315): tested on the computer; the update ran on a device once
+    │   │       needs it (#315): tested on the computer; the update ran on a device, also again
+    │   │       after the cable was pulled (2026-12-30, twice)
     │   ├── [~] A package for the DLA-16 Plus is marked as experimental, and is installed
     │   │       only after the person ticked that they know (#454): tested on the computer; the
     │   │       release workflow makes such a package, and none is published yet
     │   ├── [x] A page for owners (docs/user/dla-firmware.md): in the repository
     │   ├── [~] Releases of its own (dla-firmware-v*, signed description): the workflow is
-    │   │       written, for the packages of both models in one release (#454); no tag has run it
+    │   │       written, for the packages of both models in one release (#454); the first, 0.1.0,
+    │   │       is prepared, its files from a run by hand passed the bench tests and 12 hours on a
+    │   │       DLA-32 Plus (2026-12-31), and no tag has run it
     │   └── [~] A release carries it: the script that has the FPGA design built for it and
     │           checks the result, and the one that says whether an approved package is
     │           unchanged, are tested against a made-up build server. The release workflow
@@ -146,8 +151,8 @@ Logica
     │   │       sleep tested on the computer only
     │   ├── [~] Restarts the FPGA once after plugging in, so that the inputs see a signal that
     │   │       begins later (#449): on one device with a trial image, no silent input in 14
-    │   │       of 14 cold plug-ins; the release build with it has not run yet. Wires that are
-    │   │       HIGH throughout and then come off still leave inputs held (#457)
+    │   │       of 14 cold plug-ins; the package of 0.1.0 in 10 of 10 (2026-12-30). A wire above
+    │   │       about 2 V while plugging in can still leave its input stuck HIGH (#457)
     │   ├── [~] Says what it knows of the FPGA's design (with one reload of a silent one) and why
     │   │       it is on USB 2, and the device list says it in words (#240): on a device
     │   │       (2026-12-25) for a silent design and for "asked"; the other reasons tested on

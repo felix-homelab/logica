@@ -2,19 +2,23 @@
 
 For a person with a FNIRSI DLA-32 Plus who considers replacing FNIRSI's firmware.
 
-## Where it stands (2026-12-29)
+## Where it stands (2026-12-31)
 
-**Experimental. Until the points below change, this page is preparation, not an invitation.**
+**Experimental. Read the points below before you decide.**
 
-- **No release carries or offers the firmware yet.** The package gets releases of its own, named
-  "DLA firmware" (RELEASING.md, "DLA firmware releases"); none is published. Logica installs a
-  downloaded package with "Update firmware…", then "Choose a file…".
+- **The first release is DLA firmware 0.1.0.** The firmware has releases of its own, apart from
+  Logica's, in the [list of DLA firmware releases](https://github.com/felix-homelab/logica/releases?q=dla-firmware).
+  If 0.1.0 is not in that list, it is not published yet. Logica installs a downloaded package with
+  "Update firmware…", then "Choose a file…".
 - **It has run on two analysers only.** One is a DLA-32 Plus. The other is one DLA-16 Plus, which its
   owner tested on 2026-12-29 with a trial build ([what that showed](#on-a-dla-16-plus)).
-- **Writing the FPGA's flash through Logica's bootloader has run on that DLA-32 Plus only,**
-  and a power cut during an update
-  has not been tried. Installing the firmware needs that write.
-- **Much of what follows has not run on a device in the form to be released.** "On a device"
+- **Writing the FPGA's flash through Logica's bootloader has run on that DLA-32 Plus only.**
+  Installing the firmware needs that write.
+- **A power cut during an update was tried twice,** on that DLA-32 Plus with Logica 0.4.0: the cable was
+  pulled when the FPGA image began to be written, and at about half of it. Both times the analyser waited
+  in the bootloader, and the same update then went through. Not tried: a power cut while the
+  microcontroller's firmware or the bootloader's record of it is written, and during a start.
+- **Parts of what follows have not run on a device.** "On a device"
   below means that DLA-32 Plus. "Not run on a device" means tested on a computer only, against a
   simulation or a stand-in.
 
@@ -46,18 +50,29 @@ rates:
 The lower rates are the same as with FNIRSI's firmware, down to 1 MS/s. On a device these rates
 ran with a test pattern made inside the FPGA. **Real signals were checked on 2026-12-29,** with a
 trial build and changing signals on all 32 inputs: 10 seconds at each rate of the table, and at 200
-and 100 MS/s. No sample was dropped, and no edge was wrong in the parts that were compared. The
-other lower rates and longer captures were not part of that check.
+and 100 MS/s. No sample was dropped, and no edge was wrong in the parts that were compared.
+
+**The package of 0.1.0 ran on 2026-12-30 and 31** on the DLA-32 Plus, installed with Logica 0.4.0, with
+changing signals:
+
+- **8 seconds at each rate of the table and 3 seconds at ten lower ones:** no sample was dropped, and no
+  edge was wrong on the inputs that were compared, 31 at 32 channels.
+- **12 hours in a row:** 4.5 hours of 32 channels at 50 MS/s, 2 hours of 8 at 250 MS/s, 1 hour of 16 at
+  125 MS/s, 45 minutes each of 4 at 500 MS/s and 2 at 1 GS/s, and 3 hours of 363 short captures with
+  changing settings. No drop was reported and no fault found on the inputs that were compared, which were
+  31 at 32 channels and one at 2 channels.
+- **10 of 10 cold starts** were right, and the analyser was ready after 4.2 to 4.3 seconds.
 
 What is different:
 
 | | State |
 |---|---|
 | Capture on USB 3 only. On a USB 2 port the analyser cannot capture, and the app says why | The reason it gives has not run on a device |
-| **The threshold can be chosen from -5.1 V to +5.1 V, and on the DLA-32 Plus only.** It is 1.6 V there when none is chosen. For 1.8 V logic choose about 0.9 V, for 5 V logic about 2.5 V. FNIRSI's firmware takes -5 V to +5 V. On a DLA-16 Plus it stays at one setting, about 0.9 V | The voltages were measured on one input of one analyser. From 0.2 V to 3.1 V take a chosen threshold as right to about 0.05 V. Below and above that it is calculated and not yet checked against a wire, so how far it is off is not known. The other inputs of that analyser were tested with 0 V and 3.3 V only; other analysers have not been measured |
-| Trigger: up to 16 levels, with 32 samples kept from before it, at every rate, also with 1 or 2 channels at 1 GS/s | On a device with real signals, waiting for an edge: 2 channels at 1 GS/s, 8 at 250 MS/s and 32 at once, 10 captures each, all right. With 1 channel at 1 GS/s on a device with the test pattern only |
+| **The threshold can be chosen from -5.1 V to +5.1 V, and on the DLA-32 Plus only.** It is 1.6 V there when none is chosen. For 1.8 V logic choose about 0.9 V, for 5 V logic about 2.5 V. FNIRSI's firmware takes -5 V to +5 V. On a DLA-16 Plus it stays at one setting, about 0.9 V. **Set it near the middle of the signal:** with many inputs switching at once and the threshold set close to the signal's low or high level, short extra pulses can appear | With a 3.3 V signal on all inputs, thresholds from 0.9 to 2.0 V gave every edge right; 0.5, 2.5 and 2.9 V gave extra short pulses, and no edge was missing. The voltages were measured on one input of one analyser. From 0.2 V to 3.1 V take a chosen threshold as right to about 0.05 V. Below and above that it is calculated and not yet checked against a wire, so how far it is off is not known. The other inputs of that analyser were tested with 0 V and 3.3 V only; other analysers have not been measured |
+| Trigger: up to 16 levels, with 32 samples kept from before it, at every rate, also with 1 or 2 channels at 1 GS/s | With the package of 0.1.0 and real signals: 208 of 208 captures right with 1 and 2 channels at 1 GS/s, 39 of 39 with 4 to 32 channels at up to 500 MS/s, and 72 of 72 at 1 to 5 MS/s. Several levels in turn started at the last one in 24 of 24. On a busy signal an earlier match can lie in the 32 samples before the trigger |
 | PWM outputs: set between captures, not during one. They go off when the computer is silent for 5 s, as when it sleeps | Not run on that DLA-32 Plus. On one DLA-16 Plus the outputs switched on and off as asked and were off after unplugging; the 5 s were not tried |
-| Dropped samples are counted and shown in the capture | On a device with the test pattern |
+| **A wire above about 2 V while the analyser starts can leave its input stuck HIGH,** also with 2.5 V logic. The start takes about 4 seconds from plugging in. Do not count on it to clear by itself or with the first signal: plug the analyser in again with that wire off or at 0 V ([#449](https://github.com/felix-homelab/logica/issues/449)) | Plugged in with one input of one DLA-32 Plus at a level: at 0 V free 2 of 2 times, at 1.2 V free 3 of 3, at 2.5 V stuck the one time it was tried. 3.3 V was tried by restarting only the FPGA: stuck 3 of 3. A fast signal freed a stuck input within about half a second in 4 of 6 tries. One input of the DLA-16 Plus was stuck once after plugging in and free after the next time, with its wire at 0.03 V |
+| Dropped samples are counted and shown in the capture | On a device with the test pattern. With real signals none was dropped |
 
 What is missing:
 
@@ -125,8 +140,10 @@ damaged.
 
 ## Installing and updating from the app
 
-You need the package for your model from a "DLA firmware" release; none is published yet. No release
-of Logica carries a package. Writing from a build that does has not run on a device.
+You need the package for your model from the
+[list of DLA firmware releases](https://github.com/felix-homelab/logica/releases?q=dla-firmware): the
+`.fw` file, `logica-dla32-X.Y.Z.fw` or `logica-dla16-X.Y.Z-experimental.fw`. No release of Logica
+carries a package. Writing from a build that does has not run on a device.
 
 1. Download FNIRSI's firmware file for your model from FNIRSI's site and keep it. It is the way
    back.
@@ -174,6 +191,7 @@ Most of this has not happened or been tried on a device.
 | "The update stopped" | The bootloader starts only firmware that was written whole and checked. If the analyser is listed as waiting for firmware now, plug it in again if it was unplugged and run the update again. If the button **Try again** is greyed out, close the dialog and choose **Update firmware…** once it is listed |
 | The analyser is not listed | Wait half a minute, then unplug it and plug it in. Close other programs that use it. On Windows, check the WinUSB driver: the first start of new firmware can change it |
 | "incompatible driver is installed for this device", or "Another driver is installed for the analyser" | Windows gave it another driver. Switch it to WinUSB ([set up](../../devices/fnirsi-dla/README.md#set-up)). |
+| One input stays HIGH, whatever its wire does | Its wire was probably above about 2 V while the analyser started. Unplug the analyser, take that wire off or bring it to 0 V, and plug it in again. Leave the wire so for about 4 seconds |
 | "Waits for firmware" | It is in the bootloader. Choose **Update firmware…** |
 | "Cannot capture yet", and it says to update Logica | The analyser's firmware is from after this version of Logica. Install the newest Logica; the analyser stays as it is |
 | "Needs a firmware update" | The FPGA design is silent or does not fit the firmware. Unplug and plug in first; if it stays, update the firmware |
