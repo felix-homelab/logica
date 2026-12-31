@@ -165,7 +165,7 @@ comparison, with what was and was not measured, is in
 | Loss reported | no | yes |
 | Trigger edge in a stream | samples 1 to 31 in 37 of 40 captures, 3 without it at the start | sample 32 every time |
 | Stop | 0.5 s (Logica's own wait) | 0.04 s at most (older image) |
-| Threshold | -5 to +5 V | -5.1 to +5.1 V on the DLA-32 Plus |
+| Threshold | -5 to +5 V | -5.1 to +5.1 V |
 | Buffer mode, USB 2, PWM change during a capture | yes | no |
 | DLA-16 Plus | yes (not run with Logica) | supported; the release's own package has not run on that model |
 | Inputs stuck after plugging in | none in 8 of 8 | none in 10 of 10; a wire above about 2 V can still do it ([#449](https://github.com/felix-homelab/logica/issues/449)) |

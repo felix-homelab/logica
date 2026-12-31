@@ -155,7 +155,8 @@ ours from -5.1 to +5.1 V.
 - **Close to the signal's levels** ours showed extra short pulses with many inputs switching at once: with a
   3.3 V signal at 0.5, 2.5 and 2.9 V, but not at 0.9 to 2.0 V. No edge was missing. FNIRSI's was not
   tried for this.
-- On a DLA-16 Plus the threshold of ours cannot be chosen; it stays at about 0.9 V.
+- On a DLA-16 Plus the threshold of ours can be chosen with a Logica newer than 0.4.0, measured only
+  from 0.99 to 2.01 V; with 0.4.0 it stays at about 0.9 V.
 
 ## Stop, start and the end of a capture
 
