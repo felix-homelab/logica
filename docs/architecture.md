@@ -620,6 +620,16 @@ above (Modbus RTU, NMEA, AT commands), register maps
 for chips, software and protocol triggers, comparing captures, and exporting captures to `.sr`,
 VCD or CSV. They are not promised by this document.
 
+## The check for new DLA firmware
+
+The main process, not the engine, asks GitHub for DLA firmware releases (ADR 0025): the engine has
+no HTTP client, and agents have no use for it, so MCP and the CLI get nothing.
+`apps/desktop/src/main/releases.ts` decides what may be used and `updatecheck.ts` when to ask; the
+window is told the version, the changelog section and which models have a package, over
+`logica:releases`. The request is the list of releases, the newest description and its signature,
+with `Logica` as user agent; nothing about the person or the analyser. The last answer is kept in
+the data folder (`firmware/releases.json`) and its signature is checked again at every start.
+
 ## Electron security baseline
 
 For the window (`apps/desktop/src/main`):

@@ -132,11 +132,19 @@ The maintainer decided that the DLA-16 Plus's package is installed like the DLA-
 - The DLA-16 Plus is supported, and neither the firmware nor the bootloader is called experimental
   any more, for either model. What cannot be undone and what was tried are said as before.
 
+## Note, 2026-12-31: owners of a DLA-16 Plus are told too
+
+The maintainer decided, when the check for newer firmware was scheduled, that Logica tells owners
+of both models. This replaces the last point of the two notes above about the DLA-16 Plus, and
+what ADR 0016 said of it.
+
 ## Note, 2026-12-31: what is built
 
 The releases are built, with their workflow and signed description; DLA firmware 0.1.0 is the
-first. What this record says of Logica's own check for newer versions and of downloading them is
-not built ([#436](https://github.com/felix-homelab/logica/issues/436)).
+first. Logica's check for newer firmware is built: it takes only a signed release and says when
+there is one ([#436](https://github.com/felix-homelab/logica/issues/436)). Not built: downloading
+it, the notice for a newer Logica on macOS, and everything about a newer bootloader
+([#439](https://github.com/felix-homelab/logica/issues/439)).
 
 ## The maintainer's answers
 

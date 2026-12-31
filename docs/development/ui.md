@@ -101,16 +101,17 @@ command exists for agents and the command line too (ADR 0001).
   under "About this analyser"; it is restarted into its bootloader when the update starts. The
   file may also be a firmware package of Logica's (`.fw`) or a bootloader image of Logica's, which
   replaces the bootloader. For a file the person chose it says that nothing shows who made it.
-- The firmware that comes with the app (ADR 0019; `firmwareoffer.ts`, `FirmwareOffer.tsx`): a
-  build that carries a package (`apps/desktop/firmware/README.md`) offers it in the analyser panel
-  for a DLA-32 Plus whose firmware is another one, higher or lower. "Do not offer 0.1.0 again"
-  keeps that version quiet; the dialog still has it. It is offered regardless, and as the main
-  button, only when the driver says that the analyser cannot capture without firmware
-  (`needsFirmware`), never for one on USB 2, which is told to use a USB 3 port. The dialog says from what
-  to what, what is missing in Logica's firmware before it replaces FNIRSI's, how long it may take
-  and the way back. A build without a package, which is every build today, says so where the
-  offer would be. Main finds the package; the window gets its model and version, names it by a
-  fixed word, and the engine process puts the path in (`src/main/bundled.ts`).
+- New DLA firmware on GitHub (ADR 0025; `updatecheck.ts`, `releases.ts` in main,
+  `firmwareoffer.ts`, `FirmwareNotice.tsx` in the window). Main asks for the list of releases at
+  start when the last time is a day old, then daily, and on **Check now** in the settings; the
+  switch "Check for updates" turns all three off. It takes only a published `dla-firmware-vX.Y.Z`
+  release whose description is signed with the maintainer's key and fits it. A line over the window
+  says when a DLA-32 Plus or DLA-16 Plus with Logica's firmware has an older version, or cannot
+  capture without firmware: "Firmware 0.2.0 is available for this DLA-32 Plus. It has 0.1.0.", with
+  **What is new** (the changelog section, as text) and **Not this version** (not offered for an
+  analyser that cannot capture without firmware). The same version or a newer one gets no line, and
+  an analyser with FNIRSI's firmware never does; its panel only says that Logica's firmware can
+  replace FNIRSI's. An automatic check that fails writes a log line; **Check now** says why.
 - Captures as tabs, with the Start tab always there to return to the start screen; save, save as
   (a title that was the file's name takes the new file's name) and close (also with the middle
   mouse button on the tab), with a question before unsaved work is lost. A tab's tooltip is the
@@ -283,7 +284,7 @@ command exists for agents and the command line too (ADR 0001).
   (`captureToReplace`). A capture an agent starts always gets its own tab.
 - The settings, a dialog in the window (Ctrl+, or the rail): the theme, the minimap, what a new
   capture does with the one in front, whether
-  agents may connect, the memory for capture data, updates. Every change is saved at once. Both
+  agents may connect, the memory for capture data, updates with **Check now**. Every change is saved at once. Both
   themes; the engine's supervision (restart, lost files offered again).
 
 Everything the first window had is rebuilt.
