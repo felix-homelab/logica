@@ -584,7 +584,8 @@ Our MCU firmware sends the light by itself, and an outputs frame with every outp
 host goes away, to a design that reports tag 12 and to no other
 ([the firmware](../../../firmware/application/README.md#what-it-does-today); capability bit `0x10` of the
 describe reply's second byte). A host that keeps an output on has to send the firmware a
-command, or take a running stream, at least every 5 s (`ours::HOST_SILENT_MS`); otherwise the
+command, or take a running stream, at least every 5 s (`ours::HOST_SILENT_MS`; firmware 0.1.0 takes
+about 7 s when the host stops in the middle of a stream, #470); otherwise the
 firmware switches the outputs off, and ends a relay that runs. A frame that switches all off, as
 at every opening, does not start that watch, so a program that is held up while its capture waits
 keeps it when no output is on (#300; not run on a device). While a capture waits for its trigger that command is one
@@ -617,8 +618,8 @@ The driver (`driver/src/outputs.rs`, #241, slice D2, added 2026-12-24; tested ag
 firmware and design; on a device, 2026-12-24, only the frame that switches all off at an opening has
 run, and no output has been switched on) sets them between captures and, with firmware that passes
 the frame on, while one runs ([below](#a-change-while-a-capture-runs)). Other firmware refuses the
-frame then, 0.1.0 too: the driver offers no queue, and the engine says that the outputs can be
-changed once the capture has ended.
+frame then, 0.1.0 too: the driver offers no queue, and the engine refuses the change. It does not
+keep it for later, and says that the output has to be set again once the capture has ended.
 
 - **Offered** only with a design that reports tag 11 and settings version 1, and firmware with
   capability bit `0x10`, which switches them off when the computer goes away.
