@@ -268,7 +268,8 @@ Logica
     │       ├── [~] The threshold in volts from the app, on the DLA-32 Plus from -5.1 V to +5.1 V;
     │       │       0.3 V to 3.0 V right on a device, and 0.8, 1.5, 2.2 and 2.9 V with 0.1.0
     │       │       (2026-12-30); voltages beyond 0.2 to 3.1 V are not checked against a wire.
-    │       │       On the DLA-16 Plus it is fixed in 0.1.0 (#431)
+    │       │       On the DLA-16 Plus it is fixed with Logica 0.4.0; on main, not yet released, it
+    │       │       can be chosen there too, not run on that model (#431, #469)
     │       ├── [ ] Capture on USB 2 (#472)
     │       └── [ ] Buffer mode: the analyser's memory (#471)
     │
@@ -299,7 +300,8 @@ Logica
     │   │   │   │       build for all; on a device rates and sweep switched on one load
     │   │   │   ├── [~] The threshold in volts: the tool, the fit and the bench procedure are
     │   │   │   │       ready (bench/threshold.md); both signs measured on one input, 0.2 to 3.1 V;
-    │   │   │   │       three voltages on one input of a DLA-16 Plus
+    │   │   │   │       three voltages on one input of a DLA-16 Plus, from which
+    │   │   │   │       the driver offers it there too (#431), not yet run on that model
     │   │   │   ├── [x] A sampling clock of 100 MHz from the FPGA's PLL: 50 MS/s of 32
     │   │   │   │       channels on a device, every sample right or reported dropped
     │   │   │   ├── [x] A sample in every clock: 100 MS/s of 32 channels; on a device the

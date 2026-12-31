@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BUNDLED, beforeOurs, installsOurs, offerFor, replaces, shown, TOLD_BY_ITSELF, whileWriting } from '../src/renderer/src/firmwareoffer.ts';
+import { BOOTLOADER_FACTS, BUNDLED, beforeOurs, installsOurs, offerFor, replaces, shown, TOLD_BY_ITSELF, whileWriting } from '../src/renderer/src/firmwareoffer.ts';
 import * as main from '../src/main/bundled.ts';
 
 const pack = { model: 'FNIRSI DLA-32 Plus', version: '0.1.0' };
@@ -25,11 +25,11 @@ test('another version is offered, higher or lower; the same one is not', () => {
   assert.equal(shown(same, pack, null), false);
 });
 
-test("FNIRSI's firmware is offered ours, said to be experimental", () => {
+test("FNIRSI's firmware is offered ours, with no label of its own", () => {
   const offer = offerFor(dla, pack);
   assert.equal(offer.is, 'offered');
   assert.equal(offer.urgent, false);
-  assert.match(offer.text, /comes with Logica 0\.1\.0, firmware for this analyser that can replace FNIRSI's\. It is experimental\./);
+  assert.match(offer.text, /comes with Logica 0\.1\.0, firmware for this analyser that can replace FNIRSI's\.$/);
 });
 
 test('it is urgent only when the analyser cannot capture without firmware', () => {
@@ -75,12 +75,12 @@ test("before ours replaces FNIRSI's the dialog says what is missing and the way 
   assert.equal(installsOurs(ours), true);
   assert.equal(installsOurs(vendor), false);
   const said = beforeOurs(dla, ours).join(' ');
-  for (const words of ['experimental', 'one DLA-32 Plus only', 'no Buffer mode', 'USB 3 only', 'The threshold can be chosen on a DLA-32 Plus only, from -5.1 V to +5.1 V.', "FNIRSI's firmware file for your model"]) assert.ok(said.includes(words), words);
+  for (const words of ['one DLA-32 Plus only', 'no Buffer mode', 'USB 3 only', 'The threshold can be chosen, from -5.1 V to +5.1 V.', "FNIRSI's firmware file for your model"]) assert.ok(said.includes(words), words);
   assert.equal(replaces(dla, ours), "This replaces FNIRSI's firmware 1.3 with Logica 0.1.0.");
   // a DLA-16 Plus's package: the driver's note says what ran there, and nothing says it of the other model
   const other = beforeOurs(dla, { ...ours, notes: ["On a DLA-16 Plus, a trial build of Logica's firmware ran on one analyser."] });
-  assert.equal(other[0], 'It is experimental.');
-  assert.deepEqual(other.slice(1), beforeOurs(dla, ours).slice(1));
+  assert.deepEqual(other, beforeOurs(dla, ours).slice(1));
+  assert.doesNotMatch(beforeOurs(dla, ours).join(' '), /experimental/i);
   // in the bootloader it is not known what was there
   assert.equal(beforeOurs(waits, ours).length, 6);
   assert.equal(replaces(waits, ours), null);
@@ -142,4 +142,10 @@ test('where the plan asks for a tick, the points do not say that it has run on a
   const asks = { ...ours, confirm: { warning: 'It has never run on this model.', tick: 'I understand.' } };
   assert.equal(beforeOurs(dla, asks).length, beforeOurs(dla, ours).length - 1);
   assert.doesNotMatch(beforeOurs(dla, asks).join(' '), /has run on/);
+});
+
+test('the bootloader facts say what cannot be undone and where it was installed', () => {
+  const said = BOOTLOADER_FACTS.join(' ');
+  for (const words of ["erases FNIRSI's bootloader for good", 'case has to be opened', 'PA13', 'So far it has been installed on a DLA-32 Plus']) assert.ok(said.includes(words), words);
+  assert.doesNotMatch(said, /experimental|one analyser only|DLA-32 Plus only/i);
 });

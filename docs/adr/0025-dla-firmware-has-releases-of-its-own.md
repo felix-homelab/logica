@@ -129,6 +129,8 @@ The maintainer decided that the DLA-16 Plus's package is installed like the DLA-
   and would install one without it without saying anything. 0.4.0 asks for its tick with or
   without it.
 - Logica still does not tell owners of a DLA-16 Plus about new firmware by itself.
+- The DLA-16 Plus is supported, and neither the firmware nor the bootloader is called experimental
+  any more, for either model. What cannot be undone and what was tried are said as before.
 
 ## The maintainer's answers
 

@@ -91,7 +91,7 @@ fn body(file: &[u8]) -> Result<&[u8], DeviceError> {
 
 fn never_ran(file: &[u8]) -> Result<Option<FirmwareConfirm>, DeviceError> {
     Ok(body(file)?.starts_with(NEVER_RAN).then(|| FirmwareConfirm {
-        warning: "Experimental: this firmware has never run on a Pretend analyser.".into(),
+        warning: "This firmware has never run on a Pretend analyser.".into(),
         tick: "I understand that this has never run on this model.".into(),
     }))
 }

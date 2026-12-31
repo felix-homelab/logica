@@ -1,6 +1,6 @@
 # The bootloader
 
-**Experimental; installing it erases FNIRSI's bootloader for good.** It runs on one DLA-32 Plus since 2026-12-09, where
+Installing it erases FNIRSI's bootloader for good. It runs on one DLA-32 Plus since 2026-12-09, where
 the maintainer installed it ([On a device](#on-a-device)). This is the bootloader for the analyser's
 CH569, in Rust, being built on the computer step by step after [DESIGN.md](DESIGN.md). It
 started on 2026-12-09 as a trial of whether a Rust bootloader fits the 4 KiB the board's flash
@@ -239,6 +239,8 @@ an installation through the factory bootloader. It ran on the DLA-32 Plus on 202
 the app's firmware update, which uses the same code.
 
 ## On a device
+
+One file for the DLA-16 Plus and the DLA-32 Plus. So far it has been installed on a DLA-32 Plus.
 
 On 2026-12-09 the maintainer installed the 4,044-byte image (CRC-32 `ea431f43`) on a DLA-32 Plus
 with WCHISPStudio through the chip's factory bootloader (button SW4; at first with the tool's default memory

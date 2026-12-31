@@ -1,6 +1,6 @@
 [package]
 name = "logica-dla-bootloader"
-description = "The bootloader for the CH569 of the FNIRSI DLA-16/32 Plus. Experimental"
+description = "The bootloader for the CH569 of the FNIRSI DLA-16/32 Plus"
 # its own version, not the product's (ADR 0017; RELEASING.md, "Bootloader releases")
 version = "0.1.1"
 edition.workspace = true
