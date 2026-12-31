@@ -1295,7 +1295,14 @@ nothing is asked of the FPGA meanwhile, so it takes no longer than the two block
 block can still begin right after the last look, so sending again stays. When all 8 copies met a
 block, the reply no longer says that the frame went: nobody knows. The HSPI block and the relay go on.
 In the emulator, with blocks at 80 MB/s (32 channels at 20 MS/s), 11 copies of 1,333 frames met a block
-instead of 181, and with blocks at 256 MB/s none of 571 instead of 67. Not run on a device.
+instead of 181, and with blocks at 256 MB/s none of 571 instead of 67. On one DLA-32 Plus (trial
+0.0.206, 2026-12-31) the count of refused frames then rose by 0 to 2 for 585 changes, instead of 4 to 29.
+
+The design can still ask to send its next block in the very moment in which the MCU asks. It then takes
+its request back and sends the same block after our frame (`gateware/send/rtl/hspi_sender.v`). The
+emulator has a run in which that happens at every tenth frame, with the request that went away
+reported by the MCU's block as a damaged frame. That is the emulator's assumption; it fits what trial
+0.0.206 showed (#484).
 
 ### The outputs while a relay runs
 
