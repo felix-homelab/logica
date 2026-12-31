@@ -974,8 +974,8 @@ module fast_tb;
             if (expect_report) fail("no report came for a describe");
             repeat (100) @(negedge clk);
             // (after a capture nothing is armed, and credits that found no block are still owed)
-            if (TRIGGER == 0 && (!dut.core.armed || dut.core.go)) fail("the report's credit began sampling");
-            if (TRIGGER == 0 && dut.core.owed !== 8'd0) fail("a credit is owed after the report");
+            if (TRIGGER == 0 && !ended && (!dut.core.armed || dut.core.go)) fail("the report's credit began sampling");
+            if (TRIGGER == 0 && !ended && dut.core.owed !== 8'd0) fail("a credit is owed after the report");
         end
     endtask
 
@@ -1009,6 +1009,26 @@ module fast_tb;
             for (at = 2; at < 9; at = at + 1) payload[at] = 32'd0;
             mcu_send(26'd4, 9);
             refused = refused + 2;
+        end
+    endtask
+
+    // ---- an outputs frame while a capture runs, as the firmware sends one: of outputs 0 and 2, which
+    // are on, 0 must go on without a step, 2 goes off and 1 on, or back again. The blocks of the
+    // capture are checked as ever ----
+    integer outputs_changed = 0;
+    task change_outputs;
+        integer at;
+        begin
+            if (!dut.core.running) fail("no capture runs while the outputs are changed");
+            outputs_changed = outputs_changed + 1;
+            payload[0] = {16'h6000 + outputs_changed[15:0], 5'd0, outputs_changed[0] ? 3'b011 : 3'b101, 8'd1};
+            for (at = 1; at < 9; at = at + 1) payload[at] = at % 2 == 1 ? 32'd200 : 32'd100;
+            mcu_send(26'd5, 9);
+            if (TAKES[1]) begin
+                {outputs_nonce, outputs_on} = {payload[0][31:16], payload[0][11:8]};
+                signals = outputs_on;
+                signal_waits = 0;
+            end else refused = refused + 1;
         end
     endtask
 
@@ -1327,6 +1347,7 @@ module fast_tb;
                 for (round = 0; round < 20000 && !dut.run; round = round + 1) @(negedge clk);
                 if (!dut.run) fail("the capture did not begin");
                 repeat (10) @(negedge clk);
+                change_outputs;         // while it waits for its trigger
                 send_table(32'd0, 1'b0, 1'b0);
                 wait_frames(4, WAIT + 20 * BLOCK_NS / 20);
                 stop_and_end;
@@ -1451,6 +1472,8 @@ module fast_tb;
         for (round = 0; round < 60; round = round + 1) begin
             credit = ~credit;
             repeat (25) @(negedge clk);
+            // (at a place among the blocks that is another in each run, and with frames owed)
+            if (MODES != 0 && round > 20 && round % 13 == 0) change_outputs;
         end
         wait_frames(FIRST, WAIT);
         if (!OVER && fifo_lost != 0) fail("the FIFO dropped words although frames were owed");
@@ -1524,6 +1547,7 @@ module fast_tb;
         end
         repeat (2000) @(negedge clk);
         if (!ended) fail("the last block did not come after the stop");
+        if (MODES != 0) describe;       // the nonce of the last outputs frame, taken in the capture
         if (MEMORY != 0) begin
             $display("the memory: %0d blocks went past it, %0d through it; it held %0d words of 16 bytes at most (%0d blocks)",
                      straight_blocks, memory_blocks, dut.most_held, dut.most_held / 64);
