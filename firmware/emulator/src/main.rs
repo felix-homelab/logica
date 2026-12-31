@@ -72,6 +72,7 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         ask_every: None,
         outputs_in: None,
         deaf: false,
+        both_ask: None,
         silent: None,
         bursts: 4000,
         model: DLA32,
@@ -98,6 +99,11 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         (
             "relay beside outputs, frames at 80 MB/s with gaps",
             Setup { ask_every: Some(3), outputs_in: Some(0), gap_cycles: GAPS, ..relay },
+            Holds::Sets,
+        ),
+        (
+            "relay beside outputs, a block asked for in the same moment",
+            Setup { ask_every: Some(3), outputs_in: Some(0), gap_cycles: GAPS, both_ask: Some(10), ..relay },
             Holds::Sets,
         ),
         (
@@ -141,7 +147,7 @@ fn run(image: &[u8], setup: Setup) -> Result<Seen, String> {
 }
 
 /// Why a run is not good enough.
-fn fault(seen: &Seen, holds: &Holds) -> Option<String> {
+fn fault(seen: &Seen, setup: &Setup, holds: &Holds) -> Option<String> {
     if seen.wrong != 0 {
         return Some(format!("{} bursts were armed wrongly", seen.wrong));
     }
@@ -171,6 +177,9 @@ fn fault(seen: &Seen, holds: &Holds) -> Option<String> {
         // the firmware waits for a quiet link; a few can still meet a block that begins right then
         Holds::Sets if seen.misread * 50 > seen.set => {
             Some("more than one outputs frame in fifty met a block".to_string())
+        }
+        Holds::Sets if setup.both_ask.is_some() && seen.gave_way < 100 => {
+            Some("hardly a block gave way, so the run shows nothing".to_string())
         }
         Holds::StaysOn if seen.off_after.is_some() || seen.late == 0 => {
             Some("a computer that is only slow lost its outputs or its relay".to_string())
@@ -215,12 +224,15 @@ fn main() -> ExitCode {
                     );
                 }
                 if matches!(holds, Holds::Sets) {
-                    println!("  {} outputs frames right, {} sent again for a block", seen.set, seen.misread);
+                    println!(
+                        "  {} outputs frames right, {} sent again for a block, {} blocks gave way",
+                        seen.set, seen.misread, seen.gave_way
+                    );
                 }
                 if let Some(at) = seen.off_after {
                     println!("  outputs off {} ms after the computer's last word", at / CYCLES_PER_US / 1000);
                 }
-                fault(&seen, &holds)
+                fault(&seen, &setup, &holds)
             }
             Err(why) => Some(why),
         };

@@ -53,6 +53,7 @@ const HSPI_FROM: u32 = HSPI + 0x04;
 const HSPI_LENGTH: u32 = HSPI + 0x14;
 const HSPI_USER: u32 = HSPI + 0x20;
 const HSPI_FLAGS: u32 = HSPI + 0x28;
+const HSPI_STATUS: u32 = HSPI + 0x29;
 const HSPI_COUNTER: u32 = HSPI + 0x2B;
 const USB: u32 = 0x8000;
 const LINK_CTRL: u32 = USB + 0x04;
@@ -71,6 +72,8 @@ const REPLIES: u32 = USB + 0x9C;
 const SEND: u8 = 0x04;
 const SENT: u8 = 0x01;
 const RECEIVED: u8 = 0x02;
+/// The block's status of a frame with a wrong CRC.
+const WRONG_CRC: u8 = 2;
 /// The kinds of three frames to the design.
 const STOP_FRAME: u32 = 2;
 const DESCRIBE_FRAME: u32 = 3;
@@ -141,6 +144,8 @@ pub struct Setup {
     pub outputs_in: Option<u64>,
     /// The design takes no frame.
     pub deaf: bool,
+    /// At every so many frames to it the design asks to send its next block in the same moment.
+    pub both_ask: Option<u32>,
     /// The computer falls silent after the first command that set the outputs.
     pub silent: Option<Silent>,
     /// How many bursts are counted. With none the run ends when [`ASKS`] are answered.
@@ -165,6 +170,8 @@ pub struct Seen {
     /// kind, as a block ended meanwhile; and the stops the firmware tried to send.
     pub set: u32,
     pub misread: u32,
+    /// Blocks that gave way to a frame that was sent in the same moment.
+    pub gave_way: u32,
     pub stops: u32,
     /// How long after the computer's last word the firmware began to switch the outputs off.
     pub off_after: Option<u64>,
@@ -225,6 +232,8 @@ pub struct Chip {
     /// When each frame under way will have come.
     frames: VecDeque<u64>,
     last_frame: u64,
+    /// The frames the MCU sent.
+    sends: u32,
     random: u32,
     /// The number of the last block that came: it takes the place of a user field.
     block: u32,
@@ -272,6 +281,7 @@ impl Chip {
             stage: 0,
             frames: VecDeque::new(),
             last_frame: 0,
+            sends: 0,
             random: 99,
             block: 0,
             unheard: None,
@@ -317,6 +327,7 @@ impl Chip {
             let counter = self.blocks[HSPI_COUNTER as usize];
             self.blocks[HSPI_COUNTER as usize] = (counter.wrapping_add(1) & 0x0F) | ((counter ^ 0x10) & 0x10);
             self.blocks[HSPI_FLAGS as usize] |= RECEIVED;
+            self.blocks[HSPI_STATUS as usize] = 0;
             self.block = self.block.wrapping_add(1);
             // far from every kind of frame to the design
             self.set(HSPI_USER, 0x1000 + self.block);
@@ -432,11 +443,29 @@ impl Chip {
         let own = words + AROUND_A_FRAME;
         let under_way = self.frames.front().filter(|&&at| at < self.cycles + self.setup.frame_cycles);
         let from = under_way.map_or(self.cycles, |&at| at.max(self.cycles));
+        self.sends += 1;
+        let meets = self.setup.both_ask.is_some_and(|every| self.sends.is_multiple_of(every));
+        if meets && under_way.is_none() {
+            self.give_way(from);
+        }
         for at in self.frames.iter_mut().filter(|at| **at > from) {
             *at += own;
         }
         self.last_frame = self.last_frame.max(from) + own;
         self.plan(from + own - self.cycles, Happens::Sent);
+    }
+
+    /// The design asked for its next block in the moment in which the MCU asked. It takes its request
+    /// back and sends the same block right after the MCU's frame, which goes from `from` on.
+    ///
+    /// That the MCU's block reports the request that went away as a damaged frame is assumed: it
+    /// explains what a DLA-32 Plus showed (#484). The request itself was not measured.
+    fn give_way(&mut self, from: u64) {
+        let Some(block) = self.frames.front_mut() else { return };
+        *block = from + self.setup.frame_cycles;
+        self.blocks[HSPI_FLAGS as usize] |= RECEIVED;
+        self.blocks[HSPI_STATUS as usize] = WRONG_CRC;
+        self.seen.gave_way += 1;
     }
 
     /// The frame has gone, as the kind that its user field said at the end of the block before.
