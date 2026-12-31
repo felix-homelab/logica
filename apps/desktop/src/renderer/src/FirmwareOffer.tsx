@@ -7,13 +7,13 @@ import { BOOTLOADER_FACTS, offerFor, shown, type Target } from './firmwareoffer.
 import { dismissFirmware, openFirmware, useStore } from './store.ts';
 
 export function FirmwareOffer({ info, busy }: { info: Target; busy: boolean }) {
-  const pack = useStore((s) => s.pack);
+  const releases = useStore((s) => s.releases);
   const dismissed = useStore((s) => s.dismissed);
   // an analyser in its bootloader is not "updatable": it waits for an update
   const waits = !!info.waiting && !ownFirmware(info);
   if (!info.updatable && !info.needsFirmware && !waits) return null;
-  const offer = offerFor(info, pack);
-  const offered = offer !== null && shown(offer, pack, dismissed);
+  const offer = offerFor(info, releases);
+  const offered = offer !== null && shown(offer, releases, dismissed);
   // on FNIRSI's firmware it cannot be seen whether Logica's bootloader is behind it
   const stock = !info.waiting && !ownFirmware(info);
   return (
@@ -22,9 +22,9 @@ export function FirmwareOffer({ info, busy }: { info: Target; busy: boolean }) {
       <Button size={info.waiting ? 'md' : 'sm'} variant={waits || info.needsFirmware ? 'primary' : 'default'} isDisabled={busy} onPress={() => openFirmware(info)}>
         Update firmware…
       </Button>
-      {offered && !offer.urgent && pack && (
-        <Button size="sm" variant="quiet" onPress={() => dismissFirmware(pack.version)}>
-          Do not offer {pack.version} again
+      {offered && !offer.urgent && releases?.firmware && (
+        <Button size="sm" variant="quiet" onPress={() => dismissFirmware(releases.firmware!.version)}>
+          Not this version
         </Button>
       )}
       <span className="note note--wrap">

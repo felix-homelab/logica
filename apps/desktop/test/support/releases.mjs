@@ -33,7 +33,8 @@ export function release(key, version, { base = 'https://github.com/x/', change =
   const files = new Map();
   const entry = (short, model) => {
     const name = `logica-${short}-${version}${experimental && short === 'dla16' ? '-experimental' : ''}.fw`;
-    const bytes = Buffer.from(`made-up package ${name}`);
+    // what the pretend DLA of the engine reads as firmware of ours
+    const bytes = Buffer.from(`LOGICA-TEST-FIRMWARE ours ${version}`);
     files.set(name, bytes);
     return { model, needs: { logica: '0.4.0', bootloader: '0.1.1' }, package: { name, bytes: bytes.length, sha256: hash(bytes) } };
   };

@@ -4,7 +4,7 @@
 // process when it is ready, or why it could not start; main restarts it if it ends unexpectedly.
 import { createRequire } from 'node:module';
 import type { MessagePortMain } from 'electron';
-import { withBundled } from '../main/bundled';
+import { withDownloaded, type DownloadedFile } from '../main/downloaded';
 
 interface NativeEngine {
   apiVersion(): string;
@@ -53,6 +53,8 @@ try {
 }
 
 const ports = new Set<MessagePortMain>();
+/** The firmware packages main has downloaded, by name. */
+const downloads = new Map<string, DownloadedFile>();
 
 interface Call {
   id: number;
@@ -69,7 +71,7 @@ function serve(port: MessagePortMain): void {
     if (typeof id !== 'number' || typeof command !== 'string') return;
     let text: string;
     try {
-      text = JSON.stringify(withBundled(command, input, process.env.LOGICA_FIRMWARE_PACKAGE) ?? {});
+      text = JSON.stringify(withDownloaded(command, input, downloads) ?? {});
     } catch (err) {
       port.postMessage(failure(id, err instanceof TypeError ? `The input of ${command} cannot be sent to the engine.` : (err as Error).message));
       return;
@@ -117,10 +119,11 @@ function stopMcp(): void {
 }
 
 parent.on('message', (e) => {
-  const msg = (e.data ?? {}) as { type?: string; dataDir?: string };
+  const msg = (e.data ?? {}) as { type?: string; dataDir?: string; file?: DownloadedFile };
   if (msg.type === 'port' && e.ports[0]) serve(e.ports[0]);
   else if (msg.type === 'mcp-start' && msg.dataDir) startMcp(msg.dataDir);
   else if (msg.type === 'mcp-stop') stopMcp();
+  else if (msg.type === 'downloaded' && msg.file) downloads.set(msg.file.name, msg.file);
 });
 
 if (process.env.LOGICA_MCP === '1' && process.env.LOGICA_DATA_DIR) startMcp(process.env.LOGICA_DATA_DIR);

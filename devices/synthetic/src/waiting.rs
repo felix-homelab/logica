@@ -250,7 +250,10 @@ impl FirmwareUpdate for DlaUpdate {
         Ok(FirmwarePlan {
             state: "The analyser runs its firmware. To update it, Logica restarts it into its bootloader first, compares the file with what it holds, and writes only what differs.".into(),
             parts: vec![part("MCU application", 40_000), part("FPGA image", 763_724)],
-            notes: vec![format!("The update installs {firmware}.")],
+            notes: vec![format!(
+                "The update installs {}.",
+                firmware.replacen("Logica ", "Logica's firmware ", 1)
+            )],
             confirm: None,
         })
     }

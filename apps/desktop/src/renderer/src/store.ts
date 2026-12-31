@@ -9,7 +9,7 @@ import { CommandError, type CommandName, type Input, type Output } from '@logica
 import type { Target } from './firmwareoffer.ts';
 import { useShown } from './asking.ts';
 import { newest } from './newest.ts';
-import { bridge, client, type EngineState, type Env, type McpStatus, type Settings } from './bridge.ts';
+import { bridge, client, type EngineState, type McpStatus, type Settings, type FirmwareNews } from './bridge.ts';
 import { captureFailure, captureLimit, sessionLiveNeeds, sessionNeeds, type EngineEvent } from './relevance.ts';
 import { adoptEngineView, centreOn, type Range } from './viewmath.ts';
 import { restore, type Panel, type Sizes } from './panelsize.ts';
@@ -82,10 +82,14 @@ interface State {
   home: boolean;
   /** The analyser whose firmware update dialog is open (FirmwareUpdate.tsx), as it was when opened. */
   firmware: Target | null;
-  /** The firmware package this build of the app carries, if any. */
-  pack: Env['firmware'];
-  /** The version of the app's package whose offer the person dismissed (firmwareoffer.ts). */
+  /** The dialog was opened by "Download…": it starts with the download. */
+  fetchFirmware: boolean;
+  /** What main knows of new DLA firmware on GitHub (src/main/updatecheck.ts). */
+  releases: FirmwareNews | null;
+  /** The firmware version whose offer the person dismissed (firmwareoffer.ts). */
   dismissed: string | null;
+  /** The Logica version whose notice the person dismissed. */
+  dismissedLogica: string | null;
   /** The capture whose waveform has the measuring tool on (measuretool.ts). */
   measuring: string | null;
   /** The digital channel the tool last measured a stretch on, for the Measurements panel. */
@@ -96,6 +100,7 @@ interface State {
 const SIZES_KEY = 'logica.sizes';
 /** Where the dismissed firmware version is kept between runs. */
 const DISMISSED_KEY = 'logica.firmwareDismissed';
+const DISMISSED_LOGICA_KEY = 'logica.versionDismissed';
 
 function readStored(key: string): string | null {
   try {
@@ -123,8 +128,10 @@ export const useStore = create<State>(() => ({
   found: null,
   home: false,
   firmware: null,
-  pack: null,
+  fetchFirmware: false,
+  releases: null,
   dismissed: readStored(DISMISSED_KEY),
+  dismissedLogica: readStored(DISMISSED_LOGICA_KEY),
   measuring: null,
   measured: null,
 }));
@@ -480,7 +487,7 @@ export function connect(): () => void {
       applyTheme(settings.theme);
     }),
     bridge().onMcp((mcp) => set({ mcp })),
-    bridge().onEnv((env) => set({ pack: env.firmware })),
+    bridge().onReleases((releases) => set({ releases })),
     bridge().onStartedByAgent(() => set({ startedByAgent: true })),
     bridge().onUpdate((u) => notify('ok', `Logica ${u.version} is ready; it is installed when you quit.`)),
     bridge().onOpenFiles((files) => void openFiles(files)),
@@ -518,9 +525,19 @@ export function jumpTo(capture: CaptureInfo, from: number, to: number): void {
 }
 
 /** Opens the firmware update dialog for an analyser. */
-export const openFirmware = (info: Target): void => set({ firmware: info });
+export const openFirmware = (info: Target, fetchFirmware = false): void => set({ firmware: info, fetchFirmware });
 
-/** Does not offer this version of the app's firmware by itself again. */
+/** Does not say this Logica version again. */
+export function dismissLogica(version: string): void {
+  set({ dismissedLogica: version });
+  try {
+    window.localStorage.setItem(DISMISSED_LOGICA_KEY, version);
+  } catch {
+    // a full or closed store only means the notice comes back at the next start
+  }
+}
+
+/** Does not offer this firmware version by itself again. */
 export function dismissFirmware(version: string): void {
   set({ dismissed: version });
   try {
