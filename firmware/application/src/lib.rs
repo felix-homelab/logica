@@ -16,6 +16,7 @@ pub mod bench;
 pub mod bus;
 pub mod commands;
 pub mod design;
+pub mod doubt;
 pub mod events;
 pub mod failure;
 pub mod fpga;

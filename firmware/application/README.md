@@ -75,7 +75,7 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
   describe command `0xD0` gives the firmware's version, the analyser's model and the USB link.
   With bit 5 of byte 12 it also says in byte 13 what it knows of the design and in byte 14 why
   it is on USB 2 ([below](#what-describe-says-of-the-design-and-of-usb-2)). Byte 15 is 1 when the last
-  relay ended because of a damaged frame.
+  relay ended because of a lost frame.
 - **Reads the model** from the factory block of the code flash, the way FNIRSI's firmware does
   ([mcu-firmware.md](../../devices/fnirsi-dla/docs/mcu-firmware.md), "Model selection"). On
   any other model than the DLA-32 Plus and the DLA-16 Plus, and when the block cannot be read, it
@@ -286,6 +286,7 @@ src/names.rs     the names on USB, and the device descriptor for USB 2
 src/load.rs      an FPGA image loaded over USB: the request and how it ended
 src/hspi.rs      the HSPI block: its registers, the frames and their counts
 src/ring.rs      the relay's ring: which slot the next frame goes to and when it is free
+src/doubt.rs     whether a frame that is reported as damaged is lost or comes again
 src/stall.rs     when a stream that is not taken is given up
 src/events.rs    the order in which the USB 3 block's events are handled, and how a lost one is found
 src/failure.rs   what is kept of a failure of the USB 3 link, and the behaviours the bench compares
@@ -354,7 +355,8 @@ burst is armed with the wrong packet, or when a command beside a stream gets no 
 frames that are sent beside a relay must reach the design whole and as outputs frames, and a design
 that takes none must end the relay. In three runs the design sends one frame with a wrong CRC: the
 whole bursts before it have to come, then the endpoint has to be halted and the description has to
-say why. It also starts the image with a model byte it does not know and
+say why. A frame that is reported as damaged and then comes must end nothing, unless it comes to the
+wrong buffer. It also starts the image with a model byte it does not know and
 with an empty factory block: it must answer and drive none of the MCU's port pins. With an output
 on, the outputs must begin to go off 5 s after the computer's last word, whether the relay runs or
 waits for a trigger, and stay on for a computer that takes each burst 1.9 s late. CI runs it on
@@ -1207,21 +1209,35 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   first read of each stream it starts: after a pause of 2.5 or 4 s, 4 of 4 next captures then
   worked on the same analyser and firmware. `dla_fw recover` says when the endpoint is halted, and
   clearing it was the step that helped.
-- **A frame from the FPGA that arrives damaged** (a wrong CRC or number) ends the relay (#484). The
-  block does not count such a frame, so every later one has a wrong number too and nothing more could
-  be passed on: until then the relay stood still, and the driver said after 3 s that the design had
-  stopped sending. Now the firmware gives no more credits, passes on the whole bursts from before
+- **A frame from the FPGA that is lost** ends the relay (#484). The block does not count a frame with a
+  wrong CRC or number, so after a lost one every later frame has a wrong number and nothing more can
+  be passed on. In 0.1.0 the relay then stood still, and the driver said after 3 s that the design
+  had stopped sending. Now the firmware gives no more credits, passes on the whole bursts from before
   the frame, halts the stream endpoint and says 1 in byte 15 of the description until the next stream
-  starts. Up to three good frames before the damaged one are lost, when they fill no burst. An
-  overflow alone is only counted. The driver asks for the description when the stream has failed.
-  Tested on the computer and, with the built image, in the emulator; no analyser has shown such a
-  frame yet.
+  starts. Up to three good frames before the lost one go with it, when they fill no burst. An
+  overflow alone is only counted.
+
+  The block's report alone ends nothing (`src/doubt.rs`). On one DLA-32 Plus on 2026-12-31 a trial image
+  (0.0.206) that ended the relay at the first report ended captures while outputs were changed. In the
+  five whose replies were recorded the last change had taken two copies, and with the second the block
+  reported a frame that had come since, with a right CRC and the number that was due: nothing was lost.
+  On the image before it the same runs went through, 29.3 billion edges and none wrong. The likely
+  cause: the design asks to send in the same moment as the MCU, takes its request back and sends the
+  block again under the same number (`gateware/send/rtl/hspi_sender.v`; only then does it use a number
+  twice). The request itself was not measured.
+
+  So a frame counts as lost when a later one came with a wrong number and the receive number then
+  stands for 1 ms. When the number moves on, the frame that was due has come. When nothing follows,
+  the relay waits; if it is ended then, the description says 1 as well. At each look the firmware also
+  compares the buffer the block is at with the good frames that came, and ends the relay when they
+  differ: the next frame would go to a wrong place. Tested on the computer and, with the built image,
+  in the emulator; not run on a device.
 - **What ends a relay.** The two seconds count only while a burst is armed and the computer
   does not take it. While there is nothing to send, as while a capture waits for its trigger,
   the relay waits as long as the host does. Until 2026-12-23 that time counted too, and a
   capture whose trigger took longer than two seconds got no samples. A relay also ends when
   the host starts the endpoint again (how the driver stops), on a reset of the link, when the
-  link is lost, after its bursts, after a damaged frame, and at a command that shows that a new program has begun or
+  link is lost, after its bursts, after a lost frame, and at a command that shows that a new program has begun or
   this one is leaving: the version or the description (identifying), a new stream, loading a
   design, a restart, and leaving USB 3 (`ENDS_A_RELAY` in `src/commands.rs`). The design's
   stop frame is sent on as before, and since #470 its outputs frame too (below). Every other
@@ -1871,7 +1887,7 @@ one.
 - **Of the link to the FPGA: everything but receiving good frames at 25, 60 and 120 MHz
   (120 MHz since 2026-12-18, `gateware/stream/README.md`), passing them on to USB 3 and
   sending frames (`gateware/hear/README.md`).**
-  Not tried: a frame with a wrong CRC (the relay then ends, #484), the acknowledge
+  Not tried: a frame with a wrong CRC that is really lost (the relay then ends, #484), the acknowledge
   mode, fewer than seven periods after the ready, and interrupts instead of polling. What holds the polling loop up for a few tens of microseconds
   about once in 3 ms is not known either.
 

@@ -1877,9 +1877,11 @@ impl<L: Link + Send> OurAnalyser<L> {
             _ => Ok(()),
         };
         let block_off = firmware.hspi_stop();
-        // the firmware ends the stream itself then, and says why when asked
-        let damaged =
-            read.is_err() && block_off.is_ok() && firmware.describe().is_ok_and(|now| now.damaged_frame);
+        // the firmware ends the stream itself at a damaged frame, and says why when asked
+        // or, when nothing came after the damaged frame, only that one was reported
+        let damaged = (read.is_err() || wrong.is_some())
+            && block_off.is_ok()
+            && firmware.describe().is_ok_and(|now| now.damaged_frame);
         if let (Err(why), Some(outputs)) = (changed, &mut self.outputs) {
             let off = match outputs.off(firmware) {
                 Ok(()) => "Every output was switched off.".to_string(),
@@ -1913,6 +1915,7 @@ impl<L: Link + Send> OurAnalyser<L> {
             sink.note(Note { level: NoteLevel::Warning, message });
         }
         if let Some(error) = wrong {
+            let error = if damaged { DeviceError::new(DAMAGED) } else { error };
             return Err(held_up.map_or(error, |held| lost_while_held_up(held, None)));
         }
         if let Some(error) = outcome.error {
