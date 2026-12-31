@@ -269,7 +269,9 @@ Logica
     │       │       build on, off and off after unplugging (2026-12-29). Not run: from the
     │       │       app's window, a cable pulled with an output on, a real sleep (#430)
     │       ├── [~] The outputs changed while a capture runs, with firmware after 0.1.0 (#470):
-    │       │       against the fake firmware only, not run on a device
+    │       │       on one DLA-32 Plus with a trial build through a bench tool (2026-12-31),
+    │       │       8,190 changes in captures of 60 s, none lost and no edge wrong. Not run: on a
+    │       │       DLA-16 Plus, from the app's window
     │       ├── [~] The threshold in volts from the app, on the DLA-32 Plus from -5.1 V to +5.1 V;
     │       │       0.3 V to 3.0 V right on a device, and 0.8, 1.5, 2.2 and 2.9 V with 0.1.0
     │       │       (2026-12-30); voltages beyond 0.2 to 3.1 V are not checked against a wire.
@@ -504,7 +506,7 @@ Logica
     │               on a DLA-32 Plus (2026-12-31, above). On one DLA-16 Plus with a trial
     │               build they switched on and off and orange, white and purple were seen
     │               (2026-12-29). The driver sets the outputs between captures (D2,
-    │               against the fake firmware), and during one (#470, likewise)
+    │               against the fake firmware), and during one (#470, above)
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
     │   ├── [x] The parts: MCU, FPGA, memory, flash

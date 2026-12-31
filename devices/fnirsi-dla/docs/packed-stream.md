@@ -650,8 +650,12 @@ keep it for later, and says that the output has to be set again once the capture
 #### A change while a capture runs
 
 With firmware that has capability bit `0x80` of the describe reply's second byte
-(`ours::CAN_SET_OUTPUTS_RELAYING`, #470). **Tested against the fake firmware and design only, not on a
-device.**
+(`ours::CAN_SET_OUTPUTS_RELAYING`, #470). **It ran on one DLA-32 Plus** with a trial of the next firmware
+(0.0.208, 2026-12-31 to 2027-01-01): 14 captures of 60 s in six modes with a change every 100 ms, all
+whole, none of 80.0 billion edges wrong, and each of the 8,190 changes seen on the pin, 17 ms after it
+was asked for at most; and 100 of 100 captures changed before their trigger. A frame that does not go
+out, a design that does not confirm and a change right as the capture ends were tested against the
+fake firmware only. Not run on a DLA-16 Plus, from Logica's window, or in captures over 60 s.
 
 - **What is asked for goes as one frame**, which sets all four outputs, at most every 20 ms: the
   stream stands still for about half a millisecond, and the analyser's memory has to empty again.
