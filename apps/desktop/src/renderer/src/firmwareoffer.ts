@@ -55,6 +55,12 @@ export function offerFor(info: Target, news: FirmwareNews | null): Offer | null 
   return { is: 'offered', urgent, text: said + tooOld };
 }
 
+/** The version the person can download for `info`, or null: no package for its model, or none this Logica reads. */
+export function downloadable(info: Target, news: FirmwareNews | null): string | null {
+  const model = news?.firmware?.models.find((m) => m.model === info.model);
+  return offerFor(info, news) && model && !model.tooOld ? news!.firmware!.version : null;
+}
+
 /** Whether to tell by itself: not again for a version the person dismissed, unless it is urgent. */
 export const shown = (offer: Offer, news: FirmwareNews | null, dismissed: string | null): boolean =>
   offer.is === 'offered' && (offer.urgent || dismissed !== news?.firmware?.version);

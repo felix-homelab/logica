@@ -82,6 +82,8 @@ interface State {
   home: boolean;
   /** The analyser whose firmware update dialog is open (FirmwareUpdate.tsx), as it was when opened. */
   firmware: Target | null;
+  /** The dialog was opened by "Download…": it starts with the download. */
+  fetchFirmware: boolean;
   /** What main knows of new DLA firmware on GitHub (src/main/updatecheck.ts). */
   releases: FirmwareNews | null;
   /** The firmware version whose offer the person dismissed (firmwareoffer.ts). */
@@ -123,6 +125,7 @@ export const useStore = create<State>(() => ({
   found: null,
   home: false,
   firmware: null,
+  fetchFirmware: false,
   releases: null,
   dismissed: readStored(DISMISSED_KEY),
   measuring: null,
@@ -518,7 +521,7 @@ export function jumpTo(capture: CaptureInfo, from: number, to: number): void {
 }
 
 /** Opens the firmware update dialog for an analyser. */
-export const openFirmware = (info: Target): void => set({ firmware: info });
+export const openFirmware = (info: Target, fetchFirmware = false): void => set({ firmware: info, fetchFirmware });
 
 /** Does not offer this firmware version by itself again. */
 export function dismissFirmware(version: string): void {

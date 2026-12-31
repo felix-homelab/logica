@@ -31,6 +31,8 @@ export async function github() {
     publish(version: string, change?: (description: any) => unknown): void {
       state.releases.push(release(key, version, { base, ...(change ? { change } : {}) }));
     },
+    /** The files of a published release, for a test to damage. */
+    files: (version: string) => state.releases.find((r) => r.api.tag_name === `dla-firmware-v${version}`)!.files,
     close: () => server.close(),
   };
 }

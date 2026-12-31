@@ -1,11 +1,7 @@
 // When the app's own firmware is offered for an analyser, and the words of the offer and the dialog.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { BOOTLOADER_FACTS, beforeOurs, installsOurs, offerFor, replaces, shown, whileWriting } from '../src/renderer/src/firmwareoffer.ts';
-import * as main from '../src/main/bundled.ts';
+import { BOOTLOADER_FACTS, beforeOurs, downloadable, installsOurs, offerFor, replaces, shown, whileWriting } from '../src/renderer/src/firmwareoffer.ts';
 
 const release = (version, more = {}) => ({
   firmware: {
@@ -114,31 +110,12 @@ test('while writing: how long, the cable, and what was never tried', () => {
   assert.deepEqual(whileWriting({ ...vendor, parts: [image('MCU application', 'x', true)] }), []);
 });
 
-test('the package is found by its name, and never guessed', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'logica-fw-'));
-  assert.match(main.findBundled(join(dir, 'missing')).none, /carries no/);
-  writeFileSync(join(dir, 'README.md'), '');
-  assert.match(main.findBundled(dir).none, /carries no/);
-  writeFileSync(join(dir, 'logica-dla32-0.1.0.fw'), 'made up');
-  assert.deepEqual(main.findBundled(dir), { path: join(dir, 'logica-dla32-0.1.0.fw'), firmware: { model: 'FNIRSI DLA-32 Plus', version: '0.1.0' } });
-  writeFileSync(join(dir, 'logica-dla32-0.2.0.fw'), 'made up');
-  assert.match(main.findBundled(dir).none, /more than one/);
-  for (const name of ['logica-dla32-0.1.0-test.fw', 'logica-dla16-0.1.0.fw', 'firmware.fw']) {
-    const odd = mkdtempSync(join(tmpdir(), 'logica-fw-'));
-    writeFileSync(join(odd, name), 'made up');
-    assert.match(main.findBundled(odd).none, /not named like/, name);
-  }
-});
-
-test("the window's word for the package becomes its path, for firmware commands only", () => {
-  const { BUNDLED } = main;
-  const input = { device: 'd', path: BUNDLED };
-  assert.deepEqual(main.withBundled('firmware.inspect', input, '/app/x.fw'), { device: 'd', path: '/app/x.fw' });
-  assert.throws(() => main.withBundled('firmware.update', input, ''), /comes without firmware of its own/);
-  assert.equal(main.withBundled('file.open', input, '/app/x.fw'), input);
-  const chosen = { device: 'd', path: '/home/me/x.fw' };
-  assert.equal(main.withBundled('firmware.update', chosen, '/app/x.fw'), chosen);
-  assert.equal(main.withBundled('firmware.inspect', undefined, '/app/x.fw'), undefined);
+test('a download is offered for a model with a package this Logica reads, whatever the analyser runs', () => {
+  for (const info of [dla, on('Logica 0.1.1'), on('Logica 0.2.0'), waits]) assert.equal(downloadable(info, news), '0.1.1');
+  assert.equal(downloadable(dla, release('0.2.0', { tooOld: true })), null);
+  assert.equal(downloadable(on('Logica 0.1.0', { model: 'FNIRSI DLA' }), news), null);
+  assert.equal(downloadable(dla, null), null);
+  assert.equal(downloadable({ ...dla, driver: 'synthetic' }, news), null);
 });
 
 test('where the plan asks for a tick, the points do not say that it has run on an analyser', () => {

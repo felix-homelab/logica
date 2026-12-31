@@ -1,6 +1,6 @@
 // What the preload exposes (src/preload/index.ts), typed, and the command API client over it.
 import { Client } from '@logica/api';
-import type { FirmwareNews } from '../../main/released.ts';
+import type { Download, FirmwareNews } from '../../main/released.ts';
 
 export type { FirmwareNews };
 
@@ -60,6 +60,7 @@ export interface LogicaBridge {
   onReleases(l: (news: FirmwareNews) => void): () => void;
   /** Asks GitHub now; says what is known afterwards. */
   checkReleases(): Promise<FirmwareNews>;
+  downloadFirmware(model: string): Promise<Download>;
   platform: string;
 }
 

@@ -7,7 +7,8 @@ import { CommandError } from '@logica/api';
 import { Button, Checkbox, Progress, TaskDialog } from '@logica/ui';
 import { bridge, client } from './bridge.ts';
 import { ownFirmware } from './deviceabout.ts';
-import { beforeOurs, offerFor, replaces, UNSIGNED, whileWriting } from './firmwareoffer.ts';
+import { DOWNLOADED } from '../../main/released.ts';
+import { beforeOurs, downloadable, offerFor, replaces, UNSIGNED, whileWriting } from './firmwareoffer.ts';
 import { doneText, fate, fileName, fraction, goLabel, mayGo, size, writes, type Stage } from './firmwareupdate.ts';
 import { onEngineEvent, refresh, run, useStore } from './store.ts';
 
@@ -21,8 +22,14 @@ export function FirmwareUpdate() {
   const [stage, setStage] = useState<Stage>({ at: 'choose' });
   const device = target?.id;
 
-  // every analyser starts from the beginning
-  useEffect(() => setStage({ at: 'choose' }), [device]);
+  // every analyser starts from the beginning, or with the download the person asked for
+  useEffect(() => {
+    setStage({ at: 'choose' });
+    if (useStore.getState().fetchFirmware) {
+      useStore.setState({ fetchFirmware: false });
+      void fetchRelease();
+    }
+  }, [device]);
 
   // the engine says how far it is while firmware.update runs
   useEffect(() => {
@@ -43,18 +50,36 @@ export function FirmwareUpdate() {
   const offer = offerFor(target, releases);
   const own = ownFirmware(target);
   
+  const nameOf = (path: string) =>
+    path.startsWith(DOWNLOADED) ? `${path.slice(DOWNLOADED.length)}, downloaded from GitHub and signed by the maintainer,` : fileName(path);
+  const version = downloadable(target, releases);
+
   const choose = async () => {
     const path = await bridge().chooseFirmware();
     if (path) await inspect(path);
+  };
+
+  // GitHub is asked for the file only here, after the person's press
+  const fetchRelease = async () => {
+    const info = useStore.getState().firmware;
+    const version = info && downloadable(info, useStore.getState().releases);
+    if (!info || !version) return;
+    setStage({ at: 'downloading', version });
+    const got = await bridge().downloadFirmware(info.model);
+    // the dialog may have been closed, or opened for another analyser, while it downloaded
+    if (useStore.getState().firmware !== info) return;
+    if ('problem' in got) setStage({ at: 'choose', problem: got.problem });
+    else await inspect(got.path);
   };
 
   const inspect = async (path: string) => {
     setStage({ at: 'reading', path });
     try {
       // nothing else may use the analyser while its firmware is written
-      const listed = useStore.getState().session?.devices.find((d) => d.info.id === target.id);
-      if (listed?.connected) await run('device.disconnect', { device: target.id });
-      const plan = await client.run('firmware.inspect', { device: target.id, path });
+      const id = useStore.getState().firmware!.id;
+      const listed = useStore.getState().session?.devices.find((d) => d.info.id === id);
+      if (listed?.connected) await run('device.disconnect', { device: id });
+      const plan = await client.run('firmware.inspect', { device: id, path });
       setStage({ at: 'plan', path, plan, confirmed: false });
     } catch (e) {
       setStage({ at: 'choose', problem: reasonOf(e) });
@@ -84,7 +109,7 @@ export function FirmwareUpdate() {
       <p>{plan.state}</p>
       {replaces(target, plan) && <p>{replaces(target, plan)}</p>}
       <table className="firmware__parts">
-        <caption>{fileName(path)} holds:</caption>
+        <caption>{nameOf(path)} holds:</caption>
         <tbody>
           {plan.parts.map((p) => (
             <tr key={p.name} data-installed={p.installed || undefined}>
@@ -116,7 +141,7 @@ export function FirmwareUpdate() {
       {whileWriting(plan).map((p) => (
         <p key={p}>{p}</p>
       ))}
-      {writes(plan) && <p className="note">{UNSIGNED}</p>}
+      {!path.startsWith(DOWNLOADED) && writes(plan) && <p className="note">{UNSIGNED}</p>}
     </>
   );
 
@@ -124,6 +149,7 @@ export function FirmwareUpdate() {
   let actions;
   switch (stage.at) {
     case 'choose':
+    case 'downloading':
     case 'reading':
       body = (
         <>
@@ -138,9 +164,14 @@ export function FirmwareUpdate() {
               {stage.problem}
             </p>
           )}
+          {stage.at === 'downloading' && (
+            <p className="note" role="status">
+              Downloading Logica {stage.version} from GitHub and checking its signature…
+            </p>
+          )}
           {stage.at === 'reading' && (
             <p className="note" role="status">
-              Reading {fileName(stage.path)} and comparing it with the analyser…
+              Reading {stage.path.startsWith(DOWNLOADED) ? stage.path.slice(DOWNLOADED.length) : fileName(stage.path)} and comparing it with the analyser…
             </p>
           )}
         </>
@@ -148,9 +179,14 @@ export function FirmwareUpdate() {
       actions = (
         <>
           <Button onPress={close}>Not now</Button>
-          <Button variant="primary" isDisabled={stage.at === 'reading'} onPress={() => void choose()}>
+          <Button variant={version ? 'default' : 'primary'} isDisabled={stage.at !== 'choose'} onPress={() => void choose()}>
             Choose a file…
           </Button>
+          {version && (
+            <Button variant="primary" isDisabled={stage.at !== 'choose'} onPress={() => void fetchRelease()}>
+              Download Logica {version}
+            </Button>
+          )}
         </>
       );
       break;

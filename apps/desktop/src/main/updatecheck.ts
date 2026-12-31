@@ -2,9 +2,10 @@
 // last time is a day old, then daily, and when the person presses "Check now". The setting "Check
 // for updates" governs all three: switched off, nothing is asked and nothing is said. No Electron
 // here, so it is tested on its own.
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { check, receive, Refused, type FirmwareRelease, type Get, type Received } from './releases.ts';
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { DownloadedFile } from './downloaded.ts';
+import { check, download, receive, Refused, type FirmwareRelease, type Get, type Received } from './releases.ts';
 import { compare, type FirmwareNews } from './released.ts';
 
 export type { FirmwareNews };
@@ -111,7 +112,25 @@ export function createChecker(options: CheckerOptions) {
     },
     /** "Check now" in the settings. */
     checkNow: () => run(true),
-    /** The release the person may download from, with where its files are; null while switched off. */
-    release: (): FirmwareRelease | null => (enabled() ? found : null),
+    /**
+     * The person asked for the package for `model`: downloads it beside the cache file and keeps it
+     * only when it is the signed one. Throws Refused with the reason.
+     */
+    async fetch(model: string): Promise<DownloadedFile & { version: string }> {
+      const release = enabled() ? found : null;
+      const pack = release?.packages.find((p) => p.model === model);
+      if (!release || !pack) throw new Refused('There is no firmware release to download for this analyser. Check for updates in the settings.');
+      if (compare(version, pack.needsLogica) < 0) {
+        throw new Refused(`Firmware ${release.version} needs Logica ${pack.needsLogica} or later; this is ${version}. Update Logica first.`);
+      }
+      const path = join(dirname(file), pack.name);
+      // an earlier download does not outlive one that fails
+      rmSync(path, { force: true });
+      const bytes = await download(get, pack);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, bytes);
+      log('info', `Downloaded ${pack.name} and checked it against the signed description.`);
+      return { name: pack.name, path, sha256: pack.sha256, version: release.version };
+    },
   };
 }

@@ -397,3 +397,47 @@ test('an analyser that runs Logica\'s firmware carries a badge that says so, and
     await shot(page, `firmware-badge-panel-${theme}`);
   }
 });
+
+test('"Download…" fetches the signed package and installs it only when told to', async () => {
+  const releases = await published('0.1.1');
+  const { app, page } = await start([], { env: { ...releases, LOGICA_TEST_DLA: 'runs Logica 0.1.0' } });
+  const notice = page.getByRole('status', { name: 'New firmware' });
+  await expect(notice).toBeVisible();
+  // nothing of the package is asked for before the person asks
+  expect(hub!.asked.map((r) => r.path)).not.toContain('dla-firmware-v0.1.1/logica-dla32-0.1.1.fw');
+  await notice.getByRole('button', { name: 'Download…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Update the firmware of the FNIRSI DLA-32 Plus' });
+  await expect(dialog).toContainText('logica-dla32-0.1.1.fw, downloaded from GitHub and signed by the maintainer, holds:');
+  await expect(dialog, 'the file is signed').not.toContainText('cannot tell who made');
+  await themes(page, 'the plan of a downloaded release', 'firmware-downloaded');
+  // the window does not know where the file is
+  expect(await page.content()).not.toContain('logica-e2e-');
+  // nothing was written yet
+  await dialog.getByRole('button', { name: 'Not now' }).click();
+  await expect(page.locator('.device', { hasText: 'FNIRSI DLA-32 Plus' }).locator('.fwtag')).toHaveText('Firmware: Logica 0.1.0');
+  await (await panelOf(page)).getByRole('button', { name: 'Update firmware…' }).click();
+  await themes(page, 'the dialog with a release', 'firmware-download-offer');
+  await dialog.getByRole('button', { name: 'Download Logica 0.1.1' }).click();
+  await dialog.getByRole('button', { name: 'Update the firmware' }).click();
+  await expect(dialog.getByRole('status')).toContainText('Logica wrote');
+  await app.close();
+});
+
+test('a download that does not fit is refused with the reason, and nothing is offered to write', async () => {
+  const releases = await published('0.1.1');
+  const { app, page } = await start([], { env: { ...releases, LOGICA_TEST_DLA: 'runs Logica 0.1.0' } });
+  const notice = page.getByRole('status', { name: 'New firmware' });
+  await expect(notice).toBeVisible();
+  const files = hub!.files('0.1.1');
+  const bytes = files.get('logica-dla32-0.1.1.fw')!;
+  files.set('logica-dla32-0.1.1.fw', Buffer.alloc(bytes.length));
+  await notice.getByRole('button', { name: 'Download…' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toContainText('its SHA-256 differs');
+  await expect(dialog.getByRole('button', { name: 'Update the firmware' })).toHaveCount(0);
+  files.set('logica-dla32-0.1.1.fw', bytes.subarray(0, 4));
+  await dialog.getByRole('button', { name: 'Download Logica 0.1.1' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('not complete');
+  await expect(dialog.getByRole('button', { name: 'Choose a file…' })).toBeEnabled();
+  await app.close();
+});

@@ -1,15 +1,18 @@
 // When the check asks, what it remembers, and that switched off it asks nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { getter } from '../src/main/releases.ts';
+import { dirname, join } from 'node:path';
+import { withDownloaded } from '../src/main/downloaded.ts';
+import { DOWNLOADED } from '../src/main/released.ts';
+import { getter, Refused, sha256 } from '../src/main/releases.ts';
 import { createChecker } from '../src/main/updatecheck.ts';
 import { release, signingKey } from './support/releases.mjs';
 
 const key = signingKey();
 const HOUR = 3_600_000;
+const refused = (promise, why) => assert.rejects(promise, (e) => e instanceof Refused && why.test(e.message));
 
 /** A checker against a made-up GitHub whose answer, clock and setting the test turns. */
 function setup(file = join(mkdtempSync(join(tmpdir(), 'logica-check-')), 'firmware', 'releases.json')) {
@@ -65,7 +68,7 @@ test('switched off, nothing is asked and nothing is said, not even on demand', a
   assert.equal((await checker.checkNow()).firmware, null);
   assert.equal(world.asked, 3);
   assert.equal(world.told.at(-1).firmware, null);
-  assert.equal(checker.release(), null);
+  await refused(checker.fetch('FNIRSI DLA-32 Plus'), /no firmware release to download/);
 });
 
 test('without network the last answer holds; only the person who asked is told why', async () => {
@@ -116,4 +119,53 @@ test('two asks at once make one', async () => {
   const checker = make();
   await Promise.all([checker.checkNow(), checker.checkNow(), checker.due()]);
   assert.equal(world.asked, 3);
+});
+
+test('a download is kept only when it is the signed package, and only when the person asks', async () => {
+  const { world, make, file } = setup();
+  const checker = make();
+  await refused(checker.fetch('FNIRSI DLA-32 Plus'), /no firmware release to download/);
+  await checker.due();
+  const asked = world.asked;
+  const got = await checker.fetch('FNIRSI DLA-32 Plus');
+  assert.equal(world.asked, asked + 1);
+  assert.equal(got.path, join(dirname(file), 'logica-dla32-0.1.1.fw'));
+  assert.equal(got.version, '0.1.1');
+  assert.deepEqual(readFileSync(got.path), world.releases[0].files.get(got.name));
+  // a later download that is cut short leaves nothing behind
+  world.releases[0].files.set(got.name, Buffer.from('cut'));
+  await refused(checker.fetch('FNIRSI DLA-32 Plus'), /not complete/);
+  assert.equal(existsSync(got.path), false);
+  world.down = true;
+  await refused(checker.fetch('FNIRSI DLA-16 Plus'), /could not be reached/);
+  await refused(checker.fetch('FNIRSI DLA'), /no firmware release to download/);
+  world.on = false;
+  await refused(checker.fetch('FNIRSI DLA-32 Plus'), /no firmware release to download/);
+});
+
+test('a package for a newer Logica is not downloaded', async () => {
+  const { world, make } = setup();
+  world.releases = [release(key, '0.2.0', { change: (d) => ((d.models[0].needs.logica = '0.5.0'), d) })];
+  const checker = make();
+  await checker.due();
+  const asked = world.asked;
+  await refused(checker.fetch('FNIRSI DLA-32 Plus'), /needs Logica 0\.5\.0 or later; this is 0\.4\.0/);
+  assert.equal(world.asked, asked);
+});
+
+test('the engine gets the path of a downloaded file only while it is still the signed one', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'logica-dl-')), 'a.fw');
+  writeFileSync(path, 'signed');
+  const files = new Map([['a.fw', { name: 'a.fw', path, sha256: sha256(Buffer.from('signed')) }]]);
+  const input = { device: 'd', path: `${DOWNLOADED}a.fw` };
+  assert.deepEqual(withDownloaded('firmware.inspect', input, files), { device: 'd', path });
+  assert.equal(withDownloaded('file.open', input, files), input);
+  const chosen = { device: 'd', path: '/home/me/x.fw' };
+  assert.equal(withDownloaded('firmware.update', chosen, files), chosen);
+  assert.equal(withDownloaded('firmware.inspect', undefined, files), undefined);
+  assert.throws(() => withDownloaded('firmware.update', { path: `${DOWNLOADED}b.fw` }, files), /not there any more/);
+  writeFileSync(path, 'swapped');
+  assert.throws(() => withDownloaded('firmware.update', input, files), /was changed on this computer/);
+  assert.equal(existsSync(path), false);
+  assert.throws(() => withDownloaded('firmware.update', input, files), /not there any more/);
 });

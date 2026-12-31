@@ -3,7 +3,7 @@
 // is downloaded or written from here without the person asking.
 import { useState } from 'react';
 import { Button, Sheet } from '@logica/ui';
-import { offerFor, shown } from './firmwareoffer.ts';
+import { downloadable, offerFor, shown } from './firmwareoffer.ts';
 import { dismissFirmware, openFirmware, useStore } from './store.ts';
 
 export function FirmwareNotice() {
@@ -24,8 +24,8 @@ export function FirmwareNotice() {
       <Button size="sm" variant="quiet" onPress={() => setReading(true)}>
         What is new
       </Button>
-      <Button size="sm" isDisabled={told.busy} onPress={() => openFirmware(told.info)}>
-        Update firmware…
+      <Button size="sm" isDisabled={told.busy} onPress={() => openFirmware(told.info, !!downloadable(told.info, releases))}>
+        {downloadable(told.info, releases) ? 'Download…' : 'Update firmware…'}
       </Button>
       {!told.offer.urgent && (
         <Button size="sm" variant="quiet" onPress={() => dismissFirmware(release.version)}>

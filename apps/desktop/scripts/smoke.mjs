@@ -2,11 +2,9 @@
 // window has its first answer from the engine, and reports the cold start. Fails when the app
 // does not get there, or when the median of three cold starts is over the budget (1.5 s, the roadmap;
 // LOGICA_COLD_START_LIMIT_MS overrides it for slow machines).
-// It also checks that the packaged app says which firmware package it carries, with a made-up one
-// and without one (apps/desktop/firmware/README.md).
 // With --dev it starts the built app with the Electron from node_modules instead.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -32,34 +30,6 @@ function command() {
     process.exit(1);
   }
   return [packaged, []];
-}
-
-/** What the app's log said about its firmware package at the last start. */
-let firmware;
-
-/** The firmware package the packaged app carries is the one it was built with; without one a made-up file is found. */
-async function checkFirmware() {
-  const packed = join(app, 'firmware');
-  const built = existsSync(packed) ? readdirSync(packed).filter((n) => /^logica-dla32-.*\.fw$/.test(n)) : [];
-  const expect = (words) => {
-    if (!firmware?.includes(words)) throw new Error(`The packaged app should say "${words}" about its firmware package, and says: ${firmware}`);
-    console.log(`Firmware package: ${firmware}`);
-  };
-  if (built.length > 0) {
-    expect(`Logica ${/^logica-dla32-(.*)\.fw$/.exec(built[0])[1]} for the FNIRSI DLA-32 Plus`);
-    return;
-  }
-  expect('none, this build carries no firmware package');
-  const [exe] = command();
-  const dir = join(dirname(exe), ...(process.platform === 'darwin' ? ['..', 'Resources'] : ['resources']), 'firmware');
-  try {
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'logica-dla32-9.8.7.fw'), 'made up by the smoke test, not firmware');
-    await once();
-    expect('Logica 9.8.7 for the FNIRSI DLA-32 Plus');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 }
 
 function once() {
@@ -93,7 +63,6 @@ function once() {
       if (code !== 0 || seen === undefined) {
         reject(new Error(`The app ended with code ${code} before its window reached the engine:\n${out}`));
       } else {
-        firmware = /Firmware package: (.*)/.exec(readFileSync(join(dataDir, 'logs', 'logica.log'), 'utf8'))?.[1];
         resolve(Math.round(seen));
       }
     });
@@ -111,7 +80,6 @@ try {
     console.error('The median cold start is over the budget.');
     process.exit(1);
   }
-  if (!dev) await checkFirmware();
 } catch (e) {
   console.error(e.message);
   process.exit(1);

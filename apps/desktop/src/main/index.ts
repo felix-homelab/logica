@@ -21,9 +21,10 @@ import {
   type UtilityProcess,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
-import { getter, RELEASES, SIGNER } from './releases';
+import type { DownloadedFile } from './downloaded';
+import { DOWNLOADED, type Download } from './released';
+import { getter, Refused, RELEASES, SIGNER } from './releases';
 import { createChecker } from './updatecheck';
-import { findBundled } from './bundled';
 import * as log from './log';
 import { afterExit, restorable, type EngineState, type WindowState } from './policy';
 import * as settingsFile from './settings';
@@ -85,14 +86,6 @@ function nativeModule(): string {
   if (process.env.LOGICA_NATIVE_PATH) return process.env.LOGICA_NATIVE_PATH;
   return app.isPackaged ? join(process.resourcesPath, 'native', 'logica.node') : join(app.getAppPath(), 'native', 'logica.node');
 }
-
-/** Where the firmware package is that a build may carry (apps/desktop/firmware/README.md). */
-function firmwareDir(): string {
-  if (app.isPackaged) return join(process.resourcesPath, 'firmware');
-  // only for tests: nothing can make an installed app offer another file as its own
-  return process.env.LOGICA_FIRMWARE_DIR ?? join(app.getAppPath(), 'firmware');
-}
-const bundled = findBundled(firmwareDir());
 
 /** Tells the CLI where the app is (`logica mcp` starts it, `logica open` hands it files). */
 function recordInstall(): void {
@@ -168,7 +161,6 @@ function startEngine(): void {
       LOGICA_DATA_DIR: dataDir(),
       LOGICA_MCP: settings.mcp && !smoke ? '1' : '0',
       LOGICA_CACHE_MB: String(settings.memoryMb),
-      LOGICA_FIRMWARE_PACKAGE: 'path' in bundled ? bundled.path : '',
     },
   });
   engine = child;
@@ -176,6 +168,7 @@ function startEngine(): void {
   child.stderr?.on('data', (d: Buffer) => log.write('error', 'engine', d.toString()));
   child.on('message', (m: { type?: string; port?: number; error?: string; message?: string }) => {
     if (m.type === 'ready') {
+      for (const file of downloads.values()) child.postMessage({ type: 'downloaded', file });
       setEngineState({ state: 'running', restarts });
       for (const w of loaded) connect(w);
     } else if (m.type === 'fatal') {
@@ -570,10 +563,24 @@ function checkFirmware(): void {
 
 ipcMain.handle('logica:check-releases', () => releases?.checkNow());
 
+/** What has been downloaded, told again to an engine that was started anew. */
+const downloads = new Map<string, DownloadedFile>();
+ipcMain.handle('logica:download-firmware', async (_e, model: unknown): Promise<Download> => {
+  try {
+    const { version, ...file } = await releases!.fetch(String(model));
+    downloads.set(file.name, file);
+    engine?.postMessage({ type: 'downloaded', file });
+    return { path: DOWNLOADED + file.name, version };
+  } catch (e) {
+    const problem = e instanceof Refused ? e.message : `The download failed: ${(e as Error).message}`;
+    log.write('warn', 'main', problem);
+    return { problem };
+  }
+});
+
 void app.whenReady().then(() => {
   log.init(join(dataDir(), 'logs'));
   log.write('info', 'main', `Logica ${app.getVersion()} starts (${process.platform} ${process.arch}, Electron ${process.versions.electron}).`);
-  log.write('info', 'main', 'path' in bundled ? `Firmware package: Logica ${bundled.firmware.version} for the ${bundled.firmware.model}.` : `Firmware package: none, ${bundled.none}.`);
   serveApp();
   settings = settingsFile.load(settingsPath());
   applyTheme();

@@ -154,5 +154,7 @@ contextBridge.exposeInMainWorld('logica', {
   /** New DLA firmware on GitHub; main asks for it (src/main/updatecheck.ts). */
   onReleases: (l: (news: unknown) => void) => on('logica:releases', l),
   checkReleases: (): Promise<unknown> => ipcRenderer.invoke('logica:check-releases'),
+  /** Downloads and checks the firmware package for `model`; only when the person asks. */
+  downloadFirmware: (model: string): Promise<unknown> => ipcRenderer.invoke('logica:download-firmware', model),
   platform: process.platform,
 });

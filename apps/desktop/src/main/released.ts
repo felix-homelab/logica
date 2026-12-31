@@ -27,3 +27,9 @@ export interface FirmwareNews {
   /** When GitHub was last asked, in milliseconds since 1970; null when never or switched off. */
   checkedAt: number | null;
 }
+
+/** What the window writes as the path of a `firmware.*` command, with the file's name, to mean a downloaded package. */
+export const DOWNLOADED = 'logica:downloaded-firmware/';
+
+/** A download for the window: what to give the dialog, or the sentence that says why there is none. */
+export type Download = { path: string; version: string } | { problem: string };
