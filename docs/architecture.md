@@ -111,9 +111,10 @@ devices/
                the scale test and benchmarks
 firmware/      bootloader/ (logica-dla-bootloader: for the DLA's CH569, runs on one
                analyser), application/ (logica-dla-firmware: the DLA's MCU firmware; runs
-               on one analyser, captures on USB 3 with a capture design from the bench)
-gateware/      our FPGA designs for the FNIRSI DLA: designs for the bench and the parts of the
-               capture design; nothing for installing
+               on one analyser, captures on USB 3 with the design it starts from the analyser's flash)
+gateware/      our FPGA designs for the FNIRSI DLA: the capture design of the DLA firmware
+               releases, its parts, and designs for the bench
+bench/         weact-h743/ (a test board that gives an analyser known signals)
 apps/desktop, packages/api, packages/ui
                the window (Electron main, preload, renderer; generated TypeScript types of the
                command API; components and design tokens)
@@ -618,6 +619,16 @@ Named in earlier plans and not in the code: stacked decoders other than the ones
 above (Modbus RTU, NMEA, AT commands), register maps
 for chips, software and protocol triggers, comparing captures, and exporting captures to `.sr`,
 VCD or CSV. They are not promised by this document.
+
+## The check for new DLA firmware
+
+The main process, not the engine, asks GitHub for DLA firmware releases (ADR 0025): the engine has
+no HTTP client, and agents have no use for it, so MCP and the CLI get nothing.
+`apps/desktop/src/main/releases.ts` decides what may be used and `updatecheck.ts` when to ask; the
+window is told the version, the changelog section and which models have a package, over
+`logica:releases`. The request is the list of releases, the newest description and its signature,
+with `Logica` as user agent; nothing about the person or the analyser. The last answer is kept in
+the data folder (`firmware/releases.json`) and its signature is checked again at every start.
 
 ## Electron security baseline
 

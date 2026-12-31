@@ -38,6 +38,6 @@ Nothing here is installed on a device by building. Loading a result is `logica-b
    facts only, recorded in the design's `PROVENANCE.md`.
 
 A release's bitstream is not built this way but with `scripts/gateware-build.mjs` (`RELEASING.md`,
-"The DLA's FPGA design"), by the maintainer.
+"The DLA's FPGA design"), which the release workflows run once the maintainer has approved it.
 
 Run long waits as background tasks and carry on with other work.

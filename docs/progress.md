@@ -17,6 +17,12 @@ Details are in the document each branch names.
 ```text
 Logica
 │
+├── [x] Releases
+│   ├── [x] Logica 0.4.0 (2026-12-30), the latest; CHANGELOG.md has each release
+│   ├── [x] DLA bootloader 0.1.1 (2026-12-27), one image for both models
+│   └── [x] DLA firmware 0.1.0 (2026-12-31, signed tag dla-firmware-v0.1.0): one MCU
+│           firmware, and an FPGA design and so a package for each model
+│
 ├── [x] The application
 │   ├── [x] Engine (crates/core, protocols, formats, device, engine)
 │   │   ├── [x] Capture store with chunked transitions; time is the sample index
@@ -86,9 +92,9 @@ Logica
 │
 └── [~] The DLA with firmware and gateware of our own
     │   Goal: compression, more stable than the stock device, and better than it
-    │   (gateware/README.md). Samples go from the inputs through our FPGA design and
-    │   our firmware to the computer on the bench: 100 MS/s of 32 channels. DLA
-    │   firmware 0.1.0 is out (2026-12-31), with the MCU firmware and the design.
+    │   (gateware/README.md). Released as DLA firmware 0.1.0 (2026-12-31): the
+    │   analyser starts our design from its flash, and Logica captures from it in
+    │   Stream on USB 3 and installs updates.
     │
     ├── [x] Compared with FNIRSI's firmware and design on a device (2026-12-27 and 29 with an
     │       older image of ours, the released 0.1.0 alone on 2026-12-30 and 31;
@@ -120,19 +126,22 @@ Logica
     │   │       FNIRSI's pair and to ours again ran with the bench tool (2026-12-26), both
     │   │       captured right; not from the app (devices/fnirsi-dla/docs/first-flash-write.md,
     │   │       section 8)
-    │   ├── [~] The app carries one and offers it, when a build has one (none does): tested
-    │   │       with a pretend analyser; not run on a device
     │   ├── [~] An analyser with our firmware can be updated from the app, and says when it
     │   │       needs it (#315): tested on the computer; the update ran on a device, also again
     │   │       after the cable was pulled (2026-12-30, twice)
     │   ├── [~] A package for the DLA-16 Plus is installed like the other one, and the
-    │   │       dialog says what was tried on that model (#454): tested on the computer; the one
-    │   │       of 0.1.0 is published (2026-12-31) and has not run on a DLA-16 Plus
+    │   │       dialog says what was tried on that model (#454): tested on the computer; 0.1.0
+    │   │       published one, which has not run on a DLA-16 Plus
     │   ├── [x] A page for owners (docs/user/dla-firmware.md): in the repository
-    │   ├── [~] Releases of its own (dla-firmware-v*, signed description): the workflow is
-    │   │       written, for the packages of both models in one release (#454); the first, 0.1.0,
-    │   │       is published (2026-12-31); its images passed the bench tests and 12 hours on a
-    │   │       DLA-32 Plus. Logica does not look for them by itself yet
+    │   ├── [x] Releases of its own (dla-firmware-v*, signed description), for the packages
+    │   │       of both models in one (#454): 0.1.0 published from its signed tag on
+    │   │       2026-12-31. Files from a trial run of the workflow passed the bench tests
+    │   │       and 12 hours on a DLA-32 Plus first (2026-12-30 and 31)
+    │   ├── [~] Logica says when GitHub has newer DLA firmware, on both models, after checking
+    │   │       the maintainer's signature (ADR 0025, #436): tested against a made-up GitHub
+    │   │       and once against the published 0.1.0; on main, not released
+    │   ├── [ ] Logica downloads that firmware and offers to install it (#436): not built
+    │   ├── [ ] The same for a newer bootloader (#439): not built
     │   └── [~] A release carries it: the script that has the FPGA design built for it and
     │           checks the result, and the one that says whether an approved package is
     │           unchanged, are tested against a made-up build server. The release workflow
@@ -151,7 +160,7 @@ Logica
     │   ├── [x] Switches the FPGA's supply; reads its ports; pulls and drives single lines
     │   ├── [~] On a model it does not know it drives nothing, and a design made for the other
     │   │       model it switches off; it says why (#454): tested on the computer, not run on a
-    │   │       device, and no FPGA build says its model yet
+    │   │       device; the designs of 0.1.0 say their model
     │   ├── [~] USB 3 by itself from power-on, back to USB 2 when that fails, always with a
     │   │       way to the bootloader, and back to USB 3 after a computer slept (#240): on
     │   │       USB 3 by itself on a device after a restart (2026-12-25, once) and after cold
@@ -172,7 +181,10 @@ Logica
     │   │       of its own waits for pid.codes
     │   ├── [~] Sets the design's light and switches outputs off when the host goes (#241, E1):
     │   │       built and tested on the computer; installed on 2026-12-24, the light seen
-    │   │       by no one and no output switched on
+    │   │       by no one. With 0.1.0 the outputs went off by themselves on a device about
+    │   │       4 s after a frozen or killed program while idle, about 7 s during a capture
+    │   │       (2026-12-31, one try each in a capture); longer than the 5 s meant, a fix is
+    │   │       planned for 0.1.1
     │   ├── [x] Loads an FPGA design over USB without writing the flash, by answering the
     │   │       FPGA in the flash's place. Done on a device, with our own designs (again
     │   │       on 2026-12-24 with firmware 0.1.0)
@@ -250,12 +262,22 @@ Logica
     │       │       again on 2026-12-24 with firmware 0.1.0, builds 245 and 246 and the driver
     │       │       of main, where the faults of 2026-12-23 were not seen (the stop: not proven
     │       │       gone). The lanes in use and the outputs have not been checked
-    │       ├── [ ] The design loaded by the driver, not from the bench
+    │       ├── [ ] The design loaded by the driver (the released firmware starts it from the
+    │       │       flash, so no capture needs this)
     │       ├── [~] The outputs from the app: set between captures, confirmed by the design,
-    │       │       off after errors and on close (against the fake firmware only)
+    │       │       off after errors and on close. On a DLA-32 Plus with 0.1.0 (2026-12-31,
+    │       │       driver of v0.4.0 through a bench tool): 1 Hz to 20 MHz, 0 to 100 %, each
+    │       │       alone and all four, also beside captures; on one DLA-16 Plus with a trial
+    │       │       build on, off and off after unplugging (2026-12-29). Not run: from the
+    │       │       app's window, a cable pulled with an output on, a real sleep (#430)
+    │       ├── [ ] The outputs changed while a capture runs (#470)
     │       ├── [~] The threshold in volts from the app, on the DLA-32 Plus from -5.1 V to +5.1 V;
-    │       │       0.3 V to 3.0 V right on a device; voltages beyond that and other models are open
-    │       └── [ ] Buffer mode: the analyser's memory
+    │       │       0.3 V to 3.0 V right on a device, and 0.8, 1.5, 2.2 and 2.9 V with 0.1.0
+    │       │       (2026-12-30); voltages beyond 0.2 to 3.1 V are not checked against a wire.
+    │       │       On the DLA-16 Plus it is fixed with Logica 0.4.0; on main, not yet released, it
+    │       │       can be chosen there too, not run on that model (#431, #469)
+    │       ├── [ ] Capture on USB 2 (#472)
+    │       └── [ ] Buffer mode: the analyser's memory (#471)
     │
     ├── [~] Gateware for the FPGA (gateware/)
     │   ├── [x] Tools: Pango Design Suite builds our designs on the maintainer's build
@@ -271,8 +293,9 @@ Logica
     │   ├── [~] The release design for the DLA-16 Plus (gateware/fast/dla16): its source,
     │   │       its check, and a trial build that captures on a DLA-32 Plus from the bench and
     │   │       ran on one DLA-16 Plus, tested by its owner on 2026-12-29 under another
-    │   │       bootloader: 16 inputs, top rates, trigger, ten cold starts. Open: the release's
-    │   │       package, our bootloader, blocks through the memory on that model (#454)
+    │   │       bootloader: 16 inputs, top rates, trigger, ten cold starts. Its build is in
+    │   │       the package of 0.1.0. Not run on that model: that package, our bootloader,
+    │   │       blocks through the memory (#454)
     │   ├── [~] The capture path
     │   │   ├── [~] Sampling the inputs
     │   │   │   ├── [x] inputs: the 32 inputs at up to 100 MS/s, one sample in a clock; on a
@@ -293,8 +316,11 @@ Logica
     │   │   │   │       through the DDR3
     │   │   │   ├── [x] 32, 16 or 8 channels, as the start says: at 8 channels 100 MS/s of a
     │   │   │   │       signal that changes at every sample arrives whole on a device
-    │   │   │   └── [~] 1 GS/s and the modes between: several samples in each clock (the
-    │   │   │           input deserialisers). Planned in issue #208, decided by the maintainer
+    │   │   │   └── [x] 1 GS/s and the modes between: several samples in each clock (the
+    │   │   │           input deserialisers). With real signals on a device, DLA firmware 0.1.0
+    │   │   │           ran every rate of its table without a drop or a wrong edge on the
+    │   │   │           inputs compared, and 12 hours in a row (2026-12-30 and 31,
+    │   │   │           firmware/application/README.md). How it got there: planned in issue #208, decided by the maintainer
     │   │   │           on 2026-12-19: on 125 MHz logic one word of 32 bits a clock gives 4
     │   │   │           channels at 1 GS/s, 8 at 500 MS/s, 16 at 250 MS/s and 32 at
     │   │   │           125 MS/s (not 200 on 16); 4 channels enter the packed stream as a new
@@ -311,7 +337,7 @@ Logica
     │   │   │           nothing is dropped from the first block: runs of 1 s to 60 minutes,
     │   │   │           900 billion samples; the relay passed 268 MB/s at most then, 4.6 % above
     │   │   │           what the mode needs. The inputs' blocks arrive well formed; no signal
-    │   │   │           on the inputs yet. Every stock stream mode in one build, the mode from
+    │   │   │           on the inputs at that step. Every stock stream mode in one build, the mode from
     │   │   │           the start (builds 122 to 127): 16 channels at 125 MS/s, 4 at
     │   │   │           500 MS/s, 2 and 1 at 1 GS/s folded into 4-lane blocks (an addition to
     │   │   │           the start, packed-stream.md), 32 at 62.5 MS/s; every sample right in
@@ -348,7 +374,7 @@ Logica
     │   │   │           with a report that offers the stock's stream rates and no more, 32
     │   │   │           channels at 50 MS/s; every top right in simulation. Its pattern build on a device
     │   │   │           (2026-12-23, firmware of #227, nothing wired): build 176 at the stock's tops,
-    │   │   │           40 and 4 MS/s, none lost, wrong or dropped; not yet on the inputs.
+    │   │   │           40 and 4 MS/s, none lost, wrong or dropped; not on the inputs in that run.
     │   │   │           The report's fields for the trigger, threshold, outputs and settings,
     │   │   │           the status words and the settings frames are defined in the protocol
     │   │   │           crate (ADR 0020); the fast design sends the status and confirms
@@ -364,7 +390,7 @@ Logica
     │   │   │           its sample first in the second, in every mode, in simulation (builds
     │   │   │           227, 228). On a device (2026-12-23, build 228, the driver of 16b1c2c changed
     │   │   │           locally to ask twice, firmware of #227): the trigger on the right sample in
-    │   │   │           every one of about 38,000 pattern captures that ran; not on the inputs.
+    │   │   │           every one of about 38,000 pattern captures that ran; not on the inputs in that run.
     │   │   │           With the fixes for the four faults it showed (#274 to #277, #282, #285),
     │   │   │           on 2026-12-24 (firmware 0.1.0, builds 246 and 245, nothing wired):
     │   │   │           47,804 trigger captures right, 77 of 77 half-second captures complete;
@@ -388,7 +414,9 @@ Logica
     │   │   │           16 levels and keeps 32 samples from before the trigger (#241, D1),
     │   │   │           tested against the fake firmware.
     │   │   │           The driver offers the report's list of rates and no others, tested
-    │   │   │           against the fake firmware
+    │   │   │           against the fake firmware. With DLA firmware 0.1.0 and real signals
+    │   │   │           (2026-12-30): every trigger capture of the runs right, up to 1 GS/s
+    │   │   │           and 16 levels in turn; the rest of #429 is open
     │   │   ├── [x] packer: the encoder of the packed stream
     │   │   │   ├── [x] Gives the reference encoder's blocks word for word, in simulation
     │   │   │   ├── [x] A flush: no block waits longer than 1.3 ms when the lines stand still,
@@ -410,8 +438,8 @@ Logica
     │   │   │   │       report says it sends them. The fast design's build for a release does so
     │   │   │   │       block by block, when the link falls behind; one that always does is the
     │   │   │   │       bench's reference. On a device every sample and edge right at the
-    │   │   │   │       release's rates, and the levels are settled (2026-12-27). Open: a long
-    │   │   │   │       run and the app's window
+    │   │   │   │       release's rates, and the levels are settled (2026-12-27); 12 hours in a row
+    │   │   │   │       with DLA firmware 0.1.0 (2026-12-31). Open: the app's window
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
@@ -466,14 +494,18 @@ Logica
     │   │       its checker (bench/acceptance.md): short runs with all 32 inputs wired passed on
     │   │       a device on 2026-12-25, up to 250 MS/s and with the trigger, once the wiring
     │   │       had four grounds and the board soft edges; also dense signals, up to 30 million
-    │   │       steps a second on 8 inputs and fewer; the long run is still to do
+    │   │       steps a second on 8 inputs and fewer; the long run with this checker is still
+    │   │       to do (the 12 hours of 0.1.0 used a program of their own)
     │   └── [~] The PWM outputs, the threshold and the light under the MCU's control
     │               The release's build has the outputs in and follows the outputs frame
     │               through starts, stops and triggers, in simulation (#241, G6; builds 236,
     │               237); its light shows orange, white, purple, blue and red as they are due
     │               in simulation (G7; builds 238, 239). The build ran on a device on
-    │               2026-12-24, its outputs and light not tried. The driver sets the
-    │               outputs between captures (D2, against the fake firmware)
+    │               2026-12-24, its outputs and light not tried then. The outputs of 0.1.0 ran
+    │               on a DLA-32 Plus (2026-12-31, above). On one DLA-16 Plus with a trial
+    │               build they switched on and off and orange, white and purple were seen
+    │               (2026-12-29). The driver sets the outputs between captures (D2,
+    │               against the fake firmware)
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
     │   ├── [x] The parts: MCU, FPGA, memory, flash
@@ -492,20 +524,26 @@ Logica
     │   └── [ ] Not known: the memory's supply voltage; what PB22 and the FPGA's pins P8
     │           and U4 are for; the levels of the mode pins; the HSPI block's timing limits
     │
-    └── [ ] The goal, each part measured on a device
-        ├── [ ] Compression: a signal that stands still takes less memory and less of the link
-        ├── [ ] More stable: counted and checked blocks, a gap reported with its place,
-        │       a slow computer ends a stream with a reason
-        └── [ ] Better: the stock device's stream rate, sample rates and depth, or more
+    └── [~] The goal, each part measured on a device (devices/fnirsi-dla/docs/PERFORMANCE.md)
+        ├── [~] Compression: a signal that stands still or changes slowly takes less of the
+        │       link (measured); as a capture depth in the memory it waits for Buffer mode
+        ├── [~] More stable: counted and checked blocks, a dropped sample counted and shown
+        │       (on a device with the test pattern; no run with real signals had a loss).
+        │       A stream the computer takes too slowly has not been shown to end with a
+        │       reason
+        └── [~] Better: the stock device's stream rates, none lost on either side; loss is
+                reported, the trigger's edge is exact, a stop is quicker. No Buffer mode,
+                so not its depth or its Buffer rates; no USB 2
 ```
 
 ## What comes next
 
-The first sample from an input reached the computer on 2026-12-15. The focus is the live stream;
-Buffer mode waits. Open, in no fixed order:
+Plans, as GitHub milestones, without dates:
 
-- A faster relay: the short path gained nothing, and the relay is what limits the packed
-  rates (#208).
-- A signal on the inputs at the fast design's rates, and its trigger on them (#208).
-- The faults found on 2026-12-24, and proof that a stop always ends the capture (#241).
-- The design loaded by the driver, and the outputs on a device.
+- **DLA firmware 0.1.1:** the threshold on both models (#431), the trigger's last tests (#429),
+  the rest of the PWM test (#430), the outputs off in time during a capture, and changed while a
+  capture runs (#470).
+- **DLA firmware 0.2.0:** a new FPGA design: doubled stream rates with denser packing (#250,
+  #372), stuck inputs freed while it runs (#457, #449), and the timing between the inputs (#372).
+- **DLA firmware 0.3.0:** Buffer mode (#471), capture on USB 2 (#472), USB IDs of our own (#326),
+  and bootloader updates from Logica (#439).

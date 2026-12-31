@@ -1,15 +1,16 @@
 # Gateware
 
-**Nothing here is for installing. These are designs for the bench, which build and have run
-when loaded into the FPGA without a flash write, and parts of the real design: the packer, which
-has been simulated and placed and routed and runs inside `stream/`, and the DDR3 controller and
+**The capture design in `fast/`'s release builds, one for each model, ships in the DLA firmware
+releases. The rest are designs for the bench, which are loaded into the FPGA without a flash write
+and are not for installing, and parts of the capture design: the packer and the DDR3 controller and
 PHY in `memory/`. The status list below says what each has been shown to do on a device.**
 
-This folder is the planned home of Logica's own FPGA design for the FNIRSI DLA-16/32 Plus:
+This folder holds Logica's own FPGA design for the FNIRSI DLA-16/32 Plus:
 sampling, the capture memory, the trigger, the PWM outputs and the link to the MCU. The bootloader
 and MCU firmware go in [`firmware/`](../firmware/README.md). Both live in the same repository as
 the host software (ADR 0012). The capture design has the version of the DLA's firmware package,
-not the app's (ADR 0022); no release of that package exists yet.
+not the app's (ADR 0022). The first release of that package, DLA firmware 0.1.0, is from
+2026-12-31.
 
 ## Status
 
@@ -65,7 +66,9 @@ not the app's (ADR 0022); no release of that package exists yet.
   builds 135 and 136 they pack every capture. The first release's build (issue #241) is that one,
   packer and DDR3, with a report that offers the stock analyser's stream rates and no more. Its test
   pattern build has run on a device, stock's rates and the trigger (2026-12-23,
-  [fast/README.md](fast/README.md#the-release-build-on-a-device)); not yet on the inputs.
+  [fast/README.md](fast/README.md#the-release-build-on-a-device)). With real signals on the inputs
+  the design of DLA firmware 0.1.0 ran on a DLA-32 Plus on 2026-12-30 and 31
+  ([firmware/application](../firmware/application/README.md#the-package-of-010-on-a-device)).
 - [`hear/`](hear/README.md) receives frames from the MCU and sends each back on the next
   credit, so that the host can check the direction that settings will take. On a DLA-32 Plus
   6,000 frames of 1 to 256 words went from the MCU to the FPGA and back, every word right
@@ -185,7 +188,9 @@ than it. A design that only equals FNIRSI's is not the goal. What that means for
   down in [PROTOCOL.md](../devices/fnirsi-dla/docs/PROTOCOL.md) is not repeated in ours.
 
 Each of these is open until it has been measured on a device and written down with the
-measurement; today none is met ([progress.md](../docs/progress.md), "The goal"). For the stream
+measurement. None is met in full yet; how far each is, is in [progress.md](../docs/progress.md),
+"The goal", and against FNIRSI's in
+[PERFORMANCE.md](../devices/fnirsi-dla/docs/PERFORMANCE.md). For the stream
 rate: our relay has carried 250 MB/s of a test pattern for 5.1 h and passes about 268 MB/s at
 most, and the MCU firmware's own test stream has passed about 310 MB/s
 ([firmware/application/README.md](../firmware/application/README.md),
