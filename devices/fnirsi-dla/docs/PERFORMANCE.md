@@ -221,7 +221,8 @@ Only FNIRSI's:
 - Buffer mode: capture into the analyser's own memory, then download. With it, 32 channels at up
   to 250 MS/s, 16 at 500 MS/s and 8 at 1 GS/s, and a chosen trigger position.
 - Capture on USB 2.
-- A change of the PWM outputs reaches a running capture; ours takes it between captures only.
+- A change of the PWM outputs reaches a running capture; ours takes it between captures only, and Logica
+  refuses one asked for during a capture.
 - FNIRSI's own software, and its updater.
 - It is what the analyser comes with: nothing to install, no case to open.
 
@@ -237,7 +238,8 @@ Only ours:
 
 ## What was not compared
 
-- The PWM outputs of the DLA: they stayed off. With ours they have not run on a DLA-32 Plus.
+- The PWM outputs, side by side: FNIRSI's stayed off in these runs. Ours, released 0.1.0, were tested alone on
+  2026-12-31 ([what ran](../../../firmware/application/README.md#the-pwm-outputs-on-a-device-2026-12-31)).
 - Buffer mode, which ours does not have.
 - Cold starts, beyond the plug-ins above.
 - A wire driven HIGH while plugging in, with FNIRSI's; extra pulses at a threshold close to the signal's levels, with
