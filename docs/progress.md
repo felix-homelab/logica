@@ -87,8 +87,14 @@ Logica
 └── [~] The DLA with firmware and gateware of our own
     │   Goal: compression, more stable than the stock device, and better than it
     │   (gateware/README.md). Samples go from the inputs through our FPGA design and
-    │   our firmware to the computer on the bench: 100 MS/s of 32 channels. The app
-    │   does not load the design, and nothing of it is for installing yet.
+    │   our firmware to the computer on the bench: 100 MS/s of 32 channels. DLA
+    │   firmware 0.1.0 is out as an experimental release (2026-12-31), with the MCU
+    │   firmware and the design.
+    │
+    ├── [x] Compared with FNIRSI's firmware and design on a device (2026-12-27 and 29 with an
+    │       older image of ours, the released 0.1.0 alone on 2026-12-30 and 31;
+    │       devices/fnirsi-dla/docs/PERFORMANCE.md): with real signals no loss on either at
+    │       the top rates of 2 to 32 channels, the trigger's edge at sample 32 with ours
     │
     ├── [x] Bootloader for the MCU (firmware/bootloader)
     │   ├── [x] Checks the application at every start; flash commands over USB 2;
@@ -111,7 +117,10 @@ Logica
     │   ├── [~] The driver updates from it, to ours, between ours and back to FNIRSI's: tested
     │   │       with a stop at every step on the simulated flash. On a device one ran,
     │   │       from our firmware with FNIRSI's design to ours (2026-12-26): after
-    │   │       unplugging, our design started from the flash and captured right
+    │   │       unplugging, our design started from the flash and captured right. Back to
+    │   │       FNIRSI's pair and to ours again ran with the bench tool (2026-12-26), both
+    │   │       captured right; not from the app (devices/fnirsi-dla/docs/first-flash-write.md,
+    │   │       section 8)
     │   ├── [~] The app carries one and offers it, when a build has one (none does): tested
     │   │       with a pretend analyser; not run on a device
     │   ├── [~] An analyser with our firmware can be updated from the app, and says when it
@@ -123,8 +132,8 @@ Logica
     │   ├── [x] A page for owners (docs/user/dla-firmware.md): in the repository
     │   ├── [~] Releases of its own (dla-firmware-v*, signed description): the workflow is
     │   │       written, for the packages of both models in one release (#454); the first, 0.1.0,
-    │   │       is prepared, its files from a run by hand passed the bench tests and 12 hours on a
-    │   │       DLA-32 Plus (2026-12-31), and no tag has run it
+    │   │       is published (2026-12-31); its images passed the bench tests and 12 hours on a
+    │   │       DLA-32 Plus. Logica does not look for them by itself yet
     │   └── [~] A release carries it: the script that has the FPGA design built for it and
     │           checks the result, and the one that says whether an approved package is
     │           unchanged, are tested against a made-up build server. The release workflow
@@ -312,8 +321,9 @@ Logica
     │   │   │           report (its modes, the fold) answers a describe frame in simulation,
     │   │   │           read by the driver's reader, and on a device (2026-12-23). The driver asks
     │   │   │           for the folded modes (1 and 2 channels at 1 GS/s, unfolded in time order,
-    │   │   │           2.4 and 4.1 GS/s through the host's intake; no trigger when folded);
-    │   │   │           tested against the fake firmware; folded captures ran through the driver on
+    │   │   │           2.4 and 4.1 GS/s through the host's intake; a trigger when folded needs
+    │   │   │           a design that says it can, as the release's does); tested against the
+    │   │   │           fake firmware; folded captures ran through the driver on
     │   │   │           a device on 2026-12-23 (build 228, below). Since builds 131,
     │   │   │           132 every width also samples at any rate of 1 GS/s divided by a whole
     │   │   │           number down to 1 MS/s (1-2-5 steps, the powers of two and the stock's
