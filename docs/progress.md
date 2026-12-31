@@ -180,7 +180,10 @@ Logica
     │   │       of its own waits for pid.codes
     │   ├── [~] Sets the design's light and switches outputs off when the host goes (#241, E1):
     │   │       built and tested on the computer; installed on 2026-12-24, the light seen
-    │   │       by no one and no output switched on
+    │   │       by no one. With 0.1.0 the outputs went off by themselves on a device about
+    │   │       4 s after a frozen or killed program while idle, about 7 s during a capture
+    │   │       (2026-12-31, one try each in a capture); longer than the 5 s meant, a fix is
+    │   │       planned for 0.1.1
     │   ├── [x] Loads an FPGA design over USB without writing the flash, by answering the
     │   │       FPGA in the flash's place. Done on a device, with our own designs (again
     │   │       on 2026-12-24 with firmware 0.1.0)
@@ -261,9 +264,11 @@ Logica
     │       ├── [ ] The design loaded by the driver (the released firmware starts it from the
     │       │       flash, so no capture needs this)
     │       ├── [~] The outputs from the app: set between captures, confirmed by the design,
-    │       │       off after errors and on close (against the fake firmware; on one DLA-16
-    │       │       Plus with a trial build they switched on and off and were off after
-    │       │       unplugging, 2026-12-29; not run on a DLA-32 Plus, #430)
+    │       │       off after errors and on close. On a DLA-32 Plus with 0.1.0 (2026-12-31,
+    │       │       driver of v0.4.0 through a bench tool): 1 Hz to 20 MHz, 0 to 100 %, each
+    │       │       alone and all four, also beside captures; on one DLA-16 Plus with a trial
+    │       │       build on, off and off after unplugging (2026-12-29). Not run: from the
+    │       │       app's window, a cable pulled with an output on, a real sleep (#430)
     │       ├── [ ] The outputs changed while a capture runs (#470)
     │       ├── [~] The threshold in volts from the app, on the DLA-32 Plus from -5.1 V to +5.1 V;
     │       │       0.3 V to 3.0 V right on a device, and 0.8, 1.5, 2.2 and 2.9 V with 0.1.0
@@ -495,9 +500,10 @@ Logica
     │               through starts, stops and triggers, in simulation (#241, G6; builds 236,
     │               237); its light shows orange, white, purple, blue and red as they are due
     │               in simulation (G7; builds 238, 239). The build ran on a device on
-    │               2026-12-24, its outputs and light not tried. On one DLA-16 Plus with a
-    │               trial build the outputs switched on and off and orange, white and purple
-    │               were seen (2026-12-29). The driver sets the outputs between captures (D2,
+    │               2026-12-24, its outputs and light not tried then. The outputs of 0.1.0 ran
+    │               on a DLA-32 Plus (2026-12-31, above). On one DLA-16 Plus with a trial
+    │               build they switched on and off and orange, white and purple were seen
+    │               (2026-12-29). The driver sets the outputs between captures (D2,
     │               against the fake firmware)
     │
     ├── [~] What is known about the hardware (devices/fnirsi-dla/docs)
@@ -534,7 +540,8 @@ Logica
 Plans, as GitHub milestones, without dates:
 
 - **DLA firmware 0.1.1:** the threshold on both models (#431), the trigger's last tests (#429),
-  the PWM outputs tested on a device (#430) and changed while a capture runs (#470).
+  the rest of the PWM test (#430), the outputs off in time during a capture, and changed while a
+  capture runs (#470).
 - **DLA firmware 0.2.0:** a new FPGA design: doubled stream rates with denser packing (#250,
   #372), stuck inputs freed while it runs (#457, #449), and the timing between the inputs (#372).
 - **DLA firmware 0.3.0:** Buffer mode (#471), capture on USB 2 (#472), USB IDs of our own (#326),

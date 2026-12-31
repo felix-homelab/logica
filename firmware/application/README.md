@@ -47,7 +47,8 @@ FNIRSI's firmware is put back at any time through the bootloader, from FNIRSI's 
     stays.
   - All outputs off when the stay on USB 3 ends (told to leave, link lost), when the computer
     sets the device up on either link, before a restart or the way into the bootloader,
-    and when the host is silent for 5 s after it sent an outputs frame that switched one on. A
+    and when the host is silent for 5 s after it sent an outputs frame that switched one on
+    (during a capture about 7 s passed on a device, [2026-12-31](#the-pwm-outputs-on-a-device-2026-12-31)). A
     frame that switches all off, as the driver sends at every opening, does not count, and after
     an output was on it counts as off once the host has read a status that says so of the very
     frame that switched it off. So a program that is held up for longer while its capture waits
@@ -577,7 +578,30 @@ with 2 channels.
 - **On a busy signal the trigger is not always the first match:** an earlier one can lie in the 32 samples
   before it (seen in 8 captures). Why was not looked into.
 - **Not run:** a power cut while the MCU firmware or the record is written, or during a start; cold starts on
-  another port or after 10 minutes without power; the PWM outputs on a DLA-32 Plus; another computer.
+  another port or after 10 minutes without power; another computer. The PWM outputs ran later (below).
+
+### The PWM outputs on a device, 2026-12-31
+
+On one DLA-32 Plus with firmware 0.1.0, design "fast needed", on USB 3: the driver of v0.4.0 through a
+bench tool, not through Logica's window, P0 to P3 measured by the test board.
+
+| What | Result |
+|---|---|
+| All four after opening, and the wiring | off; only the pin of the output switched on moved |
+| 1 Hz to 20 MHz, duty 0 to 100 %, all four with different settings and each alone | every pulse of 25 ns and longer right (112 of 112), 0 % low and 100 % high (16 of 16). Of 20 readings with pulses of 10 and 20 ns, 9 were wrong; not judged, as the board is not shown to see them |
+| Switched off, and disconnected | low at the first reading |
+| Program frozen or killed while idle | off after about 4.25 s |
+| Program frozen, and killed, during a 1 GS/s capture (once each) | off after 7.2 and 7.1 s |
+| Beside captures: 32 channels at 50 MS/s and 2 at 1 GS/s, 8 s each | frequency and duty stayed; the inputs' edge counts as without PWM |
+
+- **Off takes longer during a capture** than the 5 s meant. It fits the 2 s after which the firmware gives
+  a stalled stream up, plus the 5 s; that is read from the code, not measured apart. A fix is planned for
+  0.1.1.
+- **A change during a capture** was not run: the driver offers no way to take one, and by the code the
+  engine refuses it with the reason. It is not made after the capture.
+- **Not tested:** the cable pulled with an output on, a computer that really sleeps, the outputs from
+  Logica's window, aligned outputs, the state right after power-on and after loading the design, pulses
+  under 25 ns, the outputs' voltage.
 
 ### Two images that both say 0.1.0
 
@@ -1709,7 +1733,8 @@ one.
   On a USB 2 port and cable: no switching at plug-in, once after a sleep. Whether the computer
   complains about a device that leaves 200 ms after it was enumerated (Windows above all).
 - With an output on and a capture waiting for its trigger for a minute, the capture goes on; with
-  the program stopped in a debugger, the relay ends and the outputs go off after 5 s.
+  the program stopped in a debugger, the relay ends and the outputs go off after 5 s, about 7 s
+  in all on a device (2026-12-31).
 
 - Triggers that come after 3 and after 10 s give their captures, and a stop after such a wait
   ends the capture. Seen on 2026-12-24.
