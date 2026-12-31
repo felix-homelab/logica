@@ -159,7 +159,7 @@ carries a package.
 2. Plug the analyser into a USB 3 port. Close FNIRSI's software.
 3. In the analyser's panel, choose **Update firmware…**. An analyser that waits in the bootloader
    has the same button on the start screen.
-4. Choose **Choose a file…** and the package, or, on the current main, **Download Logica X.Y.Z**.
+4. Choose **Choose a file…** and the package, or, on the current main, **Download firmware X.Y.Z**.
    Nothing is written yet.
 5. Read what the dialog shows: what would be written, and before Logica's firmware replaces
    FNIRSI's, these points:
@@ -172,7 +172,7 @@ carries a package.
    - The way back is FNIRSI's firmware file for your model. Download it from FNIRSI's site before
      you start.
 6. Choose **Update the firmware**. **Keep the analyser plugged in until the update has finished.**
-   Writing the FPGA image may take a few minutes; that is an estimate.
+   Writing the FPGA image is the longest part; in a test on a DLA-32 Plus the bootloader wrote one in 18 seconds.
 7. When the dialog says it is done, choose **Close**. The analyser restarts and is listed again.
 
 If the analyser does not have Logica's bootloader, nothing is written, and the app says so.

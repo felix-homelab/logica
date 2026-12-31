@@ -112,7 +112,7 @@ command exists for agents and the command line too (ADR 0001).
   analyser that cannot capture without firmware). The same version or a newer one gets no line, and
   an analyser with FNIRSI's firmware never does; its panel only says that Logica's firmware can
   replace FNIRSI's. An automatic check that fails writes a log line; **Check now** says why.
-  **Download…** on the line, or **Download Logica X.Y.Z** in the firmware dialog (there for every
+  **Download…** on the line, or **Download firmware X.Y.Z** in the firmware dialog (there for every
   model with a package this Logica reads), fetches the package, keeps it only with the signed size
   and SHA-256, and shows its plan. Nothing is fetched without that press, and nothing is written
   without **Update the firmware**. The window names the file by a fixed word; the engine process

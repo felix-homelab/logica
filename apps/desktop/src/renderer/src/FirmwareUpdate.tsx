@@ -153,7 +153,7 @@ export function FirmwareUpdate() {
     case 'reading':
       body = (
         <>
-          <p>{target.waiting || `The ${target.model} runs ${own ? `Logica ${own.version}` : target.driver === 'fnirsi-dla' && target.firmware ? `FNIRSI's firmware ${target.firmware}` : 'its firmware'}. Logica can write other firmware through its bootloader, if that is Logica's own.`}</p>
+          <p>{target.waiting || `The ${target.model} runs ${own ? `Logica's firmware ${own.version}` : target.driver === 'fnirsi-dla' && target.firmware ? `FNIRSI's firmware ${target.firmware}` : 'its firmware'}. Logica can write other firmware through its bootloader, if that is Logica's own.`}</p>
           {offer && <p>{offer.text}</p>}
           <p className="note">
             A file for this analyser can be the .bin file from FNIRSI&apos;s firmware download for your model, a firmware package of Logica&apos;s (.fw), or a bootloader image of Logica&apos;s to
@@ -166,7 +166,7 @@ export function FirmwareUpdate() {
           )}
           {stage.at === 'downloading' && (
             <p className="note" role="status">
-              Downloading Logica {stage.version} from GitHub and checking its signature…
+              Downloading firmware {stage.version} from GitHub and checking its signature…
             </p>
           )}
           {stage.at === 'reading' && (
@@ -184,7 +184,7 @@ export function FirmwareUpdate() {
           </Button>
           {version && (
             <Button variant="primary" isDisabled={stage.at !== 'choose'} onPress={() => void fetchRelease()}>
-              Download Logica {version}
+              Download firmware {version}
             </Button>
           )}
         </>

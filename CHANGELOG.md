@@ -21,6 +21,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Changed
 
+- The firmware dialog says "Logica's firmware 0.1.1", not "Logica 0.1.1", where the number could be
+  taken for the app's, and says how long writing the FPGA image took in a test instead of that it
+  had never been tried. (#PRNUM)
 - Installing Logica's firmware on a DLA-16 Plus no longer asks for a tick of its own and does not
   call that model's package experimental beyond what holds for both. The dialog says what was tried
   there: a trial build ran on one analyser; a release's own package has not. (#475)

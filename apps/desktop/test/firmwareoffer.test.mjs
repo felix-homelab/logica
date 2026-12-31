@@ -86,7 +86,7 @@ test("before ours replaces FNIRSI's the dialog says what is missing and the way 
   assert.equal(installsOurs(vendor), false);
   const said = beforeOurs(dla, ours).join(' ');
   for (const words of ['one DLA-32 Plus only', 'no Buffer mode', 'USB 3 only', 'The threshold can be chosen, from -5.1 V to +5.1 V.', "FNIRSI's firmware file for your model"]) assert.ok(said.includes(words), words);
-  assert.equal(replaces(dla, ours), "This replaces FNIRSI's firmware 1.3 with Logica 0.1.0.");
+  assert.equal(replaces(dla, ours), "This replaces FNIRSI's firmware 1.3 with Logica's firmware 0.1.0.");
   // a DLA-16 Plus's package: the driver's note says what ran there, and nothing says it of the other model
   const other = beforeOurs(dla, { ...ours, notes: ["On a DLA-16 Plus, a trial build of Logica's firmware ran on one analyser."] });
   assert.deepEqual(other, beforeOurs(dla, ours).slice(1));
@@ -102,7 +102,7 @@ test("before ours replaces FNIRSI's the dialog says what is missing and the way 
 
 test('while writing: how long, the cable, and what was never tried', () => {
   const said = whileWriting(ours).join(' ');
-  assert.match(said, /has not been tried on any analyser yet/);
+  assert.match(said, /the longest part of the update.*18 seconds/);
   assert.match(said, /Keep the analyser plugged in/);
   assert.match(said, /go back to FNIRSI's firmware/);
   const quick = whileWriting(vendor).join(' ');
