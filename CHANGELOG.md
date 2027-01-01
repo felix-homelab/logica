@@ -13,7 +13,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   captures, switches outputs off and closes the analysers before it ends, within a few seconds.
   Before, the analyser went on capturing and the capture was lost; now it is under Recent at the
   next start. Closing Logica while firmware is written asks first. `logica mcp --headless` ends
-  the same way on Ctrl-C, without keeping captures. (#505)
+  the same way on Ctrl-C, without keeping captures. (#507)
 
 ## [0.5.0] - 2027-01-01
 
