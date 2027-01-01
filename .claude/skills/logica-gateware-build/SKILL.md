@@ -7,12 +7,16 @@ description: Build and simulate a gateware design with the pds-build MCP server 
 
 Nothing here is installed on a device by building. Loading a result is `logica-bench`.
 
-1. **Project ref.** Read `project` from `.pds-build.json` in the working folder if the file exists
-   (there is none in the repository at the time of writing); otherwise call `list_projects` and
-   use the one ref it offers. Never look for or print the bearer token; it lives in the MCP config.
+1. **Project ref: always `felix-homelab/logica`**, passed explicitly as `project` in every
+   `submit_build` and `create_upload_link`, simulations included. `felix-homelab/logica-ci` belongs
+   to GitHub's release runs alone: start, rebuild or cancel nothing there. `rebuild` and
+   `cancel_build` take only a build number, so use them only on a build of `felix-homelab/logica`.
+   `gateware/release.json` and `gateware/release-dla16.json` name `logica-ci` on purpose, for the
+   release script; they are no model for trials. Never look for or print the bearer token; it
+   lives in the MCP config.
 2. **Server.** `get_server_status` (a build that stays queued usually means no runner is online);
    `list_pds_versions`. The maintainer sometimes takes the server down for updates: when told,
-   cancel running builds and wait.
+   cancel your running builds and wait.
 3. **Simulate first.** Run the design's local check where it exists: `bash gateware/<design>/sim/check.sh`
    (designs with one: fast, hear, inputs, memory, packer, stream; needs Icarus Verilog). To simulate on
    the server, `submit_build` or `create_upload_link` with `kind: "sim"`, `sim_files` (ordered
@@ -38,6 +42,7 @@ Nothing here is installed on a device by building. Loading a result is `logica-b
    facts only, recorded in the design's `PROVENANCE.md`.
 
 A release's bitstream is not built this way but with `scripts/gateware-build.mjs` (`RELEASING.md`,
-"The DLA's FPGA design"), which the release workflows run once the maintainer has approved it.
+"The DLA's FPGA design"), which the release workflows run once the maintainer has approved it. It
+builds in `logica-ci`: never run it for a trial.
 
 Run long waits as background tasks and carry on with other work.
