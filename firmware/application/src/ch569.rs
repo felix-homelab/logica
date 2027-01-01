@@ -505,6 +505,11 @@ pub fn load_fpga(usb: &mut Usb2, request: Request) -> Outcome {
                     if ring.read() > HOLD_BYTES {
                         break;
                     }
+                    // an FPGA that selects and then gives no clock
+                    if ticks_since(started) > LOAD_MS * TICKS_PER_MS {
+                        outcome.ended = load::ENDED_TIMED_OUT;
+                        break;
+                    }
                 }
             }
         } else {
@@ -822,21 +827,46 @@ const HSPI_DMA_LEN: [Reg<u16>; 2] = [Reg::at(HSPI + 0x14), Reg::at(HSPI + 0x18)]
 /// `R8_HSPI_CTRL`: send one frame; the block clears it.
 const HSPI_SEND_NOW: u8 = 0x04;
 
+/// Both have to be low for so long before a frame goes out. The block writes the user field of a
+/// frame that came only after they went low (`hspi-research.md`, section 3.1).
+const QUIET_TICKS: u32 = TICKS_PER_MS / 2_000;
+/// The frame goes out all the same after this long. Two frames of a relay take some 10 us.
+const QUIET_WAIT_TICKS: u32 = TICKS_PER_MS;
+
 /// One frame to the FPGA, as the datasheet's procedure has it (`hspi-research.md`, "Sending"):
 /// the payload in RAMX, both address and length registers, both user fields, the flag
 /// cleared, then the block told to send; then its flag, or the time running out.
+///
+/// The user fields are those of frames that come in too, so they are written while none does.
 fn hspi_send(user: u32, words: u16) -> Sent {
     let length = words * 4 - 1;
     for (address, size) in HSPI_TX_ADDR.iter().zip(HSPI_DMA_LEN.iter()) {
         address.write(HSPI_SEND_BUFFER);
         size.write(length);
     }
-    HSPI_UDF[0].write(user);
-    HSPI_UDF[1].write(user);
     let sc_before = HSPI_TX_SC.read();
     HSPI_INT_FLAG.write(FLAG_SENT);
-    let start = now();
+    let begun = now();
+    let mut quiet_since = begun;
+    let (mut number, mut before);
+    loop {
+        let quiet = ticks_since(quiet_since) >= QUIET_TICKS;
+        (number, before) = (HSPI_RX_SC.read(), HSPI_INT_FLAG.read());
+        // the last look before the user fields are written
+        if PA_PIN.read() & PA_HSPI_INCOMING != 0 {
+            quiet_since = now();
+        } else if quiet {
+            break;
+        }
+        if ticks_since(begun) >= QUIET_WAIT_TICKS {
+            break;
+        }
+        feed_watchdog();
+    }
+    HSPI_UDF[0].write(user);
+    HSPI_UDF[1].write(user);
     HSPI_CTRL.write(HSPI_CTRL.read() | HSPI_SEND_NOW);
+    let start = now();
     let mut flags;
     let mut ticks;
     loop {
@@ -855,6 +885,7 @@ fn hspi_send(user: u32, words: u16) -> Sent {
         sc_after: HSPI_TX_SC.read(),
         ticks,
         reset: false,
+        crossed: HSPI_RX_SC.read() != number || flags & !before & FLAG_RECEIVED != 0,
     };
     HSPI_INT_FLAG.write(FLAG_SENT);
     sent

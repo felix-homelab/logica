@@ -18,7 +18,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience, SILENT_MS, Silence};
 
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
-use logica_dla_firmware::commands::{DuringRelay, REPLY_BYTES, during_relay, refuse_relaying};
+use logica_dla_firmware::commands::{
+    DuringRelay, REPLY_BYTES, during_relay, lost_the_relay, refuse_relaying,
+};
 use logica_dla_firmware::doubt::{Buffers, Doubt, Verdict};
 use logica_dla_firmware::events::{
     Again, Aside, Block, Burst, Event, LOOK_US, Later, SEQUENCE, TICKS_PER_US, TRANSACTION, acknowledge,
@@ -255,7 +257,8 @@ enum Stage {
 }
 
 /// Handles one event on endpoint 0 (`usb3-research.md`, section 4). Every answer is one
-/// packet: nothing this device says is longer than 512 bytes. `now` gives the state of the link.
+/// packet: nothing this device says is longer than 512 bytes. The endpoint is armed before the host
+/// is told that it is ready, or a host that asks at once finds nothing. `now` gives the state of the link.
 /// `kept` is the control register of an event that was acknowledged before and waited ([`Later`]).
 #[inline(never)]
 fn endpoint0(
@@ -286,9 +289,9 @@ fn endpoint0(
             trial.note_last(STAGE_IN_TAKEN, ms);
         }
         // the data has gone: take the host's status stage
-        tell_host(EP0_READY);
         UEP0_RX_CTRL.write(EP0_TAKE_ONE);
         UEP0_TX_CTRL.write(EP0_SEND_ONE);
+        tell_host(EP0_READY);
         return;
     }
     let event = kept.unwrap_or_else(|| UEP0_RX_CTRL.read());
@@ -308,8 +311,8 @@ fn endpoint0(
             put_record(asked, now);
             let bytes = if asked == Asked::Held { failure::RECORD_BYTES } else { 4 * HEAD_WORDS };
             state.stage = Stage::DataIn;
-            tell_host(EP0_READY);
             UEP0_TX_CTRL.write(EP0_SEND_ONE | u32::try_from(bytes.min(length)).unwrap_or(0));
+            tell_host(EP0_READY);
             return;
         }
         let kind = if setup[0] & 0x60 == 0 && setup[1] == 6 {
@@ -332,18 +335,18 @@ fn endpoint0(
                     unsafe { write_volatile((EP0_BUFFER as *mut u8).add(index), byte) };
                 }
                 state.stage = Stage::DataIn;
-                tell_host(EP0_READY);
                 UEP0_TX_CTRL.write(EP0_SEND_ONE | u32::try_from(data.len()).unwrap_or(0));
+                tell_host(EP0_READY);
                 return;
             }
             Control::Stall => {
                 state.stage = Stage::Idle;
-                tell_host(EP0_READY);
                 if setup[0] & 0x80 != 0 {
                     UEP0_TX_CTRL.write(EP0_STALL);
                 } else {
                     UEP0_RX_CTRL.write(EP0_STALL);
                 }
+                tell_host(EP0_READY);
                 return;
             }
             Control::SetAddress(address) => state.pending_address = Some(address),
@@ -381,8 +384,8 @@ fn endpoint0(
             Control::ClearHalt(_) | Control::Acknowledge => {}
         }
         // no data, or data from the host: one arming takes whichever comes
-        tell_host(EP0_READY);
         UEP0_RX_CTRL.write(EP0_TAKE_ONE);
+        tell_host(EP0_READY);
     } else if event & EP0_IS_STATUS != 0 {
         state.stage = Stage::Idle;
         if !state.unnoted {
@@ -407,8 +410,8 @@ fn endpoint0(
         state.stage = Stage::Status;
         trial.note_last(STAGE_DATA_OUT, ms);
         // data from the host: now its status stage
-        tell_host(EP0_READY);
         UEP0_RX_CTRL.write(EP0_TAKE_ONE);
+        tell_host(EP0_READY);
     }
 }
 
@@ -551,6 +554,8 @@ pub struct Port {
     stream: Option<Stream>,
     /// A command ended a relay and the design has not been told to stop yet.
     orphaned: bool,
+    /// The last stream was ended because nobody took it, or for "all outputs off".
+    given_up: bool,
     /// A relay ended because a frame from the FPGA came damaged, and that was not passed on yet.
     damaged: bool,
     /// The command endpoint and the reply's, and what was armed there.
@@ -855,6 +860,7 @@ impl Port {
             partner_left: false,
             stream: None,
             orphaned: false,
+            given_up: false,
             damaged: false,
             command: Aside::default(),
             reply: Aside::default(),
@@ -980,6 +986,7 @@ impl Port {
             None
         };
         UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
+        self.given_up = false;
         self.stream = Some(Stream {
             packets,
             left: (test.bursts != 0 || !test.relay).then_some(test.bursts),
@@ -1360,6 +1367,12 @@ impl Port {
             self.reply.arm(send_reply());
         }
         self.command.arm(take_command(true));
+        if during == Some(DuringRelay::Passes) && answered && lost_the_relay(reply) {
+            // what the relay passed on from here would not be the design's
+            self.stream_moved();
+            self.drop_stream(STREAM_RESET);
+            self.orphaned = true;
+        }
         self.step(Step::Command, code, noticed);
         if answered {
             self.step(
@@ -1436,6 +1449,11 @@ impl Port {
         self.stream.as_ref().map(|stream| stream.number)
     }
 
+    /// Whether the firmware ended the last stream by itself.
+    pub fn gave_up(&self) -> bool {
+        self.given_up
+    }
+
     /// Ends a running stream because the HSPI block is wanted for something else, and halts
     /// the endpoint: a host that is still reading learns that nothing more comes.
     pub fn stop_stream(&mut self) {
@@ -1449,6 +1467,7 @@ impl Port {
             return;
         }
         self.drop_stream(why);
+        self.given_up = true;
         UEP1_TX_CTRL.write((UEP1_TX_CTRL.read() & SEQUENCE) | STREAM_STALL);
         tell_host(0x7 | (1 << 6));
     }

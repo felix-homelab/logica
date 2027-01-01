@@ -164,6 +164,9 @@ pub enum Step {
     Pause = 12,
     /// An event was kept until no burst is out: 2 the command's, 3 the reply's.
     Later = 13,
+    /// The processor stopped on an exception: the low bits of `mcause`. In place of the burst it
+    /// has the address, `mepc`.
+    Trap = 14,
 }
 
 /// The timer wraps after 286 s; a longer pause between two steps is noted as one.
@@ -319,7 +322,9 @@ impl Recorder {
         let ran = self.beat.mark == BEAT_MARK
             && self.beat.place != PLACE_RESTART
             && (self.beat.place <= PLACE_PANIC || self.beat.place >> 8 == PLACE_COMMAND >> 8);
-        if self.is_whole() {
+        let trapped = ran && self.steps[self.last()][2].to_le_bytes()[0] == Step::Trap as u8;
+        // a crash of the firmware goes before a record of the link, which may be an ordinary stop's
+        if self.is_whole() && !trapped {
             self.flag(SURVIVED);
         } else {
             self.record[0] = 0;
@@ -389,6 +394,12 @@ impl Recorder {
 
     pub fn panicked(&mut self, line: u32) {
         (self.beat.place, self.beat.line) = (PLACE_PANIC, line);
+    }
+
+    /// The processor stopped on an exception. The loop's place stays as it was.
+    pub fn trapped(&mut self, cause: u32, address: u32, at: u32) {
+        let [cause, ..] = cause.to_le_bytes();
+        self.put([at, address, u32::from_le_bytes([Step::Trap as u8, cause, 0, 0])]);
     }
 
     /// The behaviours the host has switched on.

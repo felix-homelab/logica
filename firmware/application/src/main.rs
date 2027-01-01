@@ -25,6 +25,7 @@ mod image {
     use logica_dla_firmware::identity::model;
     use logica_dla_firmware::link::{GAP_MS, Go, Link};
     use logica_dla_firmware::serial::Serial;
+    use logica_dla_firmware::stall::Taking;
 
     use crate::ch569::{
         Chip, TICKS_PER_MS, clock_120mhz, factory_model_bytes, failures, feed_watchdog, load_fpga, now,
@@ -175,7 +176,7 @@ mod image {
             failures().place(PLACE_USB3);
             let mut port = Port::start(Serve::Commands);
             let mut clock = now();
-            let mut taken = None;
+            let mut taking = Taking::default();
             let mut told = false;
             let go = loop {
                 feed_watchdog();
@@ -187,8 +188,7 @@ mod image {
                 if port.take_orphaned() {
                     commands.relay_left(chip);
                 }
-                if port.stream_taken() != taken {
-                    taken = port.stream_taken();
+                if taking.took(port.stream_taken(), port.gave_up()) {
                     commands.host_heard();
                 }
                 // between the parts of this loop, since a stream's next burst waits for it
@@ -286,9 +286,8 @@ mod image {
     /// The whole milliseconds since `clock`, which moves on when there is one.
     fn passed_ms(clock: &mut u32) -> u32 {
         let passed = ticks_since(*clock) / TICKS_PER_MS;
-        if passed > 0 {
-            *clock = now();
-        }
+        // what is left of a millisecond counts the next time: the timer counts down
+        *clock = clock.wrapping_sub(passed * TICKS_PER_MS);
         passed
     }
 
@@ -332,6 +331,16 @@ mod image {
 
     /// A panic stops the firmware. When the bootloader started the watchdog, the watchdog then
     /// restarts the chip and the bootloader waits for the host, saying why.
+    /// The processor stopped on an exception (`start.rs`): keeps why and where. The watchdog
+    /// restarts the chip, and the start after it makes the record.
+    #[unsafe(no_mangle)]
+    extern "C" fn trapped(cause: u32, at: u32) -> ! {
+        failures().trapped(cause, at, now());
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+
     #[panic_handler]
     fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
         failures().panicked(info.location().map_or(0, core::panic::Location::line));

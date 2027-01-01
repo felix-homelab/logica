@@ -69,12 +69,13 @@ pub trait Link {
     /// stream as [`Self::read_stream`] does. A link that can has the stream's reads wait before
     /// the command goes: what the command starts then does not wait for the computer, and a
     /// capture design does not drop samples while it would (#58). Without a reply within the
-    /// stream's `timeout` it fails.
+    /// stream's `timeout` it fails. A link that can sends what `beside` has while the stream runs.
     fn command_then_stream(
         &mut self,
         command: &[u8],
         answer: &mut dyn FnMut(&[u8]) -> Result<(), DeviceError>,
         stream: Stream,
+        _beside: &mut dyn Beside,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
         self.send(command)?;
@@ -83,6 +84,23 @@ pub trait Link {
         self.read_stream(stream.endpoint, stream.total, stream.chunk, stream.timeout, take)
     }
 }
+
+/// Commands for the analyser while a stream runs. Each goes between two reads, while the computer
+/// asks for nothing of the stream ([`UsbLink::speak`]), and only firmware that takes it beside a
+/// relay may be sent one.
+pub trait Beside {
+    /// The next command, when one is due; asked for before every read.
+    fn due(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+    /// The reply to it. An error ends the stream.
+    fn answered(&mut self, _reply: &[u8]) -> Result<(), DeviceError> {
+        Ok(())
+    }
+}
+
+/// Nothing to send.
+impl Beside for () {}
 
 /// A stream to read: `total` bytes from `endpoint`, in reads of `chunk`, each waited for
 /// `timeout` at a time.
@@ -267,6 +285,7 @@ impl<T: Transport> UsbLink<T> {
         &mut self,
         first: Option<(&[u8], &mut Answer<'_>)>,
         stream: Stream,
+        beside: &mut dyn Beside,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
         let Stream { endpoint, total, chunk, timeout, when_quiet } = stream;
@@ -324,6 +343,22 @@ impl<T: Transport> UsbLink<T> {
             if got >= total {
                 break Ok(true);
             }
+            if let Some(command) = beside.due() {
+                silent = Duration::ZERO;
+                let reply = match self.speak(endpoint, &command, true) {
+                    Ok((came, reply)) => {
+                        early.extend(came);
+                        reply
+                    }
+                    Err(error) => break Err(broke(self, got, error)),
+                };
+                // none of the reads waits any more
+                waiting = early.len();
+                asked = got + early.iter().map(|done| done.data.len()).sum::<usize>();
+                if let Err(error) = beside.answered(&reply) {
+                    break Err(error);
+                }
+            }
             let from = self.reaps.is_some().then(Instant::now);
             if let Err(error) = ask(self, &mut asked, &mut waiting) {
                 break Err(error);
@@ -349,8 +384,8 @@ impl<T: Transport> UsbLink<T> {
                         silent += timeout;
                         if let Some(keep) = when_quiet.filter(|keep| silent >= keep.every) {
                             silent = Duration::ZERO;
-                            match self.speak(endpoint, &keep.command) {
-                                Ok(came) => early = came,
+                            match self.speak(endpoint, &keep.command, false) {
+                                Ok((came, _)) => early = came,
                                 Err(error) => break Err(broke(self, got, error)),
                             }
                             // none of the reads waits any more
@@ -397,20 +432,29 @@ impl<T: Transport> UsbLink<T> {
     /// so the stream's reads are taken back first, and the caller asks again afterwards. They are
     /// not left to finish, as a quiet stream finishes none. What they had brought is returned: then
     /// the stream has begun, reading it keeps the analyser as a command would, and none is sent.
-    fn speak(&mut self, endpoint: u8, command: &[u8]) -> Result<VecDeque<TransferDone>, DeviceError> {
+    fn speak(
+        &mut self,
+        endpoint: u8,
+        command: &[u8],
+        anyway: bool,
+    ) -> Result<(VecDeque<TransferDone>, Vec<u8>), DeviceError> {
         let came = self.transport.take_back(endpoint)?;
-        if !came.is_empty() {
-            return Ok(came.into());
+        if !came.is_empty() && !anyway {
+            return Ok((came.into(), Vec::new()));
         }
         std::thread::sleep(SETTLE);
         let sent = self.transport.submit_bulk_out(wire::COMMAND_ENDPOINT, command.to_vec())?;
         let reply = self.transport.submit_bulk_in(wire::REPLY_ENDPOINT, READ_BYTES)?;
         let mut out = vec![sent, reply];
+        let mut said = Vec::new();
         while !out.is_empty() {
             let done = self.transport.reap(REPLY_WAIT)?.ok_or_else(no_answer)?;
             out.retain(|&id| id != done.id);
+            if done.id == reply {
+                said = done.data;
+            }
         }
-        Ok(VecDeque::new())
+        Ok((came.into(), said))
     }
 }
 
@@ -438,7 +482,7 @@ impl<T: Transport> Link for UsbLink<T> {
         timeout: Duration,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
-        self.stream(None, Stream { endpoint, total, chunk, timeout, when_quiet: None }, take)
+        self.stream(None, Stream { endpoint, total, chunk, timeout, when_quiet: None }, &mut (), take)
     }
 
     fn command_then_stream(
@@ -446,13 +490,14 @@ impl<T: Transport> Link for UsbLink<T> {
         command: &[u8],
         answer: &mut dyn FnMut(&[u8]) -> Result<(), DeviceError>,
         stream: Stream,
+        beside: &mut dyn Beside,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
         // The firmware halts the stream's endpoint when nobody takes the stream for two seconds,
         // and a program that was killed never read that: the halt would fail this stream's first
         // read (#353). Once, before anything waits, so that a stall of this stream is still told.
         self.transport.clear_halt(stream.endpoint)?;
-        self.stream(Some((command, answer)), stream, take)
+        self.stream(Some((command, answer)), stream, beside, take)
     }
 
     fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError> {

@@ -26,9 +26,9 @@
 //! | `0xDD` the record of a failure on USB 3 ([`crate::failure`]) | byte 2: 0 read: 4 and 5 from where; 1 forget it; 2 switch behaviours on, byte 3: exactly these ([`crate::failure::BEHAVIOURS`]; 0 is as after a start) | byte 3: 1 while one is held; 4 and 5: from where; 6: the behaviours that are on; 56 bytes of the record from byte 8, zeros without one. Refused with byte 3: 1 malformed. On USB 3 endpoint 0 gives the whole record too, also while a relay runs and while the command endpoints are dead: vendor request `0x4C` to the host for the device, value 0; value 1 gives the head of one of that moment |
 //!
 //! While a relay runs, a command that shows that a new program has begun or that this one is
-//! leaving ends it ([`ENDS_A_RELAY`], and `0xD9` asking to leave USB 3), the design's stop is
-//! passed on, and every other command is refused with 8 in byte 3 ([`during_relay`]). A bench
-//! build (feature `bench-hang`) has `0xDF` as well, with which it hangs.
+//! leaving ends it ([`ENDS_A_RELAY`], and `0xD9` asking to leave USB 3), the design's stop and
+//! its outputs are passed on, and every other command is refused with 8 in byte 3
+//! ([`during_relay`]). A bench build (feature `bench-hang`) has `0xDF` as well, with which it hangs.
 //!
 //! `0x81`, `0x89` and `0x90` are the three commands FNIRSI's application and both bootloaders
 //! take, so a host that knows only those can find out what answers and send it into the
@@ -53,6 +53,7 @@ use logica_dla_bootloader::boot::STAY_MARK;
 
 use crate::Hardware;
 use crate::bus::{self, Heard};
+use crate::design::OUTPUTS_FRAME;
 use crate::fpga::Fpga;
 use crate::hspi::{self, Ask, Config, Register};
 use crate::identity::{VERSION as FIRMWARE_VERSION, is_known};
@@ -81,12 +82,13 @@ pub const ENDS_A_RELAY: [u8; 6] = [VERSION, DESCRIBE, STREAM_TEST, LOAD, RESTART
 pub enum DuringRelay {
     /// The relay is ended, then the command is handled.
     EndsIt,
-    /// The command is handled and the relay runs on: the design's stop, and packets that are
-    /// no command.
+    /// The command is handled and the relay runs on: the design's stop, its outputs
+    /// ([`CAN_SET_OUTPUTS_RELAYING`]), and packets that are no command. Unless the frame does
+    /// not go ([`lost_the_relay`]).
     Passes,
     /// The command is refused ([`refuse_relaying`]) and the relay runs on. So are the other
-    /// frames to the design, a new setting among them, as long as the link to the FPGA is not
-    /// known to carry one while the relay receives.
+    /// frames to the design: it takes no trigger table while it captures, and its report would go
+    /// to the host as a part of the stream.
     Refused,
 }
 
@@ -98,13 +100,20 @@ pub fn during_relay(command: &[u8]) -> DuringRelay {
     if ENDS_A_RELAY.contains(&code) || (code == TRY_USB3 && command.get(3) == Some(&MODE_LEAVE)) {
         return DuringRelay::EndsIt;
     }
-    let stop = code == HSPI
+    let passes = code == HSPI
         && command.get(2) == Some(&HSPI_SEND)
         && command.get(4..8).is_some_and(|user| {
-            user.iter().rev().fold(0, |all, &byte| all << 8 | u32::from(byte)) & hspi::USER_BITS
-                == hspi::STOP_FRAME
+            let user = user.iter().rev().fold(0, |all, &byte| all << 8 | u32::from(byte));
+            matches!(user & hspi::USER_BITS, hspi::STOP_FRAME | OUTPUTS_FRAME)
         });
-    if stop { DuringRelay::Passes } else { DuringRelay::Refused }
+    if passes { DuringRelay::Passes } else { DuringRelay::Refused }
+}
+
+/// Whether `reply` is that to a frame which did not go to the design: the HSPI block was switched
+/// off and on again for it ([`send_frame`]). A relay that ran on it has lost its place, as the
+/// block's numbers and buffers begin anew, and would pass on what is not from the design.
+pub fn lost_the_relay(reply: &Reply) -> bool {
+    matches!(reply, [MARK, HSPI, 1, _, 0, _, _, _, _, 1, ..])
 }
 
 /// The reply to a command that is refused because a relay runs.
@@ -228,6 +237,8 @@ pub const CAN_GUARD_OUTPUTS: u8 = 0x10;
 pub const CAN_SAY_STATE: u8 = 0x20;
 /// The same byte: the firmware keeps a record of a failure of the USB 3 link ([`FAILURE`]).
 pub const CAN_RECORD_FAILURE: u8 = 0x40;
+/// The same byte: an outputs frame goes to the design while a relay runs ([`during_relay`]).
+pub const CAN_SET_OUTPUTS_RELAYING: u8 = 0x80;
 /// `0xDC`, byte 2.
 pub const HSPI_READ: u8 = 0;
 pub const HSPI_START: u8 = 1;
@@ -310,27 +321,28 @@ const SENDS: u32 = 8;
 ///
 /// The user field, which says what kind of frame it is, shares its registers with that of a
 /// frame that comes in: a block that ends meanwhile can send ours out as another kind, which the
-/// design refuses without a word. So a capture design's frame is sent again when a frame came
-/// in meanwhile, [`SENDS`] times at most; a second copy of one that arrived does no harm.
+/// design refuses without a word. So the chip waits for the link to be quiet first
+/// ([`Hardware::hspi_send`]), and a capture design's frame is sent again when a frame came in all
+/// the same, [`SENDS`] times at most; a second copy of one that arrived does no harm. When each
+/// of them was crossed nobody knows whether one arrived, so it is not said to have gone. The
+/// block is left alone then, and with it a relay.
 fn send_frame<H: Hardware>(hardware: &mut H, config: Config, user: u32, words: u16) -> hspi::Sent {
     let kinds = hspi::START_FRAME..=hspi::LAST_DESIGN_FRAME;
-    let mut sends = 1;
-    let mut sent;
-    loop {
+    let mut sent = hspi::Sent::default();
+    for _ in 0..SENDS {
         hardware.hspi_write(Register::IntFlag, u32::from(hspi::FLAG_RECEIVED));
-        let before = hardware.hspi_registers().rx_sc;
         sent = hardware.hspi_send(user, words);
-        let came = sent.flags & hspi::FLAG_RECEIVED != 0 || hardware.hspi_registers().rx_sc != before;
-        if !(sent.done && came && kinds.contains(&(user & hspi::USER_BITS))) || sends == SENDS {
-            break;
+        if !sent.done {
+            hardware.hspi_stop();
+            hardware.hspi_start(config);
+            sent.reset = true;
+            return sent;
         }
-        sends += 1;
+        if !sent.crossed || !kinds.contains(&(user & hspi::USER_BITS)) {
+            return sent;
+        }
     }
-    if !sent.done {
-        hardware.hspi_stop();
-        hardware.hspi_start(config);
-        sent.reset = true;
-    }
+    sent.done = false;
     sent
 }
 
@@ -541,7 +553,8 @@ impl Commands {
                     | CAN_RELAY_SHORT_PATH
                     | CAN_GUARD_OUTPUTS
                     | CAN_SAY_STATE
-                    | CAN_RECORD_FAILURE;
+                    | CAN_RECORD_FAILURE
+                    | CAN_SET_OUTPUTS_RELAYING;
                 result[13] = self.health.design_byte(&self.fpga, self.host_works());
                 result[14] = self.health.usb2_byte(self.link);
                 result[15] = u8::from(self.damaged);
@@ -1191,6 +1204,7 @@ mod tests {
                 | CAN_GUARD_OUTPUTS
                 | CAN_SAY_STATE
                 | CAN_RECORD_FAILURE
+                | CAN_SET_OUTPUTS_RELAYING
         );
         assert!(reply[13..].iter().all(|&byte| byte == 0), "no supply, and no reason said");
 

@@ -416,6 +416,33 @@ fn a_restart_nobody_asked_for_leaves_a_record() {
     assert!(!recorder.is_held());
 }
 
+#[test]
+fn a_crash_leaves_its_cause_and_address_also_over_an_older_record() {
+    for older in [None, Some(Reason::HostStopped), Some(Reason::LinkLost)] {
+        let mut recorder = Recorder::new();
+        recorder.start();
+        recorder.place(PLACE_USB3);
+        recorder.step(Step::Command, 0xD0, 9_000, None);
+        if let Some(reason) = older {
+            recorder.trouble(reason, 0, &state(5, 4), 8_000);
+        }
+        recorder.trapped(0x8000_0007, 0x2000_0A04, 7_000);
+        recorder.start();
+        let record = read(&recorder).unwrap();
+        assert_eq!((record.reason, record.detail), (wire::Reason::Restarted, u32::from(wire::PLACE_USB3)));
+        let [.., before, last] = &record.steps[..] else { panic!("{:?}", record.steps) };
+        assert_eq!((last.kind, last.detail, last.trap()), (wire::STEP_TRAP, 7, Some(0x2000_0A04)));
+        assert_eq!(
+            (before.kind, before.trap(), before.before_ticks),
+            (wire::STEP_COMMAND, None, Some(2_000))
+        );
+        // it stays, as any record does
+        recorder.place(PLACE_RESTART);
+        recorder.start();
+        assert_eq!(read(&recorder).unwrap().steps, record.steps);
+    }
+}
+
 /// After power-on the memory holds anything.
 #[test]
 fn whatever_the_memory_holds_at_the_start_is_no_record_unless_it_is_whole() {
