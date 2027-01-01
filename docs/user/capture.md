@@ -127,8 +127,9 @@ the capture, or set the output again once it has ended. If the analyser does not
 Logica switches every output off and says so.
 
 With Logica's own firmware the analyser switches its outputs off by itself when nothing reaches
-it for 5 seconds, as while the computer sleeps. With DLA firmware 0.1.0 it was about 4 seconds while
-idle and about 7 seconds during a capture (measured on a DLA-32 Plus). Logica then shows them as off
+it for a few seconds, as while the computer sleeps. With DLA firmware 0.1.0 that is about 4 seconds
+while idle and about 7 seconds during a capture (measured on a DLA-32 Plus); versions after 0.1.0
+switch them off after 5 seconds also during a capture. Logica then shows them as off
 and says so; it does not switch them on again, you do.
 
 ## Sharing a device with an agent

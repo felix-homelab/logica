@@ -15,7 +15,8 @@ trust them:
 - **macOS:** move Logica to Applications and open it once. When macOS says it could not verify
   Logica, allow it under **System Settings** → **Privacy & Security** → **Open Anyway**. When it
   says that Logica is damaged, see [below](#macos-says-that-logica-is-damaged). macOS does not
-  update the app by itself; download new releases yourself.
+  update the app by itself; download new releases yourself (Logica 0.5.0 and later say when there
+  is a newer one).
 - **Linux:** make the AppImage executable (`chmod +x Logica-*.AppImage`) and start it.
 
 The app updates itself on Windows and Linux.
@@ -83,9 +84,9 @@ capture.
 ## What Logica asks over the network
 
 With **Check for updates** switched on (Settings), Logica asks GitHub Releases for a newer version
-of itself (Windows and the Linux AppImage, at start, where it then updates itself) and, on the
-current main, for newer DLA firmware and, on macOS and other Linux builds, a newer Logica to tell
-you about (at start and once a day). The requests carry nothing about you or your analyser; GitHub
+of itself (Windows and the Linux AppImage, at start, where it then updates itself). From version
+0.5.0 it also asks for newer DLA firmware and, on macOS and other Linux builds, for a newer Logica
+to tell you about (at start and once a day). The requests carry nothing about you or your analyser; GitHub
 sees what any web request shows, such as your internet address. Switched off, nothing is asked.
 
 ## Where Logica keeps its data
