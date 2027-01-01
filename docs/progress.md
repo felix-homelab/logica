@@ -18,7 +18,7 @@ Details are in the document each branch names.
 Logica
 │
 ├── [x] Releases
-│   ├── [x] Logica 0.4.0 (2026-12-30), the latest; CHANGELOG.md has each release
+│   ├── [x] Logica 0.4.0 (2026-12-30); CHANGELOG.md has each release
 │   ├── [x] DLA bootloader 0.1.1 (2026-12-27), one image for both models
 │   └── [x] DLA firmware 0.1.0 (2026-12-31, signed tag dla-firmware-v0.1.0): one MCU
 │           firmware, and an FPGA design and so a package for each model
@@ -139,9 +139,9 @@ Logica
     │   │       and 12 hours on a DLA-32 Plus first (2026-12-30 and 31)
     │   ├── [~] Logica says when GitHub has newer DLA firmware, on both models, after checking
     │   │       the maintainer's signature (ADR 0025, #436): tested against a made-up GitHub
-    │   │       and once against the published 0.1.0; on main, not released
+    │   │       and once against the published 0.1.0; in Logica from 0.5.0
     │   ├── [~] Logica downloads that firmware when asked, checks it and offers to install it
-    │   │       (#436): tested with a pretend analyser; not run on a device; on main, not released
+    │   │       (#436): tested with a pretend analyser; not run on a device; in Logica from 0.5.0
     │   ├── [ ] The same for a newer bootloader (#439): not built
     │   └── [x] No release of Logica carries it: that part of the release workflow and its
     │           scripts are gone (ADR 0025)
@@ -275,7 +275,7 @@ Logica
     │       ├── [~] The threshold in volts from the app, on the DLA-32 Plus from -5.1 V to +5.1 V;
     │       │       0.3 V to 3.0 V right on a device, and 0.8, 1.5, 2.2 and 2.9 V with 0.1.0
     │       │       (2026-12-30); voltages beyond 0.2 to 3.1 V are not checked against a wire.
-    │       │       On the DLA-16 Plus it is fixed with Logica 0.4.0; on main, not yet released, it
+    │       │       On the DLA-16 Plus it is fixed with Logica 0.4.0; from Logica 0.5.0 it
     │       │       can be chosen there too, not run on that model (#431, #469)
     │       ├── [ ] Capture on USB 2 (#472)
     │       └── [ ] Buffer mode: the analyser's memory (#471)

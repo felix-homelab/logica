@@ -77,7 +77,9 @@ Logica is not affiliated with FNIRSI.
   a Stream starts at it, within 11-23 samples. The trigger sample becomes time 0 of the capture.
 - **Outputs**: PWM0 to PWM3, 1 Hz to 20 MHz, duty 0 to 100 % (0 holds low, 100 high), 3.3 V. Off
   by default, off again when Logica connects or disconnects, switched on only by the person in
-  the app after a confirmation; agents are refused. A change reaches a running capture.
+  the app after a confirmation; agents are refused. A change reaches
+  a running capture with FNIRSI's firmware, and with Logica's in versions after 0.1.0; with 0.1.0
+  it is refused.
 
 ## What does not, or is not known
 
