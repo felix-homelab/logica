@@ -2004,11 +2004,11 @@ pub(crate) fn design_status<L: Link>(
 }
 
 /// What is said when a frame from the FPGA reached the MCU with a wrong checksum or number.
-const DAMAGED: &str = "The capture ended because a block of samples arrived damaged inside the analyser, on the way from its FPGA to its USB controller. What came before that block is kept. Start the capture again; if this happens again, please report it.";
+const DAMAGED: &str = "The capture ended because a block of samples arrived damaged inside the analyser, on the way from its FPGA to its USB controller. Start the capture again; if this happens again, please report it.";
 
 /// Why a capture is lost that this program took nothing of for `held`, with what the link said.
 fn lost_while_held_up(held: Duration, link: Option<&FirmwareError>) -> DeviceError {
-    let link = link.map_or(String::new(), |error| format!(" The link said: {error}"));
+    let link = link.map_or(String::new(), |error| format!(" Detail: {error}"));
     DeviceError::new(format!(
         "The capture ended because Logica took nothing from the analyser for {:.1} s: the program was held up, or the computer slept. The analyser gives a capture up when its samples are not taken for {} s, or when it hears nothing for {} s while an output may be on. Start the capture again.{link}",
         held.as_secs_f64(),

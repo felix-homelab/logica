@@ -777,7 +777,7 @@ fn a_stream_that_stops_or_fails_has_its_endpoint_started_again() {
         data: Vec::new(),
     }]));
     let error = link.read_stream(0x81, 1024, 1024, Duration::from_millis(10), &mut |_| true).unwrap_err();
-    assert!(error.to_string().contains("ended after 0 of 1024 bytes"), "{error}");
+    assert!(error.to_string().contains("ended after 0 of 1,024 bytes"), "{error}");
     assert_eq!(link.transport.cleared(), [0x81, 0x02, 0x82], "an error may have come from any of them");
 }
 
@@ -1010,7 +1010,7 @@ fn what_a_failed_read_had_brought_is_the_streams_last_part() {
         })
         .unwrap_err();
     assert_eq!(pieces, [4096, 4096, 3072]);
-    assert!(error.0.contains("failed after 11264 bytes"), "{error}");
+    assert!(error.0.contains("failed after 11,264 bytes"), "{error}");
     // the reader had enough with it: that is no failure
     let mut link = UsbLink::new(failing());
     let ended = link.read_stream(0x81, usize::MAX, 4096, Duration::ZERO, &mut |piece| piece.len() != 3072);
@@ -1048,7 +1048,7 @@ fn a_device_unplugged_with_reads_waiting_ends_the_stream_and_cancels_them() {
             true
         })
         .unwrap_err();
-    assert!(error.to_string().contains("The device is gone."), "{error}");
+    assert!(error.to_string().contains("device is gone"), "{error}");
     assert_eq!(pieces, 10);
     // the failure to start the endpoint again is not what is reported
     assert_eq!((link.transport.cancels, link.transport.cleared), (1, 1));
@@ -1142,7 +1142,7 @@ fn a_stream_that_fails_leaves_every_endpoint_ready_and_says_whose_failure_it_was
                 .0
         };
         assert!(error.contains(&format!("0x{fails:02x}")), "{error}");
-        assert_eq!(error.contains("The stream failed after 5120 bytes"), fails == 0x81, "{error}");
+        assert_eq!(error.contains("The stream failed after 5,120 bytes"), fails == 0x81, "{error}");
         // a stream that a command starts clears its endpoint before it, too
         let before = usize::from(fails != 0x81);
         assert_eq!(link.transport.cleared[before..], [0x81, 0x02, 0x82], "{fails:#x}");
@@ -1152,8 +1152,8 @@ fn a_stream_that_fails_leaves_every_endpoint_ready_and_says_whose_failure_it_was
     // a command sent beside a quiet stream: its transfer fails, or no reply comes
     let spoken = stream(Some(KeepAlive { command: [0x0A, 0xD3], every: Duration::ZERO }));
     for (reply, why) in [
-        (Reply::Fails, "A command beside the stream failed after 0 bytes. Stalled."),
-        (Reply::Never, "The analyser did not answer the command."),
+        (Reply::Fails, "A command beside the stream failed after 0 bytes (Stalled)."),
+        (Reply::Never, "the analyser did not answer the command"),
     ] {
         let mut link = UsbLink::new(Quiet { reply, ..Quiet::default() });
         let error = link.stream(None, spoken, &mut (), &mut |_| true).unwrap_err().0;
@@ -1164,7 +1164,7 @@ fn a_stream_that_fails_leaves_every_endpoint_ready_and_says_whose_failure_it_was
     // a transport that cannot take the reads back: no command goes, and the stream says why it ended
     let mut link = UsbLink::new(Counting { silent_after: Some(3), ..Counting::default() });
     let error = link.stream(None, spoken, &mut (), &mut |_| true).unwrap_err().0;
-    assert!(error.contains("after 3072 bytes") && error.contains("cannot be taken back"), "{error}");
+    assert!(error.contains("after 3,072 bytes") && error.contains("cannot be taken back"), "{error}");
 }
 
 /// What comes of the reply to a command.
