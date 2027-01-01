@@ -217,7 +217,6 @@ fn the_most_the_memory_held_is_read_from_its_own_word_only() {
 
 #[test]
 fn a_rate_above_the_releases_always_sends_changes_and_nobody_has_to_say_so() {
-    use logica_fnirsi_dla_protocol::design::fast;
     let always = 15 << 14;
     let asks = |plain_from| LinkLevels { plain_from: Some(plain_from), ..LinkLevels::default() };
     for (channels, rate, width, asked, takes, word) in [
@@ -239,9 +238,7 @@ fn a_rate_above_the_releases_always_sends_changes_and_nobody_has_to_say_so() {
     ] {
         let lines = channels.min(width.bits());
         let blocks = blocks(width, lines, 6_000, false);
-        // the release's report does not offer the doubled rates (#372); the design takes them
         let mut report = report(true);
-        report.packs = fast(false, true).packs;
         report.features.takes_levels = takes;
         let mut bench = Bench::new(MODEL_DLA32, &blocks);
         let watching = flow::Bench::watching(asked);

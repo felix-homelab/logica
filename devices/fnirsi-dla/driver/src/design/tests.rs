@@ -454,6 +454,43 @@ fn a_release_build_offers_the_stock_analysers_rates_and_no_more() {
 }
 
 #[test]
+fn the_released_designs_offer_the_faster_rates_and_mark_their_plans() {
+    use logica_fnirsi_dla_protocol::design::{fast_dla16, fast_needed};
+    for (report, inputs) in [(fast_needed(false, true), 32u32), (fast_dla16(false, true), 16)] {
+        let capabilities = capabilities_from(&report, inputs).unwrap();
+        // the stock analyser's rates and no others, so 32 channels go from 50 to 100 and 125 MS/s
+        assert_eq!(capabilities.rates_hz.len(), 15);
+        assert!(!capabilities.rates_hz.contains(&62.5e6));
+        let tops: Vec<(u32, f64)> =
+            capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
+        let want = [(2, 1e9), (4, 1e9), (8, 500e6), (16, 250e6), (32, 125e6)];
+        assert_eq!(tops, want[..if inputs == 32 { 5 } else { 4 }]);
+        for count in 1..=inputs {
+            let channels: Vec<u32> = (0..count).collect();
+            // up to here every signal is gap-free, as with the release before
+            let plain = match count {
+                1 | 2 => 1e9,
+                3 | 4 => 500e6,
+                5..=8 => 250e6,
+                9..=16 => 125e6,
+                _ => 50e6,
+            };
+            for &rate in &capabilities.rates_hz {
+                match plan(&channels, rate, Some(&report)) {
+                    Ok(plan) => assert_eq!(plan.packs, rate > plain, "{count} channels at {rate}"),
+                    Err(error) => assert!(rate > 2.0 * plain, "{count} channels at {rate}: {error}"),
+                }
+            }
+        }
+    }
+    // with a memory that failed its trial: what the release before offers
+    let report = fast_needed(false, false);
+    let tops: Vec<f64> =
+        capabilities_from(&report, 32).unwrap().limits.iter().map(|limit| limit.max_rate_hz).collect();
+    assert_eq!(tops, [1e9, 500e6, 250e6, 125e6, 50e6]);
+}
+
+#[test]
 fn a_report_that_lists_rates_narrows_the_drivers_list() {
     let only = |rates_offered| Report { rates_offered, ..fast() };
     // bits 0 and 14: 1 MS/s and 1 GS/s

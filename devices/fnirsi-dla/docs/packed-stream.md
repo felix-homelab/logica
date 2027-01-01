@@ -380,7 +380,8 @@ with words that say what is wrong.
   gap-free for any signal. The fast design's builds with the packer (version 0.3.0) say 4 lanes
   at divide 1 (1 GS/s), 8 at 2, 16 at 4, 32 at 8 (125 MS/s), each needing the memory. The
   driver offers those rates as the width's top and, after a capture there that dropped, says
-  why in a note.
+  why in a note. The release's designs list them since version 0.10.0 of their report (2027-01-02, #250, #372;
+  in no release yet): blocks of changes make most signals fit there.
 - **Tag 14 (interface number)**, one word, added 2026-12-24 (#240): changes when an older
   firmware or host could not use the design. A report without it is of interface 1. Our firmware
   says in its description when the number is not its own. Interface 2 (2026-12-26, #250) is a

@@ -124,6 +124,11 @@ runs+=("needed512_recover 0 4" "needed512_recover 1 8" "needed256_recover 2 20" 
        "needed512_noise 3 2" "needed512_walk 0 4" "needed512_walk 2 20" "needed128_period16 1 8"
        "needed512_trigger_stream 0 4" "needed256_trigger_stream 3 2" "needed256_trigger_stream 2 20"
        "needed512_trigger_noise 0 4" "needed512_stream 0 25" "needed1024_stall 1 8")
+# the faster rates the report offers, a word in every clock, with the level Logica names there: changes
+# always. Noise does not fit, and every word dropped must be said
+for top in "3 1" "0 2" "1 4" "2 8"; do
+    for signal in walk noise stream period16 trigger_stream trigger_noise; do runs+=("set1920_$signal $top"); done
+done
 # the levels from the start; and the turns, wherever they fall
 runs+=("set512_recover 0 4" "set1024_stall 1 8" "switch512_stream 0 4" "switch256_stream 1 8" "switch256_stream 2 20"
        "switch256_stream 3 2" "switch256_stream 5 0")
@@ -193,6 +198,11 @@ fault "a change that is one group off" $packer "{1'b1, s3_only}" "{1'b1, s3_only
     "a channel is not the input the map names for it"
 fault "a block that never goes out by time" $packer "flush_due = age[FLUSH_BITS]" "flush_due = 1'b0" "stream 0 25" \
     "the reference has"
+needed=$rtl/fast_needed_report.v
+fault "4 lanes offered at 500 MS/s as the faster rate" $needed "32'h00010904" "32'h00020904" "set1920_walk 3 1" \
+    "a width's faster rate in the report is not twice the plain one's"
+fault "a faster rate that does not say it needs a signal that packs" $needed "32'h00080920" "32'h00080120" \
+    "set1920_walk 3 1" "a width's faster rate in the report is not twice the plain one's"
 design=$rtl/fast_design.v
 told="the packer is not told whether the link keeps up"
 pressed="the design does not say rightly whether the link keeps up"
