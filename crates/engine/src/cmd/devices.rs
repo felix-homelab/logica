@@ -344,7 +344,7 @@ pub(crate) fn set_output(e: &mut Engine, ctx: &Ctx, i: OutputSetIn) -> Result<Do
         (None, None) => {
             return Err(err(
                 ErrorCode::Busy,
-                "This device cannot change an output while it captures; it can once the capture has ended, or stop it now with capture.stop.",
+                "The output was not changed: this device takes no change while it captures. Set it again once the capture has ended, or stop the capture first.",
             ));
         }
     };

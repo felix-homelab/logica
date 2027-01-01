@@ -584,7 +584,8 @@ Our MCU firmware sends the light by itself, and an outputs frame with every outp
 host goes away, to a design that reports tag 12 and to no other
 ([the firmware](../../../firmware/application/README.md#what-it-does-today); capability bit `0x10` of the
 describe reply's second byte). A host that keeps an output on has to send the firmware a
-command, or take a running stream, at least every 5 s (`ours::HOST_SILENT_MS`); otherwise the
+command, or take a running stream, at least every 5 s (`ours::HOST_SILENT_MS`; firmware 0.1.0 takes
+about 7 s when the host stops in the middle of a stream, #470); otherwise the
 firmware switches the outputs off, and ends a relay that runs. A frame that switches all off, as
 at every opening, does not start that watch, so a program that is held up while its capture waits
 keeps it when no output is on (#300; not run on a device). While a capture waits for its trigger that command is one
@@ -601,6 +602,8 @@ property of the link, not of a command, so it holds for every command that may b
   burst runs before the firmware has the command.
 - **A command into a quiet stream** goes through `UsbLink::speak`: the waiting reads are taken back,
   300 µs pass, then the command and its reply go, and the stream is asked for again.
+- **A change of the outputs into a running stream** goes the same way, between two reads, also when
+  the reads taken back had brought data ([below](#a-change-while-a-capture-runs)).
 - **When a capture ends,** at its length, by the person or by an error, the reads are cancelled before
   anything is sent.
 - **One owner.** The stream borrows the `Firmware` for as long as it runs, and the outputs' thread
@@ -613,9 +616,10 @@ breaks this. Another program that speaks to the analyser is not held off by it.
 
 The driver (`driver/src/outputs.rs`, #241, slice D2, added 2026-12-24; tested against the fake
 firmware and design; on a device, 2026-12-24, only the frame that switches all off at an opening has
-run, and no output has been switched on) sets them **between captures only**: during one the
-firmware refuses the frame, so the driver offers no queue, and the engine says that the outputs can
-be changed once the capture has ended.
+run, and no output has been switched on) sets them between captures and, with firmware that passes
+the frame on, while one runs ([below](#a-change-while-a-capture-runs)). Other firmware refuses the
+frame then, 0.1.0 too: the driver offers no queue, and the engine refuses the change. It does not
+keep it for later, and says that the output has to be set again once the capture has ended.
 
 - **Offered** only with a design that reports tag 11 and settings version 1, and firmware with
   capability bit `0x10`, which switches them off when the computer goes away.
@@ -643,9 +647,28 @@ be changed once the capture has ended.
   ([gateware/fast](../../../gateware/fast/README.md#the-outputs)), and the firmware switches them off
   only for the reasons above.
 
-**Where it differs from the stock analyser:** no change while a capture runs; a running output
-keeps its phase across captures; the 5 s guard; the rounding above (the stock firmware takes whole
-hertz and percent).
+#### A change while a capture runs
+
+With firmware that has capability bit `0x80` of the describe reply's second byte
+(`ours::CAN_SET_OUTPUTS_RELAYING`, #470). **It ran on one DLA-32 Plus** with a trial of the next firmware
+(0.0.208, 2026-12-31 to 2027-01-01): 14 captures of 60 s in six modes with a change every 100 ms, all
+whole, none of 80.0 billion edges wrong, and each of the 8,190 changes seen on the pin, 17 ms after it
+was asked for at most; and 100 of 100 captures changed before their trigger. A frame that does not go
+out, a design that does not confirm and a change right as the capture ends were tested against the
+fake firmware only. Not run on a DLA-16 Plus, from Logica's window, or in captures over 60 s.
+
+- **What is asked for goes as one frame**, which sets all four outputs, at most every 20 ms: the
+  stream stands still for about half a millisecond, and the analyser's memory has to empty again.
+- **The firmware's reply** says whether the frame went out whole. If it did not, the capture ends with
+  that reason, what came before is kept, and every output is switched off.
+- **The design's word comes after the capture**: its status must give the last frame's nonce and
+  outputs back. Until then an output that was switched off is not taken for off. If the status says
+  something else, every output is switched off and the capture gets a warning; its samples are kept.
+- **A change that comes as the capture ends** is made right after it. None lasts into the next capture,
+  and switching all off forgets what is still queued.
+
+**Where it differs from the stock analyser:** a running output keeps its phase across
+captures; the 5 s guard; the rounding above (the stock firmware takes whole hertz and percent).
 
 **After the computer slept.** The firmware then switched the outputs off and nobody heard it. So
 when more than those 5 s lie between two commands that went through, by the wall clock (it counts

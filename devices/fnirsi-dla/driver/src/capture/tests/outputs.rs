@@ -71,9 +71,10 @@ impl Link for Shared {
         command: &[u8],
         answer: &mut dyn FnMut(&[u8]) -> Result<(), DeviceError>,
         stream: crate::boot::Stream,
+        beside: &mut dyn crate::boot::Beside,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, DeviceError> {
-        (&mut *self.bench()).command_then_stream(command, answer, stream, take)
+        (&mut *self.bench()).command_then_stream(command, answer, stream, beside, take)
     }
 }
 
@@ -131,7 +132,7 @@ fn opening_switches_every_output_off_and_offers_them() {
     let shared = Shared::new(&[]);
     let device = shared.open();
     assert_eq!(device.capabilities().outputs, 4);
-    assert!(device.output_queue().is_none(), "not during a capture");
+    assert!(device.output_queue().is_none(), "not during a capture, with this firmware");
     let frames = shared.frames();
     assert_eq!(frames.len(), 1);
     assert_eq!(frames[0].outputs, [OutputSetting::default(); 4]);
