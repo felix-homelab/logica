@@ -103,8 +103,10 @@ fn window(channels: usize, rate_hz: u64) -> (u64, u64) {
     (before * word, word)
 }
 
-/// The sample `table` fires on in the pattern, looking from where the design begins to.
+/// The sample `table` fires on in the pattern, looking from where the design begins to: the first
+/// of the samples kept before the window's end (designs after the DLA firmware 0.1.0).
 fn fires_at(levels: &[TriggerLevel], from: u64) -> Option<u64> {
+    let from = from.saturating_sub(KEPT_BEFORE);
     Reference::find(&table(levels), from, (0..FIRES_WITHIN).map(stream_pattern)).ok().flatten()
 }
 
@@ -206,7 +208,8 @@ fn capture(
     stop_after: Option<Duration>,
 ) -> Result<(), String> {
     let trigger = (!levels.is_empty()).then(|| Trigger { levels: levels.to_vec(), position_percent: None });
-    let fires = trigger.as_ref().and_then(|_| fires_at(levels, window(channels.len(), rate_hz).0));
+    let (from, word) = window(channels.len(), rate_hz);
+    let fires = trigger.as_ref().and_then(|_| fires_at(levels, from));
     #[allow(clippy::cast_precision_loss)]
     let config = CaptureConfig {
         channels: channels.to_vec(),
@@ -239,8 +242,17 @@ fn capture(
         };
     }
     let kept = if levels.is_empty() { 0 } else { KEPT_BEFORE.min(samples - 1) };
-    let first = fires.map_or(0, |at| at - kept);
-    let place = (!levels.is_empty()).then_some(kept);
+    // From the window's end on, `kept` samples come before the trigger's. Before it the capture has
+    // fewer words: it begins at the trigger's place in a word, and the mark is that much sooner.
+    let (first, place) = match fires {
+        Some(at) if at < from => {
+            let (base, r) = (from - kept, at % word);
+            (base + r, (at - r).saturating_sub(base))
+        }
+        Some(at) => (at - kept, kept),
+        None => (0, kept),
+    };
+    let place = (!levels.is_empty()).then_some(place);
     let wrong = if sink.initial.len() == channels.len() {
         first_wrong(&sink, channels, first, samples)
     } else {

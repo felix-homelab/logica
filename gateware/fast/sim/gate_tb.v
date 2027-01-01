@@ -4,7 +4,7 @@
 // itself (rtl/fast_modes.v, rtl/fast_trigger.v), wired as in rtl/fast_design.v, in every mode at the
 // rates below, and compares every word it hands on with the rule: the words of the capture, moved
 // so that the trigger's sample is the first of the word that comes with the cut, from 250 words
-// before it on.
+// before it on, or from the capture's first word when it has fewer.
 //
 // The inputs change at random every nanosecond, but for input 31, which only the trigger looks at:
 // it holds still until the trigger is to fire. The trigger is one level (input 31 rises) or 16 (it turns
@@ -55,8 +55,9 @@ module gate_tb;
                     : table_at[1:0] == 2'd0 ? (chain ? 32'h5222_2222 : 32'h3222_2222) : 32'h2222_2222;
     wire         fired;
     wire [15:0]  fired_at;
+    wire [12:0]  look_from;
     fast_trigger trigger (
-        .clk(clk), .active(active && gated), .from(13'd8000 >> sample_bits), .count(kept),
+        .clk(clk), .active(active && gated), .from(look_from), .count(kept),
         .samples(kept_samples), .table_at(table_at), .table_word(table_word),
         .fired(fired), .fired_at(fired_at), .level());
 
@@ -64,7 +65,7 @@ module gate_tb;
     wire [31:0]  out_word;
     trigger_gate dut (
         .clk(clk), .active(active), .gated(gated), .sample_bits(sample_bits),
-        .word_valid(word_valid), .word(word), .fired(fired), .fired_at(fired_at),
+        .word_valid(word_valid), .word(word), .fired(fired), .fired_at(fired_at), .look_from(look_from),
         .out_active(out_active), .out_valid(out_valid), .out_word(out_word), .out_cut(out_cut));
 
     integer seed = 1;
@@ -76,7 +77,7 @@ module gate_tb;
     reg [15:0] recent;                  // the clocks a word went out in
     reg [32:0] through [0:2];           // without a trigger: what must come out
     reg [2:0]  through_active;
-    integer    first_word, bits_on;
+    integer    first_word, bits_on, ahead;
 
     task fail(input [8*70-1:0] why);
         begin
@@ -93,7 +94,7 @@ module gate_tb;
             pair = {raw[first_word + given + 1], raw[first_word + given]} >> bits_on;
             if (first_word + given + 1 >= came) fail("a word went out before the one after it came");
             if (out_word !== pair[31:0]) fail("a word is not the capture's at its place");
-            if (out_cut !== (given == 250)) fail("the cut is not on the word after 250");
+            if (out_cut !== (given == ahead)) fail("the cut is not on the trigger's word");
             given = given + 1;
             all_words = all_words + 1;
         end else if (gated && out_cut) fail("a cut without a word");
@@ -144,7 +145,8 @@ module gate_tb;
             clocks = 0;
             late = 0;
             recent = 16'd0;
-            first_word = target / in_word - 250;
+            ahead = target / in_word < 250 ? target / in_word : 250;
+            first_word = target / in_word - ahead;
             bits_on = (target % in_word) << sample_bits;
             active = 1'b1;
             while (clocks < stop && (gated ? given == 0 : clocks < after)) begin
@@ -190,6 +192,10 @@ module gate_tb;
             gated = 1'b1;
             // (at the slow rate, where a capture takes long, only the first and the last place)
             for (place = 0; place < in_word; place = place + (d == 3 && in_word > 1 ? in_word - 1 : 1)) begin
+                // before 250 words, where the first block is short: from the first sample it looks at
+                chain = 1'b0;
+                target = 250 * in_word - 32 + place;
+                capture(320, 1 << 30);
                 chain = place[0];
                 // on the first sample it may (16 levels: as soon as they can), and later
                 target = 250 * in_word + place + (chain ? 16 / in_word * in_word + in_word : 0);

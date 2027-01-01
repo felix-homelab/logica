@@ -7,6 +7,12 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Fixed
+
+- A DLA with Logica's firmware no longer shows an earlier match of the trigger condition before the
+  trigger mark on a busy signal. It takes a version of the firmware after 0.1.0. A trigger right
+  after the capture starts now has fewer than 32 samples before it. (#498)
+
 ### Added
 
 - **The PWM outputs of a FNIRSI DLA with Logica's firmware can be changed while a capture runs**, as
