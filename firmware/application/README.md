@@ -1396,6 +1396,12 @@ believed the stream, the command's and the reply's endpoint to be and what the b
 said of each; the counts of events that met, were lost or were held; the turns of the loop and the
 longest one; and the last 32 steps on the command endpoints and of the link, with their times.
 
+**A crash.** When the processor stops on an exception, the trap handler (`src/start.rs`) notes its
+cause (`mcause`) and address (`mepc`) as the last step, on a fresh stack, and stops until the watchdog
+restarts the chip. The start after that makes the record, over any record from before, and
+`dla_fw usb3 failure` names the cause and the address (#485). The emulator raises an exception in the
+middle of a relay and looks for the note; the start after it is covered by unit tests only.
+
 **When a record is made**, and what replaces it:
 
 | Sign | Replaced by |
@@ -1405,7 +1411,7 @@ longest one; and the last 32 steps on the command endpoints and of the link, wit
 | the command endpoint without a buffer for 10 ms | nothing |
 | the host started the command's or the reply's endpoint again, as after a transfer that failed | nothing |
 | the link reset or gone under a stream | nothing |
-| the chip started again without the firmware having asked for it (watchdog, a panic) | nothing |
+| the chip started again without the firmware having asked for it (watchdog, a panic, an exception) | nothing. One of an exception replaces any other |
 | something waited for the host and nothing was heard on any endpoint for 1 s; only with `restarts-silent`, and only when none of the signs above was there first | nothing |
 | the link reset with no stream running; kept only when nothing is held | any of those above |
 | the host stopped a stream, or stopped one whose burst had waited | any other, and the next stop: every program does that. But not a reset with no stream running, which `dla_fw recover` makes. Followed by a sign of a failed transfer within 2 s, or by a cleared halt before another reply was taken, it is the failure itself and stays |

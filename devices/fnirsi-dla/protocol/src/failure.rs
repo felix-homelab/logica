@@ -203,6 +203,15 @@ pub struct Step {
     pub lost: u8,
 }
 
+impl Step {
+    /// Where the processor stopped, for [`STEP_TRAP`], whose detail is the cause: `mepc` is where
+    /// the burst is in the others.
+    pub fn trap(&self) -> Option<u32> {
+        let high = u32::from(self.armed_ticks.unwrap_or(u16::MAX));
+        (self.kind == STEP_TRAP).then_some(high << 16 | u32::from(self.burst))
+    }
+}
+
 /// The kinds of steps.
 pub const STEP_COMMAND: u8 = 1;
 pub const STEP_ANSWERED: u8 = 2;
@@ -217,6 +226,8 @@ pub const STEP_CONFIGURED: u8 = 10;
 pub const STEP_LINK: u8 = 11;
 pub const STEP_PAUSE: u8 = 12;
 pub const STEP_LATER: u8 = 13;
+/// The processor stopped on an exception; [`Step::trap`] has its address.
+pub const STEP_TRAP: u8 = 14;
 
 /// Counts of the stream's endpoint, and of the command's and the reply's together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

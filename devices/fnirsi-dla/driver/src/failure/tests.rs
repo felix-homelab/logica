@@ -266,6 +266,25 @@ fn a_restart_nobody_asked_for_is_told_by_where_the_loop_was() {
     has(&words(&recorder), &["took nothing of a burst", "from before the chip's last start"]);
 }
 
+#[test]
+fn a_crash_is_told_with_its_cause_and_address() {
+    // also when an address looks like "no burst" in the other steps
+    for (cause, at, name) in [
+        (2, 0x0000_9ABC, "an instruction it does not know (cause 2)"),
+        (5, 0xFFFF_0002, "a read from where there is nothing (cause 5)"),
+        (11, 0x2000_0100, "no name for (cause 11)"),
+    ] {
+        let mut recorder = Recorder::new();
+        recorder.start();
+        recorder.place(PLACE_COMMAND | 0xD5);
+        recorder.trapped(cause, at, 1_000);
+        recorder.start();
+        let text = words(&recorder);
+        let at = format!("stopped on an exception at {at:#010x}: ");
+        has(&text, &["handling the command 0xd5", &at, name, "the processor stopped on an exception\n"]);
+    }
+}
+
 /// Every reason and step of the wire has words, also those of a newer firmware.
 #[test]
 fn whatever_the_firmware_says_has_words() {
@@ -290,7 +309,8 @@ fn whatever_the_firmware_says_has_words() {
         for detail in [0, 1, 2, 3, 0x75, 0x7A, 0xFF] {
             let one =
                 Step { kind, detail, before_ticks: None, armed_ticks: Some(u16::MAX - 1), ..known.steps[0] };
-            has(&step(&one), &["long before", "over "]);
+            let burst = if kind == wire::STEP_TRAP { "exception" } else { "over " };
+            has(&step(&one), &["long before", burst]);
         }
     }
 }

@@ -249,7 +249,10 @@ fn why(record: &Record) -> String {
             record.detail
         ),
         Reason::LinkLost => format!("The link went away under a stream: {}.", flags(record.detail)),
-        Reason::Restarted => restarted(record.detail),
+        Reason::Restarted => {
+            let trap = record.steps.last().and_then(|step| Some((step.detail, step.trap()?)));
+            restarted(record.detail) + &trap.map_or(String::new(), |(cause, at)| format!(" {}", trapped(cause, at)))
+        }
         Reason::Silent => format!(
             "Something waited for the computer, and nothing was heard from it on any endpoint for {} ms.",
             record.detail
@@ -294,6 +297,22 @@ fn restarted(detail: u32) -> String {
     format!(
         "The chip started again without the firmware having asked for it, by the watchdog or a short loss of the supply. Before that {place}."
     )
+}
+
+/// An exception of the processor, by the numbers of the RISC-V specification.
+fn trapped(cause: u8, at: u32) -> String {
+    let name = match cause {
+        0 => "a jump to an address that is not even",
+        1 => "code read from where there is none",
+        2 => "an instruction it does not know",
+        3 => "a breakpoint",
+        4 => "a read from an address that is not aligned",
+        5 => "a read from where there is nothing",
+        6 => "a write to an address that is not aligned",
+        7 => "a write to where there is nothing",
+        _ => "one this program has no name for",
+    };
+    format!("The processor had stopped on an exception at {at:#010x}: {name} (cause {cause}).")
 }
 
 fn flags(bits: u32) -> String {
@@ -429,10 +448,11 @@ fn step(step: &Step) -> String {
         wire::STEP_LINK => link_flag_name(detail).into(),
         wire::STEP_PAUSE => "minutes went by; the times above are not known".into(),
         wire::STEP_LATER => format!("{} event was kept for the end of the burst", endpoint(detail)),
+        wire::STEP_TRAP => "the processor stopped on an exception".into(),
         kind => format!("a step this program does not know ({kind}, {detail})"),
     };
     let before = step.before_ticks.map_or("long before".to_string(), |ticks| format!("-{}", span(ticks)));
-    let burst = step.armed_ticks.map_or(String::new(), |ticks| {
+    let burst = step.armed_ticks.filter(|_| step.trap().is_none()).map_or(String::new(), |ticks| {
         let more = if ticks == u16::MAX - 1 { "over " } else { "" };
         format!(", {more}{} into burst {}", span(ticks.into()), step.burst)
     });

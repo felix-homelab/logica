@@ -1,6 +1,5 @@
 //! A RISC-V core with the instructions the firmware is built with (RV32IMAC), as the public
-//! specification describes them. No interrupts and no privileged state: the firmware uses none
-//! that matter here.
+//! specification describes them. No interrupts, and of the privileged state only what a trap needs.
 
 use crate::chip::Chip;
 
@@ -11,6 +10,13 @@ const DIVISION: u64 = 16;
 pub struct Cpu {
     pub pc: u32,
     registers: [u32; 32],
+    /// `mtvec`, `mepc` and `mcause`.
+    trap: [u32; 3],
+}
+
+/// Which of them a register of the core is.
+fn of_a_trap(number: u32) -> Option<usize> {
+    [0x305, 0x341, 0x342].iter().position(|&known| known == number)
 }
 
 /// Bits `high` to `low` of an instruction.
@@ -25,7 +31,13 @@ fn signed(word: u32, width: u32) -> u32 {
 
 impl Cpu {
     pub fn new(pc: u32) -> Self {
-        Self { pc, registers: [0; 32] }
+        Self { pc, registers: [0; 32], trap: [0; 3] }
+    }
+
+    /// The processor stops at the next instruction with this cause.
+    pub fn trap(&mut self, cause: u32) {
+        (self.trap[1], self.trap[2]) = (self.pc, cause);
+        self.pc = self.trap[0];
     }
 
     /// Runs one instruction.
@@ -103,7 +115,15 @@ impl Cpu {
             0x33 => Some(calculate(function, a, b, high == 32)),
             // a fence, and the registers of the core, which the firmware sets once at its start
             0x0F => None,
-            0x73 if function != 0 => Some(0),
+            0x73 if function != 0 => {
+                let known = of_a_trap(word >> 20);
+                let old = known.map_or(0, |at| self.trap[at]);
+                // only `csrw` and `csrr` of them are used
+                if let Some(at) = known.filter(|_| function == 1) {
+                    self.trap[at] = a;
+                }
+                Some(old)
+            }
             0x2F => {
                 let old = if high >> 2 == 3 { 0 } else { chip.load(a, 4)? };
                 let new = match high >> 2 {

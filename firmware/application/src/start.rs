@@ -8,7 +8,9 @@
 //!
 //! Then: interrupts off, the stack, a trap handler, initialised data copied into RAM and the
 //! rest of the static data cleared. Interrupts stay off, since the firmware polls; anything
-//! that traps ends in a loop, which the watchdog ends when the bootloader started it.
+//! that traps is noted in the record of a failure, with the cause and the address, and ends in a
+//! loop, which the watchdog ends when the bootloader started it. The note is written on a fresh
+//! stack, as the old one may be what went wrong, and a trap in it goes straight to the loop.
 
 use core::arch::global_asm;
 
@@ -53,7 +55,15 @@ _start:
     j main
     .balign 4
 6:
-    j 6b
+    la t0, 7f
+    csrw mtvec, t0
+    la sp, __stack_top
+    csrr a0, mcause
+    csrr a1, mepc
+    j trapped
+    .balign 4
+7:
+    j 7b
 "#,
     major = const VERSION[0],
     minor = const VERSION[1],
