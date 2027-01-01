@@ -1,7 +1,7 @@
 // Quitting (docs/architecture.md, "Quitting"): a running capture is stopped, kept and offered at
 // the next start, and a firmware update that is being written is not cut off without asking.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -33,7 +33,8 @@ test('quitting during a capture stops it and keeps it for the next start', async
   test.setTimeout(300_000);
   const vla = await analyser();
   try {
-    const { app, page, dataDir } = await start([], { env: { LOGICA_VLA: vla.at } });
+    // saving is made slow, as with a long capture
+    const { app, page, dataDir } = await start([], { env: { LOGICA_VLA: vla.at, LOGICA_TEST_SLOW_KEEP: '4000' } });
     await page.getByRole('button', { name: /^Capture/ }).click();
     const panel = page.getByRole('complementary', { name: 'Analyser' });
     await panel.getByText('Until I stop it').click();
@@ -55,8 +56,14 @@ test('quitting during a capture stops it and keeps it for the next start', async
       setTimeout(() => app.quit(), 0);
       setTimeout(() => app.quit(), 5);
     });
+    // saving takes long: a window says so, and quitting once more does not give the capture up
+    const saving = await app.waitForEvent('window');
+    await expect(saving.getByRole('status')).toHaveText('Saving the capture…');
+    await app.evaluate(({ app }) => app.quit());
     await app.waitForEvent('close');
-    expect(Date.now() - began).toBeLessThan(10_000);
+    // past the 3 s the devices get, within what saving gets
+    expect(Date.now() - began).toBeGreaterThan(4000);
+    expect(Date.now() - began).toBeLessThan(15_000);
     expect(readdirSync(join(dataDir, 'captures', 'kept'))).toHaveLength(1);
     // the analyser was told to stop
     await expect.poll(vla.said).toContain('stopped after');
@@ -90,4 +97,17 @@ test('quitting while firmware is written asks first, and the update runs to its 
   await expect(dialog.getByRole('status')).toContainText('started the firmware.', { timeout: 30_000 });
   // and afterwards quitting asks nothing
   await app.close();
+});
+
+test('a kept capture that the app could not list before it ended is listed at the next start', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'logica-e2e-'));
+  const kept = join(dataDir, 'captures', 'kept');
+  mkdirSync(kept, { recursive: true });
+  // as the engine leaves it: the capture, and the note that it is not listed yet
+  writeFileSync(join(kept, 'Capture 1.lacap'), '');
+  writeFileSync(join(kept, 'Capture 1.lacap.unlisted'), '');
+  const { app, page } = await start([], { dataDir });
+  await expect(page.getByRole('button', { name: /Capture 1\.lacap|^Capture 1/ })).toBeVisible();
+  await app.close();
+  expect(readdirSync(kept)).toEqual(['Capture 1.lacap']);
 });

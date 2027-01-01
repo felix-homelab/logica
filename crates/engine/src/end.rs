@@ -1,13 +1,15 @@
-//! The orderly end of an engine whose program quits (issue #504): running captures stop and are
-//! kept, outputs that were switched on go off, and devices are closed, all within a time limit.
-//! Devices are dealt with at the same time, so that one that does not answer holds up no other.
-//! What is not done when the time is over is left as it is: the process ends.
+//! The orderly end of an engine whose program quits (issue #504), in two steps. First, within a
+//! time limit, running captures stop, outputs that were switched on go off and devices are closed;
+//! devices are dealt with at the same time, so that one that does not answer holds up no other.
+//! Then, with every device closed, the captures are kept, which takes as long as writing them
+//! takes.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
+use logica_core::capture::CaptureState;
 use logica_device::{Device, Output, StopSignal};
 
 use crate::engine::{Engine, POLL_BUDGET};
@@ -48,12 +50,22 @@ impl Ending {
     }
 }
 
-/// What an orderly end did.
+/// What closing down did.
 #[derive(Debug, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Ended {
-    /// The captures that were running, as files that can be opened again.
-    pub kept: Vec<PathBuf>,
+    /// How many captures [`Engine::keep_captures`] has to keep.
+    pub to_keep: usize,
     /// What could not be done, as sentences for the log.
+    pub problems: Vec<String>,
+}
+
+/// The captures kept, and those that could not be.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct Kept {
+    /// Files that can be opened again.
+    pub kept: Vec<PathBuf>,
+    /// Why a capture is not kept, as sentences for the person.
     pub problems: Vec<String>,
 }
 
@@ -83,9 +95,10 @@ impl Engine {
         self.ending.clone()
     }
 
-    /// Ends the engine in an orderly way within `limit`. The captures that were running are saved
-    /// in `keep`, if given. Calling it again does nothing more.
-    pub fn shut_down(&mut self, limit: Duration, keep: Option<&Path>) -> Ended {
+    /// Stops the captures, switches outputs off and closes the devices, within `limit`.
+    /// `promised` are captures the person was told are kept: they were running when asked, and
+    /// are kept also when they have ended since. Calling it again does nothing more.
+    pub fn shut_down(&mut self, limit: Duration, promised: &[String]) -> Ended {
         let until = Instant::now() + limit;
         self.ending.begin();
         let mut ended = Ended::default();
@@ -100,14 +113,6 @@ impl Engine {
                     closing.push(id.clone());
                 }
             }
-            // what has ended is saved at once, whatever the others still do
-            for (capture, ring) in std::mem::take(&mut self.quit_ended) {
-                let Some(dir) = keep else { continue };
-                match crate::cmd::files::keep(self, &capture, ring, dir) {
-                    Ok(path) => ended.kept.push(path),
-                    Err(why) => ended.problems.push(why),
-                }
-            }
             while let Ok((id, still_on)) = closed.try_recv() {
                 closing.retain(|c| *c != id);
                 self.devices.remove(&id);
@@ -119,7 +124,7 @@ impl Engine {
                 }
             }
             let waiting = self.devices.values().any(|d| d.device.is_some());
-            if self.running.is_empty() && closing.is_empty() && !waiting && self.quit_ended.is_empty() {
+            if self.running.is_empty() && closing.is_empty() && !waiting {
                 break;
             }
             if Instant::now() >= until {
@@ -148,6 +153,30 @@ impl Engine {
         for id in closing {
             ended.problems.push(format!("{id} did not answer while it was closed."));
         }
+        for id in promised {
+            let over =
+                self.captures.get(id).is_some_and(|c| c.unsaved && c.meta.state != CaptureState::Capturing);
+            if over && !self.quit_ended.contains(id) {
+                self.quit_ended.push(id.clone());
+            }
+        }
+        // a capture without a sample holds nothing worth a file
+        let captures = &self.captures;
+        self.quit_ended
+            .retain(|id| captures.get(id).is_some_and(|c| c.store.sample_count() > c.store.first_sample()));
+        ended.to_keep = self.quit_ended.len();
         ended
+    }
+
+    /// Saves in `dir` the captures that [`Engine::shut_down`] found to keep.
+    pub fn keep_captures(&mut self, dir: &Path) -> Kept {
+        let mut all = Kept::default();
+        for capture in std::mem::take(&mut self.quit_ended) {
+            match crate::cmd::files::keep(self, &capture, dir) {
+                Ok(path) => all.kept.push(path),
+                Err(why) => all.problems.push(why),
+            }
+        }
+        all
     }
 }

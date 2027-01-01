@@ -143,18 +143,24 @@ impl LogicaEngine {
         self.mcp.stop();
     }
 
-    /// The orderly end before the app quits; not part of the command API. Captures stop at once,
-    /// also those a command waits for. Resolves within about `limitMs` to `{"kept":[…],
-    /// "problems":[…]}`: the running captures saved in `kept` in the working folder, and what
-    /// could not be done.
+    /// The first step of the app's quit; not part of the command API. Captures stop at once,
+    /// also those a command waits for. Resolves within about `limitMs`, every device closed, to
+    /// `{"toKeep":n,"problems":[…]}`. `promised`: captures the person was told are kept.
     #[napi]
-    pub fn shutdown(&self, limit_ms: u32) -> AsyncTask<Shutdown> {
+    pub fn shutdown(&self, limit_ms: u32, promised: Vec<String>) -> AsyncTask<Shutdown> {
         self.shared.begin_ending();
         AsyncTask::new(Shutdown {
             shared: self.shared.clone(),
             limit: Duration::from_millis(limit_ms.into()),
-            keep: self.work_dir.join("kept"),
+            promised,
         })
+    }
+
+    /// The second step: saves those captures in `kept` in the working folder and resolves to
+    /// `{"kept":[…],"problems":[…]}`, the problems being captures that are lost.
+    #[napi]
+    pub fn keep_captures(&self) -> AsyncTask<KeepCaptures> {
+        AsyncTask::new(KeepCaptures { shared: self.shared.clone(), dir: self.work_dir.join("kept") })
     }
 
     /// The command API version, "major.minor".
@@ -184,7 +190,11 @@ impl LogicaEngine {
 pub struct Shutdown {
     shared: Arc<Shared>,
     limit: Duration,
-    keep: std::path::PathBuf,
+    promised: Vec<String>,
+}
+
+fn failed(e: serde_json::Error) -> napi::Error {
+    napi::Error::from_reason(e.to_string())
 }
 
 impl Task for Shutdown {
@@ -192,8 +202,30 @@ impl Task for Shutdown {
     type JsValue = String;
 
     fn compute(&mut self) -> napi::Result<String> {
-        let ended = self.shared.shut_down(self.limit, Some(&self.keep));
-        serde_json::to_string(&ended).map_err(|e| napi::Error::from_reason(e.to_string()))
+        serde_json::to_string(&self.shared.shut_down(self.limit, &self.promised)).map_err(failed)
+    }
+
+    fn resolve(&mut self, _: Env, output: String) -> napi::Result<String> {
+        Ok(output)
+    }
+}
+
+pub struct KeepCaptures {
+    shared: Arc<Shared>,
+    dir: std::path::PathBuf,
+}
+
+impl Task for KeepCaptures {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> napi::Result<String> {
+        // the window's test of what is shown while a long capture is saved
+        let slow = std::env::var("LOGICA_TEST_SLOW_KEEP").ok().and_then(|v| v.trim().parse::<u64>().ok());
+        if let Some(ms) = slow {
+            std::thread::sleep(Duration::from_millis(ms.min(10_000)));
+        }
+        serde_json::to_string(&self.shared.keep_captures(&self.dir)).map_err(failed)
     }
 
     fn resolve(&mut self, _: Env, output: String) -> napi::Result<String> {

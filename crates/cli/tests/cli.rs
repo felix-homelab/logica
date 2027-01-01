@@ -174,11 +174,17 @@ fn logica_mcp_speaks_mcp_on_stdio_and_nothing_else() {
 
 #[test]
 #[cfg(unix)]
-fn ctrl_c_ends_logica_mcp_in_order() {
-    let s = Scratch::new("mcp-interrupt");
+fn ctrl_c_or_a_closed_terminal_ends_logica_mcp_in_order() {
+    ends_on("INT");
+    ends_on("HUP");
+}
+
+#[cfg(unix)]
+fn ends_on(signal: &str) {
+    let s = Scratch::new(&format!("mcp-{signal}"));
     let mut m = Mcp::start(&s.0.display().to_string(), "cli-test");
     let pid = m.child.id();
-    assert!(Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap().success());
+    assert!(Command::new("kill").args([&format!("-{signal}"), &pid.to_string()]).status().unwrap().success());
     // stdin is still open: the read that waits for it must not keep the process alive
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let status = loop {

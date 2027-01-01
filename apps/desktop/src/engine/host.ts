@@ -12,7 +12,8 @@ interface NativeEngine {
   nextEvents(timeoutMs: number): Promise<string>;
   startMcp(dataDir: string): number;
   stopMcp(): void;
-  shutdown(limitMs: number): Promise<string>;
+  shutdown(limitMs: number, promised: string[]): Promise<string>;
+  keepCaptures(): Promise<string>;
 }
 
 interface Native {
@@ -71,16 +72,24 @@ function sayWriting(change: number): void {
   parent.postMessage({ type: 'writing', writing: writes > 0 });
 }
 
-/** The orderly end (docs/architecture.md, "Quitting"): main waits for the answer, then ends this process. */
-async function shutdown(limitMs: number): Promise<void> {
-  let ended: { kept: string[]; problems: string[] } = { kept: [], problems: [] };
+/**
+ * The orderly end (docs/architecture.md, "Quitting") in two steps: "closed" once every device is
+ * closed, with how many captures are still to be saved, and "ended" once they are.
+ */
+async function shutdown(limitMs: number, promised: string[]): Promise<void> {
+  let toKeep = 0;
+  let lost: string[] = [];
   try {
-    ended = JSON.parse(await engine.shutdown(limitMs)) as typeof ended;
+    const closed = JSON.parse(await engine.shutdown(limitMs, promised)) as { toKeep: number; problems: string[] };
+    toKeep = closed.toKeep;
+    parent.postMessage({ type: 'closed', toKeep, problems: closed.problems });
+    if (toKeep > 0) lost = (JSON.parse(await engine.keepCaptures()) as { problems: string[] }).problems;
     stopMcp();
   } catch (e) {
-    ended.problems.push(`The engine could not end in an orderly way: ${String(e)}`);
+    lost = toKeep > 0 ? [`The capture could not be kept: ${String(e)}`] : [];
+    console.error(`The engine could not end in an orderly way: ${String(e)}`);
   }
-  parent.postMessage({ type: 'ended', ...ended });
+  parent.postMessage({ type: 'ended', lost });
 }
 
 function serve(port: MessagePortMain): void {
@@ -144,11 +153,11 @@ function stopMcp(): void {
 }
 
 parent.on('message', (e) => {
-  const msg = (e.data ?? {}) as { type?: string; dataDir?: string; file?: DownloadedFile; limitMs?: number };
+  const msg = (e.data ?? {}) as { type?: string; dataDir?: string; file?: DownloadedFile; limitMs?: number; promised?: string[] };
   if (msg.type === 'port' && e.ports[0]) serve(e.ports[0]);
   else if (msg.type === 'mcp-start' && msg.dataDir) startMcp(msg.dataDir);
   else if (msg.type === 'mcp-stop') stopMcp();
-  else if (msg.type === 'shutdown') void shutdown(msg.limitMs ?? 0);
+  else if (msg.type === 'shutdown') void shutdown(msg.limitMs ?? 0, msg.promised ?? []);
   else if (msg.type === 'downloaded' && msg.file) downloads.set(msg.file.name, msg.file);
 });
 

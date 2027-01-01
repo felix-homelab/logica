@@ -50,26 +50,34 @@ the main process.
 
 Every way out of the app (menu and shortcut, the last window closed, the system shutting down or
 logging out, and the quit after which an update is installed) ends the engine in order before its
-process is ended: main sends the engine process a message of its own, not a command. The engine
-(`Engine::shut_down`):
+process is ended: main sends the engine process a message of its own, not a command. It has two
+steps.
+
+First (`Engine::shut_down`, 2.5 s; main ends the process after 3 s without an answer, so a device
+that does not answer or a long command cannot keep the app open) the engine:
 
 - asks every capture to stop, also one that a command waits for, and from then on starts no
   capture and connects no device;
-- saves each capture that was running into `kept/` in the folder of working captures, by moving
-  its completed working file there (a ring capture is copied). The app puts these files under
-  Recent, so the next start offers them;
 - switches off the outputs that were on and closes the devices, each on a thread of its own.
 
-The engine has 2.5 s, and main ends the process after 3 s whatever it is doing, so that a device
-that does not answer, a long command or a disk that hangs cannot keep the app open. What was not
-done then is lost, as when the process is killed. Quitting again meanwhile changes nothing.
+Then, with every device closed, it saves (`Engine::keep_captures`) into `kept/` in the folder of
+working captures each capture that was running, and each the person was told is kept when the app
+asked about unsaved changes, should it have ended while the question was open. A capture without a
+sample is not saved. A working file is completed and moved there. A ring capture's working file is
+several files, so it is copied, under a temporary name that the next start removes if the copy was
+cut off; that takes as long as writing it does and needs the room on the disk. Saving gets up to
+2 minutes; after half a second a window says that the capture is being saved, and closing it quits
+without it. If a capture cannot be saved, the app says so before it ends.
+
+A note beside each saved file stays until the app has listed it under Recent, at the end of the
+quit or else at the next start. The files in `kept/` stay until the person deletes them.
 
 While firmware is written, closing the window or quitting asks first, as it cuts the update off.
 On Windows a shutdown or log-off closes no window: the engine gets the same message, and the time
 Windows leaves.
 
-`logica mcp --headless` ends in the same order when its agent leaves and on Ctrl-C or SIGTERM,
-without keeping captures, which lie in a temporary folder.
+`logica mcp --headless` takes the first step when its agent leaves and on Ctrl-C, SIGTERM or
+SIGHUP. It keeps no captures, which lie in a temporary folder.
 
 ### Shared session
 

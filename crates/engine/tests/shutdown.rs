@@ -13,7 +13,7 @@ use logica_device::{
     Block, BlockSink, Capabilities, CaptureConfig, Device, DeviceError, DeviceInfo, Output, RunOutcome,
     StopSignal, VirtualDriver,
 };
-use logica_engine::{Actor, Engine, EngineConfig, Invocation};
+use logica_engine::{Actor, Engine, EngineConfig, Invocation, Kept};
 
 const LIMIT: Duration = Duration::from_millis(1500);
 
@@ -27,6 +27,8 @@ struct Made {
     output: Output,
     hangs: bool,
     told: Told,
+    /// The folder captures are kept in, which is to be empty when a device is closed.
+    kept: Option<PathBuf>,
 }
 
 impl Made {
@@ -58,6 +60,13 @@ impl Device for Made {
         let channel =
             ChannelInfo { index: 0, name: "CH0".into(), colour: None, enabled: true, threshold_volts: None };
         sink.begin(&[channel], &[Level::Low], 1e6)?;
+        // "empty" waits for a trigger that does not come
+        while self.info.id.contains("empty") {
+            if stop.is_stopped() {
+                return Ok(RunOutcome { samples: 0, stopped: true });
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let mut end = 0;
         loop {
             if self.hangs {
@@ -84,12 +93,15 @@ impl Device for Made {
         if self.hangs {
             never();
         }
-        self.tell("closed");
+        // slow enough that anything saved beside it would be there first
+        std::thread::sleep(Duration::from_millis(100));
+        let written = self.kept.as_ref().is_some_and(|k| std::fs::read_dir(k).is_ok_and(|d| d.count() > 0));
+        self.tell(if written { "closed after keeping" } else { "closed" });
     }
 }
 
 /// Offers `made/<name>` for each name; those starting with "hang" do not answer.
-struct Driver(Vec<&'static str>, Told);
+struct Driver(Vec<&'static str>, Told, PathBuf);
 
 impl VirtualDriver for Driver {
     fn id(&self) -> &str {
@@ -116,7 +128,14 @@ impl VirtualDriver for Driver {
         let info = self.enumerate().into_iter().find(|i| i.id == id).unwrap();
         let hangs = id.contains("hang");
         let output = Output { index: 0, enabled: false, frequency_hz: 1e3, duty_percent: 50.0 };
-        Ok(Box::new(Made { info, capabilities, output, hangs, told: self.1.clone() }))
+        Ok(Box::new(Made {
+            info,
+            capabilities,
+            output,
+            hangs,
+            told: self.1.clone(),
+            kept: Some(self.2.clone()),
+        }))
     }
 }
 
@@ -144,7 +163,7 @@ fn try_run(e: &mut Engine, command: &str, input: Value) -> Result<Value, String>
 fn engine(dir: &Path, names: Vec<&'static str>) -> (Engine, Told) {
     let told = Told::default();
     let mut e = Engine::new(EngineConfig { data_dir: Some(dir.to_path_buf()), ..EngineConfig::default() });
-    e.add_driver(Box::new(Driver(names.clone(), told.clone())));
+    e.add_driver(Box::new(Driver(names.clone(), told.clone(), dir.join("kept"))));
     try_run(&mut e, "device.list", json!({})).unwrap();
     for n in names {
         try_run(&mut e, "device.connect", json!({ "device": format!("made/{n}") })).unwrap();
@@ -182,6 +201,19 @@ fn reopened(file: &Path) -> Value {
     try_run(&mut e, "file.open", json!({ "path": file })).unwrap()["capture"].clone()
 }
 
+/// Both steps of the end, as the app runs them.
+fn end(e: &mut Engine, keep: &Path) -> Kept {
+    end_with(e, keep, &[])
+}
+
+fn end_with(e: &mut Engine, keep: &Path, promised: &[String]) -> Kept {
+    let closed = e.shut_down(LIMIT, promised);
+    let mut all = e.keep_captures(keep);
+    assert_eq!(closed.to_keep, all.kept.len() + all.problems.len(), "{closed:?} {all:?}");
+    all.problems.splice(0..0, closed.problems);
+    all
+}
+
 fn told(t: &Told) -> Vec<String> {
     t.lock().unwrap().clone()
 }
@@ -194,17 +226,18 @@ fn a_running_capture_is_kept_outputs_go_off_and_the_device_is_closed() {
     output_on(&mut e, "a");
     capture(&mut e, "a", json!({}));
 
-    let ended = e.shut_down(LIMIT, Some(&keep));
+    let ended = end(&mut e, &keep);
 
     assert!(ended.problems.is_empty(), "{:?}", ended.problems);
     assert_eq!(ended.kept, [keep.join("Capture 1.lacap")]);
     let c = reopened(&ended.kept[0]);
     assert!(c["sampleCount"].as_u64().unwrap() >= 100, "{c}");
     assert_eq!(told(&t), ["made/a output on", "made/a output off", "made/a closed"]);
+    assert!(keep.join("Capture 1.lacap.unlisted").exists(), "for the app to list");
     assert!(!dir.0.join("c1.lacap").exists(), "the working file moved, so a later c1 cannot overwrite it");
 
     // quitting again does nothing more, and nothing new starts
-    let again = e.shut_down(LIMIT, Some(&keep));
+    let again = end(&mut e, &keep);
     assert!(again.kept.is_empty() && again.problems.is_empty());
     let refused = try_run(&mut e, "device.connect", json!({ "device": "made/a" })).unwrap_err();
     assert!(refused.contains("closing"), "{refused}");
@@ -222,7 +255,7 @@ fn a_device_that_never_answers_holds_up_no_other_and_not_the_end() {
     std::thread::sleep(Duration::from_millis(50));
 
     let began = Instant::now();
-    let ended = e.shut_down(LIMIT, Some(&keep));
+    let ended = end(&mut e, &keep);
     let took = began.elapsed();
 
     assert!(took >= LIMIT && took < LIMIT + Duration::from_millis(500), "{took:?}");
@@ -245,7 +278,7 @@ fn a_folder_that_cannot_be_written_is_said_and_the_outputs_still_go_off() {
     output_on(&mut e, "a");
     capture(&mut e, "a", json!({}));
 
-    let ended = e.shut_down(LIMIT, Some(&keep));
+    let ended = end(&mut e, &keep);
 
     assert!(ended.kept.is_empty());
     assert!(ended.problems[0].starts_with("Capture 1 could not be kept:"), "{:?}", ended.problems);
@@ -266,7 +299,7 @@ fn a_command_that_waits_for_its_capture_is_ended_and_the_capture_kept() {
     try_run(&mut e, "capture.start", json!({ "device": "made/a", "title": "a/b" })).unwrap();
     quit.join().unwrap();
 
-    let ended = e.shut_down(LIMIT, Some(&keep));
+    let ended = end(&mut e, &keep);
 
     assert_eq!(ended.kept, [keep.join("a-b.lacap")], "{:?}", ended.problems);
 }
@@ -279,10 +312,56 @@ fn a_ring_capture_is_kept_beside_an_earlier_one_of_the_same_name() {
     for _ in 0..2 {
         let (mut e, _) = engine(&dir.0, vec!["a"]);
         capture(&mut e, "a", json!({ "keep": { "seconds": 10.0 } }));
-        let ended = e.shut_down(LIMIT, Some(&keep));
+        let ended = end(&mut e, &keep);
         assert!(ended.problems.is_empty(), "{:?}", ended.problems);
         names.extend(ended.kept);
     }
     assert_eq!(names, [keep.join("Capture 1.lacap"), keep.join("Capture 1 (2).lacap")]);
     assert!(reopened(&names[1])["sampleCount"].as_u64().unwrap() >= 100);
+}
+
+#[test]
+fn a_capture_that_ended_while_the_person_was_asked_is_kept_as_promised() {
+    let dir = Folder::new("asked");
+    let keep = dir.0.join("kept");
+    let (mut e, _) = engine(&dir.0, vec!["a"]);
+    capture(&mut e, "a", json!({}));
+    // it ends before the person has answered
+    try_run(&mut e, "capture.stop", json!({ "device": "made/a" })).unwrap();
+
+    let ended = end_with(&mut e, &keep, &["c1".into(), "c9".into()]);
+
+    assert_eq!(ended.kept, [keep.join("Capture 1.lacap")], "{:?}", ended.problems);
+}
+
+#[test]
+fn a_capture_nobody_was_promised_or_without_a_sample_is_not_kept() {
+    let dir = Folder::new("unpromised");
+    let keep = dir.0.join("kept");
+    let (mut e, _) = engine(&dir.0, vec!["a", "empty"]);
+    capture(&mut e, "a", json!({}));
+    try_run(&mut e, "capture.stop", json!({ "device": "made/a" })).unwrap();
+    configure(&mut e, "empty");
+    try_run(&mut e, "capture.start", json!({ "device": "made/empty", "wait": false })).unwrap();
+
+    let ended = end(&mut e, &keep);
+
+    assert!(ended.kept.is_empty() && ended.problems.is_empty(), "{ended:?}");
+}
+
+#[test]
+fn an_unfinished_copy_is_cleared_at_the_next_start_and_nothing_else() {
+    let dir = Folder::new("partial");
+    let keep = dir.0.join("kept");
+    std::fs::create_dir_all(&keep).unwrap();
+    for name in [".keeping-Capture 1.lacap.partial", "Capture 2.lacap", "notes.partial"] {
+        std::fs::write(keep.join(name), b"x").unwrap();
+    }
+
+    engine(&dir.0, vec![]);
+
+    let mut left: Vec<_> =
+        std::fs::read_dir(&keep).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, ["Capture 2.lacap", "notes.partial"]);
 }

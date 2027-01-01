@@ -80,9 +80,14 @@ let writingFirmware = false;
 /** The engine's orderly end under way, and whether it is over. */
 let ending: Promise<void> | undefined;
 let ended = false;
-// how long the engine has for its orderly end, and how long main waits before it ends it anyway
+// how long the engine has to close the devices, and how long main waits for that before it ends
+// the engine anyway; saving a long capture gets longer, and says so after a moment
 const END_LIMIT_MS = 2500;
 const END_WAIT_MS = 3000;
+const SAVE_WAIT_MS = 120_000;
+const SAVING_SHOWN_AFTER_MS = 500;
+/** The captures the person was told are kept. */
+let promised: string[] = [];
 let main: BrowserWindow | undefined;
 /** Windows whose page has loaded: they get an engine port whenever an engine is ready. */
 const loaded = new Set<BrowserWindow>();
@@ -286,19 +291,20 @@ function saveWindowState(win: BrowserWindow): void {
   }
 }
 
-/** Asks the window which captures have unsaved changes (an empty list if it does not answer). */
-function unsavedTitles(win: BrowserWindow): Promise<string[]> {
+/** Asks the window which captures have unsaved changes (nothing if it does not answer). */
+function unsavedCaptures(win: BrowserWindow): Promise<{ titles: string[]; capturing: string[] }> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       ipcMain.removeListener('logica:unsaved', reply);
       log.write('warn', 'main', 'The window did not say whether there are unsaved changes; closing.');
-      resolve([]);
+      resolve({ titles: [], capturing: [] });
     }, 1500);
-    const reply = (e: Electron.IpcMainEvent, titles: unknown) => {
+    const reply = (e: Electron.IpcMainEvent, titles: unknown, capturing: unknown) => {
       if (e.sender !== win.webContents) return;
       clearTimeout(timer);
       ipcMain.removeListener('logica:unsaved', reply);
-      resolve(Array.isArray(titles) ? titles.filter((t): t is string => typeof t === 'string') : []);
+      const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string') : []);
+      resolve({ titles: strings(titles), capturing: strings(capturing) });
     };
     ipcMain.on('logica:unsaved', reply);
     win.webContents.send('logica:before-close');
@@ -353,7 +359,8 @@ function createMain(): void {
         return;
       }
     }
-    void unsavedTitles(win).then((titles) => {
+    void unsavedCaptures(win).then(({ titles, capturing }) => {
+      promised = capturing;
       if (titles.length > 0) {
         const choice = dialog.showMessageBoxSync(win, {
           type: 'warning',
@@ -365,6 +372,7 @@ function createMain(): void {
         });
         if (choice !== 0) {
           quitting = false;
+          promised = [];
           return;
         }
       }
@@ -552,32 +560,99 @@ app.on('before-quit', () => {
   quitting = true;
 });
 app.on('window-all-closed', () => app.quit());
+/** Adds the captures the engine kept, now or when the app last quit, to Recent. */
+function listKept(): void {
+  const files = settingsFile.unlistedKept(join(dataDir(), 'captures', 'kept'));
+  if (files.length === 0) return;
+  setSettings(files.reduce((s, f) => settingsFile.withRecent(s, f), settings));
+  settingsFile.markListed(files);
+}
+
+/** Says that a capture is being saved; closing it gives the capture up. */
+function savingWindow(giveUp: () => void): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 440,
+    height: 160,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    title: 'Logica',
+    icon: windowIcon(),
+    webPreferences: { sandbox: true },
+  });
+  win.setMenu(null);
+  secure(win);
+  // quitting again closes no window that saves; closing it by hand does
+  let quitAgain = false;
+  const quit = (): void => {
+    quitAgain = true;
+  };
+  app.on('before-quit', quit);
+  win.on('close', (e) => {
+    if (quitAgain) e.preventDefault();
+    quitAgain = false;
+  });
+  win.on('closed', () => {
+    app.removeListener('before-quit', quit);
+    giveUp();
+  });
+  const page =
+    '<!doctype html><meta charset="utf-8"><title>Logica</title><body style="font:14px system-ui;margin:24px;color-scheme:light dark">' +
+    '<p role="status">Saving the capture…</p><p>Logica closes when it is saved. Closing this window quits without saving it.</p>';
+  void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page)}`);
+  return win;
+}
+
 /**
- * Lets the engine stop captures, switch outputs off and close the analysers (docs/architecture.md,
- * "Quitting"), then ends its process; after END_WAIT_MS it ends it whatever it is doing.
+ * Lets the engine stop captures, switch outputs off and close the analysers, then save what was
+ * captured (docs/architecture.md, "Quitting"), and ends its process. A device that does not
+ * answer gets END_WAIT_MS, saving gets SAVE_WAIT_MS.
  */
 function endEngine(): Promise<void> {
   return (ending ??= new Promise<void>((resolve) => {
     const child = engine;
     if (!child) return resolve();
-    const done = (): void => {
+    let over = false;
+    let saving = false;
+    let shown: NodeJS.Timeout | undefined;
+    let notice: BrowserWindow | undefined;
+    const done = (lost: string[] = []): void => {
+      if (over) return;
+      over = true;
       clearTimeout(timer);
+      clearTimeout(shown);
       child.kill();
+      listKept();
+      for (const why of lost) log.write('error', 'main', `While quitting: ${why}`);
+      if (lost.length > 0) dialog.showErrorBox('A capture could not be saved', lost.join('\n'));
+      if (notice && !notice.isDestroyed()) notice.destroy();
       resolve();
     };
-    const timer = setTimeout(() => {
+    const tooLong = (): void => {
       log.write('warn', 'main', 'The engine did not end in time; its process is ended.');
-      done();
-    }, END_WAIT_MS);
-    child.once('exit', done);
-    child.on('message', (m: { type?: string; kept?: string[]; problems?: string[] }) => {
-      if (m.type !== 'ended') return;
-      for (const problem of m.problems ?? []) log.write('warn', 'main', `While quitting: ${problem}`);
-      // what was kept is offered on the Start screen at the next start
-      if (m.kept?.length) setSettings(m.kept.reduce(settingsFile.withRecent, settings));
-      done();
+      done(saving ? ['Saving took too long, so it was given up.'] : []);
+    };
+    let timer = setTimeout(tooLong, END_WAIT_MS);
+    child.once('exit', () => done(saving ? ['The engine stopped while it saved the capture.'] : []));
+    child.on('message', (m: { type?: string; toKeep?: number; problems?: string[]; lost?: string[] }) => {
+      if (m.type === 'closed') {
+        for (const problem of m.problems ?? []) log.write('warn', 'main', `While quitting: ${problem}`);
+        if (!m.toKeep || over) return;
+        saving = true;
+        clearTimeout(timer);
+        timer = setTimeout(tooLong, SAVE_WAIT_MS);
+        shown = setTimeout(() => {
+          notice = savingWindow(() => {
+            if (!over) log.write('warn', 'main', 'The person quit without waiting for the capture to be saved.');
+            done();
+          });
+        }, SAVING_SHOWN_AFTER_MS);
+      } else if (m.type === 'ended') {
+        done(m.lost);
+      }
     });
-    child.postMessage({ type: 'shutdown', limitMs: END_LIMIT_MS });
+    child.postMessage({ type: 'shutdown', limitMs: END_LIMIT_MS, promised });
   }));
 }
 
@@ -659,6 +734,8 @@ void app.whenReady().then(() => {
   log.write('info', 'main', `Logica ${app.getVersion()} starts (${process.platform} ${process.arch}, Electron ${process.versions.electron}).`);
   serveApp();
   settings = settingsFile.load(settingsPath());
+  // what was kept and not listed, as when the computer shut down meanwhile
+  listKept();
   applyTheme();
   recordInstall();
   buildMenu();

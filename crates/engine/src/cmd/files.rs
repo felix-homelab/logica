@@ -264,10 +264,23 @@ fn free_name(dir: &Path, title: &str) -> PathBuf {
     path
 }
 
-/// Saves a capture that ended because the program quits into `dir`. Its working file is completed
-/// and moved there, which writes little however long the capture is; a ring capture's working file
-/// is several files, so it is copied.
-pub(crate) fn keep(e: &mut Engine, capture: &str, ring: bool, dir: &Path) -> Result<PathBuf, String> {
+/// Removes what a copy that was cut off left in `kept`: only files under the name we give an
+/// unfinished one.
+pub(crate) fn clear_unfinished(kept: &Path) {
+    for entry in std::fs::read_dir(kept).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(".keeping-") && name.ends_with(".partial") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Saves a capture into `dir` because the program quits. Its working file is completed and moved
+/// there, which writes little however long the capture is. A ring capture's working file is
+/// several files, so it is copied, under another name until the copy is complete. A note beside
+/// the file, `<name>.unlisted`, tells the app that it has yet to list it under Recent.
+pub(crate) fn keep(e: &mut Engine, capture: &str, dir: &Path) -> Result<PathBuf, String> {
     let c = e.captures.get(capture).ok_or_else(|| format!("{capture} is gone, so it was not kept."))?;
     let fail = |why: String| format!("{} could not be kept: {why}", c.meta.title);
     if !c.store.is_finished() {
@@ -277,17 +290,30 @@ pub(crate) fn keep(e: &mut Engine, capture: &str, ring: bool, dir: &Path) -> Res
     let work = work.ok_or_else(|| fail("there is no working folder.".into()))?;
     std::fs::create_dir_all(dir).map_err(|x| fail(x.to_string()))?;
     let target = free_name(dir, &c.meta.title);
+    let file = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let note = dir.join(format!("{file}.unlisted"));
     let session = saved_session(c);
-    if ring {
-        let f = StdFile::create(&target).map_err(|x| fail(x.to_string()))?;
+    let (complete, partial) = if e.rings.contains(capture) {
+        let partial = dir.join(format!(".keeping-{file}.partial"));
+        let f = StdFile::create(&partial).map_err(|x| fail(x.to_string()))?;
         if let Err(x) = lacap::save_as(&c.store, &c.meta, &session, &f) {
             drop(f);
-            let _ = std::fs::remove_file(&target);
+            let _ = std::fs::remove_file(&partial);
             return Err(fail(x.to_string()));
         }
+        (partial.clone(), Some(partial))
     } else {
         lacap::save(&c.store, &c.meta, &session).map_err(|x| fail(x.to_string()))?;
-        std::fs::rename(&work, &target).map_err(|x| fail(x.to_string()))?;
+        (work, None)
+    };
+    // the note first: the file is never there without it
+    let moved = std::fs::write(&note, b"").and_then(|()| std::fs::rename(&complete, &target));
+    if let Err(x) = moved {
+        let _ = std::fs::remove_file(&note);
+        if let Some(partial) = partial {
+            let _ = std::fs::remove_file(partial);
+        }
+        return Err(fail(x.to_string()));
     }
     Ok(target)
 }

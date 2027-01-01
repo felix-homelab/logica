@@ -9,7 +9,7 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 
 use logica_engine::contract::Safety;
-use logica_engine::{Actor, CommandError, Ended, Ending, Engine, ErrorCode, Event, Invocation};
+use logica_engine::{Actor, CommandError, Ended, Ending, Engine, ErrorCode, Event, Invocation, Kept};
 
 /// How long the pump rests between two takes of a running capture's data. A device thread
 /// waits once the engine's queue of deliveries is full, so the rest bounds the rate a capture
@@ -77,15 +77,20 @@ impl Shared {
         self.ending.begin();
     }
 
-    /// The orderly end of the engine ([`Engine::shut_down`]); the time a command that is under
-    /// way takes counts towards `limit`.
-    pub fn shut_down(&self, limit: Duration, keep: Option<&Path>) -> Ended {
+    /// Closes the engine down ([`Engine::shut_down`]); the time a command that is under way
+    /// takes counts towards `limit`.
+    pub fn shut_down(&self, limit: Duration, promised: &[String]) -> Ended {
         let until = Instant::now() + limit;
         self.begin_ending();
         let mut engine = self.engine();
         // also after a long wait for the engine, the devices get a moment
         let left = until.saturating_duration_since(Instant::now()).max(Duration::from_millis(500));
-        engine.shut_down(left, keep)
+        engine.shut_down(left, promised)
+    }
+
+    /// Saves what [`Self::shut_down`] found to keep ([`Engine::keep_captures`]).
+    pub fn keep_captures(&self, dir: &Path) -> Kept {
+        self.engine().keep_captures(dir)
     }
 
     /// Runs one command, applying the output rule of this engine.

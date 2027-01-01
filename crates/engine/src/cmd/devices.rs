@@ -694,6 +694,9 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         limit: None,
         keep: i.keep.clone(),
     };
+    if i.keep.is_some() {
+        e.rings.insert(id.clone());
+    }
     let wait = i.wait.unwrap_or(true);
     let mut capture = None;
     if wait {

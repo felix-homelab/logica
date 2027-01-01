@@ -281,8 +281,10 @@ pub struct Engine {
     next_id: u64,
     /// Set once the program quits ([`Engine::shut_down`]).
     pub(crate) ending: crate::end::Ending,
-    /// Captures that ended because it quits, and whether each is a ring capture; to be kept.
-    pub(crate) quit_ended: Vec<(String, bool)>,
+    /// Captures to keep because it quits.
+    pub(crate) quit_ended: Vec<String>,
+    /// The ring captures, whose working file is several files.
+    pub(crate) rings: BTreeSet<String>,
 }
 
 /// What begins the technical part of why a capture failed, which comes last, for reports.
@@ -344,6 +346,9 @@ impl Engine {
         if cfg.usb {
             drivers.push(Box::new(logica_fnirsi_dla::FnirsiDlaEngineDriver));
         }
+        if let Some(dir) = &cfg.data_dir {
+            crate::cmd::files::clear_unfinished(&dir.join("kept"));
+        }
         Engine {
             cfg,
             registry: logica_protocols::registry(),
@@ -368,6 +373,7 @@ impl Engine {
             next_id: 1,
             ending: Default::default(),
             quit_ended: Vec::new(),
+            rings: BTreeSet::new(),
         }
     }
 
@@ -1175,7 +1181,7 @@ impl Engine {
             return Some(why);
         }
         if self.ending.began() {
-            self.quit_ended.push((r.capture.clone(), r.keep.is_some()));
+            self.quit_ended.push(r.capture.clone());
         }
         match result {
             Ok(outcome) => {

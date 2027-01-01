@@ -41,15 +41,18 @@ pub async fn serve_stdio(shared: Arc<Shared>) -> std::io::Result<()> {
     guard::serve_lines(shared, tokio::io::stdin(), tokio::io::stdout()).await
 }
 
-/// Returns when the process is asked to end (Ctrl-C, or SIGTERM where there is one).
+/// Returns when the process is asked to end: Ctrl-C, and where there are signals also SIGTERM and
+/// SIGHUP (its terminal closed).
 async fn interrupted() -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
         let mut term = signal(SignalKind::terminate())?;
+        let mut hangup = signal(SignalKind::hangup())?;
         tokio::select! {
             asked = tokio::signal::ctrl_c() => asked,
             _ = term.recv() => Ok(()),
+            _ = hangup.recv() => Ok(()),
         }
     }
     #[cfg(not(unix))]
@@ -60,7 +63,7 @@ async fn interrupted() -> std::io::Result<()> {
 /// off. Its working files go with it, so nothing is kept. A device or a command that does not
 /// end in time is left behind.
 async fn end(shared: Arc<Shared>) {
-    let ending = tokio::task::spawn_blocking(move || shared.shut_down(Duration::from_millis(2_500), None));
+    let ending = tokio::task::spawn_blocking(move || shared.shut_down(Duration::from_millis(2_500), &[]));
     match tokio::time::timeout(Duration::from_secs(3), ending).await {
         Ok(Ok(ended)) => ended.problems.iter().for_each(|p| eprintln!("logica: {p}")),
         _ => eprintln!("logica: the engine did not end in time."),

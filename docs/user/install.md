@@ -38,7 +38,7 @@ xattr -dr com.apple.quarantine /Applications/Logica.app
 ```
 
 This takes the "downloaded from the internet" mark away from this app only. Later releases are
-signed so that they should not need it. If a later one is called damaged, download it again, and
+signed so that they should not need it; Logica removes none of them. If a later one is called damaged, download it again, and
 [open an issue](https://github.com/felix-homelab/logica/issues) if that does not help.
 
 ## Build from source
