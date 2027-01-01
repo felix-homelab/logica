@@ -444,6 +444,10 @@ Logica
     │   │   │   │       bench's reference. On a device every sample and edge right at the
     │   │   │   │       release's rates, and the levels are settled (2026-12-27); 12 hours in a row
     │   │   │   │       with DLA firmware 0.1.0 (2026-12-31). Open: the app's window
+    │   │   │   ├── [~] Twice the stream rates while the signal packs (#250, #372): the release's
+    │   │   │   │       designs for both models offer them in their report, in simulation
+    │   │   │   │       (2027-01-02); in no release. Open: a device, and the window saying
+    │   │   │   │       before a capture that such a rate depends on the signal
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz

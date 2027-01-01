@@ -73,7 +73,7 @@ changes when it does not.
   others for its capture in word 1 (bits 27:14; the design says in its report that it takes them), as
   the bench does. The memory's levels are powers of two, which costs the chip next to nothing.
 - **Above 250 MB/s of samples Logica names 1,920, so changes always.** These are the doubled rates, which it
-  does not offer yet (#372). Plain blocks come faster there than the design hands them on, so captures
+  offers once a design lists them (#372; the designs' sources do since 2027-01-02). Plain blocks come faster there than the design hands them on, so captures
   dropped samples while the memory was nearly empty; with 1,920 none did. The rate decides in the
   driver and not in the design, so the image stays the one that was tested.
 - A build that always sends changes where they save something stays beside it, as the bench's reference.

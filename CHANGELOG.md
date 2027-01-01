@@ -7,6 +7,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Added
+
+- DLA firmware's FPGA design offers up to twice the sample rate for signals that do not change too
+  often: 3 and 4 channels at 1 GS/s up to 17 to 32 at 125 MS/s. A busier signal loses samples there,
+  which are counted and shown. It takes a version of the firmware after 0.1.1 and has not yet run on
+  an analyser. (#513)
+
 ### Fixed
 
 - A capture that failed says each thing once: why, then that what was captured is kept, only when

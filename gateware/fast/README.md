@@ -10,7 +10,7 @@ pack every capture at a word a clock, so each width also samples at twice its pl
 channels at 1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at 125), gap-free while the signal packs:
 about 64 million changes a second on the bench ("Packed"). The first release's build is these
 builds with a report that offers the stock analyser's stream rates and no more ("The release
-build"); its test pattern build has run on a device, stock's rates and the trigger ("The release
+build"); the next one's also offers the faster ones ("The faster rates"). Its test pattern build has run on a device, stock's rates and the trigger ("The release
 build on a device"). The release build ships in the DLA firmware releases; the other builds here are
 for the bench.**
 
@@ -496,6 +496,7 @@ the model's figures). This is the design to be released. Three parameters of the
 - **The link counts as behind** until the memory is calibrated, and always in a build without one.
 - **What the memory holds is counted on its clock** and crosses to the packer's as one bit through two
   registers. A block goes by what that bit says with its first word.
+- **It offers the faster rates** since version 0.10.0 of its report ("The faster rates" below).
 - **The report's name** is `fast needed` or `fast needed pattern` (`rtl/fast_needed_report.v`, from
   `design::fast_needed`); its interface is that of the section before, and tag 15 says besides that the
   levels can be named. What they are is not in it.
@@ -510,6 +511,40 @@ the model's figures). This is the design to be released. Three parameters of the
   memory's high-water mark is on the data lines between frames as before ("With the memory" above).
   `dla_flow` and `dla_accept` print both. A turn of the link's word that no block shows, because
   the signal needs less than `PLAIN_FROM` anyway, is not counted.
+
+### The faster rates
+
+Since 2027-01-02 (#250, #372) the reports of `fast_needed_top`, its pattern twin and
+`fast_dla16_top` list each width's faster rates in tag 8, as rates that are gap-free **only while
+the signal packs**. Nothing else in the design changes: it took them before, when asked. **Not run
+on a device with this report**; the rates themselves have ("On the bench" below). No release has it
+yet.
+
+| Channels | Gap-free for any signal, up to | While the signal packs, up to |
+|---|---|---|
+| 1 and 2 | 1 GS/s | the same: the inputs sample no faster |
+| 3 and 4 | 500 MS/s | 1 GS/s |
+| 5 to 8 | 250 MS/s | 500 MS/s |
+| 9 to 16 | 125 MS/s | 200 and 250 MS/s |
+| 17 to 32 (DLA-32 Plus) | 50 MS/s | 100 and 125 MS/s |
+
+- **What fits is set by the signal.** What the protocol crate's encoder makes of made-up signals at
+  these rates, in MB/s on the cable (the relay passes about 300): a quiet serial line 1; SPI at 10
+  MHz with other slow lines beside it 45 to 113; every line at a new random level 24 million times a
+  second 51 to 159, and 40 million times 93 to 257; a bus at 50 MHz with data on up to 8 lines 216
+  to 274; noise 512. Real lines change further apart than the model's, and took up to 40 % more on
+  the bench at the plain rates.
+- **What does not fit is dropped and said**, never sent wrong: whole words, counted, and a block
+  that says so. The way from the packer to the memory passes about 350 MB/s of samples, less than
+  the 500 that come, so a burst that does not pack loses about 30 % of its samples at once, also
+  while the memory is empty. At the plain rates such a burst fits the cable.
+- **Without the memory**, or when it did not calibrate, they are not offered.
+- **Every Logica from 0.3.0 on** reads the field: it offers the rates, asks the design for blocks of
+  changes always, and adds a note to a capture that dropped. It does not say before the capture that
+  a rate depends on the signal. Logica before 0.3.0 refuses the design, as it did that of 0.1.0.
+
+`check_changes.sh` and `check_dla16.sh` run these rates with the walking one, noise, the patterns
+and the trigger, with the level Logica names (`set1920_...`).
 
 ### The DLA-16 Plus
 
@@ -529,7 +564,7 @@ differs is in [`dla16/`](dla16/), so that the release's build takes no file that
 - **The report** is `fast dla16`, from `design::fast_dla16`: 16 inputs, no mode with 32 channels, and
   the DLA-16 Plus as the model it was made for, so that Logica refuses it on a DLA-32 Plus and the
   release's on a DLA-16 Plus. The rates are the release's: 1 and 2 channels at 1 GS/s, 4 at 500, 8 at
-  250 and 16 at 125 MS/s.
+  250 and 16 at 125 MS/s, and the faster ones for a signal that packs.
 
 All 16 pin pairs are inputs of the DLA-32 Plus too (IN6 to IN13 and IN22 to IN29), so the sampling can be
 tried on that model from the bench. On 2026-12-29 build 391 ran there, loaded and not installed: each
@@ -599,8 +634,8 @@ board and one MacBook (M5). Each was loaded, not installed.
   there was none, and cost processor time: random levels at 40 million steps a second on 8 channels
   took 4.7 s of it for 8 s of signal as built, and 8.5 s with `--plain-from 1920` or 1536, beside the
   ten busy loops.
-- **At twice the release's rates** (4 channels at 1 GS/s to 32 at 125 MS/s, which Logica does not offer,
-  #372) plain blocks come faster than the design hands them on: with the levels as built a busy signal
+- **At twice the release's rates** (4 channels at 1 GS/s to 32 at 125 MS/s, which the design of this run did
+  not offer, #372) plain blocks come faster than the design hands them on: with the levels as built a busy signal
   dropped samples on 8 and 32 channels, on 8 while the memory was nearly empty. With `--plain-from 1920`
   nothing was dropped, 60 s on 4, 8 and 16 channels and 10 s on 32, also beside ten busy loops.
   `fast_release_top` drops there on 4, 8 and 32 channels. So the driver now sends 1,920 itself above 250 MB/s of

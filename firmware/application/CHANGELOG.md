@@ -9,6 +9,13 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
 
 ## [Unreleased]
 
+### Added
+
+- Twice the sample rate for signals that do not change too often: 3 and 4 channels at 1 GS/s, 5 to 8
+  at 500 MS/s, 9 to 16 at 200 and 250 MS/s, and 17 to 32 at 100 and 125 MS/s. A signal that is too
+  busy for it loses samples, which are counted and shown in the capture; the rates offered so far
+  stay free of gaps for any signal. Needs Logica 0.3.0 or later. Not yet checked on a device. (#513)
+
 ## [0.1.1] - 2027-01-01
 
 For the DLA-32 Plus and the DLA-16 Plus. The microcontroller's firmware changes; the FPGA design is
