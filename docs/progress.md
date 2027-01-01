@@ -548,5 +548,6 @@ Plans, as GitHub milestones, without dates:
   (#429) and the PWM outputs (#430, #470), above all on a DLA-16 Plus.
 - **DLA firmware 0.2.0:** a new FPGA design: doubled stream rates with denser packing (#250,
   #372), stuck inputs freed while it runs (#457, #449), and the timing between the inputs (#372).
+  In the firmware, done but not run on a device: a capture that nobody reads ends (#504).
 - **DLA firmware 0.3.0:** Buffer mode (#471), capture on USB 2 (#472), USB IDs of our own (#326),
   and bootloader updates from Logica (#439).

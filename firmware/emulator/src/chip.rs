@@ -119,6 +119,10 @@ pub enum Silent {
 const SLOW: u64 = 1_900_000 * CYCLES_PER_US;
 const SLOW_BURSTS: u32 = 4;
 
+/// How long a capture with nothing to send is watched after the computer's last word, to see that
+/// it goes on: longer than any time the firmware counts.
+const KEPT: u64 = 8_000_000 * CYCLES_PER_US;
+
 /// How many bursts go before the silence, from the reply to the command that set the outputs.
 const BEFORE_SILENCE: u32 = 20;
 /// The HSPI block's status of the last frame.
@@ -208,6 +212,8 @@ pub struct Seen {
     pub stops: u32,
     /// How long after the computer's last word the firmware began to switch the outputs off.
     pub off_after: Option<u64>,
+    /// Cycles from the computer's last command to the first stop sent to the design.
+    pub stopped_after: Option<u64>,
     /// Bursts that a slow computer took.
     pub late: u32,
     /// The packets the host had taken when it found the stream's endpoint halted.
@@ -345,6 +351,14 @@ impl Chip {
     }
 
     pub fn is_done(&self) -> bool {
+        // with no output on, there is nothing to wait for but the capture's end, or its not ending
+        if self.setup.outputs_in.is_none() {
+            match self.setup.silent {
+                Some(Silent::Streaming) => return self.seen.stopped_after.is_some(),
+                Some(Silent::Waiting) => return self.is_silent() && self.cycles > self.heard + KEPT,
+                _ => {}
+            }
+        }
         if self.setup.silent.is_some() {
             return self.seen.off_after.is_some() || self.seen.late == SLOW_BURSTS;
         }
@@ -525,6 +539,7 @@ impl Chip {
     fn send(&mut self) {
         if self.register(HSPI_USER) == STOP_FRAME {
             self.seen.stops += 1;
+            self.seen.stopped_after.get_or_insert(self.cycles - self.heard);
         }
         if self.is_silent() && self.register(HSPI_USER) == DESCRIBE_FRAME {
             // it asks the design first, and then sends the frame that switches all off

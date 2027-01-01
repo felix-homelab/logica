@@ -554,6 +554,8 @@ pub struct Port {
     stream: Option<Stream>,
     /// A command ended a relay and the design has not been told to stop yet.
     orphaned: bool,
+    /// The firmware has halted a relay, whose design still captures.
+    halted: bool,
     /// The last stream was ended because nobody took it, or for "all outputs off".
     given_up: bool,
     /// A relay ended because a frame from the FPGA came damaged, and that was not passed on yet.
@@ -860,6 +862,7 @@ impl Port {
             partner_left: false,
             stream: None,
             orphaned: false,
+            halted: false,
             given_up: false,
             damaged: false,
             command: Aside::default(),
@@ -1463,9 +1466,8 @@ impl Port {
     /// Ends a running stream and has the host's next read fail.
     #[inline(never)]
     fn halt_stream(&mut self, why: u8) {
-        if self.stream.is_none() {
-            return;
-        }
+        let Some(stream) = &self.stream else { return };
+        self.halted |= stream.relay.is_some();
         self.drop_stream(why);
         self.given_up = true;
         UEP1_TX_CTRL.write((UEP1_TX_CTRL.read() & SEQUENCE) | STREAM_STALL);
@@ -1475,6 +1477,11 @@ impl Port {
     /// Whether a command has ended a relay since the last call.
     pub fn take_orphaned(&mut self) -> bool {
         core::mem::take(&mut self.orphaned)
+    }
+
+    /// Whether the firmware has halted a relay since the last call.
+    pub fn take_halted(&mut self) -> bool {
+        core::mem::take(&mut self.halted)
     }
 
     /// Whether a damaged frame has ended a relay since the last call.

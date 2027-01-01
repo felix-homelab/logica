@@ -33,6 +33,7 @@ const READS_BACK: u64 = 400 * CYCLES_PER_US;
 /// When the outputs are to go off after the computer's last word, in milliseconds: the 5 s of
 /// `HOST_SILENT_MS`, and what the loop takes.
 const OFF_AFTER_MS: std::ops::RangeInclusive<u64> = 4_990..=5_050;
+const STOP_AFTER_MS: std::ops::RangeInclusive<u64> = 1_990..=2_200;
 
 /// The factory block's two bytes for the model.
 const DLA32: [u8; 2] = [0x00, 0xFA];
@@ -56,6 +57,10 @@ enum Holds {
     GoesOff,
     /// They stay on, and the relay goes on.
     StaysOn,
+    /// The relay is given up in time, and the design is told to stop.
+    Stops,
+    /// A relay with nothing to send goes on, however long the computer says nothing.
+    GoesOn,
     /// The relay ends with a halted endpoint after the whole bursts from before the damaged frame,
     /// and describe says why.
     Damaged,
@@ -133,6 +138,16 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
             "relay, a computer that takes each burst 1.9 s late with an output on",
             Setup { ask_every: Some(7), outputs_in: Some(0), silent: Some(Silent::Slow), ..relay },
             Holds::StaysOn,
+        ),
+        (
+            "relay, the program killed with no output on",
+            Setup { ask_every: Some(7), silent: Some(Silent::Streaming), ..relay },
+            Holds::Stops,
+        ),
+        (
+            "relay, silent before a trigger with no output on",
+            Setup { ask_every: Some(7), silent: Some(Silent::Waiting), ..relay },
+            Holds::GoesOn,
         ),
         ("test stream", stream, Holds::ShortPath),
         ("test stream beside commands", Setup { ask_every: Some(7), ..stream }, Holds::Ends),
@@ -242,6 +257,8 @@ fn fault(seen: &Seen, setup: &Setup, holds: &Holds) -> Option<String> {
         | Holds::GivesUp
         | Holds::GoesOff
         | Holds::StaysOn
+        | Holds::Stops
+        | Holds::GoesOn
             if !seen.drove =>
         {
             Some("it drove no pin, so it did not switch the FPGA on".to_string())
@@ -264,6 +281,12 @@ fn fault(seen: &Seen, setup: &Setup, holds: &Holds) -> Option<String> {
         {
             Some("the outputs did not go off 5 s after the computer's last word".to_string())
         }
+        Holds::Stops
+            if seen.stopped_after.is_none_or(|at| !STOP_AFTER_MS.contains(&(at / CYCLES_PER_US / 1000))) =>
+        {
+            Some("the design was not told to stop 2 s after the computer took the last".to_string())
+        }
+        Holds::GoesOn if seen.stops != 0 => Some("it ended a capture that only waits".to_string()),
         Holds::GivesUp if seen.answered != 1 => Some("the frame that did not go got no reply".to_string()),
         Holds::GivesUp if seen.stops == 0 => Some("the design was not told to stop".to_string()),
         Holds::Rate(least) if seen.rate_mb() < least => Some(format!("slower than {least:.0} MB/s")),

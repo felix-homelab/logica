@@ -9,6 +9,13 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
 
 ## [Unreleased]
 
+### Fixed
+
+- A capture that the computer stops reading, because Logica crashed, was killed or froze, now ends
+  on the analyser too: 2 seconds after it has data that nobody takes, the light goes back from
+  purple to ready. Before, it stayed purple until the next capture. A capture with nothing to send,
+  as one waiting for its trigger, is not ended. Not tried on a device. (#504)
+
 ## [0.1.1] - 2027-01-01
 
 For the DLA-32 Plus and the DLA-16 Plus. The microcontroller's firmware changes; the FPGA design is
