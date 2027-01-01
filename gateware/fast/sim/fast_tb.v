@@ -79,8 +79,9 @@
 // trigger of a table sent before them, one for each place the trigger's sample can have in a word.
 // With the test pattern the table names every bit of the sample to fire on, so the capture must
 // begin exactly 250 words before that one; on the inputs it is a rise of input 3, which no lane
-// map here captures below 32 lanes. Block 0 must be the 250 words before the trigger's sample,
-// block 1 must begin with it and carry flag bit 5, and no block may say a drop. Besides: a table
+// map here captures below 32 lanes. Block 0 must be the words before the trigger's sample, 250 of
+// them or, when it fired sooner on the inputs, as many as there are; block 1 must begin with it and
+// carry flag bit 5, and no block may say a drop. Besides: a table
 // that comes while a capture runs is refused; the status says fired, and the levels; a stop
 // while it waits gives the empty last block alone, and the status says how far it got; and, with a
 // signal that does not pack, a trigger right after a capture that left the memory full. The blocks
@@ -634,7 +635,10 @@ module fast_tb;
             used = blk[254][7:0];
             count = blk[254][31:16];
             if (waits && flags[4]) fail("a block of a triggered capture says samples were dropped");
-            if (flags[5] && first !== 250 * K) fail("the trigger's block is not 250 words into the capture");
+            // On the pattern the sample fired on is past 250 words, so that many come before it. On the
+            // inputs it can be sooner: the first block then holds the words there are.
+            if (flags[5] && (PATTERN != 0 ? first !== 250 * K : first > 250 * K || first % K != 0))
+                fail("the trigger's block is not 250 words into the capture");
             if (waits && number == 0 && used != 0) begin
                 if (flags[2] || flags[6]) runs_before = runs_before + 1; else plain_before = plain_before + 1;
             end
@@ -737,8 +741,14 @@ module fast_tb;
             end
             if (flags[5] && PATTERN == 0) begin
                 if (phase < 0) fail("the block before the trigger's does not say where the signal is");
-                if (!input_3(250 * K * TIMES) || input_3(250 * K * TIMES - 1))
+                if (!input_3(first * TIMES) || input_3(first * TIMES - 1))
                     fail("the trigger's sample is not one where input 3 rises");
+                // The design looks from 32 samples before 250 words (rtl/trigger_gate.v). The walking
+                // one raises input 3 every 32 * STEP ns, so it fires at the first rise from there.
+                if (first / K < (250 * K * TIMES - 32) / (K * TIMES))
+                    fail("the trigger was looked for before the 32 samples that are kept");
+                if (NOISE == 0 && first / K > (250 * K * TIMES - 32 + 32 * STEP / NS - 1) / (K * TIMES))
+                    fail("the trigger is not on the first rise it was looked for from");
             end
             if (number > 0 && !flags[6] != kind_was) kinds_turned[!flags[6]] = kinds_turned[!flags[6]] + 1;
             kind_was = !flags[6];
